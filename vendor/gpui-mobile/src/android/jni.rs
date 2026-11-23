@@ -1133,6 +1133,13 @@ pub fn install_panic_hook() {
         } else {
             log::error!("PANIC: {}", payload);
         }
+        // A panic on the render thread leaves the Home screen blank forever
+        // (e.g. wgpu ERROR_NATIVE_WINDOW_IN_USE_KHR on a surface abandoned during
+        // lock). Exit so the system restarts Home with a fresh surface.
+        if std::thread::current().name() == Some("gpui-main") {
+            log::error!("render thread panicked; exiting so the system restarts Home");
+            std::process::exit(0);
+        }
     }));
 }
 

@@ -372,7 +372,11 @@ pub fn surface_destroyed() {
             log::error!(
                 "gpui-main: timed out waiting for the render thread to release the surface"
             );
-            return;
+            // A render thread that misses a surface handoff never draws again
+            // (blank Home screen). As a Home app we are restarted immediately,
+            // so exiting is the fastest recovery until the root cause is fixed.
+            log::error!("gpui-main: render thread stuck; exiting so the system restarts Home");
+            std::process::exit(0);
         }
         std::thread::sleep(Duration::from_micros(200));
     }
