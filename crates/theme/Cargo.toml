@@ -12,3 +12,4 @@ thiserror = "2"
 
 [dev-dependencies]
 tempfile = "3"
+palette = "0.7.7"

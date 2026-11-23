@@ -1,0 +1,28 @@
+[package]
+name = "tang-palette"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Omarchy colors.toml palettes generated from Android Monet tonal palettes, in OKLCH with WCAG AA."
+
+[features]
+# Empty so the Android crate does not pull image/material-colors.
+default = []
+# Seed/image -> Monet-like tonal palettes (Material Color Utilities) and the
+# CLI (`cargo run -p tang-palette --features desktop -- <image|#hex>`).
+# Off for the phone, which reads real system_* palettes instead.
+desktop = ["dep:material-colors", "dep:image"]
+
+[dependencies]
+launcher-theme = { path = "../theme" }
+material-colors = { version = "0.5.0", features = ["quantize"], optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
+
+[[bin]]
+name = "tang-palette"
+required-features = ["desktop"]
+
+[dev-dependencies]
+# Tests and dev use always get the desktop feature.
+tang-palette = { path = ".", features = ["desktop"] }
+image = { version = "0.25", default-features = false, features = ["png"] }

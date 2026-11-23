@@ -5612,6 +5612,7 @@ dependencies = [
  "image",
  "launcher-theme",
  "material-colors",
+ "tang-palette",
 ]
 
 [[package]]

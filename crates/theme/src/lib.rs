@@ -10,9 +10,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
-/// 0xRRGGBB.
+pub mod color;
+pub use color::{contrast_ratio, ACHROMATIC, max_chroma, relative_luminance, Gamut, Oklab, Oklch};
+
+/// 0xRRGGBB, 8-bit sRGB: the render output of an [`Oklch`] after gamut
+/// mapping. Palette storage is OKLCH; this is what UIs paint with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb(pub u32);
 
@@ -39,48 +43,101 @@ impl<'de> Deserialize<'de> for Rgb {
     }
 }
 
+impl Rgb {
+    pub fn to_oklch(self) -> Oklch {
+        Oklch::from_rgb(self)
+    }
+}
+
 impl fmt::Display for Rgb {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "#{:06x}", self.0)
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Dark,
     Light,
 }
 
-/// Omarchy's colors.toml, field for field.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// Omarchy's colors.toml, field for field. Colours are stored as OKLCH;
+/// files may use `#rrggbb` or `oklch(L C H)` per field.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Palette {
     pub mode: Mode,
-    pub accent: Rgb,
-    pub selection: Rgb,
-    pub muted: Rgb,
-    pub background: Rgb,
-    pub dark_background: Rgb,
-    pub darker_background: Rgb,
-    pub lighter_background: Rgb,
-    pub foreground: Rgb,
-    pub dark_foreground: Rgb,
-    pub light_foreground: Rgb,
-    pub bright_foreground: Rgb,
-    pub red: Rgb,
-    pub yellow: Rgb,
-    pub orange: Rgb,
-    pub green: Rgb,
-    pub cyan: Rgb,
-    pub blue: Rgb,
-    pub magenta: Rgb,
-    pub brown: Rgb,
-    pub bright_red: Rgb,
-    pub bright_yellow: Rgb,
-    pub bright_green: Rgb,
-    pub bright_cyan: Rgb,
-    pub bright_blue: Rgb,
-    pub bright_magenta: Rgb,
+    pub accent: Oklch,
+    pub selection: Oklch,
+    pub muted: Oklch,
+    pub background: Oklch,
+    pub dark_background: Oklch,
+    pub darker_background: Oklch,
+    pub lighter_background: Oklch,
+    pub foreground: Oklch,
+    pub dark_foreground: Oklch,
+    pub light_foreground: Oklch,
+    pub bright_foreground: Oklch,
+    pub red: Oklch,
+    pub yellow: Oklch,
+    pub orange: Oklch,
+    pub green: Oklch,
+    pub cyan: Oklch,
+    pub blue: Oklch,
+    pub magenta: Oklch,
+    pub brown: Oklch,
+    pub bright_red: Oklch,
+    pub bright_yellow: Oklch,
+    pub bright_green: Oklch,
+    pub bright_cyan: Oklch,
+    pub bright_blue: Oklch,
+    pub bright_magenta: Oklch,
+}
+
+impl Palette {
+    /// Field names in Omarchy order, paired with their values.
+    pub fn colors(&self) -> [(&'static str, Oklch); 25] {
+        [
+            ("accent", self.accent), ("selection", self.selection), ("muted", self.muted),
+            ("background", self.background), ("dark_background", self.dark_background),
+            ("darker_background", self.darker_background), ("lighter_background", self.lighter_background),
+            ("foreground", self.foreground), ("dark_foreground", self.dark_foreground),
+            ("light_foreground", self.light_foreground), ("bright_foreground", self.bright_foreground),
+            ("red", self.red), ("yellow", self.yellow), ("orange", self.orange), ("green", self.green),
+            ("cyan", self.cyan), ("blue", self.blue), ("magenta", self.magenta), ("brown", self.brown),
+            ("bright_red", self.bright_red), ("bright_yellow", self.bright_yellow),
+            ("bright_green", self.bright_green), ("bright_cyan", self.bright_cyan),
+            ("bright_blue", self.bright_blue), ("bright_magenta", self.bright_magenta),
+        ]
+    }
+
+    /// colors.toml text with `oklch()` values (and the sRGB hex each renders
+    /// to as a comment), loadable by [`Theme::parse`] and by hand edits.
+    pub fn to_toml(&self) -> String {
+        self.to_toml_as(false)
+    }
+
+    /// colors.toml with `"#rrggbb"` values (gamut-mapped sRGB), the form
+    /// Omarchy's desktop templates (hyprland, terminals, waybar) accept.
+    pub fn to_toml_hex(&self) -> String {
+        self.to_toml_as(true)
+    }
+
+    fn to_toml_as(&self, hex: bool) -> String {
+        let mode = match self.mode { Mode::Dark => "dark", Mode::Light => "light" };
+        let mut out = format!("mode = \"{mode}\"\n");
+        for (i, (name, c)) in self.colors().into_iter().enumerate() {
+            if matches!(i, 0 | 3 | 7 | 11 | 19) {
+                out.push('\n');
+            }
+            if hex {
+                out.push_str(&format!("{name} = \"{}\" # {c}\n", c.to_rgb()));
+            } else {
+                out.push_str(&format!("{name} = \"{c}\" # {}\n", c.to_rgb()));
+            }
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,13 +152,14 @@ impl Theme {
         Ok(Self { name: name.into(), palette })
     }
 
-    // Launcher roles, mapped onto the palette in one place.
-    pub fn bg(&self) -> Rgb { self.palette.background }
-    pub fn surface(&self) -> Rgb { self.palette.lighter_background }
-    pub fn text(&self) -> Rgb { self.palette.bright_foreground }
-    pub fn text_dim(&self) -> Rgb { self.palette.dark_foreground }
-    pub fn accent(&self) -> Rgb { self.palette.accent }
-    pub fn highlight(&self) -> Rgb { self.palette.yellow }
+    // Launcher roles, mapped onto the palette in one place. Returned as
+    // gamut-mapped sRGB; use `palette` directly for the OKLCH values.
+    pub fn bg(&self) -> Rgb { self.palette.background.to_rgb() }
+    pub fn surface(&self) -> Rgb { self.palette.lighter_background.to_rgb() }
+    pub fn text(&self) -> Rgb { self.palette.bright_foreground.to_rgb() }
+    pub fn text_dim(&self) -> Rgb { self.palette.dark_foreground.to_rgb() }
+    pub fn accent(&self) -> Rgb { self.palette.accent.to_rgb() }
+    pub fn highlight(&self) -> Rgb { self.palette.yellow.to_rgb() }
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -267,7 +325,7 @@ mod tests {
         fs::write(d.path().join("mine/colors.toml"), tokyo_src().replace("#7aa2f7", "#ff0000")).unwrap();
         let mut s = ThemeStore::new(Some(d.path().into()));
         assert!(s.names().contains(&"mine".to_string()));
-        assert_eq!(s.set("mine").unwrap().palette.accent, Rgb(0xff0000));
+        assert_eq!(s.set("mine").unwrap().accent(), Rgb(0xff0000));
     }
 
     #[test]
@@ -290,5 +348,166 @@ mod tests {
         fs::File::options().write(true).open(&p).unwrap().set_modified(later + std::time::Duration::from_secs(5)).unwrap();
         assert!(s.reload_if_changed().is_err());
         assert_eq!(s.active().accent(), Rgb(0x00ff00));
+    }
+
+    // ---- OKLCH storage ----
+
+    fn hex_fields(src: &str) -> Vec<(String, Rgb)> {
+        src.lines()
+            .filter_map(|l| {
+                let (k, v) = l.split_once('=')?;
+                let v = v.trim().trim_matches('"');
+                v.starts_with('#').then(|| (k.trim().to_string(), v.parse().unwrap()))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bundled_hex_themes_render_identically() {
+        for (name, src) in BUILTIN {
+            let t = builtin(name).unwrap();
+            let fields = hex_fields(src);
+            assert_eq!(fields.len(), 25, "{name}");
+            let colors = t.palette.colors();
+            for (k, want) in fields {
+                let got = colors.iter().find(|(n, _)| *n == k).unwrap().1;
+                assert!(got.in_gamut(Gamut::Srgb), "{name}.{k}");
+                assert_eq!(got.to_rgb(), want, "{name}.{k}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_hex_round_trips() {
+        for v in (0..=0xff_ffffu32).step_by(97).chain([0, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff]) {
+            assert_eq!(Rgb(v).to_oklch().to_rgb(), Rgb(v), "{v:06x}");
+        }
+    }
+
+    #[test]
+    fn serialized_toml_round_trips_for_every_builtin() {
+        for n in builtin_names() {
+            let t = builtin(n).unwrap();
+            let text = t.palette.to_toml();
+            assert!(text.contains("oklch("), "{text}");
+            let back = Theme::parse(n, &text).unwrap();
+            assert_eq!(back.palette.mode, t.palette.mode);
+            for ((k, a), (_, b)) in t.palette.colors().into_iter().zip(back.palette.colors()) {
+                assert_eq!(a.to_rgb(), b.to_rgb(), "{n}.{k}");
+            }
+        }
+    }
+
+    #[test]
+    fn oklch_parsing_forms() {
+        let p = |s: &str| s.parse::<Oklch>().unwrap();
+        assert_eq!(p("oklch(0.5 0.1 120)"), Oklch::new(0.5, 0.1, 120.0));
+        assert_eq!(p("oklch(50% 0.1 120deg)"), Oklch::new(0.5, 0.1, 120.0));
+        assert_eq!(p("OKLCH(0.5 25% -30 / 0.5)"), Oklch::new(0.5, 0.1, 330.0));
+        assert_eq!(p(" oklch( 1.2 -0.1 none ) "), Oklch::new(1.0, 0.0, 0.0));
+        assert_eq!(p("#ffffff").to_rgb(), Rgb(0xffffff));
+        for bad in ["oklch(0.5 0.1)", "oklch(a b c)", "rgb(1 2 3)", "oklch(0.5 0.1 1", "#12345", "oklch(NaN 0 0)"] {
+            assert!(bad.parse::<Oklch>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn mixed_hex_and_oklch_file_parses() {
+        let src = tokyo_src().replace("\"#7aa2f7\"", "\"oklch(0.7 0.15 260)\"");
+        let t = Theme::parse("m", &src).unwrap();
+        assert_eq!(t.palette.accent, Oklch::new(0.7, 0.15, 260.0));
+        assert_eq!(t.bg(), Rgb(0x1a1b26));
+    }
+
+    #[test]
+    fn matches_palette_crate() {
+        use palette::{IntoColor, Oklch as POklch, Srgb};
+        for v in (0..=0xff_ffffu32).step_by(4099) {
+            let ours = Rgb(v).to_oklch();
+            let s = Srgb::new(Rgb(v).r(), Rgb(v).g(), Rgb(v).b()).into_format::<f64>();
+            let theirs: POklch<f64> = s.into_color();
+            assert!((ours.l - theirs.l).abs() < 1e-4, "{v:06x}");
+            assert!((ours.c - theirs.chroma).abs() < 1e-4, "{v:06x}");
+            if ours.c > 0.02 {
+                let dh = (ours.h - theirs.hue.into_positive_degrees()).rem_euclid(360.0);
+                assert!(dh.min(360.0 - dh) < 0.1, "{v:06x}");
+            }
+        }
+    }
+
+    #[test]
+    fn contrast_matches_palette_crate() {
+        use palette::{color_difference::Wcag21RelativeContrast, Srgb};
+        let to = |c: Rgb| Srgb::new(c.r(), c.g(), c.b()).into_format::<f64>();
+        for (a, b) in [(0x000000, 0xffffff), (0x1a1b26, 0x7aa2f7), (0x777777, 0x888888), (0xff0000, 0x00ff00)] {
+            let ours = contrast_ratio(Rgb(a), Rgb(b));
+            let theirs = to(Rgb(a)).relative_contrast(to(Rgb(b)));
+            assert!((ours - theirs).abs() < 1e-3, "{a:06x}/{b:06x}: {ours} vs {theirs}");
+        }
+        assert!((contrast_ratio(Rgb(0), Rgb(0xffffff)) - 21.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn gamut_mapping_keeps_l_and_h_and_lands_in_gamut() {
+        let (mut naive_differs, mut total) = (0, 0);
+        for gamut in [Gamut::Srgb, Gamut::DisplayP3] {
+            for h in (0..360).step_by(15) {
+                for l in [0.1, 0.3, 0.5, 0.7, 0.9] {
+                    let c = Oklch::new(l, 0.4, h as f64);
+                    assert!(!c.in_gamut(gamut));
+                    let enc = c.to_encoded(gamut);
+                    assert!(enc.iter().all(|v| (0.0..=1.0).contains(v)));
+                    let m = c.gamut_mapped(gamut);
+                    // CSS4 allows up to a JND of difference from the
+                    // chroma-reduced colour, so L/H drift stays tiny.
+                    assert!((m.l - l).abs() < 0.02, "{gamut:?} L {l} h {h}: {m:?}");
+                    // Within a JND of the same-L/H chroma-reduced colour.
+                    let ideal = Oklch::new(l, m.c, h as f64).to_oklab();
+                    assert!(m.to_oklab().delta_e(ideal) <= color::JND + 1e-3, "{gamut:?} H {h} l {l}: {m:?}");
+                    assert!(m.c < 0.4);
+                    // Never a naive clamp of the original.
+                    let naive = c.to_oklab().to_encoded(gamut).map(|v| v.clamp(0.0, 1.0));
+                    let differs = naive.iter().zip(enc).any(|(a, b)| (a - b).abs() > 1.0 / 255.0);
+                    naive_differs += differs as u32;
+                    total += 1;
+                }
+            }
+        }
+        assert!(naive_differs * 10 > total * 9, "{naive_differs}/{total}");
+        assert_eq!(Oklch::new(1.2, 0.3, 10.0).to_rgb(), Rgb(0xffffff));
+        assert_eq!(Oklch::new(-0.1, 0.3, 10.0).to_rgb(), Rgb(0));
+    }
+
+    #[test]
+    fn max_chroma_is_the_edge() {
+        for gamut in [Gamut::Srgb, Gamut::DisplayP3] {
+            for h in (0..360).step_by(10) {
+                for l in [0.2, 0.5, 0.8] {
+                    let h = h as f64;
+                    let m = max_chroma(l, h, gamut);
+                    assert!(m > 0.02, "{l} {h}");
+                    assert!(Oklch::new(l, m, h).in_gamut(gamut));
+                    assert!(!Oklch::new(l, m + 0.002, h).in_gamut(gamut));
+                    assert_eq!(Oklch::new(l, m, h).to_rgb(), Oklch::new(l, m, h).to_rgb());
+                }
+            }
+        }
+        // P3 is wider than sRGB.
+        assert!(max_chroma(0.6, 145.0, Gamut::DisplayP3) > max_chroma(0.6, 145.0, Gamut::Srgb));
+        assert_eq!(max_chroma(1.0, 0.0, Gamut::Srgb), 0.0);
+        // sRGB red primary sits at the edge.
+        let red = Rgb(0xff0000).to_oklch();
+        assert!((max_chroma(red.l, red.h, Gamut::Srgb) - red.c).abs() < 1e-3);
+    }
+
+    #[test]
+    fn p3_matrices_invert() {
+        for v in [[0.2, 0.5, 0.9], [1.0, 0.0, 0.0], [0.0, 1.0, 0.3]] {
+            let lab = Oklab::from_encoded(v, Gamut::DisplayP3);
+            let back = lab.to_encoded(Gamut::DisplayP3);
+            for i in 0..3 {
+                assert!((back[i] - v[i]).abs() < 1e-6, "{v:?} {back:?}");
+            }
+        }
     }
 }
