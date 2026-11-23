@@ -28,11 +28,13 @@ on the Pixel 10a. See PLAN.md for architecture and constraints.
 
 ## Phase 2 — Core (desktop-testable)
 **Goal:** the brain, independent of Android and UI.
-- [ ] Workspace layout: `core/`, `theme/`, `android/`, `ui/`, `app/`
-- [ ] App model + fuzzy search (ranked by match + launch frequency)
-- [ ] Config + persistence (TOML on device)
-- [ ] Theme engine: Omarchy-style palette/fonts; live reload
-- [ ] Unit tests run on desktop with `cargo test`
+- [x] Workspace layout: `core/`, `theme/`, `preview/` (+ `android/`, `ui/` when Phase 3 needs them)
+- [x] App model + fuzzy search (ranked by match + launch frequency) — `nucleo-matcher`
+- [x] T9 search: all-digit query matches keypad digits ("744" → Signal)
+- [ ] Numeric-keypad toggle on the search field (UI, Phase 4)
+- [x] Config + persistence (`config.toml` user-edited, `state.toml` usage; atomic writes)
+- [x] Theme engine: Omarchy `colors.toml` as-is, 8 bundled themes, user themes dir, live reload (fonts: later)
+- [x] Unit tests run on desktop with `cargo test`
 
 **Exit:** `cargo test` green; a desktop GPUI preview shows search over a fake app list.
 
@@ -67,6 +69,7 @@ on the Pixel 10a. See PLAN.md for architecture and constraints.
 **Exit:** switching theme recolors everything live; workspaces persist across reboots.
 
 ## Phase 6 — At a Glance + icon theming
+- [ ] Glance is a launcher-native component (not an Android AppWidget): removable via long-press → Remove, re-add from home edit menu, `glance = false` in config
 - [ ] Glance row: date, next calendar event (CalendarProvider), battery, alarm
 - [ ] Optional weather (open API, opt-in, no tracking) — GrapheneOS-friendly
 - [ ] Themed monochrome icons from adaptive icon layers, tinted by theme
@@ -74,7 +77,19 @@ on the Pixel 10a. See PLAN.md for architecture and constraints.
 
 **Exit:** glance updates without the launcher waking the device unnecessarily (check battery stats).
 
-## Phase 7 — Polish & release
+## Phase 7 — Feed: RSS reader on the −1 screen
+**Goal:** swipe right from home (left-most page, where Pixel shows Google Discover) opens your own RSS/Atom feed. No Google, no tracking.
+- [ ] `feed` crate (desktop-testable): subscriptions, parse with `feed-rs`, OPML import/export, dedupe, read/unread state, SQLite or TOML store
+- [ ] Fetch over HTTPS (`ureq`/`reqwest` + rustls); conditional GET (ETag/Last-Modified); per-feed backoff
+- [ ] Refresh on open + periodic when charging/unmetered (JobScheduler via Java shell); never wakes device otherwise
+- [ ] −1 page UI: card list (title, source, age, thumbnail), pull-to-refresh, mark read on scroll
+- [ ] Open article: in-app reader view (readability extraction) or hand off to Vanadium
+- [ ] Manage feeds: add by URL (auto-discover feed from a site URL), remove, folders
+- [ ] Removable like the glance: `feed = false` disables the −1 page
+
+**Exit:** a week of reading news from the −1 page instead of another app; battery stats show no meaningful drain.
+
+## Phase 8 — Polish & release
 - [ ] Settings screen
 - [ ] Accessibility (TalkBack labels, font scale)
 - [ ] Config export/import

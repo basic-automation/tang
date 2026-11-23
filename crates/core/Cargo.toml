@@ -1,0 +1,15 @@
+[package]
+name = "launcher-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Platform- and UI-independent launcher logic: app model, search, usage, config."
+
+[dependencies]
+nucleo-matcher = "0.3"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,12 @@
+[package]
+name = "preview"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Desktop GPUI preview of the launcher UI over fake apps (fast iteration without a phone)."
+
+[dependencies]
+launcher-core = { path = "../core" }
+launcher-theme = { path = "../theme" }
+gpui = { package = "gpui-pre", version = "=0.3.6" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.6", features = ["wayland", "x11"] }
