@@ -1,0 +1,33 @@
+# Config for `cargo run -p preview` — same schema as config.toml on the phone.
+theme = "tokyo-night"
+
+[search]
+t9 = true
+show_reason = true
+max_results = 12
+hidden = []
+
+[search.weights]      # 0 disables a source; a label match counts 1.0
+# alias = 0.95
+# activity_label = 0.9
+# shortcut = 0.8
+# tag = 0.8
+# role = 0.7
+# package = 0.6
+# url_host = 0.6
+# category = 0.5
+# profile = 0.5
+# installer = 0.4
+# mime_type = 0.35
+# description = 0.3
+# permission = 0.0
+
+[search.roles]        # replace the terms a role contributes
+# browser = ["browser", "web", "internet", "www"]
+
+[search.aliases]
+"org.mozilla.firefox" = ["ff"]
+
+[search.tags]
+"org.thoughtcrime.securesms" = ["family"]
+"im.molly.app" = ["family"]

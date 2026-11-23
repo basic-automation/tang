@@ -1,0 +1,255 @@
+//! JNI natives for `LauncherActivity` / `LauncherBridge`. Each one is wrapped
+//! in `catch_unwind` and never touches GPUI directly: it forwards to
+//! gpui-mobile's host commands or to [`crate::events`].
+
+use std::ffi::c_void;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use gpui_mobile::android::{host, jni as gjni};
+use jni::objects::{JFloatArray, JObject};
+
+use crate::events::{send, BridgeEvent};
+
+extern "Rust" {
+    /// Defined (`#[no_mangle]`) by the launcher crate: builds the UI on gpui-main.
+    fn launcher_ui_launch(cx: &mut gpui::App);
+}
+
+static CREATES: AtomicU32 = AtomicU32::new(0);
+
+fn guard(name: &str, f: impl FnOnce()) {
+    if catch_unwind(AssertUnwindSafe(f)).is_err() {
+        log::error!("native {name} panicked");
+    }
+}
+
+fn init_logging() {
+    android_logger::init_once(
+        android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("launcher"),
+    );
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeOnCreate(
+    env: *mut c_void,
+    _cls: *mut c_void,
+    activity: *mut c_void,
+) {
+    guard("onCreate", || {
+        init_logging();
+        let n = CREATES.fetch_add(1, Ordering::SeqCst);
+        log::info!("nativeOnCreate #{n} pid={}", std::process::id());
+        // `with_env` needs the JavaVM that `set_host_activity` records, so the
+        // first step must use the caller's own JNIEnv.
+        let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
+        let first = unowned.with_env(|env| -> Result<(), jni::errors::Error> {
+            let act = unsafe { JObject::from_raw(env, activity as jni::sys::jobject) };
+            let r = gjni::set_host_activity(env, &act);
+            std::mem::forget(act);
+            if let Err(e) = r {
+                log::error!("set_host_activity: {e}");
+            }
+            Ok(())
+        });
+        if let jni::Outcome::Err(e) = first.into_outcome() {
+            log::error!("nativeOnCreate env: {e}");
+        }
+        let r = gjni::with_env(|env| {
+            crate::refs::init_bridge_class(env)?;
+            if n == 0 {
+                crate::refs::self_test(env);
+            }
+            Ok(())
+        });
+        if let Err(e) = r {
+            log::error!("nativeOnCreate: {e}");
+        }
+        if n == 0 {
+            gjni::install_panic_hook();
+            host::set_transparent(true);
+            host::start(|cx| unsafe { launcher_ui_launch(cx) });
+        } else {
+            send(BridgeEvent::Recreated);
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeSurface(
+    env: *mut c_void,
+    _cls: *mut c_void,
+    surface: *mut c_void,
+    density: f32,
+) {
+    guard("surface", || {
+        // SAFETY: valid JNIEnv + Surface from the JVM for this call.
+        match unsafe { ndk::native_window::NativeWindow::from_surface(env as *mut _, surface as *mut _) } {
+            Some(w) => host::surface_created(w, density),
+            None => log::error!("nativeSurface: no ANativeWindow"),
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeSurfaceDestroyed(_env: *mut c_void, _cls: *mut c_void) {
+    guard("surfaceDestroyed", host::surface_destroyed)
+}
+
+/// `onDestroy`: release gpui-mobile's global ref to this Activity once unused.
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeDestroyed(
+    env: *mut c_void,
+    _cls: *mut c_void,
+    activity: *mut c_void,
+) {
+    guard("destroyed", || {
+        let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
+        let r = unowned.with_env(|env| -> Result<(), jni::errors::Error> {
+            let act = unsafe { JObject::from_raw(env, activity as jni::sys::jobject) };
+            let r = gjni::host_activity_destroyed(env, &act);
+            std::mem::forget(act);
+            if let Err(e) = r {
+                log::error!("host_activity_destroyed: {e}");
+            }
+            Ok(())
+        });
+        if let jni::Outcome::Err(e) = r.into_outcome() {
+            log::error!("nativeDestroyed env: {e}");
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeResumed(_env: *mut c_void, _cls: *mut c_void) {
+    guard("resumed", || {
+        host::resumed();
+        send(BridgeEvent::Resumed);
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativePaused(_env: *mut c_void, _cls: *mut c_void) {
+    guard("paused", || {
+        host::paused();
+        send(BridgeEvent::Paused);
+    })
+}
+
+/// `xy` is stride 3: pointer id, x, y (physical px).
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeMotion(
+    _env: *mut c_void,
+    _cls: *mut c_void,
+    action: i32,
+    index: i32,
+    xy: *mut c_void,
+) -> u8 {
+    let mut handled = true;
+    guard("motion", || {
+        let pts = gjni::with_env(|env| {
+            let arr = unsafe { JFloatArray::from_raw(env, xy as jni::sys::jfloatArray) };
+            let len = arr.len(env).map_err(|e| e.to_string())?;
+            let mut buf = vec![0f32; len];
+            arr.get_region(env, 0, &mut buf).map_err(|e| e.to_string())?;
+            std::mem::forget(arr);
+            Ok(buf)
+        });
+        if let Ok(buf) = pts {
+            let ptrs: Vec<host::Pointer> =
+                buf.chunks_exact(3).map(|c| host::Pointer { id: c[0] as i32, x: c[1], y: c[2] }).collect();
+            handled = host::motion_event(action as u32, index.max(0) as usize, &ptrs);
+        }
+    });
+    handled as u8
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeKey(
+    _env: *mut c_void,
+    _cls: *mut c_void,
+    code: i32,
+    action: i32,
+    meta: i32,
+) {
+    guard("key", || host::key(code, action, meta))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeIme(
+    _env: *mut c_void,
+    _cls: *mut c_void,
+    session: i64,
+    kind: i32,
+    text: *mut c_void,
+    start: i32,
+    end: i32,
+) {
+    guard("ime", || {
+        let text = gjni::with_env(|env| {
+            let o = unsafe { JObject::from_raw(env, text as jni::sys::jobject) };
+            let s = gjni::get_string(env, &o);
+            std::mem::forget(o);
+            Ok(s)
+        })
+        .unwrap_or_default();
+        host::ime_event(session as u64, kind, text, start.max(0) as usize, end.max(0) as usize);
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeInsets(
+    _env: *mut c_void,
+    _cls: *mut c_void,
+    top: i32,
+    bottom: i32,
+    left: i32,
+    right: i32,
+    ime: i32,
+) {
+    guard("insets", || {
+        let v = [top as f32, bottom as f32, left as f32, right as f32, ime as f32];
+        *crate::events::INSETS.lock().unwrap() = v;
+        send(BridgeEvent::Insets(v));
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeHome(_env: *mut c_void, _cls: *mut c_void) {
+    guard("home", || send(BridgeEvent::Home))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeBack(_env: *mut c_void, _cls: *mut c_void) {
+    guard("back", || send(BridgeEvent::Back))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeAppsChanged(_env: *mut c_void, _cls: *mut c_void) {
+    guard("appsChanged", || send(BridgeEvent::AppsChanged))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativePackageRemoved(
+    env: *mut c_void,
+    _cls: *mut c_void,
+    pkg: *mut c_void,
+    serial: i64,
+) {
+    guard("packageRemoved", || {
+        let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
+        let r = unowned.with_env(|env| -> Result<(), jni::errors::Error> {
+            let o = unsafe { JObject::from_raw(env, pkg as jni::sys::jobject) };
+            let s = gjni::get_string(env, &o);
+            std::mem::forget(o);
+            if !s.is_empty() {
+                crate::events::REMOVED.lock().unwrap().push((serial as u64, s));
+            }
+            Ok(())
+        });
+        if let jni::Outcome::Err(e) = r.into_outcome() {
+            log::error!("nativePackageRemoved env: {e}");
+        }
+        send(BridgeEvent::AppsChanged);
+    })
+}

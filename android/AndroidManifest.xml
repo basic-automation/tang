@@ -6,19 +6,38 @@
 
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="36" />
 
+    <!-- A home launcher must see every launchable app and, for search
+         metadata, which apps handle which intents/types/hosts. That is the
+         core function of the app, which is what QUERY_ALL_PACKAGES is for.
+         No network permission: nothing leaves the device. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <!-- debuggable: dev builds only (lets `adb shell run-as` read files/state.toml). -->
     <application
         android:label="Launcher"
         android:hasCode="true"
-        android:extractNativeLibs="false">
+        android:extractNativeLibs="false"
+        android:enableOnBackInvokedCallback="true"
+        android:debuggable="true">
         <activity
-            android:name="dev.gpui.mobile.GpuiInputActivity"
+            android:name=".LauncherActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:stateNotNeeded="true"
+            android:clearTaskOnLaunch="true"
+            android:excludeFromRecents="true"
             android:resumeWhilePausing="true"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode">
-            <meta-data android:name="android.app.lib_name" android:value="launcher" />
+            android:windowSoftInputMode="adjustNothing|stateAlwaysHidden"
+            android:theme="@android:style/Theme.DeviceDefault.Wallpaper.NoTitleBar"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|touchscreen|density|uiMode|fontScale|locale|layoutDirection|colorMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

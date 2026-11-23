@@ -1,0 +1,44 @@
+//! Java → Rust notifications. Natives only `try_send` on an unbounded
+//! channel (events are a few bytes; Home/Paused/Resumed must never be lost).
+//! The GPUI side drains and merges duplicates.
+
+use std::sync::LazyLock;
+
+use async_channel::{Receiver, Sender};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BridgeEvent {
+    AppsChanged,
+    Home,
+    Back,
+    Resumed,
+    Paused,
+    /// top, bottom, left, right, ime — physical px.
+    Insets([f32; 5]),
+    Recreated,
+}
+
+static CH: LazyLock<(Sender<BridgeEvent>, Receiver<BridgeEvent>)> = LazyLock::new(|| async_channel::unbounded());
+
+pub fn send(ev: BridgeEvent) {
+    if CH.0.try_send(ev).is_err() {
+        log::error!("events: channel closed, dropped {ev:?}");
+    }
+}
+
+pub fn receiver() -> Receiver<BridgeEvent> {
+    CH.1.clone()
+}
+
+/// Latest insets, also kept outside the channel so a late subscriber sees them.
+pub static INSETS: std::sync::Mutex<[f32; 5]> = std::sync::Mutex::new([0.0; 5]);
+
+/// Packages really uninstalled (`LauncherApps.Callback.onPackageRemoved`, which
+/// is not called for updates), as `(user serial, package)`. Usage history is
+/// pruned only for these — never because an app is briefly missing from a
+/// listing (locked private space, unmounted storage, disabled activity).
+pub static REMOVED: std::sync::Mutex<Vec<(u64, String)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn take_removed() -> Vec<(u64, String)> {
+    std::mem::take(&mut *REMOVED.lock().unwrap())
+}

@@ -2,12 +2,20 @@
 name = "launcher"
 version = "0.1.0"
 edition = "2021"
+publish = false
 
 [lib]
 crate-type = ["cdylib"]
 
-[dependencies]
+# Everything is Android-only; on the desktop this crate is empty.
+[target.'cfg(target_os = "android")'.dependencies]
+launcher-core = { path = "../core" }
+launcher-theme = { path = "../theme" }
+launcher-android-bridge = { path = "../android-bridge" }
+gpui = { package = "gpui-pre", version = "=0.3.6", default-features = false }
+gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "5fd54f4554263ae06753e90472c7f2e2ff5d7495", default-features = false }
+# gpui-mobile still links android-activity, whose glue references `android_main`.
 android-activity = { version = "0.6", features = ["native-activity"] }
-ndk = "0.9"
+image = { version = "0.25", default-features = false }
+smallvec = "1.6"
 log = "0.4"
-android_logger = "0.14"

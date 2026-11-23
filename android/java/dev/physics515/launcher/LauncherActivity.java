@@ -1,0 +1,352 @@
+package dev.physics515.launcher;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.PixelFormat;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.Selection;
+import android.text.TextWatcher;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.window.OnBackInvokedDispatcher;
+
+/**
+ * Home activity. A SurfaceView for GPUI (rendered on a process-lived Rust
+ * thread, see gpui-mobile host.rs), a hidden EditText proxy for the IME, and
+ * lifecycle/input forwarding. All logic lives in Rust.
+ */
+public class LauncherActivity extends Activity implements SurfaceHolder.Callback {
+    static { System.loadLibrary("launcher"); }
+
+    private InputProxy input;
+    private SurfaceView surface;
+    private FrameLayout root;
+    /** The live instance. A finishing older instance's surface callbacks must not
+     *  touch the one process-wide GPUI window that now belongs to the new one. */
+    private static LauncherActivity current;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(null);
+        Window w = getWindow();
+        w.setDecorFitsSystemWindows(false);
+        w.setStatusBarColor(0);
+        w.setNavigationBarColor(0);
+        w.setNavigationBarContrastEnforced(false);
+        w.setStatusBarContrastEnforced(false);
+
+        root = new FrameLayout(this);
+        surface = new SurfaceView(this);
+        surface.setZOrderOnTop(false);
+        surface.getHolder().setFormat(PixelFormat.TRANSLUCENT);
+        surface.getHolder().addCallback(this);
+        surface.setFocusable(true);
+        surface.setFocusableInTouchMode(true);
+        root.addView(surface, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets s = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+            nativeInsets(s.top, s.bottom, s.left, s.right, ime.bottom);
+            return insets;
+        });
+
+        LauncherBridge.attach(getApplicationContext());
+        current = this;
+        nativeOnCreate(this);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, LauncherActivity::nativeBack);
+        }
+    }
+
+    // ── surface ──
+    @Override public void surfaceCreated(SurfaceHolder h) {
+        if (current != this) return;
+        nativeSurface(h.getSurface(), getResources().getDisplayMetrics().density);
+    }
+    @Override public void surfaceChanged(SurfaceHolder h, int format, int width, int height) {
+        if (current != this) return;
+        nativeSurface(h.getSurface(), getResources().getDisplayMetrics().density);
+    }
+    @Override public void surfaceDestroyed(SurfaceHolder h) {
+        // A stale instance's surface was already replaced on the render thread.
+        if (current != this) return;
+        nativeSurfaceDestroyed();
+    }
+
+    // ── lifecycle ──
+    @Override protected void onResume() { super.onResume(); nativeResumed(); }
+    @Override protected void onPause() { nativePaused(); super.onPause(); }
+    @Override protected void onDestroy() {
+        nativeDestroyed(this);
+        super.onDestroy();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            imm.hideSoftInputFromWindow(root.getWindowToken(), 0);
+            if (input != null) input.clearFocus();
+            nativeHome();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() { nativeBack(); }
+
+    // ── input ──
+    @Override public boolean onTouchEvent(MotionEvent e) { return touch(e); }
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (touch(e)) return true;
+        return super.dispatchTouchEvent(e);
+    }
+    private boolean touch(MotionEvent e) {
+        int n = e.getPointerCount();
+        float[] xy = new float[n * 3];
+        for (int i = 0; i < n; i++) {
+            xy[3 * i] = e.getPointerId(i);
+            xy[3 * i + 1] = e.getX(i);
+            xy[3 * i + 2] = e.getY(i);
+        }
+        return nativeMotion(e.getActionMasked(), e.getActionIndex(), xy);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        int code = e.getKeyCode();
+        if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_HOME
+                || code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            return super.dispatchKeyEvent(e);
+        }
+        if (input != null && input.hasFocus()) return super.dispatchKeyEvent(e);
+        if (e.getAction() == KeyEvent.ACTION_DOWN || e.getAction() == KeyEvent.ACTION_UP) {
+            nativeKey(code, e.getAction(), e.getMetaState());
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    // ── IME bridge (names/signatures looked up by gpui-mobile jni.rs) ──
+    public void gpuiShowKeyboard(int keyboardType, long session) {
+        runOnUiThread(() -> {
+            if (input == null) {
+                input = new InputProxy();
+                input.setAlpha(0f);
+                input.setPadding(0, 0, 0, 0);
+                addContentView(input, new ViewGroup.LayoutParams(1, 1));
+            }
+            input.reset(session);
+            int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            switch (keyboardType) {
+                case 1: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
+                case 2: type = InputType.TYPE_CLASS_PHONE; break;
+                case 3: type = InputType.TYPE_CLASS_NUMBER; break;
+                case 4: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI; break;
+                case 5: type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL; break;
+            }
+            input.setInputType(type);
+            input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            input.requestFocus();
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            imm.restartInput(input);
+            imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+
+    public void gpuiHideKeyboard(long session) {
+        runOnUiThread(() -> {
+            if (input == null) return;
+            input.reset(session);
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
+            input.clearFocus();
+        });
+    }
+
+    public void gpuiResetComposition(long session) {
+        runOnUiThread(() -> {
+            if (input == null) return;
+            input.reset(session);
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).restartInput(input);
+        });
+    }
+
+    private final class InputProxy extends EditText {
+        private long session;
+        private int depth;
+        private boolean marked;
+
+        InputProxy() {
+            super(LauncherActivity.this);
+            addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                public void afterTextChanged(Editable text) {
+                    // Hardware keyboards edit the widget directly, outside its
+                    // InputConnection. IME mutations are batched by depth below.
+                    if (depth == 0) { depth++; endEdit(); }
+                }
+            });
+        }
+
+        @Override public boolean onKeyDown(int code, KeyEvent event) {
+            if (code == KeyEvent.KEYCODE_DEL && getText().length() == 0 && !marked) {
+                nativeIme(session, 3, "", 1, 0);
+                return true;
+            }
+            return super.onKeyDown(code, event);
+        }
+
+        void reset(long nextSession) {
+            depth++;
+            getText().clear();
+            marked = false;
+            session = nextSession;
+            depth = 0;
+        }
+
+        private void endEdit() {
+            if (--depth != 0) return;
+            Editable text = getText();
+            boolean composing = BaseInputConnection.getComposingSpanStart(text) >= 0;
+            if (composing || marked || text.length() > 0) {
+                nativeIme(session, composing ? 0 : 1, text.toString(),
+                        Math.max(0, Selection.getSelectionStart(text)),
+                        Math.max(0, Selection.getSelectionEnd(text)));
+                marked = composing;
+                if (!composing) {
+                    depth++;
+                    text.clear();
+                    depth--;
+                }
+            }
+        }
+
+        @Override public boolean onKeyPreIme(int code, KeyEvent event) {
+            if (code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                nativeIme(session, 4, "", 0, 0);
+            }
+            return super.onKeyPreIme(code, event);
+        }
+
+        @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+            InputConnection connection = super.onCreateInputConnection(info);
+            if (connection == null) return null;
+            final long connectionSession = session;
+            return new InputConnectionWrapper(connection, false) {
+                @Override public boolean beginBatchEdit() {
+                    if (connectionSession != session) return false;
+                    depth++;
+                    return super.beginBatchEdit();
+                }
+                @Override public boolean endBatchEdit() {
+                    if (connectionSession != session) return false;
+                    boolean result = super.endBatchEdit();
+                    if (depth > 0) endEdit();
+                    return result;
+                }
+                @Override public boolean setComposingText(CharSequence text, int cursor) {
+                    if (connectionSession != session) return false;
+                    depth++;
+                    try { return super.setComposingText(text, cursor); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean setComposingRegion(int start, int end) {
+                    if (connectionSession != session) return false;
+                    depth++;
+                    try { return super.setComposingRegion(start, end); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean finishComposingText() {
+                    if (connectionSession != session) return false;
+                    depth++;
+                    try { return super.finishComposingText(); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean commitText(CharSequence text, int cursor) {
+                    if (connectionSession != session) return false;
+                    depth++;
+                    try { return super.commitText(text, cursor); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean setSelection(int start, int end) {
+                    if (connectionSession != session) return false;
+                    depth++;
+                    try { return super.setSelection(start, end); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean deleteSurroundingText(int before, int after) {
+                    if (connectionSession != session) return false;
+                    if (getText().length() == 0 && !marked) {
+                        nativeIme(session, 2, "", before, after);
+                        return true;
+                    }
+                    depth++;
+                    try { return super.deleteSurroundingText(before, after); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
+                    if (connectionSession != session) return false;
+                    if (getText().length() == 0 && !marked) {
+                        nativeIme(session, 3, "", before, after);
+                        return true;
+                    }
+                    depth++;
+                    try { return super.deleteSurroundingTextInCodePoints(before, after); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean sendKeyEvent(KeyEvent event) {
+                    if (connectionSession != session) return false;
+                    if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) deleteSurroundingText(1, 0);
+                        return true;
+                    }
+                    if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) commitText("\n", 1);
+                        return true;
+                    }
+                    return super.sendKeyEvent(event);
+                }
+                @Override public boolean performEditorAction(int action) {
+                    if (connectionSession != session) return false;
+                    if (action == EditorInfo.IME_ACTION_DONE) {
+                        finishComposingText();
+                        nativeIme(session, 4, "", 0, 0);
+                        return true;
+                    }
+                    return commitText("\n", 1);
+                }
+            };
+        }
+    }
+
+
+    // ── natives (crates/android-bridge/src/entry.rs) ──
+    private static native void nativeOnCreate(Activity self);
+    private static native void nativeSurface(Object surface, float density);
+    private static native void nativeSurfaceDestroyed();
+    private static native void nativeDestroyed(Activity self);
+    private static native void nativeResumed();
+    private static native void nativePaused();
+    private static native boolean nativeMotion(int action, int index, float[] xy);
+    private static native void nativeKey(int code, int action, int meta);
+    private static native void nativeIme(long session, int kind, String text, int start, int end);
+    private static native void nativeInsets(int top, int bottom, int left, int right, int ime);
+    private static native void nativeHome();
+    private static native void nativeBack();
+}

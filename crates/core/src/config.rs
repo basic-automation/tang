@@ -8,7 +8,9 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{AppId, Usage};
+use std::collections::BTreeMap;
+
+use crate::{App, AppId, Role, Source, Usage};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -39,6 +41,109 @@ pub struct Config {
     /// Dock apps, left to right.
     pub dock: Vec<AppId>,
     pub workspaces: Vec<Workspace>,
+    pub search: SearchConfig,
+}
+
+/// `[search]` in config.toml. Everything optional; defaults are sensible.
+///
+/// ```toml
+/// [search]
+/// t9 = true
+/// show_reason = true          # "Firefox · browser"
+/// max_results = 12
+/// hidden = ["com.example.bloat"]
+///
+/// [search.weights]            # 0 disables a source; label match = 1.0
+/// permission = 0.3
+/// description = 0
+///
+/// [search.roles]              # replace the terms a role contributes
+/// browser = ["browser", "web", "internet", "www"]
+///
+/// [search.aliases]            # by package or package/activity
+/// "org.mozilla.firefox" = ["ff"]
+///
+/// [search.tags]
+/// "org.thoughtcrime.securesms" = ["family", "work"]
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchConfig {
+    /// Treat all-digit queries (2–9) as T9 keypad input.
+    pub t9: bool,
+    /// Show why a result matched when it wasn't the label.
+    pub show_reason: bool,
+    /// Show a matched app-shortcut label as the reason. Shortcut labels can be
+    /// personal (account, contact), so this can be turned off on its own.
+    pub shortcut_reason: bool,
+    pub max_results: usize,
+    /// AppIds or packages never shown in search.
+    pub hidden: Vec<String>,
+    /// Per-source weight overrides (see [`Source::default_weight`]).
+    pub weights: BTreeMap<Source, f64>,
+    /// Per-role keyword overrides (see [`Role::default_keywords`]).
+    pub roles: BTreeMap<Role, Vec<String>>,
+    pub aliases: BTreeMap<String, Vec<String>>,
+    pub tags: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for SearchConfig {
+    fn default() -> Self {
+        Self {
+            t9: true,
+            show_reason: true,
+            shortcut_reason: true,
+            max_results: 12,
+            hidden: vec![],
+            weights: BTreeMap::new(),
+            roles: BTreeMap::new(),
+            aliases: BTreeMap::new(),
+            tags: BTreeMap::new(),
+        }
+    }
+}
+
+fn by_id_or_package<'a>(map: &'a BTreeMap<String, Vec<String>>, id: &AppId) -> impl Iterator<Item = &'a String> {
+    [map.get(&id.0), map.get(id.package())].into_iter().flatten().flatten()
+}
+
+impl SearchConfig {
+    /// Whether a matched keyword may be shown next to the label.
+    pub fn shows_reason(&self, k: &crate::Keyword) -> bool {
+        self.show_reason && (self.shortcut_reason || k.source != Source::Shortcut)
+    }
+
+    pub fn weight(&self, source: Source) -> f64 {
+        self.weights.get(&source).copied().unwrap_or_else(|| source.default_weight()).max(0.0)
+    }
+
+    pub fn role_keywords(&self, role: Role) -> Vec<String> {
+        match self.roles.get(&role) {
+            Some(v) => v.clone(),
+            None => role.default_keywords().iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    pub fn aliases_for(&self, id: &AppId) -> impl Iterator<Item = &String> {
+        by_id_or_package(&self.aliases, id)
+    }
+
+    pub fn tags_for(&self, id: &AppId) -> impl Iterator<Item = &String> {
+        by_id_or_package(&self.tags, id)
+    }
+
+    pub fn is_hidden(&self, id: &AppId) -> bool {
+        self.hidden.iter().any(|h| *h == id.0 || h == id.package())
+    }
+
+    /// Attach config-driven keywords (aliases, tags) to an app. Platform
+    /// code calls this after adding platform-derived keywords.
+    pub fn decorate(&self, app: &mut App) {
+        let aliases: Vec<String> = self.aliases_for(&app.id).cloned().collect();
+        let tags: Vec<String> = self.tags_for(&app.id).cloned().collect();
+        app.add(Source::Alias, aliases);
+        app.add(Source::Tag, tags);
+    }
 }
 
 impl Default for Config {
@@ -48,6 +153,7 @@ impl Default for Config {
             search_on_home: false,
             dock: vec![],
             workspaces: vec![Workspace { name: "main".into(), apps: vec![] }],
+            search: SearchConfig::default(),
         }
     }
 }
@@ -74,10 +180,24 @@ pub fn save<T: Serialize>(path: &Path, value: &T) -> Result<(), Error> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("toml.tmp");
-    fs::write(&tmp, toml::to_string_pretty(value)?)?;
-    fs::rename(tmp, path)?;
-    Ok(())
+    let tmp = unique_tmp(path);
+    let r = fs::write(&tmp, toml::to_string_pretty(value)?).and_then(|_| fs::rename(&tmp, path));
+    if r.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(r?)
+}
+
+/// `<path>.<pid>.<n>.tmp`: concurrent writers never share a temp file, so one
+/// cannot truncate or rename away another's. (Ordering between snapshots is
+/// the caller's job; see the launcher's serial writer.)
+pub fn unique_tmp(path: &Path) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let mut name = path.file_name().map(|s| s.to_os_string()).unwrap_or_default();
+    name.push(format!(".{}.{n}.tmp", std::process::id()));
+    path.with_file_name(name)
 }
 
 impl Config {
@@ -136,6 +256,50 @@ mod tests {
         let p = dir.path().join("config.toml");
         fs::write(&p, "theme = [").unwrap();
         assert!(matches!(Config::load(&p), Err(Error::Parse { .. })));
+    }
+
+    #[test]
+    fn aliases_match_by_id_or_package() {
+        let mut c = SearchConfig::default();
+        c.aliases.insert("org.mozilla.firefox".into(), vec!["ff".into()]);
+        c.aliases.insert("org.mozilla.firefox/Main".into(), vec!["web".into()]);
+        let got: Vec<&String> = c.aliases_for(&"org.mozilla.firefox/Main".into()).collect();
+        assert_eq!(got, vec!["web", "ff"]);
+    }
+
+    #[test]
+    fn search_section_parses_from_toml() {
+        let c: Config = toml::from_str(
+            r#"
+            [search]
+            t9 = false
+            hidden = ["com.bloat"]
+            [search.weights]
+            permission = 0.3
+            description = 0
+            [search.roles]
+            browser = ["www"]
+            [search.tags]
+            "org.signal" = ["family"]
+            "#,
+        )
+        .unwrap();
+        let s = &c.search;
+        assert!(!s.t9);
+        assert_eq!(s.weight(Source::Permission), 0.3);
+        assert_eq!(s.weight(Source::Description), 0.0);
+        assert_eq!(s.weight(Source::Role), Source::Role.default_weight());
+        assert_eq!(s.role_keywords(Role::Browser), vec!["www"]);
+        assert_eq!(s.role_keywords(Role::Camera), Role::Camera.default_keywords());
+        assert!(s.is_hidden(&"com.bloat/Main".into()));
+        let mut app = App::new("org.signal/Main", "Signal");
+        s.decorate(&mut app);
+        assert_eq!(app.keywords_from(Source::Tag).collect::<Vec<_>>(), vec!["family"]);
+    }
+
+    #[test]
+    fn unknown_source_name_is_a_parse_error() {
+        assert!(toml::from_str::<Config>("[search.weights]\nnonsense = 1").is_err());
     }
 
     #[test]

@@ -1,0 +1,486 @@
+package dev.physics515.launcher;
+
+import android.app.AlarmManager;
+import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.InstallSourceInfo;
+import android.content.pm.LauncherActivityInfo;
+import android.content.pm.LauncherApps;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.verify.domain.DomainVerificationManager;
+import android.content.pm.verify.domain.DomainVerificationUserState;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Process;
+import android.os.UserHandle;
+import android.os.UserManager;
+import android.provider.AlarmClock;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.util.Log;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+
+/**
+ * Thin, static data/actions bridge for the Rust launcher. Holds only the
+ * Application context. Every method is called from Rust over JNI; keep the
+ * signatures in sync with crates/android-bridge (self_test checks them).
+ */
+public final class LauncherBridge {
+    private static final String TAG = "launcher";
+    private static Context ctx;
+    private static LauncherApps la;
+    private static UserManager um;
+    private static PackageManager pm;
+    private static Handler handler;
+
+    private LauncherBridge() {}
+
+    static native void nativeAppsChanged();
+    static native void nativePackageRemoved(String pkg, long serial);
+
+    public static synchronized void attach(Context context) {
+        if (ctx != null) return;
+        ctx = context.getApplicationContext();
+        la = ctx.getSystemService(LauncherApps.class);
+        um = ctx.getSystemService(UserManager.class);
+        pm = ctx.getPackageManager();
+        HandlerThread t = new HandlerThread("launcher-bridge");
+        t.start();
+        handler = new Handler(t.getLooper());
+        la.registerCallback(new LauncherApps.Callback() {
+            // Only real uninstalls arrive here (updates are onPackageChanged).
+            @Override public void onPackageRemoved(String p, UserHandle u) { nativePackageRemoved(p, um.getSerialNumberForUser(u)); }
+            @Override public void onPackageAdded(String p, UserHandle u) { nativeAppsChanged(); }
+            @Override public void onPackageChanged(String p, UserHandle u) { nativeAppsChanged(); }
+            @Override public void onPackagesAvailable(String[] p, UserHandle u, boolean r) { nativeAppsChanged(); }
+            @Override public void onPackagesUnavailable(String[] p, UserHandle u, boolean r) { nativeAppsChanged(); }
+            @Override public void onPackagesSuspended(String[] p, UserHandle u) { nativeAppsChanged(); }
+            @Override public void onPackagesUnsuspended(String[] p, UserHandle u) { nativeAppsChanged(); }
+            @Override public void onShortcutsChanged(String p, List<ShortcutInfo> s, UserHandle u) { nativeAppsChanged(); }
+        }, handler);
+        IntentFilter f = new IntentFilter();
+        f.addAction(Intent.ACTION_MANAGED_PROFILE_AVAILABLE);
+        f.addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE);
+        f.addAction(Intent.ACTION_MANAGED_PROFILE_UNLOCKED);
+        f.addAction(Intent.ACTION_MANAGED_PROFILE_ADDED);
+        f.addAction(Intent.ACTION_MANAGED_PROFILE_REMOVED);
+        f.addAction(Intent.ACTION_PROFILE_AVAILABLE);
+        f.addAction(Intent.ACTION_PROFILE_UNAVAILABLE);
+        ctx.registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) { nativeAppsChanged(); }
+        }, f, null, handler, Context.RECEIVER_NOT_EXPORTED);
+    }
+
+    private static UserHandle user(long serial) {
+        return um.getUserForSerialNumber(serial);
+    }
+
+    // ── app list ────────────────────────────────────────────────────────────
+
+    /** Bits of the flags column. */
+    static final int WORK = 1, QUIET = 2, SYSTEM = 4, PRIVATE = 8;
+    static final int STRIDE = 7;
+
+    /** Flat stride-7 (joined by U+001F): serial, pkg, cls, label, flags, lastUpdateTime, appLabel. */
+    public static String listApps() {
+        ArrayList<String> out = new ArrayList<>();
+        UserHandle me = Process.myUserHandle();
+        for (UserHandle u : la.getProfiles()) {
+            long serial = um.getSerialNumberForUser(u);
+            int uf = 0;
+            if (!u.equals(me)) {
+                if (isPrivate(u)) uf |= PRIVATE; else uf |= WORK;
+            }
+            if (um.isQuietModeEnabled(u)) uf |= QUIET;
+            for (LauncherActivityInfo a : la.getActivityList(null, u)) {
+                ApplicationInfo ai = a.getApplicationInfo();
+                int fl = uf | ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0 ? SYSTEM : 0);
+                ComponentName cn = a.getComponentName();
+                String appLabel = "";
+                try { appLabel = String.valueOf(ai.loadLabel(pm)); } catch (Exception e) { }
+                out.add(Long.toString(serial));
+                out.add(cn.getPackageName());
+                out.add(cn.getClassName());
+                out.add(String.valueOf(a.getLabel()));
+                out.add(Integer.toString(fl));
+                out.add(Long.toString(lastUpdate(cn.getPackageName())));
+                out.add(appLabel);
+            }
+        }
+        return join(out);
+    }
+
+    /** Fields joined by U+001F: one JNI string instead of thousands of local refs. */
+    private static String join(List<String> fields) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < fields.size(); i++) {
+            if (i > 0) sb.append('\u001f');
+            String f = fields.get(i);
+            sb.append(f == null ? "" : f.replace('\u001f', ' '));
+        }
+        return sb.toString();
+    }
+
+    private static boolean isPrivate(UserHandle u) {
+        if (Build.VERSION.SDK_INT < 35) return false;
+        try {
+            return "android.os.usertype.profile.PRIVATE".equals(la.getLauncherUserInfo(u).getUserType());
+        } catch (Throwable t) { return false; }
+    }
+
+    private static long lastUpdate(String pkg) {
+        try { return pm.getPackageInfo(pkg, 0).lastUpdateTime; } catch (Exception e) { return 0; }
+    }
+
+    // ── metadata (batched: one query per role / type for the whole device) ─
+
+    private static final class Meta {
+        final ArrayList<String> out = new ArrayList<>();
+        /** Package-level row from a current-user intent query (serial left empty). */
+        void add(String pkg, String source, String word) { add(null, pkg, source, word); }
+        /** Row for one profile's copy of `pkg`. */
+        void add(Long serial, String pkg, String source, String word) {
+            if (pkg == null || word == null || word.isEmpty()) return;
+            out.add(serial == null ? "" : serial.toString()); out.add(pkg); out.add(source); out.add(word);
+        }
+    }
+
+    private static void activities(Meta m, String source, String word, Intent i) {
+        try {
+            HashSet<String> seen = new HashSet<>();
+            for (ResolveInfo r : pm.queryIntentActivities(i, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL))) {
+                String p = r.activityInfo.packageName;
+                if (seen.add(p)) m.add(p, source, word);
+            }
+        } catch (Exception e) { Log.w(TAG, "query " + word + ": " + e); }
+    }
+
+    private static void services(Meta m, String source, String word, Intent i) {
+        try {
+            HashSet<String> seen = new HashSet<>();
+            for (ResolveInfo r : pm.queryIntentServices(i, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL))) {
+                String p = r.serviceInfo.packageName;
+                if (seen.add(p)) m.add(p, source, word);
+            }
+        } catch (Exception e) { Log.w(TAG, "query " + word + ": " + e); }
+    }
+
+    private static Intent main(String category) {
+        return new Intent(Intent.ACTION_MAIN).addCategory(category);
+    }
+
+    private static Intent view(String uri) {
+        return new Intent(Intent.ACTION_VIEW, Uri.parse(uri));
+    }
+
+    private static Intent viewType(String action, String type) {
+        Intent i = new Intent(action);
+        if (Intent.ACTION_VIEW.equals(action)) i.setDataAndType(Uri.parse("content://x/y"), type);
+        else i.setType(type);
+        return i;
+    }
+
+    /**
+     * Flat stride-4 (joined by U+001F): serial, package, source, keyword. Roles are emitted as
+     * role names (Rust maps them through config); everything else is the literal keyword.
+     *
+     * serial empty = package-level: intent-filter roles and MIME types. PackageManager
+     * intent queries only see the launcher's own user and there is no cross-user
+     * equivalent for a launcher, so these come from the personal copy and Rust applies
+     * them to other profiles' copies only when the personal profile has the package too.
+     * Every other row carries the serial of the profile it was read from.
+     */
+    public static String metadata() {
+        Meta m = new Meta();
+        String R = "role";
+        // Roles via intent filters.
+        Intent web = view("https://example.com").addCategory(Intent.CATEGORY_BROWSABLE);
+        activities(m, R, "browser", web);
+        activities(m, R, "browser", main(Intent.CATEGORY_APP_BROWSER));
+        activities(m, R, "email", new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")));
+        activities(m, R, "email", main(Intent.CATEGORY_APP_EMAIL));
+        activities(m, R, "phone", new Intent(Intent.ACTION_DIAL));
+        activities(m, R, "camera", new Intent(MediaStore.ACTION_IMAGE_CAPTURE));
+        activities(m, R, "camera", new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA));
+        activities(m, R, "messaging", new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")));
+        activities(m, R, "messaging", main(Intent.CATEGORY_APP_MESSAGING));
+        activities(m, R, "maps", view("geo:0,0?q=x"));
+        activities(m, R, "maps", main(Intent.CATEGORY_APP_MAPS));
+        activities(m, R, "calendar", main(Intent.CATEGORY_APP_CALENDAR));
+        activities(m, R, "contacts", main(Intent.CATEGORY_APP_CONTACTS));
+        activities(m, R, "gallery", main(Intent.CATEGORY_APP_GALLERY));
+        activities(m, R, "music", main(Intent.CATEGORY_APP_MUSIC));
+        activities(m, R, "calculator", main(Intent.CATEGORY_APP_CALCULATOR));
+        activities(m, R, "files", main(Intent.CATEGORY_APP_FILES));
+        activities(m, R, "weather", main(Intent.CATEGORY_APP_WEATHER));
+        activities(m, R, "market", main(Intent.CATEGORY_APP_MARKET));
+        activities(m, R, "fitness", main(Intent.CATEGORY_APP_FITNESS));
+        activities(m, R, "clock", new Intent(AlarmClock.ACTION_SET_ALARM));
+        activities(m, R, "clock", new Intent(AlarmClock.ACTION_SHOW_ALARMS));
+        if (Build.VERSION.SDK_INT >= 34) activities(m, R, "notes", new Intent(Intent.ACTION_CREATE_NOTE));
+        activities(m, R, "video", viewType(Intent.ACTION_VIEW, "video/*"));
+        activities(m, R, "reader", viewType(Intent.ACTION_VIEW, "application/pdf"));
+        activities(m, R, "reader", viewType(Intent.ACTION_VIEW, "application/epub+zip"));
+        activities(m, R, "podcasts", viewType(Intent.ACTION_VIEW, "application/rss+xml"));
+        activities(m, R, "launcher", main(Intent.CATEGORY_HOME));
+        services(m, R, "vpn", new Intent("android.net.VpnService"));
+        services(m, R, "keyboard", new Intent("android.view.InputMethod"));
+        services(m, R, "wallet", new Intent("android.nfc.cardemulation.action.HOST_APDU_SERVICE"));
+
+        // MIME types they open (VIEW) or receive (SEND).
+        String[][] types = {
+            {"application/pdf", "pdf"}, {"image/*", "image"}, {"video/*", "video"},
+            {"audio/*", "audio"}, {"text/plain", "text"}, {"application/epub+zip", "epub"},
+            {"application/zip", "zip"}, {"text/calendar", "calendar"}, {"text/x-vcard", "contact"},
+        };
+        for (String[] t : types) {
+            activities(m, "mime_type", t[1], viewType(Intent.ACTION_VIEW, t[0]));
+            activities(m, "mime_type", t[1], viewType(Intent.ACTION_SEND, t[0]));
+        }
+
+        // Per-package facts, per profile, for every package with a launcher activity
+        // (rebuilt on every call so new installs and other profiles are covered).
+        DomainVerificationManager dvm = ctx.getSystemService(DomainVerificationManager.class);
+        UserHandle me = Process.myUserHandle();
+        for (UserHandle u : la.getProfiles()) {
+            long serial = um.getSerialNumberForUser(u);
+            boolean mine = u.equals(me);
+            HashSet<String> pkgs = new HashSet<>();
+            try {
+                for (LauncherActivityInfo a : la.getActivityList(null, u)) pkgs.add(a.getComponentName().getPackageName());
+            } catch (Exception e) { Log.w(TAG, "activities " + serial + ": " + e); }
+            for (String pkg : pkgs) {
+                // Cross-user: category, description, system flag.
+                ApplicationInfo ai = null;
+                try { ai = la.getApplicationInfo(pkg, 0, u); } catch (Exception e) { }
+                if (ai != null) {
+                    String cat = category(ai.category);
+                    if (cat != null) {
+                        m.add(serial, pkg, "category", cat);
+                        String role = categoryRole(ai.category);
+                        if (role != null) m.add(serial, pkg, R, role);
+                    }
+                    try {
+                        CharSequence d = ai.loadDescription(pm);
+                        if (d != null) m.add(serial, pkg, "description", d.toString());
+                    } catch (Exception e) { }
+                }
+                // Installer, permissions and verified hosts have no cross-user API
+                // for a launcher; read them for the personal profile only.
+                if (!mine) {
+                    if (ai != null && (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) m.add(serial, pkg, "installer", "system");
+                    continue;
+                }
+                try {
+                    PackageInfo p = pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS));
+                    if (p.requestedPermissions != null) {
+                        for (String perm : p.requestedPermissions) m.add(serial, pkg, "permission", permission(perm));
+                    }
+                } catch (Exception e) { }
+                try {
+                    InstallSourceInfo src = pm.getInstallSourceInfo(pkg);
+                    String inst = src.getInstallingPackageName();
+                    if (ai != null && (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0 && inst == null) inst = "system";
+                    m.add(serial, pkg, "installer", installer(inst));
+                } catch (Exception e) { }
+                if (dvm != null) {
+                    try {
+                        DomainVerificationUserState st = dvm.getDomainVerificationUserState(pkg);
+                        if (st != null) for (String host : st.getHostToStateMap().keySet()) m.add(serial, pkg, "url_host", host);
+                    } catch (Exception e) { }
+                }
+            }
+        }
+
+        // Shortcuts (only for the default launcher).
+        try {
+            if (la.hasShortcutHostPermission()) {
+                LauncherApps.ShortcutQuery q = new LauncherApps.ShortcutQuery();
+                q.setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+                        | LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC
+                        | LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED);
+                for (UserHandle u : la.getProfiles()) {
+                    long serial = um.getSerialNumberForUser(u);
+                    List<ShortcutInfo> list = null;
+                    try { list = la.getShortcuts(q, u); } catch (Exception e) { }
+                    if (list == null) continue;
+                    for (ShortcutInfo s : list) {
+                        shortcut(m, serial, s.getPackage(), s.getShortLabel());
+                        shortcut(m, serial, s.getPackage(), s.getLongLabel());
+                    }
+                }
+            } else {
+                Log.i(TAG, "shortcuts: no host permission (not default home)");
+            }
+        } catch (Exception e) { Log.w(TAG, "shortcuts: " + e); }
+        return join(m.out);
+    }
+
+    /** Shortcut labels are often personal (account emails, contact names, phone
+     *  numbers). Skip ones that look like an address or number; Rust filters the
+     *  same way and `search.shortcut_reason` hides the rest from the reason text. */
+    private static void shortcut(Meta m, long serial, String pkg, CharSequence label) {
+        if (label == null) return;
+        String l = label.toString();
+        if (looksPersonal(l)) return;
+        m.add(serial, pkg, "shortcut", l);
+    }
+
+    static boolean looksPersonal(String l) {
+        if (l.indexOf('@') >= 0) return true;
+        int digits = 0;
+        for (int i = 0; i < l.length(); i++) if (Character.isDigit(l.charAt(i))) digits++;
+        return digits >= 5;
+    }
+
+    private static String category(int c) {
+        switch (c) {
+            case ApplicationInfo.CATEGORY_GAME: return "game";
+            case ApplicationInfo.CATEGORY_AUDIO: return "audio";
+            case ApplicationInfo.CATEGORY_VIDEO: return "video";
+            case ApplicationInfo.CATEGORY_IMAGE: return "image";
+            case ApplicationInfo.CATEGORY_SOCIAL: return "social";
+            case ApplicationInfo.CATEGORY_NEWS: return "news";
+            case ApplicationInfo.CATEGORY_MAPS: return "maps";
+            case ApplicationInfo.CATEGORY_PRODUCTIVITY: return "productivity";
+            case ApplicationInfo.CATEGORY_ACCESSIBILITY: return "accessibility";
+            default: return null;
+        }
+    }
+
+    private static String categoryRole(int c) {
+        switch (c) {
+            case ApplicationInfo.CATEGORY_GAME: return "game";
+            case ApplicationInfo.CATEGORY_VIDEO: return "video";
+            case ApplicationInfo.CATEGORY_NEWS: return "news";
+            case ApplicationInfo.CATEGORY_SOCIAL: return "social";
+            case ApplicationInfo.CATEGORY_PRODUCTIVITY: return "productivity";
+            case ApplicationInfo.CATEGORY_MAPS: return "maps";
+            default: return null;
+        }
+    }
+
+    private static String permission(String p) {
+        if (p == null) return null;
+        switch (p) {
+            case "android.permission.CAMERA": return "camera";
+            case "android.permission.RECORD_AUDIO": return "microphone";
+            case "android.permission.ACCESS_FINE_LOCATION":
+            case "android.permission.ACCESS_COARSE_LOCATION": return "location";
+            case "android.permission.BODY_SENSORS": return "sensors";
+            case "android.permission.READ_CONTACTS": return "contacts";
+            case "android.permission.READ_CALENDAR": return "calendar";
+            case "android.permission.READ_SMS":
+            case "android.permission.SEND_SMS": return "sms";
+            case "android.permission.CALL_PHONE": return "calls";
+            case "android.permission.BLUETOOTH_CONNECT": return "bluetooth";
+            case "android.permission.NFC": return "nfc";
+            case "android.permission.READ_MEDIA_IMAGES": return "photos";
+            case "android.permission.ACTIVITY_RECOGNITION": return "activity";
+            default: return null;
+        }
+    }
+
+    private static String installer(String p) {
+        if (p == null) return "sideloaded";
+        switch (p) {
+            case "org.fdroid.fdroid": case "org.fdroid.basic": return "fdroid";
+            case "app.accrescent.client": return "accrescent";
+            case "com.aurora.store": return "aurora";
+            case "com.android.vending": return "play store";
+            case "app.grapheneos.apps": return "grapheneos apps";
+            case "dev.imranr.obtainium": return "obtainium";
+            case "com.google.android.packageinstaller":
+            case "com.android.packageinstaller":
+            case "com.android.shell": return "sideloaded";
+            case "system": return "system";
+            default: return p;
+        }
+    }
+
+    // ── icons ───────────────────────────────────────────────────────────────
+
+    /** Draw the badged icon into `out` as px*px RGBA (premultiplied). */
+    public static boolean iconInto(long serial, String pkg, String cls, int px, ByteBuffer out) {
+        try {
+            UserHandle u = user(serial);
+            if (u == null) return false;
+            LauncherActivityInfo a = la.resolveActivity(new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(pkg, cls)), u);
+            if (a == null) return false;
+            Drawable d = a.getBadgedIcon(ctx.getResources().getDisplayMetrics().densityDpi);
+            if (d == null) return false;
+            Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(b);
+            d.setBounds(0, 0, px, px);
+            d.draw(c);
+            out.rewind();
+            b.copyPixelsToBuffer(out);
+            b.recycle();
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "icon " + pkg + ": " + e);
+            return false;
+        }
+    }
+
+    // ── actions ─────────────────────────────────────────────────────────────
+
+    public static boolean launch(long serial, String pkg, String cls, int l, int t, int r, int b) {
+        try {
+            UserHandle u = user(serial);
+            if (u == null) return false;
+            la.startMainActivity(new ComponentName(pkg, cls), u, new Rect(l, t, r, b), null);
+            return true;
+        } catch (SecurityException | ActivityNotFoundException | IllegalStateException e) {
+            Log.w(TAG, "launch " + pkg + ": " + e);
+            return false;
+        }
+    }
+
+    public static void appInfo(long serial, String pkg, String cls) {
+        try {
+            UserHandle u = user(serial);
+            la.startAppDetailsActivity(new ComponentName(pkg, cls), u, null, null);
+        } catch (Exception e) { Log.w(TAG, "appInfo " + pkg + ": " + e); }
+    }
+
+    public static void uninstall(long serial, String pkg, String cls) {
+        if (serial != um.getSerialNumberForUser(Process.myUserHandle())) {
+            appInfo(serial, pkg, cls);
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+        } catch (Exception e) { Log.w(TAG, "uninstall " + pkg + ": " + e); }
+    }
+
+    public static String filesDir() { return ctx.getFilesDir().getAbsolutePath(); }
+    public static String cacheDir() { return ctx.getCacheDir().getAbsolutePath(); }
+    public static int densityDpi() { return ctx.getResources().getDisplayMetrics().densityDpi; }
+    public static long mySerial() { return um.getSerialNumberForUser(Process.myUserHandle()); }
+
+    /** Last resort if a native relaunch guard trips: let HOME restart us. */
+    public static void killProcess() { Process.killProcess(Process.myPid()); }
+}
