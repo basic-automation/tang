@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 BT="$ANDROID_HOME/build-tools/36.0.0"
 PLATFORM="$ANDROID_HOME/platforms/android-36/android.jar"
 PKG=dev.physics515.launcher
+CRATE="${CRATE:-launcher}"
 INSTALL=1; PROFILE=release
 for a in "$@"; do
   case $a in --no-install) INSTALL=0 ;; --debug) PROFILE=debug ;; esac
@@ -20,8 +21,8 @@ OUT="$CARGO_TARGET_DIR/apk"
 rm -rf "$OUT" && mkdir -p "$OUT/lib/arm64-v8a"
 
 flag=(); [[ $PROFILE == release ]] && flag=(--release)
-cargo ndk -t arm64-v8a -P 31 build "${flag[@]}" -p launcher
-cp "$CARGO_TARGET_DIR/aarch64-linux-android/$PROFILE/liblauncher.so" "$OUT/lib/arm64-v8a/"
+cargo ndk -t arm64-v8a -P 31 build "${flag[@]}" -p "$CRATE"
+cp "$CARGO_TARGET_DIR/aarch64-linux-android/$PROFILE/lib$CRATE.so" "$OUT/lib/arm64-v8a/liblauncher.so"
 
 "$BT/aapt2" link -o "$OUT/unaligned.apk" --manifest android/AndroidManifest.xml -I "$PLATFORM"
 (cd "$OUT" && zip -q -0 unaligned.apk lib/arm64-v8a/liblauncher.so)
@@ -39,6 +40,9 @@ echo "APK: $OUT/launcher.apk"
 
 if [[ $INSTALL == 1 ]]; then
   adb install -r "$OUT/launcher.apk"
+  # SystemUI relaunches an updated app in-process; gpui-mobile cannot survive a
+  # second android_main in one process, so start from a clean process.
+  sleep 1; adb shell am force-stop "$PKG"
   adb shell am start -n "$PKG/android.app.NativeActivity"
   echo "Logs: adb logcat -s launcher"
 fi

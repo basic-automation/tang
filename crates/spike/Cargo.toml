@@ -1,0 +1,20 @@
+[package]
+name = "spike"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Phase 1 go/no-go: can GPUI (via gpui-mobile) carry this launcher?
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.6", default-features = false }
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Pinned: crates.io 0.1.0 is a name placeholder; the real platform lives in git.
+gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "5fd54f4554263ae06753e90472c7f2e2ff5d7495", default-features = false }
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.15"
