@@ -25,7 +25,12 @@ cargo ndk -t arm64-v8a -P 31 build "${flag[@]}" -p "$CRATE"
 cp "$CARGO_TARGET_DIR/aarch64-linux-android/$PROFILE/lib$CRATE.so" "$OUT/lib/arm64-v8a/liblauncher.so"
 
 "$BT/aapt2" link -o "$OUT/unaligned.apk" --manifest android/AndroidManifest.xml -I "$PLATFORM"
-(cd "$OUT" && zip -q -0 unaligned.apk lib/arm64-v8a/liblauncher.so)
+# Java shell (IME bridge etc.) -> classes.dex
+mkdir -p "$OUT/classes" "$OUT/dex"
+javac --release 11 -nowarn -cp "$PLATFORM" -d "$OUT/classes" $(find android/java -name '*.java')
+"$BT/d8" --min-api 31 --lib "$PLATFORM" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
+cp "$OUT/dex/classes.dex" "$OUT/"
+(cd "$OUT" && zip -q -0 unaligned.apk lib/arm64-v8a/liblauncher.so && zip -q unaligned.apk classes.dex)
 "$BT/zipalign" -f -P 16 4 "$OUT/unaligned.apk" "$OUT/aligned.apk"
 
 KS="$HOME/.android/debug.keystore"
@@ -43,6 +48,6 @@ if [[ $INSTALL == 1 ]]; then
   # SystemUI relaunches an updated app in-process; gpui-mobile cannot survive a
   # second android_main in one process, so start from a clean process.
   sleep 1; adb shell am force-stop "$PKG"
-  adb shell am start -n "$PKG/android.app.NativeActivity"
+  adb shell am start -n "$PKG/dev.gpui.mobile.GpuiInputActivity"
   echo "Logs: adb logcat -s launcher"
 fi

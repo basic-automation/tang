@@ -88,6 +88,7 @@ impl Render for Spike {
                     .text_color(rgb(if self.query.is_empty() { DIM } else { FG }))
                     .child(shown)
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                        log::info!("spike: search tapped -> show_keyboard");
                         this.focused = true;
                         gpui_mobile::set_text_input_callback(Some(Box::new(|t: &str| PENDING.lock().unwrap().push(t.to_string()))));
                         gpui_mobile::show_keyboard();
