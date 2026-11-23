@@ -56,6 +56,36 @@ pub struct MonetPalettes {
     pub neutral2: TonalPalette,
 }
 
+/// Number of ARGB values in a flat Monet dump: 5 palettes x 13 tones.
+pub const MONET_LEN: usize = 5 * TONES.len();
+
+impl MonetPalettes {
+    /// Decode the flat `int[]` the Android bridge returns: accent1, accent2,
+    /// accent3, neutral1, neutral2, each in [`TONES`] order (ARGB, alpha ignored).
+    /// `None` unless there are exactly [`MONET_LEN`] values.
+    pub fn from_argb(v: &[i32]) -> Option<Self> {
+        if v.len() != MONET_LEN {
+            return None;
+        }
+        let pal = |i: usize| {
+            let mut a = [0u32; 13];
+            for (d, s) in a.iter_mut().zip(&v[i * 13..(i + 1) * 13]) {
+                *d = *s as u32;
+            }
+            TonalPalette(a)
+        };
+        Some(Self { accent1: pal(0), accent2: pal(1), accent3: pal(2), neutral1: pal(3), neutral2: pal(4) })
+    }
+
+    /// Inverse of [`from_argb`](Self::from_argb).
+    pub fn to_argb(&self) -> Vec<i32> {
+        [self.accent1, self.accent2, self.accent3, self.neutral1, self.neutral2]
+            .iter()
+            .flat_map(|p| p.0.iter().map(|&x| x as i32))
+            .collect()
+    }
+}
+
 /// A contrast fix applied by [`generate_report`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Adjustment {
@@ -219,8 +249,10 @@ pub fn generate_report(m: &MonetPalettes, mode: Mode) -> Generated {
         )*};
     }
     enforce!(text_bgs, TEXT_MIN; foreground, bright_foreground, light_foreground);
-    enforce!(bg, TEXT_MIN; dark_foreground);
-    enforce!(bg, GRAPHIC_MIN; accent, red, yellow, orange, green, cyan, blue, magenta, brown,
+    // text_dim draws on the search box (lighter_background) too; accent
+    // (work badge) and yellow (match highlight) are drawn as small text.
+    enforce!(text_bgs, TEXT_MIN; dark_foreground, accent, yellow);
+    enforce!(bg, GRAPHIC_MIN; red, orange, green, cyan, blue, magenta, brown,
         bright_red, bright_yellow, bright_green, bright_cyan, bright_blue, bright_magenta);
 
     Generated { palette: p, adjustments }

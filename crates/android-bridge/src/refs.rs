@@ -69,6 +69,8 @@ pub const METHODS: &[(&str, &str)] = &[
     ("densityDpi", "()I"),
     ("mySerial", "()J"),
     ("killProcess", "()V"),
+    ("monetColors", "()[I"),
+    ("nightMode", "()Z"),
 ];
 
 pub(crate) fn self_test(env: &mut Env) {

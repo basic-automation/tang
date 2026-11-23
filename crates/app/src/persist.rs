@@ -64,7 +64,11 @@ pub const DEFAULT_CONFIG: &str = r#"# Launcher config. Re-read when the launcher
 # Themes: builtin names (tokyo-night, catppuccin, catppuccin-latte, everforest,
 # gruvbox, kanagawa, nord, rose-pine) or an Omarchy colors.toml placed in
 # files/themes/<name>/colors.toml or files/themes/<name>.toml.
-theme = "tokyo-night"
+# "wallpaper" generates a theme from the system (Monet) wallpaper colours and
+# follows wallpaper and dark-mode changes; it is also written to
+# files/themes/wallpaper/colors.toml so you can copy it.
+theme = "wallpaper"
+palette_mode = "system"  # wallpaper theme: "system" (follow dark mode), "dark" or "light"
 
 [search]
 t9 = true             # all-digit queries (2-9) match as phone keypad input

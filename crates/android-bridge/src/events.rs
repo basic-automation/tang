@@ -16,6 +16,9 @@ pub enum BridgeEvent {
     /// top, bottom, left, right, ime — physical px.
     Insets([f32; 5]),
     Recreated,
+    /// Wallpaper colours or night mode may have changed: re-read the Monet
+    /// palettes and regenerate the "wallpaper" theme if they differ.
+    ThemeChanged,
 }
 
 static CH: LazyLock<(Sender<BridgeEvent>, Receiver<BridgeEvent>)> = LazyLock::new(|| async_channel::unbounded());

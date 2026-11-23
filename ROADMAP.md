@@ -47,8 +47,8 @@ on the Pixel 10a. See PLAN.md for architecture and constraints.
 - [x] Home press resets state (query cleared, keyboard hidden)
 - [x] Rich search: 13 keyword sources batched per role/type, `[search]` config (weights, roles, aliases, tags, hidden)
 - [ ] Prove the in-process relaunch fix ("Don't keep activities" / SystemUI relaunch) — host-driven render thread in vendor/gpui-mobile is untested on that path
-- [ ] Keyword matching: word/prefix only (fuzzy only on labels) — `73884` → "productivity", "cam" → "capigami" are noise
-- [ ] Results list must stop at the status-bar inset
+- [x] Keyword matching: word/prefix only; labels by word-start/initials (+ tight fuzzy fallback) — device noise cases are regression tests (UI not yet re-checked on device)
+- [x] Results list bounded by status bar / search box / IME, scrollable (not yet re-checked on device)
 - [ ] Device-test: long-press menu, live package add/remove, work profile, rotation, 10-min leak run
 - [ ] Remove `android:debuggable` for release builds
 
@@ -58,8 +58,9 @@ on the Pixel 10a. See PLAN.md for architecture and constraints.
 - [x] OKLCH color model everywhere (`oklch()` or hex in theme files), CSS Color 4 gamut mapping, `max_chroma` for vibrance, `Gamut::DisplayP3` seam
 - [x] `tang-palette`: Monet tonal palettes → all 26 Omarchy fields, WCAG 2.1 AA enforced by adjusting L only
 - [x] `tang-palette` CLI: image or `#seed` → colors.toml (desktop wallpaper → shared theme)
-- [ ] Read `system_accent1..3` / `system_neutral1..2` via the bridge; regenerate theme "wallpaper" on `WallpaperManager` color change
-- [ ] Theme setting `theme = "wallpaper"` (auto) alongside named themes
+- [x] Read `system_accent1..3` / `system_neutral1..2` via the bridge; regenerate theme "wallpaper" on `WallpaperManager` color change / dark-mode toggle
+- [x] Theme setting `theme = "wallpaper"` (default for new installs), `palette_mode = system|dark|light`
+- [ ] Vibrance: named colors ignore the seed (neon on any wallpaper) and the accent is Monet-capped (pastel) — add `vibrance = "auto"|0..1`, seed-chroma-driven
 - [ ] Display-P3 output: wide-color window mode + P3 wgpu surface, so OKLCH chroma beyond sRGB actually shows
 
 ## Phase 4 — Pixel shell

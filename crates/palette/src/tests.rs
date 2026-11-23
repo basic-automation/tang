@@ -132,7 +132,7 @@ fn adjustments_only_move_l_keep_chroma_when_gamut_allows() {
     let g = generate_report(&m, Mode::Light);
     assert!(!g.adjustments.is_empty());
     for a in &g.adjustments {
-        let cap = max_chroma(a.to.l, a.to.h, Gamut::Srgb);
+        let cap = edge(a.to.l, a.to.h);
         assert!((a.to.c - a.from.c.min(cap)).abs() < 1e-9, "{a:?}");
         assert!(a.to.l < a.from.l, "light mode darkens: {a:?}");
     }
@@ -211,5 +211,31 @@ mod desktop_tests {
         let seed = desktop::seed_from_pixels(&px);
         let h = Rgb(seed).to_oklch().h;
         assert!(hue_dist(h, Rgb(0x14a03c).to_oklch().h) < 20.0, "{seed:06x}");
+    }
+
+    #[test]
+    fn from_argb_decodes_android_order() {
+        // Tone index i of palette p = 0xFF000000 | p<<16 | i  (alpha set, as getColor returns).
+        let v: Vec<i32> = (0..5u32).flat_map(|p| (0..13u32).map(move |i| (0xff00_0000 | p << 16 | i) as i32)).collect();
+        let m = MonetPalettes::from_argb(&v).unwrap();
+        assert_eq!(m.accent1.0[0], 0xff00_0000);
+        assert_eq!(m.accent2.0[12], 0xff01_000c);
+        assert_eq!(m.accent3.0[5], 0xff02_0005);
+        assert_eq!(m.neutral1.0[1], 0xff03_0001);
+        assert_eq!(m.neutral2.0[12], 0xff04_000c);
+        // Alpha is ignored when reading a tone.
+        assert_eq!(m.neutral2.tone(1000).to_rgb(), launcher_theme::Rgb(0x04000c));
+        assert_eq!(m.to_argb(), v);
+        assert!(MonetPalettes::from_argb(&v[..64]).is_none());
+        assert!(MonetPalettes::from_argb(&[]).is_none());
+    }
+
+    #[test]
+    fn from_argb_generates_both_modes() {
+        let m = desktop::from_seed(0x4285f4);
+        let back = MonetPalettes::from_argb(&m.to_argb()).unwrap();
+        assert_eq!(back, m);
+        assert_eq!(wallpaper_theme(&back, Mode::Dark).palette.mode, Mode::Dark);
+        assert_eq!(wallpaper_theme(&back, Mode::Light).palette.mode, Mode::Light);
     }
 }

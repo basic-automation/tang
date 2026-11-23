@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.PixelFormat;
 import android.os.Build;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -67,6 +68,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
 
         LauncherBridge.attach(getApplicationContext());
         current = this;
+        LauncherBridge.configurationChanged(getResources().getConfiguration());
         nativeOnCreate(this);
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -90,6 +92,10 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     }
 
     // ── lifecycle ──
+    @Override public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        if (current == this) LauncherBridge.configurationChanged(c);
+    }
     @Override protected void onResume() { super.onResume(); nativeResumed(); }
     @Override protected void onPause() { nativePaused(); super.onPause(); }
     @Override protected void onDestroy() {

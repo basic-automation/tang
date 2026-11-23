@@ -1,0 +1,33 @@
+//! System Monet palettes and night mode, for the "wallpaper" theme.
+
+use jni::objects::JIntArray;
+
+use crate::refs::{call_bridge, Result};
+
+/// The 65 ARGB values of `system_accent1..3` and `system_neutral1..2`, tones
+/// 0, 10, 50, 100..1000, in that order (see `tang_palette::MonetPalettes::from_argb`).
+pub fn monet_argb() -> Result<Vec<i32>> {
+    call_bridge("monetColors", |env, cls| {
+        let obj = env
+            .call_static_method(cls, jni::jni_str!("monetColors"), jni::jni_sig!("()[I"), &[])
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        if obj.is_null() {
+            return Err("monetColors: null (API < 31?)".into());
+        }
+        let arr: JIntArray = env.cast_local::<JIntArray>(obj).map_err(|e| e.to_string())?;
+        let len = arr.len(env).map_err(|e| e.to_string())?;
+        let mut buf = vec![0i32; len];
+        arr.get_region(env, 0, &mut buf).map_err(|e| e.to_string())?;
+        Ok(buf)
+    })
+}
+
+/// Whether the system UI is in night mode (`Configuration.UI_MODE_NIGHT_YES`).
+pub fn night_mode() -> Result<bool> {
+    call_bridge("nightMode", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("nightMode"), jni::jni_sig!("()Z"), &[])
+            .and_then(|v| v.z())
+            .map_err(|e| e.to_string())
+    })
+}

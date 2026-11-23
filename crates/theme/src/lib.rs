@@ -252,6 +252,14 @@ impl ThemeStore {
         Ok(&self.active)
     }
 
+    /// Activate a theme made in memory (e.g. generated from the wallpaper).
+    /// It is not tied to a file, so [`reload_if_changed`](Self::reload_if_changed) leaves it alone.
+    pub fn set_generated(&mut self, theme: Theme) -> &Theme {
+        self.active = theme;
+        self.source = None;
+        &self.active
+    }
+
     /// Re-read the active user theme if its file changed. Returns true if
     /// the theme was reloaded. A broken edit keeps the previous theme.
     pub fn reload_if_changed(&mut self) -> Result<bool, Error> {

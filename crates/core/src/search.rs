@@ -3,9 +3,7 @@
 use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32Str};
 
-use crate::{App, Keyword, SearchConfig, Usage};
-#[cfg(test)]
-use crate::Source;
+use crate::{App, Keyword, SearchConfig, Source, Usage};
 
 /// A ranked result.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,8 +19,6 @@ pub struct Hit {
 
 /// How many fuzzy-score points one unit of frecency is worth.
 const USAGE_WEIGHT: f64 = 12.0;
-/// Bonus when the query is a prefix of the text (or of any word in it).
-const PREFIX_BONUS: f64 = 40.0;
 
 /// Phone-keypad digit for a char (`a`→2 … `z`→9); other chars pass through.
 pub fn t9_digit(c: char) -> char {
@@ -38,17 +34,126 @@ pub fn is_t9_query(q: &str) -> bool {
     !q.is_empty() && q.chars().all(|c| ('2'..='9').contains(&c))
 }
 
-fn has_word_prefix(text: &str, q: &str) -> bool {
-    text.starts_with(q) || text.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(q))
+/// Minimum query length (non-space chars) for keyword matching: one letter
+/// would match a word prefix in nearly every app's keywords and bury labels.
+pub const MIN_KEYWORD_QUERY: usize = 2;
+/// Base score of a label match; keyword hits top out well below it, so a good
+/// label hit always outranks a keyword hit.
+const LABEL_BASE: f64 = 200.0;
+
+/// Word starts in `chars`: after a non-alphanumeric char, at a lower→upper
+/// camelCase step, or at a letter↔digit step.
+fn word_starts(chars: &[char]) -> Vec<bool> {
+    (0..chars.len())
+        .map(|i| {
+            let c = chars[i];
+            if !c.is_alphanumeric() {
+                return false;
+            }
+            if i == 0 {
+                return true;
+            }
+            let p = chars[i - 1];
+            !p.is_alphanumeric() || (p.is_lowercase() && c.is_uppercase()) || (p.is_alphabetic() != c.is_alphabetic())
+        })
+        .collect()
+}
+
+/// Match `q` against `text` as a sequence of chunks, each a prefix of a word,
+/// words in order ("gfi" → "Google Fi", "cal" → "Calendar", "vs" → "Visual
+/// Studio"). `orig` gives word boundaries (case), `text` the comparable chars
+/// (lowercased or T9 digits, same length). Returns (indices, chunks, first word).
+fn chunk_match(orig: &[char], text: &[char], q: &[char]) -> Option<(Vec<u32>, usize, usize)> {
+    let starts = word_starts(orig);
+    let word_idx: Vec<usize> = (0..text.len()).filter(|&i| starts[i]).collect();
+    fn go(text: &[char], words: &[usize], q: &[char], qi: usize, wi: usize, out: &mut Vec<u32>, chunks: &mut usize) -> bool {
+        if qi == q.len() {
+            return true;
+        }
+        for w in wi..words.len() {
+            let s = words[w];
+            // Longest run first: contiguous matches beat acronyms.
+            let mut k = 0;
+            while qi + k < q.len() && s + k < text.len() && text[s + k] == q[qi + k] && text[s + k].is_alphanumeric() {
+                k += 1;
+            }
+            while k > 0 {
+                let len = out.len();
+                out.extend((s..s + k).map(|i| i as u32));
+                *chunks += 1;
+                if go(text, words, q, qi + k, w + 1, out, chunks) {
+                    return true;
+                }
+                *chunks -= 1;
+                out.truncate(len);
+                k -= 1;
+            }
+        }
+        false
+    }
+    let q: Vec<char> = q.iter().copied().filter(|c| !c.is_whitespace()).collect();
+    if q.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut chunks = 0;
+    go(text, &word_idx, &q, 0, 0, &mut out, &mut chunks).then(|| {
+        let first = word_idx.iter().position(|&s| s as u32 == out[0]).unwrap_or(0);
+        (out, chunks, first)
+    })
+}
+
+/// Comparable form of a char: simple case fold, then accent strip
+/// (`É` → `e`). Always exactly one char, so indices stay 1:1 with the label.
+pub fn fold(c: char) -> char {
+    nucleo_matcher::chars::normalize(nucleo_matcher::chars::to_lower_case(c))
+}
+
+/// Keyword match without allocating: every query word must prefix some word
+/// of `text` (any order). Returns `Some(whole)`, where `whole` means a single
+/// query word equals a whole keyword word.
+fn keyword_match(text: &str, qwords: &[Vec<char>], m: &impl Fn(char) -> char) -> Option<bool> {
+    let words = || text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    let prefix = |w: &str, qw: &[char]| {
+        let mut it = w.chars().map(m);
+        qw.iter().all(|&c| it.next() == Some(c)).then(|| it.next().is_none())
+    };
+    let mut whole = false;
+    for qw in qwords {
+        let mut found = false;
+        for w in words() {
+            if let Some(exact) = prefix(w, qw) {
+                found = true;
+                whole |= exact;
+                if exact {
+                    break;
+                }
+            }
+        }
+        if !found {
+            return None;
+        }
+    }
+    Some(whole && qwords.len() == 1)
 }
 
 /// Rank `apps` for `query`.
 ///
 /// - Empty query → all non-hidden apps, most-used first, then alphabetical.
-/// - Each app scores the best of its label match (weight 1.0) and every
-///   keyword match × that keyword's source weight ([`SearchConfig::weight`]).
-/// - All-digit query (2–9, if `cfg.t9`) → T9: texts are mapped to keypad digits
-///   and matched with the same scorer, so highlight indices line up 1:1.
+/// - Text is compared case- and accent-folded ([`fold`]).
+/// - Labels match as word-prefix chunks in order (contiguous runs or
+///   initials). A multi-word query whose words are out of order still matches
+///   when each word matches on its own (small penalty). For typed text, a
+///   nucleo fuzzy match is also accepted when it starts at a word start, has
+///   at most one gap, and spans at most query + 1 chars.
+/// - Keywords (every [`Source`](crate::Source)) match only by word prefix:
+///   each query word must prefix a keyword word, and the query must have at
+///   least [`MIN_KEYWORD_QUERY`] chars. Score = weight × length-based raw,
+///   below any label hit — except an alias equal to the whole query, which
+///   outranks labels.
+/// - All-digit query (2–9, if `cfg.t9`) → T9: texts are mapped to keypad
+///   digits; the same rules apply (no fuzzy fallback), so highlight indices line
+///   up 1:1.
 pub fn search(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchConfig) -> Vec<Hit> {
     let query = query.trim();
     let t9 = cfg.t9 && is_t9_query(query);
@@ -58,33 +163,63 @@ pub fn search(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchCo
     } else {
         let mut matcher = Matcher::new(MatcherConfig::DEFAULT);
         let pattern = Pattern::new(query, CaseMatching::Ignore, Normalization::Smart, AtomKind::Fuzzy);
-        let q = query.to_lowercase();
+        let m = |c: char| if t9 { t9_digit(fold(c)) } else { fold(c) };
+        let qchars: Vec<char> = query.chars().map(m).collect();
+        let qwords: Vec<Vec<char>> = query.split_whitespace().map(|w| w.chars().map(m).collect()).collect();
+        let qlen = qchars.iter().filter(|c| !c.is_whitespace()).count();
         let mut buf = Vec::new();
-        let prep = |text: &str| -> String { if t9 { text.chars().map(t9_digit).collect() } else { text.to_lowercase() } };
         visible
             .filter_map(|(index, a)| {
-                // Label: weight 1.0, with highlight indices.
-                let label = prep(&a.label);
-                let mut indices = Vec::new();
-                let label_score = pattern
-                    .indices(Utf32Str::new(&label, &mut buf), &mut matcher, &mut indices)
-                    .map(|s| s as f64 + if has_word_prefix(&label, &q) { PREFIX_BONUS } else { 0.0 });
-
-                // Keywords: best weighted match.
-                let mut best_kw: Option<(f64, &Keyword)> = None;
-                for k in &a.keywords {
-                    let w = cfg.weight(k.source);
-                    if w == 0.0 {
-                        continue;
+                let orig: Vec<char> = a.label.chars().collect();
+                let text: Vec<char> = orig.iter().map(|&c| m(c)).collect();
+                let label_score = |chunks: usize, first: usize| LABEL_BASE + 16.0 * qlen as f64 - 12.0 * (chunks as f64 - 1.0) - 6.0 * first as f64;
+                let mut label_hit: Option<(f64, Vec<u32>)> =
+                    chunk_match(&orig, &text, &qchars).map(|(idx, chunks, first)| (label_score(chunks, first), idx));
+                if label_hit.is_none() && qwords.len() > 1 {
+                    // Words out of order: each query word must match on its own.
+                    let mut all = Vec::new();
+                    let (mut chunks, mut first) = (0, usize::MAX);
+                    let ok = qwords.iter().all(|w| match chunk_match(&orig, &text, w) {
+                        Some((idx, c, f)) => {
+                            all.extend(idx);
+                            chunks += c;
+                            first = first.min(f);
+                            true
+                        }
+                        None => false,
+                    });
+                    if ok {
+                        label_hit = Some((label_score(chunks, first) - 8.0, dedup(all)));
                     }
-                    let text = prep(&k.text);
-                    let raw = if k.source.word_prefix_only() {
-                        has_word_prefix(&text, &q).then_some(q.len() as f64 * 16.0)
-                    } else {
-                        pattern.score(Utf32Str::new(&text, &mut buf), &mut matcher).map(|s| s as f64)
-                    };
-                    if let Some(raw) = raw {
-                        let s = w * (raw + if has_word_prefix(&text, &q) { PREFIX_BONUS } else { 0.0 });
+                }
+                if label_hit.is_none() && !t9 && qlen >= 3 {
+                    let mut idx = Vec::new();
+                    label_hit = pattern.indices(Utf32Str::new(&a.label, &mut buf), &mut matcher, &mut idx).and_then(|_| {
+                        let idx = dedup(idx);
+                        let (f, l) = (*idx.first()? as usize, *idx.last()? as usize);
+                        let gaps = idx.windows(2).filter(|w| w[1] != w[0] + 1).count();
+                        let starts = word_starts(&orig);
+                        (starts.get(f) == Some(&true) && l - f < qlen + 1 && gaps <= 1)
+                            .then(|| (LABEL_BASE * 0.5 + 8.0 * qlen as f64, idx))
+                    });
+                }
+
+                // Keywords: word-prefix only, best weighted match.
+                let mut best_kw: Option<(f64, &Keyword)> = None;
+                if qlen >= MIN_KEYWORD_QUERY {
+                    for k in &a.keywords {
+                        let w = cfg.weight(k.source);
+                        if w == 0.0 {
+                            continue;
+                        }
+                        let Some(whole) = keyword_match(&k.text, &qwords, &m) else { continue };
+                        let s = if whole && k.source == Source::Alias {
+                            // An alias naming exactly this query overrides labels.
+                            LABEL_BASE + 16.0 * qlen as f64 + 20.0
+                        } else {
+                            // Whole-word hits score a little higher than partial ones.
+                            w * (16.0 * qlen as f64 + if whole { 40.0 } else { 20.0 })
+                        };
                         if best_kw.is_none_or(|(b, _)| s > b) {
                             best_kw = Some((s, k));
                         }
@@ -92,9 +227,9 @@ pub fn search(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchCo
                 }
 
                 let usage_boost = USAGE_WEIGHT * (1.0 + usage.score(&a.id, now)).ln();
-                match (label_score, best_kw) {
-                    (Some(l), Some((k, _))) if l >= k => Some(Hit { index, score: l + usage_boost, indices: dedup(indices), reason: None }),
-                    (Some(l), None) => Some(Hit { index, score: l + usage_boost, indices: dedup(indices), reason: None }),
+                match (label_hit, best_kw) {
+                    (Some((l, idx)), Some((k, _))) if l >= k => Some(Hit { index, score: l + usage_boost, indices: idx, reason: None }),
+                    (Some((l, idx)), None) => Some(Hit { index, score: l + usage_boost, indices: idx, reason: None }),
                     (_, Some((k, kw))) => Some(Hit { index, score: k + usage_boost, indices: vec![], reason: Some(kw.clone()) }),
                     (None, None) => None,
                 }
@@ -279,5 +414,133 @@ mod tests {
     fn no_match_returns_empty() {
         let a = apps();
         assert!(search(&a, "zzzz", &Usage::default(), 0, &SearchConfig::default()).is_empty());
+    }
+
+    /// Mirrors the device: apps whose keywords used to leak into unrelated queries.
+    fn device_fixture() -> Vec<App> {
+        use crate::Role;
+        let b = Role::Browser.default_keywords();
+        vec![
+            App::new("com.android.settings/Main", "Settings"),
+            App::new("com.android.deskclock/Main", "Clock").with(Source::Shortcut, ["create new timer", "set alarm"]),
+            App::new("com.android.calculator2/Main", "Calculator").with(Source::Category, ["productivity"]),
+            App::new("com.android.calendar/Main", "Calendar"),
+            App::new("org.mozilla.firefox/Main", "Firefox")
+                .with(Source::Category, ["productivity"])
+                .with(Source::Role, b)
+                .with(Source::Alias, ["ff"]),
+            App::new("app.vanadium.browser/Main", "Vanadium").with(Source::Role, b),
+            App::new("com.google.android.apps.tycho/Main", "Google Fi").with(Source::Category, ["productivity"]),
+            App::new("com.robinhood.android/Main", "Robinhood").with(Source::Shortcut, ["settings"]),
+            App::new("net.sourceforge.opencamera/Main", "Open Camera").with(Source::Shortcut, ["settings"]),
+            App::new("com.capigami.outofmilk/Main", "Out of Milk"),
+            App::new("app.grapheneos.camera/Main", "Camera"),
+        ]
+    }
+
+    fn q(a: &[App], s: &str) -> Vec<String> {
+        labels(a, &search(a, s, &Usage::default(), 0, &SearchConfig::default()))
+    }
+
+    #[test]
+    fn t9_settings_has_no_scattered_keyword_noise() {
+        let a = device_fixture();
+        let got = q(&a, "73884");
+        assert_eq!(got[0], "Settings", "{got:?}");
+        for bad in ["Clock", "Calculator", "Firefox", "Google Fi"] {
+            assert!(!got.contains(&bad.to_string()), "{bad} in {got:?}");
+        }
+        // Shortcut "settings" may appear, but only below the Settings app.
+        assert!(got.iter().all(|l| ["Settings", "Robinhood", "Open Camera"].contains(&l.as_str())), "{got:?}");
+    }
+
+    #[test]
+    fn typed_settings_ranks_app_first() {
+        let a = device_fixture();
+        let got = q(&a, "settings");
+        assert_eq!(got[0], "Settings");
+        assert!(!got.contains(&"Clock".to_string()));
+    }
+
+    #[test]
+    fn cam_does_not_match_scattered_package() {
+        let a = device_fixture();
+        let got = q(&a, "cam");
+        assert!(!got.contains(&"Out of Milk".to_string()), "{got:?}");
+        assert_eq!(got[0], "Camera");
+        assert!(got.contains(&"Open Camera".to_string()));
+    }
+
+    #[test]
+    fn browser_and_t9_browser_find_all_browsers() {
+        let a = device_fixture();
+        for query in ["browser", "2769737"] {
+            let got = q(&a, query);
+            for want in ["Firefox", "Vanadium"] {
+                assert!(got.contains(&want.to_string()), "{query}: {want} missing from {got:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ff_alias_works() {
+        let a = device_fixture();
+        assert_eq!(q(&a, "ff")[0], "Firefox");
+    }
+
+    #[test]
+    fn cal_finds_calendar_and_calculator() {
+        let a = device_fixture();
+        let got = q(&a, "cal");
+        assert_eq!(&got[..2].iter().map(String::as_str).collect::<Vec<_>>().len(), &2);
+        assert!(got[..2].contains(&"Calendar".to_string()) && got[..2].contains(&"Calculator".to_string()), "{got:?}");
+    }
+
+    #[test]
+    fn single_letter_uses_labels_only() {
+        let a = device_fixture();
+        let hits = search(&a, "p", &Usage::default(), 0, &SearchConfig::default());
+        assert!(hits.iter().all(|h| h.reason.is_none()), "keyword hit on one letter");
+        // "p" has no label word starting with p → nothing.
+        assert!(hits.is_empty(), "{:?}", labels(&a, &hits));
+    }
+
+    #[test]
+    fn label_initials_and_multiword_keywords() {
+        let a = device_fixture();
+        assert_eq!(q(&a, "gf")[0], "Google Fi");
+        assert_eq!(q(&a, "oom")[0], "Out of Milk");
+        assert_eq!(q(&a, "new tim"), vec!["Clock"]);
+        assert_eq!(q(&a, "timer new"), vec!["Clock"], "keyword words in any order");
+        assert!(!q(&a, "ctr").contains(&"Clock".to_string()));
+    }
+
+    #[test]
+    fn alias_outranks_label_prefix() {
+        let mut a = device_fixture();
+        a.push(App::new("com.termux/Main", "Termux").with(Source::Alias, ["cal"]));
+        assert_eq!(q(&a, "cal")[0], "Termux");
+        assert!(!q(&a, "tmux").contains(&"Termux".to_string()), "scattered fallback");
+    }
+
+    #[test]
+    fn accents_fold() {
+        let a = vec![
+            App::new("x.music/Main", "Música"),
+            App::new("x.cook/Main", "Cook").with(Source::Category, ["crème brûlée recipes"]),
+            App::new("x.tr/Main", "İstanbul"),
+        ];
+        assert_eq!(q(&a, "mu"), vec!["Música"]);
+        assert_eq!(search(&a, "mus", &Usage::default(), 0, &SearchConfig::default())[0].indices, vec![0, 1, 2]);
+        assert_eq!(q(&a, "68"), vec!["Música"]);
+        assert_eq!(q(&a, "creme"), vec!["Cook"]);
+        assert_eq!(q(&a, "ist"), vec!["İstanbul"]);
+    }
+
+    #[test]
+    fn label_words_any_order() {
+        let a = device_fixture();
+        assert_eq!(q(&a, "milk out")[0], "Out of Milk");
+        assert_eq!(q(&a, "camera open")[0], "Open Camera");
     }
 }

@@ -30,12 +30,50 @@ pub struct Workspace {
     pub apps: Vec<AppId>,
 }
 
+/// Theme name that selects the palette generated from the wallpaper
+/// (Android `system_accent*` / `system_neutral*`). The default for new installs.
+pub const WALLPAPER_THEME: &str = "wallpaper";
+
+/// Theme used when the wallpaper palette cannot be read (API < 31, JNI error).
+pub const FALLBACK_THEME: &str = "tokyo-night";
+
+/// `palette_mode` in config.toml.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PaletteMode {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl PaletteMode {
+    /// Whether the wallpaper theme is dark, given the system's night mode.
+    pub fn is_dark(self, system_dark: bool) -> bool {
+        match self {
+            PaletteMode::System => system_dark,
+            PaletteMode::Dark => true,
+            PaletteMode::Light => false,
+        }
+    }
+}
+
+impl Config {
+    /// True when the generated wallpaper theme should be active.
+    pub fn wants_wallpaper(&self) -> bool {
+        self.theme == WALLPAPER_THEME
+    }
+}
+
 /// `config.toml`: what the user edits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Theme name (builtin or user theme directory).
+    /// Theme name (builtin or user theme directory), or [`WALLPAPER_THEME`]
+    /// for the palette generated from the system's Monet colours.
     pub theme: String,
+    /// Light/dark for the wallpaper theme: follow the system, or force one.
+    pub palette_mode: PaletteMode,
     /// Open the keyboard on the search field when Home is shown.
     pub search_on_home: bool,
     /// Dock apps, left to right.
@@ -149,7 +187,8 @@ impl SearchConfig {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            theme: "tokyo-night".into(),
+            theme: WALLPAPER_THEME.into(),
+            palette_mode: PaletteMode::System,
             search_on_home: false,
             dock: vec![],
             workspaces: vec![Workspace { name: "main".into(), apps: vec![] }],
@@ -248,6 +287,44 @@ mod tests {
         let c = Config::load(&p).unwrap();
         assert_eq!(c.theme, "gruvbox");
         assert_eq!(c.workspaces, Config::default().workspaces);
+    }
+
+    #[test]
+    fn wallpaper_is_the_default_theme() {
+        let c = Config::default();
+        assert_eq!(c.theme, WALLPAPER_THEME);
+        assert!(c.wants_wallpaper());
+        assert_eq!(c.palette_mode, PaletteMode::System);
+        // An empty / theme-less file (new-style install) gets the wallpaper too.
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.toml");
+        fs::write(&p, "[search]\nt9 = true\n").unwrap();
+        assert!(Config::load(&p).unwrap().wants_wallpaper());
+    }
+
+    #[test]
+    fn explicit_theme_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.toml");
+        fs::write(&p, "theme = \"tokyo-night\"\n").unwrap();
+        let c = Config::load(&p).unwrap();
+        assert_eq!(c.theme, "tokyo-night");
+        assert!(!c.wants_wallpaper());
+    }
+
+    #[test]
+    fn palette_mode_parses_and_resolves() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.toml");
+        fs::write(&p, "palette_mode = \"light\"\n").unwrap();
+        let m = Config::load(&p).unwrap().palette_mode;
+        assert_eq!(m, PaletteMode::Light);
+        assert!(!m.is_dark(true));
+        assert!(PaletteMode::Dark.is_dark(false));
+        assert!(PaletteMode::System.is_dark(true));
+        assert!(!PaletteMode::System.is_dark(false));
+        fs::write(&p, "palette_mode = \"sepia\"\n").unwrap();
+        assert!(Config::load(&p).is_err());
     }
 
     #[test]

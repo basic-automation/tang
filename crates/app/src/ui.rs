@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     div, img, prelude::*, px, rgb, rgba, App, Context, HighlightStyle, MouseButton, MouseDownEvent, MouseUpEvent,
-    RenderImage, SharedString, StyledText, Window, WindowBackgroundAppearance, WindowOptions,
+    RenderImage, ScrollHandle, SharedString, StyledText, Window, WindowBackgroundAppearance, WindowOptions,
 };
 use launcher_android_bridge::events::{self, BridgeEvent};
 use launcher_android_bridge::icons::{IconKey, IconStamp, IconWorker, Handle as IconHandle, IconRgba};
@@ -69,6 +69,10 @@ struct LauncherView {
     worker: IconHandle,
 
     query: String,
+    /// Results scroller; snapped to the bottom (best hit) whenever the query changes.
+    scroll: ScrollHandle,
+    /// (query, available height, menu open) the scroller was last anchored for.
+    scrolled_for: Option<(String, i32, bool)>,
     keyboard: bool,
     /// Physical px: top, bottom, left, right, ime.
     insets: [f32; 5],
@@ -78,6 +82,10 @@ struct LauncherView {
     press: Option<(AppId, Instant)>,
     menu: Option<AppId>,
     last_icon_query: Option<String>,
+    /// Hash of the Monet ints + dark flag the wallpaper theme was made from.
+    wallpaper_key: Option<u64>,
+    /// Bumped per ThemeChanged; only the newest delayed re-check runs.
+    theme_gen: u64,
 }
 
 impl LauncherView {
@@ -87,8 +95,10 @@ impl LauncherView {
         let config = persist::load_config(&paths);
         let state = persist::load_state(&paths);
         let mut themes = ThemeStore::new(Some(paths.themes.clone()));
-        if let Err(e) = themes.set(&config.theme) {
-            log::error!("theme {}: {e}", config.theme);
+        if !config.wants_wallpaper() {
+            if let Err(e) = themes.set(&config.theme) {
+                log::error!("theme {}: {e}", config.theme);
+            }
         }
         let (worker, icon_rx) = IconWorker::spawn(paths.cache.clone());
 
@@ -109,6 +119,8 @@ impl LauncherView {
             icon_px: 0,
             worker,
             query: String::new(),
+            scroll: ScrollHandle::new(),
+            scrolled_for: None,
             keyboard: false,
             insets: *events::INSETS.lock().unwrap(),
             apps_dirty: true,
@@ -117,7 +129,10 @@ impl LauncherView {
             press: None,
             menu: None,
             last_icon_query: None,
+            wallpaper_key: None,
+            theme_gen: 0,
         };
+        this.refresh_wallpaper();
 
         // Instant first frame from the last good listing.
         if let Some(cache) = AppsCache::load(&this.paths.apps_cache) {
@@ -212,8 +227,25 @@ impl LauncherView {
                     self.query.clear();
                 }
             }
+            BridgeEvent::ThemeChanged => {
+                self.refresh_wallpaper();
+                self.theme_gen += 1;
+                let gen = self.theme_gen;
+                // The Monet overlay can be applied a moment after the colours
+                // callback; check once more shortly after (one-shot, not a poll).
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(1500)).await;
+                    let _ = this.update(cx, |v, cx| {
+                        if v.theme_gen == gen && v.refresh_wallpaper() {
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
             BridgeEvent::Resumed => {
                 self.reload_config_if_changed();
+                self.refresh_wallpaper();
                 match self.themes.reload_if_changed() {
                     Ok(true) => log::info!("theme reloaded"),
                     Err(e) => log::error!("theme: {e}"),
@@ -234,6 +266,7 @@ impl LauncherView {
             BridgeEvent::Recreated => {
                 log::info!("activity recreated; GPUI app survived");
                 self.insets = *events::INSETS.lock().unwrap();
+                self.refresh_wallpaper();
             }
         }
     }
@@ -247,15 +280,106 @@ impl LauncherView {
         match Config::load(&self.paths.config) {
             Ok(c) => {
                 log::info!("config.toml reloaded");
-                if c.theme != self.config.theme {
+                let theme_changed = c.theme != self.config.theme || c.palette_mode != self.config.palette_mode;
+                if theme_changed && !c.wants_wallpaper() {
                     if let Err(e) = self.themes.set(&c.theme) {
                         log::error!("theme {}: {e}", c.theme);
+                        // Don't leave a stale, no-longer-updating wallpaper theme up.
+                        if self.themes.active().name == launcher_core::WALLPAPER_THEME {
+                            let _ = self.themes.set(launcher_core::FALLBACK_THEME);
+                        }
                     }
                 }
+                if theme_changed {
+                    self.wallpaper_key = None;
+                }
                 self.config = c;
+                self.refresh_wallpaper();
                 self.rebuild(true);
             }
             Err(e) => log::error!("config.toml: {e} — keeping previous config"),
+        }
+    }
+
+    /// If `theme = "wallpaper"`, read the system Monet palettes and night mode
+    /// and regenerate the theme when they changed. Writes the result to
+    /// `themes/wallpaper/colors.toml` for inspection. Returns true if the
+    /// active theme changed.
+    fn refresh_wallpaper(&mut self) -> bool {
+        if !self.config.wants_wallpaper() {
+            self.wallpaper_key = None;
+            return false;
+        }
+        let argb = match launcher_android_bridge::theme::monet_argb() {
+            Ok(v) => v,
+            Err(e) => return self.wallpaper_fallback(&e),
+        };
+        let Some(monet) = tang_palette::MonetPalettes::from_argb(&argb) else {
+            return self.wallpaper_fallback(&format!("expected {} colours, got {}", tang_palette::MONET_LEN, argb.len()));
+        };
+        let system_dark = launcher_android_bridge::theme::night_mode().unwrap_or_else(|e| {
+            log::error!("nightMode: {e}");
+            true
+        });
+        let dark = self.config.palette_mode.is_dark(system_dark);
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            argb.hash(&mut h);
+            dark.hash(&mut h);
+            h.finish()
+        };
+        if self.wallpaper_key == Some(key) {
+            return false;
+        }
+        self.wallpaper_key = Some(key);
+        let mode = if dark { launcher_theme::Mode::Dark } else { launcher_theme::Mode::Light };
+        let t0 = Instant::now();
+        let report = tang_palette::generate_report(&monet, mode);
+        let theme = launcher_theme::Theme { name: launcher_core::WALLPAPER_THEME.into(), palette: report.palette };
+        log::info!(
+            "wallpaper palette generated in {:?}: mode={mode:?} (system dark={system_dark}, palette_mode={:?}) key={key:016x} \
+             accent1_500=#{:06x} neutral1_900=#{:06x} -> bg={} surface={} text={} text_dim={} accent={} highlight={} ({} contrast fixes)",
+            t0.elapsed(),
+            self.config.palette_mode,
+            monet.accent1.0[7] & 0xffffff,
+            monet.neutral1.0[11] & 0xffffff,
+            theme.bg(),
+            theme.surface(),
+            theme.text(),
+            theme.text_dim(),
+            theme.accent(),
+            theme.highlight(),
+            report.adjustments.len(),
+        );
+        let toml = tang_palette::to_toml(&theme.palette);
+        let dir = self.paths.themes.join(launcher_core::WALLPAPER_THEME);
+        let write = std::fs::create_dir_all(&dir).and_then(|_| {
+            let tmp = dir.join("colors.toml.tmp");
+            std::fs::write(&tmp, toml.as_bytes())?;
+            std::fs::rename(&tmp, dir.join("colors.toml"))
+        });
+        if let Err(e) = write {
+            log::error!("write themes/wallpaper/colors.toml: {e}");
+        }
+        self.themes.set_generated(theme);
+        true
+    }
+
+    fn wallpaper_fallback(&mut self, why: &str) -> bool {
+        self.wallpaper_key = None;
+        if self.themes.active().name == launcher_core::FALLBACK_THEME {
+            // Already showing the fallback: don't spam logcat on every resume.
+            log::debug!("wallpaper theme unavailable ({why}); fallback already active");
+            return false;
+        }
+        log::error!("wallpaper theme unavailable ({why}); using {}", launcher_core::FALLBACK_THEME);
+        match self.themes.set(launcher_core::FALLBACK_THEME) {
+            Ok(_) => true,
+            Err(e) => {
+                log::error!("fallback theme: {e}");
+                false
+            }
         }
     }
 
@@ -588,15 +712,34 @@ impl Render for LauncherView {
         let shown = if self.query.is_empty() { "Search apps…".to_string() } else { format!("{}▏", self.query) };
         let menu = self.menu.as_ref().and_then(|id| self.by_id.get(id).copied());
 
+        // Results live strictly in [top inset, search box): min_h_0 lets the
+        // flex item shrink below its content, and overflow scrolls (touch drags
+        // arrive as scroll-wheel events with momentum) instead of running under
+        // the status bar. When everything fits, rows hug the search box.
+        let vh: f32 = window.viewport_size().height.into();
+        // Re-anchor on the best hit whenever the query or the results area
+        // changes (keyboard, rotation, menu), not only on a new query.
+        let avail = vh - top - bottom - SEARCH_MB - SEARCH_H - SEARCH_MT;
+        let anchor = (self.query.clone(), avail.round() as i32, menu.is_some());
+        if self.scrolled_for.as_ref() != Some(&anchor) {
+            self.scrolled_for = Some(anchor);
+            self.scroll.scroll_to_bottom();
+        }
         let results = div()
+            .id("results")
             .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
-            .justify_end()
-            .overflow_hidden()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .when(!hits.is_empty(), |d| {
                 d.child(
+                    // mt_auto bottom-aligns rows when they fit and resolves to
+                    // 0 when they overflow, so every row stays scrollable.
                     div()
+                        .flex_none()
+                        .mt_auto()
                         .mx_2()
                         .py_1()
                         .rounded(px(20.))

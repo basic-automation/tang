@@ -1,6 +1,7 @@
 package dev.physics515.launcher;
 
 import android.app.AlarmManager;
+import android.app.WallpaperManager;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
@@ -18,6 +19,8 @@ import android.content.pm.ServiceInfo;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.verify.domain.DomainVerificationManager;
 import android.content.pm.verify.domain.DomainVerificationUserState;
+import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
@@ -56,6 +59,10 @@ public final class LauncherBridge {
 
     static native void nativeAppsChanged();
     static native void nativePackageRemoved(String pkg, long serial);
+    static native void nativeThemeChanged();
+
+    /** Night mode of the activity's latest Configuration (set by LauncherActivity). */
+    private static volatile boolean night;
 
     public static synchronized void attach(Context context) {
         if (ctx != null) return;
@@ -88,6 +95,51 @@ public final class LauncherBridge {
         ctx.registerReceiver(new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) { nativeAppsChanged(); }
         }, f, null, handler, Context.RECEIVER_NOT_EXPORTED);
+        night = isNight(ctx.getResources().getConfiguration());
+        // Event-driven only (no polling). The Monet overlay can land after this
+        // fires, so Rust also re-checks (by hash) on resume and config change.
+        try {
+            WallpaperManager.getInstance(ctx).addOnColorsChangedListener(
+                    (colors, which) -> nativeThemeChanged(), handler);
+        } catch (Exception e) { Log.w(TAG, "wallpaper listener: " + e); }
+    }
+
+    // ── theme ───────────────────────────────────────────────────────────────
+
+    static boolean isNight(Configuration c) {
+        return (c.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** From LauncherActivity.onCreate / onConfigurationChanged. */
+    static void configurationChanged(Configuration c) {
+        boolean n = isNight(c);
+        boolean changed = n != night;
+        night = n;
+        // Always notify: wallpaper colour overlays also arrive as config changes;
+        // Rust compares a hash and does nothing if the palettes are the same.
+        nativeThemeChanged();
+        if (changed) Log.i(TAG, "night mode -> " + n);
+    }
+
+    public static boolean nightMode() { return night; }
+
+    static final int[] TONES = {0, 10, 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000};
+    static final String[] PALETTES = {"accent1", "accent2", "accent3", "neutral1", "neutral2"};
+
+    /** system_{accent1,accent2,accent3,neutral1,neutral2}_{TONES} as 65 ARGB ints, or null. */
+    public static int[] monetColors() {
+        if (Build.VERSION.SDK_INT < 31) return null;
+        Resources r = ctx.getResources();
+        int[] out = new int[PALETTES.length * TONES.length];
+        int i = 0;
+        for (String p : PALETTES) {
+            for (int t : TONES) {
+                int id = r.getIdentifier("system_" + p + "_" + t, "color", "android");
+                if (id == 0) { Log.w(TAG, "missing system_" + p + "_" + t); return null; }
+                out[i++] = ctx.getColor(id);
+            }
+        }
+        return out;
     }
 
     private static UserHandle user(long serial) {

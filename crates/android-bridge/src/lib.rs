@@ -19,6 +19,8 @@ pub mod events;
 pub mod icons;
 #[cfg(target_os = "android")]
 pub mod refs;
+#[cfg(target_os = "android")]
+pub mod theme;
 
 pub mod raw;
 pub use raw::{build_apps, AppsCache, Coverage, RawApp, RawMeta};
