@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Build → package → sign → (install → launch) the launcher APK.
+# Usage: scripts/run.sh [--no-install] [--debug]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+: "${ANDROID_HOME:?set ANDROID_HOME}"
+: "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME}"
+BT="$ANDROID_HOME/build-tools/36.0.0"
+PLATFORM="$ANDROID_HOME/platforms/android-36/android.jar"
+PKG=dev.physics515.launcher
+INSTALL=1; PROFILE=release
+for a in "$@"; do
+  case $a in --no-install) INSTALL=0 ;; --debug) PROFILE=debug ;; esac
+done
+
+# Project-local target dir: the global one has a space in its path.
+export CARGO_TARGET_DIR="$PWD/target"
+OUT="$CARGO_TARGET_DIR/apk"
+rm -rf "$OUT" && mkdir -p "$OUT/lib/arm64-v8a"
+
+flag=(); [[ $PROFILE == release ]] && flag=(--release)
+cargo ndk -t arm64-v8a -P 31 build "${flag[@]}" -p launcher
+cp "$CARGO_TARGET_DIR/aarch64-linux-android/$PROFILE/liblauncher.so" "$OUT/lib/arm64-v8a/"
+
+"$BT/aapt2" link -o "$OUT/unaligned.apk" --manifest android/AndroidManifest.xml -I "$PLATFORM"
+(cd "$OUT" && zip -q -0 unaligned.apk lib/arm64-v8a/liblauncher.so)
+"$BT/zipalign" -f -P 16 4 "$OUT/unaligned.apk" "$OUT/aligned.apk"
+
+KS="$HOME/.android/debug.keystore"
+if [[ ! -f $KS ]]; then
+  mkdir -p "$(dirname "$KS")"
+  keytool -genkeypair -keystore "$KS" -storepass android -keypass android \
+    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=Android Debug,O=Android,C=US" >/dev/null
+fi
+"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --out "$OUT/launcher.apk" "$OUT/aligned.apk"
+echo "APK: $OUT/launcher.apk"
+
+if [[ $INSTALL == 1 ]]; then
+  adb install -r "$OUT/launcher.apk"
+  adb shell am start -n "$PKG/android.app.NativeActivity"
+  echo "Logs: adb logcat -s launcher"
+fi

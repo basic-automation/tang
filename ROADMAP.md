@@ -7,10 +7,10 @@ on the Pixel 10a. See PLAN.md for architecture and constraints.
 
 ## Phase 0 — Toolchain
 **Goal:** build and install a native Android app from this machine.
-- [ ] Accept SDK licenses; install platform-tools, NDK r30, platform android-36, build-tools
-- [ ] Enable USB debugging on the 10a; `adb devices` shows it
-- [ ] Hello-world `cdylib` packaged as APK (cargo-apk / xbuild / gradle shell — pick one)
-- [ ] One command: build → sign (debug) → install → launch
+- [x] Accept SDK licenses; install platform-tools, NDK r30, platform android-36, build-tools
+- [x] Enable USB debugging on the 10a; `adb devices` shows it
+- [x] Hello-world `cdylib` packaged as APK (NativeActivity + aapt2/zipalign/apksigner in `scripts/run.sh`)
+- [x] One command: `scripts/run.sh` builds → signs (debug) → installs → launches
 
 **Exit:** `just run` (or equivalent) puts a Rust-drawn screen on the phone in < 1 min.
 
