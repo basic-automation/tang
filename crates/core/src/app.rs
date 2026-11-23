@@ -103,6 +103,23 @@ impl Source {
 
     /// Long free text is matched by word prefix, not fuzzily, so "cam"
     /// doesn't match every description containing c…a…m.
+    /// Minimum query length (chars) before this source is consulted.
+    /// Low-signal sources wait for 3 chars so "te" doesn't match every app
+    /// that opens `text/*`. Overridable via `[search.min_chars]`.
+    pub fn default_min_chars(self) -> usize {
+        match self {
+            Source::Alias | Source::Tag | Source::Role | Source::Shortcut | Source::ActivityLabel => 2,
+            Source::Package
+            | Source::UrlHost
+            | Source::Category
+            | Source::Profile
+            | Source::Installer
+            | Source::MimeType
+            | Source::Description
+            | Source::Permission => 3,
+        }
+    }
+
     pub fn word_prefix_only(self) -> bool {
         matches!(self, Source::Description)
     }

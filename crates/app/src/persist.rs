@@ -79,6 +79,10 @@ max_results = 12
 hidden = []           # package or package/activity, never shown
 
 # How much each metadata source counts; a label match is 1.0, 0 disables it.
+# Keywords shared by more than this fraction of apps (e.g. "text") only
+# match when typed in full, at half weight. 1.0 disables.
+# generic_fraction = 0.3
+
 [search.weights]
 # alias = 0.95          # [search.aliases] below
 # activity_label = 0.9  # app label when an activity has its own label
@@ -98,6 +102,21 @@ hidden = []           # package or package/activity, never shown
 # gallery, maps, messaging, music, calculator, files, weather, market,
 # fitness, phone, camera, video, game, news, social, productivity, notes,
 # clock, podcasts, reader, wallet, vpn, keyboard, launcher).
+[search.min_chars]  # query length before a source is consulted (defaults shown)
+# alias = 2
+# tag = 2
+# role = 2
+# shortcut = 2
+# activity_label = 2
+# package = 3
+# url_host = 3
+# category = 3
+# profile = 3
+# installer = 3
+# mime_type = 3
+# description = 3
+# permission = 3
+
 [search.roles]
 # browser = ["browser", "web", "internet", "www"]
 

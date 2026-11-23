@@ -3092,6 +3092,7 @@ dependencies = [
  "log",
  "smallvec",
  "tang-palette",
+ "tang-ui",
 ]
 
 [[package]]
@@ -5614,6 +5615,14 @@ dependencies = [
  "launcher-theme",
  "material-colors",
  "tang-palette",
+]
+
+[[package]]
+name = "tang-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "launcher-theme",
 ]
 
 [[package]]

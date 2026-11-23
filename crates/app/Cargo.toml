@@ -14,6 +14,7 @@ launcher-theme = { path = "../theme" }
 # No `desktop` feature: the phone reads real system_* palettes.
 tang-palette = { path = "../palette", default-features = false }
 launcher-android-bridge = { path = "../android-bridge" }
+tang-ui = { path = "../ui" }
 gpui = { package = "gpui-pre", version = "=0.3.6", default-features = false }
 gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "5fd54f4554263ae06753e90472c7f2e2ff5d7495", default-features = false }
 # gpui-mobile still links android-activity, whose glue references `android_main`.

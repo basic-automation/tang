@@ -6,14 +6,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    div, img, prelude::*, px, rgb, rgba, App, Context, HighlightStyle, MouseButton, MouseDownEvent, MouseUpEvent,
+    div, img, prelude::*, px, App, Context, HighlightStyle, MouseButton, MouseDownEvent, MouseUpEvent,
     RenderImage, ScrollHandle, SharedString, StyledText, Window, WindowBackgroundAppearance, WindowOptions,
 };
 use launcher_android_bridge::events::{self, BridgeEvent};
 use launcher_android_bridge::icons::{IconKey, IconStamp, IconWorker, Handle as IconHandle, IconRgba};
 use launcher_android_bridge::{actions, apps as bridge_apps, build_apps, AppsCache, RawApp, RawMeta};
 use launcher_core::{search, App as LApp, AppId, Config, Hit, State};
-use launcher_theme::{Rgb, ThemeStore};
+use launcher_theme::ThemeStore;
 
 use crate::persist::{self, Paths};
 
@@ -35,13 +35,7 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn c(x: Rgb) -> gpui::Rgba {
-    rgb(x.0)
-}
-
-fn ca(x: Rgb, alpha: u8) -> gpui::Rgba {
-    rgba((x.0 << 8) | alpha as u32)
-}
+use tang_ui::c;
 
 pub fn launch(cx: &mut App) {
     let opts = WindowOptions { window_background: WindowBackgroundAppearance::Transparent, ..Default::default() };
@@ -593,16 +587,7 @@ impl LauncherView {
             .collect::<Vec<_>>();
         let icon = match self.icons.get(&app.id) {
             Some((_, image)) => div().size(px(ICON)).child(img(image.clone()).size(px(ICON))).into_any_element(),
-            None => div()
-                .size(px(ICON))
-                .rounded(px(12.))
-                .bg(c(t.accent()))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(c(t.bg()))
-                .child(app.label.chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default())
-                .into_any_element(),
+            None => tang_ui::letter_tile(t, ICON, &app.label).into_any_element(),
         };
         div()
             .id(("row", i))
@@ -613,7 +598,7 @@ impl LauncherView {
             .gap_3()
             .child(icon)
             .child(div().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
-            .children(app.work.then(|| div().text_xs().text_color(c(t.accent())).child("work")))
+            .children(app.work.then(|| tang_ui::tag(t, "work")))
             .children(
                 hit.reason
                     .as_ref()
@@ -651,14 +636,12 @@ impl LauncherView {
         let id = self.apps[i].id.clone();
         let id2 = id.clone();
         let item = |id: &'static str, text: &'static str| {
-            div().id(id).px_4().py_3().rounded(px(12.)).bg(c(t.surface())).text_color(c(t.text())).child(text)
+            tang_ui::menu_item(t).id(id).child(text)
         };
-        div()
+        tang_ui::card(t)
             .mx_4()
-            .mb_2()
+            .mb_3()
             .p_2()
-            .rounded(px(16.))
-            .bg(ca(t.bg(), 0xee))
             .flex()
             .flex_col()
             .gap_2()
@@ -737,13 +720,12 @@ impl Render for LauncherView {
                 d.child(
                     // mt_auto bottom-aligns rows when they fit and resolves to
                     // 0 when they overflow, so every row stays scrollable.
-                    div()
+                    tang_ui::card(&t)
                         .flex_none()
                         .mt_auto()
-                        .mx_2()
+                        .mx_3()
+                        .mb_1()
                         .py_1()
-                        .rounded(px(20.))
-                        .bg(ca(t.bg(), 0xd8))
                         .flex()
                         .flex_col()
                         .children(hits.iter().rev().map(|h| self.row(h, cx)).collect::<Vec<_>>()),
@@ -762,18 +744,12 @@ impl Render for LauncherView {
             .child(results)
             .children(menu.map(|i| self.menu_view(i, cx)))
             .child(
-                div()
+                tang_ui::search_pill(&t, self.query.is_empty())
                     .id("search")
                     .mx_4()
                     .mt(px(SEARCH_MT))
                     .mb(px(SEARCH_MB))
-                    .px_4()
                     .h(px(SEARCH_H))
-                    .flex()
-                    .items_center()
-                    .rounded(px(24.))
-                    .bg(ca(t.surface(), 0xf0))
-                    .text_color(c(if self.query.is_empty() { t.text_dim() } else { t.text() }))
                     .child(shown)
                     .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                         v.show_keyboard();

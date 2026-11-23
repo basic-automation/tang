@@ -37,6 +37,8 @@ pub fn is_t9_query(q: &str) -> bool {
 /// Minimum query length (non-space chars) for keyword matching: one letter
 /// would match a word prefix in nearly every app's keywords and bury labels.
 pub const MIN_KEYWORD_QUERY: usize = 2;
+/// Generic-term damping only kicks in with at least this many apps.
+const GENERIC_MIN_APPS: usize = 10;
 /// Base score of a label match; keyword hits top out well below it, so a good
 /// label hit always outranks a keyword hit.
 const LABEL_BASE: f64 = 200.0;
@@ -157,7 +159,25 @@ fn keyword_match(text: &str, qwords: &[Vec<char>], m: &impl Fn(char) -> char) ->
 pub fn search(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchConfig) -> Vec<Hit> {
     let query = query.trim();
     let t9 = cfg.t9 && is_t9_query(query);
-    let visible = apps.iter().enumerate().filter(|(_, a)| !cfg.is_hidden(&a.id));
+    let visible: Vec<(usize, &App)> = apps.iter().enumerate().filter(|(_, a)| !cfg.is_hidden(&a.id)).collect();
+    // Document frequency of each keyword text: terms most apps share
+    // ("text", "image") don't discriminate and would flood short queries.
+    let generic_limit = (visible.len() >= GENERIC_MIN_APPS && cfg.generic_fraction < 1.0)
+        .then(|| (cfg.generic_fraction * visible.len() as f64).max(1.0));
+    let mut df: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    if generic_limit.is_some() {
+        for (_, a) in &visible {
+            let mut seen: Vec<&str> = Vec::new();
+            for k in &a.keywords {
+                if !seen.contains(&k.text.as_str()) {
+                    seen.push(&k.text);
+                    *df.entry(&k.text).or_default() += 1;
+                }
+            }
+        }
+    }
+    let is_generic = |text: &str| generic_limit.is_some_and(|lim| df.get(text).copied().unwrap_or(0) as f64 > lim);
+    let visible = visible.into_iter();
     let mut hits: Vec<Hit> = if query.is_empty() {
         visible.map(|(index, a)| Hit { index, score: usage.score(&a.id, now), indices: vec![], reason: None }).collect()
     } else {
@@ -208,11 +228,18 @@ pub fn search(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchCo
                 let mut best_kw: Option<(f64, &Keyword)> = None;
                 if qlen >= MIN_KEYWORD_QUERY {
                     for k in &a.keywords {
-                        let w = cfg.weight(k.source);
-                        if w == 0.0 {
+                        let mut w = cfg.weight(k.source);
+                        if w == 0.0 || qlen < cfg.min_chars(k.source) {
                             continue;
                         }
                         let Some(whole) = keyword_match(&k.text, &qwords, &m) else { continue };
+                        if k.source != Source::Alias && k.source != Source::Tag && is_generic(&k.text) {
+                            // Shared by most apps: only a fully typed word counts, at half weight.
+                            if !whole {
+                                continue;
+                            }
+                            w *= 0.5;
+                        }
                         let s = if whole && k.source == Source::Alias {
                             // An alias naming exactly this query overrides labels.
                             LABEL_BASE + 16.0 * qlen as f64 + 20.0
@@ -408,6 +435,51 @@ mod tests {
     fn package_token_is_searchable() {
         let a = vec![App::new("org.mozilla.firefox/Main", "Fennec")];
         assert_eq!(search(&a, "mozilla", &Usage::default(), 0, &SearchConfig::default()).len(), 1);
+    }
+
+    fn generic_fixture() -> Vec<App> {
+        // 12 apps that all open text/*, like a real phone.
+        let mut a: Vec<App> = (0..12)
+            .map(|i| App::new(format!("x.app{i}/Main").as_str(), format!("Zz App {i}")).with(Source::MimeType, ["text"]))
+            .collect();
+        a.push(App::new("x.term/Main", "Termux").with(Source::MimeType, ["text"]));
+        a.push(App::new("x.msg/Main", "Messaging").with(Source::Role, ["texts", "sms"]));
+        a.push(App::new("x.mail/Main", "Gmail").with(Source::UrlHost, ["tel"]));
+        a
+    }
+
+    #[test]
+    fn two_letter_query_skips_low_signal_sources() {
+        let a = generic_fixture();
+        let got = labels(&a, &search(&a, "te", &Usage::default(), 0, &SearchConfig::default()));
+        // Label hit + a role keyword ("texts") only — no "· text" flood, no "· tel".
+        assert_eq!(got[0], "Termux");
+        assert!(got.contains(&"Messaging".to_string()));
+        assert!(!got.contains(&"Gmail".to_string()), "{got:?}");
+        assert!(!got.iter().any(|l| l.starts_with("Zz")), "{got:?}");
+    }
+
+    #[test]
+    fn generic_keyword_needs_whole_word_and_ranks_low() {
+        let a = generic_fixture();
+        // "tex" (3 chars) would prefix-match "text" on 13 apps: generic → ignored.
+        let got = labels(&a, &search(&a, "tex", &Usage::default(), 0, &SearchConfig::default()));
+        assert!(!got.iter().any(|l| l.starts_with("Zz")), "{got:?}");
+        // Typing the whole word still finds them, below real matches.
+        let got = labels(&a, &search(&a, "text", &Usage::default(), 0, &SearchConfig::default()));
+        assert!(got.iter().any(|l| l.starts_with("Zz")));
+        assert_eq!(got[0], "Messaging", "role 'texts' beats generic mime 'text': {got:?}");
+    }
+
+    #[test]
+    fn min_chars_and_generic_are_configurable() {
+        let a = generic_fixture();
+        let c = cfg(|c| {
+            c.min_chars.insert(Source::MimeType, 2);
+            c.generic_fraction = 1.0;
+        });
+        let got = labels(&a, &search(&a, "te", &Usage::default(), 0, &c));
+        assert!(got.iter().any(|l| l.starts_with("Zz")), "{got:?}");
     }
 
     #[test]

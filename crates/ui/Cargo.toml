@@ -1,0 +1,10 @@
+[package]
+name = "tang-ui"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Tang's retro component library: themed gpui building blocks."
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.6", default-features = false }
+launcher-theme = { path = "../theme" }

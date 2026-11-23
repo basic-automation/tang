@@ -95,6 +95,9 @@ pub struct Config {
 /// permission = 0.3
 /// description = 0
 ///
+/// [search.min_chars]          # chars before a source is consulted
+/// mime_type = 4
+///
 /// [search.roles]              # replace the terms a role contributes
 /// browser = ["browser", "web", "internet", "www"]
 ///
@@ -119,6 +122,12 @@ pub struct SearchConfig {
     pub hidden: Vec<String>,
     /// Per-source weight overrides (see [`Source::default_weight`]).
     pub weights: BTreeMap<Source, f64>,
+    /// Per-source minimum query length (see [`Source::default_min_chars`]).
+    pub min_chars: BTreeMap<Source, usize>,
+    /// A keyword shared by more than this fraction of apps is "generic"
+    /// (e.g. mime "text"): prefix hits on it are ignored and whole-word hits
+    /// count half. 1.0 disables. Only applies with ≥ 10 apps.
+    pub generic_fraction: f64,
     /// Per-role keyword overrides (see [`Role::default_keywords`]).
     pub roles: BTreeMap<Role, Vec<String>>,
     pub aliases: BTreeMap<String, Vec<String>>,
@@ -134,6 +143,8 @@ impl Default for SearchConfig {
             max_results: 12,
             hidden: vec![],
             weights: BTreeMap::new(),
+            min_chars: BTreeMap::new(),
+            generic_fraction: 0.3,
             roles: BTreeMap::new(),
             aliases: BTreeMap::new(),
             tags: BTreeMap::new(),
@@ -153,6 +164,10 @@ impl SearchConfig {
 
     pub fn weight(&self, source: Source) -> f64 {
         self.weights.get(&source).copied().unwrap_or_else(|| source.default_weight()).max(0.0)
+    }
+
+    pub fn min_chars(&self, source: Source) -> usize {
+        self.min_chars.get(&source).copied().unwrap_or_else(|| source.default_min_chars())
     }
 
     pub fn role_keywords(&self, role: Role) -> Vec<String> {
