@@ -69,6 +69,11 @@ pub const DEFAULT_CONFIG: &str = r#"# Launcher config. Re-read when the launcher
 # files/themes/wallpaper/colors.toml so you can copy it.
 theme = "wallpaper"
 palette_mode = "system"  # wallpaper theme: "system" (follow dark mode), "dark" or "light"
+display_gamut = "auto"   # "auto" (Display-P3 on wide-gamut screens), "srgb" or "p3"; read at startup
+
+[palette]             # wallpaper theme generation
+vibrance = "auto"     # "auto" (from the wallpaper's colourfulness) or 0.0 (greyish) .. 1.0 (gamut edge)
+hue_shift = 0         # degrees (0..20) the red/green/blue/... colours lean toward the wallpaper hue
 
 [search]
 t9 = true             # all-digit queries (2-9) match as phone keypad input

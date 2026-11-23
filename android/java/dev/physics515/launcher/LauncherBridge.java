@@ -123,6 +123,10 @@ public final class LauncherBridge {
 
     public static boolean nightMode() { return night; }
 
+    /** Set by LauncherActivity.onCreate from Display.isWideColorGamut(). */
+    static volatile boolean wideColorGamut;
+    public static boolean wideColorGamut() { return wideColorGamut; }
+
     static final int[] TONES = {0, 10, 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000};
     static final String[] PALETTES = {"accent1", "accent2", "accent3", "neutral1", "neutral2"};
 
@@ -140,6 +144,19 @@ public final class LauncherBridge {
             }
         }
         return out;
+    }
+
+    /** Primary colour of the system wallpaper as 0xRRGGBB, or -1 if unavailable. */
+    public static long wallpaperSeed() {
+        try {
+            android.app.WallpaperColors wc = WallpaperManager.getInstance(ctx)
+                    .getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
+            if (wc == null) return -1;
+            return wc.getPrimaryColor().toArgb() & 0xffffffL;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "wallpaperSeed: " + e);
+            return -1;
+        }
     }
 
     private static UserHandle user(long serial) {
@@ -528,10 +545,106 @@ public final class LauncherBridge {
         } catch (Exception e) { Log.w(TAG, "uninstall " + pkg + ": " + e); }
     }
 
+    /** Shortcuts of one app, flat stride-3 (id, short label, long label); "" when unavailable (not default home). */
+    public static String shortcuts(long serial, String pkg) {
+        ArrayList<String> out = new ArrayList<>();
+        try {
+            UserHandle u = user(serial);
+            if (u == null || !la.hasShortcutHostPermission()) return "";
+            LauncherApps.ShortcutQuery q = new LauncherApps.ShortcutQuery();
+            q.setPackage(pkg);
+            q.setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+                    | LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC
+                    | LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED);
+            List<ShortcutInfo> list = la.getShortcuts(q, u);
+            if (list == null) return "";
+            ArrayList<ShortcutInfo> sorted = new ArrayList<>();
+            for (ShortcutInfo s : list) if (s.isEnabled() && (s.isDeclaredInManifest() || s.isDynamic())) sorted.add(s);
+            sorted.sort((a, b) -> {
+                if (a.isDeclaredInManifest() != b.isDeclaredInManifest()) return a.isDeclaredInManifest() ? -1 : 1;
+                return Integer.compare(a.getRank(), b.getRank());
+            });
+            for (ShortcutInfo s : sorted) {
+                CharSequence l = s.getShortLabel();
+                CharSequence ll = s.getLongLabel();
+                if (l == null || l.length() == 0) l = ll;
+                if (l == null) continue;
+                out.add(s.getId());
+                out.add(String.valueOf(l));
+                out.add(ll == null ? "" : String.valueOf(ll));
+            }
+        } catch (SecurityException | IllegalStateException e) {
+            Log.w(TAG, "shortcuts " + pkg + ": " + e);
+            return "";
+        }
+        return join(out);
+    }
+
+    /** Draw one shortcut's icon into `out` as px*px RGBA (premultiplied). */
+    public static boolean shortcutIconInto(long serial, String pkg, String id, int px, ByteBuffer out) {
+        try {
+            UserHandle u = user(serial);
+            if (u == null || !la.hasShortcutHostPermission()) return false;
+            LauncherApps.ShortcutQuery q = new LauncherApps.ShortcutQuery();
+            q.setPackage(pkg);
+            q.setShortcutIds(java.util.Collections.singletonList(id));
+            q.setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+                    | LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC
+                    | LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED);
+            List<ShortcutInfo> list = la.getShortcuts(q, u);
+            if (list == null || list.isEmpty()) return false;
+            Drawable d = la.getShortcutIconDrawable(list.get(0), ctx.getResources().getDisplayMetrics().densityDpi);
+            if (d == null) return false;
+            Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(b);
+            d.setBounds(0, 0, px, px);
+            d.draw(c);
+            out.rewind();
+            b.copyPixelsToBuffer(out);
+            b.recycle();
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "shortcutIcon " + pkg + "/" + id + ": " + e);
+            return false;
+        }
+    }
+
+    public static boolean startShortcut(long serial, String pkg, String id, int l, int t, int r, int b) {
+        try {
+            UserHandle u = user(serial);
+            if (u == null) return false;
+            la.startShortcut(pkg, id, new Rect(l, t, r, b), null, u);
+            return true;
+        } catch (SecurityException | ActivityNotFoundException | IllegalStateException e) {
+            Log.w(TAG, "startShortcut " + pkg + "/" + id + ": " + e);
+            return false;
+        }
+    }
+
+    /** Whether the launcher may start an uninstall for this app (own profile, not system, not restricted). */
+    public static boolean canUninstall(long serial, String pkg) {
+        try {
+            if (serial != um.getSerialNumberForUser(Process.myUserHandle())) return false;
+            if (um.hasUserRestriction(UserManager.DISALLOW_UNINSTALL_APPS)
+                    || um.hasUserRestriction(UserManager.DISALLOW_APPS_CONTROL)) return false;
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            return (ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0;
+        } catch (Exception e) { return false; }
+    }
+
+    /** Long-press haptic on the launcher's view. */
+    public static void haptic() { LauncherActivity.haptic(); }
+
     public static String filesDir() { return ctx.getFilesDir().getAbsolutePath(); }
     public static String cacheDir() { return ctx.getCacheDir().getAbsolutePath(); }
     public static int densityDpi() { return ctx.getResources().getDisplayMetrics().densityDpi; }
     public static long mySerial() { return um.getSerialNumberForUser(Process.myUserHandle()); }
+
+    /** Short on-screen message (posted to the main thread). */
+    public static void toast(String msg) {
+        new Handler(android.os.Looper.getMainLooper()).post(
+            () -> android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show());
+    }
 
     /** Last resort if a native relaunch guard trips: let HOME restart us. */
     public static void killProcess() { Process.killProcess(Process.myPid()); }

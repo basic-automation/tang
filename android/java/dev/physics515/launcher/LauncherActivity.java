@@ -2,6 +2,8 @@ package dev.physics515.launcher;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.view.Display;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.content.res.Configuration;
@@ -10,6 +12,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
 import android.text.TextWatcher;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
@@ -49,6 +52,13 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         w.setNavigationBarColor(0);
         w.setNavigationBarContrastEnforced(false);
         w.setStatusBarContrastEnforced(false);
+        // Wide colour gamut: lets SurfaceFlinger keep P3 content from our
+        // surface (Rust tags its buffers DISPLAY_P3 when config allows).
+        Display display = getDisplay();
+        boolean wide = display != null && display.isWideColorGamut();
+        LauncherBridge.wideColorGamut = wide;
+        if (wide) w.setColorMode(ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT);
+        android.util.Log.i("Tang", "display isWideColorGamut=" + wide + " colorMode=" + w.getColorMode());
 
         root = new FrameLayout(this);
         surface = new SurfaceView(this);
@@ -145,6 +155,12 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
             return true;
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    static void haptic() {
+        LauncherActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(() -> a.root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS));
     }
 
     // ── IME bridge (names/signatures looked up by gpui-mobile jni.rs) ──

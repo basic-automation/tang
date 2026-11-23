@@ -208,6 +208,14 @@ impl Oklch {
         Rgb(r << 16 | g << 8 | b)
     }
 
+    /// 8-bit encoded RGB in `gamut` after CSS Color 4 gamut mapping. With
+    /// `Gamut::DisplayP3` the bytes are only correct on a surface the
+    /// compositor interprets as Display-P3.
+    pub fn to_rgb_in(self, gamut: Gamut) -> Rgb {
+        let [r, g, b] = self.to_encoded(gamut).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u32);
+        Rgb(r << 16 | g << 8 | b)
+    }
+
     /// Same L and H with chroma at the edge of `gamut` (maximum vibrance).
     pub fn with_max_chroma(self, gamut: Gamut) -> Oklch {
         Oklch { c: max_chroma(self.l, self.h, gamut), ..self }
@@ -322,5 +330,37 @@ impl<'de> Deserialize<'de> for Oklch {
 impl Serialize for Oklch {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.collect_str(self)
+    }
+}
+
+/// Re-encode 8-bit sRGB pixels as Display-P3 in place, so sRGB bitmaps keep
+/// their look on a surface tagged Display-P3. `px` is 4 bytes per pixel;
+/// `bgra` says whether red is byte 2 (BGRA) or byte 0 (RGBA). Alpha is left
+/// alone and channels are converted as stored: exact for opaque and grey
+/// pixels (P3 and sRGB share D65 white), approximate for premultiplied
+/// coloured edge pixels.
+pub fn srgb8_to_p3_in_place(px: &mut [u8], bgra: bool) {
+    use std::sync::OnceLock;
+    const N: usize = 4096;
+    static T: OnceLock<(Box<[f32; 256]>, Box<[u8]>)> = OnceLock::new();
+    let (dec, enc) = T.get_or_init(|| {
+        let mut d = Box::new([0f32; 256]);
+        for (i, v) in d.iter_mut().enumerate() {
+            *v = decode(i as f64 / 255.0) as f32;
+        }
+        let e: Box<[u8]> = (0..N).map(|i| (encode(i as f64 / (N - 1) as f64) * 255.0).round() as u8).collect();
+        (d, e)
+    });
+    let m = SRGB_TO_P3.map(|r| r.map(|v| v as f32));
+    let (ri, bi) = if bgra { (2, 0) } else { (0, 2) };
+    for p in px.chunks_exact_mut(4) {
+        let lin = [dec[p[ri] as usize], dec[p[1] as usize], dec[p[bi] as usize]];
+        let out = [0, 1, 2].map(|i| {
+            let v = m[i][0] * lin[0] + m[i][1] * lin[1] + m[i][2] * lin[2];
+            enc[(v.clamp(0.0, 1.0) * (N - 1) as f32 + 0.5) as usize]
+        });
+        p[ri] = out[0];
+        p[1] = out[1];
+        p[bi] = out[2];
     }
 }

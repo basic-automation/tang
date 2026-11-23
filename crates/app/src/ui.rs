@@ -6,28 +6,32 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    div, img, prelude::*, px, App, Context, HighlightStyle, MouseButton, MouseDownEvent, MouseUpEvent,
-    RenderImage, ScrollHandle, SharedString, StyledText, Window, WindowBackgroundAppearance, WindowOptions,
+    div, img, prelude::*, px, AnyElement, App, Context, HighlightStyle, MouseButton, MouseDownEvent, MouseUpEvent,
+    canvas, LongPressEvent, RenderImage, ScrollHandle, ScrollWheelEvent, TouchPhase, SharedString, StyledText, Window, WindowBackgroundAppearance, WindowOptions,
 };
 use launcher_android_bridge::events::{self, BridgeEvent};
 use launcher_android_bridge::icons::{IconKey, IconStamp, IconWorker, Handle as IconHandle, IconRgba};
-use launcher_android_bridge::{actions, apps as bridge_apps, build_apps, AppsCache, RawApp, RawMeta};
-use launcher_core::{search, App as LApp, AppId, Config, Hit, State};
-use launcher_theme::ThemeStore;
+use launcher_android_bridge::{actions, apps as bridge_apps, build_apps, AppsCache, RawApp, RawMeta, RawShortcut};
+use launcher_core::menu::{menu_items, MenuFacts, MenuItem};
+use launcher_core::{search, App as LApp, AppId, Config, Hit, KeyboardMode, State};
+use launcher_theme::{Gamut, ThemeStore};
+use tang_ui::{c, ca};
+
+use crate::popup;
 
 use crate::persist::{self, Paths};
 
 /// Text from the soft keyboard, drained on the next render.
 static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-const ROW_H: f32 = 56.0;
+const ROW_H: f32 = 44.0;
 /// Search box: fixed height so a row's position is known without measuring.
 const SEARCH_H: f32 = 48.0;
 /// Space under the search box (mb_4), above it (mt_2), and the results panel's py_1.
 const SEARCH_MB: f32 = 16.0;
 const SEARCH_MT: f32 = 8.0;
 const PANEL_PY: f32 = 4.0;
-const ICON: f32 = 40.0;
+const ICON: f32 = 30.0;
 const LONG_PRESS: Duration = Duration::from_millis(450);
 const STALE_LIST: Duration = Duration::from_secs(300);
 
@@ -35,13 +39,29 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-use tang_ui::c;
 
 pub fn launch(cx: &mut App) {
     let opts = WindowOptions { window_background: WindowBackgroundAppearance::Transparent, ..Default::default() };
     if let Err(e) = cx.open_window(opts, |_w, cx| cx.new(LauncherView::new)) {
         log::error!("open_window: {e:#}");
     }
+}
+
+/// The open long-press menu.
+struct Menu {
+    id: AppId,
+    /// Centre y (logical px) of the pressed row; the menu is anchored to it.
+    y: f32,
+    items: Vec<MenuItem>,
+    shortcuts: Vec<RawShortcut>,
+    /// Shortcut icons, parallel to `shortcuts`.
+    icons: Vec<Option<Arc<RenderImage>>>,
+    opened: Instant,
+    /// Results-area height it was anchored in; a change (keyboard shown or
+    /// hidden, rotation) moves the row, so the menu is dropped.
+    layout: Option<i32>,
+    /// Set when dismissed; the menu is dropped once the close animation ends.
+    closing: Option<Instant>,
 }
 
 struct LauncherView {
@@ -65,16 +85,18 @@ struct LauncherView {
     query: String,
     /// Results scroller; snapped to the bottom (best hit) whenever the query changes.
     scroll: ScrollHandle,
-    /// (query, available height, menu open) the scroller was last anchored for.
-    scrolled_for: Option<(String, i32, bool)>,
+    /// (query, available height) the scroller was last anchored for.
+    scrolled_for: Option<(String, i32)>,
     keyboard: bool,
+    kb_mode: KeyboardMode,
     /// Physical px: top, bottom, left, right, ime.
     insets: [f32; 5],
     apps_dirty: bool,
     listed_at: Option<Instant>,
     listing: bool,
-    press: Option<(AppId, Instant)>,
-    menu: Option<AppId>,
+    /// Row pressed: id, when, row centre y (logical px).
+    press: Option<(AppId, Instant, f32)>,
+    menu: Option<Menu>,
     last_icon_query: Option<String>,
     /// Hash of the Monet ints + dark flag the wallpaper theme was made from.
     wallpaper_key: Option<u64>,
@@ -88,6 +110,21 @@ impl LauncherView {
         let paths = Paths::new();
         let config = persist::load_config(&paths);
         let state = persist::load_state(&paths);
+        let kb_mode = state.keyboard.unwrap_or(config.search.default_keyboard);
+        let display_wide = launcher_android_bridge::theme::wide_color_gamut().unwrap_or_else(|e| {
+            log::warn!("display gamut: isWideColorGamut unavailable ({e}); assuming sRGB display");
+            false
+        });
+        let p3_wanted = config.display_gamut.wants_p3(display_wide);
+        log::info!(
+            "display gamut: config={:?} display_wide={display_wide} -> {}",
+            config.display_gamut,
+            if p3_wanted { "display-p3" } else { "srgb" }
+        );
+        gpui_mobile::request_display_p3(p3_wanted);
+        // Optimistic: theme bytes and icons are encoded P3 from the first frame;
+        // `render` drops back to sRGB if tagging the surface fails.
+        launcher_theme::set_output_gamut(if p3_wanted { Gamut::DisplayP3 } else { Gamut::Srgb });
         let mut themes = ThemeStore::new(Some(paths.themes.clone()));
         if !config.wants_wallpaper() {
             if let Err(e) = themes.set(&config.theme) {
@@ -116,6 +153,7 @@ impl LauncherView {
             scroll: ScrollHandle::new(),
             scrolled_for: None,
             keyboard: false,
+            kb_mode,
             insets: *events::INSETS.lock().unwrap(),
             apps_dirty: true,
             listed_at: None,
@@ -209,6 +247,8 @@ impl LauncherView {
         match e {
             BridgeEvent::AppsChanged => {
                 self.apps_dirty = true;
+                // Rows may move; the menu is anchored to a row's y.
+                self.menu = None;
                 self.relist(cx);
             }
             BridgeEvent::Home => {
@@ -217,7 +257,7 @@ impl LauncherView {
                 self.hide_keyboard();
             }
             BridgeEvent::Back => {
-                if self.menu.take().is_none() && !self.query.is_empty() {
+                if !self.close_menu() && !self.query.is_empty() {
                     self.query.clear();
                 }
             }
@@ -274,7 +314,8 @@ impl LauncherView {
         match Config::load(&self.paths.config) {
             Ok(c) => {
                 log::info!("config.toml reloaded");
-                let theme_changed = c.theme != self.config.theme || c.palette_mode != self.config.palette_mode;
+                let theme_changed = c.theme != self.config.theme || c.palette_mode != self.config.palette_mode
+                    || c.palette != self.config.palette;
                 if theme_changed && !c.wants_wallpaper() {
                     if let Err(e) = self.themes.set(&c.theme) {
                         log::error!("theme {}: {e}", c.theme);
@@ -316,11 +357,25 @@ impl LauncherView {
             true
         });
         let dark = self.config.palette_mode.is_dark(system_dark);
+        let seed = launcher_android_bridge::theme::wallpaper_seed().unwrap_or_else(|e| {
+            log::error!("wallpaperSeed: {e}");
+            None
+        });
+        let pc = self.config.palette;
+        let opts = tang_palette::Options {
+            vibrance: match pc.vibrance {
+                launcher_core::PaletteVibrance::Auto => tang_palette::Vibrance::Auto,
+                launcher_core::PaletteVibrance::Fixed(v) => tang_palette::Vibrance::Fixed(v),
+            },
+            hue_shift: pc.hue_shift,
+        };
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             argb.hash(&mut h);
             dark.hash(&mut h);
+            seed.hash(&mut h);
+            format!("{pc:?}").hash(&mut h);
             h.finish()
         };
         if self.wallpaper_key == Some(key) {
@@ -329,13 +384,18 @@ impl LauncherView {
         self.wallpaper_key = Some(key);
         let mode = if dark { launcher_theme::Mode::Dark } else { launcher_theme::Mode::Light };
         let t0 = Instant::now();
-        let report = tang_palette::generate_report(&monet, mode);
+        let report = tang_palette::generate_report_with(&monet, mode, &opts, seed);
         let theme = launcher_theme::Theme { name: launcher_core::WALLPAPER_THEME.into(), palette: report.palette };
         log::info!(
             "wallpaper palette generated in {:?}: mode={mode:?} (system dark={system_dark}, palette_mode={:?}) key={key:016x} \
+             seed={} vibrance={:.2} ({:?}) hue_shift={} \
              accent1_500=#{:06x} neutral1_900=#{:06x} -> bg={} surface={} text={} text_dim={} accent={} highlight={} ({} contrast fixes)",
             t0.elapsed(),
             self.config.palette_mode,
+            seed.map_or_else(|| "none".to_string(), |s| format!("#{s:06x}")),
+            report.vibrance,
+            pc.vibrance,
+            pc.hue_shift,
             monet.accent1.0[7] & 0xffffff,
             monet.neutral1.0[11] & 0xffffff,
             theme.bg(),
@@ -477,7 +537,103 @@ impl LauncherView {
     fn show_keyboard(&mut self) {
         self.keyboard = true;
         gpui_mobile::set_text_input_callback(Some(Box::new(|t: &str| PENDING.lock().unwrap().push(t.to_string()))));
-        gpui_mobile::show_keyboard();
+        gpui_mobile::show_keyboard_with_type(match self.kb_mode {
+            KeyboardMode::Text => gpui_mobile::KeyboardType::Default,
+            KeyboardMode::T9 => gpui_mobile::KeyboardType::Phone,
+        });
+    }
+
+    /// Switch text keyboard <-> phone keypad; remembered in state.toml.
+    fn toggle_keyboard(&mut self, cx: &mut Context<Self>) {
+        self.kb_mode = self.kb_mode.toggled();
+        self.state.keyboard = Some(self.kb_mode);
+        self.save_state(cx);
+        self.show_keyboard();
+    }
+
+    /// Start the close animation. Returns whether a menu was open.
+    fn close_menu(&mut self) -> bool {
+        match &mut self.menu {
+            Some(m) if m.closing.is_none() => {
+                m.closing = Some(Instant::now());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn menu_open(&self) -> bool {
+        self.menu.as_ref().is_some_and(|m| m.closing.is_none())
+    }
+
+    fn open_menu(&mut self, id: AppId, y: f32, cx: &mut Context<Self>) {
+        let Some(&i) = self.by_id.get(&id) else { return };
+        // Feedback first: the binder calls below can be slow when system_server is busy.
+        actions::haptic();
+        let raw = self.raw[i].clone();
+        let mut shortcuts = actions::shortcuts(&raw);
+        shortcuts.truncate(launcher_core::menu::MAX_SHORTCUTS);
+        let facts = MenuFacts {
+            system: raw.flags & launcher_android_bridge::raw::FLAG_SYSTEM != 0,
+            can_uninstall: actions::can_uninstall(&raw),
+            shortcuts: shortcuts.len(),
+        };
+        log::info!("menu {}: {facts:?}", id.0);
+        let opened = Instant::now();
+        let icons = vec![None; shortcuts.len()];
+        if !shortcuts.is_empty() {
+            // Shortcut icons (several IPCs + bitmap draws each) load off the UI thread.
+            let icon_px = (popup::SHORTCUT_ICON * self.icon_px as f32 / ICON).round().max(1.0) as u32;
+            let ids: Vec<String> = shortcuts.iter().map(|s| s.id.clone()).collect();
+            let task = cx.background_executor().spawn(async move {
+                ids.iter().map(|s| actions::shortcut_icon(&raw, s, icon_px)).collect::<Vec<_>>()
+            });
+            let menu_id = id.clone();
+            cx.spawn(async move |this, cx| {
+                let loaded = task.await;
+                let _ = this.update(cx, |v, cx| {
+                    let Some(m) = v.menu.as_mut().filter(|m| m.id == menu_id && m.opened == opened) else { return };
+                    m.icons = loaded.into_iter().map(|i| i.and_then(to_render_image)).collect();
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        self.menu = Some(Menu { id, y, items: menu_items(facts), shortcuts, icons, opened, layout: None, closing: None });
+    }
+
+    /// Add the app to `search.hidden`, editing config.toml in place.
+    fn hide_app(&mut self, id: &AppId) {
+        let path = self.paths.config.clone();
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                log::error!("hide {}: read config.toml: {e}", id.0);
+                return actions::toast("Couldn't hide: config.toml can't be read");
+            }
+        };
+        match launcher_core::menu::add_hidden(&text, &id.0) {
+            Ok(Some(new)) => {
+                let tmp = launcher_core::config_tmp(&path);
+                let r = std::fs::write(&tmp, new).and_then(|_| std::fs::rename(&tmp, &path));
+                if let Err(e) = r {
+                    let _ = std::fs::remove_file(&tmp);
+                    log::error!("hide {}: write config.toml: {e}", id.0);
+                    return actions::toast("Couldn't hide: config.toml can't be written");
+                }
+                log::info!("hidden from search: {}", id.0);
+                self.reload_config_if_changed();
+            }
+            Ok(None) => {}
+            Err(e) => {
+                log::error!("hide {}: {e}", id.0);
+                actions::toast(match e {
+                    launcher_core::menu::HideError::Parse(_) => "Couldn't hide: fix the error in config.toml first",
+                    launcher_core::menu::HideError::Unsafe => "Couldn't hide: add it to search.hidden in config.toml by hand",
+                });
+            }
+        }
     }
 
     fn hide_keyboard(&mut self) {
@@ -543,17 +699,18 @@ impl LauncherView {
             match t.as_str() {
                 "\x08" => {
                     self.query.pop();
+                    self.close_menu();
                 }
                 "\n" => {
                     if let Some(h) = self.hits().first() {
                         let id = self.apps[h.index].id.clone();
-                        let y = if self.menu.is_some() { self.first_row_y(window) - ROW_H } else { self.first_row_y(window) };
+                        let y = self.first_row_y(window);
                         self.launch_id(&id, y, scale, width, cx);
                     }
                 }
                 s => {
                     self.query.push_str(s);
-                    self.menu = None;
+                    self.close_menu();
                 }
             }
         }
@@ -589,13 +746,50 @@ impl LauncherView {
             Some((_, image)) => div().size(px(ICON)).child(img(image.clone()).size(px(ICON))).into_any_element(),
             None => tang_ui::letter_tile(t, ICON, &app.label).into_any_element(),
         };
+        // Touch long press is a GPUI gesture (LongPressEvent), not a timed
+        // mouse press: listen for it over this row's visible bounds and claim it.
+        let entity = cx.entity().downgrade();
+        let lp_id = app.id.clone();
+        let long_press = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _cx| {
+                let visible = bounds.intersect(&window.content_mask().bounds);
+                let (entity, id) = (entity.clone(), lp_id.clone());
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    let opened = entity.update(cx, |v, cx| {
+                        if v.menu_open() {
+                            return false;
+                        }
+                        v.press = None;
+                        v.open_menu(id.clone(), bounds.center().y.into(), cx);
+                        cx.notify();
+                        true
+                    });
+                    if opened {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let pressed = self.menu.as_ref().is_some_and(|m| m.id == app.id);
         div()
             .id(("row", i))
+            .relative()
             .h(px(ROW_H))
-            .px_4()
+            .when(pressed, |d| d.mx_1().rounded(px(14.0)).bg(c(popup::muted(t))))
+            .child(long_press)
+            .px_3()
             .flex()
             .items_center()
             .gap_3()
+            .text_size(px(15.0))
             .child(icon)
             .child(div().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .children(app.work.then(|| tang_ui::tag(t, "work")))
@@ -607,19 +801,21 @@ impl LauncherView {
             )
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = app.id.clone();
-                move |v, _: &MouseDownEvent, _w, _cx| {
-                    v.press = Some((id.clone(), Instant::now()));
+                move |v, e: &MouseDownEvent, _w, _cx| {
+                    // Touch taps arrive as a synthesized down/up on release;
+                    // a held mouse (desktop) still opens the menu on release.
+                    v.press = Some((id.clone(), Instant::now(), e.position.y.into()));
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener({
                 let id = app.id.clone();
                 move |v, e: &MouseUpEvent, w, cx| {
-                    let Some((pid, at)) = v.press.take() else { return };
+                    let Some((pid, at, y)) = v.press.take() else { return };
                     if pid != id {
                         return;
                     }
                     if at.elapsed() >= LONG_PRESS {
-                        v.menu = Some(id.clone());
+                        v.open_menu(id.clone(), y, cx);
                     } else {
                         let scale = w.scale_factor();
                         let width: f32 = w.viewport_size().width.into();
@@ -630,44 +826,186 @@ impl LauncherView {
             }))
     }
 
-    fn menu_view(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Long-press popup for `m` (Pixel layout, Tang styling); `p` = open progress (0..1).
+    /// Returns the card and the notch.
+    fn menu_view(&self, m: &Menu, p: f32, vw: f32, vh: f32, top: f32, bottom: f32, inset_l: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let t = self.themes.active();
-        let label = self.apps[i].label.clone();
-        let id = self.apps[i].id.clone();
-        let id2 = id.clone();
-        let item = |id: &'static str, text: &'static str| {
-            tang_ui::menu_item(t).id(id).child(text)
-        };
-        tang_ui::card(t)
-            .mx_4()
-            .mb_3()
-            .p_2()
+        let Some(&ai) = self.by_id.get(&m.id) else { return vec![] };
+        let app_label = self.apps[ai].label.clone();
+        let rows: Vec<&MenuItem> = m.items.iter().filter(|it| it.is_row()).collect();
+        let width = (vw - 32.0 - inset_l).min(popup::MAX_W);
+        let row_top = m.y - ROW_H / 2.0;
+        let row_bottom = m.y + ROW_H / 2.0;
+        // Safe area: below the status bar, above the keyboard/nav bar.
+        let place = launcher_core::menu::place(row_top, row_bottom, top, vh - bottom, popup::GAP, popup::height(rows.len()));
+
+        // Scale + fade from the anchor: GPUI divs have no transform, so the
+        // card grows from the row's side (offset + width) while fading in.
+        let shrink = 1.0 - p;
+        let slide = 12.0 * shrink;
+        let left = 16.0 + inset_l;
+        let mut card = popup::card(t)
+            .id("menu")
+            .absolute()
+            .left(px(left))
+            .w(px(width * (0.92 + 0.08 * p)))
+            .max_h(px(place.max_h.max(ROW_H)))
+            .opacity(p)
+            .py(px(popup::PAD))
             .flex()
             .flex_col()
-            .gap_2()
-            .child(div().px_2().text_sm().text_color(c(t.text_dim())).child(label))
-            .child(item("info", "App info").on_click(cx.listener(move |v, _, _, cx| {
-                if let Some(r) = v.by_id.get(&id).map(|&i| &v.raw[i]) {
-                    actions::app_info(r);
+            // The card clips; only the rows list scrolls, so the header and
+            // the action buttons stay visible however short the space is.
+            .overflow_hidden()
+            .occlude();
+        card = if place.above {
+            card.bottom(px(vh - row_top + popup::GAP - slide))
+        } else {
+            card.top(px(row_bottom + popup::GAP - slide))
+        };
+
+        card = card.child(
+            div()
+                .flex_none()
+                .h(px(popup::HEADER_H))
+                .px(px(16.0))
+                .flex()
+                .items_center()
+                .text_xs()
+                .text_color(c(t.text_dim()))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(popup::small_caps(&app_label)),
+        );
+
+        let max_chars = ((width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0) / 7.5) as usize;
+        let mut list = div().id("menu-rows").flex_1().min_h_0().flex().flex_col().overflow_y_scroll();
+        for (n, item) in rows.iter().enumerate() {
+            let (icon, label): (AnyElement, SharedString) = match item {
+                MenuItem::Open => (
+                    div().size(px(popup::SHORTCUT_ICON)).flex().items_center().justify_center()
+                        .child(popup::glyph(popup::Glyph::Open, c(t.text()))).into_any_element(),
+                    "Open".into(),
+                ),
+                MenuItem::Shortcut(k) => {
+                    let Some(s) = m.shortcuts.get(*k) else { continue };
+                    let icon = match m.icons.get(*k).cloned().flatten() {
+                        Some(im) => img(im).size(px(popup::SHORTCUT_ICON)).into_any_element(),
+                        None => div()
+                            .size(px(popup::SHORTCUT_ICON))
+                            .rounded(px(popup::SHORTCUT_ICON))
+                            .bg(c(popup::muted(t)))
+                            .into_any_element(),
+                    };
+                    (icon, s.display_label(max_chars).to_string().into())
                 }
-                v.menu = None;
-                cx.notify();
-            })))
-            .child(item("uninstall", "Uninstall").on_click(cx.listener(move |v, _, _, cx| {
-                if let Some(r) = v.by_id.get(&id2).map(|&i| &v.raw[i]) {
-                    actions::uninstall(r);
-                }
-                v.menu = None;
-                cx.notify();
-            })))
-            .child(item("cancel", "Cancel").on_click(cx.listener(|v, _, _, cx| {
-                v.menu = None;
-                cx.notify();
-            })))
+                _ => continue,
+            };
+            let (id, y, item) = (m.id.clone(), m.y, (*item).clone());
+            let sid = match &item {
+                MenuItem::Shortcut(k) => m.shortcuts.get(*k).map(|s| s.id.clone()),
+                _ => None,
+            };
+            list = list.child(
+                div()
+                    .id(("menu-row", n))
+                    .mx(px(popup::PAD))
+                    .h(px(popup::ROW_H))
+                    .px(px(8.0))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_3()
+                    .text_sm()
+                    .rounded(px(popup::RADIUS - popup::PAD))
+                    .active(|d| d.bg(c(popup::muted(t))))
+                    .child(icon)
+                    .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(label))
+                    .on_click(cx.listener(move |v, _, w, cx| {
+                        let scale = w.scale_factor();
+                        let width: f32 = w.viewport_size().width.into();
+                        v.close_menu();
+                        match &sid {
+                            None => {
+                                v.menu = None;
+                                v.launch_id(&id, y, scale, width, cx);
+                            }
+                            Some(sid) => {
+                                let Some(r) = v.by_id.get(&id).map(|&i| v.raw[i].clone()) else { return };
+                                let top = ((y - ROW_H / 2.0) * scale) as i32;
+                                let bounds = [0, top, (width * scale) as i32, top + (ROW_H * scale) as i32];
+                                if actions::start_shortcut(&r, sid, bounds) {
+                                    v.state.usage.record(&id, now());
+                                    v.save_state(cx);
+                                    v.query.clear();
+                                    v.menu = None;
+                                    v.hide_keyboard();
+                                }
+                            }
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+
+        card = card.child(list);
+        card = card.child(div().flex_none().mx(px(16.0)).my(px(popup::PAD / 2.0)).h(px(1.0)).bg(ca(t.text(), 0x40)));
+
+        let buttons = m.items.iter().filter(|it| !it.is_row()).enumerate().map(|(n, item)| {
+            let (glyph, _label) = match item {
+                MenuItem::AppInfo => (popup::Glyph::Info, "App info"),
+                MenuItem::Uninstall => (popup::Glyph::Uninstall, "Uninstall"),
+                _ => (popup::Glyph::Hide, "Hide"),
+            };
+            let (id, item) = (m.id.clone(), item.clone());
+            div()
+                .id(("menu-btn", n))
+                .flex_none()
+                .child(
+                    popup::round_button(t)
+                        .child(div().size_full().rounded(px(popup::BUTTON)).bg(popup::tint(t)).flex().items_center().justify_center()
+                            .child(popup::glyph(glyph, c(t.text())))),
+                )
+                .active(|d| d.opacity(0.7))
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    v.close_menu();
+                    let raw = v.by_id.get(&id).map(|&i| v.raw[i].clone());
+                    match (&item, raw) {
+                        (MenuItem::AppInfo, Some(r)) => actions::app_info(&r),
+                        (MenuItem::Uninstall, Some(r)) => actions::uninstall(&r),
+                        (MenuItem::Hide, _) => {
+                            v.menu = None;
+                            v.hide_app(&id);
+                        }
+                        _ => {}
+                    }
+                    cx.notify();
+                }))
+        });
+        card = card.child(div().flex().flex_none().gap_3().px(px(popup::PAD + 4.0)).pt(px(popup::PAD / 2.0)).children(buttons.collect::<Vec<_>>()));
+
+        // Notch pointing at the pressed row's icon (row px_3 + half icon),
+        // kept clear of the card's rounded corner.
+        let icon_x = 12.0 + ICON / 2.0 + inset_l;
+        let nx = (icon_x - popup::NOTCH).max(left + popup::RADIUS - 4.0);
+        let mut notch = div().absolute().left(px(nx)).opacity(p)
+            .child(popup::notch(c(t.surface()), c(t.text()), place.above));
+        // Overlap the card's 2px border so the triangle reads as part of it.
+        notch = if place.above {
+            notch.bottom(px(vh - row_top + popup::GAP - slide - popup::NOTCH + popup::BORDER))
+        } else {
+            notch.top(px(row_bottom + popup::GAP - slide - popup::NOTCH + popup::BORDER))
+        };
+        vec![card.into_any_element(), notch.into_any_element()]
     }
 }
 
-fn to_render_image(icon: IconRgba) -> Option<Arc<RenderImage>> {
+fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
+    // Icons are sRGB bitmaps; on a P3-tagged surface re-encode them so they
+    // are not shown over-saturated.
+    if launcher_theme::output_gamut() == Gamut::DisplayP3 {
+        launcher_theme::srgb8_to_p3_in_place(&mut icon.bgra, true);
+    }
     let buf = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(icon.w, icon.h, icon.bgra)?;
     Some(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)])))
 }
@@ -678,6 +1016,21 @@ impl Render for LauncherView {
         if self.icon_px == 0 {
             self.icon_px = (ICON * scale).round() as u32;
             self.rebuild(false);
+        }
+        if launcher_theme::output_gamut() == Gamut::DisplayP3 && gpui_mobile::display_p3_state() == Some(false) {
+            // Surface could not be tagged P3: re-encode everything as sRGB.
+            log::warn!("display gamut: falling back to srgb");
+            launcher_theme::set_output_gamut(Gamut::Srgb);
+            self.icons.clear();
+            self.last_icon_query = None;
+            cx.notify();
+        } else if launcher_theme::output_gamut() == Gamut::Srgb && gpui_mobile::display_p3_state() == Some(true) {
+            // A later surface accepted Display-P3 (state is only 1 while requested).
+            log::info!("display gamut: surface tagged P3 again, re-encoding");
+            launcher_theme::set_output_gamut(Gamut::DisplayP3);
+            self.icons.clear();
+            self.last_icon_query = None;
+            cx.notify();
         }
         self.drain_input(window, cx);
         let hits = self.hits();
@@ -693,7 +1046,6 @@ impl Render for LauncherView {
         }
         let bottom = self.bottom_inset(scale);
         let shown = if self.query.is_empty() { "Search apps…".to_string() } else { format!("{}▏", self.query) };
-        let menu = self.menu.as_ref().and_then(|id| self.by_id.get(id).copied());
 
         // Results live strictly in [top inset, search box): min_h_0 lets the
         // flex item shrink below its content, and overflow scrolls (touch drags
@@ -703,7 +1055,7 @@ impl Render for LauncherView {
         // Re-anchor on the best hit whenever the query or the results area
         // changes (keyboard, rotation, menu), not only on a new query.
         let avail = vh - top - bottom - SEARCH_MB - SEARCH_H - SEARCH_MT;
-        let anchor = (self.query.clone(), avail.round() as i32, menu.is_some());
+        let anchor = (self.query.clone(), avail.round() as i32);
         if self.scrolled_for.as_ref() != Some(&anchor) {
             self.scrolled_for = Some(anchor);
             self.scroll.scroll_to_bottom();
@@ -716,6 +1068,8 @@ impl Render for LauncherView {
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            // A drag is a scroll, not a long press.
+            .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, _cx| v.press = None))
             .when(!hits.is_empty(), |d| {
                 d.child(
                     // mt_auto bottom-aligns rows when they fit and resolves to
@@ -732,8 +1086,64 @@ impl Render for LauncherView {
                 )
             });
 
+        let mode_label = match self.kb_mode {
+            KeyboardMode::Text => "T9",
+            KeyboardMode::T9 => "ABC",
+        };
+        // Long-press popup: animate, and drop it once the close finishes.
+        let vw: f32 = window.viewport_size().width.into();
+        let area = avail.round() as i32;
+        if let Some(m) = &mut self.menu {
+            match m.layout {
+                None => m.layout = Some(area),
+                Some(a) if a != area => {
+                    log::info!("menu dropped: layout moved");
+                    self.menu = None;
+                    // Rows were already built with the pressed highlight: redraw.
+                    window.request_animation_frame();
+                }
+                _ => {}
+            }
+        }
+        let mut menu_els: Vec<AnyElement> = Vec::new();
+        if let Some(m) = &self.menu {
+            let (p, moving) = popup::progress(m.opened, m.closing);
+            if moving {
+                window.request_animation_frame();
+            }
+            if m.closing.is_some() && !moving {
+                self.menu = None;
+                window.request_animation_frame();
+            } else {
+                let row_top = m.y - ROW_H / 2.0;
+                let row_bottom = m.y + ROW_H / 2.0;
+                let scrim = ca(launcher_theme::Rgb(0), (popup::SCRIM * p * 255.0) as u8);
+                // Scrim above and below the pressed row (which stays bright
+                // and highlighted); any tap or drag on it dismisses.
+                let dismiss = |d: gpui::Stateful<gpui::Div>| {
+                    d.absolute()
+                        .left_0()
+                        .right_0()
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                            v.close_menu();
+                            cx.notify();
+                        }))
+                        .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, cx| {
+                            v.close_menu();
+                            cx.notify();
+                        }))
+                };
+                menu_els.push(dismiss(div().id("scrim-top")).top_0().h(px(row_top.max(0.0))).bg(scrim).into_any_element());
+                menu_els.push(dismiss(div().id("scrim-row")).top(px(row_top)).h(px(ROW_H)).into_any_element());
+                menu_els.push(dismiss(div().id("scrim-bottom")).top(px(row_bottom)).bottom_0().bg(scrim).into_any_element());
+                let m = self.menu.as_ref().unwrap();
+                menu_els.extend(self.menu_view(m, p, vw, vh, top, bottom, left, cx));
+            }
+        }
         div()
             .id("root")
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -742,7 +1152,6 @@ impl Render for LauncherView {
             .pl(px(left))
             .pr(px(right))
             .child(results)
-            .children(menu.map(|i| self.menu_view(i, cx)))
             .child(
                 tang_ui::search_pill(&t, self.query.is_empty())
                     .id("search")
@@ -750,11 +1159,33 @@ impl Render for LauncherView {
                     .mt(px(SEARCH_MT))
                     .mb(px(SEARCH_MB))
                     .h(px(SEARCH_H))
-                    .child(shown)
+                    .pr_1()
+                    .child(div().flex_1().overflow_hidden().child(shown))
+                    .child(
+                        // Keyboard toggle: text <-> phone keypad (T9).
+                        div()
+                            .id("kb-toggle")
+                            .flex_none()
+                            .px_3()
+                            .py_2()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .text_sm()
+                            .text_color(c(t.bg()))
+                            .child(popup::glyph(popup::Glyph::Keyboard, c(t.bg())))
+                            .child(mode_label)
+                            .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                                cx.stop_propagation();
+                                v.toggle_keyboard(cx);
+                                cx.notify();
+                            })),
+                    )
                     .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                         v.show_keyboard();
                         cx.notify();
                     })),
             )
+            .children(menu_els)
     }
 }

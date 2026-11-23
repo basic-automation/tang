@@ -3,6 +3,7 @@
 #![cfg(target_os = "android")]
 
 mod persist;
+mod popup;
 mod ui;
 
 // Keep the JNI natives reachable so they are exported from liblauncher.so.

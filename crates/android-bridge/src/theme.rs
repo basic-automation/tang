@@ -31,3 +31,25 @@ pub fn night_mode() -> Result<bool> {
             .map_err(|e| e.to_string())
     })
 }
+
+/// `Display.isWideColorGamut()` for the launcher's display, as recorded by
+/// `LauncherActivity.onCreate`.
+pub fn wide_color_gamut() -> Result<bool> {
+    call_bridge("wideColorGamut", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("wideColorGamut"), jni::jni_sig!("()Z"), &[])
+            .and_then(|v| v.z())
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// `WallpaperManager.getWallpaperColors(FLAG_SYSTEM).getPrimaryColor()` as
+/// 0xRRGGBB, or `None` when the system has no colours for the wallpaper.
+pub fn wallpaper_seed() -> Result<Option<u32>> {
+    call_bridge("wallpaperSeed", |env, cls| {
+        let v = env
+            .call_static_method(cls, jni::jni_str!("wallpaperSeed"), jni::jni_sig!("()J"), &[])
+            .and_then(|v| v.j())
+            .map_err(|e| e.to_string())?;
+        Ok((v >= 0).then_some((v & 0x00ff_ffff) as u32))
+    })
+}

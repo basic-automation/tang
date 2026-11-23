@@ -67,6 +67,37 @@ pub fn decode_apps(flat: &str, my_serial: u64) -> Vec<RawApp> {
         .collect()
 }
 
+/// An app shortcut as listed for the long-press menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawShortcut {
+    pub id: String,
+    /// Short label (falls back to the long one).
+    pub label: String,
+    /// Long label; empty when the app gave none.
+    pub long_label: String,
+}
+
+impl RawShortcut {
+    /// The label to show in `max_chars` columns: the long label when it
+    /// fits (as Pixel Launcher does), else the short one.
+    pub fn display_label(&self, max_chars: usize) -> &str {
+        if !self.long_label.is_empty() && self.long_label.chars().count() <= max_chars {
+            &self.long_label
+        } else {
+            &self.label
+        }
+    }
+}
+
+/// Decode `shortcuts()`: stride 3 (id, short label, long label).
+pub fn decode_shortcuts(flat: &str) -> Vec<RawShortcut> {
+    if flat.is_empty() {
+        return vec![];
+    }
+    let f: Vec<&str> = flat.split(SEP).collect();
+    f.chunks_exact(3).map(|c| RawShortcut { id: c[0].into(), label: c[1].into(), long_label: c[2].into() }).collect()
+}
+
 /// Decode `metadata()`: stride 4 (serial or empty, pkg, source, word).
 pub fn decode_meta(flat: &str) -> Vec<RawMeta> {
     if flat.is_empty() {
@@ -87,6 +118,25 @@ pub fn looks_personal(label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_shortcuts() {
+        assert!(decode_shortcuts("").is_empty());
+        let v = decode_shortcuts("new\u{1f}New tab\u{1f}Open a new tab\u{1f}inc\u{1f}Incognito\u{1f}\u{1f}dangling");
+        assert_eq!(v, vec![
+            RawShortcut { id: "new".into(), label: "New tab".into(), long_label: "Open a new tab".into() },
+            RawShortcut { id: "inc".into(), label: "Incognito".into(), long_label: "".into() },
+        ]);
+    }
+
+    #[test]
+    fn shortcut_label_prefers_long_when_it_fits() {
+        let s = RawShortcut { id: "n".into(), label: "New tab".into(), long_label: "Open a new tab".into() };
+        assert_eq!(s.display_label(30), "Open a new tab");
+        assert_eq!(s.display_label(10), "New tab");
+        let s = RawShortcut { long_label: "".into(), ..s };
+        assert_eq!(s.display_label(30), "New tab");
+    }
 
     #[test]
     fn decodes_apps_and_ids() {

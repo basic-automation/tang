@@ -15,6 +15,7 @@ desktop = ["dep:material-colors", "dep:image"]
 
 [dependencies]
 launcher-theme = { path = "../theme" }
+serde = { version = "1", features = ["derive"] }
 material-colors = { version = "0.5.0", features = ["quantize"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
 
@@ -26,3 +27,4 @@ required-features = ["desktop"]
 # Tests and dev use always get the desktop feature.
 tang-palette = { path = ".", features = ["desktop"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+toml = "0.8"

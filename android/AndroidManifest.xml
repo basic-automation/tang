@@ -20,13 +20,14 @@
         </intent>
     </queries>
 
-    <!-- debuggable: dev builds only (lets `adb shell run-as` read files/state.toml). -->
+    <!-- No debuggable attribute here: scripts/run.sh injects it for dev builds
+         (aapt2 link debug-mode flag); release APK builds never carry it.
+         See docs/release.md. -->
     <application
         android:label="Launcher"
         android:hasCode="true"
         android:extractNativeLibs="false"
-        android:enableOnBackInvokedCallback="true"
-        android:debuggable="true">
+        android:enableOnBackInvokedCallback="true">
         <activity
             android:name=".LauncherActivity"
             android:exported="true"

@@ -1,6 +1,8 @@
 /target
 *.apk
 *.keystore
+*.jks
+*.p12
 local.properties
 .gradle/
 build/

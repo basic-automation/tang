@@ -69,6 +69,11 @@ pub const METHODS: &[(&str, &str)] = &[
     ("densityDpi", "()I"),
     ("mySerial", "()J"),
     ("killProcess", "()V"),
+    ("shortcuts", "(JLjava/lang/String;)Ljava/lang/String;"),
+    ("shortcutIconInto", "(JLjava/lang/String;Ljava/lang/String;ILjava/nio/ByteBuffer;)Z"),
+    ("startShortcut", "(JLjava/lang/String;Ljava/lang/String;IIII)Z"),
+    ("canUninstall", "(JLjava/lang/String;)Z"),
+    ("haptic", "()V"),
     ("monetColors", "()[I"),
     ("nightMode", "()Z"),
 ];

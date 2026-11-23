@@ -138,6 +138,108 @@ fn load_set_frame_rate_with_change_strategy() -> Option<SetFrameRateWithChangeSt
     })
 }
 
+type SetBuffersDataSpaceFn = unsafe extern "C" fn(*mut ndk_sys::ANativeWindow, i32) -> i32;
+
+/// `ADATASPACE_DISPLAY_P3`: DCI-P3 primaries, D65, sRGB transfer, full range.
+const ADATASPACE_DISPLAY_P3: i32 = 143_261_696;
+/// `ADATASPACE_SRGB`.
+const ADATASPACE_SRGB: i32 = 142_671_872;
+
+static P3_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// For the current window: 0 = not tried, 1 = tagged Display-P3, -1 = failed.
+static P3_STATE: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(0);
+/// The `ANativeWindow` that `P3_STATE` describes. A failure on one surface
+/// (e.g. an abandoned BufferQueue) must not disable P3 for the next one.
+static P3_WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The NDK entry point is missing: the only permanent failure.
+static P3_UNSUPPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ask for the window's buffers to be tagged Display-P3.
+///
+/// wgpu-hal's Vulkan swapchain always asks for `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR`
+/// (only `Rgba16Float` gets extended sRGB), and Android's Vulkan loader turns that
+/// into `ADATASPACE_SRGB` on the `ANativeWindow` when the swapchain is created.
+/// The dataspace is per-`Surface` state read at `queueBuffer`, so re-tagging the
+/// window as Display-P3 before every frame overrides it without touching wgpu:
+/// SurfaceFlinger then reads our 8-bit `Bgra8Unorm` values as P3.
+pub fn request_display_p3(on: bool) {
+    use std::sync::atomic::Ordering;
+    if P3_REQUESTED.swap(on, Ordering::Relaxed) != on && !P3_UNSUPPORTED.load(Ordering::Relaxed) {
+        P3_STATE.store(0, Ordering::Relaxed);
+    }
+}
+
+/// `None` until a requested frame tried, then whether tagging Display-P3 worked.
+pub fn display_p3_state() -> Option<bool> {
+    match P3_STATE.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => None,
+        v => Some(v == 1),
+    }
+}
+
+/// `dlsym` in libandroid.so itself: `RTLD_DEFAULT` does not find these
+/// entry points from our namespace (observed on the Pixel 10a, API 36).
+fn libandroid_symbol(name: &[u8]) -> *mut c_void {
+    static LIB: OnceLock<usize> = OnceLock::new();
+    let lib = *LIB.get_or_init(|| unsafe {
+        libc::dlopen(b"libandroid.so\0".as_ptr().cast(), libc::RTLD_NOW | libc::RTLD_NOLOAD) as usize
+    });
+    let sym = if lib != 0 { unsafe { libc::dlsym(lib as *mut c_void, name.as_ptr().cast()) } } else { std::ptr::null_mut() };
+    if sym.is_null() { load_libandroid_symbol(name) } else { sym }
+}
+
+fn load_set_buffers_data_space() -> Option<SetBuffersDataSpaceFn> {
+    static SYMBOL: OnceLock<Option<SetBuffersDataSpaceFn>> = OnceLock::new();
+    *SYMBOL.get_or_init(|| {
+        let symbol = libandroid_symbol(b"ANativeWindow_setBuffersDataSpace\0");
+        (!symbol.is_null())
+            .then(|| unsafe { std::mem::transmute::<*mut c_void, SetBuffersDataSpaceFn>(symbol) })
+    })
+}
+
+fn apply_dataspace(window: *mut ndk_sys::ANativeWindow) {
+    use std::sync::atomic::Ordering;
+    if !P3_REQUESTED.load(Ordering::Relaxed) || P3_UNSUPPORTED.load(Ordering::Relaxed) {
+        return;
+    }
+    if P3_WINDOW.swap(window as usize, Ordering::Relaxed) != window as usize {
+        // New surface: whatever failed on the old one is retried here.
+        P3_STATE.store(0, Ordering::Relaxed);
+    }
+    if P3_STATE.load(Ordering::Relaxed) == -1 {
+        return;
+    }
+    let Some(set) = load_set_buffers_data_space() else {
+        log::warn!("display gamut: ANativeWindow_setBuffersDataSpace unavailable; staying sRGB");
+        P3_UNSUPPORTED.store(true, Ordering::Relaxed);
+        P3_STATE.store(-1, Ordering::Relaxed);
+        return;
+    };
+    let status = Some(unsafe { set(window, ADATASPACE_DISPLAY_P3) });
+    type GetFn = unsafe extern "C" fn(*mut ndk_sys::ANativeWindow) -> i32;
+    let get_sym = libandroid_symbol(b"ANativeWindow_getBuffersDataSpace\0");
+    let get = if get_sym.is_null() {
+        -1
+    } else {
+        unsafe { std::mem::transmute::<*mut c_void, GetFn>(get_sym)(window) }
+    };
+    let ok = status == Some(0) && get == ADATASPACE_DISPLAY_P3;
+    let new = if ok { 1 } else { -1 };
+    if P3_STATE.swap(new, Ordering::Relaxed) != new {
+        if ok {
+            log::info!("display gamut: window dataspace = DISPLAY_P3 ({get:#x})");
+        } else {
+            log::warn!(
+                "display gamut: ANativeWindow_setBuffersDataSpace(DISPLAY_P3) failed: status={status:?} \
+                 dataspace now {get:#x}; sRGB until the next surface"
+            );
+            if let Some(f) = load_set_buffers_data_space() {
+                unsafe { f(window, ADATASPACE_SRGB) };
+            }
+        }
+    }
+}
+
 /// Request 120 Hz refresh rate from the native window when the platform exposes the API.
 ///
 /// The NDK entry points are resolved with `dlsym` so this library still loads
@@ -743,14 +845,18 @@ impl AndroidWindow {
         // during that time prevents all other state accessors (bounds,
         // scale_factor, etc.) from running, leading to deadlock when
         // GPUI's layout or the event loop needs state during a render.
-        let mut renderer = {
+        let (mut renderer, window) = {
             let mut state = self.state.lock();
+            let window = state.native_window.clone();
             match state.renderer.take() {
-                Some(r) => r,
+                Some(r) => (r, window),
                 None => return,
             }
         };
 
+        if let Some(w) = &window {
+            apply_dataspace(w.ptr().as_ptr());
+        }
         renderer.draw(scene);
 
         // Put the renderer back.

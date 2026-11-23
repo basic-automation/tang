@@ -273,6 +273,24 @@ pub fn show_keyboard_with_type(keyboard_type: KeyboardType) {
 /// On iOS this resigns first responder from the text input view.
 /// On Android this closes the input method editor.
 /// On unsupported platforms this is a no-op.
+/// Tag the window's buffers Display-P3 (Android). See
+/// `android::window::request_display_p3`. No-op elsewhere.
+pub fn request_display_p3(on: bool) {
+    #[cfg(target_os = "android")]
+    android::window::request_display_p3(on);
+    #[cfg(not(target_os = "android"))]
+    let _ = on;
+}
+
+/// Display-P3 tagging result: `None` before the first requested frame,
+/// `Some(true)` when the surface is tagged P3, `Some(false)` when it failed.
+pub fn display_p3_state() -> Option<bool> {
+    #[cfg(target_os = "android")]
+    return android::window::display_p3_state();
+    #[cfg(not(target_os = "android"))]
+    None
+}
+
 pub fn hide_keyboard() {
     #[cfg(target_os = "ios")]
     {

@@ -141,7 +141,8 @@ fn adjustments_only_move_l_keep_chroma_when_gamut_allows() {
 
 #[test]
 fn named_colors_pushed_toward_gamut_edge() {
-    let p = generate(&synthetic(250.0, 0.2), Mode::Dark);
+    let full = Options { vibrance: Vibrance::Fixed(1.0), hue_shift: 0.0 };
+    let p = generate_with(&synthetic(250.0, 0.2), Mode::Dark, &full, None);
     for c in [p.bright_red, p.bright_green, p.bright_blue] {
         let edge = max_chroma(c.l, c.h, Gamut::Srgb);
         assert!(c.c > 0.95 * edge, "{c:?} edge {edge}");
@@ -237,5 +238,120 @@ mod desktop_tests {
         assert_eq!(back, m);
         assert_eq!(wallpaper_theme(&back, Mode::Dark).palette.mode, Mode::Dark);
         assert_eq!(wallpaper_theme(&back, Mode::Light).palette.mode, Mode::Light);
+    }
+}
+
+fn mean_named_chroma(p: &Palette) -> f64 {
+    let cs: Vec<f64> = p.colors().into_iter().filter(|(n, _)| NAMED.iter().any(|(m, _)| m == n)).map(|(_, c)| c.c).collect();
+    cs.iter().sum::<f64>() / cs.len() as f64
+}
+
+#[test]
+fn auto_vibrance_mapping() {
+    assert!((auto_vibrance(0.0) - AUTO_MIN).abs() < 1e-12);
+    assert!((auto_vibrance(0.5) - 1.0).abs() < 1e-12);
+    assert!(auto_vibrance(0.05) < auto_vibrance(0.15));
+    assert_eq!(Vibrance::Fixed(3.0).resolve(0.0), 1.0);
+    assert_eq!(Vibrance::Fixed(f64::NAN).resolve(0.0), 1.0);
+}
+
+#[test]
+fn fixed_vibrance_extremes() {
+    let m = synthetic(250.0, 0.12);
+    for mode in [Mode::Dark, Mode::Light] {
+        let full = generate_report_with(&m, mode, &Options { vibrance: Vibrance::Fixed(1.0), hue_shift: 0.0 }, None);
+        assert_eq!(full.vibrance, 1.0);
+        // Fixed(1.0): every bright named colour is at the gamut edge (AA moves
+        // only L, keeping C unless the gamut shrinks).
+        for c in [full.palette.bright_red, full.palette.bright_green, full.palette.bright_blue, full.palette.red] {
+            assert!(c.c > 0.95 * max_chroma(c.l, c.h, Gamut::Srgb), "{mode:?} {c:?}");
+        }
+        check_aa(&full.palette, "fixed 1.0");
+        let zero = generate_with(&m, mode, &Options { vibrance: Vibrance::Fixed(0.0), hue_shift: 0.0 }, None);
+        for (n, h) in NAMED {
+            let c = zero.colors().into_iter().find(|(x, _)| *x == n).unwrap().1;
+            assert!(c.c < 0.005, "{mode:?} {n} {c:?}");
+            assert!(hue_dist(c.h, h) < 1e-9);
+        }
+        check_aa(&zero, "fixed 0.0");
+    }
+}
+
+#[test]
+fn hue_shift_moves_toward_seed_bounded() {
+    let m = synthetic(250.0, 0.12);
+    let seed = Oklch::new(0.6, 0.15, 250.0).to_rgb().0;
+    let p = generate_with(&m, Mode::Dark, &Options { vibrance: Vibrance::Auto, hue_shift: 8.0 }, Some(seed));
+    let seed_h = Rgb(seed).to_oklch().h;
+    for (n, h) in NAMED {
+        let c = p.colors().into_iter().find(|(x, _)| *x == n).unwrap().1;
+        let moved = hue_dist(c.h, h);
+        assert!(moved <= 8.0 + 1e-9, "{n} moved {moved}");
+        assert!(hue_dist(c.h, seed_h) <= hue_dist(h, seed_h) + 1e-9, "{n} moved away from seed");
+    }
+    // Huge requests are clamped; a grey seed shifts nothing.
+    let p = generate_with(&m, Mode::Dark, &Options { vibrance: Vibrance::Auto, hue_shift: 90.0 }, Some(seed));
+    assert!(hue_dist(p.red.h, hue::RED) <= MAX_HUE_SHIFT + 1e-9);
+    let p = generate_with(&m, Mode::Dark, &Options { vibrance: Vibrance::Auto, hue_shift: 15.0 }, Some(0x808080));
+    assert!(hue_dist(p.red.h, hue::RED) < 1e-9);
+    check_aa(&p, "hue shift");
+}
+
+#[test]
+fn options_deserialize() {
+    let o: Options = toml::from_str("").unwrap();
+    assert_eq!(o, Options::default());
+    let o: Options = toml::from_str("vibrance = \"auto\"\nhue_shift = 8").unwrap();
+    assert_eq!(o, Options { vibrance: Vibrance::Auto, hue_shift: 8.0 });
+    let o: Options = toml::from_str("vibrance = 0.7").unwrap();
+    assert_eq!(o.vibrance, Vibrance::Fixed(0.7));
+    assert!(toml::from_str::<Options>("vibrance = 1.5").is_err());
+    for bad in ["nan", "inf", "-1", "21"] {
+        assert!(toml::from_str::<Options>(&format!("hue_shift = {bad}")).is_err(), "{bad}");
+    }
+    assert!(toml::from_str::<Options>("vibrance = \"loud\"").is_err());
+    assert!(toml::from_str::<Options>("vibrancy = 1").is_err());
+}
+
+#[cfg(feature = "desktop")]
+mod vibrance_seeds {
+    use super::*;
+
+    #[test]
+    fn grey_seed_is_calmer_than_vivid_seed() {
+        for mode in [Mode::Dark, Mode::Light] {
+            let o = Options::default();
+            let grey = generate_report_with(&desktop::from_seed(0xccd1e8), mode, &o, Some(0xccd1e8));
+            let vivid = generate_report_with(&desktop::from_seed(0xff8800), mode, &o, Some(0xff8800));
+            let (g, v) = (mean_named_chroma(&grey.palette), mean_named_chroma(&vivid.palette));
+            assert!(g < 0.65 * v, "{mode:?}: grey {g:.3} vivid {v:.3}");
+            // Light mode needs L <= ~0.55 for 4.5:1 on a near-white bg, where
+            // sRGB orange tops out near C 0.13; dark mode can reach 0.15+.
+            let min_c = if mode == Mode::Dark { 0.15 } else { 0.12 };
+            assert!(vivid.palette.accent.c >= min_c, "{mode:?}: accent {:?}", vivid.palette.accent);
+            let monet = desktop::from_seed(0xff8800).accent1.tone(if mode == Mode::Dark { 200 } else { 600 });
+            assert!(vivid.palette.accent.c > monet.c + 0.01, "{mode:?}: not above Monet {monet:?}");
+            assert!((vivid.palette.accent.h - Rgb(0xff8800).to_oklch().h).abs() < 15.0);
+            check_aa(&grey.palette, "grey seed");
+            check_aa(&vivid.palette, "vivid seed");
+        }
+    }
+
+    #[test]
+    fn aa_for_many_seeds_and_options() {
+        for h in (0..360).step_by(7) {
+            for (l, c) in [(0.6, 0.15), (0.45, 0.03), (0.8, 0.25)] {
+                let seed = Oklch::new(l, c, h as f64).to_rgb().0;
+                let m = desktop::from_seed(seed);
+                for vib in [Vibrance::Auto, Vibrance::Fixed(0.0), Vibrance::Fixed(0.5), Vibrance::Fixed(1.0)] {
+                    for mode in [Mode::Dark, Mode::Light] {
+                        let p = generate_with(&m, mode, &Options { vibrance: vib, hue_shift: 0.0 }, Some(seed));
+                        let ctx = format!("seed {seed:06x} {vib:?} {mode:?}");
+                        check_aa(&p, &ctx);
+                        check_hues(&p, &ctx);
+                    }
+                }
+            }
+        }
     }
 }

@@ -104,6 +104,130 @@ pub fn uninstall(app: &RawApp) {
     app_call("uninstall", app)
 }
 
+/// The app's launcher shortcuts (empty when not default home or none).
+pub fn shortcuts(app: &RawApp) -> Vec<crate::RawShortcut> {
+    let r = call_bridge("shortcuts", |env, cls| {
+        let p = env.new_string(&app.pkg).map_err(|e| e.to_string())?;
+        let v = env
+            .call_static_method(
+                cls,
+                jni::jni_str!("shortcuts"),
+                jni::jni_sig!("(JLjava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Long(app.serial as i64), JValue::Object(&p)],
+            )
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        Ok(jstring(env, v))
+    });
+    match r {
+        Ok(flat) => crate::decode_shortcuts(&flat),
+        Err(e) => {
+            log::error!("shortcuts {}: {e}", app.pkg);
+            vec![]
+        }
+    }
+}
+
+/// Own profile, not a system app, no uninstall restriction.
+pub fn can_uninstall(app: &RawApp) -> bool {
+    let r = call_bridge("canUninstall", |env, cls| {
+        let p = env.new_string(&app.pkg).map_err(|e| e.to_string())?;
+        env.call_static_method(
+            cls,
+            jni::jni_str!("canUninstall"),
+            jni::jni_sig!("(JLjava/lang/String;)Z"),
+            &[JValue::Long(app.serial as i64), JValue::Object(&p)],
+        )
+        .and_then(|v| v.z())
+        .map_err(|e| e.to_string())
+    });
+    r.unwrap_or_else(|e| {
+        log::error!("canUninstall {}: {e}", app.pkg);
+        false
+    })
+}
+
+/// Start an app shortcut, animating from `bounds` (physical px).
+pub fn start_shortcut(app: &RawApp, id: &str, bounds: [i32; 4]) -> bool {
+    let r = call_bridge("startShortcut", |env, cls| {
+        let p = env.new_string(&app.pkg).map_err(|e| e.to_string())?;
+        let s = env.new_string(id).map_err(|e| e.to_string())?;
+        env.call_static_method(
+            cls,
+            jni::jni_str!("startShortcut"),
+            jni::jni_sig!("(JLjava/lang/String;Ljava/lang/String;IIII)Z"),
+            &[
+                JValue::Long(app.serial as i64),
+                JValue::Object(&p),
+                JValue::Object(&s),
+                JValue::Int(bounds[0]),
+                JValue::Int(bounds[1]),
+                JValue::Int(bounds[2]),
+                JValue::Int(bounds[3]),
+            ],
+        )
+        .and_then(|v| v.z())
+        .map_err(|e| e.to_string())
+    });
+    r.unwrap_or_else(|e| {
+        log::error!("startShortcut {}: {e}", app.pkg);
+        false
+    })
+}
+
+/// One shortcut's icon (LauncherApps.getShortcutIconDrawable) as straight
+/// BGRA, `px` square. Small (menu-sized) and only for the open menu, so it is
+/// rendered synchronously rather than through the app-icon worker.
+pub fn shortcut_icon(app: &RawApp, id: &str, px: u32) -> Option<crate::icons::IconRgba> {
+    let len = (px * px * 4) as usize;
+    let mut buf = vec![0u8; len];
+    let r = call_bridge("shortcutIconInto", |env, cls| {
+        let p = env.new_string(&app.pkg).map_err(|e| e.to_string())?;
+        let s = env.new_string(id).map_err(|e| e.to_string())?;
+        // SAFETY: `buf` outlives the call; the ByteBuffer is a local ref
+        // dropped with call_bridge's frame.
+        let bb = unsafe { env.new_direct_byte_buffer(buf.as_mut_ptr(), len) }.map_err(|e| e.to_string())?;
+        env.call_static_method(
+            cls,
+            jni::jni_str!("shortcutIconInto"),
+            jni::jni_sig!("(JLjava/lang/String;Ljava/lang/String;ILjava/nio/ByteBuffer;)Z"),
+            &[JValue::Long(app.serial as i64), JValue::Object(&p), JValue::Object(&s), JValue::Int(px as i32), JValue::Object(&bb)],
+        )
+        .and_then(|v| v.z())
+        .map_err(|e| e.to_string())
+    });
+    match r {
+        Ok(true) => {
+            crate::icons::rgba_premul_to_bgra(&mut buf);
+            Some(crate::icons::IconRgba { w: px, h: px, bgra: buf, stamp: (0, 0) })
+        }
+        Ok(false) => None,
+        Err(e) => {
+            log::warn!("shortcutIcon {}/{id}: {e}", app.pkg);
+            None
+        }
+    }
+}
+
+/// Long-press haptic (View.performHapticFeedback on the activity's root).
+pub fn haptic() {
+    let _ = call_bridge("haptic", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("haptic"), jni::jni_sig!("()V"), &[])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+}
+
+/// Short on-screen message (android.widget.Toast).
+pub fn toast(msg: &str) {
+    let _ = call_bridge("toast", |env, cls| {
+        let s = env.new_string(msg).map_err(|e| e.to_string())?;
+        env.call_static_method(cls, jni::jni_str!("toast"), jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&s)])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+}
+
 /// Relaunch-guard fallback: kill the process; HOME restarts it.
 pub fn kill_process() {
     let _ = call_bridge("killProcess", |env, cls| {

@@ -58,10 +58,119 @@ impl PaletteMode {
     }
 }
 
+/// `vibrance` in the `[palette]` table: `"auto"` or a number in `0.0..=1.0`.
+/// Mirrors `tang_palette::Vibrance` so this crate stays free of colour code.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum PaletteVibrance {
+    /// Derived from the wallpaper's seed chroma.
+    #[default]
+    Auto,
+    Fixed(f64),
+}
+
+impl Serialize for PaletteVibrance {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Auto => s.serialize_str("auto"),
+            Self::Fixed(v) => s.serialize_f64(*v),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for PaletteVibrance {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Int(i64),
+            Num(f64),
+            Str(String),
+        }
+        let v = match Raw::deserialize(d)? {
+            Raw::Str(s) if s.eq_ignore_ascii_case("auto") => return Ok(Self::Auto),
+            Raw::Str(s) => return Err(serde::de::Error::custom(format!("vibrance must be \"auto\" or 0.0..=1.0, got {s:?}"))),
+            Raw::Int(i) => i as f64,
+            Raw::Num(f) => f,
+        };
+        if (0.0..=1.0).contains(&v) {
+            Ok(Self::Fixed(v))
+        } else {
+            Err(serde::de::Error::custom(format!("vibrance must be \"auto\" or 0.0..=1.0, got {v}")))
+        }
+    }
+}
+
+/// `[palette]` in config.toml: how the wallpaper theme is generated.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PaletteConfig {
+    pub vibrance: PaletteVibrance,
+    /// Max degrees named colours lean toward the wallpaper hue (0 = off, max 20).
+    #[serde(deserialize_with = "de_hue_shift")]
+    pub hue_shift: f64,
+}
+
+/// `hue_shift` must be a finite number in 0..=20 (rejects nan/inf, like vibrance).
+fn de_hue_shift<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    let v = f64::deserialize(d)?;
+    if v.is_finite() && (0.0..=20.0).contains(&v) {
+        Ok(v)
+    } else {
+        Err(serde::de::Error::custom(format!("hue_shift must be 0..=20, got {v}")))
+    }
+}
+
+impl Default for PaletteConfig {
+    fn default() -> Self {
+        Self { vibrance: PaletteVibrance::Auto, hue_shift: 0.0 }
+    }
+}
+
+/// `display_gamut` in config.toml: which colour space the launcher's surface
+/// is tagged with. `auto` uses Display-P3 when the display is wide-gamut.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DisplayGamut {
+    #[default]
+    Auto,
+    Srgb,
+    P3,
+}
+
+impl DisplayGamut {
+    /// Whether to try Display-P3, given whether the display supports wide gamut.
+    pub fn wants_p3(self, display_wide: bool) -> bool {
+        match self {
+            Self::Auto => display_wide,
+            Self::Srgb => false,
+            Self::P3 => true,
+        }
+    }
+}
+
 impl Config {
     /// True when the generated wallpaper theme should be active.
     pub fn wants_wallpaper(&self) -> bool {
         self.theme == WALLPAPER_THEME
+    }
+}
+
+/// Soft keyboard shown for the search field: letters, or the phone keypad
+/// (digits drive T9 matching).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyboardMode {
+    #[default]
+    Text,
+    T9,
+}
+
+impl KeyboardMode {
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Text => Self::T9,
+            Self::T9 => Self::Text,
+        }
     }
 }
 
@@ -74,12 +183,16 @@ pub struct Config {
     pub theme: String,
     /// Light/dark for the wallpaper theme: follow the system, or force one.
     pub palette_mode: PaletteMode,
+    /// Surface colour space; read at startup only.
+    pub display_gamut: DisplayGamut,
     /// Open the keyboard on the search field when Home is shown.
     pub search_on_home: bool,
     /// Dock apps, left to right.
     pub dock: Vec<AppId>,
     pub workspaces: Vec<Workspace>,
     pub search: SearchConfig,
+    /// Wallpaper-theme generation options.
+    pub palette: PaletteConfig,
 }
 
 /// `[search]` in config.toml. Everything optional; defaults are sensible.
@@ -120,6 +233,9 @@ pub struct SearchConfig {
     pub max_results: usize,
     /// AppIds or packages never shown in search.
     pub hidden: Vec<String>,
+    /// Keyboard used until the user toggles it (the last choice is then
+    /// remembered in state.toml).
+    pub default_keyboard: KeyboardMode,
     /// Per-source weight overrides (see [`Source::default_weight`]).
     pub weights: BTreeMap<Source, f64>,
     /// Per-source minimum query length (see [`Source::default_min_chars`]).
@@ -142,6 +258,7 @@ impl Default for SearchConfig {
             shortcut_reason: true,
             max_results: 12,
             hidden: vec![],
+            default_keyboard: KeyboardMode::Text,
             weights: BTreeMap::new(),
             min_chars: BTreeMap::new(),
             generic_fraction: 0.3,
@@ -204,10 +321,12 @@ impl Default for Config {
         Self {
             theme: WALLPAPER_THEME.into(),
             palette_mode: PaletteMode::System,
+            display_gamut: DisplayGamut::Auto,
             search_on_home: false,
             dock: vec![],
             workspaces: vec![Workspace { name: "main".into(), apps: vec![] }],
             search: SearchConfig::default(),
+            palette: PaletteConfig::default(),
         }
     }
 }
@@ -217,6 +336,8 @@ impl Default for Config {
 #[serde(default)]
 pub struct State {
     pub usage: Usage,
+    /// Last keyboard mode the user picked; `None` = use the config default.
+    pub keyboard: Option<KeyboardMode>,
 }
 
 /// Load TOML from `path`; a missing file yields `T::default()`.
@@ -325,6 +446,37 @@ mod tests {
         let c = Config::load(&p).unwrap();
         assert_eq!(c.theme, "tokyo-night");
         assert!(!c.wants_wallpaper());
+    }
+
+    #[test]
+    fn display_gamut_parses() {
+        let c: Config = toml::from_str("display_gamut = \"p3\"\n").unwrap();
+        assert_eq!(c.display_gamut, DisplayGamut::P3);
+        assert_eq!(Config::default().display_gamut, DisplayGamut::Auto);
+        assert!(DisplayGamut::Auto.wants_p3(true) && !DisplayGamut::Auto.wants_p3(false));
+        assert!(!DisplayGamut::Srgb.wants_p3(true) && DisplayGamut::P3.wants_p3(false));
+    }
+
+    #[test]
+    fn palette_table_parses() {
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c.palette, PaletteConfig::default());
+        let c: Config = toml::from_str("[palette]\nvibrance = \"auto\"\nhue_shift = 10\n").unwrap();
+        assert_eq!(c.palette, PaletteConfig { vibrance: PaletteVibrance::Auto, hue_shift: 10.0 });
+        for bad in ["nan", "inf", "-1", "21"] {
+            assert!(toml::from_str::<Config>(&format!("[palette]\nhue_shift = {bad}\n")).is_err(), "{bad}");
+        }
+        let c: Config = toml::from_str("[palette]\nvibrance = 0.7\n").unwrap();
+        assert_eq!(c.palette.vibrance, PaletteVibrance::Fixed(0.7));
+        let c: Config = toml::from_str("[palette]\nvibrance = 1\n").unwrap();
+        assert_eq!(c.palette.vibrance, PaletteVibrance::Fixed(1.0));
+        for bad in ["vibrance = 1.5", "vibrance = \"loud\"", "vibrance = -0.1", "colour = 1"] {
+            assert!(toml::from_str::<Config>(&format!("[palette]\n{bad}\n")).is_err(), "{bad}");
+        }
+        // Round-trips through the serializer.
+        let c = Config { palette: PaletteConfig { vibrance: PaletteVibrance::Fixed(0.5), hue_shift: 3.0 }, ..Config::default() };
+        let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.palette, c.palette);
     }
 
     #[test]

@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # Build → package → sign → (install → launch) the launcher APK.
-# Usage: scripts/run.sh [--no-install] [--debug]
+# Usage: scripts/run.sh [--no-install] [--debug] [--release-apk]
+#   default        dev APK: cargo release profile, debuggable (run-as works), debug keystore
+#   --release-apk  shippable APK: no android:debuggable, signed with a release key
+#                  from env (never installed by this script; see docs/release.md):
+#                    TANG_KEYSTORE   path to keystore (required)
+#                    TANG_KEY_ALIAS  key alias (required)
+#                    TANG_KS_PASS    keystore password (required)
+#                    TANG_KEY_PASS   key password (optional, defaults to TANG_KS_PASS)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,10 +23,30 @@ else
   # Phase 1 spike: NativeActivity + vendored GpuiInputActivity.
   JAVA_DIR=android/java-spike; MANIFEST=android/AndroidManifest-spike.xml; COMPONENT="$PKG/dev.gpui.mobile.GpuiInputActivity"
 fi
-INSTALL=1; PROFILE=release
+INSTALL=1; PROFILE=release; RELEASE_APK=0
 for a in "$@"; do
-  case $a in --no-install) INSTALL=0 ;; --debug) PROFILE=debug ;; esac
+  case $a in
+    --no-install) INSTALL=0 ;;
+    --debug) PROFILE=debug ;;
+    --release-apk) RELEASE_APK=1 ;;
+    *) echo "unknown argument: $a" >&2; exit 2 ;;
+  esac
 done
+if [[ $RELEASE_APK == 1 ]]; then
+  [[ $PROFILE == release ]] || { echo "--release-apk cannot be combined with --debug" >&2; exit 2; }
+  missing=()
+  for v in TANG_KEYSTORE TANG_KEY_ALIAS TANG_KS_PASS; do [[ -n ${!v:-} ]] || missing+=("$v"); done
+  if (( ${#missing[@]} )); then
+    echo "refusing to build a release APK: missing env ${missing[*]}" >&2
+    echo "set TANG_KEYSTORE, TANG_KEY_ALIAS, TANG_KS_PASS (and optionally TANG_KEY_PASS); see docs/release.md" >&2
+    exit 1
+  fi
+  [[ -f $TANG_KEYSTORE ]] || { echo "refusing: TANG_KEYSTORE=$TANG_KEYSTORE does not exist" >&2; exit 1; }
+  if grep -q 'android:debuggable=' "$MANIFEST"; then
+    echo "refusing: $MANIFEST hard-codes android:debuggable" >&2; exit 1
+  fi
+  INSTALL=0
+fi
 
 # Project-local target dir: the global one has a space in its path.
 export CARGO_TARGET_DIR="$PWD/target"
@@ -30,7 +57,10 @@ flag=(); [[ $PROFILE == release ]] && flag=(--release)
 cargo ndk -t arm64-v8a -P 31 build "${flag[@]}" -p "$CRATE"
 cp "$CARGO_TARGET_DIR/aarch64-linux-android/$PROFILE/lib$CRATE.so" "$OUT/lib/arm64-v8a/liblauncher.so"
 
-"$BT/aapt2" link -o "$OUT/unaligned.apk" --manifest "$MANIFEST" -I "$PLATFORM"
+# Dev builds get android:debuggable="true" injected by aapt2 (run-as keeps
+# working); the manifest file itself never carries it.
+dbg=(--debug-mode); [[ $RELEASE_APK == 1 ]] && dbg=()
+"$BT/aapt2" link "${dbg[@]}" -o "$OUT/unaligned.apk" --manifest "$MANIFEST" -I "$PLATFORM"
 # Java shell (IME bridge etc.) -> classes.dex
 mkdir -p "$OUT/classes" "$OUT/dex"
 javac --release 11 -nowarn -cp "$PLATFORM" -d "$OUT/classes" $(find "$JAVA_DIR" -name '*.java')
@@ -38,6 +68,24 @@ javac --release 11 -nowarn -cp "$PLATFORM" -d "$OUT/classes" $(find "$JAVA_DIR" 
 cp "$OUT/dex/classes.dex" "$OUT/"
 (cd "$OUT" && zip -q -0 unaligned.apk lib/arm64-v8a/liblauncher.so && zip -q unaligned.apk classes.dex)
 "$BT/zipalign" -f -P 16 4 "$OUT/unaligned.apk" "$OUT/aligned.apk"
+
+if [[ $RELEASE_APK == 1 ]]; then
+  kp=TANG_KS_PASS; [[ -n ${TANG_KEY_PASS:-} ]] && kp=TANG_KEY_PASS
+  "$BT/apksigner" sign --ks "$TANG_KEYSTORE" --ks-key-alias "$TANG_KEY_ALIAS" \
+    --ks-pass env:TANG_KS_PASS --key-pass "env:$kp" \
+    --out "$OUT/launcher-release.unverified.apk" "$OUT/aligned.apk"
+  # Only a verified, non-debuggable APK ever lands at launcher-release.apk.
+  rm -f "$OUT/launcher-release.apk"
+  trap 'rm -f "$OUT/launcher-release.unverified.apk"' EXIT
+  "$BT/apksigner" verify "$OUT/launcher-release.unverified.apk"
+  tree=$("$BT/aapt2" dump xmltree --file AndroidManifest.xml "$OUT/launcher-release.unverified.apk")
+  if grep -q debuggable <<<"$tree"; then
+    echo "error: release APK manifest contains debuggable" >&2; exit 1
+  fi
+  mv "$OUT/launcher-release.unverified.apk" "$OUT/launcher-release.apk"
+  echo "Release APK: $OUT/launcher-release.apk (not installed)"
+  exit 0
+fi
 
 KS="$HOME/.android/debug.keystore"
 if [[ ! -f $KS ]]; then

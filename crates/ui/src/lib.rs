@@ -3,8 +3,9 @@
 //!
 //! Every colour comes from the active [`Theme`], which is derived from the
 //! wallpaper, so components never hardcode a palette. Role mapping:
-//! outline and hard shadow = `text`, fills = `surface`, the search pill is
-//! inverted (`text` fill, `bg` label) with an `accent` shadow.
+//! outline = `text`, fills = `surface`, hard shadow = `accent` (a `text`
+//! shadow vanishes when a light theme sits on a dark wallpaper); the search
+//! pill is inverted (`text` fill, `bg` label).
 
 use gpui::{div, point, px, rgb, rgba, BoxShadow, Div, Hsla, ParentElement, Rgba, SharedString, Styled};
 use launcher_theme::{Rgb, Theme};
@@ -55,7 +56,7 @@ pub fn card(t: &Theme) -> Div {
         .bg(ca(t.surface(), CARD_ALPHA))
         .border(px(BORDER))
         .border_color(c(t.text()))
-        .shadow(hard_shadow(t.text(), SHADOW, SHADOW))
+        .shadow(hard_shadow(t.accent(), SHADOW, SHADOW))
 }
 
 /// The search pill. Inverted so it reads on any wallpaper; `empty` dims the
@@ -68,10 +69,10 @@ pub fn search_pill(t: &Theme, empty: bool) -> Div {
         .rounded(px(RADIUS_PILL))
         .bg(c(t.text()))
         .text_color(if empty { ca(t.bg(), 0xb8) } else { c(t.bg()) })
-        .shadow(hard_shadow(t.accent(), 0., SHADOW))
+        .shadow(hard_shadow(t.accent(), SHADOW, SHADOW))
 }
 
-/// Fallback app icon: the first letter on an accent tile.
+/// Fallback app icon: the first letter on an accent tile (no outline, small hard shadow).
 pub fn letter_tile(t: &Theme, size: f32, label: &str) -> Div {
     let letter: SharedString = label.chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default().into();
     div()
@@ -79,9 +80,7 @@ pub fn letter_tile(t: &Theme, size: f32, label: &str) -> Div {
         .flex_none()
         .rounded(px(RADIUS_TILE))
         .bg(c(t.accent()))
-        .border(px(BORDER))
-        .border_color(c(t.text()))
-        .shadow(hard_shadow(t.text(), SHADOW_SM, SHADOW_SM))
+        .shadow(hard_shadow(t.text(), 2.0, 2.0))
         .flex()
         .items_center()
         .justify_center()
@@ -98,7 +97,7 @@ pub fn menu_item(t: &Theme) -> Div {
         .bg(c(t.surface()))
         .border(px(BORDER))
         .border_color(c(t.text()))
-        .shadow(hard_shadow(t.text(), SHADOW_SM, SHADOW_SM))
+        .shadow(hard_shadow(t.accent(), SHADOW_SM, SHADOW_SM))
         .text_color(c(t.text()))
 }
 

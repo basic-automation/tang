@@ -4,8 +4,11 @@
 //! * Backgrounds and foregrounds come from the neutral palettes, accent and
 //!   selection from `accent1`.
 //! * Named colours keep their identity: hue is fixed to a canonical OKLCH
-//!   hue (red stays red), while lightness and vividness are borrowed from
-//!   `accent1`, and chroma is pushed toward the sRGB gamut edge.
+//!   hue (red stays red), lightness is borrowed from `accent1`, and chroma
+//!   is `vibrance x` the sRGB gamut edge at that L/H (see [`Vibrance`]).
+//! * The accent keeps the seed hue; its chroma is at least `vibrance x` the
+//!   gamut edge, so a vivid seed gives a vivid accent rather than Monet's
+//!   capped TonalSpot pastel.
 //! * WCAG 2.1 AA is then enforced by moving only L (H fixed, C kept as far
 //!   as the gamut allows); every move is reported in [`Adjustment`]s.
 //!
@@ -103,6 +106,104 @@ pub struct Adjustment {
 pub struct Generated {
     pub palette: Palette,
     pub adjustments: Vec<Adjustment>,
+    /// The vibrance actually used (resolved from [`Vibrance::Auto`]).
+    pub vibrance: f64,
+}
+
+/// How far named colours and the accent are pushed toward the gamut edge.
+/// In TOML: `vibrance = "auto"` or a number in `0.0..=1.0`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Vibrance {
+    /// From the seed's OKLCH chroma, see [`auto_vibrance`].
+    #[default]
+    Auto,
+    /// Fraction of the gamut edge (clamped to `0.0..=1.0`). `1.0` is the
+    /// old edge behaviour, `0.0` near-greys.
+    Fixed(f64),
+}
+
+impl Vibrance {
+    /// The vibrance to use for a seed of OKLCH chroma `seed_c`.
+    pub fn resolve(self, seed_c: f64) -> f64 {
+        match self {
+            Vibrance::Auto => auto_vibrance(seed_c),
+            Vibrance::Fixed(v) if v.is_finite() => v.clamp(0.0, 1.0),
+            Vibrance::Fixed(_) => 1.0,
+        }
+    }
+}
+
+impl std::str::FromStr for Vibrance {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        if s.eq_ignore_ascii_case("auto") {
+            return Ok(Vibrance::Auto);
+        }
+        match s.parse::<f64>() {
+            Ok(v) if (0.0..=1.0).contains(&v) => Ok(Vibrance::Fixed(v)),
+            _ => Err(format!("vibrance must be \"auto\" or 0.0..=1.0, got {s:?}")),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Vibrance {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Num(f64),
+            Str(String),
+        }
+        match Raw::deserialize(d)? {
+            Raw::Num(v) if (0.0..=1.0).contains(&v) => Ok(Vibrance::Fixed(v)),
+            Raw::Num(v) => Err(serde::de::Error::custom(format!("vibrance must be 0.0..=1.0, got {v}"))),
+            Raw::Str(s) => s.parse().map_err(serde::de::Error::custom),
+        }
+    }
+}
+
+/// Seed chroma below which `Auto` gives the minimum vibrance.
+pub const AUTO_CHROMA_LO: f64 = 0.02;
+/// Seed chroma at and above which `Auto` gives full vibrance.
+pub const AUTO_CHROMA_HI: f64 = 0.20;
+/// `Auto` vibrance for a grey seed.
+pub const AUTO_MIN: f64 = 0.35;
+/// Upper bound for [`Options::hue_shift`], so red stays red.
+pub const MAX_HUE_SHIFT: f64 = 20.0;
+
+/// Seed OKLCH chroma [`AUTO_CHROMA_LO`]..[`AUTO_CHROMA_HI`] mapped linearly
+/// to vibrance [`AUTO_MIN`]..1.0 (clamped). E.g. #ccd1e8 (C~0.04) -> ~0.42,
+/// #ff8800 (C~0.18) -> ~0.93.
+pub fn auto_vibrance(seed_c: f64) -> f64 {
+    let t = ((seed_c - AUTO_CHROMA_LO) / (AUTO_CHROMA_HI - AUTO_CHROMA_LO)).clamp(0.0, 1.0);
+    AUTO_MIN + (1.0 - AUTO_MIN) * t
+}
+
+/// Generation options; the `[palette]` table of config.toml.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Options {
+    pub vibrance: Vibrance,
+    /// Max degrees named colours' hues move toward the seed hue (0 = off,
+    /// at most [`MAX_HUE_SHIFT`]; other values are rejected when parsed).
+    /// Ignored for an achromatic seed.
+    #[serde(deserialize_with = "de_hue_shift")]
+    pub hue_shift: f64,
+}
+
+fn de_hue_shift<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    let v = <f64 as serde::Deserialize>::deserialize(d)?;
+    if v.is_finite() && (0.0..=MAX_HUE_SHIFT).contains(&v) {
+        Ok(v)
+    } else {
+        Err(serde::de::Error::custom(format!("hue_shift must be 0..={MAX_HUE_SHIFT}, got {v}")))
+    }
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options { vibrance: Vibrance::Auto, hue_shift: 0.0 }
+    }
 }
 
 /// Minimum ratios enforced (WCAG 2.1 AA).
@@ -128,6 +229,11 @@ pub fn generate(m: &MonetPalettes, mode: Mode) -> Palette {
     generate_report(m, mode).palette
 }
 
+/// The palette only, with options and an optional seed colour.
+pub fn generate_with(m: &MonetPalettes, mode: Mode, opts: &Options, seed: Option<u32>) -> Palette {
+    generate_report_with(m, mode, opts, seed).palette
+}
+
 /// The palette as a theme named `"wallpaper"`.
 pub fn wallpaper_theme(m: &MonetPalettes, mode: Mode) -> Theme {
     Theme { name: "wallpaper".into(), palette: generate(m, mode) }
@@ -146,23 +252,34 @@ fn edge(l: f64, h: f64) -> f64 {
     max_chroma(l, h, GAMUT) * EDGE
 }
 
-/// Move chroma `t` of the way from `c` to the gamut edge. Achromatic input
-/// (noise hue) is returned unchanged so gray stays gray.
-fn push(c: Oklch, t: f64) -> Oklch {
-    if c.c < ACHROMATIC {
-        return Oklch { c: 0.0, h: 0.0, ..c };
-    }
-    let edge = edge(c.l, c.h);
-    Oklch { c: c.c + (edge - c.c).max(0.0) * t, ..c }
-}
-
 fn with_l(c: Oklch, l: f64) -> Oklch {
     Oklch { l: l.clamp(0.0, 1.0), ..c }
 }
 
+/// [`generate_report_with`] with default [`Options`] and no seed.
 pub fn generate_report(m: &MonetPalettes, mode: Mode) -> Generated {
+    generate_report_with(m, mode, &Options::default(), None)
+}
+
+/// Generate with options. `seed` (0xRRGGBB, alpha ignored) is the colour the
+/// Monet palettes were made from (on Android: `WallpaperColors.getPrimaryColor()`).
+/// It drives [`Vibrance::Auto`] and hue harmony. Android's default TonalSpot
+/// style fixes accent1's chroma whatever the seed, so without a seed `Auto`
+/// falls back to accent1 tone 500 and is roughly constant (about 0.6).
+pub fn generate_report_with(m: &MonetPalettes, mode: Mode, opts: &Options, seed: Option<u32>) -> Generated {
     let dark = mode == Mode::Dark;
     let (n1, n2, a1) = (&m.neutral1, &m.neutral2, &m.accent1);
+    let seed = seed.map(|s| launcher_theme::Rgb(s & 0x00ff_ffff).to_oklch()).unwrap_or_else(|| a1.tone(500));
+    let v = opts.vibrance.resolve(seed.c);
+    let hue_shift = if opts.hue_shift.is_finite() { opts.hue_shift.clamp(0.0, MAX_HUE_SHIFT) } else { 0.0 };
+    // Shift a canonical hue toward the seed hue by at most `hue_shift` degrees.
+    let harmonize = |h: f64| {
+        if seed.c < ACHROMATIC || hue_shift == 0.0 {
+            return h;
+        }
+        let d = (seed.h - h + 180.0).rem_euclid(360.0) - 180.0;
+        (h + d.clamp(-hue_shift, hue_shift)).rem_euclid(360.0)
+    };
 
     // Neutrals.
     let (background, dark_background, darker_background, lighter_background);
@@ -178,7 +295,7 @@ pub fn generate_report(m: &MonetPalettes, mode: Mode) -> Generated {
         dark_foreground = n2.tone(400);
         muted = n2.tone(700);
         selection = a1.tone(700);
-        accent = push(a1.tone(200), 0.85);
+        accent = vivid_accent(a1.tone(200), v, 0.62, 0.90);
     } else {
         background = n1.tone(10);
         dark_background = n1.tone(50);
@@ -190,21 +307,29 @@ pub fn generate_report(m: &MonetPalettes, mode: Mode) -> Generated {
         dark_foreground = n2.tone(500);
         muted = n2.tone(300);
         selection = a1.tone(100);
-        accent = push(a1.tone(600), 0.85);
+        accent = vivid_accent(a1.tone(600), v, 0.35, 0.55);
     }
+    // Selection: same hue as the accent, Monet L, chroma raised consistently
+    // but kept at half the accent's share so it still recedes.
+    let selection = if selection.c < ACHROMATIC {
+        selection
+    } else {
+        Oklch { c: selection.c.max(0.5 * v * edge(selection.l, selection.h)), ..selection }
+    };
 
-    // Named colours: canonical hue, Monet's lightness and vividness.
+    // Named colours: canonical hue (optionally nudged toward the seed),
+    // Monet's lightness, chroma = vibrance x gamut edge.
     let base = a1.tone(if dark { 300 } else { 600 });
-    let vivid = (base.c / max_chroma(base.l, base.h, GAMUT).max(1e-6)).clamp(0.0, 1.0);
-    let frac = 0.9 + 0.1 * vivid;
+    let frac = v;
     let named = |h: f64, dl: f64, frac: f64| {
+        let h = harmonize(h);
         let l = (base.l + dl).clamp(0.25, 0.92);
         Oklch::new(l, edge(l, h) * frac, h)
     };
-    // Bright variants sit at the gamut edge and differ by L: lighter on a
+    // Bright variants share the vibrance and differ by L: lighter on a
     // dark background; on a light one darker (as light terminal schemes do),
     // which keeps them distinct and raises rather than lowers contrast.
-    let (bl, bc) = if dark { (0.08, 1.0) } else { (-0.09, 1.0) };
+    let (bl, bc) = if dark { (0.08, v) } else { (-0.09, v) };
     let yl = if dark { 0.10 } else { 0.06 };
 
     let mut p = Palette {
@@ -227,7 +352,7 @@ pub fn generate_report(m: &MonetPalettes, mode: Mode) -> Generated {
         cyan: named(hue::CYAN, 0.02, frac),
         blue: named(hue::BLUE, 0.0, frac),
         magenta: named(hue::MAGENTA, 0.0, frac),
-        brown: named(hue::BROWN, if dark { -0.15 } else { -0.08 }, 0.55),
+        brown: named(hue::BROWN, if dark { -0.15 } else { -0.08 }, 0.55 * v),
         bright_red: named(hue::RED, bl, bc),
         bright_yellow: named(hue::YELLOW, yl + bl, bc),
         bright_green: named(hue::GREEN, 0.02 + bl, bc),
@@ -255,7 +380,25 @@ pub fn generate_report(m: &MonetPalettes, mode: Mode) -> Generated {
     enforce!(bg, GRAPHIC_MIN; red, orange, green, cyan, blue, magenta, brown,
         bright_red, bright_yellow, bright_green, bright_cyan, bright_blue, bright_magenta);
 
-    Generated { palette: p, adjustments }
+    Generated { palette: p, adjustments, vibrance: v }
+}
+
+/// Accent: Monet's hue and (as a floor) chroma; L pulled from Monet's tone
+/// toward the hue's chroma cusp (within the mode's `[lo, hi]` text-friendly
+/// window) by `v`, then chroma raised to `v x` the gamut edge there.
+/// Achromatic input stays grey.
+fn vivid_accent(monet: Oklch, v: f64, lo: f64, hi: f64) -> Oklch {
+    if monet.c < ACHROMATIC {
+        return Oklch { c: 0.0, h: 0.0, ..monet };
+    }
+    let h = monet.h;
+    let cusp = (0..=100).map(|i| i as f64 / 100.0).fold((0.5, 0.0), |b, l| {
+        let c = max_chroma(l, h, GAMUT);
+        if c > b.1 { (l, c) } else { b }
+    }).0;
+    let l = monet.l + (cusp.clamp(lo, hi) - monet.l) * v;
+    let c = monet.c.min(edge(l, h)).max(v * edge(l, h));
+    Oklch::new(l, c, h)
 }
 
 fn min_ratio(c: Oklch, bgs: &[Oklch]) -> f64 {
@@ -265,18 +408,23 @@ fn min_ratio(c: Oklch, bgs: &[Oklch]) -> f64 {
 /// Step only L (toward `dir` first, then the other way) until `c` reaches
 /// `min` against every bg. H is kept; C is kept unless the gamut at the new
 /// L cannot hold it.
+/// Headroom over the WCAG minimum, so the pair still clears it after the
+/// colour is re-quantized to another gamut's 8-bit grid (Display-P3 output).
+pub const AA_MARGIN: f64 = 0.05;
+
 fn enforce(field: &'static str, c: Oklch, bgs: &[Oklch], min: f64, dir: f64) -> Option<Adjustment> {
     let before = min_ratio(c, bgs);
-    if before >= min {
+    let target = min + AA_MARGIN;
+    if before >= target {
         return None;
     }
     let adjust = |l: f64| Oklch::new(l, c.c.min(edge(l, c.h)), c.h);
     let found = [dir, -dir].into_iter().find_map(|d| {
-        (1..=500).map(|i| c.l + d * 0.002 * i as f64).take_while(|l| (0.0..=1.0).contains(l)).map(adjust).find(|x| min_ratio(*x, bgs) >= min)
+        (1..=500).map(|i| c.l + d * 0.002 * i as f64).take_while(|l| (0.0..=1.0).contains(l)).map(adjust).find(|x| min_ratio(*x, bgs) >= target)
     });
     // Unreachable for sane backgrounds; fall back to the extreme.
     let to = found.unwrap_or_else(|| Oklch::new(if dir > 0.0 { 1.0 } else { 0.0 }, 0.0, c.h));
-    Some(Adjustment { field, from: c, to, min_ratio: min, ratio_before: before, ratio_after: min_ratio(to, bgs) })
+    Some(Adjustment { field, from: c, to, min_ratio: target, ratio_before: before, ratio_after: min_ratio(to, bgs) })
 }
 
 #[cfg(test)]

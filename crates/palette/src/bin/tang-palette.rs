@@ -1,4 +1,5 @@
 //! tang-palette <image | #rrggbb> [--dark | --light] [--oklch] [--quiet]
+//!              [--vibrance auto|0.0..1.0] [--hue-shift DEG]
 //!
 //! Prints an Omarchy colors.toml generated the way the
 //! launcher does from Android's Monet palettes. Values are "#rrggbb"
@@ -12,22 +13,33 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use launcher_theme::{Mode, Rgb};
-use tang_palette::{desktop, generate_report};
+use tang_palette::{desktop, generate_report_with, Options};
 
 fn main() -> ExitCode {
     let mut mode = Mode::Dark;
     let mut quiet = false;
     let mut oklch = false;
     let mut input = None;
-    for a in std::env::args().skip(1) {
+    let mut opts = Options::default();
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
         match a.as_str() {
+            "--vibrance" => match args.next().map(|v| v.parse()) {
+                Some(Ok(v)) => opts.vibrance = v,
+                Some(Err(e)) => return fail(&e),
+                None => return fail("--vibrance needs auto or 0.0..1.0"),
+            },
+            "--hue-shift" => match args.next().map(|v| v.parse::<f64>()) {
+                Some(Ok(v)) if v >= 0.0 => opts.hue_shift = v,
+                _ => return fail("--hue-shift needs degrees >= 0"),
+            },
             "--dark" => mode = Mode::Dark,
             "--light" => mode = Mode::Light,
             "--quiet" | "-q" => quiet = true,
             "--oklch" => oklch = true,
             "--hex" => oklch = false,
             "-h" | "--help" => {
-                println!("usage: tang-palette <image | #rrggbb> [--dark | --light] [--oklch] [--quiet]");
+                println!("usage: tang-palette <image | #rrggbb> [--dark | --light] [--oklch] [--quiet] [--vibrance auto|0.0..1.0] [--hue-shift DEG]");
                 return ExitCode::SUCCESS;
             }
             _ if input.is_none() => input = Some(a),
@@ -51,9 +63,9 @@ fn main() -> ExitCode {
             Err(e) => return fail(&e),
         }
     };
-    let g = generate_report(&desktop::from_seed(seed), mode);
+    let g = generate_report_with(&desktop::from_seed(seed), mode, &opts, Some(seed));
     if !quiet {
-        eprintln!("seed {}", Rgb(seed));
+        eprintln!("seed {} vibrance {:.2}", Rgb(seed), g.vibrance);
         for a in &g.adjustments {
             eprintln!(
                 "adjusted {}: L {:.3} -> {:.3} (contrast {:.2} -> {:.2}, need {})",

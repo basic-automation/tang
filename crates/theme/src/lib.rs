@@ -13,7 +13,19 @@ use std::time::SystemTime;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod color;
-pub use color::{contrast_ratio, ACHROMATIC, max_chroma, relative_luminance, Gamut, Oklab, Oklch};
+pub use color::{contrast_ratio, srgb8_to_p3_in_place, ACHROMATIC, max_chroma, relative_luminance, Gamut, Oklab, Oklch};
+
+static OUTPUT_P3: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The gamut [`Theme`] role colours are encoded in. Set once the renderer
+/// knows whether its surface is tagged Display-P3; defaults to sRGB.
+pub fn set_output_gamut(g: Gamut) {
+    OUTPUT_P3.store(g == Gamut::DisplayP3, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn output_gamut() -> Gamut {
+    if OUTPUT_P3.load(std::sync::atomic::Ordering::Relaxed) { Gamut::DisplayP3 } else { Gamut::Srgb }
+}
 
 /// 0xRRGGBB, 8-bit sRGB: the render output of an [`Oklch`] after gamut
 /// mapping. Palette storage is OKLCH; this is what UIs paint with.
@@ -153,13 +165,14 @@ impl Theme {
     }
 
     // Launcher roles, mapped onto the palette in one place. Returned as
-    // gamut-mapped sRGB; use `palette` directly for the OKLCH values.
-    pub fn bg(&self) -> Rgb { self.palette.background.to_rgb() }
-    pub fn surface(&self) -> Rgb { self.palette.lighter_background.to_rgb() }
-    pub fn text(&self) -> Rgb { self.palette.bright_foreground.to_rgb() }
-    pub fn text_dim(&self) -> Rgb { self.palette.dark_foreground.to_rgb() }
-    pub fn accent(&self) -> Rgb { self.palette.accent.to_rgb() }
-    pub fn highlight(&self) -> Rgb { self.palette.yellow.to_rgb() }
+    // gamut-mapped bytes in [`output_gamut`] (sRGB unless the surface is
+    // tagged Display-P3); use `palette` directly for the OKLCH values.
+    pub fn bg(&self) -> Rgb { self.palette.background.to_rgb_in(output_gamut()) }
+    pub fn surface(&self) -> Rgb { self.palette.lighter_background.to_rgb_in(output_gamut()) }
+    pub fn text(&self) -> Rgb { self.palette.bright_foreground.to_rgb_in(output_gamut()) }
+    pub fn text_dim(&self) -> Rgb { self.palette.dark_foreground.to_rgb_in(output_gamut()) }
+    pub fn accent(&self) -> Rgb { self.palette.accent.to_rgb_in(output_gamut()) }
+    pub fn highlight(&self) -> Rgb { self.palette.yellow.to_rgb_in(output_gamut()) }
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -502,6 +515,20 @@ mod tests {
         }
         // P3 is wider than sRGB.
         assert!(max_chroma(0.6, 145.0, Gamut::DisplayP3) > max_chroma(0.6, 145.0, Gamut::Srgb));
+        // sRGB bitmap pixels re-encoded as P3 match the OKLCH path.
+        for v in [0xff0000u32, 0x00ff00, 0x0000ff, 0x808080, 0xffffff, 0x123456] {
+            let mut px = [(v >> 16) as u8, (v >> 8) as u8, v as u8, 200];
+            srgb8_to_p3_in_place(&mut px, false);
+            let want = Rgb(v).to_oklch().to_rgb_in(Gamut::DisplayP3).0;
+            for (i, sh) in [16, 8, 0].into_iter().enumerate() {
+                assert!((px[i] as i32 - ((want >> sh) & 0xff) as i32).abs() <= 1, "{v:06x} -> {px:?} want {want:06x}");
+            }
+            assert_eq!(px[3], 200);
+        }
+        let (mut rgba, mut bgra) = ([200u8, 30, 90, 255], [90u8, 30, 200, 255]);
+        srgb8_to_p3_in_place(&mut rgba, false);
+        srgb8_to_p3_in_place(&mut bgra, true);
+        assert_eq!([rgba[2], rgba[1], rgba[0]], [bgra[0], bgra[1], bgra[2]]);
         assert_eq!(max_chroma(1.0, 0.0, Gamut::Srgb), 0.0);
         // sRGB red primary sits at the edge.
         let red = Rgb(0xff0000).to_oklch();

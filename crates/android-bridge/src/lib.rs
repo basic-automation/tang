@@ -23,4 +23,4 @@ pub mod refs;
 pub mod theme;
 
 pub mod raw;
-pub use raw::{build_apps, AppsCache, Coverage, RawApp, RawMeta};
+pub use raw::{build_apps, decode_shortcuts, AppsCache, Coverage, RawApp, RawMeta, RawShortcut};
