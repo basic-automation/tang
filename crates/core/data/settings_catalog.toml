@@ -1,0 +1,834 @@
+# Tang settings catalog. Merged device survey (Pixel 10a, read-only adb) + GrapheneOS Settings source (2026-11-23).
+
+[[setting]]
+id = "exploit_protection"
+title = "Exploit protection"
+keywords = ["exploit", "exploit protection", "hardened malloc", "malloc", "memory tagging", "mte", "memtag", "native debugging", "native code debugging", "exec spawning", "extended va space", "security", "hardening"]
+grapheneos = true
+action = "android.intent.action.SAFETY_CENTER"
+component = "com.android.settings/.Settings$SafetyCenterActivity"
+extras = { ":settings:fragment_args_key" = "safety_center_exploit_protection" }
+fallback = "safety_center"
+verified = "parent-only: fragment reachable only via non-exported SubSettings; Safety Center resolves (exported), highlight key from source, untested"
+
+[[setting]]
+id = "auto_reboot"
+title = "Auto reboot"
+keywords = ["auto reboot", "autoreboot", "reboot", "restart", "auto restart", "timer", "reboot timer", "bfu", "before first unlock"]
+grapheneos = true
+action = "android.intent.action.SAFETY_CENTER"
+component = "com.android.settings/.Settings$SafetyCenterActivity"
+extras = { ":settings:fragment_args_key" = "safety_center_exploit_protection" }
+fallback = "exploit_protection"
+verified = "parent-only: pref auto_reboot inside ExploitProtectionFragment; opens Safety Center with Exploit protection row highlighted"
+
+[[setting]]
+id = "usb_port"
+title = "USB-C port"
+keywords = ["usb", "usb-c", "usb c", "usbc", "port", "usb port", "charging only", "charge only", "accessories", "peripherals", "pogo pins", "usb security"]
+grapheneos = true
+action = "android.intent.action.SAFETY_CENTER"
+component = "com.android.settings/.Settings$SafetyCenterActivity"
+extras = { ":settings:fragment_args_key" = "safety_center_exploit_protection" }
+fallback = "exploit_protection"
+verified = "parent-only: pref usbc_port inside ExploitProtectionFragment (device: USB_SETTINGS does not resolve)"
+
+[[setting]]
+id = "radio_auto_off"
+title = "Turn off Wi-Fi / Bluetooth / NFC automatically"
+keywords = ["wifi timeout", "bluetooth timeout", "nfc timeout", "auto off", "turn off automatically", "radio timeout"]
+grapheneos = true
+action = "android.intent.action.SAFETY_CENTER"
+component = "com.android.settings/.Settings$SafetyCenterActivity"
+extras = { ":settings:fragment_args_key" = "safety_center_exploit_protection" }
+fallback = "exploit_protection"
+verified = "parent-only: keys wifi_auto_off/bluetooth_auto_off/nfc_auto_off in ExploitProtectionFragment"
+
+[[setting]]
+id = "duress"
+title = "Duress password"
+keywords = ["duress", "duress pin", "duress password", "wipe", "wipe pin", "panic", "panic pin", "emergency wipe", "factory reset pin"]
+grapheneos = true
+action = "android.intent.action.SAFETY_CENTER"
+component = "com.android.settings/.Settings$SafetyCenterActivity"
+extras = { ":settings:fragment_args_key" = "safety_center_device_unlock" }
+fallback = "safety_center"
+verified = "parent-only: com.android.settings.DURESS_PASSWORD_SETTINGS resolves as shell to .security.DuressPasswordMainActivity but source manifest says exported=false -> SecurityException for a launcher; highlight key guessed"
+
+[[setting]]
+id = "pin_scrambling"
+title = "Scramble PIN input layout"
+keywords = ["scramble", "pin scrambling", "scramble pin", "random pin layout", "shuffle pin"]
+grapheneos = true
+action = "android.settings.SECURITY_SETTINGS"
+component = "com.android.settings/.Settings$SecurityDashboardActivity"
+fallback = "security"
+verified = "parent-only: scramble_pin_layout lives in screen-lock picker behind credential confirm"
+
+[[setting]]
+id = "sensors_permission"
+title = "Sensors permission"
+keywords = ["sensors", "sensor", "sensor permission", "other sensors", "accelerometer", "gyroscope", "compass"]
+grapheneos = true
+action = "android.intent.action.MANAGE_PERMISSION_APPS"
+extras = { "android.intent.extra.PERMISSION_GROUP_NAME" = "android.permission-group.OTHER_SENSORS" }
+fallback = "permission_manager"
+verified = "unresolved: action resolves to permissioncontroller ManagePermissionsActivity; group name guessed; caller may need GRANT_RUNTIME_PERMISSIONS"
+
+[[setting]]
+id = "network_permission"
+title = "Network permission"
+keywords = ["network permission", "internet permission", "block internet", "firewall", "offline app"]
+grapheneos = true
+action = "android.intent.action.MANAGE_PERMISSION_APPS"
+extras = { "android.intent.extra.PERMISSION_GROUP_NAME" = "android.permission-group.NETWORK" }
+fallback = "permission_manager"
+verified = "unresolved: group name guessed; same caller-permission caveat"
+
+[[setting]]
+id = "contact_scopes"
+title = "Contact Scopes"
+keywords = ["contact scopes", "contacts scope", "scopes"]
+grapheneos = true
+action = "android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS"
+fallback = "apps"
+verified = "parent-only: per-app only (APPLICATION_DETAILS_SETTINGS needs package:)"
+
+[[setting]]
+id = "storage_scopes"
+title = "Storage Scopes"
+keywords = ["storage scopes", "storage scope", "scopes", "files access"]
+grapheneos = true
+action = "android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS"
+fallback = "apps"
+verified = "parent-only: per-app only"
+
+[[setting]]
+id = "memory_protection"
+title = "Advanced memory protection (MTE)"
+keywords = ["memory protection", "advanced memory protection", "memtag", "mte"]
+grapheneos = false
+action = "android.settings.ADVANCED_MEMORY_PROTECTION_SETTINGS"
+verified = "resolves: .Settings$MemtagPageActivity (AOSP page, not GrapheneOS Exploit protection)"
+
+[[setting]]
+id = "lte_only"
+title = "Preferred network type (LTE only)"
+keywords = ["lte only", "network mode", "4g only", "2g", "disable 2g", "preferred network"]
+grapheneos = true
+action = "android.settings.DATA_ROAMING_SETTINGS"
+fallback = "mobile_network"
+verified = "parent-only: resolves to .Settings$MobileNetworkActivity"
+
+[[setting]]
+id = "system_update"
+title = "System update"
+keywords = ["update", "system update", "ota", "updater", "upgrade"]
+grapheneos = true
+action = "android.settings.SYSTEM_UPDATE_SETTINGS"
+verified = "resolves: app.seamlessupdate.client/.Settings"
+
+[[setting]]
+id = "sandboxed_play"
+title = "Sandboxed Google Play"
+keywords = ["google play", "gms", "sandboxed play", "play services", "gmscompat"]
+grapheneos = true
+component = "app.grapheneos.gmscompat/.MainActivity"
+fallback = "apps"
+verified = "unresolved: source manifest shows no exported gmscompat activity; device filter present"
+
+[[setting]]
+id = "app_store"
+title = "GrapheneOS App Store"
+keywords = ["app store", "grapheneos apps", "store"]
+grapheneos = true
+action = "android.intent.action.MAIN"
+component = "app.grapheneos.apps/.ui.MainActivity"
+verified = "resolves: launcher activity"
+
+[[setting]]
+id = "auditor"
+title = "Auditor"
+keywords = ["auditor", "attestation", "verify boot", "verified boot"]
+grapheneos = true
+action = "android.intent.action.MAIN"
+component = "app.attestation.auditor/.AttestationActivity"
+verified = "resolves: launcher activity"
+
+[[setting]]
+id = "grapheneos_info"
+title = "GrapheneOS Info"
+keywords = ["grapheneos info", "release notes", "changelog"]
+grapheneos = true
+action = "android.intent.action.MAIN"
+component = "app.grapheneos.info/.MainActivity"
+verified = "resolves: launcher activity"
+
+[[setting]]
+id = "wifi"
+title = "Wi-Fi"
+keywords = ["wifi", "wi-fi", "wireless", "wlan", "network"]
+grapheneos = false
+action = "android.settings.WIFI_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$WifiSettingsActivity"
+
+[[setting]]
+id = "internet_panel"
+title = "Internet panel"
+keywords = ["internet", "wifi panel", "connectivity"]
+grapheneos = false
+action = "android.settings.panel.action.INTERNET_CONNECTIVITY"
+verified = "resolves: com.android.settings/.panel.SettingsPanelActivity"
+
+[[setting]]
+id = "wifi_prefs"
+title = "Network preferences (Wi-Fi)"
+keywords = ["wifi preferences", "ip", "proxy", "wifi auto turn on"]
+grapheneos = false
+action = "android.settings.WIFI_IP_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$ConfigureWifiSettingsActivity"
+
+[[setting]]
+id = "wifi_calling"
+title = "Wi-Fi calling"
+keywords = ["wifi calling", "vowifi"]
+grapheneos = false
+action = "android.settings.WIFI_CALLING_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$WifiCallingSettingsActivity"
+
+[[setting]]
+id = "network"
+title = "Network & internet"
+keywords = ["network", "internet", "airplane", "airplane mode", "flight mode"]
+grapheneos = false
+action = "android.settings.WIRELESS_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$NetworkDashboardActivity"
+
+[[setting]]
+id = "mobile_network"
+title = "Mobile network"
+keywords = ["mobile data", "cellular", "sim", "roaming", "lte", "5g", "carrier"]
+grapheneos = false
+action = "android.settings.DATA_ROAMING_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$MobileNetworkActivity"
+
+[[setting]]
+id = "sims"
+title = "SIMs"
+keywords = ["sims", "esim", "sim cards"]
+grapheneos = false
+action = "android.settings.MANAGE_ALL_SIM_PROFILES_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$MobileNetworkListActivity"
+
+[[setting]]
+id = "apn"
+title = "Access point names"
+keywords = ["apn", "access point"]
+grapheneos = false
+action = "android.settings.APN_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$ApnSettingsActivity"
+
+[[setting]]
+id = "data_usage"
+title = "Data usage"
+keywords = ["data usage", "data saver", "data limit"]
+grapheneos = false
+action = "android.settings.DATA_USAGE_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$DataUsageSummaryActivity"
+
+[[setting]]
+id = "hotspot"
+title = "Hotspot & tethering"
+keywords = ["hotspot", "tethering", "tether", "usb tethering"]
+grapheneos = false
+action = "android.settings.TETHER_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$TetherSettingsActivity"
+
+[[setting]]
+id = "vpn"
+title = "VPN"
+keywords = ["vpn", "always-on vpn", "wireguard"]
+grapheneos = false
+action = "android.settings.VPN_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$VpnSettingsActivity"
+
+[[setting]]
+id = "satellite"
+title = "Satellite messaging"
+keywords = ["satellite"]
+grapheneos = false
+action = "android.settings.SATELLITE_SETTING"
+verified = "resolves: com.android.settings/.Settings$SatelliteSettingActivity"
+
+[[setting]]
+id = "bluetooth"
+title = "Bluetooth"
+keywords = ["bluetooth", "bt", "headphones"]
+grapheneos = false
+action = "android.settings.BLUETOOTH_DASHBOARD_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$BluetoothDashboardActivity"
+
+[[setting]]
+id = "bluetooth_pair"
+title = "Pair new device"
+keywords = ["pair", "pair new device", "bluetooth pairing"]
+grapheneos = false
+action = "android.settings.BLUETOOTH_PAIRING_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$BlueToothPairingActivity"
+
+[[setting]]
+id = "connected_devices"
+title = "Connected devices"
+keywords = ["connected devices", "usb preferences", "usb mode", "file transfer", "mtp", "nearby"]
+grapheneos = false
+action = "android.settings.BLUETOOTH_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$ConnectedDeviceDashboardActivity"
+
+[[setting]]
+id = "nfc"
+title = "NFC"
+keywords = ["nfc", "contactless"]
+grapheneos = false
+action = "android.settings.NFC_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$NfcSettingsActivity"
+
+[[setting]]
+id = "nfc_payment"
+title = "Contactless payments"
+keywords = ["payment", "wallet", "tap to pay", "nfc payment"]
+grapheneos = false
+action = "android.settings.NFC_PAYMENT_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$PaymentSettingsActivity"
+
+[[setting]]
+id = "cast"
+title = "Cast"
+keywords = ["cast", "screen mirroring", "chromecast"]
+grapheneos = false
+action = "android.settings.CAST_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$WifiDisplaySettingsActivity"
+
+[[setting]]
+id = "print"
+title = "Printing"
+keywords = ["print", "printer", "printing"]
+grapheneos = false
+action = "android.settings.ACTION_PRINT_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$PrintSettingsActivity"
+
+[[setting]]
+id = "display"
+title = "Display"
+keywords = ["display", "screen", "refresh rate", "smooth display"]
+grapheneos = false
+action = "android.settings.DISPLAY_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$DisplaySettingsActivity"
+
+[[setting]]
+id = "brightness"
+title = "Adaptive brightness"
+keywords = ["brightness", "adaptive brightness", "auto brightness"]
+grapheneos = false
+action = "android.settings.ADAPTIVE_BRIGHTNESS_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$AdaptiveBrightnessActivity"
+
+[[setting]]
+id = "dark_theme"
+title = "Dark theme"
+keywords = ["dark theme", "dark mode", "night mode"]
+grapheneos = false
+action = "android.settings.DARK_THEME_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$DarkThemeSettingsActivity"
+
+[[setting]]
+id = "night_light"
+title = "Night Light"
+keywords = ["night light", "blue light", "eye comfort"]
+grapheneos = false
+action = "android.settings.NIGHT_DISPLAY_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$NightDisplaySettingsActivity"
+
+[[setting]]
+id = "screen_timeout"
+title = "Screen timeout"
+keywords = ["screen timeout", "sleep", "screen off"]
+grapheneos = false
+action = "android.settings.SCREEN_TIMEOUT_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$ScreenTimeoutActivity"
+
+[[setting]]
+id = "auto_rotate"
+title = "Auto-rotate"
+keywords = ["rotate", "auto rotate", "orientation"]
+grapheneos = false
+action = "android.settings.AUTO_ROTATE_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$SmartAutoRotateSettingsActivity"
+
+[[setting]]
+id = "screensaver"
+title = "Screen saver"
+keywords = ["screen saver", "dream", "daydream"]
+grapheneos = false
+action = "android.settings.DREAM_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$DreamSettingsActivity"
+
+[[setting]]
+id = "wallpaper"
+title = "Wallpaper & style"
+keywords = ["wallpaper", "background", "style", "theme", "colors"]
+grapheneos = false
+action = "android.settings.WALLPAPER_SETTINGS"
+verified = "resolves: com.android.settings/.wallpaper.WallpaperSuggestionActivity"
+
+[[setting]]
+id = "lock_screen"
+title = "Lock screen"
+keywords = ["lock screen", "lockscreen", "always on display", "aod"]
+grapheneos = false
+action = "android.settings.LOCK_SCREEN_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$LockScreenSettingsActivity"
+
+[[setting]]
+id = "text_reading"
+title = "Display size and text"
+keywords = ["text size", "font", "font size", "bold text", "display size"]
+grapheneos = false
+action = "android.settings.TEXT_READING_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$TextReadingSettingsActivity"
+
+[[setting]]
+id = "sound"
+title = "Sound & vibration"
+keywords = ["sound", "volume", "ringtone", "vibration", "haptics"]
+grapheneos = false
+action = "android.settings.SOUND_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$SoundSettingsActivity"
+
+[[setting]]
+id = "volume_panel"
+title = "Volume panel"
+keywords = ["volume panel"]
+grapheneos = false
+action = "android.settings.panel.action.VOLUME"
+verified = "resolves: com.android.settings/.panel.SettingsPanelActivity"
+
+[[setting]]
+id = "modes"
+title = "Modes / Do Not Disturb"
+keywords = ["do not disturb", "dnd", "modes", "zen", "silence", "focus"]
+grapheneos = false
+action = "android.settings.ZEN_MODE_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$ModesSettingsActivity"
+
+[[setting]]
+id = "notifications"
+title = "App notifications"
+keywords = ["notifications", "notification", "app notifications"]
+grapheneos = false
+action = "android.settings.ALL_APPS_NOTIFICATION_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$NotificationAppListActivity"
+
+[[setting]]
+id = "lock_notifications"
+title = "Notifications on lock screen"
+keywords = ["lock screen notifications", "hide notifications"]
+grapheneos = false
+action = "android.settings.LOCK_SCREEN_NOTIFICATIONS_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$LockScreenNotificationsSettingsActivity"
+
+[[setting]]
+id = "notification_access"
+title = "Notification access"
+keywords = ["notification access", "notification listener"]
+grapheneos = false
+action = "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$NotificationAccessSettingsActivity"
+
+[[setting]]
+id = "apps"
+title = "Apps"
+keywords = ["apps", "applications", "app info", "installed apps", "uninstall"]
+grapheneos = false
+action = "android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$ManageApplicationsActivity"
+
+[[setting]]
+id = "security"
+title = "Security"
+keywords = ["security", "screen lock", "pin", "password", "pattern", "device admin", "encryption"]
+grapheneos = false
+action = "android.settings.SECURITY_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$SecurityDashboardActivity"
+
+[[setting]]
+id = "more_security"
+title = "More security & privacy"
+keywords = ["more security", "trust agents", "sim lock", "credentials", "certificates"]
+grapheneos = false
+action = "android.settings.PRIVACY_ADVANCED_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$MoreSecurityPrivacySettingsActivity"
+
+[[setting]]
+id = "fingerprint"
+title = "Fingerprint"
+keywords = ["fingerprint", "biometrics", "unlock"]
+grapheneos = false
+action = "android.settings.FINGERPRINT_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$FingerprintSettingsActivity"
+
+[[setting]]
+id = "face"
+title = "Face unlock"
+keywords = ["face unlock", "face"]
+grapheneos = false
+action = "android.settings.FACE_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$FaceSettingsActivity"
+
+[[setting]]
+id = "privacy"
+title = "Privacy"
+keywords = ["privacy", "privacy dashboard", "camera access", "mic access", "microphone access"]
+grapheneos = false
+action = "android.settings.PRIVACY_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$PrivacyDashboardActivity"
+
+[[setting]]
+id = "location"
+title = "Location"
+keywords = ["location", "gps", "network location"]
+grapheneos = false
+action = "android.settings.LOCATION_SOURCE_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$LocationSettingsActivity"
+
+[[setting]]
+id = "location_scanning"
+title = "Location scanning"
+keywords = ["wifi scanning", "bluetooth scanning"]
+grapheneos = false
+action = "android.settings.LOCATION_SCANNING_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$ScanningSettingsActivity"
+
+[[setting]]
+id = "battery_saver"
+title = "Battery saver"
+keywords = ["battery saver", "power saving", "low power"]
+grapheneos = false
+action = "android.settings.BATTERY_SAVER_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$BatterySaverSettingsActivity"
+
+[[setting]]
+id = "battery_opt"
+title = "Battery optimization"
+keywords = ["battery optimization", "background usage", "unrestricted"]
+grapheneos = false
+action = "android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$AppBatteryUsageActivity"
+
+[[setting]]
+id = "storage"
+title = "Storage"
+keywords = ["storage", "disk", "space", "free up"]
+grapheneos = false
+action = "android.settings.INTERNAL_STORAGE_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$StorageDashboardActivity"
+
+[[setting]]
+id = "memory"
+title = "Memory usage"
+keywords = ["memory", "ram"]
+grapheneos = false
+action = "android.settings.APP_MEMORY_USAGE"
+verified = "resolves: com.android.settings/.Settings$AppMemoryUsageActivity"
+
+[[setting]]
+id = "accessibility"
+title = "Accessibility"
+keywords = ["accessibility", "talkback", "magnification", "color correction"]
+grapheneos = false
+action = "android.settings.ACCESSIBILITY_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$AccessibilitySettingsActivity"
+
+[[setting]]
+id = "captions"
+title = "Caption preferences"
+keywords = ["captions", "subtitles", "live caption"]
+grapheneos = false
+action = "android.settings.CAPTIONING_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$CaptioningSettingsActivity"
+
+[[setting]]
+id = "developer"
+title = "Developer options"
+keywords = ["developer", "developer options", "usb debugging", "adb", "animation scale"]
+grapheneos = false
+action = "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$DevelopmentSettingsActivity"
+
+[[setting]]
+id = "about"
+title = "About phone"
+keywords = ["about", "about phone", "build number", "imei", "model", "android version"]
+grapheneos = false
+action = "android.settings.DEVICE_INFO_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$MyDeviceInfoActivity"
+
+[[setting]]
+id = "date_time"
+title = "Date & time"
+keywords = ["date", "time", "time zone", "clock"]
+grapheneos = false
+action = "android.settings.DATE_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$DateTimeSettingsActivity"
+
+[[setting]]
+id = "language"
+title = "Languages & region"
+keywords = ["language", "locale", "region"]
+grapheneos = false
+action = "android.settings.LOCALE_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$LanguageAndRegionSettingsActivity"
+
+[[setting]]
+id = "keyboard"
+title = "On-screen keyboard"
+keywords = ["keyboard", "input method", "ime"]
+grapheneos = false
+action = "android.settings.INPUT_METHOD_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$AvailableVirtualKeyboardActivity"
+
+[[setting]]
+id = "accounts"
+title = "Passwords & accounts"
+keywords = ["accounts", "sync", "passwords", "autofill"]
+grapheneos = false
+action = "android.settings.SYNC_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$ManageAccountsDashboardActivity"
+
+[[setting]]
+id = "users"
+title = "Multiple users"
+keywords = ["users", "profiles", "guest", "multiple users", "private space", "work profile"]
+grapheneos = false
+action = "android.settings.USER_SETTINGS"
+verified = "resolves: com.android.settings/.Settings$UserSettingsActivity"
+
+[[setting]]
+id = "safety_center"
+title = "Security & privacy (Safety Center)"
+keywords = ["safety", "safety center", "security status", "security and privacy"]
+grapheneos = false
+action = "android.intent.action.SAFETY_CENTER"
+component = "com.android.settings/.Settings$SafetyCenterActivity"
+verified = "resolves: com.android.settings/.Settings$SafetyCenterActivity"
+
+[[setting]]
+id = "battery"
+title = "Battery"
+keywords = ["battery", "power", "battery usage"]
+grapheneos = false
+action = "android.intent.action.POWER_USAGE_SUMMARY"
+verified = "resolves: com.android.settings/.Settings$PowerUsageSummaryActivity"
+
+[[setting]]
+id = "default_apps"
+title = "Default apps"
+keywords = ["default apps", "default browser", "launcher"]
+grapheneos = false
+action = "android.settings.MANAGE_DEFAULT_APPS_SETTINGS"
+verified = "resolves: com.android.permissioncontroller/.role.ui.DefaultAppListActivity"
+
+[[setting]]
+id = "home_app"
+title = "Default home app"
+keywords = ["home app", "default launcher"]
+grapheneos = false
+action = "android.settings.HOME_SETTINGS"
+verified = "resolves: permissioncontroller HomeSettingsActivity"
+
+[[setting]]
+id = "permission_manager"
+title = "Permission manager"
+keywords = ["permissions", "permission manager", "camera permission", "microphone permission", "location permission"]
+grapheneos = false
+action = "android.intent.action.MANAGE_PERMISSIONS"
+verified = "resolves: permissioncontroller ManagePermissionsActivity (3rd-party caller access unverified)"
+
+[[setting]]
+id = "new_lock"
+title = "Set screen lock"
+keywords = ["set pin", "change pin", "change password", "screen lock"]
+grapheneos = false
+action = "android.app.action.SET_NEW_PASSWORD"
+verified = "resolves: .password.SetNewPasswordActivity"
+
+[[setting]]
+id = "biometric_enroll"
+title = "Enroll biometrics"
+keywords = ["add fingerprint", "enroll"]
+grapheneos = false
+action = "android.settings.BIOMETRIC_ENROLL"
+verified = "resolves: .biometrics.BiometricEnrollActivity"
+
+[[setting]]
+id = "cert_info"
+title = "Network monitoring certificates"
+keywords = ["certificate", "ca cert"]
+grapheneos = false
+action = "com.android.settings.MONITORING_CERT_INFO"
+verified = "resolves: .MonitoringCertInfoActivity"
+
+[[setting]]
+id = "regulatory"
+title = "Regulatory labels"
+keywords = ["regulatory"]
+grapheneos = false
+action = "android.settings.SHOW_REGULATORY_INFO"
+verified = "resolves: .RegulatoryInfoDisplayActivity"
+
+[[setting]]
+id = "temperature"
+title = "Temperature unit"
+keywords = ["temperature", "celsius", "fahrenheit"]
+grapheneos = false
+action = "android.settings.TEMPERATURE_UNIT_SETTINGS"
+verified = "resolves: device"
+
+[[setting]]
+id = "first_day"
+title = "First day of week"
+keywords = ["first day of week"]
+grapheneos = false
+action = "android.settings.FIRST_DAY_OF_WEEK_SETTINGS"
+verified = "resolves: device"
+
+[[setting]]
+id = "physical_keyboard"
+title = "Physical keyboard"
+keywords = ["physical keyboard", "hardware keyboard"]
+grapheneos = false
+action = "android.settings.HARD_KEYBOARD_SETTINGS"
+verified = "resolves: device"
+
+[[setting]]
+id = "dictionary"
+title = "Personal dictionary"
+keywords = ["dictionary", "words"]
+grapheneos = false
+action = "android.settings.USER_DICTIONARY_SETTINGS"
+verified = "resolves: device"
+
+[[setting]]
+id = "emergency"
+title = "Safety & emergency"
+keywords = ["emergency", "sos", "emergency sos"]
+grapheneos = false
+action = "android.settings.EMERGENCY_SETTINGS"
+verified = "resolves: device"
+
+[[setting]]
+id = "overlay"
+title = "Display over other apps"
+keywords = ["overlay", "draw over", "display over other apps"]
+grapheneos = false
+action = "android.settings.action.MANAGE_OVERLAY_PERMISSION"
+verified = "resolves: device"
+
+[[setting]]
+id = "write_settings"
+title = "Modify system settings"
+keywords = ["modify system settings", "write settings"]
+grapheneos = false
+action = "android.settings.action.MANAGE_WRITE_SETTINGS"
+verified = "resolves: device"
+
+[[setting]]
+id = "all_files"
+title = "All files access"
+keywords = ["all files access", "manage storage"]
+grapheneos = false
+action = "android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION"
+verified = "resolves: device"
+
+[[setting]]
+id = "unknown_sources"
+title = "Install unknown apps"
+keywords = ["unknown sources", "install unknown apps", "sideload", "apk"]
+grapheneos = false
+action = "android.settings.MANAGE_UNKNOWN_APP_SOURCES"
+verified = "resolves: device"
+
+[[setting]]
+id = "usage_access"
+title = "Usage access"
+keywords = ["usage access"]
+grapheneos = false
+action = "android.settings.USAGE_ACCESS_SETTINGS"
+verified = "resolves: device"
+
+[[setting]]
+id = "alarms"
+title = "Alarms & reminders"
+keywords = ["alarms", "exact alarm", "reminders"]
+grapheneos = false
+action = "android.settings.REQUEST_SCHEDULE_EXACT_ALARM"
+verified = "resolves: device"
+
+[[setting]]
+id = "dnd_access"
+title = "Do Not Disturb access"
+keywords = ["dnd access"]
+grapheneos = false
+action = "android.settings.NOTIFICATION_POLICY_ACCESS_SETTINGS"
+verified = "resolves: device"
+
+[[setting]]
+id = "webview"
+title = "WebView implementation"
+keywords = ["webview", "vanadium"]
+grapheneos = false
+action = "android.settings.WEBVIEW_SETTINGS"
+verified = "resolves: device"
+
+[[setting]]
+id = "voice_assistant"
+title = "Digital assistant"
+keywords = ["assistant", "voice input"]
+grapheneos = false
+action = "android.settings.VOICE_INPUT_SETTINGS"
+verified = "resolves: permissioncontroller AssistantSettingsActivity"
+
+[[setting]]
+id = "settings_home"
+title = "Settings"
+keywords = ["settings", "preferences"]
+grapheneos = false
+action = "android.settings.SETTINGS"
+verified = "resolves: .homepage.SettingsHomepageActivity"
+
+[[setting]]
+id = "private_dns"
+title = "Private DNS"
+keywords = ["private dns", "dns", "dot", "dns over tls"]
+grapheneos = false
+action = "android.settings.WIRELESS_SETTINGS"
+extras = { ":settings:fragment_args_key" = "private_dns_settings" }
+fallback = "network"
+verified = "parent-only: PRIVATE_DNS_SETTINGS does not resolve; highlight key guessed"
+
+[[setting]]
+id = "adaptive_connectivity"
+title = "Adaptive connectivity"
+keywords = ["adaptive connectivity"]
+grapheneos = false
+component = "com.android.settings/.Settings$AdaptiveConnectivitySettingsActivity"
+fallback = "network"
+verified = "unresolved: activity exists, exported unverified"
+
+[[setting]]
+id = "backup"
+title = "Backup"
+keywords = ["backup", "seedvault", "restore"]
+grapheneos = false
+component = "com.android.settings/.backup.UserBackupSettingsActivity"
+fallback = "settings_home"
+verified = "unresolved: BACKUP_SETTINGS does not resolve; exported unverified"
