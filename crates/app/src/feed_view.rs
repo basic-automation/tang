@@ -80,6 +80,7 @@ pub(super) enum Field {
     Rules,
     Rename,
     NewTag,
+    Retag,
 }
 
 /// A feed found by "Add by URL", with a preview of its first items.
@@ -446,6 +447,13 @@ impl LauncherView {
                         if !e.user_tags.contains(&text) { e.user_tags.push(text.to_lowercase()) }
                         self.feed_save_tags(i, e.user_tags.clone(), e.rejected_tags.clone(), cx);
                     }
+                }
+            }
+            Field::Retag => {
+                if let (Some(url), Some(eng)) = (self.feed.rename_target.take(), self.feed.eng.clone()) {
+                    let tags: Vec<String> = text.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+                    let _ = eng.lock().unwrap().edit(&url, |s| s.tags = tags);
+                    self.feed_rerank();
                 }
             }
             Field::Rename => {
@@ -1318,16 +1326,11 @@ impl LauncherView {
                 v.feed.rename_target = Some(u1.clone()); v.feed_focus(Field::Rename, cur); cx.notify();
             })))
             .children((self.feed.focus == Some(Field::Rename)).then(|| self.field(t, "ff-rename-field", Field::Rename, "Name", String::new())))
-            .child(edit("ff-tag", "Re-tag".into(), if s.tags.is_empty() { "untagged".into() } else { s.tags.join(", ") }, false).on_click(cx.listener(move |v, _, _w, cx| {
-                // Cycle through existing tags, then untagged (a typed tag comes from "Edit tags").
-                let tags = v.feed.eng.as_ref().map(|e| e.lock().unwrap().tags()).unwrap_or_default();
-                if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u2, |s| {
-                    let cur = s.tags.first().cloned();
-                    let i = cur.and_then(|c| tags.iter().position(|t| *t == c)).map_or(0, |i| i + 1);
-                    s.tags = tags.get(i).cloned().into_iter().collect();
-                }); }
-                cx.notify();
+            .child(edit("ff-tag", "Re-tag".into(), if s.tags.is_empty() { "untagged · comma-separated".into() } else { s.tags.join(", ") }, false).on_click(cx.listener(move |v, _, _w, cx| {
+                let cur = v.feed_subs().into_iter().find(|s| s.url == u2).map(|s| s.tags.join(", ")).unwrap_or_default();
+                v.feed.rename_target = Some(u2.clone()); v.feed_focus(Field::Retag, cur); cx.notify();
             })))
+            .children((self.feed.focus == Some(Field::Retag)).then(|| self.field(t, "ff-tag-field", Field::Retag, "tech, news", String::new())))
             .child(edit("ff-mute", if s.muted { "Unmute".into() } else { "Mute".into() }, "Muted feeds don't refresh or show".into(), false).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u3, |s| s.muted = !s.muted); }
                 v.feed_rerank(); cx.notify();
