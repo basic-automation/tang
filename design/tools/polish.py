@@ -209,7 +209,7 @@ DOCS = {
     "Results": ("Search results above the pill: a card of rows. Results are not grouped by kind: apps and settings are ranked together by score (apps win ties) and listed best-last, so the best hit sits right above the pill, where the thumb is. Each row says what it is: the app icon or a settings gear, the matched letters in the highlight colour, then why it matched (app · reason) or where it lives (Security › … and a GrapheneOS tag).",
                 ["Part: Row, Card", "Kind (row): App, Setting (call recordings join from the Phase 3 branch)", "State (row): Default, Pressed, Offline, In a section", "List (card): Short (hugs the pill), Long (capped, scrolls, top fade)"],
                 ["surface (card, row)", "text (outline, names)", "accent (shadow, tag)", "accent2 / muted (icon tiles, pressed)", "hl (matched letters)", "dim (reason, parent)"],
-                "Shipped · crates/app/src/ui.rs (row, setting_row, results card; ROW_H 48, ICON 32); ranking in launcher_core::search_all"),
+                "Condensed (user decision 2026-11-24): row 2.5 rem (40 dp), icon 1.5 rem (24 dp, the name's text height), both in rem so they grow with the font · spec: docs/specs/phase-3.7.md item M · code: crates/app/src/ui.rs (row, setting_row, results card); ranking in launcher_core::search_all"),
     "Round button": ("Icon-only action in the long-press menu: app info, hide, uninstall, open in window.",
                      ["Icon: info, hide, trash, open", "State: Default, Pressed, Focused, Disabled"], ["muted", "accent (pressed)", "text"], "Shipped · app popup.rs"),
     "Toggle": ("On/off switch for quick toggles in the long-press menu and in Settings.",
