@@ -702,7 +702,7 @@ impl LauncherView {
             }
         }
         let t = self.themes.active().clone();
-        let mut root = div().id("feed-page").size_full().relative().pt(px(top)).flex().flex_col().text_color(c(t.text()));
+        let mut root = div().id("feed-page").size_full().relative().bg(c(t.bg())).pt(px(top)).flex().flex_col().text_color(c(t.text()));
         if self.feed.screen == Screen::Reader {
             root = root.child(self.feed_reader_view(&t, bottom, cx));
         } else {
@@ -845,7 +845,7 @@ impl LauncherView {
         let mut y = 8.0;
         let mut past = 0;
         for i in 0..self.feed.ranked.len() {
-            y += if i == 0 { HERO_H } else { COMPACT_H } + GAP;
+            y += if i == 0 { hero_h(self.feed.ranked[0].entry.item.thumbnail.as_deref().and_then(|u| self.feed.thumbs.get(u)).is_some_and(|x| x.is_some())) } else { COMPACT_H } + GAP;
             if y <= off { past = i + 1 } else { break }
         }
         for i in self.feed.seen_past..past {
@@ -897,13 +897,13 @@ impl LauncherView {
         let r = self.feed.ranked[i].clone();
         let image = r.entry.item.thumbnail.clone().and_then(|u| self.feed_thumb(&u, cx));
         let title_col = if r.entry.read { t.text_dim() } else { t.text() };
-        let mut card = div().id(("feed-hero", i)).relative().h(px(HERO_H)).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+        let mut card = div().id(("feed-hero", i)).relative().h(px(hero_h(r.entry.item.thumbnail.is_some() && self.feed.thumbs.get(r.entry.item.thumbnail.as_deref().unwrap_or("")).is_some_and(|x| x.is_some())))).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 4.0, 4.0)).overflow_hidden().flex().flex_col();
-        card = card.child(match image {
-            Some(im) => div().h(px(HERO_IMG_H)).flex_none().overflow_hidden().rounded_t(px(20.0)).child(img(im).w_full().h(px(HERO_IMG_H)).object_fit(gpui::ObjectFit::Cover)).into_any_element(),
-            None => div().h(px(HERO_IMG_H)).flex_none().bg(c(popup::muted(t))).rounded_t(px(20.0)).into_any_element(),
-        });
-        card = card.child(div().h(px(2.0)).bg(c(t.text())))
+        if let Some(im) = image {
+            card = card.child(div().h(px(HERO_IMG_H)).flex_none().overflow_hidden().rounded_t(px(20.0)).child(img(im).w_full().h(px(HERO_IMG_H)).object_fit(gpui::ObjectFit::Cover)))
+                .child(div().h(px(2.0)).bg(c(t.text())));
+        }
+        card = card
             .child(div().p(px(14.0)).flex().flex_col().gap(px(8.0))
                 .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).child(self.feed_more_btn(t, i, cx)))
                 .child(rt(18.0, c(title_col), r.entry.item.title.clone()).line_clamp(3)))
@@ -1090,8 +1090,13 @@ impl LauncherView {
         div().px_5().pb_2().flex().flex_col().gap_1().child(rt(20.0, c(t.text()), title.to_string())).when(!sub.is_empty(), |d| d.child(dm(11.0, c(t.text_dim()), sub.to_string())))
     }
 
+    /// A leading "\u{1} " / "\u{2} " in `title` draws a checked / empty box (DM Mono has no ☑).
     fn sheet_row(&self, t: &Theme, id: impl Into<gpui::ElementId>, title: String, sub: String, on: bool) -> gpui::Stateful<gpui::Div> {
+        let check = title.strip_prefix("\u{1} ").map(|x| (true, x.to_string())).or_else(|| title.strip_prefix("\u{2} ").map(|x| (false, x.to_string())));
+        let (boxed, title) = match check { Some((b, x)) => (Some(b), x), None => (None, title) };
         div().id(id).px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| d.bg(c(popup::muted(t))))
+            .children(boxed.map(|b| div().size(px(22.0)).flex_none().rounded(px(6.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
+                .when(b, |d| d.bg(c(t.accent())).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0)))))
             .child(div().flex_1().min_w_0().flex().flex_col()
                 .child(rt(16.0, c(if on { t.accent() } else { t.text() }), title))
                 .when(!sub.is_empty(), |d| d.child(dm(10.0, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis())))
@@ -1145,7 +1150,7 @@ impl LauncherView {
             let on = self.feed.picked.contains(&cand.found.url);
             let sub = match &cand.error { Some(e) => e.clone(), None => cand.preview.iter().take(2).cloned().collect::<Vec<_>>().join(" · ") };
             let u = cand.found.url.clone();
-            d = d.child(self.sheet_row(t, ("fu-cand", i), format!("{} {}", if on { "☑" } else { "☐" }, cand.found.title.clone().unwrap_or_else(|| host_of(&cand.found.url))), sub, on)
+            d = d.child(self.sheet_row(t, ("fu-cand", i), format!("{} {}", if on { "\u{1}" } else { "\u{2}" }, cand.found.title.clone().unwrap_or_else(|| host_of(&cand.found.url))), sub, on)
                 .when(cand.error.is_none(), |r| r.on_click(cx.listener(move |v, _, _w, cx| { if !v.feed.picked.remove(&u) { v.feed.picked.insert(u.clone()); } cx.notify(); }))));
         }
         if !self.feed.candidates.is_empty() {
@@ -1187,7 +1192,7 @@ impl LauncherView {
         let n = self.feed.picked.len();
         let all_on = !selectable.is_empty() && selectable.iter().all(|u| self.feed.picked.contains(u));
         let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, &l.source.name, &format!("{} selected", n)))
-            .child(self.sheet_row(t, "fl-all", format!("{} Select all", if all_on { "☑" } else { "☐" }), format!("{n} selected"), false)
+            .child(self.sheet_row(t, "fl-all", format!("{} Select all", if all_on { "\u{1}" } else { "\u{2}" }), format!("{n} selected"), false)
                 .on_click(cx.listener(move |v, _, _w, cx| { if all_on { v.feed.picked.clear() } else { v.feed.picked.extend(selectable.clone()) } cx.notify(); })));
         let mut last_tag = String::new();
         for (fi, f) in feeds.into_iter().enumerate() {
@@ -1198,7 +1203,7 @@ impl LauncherView {
             let on = subd || self.feed.picked.contains(&f.url);
             let sub = if subd { "subscribed".into() } else if http { "HTTP only — refused".into() } else if l.source.keep_in_sync && new_ids.contains(&f.url) { format!("new · {}", host_of(&f.url)) } else { host_of(&f.url) };
             let u = f.url.clone();
-            d = d.child(self.sheet_row(t, ("fl-feed", fi), format!("{} {}", if on { "☑" } else { "☐" }, f.title), sub, false)
+            d = d.child(self.sheet_row(t, ("fl-feed", fi), format!("{} {}", if on { "\u{1}" } else { "\u{2}" }, f.title), sub, false)
                 .when(subd || http, |r| r.opacity(0.5))
                 .when(!subd && !http, |r| r.on_click(cx.listener(move |v, _, _w, cx| { if !v.feed.picked.remove(&u) { v.feed.picked.insert(u.clone()); } cx.notify(); }))));
         }
@@ -1234,7 +1239,7 @@ impl LauncherView {
         if let Some(s) = &self.feed.git.status { d = d.child(div().px_5().child(dm(11.0, c(t.accent()), s.clone()))) }
         for (i, (path, subs, on)) in self.feed.git.files.clone().into_iter().enumerate() {
             let sub = subs.as_ref().map_or("couldn't read".to_string(), |s| lists::summarize(s));
-            d = d.child(self.sheet_row(t, ("fg-file", i), format!("{} {}", if on { "☑" } else { "☐" }, path.rsplit('/').next().unwrap_or(&path)), sub, false)
+            d = d.child(self.sheet_row(t, ("fg-file", i), format!("{} {}", if on { "\u{1}" } else { "\u{2}" }, path.rsplit('/').next().unwrap_or(&path)), sub, false)
                 .on_click(cx.listener(move |v, _, _w, cx| { if let Some(f) = v.feed.git.files.get_mut(i) { f.2 = !f.2 } cx.notify(); })));
         }
         if !self.feed.git.files.is_empty() {
@@ -1482,7 +1487,7 @@ impl LauncherView {
             let neg = term.value < 0.0;
             let frac = (term.value.abs() / max) as f32;
             d = d.child(div().id(("fy-term", k)).px_5().flex().flex_col().gap_1()
-                .child(div().flex().child(rt(13.0, c(t.text()), term.name).flex_1()).child(dm(11.0, c(if neg { t.danger() } else { t.accent() }), format!("{:+.2}", term.value))))
+                .child(div().flex().child(rt(13.0, c(t.text()), term.name).flex_1()).child(dm(11.0, c(if neg { t.danger() } else { t.accent() }), format!("{:+.2}", if term.value.abs() < 0.005 { 0.0 } else { term.value }))))
                 .child(div().h(px(6.0)).w_full().rounded(px(3.0)).bg(c(popup::muted(t))).child(div().h_full().w(gpui::relative(frac)).rounded(px(3.0)).bg(c(if neg { t.danger() } else { t.accent() }))))
                 .child(dm(10.0, c(t.text_dim()), term.reason.clone())));
         }
@@ -1577,6 +1582,9 @@ impl Transport for Replay {
     fn get(&self, r: &Request) -> Outcome { self.0.lock().unwrap().remove(&r.url).unwrap_or(Outcome::Failed("not fetched".into())) }
 }
 
+/// Hero height: 286 with its image, text-only otherwise (no empty image block).
+fn hero_h(has_image: bool) -> f32 { if has_image { HERO_H } else { HERO_H - HERO_IMG_H - 2.0 } }
+
 fn mono() -> f64 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_secs_f64()
@@ -1619,10 +1627,10 @@ fn fetch_opml_all(urls: &[String]) -> Result<Vec<Subscription>, String> {
 
 /// Feed URL or site URL → candidate feeds with their first items.
 fn discover_feeds(url: &str) -> Result<Vec<Candidate>, String> {
-    let preview = |u: &str| -> Result<Vec<String>, String> {
+    let preview = |u: &str| -> Result<(String, Vec<String>), String> {
         let body = get_text(u)?;
         let p = tang_feed::parse::parse(u, body.as_bytes()).map_err(|e| e.to_string())?;
-        Ok(p.items.iter().take(3).map(|i| i.title.clone()).collect())
+        Ok((p.title, p.items.iter().take(3).map(|i| i.title.clone()).collect()))
     };
     let body = get_text(url)?;
     // The URL itself is a feed.
@@ -1632,7 +1640,7 @@ fn discover_feeds(url: &str) -> Result<Vec<Candidate>, String> {
     let mut found = discover::links_in_html(url, &body);
     if found.is_empty() {
         for u in discover::common_candidates(url) {
-            if let Ok(pv) = preview(&u) { return Ok(vec![Candidate { found: Found { url: u, title: None }, preview: pv, error: None }]) }
+            if let Ok((title, pv)) = preview(&u) { return Ok(vec![Candidate { found: Found { url: u, title: Some(title).filter(|t| !t.is_empty()) }, preview: pv, error: None }]) }
         }
     }
     found.truncate(6);
@@ -1640,7 +1648,7 @@ fn discover_feeds(url: &str) -> Result<Vec<Candidate>, String> {
         if tang_feed::fetch::check_url(&f.url).is_err() {
             return Candidate { found: f, preview: vec![], error: Some("HTTP only — refused (Tang only fetches over HTTPS)".into()) };
         }
-        match preview(&f.url) { Ok(p) => Candidate { found: f, preview: p, error: None }, Err(e) => Candidate { found: f, preview: vec![], error: Some(e) } }
+        match preview(&f.url) { Ok((title, p)) => { let mut f = f; if !title.is_empty() { f.title = Some(title) } Candidate { found: f, preview: p, error: None } } Err(e) => Candidate { found: f, preview: vec![], error: Some(e) } }
     }).collect())
 }
 
