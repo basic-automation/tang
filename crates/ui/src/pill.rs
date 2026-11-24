@@ -11,6 +11,7 @@
 //! | Mode key | key label slides up and fades in | input changed |
 //! | No match | whole sticker wiggles side to side | nothing found (not an error) |
 //! | Launch | deep press, slower release | done |
+//! | Type | each new character pops up and fades in; the caret slides like a noodle (bottom first, top follows); solid while typing, blinks once idle | heard you |
 //!
 //! Each moment is driven by a counter the caller bumps (`key_seq`, …): a new
 //! value gives the animation a new element id, which replays it once. A zero
@@ -22,11 +23,11 @@
 //! two); one-shots run under 400 ms except the head shake (768 ms), which only moves
 //! the pill sideways and never blocks typing.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    div, px, sampled_easing, Animation, AnimationExt, AnyElement, IntoElement, ParentElement,
-    SharedString, SpringAnimation, SpringConfig, Styled,
+    div, px, sampled_easing, Animation, AnimationExt, AnyElement, App, IntoElement, ParentElement, Window,
+    prelude::FluentBuilder as _, SharedString, SpringAnimation, SpringConfig, Styled,
 };
 use launcher_theme::{Rgb, Theme};
 
@@ -48,6 +49,13 @@ pub mod motion {
     pub const WIGGLE_MS: u64 = 768;
     pub const WIGGLE_SWINGS: f32 = 1.5;
     pub const MODE_MS: u64 = 160;
+    /// A new character rises this far as it pops in.
+    pub const CHAR_RISE: f32 = 6.0;
+    /// Noodle caret: slices, and how long the top slice trails the bottom one.
+    pub const CARET_SLICES: usize = 10;
+    pub const NOODLE_LAG_MS: u64 = 64;
+    /// One caret blink cycle (solid half, then off); 1024 ms ≈ the platform blink.
+    pub const CARET_BLINK_MS: u64 = 1024;
     /// Focus ring: 2 dp accent line. Top-left it sits a 2 dp gap outside the
     /// body; bottom-right its outer edge is flush with the shadow's, so ring
     /// and shadow read as one outline.
@@ -119,14 +127,125 @@ pub fn keyboard_glyph(color: Rgb) -> impl IntoElement {
 /// The pill's text: the query with a trailing caret, or the placeholder. Both
 /// start at the same x. When focused and empty, the caret is a 2 dp bar drawn
 /// in the left padding, so it never pushes the placeholder sideways.
-pub fn pill_label(t: &Theme, query: &str, placeholder: &str, focused: bool) -> impl IntoElement {
-    let text: SharedString = if query.is_empty() { placeholder.to_string().into() } else { format!("{query}▏").into() };
-    div()
-        .relative()
-        .child(text)
-        .children((focused && query.is_empty()).then(|| {
-            div().absolute().left(px(-6.)).top(px(2.)).bottom(px(2.)).w(px(2.)).rounded(px(1.)).bg(c(t.bg()))
-        }))
+///
+/// Typing is animated per character: each new character pops up 6 dp and fades
+/// in on the key-press spring, so every key visibly lands. The caret stays
+/// solid while you type and starts a soft blink ~0.5 s after the last key
+/// (`key_seq` restarts it). Under reduce motion characters appear at once and
+/// the caret stays solid.
+///
+/// Character timing comes from `typed_at` (when each character of `query` was
+/// typed, kept by the caller) rather than GPUI animation state: the pill's
+/// press wrapper takes a new element id on every key, which would reset any
+/// per-character state below it and replay every character.
+pub fn pill_label(
+    t: &Theme,
+    query: &str,
+    typed_at: &[Instant],
+    placeholder: &str,
+    focused: bool,
+    key_seq: u32,
+    last_edit: Option<(Instant, &str)>,
+    window: &mut Window,
+    cx: &App,
+) -> impl IntoElement {
+    let ink = t.bg();
+    let (dur, ease) = sampled_easing(spring(PRESS_SPRING), 0.001);
+    let now = Instant::now();
+    let still = cx.reduce_motion();
+    let mut moving = false;
+
+    // Noodle caret: CARET_SLICES stacked 2 dp slices. After an edit each slice
+    // starts at the old caret x and springs to the new one; the bottom slice
+    // goes first and each slice above starts a little later, so the caret bends
+    // like a noodle and straightens.
+    let dx = match last_edit {
+        Some((_, before)) if !still && !query.is_empty() => text_width(before, window) - text_width(query, window),
+        _ => 0.0,
+    };
+    let age = last_edit.map(|(at, _)| now.saturating_duration_since(at).as_secs_f32()).unwrap_or(f32::MAX);
+    let lag = Duration::from_millis(NOODLE_LAG_MS).as_secs_f32();
+    let slices: Vec<f32> = (0..CARET_SLICES)
+        .map(|b| {
+            let delay = lag * b as f32 / (CARET_SLICES - 1) as f32; // b = 0 is the bottom slice
+            let k = ((age - delay) / dur.as_secs_f32()).max(0.0);
+            if dx == 0.0 || k >= 1.0 { 0.0 } else { moving = true; dx * (1.0 - ease(k)) }
+        })
+        .collect();
+    let caret = move || {
+        let n = slices.len();
+        div()
+            .relative()
+            .w(px(2.))
+            .h(px(2. * n as f32))
+            .flex_none()
+            .children(slices.iter().enumerate().map(move |(b, off)| {
+                div()
+                    .absolute()
+                    .top(px(2. * (n - 1 - b) as f32))
+                    .left(px(*off))
+                    .w(px(2.))
+                    .h(px(2.))
+                    .when(b == 0, |d| d.rounded_b(px(1.)))
+                    .when(b == n - 1, |d| d.rounded_t(px(1.)))
+                    .bg(c(ink))
+            }))
+            .with_animation(
+                ("pill-caret", key_seq),
+                Animation::new(Duration::from_millis(CARET_BLINK_MS)).repeat(),
+                |d, p| d.opacity(caret_blink(p)),
+            )
+    };
+    if query.is_empty() {
+        return div()
+            .relative()
+            .child(SharedString::from(placeholder.to_string()))
+            .children(focused.then(|| div().absolute().left(px(-6.)).top(px(0.)).bottom(px(0.)).flex().items_center().child(caret())))
+            .into_any_element();
+    }
+    let chars: Vec<_> = query
+        .chars()
+        .enumerate()
+        .map(|(i, ch)| {
+            let v = match typed_at.get(i) {
+                Some(at) if !still => {
+                    let k = now.saturating_duration_since(*at).as_secs_f32() / dur.as_secs_f32();
+                    if k < 1.0 { moving = true; ease(k) } else { 1.0 }
+                }
+                _ => 1.0,
+            };
+            // A plain space collapses in a div; a no-break space keeps its width.
+            let s: SharedString = if ch == ' ' { "\u{a0}".into() } else { ch.to_string().into() };
+            div().relative().top(px(CHAR_RISE * (1.0 - v))).opacity(v.clamp(0.0, 1.0)).child(s)
+        })
+        .collect();
+    if moving {
+        window.request_animation_frame();
+    }
+    div().flex().items_center().children(chars).child(div().ml(px(1.)).child(caret())).into_any_element()
+}
+
+/// Width of `text` in the window's current text style.
+fn text_width(text: &str, window: &mut Window) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let style = window.text_style();
+    let size = style.font_size.to_pixels(window.rem_size());
+    let run = style.to_run(text.len());
+    let line = window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None);
+    line.width.into()
+}
+
+/// Caret opacity over one blink cycle: solid for the first half (so it is
+/// steady while typing), a short fade out, off, a short fade in.
+pub fn caret_blink(p: f32) -> f32 {
+    match p {
+        p if p < 0.5 => 1.0,
+        p if p < 0.6 => 1.0 - (p - 0.5) / 0.1,
+        p if p < 0.9 => 0.0,
+        p => (p - 0.9) / 0.1,
+    }
 }
 
 /// Moves only the ring's top-left edge with a press (same spring as the body),
@@ -281,5 +400,13 @@ mod tests {
         assert!(peak_i < 80, "widest swing comes early: {peak_i}");
         // No jolt: the first 2 % barely moves.
         assert!(samples[..4].iter().all(|v| v.abs() < 1.0));
+    }
+
+    #[test]
+    fn caret_is_solid_while_typing_then_blinks() {
+        assert_eq!(caret_blink(0.0), 1.0);
+        assert_eq!(caret_blink(0.49), 1.0);
+        assert!(caret_blink(0.75) < 0.01);
+        assert!((caret_blink(0.999) - 1.0).abs() < 0.02);
     }
 }

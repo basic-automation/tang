@@ -74,6 +74,11 @@ struct Preview {
     layout: Layout,
     /// Search pill motion: counters the pill replays a moment for.
     pill: tang_ui::PillMotion,
+    /// When each character of `query` was typed (drives the pop-in).
+    typed_at: Vec<std::time::Instant>,
+    /// Query as last rendered, and when it last changed (drives the noodle caret).
+    shown_query: String,
+    last_edit: Option<(std::time::Instant, String)>,
 }
 
 impl Preview {
@@ -134,6 +139,9 @@ impl Preview {
             focus: cx.focus_handle(),
             status: "↑↓ columns · ←→ dock · pgup/pgdn rows · tab theme · esc blur · ^T mode · ^R reduce motion".into(),
             pill: tang_ui::PillMotion::default(),
+            typed_at: Vec::new(),
+            shown_query: String::new(),
+            last_edit: None,
         }
     }
 
@@ -343,6 +351,13 @@ impl Preview {
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.focus(&self.focus, cx);
+        // Keep one timestamp per character: new characters get "now", deleted ones drop.
+        let n = self.query.chars().count();
+        self.typed_at.truncate(n);
+        while self.typed_at.len() < n { self.typed_at.push(std::time::Instant::now()); }
+        if self.query != self.shown_query {
+            self.last_edit = Some((std::time::Instant::now(), std::mem::replace(&mut self.shown_query, self.query.clone())));
+        }
         let t = self.themes.active().clone();
         // Home stays clean: results only appear once you start typing.
         let hits = if self.query.is_empty() { vec![] } else { search(&self.apps, &self.query, &self.usage, now(), &self.search_cfg) };
@@ -376,7 +391,8 @@ impl Render for Preview {
                 self.pill,
                 self.query.is_empty(),
                 48.,
-                tang_ui::pill_label(&t, &self.query, "Search apps…", self.pill.focused),
+                tang_ui::pill_label(&t, &self.query, &self.typed_at, "Search apps…", self.pill.focused, self.pill.key_seq,
+                    self.last_edit.as_ref().map(|(at, q)| (*at, q.as_str())), window, cx),
                 // The key names the mode a tap switches to: in T9 it offers letters, in ABC it offers T9.
                 if self.search_cfg.t9 {
                     tang_ui::keyboard_glyph(t.bg()).into_any_element()
