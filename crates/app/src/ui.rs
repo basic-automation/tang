@@ -27,16 +27,16 @@ use crate::persist::{self, Paths};
 /// Text from the soft keyboard, drained on the next render.
 static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-const ROW_H: f32 = 44.0;
+const ROW_H: f32 = 48.0;
 /// Search box: fixed height so a row's position is known without measuring.
 const SEARCH_H: f32 = 48.0;
 /// Space under the search box (mb_4), above it (mt_2), and the results panel's py_1.
 const SEARCH_MB: f32 = 16.0;
 const SEARCH_MT: f32 = 8.0;
 const PANEL_PY: f32 = 4.0;
-const ICON: f32 = 30.0;
+const ICON: f32 = 32.0;
 /// Icons are rasterised once at the largest size any surface draws (home grid).
-const ICON_MAX: f32 = 60.0;
+const ICON_MAX: f32 = 48.0;
 fn launch_from(v: &mut LauncherView, id: &AppId, p: gpui::Point<gpui::Pixels>, cx: &mut Context<LauncherView>) {
     let scale = gpui_mobile::android::jni::platform().and_then(|p| p.primary_window()).map(|w| w.scale_factor()).unwrap_or(1.0);
     let width = v.geo.x0 * 2.0 + v.geo.cell_w * v.geo.cols as f32;
@@ -2569,13 +2569,13 @@ impl LauncherView {
             .id(("row", i))
             .relative()
             .h(px(ROW_H))
-            .when(pressed, |d| d.mx_1().rounded(px(14.0)).bg(c(popup::muted(t))))
+            .when(pressed, |d| d.mx_1().rounded(px(12.0)).bg(c(popup::muted(t))))
             .child(long_press)
             .px_3()
             .flex()
             .items_center()
             .gap_3()
-            .text_size(px(15.0))
+            .text_size(px(16.0))
             .child(icon)
             .child(div().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .children(app.work.then(|| tang_ui::tag(t, "work")))
@@ -2583,7 +2583,7 @@ impl LauncherView {
                 hit.reason
                     .as_ref()
                     .filter(|k| self.config.search.shows_reason(k))
-                    .map(|k| div().text_sm().text_color(c(t.text_dim())).child(format!("· {}", k.text))),
+                    .map(|k| div().text_size(px(12.0)).text_color(c(t.text_dim())).child(format!("· {}", k.text))),
             )
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = app.id.clone();
@@ -2659,9 +2659,9 @@ impl LauncherView {
             .flex()
             .items_center()
             .gap_3()
-            .text_size(px(15.0))
+            .text_size(px(16.0))
             .child(tile)
-            .children(cat.parent_label(e).map(|p| div().flex_none().text_sm().text_color(c(t.text_dim())).child(format!("{p} ›"))))
+            .children(cat.parent_label(e).map(|p| div().flex_none().text_size(px(12.0)).text_color(c(t.text_dim())).child(format!("{p} ›"))))
             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .children(e.grapheneos.then(|| tang_ui::tag(t, "GrapheneOS")))
             .on_mouse_down(MouseButton::Left, cx.listener({
@@ -2725,7 +2725,7 @@ impl LauncherView {
                 .px(px(16.0))
                 .flex()
                 .items_center()
-                .text_xs()
+                .text_size(px(10.0))
                 .text_color(c(t.text_dim()))
                 .overflow_hidden()
                 .whitespace_nowrap()
@@ -2811,7 +2811,7 @@ impl LauncherView {
                     .flex_none()
                     .items_center()
                     .gap_3()
-                    .text_sm()
+                    .text_size(px(12.0))
                     .rounded(px(popup::RADIUS - popup::PAD))
                     .active(|d| d.bg(c(popup::muted(t))))
                     .child(icon)
@@ -3219,7 +3219,7 @@ impl Render for LauncherView {
                             .flex()
                             .items_center()
                             .gap_1p5()
-                            .text_sm()
+                            .text_size(px(12.0))
                             .text_color(c(t.bg()))
                             .child(popup::glyph(popup::Glyph::Keyboard, c(t.bg())))
                             .child(mode_label)

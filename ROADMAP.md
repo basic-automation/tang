@@ -81,13 +81,15 @@ A desktop GPUI preview (`cargo run -p preview`, configured by `preview.toml`) sh
 
 ## Phase 3.7 — Retro design system (`tang-ui`)
 **Goal:** one look across every surface, derived from the wallpaper. Source of truth: `design/Tang.figcraft` (FigCraft; the "Retro Stripe" palette, home, drawer, popup, density and folder storyboards). Every colour comes from the active theme roles (`bg`, `surface`, `text`, `text_dim`, `accent`, `highlight`, `muted`), never hard-coded.
-- [x] `crates/ui` (`tang-ui`): `card` (2 dp `text` outline, 4 dp blur-free `accent` shadow, radius 20), `search_pill` (no outline, `accent` shadow, radius 24), `letter_tile` (no outline, 2 dp `text` shadow, radius 12), `tag` (1.5 dp `accent` border, radius 14), `hard_shadow`
+- [x] `crates/ui` (`tang-ui`): `card` (2 dp `text` outline, 4 dp blur-free `accent` shadow, radius 20), `search_pill` (no outline, `accent` shadow, radius 24), `letter_tile` (no outline, 2 dp `text` shadow, radius 12), `tag` (1 dp `accent` border, radius 14), `hard_shadow`
 - [ ] Move the popup's row, round button, glyphs and notch from `crates/app/src/popup.rs` into `tang-ui` so the drawer, folders and settings reuse them
 - [x] Search pill inverted (`text` fill, `bg` label); keyboard toggle with drawn keyboard glyph + "T9" / "ABC", no outline
-- [x] Results list condensed: 44 dp rows, 30 dp icons, 15 sp names; pressed row = `muted` fill, no outline; letter tiles without outline
-- [x] Long-press popup, Pixel-style: anchored card with notch, header, Open + up to 4 shortcuts, divider, round 36 dp action buttons (Info / Hide / Uninstall); only the rows list scrolls so actions never clip; width min(240, screen − 32) dp, 40 dp visual rows / 48 dp hit area
+- [x] Results list condensed: 48 dp rows, 32 dp icons, H4 (16) names; pressed row = `muted` fill, no outline; letter tiles without outline
+- [x] Long-press popup, Pixel-style: anchored card with notch, header, Open + up to 4 shortcuts, divider, round 36 dp action buttons (Info / Hide / Uninstall); only the rows list scrolls so actions never clip; width min(256, screen − 32) dp, 40 dp visual rows / 48 dp hit area
 - [x] Device-verified on the 10a with the combined build (b3b91c2): menu, shortcuts, App info / Hide / Uninstall, T9 keypad
 - [ ] Bundle the fonts (OFL): Shrikhand (wordmark), Righteous (labels), DM Mono (body) — GPUI font loading on Android
+- [ ] Size rule: every size (type, spacing, radius, stroke, icon, row) is a power of two or the sum of two (2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 32, 36, 40, 48, 64…). Applied to `ui.rs` / `popup.rs` / `tang-ui` constants on main; Phase 4 branch to follow
+- [ ] Type ramp (7 styles): H1 Shrikhand 34 · H2 Righteous 24 · H3 Righteous 18 · H4 Righteous 16 · P DM Mono 12 · Details DM Mono 10 · Label DM Mono 9 (caps, +20 %); the wordmark is a widget asset (80), not a text style
 - [ ] Light/dark from the wallpaper's luminance (a near-black wallpaper currently yields a light theme; outlines vanish) — implemented on branch `wallpaper-derived` (eb6b4bc, 26b9029: `palette_mode = "wallpaper"`, per-role hues from WallpaperColors), installed on the 10a, not yet merged
 - [ ] Match highlight colour readable on `surface` in both modes
 - [ ] Popup icon tabs: bolt = Actions, shield = Permissions (Permissions content lands with 3.6); card height = the taller tab, so switching never moves it
@@ -98,7 +100,7 @@ A desktop GPUI preview (`cargo run -p preview`, configured by `preview.toml`) sh
   - [ ] Popup placed below the anchor: notch moves to the top edge pointing up; a capped popup is never shorter than one list row plus the footer
   - [ ] Results: reason drops before the name is cut; long query clips at its start so the caret stays visible
   - [ ] Results card overflow: card stays anchored to the pill, scrolls, and shows a top fade when more rows sit above
-- [ ] Touch targets ≥ 48 dp even where the visual row is 40–44 dp — known short: keyboard toggle, 36 dp round action buttons
+- [ ] Touch targets ≥ 48 dp even where the visual row is 40 dp — known short: keyboard toggle, 36 dp round action buttons
 - [ ] Every icon-only control has a `contentDescription` (the action buttons' labels already exist in code, unused)
 - [ ] Uninstall / Hide polish:
   - [x] Uninstall hidden for system apps (`menu::menu_items`, `MenuFacts.system`), confirmed by the system `ACTION_DELETE` dialog
@@ -132,10 +134,10 @@ A desktop GPUI preview (`cargo run -p preview`, configured by `preview.toml`) sh
 - [ ] Lowering dock icons/rows moves the rightmost dock apps (last row first) to the first free home cells in reading order; if home is full the change is refused with a message. Raising adds empty slots to drop into
 
 **Grid density**
-- [ ] **Grid columns** 4 … Fit for home and drawer; Fit = floor((width − 24) / (24 dp min icon + 6 dp gap)) (≈ 12 on 412 dp); icon = cell width − gap (gap 10 dp up to 6 columns, 6 dp above), clamped 24–56 dp
+- [ ] **Grid columns** 4 … Fit for home and drawer; Fit = floor((width − 24) / (24 dp min icon + 6 dp gap)) (≈ 12 on 412 dp); icon = cell width − gap (gap 10 dp up to 6 columns, 6 dp above), clamped 24–48 dp
 - [ ] Labels decided per app while **cell width** ≥ 40 dp (full → first word → none); all hidden below that
 - [ ] Dense grids: whole cell is the hit target; press-and-hold shows a preview bubble (icon + full name) above the finger, sliding moves between apps (`CLOCK_TICK`), lift opens
-  - [ ] Preview visuals: 2.5 dp `accent` ring on the pressed cell, soft `bg` dim (home only), `text`-filled bubble with pointer kept 12 dp inside the screen edges; holding still past the long-press timeout opens the popup instead of launching on lift
+  - [ ] Preview visuals: 2 dp `accent` ring on the pressed cell, soft `bg` dim (home only), `text`-filled bubble with pointer kept 12 dp inside the screen edges; holding still past the long-press timeout opens the popup instead of launching on lift
 - [ ] Changing columns reflows pinned apps in reading order; nothing is dropped. If some no longer fit, a confirm sheet lists them ("Unpin N apps? They stay in the drawer"); Cancel restores the previous column count
 
 **Drawer**
@@ -144,7 +146,7 @@ A desktop GPUI preview (`cargo run -p preview`, configured by `preview.toml`) sh
 - [ ] Sheet chrome: radius-28 `surface` sheet with 2 dp `text` outline, 36×4 dp `text_dim` drag handle, `bg` scrim over home deepening as it opens (~30 % mid-swipe → 40 % open); the spring may overshoot the open position by ≤ ~24 dp before settling (checked with a slowed animator scale)
 - [ ] Grid follows **Grid columns**. Same pill component as home, but **filter-only**: filters the grid by app name (T9 too), Enter opens the first match; empty state "No apps match" + "Search the web"
 - [ ] While a drawer filter is active: one-line `text_dim` footer "Filtering N apps by name · Enter opens the first", section letters hidden; empty state adds "Check T9 mode, or search the web for it." above a "Search the web ↗" button
-- [ ] Alphabetical grid with a section letter at the first app of each letter; A–Z rail in its own 28 dp gutter with a gesture-exclusion rect; scrub bubble; smooth bottom fade
+- [ ] Alphabetical grid with a section letter at the first app of each letter; A–Z rail in its own 32 dp gutter with a gesture-exclusion rect; scrub bubble; smooth bottom fade
 - [ ] No folders in the drawer
 
 **HOME press contract** (extended by Phase 5)
@@ -157,7 +159,7 @@ A desktop GPUI preview (`cargo run -p preview`, configured by `preview.toml`) sh
 - [ ] Shortcuts via `LauncherApps.getShortcuts` only when `hasShortcutHostPermission()` (Tang is default home); otherwise only Open. Drag a shortcut to pin it to home
 - [ ] Shortcut rows show a 6-dot drag handle at the right edge (label ellipsizes before it); dragging from it pins the shortcut
 - [ ] Drop rules: dock with room → a gap opens, `CONFIRM`; full dock → the slot under the finger highlights and swaps, the displaced app goes to the drag source (or nearest free home cell); home → nearest free cell; home full or outside → `REJECT`, spring back
-- [ ] Drag visuals: lifted icon ~66 dp with `accent` hard shadow and soft ground shadow; source cell keeps a `text_dim` outline (accent when a swap lands there); dock gap = accent-outlined empty slot; swap target = accent ring; a small `text` hint pill above the dock states the outcome ("Drop to add ‹app› to the dock", "Dock full · swap with ‹app›", "‹app› lands here", "Home is full")
+- [ ] Drag visuals: lifted icon 64 dp with `accent` hard shadow and soft ground shadow; source cell keeps a `text_dim` outline (accent when a swap lands there); dock gap = accent-outlined empty slot; swap target = accent ring; a small `text` hint pill above the dock states the outcome ("Drop to add ‹app› to the dock", "Dock full · swap with ‹app›", "‹app› lands here", "Home is full")
 
 **Haptics**
 - [ ] `performHapticFeedback` on the GPUI view: `CLOCK_TICK` (rail letter, drawer snap, dense preview), `LONG_PRESS` (popup / lift), `CONFIRM` / `REJECT` on API 30+ (fallback `VIRTUAL_KEY` / `LONG_PRESS`); follows the system touch-feedback setting
@@ -252,8 +254,8 @@ Not possible for a third-party launcher (documented, not planned): recents / ove
   - [ ] Home menu 'Add: …' rows (+ glyph) appear only for widgets currently removed; with both placed the menu starts at Wallpaper & theme
 - [ ] **Tang wordmark widget** (Shrikhand, stacked shadow layers = `accent` / second accent / `muted` / `text`); results card slides over it
 - [ ] **Glance**, modelled on Google's At a Glance: plain text on the wallpaper (no chips, no card), left-aligned under the wordmark
-  - [ ] Line 1 (headline, ~22 sp): the date, or an upcoming event within 1 h ("Standup in 25 min"); weather inline after a divider ("☁ 14°")
-  - [ ] Line 2 (~13.5 sp, quiet): event time/place, next alarm within 12 h, battery only when low or charging ("Charging · 64 % · full by 15:10")
+  - [ ] Line 1 (headline, H2 · 24): the date, or an upcoming event within 1 h ("Standup in 25 min"); weather inline after a divider ("☁ 14°")
+  - [ ] Line 2 (P · 12, quiet): event time/place, next alarm within 12 h, battery only when low or charging ("Charging · 64 % · full by 15:10")
   - [ ] Each line one line with ellipsis; nothing wraps; with nothing to say, just the date (+ weather)
   - [ ] Just text and a few icons — no background, card or gradient; a thin `bg` text shadow is the only legibility aid
 - [ ] Taps: date → calendar app; event → that event (`CalendarContract` URI); battery → battery settings; alarm → clock app; weather → details sheet

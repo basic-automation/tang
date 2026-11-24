@@ -5,8 +5,7 @@ W, H = 412, 892
 DISP = {"fontFamily": "Shrikhand", "fontStyle": "Regular"}
 SUBF = {"fontFamily": "Righteous", "fontStyle": "Regular"}
 BODY = {"fontFamily": "DM Mono", "fontStyle": "Medium"}
-P = dict(cream="#F6E7CF", paper="#FBF1E1", navy="#13304A", steel="#2F6E99", teal="#4FA3B5",
-         peach="#F6C27A", orange="#F28A2E", red="#E5482E", crimson="#B81E2A")
+P = dict(cream="#FFEDD4", paper="#FFF7ED", navy="#052F4A", steel="#007595", teal="#0092B8", peach="#FFB86A", orange="#FF8904", red="#F54900", crimson="#C10007")
 STR = [P["navy"], P["steel"], P["teal"], P["peach"], P["orange"], P["red"], P["crimson"]]
 
 
@@ -24,6 +23,35 @@ def _conv(v):
     return v
 
 
+RAMP = (9, 10, 12, 16, 18, 24, 34)          # Label, Details, P, H4, H3, H2, H1
+
+
+def pow2ish(n):
+    return n >= 1 and n == int(n) and bin(int(n)).count("1") <= 2
+
+
+def snap(v, lo_bias=True):
+    """Nearest power of two or sum of two powers of two (ties go down)."""
+    if not isinstance(v, (int, float)) or v < 1: return v
+    best = None
+    for c in range(1, int(v * 2) + 4):
+        if pow2ish(c) and (best is None or abs(c - v) < abs(best - v) or (abs(c - v) == abs(best - v) and lo_bias and c < best)): best = c
+    return best
+
+
+def snap_font(v):
+    if v <= 40: return min(RAMP, key=lambda r_: (abs(r_ - v), r_))
+    return snap(v)
+
+
+def snap_props(pr):
+    if "fontSize" in pr: pr["fontSize"] = snap_font(pr["fontSize"])
+    if isinstance(pr.get("cornerRadius"), (int, float)): pr["cornerRadius"] = snap(pr["cornerRadius"])
+    if isinstance(pr.get("strokeWeight"), (int, float)): pr["strokeWeight"] = snap(pr["strokeWeight"]) if pr["strokeWeight"] >= 1 else pr["strokeWeight"]
+    for e in pr.get("effects") or []:
+        if "offset" in e: e["offset"] = [snap(abs(o)) * (1 if o >= 0 else -1) if o else 0 for o in e["offset"]]
+
+
 class B:
     def __init__(s):
         s.steps, s.n = [], 0
@@ -33,6 +61,7 @@ class B:
         s.n += 1; name = f"n{s.n}"
         pr = params.get("props")
         if pr:
+            snap_props(pr)
             for k in ("fill", "stroke"):
                 if k in pr: pr[k] = _conv(pr[k])
         par = params.get("parent")
@@ -165,9 +194,9 @@ WALL = [("Memphis", P["paper"], wp_memphis), ("Chevron", P["orange"], wp_chevron
 
 # Themes derived from each wallpaper (Monet-style: seed hue, low-chroma neutrals)
 THEMES = {
-    "Memphis": dict(mode="light", bg="#FFF6F2", surface="#FFF6F2", text="#3A1B1E", dim="#7A4A4E", accent="#B81E2A", accent2="#E5482E", muted="#E9C9C4", hl="#B81E2A"),
-    "Chevron": dict(mode="light", bg="#FFF4E9", surface="#FFF4E9", text="#3B2412", dim="#7A5234", accent="#A9480C", accent2="#F28A2E", muted="#F1D3B5", hl="#A9480C"),
-    "Topo": dict(mode="dark", bg="#10283A", surface="#173548", text="#E6F2F4", dim="#9CC3CB", accent="#7FD0DE", accent2="#4FA3B5", muted="#2A4A5C", hl="#F6C27A"),
+    "Memphis": dict(mode="light", bg="#FFF7ED", surface="#FFF7ED", text="#441306", dim="#5B4F4B", accent="#C10007", accent2="#F54900", muted="#D8D2D0", hl="#C10007"),
+    "Chevron": dict(mode="light", bg="#FFF7ED", surface="#FFF7ED", text="#432004", dim="#894B00", accent="#BB4D00", accent2="#FF8904", muted="#FFD6A7", hl="#BB4D00"),
+    "Topo": dict(mode="dark", bg="#1D293D", surface="#053345", text="#F1F3F3", dim="#8EC5FF", accent="#74D4FF", accent2="#0092B8", muted="#104E64", hl="#FFB86A"),
 }
 
 
@@ -475,7 +504,7 @@ def palette(b, x, y):
 
 
 # ================= Tabbed popup v2: icon tabs + overflow rules =================
-TOP_SAFE, ROWH, LH = 44, 44, 36   # status bar, result row, popup row
+TOP_SAFE, ROWH, LH = 44, 48, 40   # status bar, result row (48), popup row (40)
 
 
 def tt(b, par, s, x, y, w, font, size, col, align=None):
@@ -494,7 +523,7 @@ ACT_FOOT, PERM_FOOT = 9 + 44, 24
 
 
 def popup_v2(b, f, t, pressed_top, tab, app, shortcuts, perms, limit_top, limit_bottom, PX=20):
-    PW, PAD, HEAD, TABS = min(248, W - 32), 8, 22, 34
+    PW, PAD, HEAD, TABS = min(256, W - 32), 8, 24, 34
     nat_list = max((1 + len(shortcuts)) * LH + ACT_FOOT, len(perms) * LH + PERM_FOOT)  # same height for both tabs
     fixed = PAD + HEAD + TABS + PAD
     natural = fixed + nat_list
@@ -573,7 +602,7 @@ def results_v2(b, f, t, rows, pressed, top, bottom, offline=()):
     for k, (name, reason) in enumerate(shown):
         y = 2 + k * ROWH; on = (rows.index((name, reason)) == pressed)
         if on: b.rect(clip, 4, y, W - 36, ROWH - 4, t["muted"], 14)
-        tile(b, clip, 12, y + 5, 30, name[0], t, t["accent"] if on else t["accent2"])
+        tile(b, clip, 12, y + 6, 32, name[0], t, t["accent"] if on else t["accent2"])
         right = (W - 28) - 12 - (26 if name in offline else 0)
         nw = min(len(name) * 8.8 + 4, right - 54)
         tt(b, clip, name, 54, y + 10, nw, SUBF, 15, t["text"])
@@ -667,7 +696,7 @@ APPS = ["Authenticator", "Bitwarden", "Calculator", "Calendar", "Camera", "Chrom
         "Maps", "Messages", "Molly", "Music", "Notes", "Phone", "Photos", "Reddit", "Settings", "Signal",
         "Spotify", "Tasks", "Vanadium", "Weather", "YouTube Music"]
 DOCK5 = ["Phone", "Signal", "Vanadium", "Camera", "Music"]
-ICON, CELL_W, CELL_H = 54, (W - 24) / 4, 86
+ICON, CELL_W, CELL_H = 48, (W - 24) / 4, 80
 
 
 def app_fill(t, name):
@@ -881,7 +910,7 @@ GRID_Y4 = 470
 HOME8 = ["Calendar", "Gmail", "Maps", "Keep Notes", "Weather", "Bitwarden", "Google Play Services for AR", "Files"]
 
 
-CH_W = 6.95   # DM Mono 11.5px advance
+CH_W = 7.2    # DM Mono 12px advance (P)
 
 
 def fit_label(name, avail):
@@ -1609,12 +1638,12 @@ def folder_spec(b, x, y):
 
 # ================= Phase 5: Omarchy layer =================
 OMARCHY = {
-    "Tokyo Night": dict(mode="dark", bg="#1A1B26", surface="#24283B", text="#C0CAF5", dim="#7982A9", accent="#7AA2F7", accent2="#BB9AF7", muted="#2F3549", hl="#E0AF68"),
-    "Catppuccin": dict(mode="dark", bg="#1E1E2E", surface="#313244", text="#CDD6F4", dim="#9399B2", accent="#CBA6F7", accent2="#F5C2E7", muted="#45475A", hl="#F9E2AF"),
-    "Gruvbox": dict(mode="dark", bg="#282828", surface="#3C3836", text="#EBDBB2", dim="#A89984", accent="#D79921", accent2="#FE8019", muted="#504945", hl="#B8BB26"),
-    "Everforest": dict(mode="dark", bg="#2D353B", surface="#3D484D", text="#D3C6AA", dim="#9DA9A0", accent="#A7C080", accent2="#83C092", muted="#475258", hl="#DBBC7F"),
-    "Nord": dict(mode="dark", bg="#2E3440", surface="#3B4252", text="#ECEFF4", dim="#A3ABB9", accent="#88C0D0", accent2="#81A1C1", muted="#434C5E", hl="#EBCB8B"),
-    "Rosé Pine Dawn": dict(mode="light", bg="#FAF4ED", surface="#FFFAF3", text="#575279", dim="#797593", accent="#D7827E", accent2="#907AA9", muted="#F2E9E1", hl="#EA9D34"),
+    "Tokyo Night": dict(mode="dark", bg="#161B1D", surface="#1E2939", text="#C6D2FF", dim="#90A1B9", accent="#51A2FF", accent2="#A3B3FF", muted="#364153", hl="#FFB86A"),
+    "Catppuccin": dict(mode="dark", bg="#2A212C", surface="#463947", text="#BEDBFF", dim="#CAD5E2", accent="#C4B4FF", accent2="#FCCEE8", muted="#364153", hl="#FFD6A7"),
+    "Gruvbox": dict(mode="dark", bg="#27272A", surface="#473C39", text="#FFD6A7", dim="#D6D3D1", accent="#D08700", accent2="#FF8904", muted="#474739", hl="#F0B100"),
+    "Everforest": dict(mode="dark", bg="#053345", surface="#394447", text="#D8D2D0", dim="#D0D6D8", accent="#ABAB9C", accent2="#05DF72", muted="#52525C", hl="#FFB86A"),
+    "Nord": dict(mode="dark", bg="#053345", surface="#364153", text="#F3F1F3", dim="#D0D6D8", accent="#8EC5FF", accent2="#90A1B9", muted="#4A5565", hl="#FFD6A7"),
+    "Rosé Pine Dawn": dict(mode="light", bg="#F4F4F0", surface="#FBFBF9", text="#314158", dim="#45556C", accent="#FB2C36", accent2="#62748E", muted="#E8E8E3", hl="#BB4D00"),
 }
 WS = ["Work", "Home", "Play"]
 WS_APPS = {
@@ -2316,7 +2345,7 @@ def hero_card(b, f, t, x, y, w, art, seed):
 
 def compact_card(b, f, t, x, y, w, art, seed, pressed=False):
     src, age, title, tag, unread, img = art
-    h = 96
+    h = 112   # 96 + 16: fits three H4 lines
     b.rect(f, x, y, w, h, t["muted"] if pressed else t["surface"], 18, stroke=t["text"], shadow=(t["accent"], 3, 3))
     tw = w - 36 - (88 if img else 0)
     if unread: b.ell(f, x + 20, y + 22, 4, t["accent"])
@@ -2368,7 +2397,7 @@ def p7_longpress(b, x, y):
     t, f = feed_frame(b, "Topo", x, y, "long-press item", draw_tag=True, pressed=2)
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5, name="scrim")
     # re-draw the pressed card above the scrim
-    ay = 48 + 118 + 8 + 286 + 14 + 96 + 12
+    ay = 48 + 118 + 8 + 286 + 14 + 112 + 12
     compact_card(b, f, t, 16, ay, W - 32, ARTICLES[2], 8, pressed=True)
     PX, PW = 40, 232; rows = [("open", "Mark unread"), ("open", "Open in browser"), ("open", "Share"), ("hide", "Mute feed")]
     PH = 8 + 22 + len(rows) * 36 + 8; PY = ay - 10 - PH
