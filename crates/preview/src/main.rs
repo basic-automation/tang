@@ -79,6 +79,9 @@ struct Preview {
     /// Query as last rendered, and when it last changed (drives the noodle caret).
     shown_query: String,
     last_edit: Option<(std::time::Instant, String)>,
+    /// Drawer sheet (0 closed .. 1 open), the app's spring; Ctrl+D toggles.
+    drawer: launcher_core::motion::Spring,
+    last_frame: std::time::Instant,
 }
 
 impl Preview {
@@ -102,7 +105,7 @@ impl Preview {
         // PREVIEW_DEMO=1: play every pill moment on a loop, hands-free.
         if std::env::var_os("PREVIEW_DEMO").is_some() {
             cx.spawn(async |this, cx| loop {
-                let steps: &[(u64, &str)] = &[(900, "focus"), (240, "s"), (240, "i"), (240, "g"), (900, "launch"), (700, "mode"), (700, "z"), (240, "q"), (900, "blur"), (700, "mode")];
+                let steps: &[(u64, &str)] = &[(900, "focus"), (240, "s"), (240, "i"), (240, "g"), (700, "drawer"), (1400, "drawer"), (700, "launch"), (700, "mode"), (700, "z"), (240, "q"), (900, "blur"), (700, "mode")];
                 for (ms, step) in steps {
                     cx.background_executor().timer(Duration::from_millis(*ms)).await;
                     let Ok(()) = this.update(cx, |p, cx| {
@@ -111,6 +114,10 @@ impl Preview {
                             "blur" => { p.pill.focused = false; p.query.clear(); }
                             "launch" => { p.query.clear(); p.pill.launch_seq += 1; }
                             "mode" => { p.search_cfg.t9 = !p.search_cfg.t9; p.pill.mode_seq += 1; }
+                            "drawer" => {
+                                let open = p.drawer.target < 0.5;
+                                p.drawer = launcher_core::motion::Spring::new(p.drawer.pos, p.drawer.vel, if open { 1.0 } else { 0.0 });
+                            }
                             ch => {
                                 p.query.push_str(ch);
                                 p.pill.key_seq += 1;
@@ -142,6 +149,8 @@ impl Preview {
             typed_at: Vec::new(),
             shown_query: String::new(),
             last_edit: None,
+            drawer: launcher_core::motion::Spring::new(0.0, 0.0, 0.0),
+            last_frame: std::time::Instant::now(),
         }
     }
 
@@ -165,6 +174,11 @@ impl Preview {
                 self.search_cfg.t9 = !self.search_cfg.t9;
                 self.pill.mode_seq += 1;
                 self.status = format!("mode: {}", if self.search_cfg.t9 { "T9" } else { "ABC" });
+            }
+            "d" if k.modifiers.control => {
+                let open = self.drawer.target < 0.5;
+                self.drawer = launcher_core::motion::Spring::new(self.drawer.pos, self.drawer.vel, if open { 1.0 } else { 0.0 });
+                self.status = format!("drawer {}", if open { "open: the sheet catches the pill" } else { "closed" });
             }
             "r" if k.modifiers.control => {
                 let on = !cx.reduce_motion();
@@ -281,7 +295,7 @@ impl Preview {
         let dock = &self.layout.dock;
         let slot_w = (vw - 24.) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
-        let dock_h = dock.rows as f32 * (dock_icon + 8.) - 8. + 32.; // rows + 16 above + 16 below
+        let dock_h = dock.rows as f32 * (dock_icon + 8.) + 16. + 8.; // as the app: rows + 16 above + 8 below
         let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
         let cells: &[Cell] = &self.layout.workspaces[0].cells;
         let mut grid = div().flex().flex_col().px_3();
@@ -295,7 +309,8 @@ impl Preview {
             }
             grid = grid.child(row);
         }
-        let mut dock_el = div().flex().flex_col_reverse().px_3().gap(px(8.)).pt(px(16.)).pb(px(16.));
+        // Same as the app: 16 above, 8 below (+ the pill's 8 dp lift reserve = 16 to the pill body).
+        let mut dock_el = div().flex().flex_col_reverse().px_3().gap(px(8.)).pt(px(16.)).pb(px(8.));
         for r in 0..dock.rows {
             let mut row = div().flex();
             for k in 0..dock.icons_per_row {
@@ -316,6 +331,30 @@ impl Preview {
             .child(grid)
             .child(div().flex_1())
             .child(dock_el)
+            .into_any_element()
+    }
+
+    /// Mirrors the app drawer: a sheet with the pill slot at the top, then an
+    /// A–Z grid filtered by the same query the pill edits (carry-over).
+    fn drawer_sheet(&self, t: &launcher_theme::Theme, vh: f32) -> gpui::AnyElement {
+        let cfg = &self.search_cfg;
+        let entries = launcher_core::drawer::entries(&self.apps, &self.query, cfg.t9, |a| cfg.is_hidden(&a.id));
+        let mut grid = div().flex().flex_wrap().px_3();
+        for &i in &entries {
+            grid = grid.child(self.tile(&Item::App(self.apps[i].id.clone()), 48., 96., true));
+        }
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(vh * (1. - self.drawer.pos)))
+            .h(px(vh))
+            .bg(c(t.surface()))
+            .rounded_t(px(24. * (1. - self.drawer.pos)))
+            .flex()
+            .flex_col()
+            .child(div().flex_none().h(px(16. + 48. + 8.)))
+            .child(grid)
             .into_any_element()
     }
 
@@ -359,11 +398,28 @@ impl Render for Preview {
             self.last_edit = Some((std::time::Instant::now(), std::mem::replace(&mut self.shown_query, self.query.clone())));
         }
         let t = self.themes.active().clone();
+        // Drawer spring, as the app: 0 duration scale under reduce motion.
+        let now_i = std::time::Instant::now();
+        let dt = now_i.saturating_duration_since(self.last_frame).as_secs_f32();
+        self.last_frame = now_i;
+        self.drawer.step(dt, if cx.reduce_motion() { 0.0 } else { 1.0 });
+        if !self.drawer.settled() {
+            window.request_animation_frame();
+        }
+        let vh: f32 = window.viewport_size().height.into();
+        let drawer_open = self.drawer.pos > 0.001 || self.drawer.target > 0.0;
+        // One pill: its body rests above the bottom margin; the rising sheet's
+        // pill slot (16 dp below the sheet top) catches it and carries it up.
+        const PILL_MB: f32 = 24.;
+        let rest_y = vh - PILL_MB - tang_ui::pill::RESERVED_BELOW - 48.;
+        let slot_y = vh * (1. - self.drawer.pos) + 16.;
+        let pill_y = if drawer_open { rest_y.min(slot_y) } else { rest_y };
         // Home stays clean: results only appear once you start typing.
         let hits = if self.query.is_empty() { vec![] } else { search(&self.apps, &self.query, &self.usage, now(), &self.search_cfg) };
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
+            .relative()
             .size_full()
             .bg(c(t.bg()))
             .flex()
@@ -386,19 +442,23 @@ impl Render for Preview {
                     .overflow_hidden()
                     .children(hits.iter().take(self.search_cfg.max_results).rev().map(|h| self.row(h))),
             ))
-            .child(div().mx_4().mb_6().child(tang_ui::animated_search_pill(
+            // Layout slot for the pill (the pill itself is drawn on top, below).
+            .child(div().flex_none().h(px(48. + tang_ui::pill::RESERVED_ABOVE + tang_ui::pill::RESERVED_BELOW)).mb(px(PILL_MB)))
+            .when(drawer_open, |d| d.child(self.drawer_sheet(&t, vh)))
+            .child(div().absolute().left(px(16. - tang_ui::pill::RESERVED_LEFT)).right(px(16. - tang_ui::pill::RESERVED_RIGHT)).top(px(pill_y - tang_ui::pill::RESERVED_ABOVE)).child(tang_ui::animated_search_pill(
                 &t,
                 self.pill,
                 self.query.is_empty(),
                 48.,
-                tang_ui::pill_label(&t, &self.query, &self.typed_at, "Search apps…", self.pill.focused, self.pill.key_seq,
+                tang_ui::pill_label(&t, &self.query, &self.typed_at, if drawer_open { "Filter apps…" } else { "Search apps…" }, self.pill.focused, self.pill.key_seq,
                     self.last_edit.as_ref().map(|(at, q)| (*at, q.as_str())), window, cx),
                 // The key names the mode a tap switches to: in T9 it offers letters, in ABC it offers T9.
-                if self.search_cfg.t9 {
+                // 12 dp key padding, as the app's kb-toggle (ends 20 dp from the edge).
+                div().px_3().child(if self.search_cfg.t9 {
                     tang_ui::keyboard_glyph(t.bg()).into_any_element()
                 } else {
                     div().font_weight(gpui::FontWeight::BOLD).child("T9").into_any_element()
-                },
+                }),
             )))
     }
 }
