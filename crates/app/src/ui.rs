@@ -196,6 +196,8 @@ struct LauncherView {
     drag: Option<Drag>,
     /// Dense home grid: press-and-hold preview (app under the finger, finger pos).
     preview: Option<(AppId, gpui::Point<gpui::Pixels>)>,
+    /// App tiles painted this frame (for the dense preview's hit-test).
+    tile_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId)>>>,
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
@@ -317,6 +319,7 @@ impl LauncherView {
             geo: Geo::default(),
             drag: None,
             preview: None,
+            tile_bounds: Default::default(),
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
             safe_mode,
@@ -831,10 +834,13 @@ impl LauncherView {
         let entity = cx.entity().downgrade();
         let lp_id = id.clone();
         let dragged = self.drag.as_ref().is_some_and(|d| d.lifted && d.from == from);
+        let painted = self.tile_bounds.clone();
+        let dense = cell_w < 40.0 && !matches!(from, lay::Source::Dock(_));
         let long_press = canvas(
             |_, _, _| {},
             move |bounds, _, window, _cx| {
                 let visible = bounds.intersect(&window.content_mask().bounds);
+                painted.borrow_mut().push((visible, lp_id.clone()));
                 let (entity, id, from) = (entity.clone(), lp_id.clone(), from.clone());
                 window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
                     if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
@@ -845,7 +851,7 @@ impl LauncherView {
                         if v.menu_open() || v.drag.is_some() || v.preview.is_some() {
                             return false;
                         }
-                        if matches!(from, lay::Source::Home(_)) && v.geo.cell_w < 40.0 {
+                        if dense {
                             // Dense grid: preview bubble instead of the popup.
                             v.buzz(actions::Haptic::LongPress);
                             v.preview = Some((id.clone(), e.position));
@@ -1841,16 +1847,7 @@ impl LauncherView {
             self.preview = None;
             return;
         }
-        let under = match self.target_at(p) {
-            lay::Target::Home(pos) => {
-                let ws = self.layout.default_workspace();
-                self.layout.workspaces[ws].cells.iter().find(|c| c.pos() == pos).and_then(|c| match &c.item {
-                    Item::App(id) => Some(id.clone()),
-                    _ => None,
-                })
-            }
-            _ => None,
-        };
+        let under = self.tile_bounds.borrow().iter().find(|(b, _)| b.contains(&p)).map(|(_, id)| id.clone());
         let Some((cur, _)) = self.preview.clone() else { return };
         let now = under.unwrap_or(cur.clone());
         if now != cur {
@@ -2620,6 +2617,7 @@ impl Render for LauncherView {
             self.layout_dirty = false;
             self.save_layout(cx);
         }
+        self.tile_bounds.borrow_mut().clear();
         self.drain_input(window, cx);
         let hits = self.hits();
         self.request_visible_icons(&hits);
