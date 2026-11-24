@@ -216,12 +216,20 @@ def wordmark(b, f, t, x, y, size=84):
         b.text(f, "Tang", x + o, y + o, DISP, size, col)
 
 
+def pill_focus(b, f, t, y):
+    """Focused pill (keyboard up), as tang_ui::animated_search_pill: the shadow stays at
+    rest, the body lifts 4 dp up-left (callers draw it at x 12, y - 4), and a 2 dp accent
+    ring sits 2 dp outside the lifted body top-left, flush with the shadow bottom-right."""
+    b.rect(f, 20, y + 4, W - 32, 48, t["accent"], 24)
+    b.rect(f, 8, y - 8, W - 20, 60, "none", 28, stroke=t["accent"], sw=2)
+    return -4      # body offset (x and y)
+
+
 def search_pill(b, f, t, label, empty=True, y=None):
     y = y if y is not None else H - 92
-    b.rect(f, 16, y, W - 32, 52, t["text"], 26, shadow=(t["accent"], 4, 4))
-    b.text(f, label, 36, y + 15, BODY, 17, t["bg"] if not empty else t["dim"] if t["mode"] == "dark" else t["muted"])
-    # Keyboard-mode key: these screens type letters, so the key offers T9 (word only).
-    b.text(f, "T9", W - 16 - 20 - 40, y + 15, SUBF, 17, t["bg"], w=40, align="right")
+    d = pill_focus(b, f, t, y) if not empty else 0     # typing = keyboard up = focused
+    # These screens type letters, so the key offers T9 (word only).
+    pill_body(b, f, t, 16 + d, y + d, W - 32, q=(None if empty else label.rstrip("▏")), hint=label)
 
 
 def tile(b, f, x, y, s, letter, t, fill):
@@ -615,13 +623,13 @@ def results_v2(b, f, t, rows, pressed, top, bottom, offline=()):
 
 def search_v2(b, f, t, q, y=None):
     y = y if y is not None else H - 92
-    b.rect(f, 16, y, W - 32, 52, t["text"], 26, shadow=(t["accent"], 4, 4))
-    avail = W - 32 - 20 - 82
-    clip = b.frame("query (clips at start)", 36, y + 12, avail, 28, "#00000000", parent=f, clip=True)
+    d = pill_focus(b, f, t, y)       # typing = keyboard up = focused
+    y += d
+    pill_body(b, f, t, 16 + d, y, W - 32, hint="", kb="T9")   # body + key; the query is drawn clipped below
+    avail = W - 32 - PILL_INSET - 82
+    clip = b.frame("query (clips at start)", 16 + d + PILL_INSET, y + 10, avail, 28, "#00000000", parent=f, clip=True)
     est = (len(q) + 1) * 10.25 + 2   # DM Mono advance ≈ 0.6em
-    b.text(clip, q + "▏", min(0, avail - est), 3, BODY, 17, t["bg"])
-    # Keyboard-mode key: these screens type letters, so the key offers T9 (word only).
-    b.text(f, "T9", W - 16 - 20 - 40, y + 15, SUBF, 17, t["bg"], w=40, align="right")
+    b.text(clip, q + "▏", min(0, avail - est), 4, BODY, PILL_TEXT, t["bg"])
 
 
 PERMS = [("Network", glyph_wifi_off, False, "GrapheneOS"), ("Sensors", glyph_sensors_off, False, "GrapheneOS"),
@@ -726,10 +734,8 @@ def dock(b, f, t, apps, y=H - 104, dragging_gap=None):
 
 
 def home_search(b, f, t, y):
-    b.rect(f, 16, y, W - 32, 52, t["text"], 26, shadow=(t["accent"], 4, 4))
-    b.text(f, "Search apps…", 36, y + 15, BODY, 17, t["dim"] if t["mode"] == "dark" else t["muted"])
-    # Keyboard-mode key: these screens type letters, so the key offers T9 (word only).
-    b.text(f, "T9", W - 16 - 20 - 40, y + 15, SUBF, 17, t["bg"], w=40, align="right")
+    # These screens type letters, so the key offers T9 (word only).
+    pill_body(b, f, t, 16, y, W - 32)
 
 
 def home_grid(b, f, t, apps, top, rows=2, dim=None):
@@ -895,7 +901,7 @@ def p4_spec(b, x, y):
 
 # ---------- Phase 4 v2 (review fixes) ----------
 SEARCH_Y4 = H - 96        # search pill at the bottom, above the gesture-nav inset
-DOCK_Y = SEARCH_Y4 - 12 - 80   # dock sits above the search pill
+DOCK_Y = SEARCH_Y4 - 16 - ICON - 13   # as the app: dock icons end 16 dp above the pill body (DOCK_PAD_BOTTOM 8 + pill lift reserve 8); 16 dp room above the dock
 GRID_Y4 = 470
 HOME8 = ["Calendar", "Gmail", "Maps", "Keep Notes", "Weather", "Bitwarden", "Google Play Services for AR", "Files"]
 
@@ -938,20 +944,51 @@ def home_grid2(b, f, t, apps, skip=(), top=GRID_Y4):
         if a and i not in skip: app_icon2(b, f, t, cell_cx(i), cell_top(i, top), a)
 
 
-def pill(b, f, t, y, q=None, x0=16, w=None, kb="T9"):
-    w = w or W - 32
-    b.rect(f, x0, y, w, 52, t["text"], 26, shadow=(t["accent"], 4, 4))
-    if q is None: b.text(f, "Search apps…", x0 + 20, y + 15, BODY, 17, t["dim"] if t["mode"] == "dark" else t["muted"])
-    else: b.text(f, q + "▏", x0 + 20, y + 15, BODY, 17, t["bg"])
+# Search pill geometry, as crates/ui/src/pill.rs + crates/app/src/ui.rs:
+# body 48 tall (SEARCH_H), radius 24 (RADIUS_PILL), text 16 (pill::TEXT) starting
+# 16 dp in, placeholder = bg at 72 % (0xb8), mode key ending 20 dp from the right.
+PILL_H, PILL_R, PILL_TEXT, PILL_INSET, KEY_INSET = 48, 24, 16, 16, 20
+
+
+def pill_body(b, f, t, x0, y, w, q=None, kb="T9", hint="Search apps…"):
+    """The pill body + its 4 dp hard shadow. q None = placeholder; kb names the key shown."""
+    b.rect(f, x0, y, w, PILL_H, t["text"], PILL_R, shadow=(t["accent"], 4, 4))
+    ty = y + (PILL_H - 20) / 2
+    if q is None:
+        ref = b.text(f, hint, x0 + PILL_INSET, ty, BODY, PILL_TEXT, t["bg"])
+        for st_ in b.steps:
+            if st_.get("as") == ref["$ref"]: st_["params"]["props"]["opacity"] = 0.72
+    else:
+        b.text(f, q + "▏", x0 + PILL_INSET, ty, BODY, PILL_TEXT, t["bg"])
     c = t["bg"]
     if kb == "T9":                       # key switches to T9: the word only
-        b.text(f, "T9", x0 + w - 20 - 40, y + 15, SUBF, 17, c, w=40, align="right")
-    else:                                # key switches to letters: keyboard icon only
-        kx, ky = x0 + w - 20 - 24, y + 17
+        b.text(f, "T9", x0 + w - KEY_INSET - 40, ty, SUBF, PILL_TEXT, c, w=40, align="right")
+    elif kb:                             # key switches to letters: keyboard icon only
+        kx, ky = x0 + w - KEY_INSET - 24, y + (PILL_H - 16) / 2
         b.rect(f, kx, ky, 24, 16, "none", 3, stroke=c, sw=1.6)
         for row in (0, 1):
             for k_ in range(4): b.rect(f, kx + 4 + k_ * 4, ky + 4 + row * 4, 2, 2, c, 0.5)
         b.rect(f, kx + 6, ky + 12, 12, 1.6, c, 0.8)
+
+
+def pill(b, f, t, y, q=None, x0=16, w=None, kb="T9", hint="Search apps…"):
+    pill_body(b, f, t, x0, y, w or W - 32, q=q, kb=kb, hint=hint)
+
+
+# The drawer has no pill of its own: the sheet's pill slot (16 dp below its top
+# edge, as SEARCH_MT under the inset in code) catches the one search pill and
+# carries it up; while the drawer is open it filters, and the query carries over.
+SHEET_PILL = 16
+
+
+def caught_pill(b, f, t, sheet_top, q=None, focused=False):
+    y = sheet_top + SHEET_PILL
+    if focused:
+        d = pill_focus(b, f, t, y)
+        pill(b, f, t, y + d, q=q, x0=16 + d, hint="Filter apps…")
+    else:
+        pill(b, f, t, y, q=q, hint="Filter apps…")
+    return y + PILL_H
 
 
 def dock2(b, f, t, apps, gap=None, target=None):
@@ -1014,13 +1051,12 @@ def v2_swipe(b, name, x, y):
     top = 430
     hint(b, f, t, W - 92, top - 50, "Spring overshoot ≤ 24 dp before settling")
     b.rect(f, 0, top, W, H - top + 30, t["surface"], 28, stroke=t["text"], sw=2, opacity=0.97)
-    b.rect(f, W / 2 - 18, top + 8, 36, 4, t["dim"], 2)
-    pill(b, f, t, top + 22)
-    for i, a in enumerate(APPS[:8]): app_icon2(b, f, t, cell_cx(i), top + 92 + (i // 4) * (CELL_H + 8), a, label="plain")
+    gy = caught_pill(b, f, t, top) + 8      # the sheet caught the search pill on its way up
+    for i, a in enumerate(APPS[:8]): app_icon2(b, f, t, cell_cx(i), gy + 16 + (i // 4) * (CELL_H + 8), a, label="plain")
     fx, fy = W / 2, top + 330
     b.ell(f, fx, fy, 22, t["text"], opacity=0.25)
     b.path(f, [(fx, fy + 110), (fx, fy + 26)], t["accent"], 3); b.path(f, [(fx - 8, fy + 36), (fx, fy + 24), (fx + 8, fy + 36)], t["accent"], 3)
-    note(b, f, t, 16, 196, W - 32, "SWIPE UP from above the system gesture inset. The sheet tracks the finger 1:1; on release a spring takes the release velocity. Fling or > 40 % opens, else springs back. Swipe down / Back / HOME closes.", 5)
+    note(b, f, t, 16, 196, W - 32, "SWIPE UP on home or on the pill. The sheet tracks the finger 1:1 and catches the search pill as its top edge passes it, carrying it up; the pill becomes the filter (query carries over). Fling or > 40 % opens, else springs back. Swipe down / Back / HOME closes and brings the pill home.", 6)
     haptic(b, f, t, 16, top - 50, "CLOCK_TICK on snap")
     gbar(b, f, t); theme_tag(b, f, t, f"{name} · swipe")
 
@@ -1030,9 +1066,7 @@ def drawer2(b, name, x, y, query=None, scrub=None, tag="drawer", longpress=None)
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.4)
     top = 52
     b.rect(f, 0, top, W, H - top + 30, t["surface"], 28, stroke=t["text"], sw=2, opacity=0.97, name="drawer sheet")
-    b.rect(f, W / 2 - 18, top + 8, 36, 4, t["dim"], 2)
-    pill(b, f, t, top + 22, q=query)
-    gy = top + 22 + 52 + 14
+    gy = caught_pill(b, f, t, top, q=query, focused=bool(query)) + 8
     GW = W - 44                    # grid width leaves a gutter for the A–Z rail
     cw = (GW - 12) / 4
     clip = b.frame("grid (scrolls)", 0, gy, GW, H - 32 - gy, "#00000000", parent=f, clip=True)

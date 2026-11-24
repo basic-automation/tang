@@ -83,6 +83,11 @@ fn drag_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
 const WORDMARK_H: f32 = 112.0;
 const LABEL_H: f32 = 20.0;
 const DOCK_GAP: f32 = 8.0;
+/// Room above the dock (between the home grid and the top dock row).
+const DOCK_PAD_TOP: f32 = 16.0;
+/// Room under the dock; with SEARCH_MT (8, the pill body's top margin) this
+/// leaves 16 dp between the dock icons and the pill body.
+const DOCK_PAD_BOTTOM: f32 = 8.0;
 const LONG_PRESS: Duration = Duration::from_millis(450);
 const STALE_LIST: Duration = Duration::from_secs(300);
 
@@ -136,6 +141,8 @@ struct Geo {
     rows: u32,
     /// Top of the search pill; dock row 0 sits right above it.
     pill_top: f32,
+    /// Bottom of the bottom dock row (pill_top minus the room under the dock).
+    dock_bottom: f32,
     dock_top: f32,
     slot_w: f32,
     dock_row_h: f32,
@@ -226,7 +233,6 @@ struct LauncherView {
     sheet: Option<SheetTrack>,
     /// Momentum of a released sheet pan still arrives with this start position; ignore it.
     sheet_ignore: Option<gpui::Point<gpui::Pixels>>,
-    drawer_filter: String,
     drawer_scroll: ScrollHandle,
     scrub: Option<Scrub>,
     /// Rail rect (logical) as last laid out: x, top, bottom.
@@ -260,6 +266,12 @@ struct LauncherView {
     scrolled_for: Option<(String, i32)>,
     keyboard: bool,
     kb_mode: KeyboardMode,
+    /// Search pill motion (tang_ui::pill): moment counters, per-character
+    /// typing times, and the last edit (for the noodle caret).
+    pill: tang_ui::PillMotion,
+    typed_at: Vec<Instant>,
+    shown_query: String,
+    last_edit: Option<(Instant, String)>,
     /// Physical px: top, bottom, left, right, ime.
     insets: [f32; 5],
     apps_dirty: bool,
@@ -354,7 +366,6 @@ impl LauncherView {
             settings_scroll: ScrollHandle::new(),
             sheet: None,
             sheet_ignore: None,
-            drawer_filter: String::new(),
             drawer_scroll: ScrollHandle::new(),
             scrub: None,
             rail: (0.0, 0.0, 0.0),
@@ -380,6 +391,10 @@ impl LauncherView {
             scrolled_for: None,
             keyboard: false,
             kb_mode,
+            pill: tang_ui::PillMotion::default(),
+            typed_at: Vec::new(),
+            shown_query: String::new(),
+            last_edit: None,
             insets: *events::INSETS.lock().unwrap(),
             apps_dirty: true,
             listed_at: None,
@@ -516,8 +531,8 @@ impl LauncherView {
                     self.settings_open = false;
                 } else if self.home_menu.take().is_some() {
                 } else if self.drawer_open() {
-                    if !self.drawer_filter.is_empty() {
-                        self.drawer_filter.clear();
+                    if !self.query.is_empty() {
+                        self.query.clear();
                     } else {
                         self.close_drawer();
                         self.hide_keyboard();
@@ -1083,7 +1098,7 @@ impl LauncherView {
         let dock = self.layout.dock.clone();
         let slot_w = (vw - 24.0) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
-        let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_GAP;
+        let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_PAD_TOP + DOCK_PAD_BOTTOM;
         let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
         let ws = self.layout.default_workspace();
         let cells: Vec<Cell> = self.layout.workspaces.get(ws).map(|w| w.cells.clone()).unwrap_or_default();
@@ -1098,6 +1113,7 @@ impl LauncherView {
             cols,
             rows,
             pill_top: avail + top,
+            dock_bottom: avail + top - DOCK_PAD_BOTTOM,
             dock_top: avail - dock_h + top,
             slot_w,
             dock_row_h: dock_icon + DOCK_GAP,
@@ -1119,7 +1135,7 @@ impl LauncherView {
             grid = grid.child(row);
         }
         // Dock rows stack upward from the pill: slot 0 is bottom-left.
-        let mut dock_el = div().flex().flex_col_reverse().px_3().gap(px(DOCK_GAP)).pt(px(DOCK_GAP));
+        let mut dock_el = div().flex().flex_col_reverse().px_3().gap(px(DOCK_GAP)).pt(px(DOCK_PAD_TOP)).pb(px(DOCK_PAD_BOTTOM));
         // While a drag hovers a dock with room, a gap opens at the target slot.
         let mut shown: Vec<Option<usize>> = (0..dock.slots.len()).map(Some).collect();
         if let Some(d) = self.drag.as_ref().filter(|d| d.lifted) {
@@ -1191,7 +1207,7 @@ impl LauncherView {
         let g = self.geo;
         let (x, y): (f32, f32) = (p.x.into(), p.y.into());
         if y >= g.dock_top && y < g.pill_top {
-            let r = (((g.pill_top - y) / g.dock_row_h).floor() as u32).min(self.layout.dock.rows.saturating_sub(1));
+            let r = (((g.dock_bottom - y).max(0.0) / g.dock_row_h).floor() as u32).min(self.layout.dock.rows.saturating_sub(1));
             let k = (((x - g.x0) / g.slot_w).floor().max(0.0) as u32).min(self.layout.dock.icons_per_row - 1);
             return lay::Target::Dock(((r * self.layout.dock.icons_per_row + k) as usize).min(self.layout.dock.slots.len()));
         }
@@ -1218,7 +1234,7 @@ impl LauncherView {
             if self.drawer.pos > 0.0 || self.drawer.target > 0.0 {
                 // Dragged out of the drawer: drop onto home.
                 self.drawer = Spring::new(0.0, 0.0, 0.0);
-                self.drawer_filter.clear();
+                self.query.clear();
             }
             if !self.query.is_empty() || self.keyboard {
                 // Dragged out of search results: show home to drop onto.
@@ -1848,17 +1864,17 @@ impl LauncherView {
         self.drawer.pos > 0.001 || self.drawer.target > 0.0
     }
 
+    /// Closing keeps the query: the pill carries it back to search.
     fn close_drawer(&mut self) {
         self.drawer = Spring::new(self.drawer.pos, self.drawer.vel, 0.0);
         self.pinned_grid = None;
-        self.drawer_filter.clear();
         self.scrub = None;
         self.sheet = None;
     }
 
     fn drawer_entries(&self) -> Vec<usize> {
         let cfg = &self.config.search;
-        drw::entries(&self.apps, &self.drawer_filter, cfg.t9, |a| cfg.is_hidden(&a.id))
+        drw::entries(&self.apps, &self.query, cfg.t9, |a| cfg.is_hidden(&a.id))
     }
 
     /// One pan step on the sheet (opening from home or closing from the top).
@@ -1917,8 +1933,6 @@ impl LauncherView {
             self.drawer = Spring::new(pos, v_px / vh, if open { 1.0 } else { 0.0 });
             if open {
                 self.buzz(actions::Haptic::ClockTick);
-            } else {
-                self.drawer_filter.clear();
             }
             self.sheet = None;
             self.sheet_ignore = Some(e.position);
@@ -1963,7 +1977,7 @@ impl LauncherView {
         }
         let first_of: std::collections::HashMap<usize, char> = sections.iter().map(|(c, k)| (*k, *c)).collect();
         let mut rows: Vec<AnyElement> = Vec::new();
-        if self.drawer_filter.is_empty() {
+        if self.query.is_empty() {
             // Pixel's suggested-apps row: most used right now.
             let now = now();
             let mut top: Vec<usize> = entries.iter().copied().filter(|&i| self.state.usage.score(&self.apps[i].id, now) > 0.0).collect();
@@ -2007,7 +2021,6 @@ impl LauncherView {
             }
             rows.push(row.into_any_element());
         }
-        let shown = if self.drawer_filter.is_empty() { "Filter apps…".to_string() } else { format!("{}▏", self.drawer_filter) };
         let pill_h = SEARCH_H + SEARCH_MT + 8.0;
         let grid_top = top + pill_h;
         self.rail = (vw - right - RAIL_W, grid_top + 8.0, vh - bottom - 16.0);
@@ -2015,7 +2028,7 @@ impl LauncherView {
         let scrub_letter = self.scrub.as_ref().map(|s| s.letter);
         let fade = |a: u8| ca(t.surface(), a);
         let empty = entries.is_empty();
-        let filter_q = self.drawer_filter.clone();
+        let filter_q = self.query.clone();
         let sections_rail = sections.clone();
         let sections_tap = sections.clone();
         let cols_u = cols as usize;
@@ -2044,20 +2057,9 @@ impl LauncherView {
                     cx.notify();
                 }
             }))
-            .child(
-                tang_ui::search_pill(&t, self.drawer_filter.is_empty())
-                    .id("drawer-pill")
-                    .flex_none()
-                    .mx_4()
-                    .mt(px(SEARCH_MT))
-                    .mb_2()
-                    .h(px(SEARCH_H))
-                    .child(div().flex_1().overflow_hidden().child(shown))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
-                        v.show_keyboard();
-                        cx.notify();
-                    })),
-            )
+            // Slot for the shared search pill, which is drawn above the drawer
+            // (render, "search") and rides this slot once the sheet catches it.
+            .child(div().id("drawer-pill-slot").flex_none().mt(px(SEARCH_MT)).mb_2().h(px(SEARCH_H)))
             .child(
                 div()
                     .relative()
@@ -2250,7 +2252,7 @@ impl LauncherView {
             lay::Target::Dock(i) => {
                 let ipr = self.layout.dock.icons_per_row as usize;
                 let (r, k) = (i / ipr, i % ipr);
-                (g.x0 + k as f32 * g.slot_w, g.pill_top - (r as f32 + 1.0) * g.dock_row_h, g.slot_w, g.dock_row_h)
+                (g.x0 + k as f32 * g.slot_w, g.dock_bottom - (r as f32 + 1.0) * g.dock_row_h, g.slot_w, g.dock_row_h)
             }
             lay::Target::Outside => return None,
         };
@@ -2318,6 +2320,7 @@ impl LauncherView {
     /// Switch text keyboard <-> phone keypad; remembered in state.toml.
     fn toggle_keyboard(&mut self, cx: &mut Context<Self>) {
         self.kb_mode = self.kb_mode.toggled();
+        self.pill.mode_seq += 1;
         self.state.keyboard = Some(self.kb_mode);
         self.save_state(cx);
         self.show_keyboard();
@@ -2470,11 +2473,12 @@ impl LauncherView {
             self.state.usage.record(id, now());
             self.save_state(cx);
             self.query.clear();
+            self.pill.launch_seq += 1;
             self.menu = None;
             self.hide_keyboard();
             if self.drawer_open() {
                 self.drawer = Spring::new(0.0, 0.0, 0.0);
-                self.drawer_filter.clear();
+                self.query.clear();
             }
         } else {
             log::warn!("launch {} failed", id.0);
@@ -2505,28 +2509,46 @@ impl LauncherView {
         let pending: Vec<String> = PENDING.lock().unwrap().drain(..).collect();
         for t in pending {
             if self.drawer_open() {
+                let before = self.query.clone();
                 match t.as_str() {
                     "\x08" => {
-                        self.drawer_filter.pop();
+                        self.query.pop();
                     }
                     "\n" => {
+                        if !self.query.is_empty() && self.drawer_entries().is_empty() {
+                            self.pill.miss_seq += 1;
+                        }
                         if let Some(&i) = self.drawer_entries().first() {
                             let id = self.apps[i].id.clone();
                             let y = self.first_row_y(window);
                             self.launch_id(&id, y, scale, width, cx);
                         }
                     }
-                    s => self.drawer_filter.push_str(s),
+                    s => self.query.push_str(s),
+                }
+                if self.query != before {
+                    self.pill.key_seq += 1;
+                    // Shake once, on the key that leaves the drawer empty.
+                    if !self.query.is_empty() && self.drawer_entries().is_empty() {
+                        let cfg = &self.config.search;
+                        if before.is_empty() || !drw::entries(&self.apps, &before, cfg.t9, |a| cfg.is_hidden(&a.id)).is_empty() {
+                            self.pill.miss_seq += 1;
+                        }
+                    }
                 }
                 self.drawer_scroll.set_offset(gpui::Point::default());
                 continue;
             }
+            let before = self.query.clone();
             match t.as_str() {
                 "\x08" => {
                     self.query.pop();
                     self.close_menu();
                 }
                 "\n" => {
+                    if !self.query.is_empty() && self.hits().is_empty() {
+                        self.pill.miss_seq += 1;
+                    }
                     match self.hits().first() {
                         Some(AnyHit::App(h)) => {
                             let id = self.apps[h.index].id.clone();
@@ -2544,6 +2566,23 @@ impl LauncherView {
                     self.query.push_str(s);
                     self.close_menu();
                 }
+            }
+            if self.query != before && !self.query.is_empty() {
+                self.pill.key_seq += 1;
+                // Shake once, on the key that leaves nothing to show.
+                if self.hits().is_empty() {
+                    let had = before.is_empty() || {
+                        let now_q = std::mem::replace(&mut self.query, before.clone());
+                        let had = !self.hits().is_empty();
+                        self.query = now_q;
+                        had
+                    };
+                    if had {
+                        self.pill.miss_seq += 1;
+                    }
+                }
+            } else if self.query != before {
+                self.pill.key_seq += 1;
             }
         }
     }
@@ -3111,7 +3150,16 @@ impl Render for LauncherView {
             }
         }
         let bottom = self.bottom_inset(scale);
-        let shown = if self.query.is_empty() { "Search apps…".to_string() } else { format!("{}▏", self.query) };
+        // Pill typing state: one timestamp per character; remember the last edit.
+        let n = self.query.chars().count();
+        self.typed_at.truncate(n);
+        while self.typed_at.len() < n {
+            self.typed_at.push(Instant::now());
+        }
+        if self.query != self.shown_query {
+            self.last_edit = Some((Instant::now(), std::mem::replace(&mut self.shown_query, self.query.clone())));
+        }
+        self.pill.focused = self.keyboard;
 
         // Results live strictly in [top inset, search box): min_h_0 lets the
         // flex item shrink below its content, and overflow scrolls (touch drags
@@ -3177,10 +3225,31 @@ impl Render for LauncherView {
                 )
             });
 
-        let mode_label = match self.kb_mode {
-            KeyboardMode::Text => "T9",
-            KeyboardMode::T9 => "ABC",
+        // The key names the mode a tap switches to: in T9 it offers letters
+        // (keyboard glyph only), in letters it offers T9 (the word only).
+        let mode_key: AnyElement = match self.kb_mode {
+            KeyboardMode::T9 => popup::glyph(popup::Glyph::Keyboard, c(t.bg())).into_any_element(),
+            KeyboardMode::Text => div().font_weight(gpui::FontWeight::BOLD).child("T9").into_any_element(),
         };
+        // Pill body y (window): its slot at the bottom, or the drawer's pill slot
+        // once the rising sheet reaches it (same top inset + SEARCH_MT).
+        let rest_y = vh - bottom - SEARCH_MB - SEARCH_H;
+        let slot_y = vh * (1.0 - self.drawer.pos) + top + SEARCH_MT;
+        let pill_body_y = if self.drawer_open() { rest_y.min(slot_y) } else { rest_y };
+        // One pill: it filters the drawer while the drawer is open.
+        let filtering = self.drawer_open();
+        let label = tang_ui::pill_label(
+            &t,
+            &self.query,
+            &self.typed_at,
+            if filtering { "Filter apps…" } else { "Search apps…" },
+            self.pill.focused,
+            self.pill.key_seq,
+            self.last_edit.as_ref().map(|(at, q)| (*at, q.as_str())),
+            window,
+            cx,
+        )
+        .into_any_element();
         // Long-press popup: animate, and drop it once the close finishes.
         let vw: f32 = window.viewport_size().width.into();
         let area = avail.round() as i32;
@@ -3274,41 +3343,58 @@ impl Render for LauncherView {
             } else {
                 results.into_any_element()
             })
+            // Layout slot for the search pill (results and first_row_y measure
+            // from it); the pill itself is drawn above the drawer, below.
+            .child(div().flex_none().mx_4().mt(px(SEARCH_MT)).mb(px(SEARCH_MB)).h(px(SEARCH_H)))
+            .when(self.drawer_open(), |d| d.child(self.drawer_view(vw, vh, top, bottom, left, right, cx)))
+            // The one search pill. At rest it sits in its slot above the bottom
+            // inset; as the drawer rises, the sheet's pill slot catches it and
+            // carries it up (its body follows min(rest, slot)).
             .child(
-                tang_ui::search_pill(&t, self.query.is_empty())
+                div()
                     .id("search")
-                    .mx_4()
-                    .mt(px(SEARCH_MT))
-                    .mb(px(SEARCH_MB))
-                    .h(px(SEARCH_H))
-                    .pr_1()
-                    .child(div().flex_1().overflow_hidden().child(shown))
-                    .child(
-                        // Keyboard toggle: text <-> phone keypad (T9).
+                    .absolute()
+                    .left(px(left + 16.0 - tang_ui::pill::RESERVED_LEFT))
+                    .right(px(right + 16.0 - tang_ui::pill::RESERVED_RIGHT))
+                    .top(px(pill_body_y - tang_ui::pill::RESERVED_ABOVE))
+                    .child(tang_ui::animated_search_pill(
+                        &t,
+                        self.pill,
+                        self.query.is_empty(),
+                        SEARCH_H,
+                        label,
+                        // Keyboard toggle: text <-> phone keypad (T9); 48 dp tall hit area.
                         div()
                             .id("kb-toggle")
                             .flex_none()
                             .px_3()
-                            .py_2()
+                            .h(px(SEARCH_H))
                             .flex()
                             .items_center()
-                            .gap_1p5()
-                            .text_size(px(12.0))
                             .text_color(c(t.bg()))
-                            .child(popup::glyph(popup::Glyph::Keyboard, c(t.bg())))
-                            .child(mode_label)
+                            .child(mode_key)
                             .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                                 cx.stop_propagation();
                                 v.toggle_keyboard(cx);
                                 cx.notify();
                             })),
-                    )
+                    ))
                     .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                         v.show_keyboard();
                         cx.notify();
-                    })),
+                    }))
+                    // Swipe up on the pill opens the drawer, carrying the query into its filter.
+                    .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
+                        if v.drawer_open() || v.drag.is_some() || v.menu_open() || !v.layout.home.swipe_drawer {
+                            return;
+                        }
+                        let vh: f32 = w.viewport_size().height.into();
+                        if v.sheet_pan(e, vh, true) {
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }))
             )
-            .when(self.drawer_open(), |d| d.child(self.drawer_view(vw, vh, top, bottom, left, right, cx)))
             .children(self.home_menu_view(vw, cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
             .children(self.shape_picker_view(cx))

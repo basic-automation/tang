@@ -75,6 +75,21 @@ pub mod motion {
 }
 use motion::*;
 
+/// Layout the animated pill adds above its body (lift room + ring + gap) and
+/// below it (the hard shadow). Callers subtract these from their margins to
+/// keep the body where a flat pill would sit.
+pub const RESERVED_ABOVE: f32 = LIFT + RING + RING_GAP;
+pub const RESERVED_BELOW: f32 = SHADOW;
+/// Same on the sides: the lift room is on the left, the shadow on the right.
+/// A caller with a 16 dp side margin uses ml(16 - RESERVED_LEFT) and
+/// mr(16 - RESERVED_RIGHT) to keep the body 16 dp from each edge.
+pub const RESERVED_LEFT: f32 = LIFT + RING + RING_GAP;
+pub const RESERVED_RIGHT: f32 = SHADOW;
+/// Query, placeholder and the "T9" key: H4 size (16). Text starts 16 dp in
+/// (8 body padding + 8 caret room); the caller's mode key adds its own 12 dp
+/// padding, so the key ends 20 dp from the body's right edge (8 + 12).
+pub const TEXT: f32 = 16.0;
+
 fn spring((k, d, m): (f32, f32, f32)) -> SpringConfig {
     SpringConfig::new(k, d, m)
 }
@@ -341,7 +356,8 @@ pub fn animated_search_pill(
     let body = div()
         .size_full()
         .pl(px(8.))
-        .pr_4()
+        .pr(px(8.))
+        .text_size(px(TEXT))
         .flex()
         .items_center()
         .justify_between()
