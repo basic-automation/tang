@@ -160,6 +160,40 @@ impl Pager {
     }
 }
 
+/// Hold a dragged icon over a workspace chip this long to switch to it.
+pub const CHIP_HOVER_MS: u64 = 400;
+
+/// Drag across workspaces: tracks which bar chip the dragged icon is over.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChipHover {
+    chip: Option<usize>,
+    since: u64,
+    fired: bool,
+}
+
+impl ChipHover {
+    /// Feed every drag move. `chip` = workspace index under the finger
+    /// (`None` off the bar), `current` = workspace shown. Returns
+    /// `Some(ws)` once per hover when the switch should happen (play
+    /// `CLOCK_TICK`, slide to `ws`, then the drop lands on that page).
+    pub fn update(&mut self, chip: Option<usize>, current: usize, now_ms: u64) -> Option<usize> {
+        if chip != self.chip {
+            *self = ChipHover { chip, since: now_ms, fired: false };
+        }
+        let c = self.chip?;
+        if c == current || self.fired || now_ms.saturating_sub(self.since) < CHIP_HOVER_MS {
+            return None;
+        }
+        self.fired = true;
+        Some(c)
+    }
+
+    /// Chip to draw highlighted (the one being hovered, not the current one).
+    pub fn highlighted(&self, current: usize) -> Option<usize> {
+        self.chip.filter(|&c| c != current)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +266,22 @@ mod tests {
         let fewer = set(&["grid"]);
         p.clamp(&fewer, 0, ALL);
         assert_eq!(p.page, "grid-0");
+    }
+
+    #[test]
+    fn chip_hover_switches_once_after_400ms() {
+        let mut h = ChipHover::default();
+        assert_eq!(h.update(Some(2), 0, 1000), None);
+        assert_eq!(h.highlighted(0), Some(2));
+        assert_eq!(h.update(Some(2), 0, 1399), None);
+        assert_eq!(h.update(Some(2), 0, 1400), Some(2));
+        assert_eq!(h.update(Some(2), 2, 2000), None);
+        // Leaving resets; the current workspace's chip never fires.
+        h.update(None, 2, 2100);
+        assert_eq!(h.update(Some(2), 2, 2100), None);
+        assert_eq!(h.update(Some(2), 2, 3000), None);
+        assert_eq!(h.update(Some(1), 2, 3000), None);
+        assert_eq!(h.update(Some(1), 2, 3400), Some(1));
     }
 
     #[test]
