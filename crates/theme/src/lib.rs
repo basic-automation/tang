@@ -125,6 +125,20 @@ impl Palette {
         ]
     }
 
+    /// Blend towards `o` by `k` (0 = self, 1 = `o`) in Oklab: the theme
+    /// cross-fade while a workspace switch slides. Mode snaps at the midpoint.
+    pub fn mix(&self, o: &Palette, k: f64) -> Palette {
+        let k = k.clamp(0.0, 1.0);
+        let m = |a: Oklch, b: Oklch| {
+            let (x, y) = (a.to_oklab(), b.to_oklab());
+            Oklab { l: x.l + (y.l - x.l) * k, a: x.a + (y.a - x.a) * k, b: x.b + (y.b - x.b) * k }.to_oklch()
+        };
+        macro_rules! mix_fields { ($($f:ident),*) => { Palette { mode: if k < 0.5 { self.mode } else { o.mode }, $($f: m(self.$f, o.$f)),* } } }
+        mix_fields!(accent, selection, muted, background, dark_background, darker_background, lighter_background, foreground,
+            dark_foreground, light_foreground, bright_foreground, red, yellow, orange, green, cyan, blue, magenta, brown,
+            bright_red, bright_yellow, bright_green, bright_cyan, bright_blue, bright_magenta)
+    }
+
     /// colors.toml text with `oklch()` values (and the sRGB hex each renders
     /// to as a comment), loadable by [`Theme::parse`] and by hand edits.
     pub fn to_toml(&self) -> String {
@@ -366,6 +380,16 @@ mod tests {
         }
     }
     use super::*;
+
+    #[test]
+    fn mix_ends_and_middle() {
+        let (a, b) = (builtin("nord").unwrap().palette, builtin("catppuccin-latte").unwrap().palette);
+        assert_eq!(a.mix(&b, 0.0).accent.to_rgb(), a.accent.to_rgb());
+        assert_eq!(a.mix(&b, 1.0).accent.to_rgb(), b.accent.to_rgb());
+        let mid = a.mix(&b, 0.5);
+        assert_eq!(mid.mode, b.mode);
+        assert!(mid.background.l > a.background.l && mid.background.l < b.background.l);
+    }
 
     #[test]
     fn all_builtins_parse() {

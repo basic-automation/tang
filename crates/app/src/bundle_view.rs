@@ -19,6 +19,9 @@ type BackdropKey = (String, usize, u32, u32);
 pub(super) struct Bundles {
     pub list: Vec<Bundle>,
     backdrop: Option<(BackdropKey, Arc<RenderImage>)>,
+    /// Workspace switch with a theme change: (old theme, new theme, old
+    /// wallpaper image if any). Chrome cross-fades, wallpapers slide.
+    pub slide_from: Option<(Theme, Theme, Option<Arc<RenderImage>>)>,
     /// Key that failed to load; don't retry every frame.
     failed: Option<BackdropKey>,
 }
@@ -30,7 +33,7 @@ impl Bundles {
             log::error!("theme bundle skipped: {e}");
         }
         log::info!("theme bundles: {}", list.iter().map(|b| b.id.as_str()).collect::<Vec<_>>().join(", "));
-        Bundles { list, backdrop: None, failed: None }
+        Bundles { list, backdrop: None, failed: None, slide_from: None }
     }
 }
 
@@ -122,7 +125,10 @@ impl LauncherView {
         self.ws = i;
         self.layout.current_page = None;
         if self.bundle_id() != before {
+            let old = self.themes.active().clone();
+            let old_img = self.bundles.backdrop.as_ref().map(|(_, r)| r.clone()).filter(|_| !self.bundle_is_wallpaper_id(&before));
             self.apply_bundle();
+            self.bundles.slide_from = Some((old, self.themes.active().clone(), old_img));
         }
         self.buzz(launcher_android_bridge::actions::Haptic::ClockTick);
         log::info!("workspace → {}", self.layout.workspaces[i].name);
@@ -155,6 +161,38 @@ impl LauncherView {
 
     fn bundle_bg(&self, id: &str) -> usize {
         self.state.bundle_bg.get(id).copied().unwrap_or(0) as usize
+    }
+
+    fn bundle_is_wallpaper_id(&self, id: &str) -> bool {
+        bundle::uses_palette_mode(bundle::resolve(&self.bundles.list, id, &self.config.theme))
+    }
+
+    /// Slide progress: (direction, eased 0→1), or None when not sliding.
+    pub(super) fn slide_progress(&self) -> Option<(i32, f32)> {
+        let (dir, at) = self.ws_slide?;
+        if self.anim_scale <= 0.0 {
+            return None;
+        }
+        let k = (at.elapsed().as_secs_f32() / (0.25 * self.anim_scale)).min(1.0);
+        (k < 1.0).then(|| (dir, 1.0 - (1.0 - k).powi(3)))
+    }
+
+    /// Each frame of a themed switch: chrome colours blend old → new; at the
+    /// end the new theme is set exactly.
+    pub(super) fn step_slide_theme(&mut self) {
+        let Some((old, new, _)) = &self.bundles.slide_from else { return };
+        match self.slide_progress() {
+            Some((_, e)) => {
+                let mut t = new.clone();
+                t.palette = old.palette.mix(&new.palette, e as f64);
+                self.themes.set_generated(t);
+            }
+            None => {
+                let new = new.clone();
+                self.themes.set_generated(new);
+                self.bundles.slide_from = None;
+            }
+        }
     }
 
     /// Wallpaper (auto) is in effect: colours come from the system wallpaper.
@@ -267,8 +305,9 @@ impl LauncherView {
         match &b.backdrop {
             Backdrop::System => None,
             Backdrop::Generated => {
-                let t = self.themes.active().clone();
-                Some(ridges_view(t).absolute().inset_0().into_any_element())
+                // Ridges use the destination colours (not the blended chrome).
+                let t = self.bundles.slide_from.as_ref().map(|(_, n, _)| n.clone()).unwrap_or_else(|| self.themes.active().clone());
+                Some(self.sliding_backdrop(ridges_view(t).size_full().into_any_element(), vw))
             }
             Backdrop::Images(_) => {
                 let i = self.bundle_bg(&b.id);
@@ -291,9 +330,31 @@ impl LauncherView {
                     }
                 }
                 let (_, r) = self.bundles.backdrop.as_ref()?;
-                Some(div().absolute().inset_0().child(img(r.clone()).size_full()).into_any_element())
+                Some(self.sliding_backdrop(img(r.clone()).size_full().into_any_element(), vw))
             }
         }
+    }
+}
+
+impl LauncherView {
+    /// Each page's wallpaper moves with its page: the new one enters from the
+    /// chip's side, the old (if it was an image) leaves the other way.
+    fn sliding_backdrop(&self, el: AnyElement, vw: f32) -> AnyElement {
+        let Some((dir, e)) = self.slide_progress().filter(|_| self.bundles.slide_from.is_some()) else {
+            return div().absolute().inset_0().child(el).into_any_element();
+        };
+        let off = dir as f32 * vw * (1.0 - e);
+        let old = self.bundles.slide_from.as_ref().and_then(|(o, _, im)| match im {
+            Some(r) => Some(img(r.clone()).size_full().into_any_element()),
+            None => Some(div().size_full().bg(tang_ui::c(o.bg())).into_any_element()),
+        });
+        div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .children(old.map(|o| div().absolute().top_0().bottom_0().w(px(vw)).left(px(off - dir as f32 * vw)).child(o)))
+            .child(div().absolute().top_0().bottom_0().w(px(vw)).left(px(off)).child(el))
+            .into_any_element()
     }
 }
 

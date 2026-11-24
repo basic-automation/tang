@@ -5153,6 +5153,8 @@ impl Render for LauncherView {
         if self.safe_mode {
             return self.safe_view(window, cx);
         }
+        // Themed workspace switch: chrome colours cross-fade this frame.
+        self.step_slide_theme();
         let t = self.themes.active().clone();
         // Insets: Java's listener, else gpui-mobile's view of the window.
         let [mut top, bottom, left, right, _] = self.insets.map(|v| v / scale);
@@ -5373,18 +5375,12 @@ impl Render for LauncherView {
                 self.sync_widgets(scale, true);
                 // Workspace switch: the incoming page slides in from the chip's
                 // side (~250 ms, ease-out; none with reduce motion).
-                let slide = match self.ws_slide {
-                    Some((dir, at)) if self.anim_scale > 0.0 => {
-                        let k = (at.elapsed().as_secs_f32() / (0.25 * self.anim_scale)).min(1.0);
-                        if k >= 1.0 {
-                            self.ws_slide = None;
-                            0.0
-                        } else {
-                            window.request_animation_frame();
-                            dir as f32 * vw * (1.0 - k).powi(3)
-                        }
+                let slide = match self.slide_progress() {
+                    Some((dir, e)) => {
+                        window.request_animation_frame();
+                        dir as f32 * vw * (1.0 - e)
                     }
-                    _ => {
+                    None => {
                         self.ws_slide = None;
                         0.0
                     }
