@@ -301,14 +301,29 @@ pub fn cell_width(width_dp: f32, cols: u32) -> f32 {
     (width_dp - 24.0) / cols as f32
 }
 
-/// Home icon = cell width − gap, clamped 24–60 dp.
-pub fn grid_icon(cell_w: f32) -> f32 {
-    (cell_w - 6.0).clamp(24.0, 60.0)
+/// Design rule: every UI size is a power of two or the sum of two
+/// (2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 32, 34, 36, 40, 48, 64, …).
+pub fn allowed_size(n: u32) -> bool {
+    n > 0 && n.count_ones() <= 2 && n % 2 == 0 || n == 1 || n == 2
 }
 
-/// Dock icon = clamp(slot − 8, 24, 56) dp.
+/// Largest allowed size ≤ `x` (at least 2).
+pub fn snap_size(x: f32) -> f32 {
+    let mut n = x.floor().max(2.0) as u32;
+    while !allowed_size(n) {
+        n -= 1;
+    }
+    n as f32
+}
+
+/// Home icon = cell width − gap, clamped 24–48 dp, snapped to the size rule.
+pub fn grid_icon(cell_w: f32) -> f32 {
+    snap_size((cell_w - 6.0).clamp(24.0, 48.0))
+}
+
+/// Dock icon = clamp(slot − 8, 24, 48) dp, snapped to the size rule.
 pub fn dock_icon(slot_w: f32) -> f32 {
-    (slot_w - 8.0).clamp(24.0, 56.0)
+    snap_size((slot_w - 8.0).clamp(24.0, 48.0))
 }
 
 /// Fit for dock icons per row: same 24 dp + gap floor as the grid, min 3.
@@ -562,11 +577,20 @@ mod tests {
 
     #[test]
     fn icon_sizes_clamp() {
-        assert_eq!(grid_icon(100.0), 60.0);
+        assert_eq!(grid_icon(100.0), 48.0);
         assert_eq!(grid_icon(20.0), 24.0);
         assert_eq!(grid_icon(40.0), 34.0);
-        assert_eq!(dock_icon(80.0), 56.0);
+        assert_eq!(grid_icon(45.0), 36.0);
+        assert_eq!(dock_icon(80.0), 48.0);
         assert_eq!(dock_icon(10.0), 24.0);
+        for n in [2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 32, 36, 40, 48, 64] {
+            assert!(allowed_size(n), "{n}");
+        }
+        for n in [14, 22, 28, 44, 56, 60] {
+            assert!(!allowed_size(n), "{n}");
+        }
+        assert_eq!(snap_size(56.0), 48.0);
+        assert_eq!(snap_size(30.0), 24.0);
     }
 
     #[test]

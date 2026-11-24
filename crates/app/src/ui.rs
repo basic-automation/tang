@@ -868,7 +868,7 @@ impl LauncherView {
             None => tang_ui::letter_tile(t, icon, &app.label).into_any_element(),
         };
         // ~7 px per character at text_xs; chip padding 8.
-        let fits = |s: &str| s.chars().count() as f32 * 7.0 + 8.0 <= cell_w;
+        let fits = |s: &str| s.chars().count() as f32 * 6.0 + 8.0 <= cell_w;
         let text = if label {
             match lay::grid_label(&app.label, cell_w, fits) {
                 Label::Full(s) | Label::FirstWord(s) => Some(s),
@@ -937,7 +937,7 @@ impl LauncherView {
             .when(dragged, |d| d.opacity(0.25))
             .child(img_el)
             .children(text.map(|s| {
-                div().px_1().rounded(px(6.0)).bg(ca(t.bg(), 200)).text_xs().text_color(c(t.text())).child(s)
+                div().px_1().rounded(px(6.0)).bg(ca(t.bg(), 200)).text_size(px(10.0)).text_color(c(t.text())).child(s)
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, w, cx| {
                 if v.menu_open() || v.drag.is_some() {
@@ -959,7 +959,7 @@ impl LauncherView {
             Some((_, image)) => img(image.clone()).size(px(icon)).into_any_element(),
             None => tang_ui::letter_tile(t, icon, &sc.label).into_any_element(),
         };
-        let fits = |s: &str| s.chars().count() as f32 * 7.0 + 8.0 <= cell_w;
+        let fits = |s: &str| s.chars().count() as f32 * 6.0 + 8.0 <= cell_w;
         let text = label.then(|| lay::grid_label(&sc.label, cell_w, fits)).and_then(|l| match l {
             Label::Full(s) | Label::FirstWord(s) => Some(s),
             Label::None => None,
@@ -998,7 +998,7 @@ impl LauncherView {
         .absolute()
         .inset_0();
         let sc2 = sc.clone();
-        let badge = icon * 0.36;
+        let badge = lay::snap_size(icon * 0.36);
         div()
             .id(key)
             .relative()
@@ -1017,7 +1017,7 @@ impl LauncherView {
                         .text_size(px(badge * 0.6)).text_color(c(t.bg())).child("↗"),
                 ),
             )
-            .children(text.map(|s| div().px_1().rounded(px(6.0)).bg(ca(t.bg(), 200)).text_xs().text_color(c(t.text())).child(s)))
+            .children(text.map(|s| div().px_1().rounded(px(6.0)).bg(ca(t.bg(), 200)).text_size(px(10.0)).text_color(c(t.text())).child(s)))
             .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, w, cx| {
                 if v.menu_open() || v.drag.is_some() {
                     return;
@@ -1216,7 +1216,7 @@ impl LauncherView {
     /// Bar of drop targets: (top, bottom) in window px.
     fn bar_span(&self) -> (f32, f32) {
         let top = self.geo.grid_y0 - WORDMARK_H;
-        (top, top + 72.0)
+        (top, top + 64.0)
     }
 
     fn bar_target_at(&self, p: gpui::Point<gpui::Pixels>, vw: f32) -> Option<DropTarget> {
@@ -1401,9 +1401,9 @@ impl LauncherView {
     fn home_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(m) = &self.home_menu else { return vec![] };
         let t = self.themes.active();
-        let w = 220.0;
+        let w = 256.0;
         let x = (f32::from(m.at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
-        let y = (f32::from(m.at.y) - 120.0).max(40.0);
+        let y = (f32::from(m.at.y) - 128.0).max(40.0);
         let item = |id: &'static str, label: &'static str| {
             div().id(id).h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t)))).child(label)
         };
@@ -1454,11 +1454,11 @@ impl LauncherView {
         let dock = self.layout.dock.clone();
         let prefs = self.layout.home;
         let default_home = actions::is_default_home();
-        let header = |s: &'static str| div().px_4().pt_4().pb_1().text_xs().text_color(c(t.accent())).child(s);
+        let header = |s: &'static str| div().px_4().pt_4().pb_1().text_size(px(10.0)).text_color(c(t.accent())).child(s);
         let row = |id: &'static str, title: String, value: String| {
             div()
                 .id(id)
-                .min_h(px(56.0))
+                .min_h(px(48.0))
                 .px_4()
                 .flex()
                 .items_center()
@@ -1468,13 +1468,13 @@ impl LauncherView {
                 .child(div().text_color(c(t.text_dim())).child(value))
         };
         let step = |id: &'static str, label: &'static str| {
-            div().id(id).size(px(48.0)).flex().items_center().justify_center().text_size(px(22.0)).text_color(c(t.text())).child(label)
+            div().id(id).size(px(48.0)).flex().items_center().justify_center().text_size(px(24.0)).text_color(c(t.text())).child(label)
         };
         let stepper = |idt: &'static str, title: &'static str, val: String, minus: &'static str, plus: &'static str| {
-            div().min_h(px(56.0)).px_4().flex().items_center().gap_1()
+            div().min_h(px(48.0)).px_4().flex().items_center().gap_1()
                 .child(div().flex_1().text_color(c(t.text())).child(title))
                 .child(step(minus, "−"))
-                .child(div().id(idt).w(px(44.0)).flex().justify_center().text_color(c(t.text())).child(val))
+                .child(div().id(idt).w(px(48.0)).flex().justify_center().text_color(c(t.text())).child(val))
                 .child(step(plus, "+"))
         };
         let toggle = |b: bool| if b { "On".to_string() } else { "Off".to_string() };
@@ -1498,7 +1498,7 @@ impl LauncherView {
                     let x: f32 = e.position.x.into();
                     let cur = lay::clamp_columns(v.layout.columns, vw);
                     // Left button (−) vs right button (+) by tap position.
-                    let want = if x > vw - 60.0 { cur + 1 } else if x > vw - 160.0 && x < vw - 104.0 { cur.saturating_sub(1) } else { return };
+                    let want = if x > vw - 64.0 { cur + 1 } else if x > vw - 160.0 && x < vw - 112.0 { cur.saturating_sub(1) } else { return };
                     let want = lay::clamp_columns(want, vw);
                     if want != cur {
                         v.set_columns(want, cx);
@@ -1514,7 +1514,7 @@ impl LauncherView {
                         let vw: f32 = w.viewport_size().width.into();
                         let x: f32 = e.position.x.into();
                         let d = v.layout.dock.clone();
-                        let want = if x > vw - 60.0 { (d.icons_per_row + 1).min(lay::fit_dock_icons(vw)) } else if x > vw - 160.0 && x < vw - 104.0 { d.icons_per_row.saturating_sub(1).max(lay::MIN_DOCK_ICONS) } else { return };
+                        let want = if x > vw - 64.0 { (d.icons_per_row + 1).min(lay::fit_dock_icons(vw)) } else if x > vw - 160.0 && x < vw - 112.0 { d.icons_per_row.saturating_sub(1).max(lay::MIN_DOCK_ICONS) } else { return };
                         if want != d.icons_per_row {
                             v.set_dock(want, d.rows, cx);
                             cx.notify();
@@ -1529,7 +1529,7 @@ impl LauncherView {
                         let vw: f32 = w.viewport_size().width.into();
                         let x: f32 = e.position.x.into();
                         let d = v.layout.dock.clone();
-                        let want = if x > vw - 60.0 { (d.rows + 1).min(*lay::DOCK_ROWS.end()) } else if x > vw - 160.0 && x < vw - 104.0 { d.rows.saturating_sub(1).max(*lay::DOCK_ROWS.start()) } else { return };
+                        let want = if x > vw - 64.0 { (d.rows + 1).min(*lay::DOCK_ROWS.end()) } else if x > vw - 160.0 && x < vw - 112.0 { d.rows.saturating_sub(1).max(*lay::DOCK_ROWS.start()) } else { return };
                         if want != d.rows {
                             v.set_dock(d.icons_per_row, want, cx);
                             cx.notify();
@@ -1577,12 +1577,12 @@ impl LauncherView {
             )
             .child(header("HIDDEN APPS"));
         if hidden.is_empty() {
-            list = list.child(div().px_4().py_3().text_sm().text_color(c(t.text_dim())).child("No hidden apps. Long-press an app → Hide."));
+            list = list.child(div().px_4().py_3().text_size(px(12.0)).text_color(c(t.text_dim())).child("No hidden apps. Long-press an app → Hide."));
         }
         for (n, h) in hidden.iter().enumerate() {
             let entry = h.clone();
             list = list.child(
-                div().id(("hidden", n)).min_h(px(56.0)).px_4().flex().items_center().gap_3()
+                div().id(("hidden", n)).min_h(px(48.0)).px_4().flex().items_center().gap_3()
                     .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(label_of(h)))
                     .child(
                         div().id(("unhide", n)).px_3().py_2().rounded(px(16.0)).bg(c(popup::muted(&t))).text_color(c(t.text())).child("Unhide")
@@ -1604,9 +1604,9 @@ impl LauncherView {
             .flex()
             .flex_col()
             .child(
-                div().h(px(56.0)).px_2().flex().items_center().gap_2().flex_none()
+                div().h(px(48.0)).px_2().flex().items_center().gap_2().flex_none()
                     .child(
-                        div().id("settings-back").size(px(48.0)).flex().items_center().justify_center().text_size(px(22.0)).text_color(c(t.text())).child("←")
+                        div().id("settings-back").size(px(48.0)).flex().items_center().justify_center().text_size(px(24.0)).text_color(c(t.text())).child("←")
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 v.settings_open = false;
                                 cx.notify();
@@ -1650,7 +1650,7 @@ impl LauncherView {
                         .flex_col()
                         .gap_3()
                         .child(div().text_size(px(18.0)).text_color(c(t.text())).child(format!("Unpin {n} app{}?", if n == 1 { "" } else { "s" })))
-                        .child(div().text_sm().text_color(c(t.text_dim())).child(format!("They stay in the drawer. {}", names.join(", "))))
+                        .child(div().text_size(px(12.0)).text_color(c(t.text_dim())).child(format!("They stay in the drawer. {}", names.join(", "))))
                         .child(
                             div().flex().justify_end().gap_2()
                                 .child(div().id("cols-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
@@ -1760,7 +1760,7 @@ impl LauncherView {
                 let on = cur as usize == n;
                 div()
                     .id(("shape", n))
-                    .w(px(88.0))
+                    .w(px(96.0))
                     .py_2()
                     .flex()
                     .flex_col()
@@ -1769,7 +1769,7 @@ impl LauncherView {
                     .rounded(px(12.0))
                     .when(on, |d| d.bg(c(popup::muted(t))))
                     .child(swatch)
-                    .child(div().text_xs().text_color(c(t.text())).child(*name))
+                    .child(div().text_size(px(10.0)).text_color(c(t.text())).child(*name))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.apply_icon_shape(n as u8, cx);
                         v.shape_picker = false;
@@ -1909,7 +1909,7 @@ impl LauncherView {
     /// The drawer sheet: filter pill, A–Z grid, rail. `p` = open progress.
     fn drawer_view(&mut self, vw: f32, vh: f32, top: f32, bottom: f32, left: f32, right: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
-        const RAIL_W: f32 = 28.0;
+        const RAIL_W: f32 = 32.0;
         let gw = vw - left - right - RAIL_W;
         let cols = lay::clamp_columns(self.layout.columns, gw + 24.0);
         let cell_w = (gw - 12.0) / cols as f32;
@@ -1964,7 +1964,7 @@ impl LauncherView {
                         .flex_col()
                         .items_center()
                         .child(
-                            div().h(px(16.0)).text_xs().font_weight(gpui::FontWeight::BOLD).text_color(c(t.accent()))
+                            div().h(px(16.0)).text_size(px(10.0)).font_weight(gpui::FontWeight::BOLD).text_color(c(t.accent()))
                                 .children(letter.map(|l| l.to_string())),
                         )
                         .child(self.tile(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, cx)),
@@ -2137,13 +2137,13 @@ impl LauncherView {
                             .absolute()
                             .right(px(RAIL_W + 12.0))
                             .top(px(((self.scrub.as_ref().map_or(0.0, |s| s.start_y + s.accum)) - rail_top).max(0.0)))
-                            .size(px(56.0))
-                            .rounded(px(28.0))
+                            .size(px(48.0))
+                            .rounded(px(24.0))
                             .bg(c(t.accent()))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(28.0))
+                            .text_size(px(24.0))
                             .text_color(c(t.bg()))
                             .child(l.to_string())
                     })),
@@ -2175,7 +2175,7 @@ impl LauncherView {
         let (id, p) = self.preview.as_ref()?;
         let t = self.themes.active();
         let &i = self.by_id.get(id)?;
-        let size = 56.0;
+        let size = 48.0;
         let icon = match self.icons.get(id) {
             Some((_, image)) => img(image.clone()).size(px(size)).into_any_element(),
             None => tang_ui::letter_tile(t, size, &self.apps[i].label).into_any_element(),
@@ -2184,7 +2184,7 @@ impl LauncherView {
             tang_ui::card(t)
                 .absolute()
                 .left(p.x - px(80.0))
-                .top(p.y - px(150.0))
+                .top(p.y - px(144.0))
                 .w(px(160.0))
                 .p_3()
                 .flex()
@@ -2192,7 +2192,7 @@ impl LauncherView {
                 .items_center()
                 .gap_2()
                 .child(icon)
-                .child(div().text_sm().text_color(c(t.text())).child(self.apps[i].label.clone()))
+                .child(div().text_size(px(12.0)).text_color(c(t.text())).child(self.apps[i].label.clone()))
                 .into_any_element(),
         )
     }
@@ -2242,7 +2242,7 @@ impl LauncherView {
             Item::Shortcut(sc) => &sc.app,
             Item::Folder(_) => return None,
         };
-        let size = lay::grid_icon(self.geo.cell_w.max(48.0)) * 1.1;
+        let size = lay::snap_size(lay::grid_icon(self.geo.cell_w.max(48.0)) * 1.2);
         let el = match self.icons.get(id) {
             Some((_, image)) => img(image.clone()).size(px(size)).into_any_element(),
             None => {
@@ -2919,9 +2919,9 @@ impl LauncherView {
 /// layer in the text colour over three hard 3 px steps (surface, accent,
 /// deep accent), all from the wallpaper theme.
 fn wordmark(t: &launcher_theme::Theme) -> AnyElement {
-    const SIZE: f32 = 84.0;
+    const SIZE: f32 = 80.0;
     let deep = launcher_theme::Rgb(mix(t.accent().0, t.text().0, 0.45));
-    let layers = [(9.0, deep), (6.0, t.accent()), (3.0, t.surface()), (0.0, t.text())];
+    let layers = [(12.0, deep), (8.0, t.accent()), (4.0, t.surface()), (0.0, t.text())];
     let mut stack = div().relative().h(px(WORDMARK_H)).w_full();
     for (off, col) in layers {
         stack = stack.child(
@@ -3016,7 +3016,7 @@ impl Render for LauncherView {
         let (x, t0, b0) = self.rail;
         let mid = self.scrub.as_ref().map_or((t0 + b0) / 2.0, |s| s.start_y + s.accum);
         let band = ((mid - 100.0).max(t0), (mid + 100.0).min(b0));
-        let r = if rail_wanted { [(x * scale) as i32, (band.0 * scale) as i32, ((x + 28.0) * scale) as i32 + 4, (band.1 * scale) as i32] } else { [0; 4] };
+        let r = if rail_wanted { [(x * scale) as i32, (band.0 * scale) as i32, ((x + 32.0) * scale) as i32 + 4, (band.1 * scale) as i32] } else { [0; 4] };
         if rail_wanted != self.rail_excluded || (rail_wanted && r != self.rail_rect) {
             self.rail_excluded = rail_wanted;
             self.rail_rect = r;
