@@ -3341,6 +3341,9 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
                 .occlude()
+                // Home dims behind the menu (bg at ~55 %, Phase 6 design); the
+                // long-pressed widget is redrawn above it.
+                .bg(ca(t.bg(), 0x8c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.widget_menu = None;
                     cx.notify();
