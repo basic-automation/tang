@@ -145,6 +145,43 @@ impl WorkspaceLayout {
         self.pages.iter().position(Page::is_grid)
     }
 
+    /// Next grid page index from `from` in direction `dir` (±1), skipping
+    /// other kinds. None at the end.
+    pub fn next_grid(&self, from: usize, dir: i32) -> Option<usize> {
+        let mut i = from as i32 + dir;
+        while i >= 0 && (i as usize) < self.pages.len() {
+            if self.pages[i as usize].is_grid() {
+                return Some(i as usize);
+            }
+            i += dir;
+        }
+        None
+    }
+
+    /// Append an empty grid page after `after`; returns its index.
+    pub fn insert_grid_after(&mut self, after: usize) -> usize {
+        let id = self.new_page_id("grid");
+        let at = (after + 1).min(self.pages.len());
+        self.pages.insert(at, Page::grid(&id));
+        if self.home_page as usize >= at {
+            self.home_page += 1;
+        }
+        at
+    }
+
+    /// Drop empty grid pages that aren't the home page (after a drag that
+    /// opened a new page but left nothing on it). `keep` survives regardless.
+    /// Returns how `keep`'s index shifted (new index).
+    pub fn prune_empty_grids(&mut self, keep: usize, has_widgets: impl Fn(&str) -> bool) -> usize {
+        let home_id = self.pages.get(self.home_page as usize).map(|p| p.id.clone());
+        let keep_id = self.pages.get(keep).map(|p| p.id.clone());
+        self.pages.retain(|p| !(p.is_grid() && p.cells.is_empty() && Some(&p.id) != home_id.as_ref() && Some(&p.id) != keep_id.as_ref() && !has_widgets(&p.id)));
+        if let Some(h) = home_id.and_then(|h| self.pages.iter().position(|p| p.id == h)) {
+            self.home_page = h as u32;
+        }
+        keep_id.and_then(|k| self.pages.iter().position(|p| p.id == k)).unwrap_or(0)
+    }
+
     /// A fresh page id with this prefix ("grid-3").
     pub fn new_page_id(&self, prefix: &str) -> String {
         (1..).map(|n| format!("{prefix}-{n}")).find(|id| !self.pages.iter().any(|p| &p.id == id)).unwrap()
@@ -1170,6 +1207,23 @@ mod tests {
         l.unpin(&b);
         assert!(!l.on_home(&b));
         assert!(!l.pin_home(&b, 0, 0));
+    }
+
+    #[test]
+    fn flip_skips_non_grid_and_new_pages_prune() {
+        let mut w = WorkspaceLayout::new("w", "W", 0); // [feed-1, grid-1], home = 1
+        assert_eq!(w.next_grid(1, -1), None);
+        let g2 = w.insert_grid_after(1);
+        assert_eq!((g2, w.pages[2].id.as_str()), (2, "grid-2"));
+        w.pages.insert(2, Page { id: "rec-1".into(), kind: PAGE_RECORDINGS.into(), cells: vec![] });
+        assert_eq!(w.next_grid(1, 1), Some(3));
+        assert_eq!(w.next_grid(3, -1), Some(1));
+        // grid-2 empty, not home: pruned unless kept.
+        assert_eq!(w.prune_empty_grids(3, |_| false), 3);
+        assert_eq!(w.pages.len(), 4);
+        assert_eq!(w.prune_empty_grids(1, |_| false), 1);
+        assert_eq!(w.pages.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["feed-1", "grid-1", "rec-1"]);
+        assert_eq!(w.home_page, 1);
     }
 
     #[test]

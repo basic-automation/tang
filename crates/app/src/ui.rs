@@ -293,6 +293,10 @@ struct LauncherView {
     /// "Add to Home screen" request waiting on the confirm sheet.
     pin_request: Option<launcher_android_bridge::events::PinRequest>,
     widget_edit: Option<WidgetEdit>,
+    /// Grid page the lifted icon came from (a cross-page drop removes it there).
+    drag_from_page: Option<usize>,
+    /// Lifted icon held at a screen edge: direction (−1 / +1) and since when.
+    edge_hold: Option<(i32, Instant)>,
     /// Notification dots: (user serial, package) → summary.
     notifs: HashMap<(u64, String), launcher_android_bridge::events::AppNotifs>,
     /// Keyboard input goes to the wordmark text.
@@ -465,6 +469,8 @@ impl LauncherView {
             pending_widget: None,
             pin_request: None,
             widget_edit: None,
+            drag_from_page: None,
+            edge_hold: None,
             notifs: HashMap::new(),
             editing_wordmark: false,
             safe_mode,
@@ -629,6 +635,8 @@ impl LauncherView {
                 let fx = shell.on_home(self.layout.default_workspace(), self.config.search_on_home);
                 self.menu = None;
                 self.drag = None;
+                // HOME lands on the workspace's home page (Phase 5 animates it).
+                self.layout.current_page = None;
                 self.home_menu = None;
                 self.widget_menu = None;
                 self.widget_edit = None;
@@ -1472,9 +1480,17 @@ impl LauncherView {
             }))
             .child(div().flex_1())
             .child(grid)
-            .when(self.layout.home.swipe_drawer && self.drag.is_none(), |d| {
-                // Swipe-up hint just above the top dock row.
-                d.child(div().h(px(12.0)).flex().justify_center().child(chevron(ca(t.text(), 0x8c), true)))
+            .map(|d| {
+                // Page dots replace the swipe-up hint once there are several
+                // pages (shown while dragging too, so an edge flip is visible).
+                if self.layout.workspaces.get(ws).is_some_and(|w| w.pages.len() > 1) {
+                    d.child(self.page_dots(&t, cx))
+                } else if self.layout.home.swipe_drawer && self.drag.is_none() {
+                    // Swipe-up hint just above the top dock row.
+                    d.child(div().h(px(12.0)).flex().justify_center().child(chevron(ca(t.text(), 0x8c), true)))
+                } else {
+                    d
+                }
             })
             .child(dock_el)
             .into_any_element()
@@ -2121,6 +2137,8 @@ impl LauncherView {
             // Past the slop: the popup closes and the icon lifts.
             d.lifted = true;
             let (lift_item, lift_from) = (d.item.clone(), d.from.clone());
+            let ws = self.layout.default_workspace();
+            self.drag_from_page = if matches!(lift_from, lay::Source::Home(_)) { self.layout.grid_index(ws) } else { None };
             self.menu = None;
             if self.drawer.pos > 0.0 || self.drawer.target > 0.0 {
                 // Dragged out of the drawer: drop onto home.
@@ -2135,7 +2153,75 @@ impl LauncherView {
             self.buzz(actions::Haptic::LongPress);
             self.drop_targets = self.targets_for(&lift_item, &lift_from);
         }
+        // Held at a screen edge → flip to the neighbouring grid page (render ticks it).
+        let x: f32 = p.x.into();
+        let vw = self.geo.x0 * 2.0 + self.geo.cell_w * self.geo.cols as f32;
+        let dir = if x < 24.0 { -1 } else if x > vw - 24.0 { 1 } else { 0 };
+        match (dir, self.edge_hold) {
+            (0, _) => self.edge_hold = None,
+            (d, Some((h, _))) if h == d => {}
+            (d, _) => self.edge_hold = Some((d, Instant::now())),
+        }
         true
+    }
+
+    /// Page dots 20 dp above the dock: a dot per grid page (the home page
+    /// ringed), a bar for Feed, a ring for Recordings; the shown page is
+    /// accent and larger. Tapping a grid page's dot shows it.
+    fn page_dots(&self, t: &launcher_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let ws = self.layout.default_workspace();
+        let Some(w) = self.layout.workspaces.get(ws) else { return div().into_any_element() };
+        let cur = self.layout.grid_index(ws);
+        let home = w.home_page as usize;
+        let dots: Vec<AnyElement> = w
+            .pages
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let on = Some(i) == cur;
+                let col = if on { c(t.accent()) } else { ca(t.text(), 0x99) };
+                let mark = match p.kind.as_str() {
+                    lay::PAGE_FEED => div().w(px(10.0)).h(px(4.0)).rounded(px(2.0)).bg(col),
+                    lay::PAGE_RECORDINGS => div().size(px(8.0)).rounded(px(4.0)).border_2().border_color(col),
+                    _ if i == home => div().size(px(if on { 10.0 } else { 8.0 })).rounded(px(5.0)).bg(col).border_2().border_color(ca(t.text(), 0xcc)),
+                    _ => div().size(px(if on { 8.0 } else { 6.0 })).rounded(px(4.0)).bg(col),
+                };
+                let grid = p.is_grid();
+                div()
+                    .id(("page-dot", i))
+                    .size(px(20.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(mark)
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        if grid {
+                            v.layout.current_page = Some(i);
+                            v.buzz(actions::Haptic::ClockTick);
+                            cx.notify();
+                        }
+                        // Feed / Recordings pages open through the pager (Phase 5).
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        div().h(px(12.0)).flex().justify_center().items_center().gap_1().children(dots).into_any_element()
+    }
+
+    /// Flip the shown grid page while dragging; past the last page a new
+    /// empty one opens (Pixel), and an unused new page goes away on drop.
+    fn flip_page(&mut self, dir: i32) {
+        let ws = self.layout.default_workspace();
+        let Some(cur) = self.layout.grid_index(ws) else { return };
+        let next = match self.layout.workspaces[ws].next_grid(cur, dir) {
+            Some(n) => Some(n),
+            None if dir > 0 && !self.layout.cells(ws).is_empty() => Some(self.layout.workspaces[ws].insert_grid_after(cur)),
+            None => None,
+        };
+        if let Some(n) = next {
+            self.layout.current_page = Some(n);
+            self.buzz(actions::Haptic::ClockTick);
+        }
     }
 
     fn targets_for(&self, item: &Item, from: &lay::Source) -> Vec<DropTarget> {
@@ -2212,11 +2298,24 @@ impl LauncherView {
 
     fn drag_end(&mut self, p: Option<gpui::Point<gpui::Pixels>>, cx: &mut Context<Self>) {
         let Some(d) = self.drag.take() else { return };
+        self.edge_hold = None;
+        let src_page = self.drag_from_page.take();
         let Some(p) = p.filter(|_| d.lifted) else { return };
+        // Lifted on one grid page, dropped on another (edge flip).
+        let ws0 = self.layout.default_workspace();
+        let cross = matches!(d.from, lay::Source::Home(_)) && src_page.is_some() && src_page != self.layout.grid_index(ws0);
+        let remove_at_source = |v: &mut Self| {
+            if let (Some(sp), lay::Source::Home(pos)) = (src_page, &d.from) {
+                if let Some(page) = v.layout.workspaces.get_mut(ws0).and_then(|w| w.pages.get_mut(sp)) {
+                    page.cells.retain(|c| !(c.pos() == *pos && c.item == d.item));
+                }
+            }
+        };
         let vw = self.geo.x0 * 2.0 + self.geo.cell_w * self.geo.cols as f32;
         if let Some(k) = self.bar_target_at(p, vw) {
             let ws = self.layout.default_workspace();
             match k {
+                DropTarget::Remove if cross => remove_at_source(self),
                 DropTarget::Remove => {
                     match &d.from {
                         lay::Source::Home(pos) => self.layout.cells_mut(ws).retain(|c| c.pos() != *pos),
@@ -2245,9 +2344,10 @@ impl LauncherView {
         }
         self.drop_targets.clear();
         let (cols, rows) = (self.geo.cols.max(1), self.geo.rows);
-        let mut from = d.from.clone();
+        // Cross-page: drop as a new item here; it leaves its source page on Confirm.
+        let mut from = if cross { lay::Source::External } else { d.from.clone() };
         // From search: an app already on home moves rather than duplicates.
-        if from == lay::Source::External {
+        if from == lay::Source::External && !cross {
             let ws = self.layout.default_workspace();
             if let Some(c) = self.layout.cells(ws).iter().find(|c| c.item == d.item) {
                 from = lay::Source::Home(c.pos());
@@ -2310,6 +2410,16 @@ impl LauncherView {
         match fb {
             lay::Feedback::Confirm => {
                 self.buzz(actions::Haptic::Confirm);
+                if cross {
+                    remove_at_source(self);
+                }
+                // A page the drag opened but didn't use goes away again.
+                let ws = self.layout.default_workspace();
+                if let Some(cur) = self.layout.grid_index(ws) {
+                    let widgets = self.layout.widgets.clone();
+                    let k = self.layout.workspaces[ws].prune_empty_grids(cur, |id| widgets.iter().any(|w| w.page == id));
+                    self.layout.current_page = Some(k);
+                }
                 self.save_layout(cx);
                 if let Some(a) = dropped {
                     self.icon_moments.entry(a).or_default().settle = Some(Instant::now());
@@ -2317,6 +2427,12 @@ impl LauncherView {
             }
             lay::Feedback::Reject => {
                 self.buzz(actions::Haptic::Reject);
+                let ws = self.layout.default_workspace();
+                if let Some(cur) = self.layout.grid_index(ws) {
+                    let widgets = self.layout.widgets.clone();
+                    let k = self.layout.workspaces[ws].prune_empty_grids(cur, |id| widgets.iter().any(|w| w.page == id));
+                    self.layout.current_page = Some(k);
+                }
                 if let Some(a) = dropped {
                     self.icon_moments.entry(a).or_default().reject = Some(Instant::now());
                 }
@@ -4518,6 +4634,13 @@ impl Render for LauncherView {
         if !(self.query.is_empty() && (!self.keyboard || self.editing_wordmark)) || self.safe_mode {
             // Home isn't drawn this frame: hide the widget Views.
             self.sync_widgets(scale, false);
+        }
+        if let (Some((dir, since)), true) = (self.edge_hold, self.drag.as_ref().is_some_and(|d| d.lifted)) {
+            if since.elapsed() >= Duration::from_millis(400) {
+                self.flip_page(dir);
+                self.edge_hold = Some((dir, Instant::now()));
+            }
+            window.request_animation_frame();
         }
         if let Some(ed) = &self.widget_edit {
             if ed.cand.is_some() {
