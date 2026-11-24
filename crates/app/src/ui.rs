@@ -43,15 +43,6 @@ fn name_el(fits: bool, color: gpui::Rgba) -> gpui::Div {
     div().whitespace_nowrap().text_color(color).map(|d| if fits { d.flex_none() } else { d.min_w_0().overflow_hidden().text_ellipsis() })
 }
 
-/// Results card inner corner radius (RADIUS_CARD less the border).
-const RESULTS_INNER_RADIUS: f32 = 18.0;
-/// Thumb track keeps this far from the card's top and bottom (clear of the curves).
-const RESULTS_CORNER_CLEAR: f32 = 20.0;
-/// Gap between a result row's children (gap_3).
-const ROW_GAP: f32 = 12.0;
-/// A match reason narrower than this is dropped rather than squeezed.
-const REASON_MIN: f32 = 40.0;
-
 /// Advance width of `text` at `size`, shaped by GPUI's text system in the
 /// window's font (not a character count).
 fn text_w(window: &mut Window, text: &str, size: gpui::Rems) -> f32 {
@@ -69,18 +60,6 @@ fn tag_w(window: &mut Window, text: &str) -> f32 {
     text_w(window, text, tang_ui::rem(10.0)) + 16.0 + 2.0
 }
 
-/// What a result row keeps when `avail` (content width after icon and
-/// right-edge glyph) is tight: (show the reason, tags kept from the front).
-/// The reason drops first; then tags drop whole, last first; the name
-/// ellipsizes only once both are gone. `reason_min` is the narrowest the
-/// reason may be squeezed to before it is dropped.
-fn fit_row(avail: f32, name: f32, tags: &[f32], reason: f32, reason_min: f32) -> (bool, usize) {
-    let with = |n: usize| name + tags[..n].iter().map(|w| w + ROW_GAP).sum::<f32>();
-    let all = with(tags.len());
-    let reason_fits = reason > 0.0 && avail - all - ROW_GAP >= reason.min(reason_min);
-    let kept = (0..=tags.len()).rev().find(|&n| with(n) <= avail).unwrap_or(0);
-    (reason_fits, kept)
-}
 /// Icons are rasterised once at the largest size any surface draws (home grid).
 const ICON_MAX: f32 = 48.0;
 fn launch_from(v: &mut LauncherView, id: &AppId, p: gpui::Point<gpui::Pixels>, cx: &mut Context<LauncherView>) {
@@ -5555,11 +5534,13 @@ impl LauncherView {
             .map(|k| format!("· {}", k.text))
             // Apps inside a folder say so when nothing else explains the hit.
             .or_else(|| hit.reason.is_none().then(|| self.layout.folder_of(&app.id)).flatten().map(|f| format!("· in {}", f.name)));
-        let avail = row_w - if pressed { 8.0 } else { 0.0 } - 24.0 - ICON - ROW_GAP - if app.offline() { 16.0 + ROW_GAP } else { 0.0 };
+        let avail = tang_ui::results::name_room(row_w, ICON, app.offline());
         let name_w = text_w(window, &app.label, tang_ui::rem(16.0));
         let tag_ws: Vec<f32> = tags.iter().map(|s| tag_w(window, s)).collect();
         let reason_w = reason.as_deref().map_or(0.0, |r| text_w(window, r, tang_ui::rem(12.0)));
-        let (show_reason, kept) = fit_row(avail, name_w, &tag_ws, reason_w, REASON_MIN);
+        // Reason drops whole first, then tags (rightmost first), then the name ellipsizes.
+        let fit = tang_ui::results::fit(avail, name_w, 0.0, &tag_ws, reason_w);
+        let (show_reason, kept) = (fit.reason, fit.tags);
         let label: SharedString = app.label.clone().into();
         let highlights = label
             .char_indices()
@@ -5629,12 +5610,13 @@ impl LauncherView {
             .gap_3()
             .text_size(tang_ui::rem(16.0))
             .child(icon)
-            .child(name_el(name_w <= avail, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            .child(name_el(fit.name_whole, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .when(app.paused, |d| d.opacity(0.5))
             // Tags (work / private / paused / needs Play) drop whole, never clipped.
             .children(tags.into_iter().take(kept).map(|s| tang_ui::tag(t, s).flex_none()))
             .children(reason.filter(|_| show_reason).map(|r| {
-                div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(r)
+                // Shown only when it fits whole: never ellipsized.
+                div().flex_none().whitespace_nowrap().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(r)
             }))
             // No Network: wifi-off at the right edge; its space is kept, the reason shrinks first.
             .children(app.offline().then(|| div().flex_none().ml_auto().size(px(16.0)).child(popup::glyph_at(popup::Glyph::WifiOff, c(t.text_dim()), 16.0))))
@@ -5718,10 +5700,11 @@ impl LauncherView {
         let label: SharedString = action.title().into();
         // The breadcrumb is the secondary text: it drops before the title ellipsizes.
         let crumb = (action == ProfileAction::EndSession).then_some("Users ›");
-        let avail = row_w - 24.0 - ICON - ROW_GAP;
+        let avail = tang_ui::results::name_room(row_w, ICON, false);
         let name_w = text_w(window, &label, tang_ui::rem(16.0));
         let crumb_w = crumb.map_or(0.0, |s| text_w(window, s, tang_ui::rem(12.0)));
-        let (show_crumb, _) = fit_row(avail, name_w, &[], crumb_w, crumb_w);
+        let fit = tang_ui::results::fit(avail, name_w, crumb_w, &[], 0.0);
+        let show_crumb = fit.lead;
         let highlights = label
             .char_indices()
             .enumerate()
@@ -5752,7 +5735,7 @@ impl LauncherView {
             .text_size(tang_ui::rem(16.0))
             .child(tile)
             .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(s)))
-            .child(name_el(name_w <= avail, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            .child(name_el(fit.name_whole, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let key = key.clone();
                 move |v, e: &MouseDownEvent, _w, _cx| v.press = Some((launcher_core::AppId(key.clone()), Instant::now(), e.position.y.into()))
@@ -5775,13 +5758,15 @@ impl LauncherView {
         let cat = settings_catalog();
         let e = &cat.entries[hit.index];
         let label: SharedString = e.title.clone().into();
-        // Breadcrumb drops first, then the GrapheneOS tag whole, then the title ellipsizes.
+        // Layout [gear][Parent ›][title][tag]: the tag drops whole first, then
+        // the leading breadcrumb whole, then the title ellipsizes.
         let crumb = cat.parent_label(e).map(|p| format!("{p} ›"));
-        let avail = row_w - 24.0 - ICON - ROW_GAP;
+        let avail = tang_ui::results::name_room(row_w, ICON, false);
         let name_w = text_w(window, &label, tang_ui::rem(16.0));
         let tag_ws: Vec<f32> = if e.grapheneos { vec![tag_w(window, "GrapheneOS")] } else { vec![] };
         let crumb_w = crumb.as_deref().map_or(0.0, |s| text_w(window, s, tang_ui::rem(12.0)));
-        let (show_crumb, kept) = fit_row(avail, name_w, &tag_ws, crumb_w, crumb_w);
+        let fit = tang_ui::results::fit(avail, name_w, crumb_w, &tag_ws, 0.0);
+        let (show_crumb, kept) = (fit.lead, fit.tags);
         let highlights = label
             .char_indices()
             .enumerate()
@@ -5811,7 +5796,7 @@ impl LauncherView {
             .text_size(tang_ui::rem(16.0))
             .child(tile)
             .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(s)))
-            .child(name_el(name_w <= avail, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            .child(name_el(fit.name_whole, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .children((kept > 0).then(|| tang_ui::tag(t, "GrapheneOS").flex_none()))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let key = format!("setting:{id}");
@@ -6582,23 +6567,24 @@ impl Render for LauncherView {
         // Scroll state from the last layout: top fade when rows sit above,
         // and a thumb inset from the right edge, clear of the corner curves.
         let (off, max, view_h) = (-f32::from(self.scroll.offset().y), f32::from(self.scroll.max_offset().y), f32::from(self.scroll.bounds().size.height));
-        let rows_above = max > 0.5 && off > 0.5;
-        let thumb = (max > 0.5 && view_h > 0.0).then(|| {
-            let track = (view_h - 2.0 * RESULTS_CORNER_CLEAR).max(0.0);
-            let h = (track * view_h / (view_h + max)).max(16.0).min(track);
-            let y = RESULTS_CORNER_CLEAR + (track - h) * (off / max).clamp(0.0, 1.0);
-            div().absolute().top(px(y)).right(px(6.0)).w(px(4.0)).h(px(h)).rounded(px(2.0)).bg(ca(t.text_dim(), 0xb3))
+        let thumb = tang_ui::results::thumb(view_h, max, off).map(|(y, h)| {
+            use tang_ui::results::metrics::*;
+            div().absolute().top(px(y)).right(px(THUMB_RIGHT)).w(px(THUMB_W)).h(px(h)).rounded_full().bg(ca(t.text_dim(), THUMB_ALPHA))
         });
-        let fade = rows_above.then(|| {
+        // Top fade: six 6 dp surface bands; toggles at once at offset 0.
+        let fade = tang_ui::results::fade_visible(max, off).then(|| {
+            use tang_ui::results::metrics::*;
             let s = t.surface();
             div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(px(20.0))
-                .rounded_t(px(RESULTS_INNER_RADIUS))
-                .bg(gpui::linear_gradient(180.0, gpui::linear_color_stop(ca(s, tang_ui::tokens::CARD_ALPHA), 0.0), gpui::linear_color_stop(ca(s, 0), 1.0)))
+                .rounded_t(px(INNER_RADIUS))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .children(FADE_ALPHAS.iter().map(move |&a| div().h(px(FADE_BAND)).bg(ca(s, a))))
         });
         let results = div()
             .id("results")
@@ -6936,25 +6922,3 @@ fn drag_dots(color: gpui::Rgba) -> impl IntoElement {
     }))
 }
 
-#[cfg(test)]
-mod fit_row_tests {
-    use super::{fit_row, ROW_GAP};
-
-    #[test]
-    fn everything_fits() {
-        assert_eq!(fit_row(300.0, 100.0, &[40.0, 40.0], 60.0, 40.0), (true, 2));
-    }
-
-    #[test]
-    fn reason_drops_before_tags() {
-        // name + 2 tags fit (100 + 52 + 52 = 204), reason would get < 40.
-        assert_eq!(fit_row(204.0 + ROW_GAP + 30.0, 100.0, &[40.0, 40.0], 60.0, 40.0), (false, 2));
-    }
-
-    #[test]
-    fn tags_drop_whole_last_first_then_name() {
-        assert_eq!(fit_row(160.0, 100.0, &[40.0, 40.0], 60.0, 40.0), (false, 1));
-        assert_eq!(fit_row(120.0, 100.0, &[40.0, 40.0], 0.0, 40.0), (false, 0));
-        assert_eq!(fit_row(50.0, 100.0, &[40.0], 60.0, 40.0), (false, 0));
-    }
-}

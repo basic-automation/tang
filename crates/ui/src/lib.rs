@@ -12,6 +12,7 @@ pub mod icon;
 pub mod menu;
 pub mod pill;
 pub mod rec_row;
+pub mod results;
 pub use rec_row::{rec_glyph, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRowData, RecRowState};
 pub use glyph::{glyph, glyph_at, glyph_moment, Glyph};
 pub use icon::{animated_icon, animated_icon_ex, letter_face, stagger, IconMotion};
