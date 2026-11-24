@@ -12,6 +12,7 @@ import android.content.SharedPreferences;
 import android.content.UriPermission;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.database.ContentObserver;
 import android.database.Cursor;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
@@ -77,6 +78,42 @@ final class Recordings {
         HandlerThread t = new HandlerThread("launcher-recordings");
         t.start();
         worker = new Handler(t.getLooper());
+        watch();
+    }
+
+    // ── outside changes ─────────────────────────────────────────────────────
+
+    private static final long DEBOUNCE_MS = 750;
+    private static final Runnable relist = () -> event(EV_LIST);
+    private static ContentObserver observer;
+    private static Uri watchedTree;
+
+    /**
+     * Relist (debounced) when MediaStore audio or the granted folder changes
+     * outside Tang (a new call recording, a delete in Files). Registering
+     * needs no permission and reads nothing.
+     */
+    static synchronized void watch() {
+        if (ctx == null) return;
+        ContentResolver cr = ctx.getContentResolver();
+        if (observer == null) {
+            observer = new ContentObserver(worker) {
+                @Override public void onChange(boolean self, Uri uri) {
+                    worker.removeCallbacks(relist);
+                    worker.postDelayed(relist, DEBOUNCE_MS);
+                }
+            };
+            try { cr.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer); }
+            catch (Exception e) { Log.w(TAG, "watch audio: " + e); }
+        }
+        Uri t = tree();
+        if (t != null && !t.equals(watchedTree)) {
+            try {
+                Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(t, DocumentsContract.getTreeDocumentId(t));
+                cr.registerContentObserver(kids, true, observer);
+                watchedTree = t;
+            } catch (Exception e) { Log.w(TAG, "watch tree: " + e); }
+        }
     }
 
     private static void event(int kind) {
@@ -161,6 +198,7 @@ final class Recordings {
                 try {
                     ctx.getContentResolver().takePersistableUriPermission(data.getData(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 } catch (Exception e) { Log.w(TAG, "takePersistableUriPermission: " + e); }
+                watch();
             }
             event(EV_LIST);
         } else if (request == REQ_TRASH) {

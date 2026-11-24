@@ -66,10 +66,13 @@ pub fn tabbed_height(action_rows: usize, perm_rows: usize) -> f32 {
 
 /// Read-only state switch: `accent` track with the knob right when on,
 /// `muted` track with a `text_dim` knob left when off.
-pub fn perm_glyph(p: launcher_core::Perm) -> Glyph {
+/// Network / Sensors use the slashed variant only when not granted.
+pub fn perm_glyph(p: launcher_core::Perm, granted: bool) -> Glyph {
     use launcher_core::Perm;
     match p {
+        Perm::Network if granted => Glyph::Wifi,
         Perm::Network => Glyph::WifiOff,
+        Perm::Sensors if granted => Glyph::Sensors,
         Perm::Sensors => Glyph::SensorsOff,
         Perm::Camera => Glyph::Camera,
         Perm::Microphone => Glyph::Mic,
@@ -215,8 +218,12 @@ pub enum Glyph {
     Bolt,
     /// Permissions tab.
     Shield,
+    /// Network permission granted.
+    Wifi,
     /// No Network permission.
     WifiOff,
+    /// Sensors permission granted.
+    Sensors,
     /// Sensors permission (sensors_off).
     SensorsOff,
     Camera,
@@ -368,7 +375,7 @@ pub fn glyph_at(g: Glyph, color: Rgba, size: f32) -> impl gpui::IntoElement {
                     sh.close();
                     paths.push(sh);
                 }
-                Glyph::WifiOff => {
+                Glyph::WifiOff | Glyph::Wifi => {
                     // wifi_off: three arcs, a dot, and a slash.
                     let mut arcs = PathBuilder::stroke(w);
                     arcs.move_to(p(2., 9.));
@@ -382,12 +389,14 @@ pub fn glyph_at(g: Glyph, color: Rgba, size: f32) -> impl gpui::IntoElement {
                     dot.move_to(p(12., 19.6));
                     dot.line_to(p(12., 20.4));
                     paths.push(dot);
-                    let mut slash = PathBuilder::stroke(w);
-                    slash.move_to(p(3., 3.));
-                    slash.line_to(p(21., 21.));
-                    paths.push(slash);
+                    if matches!(g, Glyph::WifiOff) {
+                        let mut slash = PathBuilder::stroke(w);
+                        slash.move_to(p(3., 3.));
+                        slash.line_to(p(21., 21.));
+                        paths.push(slash);
+                    }
                 }
-                Glyph::SensorsOff => {
+                Glyph::SensorsOff | Glyph::Sensors => {
                     let mut a = PathBuilder::stroke(w);
                     ring(&mut a, 12., 12., 2.5);
                     a.move_to(p(7., 7.));
@@ -398,8 +407,10 @@ pub fn glyph_at(g: Glyph, color: Rgba, size: f32) -> impl gpui::IntoElement {
                     a.line_to(p(19., 9.5));
                     a.line_to(p(19., 14.5));
                     a.line_to(p(17., 17.));
-                    a.move_to(p(3., 3.));
-                    a.line_to(p(21., 21.));
+                    if matches!(g, Glyph::SensorsOff) {
+                        a.move_to(p(3., 3.));
+                        a.line_to(p(21., 21.));
+                    }
                     paths.push(a);
                 }
                 Glyph::Camera => {

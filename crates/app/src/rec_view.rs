@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{canvas, div, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ScrollHandle, ScrollWheelEvent, TouchPhase};
+use gpui::{canvas, div, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollHandle, ScrollWheelEvent, TouchPhase};
 use launcher_android_bridge::recordings::{self as br, Access, Event, Permission, Position};
 use launcher_core::recordings::{self as rc, Direction, Filter, Recording, ReviewSet};
 use launcher_theme::Theme;
@@ -78,10 +78,26 @@ pub(super) struct Rec {
     phone_settings: Option<bool>,
     /// Opened from Settings: the final Back returns there.
     from_settings: bool,
-    /// Access screen: true = "Grant this folder only".
-    choose_all_audio: bool,
+    /// Access screen: true = "Grant this folder only" (secondary: the system
+    /// picker refuses Recordings/CallRecordings on GrapheneOS / Android 11+).
+    choose_folder: bool,
     /// Waveform x / width (window px) as last painted.
     wave: Rc<Cell<(f32, f32)>>,
+    /// A finger / pointer is dragging the scrub knob: the poll must not
+    /// move it; the seek happens on release.
+    scrubbing: bool,
+    /// Touch pan on the waveform: (pan start position, accumulated dx).
+    /// Pans report their start as `position`, with momentum events after
+    /// the lift at that same position (`scrub_done` swallows those).
+    scrub_pan: Option<(gpui::Point<gpui::Pixels>, f32)>,
+    scrub_done: Option<gpui::Point<gpui::Pixels>>,
+    /// Expanded card's window y top / bottom as last painted (note editor:
+    /// keep it above the keyboard).
+    card: Rc<Cell<Option<(f32, f32)>>>,
+    /// Review from Storage: (scroll wanted, first selected row's window y).
+    reveal: Rc<Cell<(bool, Option<f32>)>>,
+    /// Main search has probed access once.
+    probed: bool,
 }
 
 /// Local wall-clock epoch seconds (recording times are local, see core).
@@ -271,11 +287,19 @@ impl LauncherView {
     pub(super) fn rec_event(&mut self, code: i32, cx: &mut Context<Self>) {
         match Event::from_code(code) {
             Some(Event::List) => {
+                // Only a newly granted *primary* access leaves the access
+                // screen; an optional toggle (contacts, call log) keeps it open.
+                let had = self.rec.access.any();
+                self.rec.probed = false;
                 self.rec.access = br::access();
-                if self.rec.open && self.rec.page == Page::Access && self.rec.access.any() {
+                if self.rec.open && self.rec.page == Page::Access && !had && self.rec.access.any() {
                     self.rec.page = Page::List;
                 }
-                self.rec_reload(cx);
+                // Outside MediaStore changes also land here (debounced in
+                // Java): relist only when someone looks at the list.
+                if self.rec.open || self.rec.loaded {
+                    self.rec_reload(cx);
+                }
             }
             Some(Event::Playback) => {
                 self.rec.pos = br::position();
@@ -312,6 +336,9 @@ impl LauncherView {
                 .update(cx, |v, cx| {
                     if v.rec.poll_gen != gen || v.rec.playing.is_none() {
                         return false;
+                    }
+                    if v.rec.scrubbing {
+                        return true;
                     }
                     v.rec.pos = br::position();
                     cx.notify();
@@ -390,12 +417,26 @@ impl LauncherView {
         self.rec.swallow = Some(uri.to_string());
     }
 
-    fn rec_seek_x(&mut self, x: f32) {
+    fn rec_scrub_ms(&self, x: f32) -> u64 {
         let (x0, w) = self.rec.wave.get();
-        let dur = self.rec.pos.duration_ms.max(1);
-        let ms = rc::scrub_ms(x - x0, w, dur);
-        br::seek(ms as u32);
-        self.rec.pos.pos_ms = ms;
+        rc::scrub_ms(x - x0, w, self.rec.pos.duration_ms.max(1))
+    }
+
+    /// Drag: the knob follows the finger; nothing is sought yet.
+    fn rec_scrub_move(&mut self, x: f32) {
+        self.rec.scrubbing = true;
+        self.rec.pos.pos_ms = self.rec_scrub_ms(x);
+    }
+
+    /// Release (or a plain tap): seek once to where the knob is.
+    fn rec_scrub_end(&mut self, x: Option<f32>) {
+        if let Some(x) = x {
+            self.rec.pos.pos_ms = self.rec_scrub_ms(x);
+        } else if !self.rec.scrubbing {
+            return;
+        }
+        self.rec.scrubbing = false;
+        br::seek(self.rec.pos.pos_ms as u32);
     }
 
     fn rec_trash(&mut self, uris: Vec<String>) {
@@ -470,7 +511,10 @@ impl LauncherView {
         if q.is_empty() || self.drawer_open() {
             return vec![];
         }
-        if !self.rec.loaded && !self.rec.loading && self.rec.error.is_none() {
+        // Probe access once (not per frame: each probe is a binder call to
+        // UriGrantsManager); later grants arrive as Event::List.
+        if !self.rec.loaded && !self.rec.loading && self.rec.error.is_none() && !self.rec.probed {
+            self.rec.probed = true;
             self.rec.access = br::access();
             self.rec_reload(cx);
         }
@@ -669,6 +713,29 @@ impl LauncherView {
         let sel = rc::select(&self.rec.recs, self.rec.filter, &self.rec.query);
         let groups = rc::group_by_day(&self.rec.recs, &sel, now);
         let selecting = self.rec.select.is_some();
+
+        // Review from Storage: bring the first pre-selected row to the top
+        // once it has been painted (the row's canvas reports its y).
+        if let (true, Some(y)) = self.rec.reveal.get() {
+            self.rec.reveal.set((false, None));
+            let top = f32::from(self.rec.scroll.bounds().top());
+            let mut off = self.rec.scroll.offset();
+            off.y -= px((y - top - 8.0).max(0.0));
+            self.rec.scroll.set_offset(off);
+        }
+
+        // Note editor open: lift the expanded card above the keyboard
+        // (`bottom` already includes the IME inset). One step per paint.
+        if matches!(self.rec.focus, Focus::Note(_)) {
+            if let Some((_, card_bottom)) = self.rec.card.take() {
+                let limit = f32::from(self.rec.scroll.bounds().bottom()) - bottom - 16.0;
+                if card_bottom > limit && limit > 0.0 {
+                    let mut off = self.rec.scroll.offset();
+                    off.y -= px(card_bottom - limit);
+                    self.rec.scroll.set_offset(off);
+                }
+            }
+        }
 
         // Header: normal, or ✕ + "N selected" + size.
         let header = if let Some(s) = &self.rec.select {
@@ -943,7 +1010,7 @@ impl LauncherView {
             move |bounds, _, window, _| {
                 let visible = bounds.intersect(&window.content_mask().bounds);
                 let (entity, uri) = (entity.clone(), lp_uri.clone());
-                window.on_mouse_event(move |e: &LongPressEvent, phase, _window, cx| {
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
                     // Only the 64 dp head starts selecting; presses on the
                     // expanded player (knob, pills) are left alone.
                     let in_head = e.start_position.y < bounds.origin.y + px(64.0);
@@ -951,12 +1018,20 @@ impl LauncherView {
                         return;
                     }
                     if let Some(entity) = entity.upgrade() {
-                        entity.update(cx, |v, cx| {
+                        let took = entity.update(cx, |v, cx| {
                             if v.rec.open && v.rec.page == Page::List && !v.rec.menu {
                                 v.rec_long_press(&uri);
                                 cx.notify();
+                                return true;
                             }
+                            false
                         });
+                        if took {
+                            // The overlay swallows the gesture: home tiles
+                            // underneath must not open their popup.
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
                     }
                 });
             },
@@ -965,9 +1040,26 @@ impl LauncherView {
         .inset_0();
         let mut card = rec_row_card(t, st).relative().child(head);
         if playing {
-            card = card.child(self.rec_player_view(t, r, cx));
+            let cell = self.rec.card.clone();
+            card = card.child(self.rec_player_view(t, r, cx)).child(
+                canvas(|_, _, _| {}, move |b, _, _, _| cell.set(Some((b.origin.y.into(), b.bottom().into())))).absolute().inset_0(),
+            );
         }
-        div().mx(px(16.0)).mb(px(8.0)).relative().child(card).child(lp).into_any_element()
+        let reveal = (st == RecRowState::Selected).then(|| {
+            let cell = self.rec.reveal.clone();
+            canvas(
+                |_, _, _| {},
+                move |b, _, window, _| {
+                    if let (true, None) = cell.get() {
+                        cell.set((true, Some(b.origin.y.into())));
+                        window.refresh();
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+        });
+        div().mx(px(16.0)).mb(px(8.0)).relative().child(card).child(lp).children(reveal).into_any_element()
     }
 
     /// Expanded row: waveform with scrub knob, elapsed / total, action pills.
@@ -1008,29 +1100,76 @@ impl LauncherView {
             },
         )
         .size_full();
+        // Touch drags arrive as scroll-wheel pans. Element scroll listeners
+        // follow hover (the last tap), so match the pan's start position
+        // against the waveform bounds, like the settings sliders.
+        let entity = cx.entity().downgrade();
+        let pan = canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let entity = entity.clone();
+                window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _w, cx| {
+                    if !phase.bubble() || !b.contains(&e.position) {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    cx.stop_propagation();
+                    entity.update(cx, |v, cx| {
+                        let ended = matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                        if v.rec.scrub_done == Some(e.position) {
+                            if ended {
+                                v.rec.scrub_done = None;
+                            }
+                            return;
+                        }
+                        if v.rec.scrub_pan.is_some_and(|(p, _)| p != e.position) {
+                            v.rec.scrub_pan = None;
+                        }
+                        let dx: f32 = e.delta.pixel_delta(px(16.0)).x.into();
+                        let (start, acc) = v.rec.scrub_pan.get_or_insert((e.position, 0.0));
+                        *acc += dx;
+                        let x = f32::from(start.x) + *acc;
+                        if ended {
+                            v.rec.scrub_pan = None;
+                            v.rec.scrub_done = Some(e.position);
+                            v.rec_scrub_end(Some(x));
+                        } else {
+                            v.rec_scrub_move(x);
+                        }
+                        cx.notify();
+                    });
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
         let scrub = div()
             .id("rec-wave")
+            .relative()
             .mx(px(16.0))
             .mt(px(16.0))
             .h(px(32.0))
             .child(wave)
             .on_mouse_down(MouseButton::Left, cx.listener(|v, e: &MouseDownEvent, _w, cx| {
                 cx.stop_propagation();
-                v.rec_seek_x(e.position.x.into());
+                v.rec_scrub_move(e.position.x.into());
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, _w, cx| {
-                if e.pressed_button == Some(MouseButton::Left) {
-                    v.rec_seek_x(e.position.x.into());
+                if e.pressed_button == Some(MouseButton::Left) && v.rec.scrubbing {
+                    v.rec_scrub_move(e.position.x.into());
                     cx.notify();
                 }
             }))
-            // Touch drags arrive as scroll-wheel events: scrub, don't scroll.
-            .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
-                cx.stop_propagation();
-                v.rec_seek_x(e.position.x.into());
+            .on_mouse_up(MouseButton::Left, cx.listener(|v, e: &MouseUpEvent, _w, cx| {
+                v.rec_scrub_end(Some(e.position.x.into()));
                 cx.notify();
-            }));
+            }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|v, _e: &MouseUpEvent, _w, cx| {
+                v.rec_scrub_end(None);
+                cx.notify();
+            }))
+            .child(pan);
         let times = div()
             .mx(px(16.0))
             .mt(px(4.0))
@@ -1051,7 +1190,10 @@ impl LauncherView {
         let note = r.note.clone();
         let actions = div().mx(px(12.0)).mt(px(16.0)).mb(px(16.0)).h(px(32.0)).flex().gap(px(4.0)).children(labels.iter().enumerate().map(|(k, l)| {
             let delete = k == 4;
-            let grow = l.chars().count() as f32 * CHAR_W + 16.0;
+            // The speed chip is sized for its widest label ("1.5×") so
+            // cycling the speed never reflows the row.
+            let chars = if k == 0 { 4 } else { l.chars().count() };
+            let grow = chars as f32 * CHAR_W + 16.0;
             let (uri, mime, name, note) = (uri.clone(), mime.clone(), name.clone(), note.clone());
             div()
                 .id(("rec-act", k))
@@ -1124,10 +1266,12 @@ impl LauncherView {
         self.rec.query.clear();
         self.rec.page = Page::List;
         self.rec.select = Some(idx.iter().map(|&i| self.rec.recs[i].uri.clone()).collect());
+        self.rec.scroll.set_offset(gpui::Point::default());
+        self.rec.reveal.set((!idx.is_empty(), None));
     }
 
     fn rec_access_view(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
-        let all = self.rec.choose_all_audio;
+        let all = !self.rec.choose_folder;
         let a = self.rec.access;
         let option = |id: &'static str, title: &'static str, desc: &'static str, on: bool, granted: bool| {
             div()
@@ -1155,6 +1299,7 @@ impl LauncherView {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap(px(8.0))
@@ -1199,7 +1344,9 @@ impl LauncherView {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .child(
+                    // First run has no list to go back to (render cr_access
+                    // has no chevron); system Back still closes.
+                    .children(a.any().then(|| {
                         div()
                             .id("rec-access-back")
                             .size(px(48.0))
@@ -1211,8 +1358,9 @@ impl LauncherView {
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 v.rec_back();
                                 cx.notify();
-                            })),
-                    )
+                            }))
+                    }))
+                    .children((!a.any()).then(|| div().h(px(24.0))))
                     .child(div().px(px(24.0)).text_size(tang_ui::rem(H2)).font_weight(gpui::FontWeight::BOLD).child("Call recordings"))
                     .child(
                         div()
@@ -1225,23 +1373,29 @@ impl LauncherView {
                     )
                     .child(
                         option(
-                            "rec-opt-folder",
-                            "Grant this folder only",
-                            "Recommended. You pick Recordings/CallRecordings in the system picker; Tang sees nothing else.",
-                            !all,
-                            a.folder,
+                            "rec-opt-all",
+                            "Allow all audio",
+                            "Recommended. Read-only access to audio files (music included); Tang only lists the call recordings folder and never uploads anything.",
+                            all,
+                            a.all_audio,
                         )
                         .on_click(cx.listener(|v, _, _w, cx| {
-                            v.rec.choose_all_audio = false;
+                            v.rec.choose_folder = false;
                             cx.notify();
                         })),
                     )
                     .child(
-                        option("rec-opt-all", "Allow all audio", "Read all audio on the phone (music included). Simpler, broader.", all, a.all_audio)
-                            .on_click(cx.listener(|v, _, _w, cx| {
-                                v.rec.choose_all_audio = true;
-                                cx.notify();
-                            })),
+                        option(
+                            "rec-opt-folder",
+                            "Grant one folder only",
+                            "Least access, where the system allows it. GrapheneOS / Android 11+ refuse Recordings/CallRecordings in the picker (\u{201c}Can't use this folder\u{201d}); this works only for a vendor app's own folder.",
+                            !all,
+                            a.folder,
+                        )
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            v.rec.choose_folder = true;
+                            cx.notify();
+                        })),
                     )
                     .child(div().pt(px(12.0)).child(caps("Optional", t)))
                     .child(toggle_row("rec-t-names", "Show contact names", "Contacts permission · names instead of numbers", names_on).on_click(
@@ -1316,7 +1470,7 @@ impl LauncherView {
         let total = (s.contacts + s.unknown + s.old).max(1) as f32;
         let segs = [("Contacts", s.contacts, c(t.accent())), ("Unknown numbers", s.unknown, c(t.danger())), ("Older than 90 days", s.old, c(t.text_dim()))];
         let bar = div().mx(px(16.0)).mt(px(24.0)).h(px(24.0)).flex().gap(px(4.0)).children(
-            segs.iter().filter(|x| x.1 > 0).map(|&(_, v, col)| div().flex_grow(v as f32 / total).flex_basis(px(0.0)).h_full().rounded(px(6.0)).bg(col)),
+            segs.iter().filter(|x| x.1 > 0).map(|&(_, v, col)| div().flex_grow(v as f32 / total).flex_basis(px(0.0)).min_w(px(8.0)).h_full().rounded(px(6.0)).bg(col)),
         );
         let legend = div().px(px(24.0)).pt(px(12.0)).flex().flex_col().gap(px(8.0)).children(segs.iter().map(|&(n, v, col)| {
             div()
@@ -1407,7 +1561,7 @@ impl LauncherView {
                     .pt(px(8.0))
                     .text_size(tang_ui::rem(DETAILS))
                     .text_color(c(t.text_dim()))
-                    .child("Tang never deletes on its own: every cleanup ends in Android's trash confirmation (recoverable for 30 days). Reminders only appear while Tang is open."),
+                    .child("Tang never deletes on its own: every cleanup ends in Android's trash confirmation (recoverable for 30 days)."),
             );
         if self.rec.phone_settings == Some(true) {
             body = body.child(

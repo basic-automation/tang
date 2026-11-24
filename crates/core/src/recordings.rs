@@ -23,7 +23,7 @@ pub const LONG_MS: u64 = 10 * 60 * 1000;
 /// Review set "older than 90 days".
 pub const OLD_DAYS: i64 = 90;
 /// Review set "short unknown calls": under 30 s and not in contacts.
-pub const SHORT_MS: u64 = 30 * 1000;
+pub const SHORT_MS: u64 = 60 * 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {
@@ -364,7 +364,7 @@ impl ReviewSet {
     pub fn label(self) -> &'static str {
         match self {
             ReviewSet::Old => "Older than 90 days",
-            ReviewSet::ShortUnknown => "Short unknown calls (< 30 s)",
+            ReviewSet::ShortUnknown => "Unknown numbers, under 1 min",
             ReviewSet::Duplicates => "Duplicates (same call, two formats)",
         }
     }

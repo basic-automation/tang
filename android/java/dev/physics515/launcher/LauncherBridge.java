@@ -967,6 +967,26 @@ public final class LauncherBridge {
     }
 
     /** Settings.Global.ANIMATOR_DURATION_SCALE (0 = "Remove animations"). */
+    /**
+     * How the previous process ended, for the crash-loop guard:
+     * 1 crash / native crash / ANR, 0 anything else (force-stop, package
+     * update, low memory, user kill), -1 unknown (pre-R or no record).
+     */
+    public static int lastExitWasCrash() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return -1;
+        try {
+            android.app.ActivityManager am = ctx.getSystemService(android.app.ActivityManager.class);
+            java.util.List<android.app.ApplicationExitInfo> l = am.getHistoricalProcessExitReasons(ctx.getPackageName(), 0, 1);
+            if (l.isEmpty()) return -1;
+            int r = l.get(0).getReason();
+            return r == android.app.ApplicationExitInfo.REASON_CRASH
+                || r == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE
+                || r == android.app.ApplicationExitInfo.REASON_ANR ? 1 : 0;
+        } catch (Throwable e) {
+            return -1;
+        }
+    }
+
     public static float animatorScale() {
         return android.provider.Settings.Global.getFloat(ctx.getContentResolver(),
             android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f);

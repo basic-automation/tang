@@ -369,6 +369,22 @@ pub fn font_scale() -> f32 {
     .unwrap_or(1.0)
 }
 
+/// Whether the previous launcher process crashed (crash, native crash,
+/// ANR). `Some(false)` for force-stop / update / LMK kills; `None` unknown.
+pub fn last_exit_was_crash() -> Option<bool> {
+    call_bridge("lastExitWasCrash", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("lastExitWasCrash"), jni::jni_sig!("()I"), &[])
+            .and_then(|v| v.i())
+            .map_err(|e| e.to_string())
+    })
+    .ok()
+    .and_then(|v| match v {
+        1 => Some(true),
+        0 => Some(false),
+        _ => None,
+    })
+}
+
 pub fn animator_scale() -> f32 {
     call_bridge("animatorScale", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("animatorScale"), jni::jni_sig!("()F"), &[])

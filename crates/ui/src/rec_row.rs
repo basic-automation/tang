@@ -62,7 +62,7 @@ pub enum RecDir {
 #[derive(Debug, Clone)]
 pub struct RecRowData {
     pub title: String,
-    /// A bare number (not in contacts): title in `text_dim`.
+    /// A bare number (not in contacts): title in `accent` (render cr_list).
     pub title_dim: bool,
     pub dir: Option<RecDir>,
     /// "number · time".
@@ -171,8 +171,8 @@ pub fn rec_row_head(t: &Theme, st: RecRowState, d: &RecRowData) -> Div {
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .text_size(crate::rem(NAME))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(c(if d.title_dim { t.text_dim() } else { t.text() }))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(c(if d.title_dim { t.accent() } else { t.text() }))
                         .child(d.title.clone()),
                 )
                 .child(detail),

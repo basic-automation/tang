@@ -352,7 +352,7 @@ impl LauncherView {
         let state = persist::load_state(&paths);
         let layout = persist::load_layout(&paths, &config);
         let mut guard: launcher_core::guard::Guard = launcher_core::config::load(&paths.guard).unwrap_or_default();
-        let safe_mode = guard.on_start(now());
+        let safe_mode = guard.on_start_after(now(), actions::last_exit_was_crash());
         if safe_mode {
             log::error!("tang: crash-loop guard fallback: {} unstable starts", guard.starts.len());
         }
@@ -1068,7 +1068,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let opened = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.preview.is_some() {
+                        if v.menu_open() || v.drag.is_some() || v.preview.is_some() || v.rec.open {
                             return false;
                         }
                         if v.drawer_open() && !matches!(from, lay::Source::External) {
@@ -1158,7 +1158,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || (v.drawer_open() && !matches!(from, lay::Source::External)) {
+                        if v.menu_open() || v.drag.is_some() || v.rec.open || (v.drawer_open() && !matches!(from, lay::Source::External)) {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -1334,7 +1334,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let opened = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -1387,7 +1387,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -3431,7 +3431,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let opened = entity.update(cx, |v, cx| {
-                        if v.menu_open() {
+                        if v.menu_open() || v.rec.open {
                             return false;
                         }
                         v.press = None;
@@ -3469,6 +3469,7 @@ impl LauncherView {
             .child(div().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .when(app.paused, |d| d.opacity(0.5))
             .children(app.work.then(|| tang_ui::tag(t, "work")))
+            .children(app.private.then(|| tang_ui::tag(t, "private")))
             .children(app.paused.then(|| tang_ui::tag(t, "paused")))
             // Depends on Play services, which this profile doesn't have.
             .children(app.play_missing().then(|| tang_ui::tag(t, "needs Play")))
@@ -4013,7 +4014,7 @@ impl LauncherView {
                     .gap_2()
                     .rounded(px(popup::RADIUS - popup::PAD))
                     .active(|d| d.bg(c(popup::muted(t))))
-                    .child(div().flex_none().size(px(popup::PERM_GLYPH)).child(popup::glyph_at(popup::perm_glyph(*perm), c(t.text()), popup::PERM_GLYPH)))
+                    .child(div().flex_none().size(px(popup::PERM_GLYPH)).child(popup::glyph_at(popup::perm_glyph(*perm, grant.is_on()), c(t.text()), popup::PERM_GLYPH)))
                     .child(text)
                     .child(popup::switch(t, grant.is_on()))
                     .child(hit),
