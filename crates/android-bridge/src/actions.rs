@@ -359,6 +359,17 @@ pub fn haptic_kind(k: Haptic) {
 }
 
 /// Animator duration scale (0 = reduce motion).
+/// Corner radius of the system adaptive-icon mask as a fraction of the icon
+/// size (0.5 = circle); 0.5 if the bridge is unavailable.
+pub fn system_icon_corner() -> f32 {
+    call_bridge("systemIconCorner", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("systemIconCorner"), jni::jni_sig!("()F"), &[])
+            .and_then(|v| v.f())
+            .map_err(|e| e.to_string())
+    })
+    .unwrap_or(0.5)
+}
+
 /// System font scale (`Configuration.fontScale`); 1.0 if the bridge is unavailable.
 pub fn font_scale() -> f32 {
     call_bridge("fontScale", |env, cls| {
@@ -441,6 +452,60 @@ pub fn set_icon_shape(shape: u8) {
         env.call_static_method(cls, jni::jni_str!("setIconShape"), jni::jni_sig!("(I)V"), &[JValue::Int(shape as i32)])
             .map(|_| ())
             .map_err(|e| e.to_string())
+    });
+}
+
+pub fn notification_access() -> bool {
+    call_bridge("notificationAccess", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("notificationAccess"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn open_notification_access() {
+    let _ = call_bridge("openNotificationAccess", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("openNotificationAccess"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string())
+    });
+}
+
+pub fn can_pause_app(pkg: &str) -> bool {
+    call_bridge("canPauseApp", |env, cls| {
+        let s = env.new_string(pkg).map_err(|e| e.to_string())?;
+        env.call_static_method(cls, jni::jni_str!("canPauseApp"), jni::jni_sig!("(Ljava/lang/String;)Z"), &[JValue::Object(&s)]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn pause_app(pkg: &str) {
+    let _ = call_bridge("pauseApp", |env, cls| {
+        let s = env.new_string(pkg).map_err(|e| e.to_string())?;
+        env.call_static_method(cls, jni::jni_str!("pauseApp"), jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&s)]).map(|_| ()).map_err(|e| e.to_string())
+    });
+}
+
+pub fn set_allow_rotation(allow: bool) {
+    let _ = call_bridge("setAllowRotation", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("setAllowRotation"), jni::jni_sig!("(Z)V"), &[JValue::Bool(allow)]).map(|_| ()).map_err(|e| e.to_string())
+    });
+}
+
+pub fn pin_accept_shortcut() -> bool {
+    call_bridge("pinAcceptShortcut", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("pinAcceptShortcut"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn pin_accept_widget(id: i32) -> bool {
+    call_bridge("pinAcceptWidget", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("pinAcceptWidget"), jni::jni_sig!("(I)Z"), &[JValue::Int(id)]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn pin_decline() {
+    let _ = call_bridge("pinDecline", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("pinDecline"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string())
     });
 }
 

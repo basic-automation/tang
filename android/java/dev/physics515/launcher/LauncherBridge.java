@@ -755,6 +755,35 @@ public final class LauncherBridge {
         }
     }
 
+    /**
+     * Corner radius of the system adaptive-icon mask as a fraction of the icon
+     * size (0.5 = circle), measured along the diagonal: a rounded corner of
+     * radius R first reaches the diagonal at R·(1 − 1/√2).
+     */
+    public static float systemIconCorner() {
+        try {
+            android.graphics.drawable.AdaptiveIconDrawable ad = new android.graphics.drawable.AdaptiveIconDrawable(
+                new android.graphics.drawable.ColorDrawable(0xff000000), new android.graphics.drawable.ColorDrawable(0));
+            ad.setBounds(0, 0, 400, 400);
+            android.graphics.Path mask = ad.getIconMask();
+            android.graphics.RectF b = new android.graphics.RectF();
+            mask.computeBounds(b, true);
+            android.graphics.Region clip = new android.graphics.Region(0, 0, 400, 400);
+            android.graphics.Region r = new android.graphics.Region();
+            r.setPath(mask, clip);
+            float size = Math.max(1f, b.width());
+            for (int d = 0; d < 200; d++) {
+                if (r.contains((int) (b.left + d), (int) (b.top + d))) {
+                    float frac = (d / (1f - (float) (1 / Math.sqrt(2)))) / size;
+                    return Math.max(0f, Math.min(0.5f, frac));
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "systemIconCorner: " + t);
+        }
+        return 0.5f;
+    }
+
     /** Draw the badged icon into `out` as px*px RGBA (premultiplied). */
     public static boolean iconInto(long serial, String pkg, String cls, int px, ByteBuffer out) {
         try {
@@ -1013,6 +1042,47 @@ public final class LauncherBridge {
             Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel").invoke(sb);
         } catch (Exception e) { Log.w(TAG, "expandNotifications: " + e); }
     }
+
+    /** "Pause app": the app-usage settings for `pkg` (Digital Wellbeing where installed). */
+    static Intent pauseIntent(String pkg) {
+        return new Intent("android.settings.action.APP_USAGE_SETTINGS")
+            .putExtra(Intent.EXTRA_PACKAGE_NAME, pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+    public static boolean canPauseApp(String pkg) {
+        return ctx.getPackageManager().resolveActivity(pauseIntent(pkg), 0) != null;
+    }
+    public static void pauseApp(String pkg) {
+        try { ctx.startActivity(pauseIntent(pkg)); } catch (Exception e) { Log.w(TAG, "pauseApp " + pkg + ": " + e); }
+    }
+
+    public static void setAllowRotation(boolean allow) { LauncherActivity.setAllowRotation(allow); }
+
+    // ── notification dots (NotifListener) ──
+    static native void nativeNotifications(String lines);
+    public static boolean notificationAccess() { return NotifListener.enabled(ctx); }
+    public static void openNotificationAccess() {
+        try {
+            ctx.startActivity(new Intent("android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS")
+                .putExtra("android.provider.extra.NOTIFICATION_LISTENER_COMPONENT_NAME",
+                    new ComponentName(ctx, NotifListener.class).flattenToString())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            try { ctx.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+            catch (Exception ignored) {}
+        }
+    }
+
+    // ── pin requests (PinActivity) ──
+    /** kind 0 = shortcut (key = shortcut id), 1 = widget (key = provider). */
+    static native void nativePinRequested(int kind, String pkg, String key, String label, long serial);
+    public static boolean pinAcceptShortcut() { return PinActivity.acceptShortcut(); }
+    public static boolean pinAcceptWidget(int id) { return PinActivity.acceptWidget(id); }
+    public static void pinDecline() { PinActivity.decline(); }
+    public static boolean widgetPreview(String provider, long serial, int w, int h, java.nio.ByteBuffer out) {
+        return WidgetHost.previewInto(ctx, provider, serial, w, h, out);
+    }
+    public static int widgetAllocate() { return WidgetHost.allocate(); }
+    public static void widgetFree(int id) { WidgetHost.free(id); }
 
     // ── app widgets (WidgetHost) ──
     static native void nativeWidgetReady(int id, boolean ok);

@@ -213,6 +213,15 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         });
     }
 
+    /** Home screen rotation: free when allowed, else portrait. */
+    static void setAllowRotation(boolean allow) {
+        LauncherActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(() -> a.setRequestedOrientation(allow
+            ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+    }
+
     static void haptic() { haptic(0); }
 
     /** 0 LONG_PRESS, 1 CLOCK_TICK, 2 CONFIRM, 3 REJECT (API 30+, else

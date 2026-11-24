@@ -289,3 +289,51 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeWidgetR
 pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeWidgetLongPress(_env: *mut c_void, _cls: *mut c_void, id: i32) {
     guard("widgetLongPress", || send(BridgeEvent::WidgetLongPress(id)))
 }
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativePinRequested(
+    env: *mut c_void,
+    _cls: *mut c_void,
+    kind: i32,
+    pkg: *mut c_void,
+    key: *mut c_void,
+    label: *mut c_void,
+    serial: i64,
+) {
+    guard("pinRequested", || {
+        let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
+        let r = unowned.with_env(|env| -> Result<(), jni::errors::Error> {
+            let get = |env: &mut jni::Env, p: *mut c_void| {
+                let o = unsafe { JObject::from_raw(env, p as jni::sys::jobject) };
+                let s = gjni::get_string(env, &o);
+                std::mem::forget(o);
+                s
+            };
+            let req = crate::events::PinRequest { kind, package: get(env, pkg), key: get(env, key), label: get(env, label), serial: serial as u64 };
+            *crate::events::PIN_REQUEST.lock().unwrap() = Some(req);
+            Ok(())
+        });
+        if let jni::Outcome::Err(e) = r.into_outcome() {
+            log::error!("nativePinRequested env: {e}");
+        }
+        send(BridgeEvent::PinRequested);
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeNotifications(env: *mut c_void, _cls: *mut c_void, lines: *mut c_void) {
+    guard("notifications", || {
+        let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
+        let r = unowned.with_env(|env| -> Result<(), jni::errors::Error> {
+            let o = unsafe { JObject::from_raw(env, lines as jni::sys::jobject) };
+            let s = gjni::get_string(env, &o);
+            std::mem::forget(o);
+            *crate::events::NOTIFICATIONS.lock().unwrap() = crate::events::parse_notifs(&s);
+            Ok(())
+        });
+        if let jni::Outcome::Err(e) = r.into_outcome() {
+            log::error!("nativeNotifications env: {e}");
+        }
+        send(BridgeEvent::NotificationsChanged);
+    })
+}

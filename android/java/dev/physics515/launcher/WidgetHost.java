@@ -78,6 +78,44 @@ final class WidgetHost {
         return sb.toString();
     }
 
+    /** Draw a provider's preview (or its icon) into `out` as w×h RGBA, fitted and centred. */
+    static boolean previewInto(Context ctx, String provider, long serial, int w, int h, java.nio.ByteBuffer out) {
+        try {
+            android.os.UserManager um = ctx.getSystemService(android.os.UserManager.class);
+            UserHandle user = um.getUserForSerialNumber(serial);
+            ComponentName cn = ComponentName.unflattenFromString(provider);
+            if (user == null || cn == null) return false;
+            AppWidgetProviderInfo info = null;
+            for (AppWidgetProviderInfo p : mgr.getInstalledProvidersForProfile(user)) {
+                if (p.provider.equals(cn)) { info = p; break; }
+            }
+            if (info == null) return false;
+            int dpi = ctx.getResources().getDisplayMetrics().densityDpi;
+            android.graphics.drawable.Drawable d = info.loadPreviewImage(ctx, dpi);
+            if (d == null) d = info.loadIcon(ctx, dpi);
+            if (d == null) return false;
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(b);
+            int iw = Math.max(1, d.getIntrinsicWidth()), ih = Math.max(1, d.getIntrinsicHeight());
+            float k = Math.min((float) w / iw, (float) h / ih);
+            int dw = Math.round(iw * k), dh = Math.round(ih * k);
+            d.setBounds((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2);
+            d.draw(c);
+            out.rewind();
+            b.copyPixelsToBuffer(out);
+            b.recycle();
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "preview " + provider + ": " + e);
+            return false;
+        }
+    }
+
+    /** Allocate an id for a pin request (the system binds it on accept). */
+    static int allocate() { return host != null ? host.allocateAppWidgetId() : -1; }
+
+    static void free(int id) { try { if (host != null) host.deleteAppWidgetId(id); } catch (Exception ignored) {} }
+
     /** Allocate and bind a widget for `provider`; returns its id, or -1. The
      *  outcome arrives later via nativeWidgetReady (bind dialog / configure). */
     static int add(String provider, long serial) {
@@ -165,6 +203,7 @@ final class WidgetHost {
                     try { f.view.updateAppWidgetOptions(o); } catch (Exception ignored) {}
                 }
             }
+            if (fresh) { f.view.requestLayout(); f.view.invalidate(); }
             f.setX(l);
             f.setY(t);
             f.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
@@ -197,7 +236,11 @@ final class WidgetHost {
         if (activity == null) return;
         visible = v;
         activity.runOnUiThread(() -> {
-            for (Frame f : views.values()) f.setVisibility(v ? View.VISIBLE : View.INVISIBLE);
+            for (Frame f : views.values()) {
+                f.setVisibility(v ? View.VISIBLE : View.INVISIBLE);
+                // A widget resized while hidden must lay out and draw again.
+                if (v) { f.requestLayout(); f.invalidate(); f.view.requestLayout(); f.view.invalidate(); }
+            }
         });
     }
 
