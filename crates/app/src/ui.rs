@@ -316,6 +316,14 @@ struct LauncherView {
     edge_hold: Option<(i32, Instant)>,
     /// Grid pages this drag opened (only these may be pruned on drop).
     drag_new_pages: Vec<String>,
+    /// Workspace the lifted icon came from (home icons only; the dock is global).
+    drag_from_ws: Option<usize>,
+    /// Workspace that owns `drag_new_pages`.
+    drag_pages_ws: Option<usize>,
+    /// Drag across workspaces: hold over a bar chip (pager::ChipHover).
+    chip_hover: launcher_core::pager::ChipHover,
+    /// Workspace bar chips as last painted (window px), for drag hover.
+    chip_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, usize)>>>,
     /// Notification dots: (user serial, package) → summary.
     notifs: HashMap<(u64, String), launcher_android_bridge::events::AppNotifs>,
     /// Keyboard input goes to the wordmark text.
@@ -503,6 +511,10 @@ impl LauncherView {
             drag_from_page: None,
             edge_hold: None,
             drag_new_pages: vec![],
+            drag_from_ws: None,
+            drag_pages_ws: None,
+            chip_hover: Default::default(),
+            chip_bounds: Default::default(),
             notifs: HashMap::new(),
             editing_wordmark: false,
             safe_mode,
@@ -681,6 +693,8 @@ impl LauncherView {
                 self.switch_workspace(def);
                 self.menu = None;
                 self.drag = None;
+                self.drag_from_ws = None;
+                self.drag_from_page = None;
                 // HOME lands on the workspace's home page (Phase 5 animates it).
                 self.layout.current_page = None;
                 self.home_menu = None;
@@ -2221,6 +2235,8 @@ impl LauncherView {
             let (lift_item, lift_from) = (d.item.clone(), d.from.clone());
             let ws = self.current_ws();
             self.drag_from_page = if matches!(lift_from, lay::Source::Home(_)) { self.layout.grid_index(ws) } else { None };
+            self.drag_from_ws = matches!(lift_from, lay::Source::Home(_)).then_some(ws);
+            self.chip_hover = Default::default();
             self.menu = None;
             if self.drawer.pos > 0.0 || self.drawer.target > 0.0 {
                 // Dragged out of the drawer: drop onto home.
@@ -2304,6 +2320,7 @@ impl LauncherView {
             None if dir > 0 && !self.layout.cells(ws).is_empty() => {
                 let i = self.layout.workspaces[ws].insert_grid_after(cur);
                 self.drag_new_pages.push(self.layout.workspaces[ws].pages[i].id.clone());
+                self.drag_pages_ws = Some(ws);
                 Some(i)
             }
             None => None,
@@ -2390,24 +2407,23 @@ impl LauncherView {
         let Some(d) = self.drag.take() else { return };
         self.edge_hold = None;
         let src_page = self.drag_from_page.take();
+        let src_ws = self.drag_from_ws.take();
+        self.chip_hover = Default::default();
         let Some(p) = p.filter(|_| d.lifted) else {
-            // Cancelled: forget any page this drag opened.
-            let ws = self.current_ws();
-            let made = std::mem::take(&mut self.drag_new_pages);
-            // Back to the page the icon came from, then drop unused new pages.
-            if let Some(keep) = src_page.or(self.layout.grid_index(ws)) {
-                let widgets = self.layout.widgets.clone();
-                let k = self.layout.workspaces[ws].prune_pages(&made, keep, |id| widgets.iter().any(|w| w.page == id));
-                self.layout.current_page = Some(k);
-            }
+            // Cancelled: back to the workspace + page the icon came from, then
+            // drop unused new pages.
+            self.back_to_drag_source(src_ws, src_page);
             return;
         };
-        // Lifted on one grid page, dropped on another (edge flip).
+        // Lifted on one grid page (or workspace), dropped on another.
         let ws0 = self.current_ws();
-        let cross = matches!(d.from, lay::Source::Home(_)) && src_page.is_some() && src_page != self.layout.grid_index(ws0);
+        let cross = matches!(d.from, lay::Source::Home(_))
+            && src_page.is_some()
+            && (src_ws.is_some_and(|s| s != ws0) || src_page != self.layout.grid_index(ws0));
+        let src_ws_i = src_ws.unwrap_or(ws0);
         let remove_at_source = |v: &mut Self| {
             if let (Some(sp), lay::Source::Home(pos)) = (src_page, &d.from) {
-                if let Some(page) = v.layout.workspaces.get_mut(ws0).and_then(|w| w.pages.get_mut(sp)) {
+                if let Some(page) = v.layout.workspaces.get_mut(src_ws_i).and_then(|w| w.pages.get_mut(sp)) {
                     page.cells.retain(|c| !(c.pos() == *pos && c.item == d.item));
                 }
             }
@@ -2517,10 +2533,7 @@ impl LauncherView {
                 // A page the drag opened but didn't use goes away again.
                 let ws = self.current_ws();
                 if let Some(cur) = self.layout.grid_index(ws) {
-                    let widgets = self.layout.widgets.clone();
-                    let made = std::mem::take(&mut self.drag_new_pages);
-                    let k = self.layout.workspaces[ws].prune_pages(&made, cur, |id| widgets.iter().any(|w| w.page == id));
-                    self.layout.current_page = Some(k);
+                    self.prune_drag_pages(ws, cur);
                 }
                 self.save_layout(cx);
                 if let Some(a) = dropped {
@@ -2529,18 +2542,40 @@ impl LauncherView {
             }
             lay::Feedback::Reject => {
                 self.buzz(actions::Haptic::Reject);
-                let ws = self.current_ws();
-                // The icon springs back to its page.
-                if let Some(cur) = src_page.or(self.layout.grid_index(ws)) {
-                    let widgets = self.layout.widgets.clone();
-                    let made = std::mem::take(&mut self.drag_new_pages);
-                    let k = self.layout.workspaces[ws].prune_pages(&made, cur, |id| widgets.iter().any(|w| w.page == id));
-                    self.layout.current_page = Some(k);
-                }
+                // The icon springs back to its workspace and page.
+                self.back_to_drag_source(src_ws, src_page);
                 if let Some(a) = dropped {
                     self.icon_moments.entry(a).or_default().reject = Some(Instant::now());
                 }
             }
+        }
+    }
+
+    /// Drop the grid pages this drag opened but didn't use. `keep` is the
+    /// page to stay on in `ws` (the current workspace); pages opened in
+    /// another workspace are pruned there, keeping its home grid.
+    fn prune_drag_pages(&mut self, ws: usize, keep: usize) {
+        let made = std::mem::take(&mut self.drag_new_pages);
+        let owner = self.drag_pages_ws.take().unwrap_or(ws);
+        let widgets = self.layout.widgets.clone();
+        let has = |id: &str| widgets.iter().any(|w| w.page == id);
+        if owner == ws {
+            let k = self.layout.workspaces[ws].prune_pages(&made, keep, has);
+            self.layout.current_page = Some(k);
+        } else if let Some(w) = self.layout.workspaces.get_mut(owner) {
+            let home = w.home_grid().unwrap_or(0);
+            w.prune_pages(&made, home, has);
+        }
+    }
+
+    /// Cancel / reject: show the source workspace and page again, then prune.
+    fn back_to_drag_source(&mut self, src_ws: Option<usize>, src_page: Option<usize>) {
+        if let Some(s) = src_ws.filter(|&s| s != self.current_ws() && s < self.layout.workspaces.len()) {
+            self.switch_workspace(s);
+        }
+        let ws = self.current_ws();
+        if let Some(keep) = src_page.or(self.layout.grid_index(ws)) {
+            self.prune_drag_pages(ws, keep);
         }
     }
 
@@ -5045,6 +5080,17 @@ impl Render for LauncherView {
             // Home isn't drawn this frame: hide the widget Views.
             self.sync_widgets(scale, false);
         }
+        // Drag across workspaces: hold the icon over a bar chip ~400 ms.
+        if let Some(pos) = self.drag.as_ref().filter(|d| d.lifted).map(|d| d.pos) {
+            let chip = self.chip_bounds.borrow().iter().find(|(b, _)| b.contains(&pos)).map(|(_, i)| *i);
+            let now_ms = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            if let Some(i) = self.chip_hover.update(chip, self.current_ws(), now_ms) {
+                self.switch_workspace(i);
+            }
+            if chip.is_some() {
+                window.request_animation_frame();
+            }
+        }
         if let (Some((dir, since)), true) = (self.edge_hold, self.drag.as_ref().is_some_and(|d| d.lifted)) {
             if since.elapsed() >= Duration::from_millis(400) {
                 self.flip_page(dir);
@@ -5082,6 +5128,7 @@ impl Render for LauncherView {
             }
         }
         self.tile_bounds.borrow_mut().clear();
+        self.chip_bounds.borrow_mut().clear();
         self.drain_input(window, cx);
         let hits = self.hits();
         self.request_visible_icons(&hits);

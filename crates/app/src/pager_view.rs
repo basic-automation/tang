@@ -124,8 +124,10 @@ impl LauncherView {
         }
         let t = self.themes.active().clone();
         let cur = self.current_ws();
+        let hot = self.drag.as_ref().filter(|d| d.lifted).and_then(|_| self.chip_hover.highlighted(cur));
         let chips = self.layout.workspace_order().into_iter().map(|i| {
             let on = i == cur;
+            let bounds = self.chip_bounds.clone();
             let name: SharedString = self.layout.workspaces[i].name.clone().into();
             div()
                 .id(("ws-chip", i))
@@ -138,7 +140,15 @@ impl LauncherView {
                 .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
                 .when(!on, |d| d.text_color(c(t.text())))
                 .whitespace_nowrap()
+                .relative()
+                .when(hot == Some(i), |d| d.border_2().border_color(c(t.accent())))
                 .child(name)
+                // Record where the chip is, for drag-hover hit tests.
+                .child(
+                    gpui::canvas(move |b, _, _| bounds.borrow_mut().push((b, i)), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     v.switch_workspace(i);
                     cx.notify();
