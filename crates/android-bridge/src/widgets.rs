@@ -57,6 +57,31 @@ pub fn retain(ids: &[i32]) {
     });
 }
 
+/// Preview image of a provider (falls back to its icon), w×h straight BGRA.
+pub fn preview(provider: &str, serial: u64, w: u32, h: u32) -> Option<crate::icons::IconRgba> {
+    let len = (w * h * 4) as usize;
+    let mut buf = vec![0u8; len];
+    let ok = call_bridge("widgetPreview", |env, cls| {
+        let p = env.new_string(provider).map_err(|e| e.to_string())?;
+        // SAFETY: `buf` outlives the call and isn't touched until it returns.
+        let bb = unsafe { env.new_direct_byte_buffer(buf.as_mut_ptr(), len) }.map_err(|e| e.to_string())?;
+        env.call_static_method(
+            cls,
+            jni::jni_str!("widgetPreview"),
+            jni::jni_sig!("(Ljava/lang/String;JIILjava/nio/ByteBuffer;)Z"),
+            &[JValue::Object(&p), JValue::Long(serial as i64), JValue::Int(w as i32), JValue::Int(h as i32), JValue::Object(&bb)],
+        )
+        .and_then(|v| v.z())
+        .map_err(|e| e.to_string())
+    })
+    .unwrap_or(false);
+    if !ok {
+        return None;
+    }
+    crate::icons::rgba_premul_to_bgra(&mut buf);
+    Some(crate::icons::IconRgba { w, h, bgra: buf, stamp: (0, 0) })
+}
+
 /// Allocate an id without binding (pin requests bind on accept).
 pub fn allocate() -> Option<i32> {
     call_bridge("widgetAllocate", |env, cls| {

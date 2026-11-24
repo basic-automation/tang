@@ -256,6 +256,10 @@ struct LauncherView {
     widgets_shown: Option<bool>,
     widget_picker: Option<Vec<launcher_android_bridge::widget_providers::Provider>>,
     widget_picker_scroll: ScrollHandle,
+    /// Picker limited to one app's widgets (from its popup).
+    widget_picker_pkg: Option<String>,
+    /// Provider previews for the picker, by provider.
+    widget_previews: HashMap<String, Arc<RenderImage>>,
     /// Widget being bound / configured: (id, provider, rows).
     pending_widget: Option<(i32, String, u8)>,
     /// "Add to Home screen" request waiting on the confirm sheet.
@@ -419,6 +423,8 @@ impl LauncherView {
             widgets_shown: None,
             widget_picker: None,
             widget_picker_scroll: ScrollHandle::new(),
+            widget_picker_pkg: None,
+            widget_previews: HashMap::new(),
             pending_widget: None,
             pin_request: None,
             notifs: HashMap::new(),
@@ -1421,6 +1427,40 @@ impl LauncherView {
         self.apps.iter().find(|a| a.id.package() == pkg).map(|a| a.label.clone()).unwrap_or_else(|| pkg.to_string())
     }
 
+    /// Open the widget picker (optionally on one app's widgets) and load
+    /// previews in the background.
+    fn open_widget_picker(&mut self, pkg: Option<String>, cx: &mut Context<Self>) {
+        let mut list = launcher_android_bridge::widgets::providers();
+        if let Some(p) = &pkg {
+            list.retain(|w| &w.package == p);
+        }
+        list.sort_by_cached_key(|p| (self.package_label(&p.package).to_lowercase(), p.label.to_lowercase()));
+        let todo: Vec<(String, u64)> = list.iter().filter(|p| !self.widget_previews.contains_key(&p.provider)).map(|p| (p.provider.clone(), p.serial)).collect();
+        self.widget_picker = Some(list);
+        self.widget_picker_pkg = pkg;
+        self.widget_picker_scroll.set_offset(gpui::Point::default());
+        if todo.is_empty() {
+            return;
+        }
+        let scale = gpui_mobile::android::jni::platform().and_then(|p| p.primary_window()).map(|w| w.scale_factor()).unwrap_or(2.625);
+        let (w, h) = ((96.0 * scale) as u32, (64.0 * scale) as u32);
+        let task = cx.background_executor().spawn(async move {
+            todo.into_iter().filter_map(|(p, serial)| launcher_android_bridge::widgets::preview(&p, serial, w, h).map(|im| (p, im))).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let done = task.await;
+            let _ = this.update(cx, |v, cx| {
+                for (p, im) in done {
+                    if let Some(img) = to_render_image(im) {
+                        v.widget_previews.insert(p, img);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Widget picker: every installed provider, grouped by app.
     fn widget_picker_view(&self, top: f32, bottom: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let list = self.widget_picker.as_ref()?;
@@ -1436,10 +1476,17 @@ impl LauncherView {
             let rows = ((p.min_h_dp as f32 / cell_h).ceil() as u8).clamp(*lay::WIDGET_ROWS.start(), *lay::WIDGET_ROWS.end());
             let (provider, serial) = (p.provider.clone(), p.serial);
             body = body.child(
-                div().id(("widget-provider", n)).min_h(px(48.0)).px_4().flex().items_center().gap_3()
+                div().id(("widget-provider", n)).min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
                     .active(|d| d.bg(c(popup::muted(&t))))
-                    .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(p.label.clone()))
-                    .child(div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(format!("{}×{} dp", p.min_w_dp, p.min_h_dp)))
+                    .child(
+                        div().w(px(96.0)).h(px(64.0)).flex_none().rounded(px(12.0)).bg(ca(t.bg(), 0x60)).overflow_hidden().flex().items_center().justify_center()
+                            .children(self.widget_previews.get(&p.provider).map(|im| img(im.clone()).w(px(96.0)).h(px(64.0)))),
+                    )
+                    .child(
+                        div().flex_1().overflow_hidden().flex().flex_col()
+                            .child(div().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(p.label.clone()))
+                            .child(div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(format!("{}×{} dp", p.min_w_dp, p.min_h_dp))),
+                    )
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.widget_picker = None;
                         match launcher_android_bridge::widgets::add(&provider, serial) {
@@ -2023,10 +2070,7 @@ impl LauncherView {
                 })
                 .child(item("hm-widgets", "Widgets").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
-                    let mut list = launcher_android_bridge::widgets::providers();
-                    list.sort_by_cached_key(|p| (v.package_label(&p.package).to_lowercase(), p.label.to_lowercase()));
-                    v.widget_picker = Some(list);
-                    v.widget_picker_scroll.set_offset(gpui::Point::default());
+                    v.open_widget_picker(None, cx);
                     cx.notify();
                 })))
                 .child(item("hm-wallpaper", "Wallpaper & style").on_click(cx.listener(|v, _, _w, cx| {
@@ -3247,6 +3291,7 @@ impl LauncherView {
             })
             .detach();
         }
+        let raw_pkg = self.raw[i].pkg.clone();
         let mut items = menu_items(facts);
         // Pin rows go right after Open / shortcuts.
         let at = items.iter().take_while(|i| i.is_row()).count();
@@ -3259,6 +3304,9 @@ impl LauncherView {
         }
         if !self.layout.in_dock(&id) && self.layout.dock.has_room() {
             pins.push(MenuItem::AddDock);
+        }
+        if launcher_android_bridge::widgets::providers().iter().any(|p| p.package == raw_pkg) {
+            pins.push(MenuItem::Widgets);
         }
         items.splice(at..at, pins);
         self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None });
@@ -3757,6 +3805,13 @@ impl LauncherView {
                     };
                     (icon, s.display_label(max_chars).to_string().into())
                 }
+                MenuItem::Widgets => (
+                    div().size(px(popup::SHORTCUT_ICON)).flex().items_center().justify_center()
+                        // 2×2 tiles glyph (fonts lack a widgets symbol).
+                        .child(div().flex().flex_col().gap(px(2.0)).children((0..2).map(|_| div().flex().gap(px(2.0)).children((0..2).map(|_| div().size(px(8.0)).rounded(px(2.0)).border_2().border_color(c(t.text())))))))
+                        .into_any_element(),
+                    "Widgets".into(),
+                ),
                 MenuItem::AddHome | MenuItem::AddDock | MenuItem::Unpin => (
                     div().size(px(popup::SHORTCUT_ICON)).flex().items_center().justify_center().text_color(c(t.text()))
                         .child(if matches!(item, MenuItem::Unpin) { "−" } else { "+" }).into_any_element(),
@@ -3826,6 +3881,13 @@ impl LauncherView {
                         let scale = w.scale_factor();
                         let width: f32 = w.viewport_size().width.into();
                         v.close_menu();
+                        if item == MenuItem::Widgets {
+                            let pkg = v.by_id.get(&id).map(|&i| v.raw[i].pkg.clone());
+                            v.menu = None;
+                            v.open_widget_picker(pkg, cx);
+                            cx.notify();
+                            return;
+                        }
                         if matches!(item, MenuItem::AddHome | MenuItem::AddDock | MenuItem::Unpin) {
                             let (cols, rows) = v.home_dims;
                             let ok = match item {

@@ -911,6 +911,9 @@ public final class LauncherBridge {
     public static boolean pinAcceptShortcut() { return PinActivity.acceptShortcut(); }
     public static boolean pinAcceptWidget(int id) { return PinActivity.acceptWidget(id); }
     public static void pinDecline() { PinActivity.decline(); }
+    public static boolean widgetPreview(String provider, long serial, int w, int h, java.nio.ByteBuffer out) {
+        return WidgetHost.previewInto(ctx, provider, serial, w, h, out);
+    }
     public static int widgetAllocate() { return WidgetHost.allocate(); }
     public static void widgetFree(int id) { WidgetHost.free(id); }
 
