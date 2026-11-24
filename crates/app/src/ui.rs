@@ -1703,8 +1703,12 @@ impl LauncherView {
         let rows = self.home_dims.1.max(1);
         let ws = self.layout.default_workspace();
         let n = self.layout.workspaces.get(ws).map_or(0, |w| w.cells.len()) as u32;
-        let (w, pad) = (160.0, 8.0);
-        let cell = (w - 2.0 * pad) / cols as f32;
+        // Fixed frame: sliding must not change the preview's size (the
+        // settings list below would reflow under the finger).
+        let (w, h, pad) = (160.0, 224.0, 8.0);
+        let dock_rows = self.layout.dock.rows as f32;
+        let grid_h = h - 2.0 * pad - 16.0 - 4.0 - dock_rows * ((w - 2.0 * pad) / icons.max(1) as f32).min(24.0);
+        let cell = ((w - 2.0 * pad) / cols as f32).min(grid_h / rows as f32);
         let dot = |on: bool, sz: f32| {
             div().size(px((sz * 0.7).max(2.0))).m(px(sz * 0.15)).rounded(px(sz * 0.2)).bg(if on { c(t.accent()) } else { ca(t.text_dim(), 0x50) })
         };
@@ -1719,7 +1723,7 @@ impl LauncherView {
             }
             grid = grid.child(row);
         }
-        let slot = (w - 2.0 * pad) / icons as f32;
+        let slot = ((w - 2.0 * pad) / icons as f32).min(24.0);
         let mut dock = div().flex().flex_col().pt_1();
         for _ in 0..self.layout.dock.rows {
             dock = dock.child(div().flex().children((0..icons).map(|_| dot(true, slot))));
@@ -1730,8 +1734,9 @@ impl LauncherView {
             .flex()
             .justify_center()
             .child(
-                div().w(px(w)).p(px(pad)).rounded(px(20.0)).border_2().border_color(c(t.text())).bg(ca(t.bg(), 0x80))
-                    .flex().flex_col().child(div().h(px(16.0))).child(grid).child(dock),
+                div().w(px(w)).h(px(h)).p(px(pad)).rounded(px(20.0)).border_2().border_color(c(t.text())).bg(ca(t.bg(), 0x80))
+                    .flex().flex_col().items_center().child(div().h(px(16.0))).child(div().flex_1()).child(grid)
+                    .child(div().flex().flex_col().items_center().child(dock)),
             )
             .into_any_element()
     }
@@ -1789,13 +1794,42 @@ impl LauncherView {
                     .relative()
                     .h(px(32.0))
                     .mx_2()
-                    .child(
-                        canvas(|_, _, _| {}, move |b, _, _, _| {
+                    .child({
+                        // Pans are matched by their start position here: GPUI's
+                        // element scroll listeners follow hover, which on touch
+                        // is the last tap, not this slider.
+                        let entity = cx.entity().downgrade();
+                        canvas(|_, _, _| {}, move |b, _, window, _| {
                             track.borrow_mut().insert(key, (b.origin.x.into(), b.size.width.into()));
+                            let entity = entity.clone();
+                            window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _w, cx| {
+                                if !phase.bubble() || !b.contains(&e.position) {
+                                    return;
+                                }
+                                let Some(entity) = entity.upgrade() else { return };
+                                cx.stop_propagation();
+                                entity.update(cx, |v, cx| {
+                                    let dx: f32 = e.delta.pixel_delta(px(16.0)).x.into();
+                                    let x0: f32 = e.position.x.into();
+                                    v.slider_last = Instant::now();
+                                    if v.slider_drag.is_some_and(|(k, sx, _)| k != key || sx != x0) {
+                                        v.slider_drag = None;
+                                    }
+                                    let (_, sx, acc) = v.slider_drag.get_or_insert((key, x0, 0.0));
+                                    *acc += dx;
+                                    let x = *sx + *acc;
+                                    let val = v.slider_value_at(key, x, min, max);
+                                    if v.slider_pending != Some((key, val)) {
+                                        v.buzz(actions::Haptic::ClockTick);
+                                        v.slider_pending = Some((key, val));
+                                    }
+                                    cx.notify();
+                                });
+                            });
                         })
                         .absolute()
-                        .inset_0(),
-                    )
+                        .inset_0()
+                    })
                     .child(div().absolute().top(px(14.0)).left_0().right_0().h(px(4.0)).rounded(px(2.0)).bg(ca(t.text_dim(), 0x60)))
                     .child(div().absolute().top(px(14.0)).left_0().w(gpui::relative(frac)).h(px(4.0)).rounded(px(2.0)).bg(c(t.accent())))
                     .children(ticks)
@@ -1806,29 +1840,6 @@ impl LauncherView {
                         v.apply_slider(key, val, cx);
                         cx.notify();
                     }))
-                    .on_scroll_wheel(cx.listener(move |v, e: &ScrollWheelEvent, _w, cx| {
-                        cx.stop_propagation();
-                        let dx: f32 = e.delta.pixel_delta(px(16.0)).x.into();
-                        let x0: f32 = e.position.x.into();
-                        v.slider_last = Instant::now();
-                        if v.slider_drag.is_some_and(|(k, sx, _)| k != key || sx != x0) {
-                            v.slider_drag = None;
-                        }
-                        let (_, sx, acc) = v.slider_drag.get_or_insert((key, x0, 0.0));
-                        *acc += dx;
-                        let x = *sx + *acc;
-                        let val = v.slider_value_at(key, x, min, max);
-                        if v.slider_pending != Some((key, val)) {
-                            v.buzz(actions::Haptic::ClockTick);
-                            v.slider_pending = Some((key, val));
-                        }
-                        if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                            v.slider_drag = None;
-                            v.slider_pending = None;
-                            v.apply_slider(key, val, cx);
-                        }
-                        cx.notify();
-                    })),
             )
             .child(
                 div().flex().mx_2().text_size(px(10.0)).text_color(c(t.text_dim()))
