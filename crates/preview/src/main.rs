@@ -199,13 +199,6 @@ impl Preview {
                     .size(px(icon))
                     .rounded(px(icon * 0.28))
                     .bg(c(t.accent()))
-                    .shadow(vec![gpui::BoxShadow {
-                        color: gpui::Hsla::from(c(t.bg())),
-                        offset: gpui::point(px(2.), px(2.)),
-                        blur_radius: px(0.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
                     .flex()
                     .items_center()
                     .justify_center()
@@ -229,7 +222,7 @@ impl Preview {
         let dock = &self.layout.dock;
         let slot_w = (vw - 24.) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
-        let dock_h = dock.rows as f32 * (dock_icon + 8.) + 9.;
+        let dock_h = dock.rows as f32 * (dock_icon + 8.) + 8.;
         let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
         let cells: &[Cell] = &self.layout.workspaces[0].cells;
         let mut grid = div().flex().flex_col().px_3();
@@ -263,7 +256,6 @@ impl Preview {
             .child(div().h(px(WORDMARK_H)).flex().items_center().px_5().text_size(px(56.)).font_weight(gpui::FontWeight::BLACK).text_color(c(t.accent())).child("Tang"))
             .child(grid)
             .child(div().flex_1())
-            .child(div().mx_4().h(px(1.)).bg(c(t.text_dim())))
             .child(dock_el)
             .into_any_element()
     }
