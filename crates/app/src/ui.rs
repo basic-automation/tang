@@ -1900,7 +1900,10 @@ impl LauncherView {
             .flex_col()
             .child(bg_press)
             .when(wm_rows > 0, |d| d.child(self.wordmark_widget(&t, wm_h, cx)))
-            .when(self.layout.home.glance, |d| d.child(self.glance_view(&t, cx)))
+            // Fixed slot until tang:glance widgets replace it (Phase 5): 4×2 variant.
+            .when(self.layout.home.glance, |d| {
+                d.child(div().mt(px(GLANCE_GAP)).mx(px(14.0)).child(self.glance_view_cells(&t, vw - 28.0, glance_height(), 4, 2, cx)))
+            })
             // Slots for Android widgets: their real Views are laid over these.
             .children(wrects.iter().filter(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.at.is_none())).map(|(id, r)| {
                 let on = self.widget_menu.is_some() && self.widget_target == Some(*id);
@@ -1985,7 +1988,16 @@ impl LauncherView {
     /// At a Glance: plain text on the wallpaper under the wordmark, left at
     /// 24 dp; headline (+ inline weather) and one quiet line, each one line
     /// with ellipsis. Only a 1 dp `bg` copy behind the text for legibility.
-    fn glance_view(&self, t: &launcher_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// The glance in a `w` × `h` px slot (a placed tang:glance widget): the
+    /// cell size picks the variant (launcher_core::glance::fit).
+    #[allow(dead_code)] // called by Phase 5 tang:glance widget slots
+    fn glance_view(&self, t: &launcher_theme::Theme, w: f32, h: f32, cx: &mut Context<Self>) -> AnyElement {
+        let cols = (w / self.geo.cell_w.max(1.0)).round().max(1.0) as u32;
+        let rows = (h / self.geo.cell_h.max(1.0)).round().max(1.0) as u32;
+        self.glance_view_cells(t, w, h, cols, rows, cx)
+    }
+
+    fn glance_view_cells(&self, t: &launcher_theme::Theme, slot_w: f32, slot_h: f32, cols: u32, rows: u32, cx: &mut Context<Self>) -> AnyElement {
         use launcher_core::glance::{Glyph as G, Tap};
         let entity = cx.entity().downgrade();
         let press = canvas(
@@ -2044,8 +2056,8 @@ impl LauncherView {
                 .child(div().absolute().top(px(1.0)).left(px(1.0)).text_color(shadow).child(text.clone()))
                 .child(div().relative().text_color(c(t.text())).child(text))
         };
-        let Some(g) = self.glance.clone() else {
-            return div().h(px(glance_height())).mt(px(GLANCE_GAP)).flex_none().into_any_element();
+        let Some(g) = self.glance.as_ref().map(|g| launcher_core::glance::fit(g, cols, rows)) else {
+            return div().w(px(slot_w)).h(px(slot_h)).flex_none().into_any_element();
         };
         let mut line1 = div().flex().items_center().gap_2().min_w_0();
         let h = g.headline.clone();
@@ -2078,10 +2090,10 @@ impl LauncherView {
         div()
             .relative()
             .flex_none()
-            .mt(px(GLANCE_GAP))
-            .mx(px(14.0))
+            .w(px(slot_w))
             .px(px(10.0))
-            .h(px(glance_height()))
+            .h(px(slot_h))
+            .overflow_hidden()
             .flex()
             .flex_col()
             .justify_center()
