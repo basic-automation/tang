@@ -105,10 +105,14 @@ fn now() -> u64 {
 /// Wordmark face (SIL OFL 1.1, Google Fonts). Bundled so the static
 /// wordmark matches the mockup on every device.
 static SHRIKHAND: &[u8] = include_bytes!("../assets/fonts/Shrikhand-Regular.ttf");
+/// Type ramp faces (SIL OFL 1.1, Google Fonts): H2–H4 Righteous, P/Details/Label DM Mono.
+static RIGHTEOUS: &[u8] = include_bytes!("../assets/fonts/Righteous-Regular.ttf");
+static DM_MONO: &[u8] = include_bytes!("../assets/fonts/DMMono-Regular.ttf");
 
 pub fn launch(cx: &mut App) {
-    if let Err(e) = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(SHRIKHAND)]) {
-        log::error!("load Shrikhand: {e:#}");
+    let fonts = [SHRIKHAND, RIGHTEOUS, DM_MONO].map(std::borrow::Cow::Borrowed).to_vec();
+    if let Err(e) = cx.text_system().add_fonts(fonts) {
+        log::error!("load fonts: {e:#}");
     }
     let opts = WindowOptions { window_background: WindowBackgroundAppearance::Transparent, ..Default::default() };
     if let Err(e) = cx.open_window(opts, |_w, cx| cx.new(LauncherView::new)) {
@@ -1611,7 +1615,7 @@ impl LauncherView {
         };
         let mut line1 = div().flex().items_center().gap_2().min_w_0();
         let h = g.headline.clone();
-        let mut head = text_el(("glance-head", 0), h.text.clone(), 24.0, None).flex_shrink(1.0);
+        let mut head = text_el(("glance-head", 0), h.text.clone(), 24.0, Some("Righteous")).flex_shrink(1.0);
         if let Some(k) = tap(&h.tap) {
             head = head.on_click(cx.listener(move |_v, _, _w, _cx| launcher_android_bridge::glance::open(k.0, k.1)));
         }
@@ -1620,13 +1624,13 @@ impl LauncherView {
             line1 = line1
                 .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
                 .child(div().size(px(16.0)).flex_none().child(popup::glyph(popup::Glyph::Cloud, c(t.text()))))
-                .child(text_el(("glance-weather", 0), w.text.clone(), 24.0, None).flex_none());
+                .child(text_el(("glance-weather", 0), w.text.clone(), 24.0, Some("Righteous")).flex_none());
         }
         let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
         for (i, sp) in g.details.iter().enumerate() {
             let mut item = div().id(("glance-d", i)).flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
                 .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().child(popup::glyph(glyph_of(gl), c(t.text())))))
-                .child(text_el(("glance-dt", i), sp.text.clone(), 12.0, None));
+                .child(text_el(("glance-dt", i), sp.text.clone(), 12.0, Some("DM Mono")));
             if let Some(k) = tap(&sp.tap) {
                 item = item.on_click(cx.listener(move |_v, _, _w, _cx| launcher_android_bridge::glance::open(k.0, k.1)));
             }
