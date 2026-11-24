@@ -765,6 +765,76 @@ def rm_settle(b, name, x, y):
     theme_tag(b, f, t, f"{name} · results motion · settle & sink")
 
 
+
+# ---- Round button motion (spec item O) ----
+import math as _rb_m
+def rb_env(ms):
+    t = ms / 1000.0
+    return _rb_m.exp(-t / 0.11) * max(0.0, 1 - t / 0.36)
+
+def rb_wave(cx, cy, R, ms, n=6, a=0.06, seg=72):
+    e = rb_env(ms); ph = 2 * _rb_m.pi * 3 * ms / 1000.0
+    return [(cx + R * (1 + a * e * _rb_m.sin(n * th + ph)) * _rb_m.cos(th), cy + R * (1 + a * e * _rb_m.sin(n * th + ph)) * _rb_m.sin(th))
+            for th in (2 * _rb_m.pi * i / seg for i in range(seg))]
+
+def rb_ripple(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "ripple")
+    b.text(f, "Release: the edge ripples", 24, 80, SUBF, 18, t["text"])
+    note(b, f, t, 24, 112, W - 48, "r(θ) = R(1 + 0.06·env·sin(6θ + φ)); φ = 3 turns/s; env = e^(−t/110ms)(1 − t/360ms). Drawn at 2× (R 36). The 2 dp shadow follows the same outline.", 3)
+    for k, ms in enumerate((0, 30, 60, 120, 200, 360)):
+        cx = 24 + 64 + (k % 2) * 180; cy = 260 + (k // 2) * 190
+        s = 4 if ms == 0 else 0      # t = 0 is still pressed onto the shadow
+        b.path(f, rb_wave(cx + 4, cy + 4, 36, ms), None, 0, fill=t["text"], closed=True)
+        b.path(f, rb_wave(cx + s, cy + s, 36, ms), t["text"] if False else None, 0, fill=t["accent"] if ms == 0 else t["muted"], closed=True)
+        ICONS["trash"](b, f, cx + s - 12, cy + s - 12, t["bg"] if ms == 0 else t["text"])
+        b.text(f, f"{ms} ms" + (" · released" if ms == 0 else (" · circle" if ms == 360 else "")), cx + 52, cy - 8, BODY, 12, t["text"])
+    theme_tag(b, f, t, f"{name} · round button · ripple")
+
+def rb_glyphs(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "glyphs")
+    b.text(f, "Glyph moments (240 ms, with the ripple)", 24, 80, SUBF, 18, t["text"])
+    c = t["text"]
+    def btn(cx, cy):
+        b.ell(f, cx + 2, cy + 2, 16, t["text"]); b.ell(f, cx, cy, 16, t["muted"])
+    rows = []
+    def info(x0, y0, k):   # dot hops 3 units at mid
+        hop = [0, 3, 0][k]
+        b.ell(f, x0 + 12, y0 + 12, 10, "none", stroke=c); b.path(f, [(x0 + 12, y0 + 11), (x0 + 12, y0 + 17)], c, 2.2); b.ell(f, x0 + 12, y0 + 7.5 - hop, 1.4, c)
+    def hide(x0, y0, k):   # eye blinks shut while slash draws in
+        o = [1.0, 0.1, 1.0][k]; L = [0.0, 0.5, 1.0][k]
+        pts = [(2, 12), (7, 12 - 5 * o), (12, 12 - 6.5 * o), (17, 12 - 5 * o), (22, 12), (17, 12 + 5 * o), (12, 12 + 6.5 * o), (7, 12 + 5 * o)]
+        b.path(f, [(x0 + px, y0 + py) for px, py in pts], c, 2, closed=True)
+        if o > 0.5: b.ell(f, x0 + 12, y0 + 12, 3.5, "none", stroke=c)
+        if L > 0: b.path(f, [(x0 + 4, y0 + 20), (x0 + 4 + 16 * L, y0 + 20 - 16 * L)], c, 2.2)
+    def trash(x0, y0, k):  # lid tips 18° about its left end, then drops
+        a = _rb_m.radians([0, -18, 0][k]); ox, oy = 4, 7
+        rot = lambda px, py: (x0 + ox + (px - ox) * _rb_m.cos(a) - (py - oy) * _rb_m.sin(a), y0 + oy + (px - ox) * _rb_m.sin(a) + (py - oy) * _rb_m.cos(a))
+        b.path(f, [rot(4, 7), rot(20, 7)], c, 2); b.path(f, [rot(9, 7), rot(10, 3), rot(14, 3), rot(15, 7)], c, 2)
+        b.path(f, [(x0 + 6, y0 + 7), (x0 + 7, y0 + 21), (x0 + 17, y0 + 21), (x0 + 18, y0 + 7)], c, 2)
+    def open_(x0, y0, k):  # arrow nudges out 2 units
+        d = [0, 2, 0][k]
+        b.path(f, [(x0 + 13 + d, y0 + 4 - d), (x0 + 20 + d, y0 + 4 - d), (x0 + 20 + d, y0 + 11 - d)], c, 2); b.path(f, [(x0 + 20 + d, y0 + 4 - d), (x0 + 11 + d, y0 + 13 - d)], c, 2)
+        b.path(f, [(x0 + 17, y0 + 15), (x0 + 17, y0 + 20), (x0 + 4, y0 + 20), (x0 + 4, y0 + 7), (x0 + 9, y0 + 7)], c, 2)
+    def pause(x0, y0, k):  # bars nod 2 units, alternating
+        d = [0, 2, 0][k]
+        b.ell(f, x0 + 12, y0 + 12, 10, "none", stroke=c)
+        b.path(f, [(x0 + 10, y0 + 9 + d), (x0 + 10, y0 + 15 + d)], c, 2); b.path(f, [(x0 + 14, y0 + 9 - d), (x0 + 14, y0 + 15 - d)], c, 2)
+    def widgets(x0, y0, k):  # squares pop from the centre
+        sc = [1.0, 0.0, 1.0][k] if False else [1.0, 0.6, 1.0][k]
+        for qx, qy in ((7.5, 7.5), (16.5, 7.5), (7.5, 16.5), (16.5, 16.5)):
+            cxq = 12 + (qx - 12) * sc; cyq = 12 + (qy - 12) * sc; h = 3.5 * sc
+            b.rect(f, x0 + cxq - h, y0 + cyq - h, 2 * h, 2 * h, "none", 1.5, stroke=c, sw=2)
+    for r, (nm, fn, says) in enumerate((("info", info, "dot hops 3"), ("hide", hide, "blink + slash"), ("uninstall", trash, "lid tips 18°"),
+                                        ("open", open_, "arrow out 2"), ("pause", pause, "bars nod 2"), ("widgets", widgets, "pop from centre"))):
+        yy = 150 + r * 96
+        b.text(f, nm, 24, yy - 6, BODY, 12, t["text"]); b.text(f, says, 24, yy + 10, BODY, 10, t["dim"])
+        for k, ms in enumerate((0, 120, 240)):
+            cx = 190 + k * 76
+            btn(cx, yy); fn(cx - 12, yy - 12, k)
+            if r == 0: b.text(f, f"{ms} ms", cx - 20, 112, BODY, 10, t["text"])
+    note(b, f, t, 24, H - 140, W - 48, "Each moment eases on HOLD (600/22/1), out and back once; glyph points on the 24-unit grid. Reduce motion: none.", 2)
+    theme_tag(b, f, t, f"{name} · round button · glyphs")
+
 def search_v2(b, f, t, q, y=None):
     y = y if y is not None else H - 92
     d = pill_focus(b, f, t, y)       # typing = keyboard up = focused
@@ -3543,6 +3613,12 @@ if __name__ == "__main__":
         rm_popin(b, "Chevron", X0 + GAP, Y)
         rm_rerank(b, "Chevron", X0 + 2 * GAP, Y)
         rm_settle(b, "Chevron", X0 + 3 * GAP, Y)
+    elif sec == "roundbuttonmotion":
+        Y = 4400
+        label(b, "Round button motion — sticker, ripple, glyph moments (spec O)", X0, Y - 60)
+        rb_ripple(b, "Chevron", X0, Y)
+        rb_glyphs(b, "Chevron", X0 + GAP, Y)
+        rb_ripple(b, "Topo", X0 + 2 * GAP, Y)
     elif sec == "pages":
         Y = 7200
         label(b, "Home pages — each workspace is a page set (user decision, Phase 5)", X0, Y - 60)
