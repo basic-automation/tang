@@ -82,7 +82,10 @@ impl Store {
                    summary=excluded.summary, thumbnail=excluded.thumbnail, categories=excluded.categories,
                    content=excluded.content, words=excluded.words",
             )?;
+            let cutoff = now - DEFAULT_MAX_AGE_SECS;
             for i in items {
+                // Items past retention would be pruned and come back as "new" on every fetch.
+                if i.published.is_some_and(|p| p < cutoff) { continue }
                 if !exists.exists(params![i.feed_url, i.key])? { n += 1 }
                 st.execute(params![i.feed_url, i.key, i.title, i.link, i.published, i.summary, i.thumbnail,
                                    join(&i.categories), i.content, i.words, now])?;
