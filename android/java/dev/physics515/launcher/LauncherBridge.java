@@ -876,6 +876,8 @@ public final class LauncherBridge {
         } catch (Exception e) { Log.w(TAG, "expandNotifications: " + e); }
     }
 
+    public static void setAllowRotation(boolean allow) { LauncherActivity.setAllowRotation(allow); }
+
     // ── pin requests (PinActivity) ──
     /** kind 0 = shortcut (key = shortcut id), 1 = widget (key = provider). */
     static native void nativePinRequested(int kind, String pkg, String key, String label, long serial);

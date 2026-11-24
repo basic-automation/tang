@@ -475,6 +475,7 @@ impl LauncherView {
             theme_gen: 0,
         };
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        actions::set_allow_rotation(this.layout.home.allow_rotation);
         tang_ui::set_font_scale(actions::font_scale());
         this.refresh_wallpaper();
 
@@ -2107,6 +2108,12 @@ impl LauncherView {
             })))
             .child(row("set-notif", "Swipe down for notifications".into(), toggle(prefs.swipe_down_notifications)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.swipe_down_notifications = !v.layout.home.swipe_down_notifications;
+                v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-rotate", "Allow Home screen rotation".into(), toggle(prefs.allow_rotation)).on_click(cx.listener(|v, _, _w, cx| {
+                v.layout.home.allow_rotation = !v.layout.home.allow_rotation;
+                actions::set_allow_rotation(v.layout.home.allow_rotation);
                 v.save_layout(cx);
                 cx.notify();
             })))

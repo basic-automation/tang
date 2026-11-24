@@ -423,6 +423,12 @@ pub fn set_icon_shape(shape: u8) {
     });
 }
 
+pub fn set_allow_rotation(allow: bool) {
+    let _ = call_bridge("setAllowRotation", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("setAllowRotation"), jni::jni_sig!("(Z)V"), &[JValue::Bool(allow)]).map(|_| ()).map_err(|e| e.to_string())
+    });
+}
+
 pub fn pin_accept_shortcut() -> bool {
     call_bridge("pinAcceptShortcut", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("pinAcceptShortcut"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
