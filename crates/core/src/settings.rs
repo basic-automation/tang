@@ -27,6 +27,12 @@ pub struct SettingEntry {
     pub data: Option<String>,
     #[serde(default)]
     pub extras: BTreeMap<String, String>,
+    /// Permission (or `not-exported`) a third-party caller lacks; the
+    /// launcher never tries this entry's intent, only its fallback.
+    pub requires_permission: Option<String>,
+    /// Starts but closes at once (or crashes Settings) on device: skip it.
+    #[serde(default)]
+    pub hidden_on_device: bool,
     /// Entry id to open when this one can't be started.
     pub fallback: Option<String>,
     /// Research note; `parent-only: …` means this opens a parent screen.
@@ -38,6 +44,11 @@ impl SettingEntry {
     /// Opens a parent screen rather than the setting itself.
     pub fn parent_only(&self) -> bool {
         self.verified.starts_with("parent-only")
+    }
+
+    /// Known not to open for a launcher: go straight to the fallback.
+    pub fn blocked(&self) -> bool {
+        self.requires_permission.is_some() || self.hidden_on_device
     }
 }
 
@@ -117,11 +128,29 @@ impl Catalog {
         // Respect the user's Tag weight / min_chars; defaults only when unset.
         c.weights.entry(Source::Tag).or_insert_with(|| Source::Tag.default_weight());
         c.min_chars.entry(Source::Tag).or_insert_with(|| Source::Tag.default_min_chars());
-        search(&self.index, query, &Usage::default(), 0, &c)
+        let mut out: Vec<SettingHit> = search(&self.index, query, &Usage::default(), 0, &c)
             .into_iter()
             .map(|h| SettingHit { index: h.index, score: h.score * cfg.settings_weight, indices: h.indices })
-            .collect()
+            .collect();
+        // Exact title first ("bluetooth" → Bluetooth, not "Pair new device").
+        out.sort_by_key(|h| !exact_title(&self.entries[h.index].title, query));
+        out
     }
+}
+
+/// `title` equals `query` ignoring case, accents and outer spaces; a T9
+/// digit query matches the title's keypad spelling.
+pub fn exact_title(title: &str, query: &str) -> bool {
+    let q = query.trim();
+    if q.is_empty() {
+        return false;
+    }
+    let t = title.trim();
+    if crate::search::is_t9_query(q) {
+        let d: String = t.chars().filter(|c| !c.is_whitespace()).map(|c| crate::search::t9_digit(crate::search::fold(c))).collect();
+        return d == q;
+    }
+    t.chars().count() == q.chars().count() && t.chars().zip(q.chars()).all(|(a, b)| crate::search::fold(a) == crate::search::fold(b))
 }
 
 /// Max fallback hops after the first entry.
@@ -178,7 +207,19 @@ pub fn search_all_with(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: 
     out.extend(actions.into_iter().map(AnyHit::Action));
     // Stable: app order (and its tie-breaks) is preserved; apps come first in ties.
     out.sort_by(|a, b| b.score().total_cmp(&a.score()));
+    promote_exact(&mut out, apps, query);
     out
+}
+
+/// Stable: rows whose full title equals the query (app label or setting
+/// title) move ahead of partial / keyword matches, apps before settings.
+fn promote_exact(out: &mut [AnyHit], apps: &[App], query: &str) {
+    let cat = catalog();
+    out.sort_by_key(|h| match h {
+        AnyHit::App(h) => if exact_title(&apps[h.index].label, query) { 0 } else { 2 },
+        AnyHit::Setting(h) => if exact_title(&cat.entries[h.index].title, query) { 1 } else { 2 },
+        AnyHit::Action(_) => 2,
+    });
 }
 
 #[cfg(test)]
@@ -215,6 +256,11 @@ mod tests {
                 assert_ne!(f, &e.id);
             }
             assert!(e.action.is_some() || e.component.is_some() || e.fallback.is_some(), "{} can't open anything", e.id);
+            // Every entry reaches something launchable.
+            assert!(c.chain(&e.id).iter().any(|x| !x.blocked() && (x.action.is_some() || x.component.is_some())), "{} unreachable", e.id);
+            if e.blocked() {
+                assert!(e.fallback.is_some(), "{} blocked without fallback", e.id);
+            }
         }
     }
 
@@ -274,6 +320,39 @@ mod tests {
         let facts = crate::ProfileFacts { private: Some(false), secondary_user: false };
         let got = titles(&search_all_with(&apps, "private", &Usage::default(), 0, &SearchConfig::default(), facts), &apps);
         assert!(got.contains(&"app:Vault".to_string()) && got.contains(&"act:LockPrivate".to_string()), "{got:?}");
+    }
+
+    #[test]
+    fn exact_title_outranks_partial_matches() {
+        let apps = vec![
+            App::new("com.android.vending/Main", "Google Play Store"),
+            App::new("x.gmaps/Main", "Google Maps").with(Source::Tag, ["google"]),
+            App::new("com.google.android.googlequicksearchbox/Main", "Google"),
+            App::new("x.bt/Main", "Bluetooth Scanner"),
+        ];
+        let u = Usage::default();
+        let cfg = SearchConfig::default();
+        let got = titles(&search_all(&apps, "google", &u, 0, &cfg), &apps);
+        assert_eq!(got[0], "app:Google", "{got:?}");
+        let got = titles(&search_all(&apps, "GOOGLE ", &u, 0, &cfg), &apps);
+        assert_eq!(got[0], "app:Google", "{got:?}");
+        let got = titles(&search_all(&apps, "bluetooth", &u, 0, &cfg), &apps);
+        assert_eq!(got[0], "set:bluetooth", "{got:?}");
+        // T9 spelling of "Bluetooth" = 258386684.
+        let got = titles(&search_all(&apps, "258386684", &u, 0, &cfg), &apps);
+        assert_eq!(got[0], "set:bluetooth", "{got:?}");
+        assert!(exact_title("Café", "cafe") && !exact_title("Google Maps", "google"));
+    }
+
+    #[test]
+    fn blocked_entries_go_straight_to_fallback() {
+        let c = catalog();
+        for id in ["bluetooth", "bluetooth_pair", "permission_manager", "system_update", "cert_info", "face", "apn"] {
+            assert!(c.get(id).unwrap().blocked(), "{id}");
+        }
+        let ch: Vec<&str> = c.chain("sensors_permission").iter().filter(|e| !e.blocked()).map(|e| e.id.as_str()).collect();
+        assert_eq!(ch.first(), Some(&"privacy"));
+        assert_eq!(c.chain("face")[1].id, "security");
     }
 
     #[test]

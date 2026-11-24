@@ -174,6 +174,10 @@ pub fn launch_setting(id: &str) -> Option<String> {
             log::info!("setting {}: no intent, trying fallback", e.id);
             continue;
         }
+        if e.blocked() {
+            log::info!("setting {}: known blocked ({:?}), trying fallback", e.id, e.requires_permission);
+            continue;
+        }
         let extras: Vec<(&str, &str)> = e.extras.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         match launch_setting_intent(
             e.action.as_deref().unwrap_or(""),
