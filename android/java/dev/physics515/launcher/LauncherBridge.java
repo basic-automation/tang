@@ -1335,6 +1335,7 @@ public final class LauncherBridge {
 
     public static synchronized void glanceWatch(boolean on) {
         if (ctx == null) return;
+        GlanceLog.log(ctx, on ? "watch-on" : "watch-off");
         if (!on) {
             if (glanceRx != null) { try { ctx.unregisterReceiver(glanceRx); } catch (Exception e) {} glanceRx = null; }
             if (calObs != null) { ctx.getContentResolver().unregisterContentObserver(calObs); calObs = null; }
@@ -1349,12 +1350,18 @@ public final class LauncherBridge {
         f.addAction(Intent.ACTION_BATTERY_CHANGED);
         f.addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
         glanceRx = new BroadcastReceiver() {
-            @Override public void onReceive(Context c, Intent i) { nativeGlanceChanged(); }
+            @Override public void onReceive(Context c, Intent i) {
+                GlanceLog.log(c, "rx:" + i.getAction());
+                nativeGlanceChanged();
+            }
         };
         ctx.registerReceiver(glanceRx, f, null, handler, Context.RECEIVER_EXPORTED);
         if (hasCalendar()) {
             calObs = new android.database.ContentObserver(handler) {
-                @Override public void onChange(boolean self) { nativeGlanceChanged(); }
+                @Override public void onChange(boolean self) {
+                    GlanceLog.log(ctx, "calendar-changed");
+                    nativeGlanceChanged();
+                }
             };
             ctx.getContentResolver().registerContentObserver(android.provider.CalendarContract.CONTENT_URI, true, calObs);
         }
