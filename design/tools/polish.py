@@ -94,7 +94,7 @@ for nm, fn in (("hint", hint), ("haptic", haptic), ("note", note), ("theme_tag",
 
 # ---------- page builds ----------
 PAGES = {
-    "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion", "togglemotion"],
+    "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion", "togglemotion", "menumotion"],
     "Home, dock & drawer": ["phase4v2"],
     "Density": ["density", "desktop"],
     "Folders": ["folders"],
@@ -218,10 +218,8 @@ DOCS = {
                      ["Tab: Actions, Permissions", "Side: Above, Below (notch points at the anchor)", "Overflow: list scrolls with a bottom fade and thumb"],
                      ["surface (card)", "text (2 dp outline, labels)", "accent (4 dp shadow)", "muted (tabs, buttons)", "dim (header, hint)"],
                      "Shipped in app · crates/app/src/popup.rs; moves into tang-ui after the Phase 3 branch (Permissions tab) merges"),
-    "Chip": ("Filter chip in a horizontal row (feed topics, recording filters). One chip in a row is selected.",
-             ["Selected: True, False", "State: Default, Pressed, Focused, Disabled"], ["text (selected fill)", "surface", "bg (selected label)"], "Planned · Phase 7 (feed)"),
-    "Hint pill": ("Short one-line message that floats above the dock while you drag, then fades.",
-                  ["—"], ["text (fill)", "bg (label)"], "Planned · Phase 4 (dock editing)"),
+    "Chip": ("A capsule of one line of text. Filter: a chip in a horizontal row (feed topics, recording filters), one selected. Hint: a short message that floats above the dock while you drag, then fades; drawn as a selected chip, not tappable.",
+             ["Kind: Filter, Hint", "Selected: True, False (Hint is always True)", "State: Default, Pressed, Focused, Disabled (Filter only)"], ["text (selected fill)", "surface", "bg (selected label)"], "Planned · Filter: Phase 7 (feed) · Hint: Phase 4 (dock editing)"),
     "Status bar": ("System status bar drawn in mocks only, to show the theme behind it. Tang does not draw it.",
                    ["—"], ["text"], "Mock only · Android draws it"),
     "Workspace bar": ("Switches between workspaces. Workspaces are not swipeable; you change them here. Each workspace can carry its own theme.",
@@ -278,9 +276,14 @@ MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.r
         "Reduce motion: rows and card appear and disappear at once",
     ],
     "Context menu": [
-        "Opens with the long-press: the anchor icon lifts while the card grows from the notch, 180 ms decelerate",
-        "Closes in 100 ms (accelerate); a 40 % scrim fades with it, the anchor stays bright",
-        "Planned: open on the icon's lift spring so card and icon move as one",
+        "Open: the card springs out of the notch (scale 0.3 → 1, 300/16/1 with a little overshoot) as the anchor icon lifts; the notch stays pinned to the icon",
+        "Shadow drops in: the 4 dp accent shadow grows 0 → 4 dp in the 80 ms after the card lands (the sticker is set down)",
+        "Contents pop in: header, tabs, rows rise 6 dp and fade 24 ms apart (cap 8), footer buttons last (spec O); everything is tappable from frame one",
+        "Tab switch: the selected pill slides and stretches like the toggle knob (spec P); the list slides 16 dp toward the new tab while cross-fading; the tab glyph plays its moment (bolt zaps, shield nods)",
+        "Drag a shortcut: the row lifts 4 dp onto an 8 dp shadow; neighbours slide out of the way on the slide spring (500/28/1)",
+        "Overscroll: the list stretches up to 8 dp and springs back; permission switches use the toggle motion (spec P)",
+        "Close by tapping a row: row presses, the card shrinks back into the notch (120 ms), then the icon plays its launch press",
+        "Dismiss (back, scrim): 100 ms shrink + fade, the icon settles down; disabled action: head shake at half travel",
         "Reduce motion: appears and disappears at once",
     ],
     "Search pill": [
@@ -303,7 +306,7 @@ STATE_NOTES = {
     "Results": "Ranked, not grouped: one list by score, best hit last (next to the pill). A short list hugs the pill; a long one stops at the space available and scrolls inside the card with a top fade. A long press on an app row opens its context menu; the row stays pressed while the menu is open.",
     "Round button": "Disabled when the action does not apply, for example Uninstall on a system app.",
     "Toggle": "Flips on tap; Pending while the system confirms; Disabled when the setting is managed elsewhere (a permission not granted).",
-    "Chip": "Exactly one chip in a row is selected; a tap moves the selection.",
+    "Chip": "Filter: exactly one chip in a row is selected; a tap moves the selection. Hint: not tappable; fades in, holds, fades out.",
     "Feed card": "Loading shows a skeleton until the article loads; a read card keeps its place but dims its title.",
     "Recording row": "A tap plays in place; a long press starts selecting, and every row shows a check box.",
 }
@@ -457,9 +460,9 @@ def components(pid):
     fn, w_, h_ = menu("Actions", "Above", overflow=True)
     variants.append(("Tab=Actions, Side=Above, Overflow=Scrolls", fn, w_, h_))
     groups.append(("Context menu", variants))
-    groups.append(("Chip", [("Selected=True, State=Default", chip(True, "Default"), 96, 32), ("Selected=False, State=Default", chip(False, "Default"), 96, 32),
-                            ("Selected=False, State=Pressed", chip(False, "Pressed"), 96, 32), ("Selected=False, State=Focused", chip(False, "Focused"), 96, 32), ("Selected=False, State=Disabled", chip(False, "Disabled"), 96, 32)]))
-    groups.append(("Hint pill", [("Default", lambda b, f: _orig_hint(b, f, t, 120, 0, "Dock full · swap with Camera"), 240, 26)]))
+    groups.append(("Chip", [(f"Kind=Filter, Selected={'True' if s_ else 'False'}, State={st}", chip(s_, st), 96, 32)
+                            for s_, st in ((True, "Default"), (False, "Default"), (False, "Pressed"), (False, "Focused"), (False, "Disabled"))]
+                           + [("Kind=Hint, Selected=True, State=Default", lambda b, f: _orig_hint(b, f, t, 120, 0, "Dock full · swap with Camera"), 240, 26)]))
     groups.append(("Status bar", [("Default", lambda b, f: status_bar(b, f, t), W, 40)]))
     groups.append(("Workspace bar", [(f"Current={w}", (lambda i=i: lambda b, f: K.ws_chips(b, f, t, 8, i))(), W, 44) for i, w in enumerate(K.WS)]))
     groups.append(("Glance", [("Kind=Date", lambda b, f: K.glance(b, f, t, 10, K.GL_FULL, weather="14°"), W, 76),
