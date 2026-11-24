@@ -31,6 +31,9 @@ fn check_aa(p: &Palette, ctx: &str) {
             assert!(r >= TEXT_MIN, "{ctx}: {name} vs {bn} = {r:.2}");
         }
     }
+    // Match highlight on the results card (surface).
+    let r = launcher_theme::contrast_ratio(p.yellow.to_rgb(), p.lighter_background.to_rgb());
+    assert!(r >= TEXT_MIN, "{ctx}: yellow vs lighter_background = {r:.2}");
     let r = launcher_theme::contrast_ratio(p.dark_foreground.to_rgb(), p.background.to_rgb());
     assert!(r >= TEXT_MIN, "{ctx}: dark_foreground = {r:.2}");
     for (name, c) in p.colors() {
