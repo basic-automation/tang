@@ -110,6 +110,8 @@ struct Menu {
     id: AppId,
     /// Centre y (logical px) of the pressed row; the menu is anchored to it.
     y: f32,
+    /// Centre x of a home / dock / drawer tile; None for full-width result rows.
+    x: Option<f32>,
     items: Vec<MenuItem>,
     shortcuts: Vec<RawShortcut>,
     /// Shortcut icons, parallel to `shortcuts`.
@@ -269,6 +271,8 @@ struct LauncherView {
     last_icon_query: Option<String>,
     /// Hash of the Monet ints + dark flag the wallpaper theme was made from.
     wallpaper_key: Option<u64>,
+    /// Last seen `actions::profile_state_hash()`; a change forces a relist.
+    profile_hash: Option<i64>,
     /// Bumped per ThemeChanged; only the newest delayed re-check runs.
     theme_gen: u64,
 }
@@ -384,6 +388,7 @@ impl LauncherView {
             menu: None,
             last_icon_query: None,
             wallpaper_key: None,
+            profile_hash: None,
             theme_gen: 0,
         };
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -546,6 +551,14 @@ impl LauncherView {
                     Ok(true) => log::info!("theme reloaded"),
                     Err(e) => log::error!("theme: {e}"),
                     Ok(false) => {}
+                }
+                // A stopped profile sends no broadcast we can receive: compare
+                // every profile's usable state and relist when it changed.
+                if let Some(h) = actions::profile_state_hash() {
+                    if self.profile_hash.replace(h).is_some_and(|old| old != h) {
+                        log::info!("profile state changed; relisting");
+                        self.apps_dirty = true;
+                    }
                 }
                 let stale = self.listed_at.is_none_or(|t| t.elapsed() > STALE_LIST);
                 if self.apps_dirty || stale {
@@ -928,6 +941,10 @@ impl LauncherView {
                         }
                         v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false });
                         v.open_menu(id.clone(), bounds.center().y.into(), cx);
+                        if let Some(m) = &mut v.menu {
+                            // Point at this tile, not the left edge of a result row.
+                            m.x = Some(bounds.center().x.into());
+                        }
                         cx.notify();
                         true
                     });
@@ -2368,7 +2385,7 @@ impl LauncherView {
             pins.push(MenuItem::AddDock);
         }
         items.splice(at..at, pins);
-        self.menu = Some(Menu { id, y, items, shortcuts, icons, opened, layout: None, closing: None });
+        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None });
     }
 
     /// Add the app to `search.hidden`, editing config.toml in place.
@@ -2432,7 +2449,14 @@ impl LauncherView {
         // (results, home, dock, drawer) comes through here, so ask the system
         // to turn the profile back on instead; the app list refreshes when the
         // profile becomes available.
-        if raw.flags & launcher_android_bridge::raw::FLAG_QUIET != 0 {
+        // Listed as paused, or the profile stopped since the last listing
+        // (live check; no broadcast covers that case).
+        let live_paused = !raw.primary && !actions::profile_available(raw.serial);
+        if live_paused && raw.flags & launcher_android_bridge::raw::FLAG_QUIET == 0 {
+            self.apps_dirty = true;
+            self.relist(cx);
+        }
+        if live_paused || raw.flags & launcher_android_bridge::raw::FLAG_QUIET != 0 {
             let ok = actions::unpause_profile(raw.serial);
             log::info!("launch {}: profile paused, requested unpause (accepted={ok})", id.0);
             self.menu = None;
@@ -2934,7 +2958,7 @@ impl LauncherView {
 
         // Notch pointing at the pressed row's icon (row px_3 + half icon),
         // kept clear of the card's rounded corner.
-        let icon_x = 12.0 + ICON / 2.0 + inset_l;
+        let icon_x = m.x.unwrap_or(12.0 + ICON / 2.0 + inset_l);
         let nx = (icon_x - popup::NOTCH).max(left + popup::RADIUS - 4.0);
         let mut notch = div().absolute().left(px(nx)).opacity(p)
             .child(popup::notch(c(t.surface()), c(t.text()), place.above));
@@ -3086,6 +3110,12 @@ impl Render for LauncherView {
         // Re-anchor on the best hit whenever the query or the results area
         // changes (keyboard, rotation, menu), not only on a new query.
         let avail = vh - top - bottom - SEARCH_MB - SEARCH_H - SEARCH_MT;
+        // Home is laid out without the keyboard: rows must not shrink while
+        // it is up (pins / reflow would see a smaller grid).
+        let home_avail = {
+            let [_, b, _, _, _] = self.insets.map(|v| v / scale);
+            vh - top - b - SEARCH_MB - SEARCH_H - SEARCH_MT
+        };
         let anchor = (self.query.clone(), avail.round() as i32);
         if self.scrolled_for.as_ref() != Some(&anchor) {
             self.scrolled_for = Some(anchor);
@@ -3204,7 +3234,7 @@ impl Render for LauncherView {
             .child(if self.query.is_empty() && !self.keyboard {
                 // Typing (or the keyboard up) hides home + dock so results
                 // grow straight up from the pill.
-                let el = self.home_view(vw - left - right, avail, (left, top), cx);
+                let el = self.home_view(vw - left - right, home_avail, (left, top), cx);
                 // Swipe up on home opens the drawer (1:1, then a spring).
                 div()
                     .id("home")

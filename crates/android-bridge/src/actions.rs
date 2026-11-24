@@ -47,6 +47,29 @@ pub fn my_serial() -> u64 {
     .unwrap_or(0)
 }
 
+/// Live check: can apps of this profile launch right now (running, unlocked,
+/// not quiet)? Errors count as available so a JNI hiccup never blocks launch.
+pub fn profile_available(serial: u64) -> bool {
+    call_bridge("profileAvailable", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("profileAvailable"), jni::jni_sig!("(J)Z"), &[JValue::Long(serial as i64)])
+            .and_then(|v| v.z())
+            .map_err(|e| e.to_string())
+    })
+    .unwrap_or(true)
+}
+
+/// Hash of all profiles' usable state, compared on resume to catch stopped
+/// profiles (which send no app-visible broadcast).
+pub fn profile_state_hash() -> Option<i64> {
+    call_bridge("profileStateHash", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("profileStateHash"), jni::jni_sig!("()J"), &[])
+            .and_then(|v| v.j())
+            .map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::warn!("profileStateHash: {e}"))
+    .ok()
+}
+
 /// Ask the system to turn a paused / stopped profile back on (it may show its
 /// own confirmation or credential prompt). True if the request was accepted.
 pub fn unpause_profile(serial: u64) -> bool {

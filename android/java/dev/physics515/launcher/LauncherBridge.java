@@ -199,6 +199,40 @@ public final class LauncherBridge {
      * show its own confirmation or credential prompt). Allowed for the default
      * launcher. Returns true if the request was accepted.
      */
+    /** A profile's apps can launch: running, unlocked and not in quiet mode. */
+    private static boolean profileUsable(UserHandle u) {
+        return um.isUserRunning(u) && um.isUserUnlocked(u) && !um.isQuietModeEnabled(u);
+    }
+
+    /** Live check for one profile (true for the launcher's own profile / unknown). */
+    public static boolean profileAvailable(long serial) {
+        try {
+            UserHandle u = user(serial);
+            if (u == null || u.equals(Process.myUserHandle())) return true;
+            return profileUsable(u);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "profileAvailable: " + e);
+            return true;
+        }
+    }
+
+    /**
+     * Hash of every profile's usable state. Stopping a profile sends no
+     * broadcast an app can receive, so the launcher compares this on resume.
+     */
+    public static long profileStateHash() {
+        long h = 17;
+        try {
+            for (UserHandle u : la.getProfiles()) {
+                h = h * 31 + um.getSerialNumberForUser(u);
+                h = h * 31 + (profileUsable(u) ? 1 : 0);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "profileStateHash: " + e);
+        }
+        return h;
+    }
+
     public static boolean unpauseProfile(long serial) {
         try {
             UserHandle u = user(serial);
@@ -233,7 +267,7 @@ public final class LauncherBridge {
             }
             // Paused (quiet mode) OR stopped/locked: either way its apps can't
             // launch until the profile is turned back on.
-            if (!u.equals(me) && (um.isQuietModeEnabled(u) || !um.isUserUnlocked(u))) uf |= QUIET;
+            if (!u.equals(me) && !profileUsable(u)) uf |= QUIET;
             for (LauncherActivityInfo a : la.getActivityList(null, u)) {
                 ApplicationInfo ai = a.getApplicationInfo();
                 int fl = uf | ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0 ? SYSTEM : 0);
