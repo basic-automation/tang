@@ -1,0 +1,256 @@
+package dev.physics515.launcher;
+
+import android.app.Activity;
+import android.appwidget.AppWidgetHost;
+import android.appwidget.AppWidgetHostView;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProviderInfo;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.UserHandle;
+import android.util.Log;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.widget.FrameLayout;
+
+import java.util.HashMap;
+import java.util.List;
+
+/**
+ * Hosts standard Android app widgets (AppWidgetHost) as real Views laid over
+ * the GPUI surface. Rust decides where each one goes (place), when they show
+ * (setVisible) and receives bind / configure results and long-presses through
+ * natives on LauncherBridge.
+ */
+final class WidgetHost {
+    private static final String TAG = "TangWidgets";
+    static final int HOST_ID = 0x7A4E;
+    static final int REQ_BIND = 7101, REQ_CONFIGURE = 7102;
+
+    private static AppWidgetHost host;
+    private static AppWidgetManager mgr;
+    private static FrameLayout root;
+    private static Activity activity;
+    private static final HashMap<Integer, Frame> views = new HashMap<>();
+    private static int pendingId = -1;
+    private static boolean visible = true;
+    /** Pointer that went down on a widget: the whole gesture stays with it. */
+    private static boolean gestureOnWidget = false;
+
+    static void attach(Activity a, FrameLayout r) {
+        activity = a;
+        root = r;
+        Context ctx = a.getApplicationContext();
+        if (host == null) host = new AppWidgetHost(ctx, HOST_ID);
+        mgr = AppWidgetManager.getInstance(ctx);
+        // Views belong to the old activity's root after a recreation.
+        views.clear();
+    }
+
+    static void start() { try { if (host != null) host.startListening(); } catch (Exception e) { Log.w(TAG, "startListening", e); } }
+    static void stop() { try { if (host != null) host.stopListening(); } catch (Exception e) { Log.w(TAG, "stopListening", e); } }
+
+    /** Installed providers, one per line: provider \t label \t package \t minW dp \t minH dp \t configurable \t user serial. */
+    static String providers(Context ctx) {
+        StringBuilder sb = new StringBuilder();
+        android.os.UserManager um = ctx.getSystemService(android.os.UserManager.class);
+        for (UserHandle u : um.getUserProfiles()) {
+            List<AppWidgetProviderInfo> list;
+            try { list = mgr.getInstalledProvidersForProfile(u); } catch (Exception e) { continue; }
+            float density = ctx.getResources().getDisplayMetrics().density;
+            for (AppWidgetProviderInfo p : list) {
+                String label;
+                try { label = p.loadLabel(ctx.getPackageManager()); } catch (Exception e) { label = p.provider.getShortClassName(); }
+                sb.append(p.provider.flattenToString()).append('\t')
+                  .append(label.replace('\t', ' ').replace('\n', ' ')).append('\t')
+                  .append(p.provider.getPackageName()).append('\t')
+                  .append(Math.round(p.minWidth / density)).append('\t')
+                  .append(Math.round(p.minHeight / density)).append('\t')
+                  .append(p.configure != null ? 1 : 0).append('\t')
+                  .append(um.getSerialNumberForUser(u)).append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Allocate and bind a widget for `provider`; returns its id, or -1. The
+     *  outcome arrives later via nativeWidgetReady (bind dialog / configure). */
+    static int add(String provider, long serial) {
+        if (host == null || activity == null) return -1;
+        ComponentName cn = ComponentName.unflattenFromString(provider);
+        android.os.UserManager um = activity.getSystemService(android.os.UserManager.class);
+        UserHandle user = um.getUserForSerialNumber(serial);
+        if (cn == null || user == null) return -1;
+        int id = host.allocateAppWidgetId();
+        pendingId = id;
+        boolean bound;
+        try { bound = mgr.bindAppWidgetIdIfAllowed(id, user, cn, null); } catch (Exception e) { bound = false; }
+        if (bound) {
+            configure(id);
+        } else {
+            Intent i = new Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, cn)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, user);
+            try { activity.startActivityForResult(i, REQ_BIND); }
+            catch (Exception e) { Log.w(TAG, "bind", e); finish(id, false); }
+        }
+        return id;
+    }
+
+    private static void configure(int id) {
+        AppWidgetProviderInfo info = mgr.getAppWidgetInfo(id);
+        if (info != null && info.configure != null) {
+            try { host.startAppWidgetConfigureActivityForResult(activity, id, 0, REQ_CONFIGURE, null); return; }
+            catch (Exception e) { Log.w(TAG, "configure", e); }
+        }
+        finish(id, info != null);
+    }
+
+    private static void finish(int id, boolean ok) {
+        if (!ok) { try { host.deleteAppWidgetId(id); } catch (Exception ignored) {} }
+        pendingId = -1;
+        LauncherBridge.nativeWidgetReady(id, ok);
+    }
+
+    /** Forwarded from LauncherActivity.onActivityResult; true if it was ours. */
+    static boolean onActivityResult(int req, int res, Intent data) {
+        if (req != REQ_BIND && req != REQ_CONFIGURE) return false;
+        int id = data != null ? data.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingId) : pendingId;
+        if (id < 0) return true;
+        if (res != Activity.RESULT_OK) { finish(id, false); return true; }
+        if (req == REQ_BIND) configure(id); else finish(id, true);
+        return true;
+    }
+
+    /** Lay widget `id` at (l, t, w, h) physical px; dp size for the provider's options. */
+    static void place(int id, int l, int t, int w, int h, int wDp, int hDp) {
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            Frame f = views.get(id);
+            if (f == null) {
+                AppWidgetProviderInfo info = mgr.getAppWidgetInfo(id);
+                if (info == null) return;
+                AppWidgetHostView v = host.createView(activity.getApplicationContext(), id, info);
+                f = new Frame(activity, id, v);
+                views.put(id, f);
+                root.addView(f, new FrameLayout.LayoutParams(w, h));
+            }
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) f.getLayoutParams();
+            if (lp.width != w || lp.height != h) {
+                lp.width = w; lp.height = h;
+                f.setLayoutParams(lp);
+                Bundle o = new Bundle();
+                o.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, wDp);
+                o.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, wDp);
+                o.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, hDp);
+                o.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, hDp);
+                try { f.view.updateAppWidgetOptions(o); } catch (Exception ignored) {}
+            }
+            f.setX(l);
+            f.setY(t);
+            f.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
+        });
+    }
+
+    /** Drop views Rust no longer places (keeps ids bound). */
+    static void retain(int[] ids) {
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            java.util.HashSet<Integer> keep = new java.util.HashSet<>();
+            for (int i : ids) keep.add(i);
+            for (Integer id : new java.util.ArrayList<>(views.keySet())) {
+                if (!keep.contains(id)) root.removeView(views.remove(id));
+            }
+        });
+    }
+
+    static void remove(int id) {
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            Frame f = views.remove(id);
+            if (f != null) root.removeView(f);
+            try { host.deleteAppWidgetId(id); } catch (Exception ignored) {}
+        });
+    }
+
+    /** Widgets hide while GPUI draws something over home (drawer, menus, drag). */
+    static void setVisible(boolean v) {
+        if (activity == null) return;
+        visible = v;
+        activity.runOnUiThread(() -> {
+            for (Frame f : views.values()) f.setVisibility(v ? View.VISIBLE : View.INVISIBLE);
+        });
+    }
+
+    /** Should this touch go to the widget views instead of GPUI? */
+    static boolean routeToViews(MotionEvent e) {
+        int a = e.getActionMasked();
+        if (a == MotionEvent.ACTION_DOWN) {
+            gestureOnWidget = false;
+            if (visible) {
+                for (Frame f : views.values()) {
+                    if (f.getVisibility() == View.VISIBLE && e.getX() >= f.getX() && e.getX() < f.getX() + f.getWidth()
+                            && e.getY() >= f.getY() && e.getY() < f.getY() + f.getHeight()) {
+                        gestureOnWidget = true;
+                        break;
+                    }
+                }
+            }
+        }
+        boolean r = gestureOnWidget;
+        if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) gestureOnWidget = false;
+        return r;
+    }
+
+    /** Wraps a widget view: intercepts a long-press for Tang's widget menu. */
+    static final class Frame extends FrameLayout {
+        final int id;
+        final AppWidgetHostView view;
+        private final Handler h = new Handler(Looper.getMainLooper());
+        private float downX, downY;
+        private boolean fired;
+        private final Runnable longPress;
+
+        Frame(Context c, int id, AppWidgetHostView v) {
+            super(c);
+            this.id = id;
+            this.view = v;
+            this.longPress = () -> {
+                fired = true;
+                performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                LauncherBridge.nativeWidgetLongPress(id);
+            };
+            addView(v, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    fired = false; downX = e.getX(); downY = e.getY();
+                    h.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop) h.removeCallbacks(longPress);
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    h.removeCallbacks(longPress);
+                    break;
+            }
+            return fired;
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            // After a long-press the rest of the gesture is ours (swallowed).
+            if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) h.removeCallbacks(longPress);
+            return fired;
+        }
+    }
+}

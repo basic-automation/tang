@@ -233,6 +233,17 @@ struct LauncherView {
     home_menu: Option<HomeMenu>,
     /// Long-pressed widget's menu (anchor point).
     widget_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// Which widget the menu is for: None = wordmark, Some(id) = app widget.
+    widget_target: Option<i32>,
+    /// App widget slots laid out this frame: (id, [x, y, w, h] logical px).
+    widget_rects: Vec<(i32, [f32; 4])>,
+    /// What was last sent to WidgetHost (physical px) and whether shown.
+    widget_sent: Vec<(i32, [i32; 4])>,
+    widgets_shown: Option<bool>,
+    widget_picker: Option<Vec<launcher_android_bridge::widget_providers::Provider>>,
+    widget_picker_scroll: ScrollHandle,
+    /// Widget being bound / configured: (id, provider, rows).
+    pending_widget: Option<(i32, String, u8)>,
     /// Keyboard input goes to the wordmark text.
     editing_wordmark: bool,
     /// Crash-loop guard tripped: plain app list only.
@@ -378,6 +389,13 @@ impl LauncherView {
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
             widget_menu: None,
+            widget_target: None,
+            widget_rects: vec![],
+            widget_sent: vec![],
+            widgets_shown: None,
+            widget_picker: None,
+            widget_picker_scroll: ScrollHandle::new(),
+            pending_widget: None,
             editing_wordmark: false,
             safe_mode,
             settings_open: false,
@@ -533,6 +551,7 @@ impl LauncherView {
                 self.drag = None;
                 self.home_menu = None;
                 self.widget_menu = None;
+                self.widget_picker = None;
                 self.editing_wordmark = false;
                 self.settings_open = false;
                 self.shape_picker = false;
@@ -551,6 +570,7 @@ impl LauncherView {
                 if self.close_menu() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
+                } else if self.widget_picker.take().is_some() {
                 } else if self.shape_picker {
                     self.shape_picker = false;
                 } else if self.settings_open {
@@ -568,6 +588,24 @@ impl LauncherView {
                     }
                 } else if !self.query.is_empty() {
                     self.query.clear();
+                }
+            }
+            BridgeEvent::WidgetReady(id, ok) => {
+                if let Some((pid, provider, rows)) = self.pending_widget.take() {
+                    if pid == id && ok {
+                        log::info!("widget {id} added: {provider}");
+                        self.layout.widgets.push(lay::HostedWidget { id, provider, rows });
+                        self.save_layout(cx);
+                    } else {
+                        log::info!("widget {id}: not added");
+                    }
+                }
+            }
+            BridgeEvent::WidgetLongPress(id) => {
+                if let Some((_, r)) = self.widget_rects.iter().find(|(w, _)| *w == id) {
+                    self.buzz(actions::Haptic::LongPress);
+                    self.widget_menu = Some(gpui::point(px(r[0] + r[2] / 2.0), px(r[1] + r[3] / 2.0)));
+                    self.widget_target = Some(id);
                 }
             }
             BridgeEvent::ThemeChanged => {
@@ -1135,7 +1173,20 @@ impl LauncherView {
         let total_rows = lay::home_rows(0.0, avail - dock_h, cell_h);
         let wm_rows = (self.layout.home.wordmark_rows as u32).min(total_rows.saturating_sub(1));
         let wm_h = wm_rows as f32 * cell_h;
-        let rows = total_rows - wm_rows;
+        // Android widgets stack under the wordmark, full grid width.
+        let mut top_rows = wm_rows;
+        let mut wrects: Vec<(i32, [f32; 4])> = Vec::new();
+        for w in &self.layout.widgets {
+            let r = (w.rows as u32).min(total_rows.saturating_sub(1 + top_rows));
+            if r == 0 {
+                continue;
+            }
+            wrects.push((w.id, [left + 12.0, top + top_rows as f32 * cell_h, vw - 24.0, r as f32 * cell_h]));
+            top_rows += r;
+        }
+        self.widget_rects = wrects.clone();
+        let stack_h = top_rows as f32 * cell_h;
+        let rows = total_rows - top_rows;
         let ws = self.layout.default_workspace();
         let cells: Vec<Cell> = self.layout.workspaces.get(ws).map(|w| w.cells.clone()).unwrap_or_default();
         self.home_dims = (cols, rows);
@@ -1146,7 +1197,7 @@ impl LauncherView {
         // Window coordinates (insets included) so target_at works mid-build.
         self.geo = Geo {
             x0: 12.0 + left,
-            grid_y0: wm_h + top,
+            grid_y0: stack_h + top,
             top,
             left,
             shift,
@@ -1247,6 +1298,11 @@ impl LauncherView {
             .flex_col()
             .child(bg_press)
             .when(wm_rows > 0, |d| d.child(self.wordmark_widget(&t, wm_h, cx)))
+            // Slots for Android widgets: their real Views are laid over these.
+            .children(wrects.iter().map(|(id, r)| {
+                let on = self.widget_menu.is_some() && self.widget_target == Some(*id);
+                div().h(px(r[3])).flex_none().mx_3().when(on, |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent()))).into_any_element()
+            }))
             .child(div().flex_1())
             .child(grid)
             .when(self.layout.home.swipe_drawer && self.drag.is_none(), |d| {
@@ -1275,6 +1331,7 @@ impl LauncherView {
                         }
                         v.buzz(actions::Haptic::LongPress);
                         v.widget_menu = Some(e.position);
+                        v.widget_target = None;
                         cx.notify();
                         true
                     });
@@ -1306,6 +1363,102 @@ impl LauncherView {
         self.geo.x0 * 2.0 + self.geo.cell_w * self.geo.cols as f32 - 2.0 * self.geo.left
     }
 
+    fn package_label(&self, pkg: &str) -> String {
+        self.apps.iter().find(|a| a.id.package() == pkg).map(|a| a.label.clone()).unwrap_or_else(|| pkg.to_string())
+    }
+
+    /// Widget picker: every installed provider, grouped by app.
+    fn widget_picker_view(&self, top: f32, bottom: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let list = self.widget_picker.as_ref()?;
+        let t = self.themes.active().clone();
+        let cell_h = self.geo.cell_h.max(48.0);
+        let mut body = div().id("widget-list").flex_1().min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&self.widget_picker_scroll);
+        let mut last_pkg = String::new();
+        for (n, p) in list.iter().enumerate() {
+            if p.package != last_pkg {
+                last_pkg = p.package.clone();
+                body = body.child(div().px_4().pt_4().pb_1().text_size(px(10.0)).text_color(c(t.accent())).child(self.package_label(&p.package).to_uppercase()));
+            }
+            let rows = ((p.min_h_dp as f32 / cell_h).ceil() as u8).clamp(*lay::WIDGET_ROWS.start(), *lay::WIDGET_ROWS.end());
+            let (provider, serial) = (p.provider.clone(), p.serial);
+            body = body.child(
+                div().id(("widget-provider", n)).min_h(px(48.0)).px_4().flex().items_center().gap_3()
+                    .active(|d| d.bg(c(popup::muted(&t))))
+                    .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(p.label.clone()))
+                    .child(div().text_size(px(10.0)).text_color(c(t.text_dim())).child(format!("{}×{} dp", p.min_w_dp, p.min_h_dp)))
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        v.widget_picker = None;
+                        match launcher_android_bridge::widgets::add(&provider, serial) {
+                            Some(id) => v.pending_widget = Some((id, provider.clone(), rows)),
+                            None => actions::toast("Couldn't add that widget"),
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        if list.is_empty() {
+            body = body.child(div().px_4().py_3().text_size(px(12.0)).text_color(c(t.text_dim())).child("No widgets installed."));
+        }
+        body = body.child(div().h(px(24.0 + bottom)).flex_none());
+        Some(
+            div()
+                .id("widget-picker")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(c(t.surface()))
+                .pt(px(top))
+                .flex()
+                .flex_col()
+                .child(
+                    div().h(px(48.0)).px_2().flex().items_center().gap_2().flex_none()
+                        .child(
+                            div().id("widgets-back").size(px(48.0)).flex().items_center().justify_center().text_size(px(24.0)).text_color(c(t.text())).child("←")
+                                .on_click(cx.listener(|v, _, _w, cx| {
+                                    v.widget_picker = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().text_size(px(20.0)).text_color(c(t.text())).child("Widgets")),
+                )
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
+    /// Push widget placement / visibility to WidgetHost when it changed.
+    fn sync_widgets(&mut self, scale: f32, home_visible: bool) {
+        let shown = home_visible
+            && !self.drawer_open()
+            && self.menu.is_none()
+            && self.home_menu.is_none()
+            && self.widget_menu.is_none()
+            && self.widget_picker.is_none()
+            && !self.settings_open
+            && !self.shape_picker
+            && self.pending_cols.is_none()
+            && self.preview.is_none()
+            && !self.drag.as_ref().is_some_and(|d| d.lifted);
+        let rects: Vec<(i32, [i32; 4])> = self
+            .widget_rects
+            .iter()
+            .map(|(id, r)| (*id, [(r[0] * scale) as i32, (r[1] * scale) as i32, (r[2] * scale) as i32, (r[3] * scale) as i32]))
+            .collect();
+        if rects != self.widget_sent {
+            let ids: Vec<i32> = rects.iter().map(|(id, _)| *id).collect();
+            launcher_android_bridge::widgets::retain(&ids);
+            for (id, r) in &rects {
+                let dp = ((r[2] as f32 / scale) as i32, (r[3] as f32 / scale) as i32);
+                launcher_android_bridge::widgets::place(*id, *r, dp);
+            }
+            self.widget_sent = rects;
+        }
+        if self.widgets_shown != Some(shown) {
+            self.widgets_shown = Some(shown);
+            launcher_android_bridge::widgets::set_visible(shown);
+        }
+    }
+
     /// Widget menu: Edit text · size 1·2·3 rows · Remove.
     fn widget_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(at) = self.widget_menu else { return vec![] };
@@ -1313,7 +1466,15 @@ impl LauncherView {
         let w = 256.0;
         let x = (f32::from(at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
         let y = f32::from(at.y) + 24.0;
-        let cur = self.layout.home.wordmark_rows;
+        let target = self.widget_target;
+        let (cur, range, title) = match target {
+            None => (self.layout.home.wordmark_rows, *lay::WORDMARK_ROWS.start()..=*lay::WORDMARK_ROWS.end(), "TANG WORDMARK".to_string()),
+            Some(id) => (
+                self.layout.widgets.iter().find(|w| w.id == id).map_or(1, |w| w.rows),
+                *lay::WIDGET_ROWS.start()..=*lay::WIDGET_ROWS.end(),
+                "WIDGET".to_string(),
+            ),
+        };
         vec![
             div()
                 .id("widget-menu-scrim")
@@ -1335,19 +1496,26 @@ impl LauncherView {
                 .occlude()
                 .flex()
                 .flex_col()
-                .child(div().px_4().pt_2().text_size(px(10.0)).text_color(c(t.text_dim())).child("TANG WORDMARK"))
+                .child(div().px_4().pt_2().text_size(px(10.0)).text_color(c(t.text_dim())).child(title))
                 .child(
                     div().h(px(48.0)).px_4().flex().items_center().gap_3()
                         .child(div().flex_1().text_color(c(t.text())).child("Size"))
                         .child(div().flex().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
-                            lay::WORDMARK_ROWS.map(|n| {
+                            range.map(|n| {
                                 let on = cur == n;
                                 div().id(("wm-rows", n as usize)).w(px(40.0)).h(px(32.0)).flex().items_center().justify_center()
                                     .when(on, |d| d.bg(c(t.accent())))
                                     .text_color(c(if on { t.bg() } else { t.text() }))
                                     .child(n.to_string())
                                     .on_click(cx.listener(move |v, _, _w, cx| {
-                                        v.layout.home.wordmark_rows = n;
+                                        match target {
+                                            None => v.layout.home.wordmark_rows = n,
+                                            Some(id) => {
+                                                if let Some(w) = v.layout.widgets.iter_mut().find(|w| w.id == id) {
+                                                    w.rows = n;
+                                                }
+                                            }
+                                        }
                                         v.save_layout(cx);
                                         cx.notify();
                                     }))
@@ -1355,7 +1523,7 @@ impl LauncherView {
                             }).collect::<Vec<_>>(),
                         )),
                 )
-                .child(
+                .when(target.is_none(), |d| d.child(
                     div().id("wm-edit").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
                         .child("Edit text")
                         .on_click(cx.listener(|v, _, _w, cx| {
@@ -1367,13 +1535,19 @@ impl LauncherView {
                             v.show_keyboard();
                             cx.notify();
                         })),
-                )
+                ))
                 .child(
                     div().id("wm-remove").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
                         .child("Remove")
-                        .on_click(cx.listener(|v, _, _w, cx| {
+                        .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_menu = None;
-                            v.layout.home.wordmark_rows = 0;
+                            match target {
+                                None => v.layout.home.wordmark_rows = 0,
+                                Some(id) => {
+                                    v.layout.widgets.retain(|w| w.id != id);
+                                    launcher_android_bridge::widgets::remove(id);
+                                }
+                            }
                             v.save_layout(cx);
                             cx.notify();
                         })),
@@ -1687,6 +1861,14 @@ impl LauncherView {
                         cx.notify();
                     })))
                 })
+                .child(item("hm-widgets", "Widgets").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    let mut list = launcher_android_bridge::widgets::providers();
+                    list.sort_by_cached_key(|p| (v.package_label(&p.package).to_lowercase(), p.label.to_lowercase()));
+                    v.widget_picker = Some(list);
+                    v.widget_picker_scroll.set_offset(gpui::Point::default());
+                    cx.notify();
+                })))
                 .child(item("hm-wallpaper", "Wallpaper & style").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     actions::open_wallpaper();
@@ -3656,6 +3838,9 @@ impl Render for LauncherView {
             self.save_layout(cx);
         }
         self.preview_hold(window, cx);
+        // App widget Views follow last frame's layout (one frame behind is invisible in practice).
+        let home_visible = self.query.is_empty() && (!self.keyboard || self.editing_wordmark) && !self.safe_mode;
+        self.sync_widgets(scale, home_visible);
         // Slider pans don't reliably end with an Ended phase: apply the
         // pending value once the finger has rested for 250 ms.
         if let Some((key, val)) = self.slider_pending {
@@ -3888,6 +4073,7 @@ impl Render for LauncherView {
             .when(self.drawer_open(), |d| d.child(self.drawer_view(vw, vh, top, bottom, left, right, cx)))
             .children(self.home_menu_view(vw, cx))
             .children(self.widget_menu_view(vw, cx))
+            .children(self.widget_picker_view(top, bottom, cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
             .children(self.shape_picker_view(cx))
             .children(self.confirm_columns_view(cx))

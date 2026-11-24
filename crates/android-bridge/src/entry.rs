@@ -273,3 +273,13 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativePackage
 pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeThemeChanged(_env: *mut c_void, _cls: *mut c_void) {
     guard("themeChanged", || send(BridgeEvent::ThemeChanged))
 }
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeWidgetReady(_env: *mut c_void, _cls: *mut c_void, id: i32, ok: u8) {
+    guard("widgetReady", || send(BridgeEvent::WidgetReady(id, ok != 0)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeWidgetLongPress(_env: *mut c_void, _cls: *mut c_void, id: i32) {
+    guard("widgetLongPress", || send(BridgeEvent::WidgetLongPress(id)))
+}

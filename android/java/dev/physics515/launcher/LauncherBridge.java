@@ -842,6 +842,16 @@ public final class LauncherBridge {
         } catch (Exception e) { Log.w(TAG, "expandNotifications: " + e); }
     }
 
+    // ── app widgets (WidgetHost) ──
+    static native void nativeWidgetReady(int id, boolean ok);
+    static native void nativeWidgetLongPress(int id);
+    public static String widgetProviders() { return WidgetHost.providers(ctx); }
+    public static int widgetAdd(String provider, long serial) { return WidgetHost.add(provider, serial); }
+    public static void widgetPlace(int id, int l, int t, int w, int h, int wDp, int hDp) { WidgetHost.place(id, l, t, w, h, wDp, hDp); }
+    public static void widgetRetain(int[] ids) { WidgetHost.retain(ids); }
+    public static void widgetRemove(int id) { WidgetHost.remove(id); }
+    public static void widgetsVisible(boolean v) { WidgetHost.setVisible(v); }
+
     /** System wallpaper picker (Tang's theme follows the wallpaper). */
     public static void openWallpaper() {
         Intent i = Intent.createChooser(new Intent(Intent.ACTION_SET_WALLPAPER), "Wallpaper")

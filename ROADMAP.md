@@ -171,7 +171,8 @@ Still to build:
 - [ ] Notification dots (NotificationListenerService, user grants access) on home, dock and drawer icons; long-press shows the notification in the popup
 - [ ] Work profile: Personal / Work tabs in the drawer, "Pause work apps" toggle (`UserManager.requestQuietModeEnabled`); private space section (Android 15) with lock
 - [ ] "Pause app" in the long-press popup (Digital Wellbeing intent where available)
-- [ ] Popup "Widgets" entry for apps that provide widgets, and a widget picker from long-press home — decide here whether Tang hosts Android AppWidgets as well as its own widgets (Phase 6 currently says launcher-native only)
+- [x] Android app widgets: Tang hosts any AppWidget (AppWidgetHost; bind dialog + configure activity), stacked under the wordmark in the top rows, full grid width, 1–4 rows; picker from long-press home → Widgets; long-press a widget → Size · Remove. Decided: Tang hosts Android widgets as well as its own (built on the Phase 4 branch, device check pending)
+- [ ] Free placement of app widgets anywhere in the grid with column spans and drag-to-resize handles (today: full-width stack in the top region); popup "Widgets" entry on apps that provide widgets; widget previews in the picker
 - [ ] Suggestions in the dock / home (Pixel "Suggestions on Home screen"), from Tang's usage model only
 - [ ] Allow Home screen rotation toggle
 - [ ] Search beyond apps: contacts, device settings, web suggestions (fold into Phase 8)
@@ -240,7 +241,7 @@ Not possible for a third-party launcher (documented, not planned): recents / ove
 
 ## Phase 6 — At a Glance + icon theming
 **Design:** `design/Tang.figcraft` → "Phase 6 — At a Glance + icon theming".
-- [ ] Launcher-native widget host (not Android AppWidgets): place / remove / re-add from the home edit menu (long-press empty home: Add At a Glance · Add Tang wordmark · Wallpaper & theme · Edit workspaces · Home settings); recoloured by the theme; replaces the Phase 4 static wordmark region
+- [ ] Launcher-native widget host (alongside Android AppWidgets, which Tang already hosts — Phase 4.6): place / remove / re-add from the home edit menu (long-press empty home: Add At a Glance · Add Tang wordmark · Wallpaper & theme · Edit workspaces · Home settings); recoloured by the theme; replaces the Phase 4 static wordmark region
   - [ ] Home menu 'Add: …' rows (+ glyph) appear only for widgets currently removed; with both placed the menu starts at Wallpaper & theme
 - [ ] **Tang wordmark widget** (Shrikhand, stacked shadow layers = `accent` / second accent / `muted` / `text`); results card slides over it
 - [ ] **Glance**, modelled on Google's At a Glance: plain text on the wallpaper (no chips, no card), left-aligned under the wordmark

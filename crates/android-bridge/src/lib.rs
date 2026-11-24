@@ -21,6 +21,10 @@ pub mod icons;
 pub mod refs;
 #[cfg(target_os = "android")]
 pub mod theme;
+#[cfg(target_os = "android")]
+pub mod widgets;
+
+pub mod widget_providers;
 
 pub mod raw;
 pub use raw::{build_apps, decode_shortcuts, AppsCache, Coverage, RawApp, RawMeta, RawShortcut};

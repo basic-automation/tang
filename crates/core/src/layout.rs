@@ -113,6 +113,18 @@ pub struct Folder {
     pub apps: Vec<AppId>,
 }
 
+/// An Android app widget hosted on home (AppWidgetHost id), stacked in the
+/// top region under the wordmark, full grid width, `rows` grid rows tall.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostedWidget {
+    pub id: i32,
+    /// Flattened ComponentName of the provider.
+    pub provider: String,
+    pub rows: u8,
+}
+
+pub const WIDGET_ROWS: std::ops::RangeInclusive<u8> = 1..=4;
+
 /// Home settings that aren't layout but are machine-written with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -162,6 +174,9 @@ pub struct Layout {
     /// Text of the wordmark widget; empty = "Tang".
     #[serde(default)]
     pub wordmark_text: String,
+    /// Android app widgets in the top region, in stack order.
+    #[serde(default, rename = "widget")]
+    pub widgets: Vec<HostedWidget>,
 }
 
 fn default_columns() -> u32 {
@@ -204,6 +219,7 @@ impl Layout {
             seeded: false,
             home: HomePrefs::default(),
             wordmark_text: String::new(),
+            widgets: vec![],
         }
     }
 
@@ -839,6 +855,15 @@ mod tests {
         assert_eq!(fill_shift(&[], 5), 5);
         assert_eq!(grid_gap(5), 10.0);
         assert_eq!(grid_gap(7), 6.0);
+    }
+
+    #[test]
+    fn widgets_round_trip() {
+        let mut l = Layout::migrate(&Config::default());
+        l.widgets.push(HostedWidget { id: 7, provider: "com.a/.Clock".into(), rows: 2 });
+        let text = toml::to_string_pretty(&l).unwrap();
+        let back: Layout = toml::from_str(&text).unwrap();
+        assert_eq!(back.widgets, l.widgets, "{text}");
     }
 
     #[test]

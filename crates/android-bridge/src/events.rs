@@ -19,6 +19,10 @@ pub enum BridgeEvent {
     /// Wallpaper colours or night mode may have changed: re-read the Monet
     /// palettes and regenerate the "wallpaper" theme if they differ.
     ThemeChanged,
+    /// An app widget finished binding / configuring (`ok`) or was cancelled.
+    WidgetReady(i32, bool),
+    /// Long-press on a hosted app widget.
+    WidgetLongPress(i32),
 }
 
 static CH: LazyLock<(Sender<BridgeEvent>, Receiver<BridgeEvent>)> = LazyLock::new(|| async_channel::unbounded());
