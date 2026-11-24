@@ -3893,8 +3893,10 @@ impl Render for LauncherView {
         }
         self.preview_hold(window, cx);
         // App widget Views follow last frame's layout (one frame behind is invisible in practice).
-        let home_visible = self.query.is_empty() && (!self.keyboard || self.editing_wordmark) && !self.safe_mode;
-        self.sync_widgets(scale, home_visible);
+        if !(self.query.is_empty() && (!self.keyboard || self.editing_wordmark)) || self.safe_mode {
+            // Home isn't drawn this frame: hide the widget Views.
+            self.sync_widgets(scale, false);
+        }
         // Slider pans don't reliably end with an Ended phase: apply the
         // pending value once the finger has rested for 250 ms.
         if let Some((key, val)) = self.slider_pending {
@@ -4092,6 +4094,8 @@ impl Render for LauncherView {
                 // Typing (or the keyboard up) hides home + dock so results
                 // grow straight up from the pill.
                 let el = self.home_view(vw - left - right, home_avail, (left, top), cx);
+                // Place app widget Views for this frame's layout right away.
+                self.sync_widgets(scale, true);
                 // Swipe up on home opens the drawer (1:1, then a spring).
                 div()
                     .id("home")
