@@ -13,15 +13,23 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-static LOG: Mutex<Option<(PathBuf, &'static str)>> = Mutex::new(None);
+static LOG: Mutex<Option<PathBuf>> = Mutex::new(None);
+thread_local! {
+    /// "ui" unless this thread is the background job (the job shares the app's process).
+    static SRC: std::cell::Cell<&'static str> = const { std::cell::Cell::new("ui") };
+}
 const CAP: u64 = 512 * 1024;
 
-/// Start logging to `path` for source `src` ("ui" or "job").
-pub fn init(path: PathBuf, src: &'static str) { *LOG.lock().unwrap() = Some((path, src)); }
+/// Start logging to `path`; `src` labels events from the calling thread ("ui" or "job").
+pub fn init(path: PathBuf, src: &'static str) {
+    *LOG.lock().unwrap() = Some(path);
+    SRC.with(|s| s.set(src));
+}
 
 pub fn event(fields: &[&str]) {
     let g = LOG.lock().unwrap();
-    let Some((path, src)) = g.as_ref() else { return };
+    let Some(path) = g.as_ref() else { return };
+    let src = SRC.with(|s| s.get());
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let line = format!("{ms},{src},{}\n", fields.iter().map(|f| f.replace([',', '\n'], ";")).collect::<Vec<_>>().join(","));
     if std::fs::metadata(path).map(|m| m.len() > CAP).unwrap_or(false) { let _ = trim(path); }
