@@ -251,6 +251,11 @@ pub fn list(user_dir: Option<&Path>) -> (Vec<Bundle>, Vec<Error>) {
     if let Some(dir) = user_dir {
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
+            // themes/wallpaper/ is Tang's own dump of the generated palette,
+            // not a bundle: it must never shadow Wallpaper (auto).
+            if p.file_name().is_some_and(|n| n == WALLPAPER) {
+                continue;
+            }
             if p.join("colors.toml").is_file() {
                 match load_dir(&p, IconStyle::Tinted) {
                     Ok(b) => user.push(b),
@@ -374,6 +379,15 @@ mod tests {
         let n = b.len();
         assert_eq!([b[n - 2].id.as_str(), b[n - 1].id.as_str()], ["alpha", "zed"]);
         assert!(b.iter().all(|x| x.id == WALLPAPER || x.theme.is_some()));
+    }
+
+    #[test]
+    fn wallpaper_dump_dir_does_not_shadow_auto() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_theme(&tmp.path().join(WALLPAPER), &nord_src());
+        let (b, _) = list(Some(tmp.path()));
+        assert_eq!(b[0].backdrop, Backdrop::System);
+        assert_eq!(b.iter().filter(|x| x.id == WALLPAPER).count(), 1);
     }
 
     #[test]
