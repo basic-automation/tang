@@ -2,7 +2,8 @@
 //! Edit-mode operations (add, rename, reorder, set default, delete) and `>ws`
 //! target resolution. Pure data on [`Layout`]; the UI animates the result.
 
-use crate::layout::{Item, Layout, WorkspaceLayout};
+use crate::layout::{Item, Layout, Page, WorkspaceLayout};
+use crate::pager::PageKind;
 
 /// Why an edit-mode operation was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,6 +12,8 @@ pub enum WsError {
     /// The default workspace has no trash until another one is default.
     IsDefault,
     EmptyName,
+    /// The home (⌂) page has no ✕.
+    IsHomePage,
     ReadOnly,
 }
 
@@ -107,13 +110,7 @@ impl Layout {
             return Err(WsError::IsDefault);
         }
         let gone = self.workspaces.remove(i);
-        let still_used = |f: &str, l: &Layout| {
-            let it = Item::Folder(f.to_string());
-            l.dock.slots.contains(&it) || (0..l.workspaces.len()).any(|w| l.all_cells(w).any(|c| c.item == it))
-        };
-        let keep: Vec<bool> = self.folders.iter().map(|f| still_used(&f.id, self)).collect();
-        let mut k = keep.into_iter();
-        self.folders.retain(|_| k.next().unwrap_or(true));
+        self.drop_orphan_folders();
         self.renumber();
         Ok(gone)
     }
@@ -140,6 +137,73 @@ impl Layout {
         let order = self.workspace_order();
         let p = |i| order.iter().position(|&j| j == i).unwrap_or(0) as i32;
         (p(to) - p(from)).signum()
+    }
+
+    /// "Add a page" sheet: append a page of `kind` to workspace `ws`.
+    /// Returns the new page id.
+    pub fn add_page(&mut self, ws: usize, kind: &PageKind) -> Result<String, WsError> {
+        let w = self.workspaces.get_mut(ws).ok_or(WsError::NotFound)?;
+        let id = w.new_page_id(kind.as_str());
+        w.pages.push(Page { id: id.clone(), kind: kind.as_str().into(), cells: vec![] });
+        Ok(id)
+    }
+
+    /// ✕ on a page card (after confirm when it has apps). Its apps go back to
+    /// the drawer; orphaned folders go; returns the AppWidgetHost ids of its
+    /// widgets so the app can delete them.
+    pub fn remove_page(&mut self, ws: usize, page: &str) -> Result<Vec<i32>, WsError> {
+        // Widgets live only in the default workspace (HostedWidget.page).
+        let widgets_here = ws == self.default_workspace();
+        let w = self.workspaces.get_mut(ws).ok_or(WsError::NotFound)?;
+        let i = w.pages.iter().position(|p| p.id == page).ok_or(WsError::NotFound)?;
+        if i == w.home_page as usize {
+            return Err(WsError::IsHomePage);
+        }
+        w.pages.remove(i);
+        if (w.home_page as usize) > i {
+            w.home_page -= 1;
+        }
+        let mut gone = vec![];
+        self.widgets.retain(|x| {
+            let hit = widgets_here && x.page == page;
+            if hit {
+                gone.push(x.id);
+            }
+            !hit
+        });
+        self.drop_orphan_folders();
+        Ok(gone)
+    }
+
+    /// Drag-reorder a page card to slot `to` (clamped); ⌂ follows its page.
+    pub fn move_page(&mut self, ws: usize, page: &str, to: usize) -> Result<(), WsError> {
+        let w = self.workspaces.get_mut(ws).ok_or(WsError::NotFound)?;
+        let i = w.pages.iter().position(|p| p.id == page).ok_or(WsError::NotFound)?;
+        let home_id = w.pages.get(w.home_page as usize).map(|p| p.id.clone());
+        let p = w.pages.remove(i);
+        let to = to.min(w.pages.len());
+        w.pages.insert(to, p);
+        if let Some(h) = home_id {
+            w.home_page = w.pages.iter().position(|p| p.id == h).unwrap_or(0) as u32;
+        }
+        Ok(())
+    }
+
+    /// ⌂ under a card.
+    pub fn set_home_page(&mut self, ws: usize, page: &str) -> Result<(), WsError> {
+        let w = self.workspaces.get_mut(ws).ok_or(WsError::NotFound)?;
+        w.home_page = w.pages.iter().position(|p| p.id == page).ok_or(WsError::NotFound)? as u32;
+        Ok(())
+    }
+
+    fn drop_orphan_folders(&mut self) {
+        let used = |f: &str, l: &Layout| {
+            let it = Item::Folder(f.to_string());
+            l.dock.slots.contains(&it) || (0..l.workspaces.len()).any(|w| l.all_cells(w).any(|c| c.item == it))
+        };
+        let keep: Vec<bool> = self.folders.iter().map(|f| used(&f.id, self)).collect();
+        let mut k = keep.into_iter();
+        self.folders.retain(|_| k.next().unwrap_or(true));
     }
 
     /// Page list of workspace `i` for [`crate::pager`].
@@ -187,6 +251,40 @@ mod tests {
         let kinds: Vec<_> = w.pages.iter().map(|p| p.kind.as_str()).collect();
         assert_eq!(kinds, ["feed", "grid"]);
         assert_eq!(w.home_page, 1);
+    }
+
+    #[test]
+    fn page_edit_ops() {
+        let mut l = three();
+        let w = l.workspace_index("work").unwrap();
+        let r = l.add_page(w, &PageKind::Recordings).unwrap();
+        let g = l.add_page(w, &PageKind::Grid).unwrap();
+        assert_eq!(l.add_page(w, &PageKind::Feed).unwrap(), "feed-2");
+        let ids = |l: &Layout| l.workspaces[w].pages.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&l), ["feed-1", "grid-1", "recordings-1", "grid-2", "feed-2"]);
+        // Home (grid-1) has no ✕.
+        assert_eq!(l.remove_page(w, "grid-1"), Err(WsError::IsHomePage));
+        // Moving pages keeps ⌂ on its page.
+        l.move_page(w, "grid-1", 4).unwrap();
+        assert_eq!(l.workspaces[w].pages[l.workspaces[w].home_page as usize].id, "grid-1");
+        l.remove_page(w, "feed-1").unwrap();
+        assert_eq!(l.workspaces[w].pages[l.workspaces[w].home_page as usize].id, "grid-1");
+        l.set_home_page(w, &g).unwrap();
+        l.remove_page(w, "grid-1").unwrap();
+        assert_eq!(ids(&l), [r.as_str(), g.as_str(), "feed-2"]);
+        assert_eq!(l.workspaces[w].home_page, 1);
+    }
+
+    #[test]
+    fn removing_page_drops_its_folders() {
+        let mut l = three();
+        let w = l.workspace_index("work").unwrap();
+        let g = l.add_page(w, &PageKind::Grid).unwrap();
+        l.folders.push(Folder { id: "f".into(), name: "F".into(), apps: vec![] });
+        let i = l.workspaces[w].pages.iter().position(|p| p.id == g).unwrap();
+        l.workspaces[w].pages[i].cells.push(Cell { row: 0, col: 0, item: Item::Folder("f".into()) });
+        l.remove_page(w, &g).unwrap();
+        assert!(l.folders.is_empty());
     }
 
     #[test]
