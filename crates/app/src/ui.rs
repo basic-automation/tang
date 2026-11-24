@@ -38,6 +38,49 @@ const SEARCH_MB: f32 = 16.0;
 const SEARCH_MT: f32 = 8.0;
 const PANEL_PY: f32 = 4.0;
 const ICON: f32 = 32.0;
+/// A result row's name: kept whole while it fits, else it is the one that ellipsizes.
+fn name_el(fits: bool, color: gpui::Rgba) -> gpui::Div {
+    div().whitespace_nowrap().text_color(color).map(|d| if fits { d.flex_none() } else { d.min_w_0().overflow_hidden().text_ellipsis() })
+}
+
+/// Results card inner corner radius (RADIUS_CARD less the border).
+const RESULTS_INNER_RADIUS: f32 = 18.0;
+/// Thumb track keeps this far from the card's top and bottom (clear of the curves).
+const RESULTS_CORNER_CLEAR: f32 = 20.0;
+/// Gap between a result row's children (gap_3).
+const ROW_GAP: f32 = 12.0;
+/// A match reason narrower than this is dropped rather than squeezed.
+const REASON_MIN: f32 = 40.0;
+
+/// Advance width of `text` at `size`, shaped by GPUI's text system in the
+/// window's font (not a character count).
+fn text_w(window: &mut Window, text: &str, size: gpui::Rems) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let style = window.text_style();
+    let size = size.to_pixels(window.rem_size());
+    let run = style.to_run(text.len());
+    window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None).width.into()
+}
+
+/// Width of a `tang_ui::tag`: px_2 each side, 1 dp border each side, rem(10) text.
+fn tag_w(window: &mut Window, text: &str) -> f32 {
+    text_w(window, text, tang_ui::rem(10.0)) + 16.0 + 2.0
+}
+
+/// What a result row keeps when `avail` (content width after icon and
+/// right-edge glyph) is tight: (show the reason, tags kept from the front).
+/// The reason drops first; then tags drop whole, last first; the name
+/// ellipsizes only once both are gone. `reason_min` is the narrowest the
+/// reason may be squeezed to before it is dropped.
+fn fit_row(avail: f32, name: f32, tags: &[f32], reason: f32, reason_min: f32) -> (bool, usize) {
+    let with = |n: usize| name + tags[..n].iter().map(|w| w + ROW_GAP).sum::<f32>();
+    let all = with(tags.len());
+    let reason_fits = reason > 0.0 && avail - all - ROW_GAP >= reason.min(reason_min);
+    let kept = (0..=tags.len()).rev().find(|&n| with(n) <= avail).unwrap_or(0);
+    (reason_fits, kept)
+}
 /// Icons are rasterised once at the largest size any surface draws (home grid).
 const ICON_MAX: f32 = 48.0;
 fn launch_from(v: &mut LauncherView, id: &AppId, p: gpui::Point<gpui::Pixels>, cx: &mut Context<LauncherView>) {
@@ -3405,10 +3448,29 @@ impl LauncherView {
         }
     }
 
-    fn row(&self, hit: &Hit, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `row_w`: the card's inner width (rows fill it).
+    fn row(&self, hit: &Hit, row_w: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
         let i = hit.index;
         let app = &self.apps[i];
+        let pressed = self.menu.as_ref().is_some_and(|m| m.id == app.id);
+        // Fit by measured widths: reason drops first, then tags whole, then the name ellipsizes.
+        let tags: Vec<&'static str> = [(app.work, "work"), (app.private, "private"), (app.paused, "paused"), (app.play_missing(), "needs Play")]
+            .into_iter()
+            .filter_map(|(on, s)| on.then_some(s))
+            .collect();
+        let reason = hit
+            .reason
+            .as_ref()
+            .filter(|k| self.config.search.shows_reason(k))
+            // The profile is already shown as a tag; don't repeat it as the reason.
+            .filter(|k| k.source != launcher_core::Source::Profile)
+            .map(|k| format!("· {}", k.text));
+        let avail = row_w - if pressed { 8.0 } else { 0.0 } - 24.0 - ICON - ROW_GAP - if app.offline() { 16.0 + ROW_GAP } else { 0.0 };
+        let name_w = text_w(window, &app.label, tang_ui::rem(16.0));
+        let tag_ws: Vec<f32> = tags.iter().map(|s| tag_w(window, s)).collect();
+        let reason_w = reason.as_deref().map_or(0.0, |r| text_w(window, r, tang_ui::rem(12.0)));
+        let (show_reason, kept) = fit_row(avail, name_w, &tag_ws, reason_w, REASON_MIN);
         let label: SharedString = app.label.clone().into();
         let highlights = label
             .char_indices()
@@ -3424,10 +3486,19 @@ impl LauncherView {
         // mouse press: listen for it over this row's visible bounds and claim it.
         let entity = cx.entity().downgrade();
         let lp_id = app.id.clone();
+        let press_bg = pressed.then(|| c(popup::muted(t)));
         let long_press = canvas(
             |_, _, _| {},
             move |bounds, _, window, _cx| {
                 let visible = bounds.intersect(&window.content_mask().bounds);
+                // Pressed highlight: only its visible part, rounded on every
+                // side, so a row scrolled under the card's curved corner never
+                // pokes past it (GPUI clips to rectangles).
+                if let Some(bg) = press_bg {
+                    if visible.size.height > px(0.0) {
+                        window.paint_quad(gpui::fill(visible, bg).corner_radii(px(tang_ui::tokens::RADIUS_ITEM)));
+                    }
+                }
                 let (entity, id) = (entity.clone(), lp_id.clone());
                 window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
                     if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
@@ -3455,14 +3526,13 @@ impl LauncherView {
         )
         .absolute()
         .inset_0();
-        let pressed = self.menu.as_ref().is_some_and(|m| m.id == app.id);
         div()
             .id(("row", i))
             .relative()
             // Never shrink: a long list scrolls (result-rows) instead of squeezing rows.
             .flex_none()
             .h(px(ROW_H))
-            .when(pressed, |d| d.mx_1().rounded(px(12.0)).bg(c(popup::muted(t))))
+            .when(pressed, |d| d.mx_1())
             .child(long_press)
             .px_3()
             .flex()
@@ -3470,21 +3540,13 @@ impl LauncherView {
             .gap_3()
             .text_size(tang_ui::rem(16.0))
             .child(icon)
-            .child(div().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            .child(name_el(name_w <= avail, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .when(app.paused, |d| d.opacity(0.5))
-            .children(app.work.then(|| tang_ui::tag(t, "work")))
-            .children(app.private.then(|| tang_ui::tag(t, "private")))
-            .children(app.paused.then(|| tang_ui::tag(t, "paused")))
-            // Depends on Play services, which this profile doesn't have.
-            .children(app.play_missing().then(|| tang_ui::tag(t, "needs Play")))
-            .children(
-                hit.reason
-                    .as_ref()
-                    .filter(|k| self.config.search.shows_reason(k))
-                    // The profile is already shown as a tag; don't repeat it as the reason.
-                    .filter(|k| k.source != launcher_core::Source::Profile)
-                    .map(|k| div().min_w_0().overflow_hidden().whitespace_nowrap().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("· {}", k.text))),
-            )
+            // Tags (work / private / paused / needs Play) drop whole, never clipped.
+            .children(tags.into_iter().take(kept).map(|s| tang_ui::tag(t, s).flex_none()))
+            .children(reason.filter(|_| show_reason).map(|r| {
+                div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(r)
+            }))
             // No Network: wifi-off at the right edge; its space is kept, the reason shrinks first.
             .children(app.offline().then(|| div().flex_none().ml_auto().size(px(16.0)).child(popup::glyph_at(popup::Glyph::WifiOff, c(t.text_dim()), 16.0))))
             .on_mouse_down(MouseButton::Left, cx.listener({
@@ -3561,10 +3623,16 @@ impl LauncherView {
 
     /// A profile action result: lock glyph-free tile with the action's
     /// initial, title, and a "Settings ›" breadcrumb for End session.
-    fn action_row(&self, hit: &ActionHit, cx: &mut Context<Self>) -> impl IntoElement {
+    fn action_row(&self, hit: &ActionHit, row_w: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
         let action = hit.action;
         let label: SharedString = action.title().into();
+        // The breadcrumb is the secondary text: it drops before the title ellipsizes.
+        let crumb = (action == ProfileAction::EndSession).then_some("Users ›");
+        let avail = row_w - 24.0 - ICON - ROW_GAP;
+        let name_w = text_w(window, &label, tang_ui::rem(16.0));
+        let crumb_w = crumb.map_or(0.0, |s| text_w(window, s, tang_ui::rem(12.0)));
+        let (show_crumb, _) = fit_row(avail, name_w, &[], crumb_w, crumb_w);
         let highlights = label
             .char_indices()
             .enumerate()
@@ -3594,8 +3662,8 @@ impl LauncherView {
             .gap_3()
             .text_size(tang_ui::rem(16.0))
             .child(tile)
-            .children((action == ProfileAction::EndSession).then(|| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Users ›")))
-            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(s)))
+            .child(name_el(name_w <= avail, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let key = key.clone();
                 move |v, e: &MouseDownEvent, _w, _cx| v.press = Some((launcher_core::AppId(key.clone()), Instant::now(), e.position.y.into()))
@@ -3613,11 +3681,18 @@ impl LauncherView {
     /// A Settings-screen result: gear tile, title, dim "Parent ›" breadcrumb
     /// when it opens a parent screen, and a GrapheneOS tag. Tap opens it; no
     /// long-press menu.
-    fn setting_row(&self, hit: &SettingHit, cx: &mut Context<Self>) -> impl IntoElement {
+    fn setting_row(&self, hit: &SettingHit, row_w: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
         let cat = settings_catalog();
         let e = &cat.entries[hit.index];
         let label: SharedString = e.title.clone().into();
+        // Breadcrumb drops first, then the GrapheneOS tag whole, then the title ellipsizes.
+        let crumb = cat.parent_label(e).map(|p| format!("{p} ›"));
+        let avail = row_w - 24.0 - ICON - ROW_GAP;
+        let name_w = text_w(window, &label, tang_ui::rem(16.0));
+        let tag_ws: Vec<f32> = if e.grapheneos { vec![tag_w(window, "GrapheneOS")] } else { vec![] };
+        let crumb_w = crumb.as_deref().map_or(0.0, |s| text_w(window, s, tang_ui::rem(12.0)));
+        let (show_crumb, kept) = fit_row(avail, name_w, &tag_ws, crumb_w, crumb_w);
         let highlights = label
             .char_indices()
             .enumerate()
@@ -3646,9 +3721,9 @@ impl LauncherView {
             .gap_3()
             .text_size(tang_ui::rem(16.0))
             .child(tile)
-            .children(cat.parent_label(e).map(|p| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("{p} ›"))))
-            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
-            .children(e.grapheneos.then(|| tang_ui::tag(t, "GrapheneOS")))
+            .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(s)))
+            .child(name_el(name_w <= avail, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            .children((kept > 0).then(|| tang_ui::tag(t, "GrapheneOS").flex_none()))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let key = format!("setting:{id}");
                 move |v, e: &MouseDownEvent, _w, _cx| v.press = Some((launcher_core::AppId(key.clone()), Instant::now(), e.position.y.into()))
@@ -4244,12 +4319,47 @@ impl Render for LauncherView {
         if self.scrolled_for.as_ref() != Some(&anchor) {
             self.scrolled_for = Some(anchor);
             self.scroll.scroll_to_bottom();
+            // Fade and thumb read the offset after this layout: draw once more.
+            window.request_animation_frame();
         }
         // The card stays put inside [top inset, search box); only its rows
         // scroll (touch drags arrive as scroll-wheel events with momentum).
         // justify_end hugs a short list to the pill; a long one shrinks the
         // card to the space available (min_h_0) and the inner list scrolls.
         let rec_rows = self.rec_result_rows(cx);
+        // Card inner width: viewport less safe insets, mx_3 each side, border each side.
+        let vw_now: f32 = window.viewport_size().width.into();
+        let row_w = vw_now - left - right - 24.0 - 2.0 * tang_ui::tokens::BORDER;
+        let hit_rows: Vec<AnyElement> = hits
+            .iter()
+            .rev()
+            .map(|h| match h {
+                AnyHit::App(h) => self.row(h, row_w, window, cx).into_any_element(),
+                AnyHit::Setting(h) => self.setting_row(h, row_w, window, cx).into_any_element(),
+                AnyHit::Action(h) => self.action_row(h, row_w, window, cx).into_any_element(),
+            })
+            .collect();
+        // Scroll state from the last layout: top fade when rows sit above,
+        // and a thumb inset from the right edge, clear of the corner curves.
+        let (off, max, view_h) = (-f32::from(self.scroll.offset().y), f32::from(self.scroll.max_offset().y), f32::from(self.scroll.bounds().size.height));
+        let rows_above = max > 0.5 && off > 0.5;
+        let thumb = (max > 0.5 && view_h > 0.0).then(|| {
+            let track = (view_h - 2.0 * RESULTS_CORNER_CLEAR).max(0.0);
+            let h = (track * view_h / (view_h + max)).max(16.0).min(track);
+            let y = RESULTS_CORNER_CLEAR + (track - h) * (off / max).clamp(0.0, 1.0);
+            div().absolute().top(px(y)).right(px(6.0)).w(px(4.0)).h(px(h)).rounded(px(2.0)).bg(ca(t.text_dim(), 0xb3))
+        });
+        let fade = rows_above.then(|| {
+            let s = t.surface();
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(20.0))
+                .rounded_t(px(RESULTS_INNER_RADIUS))
+                .bg(gpui::linear_gradient(180.0, gpui::linear_color_stop(ca(s, tang_ui::tokens::CARD_ALPHA), 0.0), gpui::linear_color_stop(ca(s, 0), 1.0)))
+        });
         let results = div()
             .id("results")
             .flex_1()
@@ -4260,6 +4370,7 @@ impl Render for LauncherView {
             .when(!hits.is_empty() || !rec_rows.is_empty(), |d| {
                 d.child(
                     tang_ui::card(&t)
+                        .relative()
                         .min_h_0()
                         .mx_3()
                         .mb_1()
@@ -4276,20 +4387,16 @@ impl Render for LauncherView {
                                 .flex_col()
                                 .overflow_y_scroll()
                                 .track_scroll(&self.scroll)
-                                // A drag is a scroll, not a long press.
-                                .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, _cx| v.press = None))
+                                // A drag is a scroll, not a long press; redraw the fade and thumb.
+                                .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, cx| {
+                                    v.press = None;
+                                    cx.notify();
+                                }))
                                 .children(rec_rows)
-                                .children(
-                                    hits.iter()
-                                        .rev()
-                                        .map(|h| match h {
-                                            AnyHit::App(h) => self.row(h, cx).into_any_element(),
-                                            AnyHit::Setting(h) => self.setting_row(h, cx).into_any_element(),
-                                            AnyHit::Action(h) => self.action_row(h, cx).into_any_element(),
-                                        })
-                                        .collect::<Vec<_>>(),
-                                ),
-                        ),
+                                .children(hit_rows),
+                        )
+                        .children(fade)
+                        .children(thumb),
                 )
             });
 
@@ -4550,4 +4657,27 @@ fn drag_dots(color: gpui::Rgba) -> impl IntoElement {
     div().flex().gap(px(2.0)).children((0..2).map(move |_| {
         div().flex().flex_col().gap(px(2.0)).children((0..3).map(move |_| div().size(px(2.0)).rounded(px(2.0)).bg(color)))
     }))
+}
+
+#[cfg(test)]
+mod fit_row_tests {
+    use super::{fit_row, ROW_GAP};
+
+    #[test]
+    fn everything_fits() {
+        assert_eq!(fit_row(300.0, 100.0, &[40.0, 40.0], 60.0, 40.0), (true, 2));
+    }
+
+    #[test]
+    fn reason_drops_before_tags() {
+        // name + 2 tags fit (100 + 52 + 52 = 204), reason would get < 40.
+        assert_eq!(fit_row(204.0 + ROW_GAP + 30.0, 100.0, &[40.0, 40.0], 60.0, 40.0), (false, 2));
+    }
+
+    #[test]
+    fn tags_drop_whole_last_first_then_name() {
+        assert_eq!(fit_row(160.0, 100.0, &[40.0, 40.0], 60.0, 40.0), (false, 1));
+        assert_eq!(fit_row(120.0, 100.0, &[40.0, 40.0], 0.0, 40.0), (false, 0));
+        assert_eq!(fit_row(50.0, 100.0, &[40.0], 60.0, 40.0), (false, 0));
+    }
 }
