@@ -1767,6 +1767,164 @@ def ws_chips(b, f, t, y, sel, offset=0):
         x += widths[i] + 8
 
 
+# ---------------- Home pages: each workspace is a page set ----------------
+# Pixel-style pages swiped sideways inside the current workspace (workspaces switch only
+# through the workspace bar). Kinds: grid (any number), Feed and Recordings (special,
+# pre-made, any slot, repeatable). Dots sit above the dock; special pages show a glyph dot.
+DOTS_Y = DOCK_Y - 20
+
+
+def page_dot(b, f, t, x, y, kind, cur):
+    """One dot. Grid: 6 dp dot, current = 16 dp pill. Feed: feed glyph. Recordings: waveform.
+    Current special page: glyph in `text` with a 2 dp underline; others in `dim`."""
+    col = t["text"] if cur else t["dim"]
+    if kind == "grid":
+        w = 16 if cur else 6
+        b.rect(f, x, y - 3, w, 6, col, 3)
+        return w
+    if kind == "feed":     # feed glyph: dot + two arcs
+        b.ell(f, x + 2, y + 3, 1.6, col)
+        b.path(f, [(x, y - 1), (x + 2.6, y - 0.6), (x + 4.4, y + 1.2), (x + 4.8, y + 4)], col, 1.4)
+        b.path(f, [(x, y - 4), (x + 4.2, y - 3.4), (x + 7.2, y - 0.4), (x + 8, y + 4)], col, 1.4)
+    else:                  # recordings: three waveform bars
+        for i, hh in enumerate((4, 9, 6)): b.rect(f, x + i * 3, y - hh / 2, 2, hh, col, 1)
+    if cur: b.rect(f, x - 1, y + 7, 10, 2, col, 1)
+    return 8
+
+
+def page_dots(b, f, t, kinds, cur, y=None, backdrop=False):
+    y = DOTS_Y if y is None else y
+    gap = 10
+    widths = [16 if (k == "grid" and i == cur) else (6 if k == "grid" else 8) for i, k in enumerate(kinds)]
+    total = sum(widths) + gap * (len(kinds) - 1)
+    x = W / 2 - total / 2
+    if backdrop: b.rect(f, x - 12, y - 12, total + 24, 26, t["surface"], 13, opacity=0.92)
+    for i, k in enumerate(kinds):
+        page_dot(b, f, t, x, y, k, i == cur); x += widths[i] + gap
+
+
+PAGESET = ["feed", "grid", "grid", "rec"]      # the example Work workspace: Feed | Grid ⌂ | Grid | Recordings
+
+
+def pages_home(b, name, x, y):
+    t, f = base_home(b, name, x, y, "home · page dots")
+    ws_chips(b, f, t, 200, 0)
+    page_dots(b, f, t, PAGESET, 1)
+    pill(b, f, t, SEARCH_Y4); dock2(b, f, t, DOCK5); gbar(b, f, t)
+    note(b, f, t, 16, 380, W - 32, "Dots above the dock: one per page of this workspace. Feed and Recordings pages show a glyph dot; the current page is a pill (grid) or an underline (special).", 3)
+    theme_tag(b, f, t, f"{name} · pages · home")
+
+
+def pages_feed(b, name, x, y):
+    t = THEMES[name] if name in THEMES else OMARCHY[name]
+    f = b.frame(f"Feed page · {name}", x, y, W, H, t["bg"], clip=True)
+    feed_page(b, f, t)
+    page_dots(b, f, t, PAGESET, 0, y=H - 40, backdrop=True)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · pages · Feed in slot 1")
+
+
+def pages_recordings(b, name, x, y):
+    t = THEMES[name] if name in THEMES else OMARCHY[name]
+    f = b.frame(f"Recordings page · {name}", x, y, W, H, t["bg"], clip=True)
+    # Hosted as a page: page title (H1, like the Feed), no back chevron; ⋮ menu stays.
+    stext(b, f, t, "Recordings", 24, 48, DISP, 34)
+    tt(b, f, "143 recordings · 412 MB", 26, 98, W - 100, BODY, 11, t["dim"])
+    b.ell(f, W - 34, 70, 16, t["surface"], stroke=t["text"], sw=1.5)
+    for k_ in range(3): b.ell(f, W - 34, 63 + k_ * 7, 1.6, t["text"])
+    rec_list(b, f, t, 124)
+    page_dots(b, f, t, PAGESET, 3, y=H - 40, backdrop=True)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · pages · Recordings in slot 4")
+
+
+def mini_page(b, f, t, x, y, w, h, kind, home=False, removable=True, lifted=False, dim=False):
+    """A page card in the edit strip: a zoomed-out page (≈ 0.4) with its controls."""
+    lift = -6 if lifted else 0
+    sh = 8 if lifted else 4
+    b.rect(f, x + lift, y + lift, w, h, t["bg"], 16, stroke=t["text"], sw=2, shadow=(t["accent"], sh, sh), opacity=0.45 if dim else None)
+    px_, py_ = x + lift, y + lift
+    if kind == "grid":
+        for i in range(8 if home else 4):
+            cx = px_ + 14 + (i % 4) * ((w - 28) / 3); cy = py_ + h - 56 + (i // 4) * 22
+            b.ell(f, cx, cy, 7, t["accent2"] if i % 2 else t["accent"])
+        if home: b.text(f, "Tang", px_ + 10, py_ + 18, DISP, 18, t["text"])
+    elif kind == "feed":
+        b.text(f, "Feed", px_ + 10, py_ + 12, DISP, 16, t["text"])
+        b.rect(f, px_ + 8, py_ + 40, w - 16, 48, t["accent"], 8)
+        for i in range(4): b.rect(f, px_ + 8, py_ + 96 + i * 20, (w - 16) * (0.9 - 0.15 * (i % 2)), 12, t["muted"], 6)
+    else:
+        b.text(f, "Recordings", px_ + 10, py_ + 14, DISP, 11, t["text"])
+        for i in range(5):
+            b.ell(f, px_ + 18, py_ + 48 + i * 28, 7, t["accent"]); b.rect(f, px_ + 30, py_ + 43 + i * 28, w - 42, 10, t["muted"], 5)
+    # controls: remove (top-right), home mark (bottom-centre)
+    if removable:
+        b.ell(f, px_ + w - 6, py_ + 6, 13, t["surface"], stroke=t["text"], sw=1.5)
+        b.path(f, [(px_ + w - 11, py_ + 1), (px_ + w - 1, py_ + 11)], t["text"], 2); b.path(f, [(px_ + w - 1, py_ + 1), (px_ + w - 11, py_ + 11)], t["text"], 2)
+    hx, hy = px_ + w / 2, py_ + h + 22
+    b.ell(f, hx, hy, 16, t["text"] if home else t["surface"], stroke=t["text"], sw=1.5)
+    c_ = t["bg"] if home else t["text"]
+    b.path(f, [(hx - 7, hy), (hx, hy - 7), (hx + 7, hy)], c_, 2); b.rect(f, hx - 5, hy, 10, 7, "none", 1, stroke=c_, sw=1.8)
+
+
+def pages_edit(b, name, x, y, drag=False, picker=False):
+    t = THEMES[name] if name in THEMES else OMARCHY[name]
+    f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.82)
+    ws_chips(b, f, t, 64, 0)                       # switch workspace while editing
+    b.text(f, "Pages", 24, 112, SUBF, 24, t["text"])
+    tt(b, f, "Work · 4 pages · home is page 2", 24, 146, W - 48, BODY, 12, t["dim"])
+    # Overview grid: 3 columns × 2 rows, so a workspace's pages and the + card all fit.
+    cols_, gap = 3, 16
+    cw = (W - 48 - gap * (cols_ - 1)) / cols_; ch = 196
+    kinds = [("feed", False), ("grid", True), ("grid", False), ("rec", False)]
+    if drag: kinds = [kinds[0], kinds[2], kinds[1], kinds[3]]   # page 3 dragged in front of page 2
+    def slot(i): return 24 + (i % cols_) * (cw + gap), 176 + (i // cols_) * (ch + 56)
+    for i, (kd, home) in enumerate(kinds):
+        cx, cy = slot(i)
+        if drag and i == 1: b.rect(f, cx - 4, cy - 4, cw + 8, ch + 8, "none", 18, stroke=t["accent"], sw=2)   # drop slot
+        mini_page(b, f, t, cx, cy, cw, ch, kd, home=home, removable=not (kd == "grid" and home), lifted=(drag and i == 1), dim=picker)
+    ax, ay = slot(len(kinds))
+    b.rect(f, ax, ay, cw, ch, "none", 16, stroke=t["dim"], sw=2)
+    b.text(f, "+", ax, ay + ch / 2 - 26, SUBF, 40, t["dim"], w=cw, align="center")
+    b.text(f, "Add page", ax, ay + ch / 2 + 22, BODY, 11, t["dim"], w=cw, align="center")
+    b.text(f, "Drag a page to reorder · ✕ removes it (its apps go to the drawer) · ⌂ makes it this workspace's home page", 24, 176 + 2 * (196 + 56) - 8, BODY, 11, t["dim"], w=W - 48)
+    b.rect(f, W / 2 - 56, H - 84, 112, 40, t["text"], 20, shadow=(t["accent"], 3, 3)); b.text(f, "Done", W / 2 - 56, H - 74, SUBF, 16, t["bg"], w=112, align="center")
+    if picker:
+        sy = H - 380
+        b.rect(f, 0, sy, W, 380 + 30, t["surface"], 28, stroke=t["text"], sw=2)
+        b.rect(f, W / 2 - 18, sy + 8, 36, 4, t["dim"], 2)
+        b.text(f, "Add a page", 24, sy + 28, SUBF, 24, t["text"])
+        rows = [("grid", "Icon grid", "An empty grid; drop apps, folders and widgets on it.", True),
+                ("feed", "Feed", "Your RSS and Atom feeds, Discover-style.", True),
+                ("rec", "Recordings", "Unavailable: no call recordings found yet. Turn on call recording in Phone → Settings.", False)]
+        for i, (kd, ttl, sub, ok) in enumerate(rows):
+            ry = sy + 76 + i * 92
+            b.rect(f, 16, ry, W - 32, 80, t["bg"], 16, stroke=t["text"] if ok else t["dim"], sw=1.5, opacity=None if ok else 0.55)
+            mini_page(b, f, t, 28, ry + 10, 36, 60, kd, removable=False, dim=not ok) if False else None
+            page_dot(b, f, t, 40, ry + 40, kd if kd != "grid" else "grid", True)
+            b.text(f, ttl, 76, ry + 14, SUBF, 18, t["text"] if ok else t["dim"])
+            tt(b, f, sub, 76, ry + 40, W - 32 - 76 - 12, BODY, 11, t["dim"])
+    theme_tag(b, f, t, f"{name} · pages · edit" + (" · drag" if drag else "") + (" · add" if picker else ""))
+    return f
+
+
+def pages_spec(b, x, y):
+    t = THEMES["Chevron"]
+    f = b.frame("Home pages · spec", x, y, W, H, "#FBF6EE", clip=True)
+    lines = [
+        ("PAGE SETS", "Each workspace is an ordered set of pages, swiped sideways like Pixel. Workspaces never swipe: they switch through the workspace bar. A new workspace starts as Feed | Grid and lands on the grid; migrated layouts keep one grid page."),
+        ("KINDS", "Icon grid (any number, own cells and widgets). Feed and Recordings: special pre-made pages, any slot, any number of times, any workspace. Unavailable ones (Recordings before any are found, Feed before Phase 7) are skipped, not removed."),
+        ("DOTS", "Above the dock, one per page. Grid: 6 dp dot, current = 16 dp pill. Feed / Recordings: glyph dot, current = 2 dp underline. On special pages the dots float at the bottom on a surface capsule (no dock or pill there)."),
+        ("SPECIAL PAGES", "Full height to the dots; no dock or pill. Recordings hosted as a page has an H1 title, no back chevron; its ⋮ menu and select bar stay. Opened from search it is still full screen with a chevron."),
+        ("EDIT", "Home edit mode only (long-press empty home → Edit pages). Workspace bar on top switches workspace. Cards: drag to reorder (lifts 6 dp, accent drop slot), ✕ removes (apps go to the drawer; the home grid page can't be removed), ⌂ sets the home page. Trailing + opens Add a page."),
+        ("HOME", "HOME goes to the default workspace's home page (⌂)."),
+    ]
+    yy = 32
+    for head, body in lines:
+        b.text(f, head, 24, yy, BODY, 10, t["dim"]); yy += 18
+        b.text(f, body, 24, yy, BODY, 12, t["text"], w=W - 48); yy += 16 * (len(body) // 48 + 1) + 22
+    return f
+
+
 def ws_grid(b, f, t, apps, dx=0, opacity=None):
     for i, a in enumerate(apps):
         cx = 12 + CELL_W * (i % 4 + 0.5) + dx; tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
@@ -3236,6 +3394,16 @@ if __name__ == "__main__":
                    (">theme Topo (wallpaper)", "auto", [THEMES["Topo"][k] for k in ("bg", "accent", "accent2", "text")])], ">theme drill-in")
         p5_live_recolor(b, X0 + 6 * GAP, Y)
         p5_spec(b, X0 + 7 * GAP, Y)
+    elif sec == "pages":
+        Y = 7200
+        label(b, "Home pages — each workspace is a page set (user decision, Phase 5)", X0, Y - 60)
+        pages_home(b, "Chevron", X0, Y)
+        pages_feed(b, "Topo", X0 + GAP, Y)
+        pages_recordings(b, "Chevron", X0 + 2 * GAP, Y)
+        pages_edit(b, "Chevron", X0 + 3 * GAP, Y)
+        pages_edit(b, "Chevron", X0 + 4 * GAP, Y, drag=True)
+        pages_edit(b, "Chevron", X0 + 5 * GAP, Y, picker=True)
+        pages_spec(b, X0 + 6 * GAP, Y)
     elif sec == "bundles":
         Y = 10260
         label(b, "Theme bundles: colours + wallpaper + icons, per workspace", X0, Y - 60)

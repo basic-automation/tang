@@ -9,6 +9,8 @@
 
 pub mod icon;
 pub mod pill;
+pub mod rec_row;
+pub use rec_row::{rec_glyph, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRowData, RecRowState};
 pub use icon::{animated_icon, animated_icon_ex, letter_face, stagger, IconMotion};
 pub mod text;
 pub use text::{font_scale, label_text, rem, rem_size, set_font_scale};

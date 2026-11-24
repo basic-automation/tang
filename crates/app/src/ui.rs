@@ -16,11 +16,14 @@ use launcher_core::menu::{menu_items, MenuFacts, MenuItem};
 use launcher_core::layout::{self as lay, Cell, Item, Label, Layout};
 use launcher_core::drawer as drw;
 use launcher_core::motion::{self, Spring};
-use launcher_core::{search_all, settings_catalog, AnyHit, App as LApp, AppId, Config, Hit, KeyboardMode, SettingHit, Shell, State};
+use launcher_core::{search_all_with, settings_catalog, ActionHit, AnyHit, ProfileAction, ProfileFacts, App as LApp, AppId, Config, Hit, KeyboardMode, SettingHit, Shell, State};
 use launcher_theme::{Gamut, ThemeStore};
 use tang_ui::{c, ca};
 
 use crate::popup;
+
+#[path = "rec_view.rs"]
+mod rec_view;
 
 use crate::persist::{self, Paths};
 
@@ -133,6 +136,8 @@ struct Menu {
     layout: Option<i32>,
     /// Set when dismissed; the menu is dropped once the close animation ends.
     closing: Option<Instant>,
+    /// Permissions tab shown instead of Actions.
+    perms_tab: bool,
 }
 
 /// Where home and dock were laid out in the last frame (logical px), for
@@ -382,8 +387,12 @@ struct LauncherView {
     wallpaper_key: Option<u64>,
     /// Last seen `actions::profile_state_hash()`; a change forces a relist.
     profile_hash: Option<i64>,
+    /// Private Space / secondary-user state for the profile action results.
+    profile_facts: ProfileFacts,
     /// Bumped per ThemeChanged; only the newest delayed re-check runs.
     theme_gen: u64,
+    /// Call recordings screen (rec_view.rs).
+    rec: rec_view::Rec,
 }
 
 impl LauncherView {
@@ -394,7 +403,7 @@ impl LauncherView {
         let state = persist::load_state(&paths);
         let layout = persist::load_layout(&paths, &config);
         let mut guard: launcher_core::guard::Guard = launcher_core::config::load(&paths.guard).unwrap_or_default();
-        let safe_mode = guard.on_start(now());
+        let safe_mode = guard.on_start_after(now(), actions::last_exit_was_crash());
         if safe_mode {
             log::error!("tang: crash-loop guard fallback: {} unstable starts", guard.starts.len());
         }
@@ -533,7 +542,9 @@ impl LauncherView {
             last_icon_query: None,
             wallpaper_key: None,
             profile_hash: None,
+            profile_facts: ProfileFacts::default(),
             theme_gen: 0,
+            rec: Default::default(),
         };
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
         actions::set_allow_rotation(this.layout.home.allow_rotation);
@@ -646,6 +657,7 @@ impl LauncherView {
                 self.widget_picker = None;
                 self.editing_wordmark = false;
                 self.settings_open = false;
+                self.rec_close();
                 self.shape_picker = false;
                 self.pending_cols = None;
                 if fx.closed_overlays {
@@ -660,6 +672,7 @@ impl LauncherView {
             }
             BridgeEvent::Back => {
                 if self.close_menu() {
+                } else if self.rec_back() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
                 } else if self.widget_edit.take().is_some() {
@@ -747,21 +760,34 @@ impl LauncherView {
                     Err(e) => log::error!("theme: {e}"),
                     Ok(false) => {}
                 }
-                // A stopped profile sends no broadcast we can receive: compare
-                // every profile's usable state and relist when it changed.
-                if let Some(h) = actions::profile_state_hash() {
-                    if self.profile_hash.replace(h).is_some_and(|old| old != h) {
-                        log::info!("profile state changed; relisting");
-                        self.apps_dirty = true;
-                    }
-                }
-                let stale = self.listed_at.is_none_or(|t| t.elapsed() > STALE_LIST);
-                if self.apps_dirty || stale {
-                    self.relist(cx);
-                }
+                // A stopped profile or a permission change sends no broadcast we
+                // can receive: compare profile + permission state, relist on change.
+                // permStateHash is one binder call per package: hash off the UI thread.
+                let task = cx.background_executor().spawn(async {
+                    actions::profile_state_hash().map(|h| h ^ actions::perm_state_hash().unwrap_or(0).rotate_left(17))
+                });
+                cx.spawn(async move |this, cx| {
+                    let h = task.await;
+                    let _ = this.update(cx, |v, cx| {
+                        if let Some(h) = h {
+                            if v.profile_hash.replace(h).is_some_and(|old| old != h) {
+                                log::info!("profile state changed; relisting");
+                                v.apps_dirty = true;
+                            }
+                        }
+                        let stale = v.listed_at.is_none_or(|t| t.elapsed() > STALE_LIST);
+                        if v.apps_dirty || stale {
+                            v.relist(cx);
+                        }
+                    });
+                })
+                .detach();
             }
             BridgeEvent::Paused => {
                 self.menu = None;
+                // Private call audio must not keep playing behind the lock
+                // screen or another app.
+                self.rec_pause_for_background();
                 // A gesture cut off by lock / app switch never gets its end
                 // event; drop its state so the first tap after resume works.
                 self.drag = None;
@@ -782,6 +808,7 @@ impl LauncherView {
                 }
             }
             BridgeEvent::Insets(v) => self.insets = v,
+            BridgeEvent::Recordings(k) => self.rec_event(k, cx),
             BridgeEvent::Recreated => {
                 log::info!("activity recreated; GPUI app survived");
                 self.insets = *events::INSETS.lock().unwrap();
@@ -859,6 +886,10 @@ impl LauncherView {
                 launcher_core::PaletteVibrance::Fixed(v) => tang_palette::Vibrance::Fixed(v),
             },
             hue_shift: pc.hue_shift,
+            // Palette chroma follows the surface gamut. Theme colours stay Oklch
+            // and are encoded once by `to_rgb_in(output_gamut())`, so a P3
+            // palette is never converted twice.
+            gamut: launcher_theme::output_gamut(),
         };
         let key = {
             use std::hash::{Hash, Hasher};
@@ -867,6 +898,7 @@ impl LauncherView {
             dark.hash(&mut h);
             [p1, p2, p3].hash(&mut h);
             format!("{pc:?}").hash(&mut h);
+            (opts.gamut == Gamut::DisplayP3).hash(&mut h);
             h.finish()
         };
         if self.wallpaper_key == Some(key) {
@@ -879,7 +911,7 @@ impl LauncherView {
         let theme = launcher_theme::Theme { name: launcher_core::WALLPAPER_THEME.into(), palette: report.palette };
         log::info!(
             "wallpaper palette generated in {:?}: mode={mode:?} (system dark={system_dark}, wallpaper dark={wallpaper_dark:?}, palette_mode={:?}) key={key:016x} \
-             seeds={:?} seed={} vibrance={:.2} ({:?}) hue_shift={} \
+             seeds={:?} seed={} vibrance={:.2} ({:?}) hue_shift={} gamut={:?} \
              accent1_500=#{:06x} neutral1_900=#{:06x} -> bg={} surface={} text={} text_dim={} accent={} highlight={} ({} contrast fixes)",
             t0.elapsed(),
             self.config.palette_mode,
@@ -888,6 +920,7 @@ impl LauncherView {
             report.vibrance,
             pc.vibrance,
             pc.hue_shift,
+            opts.gamut,
             monet.accent1.0[7] & 0xffffff,
             monet.neutral1.0[11] & 0xffffff,
             theme.bg(),
@@ -943,12 +976,14 @@ impl LauncherView {
             let t_apps = t.elapsed();
             let meta = bridge_apps::metadata();
             log::info!("listing took {:?} (apps) + {:?} (metadata)", t_apps, t.elapsed() - t_apps);
-            (apps, meta)
+            let facts = ProfileFacts { private: actions::private_space_state(), secondary_user: actions::is_secondary_user() };
+            (apps, meta, facts)
         });
         cx.spawn(async move |this, cx| {
-            let (apps, meta) = task.await;
+            let (apps, meta, facts) = task.await;
             let _ = this.update(cx, |v, cx| {
                 v.listing = false;
+                v.profile_facts = facts;
                 match apps {
                     Ok(apps) => {
                         v.raw = apps;
@@ -1146,7 +1181,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let opened = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.preview.is_some() {
+                        if v.menu_open() || v.drag.is_some() || v.preview.is_some() || v.rec.open {
                             return false;
                         }
                         if v.drawer_open() && !matches!(from, lay::Source::External) {
@@ -1245,7 +1280,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || (v.drawer_open() && !matches!(from, lay::Source::External)) {
+                        if v.menu_open() || v.drag.is_some() || v.rec.open || (v.drawer_open() && !matches!(from, lay::Source::External)) {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -1451,7 +1486,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let opened = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -1512,7 +1547,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -2593,6 +2628,7 @@ impl LauncherView {
     /// Home settings (Phase 8 merges this into one searchable screen).
     fn settings_view(&self, vw: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
+        let rec_available = self.recordings_page_available();
         let fit = lay::fit_columns(vw);
         let cols = lay::clamp_columns(self.layout.columns, vw);
         let dock = self.layout.dock.clone();
@@ -2696,6 +2732,16 @@ impl LauncherView {
                 v.shape_picker = true;
                 cx.notify();
             })))
+            // Recordings: GrapheneOS, or a vendor recorder once something was found
+            // (elsewhere the search entry is where access gets set up).
+            .when(rec_available, |d| {
+                d.child(header(if self.rec_is_grapheneos() { "GRAPHENEOS" } else { "RECORDINGS" })).child(row("set-recordings", "Call recordings".into(), "›".into()).on_click(cx.listener(|v, _, _w, cx| {
+                    v.settings_open = false;
+                    v.rec_open(cx);
+                    v.rec_from_settings();
+                    cx.notify();
+                })))
+            })
             .child(header("DEFAULT HOME"))
             .child(
                 row("set-default", "Set Tang as default home".into(), if default_home { "✓ Default".into() } else { "Set…".into() })
@@ -3132,7 +3178,7 @@ impl LauncherView {
 
     fn drawer_entries(&self) -> Vec<usize> {
         let cfg = &self.config.search;
-        drw::entries(&self.apps, &self.query, cfg.t9, |a| cfg.is_hidden(&a.id))
+        drw::entries(&self.apps, &self.query, cfg.t9, |a| cfg.is_hidden(&a.id) || a.locked_away())
     }
 
     /// One pan step on the sheet (opening from home or closing from the top).
@@ -3721,7 +3767,7 @@ impl LauncherView {
         if self.query.trim().is_empty() {
             return vec![];
         }
-        let mut h = search_all(&self.apps, &self.query, &self.state.usage, now(), &self.config.search);
+        let mut h = search_all_with(&self.apps, &self.query, &self.state.usage, now(), &self.config.search, self.profile_facts);
         h.truncate(self.config.search.max_results);
         h
     }
@@ -3811,7 +3857,7 @@ impl LauncherView {
             pins.push(MenuItem::Widgets);
         }
         items.splice(at..at, pins);
-        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None });
+        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false });
     }
 
     /// Add the app to `search.hidden`, editing config.toml in place.
@@ -3932,6 +3978,9 @@ impl LauncherView {
         let width: f32 = window.viewport_size().width.into();
         let pending: Vec<String> = PENDING.lock().unwrap().drain(..).collect();
         for t in pending {
+            if self.rec_input(&t, cx) {
+                continue;
+            }
             if self.editing_wordmark {
                 // Typing edits the wordmark widget in place; Enter finishes.
                 match t.as_str() {
@@ -4002,6 +4051,7 @@ impl LauncherView {
                             let id = settings_catalog().entries[h.index].id.clone();
                             self.launch_setting(&id);
                         }
+                        Some(AnyHit::Action(h)) => self.run_profile_action(h.action),
                         None => {}
                     }
                 }
@@ -4039,7 +4089,7 @@ impl LauncherView {
             .iter()
             .filter_map(|h| match h {
                 AnyHit::App(h) => Some(h),
-                AnyHit::Setting(_) => None,
+                AnyHit::Setting(_) | AnyHit::Action(_) => None,
             })
             .filter(|h| !self.icons.contains_key(&self.apps[h.index].id))
             .map(|h| IconKey::new(&self.raw[h.index], self.icon_px))
@@ -4079,7 +4129,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let opened = entity.update(cx, |v, cx| {
-                        if v.menu_open() {
+                        if v.menu_open() || v.rec.open {
                             return false;
                         }
                         v.press = None;
@@ -4117,15 +4167,20 @@ impl LauncherView {
             .child(div().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .when(app.paused, |d| d.opacity(0.5))
             .children(app.work.then(|| tang_ui::tag(t, "work")))
+            .children(app.private.then(|| tang_ui::tag(t, "private")))
             .children(app.paused.then(|| tang_ui::tag(t, "paused")))
+            // Depends on Play services, which this profile doesn't have.
+            .children(app.play_missing().then(|| tang_ui::tag(t, "needs Play")))
             .children(
                 hit.reason
                     .as_ref()
                     .filter(|k| self.config.search.shows_reason(k))
                     // The profile is already shown as a tag; don't repeat it as the reason.
                     .filter(|k| k.source != launcher_core::Source::Profile)
-                    .map(|k| div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("· {}", k.text))),
+                    .map(|k| div().min_w_0().overflow_hidden().whitespace_nowrap().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("· {}", k.text))),
             )
+            // No Network: wifi-off at the right edge; its space is kept, the reason shrinks first.
+            .children(app.offline().then(|| div().flex_none().ml_auto().size(px(16.0)).child(popup::glyph_at(popup::Glyph::WifiOff, c(t.text_dim()), 16.0))))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = app.id.clone();
                 move |v, e: &MouseDownEvent, _w, _cx| {
@@ -4165,6 +4220,88 @@ impl LauncherView {
             }
             None => log::warn!("launch setting {id} failed"),
         }
+    }
+
+    /// Lock / unlock Private Space (quiet mode, allowed for the default
+    /// launcher) or End session. No unprivileged logout API exists
+    /// (`DevicePolicyManager.logoutUser` needs a device owner), so End session
+    /// opens Settings → Multiple users, where the user switches / removes.
+    fn run_profile_action(&mut self, a: ProfileAction) {
+        match a {
+            ProfileAction::LockPrivate | ProfileAction::UnlockPrivate => {
+                let lock = a == ProfileAction::LockPrivate;
+                let ok = actions::set_private_locked(lock);
+                log::info!("private space lock={lock}: accepted={ok}");
+                if ok && lock {
+                    // Hide right away; the profile broadcast relists for real. An
+                    // unlock waits for the credential prompt: PROFILE_AVAILABLE relists.
+                    self.profile_facts.private = Some(lock);
+                    for app in self.apps.iter_mut().filter(|a| a.private) {
+                        app.paused = lock;
+                    }
+                    self.apps_dirty = true;
+                }
+                self.query.clear();
+                self.menu = None;
+                self.press = None;
+                self.hide_keyboard();
+            }
+            ProfileAction::EndSession => {
+                log::info!("end session: no unprivileged logout API; opening user settings");
+                self.launch_setting("users");
+            }
+        }
+    }
+
+    /// A profile action result: lock glyph-free tile with the action's
+    /// initial, title, and a "Settings ›" breadcrumb for End session.
+    fn action_row(&self, hit: &ActionHit, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.themes.active();
+        let action = hit.action;
+        let label: SharedString = action.title().into();
+        let highlights = label
+            .char_indices()
+            .enumerate()
+            .filter(|(ci, _)| hit.indices.contains(&(*ci as u32)))
+            .map(|(_, (b, ch))| (b..b + ch.len_utf8(), HighlightStyle { color: Some(c(t.highlight()).into()), ..Default::default() }))
+            .collect::<Vec<_>>();
+        let tile = div()
+            .size(px(ICON))
+            .flex_none()
+            .rounded(px(tang_ui::tokens::RADIUS_TILE))
+            .bg(c(popup::muted(t)))
+            .shadow(tang_ui::hard_shadow(t.text(), 2.0, 2.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(tang_ui::rem(16.0))
+            .text_color(c(t.text()))
+            .child(if action == ProfileAction::EndSession { "⏻" } else { "P" });
+        let key = format!("action:{action:?}");
+        div()
+            .id(SharedString::from(key.clone()))
+            .relative()
+            .h(px(ROW_H))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_3()
+            .text_size(tang_ui::rem(16.0))
+            .child(tile)
+            .children((action == ProfileAction::EndSession).then(|| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Users ›")))
+            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            .on_mouse_down(MouseButton::Left, cx.listener({
+                let key = key.clone();
+                move |v, e: &MouseDownEvent, _w, _cx| v.press = Some((launcher_core::AppId(key.clone()), Instant::now(), e.position.y.into()))
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(move |v, _: &MouseUpEvent, _w, cx| {
+                let Some((pid, at, _)) = v.press.take() else { return };
+                if v.menu_open() || pid.0 != key || at.elapsed() >= LONG_PRESS {
+                    return;
+                }
+                v.run_profile_action(action);
+                cx.notify();
+            }))
     }
 
     /// A Settings-screen result: gear tile, title, dim "Parent ›" breadcrumb
@@ -4233,7 +4370,9 @@ impl LauncherView {
         let row_top = m.y - ROW_H / 2.0;
         let row_bottom = m.y + ROW_H / 2.0;
         // Safe area: below the status bar, above the keyboard/nav bar.
-        let place = launcher_core::menu::place(row_top, row_bottom, top, vh - bottom, popup::GAP, popup::height(rows.len()));
+        let perms = self.apps[ai].perms.clone();
+        let card_h = popup::tabbed_height(rows.len(), perms.len());
+        let place = launcher_core::menu::place(row_top, row_bottom, top, vh - bottom, popup::GAP, card_h);
 
         // Scale + fade from the anchor: GPUI divs have no transform, so the
         // card grows from the row's side (offset + width) while fading in.
@@ -4250,6 +4389,8 @@ impl LauncherView {
             .left(px(left))
             .w(px(width * (0.92 + 0.08 * p)))
             .max_h(px(place.max_h.max(ROW_H)))
+            // Fixed to the taller tab so switching tabs never moves the card.
+            .h(px(card_h.min(place.max_h.max(ROW_H))))
             .opacity(p)
             .py(px(popup::PAD))
             .flex()
@@ -4277,6 +4418,7 @@ impl LauncherView {
                 .whitespace_nowrap()
                 .child(popup::small_caps(&app_label)),
         );
+        card = card.child(self.menu_tabs(m.perms_tab, cx));
 
         let max_chars = ((width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0) / 7.5) as usize;
         let mut list = div().id("menu-rows").flex_1().min_h_0().flex().flex_col().overflow_y_scroll();
@@ -4434,8 +4576,12 @@ impl LauncherView {
             );
         }
 
+        if m.perms_tab {
+            card = card.child(self.perm_list(m, &perms, cx));
+        } else {
         card = card.child(list);
         card = card.child(div().flex_none().mx(px(16.0)).my(px(popup::PAD / 2.0)).h(px(1.0)).bg(ca(t.text(), 0x40)));
+        }
 
         let buttons = m.items.iter().filter(|it| !it.is_row()).enumerate().map(|(n, item)| {
             let (glyph, _label) = match item {
@@ -4470,7 +4616,10 @@ impl LauncherView {
                     cx.notify();
                 }))
         });
-        card = card.child(div().flex().flex_none().gap_3().px(px(popup::PAD + 4.0)).pt(px(popup::PAD / 2.0)).children(buttons.collect::<Vec<_>>()));
+        let buttons = buttons.collect::<Vec<_>>();
+        if !m.perms_tab {
+            card = card.child(div().flex().flex_none().gap_3().px(px(popup::PAD + 4.0)).pt(px(popup::PAD / 2.0)).children(buttons));
+        }
 
         // Notch pointing at the pressed row's icon (row px_3 + half icon),
         // kept clear of the card's rounded corner.
@@ -4485,6 +4634,135 @@ impl LauncherView {
             notch.top(px(row_bottom + popup::GAP - slide - popup::NOTCH + popup::BORDER))
         };
         vec![card.into_any_element(), notch.into_any_element()]
+    }
+}
+
+impl LauncherView {
+    /// Icon tab bar (design "tabs2"): a muted pill split into two segments,
+    /// bolt = Actions, shield = Permissions; the selected one is filled with
+    /// the text colour and its glyph drawn in `bg`. 48 dp tall hits.
+    fn menu_tabs(&self, perms_tab: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.themes.active();
+        let seg_h = popup::TABS_H - 2.0 * popup::TAB_INSET;
+        let tab = |n: usize, glyph: popup::Glyph, selected: bool| {
+            // 48 dp tall hit overlay over the 24 dp segment.
+            let pad = (48.0 - seg_h) / 2.0;
+            let hit = div()
+                .id(("menu-tab-hit", n))
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(-pad))
+                .bottom(px(-pad))
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    if let Some(m) = v.menu.as_mut() {
+                        m.perms_tab = n == 1;
+                    }
+                    cx.notify();
+                }));
+            div()
+                .id(("menu-tab", n))
+                .relative()
+                .flex_1()
+                .h(px(seg_h))
+                .rounded(px(seg_h / 2.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(selected, |d| d.bg(c(t.text())))
+                .active(|d| d.opacity(0.7))
+                .child(popup::glyph_at(glyph, c(if selected { t.bg() } else { t.text() }), popup::TAB_GLYPH))
+                .child(hit)
+        };
+        div()
+            .flex_none()
+            .mx(px(popup::INSET))
+            .mb(px(popup::TABS_GAP))
+            .h(px(popup::TABS_H))
+            .p(px(popup::TAB_INSET))
+            .rounded(px(popup::TABS_H / 2.0))
+            .bg(c(popup::muted(t)))
+            .flex()
+            .child(tab(0, popup::Glyph::Bolt, !perms_tab))
+            .child(tab(1, popup::Glyph::Shield, perms_tab))
+    }
+
+    /// Permissions tab: one 40 dp row (48 dp hit) per permission with a
+    /// read-only switch; any row opens the app's system details page for its
+    /// profile. Tang never flips a permission itself. Footer pinned.
+    fn perm_list(&self, m: &Menu, perms: &[(launcher_core::Perm, launcher_core::Grant)], cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.themes.active();
+        let mut list = div().id("menu-perms").flex_1().min_h_0().flex().flex_col().overflow_y_scroll();
+        if perms.is_empty() {
+            let primary = self.by_id.get(&m.id).is_some_and(|&i| self.raw[i].primary);
+            let msg = if primary { "No tracked permissions requested." } else { "Not readable for this profile." };
+            list = list.child(div().flex_none().h(px(popup::ROW_H)).px(px(16.0)).flex().items_center().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(msg));
+        }
+        for (n, (perm, grant)) in perms.iter().enumerate() {
+            let id = m.id.clone();
+            // 48 dp hit area over the 40 dp visual row.
+            let hit = div()
+                .id(("perm-hit", n))
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(-4.0))
+                .bottom(px(-4.0))
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    v.close_menu();
+                    if let Some(r) = v.by_id.get(&id).map(|&i| v.raw[i].clone()) {
+                        actions::app_info(&r);
+                    }
+                    cx.notify();
+                }));
+            let text = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text())).text_ellipsis().child(perm.label()))
+                .children(perm.sublabel(*grant).map(|s| div().text_size(tang_ui::rem(9.0)).text_color(c(t.text_dim())).text_ellipsis().child(s)));
+            list = list.child(
+                div()
+                    .id(("perm-row", n))
+                    .relative()
+                    .flex_none()
+                    .mx(px(popup::PAD))
+                    .h(px(popup::ROW_H))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded(px(popup::RADIUS - popup::PAD))
+                    .active(|d| d.bg(c(popup::muted(t))))
+                    .child(div().flex_none().size(px(popup::PERM_GLYPH)).child(popup::glyph_at(popup::perm_glyph(*perm, grant.is_on()), c(t.text()), popup::PERM_GLYPH)))
+                    .child(text)
+                    .child(popup::switch(t, grant.is_on()))
+                    .child(hit),
+            );
+        }
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(list)
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(popup::FOOTER_H))
+                    .px(px(popup::INSET))
+                    .flex()
+                    .items_center()
+                    .text_size(tang_ui::rem(9.0))
+                    .text_color(c(t.text_dim()))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(popup::FOOTER_TEXT),
+            )
     }
 }
 
@@ -4572,6 +4850,8 @@ impl Render for LauncherView {
             // Surface could not be tagged P3: re-encode everything as sRGB.
             log::warn!("display gamut: falling back to srgb");
             launcher_theme::set_output_gamut(Gamut::Srgb);
+            // Wallpaper palette chroma depends on the gamut (key includes it).
+            self.refresh_wallpaper();
             self.icons.clear();
             self.last_icon_query = None;
             cx.notify();
@@ -4579,6 +4859,8 @@ impl Render for LauncherView {
             // A later surface accepted Display-P3 (state is only 1 while requested).
             log::info!("display gamut: surface tagged P3 again, re-encoding");
             launcher_theme::set_output_gamut(Gamut::DisplayP3);
+            // Wallpaper palette chroma depends on the gamut (key includes it).
+            self.refresh_wallpaper();
             self.icons.clear();
             self.last_icon_query = None;
             cx.notify();
@@ -4743,6 +5025,7 @@ impl Render for LauncherView {
         // scroll (touch drags arrive as scroll-wheel events with momentum).
         // justify_end hugs a short list to the pill; a long one shrinks the
         // card to the space available (min_h_0) and the inner list scrolls.
+        let rec_rows = self.rec_result_rows(cx);
         let results = div()
             .id("results")
             .flex_1()
@@ -4750,7 +5033,7 @@ impl Render for LauncherView {
             .flex()
             .flex_col()
             .justify_end()
-            .when(!hits.is_empty(), |d| {
+            .when(!hits.is_empty() || !rec_rows.is_empty(), |d| {
                 d.child(
                     tang_ui::card(&t)
                         .min_h_0()
@@ -4771,12 +5054,14 @@ impl Render for LauncherView {
                                 .track_scroll(&self.scroll)
                                 // A drag is a scroll, not a long press.
                                 .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, _cx| v.press = None))
+                                .children(rec_rows)
                                 .children(
                                     hits.iter()
                                         .rev()
                                         .map(|h| match h {
                                             AnyHit::App(h) => self.row(h, cx).into_any_element(),
                                             AnyHit::Setting(h) => self.setting_row(h, cx).into_any_element(),
+                                            AnyHit::Action(h) => self.action_row(h, cx).into_any_element(),
                                         })
                                         .collect::<Vec<_>>(),
                                 ),
@@ -4824,6 +5109,10 @@ impl Render for LauncherView {
                 _ => {}
             }
         }
+        if self.settings_open {
+            self.recordings_prepare(cx);
+        }
+        let rec_overlay = self.rec.open.then(|| self.rec_view(top, bottom, cx));
         let mut menu_els: Vec<AnyElement> = Vec::new();
         if let Some(m) = &self.menu {
             let (p, moving) = popup::progress(m.opened, m.closing);
@@ -4962,6 +5251,7 @@ impl Render for LauncherView {
             .children(self.pin_sheet_view(cx))
             .children(self.widget_edit_view(cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
+            .children(rec_overlay)
             .children(self.shape_picker_view(cx))
             .children(self.confirm_columns_view(cx))
             .children(menu_els)

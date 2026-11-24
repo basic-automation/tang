@@ -161,7 +161,10 @@ mod tests {
 
 use std::collections::{BTreeMap, HashMap};
 
-use launcher_core::{App, Role, SearchConfig, Source};
+use launcher_core::{App, Grant, NeedsPlay, Perm, Role, SearchConfig, Source};
+
+/// Package of Google Play services (sandboxed on GrapheneOS).
+pub const GMS: &str = "com.google.android.gms";
 use serde::de::{value::StrDeserializer, IntoDeserializer};
 
 fn parse_enum<'de, T: Deserialize<'de>>(s: &'de str) -> Option<T> {
@@ -187,6 +190,11 @@ pub fn build_apps(raw: &[RawApp], meta: &[RawMeta], cfg: &SearchConfig) -> (Vec<
         }
         by_key.entry((m.serial, m.pkg.as_str())).or_default().push(m);
     }
+    // Profiles with Play services installed: `(serial, gms, "play", "present")`;
+    // "unknown" (locked / quiet profile) counts as present so nothing is mis-tagged.
+    // "disabled" counts as missing.
+    let play_in: std::collections::HashSet<u64> =
+        meta.iter().filter(|m| m.source == "play" && matches!(m.word.as_str(), "present" | "unknown") && m.pkg == GMS).filter_map(|m| m.serial).collect();
     let personal: std::collections::HashSet<&str> = raw.iter().filter(|r| r.primary).map(|r| r.pkg.as_str()).collect();
     let mut cov = Coverage::new();
     let apps = raw
@@ -202,12 +210,26 @@ pub fn build_apps(raw: &[RawApp], meta: &[RawMeta], cfg: &SearchConfig) -> (Vec<
                 a.add(Source::Profile, ["work"]);
             }
             if r.flags & FLAG_PRIVATE != 0 {
+                a.private = true;
                 a.add(Source::Profile, ["private"]);
             }
+            a.play_present = play_in.contains(&r.serial);
             let shared = if r.primary || personal.contains(r.pkg.as_str()) { by_key.get(&(None, r.pkg.as_str())) } else { None };
             let own = by_key.get(&(Some(r.serial), r.pkg.as_str()));
             for m in shared.into_iter().chain(own).flatten() {
-                if m.source == "role" {
+                if m.source == "perm" {
+                    // `name=on|fg|off`, read per profile (never package-level).
+                    if let Some((p, g)) = parse_perm(&m.word) {
+                        a.set_perm(p, g);
+                    }
+                } else if m.source == "play" {
+                    // push: FCM receive permission; gms: Play services client metadata.
+                    match m.word.as_str() {
+                        "push" => a.set_needs_play(NeedsPlay::Push),
+                        "gms" => a.set_needs_play(NeedsPlay::Optional),
+                        _ => {}
+                    }
+                } else if m.source == "role" {
                     if let Some(role) = parse_enum::<Role>(&m.word) {
                         a.add(Source::Role, cfg.role_keywords(role));
                     }
@@ -224,6 +246,12 @@ pub fn build_apps(raw: &[RawApp], meta: &[RawMeta], cfg: &SearchConfig) -> (Vec<
         })
         .collect();
     (apps, cov)
+}
+
+/// Decode a `perm` row word: `network=off` → `(Perm::Network, Grant::Denied)`.
+pub fn parse_perm(word: &str) -> Option<(Perm, Grant)> {
+    let (name, state) = word.split_once('=')?;
+    Some((parse_enum::<Perm>(name)?, Grant::from_wire(state)?))
 }
 
 /// `www.youtube.com` → `youtube`; `m.wikipedia.org` → `wikipedia`.
@@ -334,6 +362,92 @@ mod build_tests {
         // Work-only package: no personal copy, so no package-level rows.
         assert!(apps[2].keywords_from(Source::Role).next().is_none());
         assert_eq!(apps[2].keywords_from(Source::Category).collect::<Vec<_>>(), vec!["social"]);
+    }
+
+    #[test]
+    fn play_dependency_and_presence_per_profile() {
+        let m = |serial: Option<u64>, pkg: &str, source: &str, word: &str| RawMeta { serial, pkg: pkg.into(), source: source.into(), word: word.into() };
+        // Wire format as LauncherBridge.metadata() emits it.
+        let flat = [
+            "", "chat.push", "play", "push",
+            "0", "maps.gms", "play", "gms",
+            "10", "maps.gms", "play", "gms",
+            "0", "shop.store", "installer", "play store",
+            "10", GMS, "play", "present",
+        ]
+        .join("\u{1f}");
+        let meta = decode_meta(&flat);
+        assert_eq!(meta[4], m(Some(10), GMS, "play", "present"));
+        let raws = vec![
+            raw("chat.push", "Chat", "Chat", 0, 0),
+            raw("chat.push", "Chat", "Chat", 10, FLAG_WORK),
+            raw("maps.gms", "Maps", "Maps", 0, 0),
+            raw("shop.store", "Shop", "Shop", 0, 0),
+            raw("plain.app", "Plain", "Plain", 0, 0),
+        ];
+        let cfg = SearchConfig::default();
+        let (apps, _) = build_apps(&raws, &meta, &cfg);
+        assert_eq!(apps[0].needs_play, NeedsPlay::Push);
+        assert!(apps[0].play_missing(), "no Play in the personal profile");
+        // Work copy: push comes from the shared manifest row; Play is installed there.
+        assert_eq!(apps[1].needs_play, NeedsPlay::Push);
+        assert!(apps[1].play_present && !apps[1].play_missing());
+        assert_eq!(apps[2].needs_play, NeedsPlay::Optional);
+        assert_eq!(apps[3].needs_play, NeedsPlay::None, "Play Store installer is not a Play dependency");
+        assert_eq!(apps[4].needs_play, NeedsPlay::None);
+        assert!(!apps[4].play_missing());
+
+        let found = |q: &str| {
+            let mut v: Vec<&str> = launcher_core::search(&apps, q, &Default::default(), 0, &cfg).iter().map(|h| apps[h.index].id.0.as_str()).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(found("push"), vec!["chat.push/chat.push.Main", "chat.push/chat.push.Main@10"]);
+        assert_eq!(found("fcm"), vec!["chat.push/chat.push.Main", "chat.push/chat.push.Main@10"]);
+        let g = found("google");
+        assert_eq!(g.len(), 3, "{g:?}");
+        assert!(!g.iter().any(|i| i.starts_with("shop.store")), "installer alone adds no google terms");
+        assert!(!g.iter().any(|i| i.starts_with("plain")));
+        assert_eq!(found("play services").len(), 3);
+        assert_eq!(found("gms").len(), 3);
+    }
+
+    #[test]
+    fn permission_state_and_search() {
+        assert_eq!(parse_perm("location=fg"), Some((Perm::Location, Grant::WhileInUse)));
+        assert_eq!(parse_perm("network"), None);
+        assert_eq!(parse_perm("bogus=on"), None);
+        let flat = [
+            "0", "off.line", "perm", "network=off",
+            "0", "off.line", "perm", "sensors=on",
+            "0", "on.line", "perm", "network=on",
+            "0", "on.line", "perm", "sensors=off",
+            "0", "on.line", "perm", "location=fg",
+            "10", "off.line", "perm", "network=on",
+            "0", "junk.row", "perm", "network=maybe",
+        ]
+        .join("\u{1f}");
+        let meta = decode_meta(&flat);
+        let raws = vec![
+            raw("off.line", "Notes", "Notes", 0, 0),
+            raw("off.line", "Notes", "Notes", 10, FLAG_WORK),
+            raw("on.line", "Web", "Web", 0, 0),
+            // Never requested INTERNET: no row, so it must not show up as offline.
+            raw("no.net", "Calc", "Calc", 0, 0),
+            raw("junk.row", "Junk", "Junk", 0, 0),
+        ];
+        let cfg = SearchConfig::default();
+        let (apps, _) = build_apps(&raws, &meta, &cfg);
+        assert!(apps[0].offline());
+        assert!(!apps[1].offline(), "work copy has its own grant");
+        assert_eq!(apps[2].grant(Perm::Location), Some(Grant::WhileInUse));
+        assert!(!apps[3].offline() && apps[3].perms.is_empty());
+        assert!(apps[4].perms.is_empty());
+        let found = |q: &str| -> Vec<&str> {
+            launcher_core::search(&apps, q, &Default::default(), 0, &cfg).iter().map(|h| apps[h.index].id.0.as_str()).collect()
+        };
+        assert_eq!(found("offline"), vec!["off.line/off.line.Main"]);
+        assert_eq!(found("no sensors"), vec!["on.line/on.line.Main"]);
     }
 
     #[test]
