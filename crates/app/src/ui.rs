@@ -6444,7 +6444,9 @@ pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32
     // the width (Shrikhand runs ≈ 0.62 em per glyph), snapped to the size rule.
     // Design (Tang widgets): size = min(84·h/96, (w − 24)/3) dp for "Tang";
     // the width term scales with the text length (3 = 4 glyphs × 0.75 em).
-    let fit_w = (width - 24.0).max(48.0) / (text.chars().count().max(1) as f32 * 0.75);
+    // Measured on device: Shrikhand runs ≈ 0.9 em per glyph, and the text
+    // sits 24 dp in with up to 12 dp of layer offset, so leave 48 dp.
+    let fit_w = (width - 48.0).max(48.0) / (text.chars().count().max(1) as f32 * 0.9);
     let size = lay::snap_size((84.0 * h / 96.0).min(fit_w).clamp(16.0, 128.0));
     let step = if size >= 64.0 { 4.0 } else { 2.0 };
     // Bottom → top: accent, second accent, muted, text (Phase 6 spec).
