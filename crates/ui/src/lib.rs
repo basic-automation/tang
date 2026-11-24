@@ -17,7 +17,7 @@ pub use glyph::{glyph, glyph_at, glyph_moment, Glyph};
 pub use icon::{animated_icon, animated_icon_ex, letter_face, stagger, IconMotion};
 pub mod text;
 pub use text::{font_scale, label_text, rem, rem_size, set_font_scale};
-pub use pill::{animated_search_pill, keyboard_glyph, pill_label, PillMotion};
+pub use pill::{animated_search_pill, keyboard_glyph, pill_error_message, pill_label, pill_progress, PillMotion, PillState};
 
 use gpui::{div, point, px, rgb, rgba, BoxShadow, Div, Hsla, ParentElement, Rgba, SharedString, Styled};
 use launcher_theme::{Rgb, Theme};

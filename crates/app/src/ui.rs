@@ -481,6 +481,8 @@ struct LauncherView {
     apps_dirty: bool,
     listed_at: Option<Instant>,
     listing: bool,
+    /// The last app listing failed (search pill Error state until a retry lands).
+    list_error: bool,
     /// Row pressed: id, when, row centre y (logical px).
     press: Option<(AppId, Instant, f32)>,
     /// Icon motion (tang_ui::animated_icon): the tile a finger is down on, when
@@ -661,6 +663,7 @@ impl LauncherView {
             apps_dirty: true,
             listed_at: None,
             listing: false,
+            list_error: false,
             press: None,
             tile_down: None,
             icon_moments: HashMap::new(),
@@ -1133,6 +1136,7 @@ impl LauncherView {
                 v.profile_facts = facts;
                 match apps {
                     Ok(apps) => {
+                        v.list_error = false;
                         v.raw = apps;
                         match meta {
                             Ok(m) => v.meta = m,
@@ -1145,7 +1149,14 @@ impl LauncherView {
                         let (w, gen) = (v.cache_writer.clone(), v.cache_writer.ticket());
                         cx.background_executor().spawn(async move { w.write(gen, "apps.cache", || cache.save(&path)) }).detach();
                     }
-                    Err(e) => log::error!("listApps: {e}"),
+                    Err(e) => {
+                        log::error!("listApps: {e}");
+                        if !v.list_error && v.raw.is_empty() {
+                            // Entering Error: one head shake.
+                            v.pill.miss_seq += 1;
+                        }
+                        v.list_error = true;
+                    }
                 }
                 if v.apps_dirty {
                     v.relist(cx);
@@ -5147,6 +5158,13 @@ impl LauncherView {
         h
     }
 
+    /// Search pill state (spec 3.7 D). Loading/Error only matter while there
+    /// is nothing to search yet (a cached listing keeps search live).
+    fn pill_state(&self) -> tang_ui::PillState {
+        let empty = self.raw.is_empty();
+        tang_ui::PillState::resolve(false, false, self.list_error && empty, self.listing && empty)
+    }
+
     fn show_keyboard(&mut self) {
         self.keyboard = true;
         gpui_mobile::set_text_input_callback(Some(Box::new(|t: &str| PENDING.lock().unwrap().push(t.to_string()))));
@@ -5426,7 +5444,7 @@ impl LauncherView {
                     }
                     "\n" => {
                         if !self.query.is_empty() && self.drawer_entries().is_empty() {
-                            self.pill.miss_seq += 1;
+                            if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
                         }
                         if let Some(&i) = self.drawer_entries().first() {
                             let id = self.apps[i].id.clone();
@@ -5442,7 +5460,7 @@ impl LauncherView {
                     if !self.query.is_empty() && self.drawer_entries().is_empty() {
                         let cfg = &self.config.search;
                         if before.is_empty() || !drw::entries(&self.apps, &before, cfg.t9, |a| cfg.is_hidden(&a.id)).is_empty() {
-                            self.pill.miss_seq += 1;
+                            if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
                         }
                     }
                 }
@@ -5457,7 +5475,7 @@ impl LauncherView {
                 }
                 "\n" => {
                     if !self.query.is_empty() && self.hits().is_empty() {
-                        self.pill.miss_seq += 1;
+                        if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
                     }
                     match self.hits().first() {
                         Some(AnyHit::App(h)) => {
@@ -5489,7 +5507,7 @@ impl LauncherView {
                         had
                     };
                     if had {
-                        self.pill.miss_seq += 1;
+                        if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
                     }
                 }
             } else if self.query != before {
@@ -6635,12 +6653,13 @@ impl Render for LauncherView {
         let pill_body_y = if self.drawer_open() { rest_y.min(slot_y) } else { rest_y };
         // One pill: it filters the drawer while the drawer is open.
         let filtering = self.drawer_open();
+        let pill_state = self.pill_state();
         let label = tang_ui::pill_label(
             &t,
             &self.query,
             &self.typed_at,
             if filtering { "Filter apps…" } else { "Search apps…" },
-            self.pill.focused,
+            self.pill.focused && pill_state.accepts_input(),
             self.pill.key_seq,
             self.last_edit.as_ref().map(|(at, q)| (*at, q.as_str())),
             window,
@@ -6754,7 +6773,7 @@ impl Render for LauncherView {
             })
             // Layout slot for the search pill (results and first_row_y measure
             // from it); the pill itself is drawn above the drawer, below.
-            .child(div().flex_none().mx_4().mt(px(SEARCH_MT)).mb(px(SEARCH_MB)).h(px(SEARCH_H)))
+            .child(div().flex_none().mx_4().mt(px(SEARCH_MT)).mb(px(SEARCH_MB + if pill_state == tang_ui::PillState::Error { tang_ui::pill::ERROR_LINE } else { 0.0 })).h(px(SEARCH_H)))
             .when(self.drawer_open(), |d| d.child(self.drawer_view(vw, vh, top, bottom, left, right, cx)))
             // The one search pill. At rest it sits in its slot above the bottom
             // inset; as the drawer rises, the sheet's pill slot catches it and
@@ -6768,7 +6787,7 @@ impl Render for LauncherView {
                     .top(px(pill_body_y - tang_ui::pill::RESERVED_ABOVE))
                     .child(tang_ui::animated_search_pill(
                         &t,
-                        self.pill,
+                        tang_ui::PillMotion { state: pill_state, reduce_motion: cx.reduce_motion(), ..self.pill },
                         self.query.is_empty(),
                         SEARCH_H,
                         label,
@@ -6784,12 +6803,33 @@ impl Render for LauncherView {
                             .child(mode_key)
                             .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                                 cx.stop_propagation();
+                                if !v.pill_state().accepts_input() {
+                                    if v.pill_state() == tang_ui::PillState::Error {
+                                        v.relist(cx);
+                                    }
+                                    cx.notify();
+                                    return;
+                                }
                                 v.toggle_keyboard(cx);
                                 cx.notify();
                             })),
                     ))
+                    // Error: the retry line under the pill (tap it or the pill).
+                    .when(pill_state == tang_ui::PillState::Error, |d| {
+                        d.child(
+                            div()
+                                .ml(px(tang_ui::pill::RESERVED_LEFT))
+                                // Text top at body top + 64: 8 dp under the ring, 12 under the shadow.
+                                .mt(px(12.0))
+                                .child(tang_ui::pill_error_message(&t, "Couldn't load your apps · tap to retry")),
+                        )
+                    })
                     .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
-                        v.show_keyboard();
+                        match v.pill_state() {
+                            tang_ui::PillState::Error => v.relist(cx),
+                            s if s.accepts_input() => v.show_keyboard(),
+                            _ => {}
+                        }
                         cx.notify();
                     }))
                     // Swipe up on the pill opens the drawer, carrying the query into its filter.
