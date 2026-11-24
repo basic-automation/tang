@@ -1,5 +1,7 @@
 //! `cargo run -p preview` — the search screen on the desktop, phone-sized.
 //! Type to search · Enter "launches" the top hit (records usage)
+//! Home: pinned grid + dock from launcher_core::layout (fake pins)
+//! ↑/↓ grid columns · ←/→ dock icons per row · pgup/pgdn dock rows
 //! Tab cycles themes · themes dir: ~/.config/omarchy/themes (live reload)
 
 use std::path::PathBuf;
@@ -9,6 +11,7 @@ use gpui::{
     div, prelude::*, px, rgb, size, App, Bounds, Context, FocusHandle, KeyDownEvent, SharedString,
     StyledText, HighlightStyle, Window, WindowBounds, WindowOptions,
 };
+use launcher_core::layout::{self as lay, Cell, Item, Label, Layout};
 use launcher_core::{search, App as LApp, Config, Hit, SearchConfig, Source, Usage};
 use launcher_theme::{Rgb, ThemeStore};
 
@@ -68,6 +71,7 @@ struct Preview {
     themes: ThemeStore,
     focus: FocusHandle,
     status: String,
+    layout: Layout,
 }
 
 impl Preview {
@@ -88,14 +92,20 @@ impl Preview {
             }) else { break };
         })
         .detach();
+        let apps = fake_apps(&config.search);
+        let mut cfg = config.clone();
+        cfg.workspaces[0].apps = apps.iter().take(14).map(|a| a.id.clone()).collect();
+        cfg.dock = apps.iter().skip(14).take(5).map(|a| a.id.clone()).collect();
+        let layout = Layout::migrate(&cfg);
         Self {
-            apps: fake_apps(&config.search),
+            layout,
+            apps,
             search_cfg: config.search.clone(),
             usage: Usage::default(),
             query: String::new(),
             themes: ThemeStore::new(dir),
             focus: cx.focus_handle(),
-            status: "type to search · enter launches · tab = next theme".into(),
+            status: "↑↓ columns · ←→ dock icons · pgup/pgdn dock rows · tab theme".into(),
         }
     }
 
@@ -114,6 +124,37 @@ impl Preview {
             "backspace" => { self.query.pop(); }
             "escape" => self.query.clear(),
             "tab" => self.next_theme(),
+            "up" | "down" => {
+                let w: f32 = _w.viewport_size().width.into();
+                let cur = lay::clamp_columns(self.layout.columns, w);
+                let want = if k.key == "up" { cur + 1 } else { cur.saturating_sub(1) };
+                let cols = lay::clamp_columns(want, w);
+                let ws = &mut self.layout.workspaces[0];
+                match lay::reflow(&ws.cells, cols, 64) {
+                    Ok(cells) => ws.cells = cells,
+                    Err(o) => ws.cells = o.kept,
+                }
+                self.layout.columns = cols;
+                self.status = format!("columns {cols} (fit {})", lay::fit_columns(w));
+            }
+            "left" | "right" | "pageup" | "pagedown" => {
+                let w: f32 = _w.viewport_size().width.into();
+                let d = &self.layout.dock;
+                let (mut ipr, mut rows) = (d.icons_per_row, d.rows);
+                match k.key.as_str() {
+                    "left" => ipr = ipr.saturating_sub(1).max(lay::MIN_DOCK_ICONS),
+                    "right" => ipr = (ipr + 1).min(lay::fit_dock_icons(w)),
+                    "pageup" => rows = (rows + 1).min(3),
+                    _ => rows = rows.saturating_sub(1).max(1),
+                }
+                let cols = lay::clamp_columns(self.layout.columns, w);
+                let (mut dock, ws) = (self.layout.dock.clone(), &mut self.layout.workspaces[0]);
+                self.status = match lay::set_dock_density(&mut dock, &mut ws.cells, cols, 64, ipr, rows) {
+                    Ok(()) => format!("dock {ipr} × {rows}"),
+                    Err(e) => format!("refused: {e:?}"),
+                };
+                self.layout.dock = dock;
+            }
             "enter" => {
                 if let Some(h) = search(&self.apps, &self.query, &self.usage, now(), &self.search_cfg).first() {
                     let app = &self.apps[h.index];
@@ -131,6 +172,100 @@ impl Preview {
             }
         }
         cx.notify();
+    }
+
+    fn tile(&self, item: &Item, icon: f32, cell_w: f32, label: bool) -> gpui::AnyElement {
+        let t = self.themes.active();
+        let Item::App(id) = item else { return div().w(px(cell_w)).into_any_element() };
+        let Some(app) = self.apps.iter().find(|a| &a.id == id) else { return div().w(px(cell_w)).into_any_element() };
+        let fits = |s: &str| s.chars().count() as f32 * 7.0 + 8.0 <= cell_w;
+        let text = if label {
+            match lay::grid_label(&app.label, cell_w, fits) {
+                Label::Full(s) | Label::FirstWord(s) => Some(s),
+                Label::None => None,
+            }
+        } else {
+            None
+        };
+        let letter = app.label.chars().next().unwrap_or('?').to_string();
+        div()
+            .w(px(cell_w))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .size(px(icon))
+                    .rounded(px(icon * 0.28))
+                    .bg(c(t.accent()))
+                    .shadow(vec![gpui::BoxShadow {
+                        color: gpui::Hsla::from(c(t.bg())),
+                        offset: gpui::point(px(2.), px(2.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(icon * 0.45))
+                    .text_color(c(t.bg()))
+                    .child(letter),
+            )
+            .children(text.map(|s| div().px_1().rounded(px(6.)).bg(c(t.surface())).text_xs().text_color(c(t.text())).child(s)))
+            .into_any_element()
+    }
+
+    /// Mirrors crates/app `home_view`: wordmark, pinned grid, divider, dock.
+    fn home(&self, vw: f32, avail: f32) -> gpui::AnyElement {
+        const WORDMARK_H: f32 = 112.;
+        let t = self.themes.active();
+        let cols = lay::clamp_columns(self.layout.columns, vw);
+        let cell_w = lay::cell_width(vw, cols);
+        let icon = lay::grid_icon(cell_w);
+        let labels = cell_w >= 40.;
+        let cell_h = icon + if labels { 24. } else { 0. } + 8.;
+        let dock = &self.layout.dock;
+        let slot_w = (vw - 24.) / dock.icons_per_row as f32;
+        let dock_icon = lay::dock_icon(slot_w);
+        let dock_h = dock.rows as f32 * (dock_icon + 8.) + 9.;
+        let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
+        let cells: &[Cell] = &self.layout.workspaces[0].cells;
+        let mut grid = div().flex().flex_col().px_3();
+        for r in 0..rows {
+            let mut row = div().h(px(cell_h)).flex().items_start();
+            for col in 0..cols {
+                row = row.child(match cells.iter().find(|c| c.row == r && c.col == col) {
+                    Some(cl) => self.tile(&cl.item, icon, cell_w, labels),
+                    None => div().w(px(cell_w)).into_any_element(),
+                });
+            }
+            grid = grid.child(row);
+        }
+        let mut dock_el = div().flex().flex_col_reverse().px_3().gap(px(8.)).pt(px(8.));
+        for r in 0..dock.rows {
+            let mut row = div().flex();
+            for k in 0..dock.icons_per_row {
+                let i = (r * dock.icons_per_row + k) as usize;
+                row = row.child(match dock.slots.get(i) {
+                    Some(it) => self.tile(it, dock_icon, slot_w, false),
+                    None => div().w(px(slot_w)).into_any_element(),
+                });
+            }
+            dock_el = dock_el.child(row);
+        }
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(div().h(px(WORDMARK_H)).flex().items_center().px_5().text_size(px(56.)).font_weight(gpui::FontWeight::BLACK).text_color(c(t.accent())).child("Tang"))
+            .child(grid)
+            .child(div().flex_1())
+            .child(div().mx_4().h(px(1.)).bg(c(t.text_dim())))
+            .child(dock_el)
+            .into_any_element()
     }
 
     fn row(&self, hit: &Hit) -> impl IntoElement {
@@ -179,7 +314,13 @@ impl Render for Preview {
             // Status up top, out of the thumb zone.
             .child(div().px_4().pt_6().pb_2().text_xs().text_color(c(t.text_dim())).child(format!("{} · {}", t.name, self.status)))
             // Results grow upward from the search box: best hit sits right above it.
-            .child(
+            .when(self.query.is_empty(), |d| {
+                let vw: f32 = window.viewport_size().width.into();
+                let vh: f32 = window.viewport_size().height.into();
+                // Status line + pill margins, as laid out below.
+                d.child(self.home(vw, vh - 40. - 80.))
+            })
+            .when(!self.query.is_empty(), |d| d.child(
                 div()
                     .flex_1()
                     .flex()
@@ -187,7 +328,7 @@ impl Render for Preview {
                     .justify_end()
                     .overflow_hidden()
                     .children(hits.iter().take(self.search_cfg.max_results).rev().map(|h| self.row(h))),
-            )
+            ))
             .child(
                 div()
                     .mx_4().mt_2().mb_6().px_4().py_3()
