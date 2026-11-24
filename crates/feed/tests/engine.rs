@@ -80,3 +80,27 @@ fn prefs_persist() {
     p.save(&e.store).unwrap();
     assert_eq!(Prefs::load(&e.store), p);
 }
+
+/// Exit target: the −1 page opens in < 150 ms from a cached store with 500 items.
+/// Desktop numbers are a sanity bound; the device check is in ROADMAP.
+#[test]
+fn open_500_items_fast() {
+    use tang_feed::{rank::*, tags::TagWeights, Item};
+    let dir = tempfile::tempdir().unwrap();
+    let mut e = Engine::open(dir.path()).unwrap();
+    let items: Vec<Item> = (0..500).map(|i| Item { feed_url: format!("https://f{}/x", i % 25), key: format!("k{i}"), title: format!("Title number {i} about rust and phones"),
+        link: Some(format!("https://f/{i}")), published: Some(1_700_000_000 - i * 600), summary: Some("summary text ".repeat(20)), thumbnail: None,
+        categories: vec!["tech".into()], content: Some("<p>body</p>".repeat(50)), words: 800 }).collect();
+    e.store.upsert(&items, 1_700_000_000).unwrap();
+    drop(e);
+    let t0 = std::time::Instant::now();
+    let e = Engine::open(dir.path()).unwrap();
+    let entries = e.store.all(2000).unwrap();
+    let (tw, w) = (TagWeights::default(), Weights::default());
+    let c = Ctx { now: 1_700_000_000, subs: &e.subs.feeds, tag_weights: &tw, weights: &w, wpm: 230.0, seed: 1, tag_filter: None };
+    for a in Algorithm::builtins() { let _ = rank(&entries, &a, &c, None); }
+    let ms = t0.elapsed().as_millis();
+    eprintln!("open + rank 500 items × 5 algorithms: {ms} ms");
+    assert_eq!(entries.len(), 500);
+    assert!(ms < 150, "{ms} ms");
+}
