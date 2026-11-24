@@ -1216,8 +1216,10 @@ impl LauncherView {
             return div().w(px(cell_w)).into_any_element();
         };
         let Some(&i) = self.by_id.get(id) else {
-            // Pinned but not listed (uninstalled, locked profile): keep the cell.
-            return div().w(px(cell_w)).into_any_element();
+            // Pinned but not listed (uninstalled, profile locked or removed):
+            // a dim placeholder so the cell reads as taken; long-press lifts it
+            // (drop on Remove to clear it). It never becomes a folder target.
+            return self.ghost_tile(key, id, from, icon, cell_w, cx);
         };
         let app = &self.apps[i];
         let paused = app.paused;
@@ -1354,6 +1356,53 @@ impl LauncherView {
                 v.launch_id(&id, e.position.y.into(), scale, width, cx);
                 cx.notify();
             }))
+            .into_any_element()
+    }
+
+    fn ghost_tile(&self, key: (&'static str, usize), id: &AppId, from: lay::Source, icon: f32, cell_w: f32, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active();
+        let name = id.package().rsplit('.').next().unwrap_or("?").to_string();
+        let entity = cx.entity().downgrade();
+        let (lp_id, lp_from) = (id.clone(), from.clone());
+        let long_press = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _cx| {
+                let visible = bounds.intersect(&window.content_mask().bounds);
+                let (entity, id, from) = (entity.clone(), lp_id.clone(), lp_from.clone());
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    let took = entity.update(cx, |v, cx| {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() {
+                            return false;
+                        }
+                        v.buzz(actions::Haptic::LongPress);
+                        v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false });
+                        cx.notify();
+                        true
+                    });
+                    if took {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        div()
+            .id(key)
+            .relative()
+            .child(long_press)
+            .w(px(cell_w))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .opacity(0.35)
+            .child(tang_ui::letter_tile(t, icon, &name))
             .into_any_element()
     }
 
@@ -3215,8 +3264,12 @@ impl LauncherView {
         // Hovering a home / dock cell holding an app or folder (folders form
         // after a ~300 ms hold over an app; dropping on a folder adds).
         let over = self.target_at(p);
-        let holds = self.item_at(&over).is_some_and(|it| matches!(it, Item::App(_) | Item::Folder(_)));
-        let dragging_app = self.drag.as_ref().is_some_and(|d| matches!(d.item, Item::App(_)));
+        let holds = self.item_at(&over).is_some_and(|it| match it {
+            Item::App(a) => self.by_id.contains_key(&a),
+            Item::Folder(_) => true,
+            _ => false,
+        });
+        let dragging_app = self.drag.as_ref().is_some_and(|d| matches!(&d.item, Item::App(a) if self.by_id.contains_key(a)));
         if dragging_app && holds && !self.is_drag_source(&over) {
             if self.folder_hover.as_ref().is_none_or(|(t, _)| *t != over) {
                 self.folder_hover = Some((over, Instant::now()));
@@ -3313,7 +3366,7 @@ impl LauncherView {
         let it = self.item_at(&t)?;
         match it {
             Item::Folder(_) => Some((t, it)),
-            Item::App(_) if since.elapsed() >= Duration::from_millis(300) => Some((t, it)),
+            Item::App(ref a) if self.by_id.contains_key(a) && since.elapsed() >= Duration::from_millis(300) => Some((t, it)),
             _ => None,
         }
     }
