@@ -200,9 +200,6 @@ pub fn search_all_with(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: 
     let mut out: Vec<AnyHit> = search(apps, query, usage, now, cfg).into_iter().map(AnyHit::App).collect();
     let settings = catalog().search(query, cfg);
     let actions = crate::profiles::search_actions(facts, query, cfg);
-    if settings.is_empty() && actions.is_empty() {
-        return out;
-    }
     out.extend(settings.into_iter().map(AnyHit::Setting));
     out.extend(actions.into_iter().map(AnyHit::Action));
     // Stable: app order (and its tie-breaks) is preserved; apps come first in ties.
@@ -342,6 +339,22 @@ mod tests {
         let got = titles(&search_all(&apps, "258386684", &u, 0, &cfg), &apps);
         assert_eq!(got[0], "set:bluetooth", "{got:?}");
         assert!(exact_title("Café", "cafe") && !exact_title("Google Maps", "google"));
+    }
+
+    #[test]
+    fn exact_title_wins_on_app_only_results() {
+        let apps = vec![App::new("x.mf/Main", "Mapsforge"), App::new("x.maps/Main", "Maps")];
+        let mut u = Usage::default();
+        for _ in 0..50 {
+            u.record(&apps[0].id, 0);
+        }
+        let cfg = SearchConfig::default();
+        let got = titles(&search_all(&apps, "maps", &u, 0, &cfg), &apps);
+        assert_eq!(got[0], "app:Maps", "{got:?}");
+        let mut no_set = SearchConfig::default();
+        no_set.settings = false;
+        let got = titles(&search_all(&apps, "maps", &u, 0, &no_set), &apps);
+        assert_eq!(got[0], "app:Maps", "{got:?}");
     }
 
     #[test]

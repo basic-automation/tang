@@ -175,7 +175,8 @@ fn phoneish(s: &str) -> bool {
 /// - [Likely] OnePlus / Oppo / Realme: `<number or name>_yyyyMMddHHmmss.(m4a|amr|aac)`,
 ///   `<name>@<number>_yyMMdd_HHmmss.m4a`
 /// - [Guessing] Xiaomi: `<name or number>(<number>)_yyyyMMddHHmmss.mp3`
-/// - generic: a run of 6+ digits is the number; no time (file time used).
+/// - anything else: no number; no time (file time used). A bare digit run is
+///   not taken as a number (dates, memo counters).
 pub fn parse_any(file: &str) -> Option<Guess> {
     if let Some(p) = parse_name(file) {
         return Some(Guess { time: Some(p.time), number: p.number, name: None, format: Some(p.format) });
@@ -202,26 +203,7 @@ pub fn parse_any(file: &str) -> Option<Guess> {
     } else if time.is_some() {
         (String::new(), name_of(rest))
     } else {
-        // Generic: the first run of 6+ digits (with a leading '+') is the number.
-        let b = rest.as_bytes();
-        let mut found = String::new();
-        let mut i = 0;
-        while i < b.len() {
-            if b[i].is_ascii_digit() {
-                let s = i;
-                while i < b.len() && b[i].is_ascii_digit() {
-                    i += 1;
-                }
-                if i - s >= 6 {
-                    let s = if s > 0 && b[s - 1] == b'+' { s - 1 } else { s };
-                    found = rest[s..i].to_string();
-                    break;
-                }
-            } else {
-                i += 1;
-            }
-        }
-        (found, None)
+        (String::new(), None)
     };
     Some(Guess { time, number, name, format })
 }
@@ -519,7 +501,10 @@ pub fn review(recs: &[Recording], set: ReviewSet, now: i64) -> Vec<usize> {
     match set {
         ReviewSet::Old => (0..recs.len()).filter(|&i| is_old(&recs[i], now)).collect(),
         ReviewSet::ShortUnknown => {
-            (0..recs.len()).filter(|&i| !recs[i].is_contact() && recs[i].duration_ms < SHORT_MS).collect()
+            // Only what the name says is a call (a number or a time stamp)
+            // with a known length: never voice memos, ringtones, unknowns.
+            let call = |r: &Recording| !r.number.is_empty() || parse_any(&r.display_name).is_some_and(|g| g.time.is_some());
+            (0..recs.len()).filter(|&i| !recs[i].is_contact() && recs[i].duration_ms > 0 && recs[i].duration_ms < SHORT_MS && call(&recs[i])).collect()
         }
         ReviewSet::Duplicates => {
             let mut calls: BTreeMap<(i64, &str), Vec<usize>> = BTreeMap::new();
@@ -774,14 +759,47 @@ mod tests {
         assert_eq!((p.time, p.number.as_str(), p.name.as_deref(), p.format), (Some(t(2026, 11, 20, 14, 30, 5)), "+15550104477", Some("Ada"), Some(Format::Mp3)));
         let p = g("15550104477(15550104477)_20261120143005.mp3");
         assert_eq!((p.number.as_str(), p.name), ("15550104477", None));
-        // Generic: digit run of 6+, no time.
+        // No stamp, no phone-only name: no number (dates, memo counters).
         let p = g("rec call 5550104477 final.m4a");
-        assert_eq!((p.time, p.number.as_str()), (None, "5550104477"));
+        assert_eq!((p.time, p.number.as_str()), (None, ""));
+        assert_eq!(g("Recording_20240101.m4a").number, "");
         assert_eq!(g("memo 12.ogg").number, "");
         // Bad dates don't count as stamps; non-audio is rejected.
         assert_eq!(g("x_20261340143005.m4a").time, None);
         assert!(parse_any("notes.txt").is_none());
         assert!(parse_any("CallRecord_20261120-143005_555.mp3").is_some());
+    }
+
+    /// Same vectors as the Java parser (Recordings.parseName).
+    #[test]
+    fn shared_name_vectors() {
+        for line in include_str!("rec_name_vectors.tsv").lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
+            let c: Vec<&str> = line.split('\t').collect();
+            let got = parse_any(c[0]);
+            if c[2] == "-" {
+                assert!(got.is_none(), "{line}");
+                continue;
+            }
+            let g = got.unwrap_or_else(|| panic!("{line}"));
+            assert_eq!((g.number.as_str(), g.time.is_some()), (c[1], c[2] == "1"), "{line}");
+        }
+    }
+
+    #[test]
+    fn short_unknown_skips_non_calls() {
+        let now = t(2026, 11, 24, 12, 0, 0);
+        let any = |name: &str, dur_s: u64| {
+            let mut r = rec("CallRecord_20261121-120000_2.m4a", None, dur_s, 1);
+            r.display_name = name.into();
+            r.number = parse_any(name).unwrap().number;
+            r
+        };
+        let recs = vec![
+            any("Recording_20240101.m4a", 10),
+            any("CallRecord_20261121-120000_2.m4a", 0), // unknown length
+            any("Grace_20261120143005.aac", 10),
+        ];
+        assert_eq!(review(&recs, ReviewSet::ShortUnknown, now), vec![2]);
     }
 
     #[test]

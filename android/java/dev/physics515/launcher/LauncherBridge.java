@@ -1057,6 +1057,7 @@ public final class LauncherBridge {
     public static int recAccess() { return Recordings.access(); }
     public static boolean recPickFolder() { return Recordings.pickFolder(); }
     public static void recReleaseFolder() { Recordings.releaseFolder(); }
+    public static void recWatch(boolean on) { Recordings.watch(on); }
     public static boolean recRequestPermission(int which) { return Recordings.requestPermission(which); }
     public static String recList(boolean contacts, boolean direction) { return Recordings.list(contacts, direction); }
     public static boolean recPlay(String uri, int posMs) { return Recordings.play(uri, posMs); }
