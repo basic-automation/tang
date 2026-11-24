@@ -2231,22 +2231,24 @@ impl LauncherView {
 
 
     /// Swipe down on a bottom sheet closes it (weather details, Icons).
+    /// Touch drags arrive as ScrollWheelEvent pans on gpui-mobile: add up
+    /// the downward travel of one pan and close past 64 dp.
     fn swipe_to_close<E: InteractiveElement + 'static>(&self, el: E, cx: &mut Context<Self>) -> E {
-        el.on_mouse_down(MouseButton::Left, cx.listener(|v, e: &MouseDownEvent, _w, _cx| {
-            v.sheet_swipe = Some(f32::from(e.position.y));
-        }))
-        .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, _w, cx| {
-            let Some(y0) = v.sheet_swipe else { return };
-            if e.pressed_button != Some(MouseButton::Left) {
+        el.on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
+            let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
+            let acc = v.sheet_swipe.unwrap_or(0.0) + dy;
+            if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                 v.sheet_swipe = None;
-            } else if f32::from(e.position.y) - y0 > 64.0 {
+            } else if acc > 64.0 {
                 v.sheet_swipe = None;
                 v.weather_details = false;
                 v.icon_picker = None;
                 cx.notify();
+            } else {
+                v.sheet_swipe = Some(acc.max(0.0));
             }
+            cx.stop_propagation();
         }))
-        .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _w, _cx| v.sheet_swipe = None))
     }
 
     /// Glance taps: platform targets, or the weather sheets (9).
