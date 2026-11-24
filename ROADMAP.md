@@ -108,7 +108,7 @@ The hard part was lifecycle. gpui-mobile is vendored with a host-driven render t
 - Not done: HOME-contract tests live in `launcher-core`, not `crates/app` (the app crate is Android-only)
 
 **Home**
-- [x] One page (no dots). Top region = a stack of [wordmark] → [glance, Phase 6] → [workspace bar, Phase 5]; each part optional, the stack collapses upward when one is removed; until the Phase 6 widget host exists the wordmark is a static region (fallback font until 3.7 bundles Shrikhand)
+- [x] One page (no dots). Top region = a stack of [wordmark] → [glance, Phase 6] → [workspace bar, Phase 5]; each part optional, the stack collapses upward when one is removed; until the Phase 6 widget host exists the wordmark is a static region (fallback font until 3.7 bundles Shrikhand) — the grid now runs from the status bar to the dock and the Tang wordmark is a widget in its top rows: long-press → Size 1·2·3 rows · Remove; "Add Tang wordmark" heads the home menu while it's removed (no widget host yet; Phase 6 generalises it)
 - [ ] Grid rows = floor((dock top − top-region bottom) / cell height), recomputed when the top region changes; a removed widget never moves pinned apps (cells that would no longer fit go through the reflow confirm); "home full" = all those cells used — not yet: rows that stop fitting are only logged
 - [ ] Home grid fills upward from the dock (Pixel-style): the last used row sits directly above the top dock row and partly filled pages leave the wallpaper empty under the top region
 - [x] Home grid labels on a small `surface` chip so they read on any wallpaper; label rule from 3.7

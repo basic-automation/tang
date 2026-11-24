@@ -127,11 +127,15 @@ pub struct HomePrefs {
     pub add_new_apps: bool,
     /// Swipe down on home pulls down the notification shade.
     pub swipe_down_notifications: bool,
+    /// Tang wordmark widget height in grid rows at the top of home; 0 = removed.
+    pub wordmark_rows: u8,
 }
+
+pub const WORDMARK_ROWS: std::ops::RangeInclusive<u8> = 1..=3;
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2 }
     }
 }
 

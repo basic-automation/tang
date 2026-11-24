@@ -79,8 +79,7 @@ fn drag_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
     )
 }
 
-/// Static wordmark region until the Phase 6 widget host.
-const WORDMARK_H: f32 = 112.0;
+
 const LABEL_H: f32 = 20.0;
 const DOCK_GAP: f32 = 8.0;
 const LONG_PRESS: Duration = Duration::from_millis(450);
@@ -134,6 +133,8 @@ struct Geo {
     cell_h: f32,
     cols: u32,
     rows: u32,
+    /// Top of the home area (status bar inset), window px.
+    top: f32,
     /// Visual rows above the first data row (fill-upward offset).
     shift: u32,
     /// Top of the search pill; dock row 0 sits right above it.
@@ -228,6 +229,8 @@ struct LauncherView {
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
+    /// Long-pressed widget's menu (anchor point).
+    widget_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Crash-loop guard tripped: plain app list only.
     safe_mode: bool,
     settings_open: bool,
@@ -370,6 +373,7 @@ impl LauncherView {
             tile_bounds: Default::default(),
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
+            widget_menu: None,
             safe_mode,
             settings_open: false,
             shape_picker: false,
@@ -523,6 +527,7 @@ impl LauncherView {
                 self.menu = None;
                 self.drag = None;
                 self.home_menu = None;
+                self.widget_menu = None;
                 self.settings_open = false;
                 self.shape_picker = false;
                 self.pending_cols = None;
@@ -544,7 +549,7 @@ impl LauncherView {
                     self.shape_picker = false;
                 } else if self.settings_open {
                     self.settings_open = false;
-                } else if self.home_menu.take().is_some() {
+                } else if self.widget_menu.take().is_some() || self.home_menu.take().is_some() {
                 } else if self.drawer_open() {
                     if !self.drawer_filter.is_empty() {
                         self.drawer_filter.clear();
@@ -1116,7 +1121,12 @@ impl LauncherView {
         let dock_icon = lay::dock_icon(slot_w);
         let chevron_h = if self.layout.home.swipe_drawer { 12.0 } else { 0.0 };
         let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_GAP + chevron_h;
-        let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
+        // The grid runs from the status bar to the dock; the Tang wordmark is
+        // a widget occupying its top rows (removable, 1–3 rows tall).
+        let total_rows = lay::home_rows(0.0, avail - dock_h, cell_h);
+        let wm_rows = (self.layout.home.wordmark_rows as u32).min(total_rows.saturating_sub(1));
+        let wm_h = wm_rows as f32 * cell_h;
+        let rows = total_rows - wm_rows;
         let ws = self.layout.default_workspace();
         let cells: Vec<Cell> = self.layout.workspaces.get(ws).map(|w| w.cells.clone()).unwrap_or_default();
         self.home_dims = (cols, rows);
@@ -1127,7 +1137,8 @@ impl LauncherView {
         // Window coordinates (insets included) so target_at works mid-build.
         self.geo = Geo {
             x0: 12.0 + left,
-            grid_y0: WORDMARK_H + top,
+            grid_y0: wm_h + top,
+            top,
             shift,
             cell_w,
             cell_h,
@@ -1225,7 +1236,7 @@ impl LauncherView {
             .flex()
             .flex_col()
             .child(bg_press)
-            .child(wordmark(&t))
+            .when(wm_rows > 0, |d| d.child(self.wordmark_widget(&t, wm_h, cx)))
             .child(div().flex_1())
             .child(grid)
             .when(self.layout.home.swipe_drawer && self.drag.is_none(), |d| {
@@ -1234,6 +1245,109 @@ impl LauncherView {
             })
             .child(dock_el)
             .into_any_element()
+    }
+
+    /// The wordmark as a widget: long-press for Remove / size.
+    fn wordmark_widget(&self, t: &launcher_theme::Theme, h: f32, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity().downgrade();
+        let press = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let entity = entity.clone();
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !bounds.contains(&e.start_position) {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    let took = entity.update(cx, |v, cx| {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() {
+                            return false;
+                        }
+                        v.buzz(actions::Haptic::LongPress);
+                        v.widget_menu = Some(e.position);
+                        cx.notify();
+                        true
+                    });
+                    if took {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        div()
+            .relative()
+            .h(px(h))
+            .flex_none()
+            .when(self.widget_menu.is_some(), |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent())))
+            .child(wordmark(t, h))
+            .child(press)
+            .into_any_element()
+    }
+
+    /// Widget menu: Remove · size 1·2·3 rows.
+    fn widget_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(at) = self.widget_menu else { return vec![] };
+        let t = self.themes.active();
+        let w = 256.0;
+        let x = (f32::from(at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
+        let y = f32::from(at.y) + 24.0;
+        let cur = self.layout.home.wordmark_rows;
+        vec![
+            div()
+                .id("widget-menu-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.widget_menu = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            tang_ui::card(t)
+                .id("widget-menu")
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .py_1()
+                .occlude()
+                .flex()
+                .flex_col()
+                .child(div().px_4().pt_2().text_size(px(10.0)).text_color(c(t.text_dim())).child("TANG WORDMARK"))
+                .child(
+                    div().h(px(48.0)).px_4().flex().items_center().gap_3()
+                        .child(div().flex_1().text_color(c(t.text())).child("Size"))
+                        .child(div().flex().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
+                            lay::WORDMARK_ROWS.map(|n| {
+                                let on = cur == n;
+                                div().id(("wm-rows", n as usize)).w(px(40.0)).h(px(32.0)).flex().items_center().justify_center()
+                                    .when(on, |d| d.bg(c(t.accent())))
+                                    .text_color(c(if on { t.bg() } else { t.text() }))
+                                    .child(n.to_string())
+                                    .on_click(cx.listener(move |v, _, _w, cx| {
+                                        v.layout.home.wordmark_rows = n;
+                                        v.save_layout(cx);
+                                        cx.notify();
+                                    }))
+                                    .into_any_element()
+                            }).collect::<Vec<_>>(),
+                        )),
+                )
+                .child(
+                    div().id("wm-remove").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
+                        .child("Remove")
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            v.widget_menu = None;
+                            v.layout.home.wordmark_rows = 0;
+                            v.save_layout(cx);
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        ]
     }
 
     /// Drop target under `p` (window logical px).
@@ -1302,7 +1416,7 @@ impl LauncherView {
 
     /// Bar of drop targets: (top, bottom) in window px.
     fn bar_span(&self) -> (f32, f32) {
-        let top = self.geo.grid_y0 - WORDMARK_H;
+        let top = self.geo.top;
         (top, top + 64.0)
     }
 
@@ -1533,6 +1647,14 @@ impl LauncherView {
                 .flex()
                 .flex_col()
                 .occlude()
+                .when(self.layout.home.wordmark_rows == 0, |d| {
+                    d.child(item("hm-wordmark", "Add Tang wordmark").on_click(cx.listener(|v, _, _w, cx| {
+                        v.home_menu = None;
+                        v.layout.home.wordmark_rows = 2;
+                        v.save_layout(cx);
+                        cx.notify();
+                    })))
+                })
                 .child(item("hm-wallpaper", "Wallpaper & style").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     actions::open_wallpaper();
@@ -3361,20 +3483,22 @@ impl LauncherView {
 /// Static wordmark (mockup "Phase 4 — Pixel shell"): Shrikhand, a top
 /// layer in the text colour over three hard 3 px steps (surface, accent,
 /// deep accent), all from the wallpaper theme.
-fn wordmark(t: &launcher_theme::Theme) -> AnyElement {
-    const SIZE: f32 = 80.0;
+fn wordmark(t: &launcher_theme::Theme, h: f32) -> AnyElement {
+    // 80 at two rows; scales with the widget, snapped to the size rule.
+    let size = lay::snap_size((h * 0.62).clamp(32.0, 128.0));
+    let step = if size >= 64.0 { 4.0 } else { 2.0 };
     let deep = launcher_theme::Rgb(mix(t.accent().0, t.text().0, 0.45));
-    let layers = [(12.0, deep), (8.0, t.accent()), (4.0, t.surface()), (0.0, t.text())];
-    let mut stack = div().relative().h(px(WORDMARK_H)).w_full();
+    let layers = [(3.0 * step, deep), (2.0 * step, t.accent()), (step, t.surface()), (0.0, t.text())];
+    let mut stack = div().relative().h(px(h)).w_full().overflow_hidden();
     for (off, col) in layers {
         stack = stack.child(
             div()
                 .absolute()
                 .left(px(24.0 + off))
-                .top(px(4.0 + off))
+                .top(px(((h - size * 1.2) / 2.0).max(0.0) + off))
                 .font_family("Shrikhand")
-                .text_size(px(SIZE))
-                .line_height(px(SIZE * 1.2))
+                .text_size(px(size))
+                .line_height(px(size * 1.2))
                 .text_color(c(col))
                 .child("Tang"),
         );
@@ -3709,6 +3833,7 @@ impl Render for LauncherView {
             )
             .when(self.drawer_open(), |d| d.child(self.drawer_view(vw, vh, top, bottom, left, right, cx)))
             .children(self.home_menu_view(vw, cx))
+            .children(self.widget_menu_view(vw, cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
             .children(self.shape_picker_view(cx))
             .children(self.confirm_columns_view(cx))
