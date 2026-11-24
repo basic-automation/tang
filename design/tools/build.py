@@ -1,0 +1,3173 @@
+"""Generate FigCraft batch steps for the Tang mocks. Writes one calls file per section."""
+import json, math, random, sys
+
+W, H = 412, 892
+DISP = {"fontFamily": "Shrikhand", "fontStyle": "Regular"}
+SUBF = {"fontFamily": "Righteous", "fontStyle": "Regular"}
+BODY = {"fontFamily": "DM Mono", "fontStyle": "Medium"}
+P = dict(cream="#F6E7CF", paper="#FBF1E1", navy="#13304A", steel="#2F6E99", teal="#4FA3B5",
+         peach="#F6C27A", orange="#F28A2E", red="#E5482E", crimson="#B81E2A")
+STR = [P["navy"], P["steel"], P["teal"], P["peach"], P["orange"], P["red"], P["crimson"]]
+
+
+class Var(str):
+    """A theme colour: behaves as its hex (so string maths still works) but binds to the Theme variable `role`."""
+    def __new__(cls, hexv, role):
+        o = super().__new__(cls, hexv); o.role = role; return o
+
+
+def _conv(v):
+    if isinstance(v, Var):
+        d = {"$var": v.role, "_hex": v[:]}
+        if getattr(v, "theme", None): d["_th"] = v.theme
+        return d
+    return v
+
+
+class B:
+    def __init__(s):
+        s.steps, s.n = [], 0
+        s.parent = {}          # ref name -> parent ref name (None for page level)
+        s.frames = {}          # top-level frame ref name -> (name, x, y, w, h)
+    def _add(s, params):
+        s.n += 1; name = f"n{s.n}"
+        pr = params.get("props")
+        if pr:
+            for k in ("fill", "stroke"):
+                if k in pr: pr[k] = _conv(pr[k])
+        par = params.get("parent")
+        s.parent[name] = par["$ref"] if isinstance(par, dict) and "$ref" in par else None
+        if params.get("type") == "frame" and s.parent[name] is None:
+            s.frames[name] = (params.get("name", ""), params.get("x", 0), params.get("y", 0), params.get("width", 0), params.get("height", 0))
+        s.steps.append({"as": name, "command": "node.create", "params": params})
+        if pr and pr.get("effects"):
+            for i, e in enumerate(pr["effects"]):
+                if isinstance(e.get("_var"), str):
+                    s.steps.append({"command": "variable.bind", "_th": e.pop("_th", None), "params": {"ids": [{"$ref": name}], "field": f"effects/{i}/color", "variable": e.pop("_var")}})
+        return {"$ref": name}
+    def top(s, ref):
+        n = ref["$ref"] if isinstance(ref, dict) else ref
+        while s.parent.get(n): n = s.parent[n]
+        return n
+    def frame(s, name, x, y, w, h, fill, parent=None, clip=True):
+        p = {"type": "frame", "name": name, "x": x, "y": y, "width": w, "height": h, "props": {"fill": fill, "clip": clip}}
+        if parent: p["parent"] = parent
+        return s._add(p)
+    def rect(s, par, x, y, w, h, fill, r=0, stroke=None, sw=2, shadow=None, opacity=None, name=None):
+        pr = {"fill": fill, "cornerRadius": r}
+        if stroke: pr.update(stroke=stroke, strokeWeight=sw, strokeAlign="inside")
+        if shadow:
+            e = {"type": "dropShadow", "color": str(shadow[0]) + "FF", "offset": [shadow[1], shadow[2]], "radius": 0}
+            if isinstance(shadow[0], Var): e["_var"] = shadow[0].role; e["_th"] = getattr(shadow[0], "theme", None)
+            pr["effects"] = [e]
+        if opacity is not None: pr["opacity"] = opacity
+        p = {"type": "rectangle", "parent": par, "x": x, "y": y, "width": w, "height": h, "props": pr}
+        if name: p["name"] = name
+        return s._add(p)
+    def ell(s, par, cx, cy, r, fill, stroke=None, sw=2, shadow=None, opacity=None):
+        pr = {"fill": fill}
+        if opacity is not None: pr["opacity"] = opacity
+        if stroke: pr.update(stroke=stroke, strokeWeight=sw)
+        if shadow:
+            e = {"type": "dropShadow", "color": str(shadow[0]) + "FF", "offset": [shadow[1], shadow[2]], "radius": 0}
+            if isinstance(shadow[0], Var): e["_var"] = shadow[0].role; e["_th"] = getattr(shadow[0], "theme", None)
+            pr["effects"] = [e]
+        return s._add({"type": "ellipse", "parent": par, "x": cx - r, "y": cy - r, "width": 2 * r, "height": 2 * r, "props": pr})
+    def text(s, par, t, x, y, font, size, col, ls=None, w=None, align=None):
+        pr = dict(font, fontSize=size, fill=col)
+        if ls: pr["letterSpacing"] = ls
+        if align: pr["textAlign"] = align
+        p = {"type": "text", "parent": par, "x": x, "y": y, "text": t, "props": pr}
+        if w: p["width"] = w; pr["textAutoResize"] = "height"
+        return s._add(p)
+    def path(s, par, pts_or_d, col, sw, fill="none", closed=False, opacity=None):
+        """Absolute-coordinate polyline/path inside parent: offset by bbox so FigCraft keeps it in place."""
+        if isinstance(pts_or_d, str):
+            raise ValueError("use points")
+        xs = [p[0] for p in pts_or_d]; ys = [p[1] for p in pts_or_d]
+        x0, y0 = min(xs), min(ys)
+        d = " ".join(("M" if i == 0 else "L") + f"{p[0]-x0:.1f} {p[1]-y0:.1f}" for i, p in enumerate(pts_or_d)) + (" Z" if closed else "")
+        pr = {"stroke": col if col else "none", "strokeWeight": sw, "fill": fill, "strokeCap": "round", "strokeJoin": "round"}
+        if opacity is not None: pr["opacity"] = opacity
+        return s._add({"type": "vector", "parent": par, "x": x0, "y": y0, "path": d, "props": pr})
+    def dump(s, fn, label):
+        json.dump([["batch", {"label": label, "commands": s.steps}]], open(fn, "w"))
+
+
+def sine_wave(x0, amp, length):
+    return [(x0 + amp * math.sin(y / length * math.pi * 2), y) for y in range(-40, H + 48, 8)]
+
+
+# ---------------- wallpapers ----------------
+def wp_memphis(b, f):
+    rnd = random.Random(7)
+    for _ in range(70):
+        x, y, a = rnd.random() * W, rnd.random() * H, rnd.random() * math.pi
+        pts = [(x + math.cos(a) * k * 4 + math.sin(a) * math.sin(k) * 4, y + math.sin(a) * k * 4 - math.cos(a) * math.sin(k) * 4) for k in range(7)]
+        b.path(f, pts, P["navy"], 2.5)
+    sh = [("circ", 40, 420, 70, P["crimson"]),
+          ("hex", 250, 330, 60, P["teal"]), ("ring", 280, 620, 55, P["orange"]), ("tri", 120, 700, 80, P["steel"]),
+          ("hex", 70, 250, 34, P["orange"]), ("circ", 330, 230, 26, P["peach"]), ("zig", 150, 520, 90, P["teal"]), ("circ", 190, 820, 22, P["red"])]
+    for ty, x, y, s, c in sh:
+        if ty == "tri": b.path(f, [(x, y + s), (x + s / 2, y), (x + s, y + s)], c, 9, closed=True)
+        if ty == "zig": b.path(f, [(x + k * s / 4, y + (0 if k % 2 else s * 0.5)) for k in range(5)], c, 9)
+        if ty == "hex": b.path(f, [(x + s + s * math.cos(math.pi / 3 * k), y + s + s * math.sin(math.pi / 3 * k)) for k in range(6)], c, 9, closed=True)
+        if ty == "circ":
+            b.ell(f, x + s, y + s, s, c, shadow=(P["navy"], 5, 5))
+            for _ in range(5): b.ell(f, x + s * 0.5 + rnd.random() * s, y + s * 0.5 + rnd.random() * s, 2.5, P["navy"])
+        if ty == "ring":
+            b.ell(f, x + s, y + s, s, P["paper"], stroke=c, sw=8, shadow=(P["navy"], 5, 5))
+            for k in range(5): b.path(f, [(x + s * 0.45 + k * s * 0.27, y + s * 0.35), (x + s * 0.45 + k * s * 0.27, y + s * 1.65)], P["navy"], 4)
+
+
+def wp_chevron(b, f):
+    rnd = random.Random(3)
+    for i in range(14):
+        x, y, s = rnd.random() * W, rnd.random() * H, 60 + rnd.random() * 90
+        b.path(f, [(x, y - s), (x + s, y), (x, y + s), (x - s, y)], None, 0, fill=[P["red"], P["peach"], P["crimson"]][i % 3], closed=True, opacity=0.35)
+    band = [P["peach"], P["orange"], P["red"], P["crimson"], P["navy"], P["steel"], P["teal"], P["cream"], P["navy"], P["cream"], P["navy"], P["cream"], P["crimson"], P["red"], P["orange"], P["peach"]]
+    for i, col in enumerate(band):
+        y0 = 150 + i * 36
+        b.path(f, [(-80 + k * 41, y0 + (48 if k % 2 else 0)) for k in range(14)], col, 24)
+
+
+def wp_topo(b, f):
+    rings = [P["navy"], P["steel"], P["teal"], "#8CC3C9", P["cream"], P["peach"], P["orange"], P["red"], P["crimson"]]
+    cx, cy = W * 0.55, H * 0.5
+    for i, col in enumerate(rings):
+        R = 560 - i * 58; pts = []
+        for k in range(96):
+            th = k / 96 * math.pi * 2
+            r = R * (1 + 0.12 * math.sin(3 * th + i * 0.5) + 0.07 * math.sin(5 * th - i * 0.3) + 0.04 * math.sin(8 * th))
+            pts.append((cx + r * math.cos(th) * 0.75, cy + r * math.sin(th)))
+        b.path(f, pts, None, 0, fill=col, closed=True)
+
+
+def wp_waves(b, f):
+    for i in range(14): b.path(f, sine_wave(-10 + i * 32, 18, 170), STR[i % 7], 20)
+
+
+def wp_ribbon(b, f):
+    for r in range(4):
+        for i, c in enumerate(STR):
+            o = r * 200 + i * 26
+            b.path(f, [(-60, 120 + o), (180, 20 + o), (W + 60, 90 + o)], c, 24)
+
+
+def wp_band(b, f):
+    for i, c in enumerate(STR):
+        y = 300 + i * 30
+        b.path(f, [(-40, y), (W * 0.45, y), (W * 0.45 + (6 - i) * 30 + 60, H + 40)], c, 30)
+
+
+WALL = [("Memphis", P["paper"], wp_memphis), ("Chevron", P["orange"], wp_chevron), ("Topo", P["navy"], wp_topo),
+        ("Waves", P["cream"], wp_waves), ("Ribbon", P["cream"], wp_ribbon), ("Band", P["cream"], wp_band)]
+
+# Themes derived from each wallpaper (Monet-style: seed hue, low-chroma neutrals)
+THEMES = {
+    "Memphis": dict(mode="light", bg="#FFF6F2", surface="#FFF6F2", text="#3A1B1E", dim="#7A4A4E", accent="#B81E2A", accent2="#E5482E", muted="#E9C9C4", hl="#B81E2A"),
+    "Chevron": dict(mode="light", bg="#FFF4E9", surface="#FFF4E9", text="#3B2412", dim="#7A5234", accent="#A9480C", accent2="#F28A2E", muted="#F1D3B5", hl="#A9480C"),
+    "Topo": dict(mode="dark", bg="#10283A", surface="#173548", text="#E6F2F4", dim="#9CC3CB", accent="#7FD0DE", accent2="#4FA3B5", muted="#2A4A5C", hl="#F6C27A"),
+}
+
+
+def wallpaper(b, name, x, y):
+    bg, fn = next((bg, fn) for n, bg, fn in WALL if n == name)
+    f = b.frame(f"{name}", x, y, W, H, bg)
+    fn(b, f)
+    return f
+
+
+# ---------------- UI pieces (tang-ui roles) ----------------
+def wordmark(b, f, t, x, y, size=84):
+    for col, o in ((t["accent"], 9), (t["accent2"], 6), (t["muted"], 3), (t["text"], 0)):
+        b.text(f, "Tang", x + o, y + o, DISP, size, col)
+
+
+def search_pill(b, f, t, label, empty=True, y=None):
+    y = y if y is not None else H - 92
+    b.rect(f, 16, y, W - 32, 52, t["text"], 26, shadow=(t["accent"], 4, 4))
+    b.text(f, label, 36, y + 15, BODY, 17, t["bg"] if not empty else t["dim"] if t["mode"] == "dark" else t["muted"])
+    # Keyboard-mode toggle: keyboard glyph + "T9", no outline.
+    kx, ky, c = W - 16 - 14 - 62, y + 17, t["bg"]
+    b.rect(f, kx, ky, 22, 16, "none", 3, stroke=c, sw=1.6)
+    for row, n in ((0, 4), (1, 4)):
+        for k in range(n): b.rect(f, kx + 4 + k * 4, ky + 4 + row * 4, 2, 2, c, 0.5)
+    b.rect(f, kx + 6, ky + 12, 10, 1.6, c, 0.8)
+    b.text(f, "T9", kx + 28, y + 15, SUBF, 17, c)
+
+
+def tile(b, f, x, y, s, letter, t, fill):
+    sh = 3 if s >= 32 else 2
+    b.rect(f, x, y, s, s, fill, s * 0.3, shadow=(t["text"], sh, sh))
+    b.text(f, letter, x, y + s * 0.18, BODY, s * 0.45, t["bg"], w=s, align="center")
+
+
+def theme_tag(b, f, t, name):
+    label_ = f"{name} · {t['mode']}"
+    w = 24 + len(label_) * 7.3
+    b.rect(f, W - 16 - w, 10, w, 26, t["surface"], 13, stroke=t["text"], sw=1.5)
+    b.text(f, label_, W - 16 - w, 15, BODY, 12, t["text"], w=w, align="center")
+
+
+def results(b, f, t, rows, pressed=None, bottom=None):
+    # Condensed: 44px rows, 30px tiles, 15px names (matches the popup density).
+    ROW = 44; CH = ROW * len(rows) + 8; bottom = bottom if bottom is not None else H - 92 - 12
+    RY = bottom - CH
+    b.rect(f, 12, RY, W - 24, CH, t["surface"], 18, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    for k, (name, reason) in enumerate(rows):
+        y = RY + 4 + k * ROW; on = k == pressed
+        if on: b.rect(f, 18, y + 2, W - 36, ROW - 4, t["muted"], 14)
+        tile(b, f, 26, y + 7, 30, name[0], t, t["accent"] if on else t["accent2"])
+        b.text(f, name, 68, y + 12, SUBF, 15, t["text"])
+        if reason: b.text(f, "· " + reason, 68 + len(name) * 8.6 + 6, y + 15, BODY, 12, t["dim"])
+    return RY
+
+
+def home(b, name, x, y):
+    t = THEMES[name]
+    f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    search_pill(b, f, t, "Search apps…")
+    theme_tag(b, f, t, name)
+    return f
+
+
+def typing(b, name, x, y):
+    t = THEMES[name]
+    f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    results(b, f, t, [("Calculator", "calc"), ("Camera", "selfie"), ("Calendar", ""), ("Claude", "new session"), ("Chrome", "")])
+    search_pill(b, f, t, "c▏", empty=False)
+    theme_tag(b, f, t, name)
+    return f
+
+
+ICONS = {
+    "info": lambda b, f, x, y, c: (b.ell(f, x + 12, y + 12, 10, "none", stroke=c), b.path(f, [(x + 12, y + 11), (x + 12, y + 17)], c, 2.2), b.ell(f, x + 12, y + 7.5, 1.4, c)),
+    "hide": lambda b, f, x, y, c: (b.path(f, [(x + 2, y + 12), (x + 7, y + 7), (x + 12, y + 5.5), (x + 17, y + 7), (x + 22, y + 12), (x + 17, y + 17), (x + 12, y + 18.5), (x + 7, y + 17)], c, 2, closed=True),
+                                   b.ell(f, x + 12, y + 12, 3.5, "none", stroke=c), b.path(f, [(x + 4, y + 20), (x + 20, y + 4)], c, 2.2)),
+    "trash": lambda b, f, x, y, c: (b.path(f, [(x + 4, y + 7), (x + 20, y + 7)], c, 2), b.path(f, [(x + 9, y + 7), (x + 10, y + 3), (x + 14, y + 3), (x + 15, y + 7)], c, 2),
+                                    b.path(f, [(x + 6, y + 7), (x + 7, y + 21), (x + 17, y + 21), (x + 18, y + 7)], c, 2)),
+    "open": lambda b, f, x, y, c: (b.path(f, [(x + 13, y + 4), (x + 20, y + 4), (x + 20, y + 11)], c, 2), b.path(f, [(x + 20, y + 4), (x + 11, y + 13)], c, 2),
+                                   b.path(f, [(x + 17, y + 15), (x + 17, y + 20), (x + 4, y + 20), (x + 4, y + 7), (x + 9, y + 7)], c, 2)),
+}
+
+
+def longpress(b, name, x, y):
+    t = THEMES[name]
+    f = wallpaper(b, name, x, y)
+    rows = [("Calculator", "calc"), ("Camera", "selfie"), ("Calendar", ""), ("Claude", "new session"), ("Chrome", "")]
+    PRESSED = 3; ROW = 44
+    RY = results(b, f, t, rows, pressed=PRESSED)
+    search_pill(b, f, t, "c▏", empty=False)
+    pY = RY + 4 + PRESSED * ROW
+    # scrim: everything except the pressed row
+    b.rect(f, 0, 0, W, pY + 2, t["bg"], opacity=0.55, name="scrim")
+    b.rect(f, 0, pY + ROW - 2, W, H - (pY + ROW - 2), t["bg"], opacity=0.55, name="scrim")
+    shortcuts = [("New session", "N"), ("Voice mode", "V"), ("Recent chat", "R")]
+    # Condensed: 36px rows, 15px labels, 20px glyphs, 32px action buttons.
+    PX, PW, SH, PAD = 20, 220, 36, 8
+    PH = PAD + 22 + SH * (1 + len(shortcuts)) + 9 + 44
+    PY = pY - 10 - PH
+    b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4), name="popup")
+    nx = PX + 28
+    b.path(f, [(nx, PY + PH - 2), (nx + 8, PY + PH + 7), (nx + 16, PY + PH - 2)], t["text"], 2, fill=t["surface"])
+    b.text(f, "CLAUDE", PX + 14, PY + PAD + 2, BODY, 10, t["dim"], ls=2)
+    yy = PY + PAD + 22
+    def glyph_open(x, y):
+        k = 20 / 24
+        c = t["text"]
+        b.path(f, [(x + 13*k, y + 4*k), (x + 20*k, y + 4*k), (x + 20*k, y + 11*k)], c, 1.8)
+        b.path(f, [(x + 20*k, y + 4*k), (x + 11*k, y + 13*k)], c, 1.8)
+        b.path(f, [(x + 17*k, y + 15*k), (x + 17*k, y + 20*k), (x + 4*k, y + 20*k), (x + 4*k, y + 7*k), (x + 9*k, y + 7*k)], c, 1.8)
+    glyph_open(PX + 14, yy + 8); b.text(f, "Open", PX + 44, yy + 9, SUBF, 15, t["text"]); yy += SH
+    for s_, l in shortcuts:
+        tile(b, f, PX + 14, yy + 7, 22, l, t, t["accent2"]); b.text(f, s_, PX + 44, yy + 9, SUBF, 15, t["text"])
+        for dx in (0, 5):
+            for dy in (0, 5, 10): b.ell(f, PX + PW - 22 + dx, yy + 13 + dy, 1.3, t["dim"])
+        yy += SH
+    b.path(f, [(PX + 12, yy + 4), (PX + PW - 12, yy + 4)], t["text"], 1.2, opacity=0.25)
+    for k, ic in enumerate(("info", "hide", "trash")):
+        cx, cy = PX + 14 + 16 + k * 44, yy + 9 + 20
+        b.ell(f, cx, cy, 16, t["muted"])
+        ICONS[ic](b, f, cx - 12, cy - 12, t["text"])
+    theme_tag(b, f, t, name)
+    return f
+
+
+def glyph_wifi_off(b, f, x, y, c, k=1.0):
+    P_ = lambda a, b_: (x + a * k, y + b_ * k)
+    b.path(f, [P_(2, 9), P_(6, 6), P_(12, 4.5), P_(18, 6), P_(22, 9)], c, 1.8)
+    b.path(f, [P_(5.5, 12.5), P_(12, 9.5), P_(18.5, 12.5)], c, 1.8)
+    b.path(f, [P_(9, 16), P_(12, 14.5), P_(15, 16)], c, 1.8)
+    b.ell(f, x + 12 * k, y + 19 * k, 1.4 * k, c)
+    b.path(f, [P_(3, 3), P_(21, 21)], c, 1.8)
+
+
+def glyph_sensors_off(b, f, x, y, c, k=1.0):
+    P_ = lambda a, b_: (x + a * k, y + b_ * k)
+    b.ell(f, x + 12 * k, y + 12 * k, 2.5 * k, "none", stroke=c, sw=1.8)
+    b.path(f, [P_(7, 7), P_(5, 9.5), P_(5, 14.5), P_(7, 17)], c, 1.8)
+    b.path(f, [P_(17, 7), P_(19, 9.5), P_(19, 14.5), P_(17, 17)], c, 1.8)
+    b.path(f, [P_(3, 3), P_(21, 21)], c, 1.8)
+
+
+def glyph_shield(b, f, x, y, c, k=1.0):
+    P_ = lambda a, b_: (x + a * k, y + b_ * k)
+    b.path(f, [P_(12, 2.5), P_(19.5, 5.5), P_(19.5, 11), P_(17, 17), P_(12, 21), P_(7, 17), P_(4.5, 11), P_(4.5, 5.5)], c, 1.8, closed=True)
+    b.path(f, [P_(8.5, 12), P_(11, 14.5), P_(15.5, 9.5)], c, 1.8)
+
+
+def chip(b, f, t, x, y, text, glyph):
+    w = 30 + len(text) * 6.6
+    b.rect(f, x, y, w, 20, t["muted"], 10)
+    glyph(b, f, x + 6, y + 3, t["text"], k=14 / 24)
+    b.text(f, text, x + 24, y + 4, BODY, 10, t["text"])
+    return w
+
+
+def longpress_perms(b, name, x, y):
+    """GrapheneOS Network / Sensors state: row marker, header chips, Permissions button."""
+    t = THEMES[name]
+    f = wallpaper(b, name, x, y)
+    rows = [("Calculator", "calc"), ("Camera", "selfie"), ("Calendar", ""), ("Claude", "new session"), ("Chrome", "")]
+    PRESSED = 0; ROW = 44
+    RY = results(b, f, t, rows, pressed=PRESSED)
+    # "offline" marker on rows whose app has no INTERNET permission
+    for k in (0, 2):
+        ry = RY + 4 + k * ROW
+        gx = W - 24 - 18
+        glyph_wifi_off(b, f, gx, ry + 13, t["dim"], k=18 / 24)
+    search_pill(b, f, t, "c▏", empty=False)
+    pY = RY + 4 + PRESSED * ROW
+    b.rect(f, 0, 0, W, pY + 2, t["bg"], opacity=0.55, name="scrim")
+    b.rect(f, 0, pY + ROW - 2, W, H - (pY + ROW - 2), t["bg"], opacity=0.55, name="scrim")
+    PX, PW, SH, PAD = 20, 236, 36, 8
+    PH = PAD + 22 + 26 + SH + 9 + 44
+    PY = pY - 10 - PH
+    b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4), name="popup")
+    nx = PX + 28
+    b.path(f, [(nx, PY + PH - 2), (nx + 8, PY + PH + 7), (nx + 16, PY + PH - 2)], t["text"], 2, fill=t["surface"])
+    b.text(f, "CALCULATOR", PX + 14, PY + PAD + 2, BODY, 10, t["dim"], ls=2)
+    cx_ = PX + 14
+    cx_ += chip(b, f, t, cx_, PY + PAD + 20, "Offline", glyph_wifi_off) + 6
+    chip(b, f, t, cx_, PY + PAD + 20, "No sensors", glyph_sensors_off)
+    yy = PY + PAD + 22 + 26
+    k = 20 / 24; c = t["text"]; gx, gy = PX + 14, yy + 8
+    b.path(f, [(gx + 13*k, gy + 4*k), (gx + 20*k, gy + 4*k), (gx + 20*k, gy + 11*k)], c, 1.8)
+    b.path(f, [(gx + 20*k, gy + 4*k), (gx + 11*k, gy + 13*k)], c, 1.8)
+    b.path(f, [(gx + 17*k, gy + 15*k), (gx + 17*k, gy + 20*k), (gx + 4*k, gy + 20*k), (gx + 4*k, gy + 7*k), (gx + 9*k, gy + 7*k)], c, 1.8)
+    b.text(f, "Open", PX + 44, yy + 9, SUBF, 15, t["text"]); yy += SH
+    b.path(f, [(PX + 12, yy + 4), (PX + PW - 12, yy + 4)], t["text"], 1.2, opacity=0.25)
+    acts = [("info", None), ("perm", None), ("hide", None), ("trash", None)]
+    for i, (ic, _) in enumerate(acts):
+        cx, cy = PX + 14 + 16 + i * 44, yy + 9 + 20
+        b.ell(f, cx, cy, 16, t["accent2"] if ic == "perm" else t["muted"])
+        if ic == "perm": glyph_shield(b, f, cx - 10, cy - 10, t["bg"], k=20 / 24)
+        else: ICONS[ic](b, f, cx - 12, cy - 12, t["text"])
+    # callouts
+    note = t["text"]
+    b.rect(f, 16, 70, W - 32, 128, t["surface"], 14, stroke=t["text"], sw=1.5, opacity=0.95)
+    b.text(f, "GRAPHENEOS PERMISSION STATE", 30, 82, BODY, 10, t["dim"], ls=2)
+    b.text(f, "• Wi-Fi-off glyph on result rows = no Network permission\n• Header chips show Network / Sensors state\n• Shield button opens the app's permission page\n  (Tang can't flip the toggle itself)\n• Search \"offline\" or \"no sensors\" lists those apps",
+           30, 102, BODY, 11.5, note, w=W - 60)
+    theme_tag(b, f, t, name)
+    return f
+
+
+def glyph_cam(b, f, x, y, c, k=1.0):
+    P_ = lambda a, b_: (x + a * k, y + b_ * k)
+    b.path(f, [P_(3, 7), P_(8, 7), P_(9.5, 4.5), P_(14.5, 4.5), P_(16, 7), P_(21, 7), P_(21, 19), P_(3, 19)], c, 1.8, closed=True)
+    b.ell(f, x + 12 * k, y + 12.5 * k, 3.6 * k, "none", stroke=c, sw=1.8)
+
+
+def glyph_mic(b, f, x, y, c, k=1.0):
+    P_ = lambda a, b_: (x + a * k, y + b_ * k)
+    b.rect(f, x + 9 * k, y + 3 * k, 6 * k, 11 * k, "none", 3 * k, stroke=c, sw=1.8)
+    b.path(f, [P_(6, 11), P_(7, 15), P_(12, 17.5), P_(17, 15), P_(18, 11)], c, 1.8)
+    b.path(f, [P_(12, 17.5), P_(12, 21)], c, 1.8)
+
+
+def glyph_pin(b, f, x, y, c, k=1.0):
+    P_ = lambda a, b_: (x + a * k, y + b_ * k)
+    b.path(f, [P_(12, 21), P_(6.5, 13.5), P_(6, 9), P_(8, 5), P_(12, 3), P_(16, 5), P_(18, 9), P_(17.5, 13.5)], c, 1.8, closed=True)
+    b.ell(f, x + 12 * k, y + 9.5 * k, 2.4 * k, "none", stroke=c, sw=1.8)
+
+
+def toggle(b, f, t, x, y, on):
+    b.rect(f, x, y, 36, 20, t["accent"] if on else t["muted"], 10)
+    b.ell(f, x + (26 if on else 10), y + 10, 7, t["surface"] if on else t["dim"])
+
+
+def tabbed_popup(b, f, t, PX, pY, tab):
+    """Long-press popup with Actions / Permissions tabs. Returns nothing."""
+    PW, SH, PAD = 248, 36, 8
+    perms = [("Network", glyph_wifi_off, False, "GrapheneOS"), ("Sensors", glyph_sensors_off, False, "GrapheneOS"),
+             ("Camera", glyph_cam, True, ""), ("Microphone", glyph_mic, False, ""), ("Location", glyph_pin, True, "while in use")]
+    body = (SH * 4 + 9 + 44) if tab == "actions" else (SH * len(perms) + 22)
+    PH = PAD + 22 + 34 + body + PAD
+    PY = pY - 10 - PH
+    b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4), name="popup")
+    nx = PX + 28
+    b.path(f, [(nx, PY + PH - 2), (nx + 8, PY + PH + 7), (nx + 16, PY + PH - 2)], t["text"], 2, fill=t["surface"])
+    b.text(f, "CALCULATOR", PX + 14, PY + PAD + 2, BODY, 10, t["dim"], ls=2)
+    # segmented tabs
+    ty = PY + PAD + 20; tw = (PW - 28) / 2
+    b.rect(f, PX + 14, ty, PW - 28, 28, t["muted"], 14)
+    sel = 0 if tab == "actions" else 1
+    b.rect(f, PX + 16 + sel * tw, ty + 2, tw - 4, 24, t["text"], 12)
+    for i, lab in enumerate(("Actions", "Permissions")):
+        b.text(f, lab, PX + 14 + i * tw, ty + 6, SUBF, 13, t["bg"] if i == sel else t["text"], w=tw, align="center")
+    yy = ty + 34
+    if tab == "actions":
+        k = 20 / 24; c = t["text"]; gx, gy = PX + 14, yy + 8
+        b.path(f, [(gx + 13*k, gy + 4*k), (gx + 20*k, gy + 4*k), (gx + 20*k, gy + 11*k)], c, 1.8)
+        b.path(f, [(gx + 20*k, gy + 4*k), (gx + 11*k, gy + 13*k)], c, 1.8)
+        b.path(f, [(gx + 17*k, gy + 15*k), (gx + 17*k, gy + 20*k), (gx + 4*k, gy + 20*k), (gx + 4*k, gy + 7*k), (gx + 9*k, gy + 7*k)], c, 1.8)
+        b.text(f, "Open", PX + 44, yy + 9, SUBF, 15, t["text"]); yy += SH
+        for s_, l in (("History", "H"), ("Scientific", "S"), ("Converter", "U")):
+            tile(b, f, PX + 14, yy + 7, 22, l, t, t["accent2"]); b.text(f, s_, PX + 44, yy + 9, SUBF, 15, t["text"])
+            for dx in (0, 5):
+                for dy in (0, 5, 10): b.ell(f, PX + PW - 22 + dx, yy + 13 + dy, 1.3, t["dim"])
+            yy += SH
+        b.path(f, [(PX + 12, yy + 4), (PX + PW - 12, yy + 4)], t["text"], 1.2, opacity=0.25)
+        for i, ic in enumerate(("info", "hide", "trash")):
+            cx, cy = PX + 14 + 16 + i * 44, yy + 9 + 20
+            b.ell(f, cx, cy, 16, t["muted"]); ICONS[ic](b, f, cx - 12, cy - 12, t["text"])
+    else:
+        for lab, g, on, sub in perms:
+            g(b, f, PX + 14, yy + 8, t["text"], k=20 / 24)
+            b.text(f, lab, PX + 44, yy + (4 if sub else 9), SUBF, 15, t["text"])
+            if sub: b.text(f, sub, PX + 44, yy + 22, BODY, 9.5, t["dim"])
+            toggle(b, f, t, PX + PW - 14 - 36, yy + 8, on)
+            yy += SH
+        b.text(f, "Tap a switch → its system page. Tang can't flip it.", PX + 14, yy + 4, BODY, 9.5, t["dim"], w=PW - 28)
+
+
+def longpress_tabs(b, name, x, y, tab):
+    t = THEMES[name]
+    f = wallpaper(b, name, x, y)
+    f_name = f"Long-press tabs — {tab} — {name}"
+    rows = [("Calculator", "calc"), ("Camera", "selfie"), ("Calendar", ""), ("Claude", "new session"), ("Chrome", "")]
+    RY = results(b, f, t, rows, pressed=0)
+    for k in (0, 2): glyph_wifi_off(b, f, W - 42, RY + 4 + k * 44 + 13, t["dim"], k=18 / 24)
+    search_pill(b, f, t, "c▏", empty=False)
+    pY = RY + 4
+    b.rect(f, 0, 0, W, pY + 2, t["bg"], opacity=0.55, name="scrim")
+    b.rect(f, 0, pY + 42, W, H - (pY + 42), t["bg"], opacity=0.55, name="scrim")
+    tabbed_popup(b, f, t, 20, pY, tab)
+    theme_tag(b, f, t, name + " · " + tab)
+    return f
+
+
+def label(b, txt, x, y):
+    b.text(None, txt, x, y, SUBF, 28, P["navy"]) if False else b._add({"type": "text", "x": x, "y": y, "text": txt, "props": dict(SUBF, fontSize=28, fill=P["navy"])})
+
+
+def palette(b, x, y):
+    f = b.frame("Tang Retro Stripe Palette", x, y, 9 * 152 + 20, 130, P["paper"])
+    for i, (n, v) in enumerate(P.items()):
+        b.rect(f, 20 + i * 152, 20, 56, 56, v, 12, stroke=P["navy"])
+        b.text(f, f"{n}\n{v}", 20 + i * 152, 84, BODY, 13, P["navy"])
+
+
+
+
+# ================= Tabbed popup v2: icon tabs + overflow rules =================
+TOP_SAFE, ROWH, LH = 44, 44, 36   # status bar, result row, popup row
+
+
+def tt(b, par, s, x, y, w, font, size, col, align=None):
+    """Single-line text that ends in an ellipsis when it doesn't fit w."""
+    pr = dict(font, fontSize=size, fill=col, textAutoResize="truncate", maxLines=1)
+    if align: pr["textAlign"] = align
+    return b._add({"type": "text", "parent": par, "x": x, "y": y, "text": s, "width": max(w, 8), "height": round(size * 1.35), "props": pr})
+
+
+def glyph_bolt(b, f, x, y, c, k=1.0):
+    P_ = lambda a, b_: (x + a * k, y + b_ * k)
+    b.path(f, [P_(13, 2), P_(5, 13.5), P_(11.5, 13.5), P_(10.5, 22), P_(19, 10), P_(12.5, 10)], c, 1.8, closed=True)
+
+
+ACT_FOOT, PERM_FOOT = 9 + 44, 24
+
+
+def popup_v2(b, f, t, pressed_top, tab, app, shortcuts, perms, limit_top, limit_bottom, PX=20):
+    PW, PAD, HEAD, TABS = min(248, W - 32), 8, 22, 34
+    nat_list = max((1 + len(shortcuts)) * LH + ACT_FOOT, len(perms) * LH + PERM_FOOT)  # same height for both tabs
+    fixed = PAD + HEAD + TABS + PAD
+    natural = fixed + nat_list
+    above = pressed_top - 10 - limit_top
+    below = limit_bottom - (pressed_top + ROWH + 10)
+    if natural <= above: side, PH = "above", natural
+    elif natural <= below: side, PH = "below", natural
+    else:
+        side = "above" if above >= below else "below"
+        PH = max(fixed + LH + ACT_FOOT, above if side == "above" else below)
+    PY = pressed_top - 10 - PH if side == "above" else pressed_top + ROWH + 10
+    b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4), name="popup")
+    nx = PX + 28
+    if side == "above": b.path(f, [(nx, PY + PH - 2), (nx + 8, PY + PH + 7), (nx + 16, PY + PH - 2)], t["text"], 2, fill=t["surface"])
+    else: b.path(f, [(nx, PY + 2), (nx + 8, PY - 7), (nx + 16, PY + 2)], t["text"], 2, fill=t["surface"])
+    # header: app name, one line, ellipsis
+    tt(b, f, app.upper(), PX + 14, PY + PAD + 2, PW - 28, BODY, 10, t["dim"])
+    # icon tabs
+    ty = PY + PAD + HEAD - 2; tw = (PW - 28) / 2
+    b.rect(f, PX + 14, ty, PW - 28, 28, t["muted"], 14)
+    sel = 0 if tab == "actions" else 1
+    b.rect(f, PX + 16 + sel * tw, ty + 2, tw - 4, 24, t["text"], 12)
+    for i, g in enumerate((glyph_bolt, glyph_shield)):
+        g(b, f, PX + 14 + i * tw + tw / 2 - 9, ty + 5, t["bg"] if i == sel else t["text"], k=18 / 24)
+    # body: scrolling list (clipped) + pinned footer
+    foot = ACT_FOOT if tab == "actions" else PERM_FOOT
+    LY = ty + TABS; LHGT = PY + PH - PAD - foot - LY
+    clip = b.frame("list (scrolls)", PX + 2, LY, PW - 4, LHGT, "#00000000", parent=f, clip=True)
+    items = ([("open", "Open")] + [("sc", s) for s in shortcuts]) if tab == "actions" else [("perm", p) for p in perms]
+    content_h = len(items) * LH
+    yy = 0
+    for kind, it in items:
+        x0 = 12
+        if kind == "open":
+            k = 20 / 24; c = t["text"]; gx, gy = x0, yy + 8
+            b.path(clip, [(gx + 13*k, gy + 4*k), (gx + 20*k, gy + 4*k), (gx + 20*k, gy + 11*k)], c, 1.8)
+            b.path(clip, [(gx + 20*k, gy + 4*k), (gx + 11*k, gy + 13*k)], c, 1.8)
+            b.path(clip, [(gx + 17*k, gy + 15*k), (gx + 17*k, gy + 20*k), (gx + 4*k, gy + 20*k), (gx + 4*k, gy + 7*k), (gx + 9*k, gy + 7*k)], c, 1.8)
+            tt(b, clip, it, x0 + 30, yy + 9, PW - 4 - x0 - 30 - 12, SUBF, 15, t["text"])
+        elif kind == "sc":
+            tile(b, clip, x0, yy + 7, 22, it[0], t, t["accent2"])
+            tt(b, clip, it, x0 + 30, yy + 9, PW - 4 - x0 - 30 - 30, SUBF, 15, t["text"])   # leave room for drag handle
+            for dx in (0, 5):
+                for dy in (0, 5, 10): b.ell(clip, PW - 4 - 20 + dx, yy + 13 + dy, 1.3, t["dim"])
+        else:
+            lab, g, on, sub = it
+            g(b, clip, x0, yy + 8, t["text"], k=20 / 24)
+            tw_ = PW - 4 - x0 - 30 - 36 - 22
+            tt(b, clip, lab, x0 + 30, yy + (3 if sub else 9), tw_, SUBF, 15, t["text"])
+            if sub: tt(b, clip, sub, x0 + 30, yy + 21, tw_, BODY, 9.5, t["dim"])
+            toggle(b, clip, t, PW - 4 - 12 - 36, yy + 8, on)
+        yy += LH
+    if content_h > LHGT:   # overflow: bottom fade + scroll thumb
+        for i in range(4):
+            b.rect(clip, 0, LHGT - 20 + i * 5, PW - 4, 5, t["surface"], opacity=0.25 + i * 0.22)
+        thumb = max(18, LHGT * LHGT / content_h)
+        b.rect(clip, PW - 4 - 5, 3, 3, thumb, t["dim"], 1.5, opacity=0.7)
+    fy = LY + LHGT
+    if tab == "actions":
+        b.path(f, [(PX + 12, fy + 4), (PX + PW - 12, fy + 4)], t["text"], 1.2, opacity=0.25)
+        for i, ic in enumerate(("info", "hide", "trash")):
+            cx, cy = PX + 14 + 16 + i * 44, fy + 9 + 20
+            b.ell(f, cx, cy, 16, t["muted"]); ICONS[ic](b, f, cx - 12, cy - 12, t["text"])
+    else:
+        tt(b, f, "Tap a switch → its system page.", PX + 14, fy + 6, PW - 28, BODY, 9.5, t["dim"])
+    return side, PH
+
+
+def results_v2(b, f, t, rows, pressed, top, bottom, offline=()):
+    """Bottom-anchored results card; clipped and scrolled when rows overflow."""
+    n_fit = int((bottom - top - 8) // ROWH)
+    shown = rows if len(rows) <= n_fit else rows[-n_fit:]
+    CH = ROWH * len(shown) + 8; RY = bottom - CH
+    b.rect(f, 12, RY, W - 24, CH, t["surface"], 18, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    clip = b.frame("results (scrolls)", 14, RY + 2, W - 28, CH - 4, "#00000000", parent=f, clip=True)
+    for k, (name, reason) in enumerate(shown):
+        y = 2 + k * ROWH; on = (rows.index((name, reason)) == pressed)
+        if on: b.rect(clip, 4, y, W - 36, ROWH - 4, t["muted"], 14)
+        tile(b, clip, 12, y + 5, 30, name[0], t, t["accent"] if on else t["accent2"])
+        right = (W - 28) - 12 - (26 if name in offline else 0)
+        nw = min(len(name) * 8.8 + 4, right - 54)
+        tt(b, clip, name, 54, y + 10, nw, SUBF, 15, t["text"])
+        if reason and right - (54 + nw + 6) > 40:
+            tt(b, clip, "· " + reason, 54 + nw + 6, y + 13, right - (54 + nw + 6), BODY, 12, t["dim"])
+        if name in offline: glyph_wifi_off(b, clip, (W - 28) - 12 - 18, y + 11, t["dim"], k=18 / 24)
+    if len(rows) > len(shown):   # more above: top fade
+        for i in range(4): b.rect(clip, 0, i * 5, W - 28, 5, t["surface"], opacity=0.95 - i * 0.22)
+    pressed_top = RY + 4 + shown.index(rows[pressed]) * ROWH if (pressed is not None and rows[pressed] in shown) else None
+    return pressed_top
+
+
+def search_v2(b, f, t, q, y=None):
+    y = y if y is not None else H - 92
+    b.rect(f, 16, y, W - 32, 52, t["text"], 26, shadow=(t["accent"], 4, 4))
+    avail = W - 32 - 20 - 82
+    clip = b.frame("query (clips at start)", 36, y + 12, avail, 28, "#00000000", parent=f, clip=True)
+    est = (len(q) + 1) * 10.25 + 2   # DM Mono advance ≈ 0.6em
+    b.text(clip, q + "▏", min(0, avail - est), 3, BODY, 17, t["bg"])
+    kx, ky, c = W - 16 - 14 - 62, y + 17, t["bg"]
+    b.rect(f, kx, ky, 22, 16, "none", 3, stroke=c, sw=1.6)
+    for row in (0, 1):
+        for k in range(4): b.rect(f, kx + 4 + k * 4, ky + 4 + row * 4, 2, 2, c, 0.5)
+    b.rect(f, kx + 6, ky + 12, 10, 1.6, c, 0.8)
+    b.text(f, "T9", kx + 28, y + 15, SUBF, 17, c)
+
+
+PERMS = [("Network", glyph_wifi_off, False, "GrapheneOS"), ("Sensors", glyph_sensors_off, False, "GrapheneOS"),
+         ("Camera", glyph_cam, True, ""), ("Microphone", glyph_mic, False, ""), ("Location", glyph_pin, True, "while in use")]
+PERMS_LONG = PERMS + [("Nearby devices", glyph_wifi_off, False, "Bluetooth, UWB, Wi-Fi scanning and other short-range radios"),
+                      ("Notifications", glyph_mic, True, ""), ("Contacts", glyph_pin, False, "Contact Scopes: 2 selected")]
+
+
+def frame_v2(b, name, x, y, tab, stress=False):
+    t = THEMES[name]
+    f = wallpaper(b, name, x, y)
+    SEARCH_Y = H - 92
+    if not stress:
+        rows = [("Calculator", "calc"), ("Camera", "selfie"), ("Calendar", ""), ("Claude", "new session"), ("Chrome", "")]
+        pt = results_v2(b, f, t, rows, 0, TOP_SAFE, SEARCH_Y - 12, offline=("Calculator", "Calendar"))
+        search_v2(b, f, t, "c")
+        app, sc, perms = "Calculator", ["History", "Scientific", "Converter"], PERMS
+    else:
+        rows = [("Google Play Services for AR", "augmented reality toolkit"), ("Gmail", "compose"), ("Google Maps", "navigation home"),
+                ("Google Authenticator", "two-step verification codes"), ("Google Keep — Notes and Lists", "new checklist"),
+                ("Google Calendar", ""), ("Google Drive", "scan document"), ("Google Photos", ""), ("Google Wallet", "pay"),
+                ("Google Translate", "conversation mode"), ("Google Lens", ""), ("Google Fit: Activity Tracking", "start workout"),
+                ("Google Fi Wireless", "")]
+        pt = results_v2(b, f, t, rows, 4, TOP_SAFE, SEARCH_Y - 12, offline=("Google Play Services for AR", "Google Keep — Notes and Lists", "Google Lens"))
+        search_v2(b, f, t, "google notes and lists that sync offline")
+        app = "Google Keep — Notes and Lists (Work profile)"
+        sc = ["New checklist with reminders for tomorrow morning", "New voice note", "Open the most recently edited shared list", "New drawing"]
+        perms = PERMS_LONG
+    # scrim (all but pressed row)
+    b.rect(f, 0, 0, W, pt + 2, t["bg"], opacity=0.55, name="scrim")
+    b.rect(f, 0, pt + ROWH - 2, W, H - (pt + ROWH - 2), t["bg"], opacity=0.55, name="scrim")
+    b.rect(f, 0, pt + 2, 16, ROWH - 4, t["bg"], opacity=0.55, name="scrim")            # edges of the pressed band
+    b.rect(f, W - 16, pt + 2, 16, ROWH - 4, t["bg"], opacity=0.55, name="scrim")
+    side, PH = popup_v2(b, f, t, pt, tab, app, sc, perms, TOP_SAFE, SEARCH_Y - 10)
+    theme_tag(b, f, t, f"{name} · {tab}{' · stress' if stress else ''}")
+    return f
+
+
+def spec_card(b, x, y):
+    f = b.frame("Overflow rules", x, y, 412, 892, P["paper"])
+    b.text(f, "Long-press popup: overflow rules", 24, 28, SUBF, 20, P["navy"], w=364)
+    rules = [
+        ("Labels", "App name, shortcut and permission labels are one line, ending in an ellipsis. Shortcut labels leave room for the drag handle; permission labels leave room for the switch."),
+        ("Tabs", "Icon-only segments: bolt = Actions, shield = Permissions. They fill the card width; the selected segment is filled with the text colour."),
+        ("Height", "The card height is the larger of the two tabs' natural heights, so switching tabs never changes the size or moves the card."),
+        ("Pinned", "The header, tab bar and footer (action buttons, or the permissions hint) never scroll. Only the list between them scrolls."),
+        ("Scroll cue", "When the list overflows, a bottom fade plus a thin scroll thumb sized to the visible fraction."),
+        ("Placement", "Above the pressed row if it fits, else below. If neither fits, use the taller side, cap the height (never less than one row plus the footer) and scroll the list."),
+        ("Shortcuts", "At most 4, matching Android's launcher cap. More are never listed."),
+        ("Results", "Name first, then the reason; the reason is dropped before the name is cut. Space for the offline marker is kept on the right."),
+        ("Search", "A long query clips at its start, so the caret and newest characters stay visible."),
+        ("Size", "Width min(240, screen − 32); rows 40 dp (48 dp hit area); buttons 36 dp — matching crates/app/src/popup.rs."),
+    ]
+    yy = 76
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 12, P["navy"], w=364)
+        yy += 15 + 17 * (1 + len(d) // 50) + 14
+    return f
+
+
+
+# ================= Phase 4: Pixel shell =================
+APPS = ["Authenticator", "Bitwarden", "Calculator", "Calendar", "Camera", "Chrome", "Claude", "Clock", "Contacts",
+        "Discord", "Drive", "Files", "Firefox", "Gallery", "Gmail", "Google Play Services for AR", "Keep Notes",
+        "Maps", "Messages", "Molly", "Music", "Notes", "Phone", "Photos", "Reddit", "Settings", "Signal",
+        "Spotify", "Tasks", "Vanadium", "Weather", "YouTube Music"]
+DOCK5 = ["Phone", "Signal", "Vanadium", "Camera", "Music"]
+ICON, CELL_W, CELL_H = 54, (W - 24) / 4, 86
+
+
+def app_fill(t, name):
+    pal = [t["accent"], t["accent2"], t["dim"], t["muted"]]
+    return pal[sum(map(ord, name)) % 4]
+
+
+def app_icon(b, f, t, cx, top, name, size=ICON, label=True, lab_col=None, opacity=None, shadow=True):
+    fill = app_fill(t, name)
+    r = b.rect(f, cx - size / 2, top, size, size, fill, size * 0.3, shadow=(t["text"], 2, 2) if shadow else None, opacity=opacity)
+    letter_col = t["text"] if fill == t["muted"] else t["bg"]
+    b.text(f, name[0], cx - size / 2, top + size * 0.22, SUBF, size * 0.42, letter_col, w=size, align="center")
+    if label:
+        tt(b, f, name, cx - CELL_W / 2 + 4, top + size + 6, CELL_W - 8, BODY, 11.5, lab_col or t["text"], align="center")
+
+
+def gesture_bar(b, f, t):
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.7)
+
+
+def dock(b, f, t, apps, y=H - 104, dragging_gap=None):
+    n = len(apps)
+    b.rect(f, 12, y, W - 24, 80, t["surface"], 28, stroke=t["text"], shadow=(t["accent"], 4, 4), opacity=0.96, name="dock")
+    slots = n + (1 if dragging_gap is not None else 0)
+    step = (W - 24 - 24) / slots
+    k = 0
+    for i in range(slots):
+        cx = 24 + step * (i + 0.5)
+        if dragging_gap is not None and i == dragging_gap:
+            b.rect(f, cx - ICON / 2, y + 13, ICON, ICON, "none", ICON * 0.3, stroke=t["accent"], sw=2)
+            continue
+        app_icon(b, f, t, cx, y + 13, apps[k], label=False); k += 1
+
+
+def home_search(b, f, t, y):
+    b.rect(f, 16, y, W - 32, 52, t["text"], 26, shadow=(t["accent"], 4, 4))
+    b.text(f, "Search apps…", 36, y + 15, BODY, 17, t["dim"] if t["mode"] == "dark" else t["muted"])
+    kx, ky, c = W - 16 - 14 - 62, y + 17, t["bg"]
+    b.rect(f, kx, ky, 22, 16, "none", 3, stroke=c, sw=1.6)
+    for row in (0, 1):
+        for k in range(4): b.rect(f, kx + 4 + k * 4, ky + 4 + row * 4, 2, 2, c, 0.5)
+    b.rect(f, kx + 6, ky + 12, 10, 1.6, c, 0.8)
+    b.text(f, "T9", kx + 28, y + 15, SUBF, 17, c)
+
+
+def home_grid(b, f, t, apps, top, rows=2, dim=None):
+    for i, a in enumerate(apps[: rows * 4]):
+        cx = 12 + CELL_W * (i % 4 + 0.5); y0 = top + (i // 4) * CELL_H
+        app_icon(b, f, t, cx, y0, a, opacity=dim)
+
+
+def note(b, f, t, x, y, w, text, lines=None):
+    h = 14 + 16 * (lines or (1 + len(text) // int(w / 7)))
+    b.rect(f, x, y, w, h, t["surface"], 12, stroke=t["text"], sw=1.5, opacity=0.95)
+    b.text(f, text, x + 12, y + 8, BODY, 11, t["text"], w=w - 24)
+
+
+def p4_home(b, name, x, y, dock_apps=DOCK5, tag="home"):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    home_grid(b, f, t, ["Calendar", "Gmail", "Maps", "Keep Notes", "Weather", "Bitwarden", "Google Play Services for AR", "Files"], 470)
+    for i in range(3): b.ell(f, W / 2 - 12 + i * 12, 660, 3.5 if i == 0 else 3, t["text"] if i == 0 else t["muted"])
+    home_search(b, f, t, 688)
+    dock(b, f, t, dock_apps)
+    gesture_bar(b, f, t)
+    b.path(f, [(W / 2 - 10, 682), (W / 2, 676), (W / 2 + 10, 682)], t["text"], 2, opacity=0.5)   # swipe-up affordance
+    theme_tag(b, f, t, f"{name} · {tag}")
+    return f
+
+
+def drawer_sheet(b, f, t, top, query=None, scrolled_letter=None, alpha=0.97):
+    b.rect(f, 0, top, W, H - top + 30, t["surface"], 28, stroke=t["text"], sw=2, opacity=alpha, name="drawer sheet")
+    b.rect(f, W / 2 - 18, top + 8, 36, 4, t["dim"], 2)
+    # inline search (inverted pill, same as home)
+    sy = top + 22
+    b.rect(f, 16, sy, W - 32, 48, t["text"], 24, shadow=(t["accent"], 3, 3))
+    if query:
+        b.text(f, query + "▏", 36, sy + 13, BODY, 16, t["bg"])
+    else:
+        b.text(f, "Search apps…", 36, sy + 13, BODY, 16, t["dim"] if t["mode"] == "dark" else t["muted"])
+    return sy + 48 + 14
+
+
+def p4_drawer(b, name, x, y, query=None, tag="drawer", scrolled_letter=None):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.4, name="dim home")
+    gy = drawer_sheet(b, f, t, 52, query)
+    apps = [a for a in APPS if not query or query.lower() in a.lower()]
+    clip = b.frame("grid (scrolls)", 0, gy, W - 24, H - 24 - gy, "#00000000", parent=f, clip=True)
+    if query:
+        for i, a in enumerate(apps):
+            cx = 12 + CELL_W * (i % 4 + 0.5); app_icon(b, clip, t, cx, 8 + (i // 4) * (CELL_H + 6), a)
+        tt(b, f, f"{len(apps)} apps · Enter opens the first", 20, gy + ((len(apps) - 1) // 4 + 1) * (CELL_H + 6) + 16, W - 40, BODY, 11, t["dim"])
+    else:
+        yy = 4; cur = None
+        for a in APPS:
+            if a[0] != cur:
+                cur = a[0]
+                if yy > 4 and (yy - 4) % (CELL_H + 22) != 0: pass
+        # simple alphabetical grid, section letter at each first-of-letter cell
+        for i, a in enumerate(APPS):
+            col, row = i % 4, i // 4
+            cx = 12 + CELL_W * (col + 0.5); top_ = 10 + row * (CELL_H + 8)
+            if i == 0 or APPS[i - 1][0] != a[0]:
+                b.text(clip, a[0], cx - CELL_W / 2 + 6, top_ - 8, SUBF, 11, t["accent"])
+            app_icon(b, clip, t, cx, top_, a)
+        content = 10 + ((len(APPS) - 1) // 4 + 1) * (CELL_H + 8)
+        vis = H - 24 - gy
+        if content > vis:
+            for i in range(4): b.rect(clip, 0, vis - 24 + i * 6, W - 24, 6, t["surface"], opacity=0.3 + i * 0.2)
+        # fast-scroll A–Z rail
+        letters = sorted(set(a[0] for a in APPS))
+        ry = gy + 4; step = min(22, (H - 40 - ry) / len(letters))
+        b.rect(f, W - 24, ry - 4, 18, step * len(letters) + 8, t["muted"], 9, opacity=0.8)
+        for i, L in enumerate(letters):
+            on = L == (scrolled_letter or "")
+            b.text(f, L, W - 24, ry + i * step, BODY, 10, t["accent"] if on else t["text"], w=18, align="center")
+            if on:
+                bx, by = W - 92, ry + i * step - 22
+                b.rect(f, bx, by, 56, 56, t["text"], 28, shadow=(t["accent"], 3, 3))
+                b.text(f, L, bx, by + 12, SUBF, 26, t["bg"], w=56, align="center")
+    gesture_bar(b, f, t)
+    theme_tag(b, f, t, f"{name} · {tag}")
+    return f
+
+
+def p4_swipe(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    home_grid(b, f, t, ["Calendar", "Gmail", "Maps", "Keep Notes", "Weather", "Bitwarden", "Google Play Services for AR", "Files"], 470, dim=0.35)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.25)
+    top = 430
+    # spring overshoot ghost + rest line
+    b.rect(f, 6, top - 26, W - 12, 30, "none", 28, stroke=t["accent"], sw=1.5, opacity=0.8, name="overshoot ghost")
+    drawer_sheet(b, f, t, top)
+    for i, a in enumerate(APPS[:8]):
+        app_icon(b, f, t, 12 + CELL_W * (i % 4 + 0.5), top + 86 + (i // 4) * (CELL_H + 8), a)
+    # finger + velocity
+    b.ell(f, W / 2 + 60, top + 210, 22, t["text"], opacity=0.25)
+    b.path(f, [(W / 2 + 60, top + 360), (W / 2 + 60, top + 236)], t["accent"], 3)
+    b.path(f, [(W / 2 + 52, top + 246), (W / 2 + 60, top + 234), (W / 2 + 68, top + 246)], t["accent"], 3)
+    note(b, f, t, 16, 70, W - 32, "SWIPE UP · sheet follows the finger 1:1, then a spring settles it. Fling up (> 1000 dp/s) or past 40 % opens; otherwise it springs back. Settling overshoots ~12 px (orange ghost) and haptics tick on snap.", 5)
+    gesture_bar(b, f, t)
+    theme_tag(b, f, t, f"{name} · swipe")
+    return f
+
+
+def p4_drag(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    home_grid(b, f, t, ["Calendar", "Gmail", "Maps", "Keep Notes", "Weather", "Bitwarden", "Google Play Services for AR", "Files"], 470)
+    for i in range(3): b.ell(f, W / 2 - 12 + i * 12, 660, 3, t["muted"])
+    home_search(b, f, t, 688)
+    dock(b, f, t, ["Phone", "Signal", "Camera", "Music"], dragging_gap=2)
+    # lifted icon under finger
+    lx, ly = 248, 700
+    b.rect(f, lx - 33, ly - 33, 66, 66, app_fill(t, "Vanadium"), 20, shadow=(t["accent"], 6, 6))
+    b.text(f, "V", lx - 33, ly - 19, SUBF, 28, t["bg"], w=66, align="center")
+    b.ell(f, lx + 24, ly + 30, 18, t["text"], opacity=0.22)
+    # drop hint
+    b.rect(f, 136, 636, 140, 26, t["text"], 13)
+    b.text(f, "Drop to add to dock", 136, 641, BODY, 11, t["bg"], w=140, align="center")
+    note(b, f, t, 16, 300, W - 32, "DRAG · long-press any icon (home, dock or drawer) lifts it after 450 ms with a haptic tick; the popup menu closes once the finger moves 8 dp. Dock opens a gap where it would land; a full dock (5) swaps with the icon under the finger. Drop on home snaps to the nearest free cell.", 6)
+    gesture_bar(b, f, t)
+    theme_tag(b, f, t, f"{name} · drag to dock")
+    return f
+
+
+def p4_home_longpress(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    home_grid(b, f, t, ["Calendar", "Gmail", "Maps", "Keep Notes", "Weather", "Bitwarden", "Google Play Services for AR", "Files"], 470)
+    home_search(b, f, t, 688); dock(b, f, t, DOCK5)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55, name="scrim")
+    # pressed icon re-drawn above scrim
+    cx = 12 + CELL_W * 1.5; app_icon(b, f, t, cx, 470, "Gmail")
+    # popup above the icon (actions tab), reusing v2 rules via a fake row anchor
+    side, PH = popup_v2(b, f, t, 470 - 4, "actions", "Gmail", ["Compose", "Search mail", "Inbox"], PERMS, 44, H - 20, PX=60)
+    gesture_bar(b, f, t)
+    theme_tag(b, f, t, f"{name} · long-press home")
+    return f
+
+
+def p4_spec(b, x, y):
+    f = b.frame("Phase 4 spec", x, y, 412, 892, P["paper"])
+    b.text(f, "Phase 4 — Pixel shell", 24, 26, SUBF, 22, P["navy"], w=364)
+    rules = [
+        ("Home", "Wordmark widget, up to 2 rows of pinned apps, page dots, search pill, dock. Swipe up anywhere (or tap the chevron) opens the drawer."),
+        ("Dock", "4 or 5 apps (a setting), no labels, evenly spaced on a Tang card. Icons stay 54 dp; spacing absorbs the count."),
+        ("Drawer", "Sheet with spring physics; inline search pill at top (same component as home); alphabetical 4-column grid with a section letter at the first app of each letter; A–Z rail with a bubble while scrubbing; grid scrolls with a bottom fade."),
+("Labels", "Full name if it fits the cell; else its first word ('Google'); else no label. Never an ellipsis."),
+        ("Search in drawer", "Filters the grid live; same matcher as the main search (T9 too). Enter opens the first result."),
+        ("Long-press", "The same popup (icon tabs, overflow rules) on any icon, anchored above the icon; the drag starts when the finger moves."),
+        ("Drag", "Lift after 450 ms; dock shows a gap; a full dock swaps; home snaps to the nearest free cell; dropping outside cancels with a spring back."),
+        ("Haptics", "CLOCK_TICK: A–Z rail letter change, drawer snap. LONG_PRESS: menu / lift. CONFIRM: drop accepted. REJECT: drop cancelled. Respect the system haptics setting."),
+        ("Motion", "Drawer spring: stiffness ≈ 400, damping ratio ≈ 0.8 (tune on device). Fling threshold 1000 dp/s; open past 40 %."),
+        ("Exit", "Use Tang as the only launcher for a week without reverting."),
+    ]
+    yy = 72
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
+        yy += 15 + 16 * (1 + len(d) // 52) + 12
+    return f
+
+
+# ---------- Phase 4 v2 (review fixes) ----------
+SEARCH_Y4 = H - 96        # search pill at the bottom, above the gesture-nav inset
+DOCK_Y = SEARCH_Y4 - 12 - 80   # dock sits above the search pill
+GRID_Y4 = 470
+HOME8 = ["Calendar", "Gmail", "Maps", "Keep Notes", "Weather", "Bitwarden", "Google Play Services for AR", "Files"]
+
+
+CH_W = 6.95   # DM Mono 11.5px advance
+
+
+def fit_label(name, avail):
+    """Option 3: full name if it fits, else its first word, else nothing (no ellipses)."""
+    if len(name) * CH_W <= avail: return name
+    first = name.split()[0]
+    if len(first) * CH_W <= avail: return first
+    return None
+
+
+def label_chip(b, f, t, cx, y, text, opacity=None, avail=None):
+    text = fit_label(text, (avail or CELL_W - 6) - 14)
+    if not text: return
+    w = len(text) * CH_W + 14
+    b.rect(f, cx - w / 2, y - 2, w, 18, t["surface"], 9, opacity=0.88 if opacity is None else opacity)
+    b.text(f, text, cx - w / 2, y, BODY, 11.5, t["text"], w=w, align="center")
+
+
+def app_icon2(b, f, t, cx, top, name, size=ICON, label="chip", opacity=None):
+    fill = app_fill(t, name)
+    b.rect(f, cx - size / 2, top, size, size, fill, size * 0.3, shadow=(t["text"], 2, 2), opacity=opacity)
+    b.text(f, name[0], cx - size / 2, top + size * 0.22, SUBF, size * 0.42, t["text"] if fill == t["muted"] else t["bg"], w=size, align="center")
+    if label == "chip": label_chip(b, f, t, cx, top + size + 6, name, opacity=opacity)
+    elif label == "plain":
+        lab = fit_label(name, CELL_W - 8)
+        if lab: b.text(f, lab, cx - CELL_W / 2 + 4, top + size + 6, BODY, 11.5, t["text"], w=CELL_W - 8, align="center")
+
+
+def cell_cx(i): return 12 + CELL_W * (i % 4 + 0.5)
+def cell_top(i, top=GRID_Y4): return top + (i // 4) * CELL_H
+
+
+def home_grid2(b, f, t, apps, skip=(), top=GRID_Y4):
+    for i, a in enumerate(apps[:8]):
+        if a and i not in skip: app_icon2(b, f, t, cell_cx(i), cell_top(i, top), a)
+
+
+def pill(b, f, t, y, q=None, x0=16, w=None, kb="T9"):
+    w = w or W - 32
+    b.rect(f, x0, y, w, 52, t["text"], 26, shadow=(t["accent"], 4, 4))
+    if q is None: b.text(f, "Search apps…", x0 + 20, y + 15, BODY, 17, t["dim"] if t["mode"] == "dark" else t["muted"])
+    else: b.text(f, q + "▏", x0 + 20, y + 15, BODY, 17, t["bg"])
+    kx, ky, c = x0 + w - 14 - 62, y + 17, t["bg"]
+    b.rect(f, kx, ky, 22, 16, "none", 3, stroke=c, sw=1.6)
+    for row in (0, 1):
+        for k in range(4): b.rect(f, kx + 4 + k * 4, ky + 4 + row * 4, 2, 2, c, 0.5)
+    b.rect(f, kx + 6, ky + 12, 10, 1.6, c, 0.8)
+    b.text(f, kb, kx + 28, y + 15, SUBF, 17, c)
+
+
+def dock2(b, f, t, apps, gap=None, target=None):
+    slots = len(apps) + (1 if gap is not None else 0)
+    step = (W - 48) / max(slots, 1); k = 0; pos = {}
+    for i in range(slots):
+        cx = 24 + step * (i + 0.5); pos[i] = cx
+        if gap is not None and i == gap:
+            b.rect(f, cx - ICON / 2, DOCK_Y + 13, ICON, ICON, "none", ICON * 0.3, stroke=t["accent"], sw=2); continue
+        a = apps[k]; k += 1
+        if target is not None and i == target:
+            b.rect(f, cx - ICON / 2 - 5, DOCK_Y + 8, ICON + 10, ICON + 10, "none", 20, stroke=t["accent"], sw=2.5)
+        app_icon2(b, f, t, cx, DOCK_Y + 13, a, label=None)
+    return pos
+
+
+def gbar(b, f, t):
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.7)
+    b.rect(f, 0, H - 32, W, 32, "none", name="system gesture inset (no app gestures)")
+
+
+def haptic(b, f, t, x, y, const):
+    w = 30 + len(const) * 6.8
+    b.rect(f, x, y, w, 22, t["accent"], 11, shadow=(t["text"], 2, 2))
+    for i, dx in enumerate((7, 11, 15)):
+        b.path(f, [(x + dx, y + 6 + (i % 2) * 2), (x + dx, y + 16 - (i % 2) * 2)], t["bg"], 1.6)
+    b.text(f, const, x + 22, y + 5, BODY, 10.5, t["bg"])
+
+
+def lifted(b, f, t, cx, cy, name):
+    b.rect(f, cx - 33, cy - 33, 66, 66, app_fill(t, name), 20, shadow=(t["accent"], 6, 6))
+    b.text(f, name[0], cx - 33, cy - 19, SUBF, 28, t["text"] if app_fill(t, name) == t["muted"] else t["bg"], w=66, align="center")
+    b.ell(f, cx + 22, cy + 28, 18, t["text"], opacity=0.22)
+
+
+def hint(b, f, t, cx, y, text):
+    w = len(text) * 6.9 + 24
+    b.rect(f, cx - w / 2, y, w, 24, t["text"], 12)
+    b.text(f, text, cx - w / 2, y + 5, BODY, 11, t["bg"], w=w, align="center")
+
+
+def base_home(b, name, x, y, tag, dock_apps=DOCK5, grid=HOME8, skip=(), wordmark_on=True):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    if wordmark_on: wordmark(b, f, t, 24, 70)
+    home_grid2(b, f, t, grid, skip)
+    return t, f
+
+
+def v2_home(b, name, x, y, dock_apps=DOCK5, tag="home"):
+    t, f = base_home(b, name, x, y, tag)
+    b.path(f, [(W / 2 - 10, DOCK_Y - 12), (W / 2, DOCK_Y - 18), (W / 2 + 10, DOCK_Y - 12)], t["text"], 2, opacity=0.55)
+    pill(b, f, t, SEARCH_Y4); dock2(b, f, t, dock_apps); gbar(b, f, t)
+    theme_tag(b, f, t, f"{name} · {tag}")
+
+
+def v2_swipe(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.3)
+    top = 430
+    hint(b, f, t, W - 92, top - 50, "Spring overshoot ≤ 24 dp before settling")
+    b.rect(f, 0, top, W, H - top + 30, t["surface"], 28, stroke=t["text"], sw=2, opacity=0.97)
+    b.rect(f, W / 2 - 18, top + 8, 36, 4, t["dim"], 2)
+    pill(b, f, t, top + 22)
+    for i, a in enumerate(APPS[:8]): app_icon2(b, f, t, cell_cx(i), top + 92 + (i // 4) * (CELL_H + 8), a, label="plain")
+    fx, fy = W / 2, top + 330
+    b.ell(f, fx, fy, 22, t["text"], opacity=0.25)
+    b.path(f, [(fx, fy + 110), (fx, fy + 26)], t["accent"], 3); b.path(f, [(fx - 8, fy + 36), (fx, fy + 24), (fx + 8, fy + 36)], t["accent"], 3)
+    note(b, f, t, 16, 196, W - 32, "SWIPE UP from above the system gesture inset. The sheet tracks the finger 1:1; on release a spring takes the release velocity. Fling or > 40 % opens, else springs back. Swipe down / Back / HOME closes.", 5)
+    haptic(b, f, t, 16, top - 50, "CLOCK_TICK on snap")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · swipe")
+
+
+def drawer2(b, name, x, y, query=None, scrub=None, tag="drawer", longpress=None):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.4)
+    top = 52
+    b.rect(f, 0, top, W, H - top + 30, t["surface"], 28, stroke=t["text"], sw=2, opacity=0.97, name="drawer sheet")
+    b.rect(f, W / 2 - 18, top + 8, 36, 4, t["dim"], 2)
+    pill(b, f, t, top + 22, q=query)
+    gy = top + 22 + 52 + 14
+    GW = W - 44                    # grid width leaves a gutter for the A–Z rail
+    cw = (GW - 12) / 4
+    clip = b.frame("grid (scrolls)", 0, gy, GW, H - 32 - gy, "#00000000", parent=f, clip=True)
+    apps = [a for a in APPS if not query or query.lower() in a.lower()]
+    pos = {}
+    for i, a in enumerate(apps):
+        cx = 12 + cw * (i % 4 + 0.5); tp = 16 + (i // 4) * (CELL_H + 10); pos[a] = (cx, tp)
+        if not query and (i == 0 or apps[i - 1][0] != a[0]):
+            b.text(clip, a[0], cx - cw / 2 + 4, tp - 15, SUBF, 11, t["accent"])
+        fill = app_fill(t, a)
+        b.rect(clip, cx - ICON / 2, tp, ICON, ICON, fill, ICON * 0.3, shadow=(t["text"], 2, 2))
+        b.text(clip, a[0], cx - ICON / 2, tp + ICON * 0.22, SUBF, ICON * 0.42, t["text"] if fill == t["muted"] else t["bg"], w=ICON, align="center")
+        lab = fit_label(a, cw - 4)
+        if lab: b.text(clip, lab, cx - cw / 2 + 2, tp + ICON + 6, BODY, 11.5, t["text"], w=cw - 4, align="center")
+    vis = H - 32 - gy; content = 16 + ((len(apps) - 1) // 4 + 1) * (CELL_H + 10)
+    if content > vis:
+        b._add({"type": "rectangle", "parent": clip, "x": 0, "y": vis - 40, "width": GW, "height": 40,
+                "props": {"fills": [{"type": "linearGradient", "stops": [t["surface"] + "00", t["surface"] + "FF"], "from": [0.5, 0], "to": [0.5, 1]}]}})
+    if query and not apps:
+        b.text(f, "No apps match “" + query + "”", 24, gy + 20, SUBF, 16, t["text"], w=W - 48)
+        b.text(f, "Check T9 mode, or search the web for it.", 24, gy + 46, BODY, 12, t["dim"], w=W - 48)
+        b.rect(f, 24, gy + 76, 172, 36, t["muted"], 18); b.text(f, "Search the web ↗", 24, gy + 86, BODY, 12.5, t["text"], w=172, align="center")
+    elif query:
+        tt(b, f, f"Filtering {len(apps)} apps by name · Enter opens the first", 20, H - 52, W - 40, BODY, 11, t["dim"])
+    if not query:
+        letters = sorted(set(a[0] for a in APPS)); ry = gy + 2; step = min(22, (H - 60 - ry) / len(letters))
+        RX = W - 36
+        b.rect(f, RX, ry - 6, 28, step * len(letters) + 12, t["muted"], 14, opacity=0.9, name="A–Z rail (gesture-exclusion rect)")
+        for i, L in enumerate(letters):
+            on = L == scrub
+            b.text(f, L, RX, ry + i * step, BODY, 10.5, t["accent"] if on else t["text"], w=28, align="center")
+            if on:
+                b.rect(f, RX - 52, ry + i * step - 14, 44, 44, t["text"], 22, shadow=(t["accent"], 3, 3))
+                b.text(f, L, RX - 52, ry + i * step - 5, SUBF, 22, t["bg"], w=44, align="center")
+                haptic(b, f, t, RX - 150, ry + i * step + 44, "CLOCK_TICK")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · {tag}")
+    return t, f, pos, gy
+
+
+def v2_drag_add(b, name, x, y):
+    t, f = base_home(b, name, x, y, "drag", skip=(2,))
+    i = 2; b.rect(f, cell_cx(i) - ICON / 2, cell_top(i), ICON, ICON, "none", ICON * 0.3, stroke=t["dim"], sw=1.5, opacity=0.7, name="source cell")
+    pill(b, f, t, SEARCH_Y4)
+    pos = dock2(b, f, t, ["Phone", "Signal", "Camera", "Music"], gap=2)
+    lifted(b, f, t, pos[2], DOCK_Y + 40, "Maps")
+    hint(b, f, t, W / 2, DOCK_Y - 32, "Drop to add Maps to the dock")
+    haptic(b, f, t, 16, 330, "LONG_PRESS on lift")
+    haptic(b, f, t, 16, 360, "CONFIRM on drop (API 30+)")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · drag · add (4 → 5)")
+
+
+def v2_drag_swap(b, name, x, y):
+    t, f = base_home(b, name, x, y, "swap", skip=(2,))
+    i = 2; b.rect(f, cell_cx(i) - ICON / 2, cell_top(i), ICON, ICON, "none", ICON * 0.3, stroke=t["accent"], sw=2, name="source cell")
+    hint(b, f, t, cell_cx(i), cell_top(i) - 30, "Camera lands here")
+    pill(b, f, t, SEARCH_Y4)
+    pos = dock2(b, f, t, DOCK5, target=3)
+    lifted(b, f, t, pos[3] - 6, DOCK_Y + 30, "Maps")
+    hint(b, f, t, W / 2, DOCK_Y - 32, "Dock full · swap with Camera")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · drag · swap (full)")
+
+
+def v2_drawer_to_home(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    grid = HOME8[:5] + [None, "Google Play Services for AR", "Files"]
+    home_grid2(b, f, t, grid)
+    i = 5; b.rect(f, cell_cx(i) - ICON / 2 - 4, cell_top(i) - 4, ICON + 8, ICON + 8, "none", 20, stroke=t["accent"], sw=2.5, name="target cell")
+    pill(b, f, t, SEARCH_Y4); dock2(b, f, t, DOCK5)
+    b.rect(f, 0, H - 120, W, 140, t["surface"], 28, stroke=t["text"], sw=2, opacity=0.6, name="drawer sliding away")
+    lifted(b, f, t, cell_cx(i) + 10, cell_top(i) + 22, "Signal")
+    hint(b, f, t, W / 2, 400, "Drawer slides away · snaps to nearest free cell")
+    haptic(b, f, t, 16, 330, "CONFIRM on drop")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · drawer → home")
+
+
+def v2_home_full(b, name, x, y):
+    t, f = base_home(b, name, x, y, "full")
+    pill(b, f, t, SEARCH_Y4); dock2(b, f, t, DOCK5)
+    lifted(b, f, t, cell_cx(5) + 8, cell_top(5) + 20, "Signal")
+    hint(b, f, t, W / 2, 400, "Home is full · springs back")
+    haptic(b, f, t, 16, 330, "REJECT (API 30+, else LONG_PRESS)")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · drop rejected")
+
+
+def v2_dock_longpress(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70); home_grid2(b, f, t, HOME8); pill(b, f, t, SEARCH_Y4)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55, name="scrim")
+    pos = dock2(b, f, t, DOCK5)
+    b.rect(f, 0, DOCK_Y - 6, pos[1] - 34, 92, t["bg"], opacity=0.55); b.rect(f, pos[1] + 34, DOCK_Y - 6, W - pos[1] - 34, 92, t["bg"], opacity=0.55)
+    popup_v2(b, f, t, DOCK_Y + 13 - 4, "actions", "Signal", ["New message", "Note to self", "Calls"], PERMS, 44, DOCK_Y, PX=max(16, pos[1] - 40))
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · long-press dock")
+
+
+def v2_home_longpress(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70); home_grid2(b, f, t, HOME8, skip=(1,)); pill(b, f, t, SEARCH_Y4); dock2(b, f, t, DOCK5)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55, name="scrim")
+    app_icon2(b, f, t, cell_cx(1), cell_top(1), "Gmail")
+    PX = cell_cx(1) - 36
+    popup_v2(b, f, t, cell_top(1) - 4, "actions", "Gmail", ["Compose", "Search mail", "Inbox"], PERMS, 44, H - 20, PX=PX)
+    haptic(b, f, t, 16, cell_top(1) + 96, "LONG_PRESS")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · long-press home")
+
+
+def v2_settings(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5)
+    b.rect(f, 12, 120, W - 24, 560, t["surface"], 24, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    b.text(f, "Home settings", 32, 140, SUBF, 20, t["text"])
+    rows = [("Dock icons per row", "v5"), ("Dock rows", "v1"), ("Haptics", "on"), ("Swipe up opens drawer", "on"), ("Default home app", "btn")]
+    yy = 186
+    for lab, kind in rows:
+        tt(b, f, lab, 32, yy + 12, 200, SUBF, 15, t["text"])
+        if kind == "seg":
+            b.rect(f, W - 32 - 120, yy + 6, 120, 32, t["muted"], 16)
+            b.rect(f, W - 32 - 58, yy + 8, 56, 28, t["text"], 14)
+            b.text(f, "4", W - 32 - 120, yy + 13, SUBF, 15, t["text"], w=60, align="center")
+            b.text(f, "5", W - 32 - 58, yy + 13, SUBF, 15, t["bg"], w=56, align="center")
+        elif kind == "on": toggle(b, f, t, W - 32 - 36, yy + 12, True)
+        elif kind.startswith("v"):
+            b.rect(f, W - 32 - 64, yy + 6, 64, 32, t["muted"], 16)
+            b.text(f, kind[1:] + "  ›", W - 32 - 64, yy + 13, SUBF, 15, t["text"], w=64, align="center")
+        else:
+            b.rect(f, W - 32 - 110, yy + 6, 110, 32, t["accent"], 16)
+            b.text(f, "Set Tang", W - 32 - 110, yy + 13, BODY, 12.5, t["bg"], w=110, align="center")
+        if lab == "Default home app": b.text(f, "Opens the system Home role dialog (RoleManager, API 29+). App shortcuts appear once Tang is the default home.", 32, yy + 44, BODY, 10.5, t["dim"], w=W - 64)
+        if lab == "Haptics": b.text(f, "Follows the system touch-feedback setting too.", 32, yy + 36, BODY, 10.5, t["dim"], w=W - 64)
+        yy += 64 if lab not in ("Default home app",) else 100
+    b.text(f, "Reach it from long-press on empty home space.", 32, 640, BODY, 11, t["dim"], w=W - 64)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · settings")
+
+
+def v2_home_search(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    home_grid2(b, f, t, HOME8)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.35, name="dim home")
+    rows = [("Signal", "app · 42 opens"), ("Signal › New message", "shortcut"), ("Sigrid Okafor", "contact"), ("Settings", "signal strength"), ("“sig” on the web", "search")]
+    results_v2(b, f, t, rows, None if False else 0, 44, SEARCH_Y4 - 12)
+    pill(b, f, t, SEARCH_Y4, q="sig")
+    hint(b, f, t, W / 2, 180, "Home search = today's ranked results")
+    hint(b, f, t, W / 2, 210, "Dock slides away while typing")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · home search")
+
+
+def v2_home_search_t9(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70); home_grid2(b, f, t, HOME8)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.35, name="dim home")
+    rows = [("Signal", "T9 7446"), ("Shazam", "T9 742"), ("Philips Hue", "T9 744"), ("Phone", "T9 7466")]
+    kb_top = H - 270
+    results_v2(b, f, t, rows, 0, 44, kb_top - 64 - 12)
+    b.rect(f, 0, kb_top - 76, W, 76, t["bg"], 0, name="search strip")
+    pill(b, f, t, kb_top - 64, q="744", kb="ABC")
+    b.rect(f, 0, kb_top, W, H - kb_top, t["muted"], 0, name="IME (phone keypad)")
+    keys = ["1", "2 ABC", "3 DEF", "4 GHI", "5 JKL", "6 MNO", "7 PQRS", "8 TUV", "9 WXYZ", "*", "0 +", "⌫"]
+    kw, kh = (W - 32) / 3, 58
+    for i, k_ in enumerate(keys):
+        kx, ky = 16 + (i % 3) * kw, kb_top + 12 + (i // 3) * (kh + 6)
+        b.rect(f, kx + 3, ky, kw - 6, kh, t["surface"], 12)
+        b.text(f, k_, kx + 3, ky + 18, SUBF, 17, t["text"], w=kw - 6, align="center")
+    theme_tag(b, f, t, f"{name} · T9 keypad (toggle shows ABC)")
+
+
+def v2_spec(b, x, y):
+    f = b.frame("Phase 4 spec", x, y, 412, 892 * 2 + 88, P["paper"])
+    b.text(f, "Phase 4 — Pixel shell (reviewed)", 24, 26, SUBF, 21, P["navy"], w=364)
+    rules = [
+        ("Labels", "Grid labels (home, drawer, folder card): full app name if it fits the cell; otherwise its first word; otherwise no label — never an ellipsis. Popup rows and titles may ellipsize."),
+        ("Columns", "Home settings → Grid columns: 4 … Fit. Fit = floor((width − 24) / (24 dp icon + 6 dp gap)), ≈ 12 on a 412 dp phone, more in landscape / tablets. Applies to the drawer and home grid; the dock has its own controls (3 … Fit per row, 1–3 rows). Icon size = cell − gap, clamped 24–60 dp."),
+        ("Dense grids", "Labels are decided per app (full → first word → none) while cells are ≥ 40 dp; below that (≈ 10+ columns) all labels hide. The whole cell is the hit target, and press-and-hold shows a preview bubble (icon + full name) above the finger; sliding moves between apps, lifting opens."),
+        ("Home", "Wordmark area (static until the widget host), one page (no dots) whose rows = floor((dock top − wordmark bottom) / cell); home is full when those rows are, dock, and the search pill at the very bottom (below the dock). Labels sit on a small surface chip so they read on any wallpaper."),
+        ("Dock", "Own density settings, independent of grid columns: icons per row 3 … Fit (default 5) and rows 1–3 (default 1). No labels and no background: icons sit on the wallpaper with their hard shadow. Icon size = clamp(slot − 8, 24, 56) dp. Sits directly above the search pill; slides away while typing so results grow straight up from the pill."),
+        ("Search: home vs drawer", "Home pill works exactly as today: ranked results card growing up from the pill (reasons, shortcuts, web, T9, usage). Drawer pill only filters the grid by app name (T9 too); Enter opens the first match."),
+        ("Drawer", "Sheet with spring physics. Same pill component as home (T9 toggle too), but filter-only. Alphabetical grid following Grid columns with a section letter at each first app. A–Z rail in its own 28 dp gutter, gesture-exclusion rect so Back doesn't steal it. Smooth bottom fade."),
+        ("Gestures", "Drawer swipe starts only above WindowInsets mandatory/system gesture insets. Swipe down, Back or a new HOME intent closes the drawer and any popup."),
+        ("Long-press → drag", "One state machine: after ViewConfiguration.getLongPressTimeout() the popup opens (LONG_PRESS haptic). Moving past the scaled touch slop closes it and lifts the icon into a drag."),
+        ("Drop rules", "Dock with room: a gap opens, CONFIRM on drop. Full dock: the slot under the finger highlights and swaps; the displaced app goes to the drag source cell (or nearest free home cell). Home: snap to the nearest free cell. Home full or dropped outside: REJECT, spring back."),
+        ("Popup", "Same popup (icon tabs, overflow rules) on home, dock and drawer icons; above the anchor, else below. Visual rows are 40 dp, hit areas 48 dp. Icon buttons carry contentDescription. Uninstall is hidden for system apps and goes through ACTION_DELETE's own confirm. Hide = hide from Tang search."),
+        ("Shortcuts", "LauncherApps.getShortcuts only when hasShortcutHostPermission() (Tang is default home); otherwise the list shows only Open. Drag a shortcut to pin it to home."),
+        ("Haptics", "performHapticFeedback on the GPUI view. CLOCK_TICK: rail letter, drawer snap. LONG_PRESS: popup / lift. CONFIRM / REJECT on API 30+, falling back to VIRTUAL_KEY / LONG_PRESS. Respects the system setting."),
+        ("Motion", "Spring stiffness ≈ 400, damping ratio ≈ 0.8, seeded with the release velocity. Fling threshold from ViewConfiguration scaled fling velocity. Animator duration scale 0 → no animation."),
+        ("Default home", "RoleManager.ROLE_HOME request in settings. Crash-loop guard falls back to a plain app list."),
+        ("Exit", "Use Tang as the only launcher for a week without reverting."),
+    ]
+    yy = 74
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
+        yy += 15 + 16 * (1 + len(d) // 50) + 14
+    return f
+
+
+# ---------- density row ----------
+EXTRA_APPS = ["Aegis", "AntennaPod", "Aurora Store", "Barcode Scanner", "Bluesky", "Breezy Weather", "Bus Times", "Catima", "Collabora", "DAVx⁵",
+              "Delta Chat", "Element", "Etar", "F-Droid", "Feeder", "FairEmail", "Fennec", "Fossify Gallery", "Geometric Weather", "Grocy", "Home Assistant",
+              "ICSx⁵", "Immich", "Jitsi", "K-9 Mail", "KDE Connect", "Kiwix", "LibreTube", "Librera", "Markor", "Material Files", "Mull", "Mumla", "NewPipe",
+              "Nextcloud", "Notesnook", "Obtainium", "OctoDroid", "Organic Maps", "OsmAnd", "Proton Mail", "Proton VPN", "Quotes", "Rethink DNS", "Runner Up",
+              "Seal", "Simple Calendar", "Simplex", "Syncthing", "Tasks.org", "Termux", "Thunderbird", "Tusky", "Unit Converter", "Untracker", "VLC", "Wikipedia",
+              "WireGuard", "Xodo", "Zoho Mail"]
+ALL_APPS = sorted(set(APPS + EXTRA_APPS), key=str.lower)
+
+
+def dense_drawer(b, name, x, y, cols, preview=None, tag=None):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.4)
+    top = 52
+    b.rect(f, 0, top, W, H - top + 30, t["surface"], 28, stroke=t["text"], sw=2, opacity=0.97)
+    b.rect(f, W / 2 - 18, top + 8, 36, 4, t["dim"], 2)
+    pill(b, f, t, top + 22)
+    gy = top + 22 + 52 + 16
+    GAPX = 6 if cols > 6 else 10
+    cw = (W - 24) / cols
+    icon = max(24, min(56, cw - GAPX))
+    show_labels = cw >= 40
+    ch = icon + (24 if show_labels else 0) + (GAPX + 4)
+    rows = int((H - 40 - gy) // ch)
+    apps = ALL_APPS[: rows * cols]
+    clip = b.frame("grid", 0, gy, W, H - 32 - gy, "#00000000", parent=f, clip=True)
+    pv = None
+    for i, a in enumerate(apps):
+        cx = 12 + cw * (i % cols + 0.5); tp = (i // cols) * ch
+        fill = app_fill(t, a)
+        b.rect(clip, cx - icon / 2, tp, icon, icon, fill, icon * 0.3, shadow=(t["text"], 1.5 if icon < 36 else 2, 1.5 if icon < 36 else 2))
+        b.text(clip, a[0], cx - icon / 2, tp + icon * 0.2, SUBF, icon * 0.46, t["text"] if fill == t["muted"] else t["bg"], w=icon, align="center")
+        if show_labels:
+            lab = fit_label(a, cw - 4)
+            if lab: b.text(clip, lab, cx - cw / 2 + 2, tp + icon + 5, BODY, 11.5, t["text"], w=cw - 4, align="center")
+        if preview is not None and i == preview: pv = (cx, gy + tp, a, icon)
+    if pv:
+        cx, ty, a, icon = pv
+        b.rect(f, cx - icon / 2 - 3, ty - 3, icon + 6, icon + 6, "none", icon * 0.35, stroke=t["accent"], sw=2.5)
+        bw = max(120, len(a) * 8.6 + 76); bx = min(max(12, cx - bw / 2), W - 12 - bw); by = ty - 76
+        b.rect(f, bx, by, bw, 62, t["text"], 31, shadow=(t["accent"], 4, 4), name="preview bubble")
+        b.rect(f, bx + 10, by + 10, 42, 42, app_fill(t, a), 13)
+        b.text(f, a[0], bx + 10, by + 18, SUBF, 20, t["bg"], w=42, align="center")
+        b.text(f, a, bx + 62, by + 21, SUBF, 15, t["bg"], w=bw - 72)
+        b.path(f, [(cx - 8, by + 61), (cx, by + 70), (cx + 8, by + 61)], None, 0, fill=t["text"], closed=True)
+        b.ell(f, cx + 6, ty + icon + 8, 16, t["text"], opacity=0.25)
+        haptic(b, f, t, 16, H - 66, "CLOCK_TICK as the finger crosses each app")
+    if show_labels and cols > 4: hint(b, f, t, W / 2, 60, "Labels per app: full name → first word → none (no ellipsis), so some cells show none")
+    if not show_labels: hint(b, f, t, W / 2, 60, "Cells under 40 dp: all labels hidden; press and hold to preview")
+    gbar(b, f, t)
+    theme_tag(b, f, t, f"{name} · {tag or str(cols) + ' columns'}")
+
+
+def density_settings(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5)
+    b.rect(f, 12, 150, W - 24, 430, t["surface"], 24, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    b.text(f, "Home settings", 32, 170, SUBF, 20, t["text"])
+    b.text(f, "Columns", 32, 220, SUBF, 15, t["text"]); b.text(f, "7", W - 60, 220, SUBF, 15, t["accent"], w=28, align="center")
+    tx0, tx1, ty = 40, W - 40, 262
+    b.rect(f, tx0, ty - 3, tx1 - tx0, 6, t["muted"], 3)
+    stops = list(range(4, 13)); pos = lambda c: tx0 + (c - 4) / 8 * (tx1 - tx0)
+    b.rect(f, tx0, ty - 3, pos(7) - tx0, 6, t["accent"], 3)
+    for c in stops: b.ell(f, pos(c), ty, 2.5, t["text"] if c <= 7 else t["dim"])
+    b.ell(f, pos(7), ty, 11, t["text"], shadow=(t["accent"], 2, 2))
+    b.text(f, "4", tx0 - 6, ty + 14, BODY, 11, t["dim"], w=12, align="center")
+    b.text(f, "Fit (12)", tx1 - 40, ty + 14, BODY, 11, t["dim"], w=60, align="center")
+    b.rect(f, 40, ty + 30, 6, 0.1, "none")
+    b.text(f, "Labels, per app: full name → first word → hidden.\nBelow 40 dp cells (about 10+ columns) all labels\nhide. Press and hold any icon to preview its name.", 32, ty + 44, BODY, 11, t["dim"], w=W - 64)
+    # live preview strip
+    b.text(f, "PREVIEW", 32, 372, BODY, 10, t["dim"], ls=2)
+    cw = (W - 64) / 7; icon = cw - 6
+    for i, a in enumerate(APPS[:14]):
+        cx = 32 + cw * (i % 7 + 0.5); tp = 392 + (i // 7) * (icon + 10)
+        b.rect(f, cx - icon / 2, tp, icon, icon, app_fill(t, a), icon * 0.3, shadow=(t["text"], 2, 2))
+        b.text(f, a[0], cx - icon / 2, tp + icon * 0.2, SUBF, icon * 0.46, t["bg"] if app_fill(t, a) != t["muted"] else t["text"], w=icon, align="center")
+    b.text(f, "Applies to the drawer and home grid. The dock stays at 4–5.", 32, 530, BODY, 11, t["dim"], w=W - 64)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · columns setting")
+
+# ---------- desktop (home) density ----------
+HOME_PINNED = ["Calendar", "Gmail", "Maps", "Keep Notes", "Weather", "Bitwarden", "Google Play Services for AR", "Files",
+               "Signal", "Molly", "Spotify", "Reddit", "Discord", "Drive", "Photos", "Clock", "Contacts", "Notes",
+               "Tasks", "YouTube Music", "Firefox", "Authenticator", "Messages", "Settings", "Calculator", "Gallery",
+               "Chrome", "Claude", "Music", "Phone", "Vanadium", "Camera"]
+
+
+def desktop_dense(b, name, x, y, cols, preview=None, tag=None, dock_count=5, dock_rows=1):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    top, bottom = 214, dock_geom(dock_count, dock_rows)[3] - 14
+    GAPX = 6 if cols > 6 else 10
+    cw = (W - 24) / cols
+    icon = max(24, min(56, cw - GAPX))
+    labels = cw >= 40
+    ch = icon + (26 if labels else 0) + GAPX + 4
+    rows = int((bottom - top) // ch)
+    rows_used = max(2, rows - (1 if cols <= 5 else 0))  # leave wallpaper showing at low density
+    n = min(len(HOME_PINNED), rows_used * cols)       # distinct pinned apps only
+    apps = HOME_PINNED[:n]
+    used = (n - 1) // cols + 1
+    y0 = bottom - used * ch   # grid hugs the dock, like Pixel
+    pv = None
+    for i, a in enumerate(apps):
+        cx = 12 + cw * (i % cols + 0.5); tp = y0 + (i // cols) * ch
+        fill = app_fill(t, a)
+        sh = 1.5 if icon < 36 else 2
+        b.rect(f, cx - icon / 2, tp, icon, icon, fill, icon * 0.3, shadow=(t["text"], sh, sh))
+        b.text(f, a[0], cx - icon / 2, tp + icon * 0.2, SUBF, icon * 0.46, t["text"] if fill == t["muted"] else t["bg"], w=icon, align="center")
+        if labels: label_chip(b, f, t, cx, tp + icon + 6, a, avail=cw - 4)
+        if preview is not None and i == preview: pv = (cx, tp, a, icon)
+    dock_n(b, f, t, dock_count, dock_rows)
+    pill(b, f, t, SEARCH_Y4)
+    if pv:
+        cx, ty, a, icon = pv
+        b.rect(f, 0, 0, W, H, t["bg"], opacity=0.25, name="soft dim")
+        b.rect(f, cx - icon / 2 - 3, ty - 3, icon + 6, icon + 6, "none", icon * 0.35, stroke=t["accent"], sw=2.5)
+        bw = max(120, len(a) * 8.6 + 76); bx = min(max(12, cx - bw / 2), W - 12 - bw); by = ty - 76
+        b.rect(f, bx, by, bw, 62, t["text"], 31, shadow=(t["accent"], 4, 4), name="preview bubble")
+        b.rect(f, bx + 10, by + 10, 42, 42, app_fill(t, a), 13)
+        b.text(f, a[0], bx + 10, by + 18, SUBF, 20, t["bg"] if app_fill(t, a) != t["muted"] else t["text"], w=42, align="center")
+        b.text(f, a, bx + 62, by + 21, SUBF, 15, t["bg"], w=bw - 72)
+        b.path(f, [(cx - 8, by + 61), (cx, by + 70), (cx + 8, by + 61)], None, 0, fill=t["text"], closed=True)
+        b.ell(f, cx + 6, ty + icon + 8, 16, t["text"], opacity=0.25)
+    gbar(b, f, t)
+    dk = f"dock {dock_count}" + (f"×{dock_rows}" if dock_rows > 1 else "")
+    theme_tag(b, f, t, f"{name} · {tag or str(cols) + ' cols · ' + dk}")
+
+
+def desktop_full_note(b, x, y):
+    f = b.frame("Desktop density notes", x, y, 412, 892, P["paper"])
+    b.text(f, "Desktop at higher density", 24, 26, SUBF, 21, P["navy"], w=364)
+    rules = [
+        ("Two settings", "Grid columns (4 … Fit) drives the desktop and the drawer. Dock icons (3 … Fit) is independent: the dock's icon size comes from its own count, clamp(slot − 8, 24, 56) dp, never labelled."),
+        ("Dock rows", "1–3 rows (segmented control). Rows stack upward from the search pill; the home grid ends above the top dock row. Each row holds 'Dock icons' apps. A thin divider marks the dock, since it has no background and can match the grid's density."),
+        ("Dock count down", "Lowering the dock count moves the rightmost dock apps to the first free home cells, never deletes them. Raising it adds empty slots to drop into."),
+        ("Grid", "Grows up from the dock (Pixel-style), leaving the wallpaper and wordmark clear above. Higher density fits more apps in less height; 32 pinned apps take 3 rows at 12 columns. Rows are capped by the space between the wordmark and the dock."),
+        ("Labels", "Per app on a surface chip: full name → first word → none. All hidden below 40 dp cells (≈ 10+ columns)."),
+        ("Reflow", "Changing columns reflows pinned apps in reading order; nothing is dropped. Apps that no longer fit stay in the drawer and are unpinned only if the user confirms."),
+        ("Dense taps", "Whole cell is the hit target. Press and hold shows the preview bubble; sliding moves between apps with CLOCK_TICK; lift opens. Long-press past the timeout still opens the popup menu."),
+        ("Drag", "Drop targets shrink with the cells; a drop snaps to the nearest free cell, same rules as Phase 4."),
+    ]
+    yy = 74
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
+        yy += 15 + 16 * (1 + len(d) // 50) + 14
+
+DOCK_ALL = ["Phone", "Signal", "Vanadium", "Camera", "Music", "Messages", "Maps", "Spotify", "Files", "Clock", "Notes", "Photos"]
+
+
+DOCK_ALL = DOCK_ALL + ["Gmail", "Drive", "Weather", "Reddit", "Discord", "Molly", "Tasks", "Calendar", "Contacts", "Gallery", "Firefox", "Claude",
+                       "Chrome", "Settings", "Calculator", "Bitwarden", "YouTube Music", "Authenticator", "Keep Notes", "Google Play Services for AR"]
+
+
+def dock_geom(count, rows=1):
+    step = (W - 24) / count
+    icon = max(24, min(56, step - 8))
+    row_h = icon + 12
+    top = SEARCH_Y4 - 12 - rows * row_h
+    return step, icon, row_h, top
+
+
+def dock_n(b, f, t, count, rows=1, style="letter"):
+    """Dock with its own density: N icons per row × R rows, icon = clamp(slot − 8, 24, 56). Rows stack up from the search pill."""
+    step, icon, row_h, top = dock_geom(count, rows)
+    b.rect(f, 40, top - 8, W - 80, 2, t["text"], 1, opacity=0.35, name="dock divider")
+    for i, a in enumerate(DOCK_ALL[:count * rows]):
+        cx = 12 + step * (i % count + 0.5); yc = top + (i // count) * row_h + row_h / 2
+        if style == "tinted":
+            tinted_icon(b, f, t, cx, yc - icon / 2, icon, a); continue
+        fill = app_fill(t, a); sh = 1.5 if icon < 36 else 2
+        b.rect(f, cx - icon / 2, yc - icon / 2, icon, icon, fill, icon * 0.3, shadow=(t["text"], sh, sh))
+        b.text(f, a[0], cx - icon / 2, yc - icon / 2 + icon * 0.2, SUBF, icon * 0.46, t["text"] if fill == t["muted"] else t["bg"], w=icon, align="center")
+
+
+def two_sliders(b, name, x, y, grid_c, dock_c, dock_r=1):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5)
+    b.rect(f, 12, 120, W - 24, 600, t["surface"], 24, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    b.text(f, "Home settings", 32, 140, SUBF, 20, t["text"])
+    def slider(y0, label, lo, val, hint_):
+        b.text(f, label, 32, y0, SUBF, 15, t["text"]); b.text(f, str(val), W - 64, y0, SUBF, 15, t["accent"], w=32, align="center")
+        tx0, tx1, ty = 40, W - 40, y0 + 40
+        pos = lambda c: tx0 + (c - lo) / (12 - lo) * (tx1 - tx0)
+        b.rect(f, tx0, ty - 3, tx1 - tx0, 6, t["muted"], 3); b.rect(f, tx0, ty - 3, pos(val) - tx0, 6, t["accent"], 3)
+        for c in range(lo, 13): b.ell(f, pos(c), ty, 2.5, t["text"] if c <= val else t["dim"])
+        b.ell(f, pos(val), ty, 11, t["text"], shadow=(t["accent"], 2, 2))
+        b.text(f, str(lo), tx0 - 6, ty + 14, BODY, 11, t["dim"], w=12, align="center")
+        b.text(f, "Fit (12)", tx1 - 40, ty + 14, BODY, 11, t["dim"], w=60, align="center")
+        b.text(f, hint_, 32, ty + 34, BODY, 10.5, t["dim"], w=W - 64)
+    slider(190, "Grid columns", 4, grid_c, "Desktop and app drawer. Labels per app: full name → first word → hidden.")
+    slider(300, "Dock icons per row", 3, dock_c, "Independent of the grid. Fewer slots move extra dock apps to home.")
+    yr = 412
+    b.text(f, "Dock rows", 32, yr + 6, SUBF, 15, t["text"])
+    b.rect(f, W - 32 - 150, yr, 150, 32, t["muted"], 16)
+    for k in range(3):
+        if k + 1 == dock_r: b.rect(f, W - 32 - 150 + 2 + k * 49.3, yr + 2, 48, 28, t["text"], 14)
+        b.text(f, str(k + 1), W - 32 - 150 + k * 49.3, yr + 7, SUBF, 15, t["bg"] if k + 1 == dock_r else t["text"], w=50, align="center")
+    # live preview: mini home
+    b.text(f, "PREVIEW", 32, 458, BODY, 10, t["dim"], ls=2)
+    px0, pw = 32, W - 64
+    cw = pw / grid_c; ic = max(10, cw - 4)
+    ic = min(ic, 26)
+    for i in range(grid_c * 2):
+        cx = px0 + cw * (i % grid_c + 0.5); tp = 478 + (i // grid_c) * (ic + 6)
+        a = HOME_PINNED[i % len(HOME_PINNED)]
+        b.rect(f, cx - ic / 2, tp, ic, ic, app_fill(t, a), ic * 0.3)
+    step = pw / dock_c; di = max(10, min(30, step - 6))
+    for i in range(dock_c * dock_r):
+        cx = px0 + step * (i % dock_c + 0.5); a = DOCK_ALL[i]
+        b.rect(f, cx - di / 2, 646 - (dock_r - i // dock_c) * (di + 6), di, di, app_fill(t, a), di * 0.3, shadow=(t["text"], 1.5, 1.5))
+    b.rect(f, px0, 652, pw, 26, t["text"], 13)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · grid {grid_c} · dock {dock_c}×{dock_r}")
+
+# ================= Folders =================
+SOCIAL = ["Signal", "Molly", "Discord", "Reddit", "Messages", "Gmail"]
+GOOGLE = ["Google Play Services for AR", "Drive", "Photos", "Keep Notes", "Calendar", "Maps", "YouTube Music", "Gmail",
+          "Chrome", "Clock", "Contacts", "Files", "Gallery", "Calculator", "Weather", "Tasks", "Notes", "Phone", "Music", "Camera"]
+
+
+def folder_tile(b, f, t, cx, top, size, name, apps, label=True, avail=None, ring=False):
+    b.rect(f, cx - size / 2, top, size, size, t["surface"], size * 0.3, stroke=t["text"], sw=1.5 if size >= 36 else 1,
+           shadow=(t["text"], 2 if size >= 36 else 1.5, 2 if size >= 36 else 1.5), name=f"folder {name}")
+    if size >= 40:   # 2×2 preview of the first four apps
+        m = size * 0.12; g = size * 0.06; mini = (size - 2 * m - g) / 2
+        for i, a in enumerate(apps[:4]):
+            x0 = cx - size / 2 + m + (i % 2) * (mini + g); y0 = top + m + (i // 2) * (mini + g)
+            b.rect(f, x0, y0, mini, mini, app_fill(t, a), mini * 0.3)
+            b.text(f, a[0], x0, y0 + mini * 0.12, SUBF, mini * 0.6, t["text"] if app_fill(t, a) == t["muted"] else t["bg"], w=mini, align="center")
+    else:            # too small for a preview: initial + count badge
+        b.text(f, name[0], cx - size / 2, top + size * 0.2, SUBF, size * 0.46, t["text"], w=size, align="center")
+        bd = max(12, size * 0.45)
+        b.rect(f, cx + size / 2 - bd * 0.7, top - bd * 0.3, bd, bd, t["accent"], bd / 2)
+        b.text(f, str(len(apps)), cx + size / 2 - bd * 0.7, top - bd * 0.3 + bd * 0.12, BODY, bd * 0.6, t["bg"], w=bd, align="center")
+    if ring: b.rect(f, cx - size / 2 - 6, top - 6, size + 12, size + 12, "none", size * 0.35, stroke=t["accent"], sw=2.5)
+    if label: label_chip(b, f, t, cx, top + size + 6, name, avail=avail)
+
+
+def home_with_folders(b, f, t, cols=4, items=None, skip=(), ring_at=None):
+    items = items or ["Calendar", ("Social", SOCIAL), "Maps", "Keep Notes", "Weather", ("Google", GOOGLE), "Bitwarden", "Files"]
+    cw = (W - 24) / cols; icon = max(24, min(54, cw - (6 if cols > 6 else 10)))
+    labels = cw >= 40; ch = icon + (26 if labels else 0) + 12
+    rows = (len(items) - 1) // cols + 1
+    y0 = DOCK_Y - 14 - rows * ch
+    pos = {}
+    for i, it in enumerate(items):
+        cx = 12 + cw * (i % cols + 0.5); tp = y0 + (i // cols) * ch; pos[i] = (cx, tp, icon)
+        if i in skip or it is None: continue
+        if isinstance(it, tuple): folder_tile(b, f, t, cx, tp, icon, it[0], it[1], label=labels, avail=cw - 4, ring=(ring_at == i))
+        else:
+            fill = app_fill(t, it); sh = 1.5 if icon < 36 else 2
+            b.rect(f, cx - icon / 2, tp, icon, icon, fill, icon * 0.3, shadow=(t["text"], sh, sh))
+            b.text(f, it[0], cx - icon / 2, tp + icon * 0.2, SUBF, icon * 0.46, t["text"] if fill == t["muted"] else t["bg"], w=icon, align="center")
+            if ring_at == i: b.rect(f, cx - icon / 2 - 6, tp - 6, icon + 12, icon + 12, "none", icon * 0.35, stroke=t["accent"], sw=2.5)
+            if labels: label_chip(b, f, t, cx, tp + icon + 6, it, avail=cw - 4)
+    return pos
+
+
+def dock_with_folder(b, f, t):
+    step, icon, row_h, top = dock_geom(5, 1)
+    b.rect(f, 40, top - 8, W - 80, 2, t["text"], 1, opacity=0.35)
+    items = ["Phone", ("Media", ["Spotify", "YouTube Music", "Music", "Photos"]), "Vanadium", "Camera", "Signal"]
+    for i, it in enumerate(items):
+        cx = 12 + step * (i + 0.5); tp = top + 6
+        if isinstance(it, tuple): folder_tile(b, f, t, cx, tp, icon, it[0], it[1], label=False)
+        else:
+            fill = app_fill(t, it)
+            b.rect(f, cx - icon / 2, tp, icon, icon, fill, icon * 0.3, shadow=(t["text"], 2, 2))
+            b.text(f, it[0], cx - icon / 2, tp + icon * 0.2, SUBF, icon * 0.46, t["text"] if fill == t["muted"] else t["bg"], w=icon, align="center")
+
+
+def folders_home(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    home_with_folders(b, f, t); dock_with_folder(b, f, t); pill(b, f, t, SEARCH_Y4)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · folders on home + dock")
+
+
+def folders_create(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    items = ["Calendar", ("Social", SOCIAL), "Maps", "Keep Notes", "Weather", "Drive", "Bitwarden", "Files"]
+    pos = home_with_folders(b, f, t, items=items, skip=(2,), ring_at=5)
+    cx, tp, ic = pos[2]; b.rect(f, cx - ic / 2, tp, ic, ic, "none", ic * 0.3, stroke=t["dim"], sw=1.5, opacity=0.7)
+    dcx, dtp, _ = pos[5]
+    lifted(b, f, t, dcx + 14, dtp + 18, "Maps")
+    hint(b, f, t, W / 2, pos[0][1] - 44, "Hold over Drive to make a folder")
+    haptic(b, f, t, 16, 300, "CLOCK_TICK when the ring appears")
+    dock_with_folder(b, f, t); pill(b, f, t, SEARCH_Y4)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · create folder")
+
+
+def folder_open(b, name, x, y, fname, apps, cols=4, tag="open folder", renaming=False):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    home_with_folders(b, f, t); dock_with_folder(b, f, t); pill(b, f, t, SEARCH_Y4)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.6, name="scrim")
+    CW = W - 40; cx0 = 20
+    cw = (CW - 24) / cols; icon = max(24, min(54, cw - 10)); labels = cw >= 40; ch = icon + (26 if labels else 0) + 12
+    rows_total = (len(apps) - 1) // cols + 1
+    max_rows = 4
+    rows_vis = min(rows_total, max_rows)
+    head = 58
+    CH = head + rows_vis * ch + 16 + (0 if rows_total <= max_rows else 0)
+    cy0 = (H - CH) / 2 - 40
+    b.rect(f, cx0, cy0, CW, CH, t["surface"], 26, stroke=t["text"], shadow=(t["accent"], 5, 5), name="folder card")
+    # title (one line, ellipsis) + rename affordance
+    if renaming:
+        b.rect(f, cx0 + 16, cy0 + 12, CW - 32, 36, t["muted"], 12, stroke=t["accent"], sw=2)
+        b.text(f, fname + "▏", cx0 + 28, cy0 + 19, SUBF, 18, t["text"])
+    else:
+        tt(b, f, fname, cx0 + 20, cy0 + 18, CW - 40 - 28, SUBF, 19, t["text"])
+        px, py = cx0 + CW - 36, cy0 + 20
+        b.path(f, [(px + 3, py + 15), (px + 13, py + 5), (px + 16, py + 8), (px + 6, py + 18), (px + 2, py + 19)], t["dim"], 1.6, closed=True)
+    clip = b.frame("folder grid (scrolls)", cx0 + 2, cy0 + head, CW - 4, rows_vis * ch + 8, "#00000000", parent=f, clip=True)
+    for i, a in enumerate(apps):
+        cx = 10 + cw * (i % cols + 0.5); tp = 4 + (i // cols) * ch
+        fill = app_fill(t, a)
+        b.rect(clip, cx - icon / 2, tp, icon, icon, fill, icon * 0.3, shadow=(t["text"], 2, 2))
+        b.text(clip, a[0], cx - icon / 2, tp + icon * 0.2, SUBF, icon * 0.46, t["text"] if fill == t["muted"] else t["bg"], w=icon, align="center")
+        if labels:
+            lab = fit_label(a, cw - 4)
+            if lab: b.text(clip, lab, cx - cw / 2 + 2, tp + icon + 6, BODY, 11.5, t["text"], w=cw - 4, align="center")
+    if rows_total > max_rows:
+        vis = rows_vis * ch + 8
+        b._add({"type": "rectangle", "parent": clip, "x": 0, "y": vis - 36, "width": CW - 4, "height": 36,
+                "props": {"fills": [{"type": "linearGradient", "stops": [t["surface"] + "00", t["surface"] + "FF"], "from": [0.5, 0], "to": [0.5, 1]}]}})
+        thumb = vis * vis / (rows_total * ch)
+        b.rect(clip, CW - 4 - 6, 4, 3, thumb, t["dim"], 1.5, opacity=0.7)
+        hint(b, f, t, W / 2, cy0 + CH + 14, f"{len(apps)} apps · scroll for more")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · {tag}")
+
+
+def folder_longpress(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    pos = home_with_folders(b, f, t); dock_with_folder(b, f, t); pill(b, f, t, SEARCH_Y4)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55, name="scrim")
+    cx, tp, ic = pos[1]
+    folder_tile(b, f, t, cx, tp, ic, "Social", SOCIAL)
+    PW, PX = 220, max(16, cx - 40)
+    rows = [("open", "Open"), ("pen", "Rename"), ("ungroup", "Ungroup (apps stay)"), ("trash", "Remove folder…")]
+    PH = 8 + 22 + len(rows) * 36 + 8; PY = tp - 10 - PH
+    b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    nx = cx - 8; b.path(f, [(nx, PY + PH - 2), (nx + 8, PY + PH + 7), (nx + 16, PY + PH - 2)], t["text"], 2, fill=t["surface"])
+    tt(b, f, "FOLDER · SOCIAL · 6 APPS", PX + 14, PY + 10, PW - 28, BODY, 10, t["dim"])
+    yy = PY + 30
+    for kind, lab in rows:
+        gx, gy = PX + 14, yy + 8; c = t["text"]
+        if kind == "open": ICONS["open"](b, f, gx - 2, gy - 2, c)
+        elif kind == "pen": b.path(f, [(gx + 3, gy + 15), (gx + 13, gy + 5), (gx + 16, gy + 8), (gx + 6, gy + 18), (gx + 2, gy + 19)], c, 1.6, closed=True)
+        elif kind == "ungroup":
+            b.rect(f, gx, gy + 2, 8, 8, "none", 2, stroke=c, sw=1.5); b.rect(f, gx + 11, gy + 2, 8, 8, "none", 2, stroke=c, sw=1.5)
+            b.rect(f, gx, gy + 12, 8, 8, "none", 2, stroke=c, sw=1.5); b.rect(f, gx + 11, gy + 12, 8, 8, "none", 2, stroke=c, sw=1.5)
+        else: ICONS["trash"](b, f, gx - 2, gy - 2, c)
+        tt(b, f, lab, PX + 44, yy + 9, PW - 58, SUBF, 15, t["accent"] if kind == "trash" else t["text"])
+        yy += 36
+    haptic(b, f, t, 16, tp + ic + 40, "LONG_PRESS")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · long-press folder")
+
+
+def folder_dense(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    items = HOME_PINNED[:3] + [("Social", SOCIAL)] + HOME_PINNED[3:14] + [("Google", GOOGLE)] + HOME_PINNED[14:30]
+    home_with_folders(b, f, t, cols=12, items=items)
+    dock_n(b, f, t, 6); pill(b, f, t, SEARCH_Y4)
+    hint(b, f, t, W / 2, 400, "Small folders: initial + app count")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · folders at 12 cols")
+
+
+def folder_search(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    rows = [("Molly", "in Social"), ("Messages", "in Social"), ("Maps", ""), ("Mail · Gmail", "in Social")]
+    results_v2(b, f, t, rows, 0, 44, SEARCH_Y4 - 12)
+    pill(b, f, t, SEARCH_Y4, q="m")
+    hint(b, f, t, W / 2, 200, "Home search finds apps inside folders")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · search into folders")
+
+
+def folder_spec(b, x, y):
+    f = b.frame("Folders spec", x, y, 412, 892, P["paper"])
+    b.text(f, "Folders", 24, 26, SUBF, 22, P["navy"], w=364)
+    rules = [
+        ("Where", "Home grid and dock. Not in the drawer: it stays a flat alphabetical list (searchable, filterable)."),
+        ("Create", "Drag an app and hold it over another app for ~300 ms: an accent ring appears (CLOCK_TICK); drop to make a folder named from the apps' shared category, else 'Folder'. Dropping on a folder adds to it."),
+        ("Tile", "Surface tile with an outline. ≥ 40 dp: 2×2 preview of the first four apps. Smaller: folder initial + app-count badge. Label uses the app label rule (full → first word → none)."),
+        ("Open", "Centred card over a scrim, above the dock. Title on one line (ellipsis allowed for titles) with a rename pencil. 4 columns (follows grid columns, max 6), up to 4 rows visible, then the grid scrolls with a fade and thumb."),
+        ("Inside", "Same icon rules as home. Drag an app out of the card to place it on home or the dock; the card closes when the finger leaves it."),
+        ("Long-press", "Popup: Open, Rename, Ungroup (apps return to free home cells), Remove folder… (asks first; apps go to the drawer only)."),
+        ("Auto-cleanup", "A folder with one app left dissolves into that app."),
+        ("Search", "Home search finds apps inside folders, with the reason 'in <folder>'. Drawer filter ignores folders."),
+        ("Density", "Grid columns and dock settings apply; folder tiles follow the same icon size."),
+    ]
+    yy = 74
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
+        yy += 15 + 16 * (1 + len(d) // 50) + 14
+
+# ================= Phase 5: Omarchy layer =================
+OMARCHY = {
+    "Tokyo Night": dict(mode="dark", bg="#1A1B26", surface="#24283B", text="#C0CAF5", dim="#7982A9", accent="#7AA2F7", accent2="#BB9AF7", muted="#2F3549", hl="#E0AF68"),
+    "Catppuccin": dict(mode="dark", bg="#1E1E2E", surface="#313244", text="#CDD6F4", dim="#9399B2", accent="#CBA6F7", accent2="#F5C2E7", muted="#45475A", hl="#F9E2AF"),
+    "Gruvbox": dict(mode="dark", bg="#282828", surface="#3C3836", text="#EBDBB2", dim="#A89984", accent="#D79921", accent2="#FE8019", muted="#504945", hl="#B8BB26"),
+    "Everforest": dict(mode="dark", bg="#2D353B", surface="#3D484D", text="#D3C6AA", dim="#9DA9A0", accent="#A7C080", accent2="#83C092", muted="#475258", hl="#DBBC7F"),
+    "Nord": dict(mode="dark", bg="#2E3440", surface="#3B4252", text="#ECEFF4", dim="#A3ABB9", accent="#88C0D0", accent2="#81A1C1", muted="#434C5E", hl="#EBCB8B"),
+    "Rosé Pine Dawn": dict(mode="light", bg="#FAF4ED", surface="#FFFAF3", text="#575279", dim="#797593", accent="#D7827E", accent2="#907AA9", muted="#F2E9E1", hl="#EA9D34"),
+}
+WS = ["Work", "Home", "Play"]
+WS_APPS = {
+    "Work": ["Gmail", "Calendar", "Drive", "Tasks", "Keep Notes", "Files", "Bitwarden", "Authenticator"],
+    "Home": ["Signal", "Molly", "Maps", "Weather", "Photos", "Camera", "Clock", "Contacts"],
+    "Play": ["Spotify", "YouTube Music", "Reddit", "Discord", "Gallery", "Music", "Firefox", "Claude"],
+}
+
+
+def ws_chips(b, f, t, y, sel, offset=0):
+    widths = [len(w) * 9.5 + 28 for w in WS]; total = sum(widths) + 8 * (len(WS) - 1)
+    x = (W - total) / 2 + offset
+    b.rect(f, x - 6, y - 4, total + 12, 36, t["surface"], 18, opacity=0.9)
+    for i, w in enumerate(WS):
+        if i == sel: b.rect(f, x, y, widths[i], 28, t["text"], 14)
+        b.text(f, w, x, y + 5, SUBF, 14, t["bg"] if i == sel else t["text"], w=widths[i], align="center")
+        x += widths[i] + 8
+
+
+def ws_grid(b, f, t, apps, dx=0, opacity=None):
+    for i, a in enumerate(apps):
+        cx = 12 + CELL_W * (i % 4 + 0.5) + dx; tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
+        fill = app_fill(t, a)
+        b.rect(f, cx - ICON / 2, tp, ICON, ICON, fill, ICON * 0.3, shadow=(t["text"], 2, 2), opacity=opacity)
+        b.text(f, a[0], cx - ICON / 2, tp + ICON * 0.2, SUBF, ICON * 0.46, t["text"] if fill == t["muted"] else t["bg"], w=ICON, align="center")
+        label_chip(b, f, t, cx, tp + ICON + 6, a, opacity=opacity)
+
+
+def p5_workspace(b, name, x, y, sel=1):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    ws_chips(b, f, t, 200, sel)
+    ws_grid(b, f, t, WS_APPS[WS[sel]])
+    dock_n(b, f, t, 5); pill(b, f, t, SEARCH_Y4)
+    hint(b, f, t, W / 2, 246, "Tap a workspace to switch · dock is shared")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · workspace {WS[sel]}")
+
+
+def p5_workspace_swipe(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    ws_chips(b, f, t, 200, 1)
+    clip = b.frame("pages", 0, 300, W, DOCK_Y - 310, "#00000000", parent=f, clip=True)
+    # page Home sliding out left, Play sliding in from right
+    def pg(apps, dx, op):
+        for i, a in enumerate(apps):
+            cx = 12 + CELL_W * (i % 4 + 0.5) + dx; tp = (DOCK_Y - 310) - 14 - 2 * CELL_H + (i // 4) * CELL_H
+            b.rect(clip, cx - ICON / 2, tp, ICON, ICON, app_fill(t, a), ICON * 0.3, shadow=(t["text"], 2, 2), opacity=op)
+            b.text(clip, a[0], cx - ICON / 2, tp + ICON * 0.2, SUBF, ICON * 0.46, t["bg"] if app_fill(t, a) != t["muted"] else t["text"], w=ICON, align="center")
+    pg(WS_APPS["Home"], -170, 0.6); pg(WS_APPS["Play"], W - 170, 1)
+    b.ell(f, 282, 214, 20, t["text"], opacity=0.25)
+    b.ell(f, 282, 214, 30, "none", stroke=t["accent"], sw=2)
+    hint(b, f, t, W / 2, 246, "Tap Play: pages slide (no swipe gesture)")
+    haptic(b, f, t, 16, 280, "CLOCK_TICK on switch")
+    dock_n(b, f, t, 5); pill(b, f, t, SEARCH_Y4)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · workspace switch")
+
+
+def p5_workspace_edit(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55)
+    b.text(f, "Edit workspaces", 24, 64, SUBF, 20, t["text"])
+    b.text(f, "Drag to reorder · tap a name to rename", 24, 94, BODY, 11.5, t["dim"])
+    cw, chh = 112, 230
+    for i, w in enumerate(WS + ["+"]):
+        cx0 = 16 + i * (cw + 10) - (0 if i < 3 else 0); cy0 = 140
+        if i == 3:
+            b.rect(f, 16 + 3 * (cw + 10) - 3 * (cw + 10) + 16, cy0 + chh + 30, W - 64, 48, "none", 18, stroke=t["text"], sw=1.5)
+            b.text(f, "+  New workspace", 16, cy0 + chh + 44, SUBF, 15, t["text"], w=W - 32, align="center")
+            continue
+        b.rect(f, cx0, cy0, cw, chh, t["surface"], 16, stroke=t["accent"] if i == 1 else t["text"], sw=2.5 if i == 1 else 1.5, shadow=(t["accent"], 3, 3))
+        for k, a in enumerate(WS_APPS[w]):
+            mx = cx0 + 12 + (k % 4) * 23; my = cy0 + 60 + (k // 4) * 26
+            b.rect(f, mx, my, 18, 18, app_fill(t, a), 5)
+        b.text(f, w, cx0, cy0 + 16, SUBF, 15, t["text"], w=cw, align="center")
+        b.rect(f, cx0 + 12, cy0 + chh - 40, cw - 24, 28, t["muted"], 14)
+        b.text(f, "Default" if i == 1 else "Rename", cx0 + 12, cy0 + chh - 34, BODY, 11, t["text"], w=cw - 24, align="center")
+        if i != 1:
+            ICONS["trash"](b, f, cx0 + cw - 30, cy0 + 10, t["dim"])
+    note(b, f, t, 16, 470, W - 32, "Each workspace is its own home grid (name + apps + folders). Dock, wordmark and search are shared. Home press returns to the default workspace. Persisted in layout.toml; `>ws 2` switches from search.", 5)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · edit workspaces")
+
+
+def swatch_card(b, f, t_ui, x, y, w, h, nm, th, sel=False, sub=None):
+    b.rect(f, x, y, w, h, th["bg"], 16, stroke=t_ui["accent"] if sel else t_ui["text"], sw=3 if sel else 1.5, shadow=(t_ui["accent"], 3, 3) if sel else None)
+    b.rect(f, x + 10, y + 10, w - 20, 30, th["text"], 15)
+    b.text(f, "Search…", x + 22, y + 17, BODY, 11, th["bg"])
+    for k, c in enumerate((th["accent"], th["accent2"], th["muted"], th["hl"])):
+        b.rect(f, x + 12 + k * 26, y + 52, 20, 20, c, 6)
+    b.text(f, nm, x + 12, y + h - 34, SUBF, 13, th["text"], w=w - 24)
+    if sub: b.text(f, sub, x + 12, y + h - 17, BODY, 9.5, th["dim"], w=w - 24)
+
+
+def p5_theme_picker(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.45)
+    top = 120
+    b.rect(f, 0, top, W, H - top + 30, t["surface"], 28, stroke=t["text"], sw=2)
+    b.rect(f, W / 2 - 18, top + 8, 36, 4, t["dim"], 2)
+    b.text(f, "Theme", 24, top + 24, SUBF, 20, t["text"])
+    cw, ch = (W - 48 - 12) / 2, 124
+    cards = [("Wallpaper", THEMES["Chevron"], "auto · from wallpaper", True), ("Retro Stripe", THEMES["Memphis"], "light", False),
+             ("Outrun", dict(mode="dark", bg="#0E1647", surface="#070A24", text="#FFE9C7", dim="#3FD0FF", accent="#FF6A13", accent2="#1E5BFF", muted="#1A2A6C", hl="#FFB000"), "neon · dark", False)] + \
+            [(k, v, "Omarchy", False) for k, v in list(OMARCHY.items())[:5]]
+    for i, (nm, th, sub, sel) in enumerate(cards):
+        cx0 = 24 + (i % 2) * (cw + 12); cy0 = top + 64 + (i // 2) * (ch + 12)
+        swatch_card(b, f, t, cx0, cy0, cw, ch, nm, th, sel, sub)
+    b.rect(f, 24, H - 104, W - 48, 44, t["muted"], 22)
+    b.text(f, "Import desktop theme (colors.toml)…", 24, H - 92, BODY, 12.5, t["text"], w=W - 48, align="center")
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · theme picker")
+
+
+def keyboard(b, f, t, top):
+    kb_bg = t["muted"]
+    b.rect(f, 0, top, W, H - top, kb_bg, 0, name="IME")
+    rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+    for r_, row in enumerate(rows):
+        kw = (W - 12) / 10; ox = (W - kw * len(row)) / 2
+        for k, ch in enumerate(row):
+            b.rect(f, ox + k * kw + 2, top + 12 + r_ * 52, kw - 4, 44, t["surface"], 8)
+            b.text(f, ch, ox + k * kw + 2, top + 22 + r_ * 52, BODY, 17, t["text"], w=kw - 4, align="center")
+    b.rect(f, W / 2 - 110, top + 12 + 3 * 52, 220, 44, t["surface"], 8)
+
+
+def p5_search_first(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    kb_top = H - 270
+    py = kb_top - 64
+    # recent / frequent row above the pill
+    b.rect(f, 12, py - 82, W - 24, 70, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    for i, a in enumerate(["Signal", "Vanadium", "Maps", "Spotify", "Camera"]):
+        cx = 12 + (W - 24) / 5 * (i + 0.5)
+        b.rect(f, cx - 21, py - 69, 42, 42, app_fill(t, a), 12, shadow=(t["text"], 2, 2))
+        b.text(f, a[0], cx - 21, py - 60, SUBF, 19, t["bg"] if app_fill(t, a) != t["muted"] else t["text"], w=42, align="center")
+    hint(b, f, t, 70, py - 112, "FREQUENT")
+    pill(b, f, t, py, q="")
+    keyboard(b, f, t, kb_top)
+    hint(b, f, t, W / 2, 210, "Search-first: keyboard is up whenever home opens")
+    theme_tag(b, f, t, f"{name} · search-first")
+
+
+def palette_rows(b, f, t, rows, bottom):
+    ROW = 48; CH = ROW * len(rows) + 8; RY = bottom - CH
+    b.rect(f, 12, RY, W - 24, CH, t["surface"], 18, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    for k, (cmd, desc, sw) in enumerate(rows):
+        y_ = RY + 4 + k * ROW
+        if k == 0: b.rect(f, 18, y_ + 2, W - 36, ROW - 4, t["muted"], 14)
+        b.rect(f, 28, y_ + 11, 26, 26, t["text"], 8)
+        b.text(f, ">", 28, y_ + 14, BODY, 15, t["bg"], w=26, align="center")
+        tt(b, f, cmd, 66, y_ + 8, 200, BODY, 15, t["text"])
+        tt(b, f, desc, 66, y_ + 27, W - 66 - 24 - (90 if sw else 0), BODY, 10.5, t["dim"])
+        if sw:
+            for i, c in enumerate(sw): b.rect(f, W - 112 + i * 20, y_ + 15, 16, 16, c, 5)
+
+
+def p5_palette(b, name, x, y, q, rows, tag):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.35)
+    kb_top = H - 270; py = kb_top - 64
+    palette_rows(b, f, t, rows, py - 12)
+    pill(b, f, t, py, q=q)
+    keyboard(b, f, t, kb_top)
+    theme_tag(b, f, t, f"{name} · {tag}")
+
+
+def p5_minimal(b, x, y, theme="Tokyo Night"):
+    t = OMARCHY[theme]
+    f = b.frame(f"Minimal tiling · {theme}", x, y, W, H, t["bg"])
+    MONO = BODY; g = 8; bw = 1.5
+    # status line
+    b.text(f, "12:84  fri 23 nov", 16, 14, MONO, 13, t["dim"])
+    b.text(f, "ws 2/3 · home", W - 150, 14, MONO, 13, t["accent"], w=134, align="right")
+    # tiled panes (Hyprland-like gaps, 1.5px borders, active pane in accent)
+    bar_y = H - 96 - g - 44
+    body_top = 44 + 150 + g; body_h = bar_y - g - body_top; half = (body_h - g) / 2
+    panes = [(g, 44, W - 2 * g, 150, "clock", True), (g, body_top, (W - 3 * g) / 2, body_h, "work", False),
+             (g * 2 + (W - 3 * g) / 2, body_top, (W - 3 * g) / 2, half, "pinned", False),
+             (g * 2 + (W - 3 * g) / 2, body_top + half + g, (W - 3 * g) / 2, half, "media", False)]
+    for px, py, pw, ph, kind, act in panes:
+        b.rect(f, px, py, pw, ph, t["bg"], 6, stroke=t["accent"] if act else t["muted"], sw=bw)
+        if kind == "clock":
+            b.text(f, "12:84", px + 16, py + 22, MONO, 54, t["text"])
+            b.text(f, "next: standup 13:00 · bat 98%", px + 18, py + 110, MONO, 12, t["dim"])
+        else:
+            b.text(f, f"[{kind}]", px + 12, py + 10, MONO, 11, t["accent"])
+            apps = {"work": WS_APPS["Work"] + ["Contacts", "Weather"], "pinned": ["Signal", "Vanadium", "Maps", "Camera", "Molly", "Clock"], "media": ["Spotify", "Photos", "Music", "Gallery", "YouTube Music", "Reddit"]}[kind]
+            for k, a in enumerate(apps):
+                yy = py + 34 + k * 30
+                if yy + 20 > py + ph: break
+                b.text(f, f"{k + 1}", px + 12, yy, MONO, 13, t["dim"])
+                tt(b, f, a.lower(), px + 34, yy, pw - 46, MONO, 14, t["text"])
+    # dock as a single text bar
+    by = H - 96 - g - 44
+    b.rect(f, g, by, W - 2 * g, 44, t["bg"], 6, stroke=t["muted"], sw=bw)
+    for i, a in enumerate(["phone", "signal", "vanadium", "camera", "music"]):
+        tt(b, f, a, g + 12 + i * ((W - 2 * g - 24) / 5), by + 13, (W - 2 * g - 24) / 5 - 6, MONO, 13, t["text"])
+    # prompt-style search
+    sy = H - 96
+    b.rect(f, g, sy, W - 2 * g, 52, t["bg"], 6, stroke=t["accent"], sw=bw)
+    b.text(f, "❯ search or >command▏", 24, sy + 16, MONO, 15, t["text"])
+    b.text(f, "T9", W - 52, sy + 16, MONO, 15, t["dim"])
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    b.rect(f, W - 170, 34 - 30, 0.1, 0.1, "none")
+    b.text(f, f"{theme} · minimal", 16, H - 34, MONO, 10, t["dim"])
+    return f
+
+
+def p5_live_recolor(b, x, y):
+    f = b.frame("Live recolour", x, y, W, H, P["paper"])
+    t1 = THEMES["Chevron"]; t2 = OMARCHY["Tokyo Night"]
+    for side, t_, nm in ((0, t1, "before · Wallpaper"), (1, t2, "after · Tokyo Night")):
+        x0 = 12 + side * (W / 2 - 6); w_ = W / 2 - 18
+        b.rect(f, x0, 60, w_, 560, t_["bg"], 18, stroke=P["navy"], sw=1.5)
+        b.text(f, "Tang", x0 + 12, 80, DISP, 34, t_["text"])
+        for k, a in enumerate(["Signal", "Maps", "Spotify", "Files"]):
+            b.rect(f, x0 + 12 + (k % 2) * 80, 200 + (k // 2) * 84, 52, 52, [t_["accent"], t_["accent2"], t_["dim"], t_["muted"]][k], 15)
+        b.rect(f, x0 + 10, 420, w_ - 20, 120, t_["surface"], 14, stroke=t_["text"], sw=1.5)
+        for k in range(3): b.rect(f, x0 + 22, 434 + k * 34, w_ - 44, 22, t_["muted"], 8)
+        b.rect(f, x0 + 10, 556, w_ - 20, 44, t_["text"], 22)
+        b.text(f, nm, x0, 632, BODY, 11, P["navy"], w=w_, align="center")
+    b.text(f, "Switching theme recolours every surface in the same frame: no restart, no reload of icons or layout. Exit check for Phase 5.", 24, 680, BODY, 12, P["navy"], w=W - 48)
+
+
+def p5_spec(b, x, y):
+    f = b.frame("Phase 5 spec", x, y, 412, 892, P["paper"])
+    b.text(f, "Phase 5 — Omarchy layer", 24, 26, SUBF, 21, P["navy"], w=364)
+    rules = [
+        ("Workspaces", "Named home grids (Work / Home / Play…), switched only through the workspace bar (name chips under the wordmark); tapping a chip plays a ~250 ms slide. No sideways swipe between workspaces, so a right swipe stays free for the −1 feed (Phase 7). Dock, wordmark and search are shared; home cells and folders are per workspace; an app may be pinned in several. Holding a dragged icon over a chip for ~400 ms switches to that workspace. HOME returns to the default workspace."),
+        ("Edit", "Long-press empty home → Edit workspaces: reorder by drag, rename, set default, delete (apps return to the drawer), add."),
+        ("Theme picker", "Bottom sheet of live preview cards: Wallpaper (auto, default), Retro Stripe, Outrun, bundled Omarchy themes, user themes dir. Import a desktop colors.toml. Selection applies instantly."),
+        ("Search-first", "Toggle: keyboard is up whenever home opens; a Frequent row sits above the pill. Back hides the keyboard for the rest of the visit."),
+        ("Command palette", "'>' (ABC) or a leading '#' (T9 pad) in the home pill switches to commands: >theme ‹name›, >settings ‹page›, >ws ‹n|name›, >dock ‹n›, >cols ‹n›. Rows show the command, a description and (for themes) swatches. >settings reuses the Phase 3.6 Settings catalog. Unknown command → 'No command' row + 'Search for it instead'. Drawer pill never runs commands."),
+        ("Exit", "Switching theme recolours everything live; workspaces persist across reboots."),
+    ]
+    yy = 72
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
+        yy += 15 + 16 * (1 + len(d) // 50) + 14
+
+# ================= Theme bundles: colours + wallpaper + icons, per workspace =================
+def wp_omarchy(b, f, th, w=W, h=H):
+    """Simple bundled wallpaper for an Omarchy theme: layered ridges in the theme's palette."""
+    cols = [th["surface"], th["muted"], th["accent2"], th["accent"], th["bg"]]
+    for i, c in enumerate(cols):
+        base = h * (0.35 + i * 0.13)
+        pts = [(-10, h + 10)] + [(x_, base + 40 * math.sin(x_ / w * math.pi * (2 + i) + i)) for x_ in range(-10, int(w) + 20, 20)] + [(w + 10, h + 10)]
+        b.path(f, pts, None, 0, fill=c, closed=True, opacity=0.9 if i < 4 else 1)
+    b.ell(f, w * 0.80, h * 0.36, w * 0.09, th["hl"], opacity=0.9)
+
+
+BUNDLES = [
+    ("Wallpaper (auto)", "Chevron", None, "colours from the system wallpaper"),
+    ("Retro Stripe", "Memphis", None, "Memphis wallpaper · letter tiles"),
+    ("Tokyo Night", None, "Tokyo Night", "ridges wallpaper · tinted icons"),
+    ("Gruvbox", None, "Gruvbox", "ridges wallpaper · tinted icons"),
+    ("Everforest", None, "Everforest", "ridges wallpaper · original icons"),
+    ("Rosé Pine Dawn", None, "Rosé Pine Dawn", "ridges wallpaper · tinted icons"),
+]
+
+
+def bundle_theme(bun):
+    nm, wp, om, _ = bun
+    return THEMES[wp] if wp else OMARCHY[om]
+
+
+def bundle_thumb(b, par, x, y, w, h, bun):
+    nm, wp, om, _ = bun; th = bundle_theme(bun)
+    fr = b.frame(f"thumb {nm}", x, y, w, h, th["bg"], parent=par, clip=True)
+    if wp:
+        bg, fn = next((bg_, fn_) for n_, bg_, fn_ in WALL if n_ == wp)
+        b.rect(fr, 0, 0, w, h, bg)
+        k = max(w / W, h / H) * 1.6          # zoomed-out crop of the wallpaper's centre
+        sub = b.frame("wp", (w - W) / 2, (h - H) / 2, W, H, bg, parent=fr, clip=True)
+        fn(b, sub)
+    else:
+        wp_omarchy(b, fr, th, w, h)
+    return fr
+
+
+def tinted_icon(b, f, th, cx, top, size, name):
+    b.rect(f, cx - size / 2, top, size, size, th["surface"], size * 0.3, stroke=th["accent"], sw=1.5)
+    b.text(f, name[0], cx - size / 2, top + size * 0.2, SUBF, size * 0.46, th["accent"], w=size, align="center")
+
+
+def bundle_home(b, f, th, apps, icon_style="letter", dx=0):
+    for i, a in enumerate(apps):
+        cx = 12 + CELL_W * (i % 4 + 0.5) + dx; tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
+        if icon_style == "tinted": tinted_icon(b, f, th, cx, tp, ICON, a)
+        else:
+            fill = app_fill(th, a)
+            b.rect(f, cx - ICON / 2, tp, ICON, ICON, fill, ICON * 0.3, shadow=(th["text"], 2, 2))
+            b.text(f, a[0], cx - ICON / 2, tp + ICON * 0.2, SUBF, ICON * 0.46, th["text"] if fill == th["muted"] else th["bg"], w=ICON, align="center")
+        label_chip(b, f, th, cx, tp + ICON + 6, a)
+
+
+def tb_picker(b, x, y):
+    t = OMARCHY["Tokyo Night"]
+    f = b.frame("Theme bundles picker", x, y, W, H, t["bg"], clip=True)
+    wp_omarchy(b, f, t)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.45)
+    top = 90
+    b.rect(f, 0, top, W, H - top + 30, t["surface"], 28, stroke=t["text"], sw=2)
+    b.rect(f, W / 2 - 18, top + 8, 36, 4, t["dim"], 2)
+    b.text(f, "Theme", 24, top + 22, SUBF, 20, t["text"])
+    b.text(f, "Colours, wallpaper and icons together", 24, top + 50, BODY, 11.5, t["dim"])
+    cw, ch = (W - 48 - 12) / 2, 176
+    for i, bun in enumerate(BUNDLES):
+        cx0 = 24 + (i % 2) * (cw + 12); cy0 = top + 80 + (i // 2) * (ch + 12)
+        th = bundle_theme(bun); sel = bun[0] == "Tokyo Night"
+        b.rect(f, cx0 - 2, cy0 - 2, cw + 4, ch + 4, "none", 18, stroke=t["accent"] if sel else t["muted"], sw=3 if sel else 1.5)
+        bundle_thumb(b, f, cx0, cy0, cw, 104, bun)
+        b.rect(f, cx0, cy0 + 104, cw, ch - 104, th["surface"], 0)
+        for k, c in enumerate((th["accent"], th["accent2"], th["muted"], th["hl"])):
+            b.rect(f, cx0 + 10 + k * 20, cy0 + 114, 16, 16, c, 5)
+        icon_tint = "tinted" in bun[3]
+        if icon_tint: tinted_icon(b, f, th, cx0 + cw - 22, cy0 + 112, 20, "A")
+        else:
+            b.rect(f, cx0 + cw - 32, cy0 + 112, 20, 20, th["accent"], 6); b.text(f, "A", cx0 + cw - 32, cy0 + 115, SUBF, 11, th["bg"], w=20, align="center")
+        tt(b, f, bun[0], cx0 + 10, cy0 + 136, cw - 20, SUBF, 13, th["text"])
+        tt(b, f, bun[3], cx0 + 10, cy0 + 155, cw - 20, BODY, 9.5, th["dim"])
+    b.rect(f, 24, H - 76, W - 48, 40, t["muted"], 20)
+    b.text(f, "Import Omarchy theme folder…", 24, H - 65, BODY, 12.5, t["text"], w=W - 48, align="center")
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    theme_tag(b, f, t, "picker · bundles")
+
+
+def tb_workspace(b, x, y, bun, ws, icon_style):
+    th = bundle_theme(bun)
+    if bun[1]:
+        f = wallpaper(b, bun[1], x, y)
+    else:
+        f = b.frame(f"ws {ws} · {bun[0]}", x, y, W, H, th["bg"], clip=True); wp_omarchy(b, f, th)
+    wordmark(b, f, th, 24, 70)
+    ws_chips(b, f, th, 200, WS.index(ws))
+    bundle_home(b, f, th, WS_APPS[ws], icon_style)
+    dock_n(b, f, th, 5, style=icon_style); pill(b, f, th, SEARCH_Y4)
+    gbar(b, f, th); theme_tag(b, f, th, f"ws {ws} · {bun[0]}")
+
+
+def tb_swipe(b, x, y):
+    tA = THEMES["Chevron"]; tB = OMARCHY["Tokyo Night"]
+    f = b.frame("Switch between themed workspaces", x, y, W, H, tB["bg"], clip=True)
+    split = 230
+    left = b.frame("ws Home (Chevron)", 0, 0, split, H, tA["bg"], parent=f, clip=True)
+    sub = b.frame("wp", -(W - split) * 0.6, 0, W, H, tA["bg"], parent=left, clip=True); wp_chevron(b, sub)
+    right = b.frame("ws Work (Tokyo Night)", split, 0, W - split, H, tB["bg"], parent=f, clip=True)
+    wp_omarchy(b, right, tB, W, H)
+    for i, a in enumerate(WS_APPS["Home"][:8]):
+        cx = 12 + CELL_W * (i % 4 + 0.5) - (W - split); tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
+        if cx + ICON / 2 < split:
+            b.rect(f, cx - ICON / 2, tp, ICON, ICON, app_fill(tA, a), ICON * 0.3, shadow=(tA["text"], 2, 2))
+            b.text(f, a[0], cx - ICON / 2, tp + ICON * 0.2, SUBF, ICON * 0.46, tA["text"] if app_fill(tA, a) == tA["muted"] else tA["bg"], w=ICON, align="center")
+    for i, a in enumerate(WS_APPS["Work"][:8]):
+        cx = 12 + CELL_W * (i % 4 + 0.5) + split; tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
+        if cx - ICON / 2 < W: tinted_icon(b, f, tB, cx, tp, ICON, a)
+    b.rect(f, split - 1, 0, 2, H, tB["text"], opacity=0.25)
+    # shared chrome cross-fades: draw it in the incoming theme at ~60 %
+    ws_chips(b, f, tB, 200, 0, offset=40)
+    dock_n(b, f, tB, 5, style="tinted"); pill(b, f, tB, SEARCH_Y4)
+    hint(b, f, tB, W / 2, 250, "Switch animation: wallpaper slides with its page · chrome cross-fades")
+    b.ell(f, 108, 214, 30, "none", stroke=tB["accent"], sw=2)
+    gbar(b, f, tB); theme_tag(b, f, tB, "switch Home → Work")
+
+
+def tb_edit(b, x, y):
+    t = THEMES["Chevron"]; f = wallpaper(b, "Chevron", x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.6)
+    b.text(f, "Edit workspaces", 24, 64, SUBF, 20, t["text"])
+    b.text(f, "Each workspace can use its own theme", 24, 94, BODY, 11.5, t["dim"])
+    rows = [("Work", BUNDLES[2]), ("Home", BUNDLES[0]), ("Play", BUNDLES[3])]
+    for i, (w, bun) in enumerate(rows):
+        y0 = 130 + i * 150
+        b.rect(f, 16, y0, W - 32, 136, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 3, 3))
+        bundle_thumb(b, f, 28, y0 + 12, 80, 112, bun)
+        b.text(f, w, 124, y0 + 16, SUBF, 18, t["text"])
+        if w == "Home": b.text(f, "default", 124 + len(w) * 11 + 10, y0 + 21, BODY, 11, t["accent"])
+        b.rect(f, 124, y0 + 50, W - 32 - 124, 34, t["muted"], 17)
+        th = bundle_theme(bun)
+        for k, c in enumerate((th["bg"], th["accent"], th["accent2"])): b.rect(f, 134 + k * 16, y0 + 59, 12, 16, c, 4)
+        tt(b, f, bun[0] + "  ▾", 190, y0 + 58, W - 32 - 190 - 10, SUBF, 14, t["text"])
+        b.text(f, "Same as default" if False else ("Icons: tinted" if "tinted" in bun[3] else "Icons: original"), 124, y0 + 100, BODY, 11, t["dim"])
+    note(b, f, t, 16, 600, W - 32, "Theme ▾ offers 'Same as default' plus every bundle. The default workspace's theme is the one optionally pushed to the system wallpaper.", 3)
+    gbar(b, f, t); theme_tag(b, f, t, "edit · per-workspace theme")
+
+
+def tb_spec(b, x, y):
+    f = b.frame("Theme bundles spec", x, y, 412, 892, P["paper"])
+    b.text(f, "Themes = colours + wallpaper + icons", 24, 26, SUBF, 20, P["navy"], w=364)
+    rules = [
+        ("Bundle", "Like an Omarchy theme dir: colors.toml + backgrounds/ (one or more images) + an icon style (original · tinted from adaptive layers · icon pack). Bundled: Retro Stripe set, Outrun, the Omarchy themes; user bundles in the themes dir."),
+        ("Wallpaper (auto)", "The existing default: no image, colours derived from the system wallpaper (Monet → tang-palette)."),
+        ("Who draws it", "Tang draws a bundle's wallpaper itself, behind its own surface; the system wallpaper is untouched, so switching is instant and other apps' Material You colours don't churn."),
+        ("System wallpaper", "Optional: 'Also set as system wallpaper' applies the default workspace's background through WallpaperManager (home and/or lock), once, on demand. Never on workspace switches."),
+        ("Per workspace", "Each workspace picks a bundle or 'Same as default'. Switching (via the workspace bar): during the slide each page's wallpaper moves with it; shared chrome (chips, dock, search) cross-fades between the two themes during the slide."),
+        ("Icons", "Icon style is part of the bundle: tinted = monochrome adaptive layer on a surface tile with an accent glyph; original = the app icon; icon pack = mapped by package."),
+        ("Import", "Import an Omarchy theme folder via SAF: colors.toml validated / WCAG-adjusted, backgrounds copied, icon style defaults to tinted."),
+        ("Cycle", ">theme next / long-press the Wallpaper card cycles a bundle's backgrounds (Omarchy's background cycling)."),
+    ]
+    yy = 74
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
+        yy += 15 + 16 * (1 + len(d) // 50) + 14
+
+# ================= Phase 6: At a Glance + icon theming =================
+def g_cal(b, f, x, y, c, k=1.0):
+    b.rect(f, x + 3 * k, y + 5 * k, 18 * k, 16 * k, "none", 3 * k, stroke=c, sw=1.6)
+    b.path(f, [(x + 3 * k, y + 10 * k), (x + 21 * k, y + 10 * k)], c, 1.6)
+    b.path(f, [(x + 8 * k, y + 3 * k), (x + 8 * k, y + 7 * k)], c, 1.6); b.path(f, [(x + 16 * k, y + 3 * k), (x + 16 * k, y + 7 * k)], c, 1.6)
+
+
+def g_bat(b, f, x, y, c, k=1.0, lvl=0.98):
+    b.rect(f, x + 2 * k, y + 7 * k, 18 * k, 10 * k, "none", 2.5 * k, stroke=c, sw=1.6)
+    b.rect(f, x + 20 * k, y + 10 * k, 2.5 * k, 4 * k, c, 1)
+    b.rect(f, x + 4 * k, y + 9 * k, 14 * k * lvl, 6 * k, c, 1.5)
+
+
+def g_alarm(b, f, x, y, c, k=1.0):
+    b.ell(f, x + 12 * k, y + 13 * k, 7.5 * k, "none", stroke=c, sw=1.6)
+    b.path(f, [(x + 12 * k, y + 9 * k), (x + 12 * k, y + 13 * k), (x + 15 * k, y + 15 * k)], c, 1.6)
+    b.path(f, [(x + 4 * k, y + 6 * k), (x + 7 * k, y + 3.5 * k)], c, 1.6); b.path(f, [(x + 20 * k, y + 6 * k), (x + 17 * k, y + 3.5 * k)], c, 1.6)
+
+
+def g_cloud(b, f, x, y, c, k=1.0):
+    b.path(f, [(x + 6 * k, y + 18 * k), (x + 3 * k, y + 15 * k), (x + 4 * k, y + 11 * k), (x + 8 * k, y + 10 * k), (x + 10 * k, y + 6 * k),
+               (x + 15 * k, y + 5.5 * k), (x + 18 * k, y + 9 * k), (x + 21 * k, y + 12 * k), (x + 20 * k, y + 17 * k), (x + 17 * k, y + 18 * k)], c, 1.6, closed=True)
+    for dx in (8, 12, 16): b.path(f, [(x + dx * k, y + 20 * k), (x + (dx - 1) * k, y + 23 * k)], c, 1.4)
+
+
+def stext(b, f, t, s_, x, y, font, size, col=None, w=None):
+    """Text with a blur-free offset shadow so it reads on any wallpaper (Tang's take on Pixel's glance shadow)."""
+    col = col or t["text"]; sh = t["bg"]
+    if w: tt(b, f, s_, x + 2, y + 2, w, font, size, sh); return tt(b, f, s_, x, y, w, font, size, col)
+    b.text(f, s_, x + 2, y + 2, font, size, sh); return b.text(f, s_, x, y, font, size, col)
+
+
+def glance(b, f, t, y, items, x0=24, w=None, sel=None, headline=None, weather=None):
+    """Pixel-style At a Glance: plain text on the wallpaper, no chips.
+    Line 1 (headline): date, or a contextual item (upcoming event); weather inline after it.
+    Line 2: one quieter line of the remaining items (glyph + text), ellipsized."""
+    w = w or W - 48
+    head = headline or items[0][1]
+    hw = min(len(head) * 12.6, w - (96 if weather else 0))
+    if sel == 0: b.rect(f, x0 - 8, y - 6, hw + 16 + (96 if weather else 0), 40, "none", 12, stroke=t["accent"], sw=2)
+    stext(b, f, t, head, x0, y, SUBF, 22, w=hw + 4)
+    if weather:
+        wx = x0 + hw + 14
+        b.path(f, [(wx - 8, y + 6), (wx - 8, y + 24)], t["text"], 1.5, opacity=0.5)
+        g_cloud(b, f, wx, y + 2, t["text"], k=0.95)
+        stext(b, f, t, weather, wx + 28, y, SUBF, 22)
+    rest = items if headline else items[1:]
+    cx, cy = x0, y + 40
+    for g, text_, maxw in rest:
+        tw = min(len(text_) * 7.9, maxw or 999)
+        if cx + tw + 24 > x0 + w and cx > x0: break     # one line only, like Pixel
+        g(b, f, cx, cy - 3, t["text"], k=0.75)
+        stext(b, f, t, text_, cx + 22, cy, BODY, 13.5, w=tw + 2)
+        cx += tw + 22 + 18
+    return cy + 22
+
+
+GL_FULL = [(g_cal, "Fri, Nov 23", None), (g_alarm, "07:00", None), (g_bat, "98 %", None)]
+
+
+def p6_home(b, name, x, y, items=GL_FULL, tag="glance", weather=False, headline=None):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    glance(b, f, t, 196, items, weather=("14°" if weather else None), headline=headline)
+    bundle_home(b, f, t, HOME8, "letter")
+    dock_n(b, f, t, 5); pill(b, f, t, SEARCH_Y4)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · {tag}")
+    return t, f
+
+
+def p6_overflow(b, x, y):
+    t, f = p6_home(b, "Topo", x, y, items=[(g_cal, "13:00 – 14:30 · Room 4B, platform floor", 300)],
+                   headline="Quarterly planning review with the design and platform teams", tag="glance · overflow", weather=True)
+    hint(b, f, t, W / 2, 290, "Headline and line 2: one line each, ellipsis")
+
+
+def p6_event(b, x, y):
+    t, f = p6_home(b, "Chevron", x, y, items=[(g_cal, "13:00 – 13:30 · Room 3", None)], headline="Standup in 25 min", tag="glance · upcoming event", weather=True)
+    hint(b, f, t, W / 2, 290, "Event within 1 h becomes the headline")
+
+
+def p6_charging(b, x, y):
+    t, f = p6_home(b, "Topo", x, y, items=[(g_cal, "Fri, Nov 23", None), (g_bat, "Charging · 64 % · full by 15:10", None)], tag="glance · charging")
+    hint(b, f, t, W / 2, 290, "Battery shows only when low or charging")
+
+
+def p6_empty(b, x, y):
+    t, f = p6_home(b, "Chevron", x, y, items=[(g_cal, "Fri, Nov 23", None)], tag="glance · quiet")
+    hint(b, f, t, W / 2, 290, "Nothing to say → just the date (+ weather if on)")
+
+
+def p6_taps(b, x, y):
+    t, f = p6_home(b, "Chevron", x, y, tag="glance · taps", weather=True)
+    rows = [("date", "Calendar app (today)"), ("event", "Opens the event"), ("battery", "Battery settings"), ("alarm", "Clock app (alarms)"), ("weather", "Weather details sheet")]
+    b.rect(f, 24, 300, W - 48, 22 + len(rows) * 26, t["surface"], 16, stroke=t["text"], shadow=(t["accent"], 3, 3))
+    for i, (a, d) in enumerate(rows):
+        b.text(f, a, 40, 312 + i * 26, SUBF, 13, t["accent"]); b.text(f, "→ " + d, 120, 313 + i * 26, BODY, 12, t["text"])
+
+
+def p6_longpress(b, x, y):
+    t = THEMES["Topo"]; f = wallpaper(b, "Topo", x, y)
+    wordmark(b, f, t, 24, 70)
+    bottom = glance(b, f, t, 196, GL_FULL, weather="14°")
+    bundle_home(b, f, t, HOME8, "letter"); dock_n(b, f, t, 5); pill(b, f, t, SEARCH_Y4)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55, name="scrim")
+    glance(b, f, t, 196, GL_FULL, weather="14°")
+    b.rect(f, 14, 186, W - 28, bottom - 186 + 10, "none", 16, stroke=t["accent"], sw=2)
+    PX, PW = 24, 230; PY = bottom + 18
+    rows = [("Glance settings", g_cal), ("Weather…", g_cloud), ("Remove glance", None)]
+    PH = 8 + 22 + len(rows) * 36 + 8
+    b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    b.path(f, [(PX + 28, PY + 2), (PX + 36, PY - 7), (PX + 44, PY + 2)], t["text"], 2, fill=t["surface"])
+    tt(b, f, "AT A GLANCE", PX + 14, PY + 10, PW - 28, BODY, 10, t["dim"])
+    for i, (lab, g) in enumerate(rows):
+        yy = PY + 30 + i * 36
+        if g: g(b, f, PX + 14, yy + 7, t["text"], k=0.85)
+        else: ICONS["trash"](b, f, PX + 12, yy + 6, t["text"])
+        tt(b, f, lab, PX + 44, yy + 9, PW - 58, SUBF, 15, t["accent"] if lab.startswith("Remove") else t["text"])
+    haptic(b, f, t, 16, PY + PH + 16, "LONG_PRESS")
+    gbar(b, f, t); theme_tag(b, f, t, "Topo · long-press glance")
+
+
+def p6_edit_menu(b, x, y):
+    t = THEMES["Chevron"]; f = wallpaper(b, "Chevron", x, y)
+    wordmark(b, f, t, 24, 70)
+    bundle_home(b, f, t, HOME8, "letter"); dock_n(b, f, t, 5); pill(b, f, t, SEARCH_Y4)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5)
+    b.ell(f, 300, 300, 20, t["text"], opacity=0.25)
+    PX, PW, PY = 120, 260, 330
+    rows = ["Add: At a Glance", "Add: Tang wordmark", "Wallpaper & theme", "Edit workspaces", "Home settings"]
+    PH = 8 + 22 + len(rows) * 36 + 8
+    b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    tt(b, f, "HOME", PX + 14, PY + 10, PW - 28, BODY, 10, t["dim"])
+    for i, lab in enumerate(rows):
+        yy = PY + 30 + i * 36
+        if lab.startswith("Add"): b.text(f, "+", PX + 16, yy + 6, SUBF, 18, t["accent"])
+        tt(b, f, lab, PX + 44, yy + 9, PW - 58, SUBF, 15, t["text"])
+    hint(b, f, t, W / 2, 250, "Long-press empty home space")
+    gbar(b, f, t); theme_tag(b, f, t, "Chevron · home edit menu")
+
+
+def p6_weather_optin(b, x, y):
+    t = THEMES["Topo"]; f = wallpaper(b, "Topo", x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5)
+    b.rect(f, 16, 150, W - 32, 520, t["surface"], 24, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    g_cloud(b, f, 36, 172, t["accent"], k=1.3)
+    b.text(f, "Weather in the glance", 76, 176, SUBF, 19, t["text"])
+    b.text(f, "Off by default. No GPS, no account, no tracking.", 36, 222, BODY, 11.5, t["dim"], w=W - 72)
+    rows = [("Location", "Berlin  ▾", "Typed city, stored on device. Only its coordinates are sent."),
+            ("Provider", "Open-Meteo  ▾", "Keyless open API. Request: lat, lon, units. No identifiers."),
+            ("Refresh", "Every 2 h, unmetered  ▾", "WorkManager: charging or unmetered only; never wakes the device."),
+            ("Units", "°C  ▾", "")]
+    yy = 262
+    for lab, val, sub in rows:
+        b.text(f, lab, 36, yy, SUBF, 15, t["text"])
+        b.rect(f, W - 36 - 170, yy - 6, 170, 32, t["muted"], 16); tt(b, f, val, W - 36 - 160, yy + 1, 150, BODY, 12.5, t["text"])
+        if sub: b.text(f, sub, 36, yy + 32, BODY, 10.5, t["dim"], w=W - 72)
+        yy += 76 if sub else 52
+    b.rect(f, 36, 610, (W - 84) / 2, 40, t["muted"], 20); b.text(f, "Not now", 36, 621, SUBF, 14, t["text"], w=(W - 84) / 2, align="center")
+    b.rect(f, 48 + (W - 84) / 2, 610, (W - 84) / 2, 40, t["accent"], 20); b.text(f, "Turn on", 48 + (W - 84) / 2, 621, SUBF, 14, t["bg"], w=(W - 84) / 2, align="center")
+    gbar(b, f, t); theme_tag(b, f, t, "Topo · weather opt-in")
+
+
+def p6_icon_style(b, x, y, style, name="Topo"):
+    t = THEMES[name] if name in THEMES else OMARCHY[name]
+    if name in THEMES: f = wallpaper(b, name, x, y)
+    else:
+        f = b.frame(f"icons {style}", x, y, W, H, t["bg"], clip=True); wp_omarchy(b, f, t)
+    wordmark(b, f, t, 24, 70); glance(b, f, t, 196, GL_FULL, weather="14°")
+    if style == "pack":
+        for i, a in enumerate(HOME8):
+            cx = 12 + CELL_W * (i % 4 + 0.5); tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
+            if i in (6,):  # not covered by the pack → tinted fallback
+                tinted_icon(b, f, t, cx, tp, ICON, a); b.rect(f, cx + ICON / 2 - 10, tp - 4, 14, 14, t["hl"], 7)
+            else:
+                b.ell(f, cx, tp + ICON / 2, ICON / 2, t["text"], shadow=(t["accent"], 2, 2))
+                b.path(f, [(cx - 12, tp + ICON / 2 + 6), (cx, tp + ICON / 2 - 10), (cx + 12, tp + ICON / 2 + 6)], t["bg"], 2.2)
+            label_chip(b, f, t, cx, tp + ICON + 6, a)
+        dock_n(b, f, t, 5, style="tinted")
+        hint(b, f, t, W / 2, 300, "Pack: Arcticons · dot = not covered, tinted")
+    else:
+        bundle_home(b, f, t, HOME8, "tinted" if style == "tinted" else "letter")
+        dock_n(b, f, t, 5, style="tinted" if style == "tinted" else "letter")
+        hint(b, f, t, W / 2, 300, {"tinted": "Tinted: monochrome adaptive layer, theme accent", "original": "Original app icons"}[style])
+    pill(b, f, t, SEARCH_Y4)
+    gbar(b, f, t); theme_tag(b, f, t, f"icons · {style}")
+
+
+def p6_pack_picker(b, x, y):
+    t = OMARCHY["Tokyo Night"]
+    f = b.frame("Icon style picker", x, y, W, H, t["bg"], clip=True); wp_omarchy(b, f, t)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.45)
+    top = 240
+    b.rect(f, 0, top, W, H - top + 30, t["surface"], 28, stroke=t["text"], sw=2)
+    b.rect(f, W / 2 - 18, top + 8, 36, 4, t["dim"], 2)
+    b.text(f, "Icons", 24, top + 22, SUBF, 20, t["text"])
+    rows = [("Original", "App icons as shipped", None, False), ("Tinted", "Monochrome layer in the theme accent · 92 % have one", None, True),
+            ("Arcticons", "Icon pack · covers 41 / 48 apps", 85, False), ("Lawnicons", "Icon pack · covers 37 / 48 apps", 77, False)]
+    yy = top + 66
+    for nm, d, cov, sel in rows:
+        b.rect(f, 16, yy, W - 32, 74, t["bg"] if not sel else t["muted"], 18, stroke=t["accent"] if sel else t["muted"], sw=2 if sel else 1)
+        for k in range(3):
+            cx = 44 + k * 34
+            if nm == "Tinted": tinted_icon(b, f, t, cx, yy + 22, 28, "SMV"[k])
+            elif nm == "Original": b.rect(f, cx - 14, yy + 22, 28, 28, [t["accent"], t["accent2"], t["hl"]][k], 8)
+            else: b.ell(f, cx, yy + 36, 14, t["text"])
+        b.text(f, nm, 150, yy + 14, SUBF, 15, t["text"])
+        tt(b, f, d, 150, yy + 36, W - 32 - 150 - 16, BODY, 10.5, t["dim"])
+        if cov: b.rect(f, 150, yy + 56, (W - 200) * cov / 100, 4, t["accent"], 2); b.rect(f, 150 + (W - 200) * cov / 100, yy + 56, (W - 200) * (100 - cov) / 100, 4, t["muted"], 2)
+        yy += 84
+    b.text(f, "Packs = installed apps exposing an ADW/Nova appfilter. Missing icons fall back to Tinted.", 24, yy + 6, BODY, 10.5, t["dim"], w=W - 48)
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    theme_tag(b, f, t, "icon style picker")
+
+
+def p6_spec(b, x, y):
+    f = b.frame("Phase 6 spec", x, y, 412, 892, P["paper"])
+    b.text(f, "Phase 6 — At a Glance + icons", 24, 26, SUBF, 21, P["navy"], w=364)
+    rules = [
+        ("Glance", "Modelled on Google's At a Glance: plain text on the wallpaper (no chips, no card), left-aligned under the wordmark. Just text and a few icons; only a thin text shadow in bg for legibility, no background or gradient. Line 1 = headline: the date, or an upcoming event (within 1 h: 'Standup in 25 min'); weather inline after a divider. Line 2 = one quiet line: event time/place, next alarm (within 12 h), battery only when low or charging. Each line ellipsizes; nothing wraps."),
+        ("Taps", "Date → calendar app (today); event → that event (CalendarContract URI); battery → battery settings; alarm → clock app; weather → details sheet."),
+        ("Remove / add", "Long-press the glance → Glance settings · Weather… · Remove glance. Re-add from the home edit menu (long-press empty home). `glance = false` in config hides it."),
+        ("Updates (no wake-ups)", "Only while home is visible: ACTION_TIME_TICK for the clock; CalendarProvider ContentObserver (READ_CALENDAR, asked on first enable); AlarmManager.getNextAlarmClock() + NEXT_ALARM_CLOCK_CHANGED; battery from the sticky ACTION_BATTERY_CHANGED on resume and its broadcast while visible. Nothing runs when the screen is off."),
+        ("Weather", "Opt-in sheet: typed city (no GPS), Open-Meteo (keyless), WorkManager every 2 h on charging/unmetered only, cached; the glance shows the cached value and its age when stale."),
+        ("Icons", "Icon style per theme bundle: Original; Tinted = adaptive icon's monochrome layer (API 33) on a surface tile in accent, letter glyph fallback; Icon pack = ADW/Nova appfilter, uncovered apps fall back to Tinted (marked)."),
+        ("Exit", "Battery stats show no Tang wake-ups or background work from the glance over a day; weather work only on charging/unmetered."),
+    ]
+    yy = 72
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
+        yy += 15 + 16 * (1 + len(d) // 50) + 14
+
+# ================= Phase 7: Feed (−1 page, Pixel Discover-style) =================
+ARTICLES = [
+    ("Ars Technica", "2 h", "The quiet return of the RSS reader", "Tech", True, True),
+    ("LWN.net", "4 h", "A deep look at the new Rust-based Android graphics stack", "Tech", True, False),
+    ("The Verge", "5 h", "Why every phone maker is rethinking the home screen this year", "Tech", False, True),
+    ("Kottke", "6 h", "Seventy years of supermarket typography", "Design", False, False),
+    ("NASA Breaking News", "8 h", "Europa Clipper completes its second gravity assist", "Science", True, True),
+    ("Low-tech Magazine", "1 d", "How to build a solar-powered website", "Design", False, False),
+]
+
+
+def thumb(b, f, t, x, y, w, h, seed):
+    """Placeholder article image: geometric blocks in the theme palette."""
+    rnd = random.Random(seed)
+    cols = [t["accent"], t["accent2"], t["muted"], t["hl"], t["dim"]]
+    fr = b.frame("image", x, y, w, h, cols[seed % 5], parent=f, clip=True)
+    for k in range(5):
+        cx, cy, r = rnd.random() * w, rnd.random() * h, (0.25 + rnd.random() * 0.5) * h
+        b.ell(fr, cx, cy, r, cols[(seed + k + 1) % 5])
+    b.rect(fr, 0, h * 0.62, w, h * 0.12, t["bg"], opacity=0.25)
+    return fr
+
+
+def feed_header(b, f, t, y=48, sel=0, tags=("All", "Tech", "News", "Design", "Science")):
+    stext(b, f, t, "Feed", 24, y, DISP, 34)
+    b.text(f, "updated 4 min ago", 26, y + 50, BODY, 11, t["dim"])
+    # refresh + manage glyphs (top right)
+    sx_ = W - 100   # sort / algorithm button
+    b.ell(f, sx_, y + 22, 16, t["surface"], stroke=t["text"], sw=1.5)
+    for k_, wl in enumerate((14, 10, 6)): b.path(f, [(sx_ - 7, y + 16 + k_ * 6), (sx_ - 7 + wl, y + 16 + k_ * 6)], t["text"], 1.8)
+    rx = W - 64
+    b.ell(f, rx, y + 22, 16, t["surface"], stroke=t["text"], sw=1.5)
+    b.path(f, [(rx + 7, y + 16), (rx + 6, y + 27), (rx - 4, y + 30), (rx - 8, y + 22), (rx - 4, y + 14), (rx + 4, y + 13)], t["text"], 1.8)
+    b.path(f, [(rx + 2, y + 10), (rx + 5, y + 13), (rx + 1, y + 16)], t["text"], 1.8)
+    mx = W - 28
+    b.ell(f, mx, y + 22, 16, t["surface"], stroke=t["text"], sw=1.5)
+    b.path(f, [(mx, y + 14), (mx, y + 30)], t["text"], 2); b.path(f, [(mx - 8, y + 22), (mx + 8, y + 22)], t["text"], 2)
+    cx = 24
+    for i, tg in enumerate(tags):
+        w = len(tg) * 8.2 + 26
+        b.rect(f, cx, y + 74, w, 30, t["text"] if i == sel else t["surface"], 15, stroke=t["text"], sw=1.5)
+        b.text(f, tg, cx, y + 81, BODY, 12.5, t["bg"] if i == sel else t["text"], w=w, align="center")
+        cx += w + 8
+    return y + 118
+
+
+def hero_card(b, f, t, x, y, w, art, seed):
+    src, age, title, tag, unread, img = art
+    h = 286
+    b.rect(f, x, y, w, h, t["surface"], 22, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    thumb(b, f, t, x + 2, y + 2, w - 4, 168, seed)
+    b.rect(f, x + 2, y + 168, w - 4, 2, t["text"], opacity=0.3)
+    if unread: b.ell(f, x + 20, y + 192, 4.5, t["accent"])
+    b.text(f, src + " · " + age, x + 32, y + 184, BODY, 11.5, t["dim"])
+    b.text(f, title, x + 18, y + 206, SUBF, 19, t["text"], w=w - 36)
+    for k in range(3): b.ell(f, x + w - 24, y + 186 + k * 5, 1.5, t["dim"])
+    return y + h
+
+
+def compact_card(b, f, t, x, y, w, art, seed, pressed=False):
+    src, age, title, tag, unread, img = art
+    h = 96
+    b.rect(f, x, y, w, h, t["muted"] if pressed else t["surface"], 18, stroke=t["text"], shadow=(t["accent"], 3, 3))
+    tw = w - 36 - (88 if img else 0)
+    if unread: b.ell(f, x + 20, y + 22, 4, t["accent"])
+    tt(b, f, src + " · " + age, x + 32, y + 15, tw - 14, BODY, 11, t["dim"])
+    col = t["text"] if unread else t["dim"]
+    b.text(f, title, x + 18, y + 36, SUBF, 15, col, w=tw)
+    if img: thumb(b, f, t, x + w - 90, y + 12, 76, 72, seed)
+    for k in range(3): b.ell(f, x + w - (100 if img else 22), y + 18 + k * 5, 1.4, t["dim"])
+    return y + h
+
+
+def feed_page(b, f, t, sel=0, pressed=None, dim_from=None):
+    y = feed_header(b, f, t, sel=sel)
+    clip = b.frame("feed (scrolls)", 0, y, W, H - 24 - y, "#00000000", parent=f, clip=True)
+    yy = 8
+    yy = hero_card(b, clip, t, 16, yy, W - 32, ARTICLES[0], 3) + 14
+    for i, a in enumerate(ARTICLES[1:]):
+        yy = compact_card(b, clip, t, 16, yy, W - 32, a, i + 7, pressed=(pressed == i + 1)) + 12
+    return y
+
+
+def feed_frame(b, name, x, y, tag, draw_tag=False, **kw):
+    t = THEMES[name] if name in THEMES else OMARCHY[name]
+    f = b.frame(f"Feed · {tag}", x, y, W, H, t["bg"], clip=True)
+    feed_page(b, f, t, **kw)
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    if draw_tag: theme_tag(b, f, t, f"feed · {tag}")
+    return t, f
+
+
+def p7_swipe(b, x, y):
+    t = THEMES["Chevron"]
+    f = b.frame("Feed · swipe in", x, y, W, H, t["bg"], clip=True)
+    split = 250
+    home = b.frame("home sliding right", split, 0, W, H, t["bg"], parent=f, clip=True)
+    sub = b.frame("wp", 0, 0, W, H, t["bg"], parent=home, clip=True); wp_chevron(b, sub)
+    wordmark(b, home, t, 24, 70); glance(b, home, t, 196, GL_FULL)
+    feedf = b.frame("feed sliding in", split - W, 0, W, H, t["bg"], parent=f, clip=True)
+    feed_page(b, feedf, t)
+    b.rect(f, split - 2, 0, 3, H, t["text"], opacity=0.35)
+    b.ell(f, split + 60, 470, 22, t["text"], opacity=0.25)
+    b.path(f, [(split + 30, 470), (split + 120, 470)], t["accent"], 3)
+    b.path(f, [(split + 108, 462), (split + 120, 470), (split + 108, 478)], t["accent"], 3)
+    hint(b, f, t, W / 2, 620, "Right swipe on empty home or the glance")
+    theme_tag(b, f, t, "swipe to −1 feed")
+
+
+def p7_longpress(b, x, y):
+    t, f = feed_frame(b, "Topo", x, y, "long-press item", draw_tag=True, pressed=2)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5, name="scrim")
+    # re-draw the pressed card above the scrim
+    ay = 48 + 118 + 8 + 286 + 14 + 96 + 12
+    compact_card(b, f, t, 16, ay, W - 32, ARTICLES[2], 8, pressed=True)
+    PX, PW = 40, 232; rows = [("open", "Mark unread"), ("open", "Open in browser"), ("open", "Share"), ("hide", "Mute feed")]
+    PH = 8 + 22 + len(rows) * 36 + 8; PY = ay - 10 - PH
+    b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    b.path(f, [(PX + 28, PY + PH - 2), (PX + 36, PY + PH + 7), (PX + 44, PY + PH - 2)], t["text"], 2, fill=t["surface"])
+    tt(b, f, "THE VERGE", PX + 14, PY + 10, PW - 28, BODY, 10, t["dim"])
+    for i, (ic, lab) in enumerate(rows):
+        yy = PY + 30 + i * 36
+        ICONS[ic](b, f, PX + 12, yy + 6, t["text"])
+        tt(b, f, lab, PX + 44, yy + 9, PW - 58, SUBF, 15, t["text"])
+    haptic(b, f, t, 16, ay + 110, "LONG_PRESS")
+
+
+def p7_reader(b, x, y):
+    t = THEMES["Chevron"]
+    f = b.frame("Feed · reader", x, y, W, H, t["bg"], clip=True)
+    b.path(f, [(30, 62), (20, 72), (30, 82)], t["text"], 2.2)
+    b.text(f, "Ars Technica", 46, 62, BODY, 12.5, t["dim"])
+    b.rect(f, W - 136, 56, 116, 30, t["surface"], 15, stroke=t["text"], sw=1.5)
+    b.text(f, "Open in Vanadium", W - 136, 63, BODY, 10.5, t["text"], w=116, align="center")
+    thumb(b, f, t, 20, 104, W - 40, 190, 3)
+    b.text(f, "The quiet return of the RSS reader", 22, 312, SUBF, 26, t["text"], w=W - 44)
+    b.text(f, "Ars Technica · 2 h · 6 min read", 22, 386, BODY, 11.5, t["dim"])
+    para = "Readability-extracted text in DM Mono, themed with the workspace's colours. No remote scripts run; images load lazily and can be turned off per feed. Links open in Vanadium. Nothing is prefetched."
+    for k in range(3):
+        b.text(f, para, 22, 420 + k * 120, BODY, 13.5, t["text"], w=W - 44)
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    theme_tag(b, f, t, "feed · reader view")
+
+
+def sheet(b, f, t, top, title, sub=None):
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5)
+    b.rect(f, 0, top, W, H - top + 30, t["surface"], 28, stroke=t["text"], sw=2)
+    b.rect(f, W / 2 - 18, top + 8, 36, 4, t["dim"], 2)
+    b.text(f, title, 24, top + 24, SUBF, 20, t["text"])
+    if sub: b.text(f, sub, 24, top + 54, BODY, 11, t["dim"], w=W - 48)
+
+
+def field(b, f, t, x, y, w, text_, placeholder=False):
+    b.rect(f, x, y, w, 48, t["text"], 24, shadow=(t["accent"], 3, 3))
+    tt(b, f, text_ + ("" if placeholder else "▏"), x + 18, y + 14, w - 36, BODY, 14, t["dim"] if placeholder else t["bg"])
+
+
+def btn(b, f, t, x, y, w, label, primary=True):
+    b.rect(f, x, y, w, 42, t["accent"] if primary else t["muted"], 21)
+    b.text(f, label, x, y + 11, SUBF, 14, t["bg"] if primary else t["text"], w=w, align="center")
+
+
+def p7_add_menu(b, x, y):
+    t, f = feed_frame(b, "Chevron", x, y, "add")
+    sheet(b, f, t, 430, "Add to your feed")
+    rows = [("Add a feed by URL", "Paste a site or feed address; Tang finds the feed"),
+            ("Browse curated lists", "Community lists on GitHub, opened only when you ask"),
+            ("Add a list from Git", "Any GitHub / GitLab / Codeberg repo or OPML URL"),
+            ("Import OPML file", "From another reader")]
+    yy = 486
+    for i, (a, d) in enumerate(rows):
+        b.rect(f, 16, yy, W - 32, 72, t["bg"], 18, stroke=t["text"], sw=1.5)
+        b.text(f, "+" if i == 0 else ("↗" if i == 1 else ("⑂" if i == 2 else "↥")), 30, yy + 18, SUBF, 22, t["accent"])
+        b.text(f, a, 66, yy + 14, SUBF, 15, t["text"]); tt(b, f, d, 66, yy + 38, W - 32 - 66 - 12, BODY, 11, t["dim"])
+        yy += 82
+    theme_tag(b, f, t, "feed · add menu")
+
+
+def p7_add_url(b, x, y):
+    t, f = feed_frame(b, "Topo", x, y, "add by URL")
+    sheet(b, f, t, 200, "Add a feed by URL", "Site or feed address. HTTPS only.")
+    field(b, f, t, 16, 276, W - 32, "lwn.net")
+    b.text(f, "FOUND ON THIS SITE", 24, 346, BODY, 10, t["dim"], ls=2)
+    found = [("LWN.net headlines", "lwn.net/headlines/rss · Atom", True), ("LWN.net features only", "lwn.net/headlines/Features · RSS", False)]
+    yy = 366
+    for nm, url, on in found:
+        b.rect(f, 16, yy, W - 32, 64, t["bg"], 16, stroke=t["accent"] if on else t["text"], sw=2 if on else 1.5)
+        b.ell(f, 40, yy + 32, 9, t["accent"] if on else "none", stroke=t["text"], sw=1.5)
+        b.text(f, nm, 60, yy + 12, SUBF, 15, t["text"]); tt(b, f, url, 60, yy + 36, W - 32 - 60 - 12, BODY, 11, t["dim"])
+        yy += 74
+    b.text(f, "PREVIEW", 24, yy + 6, BODY, 10, t["dim"], ls=2)
+    for k, a in enumerate(ARTICLES[1:4]):
+        tt(b, f, "· " + a[2], 24, yy + 26 + k * 24, W - 48, BODY, 12, t["text"])
+    b.text(f, "Tag", 24, yy + 112, SUBF, 15, t["text"])
+    b.rect(f, W - 24 - 140, yy + 104, 140, 32, t["muted"], 16); b.text(f, "Tech  ▾", W - 24 - 140, yy + 111, BODY, 12.5, t["text"], w=140, align="center")
+    btn(b, f, t, 16, H - 84, W - 32, "Subscribe")
+    theme_tag(b, f, t, "feed · add by URL")
+
+
+CURATED = [
+    ("plenaryapp/awesome-rss-feeds", "Country and category OPMLs", ["Tech · 34", "News · 41", "Science · 18", "Design · 12", "Gaming · 20"]),
+    ("kilimchoi/engineering-blogs", "Engineering blogs OPML", ["Companies · 400+", "Individuals · 200+"]),
+    ("yours: codeberg.org/me/feeds", "my-feeds.opml · added from Git", ["Friends · 9", "Local · 6"]),
+]
+
+
+def p7_curated(b, x, y):
+    t, f = feed_frame(b, "Chevron", x, y, "curated lists")
+    sheet(b, f, t, 120, "Browse lists", "Fetched from raw.githubusercontent.com / your Git host only while this sheet is open. Nothing else is sent.")
+    yy = 214
+    for repo, desc, cats in CURATED:
+        mine = repo.startswith("yours")
+        h = 70 + ((len(cats) + 2) // 3) * 36
+        b.rect(f, 16, yy, W - 32, h, t["bg"], 18, stroke=t["accent"] if mine else t["text"], sw=2 if mine else 1.5, shadow=(t["accent"], 3, 3))
+        tt(b, f, repo, 30, yy + 14, W - 32 - 28, SUBF, 15, t["text"]); tt(b, f, desc, 30, yy + 38, W - 32 - 28, BODY, 11, t["dim"])
+        cx, cy = 30, yy + 62
+        for c in cats:
+            w = len(c) * 7.4 + 24
+            if cx + w > W - 30: cx = 30; cy += 36
+            b.rect(f, cx, cy, w, 28, t["surface"], 14, stroke=t["text"], sw=1.2)
+            b.text(f, c, cx, cy + 6, BODY, 11.5, t["text"], w=w, align="center")
+            cx += w + 8
+        yy += h + 14
+    b.rect(f, 16, yy, W - 32, 52, "none", 18, stroke=t["text"], sw=1.5)
+    b.text(f, "+  Add a list from Git…", 16, yy + 16, SUBF, 15, t["text"], w=W - 32, align="center")
+    theme_tag(b, f, t, "feed · curated lists")
+
+
+def p7_list_detail(b, x, y):
+    t, f = feed_frame(b, "Topo", x, y, "list detail")
+    sheet(b, f, t, 120, "Tech · 34 feeds", "plenaryapp/awesome-rss-feeds · tech.opml")
+    rows = [("Ars Technica", "arstechnica.com", False, True), ("The Verge", "theverge.com", False, True), ("Hacker News: Front Page", "hnrss.org", True, False),
+            ("LWN.net", "lwn.net", False, True), ("TechCrunch", "techcrunch.com", False, False), ("Engadget", "engadget.com", False, False),
+            ("Wired", "wired.com", True, False), ("MIT Technology Review", "technologyreview.com", True, False)]
+    yy = 196
+    b.rect(f, 16, yy, W - 32, 40, t["muted"], 20); b.text(f, "Select all", 32, yy + 11, SUBF, 14, t["text"]); b.text(f, "3 selected", W - 130, yy + 12, BODY, 11.5, t["dim"])
+    yy += 52
+    clip = b.frame("list (scrolls)", 16, yy, W - 32, H - 100 - yy, "#00000000", parent=f, clip=True)
+    for i, (nm, host, sel, sub) in enumerate(rows):
+        ry = i * 56
+        b.rect(clip, 0, ry, W - 32, 48, t["bg"], 14, stroke=t["accent"] if sel else t["muted"], sw=1.5)
+        b.rect(clip, 14, ry + 14, 20, 20, t["accent"] if sel else (t["muted"] if sub else "none"), 6, stroke=t["dim"] if sub else t["text"], sw=1.5)
+        if sel or sub: b.path(clip, [(18, ry + 24), (23, ry + 29), (30, ry + 19)], t["bg"] if sel else t["dim"], 2)
+        tt(b, clip, nm, 46, ry + 8, W - 32 - 46 - 110, SUBF, 14, t["text"]); tt(b, clip, host, 46, ry + 28, W - 32 - 46 - 110, BODY, 10.5, t["dim"])
+        if sub: b.text(clip, "subscribed", W - 32 - 100, ry + 16, BODY, 10.5, t["accent"])
+    btn(b, f, t, 16, H - 84, W - 32, "Add 3 feeds · tag Tech")
+    theme_tag(b, f, t, "feed · list detail")
+
+
+def p7_add_git(b, x, y):
+    t, f = feed_frame(b, "Chevron", x, y, "add list from Git")
+    sheet(b, f, t, 200, "Add a list from Git", "GitHub, GitLab, Codeberg or any HTTPS Git host. Tang reads the repo's .opml files (or a direct OPML URL).")
+    field(b, f, t, 16, 290, W - 32, "codeberg.org/me/feeds")
+    b.text(f, "FOUND IN THIS REPO", 24, 360, BODY, 10, t["dim"], ls=2)
+    files = [("my-feeds.opml", "2 groups · 15 feeds", True), ("archive/old.opml", "1 group · 40 feeds", False)]
+    yy = 380
+    for nm, d, on in files:
+        b.rect(f, 16, yy, W - 32, 60, t["bg"], 16, stroke=t["accent"] if on else t["text"], sw=2 if on else 1.5)
+        b.rect(f, 30, yy + 20, 20, 20, t["accent"] if on else "none", 6, stroke=t["text"], sw=1.5)
+        b.text(f, nm, 62, yy + 10, SUBF, 15, t["text"]); b.text(f, d, 62, yy + 34, BODY, 11, t["dim"])
+        yy += 70
+    b.text(f, "Keep in sync", 24, yy + 12, SUBF, 15, t["text"]); toggle(b, f, t, W - 24 - 36, yy + 12, True)
+    b.text(f, "Re-reads the list when you open Browse lists (never in the background). New feeds are offered, never auto-added.", 24, yy + 42, BODY, 10.5, t["dim"], w=W - 48)
+    btn(b, f, t, 16, H - 84, W - 32, "Add list")
+    theme_tag(b, f, t, "feed · add list from Git")
+
+
+def p7_manage(b, x, y):
+    t = THEMES["Topo"]
+    f = b.frame("Feed · manage", x, y, W, H, t["bg"], clip=True)
+    b.path(f, [(30, 62), (20, 72), (30, 82)], t["text"], 2.2)
+    b.text(f, "Your feeds", 46, 58, SUBF, 22, t["text"])
+    b.text(f, "23 feeds · 3 lists", 46, 90, BODY, 11.5, t["dim"])
+    groups = [("Tech", [("Ars Technica", "2 h ago", None), ("LWN.net", "4 h ago", None), ("The Verge", "muted", "mute")]),
+              ("Design", [("Kottke", "6 h ago", None), ("Low-tech Magazine", "error: TLS · last ok 3 d", "err")]),
+              ("Science", [("NASA Breaking News", "8 h ago", None)])]
+    yy = 126
+    for g, feeds in groups:
+        b.text(f, g.upper(), 24, yy, BODY, 10, t["accent"], ls=2); yy += 18
+        for nm, st, kind in feeds:
+            b.rect(f, 16, yy, W - 32, 52, t["surface"], 14, stroke=t["accent2"] if kind == "err" else t["text"], sw=1.5)
+            tt(b, f, nm, 30, yy + 8, W - 32 - 30 - 60, SUBF, 14, t["dim"] if kind == "mute" else t["text"])
+            tt(b, f, st, 30, yy + 28, W - 32 - 30 - 60, BODY, 10.5, t["accent2"] if kind == "err" else t["dim"])
+            for k in range(3): b.ell(f, W - 40, yy + 18 + k * 5, 1.4, t["dim"])
+            yy += 60
+        yy += 8
+    b.text(f, "LISTS", 24, yy, BODY, 10, t["accent"], ls=2); yy += 18
+    for nm, d in (("plenaryapp/awesome-rss-feeds", "3 feeds from this list"), ("codeberg.org/me/feeds", "in sync · 15 feeds")):
+        b.rect(f, 16, yy, W - 32, 52, t["surface"], 14, stroke=t["text"], sw=1.5)
+        tt(b, f, nm, 30, yy + 8, W - 80, SUBF, 14, t["text"]); tt(b, f, d, 30, yy + 28, W - 80, BODY, 10.5, t["dim"])
+        yy += 60
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    theme_tag(b, f, t, "feed · manage")
+
+
+def p7_states(b, x, y):
+    t = THEMES["Chevron"]
+    f = b.frame("Feed · states", x, y, W, H, t["bg"], clip=True)
+    yy = feed_header(b, f, t)
+    for title_, sub, cta in (("No feeds yet", "Add one by URL, pick from a curated list, or add your own list from Git.", "Add feeds"),
+                             ("Offline · showing cached", "Last refreshed 2 h ago. Pull to retry when you're back online.", None),
+                             ("Low-tech Magazine can't be reached", "TLS error · last success 3 days ago · retrying with backoff", "Open feed settings")):
+        h = 112 if cta else 82
+        b.rect(f, 16, yy + 8, W - 32, h, t["surface"], 18, stroke=t["text"], shadow=(t["accent"], 3, 3))
+        b.text(f, title_, 32, yy + 22, SUBF, 16, t["text"], w=W - 64)
+        b.text(f, sub, 32, yy + 46, BODY, 11.5, t["dim"], w=W - 64)
+        if cta: b.rect(f, 32, yy + h - 34, len(cta) * 8 + 30, 30, t["accent"], 15); b.text(f, cta, 32, yy + h - 27, BODY, 12, t["bg"], w=len(cta) * 8 + 30, align="center")
+        yy += h + 16
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    theme_tag(b, f, t, "feed · empty / offline / error")
+
+
+def p7_spec(b, x, y):
+    f = b.frame("Phase 7 spec", x, y, 412, 892, P["paper"])
+    b.text(f, "Phase 7 — Feed (−1 page)", 24, 26, SUBF, 21, P["navy"], w=364)
+    rules = [
+        ("Layout", "Modelled on Pixel's Discover page: pinned header (title, last updated, refresh, add) + tag chips; a large hero card with image, then compact cards (title left, thumbnail right). tang-ui cards; colours from the current workspace's theme."),
+        ("Open / close", "Right swipe on empty home or the glance slides the feed in from the left; left swipe / Back returns; HOME follows the HOME contract. Swipes starting on icons never open it."),
+        ("Items", "Unread = accent dot + text colour; read = text_dim. Titles wrap to 3 lines in cards, one line elsewhere; source · age in DM Mono. Long-press: Mark unread · Open in browser · Share · Mute feed."),
+        ("Add", "+ opens: Add a feed by URL (auto-discovers feeds on a site, preview, tag) · Browse curated lists · Add a list from Git · Import OPML."),
+        ("Curated lists", "Built-in sources are GitHub repos of OPML (e.g. plenaryapp/awesome-rss-feeds, kilimchoi/engineering-blogs). Categories → select feeds → add with a tag. Fetched from raw.githubusercontent.com only while the sheet is open."),
+        ("Your lists", "Add any HTTPS Git repo (GitHub/GitLab/Codeberg…) or OPML URL; Tang reads its .opml files. 'Keep in sync' re-reads it only when you browse lists; new feeds are offered, never auto-added."),
+        ("Manage", "Feeds by tag with status (age, muted, error + last success); lists with sync state."),
+        ("States", "Empty, offline and per-feed errors are cards, never toasts."),
+    ]
+    yy = 72
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
+        yy += 15 + 16 * (1 + len(d) // 50) + 14
+
+# ================= Feed algorithms =================
+def slider_row(b, f, t, x, y, w, label, val, lo_lab="", hi_lab="", sub=None):
+    b.text(f, label, x, y, SUBF, 14, t["text"])
+    b.text(f, f"{val:.1f}" if isinstance(val, float) else str(val), x + w - 40, y, BODY, 12.5, t["accent"], w=40, align="right")
+    ty = y + 30; frac = val if isinstance(val, float) else 0.5
+    b.rect(f, x, ty - 3, w, 6, t["muted"], 3); b.rect(f, x, ty - 3, w * frac, 6, t["accent"], 3)
+    b.ell(f, x + w * frac, ty, 10, t["text"], shadow=(t["accent"], 2, 2))
+    if lo_lab: b.text(f, lo_lab, x, ty + 12, BODY, 10, t["dim"])
+    if hi_lab: b.text(f, hi_lab, x + w - 120, ty + 12, BODY, 10, t["dim"], w=120, align="right")
+    if sub: b.text(f, sub, x, ty + 12, BODY, 10, t["dim"], w=w)
+    return ty + 34
+
+
+def alg_picker(b, x, y):
+    t, f = feed_frame(b, "Chevron", x, y, "algorithm picker")
+    sheet(b, f, t, 130, "Sort your feed", "Everything is scored on this phone. Nothing about your reading leaves it.")
+    algs = [("Latest", "Newest first", False), ("Unread first", "Recency, read items sink", False),
+            ("Balanced", "Rotates feeds so busy sites can't bury quiet ones", False), ("For you", "Read time + your tags, fading with age", True),
+            ("Digest", "Top 5 per tag, twice a day", False), ("My rules", "custom.toml · 6 rules", False), ("focus.rhai", "Script · Phase 7.5", False)]
+    yy = 222
+    for nm, d, sel in algs:
+        custom = nm in ("My rules", "focus.rhai")
+        b.rect(f, 16, yy, W - 32, 64, t["muted"] if sel else t["bg"], 16, stroke=t["accent"] if sel else t["text"], sw=2 if sel else 1.2)
+        b.ell(f, 40, yy + 32, 9, t["accent"] if sel else "none", stroke=t["text"], sw=1.5)
+        b.text(f, nm, 62, yy + 12, SUBF, 15, t["text"]); tt(b, f, d, 62, yy + 36, W - 32 - 62 - 60, BODY, 10.5, t["dim"])
+        if custom or sel: b.text(f, "Edit", W - 70, yy + 22, BODY, 12, t["accent"])
+        yy += 72
+    b.rect(f, 16, yy + 4, W - 32, 46, "none", 16, stroke=t["text"], sw=1.2)
+    b.text(f, "+  New rules file  ·  Import…", 16, yy + 18, SUBF, 14, t["text"], w=W - 32, align="center")
+    theme_tag(b, f, t, "feed · algorithm picker")
+
+
+def alg_weights(b, x, y):
+    t = THEMES["Topo"]; f = b.frame("Feed · For you weights", x, y, W, H, t["bg"], clip=True)
+    b.path(f, [(30, 62), (20, 72), (30, 82)], t["text"], 2.2)
+    b.text(f, "For you", 46, 58, SUBF, 22, t["text"]); b.text(f, "Weights · changes apply live", 46, 90, BODY, 11.5, t["dim"])
+    x0, w0 = 28, W - 56; yy = 136
+    yy = slider_row(b, f, t, x0, yy, w0, "Recency", 0.7, "older ok", "fresh only")
+    yy = slider_row(b, f, t, x0, yy, w0, "Read ratio", 0.8, "ignore", "what I finish")
+    yy = slider_row(b, f, t, x0, yy, w0, "Tag affinity", 0.6, "ignore", "my tags rule")
+    yy = slider_row(b, f, t, x0, yy, w0, "Feed priority", 0.4, "", "")
+    yy = slider_row(b, f, t, x0, yy, w0, "Diversity", 0.5, "", "max 3 in a row")
+    yy = slider_row(b, f, t, x0, yy, w0, "Exploration", 0.1, "", "10 % random unread")
+    b.rect(f, 16, yy + 4, W - 32, 92, t["surface"], 16, stroke=t["text"], sw=1.5)
+    b.text(f, "PREVIEW · top of your feed", 30, yy + 16, BODY, 10, t["dim"], ls=2)
+    for k, a in enumerate(ARTICLES[:3]): tt(b, f, f"{k + 1}  {a[2]}", 30, yy + 36 + k * 18, W - 32 - 28, BODY, 11.5, t["text"])
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    theme_tag(b, f, t, "feed · weights")
+
+
+def alg_why(b, x, y):
+    t, f = feed_frame(b, "Chevron", x, y, "why this")
+    sheet(b, f, t, 330, "Why you're seeing this", "LWN.net · A deep look at the new Rust-based Android graphics stack")
+    parts = [("Tag affinity", "rust +2 · android +1", 0.62, True), ("Read ratio", "you finish 84 % of LWN", 0.48, True),
+             ("Recency", "4 h old", 0.30, True), ("Diversity", "2nd LWN item today", 0.12, False), ("Exploration", "not picked", 0.0, None)]
+    yy = 432
+    for nm, d, v, pos in parts:
+        b.text(f, nm, 24, yy, SUBF, 14, t["text"]); b.text(f, d, 24, yy + 20, BODY, 10.5, t["dim"])
+        bx = 220; bw = W - 24 - bx
+        b.rect(f, bx, yy + 8, bw, 10, t["muted"], 5)
+        if pos is not None and v > 0: b.rect(f, bx, yy + 8, bw * v, 10, t["accent"] if pos else t["accent2"], 5)
+        b.text(f, ("+" if pos else "−") + f"{v:.2f}" if pos is not None and v else "0", bx + bw - 44, yy + 22, BODY, 10.5, t["text"], w=44, align="right")
+        yy += 52
+    b.rect(f, 16, yy + 4, W - 32, 2, t["text"], opacity=0.25)
+    b.text(f, "Score 1.28 · #2 of 312", 24, yy + 16, SUBF, 15, t["text"])
+    btn(b, f, t, 16, H - 84, (W - 44) / 2, "Show less like this", primary=False)
+    btn(b, f, t, 28 + (W - 44) / 2, H - 84, (W - 44) / 2, "Edit tags")
+    theme_tag(b, f, t, "feed · why this")
+
+
+def tag_chip(b, f, t, x, y, text_, kind):
+    w = len(text_) * 7.6 + (44 if kind == "auto" else 28)
+    if kind == "mine": b.rect(f, x, y, w, 30, t["accent"], 15); col = t["bg"]
+    elif kind == "feed": b.rect(f, x, y, w, 30, t["surface"], 15, stroke=t["text"], sw=1.2); col = t["text"]
+    else:
+        b.rect(f, x, y, w, 30, "none", 15, stroke=t["accent"], sw=1.5); col = t["text"]
+    b.text(f, text_, x + 14, y + 7, BODY, 12, col)
+    if kind == "auto":
+        b.text(f, "✓", x + w - 32, y + 6, BODY, 12, t["accent"]); b.text(f, "✕", x + w - 18, y + 6, BODY, 12, t["dim"])
+    return w
+
+
+def alg_tags(b, x, y):
+    t = THEMES["Chevron"]; f = b.frame("Feed · article tags", x, y, W, H, t["bg"], clip=True)
+    b.path(f, [(30, 62), (20, 72), (30, 82)], t["text"], 2.2); b.text(f, "NASA Breaking News", 46, 62, BODY, 12.5, t["dim"])
+    thumb(b, f, t, 20, 100, W - 40, 150, 5)
+    b.text(f, "Europa Clipper completes its second gravity assist", 22, 266, SUBF, 21, t["text"], w=W - 44)
+    b.text(f, "read 3:40 of ~4:10 · read ratio 0.88", 22, 332, BODY, 11.5, t["accent"])
+    sheet_top = 380
+    b.rect(f, 0, sheet_top, W, H - sheet_top + 30, t["surface"], 28, stroke=t["text"], sw=2)
+    b.rect(f, W / 2 - 18, sheet_top + 8, 36, 4, t["dim"], 2)
+    b.text(f, "Tags", 24, sheet_top + 24, SUBF, 20, t["text"])
+    groups = [("YOURS", "mine", ["space", "science-long-reads"]), ("FROM THE FEED", "feed", ["Missions", "Europa"]),
+              ("SUGGESTED · keyword extraction", "auto", ["Europa Clipper", "gravity assist", "Mars flyby", "Jupiter"])]
+    yy = sheet_top + 64
+    for g, kind, tags in groups:
+        b.text(f, g, 24, yy, BODY, 10, t["dim"], ls=2); yy += 20
+        cx = 24
+        for tg in tags:
+            wv = len(tg) * 7.6 + (44 if kind == "auto" else 28)
+            if cx + wv > W - 24: cx = 24; yy += 38
+            cx += tag_chip(b, f, t, cx, yy, tg, kind) + 8
+        yy += 50
+    b.rect(f, 24, yy - 6, W - 48, 44, t["text"], 22, shadow=(t["accent"], 3, 3))
+    b.text(f, "+ add a tag…", 44, yy + 7, BODY, 13, t["dim"])
+    b.text(f, "Suggestions come from the article text (YAKE / TF-IDF over your library), never a server. ✓ keeps one as your tag.", 24, yy + 50, BODY, 10.5, t["dim"], w=W - 48)
+    theme_tag(b, f, t, "feed · article tags")
+
+
+def alg_tag_weights(b, x, y):
+    t = THEMES["Topo"]; f = b.frame("Feed · tag weights", x, y, W, H, t["bg"], clip=True)
+    b.path(f, [(30, 62), (20, 72), (30, 82)], t["text"], 2.2)
+    b.text(f, "Your tags", 46, 58, SUBF, 22, t["text"]); b.text(f, "Weight used by For you, rules and scripts", 46, 90, BODY, 11.5, t["dim"])
+    rows = [("rust", 2, 41), ("android", 1, 63), ("space", 2, 18), ("science-long-reads", 1, 9), ("release-notes", 0, 27),
+            ("crypto", -3, 12), ("rumours", -2, 30), ("sports", -1, 5)]
+    yy = 130
+    for nm, wv, n in rows:
+        b.rect(f, 16, yy, W - 32, 58, t["surface"], 16, stroke=t["text"], sw=1.2)
+        tt(b, f, nm, 30, yy + 10, 180, SUBF, 15, t["text"]); b.text(f, f"{n} articles", 30, yy + 32, BODY, 10.5, t["dim"])
+        sx = W - 32 - 130
+        b.rect(f, sx, yy + 13, 120, 32, t["muted"], 16)
+        b.text(f, "−", sx + 8, yy + 17, SUBF, 18, t["text"]); b.text(f, "+", sx + 96, yy + 17, SUBF, 18, t["text"])
+        b.text(f, f"{wv:+d}" if wv else "0", sx + 30, yy + 19, SUBF, 15, t["accent"] if wv > 0 else (t["accent2"] if wv < 0 else t["dim"]), w=60, align="center")
+        yy += 66
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    theme_tag(b, f, t, "feed · tag weights")
+
+
+def code_card(b, f, t, x, y, w, lines, h=None):
+    h = h or 26 + len(lines) * 20
+    b.rect(f, x, y, w, h, t["bg"], 14, stroke=t["text"], sw=1.5)
+    for i, (txt_, kind) in enumerate(lines):
+        col = {"c": t["dim"], "k": t["accent"], "s": t["accent2"], "": t["text"]}[kind]
+        b.text(f, f"{i + 1:>2}", x + 10, y + 13 + i * 20, BODY, 11, t["dim"])
+        tt(b, f, txt_, x + 36, y + 13 + i * 20, w - 48, BODY, 12, col)
+    return y + h
+
+
+def alg_rules(b, x, y):
+    t = THEMES["Chevron"]; f = b.frame("Feed · rules editor", x, y, W, H, t["bg"], clip=True)
+    b.path(f, [(30, 62), (20, 72), (30, 82)], t["text"], 2.2)
+    b.text(f, "My rules", 46, 58, SUBF, 22, t["text"]); b.text(f, "custom.toml · applied top to bottom", 46, 90, BODY, 11.5, t["dim"])
+    lines = [('# base: start from "For you"', "c"), ('base = "for_you"', ""), ("", ""), ("[[rule]]", "k"), ('if = { tag = "release-notes", age_lt = "2d" }', ""),
+             ("add = 5", ""), ("", ""), ("[[rule]]", "k"), ('if = { source = "The Verge" }', ""), ("mul = 0.5", ""), ("", ""),
+             ("[[rule]]", "k"), ('if = { tag = "crypto" }', ""), ("hide = true", ""), ("", ""), ("[[rule]]", "k"),
+             ('if = { read_ratio_feed_gt = 0.7 }', ""), ("add = 1", "")]
+    yy = code_card(b, f, t, 16, 124, W - 32, lines)
+    b.rect(f, 16, yy + 12, W - 32, 74, t["surface"], 16, stroke=t["accent"], sw=1.5)
+    b.text(f, "✓ valid · 4 rules", 30, yy + 24, SUBF, 14, t["accent"])
+    b.text(f, "Changes 41 of 312 items: 12 hidden, 9 boosted, 20 halved", 30, yy + 48, BODY, 11, t["text"], w=W - 60)
+    btn(b, f, t, 16, H - 84, (W - 44) / 2, "Test on feed", primary=False); btn(b, f, t, 28 + (W - 44) / 2, H - 84, (W - 44) / 2, "Save")
+    theme_tag(b, f, t, "feed · rules (TOML)")
+
+
+def alg_script(b, x, y):
+    t = OMARCHY["Tokyo Night"]; f = b.frame("Feed · script editor", x, y, W, H, t["bg"], clip=True)
+    b.path(f, [(30, 62), (20, 72), (30, 82)], t["text"], 2.2)
+    b.text(f, "focus.rhai", 46, 58, SUBF, 22, t["text"]); b.text(f, "Script · Phase 7.5 · sandboxed, no network/files", 46, 90, BODY, 11.5, t["dim"])
+    lines = [("// called once per article; return a score", "c"), ("fn score(a, me) {", "k"), ("  let s = me.recency(a, 12.0);", ""),
+             ("  s += 2.0 * me.read_ratio(a.feed);", ""), ("  for t in a.tags { s += me.weight(t); }", ""),
+             ("  if a.words > 1500 && hour() < 9 {", "k"), ('    s += 1.5;  // long reads in the morning', ""), ("  }", "k"),
+             ('  if a.title.contains("rumor") { s -= 3.0; }', ""), ("  s", ""), ("}", "k")]
+    yy = code_card(b, f, t, 16, 124, W - 32, lines)
+    b.rect(f, 16, yy + 12, W - 32, 112, t["surface"], 16, stroke=t["accent"], sw=1.5)
+    b.text(f, "Test on: Europa Clipper completes…", 30, yy + 24, BODY, 11.5, t["dim"])
+    b.text(f, "score = 4.62", 30, yy + 46, SUBF, 16, t["accent"])
+    b.text(f, "0.8 ms · 1,940 ops (limit 50,000) · whole feed 0.3 s", 30, yy + 74, BODY, 11, t["text"], w=W - 60)
+    btn(b, f, t, 16, H - 84, (W - 44) / 2, "Run on feed", primary=False); btn(b, f, t, 28 + (W - 44) / 2, H - 84, (W - 44) / 2, "Use script")
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    theme_tag(b, f, t, "feed · script (Rhai)")
+
+
+def alg_embed(b, x, y):
+    t, f = feed_frame(b, "Topo", x, y, "smart topics opt-in")
+    sheet(b, f, t, 180, "Smart topics (optional)", "A small on-device model groups articles by meaning, so 'more like this' works even without shared words.")
+    rows = [("Model", "all-MiniLM-L6-v2 · ~25 MB quantized"), ("Download", "once, from the release page you trust"),
+            ("Runs", "only while charging"), ("Privacy", "vectors stay on the phone")]
+    yy = 298
+    for k, v in rows:
+        b.text(f, k, 24, yy, SUBF, 14, t["text"]); tt(b, f, v, 130, yy + 1, W - 154, BODY, 11.5, t["dim"]); yy += 40
+    b.text(f, "TOPICS FOUND IN YOUR LIBRARY", 24, yy + 10, BODY, 10, t["dim"], ls=2)
+    cx, cy = 24, yy + 32
+    for tg in ("spaceflight", "android internals", "type & print", "energy", "rust tooling", "climate"):
+        wv = len(tg) * 7.6 + 28
+        if cx + wv > W - 24: cx = 24; cy += 38
+        b.rect(f, cx, cy, wv, 30, "none", 15, stroke=t["accent"], sw=1.5, ); b.text(f, tg, cx + 14, cy + 7, BODY, 12, t["text"]); cx += wv + 8
+    btn(b, f, t, 16, H - 84, (W - 44) / 2, "Not now", primary=False); btn(b, f, t, 28 + (W - 44) / 2, H - 84, (W - 44) / 2, "Download 25 MB")
+    theme_tag(b, f, t, "feed · smart topics (7.5)")
+
+
+def alg_spec(b, x, y):
+    f = b.frame("Feed ranking spec", x, y, 412, 892, P["paper"])
+    b.text(f, "Feed ranking", 24, 26, SUBF, 22, P["navy"], w=364)
+    rules = [
+        ("Built-ins", "Latest · Unread first · Balanced (max 3 in a row per feed) · For you · Digest (top 5 per tag, twice a day). Picker in the feed header."),
+        ("Signals", "read ratio = visible reader time ÷ (words / 230 wpm), capped at 1; opened vs scrolled past; scroll depth; share; mute; 'show less'. All stored locally."),
+        ("Tags", "Yours (weighted −3…+3) · from the feed (<category>) · suggested by keyword extraction (YAKE / TF-IDF over your library). Suggestions become yours only when you keep them."),
+        ("For you", "score = w_r·recency + w_t·Σ tag weights + w_f·feed read ratio + w_p·feed priority, then diversity and an exploration slice (default 10 %)."),
+        ("BYO 1 · weights", "Sliders for every term, live preview of the top items."),
+        ("BYO 2 · rules", "TOML file: base algorithm + rules (if tag / source / age / read ratio → add / mul / hide). Validated, 'Test on feed' shows how many items change. Importable / shareable."),
+        ("BYO 3 · scripts (7.5)", "Rhai fn score(a, me) with a read-only API; no network, files or clock beyond hour(); 50 k-op limit per article; falls back to For you on error."),
+        ("Why this", "Every item can show its score breakdown; 'Show less like this' lowers the matching tags."),
+        ("Smart topics (7.5)", "Opt-in ~25 MB embedding model, runs only while charging; enables 'more like this' and topic grouping."),
+    ]
+    yy = 72
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
+        yy += 15 + 16 * (1 + len(d) // 50) + 14
+
+# ================= GrapheneOS call recordings =================
+RECS = [("Today", [("Alice Moreau", "+33 6 12 34 56 78", "in", "14:25", "4:12", "1.0 MB", True),
+                   ("+1 555 010 4477", "unknown number", None, "11:02", "0:48", "190 KB", False)]),
+        ("Yesterday", [("Dr. Okafor's office", "+1 555 010 2290", "out", "16:40", "12:37", "3.0 MB", True),
+                       ("Bank support", "+1 800 555 0199", "out", "09:15", "23:05", "5.4 MB", True)]),
+        ("Mon 20 Nov", [("Sam", "+1 555 010 7781", "in", "19:58", "1:03", "250 KB", True)])]
+
+
+def g_play(b, f, cx, cy, r, c):
+    b.path(f, [(cx - r * 0.35, cy - r * 0.55), (cx + r * 0.6, cy), (cx - r * 0.35, cy + r * 0.55)], None, 0, fill=c, closed=True)
+
+
+def g_dir(b, f, x, y, c, d):
+    if d == "in": b.path(f, [(x + 12, y + 2), (x + 3, y + 11)], c, 1.8); b.path(f, [(x + 3, y + 4), (x + 3, y + 11), (x + 10, y + 11)], c, 1.8)
+    elif d == "out": b.path(f, [(x + 3, y + 11), (x + 12, y + 2)], c, 1.8); b.path(f, [(x + 5, y + 2), (x + 12, y + 2), (x + 12, y + 9)], c, 1.8)
+
+
+def rec_header(b, f, t, title_="Call recordings", sub="143 recordings · 412 MB · Recordings/CallRecordings"):
+    b.path(f, [(30, 62), (20, 72), (30, 82)], t["text"], 2.2)
+    b.text(f, title_, 46, 56, SUBF, 22, t["text"])
+    tt(b, f, sub, 46, 88, W - 46 - 70, BODY, 11, t["dim"])
+    b.ell(f, W - 34, 72, 16, t["surface"], stroke=t["text"], sw=1.5)
+    for k in range(3): b.ell(f, W - 34, 65 + k * 7, 1.6, t["text"])
+
+
+def rec_row(b, f, t, x, y, w, rec, expanded=False, selected=None):
+    name, num, d, tm, dur, size, contact = rec
+    h = 200 if expanded else 64
+    b.rect(f, x, y, w, h, t["surface"], 16, stroke=t["accent"] if (expanded or selected) else t["text"], sw=2 if (expanded or selected) else 1.2,
+           shadow=(t["accent"], 3, 3) if expanded else None)
+    if selected is not None:
+        b.rect(f, x + 14, y + 22, 20, 20, t["accent"] if selected else "none", 6, stroke=t["text"], sw=1.5)
+        if selected: b.path(f, [(x + 18, y + 32), (x + 23, y + 37), (x + 30, y + 27)], t["bg"], 2)
+        px = x + 46
+    else:
+        b.ell(f, x + 30, y + 32, 18, t["accent"] if expanded else t["muted"])
+        g_play(b, f, x + 31, y + 32, 13, t["bg"] if expanded else t["text"])
+        px = x + 60
+    tt(b, f, name, px, y + 12, w - (px - x) - 92, SUBF, 15, t["text"] if contact or name[0] != "+" else t["dim"])
+    if d: g_dir(b, f, px, y + 36, t["dim"], d)
+    tt(b, f, (num if contact else "not in contacts") + " · " + tm, px + (18 if d else 0), y + 36, w - (px - x) - 110, BODY, 10.5, t["dim"])
+    b.text(f, dur, x + w - 80, y + 14, BODY, 12.5, t["text"], w=66, align="right")
+    b.text(f, size, x + w - 80, y + 36, BODY, 10.5, t["dim"], w=66, align="right")
+    if expanded:
+        # waveform-ish progress
+        bx, by, bw = x + 18, y + 80, w - 36
+        for k in range(54):
+            hh = 6 + 18 * abs(math.sin(k * 0.7) * math.cos(k * 0.23))
+            b.rect(f, bx + k * (bw / 54), by + 14 - hh / 2, bw / 54 - 2, hh, t["accent"] if k < 21 else t["muted"], 1.5)
+        b.ell(f, bx + 21 * bw / 54, by + 14, 8, t["text"], shadow=(t["accent"], 2, 2))
+        b.text(f, "1:38", bx, by + 34, BODY, 11, t["dim"]); b.text(f, dur, bx + bw - 40, by + 34, BODY, 11, t["dim"], w=40, align="right")
+        acts = ["1.5×", "Share", "Open in…", "Note", "Delete"]
+        ax = x + 14
+        for a in acts:
+            aw = len(a) * 8 + 26
+            b.rect(f, ax, y + h - 46, aw, 32, t["accent2"] if a == "Delete" else t["bg"], 16, stroke=t["text"], sw=1.2)
+            b.text(f, a, ax, y + h - 39, BODY, 12, t["bg"] if a == "Delete" else t["text"], w=aw, align="center")
+            ax += aw + 6
+    return y + h
+
+
+def rec_list(b, f, t, top, expanded_idx=None, select=None, chips_sel=0):
+    cx = 16
+    for i, c in enumerate(("All", "Contacts", "Unknown", "Long > 10 min")):
+        w = len(c) * 7.8 + 26
+        b.rect(f, cx, top, w, 30, t["text"] if i == chips_sel else t["surface"], 15, stroke=t["text"], sw=1.2)
+        b.text(f, c, cx, top + 7, BODY, 12, t["bg"] if i == chips_sel else t["text"], w=w, align="center"); cx += w + 8
+    clip = b.frame("recordings (scrolls)", 0, top + 44, W, H - 40 - top - 44, "#00000000", parent=f, clip=True)
+    yy = 0; k = 0
+    for day, recs in RECS:
+        b.text(clip, day.upper(), 24, yy + 4, BODY, 10, t["dim"], ls=2); yy += 24
+        for rec in recs:
+            yy = rec_row(b, clip, t, 16, yy, W - 32, rec, expanded=(k == expanded_idx), selected=(None if select is None else k in select)) + 10
+            k += 1
+        yy += 6
+
+
+def rec_frame(b, name, x, y, tag):
+    t = THEMES[name] if name in THEMES else OMARCHY[name]
+    f = b.frame(f"Recordings · {tag}", x, y, W, H, t["bg"], clip=True)
+    return t, f
+
+
+def cr_list(b, x, y):
+    t, f = rec_frame(b, "Chevron", x, y, "list")
+    rec_header(b, f, t)
+    b.rect(f, 16, 112, W - 32, 46, t["text"], 23, shadow=(t["accent"], 3, 3))
+    b.text(f, "Search name, number or note…", 36, 126, BODY, 13, t["muted"])
+    rec_list(b, f, t, 172)
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    theme_tag(b, f, t, "recordings · list")
+
+
+def cr_playing(b, x, y):
+    t, f = rec_frame(b, "Topo", x, y, "playing")
+    rec_header(b, f, t)
+    b.rect(f, 16, 112, W - 32, 46, t["text"], 23, shadow=(t["accent"], 3, 3)); b.text(f, "Search name, number or note…", 36, 126, BODY, 13, t["dim"])
+    rec_list(b, f, t, 172, expanded_idx=0)
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    theme_tag(b, f, t, "recordings · playing")
+
+
+def cr_select(b, x, y):
+    t, f = rec_frame(b, "Chevron", x, y, "select")
+    b.text(f, "✕", 22, 60, SUBF, 20, t["text"]); b.text(f, "3 selected", 54, 58, SUBF, 20, t["text"])
+    b.text(f, "8.9 MB", 56, 90, BODY, 11, t["dim"])
+    rec_list(b, f, t, 120, select={1, 3, 4})
+    b.rect(f, 0, H - 96, W, 96, t["surface"], 0, stroke=t["text"], sw=1.2)
+    for i, a in enumerate(("Share", "Move to trash")):
+        bw = (W - 44) / 2
+        b.rect(f, 16 + i * (bw + 12), H - 76, bw, 44, t["accent2"] if i else t["muted"], 22)
+        b.text(f, a, 16 + i * (bw + 12), H - 63, SUBF, 14, t["bg"] if i else t["text"], w=bw, align="center")
+    theme_tag(b, f, t, "recordings · multi-select")
+
+
+def cr_system_dialog(b, x, y):
+    t, f = rec_frame(b, "Chevron", x, y, "system consent")
+    b.text(f, "✕", 22, 60, SUBF, 20, t["text"]); b.text(f, "3 selected", 54, 58, SUBF, 20, t["text"])
+    rec_list(b, f, t, 120, select={1, 3, 4})
+    b.rect(f, 0, 0, W, H, "#000000", opacity=0.5)
+    # Android system dialog (not Tang-styled on purpose)
+    dx, dy, dw, dh = 28, 300, W - 56, 230
+    b.rect(f, dx, dy, dw, dh, "#ECE6F0", 28)
+    b.text(f, "Allow Tang to move these 3 audio files to trash?", dx + 24, dy + 28, dict(BODY, fontStyle="Medium"), 17, "#1D1B20", w=dw - 48)
+    b.text(f, "They'll be permanently deleted after 30 days.", dx + 24, dy + 100, BODY, 12.5, "#49454F", w=dw - 48)
+    b.text(f, "Deny", dx + dw - 190, dy + dh - 52, SUBF, 15, "#6750A4"); b.text(f, "Allow", dx + dw - 90, dy + dh - 52, SUBF, 15, "#6750A4")
+    hint(b, f, t, W / 2, dy + dh + 24, "Android's own confirmation (MediaStore trash request)")
+    theme_tag(b, f, t, "recordings · system consent")
+
+
+def cr_access(b, x, y):
+    t, f = rec_frame(b, "Topo", x, y, "access")
+    b.text(f, "Call recordings", 24, 70, SUBF, 24, t["text"])
+    b.text(f, "The Phone app saves recordings to Recordings/CallRecordings. Tang can show, play and tidy them up.", 24, 108, BODY, 12, t["dim"], w=W - 48)
+    opts = [("Grant this folder only", "Recommended. You pick Recordings/CallRecordings in the system picker; Tang sees nothing else.", True),
+            ("Allow all audio", "Read all audio on the phone (music included). Simpler, broader.", False)]
+    yy = 186
+    for nm, d, rec in opts:
+        b.rect(f, 16, yy, W - 32, 104, t["surface"], 18, stroke=t["accent"] if rec else t["text"], sw=2 if rec else 1.2, shadow=(t["accent"], 3, 3) if rec else None)
+        b.ell(f, 40, yy + 30, 9, t["accent"] if rec else "none", stroke=t["text"], sw=1.5)
+        b.text(f, nm, 62, yy + 18, SUBF, 16, t["text"]); b.text(f, d, 62, yy + 44, BODY, 11, t["dim"], w=W - 32 - 62 - 16)
+        yy += 116
+    b.text(f, "OPTIONAL", 24, yy + 6, BODY, 10, t["dim"], ls=2); yy += 26
+    for nm, d, on in (("Show contact names", "Contacts permission · names instead of numbers", True), ("Show call direction", "Call log permission · matched by time and number", False)):
+        b.text(f, nm, 24, yy, SUBF, 15, t["text"]); b.text(f, d, 24, yy + 22, BODY, 10.5, t["dim"], w=W - 110)
+        toggle(b, f, t, W - 24 - 36, yy + 4, on); yy += 58
+    b.rect(f, 16, yy + 6, W - 32, 66, t["muted"], 16)
+    b.text(f, "Recording laws differ by place. GrapheneOS leaves informing the other party to you.", 30, yy + 18, BODY, 11, t["text"], w=W - 60)
+    btn(b, f, t, 16, H - 84, W - 32, "Choose folder…")
+    theme_tag(b, f, t, "recordings · access")
+
+
+def cr_cleanup(b, x, y):
+    t, f = rec_frame(b, "Chevron", x, y, "storage")
+    rec_header(b, f, t, "Storage & cleanup", "412 MB in 143 recordings")
+    segs = [("Contacts", 0.46, t["accent"]), ("Unknown numbers", 0.31, t["accent2"]), ("Older than 90 days", 0.23, t["dim"])]
+    bx, bw = 16, W - 32; cx = bx
+    for nm, v, c in segs: b.rect(f, cx, 124, bw * v - 3, 22, c, 6); cx += bw * v
+    yy = 160
+    for nm, v, c in segs:
+        b.rect(f, 24, yy + 3, 12, 12, c, 3); b.text(f, f"{nm} · {int(v * 412)} MB", 44, yy, BODY, 12, t["text"]); yy += 24
+    yy += 16
+    rows = [("Older than 90 days", "33 recordings · 95 MB", "Review"), ("Unknown numbers, under 1 min", "21 recordings · 9 MB", "Review"),
+            ("Duplicates (same call, two formats)", "none found", None)]
+    for nm, d, cta in rows:
+        b.rect(f, 16, yy, W - 32, 70, t["surface"], 16, stroke=t["text"], sw=1.2)
+        b.text(f, nm, 30, yy + 12, SUBF, 14, t["text"]); b.text(f, d, 30, yy + 38, BODY, 11, t["dim"])
+        if cta: b.rect(f, W - 16 - 90, yy + 19, 76, 32, t["muted"], 16); b.text(f, cta, W - 16 - 90, yy + 26, BODY, 12, t["text"], w=76, align="center")
+        yy += 80
+    b.text(f, "Remind me to review old recordings", 24, yy + 10, SUBF, 14, t["text"]); toggle(b, f, t, W - 60, yy + 10, True)
+    b.text(f, "Tang never deletes on its own: every cleanup ends in Android's trash confirmation (recoverable for 30 days).", 24, yy + 40, BODY, 10.5, t["dim"], w=W - 48)
+    b.rect(f, 16, yy + 92, W - 32, 48, "none", 16, stroke=t["text"], sw=1.2)
+    b.text(f, "Recording settings (Phone app) ↗", 16, yy + 106, SUBF, 14, t["text"], w=W - 32, align="center")
+    theme_tag(b, f, t, "recordings · storage")
+
+
+def cr_search(b, x, y):
+    t = THEMES["Topo"]; f = wallpaper(b, "Topo", x, y)
+    wordmark(b, f, t, 24, 70)
+    rows = [("Alice Moreau", "call recording · 4:12 · today"), ("Alice Moreau", "contact"), ("Call recordings", "Tang · 143 recordings"), ("“alice” on the web", "search")]
+    results_v2(b, f, t, rows, 0, 44, SEARCH_Y4 - 12)
+    pill(b, f, t, SEARCH_Y4, q="alice")
+    hint(b, f, t, W / 2, 200, "Recordings are searchable by name, number or note")
+    gbar(b, f, t); theme_tag(b, f, t, "recordings · in search")
+
+
+def cr_spec(b, x, y):
+    f = b.frame("Call recordings spec", x, y, 412, 892, P["paper"])
+    b.text(f, "GrapheneOS call recordings", 24, 26, SUBF, 20, P["navy"], w=364)
+    rules = [
+        ("Source", "GrapheneOS Phone app records to MediaStore audio, Recordings/CallRecordings/, named CallRecord_yyyyMMdd-HHmmss_‹number›.m4a|.amr (|.wav). It has no recordings browser or API, so Tang reads the files."),
+        ("Access", "Recommended: a folder grant (ACTION_OPEN_DOCUMENT_TREE on Recordings/CallRecordings). Alternative: READ_MEDIA_AUDIO (sees all audio). Ignore rows still IS_PENDING (call in progress)."),
+        ("Metadata", "Time and number from the file name; duration and size from MediaStore. Contact name via PhoneLookup (READ_CONTACTS, optional). Direction only by matching CallLog (READ_CALL_LOG, optional); otherwise not shown."),
+        ("List", "Grouped by day; filters All · Contacts · Unknown · Long; search by name, number or Tang note. Row: play, name/number, direction, time, duration, size."),
+        ("Player", "Inline: waveform scrub, 1× / 1.5× / 2×, Share (ACTION_SEND), Open in…, Note (Tang-side, stored locally), Delete."),
+        ("Delete", "Always via MediaStore trash/delete requests: Android shows its own confirmation, trash is recoverable for 30 days. Tang never deletes silently or on a schedule."),
+        ("Cleanup", "Storage breakdown; review sets (older than 90 days, short unknown calls) that end in the system confirmation; optional review reminder."),
+        ("Search", "Main search shows recordings ('call recording · 4:12 · today') and a 'Call recordings' entry."),
+        ("Legal", "One-line reminder that laws differ; GrapheneOS leaves informing the other party to the user."),
+    ]
+    yy = 70
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
+        yy += 15 + 16 * (1 + len(d) // 46) + 16
+if __name__ == "__main__":
+    sec = sys.argv[1]; b = B(); X0, GAP = 0, W + 80
+    if sec == "wallpapers":
+        label(b, "Wallpapers", X0, -60)
+        for i, (n, _, _) in enumerate(WALL): wallpaper(b, n, X0 + i * GAP, 0)
+        palette(b, X0, H + 40)
+    elif sec == "home":
+        label(b, "Home · theme from wallpaper", X0, 1180)
+        for i, n in enumerate(THEMES): home(b, n, X0 + i * GAP, 1240)
+        for i, n in enumerate(THEMES): typing(b, n, X0 + (i + 3) * GAP, 1240)
+    elif sec == "perms":
+        longpress_perms(b, "Chevron", X0 + 2 * GAP, 2300)
+        longpress_perms(b, "Topo", X0 + 3 * GAP, 2300)
+    elif sec == "tabs":
+        label(b, "Long-press tabs: Actions / Permissions", X0, 3260)
+        for i, (n, tab) in enumerate((("Chevron", "actions"), ("Chevron", "permissions"), ("Topo", "actions"), ("Topo", "permissions"))):
+            longpress_tabs(b, n, X0 + i * GAP, 3320, tab)
+    elif sec == "tabs2":
+        label(b, "Long-press tabs v2: icon tabs + overflow rules", X0, 3260)
+        cfg = [("Chevron", "actions", False), ("Chevron", "permissions", False), ("Topo", "actions", True), ("Topo", "permissions", True)]
+        for i, (n, tab, st) in enumerate(cfg): frame_v2(b, n, X0 + i * GAP, 3320, tab, st)
+        spec_card(b, X0 + 4 * GAP, 3320)
+    elif sec == "phase4":
+        Y = 4320
+        label(b, "Phase 4 — Pixel shell", X0, Y - 60)
+        p4_home(b, "Chevron", X0, Y)
+        p4_home(b, "Topo", X0 + GAP, Y, dock_apps=DOCK5[:4], tag="home · 4-app dock")
+        p4_swipe(b, "Chevron", X0 + 2 * GAP, Y)
+        p4_drawer(b, "Chevron", X0 + 3 * GAP, Y, scrolled_letter="M", tag="drawer · A–Z scrub")
+        p4_drawer(b, "Topo", X0 + 4 * GAP, Y, query="s", tag="drawer · search")
+        p4_home_longpress(b, "Chevron", X0 + 5 * GAP, Y)
+        p4_drag(b, "Topo", X0 + 6 * GAP, Y)
+        p4_spec(b, X0 + 7 * GAP, Y)
+    elif sec == "phase4v2":
+        Y = 4320; Y2 = Y + H + 300
+        label(b, "Phase 4 — Pixel shell (after review)", X0, Y - 60)
+        v2_home(b, "Chevron", X0, Y)
+        v2_home(b, "Topo", X0 + GAP, Y, dock_apps=DOCK5[:4], tag="home · 4-app dock")
+        v2_swipe(b, "Chevron", X0 + 2 * GAP, Y)
+        drawer2(b, "Chevron", X0 + 3 * GAP, Y, scrub="M", tag="drawer · A–Z scrub")
+        drawer2(b, "Topo", X0 + 4 * GAP, Y, query="s", tag="drawer · filter")
+        drawer2(b, "Topo", X0 + 5 * GAP, Y, query="zq", tag="drawer · no match")
+        v2_home_longpress(b, "Chevron", X0 + 6 * GAP, Y)
+        v2_spec(b, X0 + 7 * GAP, Y)
+        v2_dock_longpress(b, "Topo", X0, Y2)
+        v2_drag_add(b, "Topo", X0 + GAP, Y2)
+        v2_drag_swap(b, "Chevron", X0 + 2 * GAP, Y2)
+        v2_drawer_to_home(b, "Chevron", X0 + 3 * GAP, Y2)
+        v2_home_full(b, "Topo", X0 + 4 * GAP, Y2)
+        v2_settings(b, "Chevron", X0 + 5 * GAP, Y2)
+        v2_home_search(b, "Chevron", X0 + 6 * GAP, Y2)
+        v2_home_search_t9(b, "Topo", X0 + 7 * GAP, Y2)
+    elif sec == "density":
+        Y = 6340
+        label(b, "Icon density: columns 4 … Fit, labels full → first word → hidden", X0, Y - 60)
+        dense_drawer(b, "Chevron", X0, Y, 4)
+        dense_drawer(b, "Chevron", X0 + GAP, Y, 5)
+        dense_drawer(b, "Topo", X0 + 2 * GAP, Y, 6)
+        dense_drawer(b, "Topo", X0 + 3 * GAP, Y, 8)
+        dense_drawer(b, "Chevron", X0 + 4 * GAP, Y, 12, preview=53, tag="12 cols (Fit) · press preview")
+    elif sec == "desktop":
+        Y = 7320
+        label(b, "Desktop density: columns 4 … Fit", X0, Y - 60)
+        desktop_dense(b, "Chevron", X0, Y, 4, dock_count=3)
+        desktop_dense(b, "Topo", X0 + GAP, Y, 6, dock_count=5)
+        desktop_dense(b, "Memphis", X0 + 2 * GAP, Y, 8, dock_count=7)
+        desktop_dense(b, "Chevron", X0 + 3 * GAP, Y, 12, dock_count=12)
+        desktop_dense(b, "Topo", X0 + 4 * GAP, Y, 12, preview=16, tag="12 cols · dock 6 · press preview", dock_count=6)
+        desktop_dense(b, "Topo", X0 + 5 * GAP, Y, 6, dock_count=6, dock_rows=2)
+        desktop_dense(b, "Chevron", X0 + 6 * GAP, Y, 12, dock_count=8, dock_rows=3)
+        two_sliders(b, "Chevron", X0 + 7 * GAP, Y, 8, 7, dock_r=2)
+        desktop_full_note(b, X0 + 8 * GAP, Y)
+    elif sec == "folders":
+        Y = 8300
+        label(b, "Folders", X0, Y - 60)
+        folders_home(b, "Chevron", X0, Y)
+        folders_create(b, "Topo", X0 + GAP, Y)
+        folder_open(b, "Chevron", X0 + 2 * GAP, Y, "Social", SOCIAL)
+        folder_open(b, "Topo", X0 + 3 * GAP, Y, "Google apps and services I rarely open", GOOGLE, tag="open · overflow")
+        folder_open(b, "Chevron", X0 + 4 * GAP, Y, "Social", SOCIAL, tag="rename", renaming=True)
+        folder_longpress(b, "Topo", X0 + 5 * GAP, Y)
+        folder_dense(b, "Chevron", X0 + 6 * GAP, Y)
+        folder_search(b, "Topo", X0 + 7 * GAP, Y)
+        folder_spec(b, X0 + 8 * GAP, Y)
+    elif sec == "phase5":
+        Y = 9280
+        label(b, "Phase 5 — Omarchy layer", X0, Y - 60)
+        p5_workspace(b, "Chevron", X0, Y)
+        p5_workspace_swipe(b, "Topo", X0 + GAP, Y)
+        p5_workspace_edit(b, "Chevron", X0 + 2 * GAP, Y)
+        p5_search_first(b, "Chevron", X0 + 3 * GAP, Y)
+        p5_palette(b, "Topo", X0 + 4 * GAP, Y, ">", [(">theme ‹name›", "Switch theme instantly", None), (">settings ‹page›", "Open a Settings page (wifi, battery…)", None),
+                   (">ws ‹n | name›", "Jump to a workspace", None), (">dock ‹n›", "Dock icons per row", None), (">cols ‹n›", "Grid columns", None)], "command palette")
+        p5_palette(b, "Chevron", X0 + 5 * GAP, Y, ">theme to", [(">theme Tokyo Night", "Omarchy · dark", [OMARCHY["Tokyo Night"][k] for k in ("bg", "accent", "accent2", "text")]),
+                   (">theme Topo (wallpaper)", "auto", [THEMES["Topo"][k] for k in ("bg", "accent", "accent2", "text")])], ">theme drill-in")
+        p5_live_recolor(b, X0 + 6 * GAP, Y)
+        p5_spec(b, X0 + 7 * GAP, Y)
+    elif sec == "bundles":
+        Y = 10260
+        label(b, "Theme bundles: colours + wallpaper + icons, per workspace", X0, Y - 60)
+        tb_picker(b, X0, Y)
+        tb_workspace(b, X0 + GAP, Y, BUNDLES[0], "Home", "letter")
+        tb_workspace(b, X0 + 2 * GAP, Y, BUNDLES[2], "Work", "tinted")
+        tb_workspace(b, X0 + 3 * GAP, Y, BUNDLES[3], "Play", "tinted")
+        tb_swipe(b, X0 + 4 * GAP, Y)
+        tb_edit(b, X0 + 5 * GAP, Y)
+        tb_spec(b, X0 + 6 * GAP, Y)
+    elif sec == "phase6":
+        Y = 11240
+        label(b, "Phase 6 — At a Glance + icon theming", X0, Y - 60)
+        p6_home(b, "Chevron", X0, Y)
+        p6_home(b, "Topo", X0 + GAP, Y, tag="glance + weather", weather=True)
+        p6_event(b, X0 + 2 * GAP, Y)
+        p6_charging(b, X0 + 3 * GAP, Y)
+        p6_overflow(b, X0 + 4 * GAP, Y)
+        p6_empty(b, X0 + 5 * GAP, Y)
+        p6_taps(b, X0 + 6 * GAP, Y)
+        p6_longpress(b, X0 + 7 * GAP, Y)
+        p6_edit_menu(b, X0 + 8 * GAP, Y)
+        p6_weather_optin(b, X0 + 9 * GAP, Y)
+        p6_icon_style(b, X0 + 10 * GAP, Y, "original", "Tokyo Night")
+        p6_icon_style(b, X0 + 11 * GAP, Y, "tinted", "Tokyo Night")
+        p6_icon_style(b, X0 + 12 * GAP, Y, "pack", "Tokyo Night")
+        p6_pack_picker(b, X0 + 13 * GAP, Y)
+        p6_spec(b, X0 + 14 * GAP, Y)
+    elif sec == "phase7":
+        Y = 12220
+        label(b, "Phase 7 — Feed (−1 page)", X0, Y - 60)
+        feed_frame(b, "Chevron", X0, Y, "Discover-style", draw_tag=True)
+        feed_frame(b, "Tokyo Night", X0 + GAP, Y, "Tokyo Night workspace", draw_tag=True, sel=1)
+        p7_swipe(b, X0 + 2 * GAP, Y)
+        p7_longpress(b, X0 + 3 * GAP, Y)
+        p7_reader(b, X0 + 4 * GAP, Y)
+        p7_add_menu(b, X0 + 5 * GAP, Y)
+        p7_add_url(b, X0 + 6 * GAP, Y)
+        p7_curated(b, X0 + 7 * GAP, Y)
+        p7_list_detail(b, X0 + 8 * GAP, Y)
+        p7_add_git(b, X0 + 9 * GAP, Y)
+        p7_manage(b, X0 + 10 * GAP, Y)
+        p7_states(b, X0 + 11 * GAP, Y)
+        p7_spec(b, X0 + 12 * GAP, Y)
+    elif sec == "ranking":
+        Y = 13200
+        label(b, "Feed ranking: algorithms, tags, bring your own", X0, Y - 60)
+        alg_picker(b, X0, Y)
+        alg_weights(b, X0 + GAP, Y)
+        alg_why(b, X0 + 2 * GAP, Y)
+        alg_tags(b, X0 + 3 * GAP, Y)
+        alg_tag_weights(b, X0 + 4 * GAP, Y)
+        alg_rules(b, X0 + 5 * GAP, Y)
+        alg_script(b, X0 + 6 * GAP, Y)
+        alg_embed(b, X0 + 7 * GAP, Y)
+        alg_spec(b, X0 + 8 * GAP, Y)
+    elif sec == "recordings":
+        Y = 14180
+        label(b, "GrapheneOS call recordings", X0, Y - 60)
+        cr_access(b, X0, Y)
+        cr_list(b, X0 + GAP, Y)
+        cr_playing(b, X0 + 2 * GAP, Y)
+        cr_select(b, X0 + 3 * GAP, Y)
+        cr_system_dialog(b, X0 + 4 * GAP, Y)
+        cr_cleanup(b, X0 + 5 * GAP, Y)
+        cr_search(b, X0 + 6 * GAP, Y)
+        cr_spec(b, X0 + 7 * GAP, Y)
+    elif sec == "menu":
+        label(b, "Long-press menu (Pixel-style, Tang styling)", X0, 2240)
+        for i, n in enumerate(("Chevron", "Topo")): longpress(b, n, X0 + i * GAP, 2300)
+    b.dump(f"{sec}.json", sec)
+    print(sec, len(b.steps), "steps")
+

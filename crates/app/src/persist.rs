@@ -112,6 +112,8 @@ shortcut_reason = true # also show a matched app-shortcut label as the reason
                        # (labels that look like emails/phone numbers are never indexed)
 max_results = 12
 hidden = []           # package or package/activity, never shown
+settings = true       # also list system-settings screens (Wi-Fi, USB-C port, ...)
+settings_weight = 0.85 # rank below an equally good app match; 0 hides them
 
 # How much each metadata source counts; a label match is 1.0, 0 disables it.
 # Keywords shared by more than this fraction of apps (e.g. "text") only

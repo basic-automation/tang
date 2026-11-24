@@ -88,19 +88,6 @@ pub fn letter_tile(t: &Theme, size: f32, label: &str) -> Div {
         .child(letter)
 }
 
-/// Outlined button-like item (long-press menu).
-pub fn menu_item(t: &Theme) -> Div {
-    div()
-        .px_4()
-        .py_3()
-        .rounded(px(RADIUS_ITEM))
-        .bg(c(t.surface()))
-        .border(px(BORDER))
-        .border_color(c(t.text()))
-        .shadow(hard_shadow(t.accent(), SHADOW_SM, SHADOW_SM))
-        .text_color(c(t.text()))
-}
-
 /// Small outlined label, e.g. the `work` badge.
 pub fn tag(t: &Theme, text: impl Into<SharedString>) -> Div {
     div()

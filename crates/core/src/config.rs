@@ -202,6 +202,8 @@ pub struct Config {
 /// t9 = true
 /// show_reason = true          # "Firefox · browser"
 /// max_results = 12
+/// settings = true            # system-settings results
+/// settings_weight = 0.85      # 0 disables them
 /// hidden = ["com.example.bloat"]
 ///
 /// [search.weights]            # 0 disables a source; label match = 1.0
@@ -248,6 +250,11 @@ pub struct SearchConfig {
     pub roles: BTreeMap<Role, Vec<String>>,
     pub aliases: BTreeMap<String, Vec<String>>,
     pub tags: BTreeMap<String, Vec<String>>,
+    /// Include system-settings screens in results.
+    pub settings: bool,
+    /// Score multiplier for settings results (below 1.0 so an equally good
+    /// app label hit ranks first). 0 disables settings results.
+    pub settings_weight: f64,
 }
 
 impl Default for SearchConfig {
@@ -265,6 +272,8 @@ impl Default for SearchConfig {
             roles: BTreeMap::new(),
             aliases: BTreeMap::new(),
             tags: BTreeMap::new(),
+            settings: true,
+            settings_weight: 0.85,
         }
     }
 }
