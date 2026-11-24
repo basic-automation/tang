@@ -24,6 +24,8 @@ use crate::popup;
 
 #[path = "rec_view.rs"]
 mod rec_view;
+#[path = "bundle_view.rs"]
+mod bundle_view;
 
 use crate::persist::{self, Paths};
 
@@ -397,6 +399,8 @@ struct LauncherView {
     theme_gen: u64,
     /// Call recordings screen (rec_view.rs).
     rec: rec_view::Rec,
+    /// Phase 5 theme bundles (bundle_view.rs).
+    bundles: bundle_view::Bundles,
 }
 
 impl LauncherView {
@@ -440,12 +444,8 @@ impl LauncherView {
         // Optimistic: theme bytes and icons are encoded P3 from the first frame;
         // `render` drops back to sRGB if tagging the surface fails.
         launcher_theme::set_output_gamut(if p3_wanted { Gamut::DisplayP3 } else { Gamut::Srgb });
-        let mut themes = ThemeStore::new(Some(paths.themes.clone()));
-        if !config.wants_wallpaper() {
-            if let Err(e) = themes.set(&config.theme) {
-                log::error!("theme {}: {e}", config.theme);
-            }
-        }
+        // Colours come from the active theme bundle (apply_bundle, below).
+        let themes = ThemeStore::new(Some(paths.themes.clone()));
         actions::set_icon_shape(layout.home.icon_shape);
         apply_tile_shape(layout.home.icon_shape);
         let (worker, icon_rx) = IconWorker::spawn(paths.cache.clone());
@@ -549,11 +549,13 @@ impl LauncherView {
             profile_facts: ProfileFacts::default(),
             theme_gen: 0,
             rec: Default::default(),
+            bundles: Default::default(),
         };
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
         actions::set_allow_rotation(this.layout.home.allow_rotation);
         tang_ui::set_font_scale(actions::font_scale());
-        this.refresh_wallpaper();
+        this.bundles = bundle_view::Bundles::load(&this.paths.themes);
+        this.apply_bundle();
 
         // Instant first frame from the last good listing.
         if let Some(cache) = AppsCache::load(&this.paths.apps_cache) {
@@ -832,20 +834,12 @@ impl LauncherView {
                 log::info!("config.toml reloaded");
                 let theme_changed = c.theme != self.config.theme || c.palette_mode != self.config.palette_mode
                     || c.palette != self.config.palette;
-                if theme_changed && !c.wants_wallpaper() {
-                    if let Err(e) = self.themes.set(&c.theme) {
-                        log::error!("theme {}: {e}", c.theme);
-                        // Don't leave a stale, no-longer-updating wallpaper theme up.
-                        if self.themes.active().name == launcher_core::WALLPAPER_THEME {
-                            let _ = self.themes.set(launcher_core::FALLBACK_THEME);
-                        }
-                    }
-                }
                 if theme_changed {
                     self.wallpaper_key = None;
                 }
                 self.config = c;
-                self.refresh_wallpaper();
+                // Bundles: colours of the bundle in effect (or the wallpaper's).
+                self.apply_bundle();
                 self.rebuild(true);
             }
             Err(e) => log::error!("config.toml: {e} — keeping previous config"),
@@ -857,7 +851,7 @@ impl LauncherView {
     /// `themes/wallpaper/colors.toml` for inspection. Returns true if the
     /// active theme changed.
     fn refresh_wallpaper(&mut self) -> bool {
-        if !self.config.wants_wallpaper() {
+        if !self.bundle_is_wallpaper() {
             self.wallpaper_key = None;
             return false;
         }
@@ -5117,6 +5111,7 @@ impl Render for LauncherView {
             self.recordings_prepare(cx);
         }
         let rec_overlay = self.rec.open.then(|| self.rec_view(top, bottom, cx));
+        let backdrop = self.backdrop_view(vw, vh, scale, cx);
         let mut menu_els: Vec<AnyElement> = Vec::new();
         if let Some(m) = &self.menu {
             let (p, moving) = popup::progress(m.opened, m.closing);
@@ -5163,6 +5158,7 @@ impl Render for LauncherView {
             .pb(px(bottom))
             .pl(px(left))
             .pr(px(right))
+            .children(backdrop)
             .child(if self.query.is_empty() && (!self.keyboard || self.editing_wordmark) {
                 // Typing (or the keyboard up) hides home + dock so results
                 // grow straight up from the pill.

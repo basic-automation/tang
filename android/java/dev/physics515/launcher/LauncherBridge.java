@@ -108,6 +108,16 @@ public final class LauncherBridge {
 
     // ── theme ───────────────────────────────────────────────────────────────
 
+    /** Bytes of an APK asset (theme bundle wallpapers), or null. */
+    public static byte[] assetBytes(String path) {
+        try (java.io.InputStream in = ctx.getAssets().open(path)) {
+            return in.readAllBytes();
+        } catch (Exception e) {
+            Log.w(TAG, "asset " + path + ": " + e);
+            return null;
+        }
+    }
+
     static boolean isNight(Configuration c) {
         return (c.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }

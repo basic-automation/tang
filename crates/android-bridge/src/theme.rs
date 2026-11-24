@@ -86,3 +86,22 @@ pub fn wallpaper_seeds() -> Result<[Option<u32>; 3]> {
         Ok(buf.map(|v| (v >= 0).then_some((v & 0x00ff_ffff) as u32)))
     })
 }
+
+/// Bytes of an APK asset (`android/assets/…`), e.g. a bundle wallpaper.
+pub fn asset_bytes(path: &str) -> Result<Vec<u8>> {
+    call_bridge("assetBytes", |env, cls| {
+        let p = env.new_string(path).map_err(|e| e.to_string())?;
+        let obj = env
+            .call_static_method(cls, jni::jni_str!("assetBytes"), jni::jni_sig!("(Ljava/lang/String;)[B"), &[jni::objects::JValue::Object(&p)])
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        if obj.is_null() {
+            return Err(format!("asset {path}: missing"));
+        }
+        let arr = env.cast_local::<jni::objects::JByteArray>(obj).map_err(|e| e.to_string())?;
+        let len = arr.len(env).map_err(|e| e.to_string())?;
+        let mut b = vec![0i8; len];
+        arr.get_region(env, 0, &mut b).map_err(|e| e.to_string())?;
+        Ok(b.into_iter().map(|v| v as u8).collect())
+    })
+}
