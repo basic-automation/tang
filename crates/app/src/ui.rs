@@ -2004,7 +2004,7 @@ impl LauncherView {
             .on_scroll_wheel(cx.listener(move |v, e: &ScrollWheelEvent, w, cx| {
                 let vh: f32 = w.viewport_size().height.into();
                 let at_top = f32::from(v.drawer_scroll.offset().y) >= -0.5;
-                if (v.sheet.is_some() || at_top) && v.scrub.is_none() && v.sheet_pan(e, vh, false) {
+                if (v.sheet.is_some() || v.sheet_ignore == Some(e.position) || at_top) && v.scrub.is_none() && v.sheet_pan(e, vh, false) {
                     cx.stop_propagation();
                     cx.notify();
                 }

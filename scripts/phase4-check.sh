@@ -20,6 +20,7 @@ hold_drag() { # x1 y1 x2 y2: long-press then drag
   adb shell "input motionevent DOWN $1 $2; sleep 0.7; input motionevent MOVE $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 0.1; input motionevent MOVE $3 $4; sleep 0.3; input motionevent UP $3 $4"
 }
 
+mark
 adb shell input keyevent KEYCODE_WAKEUP
 if adb shell dumpsys window | grep -q "isKeyguardShowing=true"; then
   echo "Phone is locked: unlock it and re-run."; exit 2
@@ -29,7 +30,7 @@ mark
 
 # 1. Home renders, no crash-loop fallback
 shot 01-home
-if adb logcat -d | grep -q "crash-loop guard fallback"; then bad "no crash-loop fallback"; else ok "no crash-loop fallback"; fi
+if log_since | grep -q "crash-loop guard fallback"; then bad "no crash-loop fallback"; else ok "no crash-loop fallback"; fi
 
 # 2. Drawer opens on swipe up, closes on Back
 adb shell input swipe $cx $((H*70/100)) $cx $((H*15/100)) 180; sleep 1
