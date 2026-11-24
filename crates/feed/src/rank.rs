@@ -40,6 +40,8 @@ impl Default for Weights {
 }
 
 pub const RECENCY_HALF_LIFE_H: f64 = 18.0;
+/// Opened articles needed before a feed's read ratio counts.
+pub const MIN_OPENED: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Term { pub name: &'static str, pub reason: String, pub value: f64 }
@@ -77,7 +79,8 @@ impl Ctx<'_> {
 pub fn feed_read_ratios(entries: &[Entry], wpm: f64) -> HashMap<String, f64> {
     let mut acc: HashMap<String, (f64, u32)> = HashMap::new();
     for e in entries { if let Some(r) = signals::entry_ratio(e, wpm) { let a = acc.entry(e.item.feed_url.clone()).or_default(); a.0 += r; a.1 += 1 } }
-    acc.into_iter().map(|(k, (s, n))| (k, s / n as f64)).collect()
+    // One short visit says little: a feed's finish rate counts from 3 opened articles.
+    acc.into_iter().filter(|(_, (_, n))| *n >= MIN_OPENED).map(|(k, (s, n))| (k, s / n as f64)).collect()
 }
 
 fn visible<'e>(entries: &'e [Entry], c: &Ctx) -> Vec<&'e Entry> {
