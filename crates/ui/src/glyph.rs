@@ -13,6 +13,9 @@ pub enum Glyph {
     Open,
     Info,
     Uninstall,
+    /// Uninstall updates (3.7 L): the trash with a counter-clockwise undo
+    /// arrow in place of the lid handle.
+    UninstallUpdates,
     Hide,
     Pause,
     Keyboard,
@@ -138,6 +141,39 @@ pub fn glyph_moment(g: Glyph, color: Rgba, size: f32, bump: f32, prog: f32) -> i
                     body.move_to(p(10., 10.));
                     body.line_to(p(10., 16.));
                     body.move_to(p(14., 10.));
+                    body.line_to(p(14., 16.));
+                    paths.push(body);
+                }
+                Glyph::UninstallUpdates => {
+                    // Moment: the undo arrow turns back a little about its centre (12, 3).
+                    let (sn, cs) = (-30f32.to_radians() * bump).sin_cos();
+                    let r = |x: f32, y: f32| {
+                        let (dx, dy) = (x - 12.0, y - 3.5);
+                        p(12.0 + dx * cs - dy * sn, 3.5 + dx * sn + dy * cs)
+                    };
+                    let mut lid = PathBuilder::stroke(w);
+                    lid.move_to(p(4., 7.));
+                    lid.line_to(p(20., 7.));
+                    paths.push(lid);
+                    // Undo: an arc over the lid, open at the left, arrowhead at its start.
+                    let mut ar = PathBuilder::stroke(w);
+                    ar.move_to(r(9.5, 4.5));
+                    ar.line_to(r(11., 2.));
+                    ar.line_to(r(14., 2.));
+                    ar.line_to(r(15.5, 4.));
+                    ar.move_to(r(9.5, 4.5));
+                    ar.line_to(r(9.5, 2.));
+                    ar.move_to(r(9.5, 4.5));
+                    ar.line_to(r(12., 4.5));
+                    paths.push(ar);
+                    let mut body = PathBuilder::stroke(w);
+                    body.move_to(p(6., 7.));
+                    body.line_to(p(7., 20.));
+                    body.line_to(p(17., 20.));
+                    body.line_to(p(18., 7.));
+                    body.move_to(p(10., 11.));
+                    body.line_to(p(10., 16.));
+                    body.move_to(p(14., 11.));
                     body.line_to(p(14., 16.));
                     paths.push(body);
                 }

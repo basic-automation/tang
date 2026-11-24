@@ -6032,7 +6032,7 @@ impl LauncherView {
             let (glyph, _label) = match item {
                 MenuItem::AppInfo => (popup::Glyph::Info, "App info"),
                 MenuItem::Uninstall => (popup::Glyph::Uninstall, "Uninstall"),
-                MenuItem::UninstallUpdates => (popup::Glyph::Uninstall, "Uninstall updates"),
+                MenuItem::UninstallUpdates => (popup::Glyph::UninstallUpdates, "Uninstall updates"),
                 MenuItem::Pause => (popup::Glyph::Pause, "Pause app"),
                 _ => (popup::Glyph::Hide, "Hide"),
             };
