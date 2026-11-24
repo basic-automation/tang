@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! themes/‹id›/colors.toml      required
-//! themes/‹id›/backgrounds/*    zero or more images (png/jpg/jpeg/webp)
+//! themes/‹id›/backgrounds/*    zero or more images (png/jpg/jpeg/webp);
+//!                              `‹stem›.toml` beside one = its own colors.toml
 //! themes/‹id›/tang.toml        optional: name, subtitle, icons = "tinted"
 //! ```
 //!
@@ -51,10 +52,26 @@ impl IconStyle {
 pub enum Backdrop {
     /// Wallpaper (auto): the system wallpaper, nothing drawn by Tang.
     System,
-    /// Image files, cycled with `>theme next`.
-    Images(Vec<PathBuf>),
+    /// Images, cycled with `>theme next`.
+    Images(Vec<Background>),
     /// No `backgrounds/`: ridges generated from the palette.
     Generated,
+}
+
+/// Where an image comes from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Image {
+    File(PathBuf),
+    /// APK asset path (built-in bundles), e.g. `bundles/retro-stripe/memphis.png`.
+    Asset(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Background {
+    pub name: String,
+    pub image: Image,
+    /// Colours for this background; `None` = the bundle's `colors.toml`.
+    pub theme: Option<Theme>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -90,11 +107,17 @@ impl Bundle {
     }
 
     /// Background `i` (wrapping), if the bundle has images.
-    pub fn background(&self, i: usize) -> Option<&Path> {
+    pub fn background(&self, i: usize) -> Option<&Background> {
         match &self.backdrop {
             Backdrop::Images(v) if !v.is_empty() => Some(&v[i % v.len()]),
             _ => None,
         }
+    }
+
+    /// Colours in effect with background `i`: that background's own, else
+    /// the bundle's. `None` only for Wallpaper (auto).
+    pub fn theme_at(&self, i: usize) -> Option<&Theme> {
+        self.background(i).and_then(|b| b.theme.as_ref()).or(self.theme.as_ref())
     }
 
     /// Next background index after `i` for `>theme next`.
@@ -115,7 +138,22 @@ struct Meta {
 
 const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
-fn backgrounds(dir: &Path) -> Vec<PathBuf> {
+fn backgrounds(dir: &Path) -> Result<Vec<Background>, Error> {
+    image_files(dir)
+        .into_iter()
+        .map(|p| {
+            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let side = p.with_extension("toml");
+            let theme = match fs::read_to_string(&side) {
+                Ok(src) => Some(Theme::parse(&stem, &src)?),
+                Err(_) => None,
+            };
+            Ok(Background { name: title(stem.trim_start_matches(|c: char| c.is_ascii_digit() || c == '-')), image: Image::File(p), theme })
+        })
+        .collect()
+}
+
+fn image_files(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = fs::read_dir(dir.join("backgrounds"))
         .into_iter()
         .flatten()
@@ -152,7 +190,7 @@ pub fn load_dir(dir: &Path, default_icons: IconStyle) -> Result<Bundle, Error> {
         Some(s) => IconStyle::parse(s).ok_or_else(|| err(format!("icons = {s:?}")))?,
         None => default_icons,
     };
-    let imgs = backgrounds(dir);
+    let imgs = backgrounds(dir)?;
     Ok(Bundle {
         name: meta.name.unwrap_or_else(|| title(&id)),
         id,
@@ -163,12 +201,36 @@ pub fn load_dir(dir: &Path, default_icons: IconStyle) -> Result<Bundle, Error> {
     })
 }
 
+/// The six Retro Stripe backgrounds, in the design's order.
+pub const RETRO_STRIPE: [&str; 6] = ["memphis", "chevron", "topo", "waves", "ribbon", "band"];
+
+/// Built-in Retro Stripe: one bundle, six backgrounds (APK assets), each
+/// with its own palette (`retro-stripe-‹name›` builtins).
+pub fn retro_stripe() -> Bundle {
+    let bgs = RETRO_STRIPE
+        .iter()
+        .map(|n| Background {
+            name: title(n),
+            image: Image::Asset(format!("bundles/retro-stripe/{n}.png")),
+            theme: builtin(&format!("retro-stripe-{n}")),
+        })
+        .collect::<Vec<_>>();
+    Bundle {
+        id: "retro-stripe".into(),
+        name: "Retro Stripe".into(),
+        icons: IconStyle::Original,
+        theme: bgs[0].theme.clone(),
+        backdrop: Backdrop::Images(bgs),
+        builtin: true,
+    }
+}
+
 /// Picker-order rank of built-in ids: Wallpaper (auto) · Retro Stripe ·
 /// Outrun · Omarchy themes · (user themes after).
 fn rank(id: &str) -> u8 {
     match id {
         WALLPAPER => 0,
-        i if i.starts_with("retro-stripe") => 1,
+        "retro-stripe" => 1,
         "outrun" => 2,
         _ => 3,
     }
@@ -179,7 +241,8 @@ fn rank(id: &str) -> u8 {
 pub fn list(user_dir: Option<&Path>) -> (Vec<Bundle>, Vec<Error>) {
     let mut out = vec![Bundle::wallpaper()];
     let mut errs = vec![];
-    for n in builtin_names() {
+    out.push(retro_stripe());
+    for n in builtin_names().filter(|n| !n.starts_with("retro-stripe-")) {
         let theme = builtin(n).expect("builtin parses");
         out.push(Bundle { id: n.into(), name: title(n), icons: IconStyle::Original, backdrop: Backdrop::Generated, theme: Some(theme), builtin: true });
     }
@@ -266,9 +329,13 @@ pub fn import(src: &Path, themes_dir: &Path) -> Result<Bundle, Error> {
     if let Ok(meta) = fs::read_to_string(src.join("tang.toml")) {
         fs::write(dest.join("tang.toml"), meta).map_err(|e| err(e.to_string()))?;
     }
-    for img in backgrounds(src) {
+    for img in image_files(src) {
         let to = dest.join("backgrounds").join(img.file_name().unwrap());
         fs::copy(&img, to).map_err(|e| err(e.to_string()))?;
+        let side = img.with_extension("toml");
+        if side.is_file() {
+            fs::copy(&side, dest.join("backgrounds").join(side.file_name().unwrap())).map_err(|e| err(e.to_string()))?;
+        }
     }
     b = load_dir(&dest, IconStyle::Tinted)?;
     Ok(b)
@@ -332,9 +399,24 @@ mod tests {
         assert_eq!(b.name, "Retro Stripe");
         assert_eq!(b.icons, IconStyle::Original);
         assert!(b.can_cycle());
-        assert!(b.background(0).unwrap().ends_with("1-memphis.png"));
+        assert_eq!(b.background(0).unwrap().image, Image::File(d.join("backgrounds/1-memphis.png")));
+        assert_eq!(b.background(0).unwrap().name, "Memphis");
         assert_eq!(b.next_background(1), 0);
         assert_eq!(b.subtitle(), "2 backgrounds · original");
+    }
+
+    #[test]
+    fn per_background_palette_sidecar() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().join("duo");
+        write_theme(&d, &nord_src());
+        fs::create_dir_all(d.join("backgrounds")).unwrap();
+        fs::write(d.join("backgrounds/day.png"), b"x").unwrap();
+        fs::write(d.join("backgrounds/night.png"), b"x").unwrap();
+        fs::write(d.join("backgrounds/day.toml"), builtin("catppuccin-latte").unwrap().palette.to_toml_hex()).unwrap();
+        let b = load_dir(&d, IconStyle::Tinted).unwrap();
+        assert_eq!(b.theme_at(0).unwrap().palette.mode, Mode::Light);
+        assert_eq!(b.theme_at(1).unwrap().palette.mode, Mode::Dark);
     }
 
     #[test]
@@ -381,8 +463,15 @@ mod tests {
         let (b, _) = list(None);
         let ids: Vec<_> = b.iter().map(|x| x.id.as_str()).collect();
         assert_eq!(ids[0], WALLPAPER);
-        assert!(ids[1].starts_with("retro-stripe"));
-        assert_eq!(ids[7], "outrun");
+        assert_eq!(ids[1], "retro-stripe");
+        assert_eq!(ids[2], "outrun");
+        assert!(!ids.iter().any(|i| i.starts_with("retro-stripe-")));
+        let rs = &b[1];
+        assert!(rs.can_cycle());
+        assert_eq!(rs.subtitle(), "6 backgrounds · original");
+        assert_eq!(rs.background(2).unwrap().image, Image::Asset("bundles/retro-stripe/topo.png".into()));
+        assert_eq!(rs.theme_at(2).unwrap().palette.mode, Mode::Dark);
+        assert_eq!(rs.theme_at(0).unwrap().palette.mode, Mode::Light);
     }
 
     #[test]
