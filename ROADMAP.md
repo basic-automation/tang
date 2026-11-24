@@ -173,7 +173,7 @@ Still to build:
 - [ ] Notification dots (NotificationListenerService, user grants access) on home, dock and drawer icons; long-press shows the notification in the popup
 - [ ] Work profile: Personal / Work tabs in the drawer, "Pause work apps" toggle (`UserManager.requestQuietModeEnabled`); private space section (Android 15) with lock
 - [ ] "Pause app" in the long-press popup (Digital Wellbeing intent where available)
-- [x] Android app widgets: Tang hosts any AppWidget (AppWidgetHost; bind dialog + configure activity), stacked under the wordmark in the top rows, full grid width, 1–4 rows; picker from long-press home → Widgets; long-press a widget → Size · Remove. Decided: Tang hosts Android widgets as well as its own (built on the Phase 4 branch, device check pending)
+- [x] Android app widgets: Tang hosts any AppWidget (AppWidgetHost; bind dialog + configure activity), stacked under the wordmark in the top rows, full grid width, 1–4 rows; picker from long-press home → Widgets; long-press a widget → Size · Remove. Decided: Tang hosts Android widgets as well as its own. Device-checked on the 10a: bind dialog, Digital clock placed and live, long-press menu, resize (min height from the provider), remove frees the id, survives a restart
 - [ ] Free placement of app widgets anywhere in the grid with column spans and drag-to-resize handles (today: full-width stack in the top region); popup "Widgets" entry on apps that provide widgets; widget previews in the picker
 - [ ] Suggestions in the dock / home (Pixel "Suggestions on Home screen"), from Tang's usage model only
 - [ ] Allow Home screen rotation toggle

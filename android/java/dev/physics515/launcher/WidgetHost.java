@@ -142,15 +142,28 @@ final class WidgetHost {
                 root.addView(f, new FrameLayout.LayoutParams(w, h));
             }
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) f.getLayoutParams();
+            boolean fresh = f.sentW != wDp || f.sentH != hDp;
             if (lp.width != w || lp.height != h) {
                 lp.width = w; lp.height = h;
                 f.setLayoutParams(lp);
-                Bundle o = new Bundle();
-                o.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, wDp);
-                o.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, wDp);
-                o.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, hDp);
-                o.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, hDp);
-                try { f.view.updateAppWidgetOptions(o); } catch (Exception ignored) {}
+            }
+            if (fresh) {
+                // Widgets lay themselves out from these options (Android 12+
+                // responsive layouts from the size list): send them on creation
+                // and on every size change.
+                f.sentW = wDp; f.sentH = hDp;
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    java.util.ArrayList<android.util.SizeF> sizes = new java.util.ArrayList<>();
+                    sizes.add(new android.util.SizeF(wDp, hDp));
+                    try { f.view.updateAppWidgetSize(new Bundle(), sizes); } catch (Exception e) { Log.w(TAG, "updateAppWidgetSize", e); }
+                } else {
+                    Bundle o = new Bundle();
+                    o.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, wDp);
+                    o.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, wDp);
+                    o.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, hDp);
+                    o.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, hDp);
+                    try { f.view.updateAppWidgetOptions(o); } catch (Exception ignored) {}
+                }
             }
             f.setX(l);
             f.setY(t);
@@ -212,6 +225,7 @@ final class WidgetHost {
     static final class Frame extends FrameLayout {
         final int id;
         final AppWidgetHostView view;
+        int sentW = -1, sentH = -1;
         private final Handler h = new Handler(Looper.getMainLooper());
         private float downX, downY;
         private boolean fired;

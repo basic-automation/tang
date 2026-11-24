@@ -121,6 +121,13 @@ pub struct HostedWidget {
     /// Flattened ComponentName of the provider.
     pub provider: String,
     pub rows: u8,
+    /// Smallest height the provider asks for, in rows (its minHeight).
+    #[serde(default = "one")]
+    pub min_rows: u8,
+}
+
+fn one() -> u8 {
+    1
 }
 
 pub const WIDGET_ROWS: std::ops::RangeInclusive<u8> = 1..=4;
@@ -860,7 +867,7 @@ mod tests {
     #[test]
     fn widgets_round_trip() {
         let mut l = Layout::migrate(&Config::default());
-        l.widgets.push(HostedWidget { id: 7, provider: "com.a/.Clock".into(), rows: 2 });
+        l.widgets.push(HostedWidget { id: 7, provider: "com.a/.Clock".into(), rows: 2, min_rows: 2 });
         let text = toml::to_string_pretty(&l).unwrap();
         let back: Layout = toml::from_str(&text).unwrap();
         assert_eq!(back.widgets, l.widgets, "{text}");

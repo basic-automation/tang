@@ -617,7 +617,7 @@ impl LauncherView {
                 if let Some((pid, provider, rows)) = self.pending_widget.take() {
                     if pid == id && ok {
                         log::info!("widget {id} added: {provider}");
-                        self.layout.widgets.push(lay::HostedWidget { id, provider, rows });
+                        self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows });
                         self.save_layout(cx);
                     } else {
                         log::info!("widget {id}: not added");
@@ -1374,7 +1374,7 @@ impl LauncherView {
             .relative()
             .h(px(h))
             .flex_none()
-            .when(self.widget_menu.is_some() || self.editing_wordmark, |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent())))
+            .when((self.widget_menu.is_some() && self.widget_target.is_none()) || self.editing_wordmark, |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent())))
             .child(wordmark(t, h, &self.wordmark_label(), self.geo_width()))
             .child(press)
             .into_any_element()
@@ -1495,11 +1495,15 @@ impl LauncherView {
         let target = self.widget_target;
         let (cur, range, title) = match target {
             None => (self.layout.home.wordmark_rows, *lay::WORDMARK_ROWS.start()..=*lay::WORDMARK_ROWS.end(), "TANG WORDMARK".to_string()),
-            Some(id) => (
-                self.layout.widgets.iter().find(|w| w.id == id).map_or(1, |w| w.rows),
-                *lay::WIDGET_ROWS.start()..=*lay::WIDGET_ROWS.end(),
+            Some(id) => {
+                let w = self.layout.widgets.iter().find(|w| w.id == id);
+                (
+                    w.map_or(1, |w| w.rows),
+                    // Never smaller than the provider's minimum height.
+                    w.map_or(1, |w| w.min_rows.clamp(*lay::WIDGET_ROWS.start(), *lay::WIDGET_ROWS.end()))..=*lay::WIDGET_ROWS.end(),
                 "WIDGET".to_string(),
-            ),
+                )
+            }
         };
         vec![
             div()
