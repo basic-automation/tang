@@ -43,10 +43,10 @@ pub mod motion {
     /// How far a launch pushes it: all the way onto the shadow.
     pub const LAUNCH: f32 = 4.0;
     /// No match: a head shake. Peak sideways travel, length and swings: about
-    /// 2.5 swings at ~3 per second, widest on the first turn, then fading.
+    /// 1.5 swings (left, right, back), widest on the first turn, then fading.
     pub const WIGGLE: f32 = 16.0;
     pub const WIGGLE_MS: u64 = 768;
-    pub const WIGGLE_SWINGS: f32 = 2.5;
+    pub const WIGGLE_SWINGS: f32 = 1.5;
     pub const MODE_MS: u64 = 160;
     /// Focus ring: 2 dp accent line. Top-left it sits a 2 dp gap outside the
     /// body; bottom-right its outer edge is flush with the shadow's, so ring
