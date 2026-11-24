@@ -1150,6 +1150,7 @@ impl LauncherView {
         if let Err(e) = write {
             log::error!("write themes/wallpaper/colors.toml: {e}");
         }
+        self.bundles.wallpaper_theme = Some(theme.clone());
         self.themes.set_generated(theme);
         true
     }
@@ -6665,7 +6666,8 @@ impl Render for LauncherView {
             let body = &f[1.min(f.len())..];
             let dropped: u32 = body.iter().map(|d| ((d / budget).round() as u32).saturating_sub(1)).sum();
             let worst = body.iter().cloned().fold(0.0f32, f32::max);
-            log::info!("ws switch frames: {} frames, {dropped} dropped at {:.0} Hz, worst {:.1} ms", body.len(), 1.0 / budget, worst * 1000.0);
+            let late: Vec<String> = body.iter().enumerate().filter(|(_, d)| **d > budget * 1.5).map(|(k, d)| format!("#{k}={:.1}", d * 1000.0)).collect();
+            log::info!("ws switch frames: {} frames, {dropped} dropped at {:.0} Hz, worst {:.1} ms, late [{}]", body.len(), 1.0 / budget, worst * 1000.0, late.join(" "));
         }
         let dt = raw_dt.min(1.0 / 30.0);
         self.last_tick = now_t;

@@ -22,6 +22,10 @@ pub(super) struct Bundles {
     /// Workspace switch with a theme change: (old theme, new theme, old
     /// wallpaper image if any). Chrome cross-fades, wallpapers slide.
     pub slide_from: Option<(Theme, Theme, Option<Arc<RenderImage>>)>,
+    /// Last theme generated from the system wallpaper: switching back to a
+    /// Wallpaper (auto) workspace reuses it (no JNI + palette work on the
+    /// slide's first frame); ThemeChanged / resume still refresh it.
+    pub wallpaper_theme: Option<Theme>,
     /// Key that failed to load; don't retry every frame.
     failed: Option<BackdropKey>,
 }
@@ -33,7 +37,7 @@ impl Bundles {
             log::error!("theme bundle skipped: {e}");
         }
         log::info!("theme bundles: {}", list.iter().map(|b| b.id.as_str()).collect::<Vec<_>>().join(", "));
-        Bundles { list, backdrop: None, failed: None, slide_from: None }
+        Bundles { list, backdrop: None, failed: None, slide_from: None, wallpaper_theme: None }
     }
 }
 
@@ -221,8 +225,15 @@ impl LauncherView {
     /// reads them). Wallpaper (auto) regenerates from the system palette.
     pub(super) fn apply_bundle(&mut self) {
         if self.bundle_is_wallpaper() {
-            self.wallpaper_key = None;
-            self.refresh_wallpaper();
+            match self.bundles.wallpaper_theme.clone() {
+                Some(t) => {
+                    self.themes.set_generated(t);
+                }
+                None => {
+                    self.wallpaper_key = None;
+                    self.refresh_wallpaper();
+                }
+            }
             return;
         }
         let b = self.active_bundle();
@@ -318,29 +329,33 @@ impl LauncherView {
     /// The bundle's wallpaper behind everything (Wallpaper (auto) = none: the
     /// window is transparent over the system wallpaper).
     pub(super) fn backdrop_view(&mut self, vw: f32, vh: f32, scale: f32, _cx: &mut Context<Self>) -> Option<AnyElement> {
-        let b = self.active_bundle().clone();
-        match &b.backdrop {
-            Backdrop::System => None,
-            Backdrop::Generated => {
+        // Borrow, don't clone the bundle (it runs every frame of a slide).
+        let (kind, id) = {
+            let b = self.active_bundle();
+            (match &b.backdrop { Backdrop::System => 0, Backdrop::Generated => 1, Backdrop::Images(_) => 2 }, b.id.clone())
+        };
+        match kind {
+            0 => None,
+            1 => {
                 // Ridges use the destination colours (not the blended chrome).
                 let t = self.bundles.slide_from.as_ref().map(|(_, n, _)| n.clone()).unwrap_or_else(|| self.themes.active().clone());
                 Some(self.sliding_backdrop(ridges_view(t).size_full().into_any_element(), vw))
             }
-            Backdrop::Images(_) => {
-                let i = self.bundle_bg(&b.id);
+            _ => {
+                let i = self.bundle_bg(&id);
                 let (w, h) = ((vw * scale).round() as u32, (vh * scale).round() as u32);
-                let key = (b.id.clone(), i, w, h);
+                let key = (id.clone(), i, w, h);
                 if self.bundles.backdrop.as_ref().map(|(k, _)| k) != Some(&key) && self.bundles.failed.as_ref() != Some(&key) {
                     let t0 = Instant::now();
-                    let bg = b.background(i)?;
-                    let img = rasterise(&bg.image, w, h).map(finish);
-                    match img.map_err(|e| log::error!("backdrop {} #{i}: {e}", b.id)).ok() {
+                    let image = self.active_bundle().background(i)?.image.clone();
+                    let img = rasterise(&image, w, h).map(finish);
+                    match img.map_err(|e| log::error!("backdrop {id} #{i}: {e}")).ok() {
                         Some(r) => {
-                            log::info!("backdrop {} #{i} decoded at {w}x{h} in {:?}", b.id, t0.elapsed());
+                            log::info!("backdrop {id} #{i} decoded at {w}x{h} in {:?}", t0.elapsed());
                             self.bundles.backdrop = Some((key, r));
                         }
                         None => {
-                            log::error!("backdrop {} #{i}: could not load", b.id);
+                            log::error!("backdrop {id} #{i}: could not load");
                             self.bundles.failed = Some(key);
                             return Some(ridges_view(self.themes.active().clone()).absolute().inset_0().into_any_element());
                         }
