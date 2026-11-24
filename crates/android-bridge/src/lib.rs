@@ -27,6 +27,7 @@ pub mod theme;
 pub mod widgets;
 
 pub mod glance;
+pub mod feed;
 pub mod widget_providers;
 
 pub mod raw;

@@ -385,13 +385,16 @@ pub struct HomePrefs {
     pub suggestions: bool,
     /// At a Glance under the wordmark (Phase 6); `glance = false` hides it.
     pub glance: bool,
+    /// −1 feed pages (Phase 7); `feed = false` skips every Feed slot, schedules
+    /// no background work and leaves the feed store untouched.
+    pub feed: bool,
 }
 
 pub const WORDMARK_ROWS: std::ops::RangeInclusive<u8> = 1..=3;
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true, glance: true }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true, glance: true, feed: true }
     }
 }
 

@@ -25,7 +25,7 @@ const FLIP: f32 = 0.18;
 impl LauncherView {
     pub(super) fn availability(&self) -> Availability {
         // Feed arrives with Phase 7; until then its slots are skipped.
-        Availability { feed: false, recordings: self.recordings_page_available() }
+        Availability { feed: self.feed_page_available(), recordings: self.recordings_page_available() }
     }
 
     /// (pages of the current workspace, id of the page shown).
@@ -61,6 +61,10 @@ impl LauncherView {
         }
         if pages.iter().any(|(p, k)| *p == cur && *k == PageKind::Recordings) {
             self.recordings_page_leave();
+        }
+        // Feed enters on its first render (feed_view.rs).
+        if pages.iter().any(|(p, k)| *p == cur && *k == PageKind::Feed) {
+            self.feed_page_leave();
         }
         if let Some(i) = pages.iter().position(|(p, _)| p == id) {
             self.layout.current_page = Some(i);

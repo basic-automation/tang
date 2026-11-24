@@ -24,6 +24,9 @@ use crate::popup;
 
 #[path = "rec_view.rs"]
 mod rec_view;
+#[path = "feed_view.rs"]
+#[allow(dead_code)] // page entry points are called by the Phase 5 pager
+mod feed_view;
 #[path = "bundle_view.rs"]
 mod bundle_view;
 #[path = "palette_view.rs"]
@@ -470,6 +473,8 @@ struct LauncherView {
     theme_gen: u64,
     /// Call recordings screen (rec_view.rs).
     rec: rec_view::Rec,
+    /// −1 feed page (feed_view.rs).
+    feed: feed_view::Feed,
     /// Phase 5 theme bundles (bundle_view.rs).
     bundles: bundle_view::Bundles,
     /// Workspace shown (index into layout.workspaces); HOME → default.
@@ -652,6 +657,7 @@ impl LauncherView {
             profile_facts: ProfileFacts::default(),
             theme_gen: 0,
             rec: Default::default(),
+            feed: Default::default(),
             bundles: Default::default(),
             ws: 0,
             hpan: Default::default(),
@@ -803,6 +809,7 @@ impl LauncherView {
                 if self.edit_back() {
                 } else if self.close_menu() {
                 } else if self.rec_back() {
+                } else if self.feed_back() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
                 } else if self.folder_rename.is_some() {
@@ -4155,6 +4162,12 @@ impl LauncherView {
                 v.save_layout(cx);
                 cx.notify();
             })))
+            .child(row("set-feed", "Feed page".into(), toggle(prefs.feed)).on_click(cx.listener(|v, _, _w, cx| {
+                let on = !v.layout.home.feed;
+                v.feed_set_enabled(on);
+                v.save_layout(cx);
+                cx.notify();
+            })))
             .child(row("set-weather", "Weather in the glance".into(), toggle(self.layout.weather.enabled)).on_click(cx.listener(|v, _, _w, cx| {
                 v.settings_open = false;
                 v.open_weather_sheet();
@@ -5603,6 +5616,9 @@ impl LauncherView {
             if self.rec_input(&t, cx) {
                 continue;
             }
+            if self.feed_input(&t, cx) {
+                continue;
+            }
             if self.edit_input(&t) {
                 continue;
             }
@@ -6848,10 +6864,15 @@ impl Render for LauncherView {
         let backdrop = self.backdrop_view(vw, vh, scale, cx);
         // Special pages (Recordings; Feed in Phase 7): full height down to the
         // floating page dots, no dock or pill.
-        let on_home = self.query.is_empty() && (!self.keyboard || self.editing_wordmark) && !self.drawer_open();
-        let special = (on_home && self.page_kind() == launcher_core::pager::PageKind::Recordings).then(|| {
+        let on_home = self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus()) && !self.drawer_open();
+        let kind = self.page_kind();
+        let special = (on_home && matches!(kind, launcher_core::pager::PageKind::Recordings | launcher_core::pager::PageKind::Feed)).then(|| {
             let dots_h = 40.0;
-            let page = self.recordings_page(top, bottom + dots_h, window, cx);
+            let page = if kind == launcher_core::pager::PageKind::Feed {
+                self.feed_page(top, bottom + dots_h, window, cx)
+            } else {
+                self.recordings_page(top, bottom + dots_h, window, cx)
+            };
             let dots = self.page_dots(&t, cx);
             div()
                 .id("special-page")

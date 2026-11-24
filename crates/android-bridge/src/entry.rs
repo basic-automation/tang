@@ -343,3 +343,28 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeNotific
         send(BridgeEvent::NotificationsChanged);
     })
 }
+
+/// `FeedJob.nativeRefresh(filesDir)`: periodic feed refresh on the job's worker thread.
+/// Returns new-item count, or −1 on error (the job then reschedules with backoff).
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_FeedJob_nativeRefresh(env: *mut c_void, _cls: *mut c_void, dir: *mut c_void) -> i32 {
+    let mut out = -1;
+    guard("feedRefresh", || {
+        let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
+        let files = unowned
+            .with_env(|env| -> Result<String, jni::errors::Error> {
+                let o = unsafe { JObject::from_raw(env, dir as jni::sys::jobject) };
+                let s = gjni::get_string(env, &o);
+                std::mem::forget(o);
+                Ok(s)
+            })
+            .into_outcome();
+        if let jni::Outcome::Ok(f) = files {
+            match crate::feed::job_refresh(std::path::Path::new(&f)) {
+                Ok(n) => out = n as i32,
+                Err(e) => log::error!("feed job: {e}"),
+            }
+        }
+    });
+    out
+}

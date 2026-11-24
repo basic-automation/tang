@@ -1,0 +1,174 @@
+//! Ties subscriptions (TOML), the item store (SQLite) and the fetch policy together.
+use crate::fetch::{FetchState, Outcome, Transport};
+use crate::model::{Subscription, Subscriptions};
+use crate::parse;
+use crate::store::{Store, DEFAULT_MAX_AGE_SECS, DEFAULT_MAX_PER_FEED};
+use std::path::{Path, PathBuf};
+
+pub const SUBS_FILE: &str = "feeds.toml";
+pub const DB_FILE: &str = "feed.db";
+/// The periodic job's default interval (charging + unmetered only).
+pub const JOB_INTERVAL_SECS: i64 = 2 * 3600;
+
+pub struct Engine {
+    dir: Option<PathBuf>,
+    pub subs: Subscriptions,
+    pub store: Store,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub fetched: usize,
+    pub new_items: usize,
+    /// (feed url, error)
+    pub errors: Vec<(String, String)>,
+    /// Every attempted fetch failed at the transport level → show "Offline · showing cached".
+    pub offline: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeedStatus {
+    pub url: String,
+    pub title: String,
+    pub muted: bool,
+    pub last_success: Option<i64>,
+    pub error: Option<String>,
+    pub items: usize,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)] Db(#[from] rusqlite::Error),
+    #[error(transparent)] Io(#[from] std::io::Error),
+    #[error(transparent)] Toml(#[from] toml::de::Error),
+    #[error(transparent)] Refused(#[from] crate::fetch::Refused),
+    #[error("already subscribed")] Duplicate,
+}
+
+impl Engine {
+    pub fn open(dir: &Path) -> Result<Self, Error> {
+        std::fs::create_dir_all(dir)?;
+        let subs = match std::fs::read_to_string(dir.join(SUBS_FILE)) {
+            Ok(s) => Subscriptions::from_toml(&s)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Subscriptions::default(),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(Self { dir: Some(dir.into()), subs, store: Store::open(&dir.join(DB_FILE))? })
+    }
+
+    pub fn in_memory() -> Self { Self { dir: None, subs: Subscriptions::default(), store: Store::in_memory().unwrap() } }
+
+    pub fn save(&self) -> Result<(), Error> {
+        if let Some(d) = &self.dir {
+            let tmp = d.join(format!("{SUBS_FILE}.tmp"));
+            std::fs::write(&tmp, self.subs.to_toml())?;
+            std::fs::rename(tmp, d.join(SUBS_FILE))?;
+        }
+        Ok(())
+    }
+
+    pub fn find(&self, url: &str) -> Option<&Subscription> { self.subs.feeds.iter().find(|f| f.url == url) }
+    pub fn find_mut(&mut self, url: &str) -> Option<&mut Subscription> { self.subs.feeds.iter_mut().find(|f| f.url == url) }
+
+    pub fn subscribe(&mut self, sub: Subscription) -> Result<(), Error> {
+        crate::fetch::check_url(&sub.url)?;
+        if self.find(&sub.url).is_some() { return Err(Error::Duplicate) }
+        self.subs.feeds.push(sub);
+        self.save()
+    }
+
+    /// Add many (OPML / lists); skips duplicates and HTTP. Returns (added, refused-as-http).
+    pub fn subscribe_all(&mut self, subs: Vec<Subscription>) -> Result<(usize, usize), Error> {
+        let (mut added, mut http) = (0, 0);
+        for s in subs {
+            if crate::fetch::check_url(&s.url).is_err() { http += 1; continue }
+            if self.find(&s.url).is_none() { self.subs.feeds.push(s); added += 1 }
+        }
+        self.save()?;
+        Ok((added, http))
+    }
+
+    pub fn remove(&mut self, url: &str) -> Result<(), Error> {
+        self.subs.feeds.retain(|f| f.url != url);
+        self.store.remove_feed(url)?;
+        self.save()
+    }
+
+    pub fn edit(&mut self, url: &str, f: impl FnOnce(&mut Subscription)) -> Result<(), Error> {
+        if let Some(s) = self.find_mut(url) { f(s) }
+        self.save()
+    }
+
+    pub fn tags(&self) -> Vec<String> {
+        let mut t: Vec<String> = Vec::new();
+        for f in &self.subs.feeds { for x in &f.tags { if !t.contains(x) { t.push(x.clone()) } } }
+        t
+    }
+
+    /// Feeds due at `now`. `open_page` = the −1 page was just opened (15-min freshness rule);
+    /// otherwise the periodic job (per-feed floor, default job interval). Muted feeds are skipped.
+    pub fn due(&self, now: i64, open_page: bool) -> Result<Vec<String>, Error> {
+        let mut out = vec![];
+        for f in self.subs.feeds.iter().filter(|f| !f.muted) {
+            let min_age = if open_page { crate::fetch::OPEN_REFRESH_AGE_SECS } else { f.refresh_floor_secs.max(JOB_INTERVAL_SECS - 300) };
+            if self.store.fetch_state(&f.url)?.due(now, min_age) { out.push(f.url.clone()) }
+        }
+        Ok(out)
+    }
+
+    /// Fetch the given feeds (sequentially; feeds are small and this runs off the UI thread).
+    pub fn refresh(&mut self, t: &dyn Transport, urls: &[String], now: i64) -> Result<Report, Error> {
+        let mut rep = Report::default();
+        let mut transport_failures = 0;
+        for url in urls {
+            let mut st: FetchState = self.store.fetch_state(url)?;
+            let req = match st.request(url) {
+                Ok(r) => r,
+                Err(e) => { rep.errors.push((url.clone(), e.to_string())); continue }
+            };
+            let out = t.get(&req);
+            rep.fetched += 1;
+            if matches!(out, Outcome::Failed(_)) { transport_failures += 1 }
+            // ttl only known after parsing; fold first with none, then re-apply the hint.
+            if let Some(body) = st.apply(now, out, None) {
+                match parse::parse(url, &body) {
+                    Ok(p) => {
+                        rep.new_items += self.store.upsert(&p.items, now)?;
+                        if let Some(ttl) = p.ttl_secs { st.not_before = st.not_before.max(now + ttl.min(crate::fetch::MAX_BACKOFF_SECS)) }
+                        if let Some(f) = self.find_mut(url) { if f.title.is_empty() || f.title == f.url { f.title = p.title } }
+                    }
+                    Err(e) => { st.apply(now, Outcome::Failed(e.to_string()), None); }
+                }
+            }
+            if let Some(e) = &st.last_error { rep.errors.push((url.clone(), e.clone())) }
+            self.store.put_fetch_state(url, &st)?;
+        }
+        rep.offline = rep.fetched > 0 && transport_failures == rep.fetched;
+        self.store.prune(now, DEFAULT_MAX_PER_FEED, DEFAULT_MAX_AGE_SECS)?;
+        self.save()?;
+        Ok(rep)
+    }
+
+    pub fn status(&self) -> Result<Vec<FeedStatus>, Error> {
+        self.subs.feeds.iter().map(|f| {
+            let st = self.store.fetch_state(&f.url)?;
+            Ok(FeedStatus { url: f.url.clone(), title: f.title.clone(), muted: f.muted, last_success: st.last_success,
+                            error: st.last_error, items: self.store.count(&f.url)? })
+        }).collect()
+    }
+
+    /// Oldest successful refresh across unmuted feeds — the header's "updated N ago".
+    pub fn last_refreshed(&self) -> Result<Option<i64>, Error> {
+        let mut best: Option<i64> = None;
+        for f in self.subs.feeds.iter().filter(|f| !f.muted) {
+            if let Some(t) = self.store.fetch_state(&f.url)?.last_success { best = Some(best.map_or(t, |b: i64| b.max(t))) }
+        }
+        Ok(best)
+    }
+}
+
+/// "now", "4 min", "3 h", "2 d" — DM Mono age labels.
+pub fn age_label(now: i64, t: i64) -> String {
+    let s = (now - t).max(0);
+    match s { 0..=59 => "now".into(), 60..=3599 => format!("{} min", s / 60), 3600..=86_399 => format!("{} h", s / 3600), _ => format!("{} d", s / 86_400) }
+}

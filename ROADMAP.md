@@ -191,60 +191,63 @@ Not possible for a third-party launcher (documented, not planned): recents / ove
 **Goal:** a right swipe from any workspace (where Pixel shows Google Discover) opens your own RSS/Atom feed. Workspaces themselves never swipe; the −1 page is the only horizontal target. No Google, no accounts, no tracking.
 **Design:** `design/Tang.figcraft` → "Phase 7 — Feed (−1 page)" (13 frames: Discover-style page, swipe-in, long-press, reader, add menu, add by URL, curated lists, list detail, add list from Git, manage, states, spec). Reuse `tang-ui` cards, rows and popup glyphs, no new primitives
 
+**Status (2026-11-24):** built on `claude/phase-7-implementation-334e35`, **not yet device-checked** (needs the Phase 5 pager from `p5-ui-wip`; a test merge builds and is queued for the 10a). `tang-feed` crate: parse/dedupe/store/OPML/fetch policy/discovery/thumbnail LRU/ranking/rules/reader/lists, 29 tests incl. 21 real-world fixture feeds; open + rank 500 items in 3 ms on desktop. Android: `FeedJob` (JobScheduler, charging + unmetered, 2 h, Rust refresh), TLS roots from the system CA store, links open in Vanadium. UI in `crates/app/src/feed_view.rs`. Simplifications: reader links are listed under their paragraph (tap opens Vanadium) rather than inline; theme has no `accent2`, so errors/penalties use `danger`; Re-tag in Manage cycles existing tags (typed tags via Edit tags); thumbnails also load on metered while the page is open (the page-open rule).
+
 **Core (`feed` crate, desktop-testable)**
-- [ ] Subscriptions, parse RSS/Atom/JSON Feed with `feed-rs`; dedupe by GUID, then link, then title+date hash
-- [ ] Store: SQLite (`rusqlite`, bundled) for items + read/unread state; subscriptions/tags mirrored in TOML so config export (Phase 8) carries them; retention cap (default 500 items/feed or 30 days, read items pruned first)
-- [ ] OPML import/export (OPML outline groups ↔ tags); round-trip test: import → export is byte-equivalent outline structure
-- [ ] Unit tests on a fixture set of ≥ 20 real-world feeds (malformed dates, relative links, missing GUIDs, HTML in titles)
+- [x] Subscriptions, parse RSS/Atom/JSON Feed with `feed-rs`; dedupe by GUID, then link, then title+date hash
+- [x] Store: SQLite (`rusqlite`, bundled) for items + read/unread state; subscriptions/tags mirrored in TOML so config export (Phase 8) carries them; retention cap (default 500 items/feed or 30 days, read items pruned first)
+- [x] OPML import/export (OPML outline groups ↔ tags); round-trip test: import → export is byte-equivalent outline structure
+- [x] Unit tests on a fixture set of ≥ 20 real-world feeds (malformed dates, relative links, missing GUIDs, HTML in titles)
 
 **Network & battery** (same rules as the glance)
-- [ ] HTTPS only (`ureq` + rustls, system CA store); HTTP feeds refused with a visible reason; fixed generic User-Agent, no cookies, no referrer, no analytics, no third-party proxies or favicon services
-- [ ] Conditional GET (ETag/Last-Modified); per-feed exponential backoff (honour `Retry-After`/`ttl`, cap 24 h); 5 MB response cap; per-fetch timeout 15 s
-- [ ] Refresh on −1 open (only feeds older than 15 min) + periodic WorkManager job (via Java shell) constrained to charging AND unmetered, ≥ 2 h interval; no alarms, no wake locks, no foreground service; never wakes the device otherwise
-- [ ] Images: thumbnails fetched only on unmetered (or when the −1 page is open), cached on disk with a size cap (default 50 MB, LRU)
+- [x] HTTPS only (`ureq` + rustls, system CA store); HTTP feeds refused with a visible reason; fixed generic User-Agent, no cookies, no referrer, no analytics, no third-party proxies or favicon services
+- [x] Conditional GET (ETag/Last-Modified); per-feed exponential backoff (honour `Retry-After`/`ttl`, cap 24 h); 5 MB response cap; per-fetch timeout 15 s
+- [x] Refresh on −1 open (only feeds older than 15 min) + periodic WorkManager job (via Java shell) constrained to charging AND unmetered, ≥ 2 h interval; no alarms, no wake locks, no foreground service; never wakes the device otherwise
+- [x] Images: thumbnails fetched only on unmetered (or when the −1 page is open), cached on disk with a size cap (default 50 MB, LRU)
 
 **−1 page UI** (Tang design system)
-- [ ] Global page (one feed, outside workspaces), opened by a right swipe on empty home or the top region (wordmark, glance, workspace bar) — swipes that start on an icon belong to the drag / dense-preview state machine; left swipe / Back returns to the workspace you came from, HOME follows the HOME contract; respects reduce-motion
-- [ ] Pinned header (wordmark-style title in Shrikhand, tag filter, refresh glyph, last-updated age in DM Mono) over a scrolling list
-- [ ] Layout modelled on Pixel's Discover page: one large hero card (image on top, source · age, title) followed by compact cards (title left, thumbnail right, ⋮ menu); titles up to 3 lines in cards
-- [ ] Item = `tang-ui` card: theme `surface` fill, 2 dp `text` outline, blur-free `accent` offset shadow; title in Righteous up to 3 lines in cards (ellipsis on the 3rd), one line elsewhere, source · age in DM Mono `text_dim`, optional thumbnail (fixed aspect, cropped); unread marked by an `accent` dot and `text` titles, read items in `text_dim`
-- [ ] Colours follow the active workspace's theme bundle (`bg/surface/text/text_dim/accent/muted`); no hard-coded colours
-- [ ] Pull-to-refresh; mark read on scroll past (toggleable) and on open; long-press item → popup (Mark unread · Open in browser · Share · Mute feed) using the existing popup overflow rules
-- [ ] Empty / offline / error states as cards (no toasts): "No feeds — add one", "Offline · showing cached", per-feed error with last success age
-- [ ] State cards have one action each: empty → "Add feeds", per-feed error → "Open feed settings" ("retrying with backoff"), offline → "Last refreshed N ago. Pull to retry"
+- [x] Global page (one feed, outside workspaces), opened by a right swipe on empty home or the top region (wordmark, glance, workspace bar) — swipes that start on an icon belong to the drag / dense-preview state machine; left swipe / Back returns to the workspace you came from, HOME follows the HOME contract; respects reduce-motion
+- [x] Pinned header (wordmark-style title in Shrikhand, tag filter, refresh glyph, last-updated age in DM Mono) over a scrolling list
+- [x] Layout modelled on Pixel's Discover page: one large hero card (image on top, source · age, title) followed by compact cards (title left, thumbnail right, ⋮ menu); titles up to 3 lines in cards
+- [x] Item = `tang-ui` card: theme `surface` fill, 2 dp `text` outline, blur-free `accent` offset shadow; title in Righteous up to 3 lines in cards (ellipsis on the 3rd), one line elsewhere, source · age in DM Mono `text_dim`, optional thumbnail (fixed aspect, cropped); unread marked by an `accent` dot and `text` titles, read items in `text_dim`
+- [x] Colours follow the active workspace's theme bundle (`bg/surface/text/text_dim/accent/muted`); no hard-coded colours
+- [x] Pull-to-refresh; mark read on scroll past (toggleable) and on open; long-press item → popup (Mark unread · Open in browser · Share · Mute feed) using the existing popup overflow rules
+- [x] Empty / offline / error states as cards (no toasts): "No feeds — add one", "Offline · showing cached", per-feed error with last success age
+- [x] State cards have one action each: empty → "Add feeds", per-feed error → "Open feed settings" ("retrying with backoff"), offline → "Last refreshed N ago. Pull to retry"
 
 **Ranking** — design: "Feed ranking: algorithms, tags, bring your own" row
-- [ ] Algorithm picker in the feed header: **Latest** · **Unread first** · **Balanced** (max 3 in a row per feed) · **For you** · **Digest** (top 5 per tag, twice a day, shown as a card) · user rules files; choice stored per device, applies live
-- [ ] Picker sheet "Sort your feed": row per algorithm with description, selected highlighted, "Edit" on For you and user rules/scripts, "+ New rules file · Import…" at the bottom, subtitle that scoring stays on the phone; feed header shows the entry point
-- [ ] Signals, stored only in the local SQLite store: read ratio = visible reader time ÷ (words / 230 wpm), capped at 1; opened vs scrolled past; scroll depth; share; mute; "Show less like this"
-- [ ] Personal reading speed: start from 230 wpm (a common average, not measured for you) and learn your own from articles you clearly finish (scrolled to the end, read ratio 0.6–1.5 at the current estimate); a running median, clamped 120–500 wpm, shown and resettable in feed settings; read ratio then uses your speed
-- [ ] Tags: yours (weights −3 … +3, managed in "Your tags"), from the feed (`<category>`), and suggested by keyword extraction (YAKE / TF-IDF over your own library, no server); suggestions become yours only when you keep them (✓ / ✕ on the article's tag sheet)
-- [ ] Article tag sheet: Yours (filled `accent`), From the feed (outlined), Suggested (✓ / ✕), "+ add a tag…" field and read progress ("read 3:40 of ~4:10 · read ratio 0.88"); "Your tags" screen: row per tag with article count and − / + stepper (−3…+3, positive `accent`, negative `accent2`, 0 dim)
-- [ ] **For you**: score = w_r·recency + w_t·Σ tag weights + w_f·feed read ratio + w_p·feed priority, then diversity and an exploration slice (default 10 % random unread)
-- [ ] Bring your own, level 1 — **weights**: sliders for every term with a live preview of the top items
-- [ ] Weights sliders: Recency, Read ratio, Tag affinity, Feed priority, Diversity, Exploration (default 10 %), each with end labels; "PREVIEW · top of your feed" shows top 3 live
-- [ ] Bring your own, level 2 — **rules**: a TOML file (`base = "for_you"` + `[[rule]] if = {tag | source | age_lt | read_ratio_feed_gt} → add | mul | hide`), validated on save, "Test on feed" reports how many items change; import / share as a file
-- [ ] Rules editor: line-numbered TOML applied top to bottom; status "✓ valid · N rules" or the parse error; "Test on feed" → "Changes X of Y items: n hidden, n boosted, n halved"; Save
-- [ ] **Why you're seeing this** on every item: per-term score bars, total score and rank; "Show less like this" lowers the matching tags; "Edit tags"
-- [ ] Each Why-this term shows a plain-language reason (matched tags + weights, your finish rate for the feed, age, diversity penalty, exploration) and a signed value; penalties in `accent2`
-- [ ] Tests: deterministic ranking fixtures per algorithm; rules parser round-trip; read-ratio maths (pauses, backgrounding, very short articles)
+- [x] Algorithm picker in the feed header: **Latest** · **Unread first** · **Balanced** (max 3 in a row per feed) · **For you** · **Digest** (top 5 per tag, twice a day, shown as a card) · user rules files; choice stored per device, applies live
+- [x] Picker sheet "Sort your feed": row per algorithm with description, selected highlighted, "Edit" on For you and user rules/scripts, "+ New rules file · Import…" at the bottom, subtitle that scoring stays on the phone; feed header shows the entry point
+- [x] Signals, stored only in the local SQLite store: read ratio = visible reader time ÷ (words / 230 wpm), capped at 1; opened vs scrolled past; scroll depth; share; mute; "Show less like this"
+- [x] Personal reading speed: start from 230 wpm (a common average, not measured for you) and learn your own from articles you clearly finish (scrolled to the end, read ratio 0.6–1.5 at the current estimate); a running median, clamped 120–500 wpm, shown and resettable in feed settings; read ratio then uses your speed
+- [x] Tags: yours (weights −3 … +3, managed in "Your tags"), from the feed (`<category>`), and suggested by keyword extraction (YAKE / TF-IDF over your own library, no server); suggestions become yours only when you keep them (✓ / ✕ on the article's tag sheet)
+- [x] Article tag sheet: Yours (filled `accent`), From the feed (outlined), Suggested (✓ / ✕), "+ add a tag…" field and read progress ("read 3:40 of ~4:10 · read ratio 0.88"); "Your tags" screen: row per tag with article count and − / + stepper (−3…+3, positive `accent`, negative `accent2`, 0 dim)
+- [x] **For you**: score = w_r·recency + w_t·Σ tag weights + w_f·feed read ratio + w_p·feed priority, then diversity and an exploration slice (default 10 % random unread)
+- [x] Bring your own, level 1 — **weights**: sliders for every term with a live preview of the top items
+- [x] Weights sliders: Recency, Read ratio, Tag affinity, Feed priority, Diversity, Exploration (default 10 %), each with end labels; "PREVIEW · top of your feed" shows top 3 live
+- [x] Bring your own, level 2 — **rules**: a TOML file (`base = "for_you"` + `[[rule]] if = {tag | source | age_lt | read_ratio_feed_gt} → add | mul | hide`), validated on save, "Test on feed" reports how many items change; import / share as a file
+- [x] Rules editor: line-numbered TOML applied top to bottom; status "✓ valid · N rules" or the parse error; "Test on feed" → "Changes X of Y items: n hidden, n boosted, n halved"; Save
+- [x] **Why you're seeing this** on every item: per-term score bars, total score and rank; "Show less like this" lowers the matching tags; "Edit tags"
+- [x] Each Why-this term shows a plain-language reason (matched tags + weights, your finish rate for the feed, age, diversity penalty, exploration) and a signed value; penalties in `accent2`
+- [x] Tests: deterministic ranking fixtures per algorithm; rules parser round-trip; read-ratio maths (pauses, backgrounding, very short articles)
 
 **Reading**
-- [ ] Open article: in-app reader view (readability extraction, themed with Tang fonts/roles, no remote JS, images lazy and optional) or hand off to Vanadium (per-feed default, Custom Tabs not used)
-- [ ] Links inside reader open in Vanadium; nothing is prefetched
-- [ ] Reader chrome: back chevron + source name, "Open in Vanadium" button top-right, hero image, title, and "source · age · N min read" under it
+- [x] Open article: in-app reader view (readability extraction, themed with Tang fonts/roles, no remote JS, images lazy and optional) or hand off to Vanadium (per-feed default, Custom Tabs not used)
+- [x] Links inside reader open in Vanadium; nothing is prefetched
+- [x] Reader chrome: back chevron + source name, "Open in Vanadium" button top-right, hero image, title, and "source · age · N min read" under it
 
 **Manage feeds**
-- [ ] "+" in the header opens **Add to your feed**: Add a feed by URL · Browse curated lists · Add a list from Git · Import OPML
-- [ ] Add by URL with auto-discovery (`<link rel="alternate">` + common paths) from a site URL; lists the feeds found, previews their first items, pick a tag, Subscribe; HTTP-only feeds refused with a reason
-- [ ] **Curated lists**: built-in sources are GitHub repos of OPML files (e.g. `plenaryapp/awesome-rss-feeds` by category, `kilimchoi/engineering-blogs`) — verify each repo and file path before shipping; browse categories → select feeds (already-subscribed shown checked + disabled) → "Add N feeds · tag X"; fetched from `raw.githubusercontent.com` only while the Browse sheet is open
-- [ ] List detail: "Select all" row with live "N selected", feed rows (name + host, checkbox), already-subscribed rows labelled "subscribed"; button "Add N feeds · tag X"
-- [ ] **Your own lists from Git**: any HTTPS Git host (GitHub / GitLab / Codeberg…) or a direct OPML URL; Tang lists the repo's `.opml` files to pick from; optional "Keep in sync" re-reads the list only when Browse lists is opened (never in the background) and offers new feeds, never auto-adds them
-- [ ] Browse lists sheet: one card per list (built-ins, then your Git lists outlined in `accent`) with category chips and feed counts ("Tech · 34"), "+ Add a list from Git…" at the bottom; Add-from-Git lists each `.opml` found ("2 groups · 15 feeds") as checkboxes, "Keep in sync" toggle, "Add list" button
-- [ ] Manage feeds: feeds grouped by tag with status (age · muted · error + last success); lists with their source and sync state
-- [ ] Manage screen: header "N feeds · M lists"; per-feed ⋮ (remove, rename, re-tag); muted feeds in `text_dim`, errored feeds in `accent2`; list rows "N feeds from this list" / "in sync · N feeds"
-- [ ] Remove, rename, re-tag; per-feed: mute, refresh interval floor, open-in default
-- [ ] Removable like the glance: `feed = false` disables the −1 page entirely (no swipe target, no scheduled work, store untouched); also from long-press home edit menu
+- [x] "+" in the header opens **Add to your feed**: Add a feed by URL · Browse curated lists · Add a list from Git · Import OPML
+- [x] Add by URL with auto-discovery (`<link rel="alternate">` + common paths) from a site URL; lists the feeds found, previews their first items, pick a tag, Subscribe; HTTP-only feeds refused with a reason
+- [x] **Curated lists**: built-in sources are GitHub repos of OPML files (e.g. `plenaryapp/awesome-rss-feeds` by category, `kilimchoi/engineering-blogs`) — verify each repo and file path before shipping; browse categories → select feeds (already-subscribed shown checked + disabled) → "Add N feeds · tag X"; fetched from `raw.githubusercontent.com` only while the Browse sheet is open
+- [x] List detail: "Select all" row with live "N selected", feed rows (name + host, checkbox), already-subscribed rows labelled "subscribed"; button "Add N feeds · tag X"
+- [x] **Your own lists from Git**: any HTTPS Git host (GitHub / GitLab / Codeberg…) or a direct OPML URL; Tang lists the repo's `.opml` files to pick from; optional "Keep in sync" re-reads the list only when Browse lists is opened (never in the background) and offers new feeds, never auto-adds them
+- [x] Browse lists sheet: one card per list (built-ins, then your Git lists outlined in `accent`) with category chips and feed counts ("Tech · 34"), "+ Add a list from Git…" at the bottom; Add-from-Git lists each `.opml` found ("2 groups · 15 feeds") as checkboxes, "Keep in sync" toggle, "Add list" button
+- [x] Manage feeds: feeds grouped by tag with status (age · muted · error + last success); lists with their source and sync state
+- [x] Manage screen: header "N feeds · M lists"; per-feed ⋮ (remove, rename, re-tag); muted feeds in `text_dim`, errored feeds in `accent2`; list rows "N feeds from this list" / "in sync · N feeds"
+- [x] Remove, rename, re-tag; per-feed: mute, refresh interval floor, open-in default
+- [x] Removable like the glance: `feed = false` disables the −1 page entirely (no swipe target, no scheduled work, store untouched); toggle in Home settings and Feed settings
+  - [ ] Also from the long-press home edit menu (Phase 6 owns that menu)
 
 **Exit:**
 - [ ] A week of reading news from the −1 page instead of another app (≥ 20 feeds subscribed)
