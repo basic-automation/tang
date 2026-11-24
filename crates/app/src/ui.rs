@@ -6089,6 +6089,37 @@ impl LauncherView {
 }
 
 impl LauncherView {
+    /// The pressed tile's icon redrawn above the scrim in its lifted state
+    /// (with its notification dot); not interactive, so the long-press's
+    /// drag carries on underneath.
+    fn menu_anchor_icon(&self, m: &Menu, b: gpui::Bounds<gpui::Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = self.themes.active();
+        let &i = self.by_id.get(&m.id)?;
+        let size = f32::from(b.size.width);
+        let face = match self.icons.get(&m.id) {
+            Some((_, image)) => img(image.clone()).size(px(size)).into_any_element(),
+            None => tang_ui::letter_face(t, size, &self.apps[i].label).into_any_element(),
+        };
+        let motion = tang_ui::IconMotion { lifted: m.closing.is_none(), ..Default::default() };
+        let (el, moving) = tang_ui::animated_icon_ex(t, SharedString::from(format!("menu-anchor-{}", m.id.0)), motion, size, face, cx.reduce_motion());
+        if moving {
+            self.icons_moving.set(true);
+        }
+        let dot = (size * 0.25).clamp(8.0, 12.0);
+        Some(
+            div()
+                .absolute()
+                .left(b.origin.x)
+                .top(b.origin.y)
+                .size(px(size))
+                .child(el)
+                .when(self.notif_for(&m.id).is_some(), |d| {
+                    d.child(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+                })
+                .into_any_element(),
+        )
+    }
+
     /// The pressed icon this frame (tiles): its painted bounds.
     fn menu_icon(&self, m: &Menu) -> Option<gpui::Bounds<gpui::Pixels>> {
         m.x?;
@@ -6645,16 +6676,12 @@ impl Render for LauncherView {
                 self.menu = None;
                 window.request_animation_frame();
             } else {
-                let row_top = m.y - ROW_H / 2.0;
-                let row_bottom = m.y + ROW_H / 2.0;
-                let scrim = ca(launcher_theme::Rgb(0), (popup::SCRIM * p * 255.0) as u8);
-                // Scrim above and below the pressed row (which stays bright
-                // and highlighted); any tap or drag on it dismisses.
+                // Scrim: the theme `bg` at 55 % × p over the whole screen
+                // except the anchor; any tap or drag on it closes the menu.
+                let t = self.themes.active();
+                let alpha = popup::open_style(p).scrim;
                 let dismiss = |d: gpui::Stateful<gpui::Div>| {
-                    d.absolute()
-                        .left_0()
-                        .right_0()
-                        .occlude()
+                    d.occlude()
                         .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                             v.close_menu();
                             cx.notify();
@@ -6664,9 +6691,19 @@ impl Render for LauncherView {
                             cx.notify();
                         }))
                 };
-                menu_els.push(dismiss(div().id("scrim-top")).top_0().h(px(row_top.max(0.0))).bg(scrim).into_any_element());
-                menu_els.push(dismiss(div().id("scrim-row")).top(px(row_top)).h(px(ROW_H)).into_any_element());
-                menu_els.push(dismiss(div().id("scrim-bottom")).top(px(row_bottom)).bottom_0().bg(scrim).into_any_element());
+                let m = self.menu.as_ref().unwrap();
+                if let Some(icon) = self.menu_icon(m) {
+                    // Tiles: scrim everything, then redraw the lifted icon above it.
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-all").top_0().bottom_0()).into_any_element());
+                    menu_els.extend(self.menu_anchor_icon(m, icon, cx));
+                } else {
+                    // Result rows: the pressed row's 40 dp band stays clear
+                    // (full width), keeping its pressed highlight.
+                    let (band_top, band_bottom) = popup::clear_band(m.y, vh);
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-top")).top_0().h(px(band_top)).into_any_element());
+                    menu_els.push(dismiss(div().id("scrim-row").absolute().left_0().right_0()).top(px(band_top)).h(px(band_bottom - band_top)).into_any_element());
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-bottom")).top(px(band_bottom)).bottom_0().into_any_element());
+                }
                 let m = self.menu.as_ref().unwrap();
                 menu_els.extend(self.menu_view(m, p, vw, vh, top, bottom, left, cx));
             }
