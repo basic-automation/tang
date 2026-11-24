@@ -361,10 +361,12 @@ impl LauncherView {
             None
         });
         let dark = self.config.palette_mode.is_dark(system_dark, wallpaper_dark);
-        let seed = launcher_android_bridge::theme::wallpaper_seed().unwrap_or_else(|e| {
-            log::error!("wallpaperSeed: {e}");
-            None
+        let [p1, p2, p3] = launcher_android_bridge::theme::wallpaper_seeds().unwrap_or_else(|e| {
+            log::error!("wallpaperSeeds: {e}");
+            [None; 3]
         });
+        let seed = p1;
+        let seeds = tang_palette::WallpaperSeeds { primary: p1, secondary: p2, tertiary: p3 };
         let pc = self.config.palette;
         let opts = tang_palette::Options {
             vibrance: match pc.vibrance {
@@ -378,7 +380,7 @@ impl LauncherView {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             argb.hash(&mut h);
             dark.hash(&mut h);
-            seed.hash(&mut h);
+            [p1, p2, p3].hash(&mut h);
             format!("{pc:?}").hash(&mut h);
             h.finish()
         };
@@ -388,14 +390,15 @@ impl LauncherView {
         self.wallpaper_key = Some(key);
         let mode = if dark { launcher_theme::Mode::Dark } else { launcher_theme::Mode::Light };
         let t0 = Instant::now();
-        let report = tang_palette::generate_report_with(&monet, mode, &opts, seed);
+        let report = tang_palette::generate_report_seeds(&monet, mode, &opts, &seeds);
         let theme = launcher_theme::Theme { name: launcher_core::WALLPAPER_THEME.into(), palette: report.palette };
         log::info!(
             "wallpaper palette generated in {:?}: mode={mode:?} (system dark={system_dark}, wallpaper dark={wallpaper_dark:?}, palette_mode={:?}) key={key:016x} \
-             seed={} vibrance={:.2} ({:?}) hue_shift={} \
+             seeds={:?} seed={} vibrance={:.2} ({:?}) hue_shift={} \
              accent1_500=#{:06x} neutral1_900=#{:06x} -> bg={} surface={} text={} text_dim={} accent={} highlight={} ({} contrast fixes)",
             t0.elapsed(),
             self.config.palette_mode,
+            [p1, p2, p3].map(|c| c.map(|s| format!("#{s:06x}"))),
             seed.map_or_else(|| "none".to_string(), |s| format!("#{s:06x}")),
             report.vibrance,
             pc.vibrance,
