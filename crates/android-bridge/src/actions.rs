@@ -423,6 +423,26 @@ pub fn set_icon_shape(shape: u8) {
     });
 }
 
+pub fn pin_accept_shortcut() -> bool {
+    call_bridge("pinAcceptShortcut", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("pinAcceptShortcut"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn pin_accept_widget(id: i32) -> bool {
+    call_bridge("pinAcceptWidget", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("pinAcceptWidget"), jni::jni_sig!("(I)Z"), &[JValue::Int(id)]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn pin_decline() {
+    let _ = call_bridge("pinDecline", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("pinDecline"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string())
+    });
+}
+
 pub fn expand_notifications() {
     let _ = call_bridge("expandNotifications", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("expandNotifications"), jni::jni_sig!("()V"), &[])

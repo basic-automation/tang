@@ -876,6 +876,15 @@ public final class LauncherBridge {
         } catch (Exception e) { Log.w(TAG, "expandNotifications: " + e); }
     }
 
+    // ── pin requests (PinActivity) ──
+    /** kind 0 = shortcut (key = shortcut id), 1 = widget (key = provider). */
+    static native void nativePinRequested(int kind, String pkg, String key, String label, long serial);
+    public static boolean pinAcceptShortcut() { return PinActivity.acceptShortcut(); }
+    public static boolean pinAcceptWidget(int id) { return PinActivity.acceptWidget(id); }
+    public static void pinDecline() { PinActivity.decline(); }
+    public static int widgetAllocate() { return WidgetHost.allocate(); }
+    public static void widgetFree(int id) { WidgetHost.free(id); }
+
     // ── app widgets (WidgetHost) ──
     static native void nativeWidgetReady(int id, boolean ok);
     static native void nativeWidgetLongPress(int id);

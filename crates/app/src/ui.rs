@@ -258,6 +258,8 @@ struct LauncherView {
     widget_picker_scroll: ScrollHandle,
     /// Widget being bound / configured: (id, provider, rows).
     pending_widget: Option<(i32, String, u8)>,
+    /// "Add to Home screen" request waiting on the confirm sheet.
+    pin_request: Option<launcher_android_bridge::events::PinRequest>,
     /// Keyboard input goes to the wordmark text.
     editing_wordmark: bool,
     /// Crash-loop guard tripped: plain app list only.
@@ -416,6 +418,7 @@ impl LauncherView {
             widget_picker: None,
             widget_picker_scroll: ScrollHandle::new(),
             pending_widget: None,
+            pin_request: None,
             editing_wordmark: false,
             safe_mode,
             settings_open: false,
@@ -594,6 +597,8 @@ impl LauncherView {
                 if self.close_menu() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
+                } else if self.pin_request.is_some() {
+                    self.answer_pin(false, cx);
                 } else if self.widget_picker.take().is_some() {
                 } else if self.shape_picker {
                     self.shape_picker = false;
@@ -623,6 +628,14 @@ impl LauncherView {
                     } else {
                         log::info!("widget {id}: not added");
                     }
+                }
+            }
+            BridgeEvent::PinRequested => {
+                if let Some(r) = launcher_android_bridge::events::PIN_REQUEST.lock().unwrap().take() {
+                    log::info!("pin request: {r:?}");
+                    self.menu = None;
+                    self.close_drawer();
+                    self.pin_request = Some(r);
                 }
             }
             BridgeEvent::WidgetLongPress(id) => {
@@ -1453,6 +1466,100 @@ impl LauncherView {
         )
     }
 
+    /// Accept or decline the parked pin request.
+    fn answer_pin(&mut self, add: bool, cx: &mut Context<Self>) {
+        let Some(r) = self.pin_request.take() else { return };
+        if !add {
+            actions::pin_decline();
+            return;
+        }
+        let (cols, rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
+        if r.kind == 0 {
+            // Shortcut: the owning app's id (same package and profile) carries it.
+            let my = actions::my_serial();
+            let app = self.raw.iter().find(|a| a.pkg == r.package && (a.serial == r.serial || r.serial == 0 && a.serial == my)).map(|a| a.id());
+            let Some(app) = app else {
+                actions::pin_decline();
+                return actions::toast("That app isn't in the launcher's list");
+            };
+            if !actions::pin_accept_shortcut() {
+                return actions::toast("The app withdrew the shortcut");
+            }
+            let item = Item::Shortcut(lay::PinnedShortcut { app, id: r.key.clone(), label: r.label.clone() });
+            let ws = self.layout.default_workspace();
+            match lay::first_free(&self.layout.workspaces[ws].cells, cols, rows) {
+                Some(p) => {
+                    self.layout.workspaces[ws].cells.push(lay::Cell { row: p.row, col: p.col, item });
+                    self.buzz(actions::Haptic::Confirm);
+                    self.save_layout(cx);
+                }
+                None => actions::toast("Home is full"),
+            }
+        } else {
+            let Some(id) = launcher_android_bridge::widgets::allocate() else { return };
+            if actions::pin_accept_widget(id) {
+                self.layout.widgets.push(lay::HostedWidget { id, provider: r.key.clone(), rows: 2, min_rows: 1 });
+                self.buzz(actions::Haptic::Confirm);
+                self.save_layout(cx);
+            } else {
+                launcher_android_bridge::widgets::free(id);
+                actions::toast("The app withdrew the widget");
+            }
+        }
+    }
+
+    /// Confirm sheet for an app's "Add to Home screen" request.
+    fn pin_sheet_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let r = self.pin_request.as_ref()?;
+        let t = self.themes.active();
+        let what = if r.kind == 0 { "shortcut" } else { "widget" };
+        let app_label = self.package_label(&r.package);
+        let icon = self
+            .raw
+            .iter()
+            .position(|a| a.pkg == r.package)
+            .and_then(|i| self.icons.get(&self.raw[i].id()))
+            .map(|(_, im)| img(im.clone()).size(px(48.0)).into_any_element());
+        Some(
+            div()
+                .id("pin-sheet")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(launcher_theme::Rgb(0), 0x80))
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(
+                    tang_ui::card(t)
+                        .m_3()
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div().flex().items_center().gap_3()
+                                .children(icon)
+                                .child(div().flex().flex_col()
+                                    .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(format!("Add “{}” to Home?", r.label)))
+                                    .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("{app_label} · {what}")))),
+                        )
+                        .child(
+                            div().flex().justify_end().gap_2()
+                                .child(div().id("pin-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
+                                    v.answer_pin(false, cx);
+                                    cx.notify();
+                                })))
+                                .child(div().id("pin-add").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Add").on_click(cx.listener(|v, _, _w, cx| {
+                                    v.answer_pin(true, cx);
+                                    cx.notify();
+                                }))),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Push widget placement / visibility to WidgetHost when it changed.
     fn sync_widgets(&mut self, scale: f32, home_visible: bool) {
         let shown = home_visible
@@ -1464,6 +1571,7 @@ impl LauncherView {
             && !self.settings_open
             && !self.shape_picker
             && self.pending_cols.is_none()
+            && self.pin_request.is_none()
             && self.preview.is_none()
             && !self.drag.as_ref().is_some_and(|d| d.lifted);
         let rects: Vec<(i32, [i32; 4])> = self
@@ -4200,6 +4308,7 @@ impl Render for LauncherView {
             .children(self.home_menu_view(vw, cx))
             .children(self.widget_menu_view(vw, cx))
             .children(self.widget_picker_view(top, bottom, cx))
+            .children(self.pin_sheet_view(cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
             .children(self.shape_picker_view(cx))
             .children(self.confirm_columns_view(cx))

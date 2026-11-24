@@ -78,6 +78,11 @@ final class WidgetHost {
         return sb.toString();
     }
 
+    /** Allocate an id for a pin request (the system binds it on accept). */
+    static int allocate() { return host != null ? host.allocateAppWidgetId() : -1; }
+
+    static void free(int id) { try { if (host != null) host.deleteAppWidgetId(id); } catch (Exception ignored) {} }
+
     /** Allocate and bind a widget for `provider`; returns its id, or -1. The
      *  outcome arrives later via nativeWidgetReady (bind dialog / configure). */
     static int add(String provider, long serial) {

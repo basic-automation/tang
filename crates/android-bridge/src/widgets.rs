@@ -57,6 +57,21 @@ pub fn retain(ids: &[i32]) {
     });
 }
 
+/// Allocate an id without binding (pin requests bind on accept).
+pub fn allocate() -> Option<i32> {
+    call_bridge("widgetAllocate", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("widgetAllocate"), jni::jni_sig!("()I"), &[]).and_then(|v| v.i()).map_err(|e| e.to_string())
+    })
+    .ok()
+    .filter(|id| *id >= 0)
+}
+
+pub fn free(id: i32) {
+    let _ = call_bridge("widgetFree", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("widgetFree"), jni::jni_sig!("(I)V"), &[JValue::Int(id)]).map(|_| ()).map_err(|e| e.to_string())
+    });
+}
+
 /// Remove the widget and free its id.
 pub fn remove(id: i32) {
     let _ = call_bridge("widgetRemove", |env, cls| {

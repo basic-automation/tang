@@ -23,7 +23,23 @@ pub enum BridgeEvent {
     WidgetReady(i32, bool),
     /// Long-press on a hosted app widget.
     WidgetLongPress(i32),
+    /// An app asked to pin a shortcut / widget; details in [`PIN_REQUEST`].
+    PinRequested,
 }
+
+/// "Add to Home screen" request parked by PinActivity.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PinRequest {
+    /// 0 = shortcut, 1 = app widget.
+    pub kind: i32,
+    pub package: String,
+    /// Shortcut id, or the widget provider (flattened ComponentName).
+    pub key: String,
+    pub label: String,
+    pub serial: u64,
+}
+
+pub static PIN_REQUEST: std::sync::Mutex<Option<PinRequest>> = std::sync::Mutex::new(None);
 
 static CH: LazyLock<(Sender<BridgeEvent>, Receiver<BridgeEvent>)> = LazyLock::new(|| async_channel::unbounded());
 
