@@ -1,9 +1,10 @@
 //! Horizontal home pager: `[Feed] | Workspace(current) | [Recordings]`.
 //!
 //! Workspaces never swipe between each other (roadmap Phase 5): they switch
-//! only via the workspace bar / `>ws` / HOME. A horizontal swipe from any
-//! workspace reaches the side pages: right → −1 Feed (Phase 7), left →
-//! Recordings. Coming back lands on the workspace you left.
+//! only via the workspace bar / `>ws` / HOME. A right swipe from any
+//! workspace reaches the −1 Feed (Phase 7); Recordings sits only past the
+//! LAST workspace in bar order (left swipe from it). Coming back lands on the
+//! workspace you left.
 
 /// One horizontal page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,11 +40,14 @@ pub struct Pager {
     pub workspace: usize,
     pub feed_enabled: bool,
     pub recordings_enabled: bool,
+    /// Index of the last workspace in bar order (`Layout::workspace_order`);
+    /// keep it current after add / reorder / delete.
+    pub last_ws: usize,
 }
 
 impl Pager {
     pub fn new(default_ws: usize) -> Self {
-        Pager { page: Page::Workspace(default_ws), workspace: default_ws, feed_enabled: false, recordings_enabled: false }
+        Pager { page: Page::Workspace(default_ws), workspace: default_ws, feed_enabled: false, recordings_enabled: false, last_ws: default_ws }
     }
 
     /// Pages in visual order left → right around the current workspace.
@@ -53,7 +57,7 @@ impl Pager {
             v.push(Page::Feed);
         }
         v.push(Page::Workspace(self.workspace));
-        if self.recordings_enabled {
+        if self.recordings_enabled && self.workspace == self.last_ws {
             v.push(Page::Recordings);
         }
         v
@@ -106,7 +110,7 @@ impl Pager {
                 self.page = Page::Workspace(default_ws);
             }
         }
-        if (self.page == Page::Feed && !self.feed_enabled) || (self.page == Page::Recordings && !self.recordings_enabled) {
+        if (self.page == Page::Feed && !self.feed_enabled) || (self.page == Page::Recordings && !(self.recordings_enabled && self.workspace == self.last_ws)) {
             self.page = Page::Workspace(self.workspace);
         }
     }
@@ -117,7 +121,7 @@ mod tests {
     use super::*;
 
     fn full() -> Pager {
-        Pager { feed_enabled: true, recordings_enabled: true, ..Pager::new(0) }
+        Pager { feed_enabled: true, recordings_enabled: true, last_ws: 2, ..Pager::new(0) }
     }
 
     #[test]
@@ -135,6 +139,20 @@ mod tests {
     }
 
     #[test]
+    fn recordings_only_past_last_workspace() {
+        let mut p = full();
+        assert_eq!(p.strip(), [Page::Feed, Page::Workspace(0)]);
+        assert_eq!(p.swipe(Swipe::Left), Transition::None);
+        p.switch_workspace(2, 1);
+        assert_eq!(p.swipe(Swipe::Left), Transition::Pager);
+        assert_eq!(p.page, Page::Recordings);
+        // Reorder makes another workspace last: Recordings no longer valid here.
+        p.last_ws = 1;
+        p.clamp(3, 0);
+        assert_eq!(p.page, Page::Workspace(2));
+    }
+
+    #[test]
     fn swipes_never_change_workspace() {
         let mut p = Pager::new(1);
         assert_eq!(p.swipe(Swipe::Left), Transition::None);
@@ -147,7 +165,8 @@ mod tests {
         let mut p = full();
         assert_eq!(p.switch_workspace(0, 0), Transition::None);
         assert_eq!(p.switch_workspace(1, 1), Transition::WorkspaceSlide(1));
-        p.swipe(Swipe::Left);
+        p.swipe(Swipe::Right);
+        assert_eq!(p.page, Page::Feed);
         assert_eq!(p.home(0, -1), Transition::Pager);
         assert_eq!(p.page, Page::Workspace(0));
     }
