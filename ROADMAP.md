@@ -100,7 +100,7 @@ Evidence is recorded automatically: Tang writes `files/soak.toml`, one record pe
 To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (read-only) and judges it with `launcher_core::soak`, the same code the app records with. It prints a per-day table, the best streak for each gate and recent breaks. A day with no record breaks a streak.
 
 - [x] Soak logger (`crates/core/src/soak.rs`, tested) and report (`scripts/soak-report.sh`)
-- [ ] **Daily driver:** 7 consecutive days on the 10a. On each day Tang is the default home at every check, with zero crash-loop-guard fallbacks. Count from the first build after `phase-3.5-3.6` merges.
+- [ ] **Daily driver:** 7 consecutive days on the 10a. On each day Tang is the default home at every check, with zero crash-loop-guard fallbacks. Counting since 2026-11-24, the first build with the logger (installed build 69c20b7 = main + Phases 5–6 + soak).
 - [ ] **Folders:** ≥ 3 distinct folders used on each of 7 consecutive days.
 
 ## Phase 5 — Omarchy layer
