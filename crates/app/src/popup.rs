@@ -17,7 +17,7 @@ pub const BORDER: f32 = 2.0;
 pub const SHADOW: f32 = 4.0;
 pub const HEADER_H: f32 = 24.0;
 pub const ROW_H: f32 = 40.0;
-pub const SHORTCUT_ICON: f32 = 22.0;
+pub const SHORTCUT_ICON: f32 = 24.0;
 /// Round system-action button.
 pub const BUTTON: f32 = 36.0;
 pub const GLYPH: f32 = 18.0;
@@ -25,7 +25,7 @@ pub const PAD: f32 = 8.0;
 /// Gap between the pressed row and the card.
 pub const GAP: f32 = 10.0;
 pub const NOTCH: f32 = 8.0;
-pub const MAX_W: f32 = 240.0;
+pub const MAX_W: f32 = 256.0;
 /// Scrim alpha at full open.
 pub const SCRIM: f32 = 0.40;
 

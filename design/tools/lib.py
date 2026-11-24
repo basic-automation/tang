@@ -42,10 +42,17 @@ def batch(steps, label):
 
 
 THEMES_ALL = dict(**{k: v for k, v in K.THEMES.items()}, **K.OMARCHY)
-THEMES_ALL["Outrun"] = dict(mode="dark", bg="#0E1647", surface="#070A24", text="#FFE9C7", dim="#3FD0FF", accent="#FF6A13", accent2="#1E5BFF", muted="#1A2A6C", hl="#FFB000")
+THEMES_ALL["Outrun"] = dict(mode="dark", bg="#1E1A4D", surface="#020618", text="#FFEDD4", dim="#00D3F2", accent="#FF6900", accent2="#155DFC", muted="#162456", hl="#FFB900")
 ROLES = [("bg", "bg"), ("surface", "surface"), ("text", "text"), ("text_dim", "dim"), ("accent", "accent"), ("accent2", "accent2"), ("muted", "muted"), ("highlight", "hl")]
-SIZES = {"border": 2, "border-thin": 1.5, "shadow": 4, "shadow-sm": 2, "radius-card": 20, "radius-pill": 26, "radius-tile": 16, "radius-item": 14,
-         "row-result": 44, "row-popup": 40, "hit-min": 48, "icon-grid": 54, "icon-result": 30, "button-round": 36, "popup-max-w": 240}
+SIZES = {"border": 2, "border-thin": 1, "shadow": 4, "shadow-sm": 2, "radius-card": 20, "radius-pill": 24, "radius-tile": 16, "radius-item": 12,
+         "row-result": 48, "row-popup": 40, "hit-min": 48, "icon-grid": 48, "icon-result": 32, "button-round": 36, "popup-max-w": 256}
+
+
+def pow2ish(n):
+    """True when n is a power of two or the sum of two powers of two."""
+    n = int(n)
+    if n != int(n) or n <= 0: return False
+    return bin(n).count("1") <= 2
 
 
 def pages():
@@ -75,12 +82,29 @@ def variables():
     for n, v in SIZES.items(): cmd("variable.create", {"collection": "Size", "name": n, "type": "number", "value": v})
 
 
+TW = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tailwind_theme.json")))
+
+
+def set_vars():
+    """Update Theme, Palette and Size variables in place (keeps every existing binding)."""
+    for n, v_ in SIZES.items(): cmd("variable.set", {"variable": n, "value": v_})
+    names = list(THEMES_ALL)
+    for vn, key in ROLES:
+        for m in names: cmd("variable.set", {"variable": vn, "mode": m, "value": THEMES_ALL[m][key]})
+        tw = ", ".join(f"{m}: {TW['themes'][m][key]}" for m in names)
+    for n, hx in K.P.items():
+        cmd("variable.set", {"variable": n, "value": hx})
+        cmd("variable.update", {"variable": n, "description": f"Retro Stripe `{n}` = Tailwind {TW['palette'][n]}"})
+        cmd("variable.update", {"variable": vn, "description": f"Tang theme role `{vn}` (Tailwind v4 OKLCH). {tw}"})
+
+
 def v(role): return {"$var": role}
 
 
-TYPE = [("Display/Wordmark", K.DISP, 84), ("Display/Title", K.DISP, 34), ("Title/L", K.SUBF, 22), ("Title/M", K.SUBF, 18),
-        ("Label/L", K.SUBF, 15), ("Label/S", K.SUBF, 13), ("Body/M", K.BODY, 13.5), ("Body/S", K.BODY, 12),
-        ("Caption", K.BODY, 10.5), ("Overline", K.BODY, 10)]
+TYPE = [("H1", K.DISP, 34, None), ("H2", K.SUBF, 24, None), ("H3", K.SUBF, 18, None), ("H4", K.SUBF, 16, None),
+        ("P", K.BODY, 12, None), ("Details", K.BODY, 10, None), ("Label", K.BODY, 9, 20)]
+assert all(pow2ish(t_[2]) for t_ in TYPE) and all(pow2ish(v_) for v_ in SIZES.values())
+OLD_TYPE = ["Display/Wordmark", "Display/Title", "Title/L", "Title/M", "Label/L", "Label/S", "Body/M", "Body/S", "Caption", "Overline"]
 
 
 def section(b, par, title, x, y, w, h, sub=None):
@@ -92,37 +116,51 @@ def section(b, par, title, x, y, w, h, sub=None):
 
 def foundations(page_id):
     cmd("page.select", {"id": page_id})
+    doc = tool("inspect_document", {"depth": 1, "fields": ["name"]})
+    kids = [c["id"] for p in doc["pages"] if "children" in p for c in p["children"]]
+    if kids: cmd("edit.delete", {"ids": kids})
     b = K.B()
     # colour tokens per theme
     names = list(THEMES_ALL)
-    f = section(b, None, "Colour tokens · Theme collection", 0, 0, 1700, 140 + len(names) * 64,
-                "Every screen binds its colours to these roles; a frame's Theme mode picks the theme. Wallpaper (auto) themes are generated on device from Monet + tang-palette.")
+    f = section(b, None, "Colour tokens · Theme collection", 0, 0, 1960, 140 + len(names) * 64,
+                "Every screen binds its colours to these roles; a frame's Theme mode picks the theme. Values are Tailwind CSS v4 colours (OKLCH), snapped from the original palette by OKLab distance and checked for WCAG AA. Wallpaper (auto) themes are generated on device from Monet + tang-palette.")
     for j, (vn, _) in enumerate(ROLES):
-        b._add({"type": "text", "parent": f, "x": 260 + j * 176, "y": 104, "text": vn, "props": dict(K.BODY, fontSize=12, fill="#13304A")})
+        b._add({"type": "text", "parent": f, "x": 260 + j * 206, "y": 104, "text": vn, "props": dict(K.BODY, fontSize=12, fill="#13304A")})
     for i, m in enumerate(names):
         y0 = 132 + i * 64
         b._add({"type": "text", "parent": f, "x": 32, "y": y0 + 14, "text": m, "props": dict(K.SUBF, fontSize=16, fill="#13304A")})
         b._add({"type": "text", "parent": f, "x": 32, "y": y0 + 36, "text": THEMES_ALL[m]["mode"], "props": dict(K.BODY, fontSize=11, fill="#2F6E99")})
         for j, (vn, key) in enumerate(ROLES):
-            b.rect(f, 260 + j * 176, y0, 56, 48, THEMES_ALL[m][key], 12, stroke="#13304A", sw=1)
-            b._add({"type": "text", "parent": f, "x": 260 + j * 176 + 64, "y": y0 + 16, "text": THEMES_ALL[m][key], "props": dict(K.BODY, fontSize=11, fill="#13304A")})
+            b.rect(f, 260 + j * 206, y0, 56, 48, THEMES_ALL[m][key], 12, stroke="#13304A", sw=1)
+            twn = TW["themes"][m][key]; L_, C_, H_ = TW["oklch"][twn]
+            b._add({"type": "text", "parent": f, "x": 260 + j * 206 + 64, "y": y0 + 8, "text": twn, "props": dict(K.SUBF, fontSize=12, fill="#13304A")})
+            b._add({"type": "text", "parent": f, "x": 260 + j * 206 + 64, "y": y0 + 26, "text": f"oklch({L_*100:.1f}% {C_:.3f} {H_:.0f})", "props": dict(K.BODY, fontSize=9, fill="#2F6E99")})
     # palette
-    p = section(b, None, "Retro Stripe palette · Palette collection", 0, 140 + len(names) * 64 + 60, 1700, 260, "The nine colours of the bundled Retro Stripe wallpapers.")
+    p = section(b, None, "Retro Stripe palette · Palette collection", 0, 140 + len(names) * 64 + 60, 1960, 280, "The nine colours of the bundled Retro Stripe wallpapers, as Tailwind CSS v4 colours (OKLCH).")
     for i, (n, hx) in enumerate(K.P.items()):
         b.rect(p, 32 + i * 184, 110, 160, 90, hx, 16, stroke="#13304A", sw=1.5)
-        b._add({"type": "text", "parent": p, "x": 32 + i * 184, "y": 210, "text": f"{n}  {hx}", "props": dict(K.BODY, fontSize=12, fill="#13304A")})
+        twn = TW["palette"][n]; L_, C_, H_ = TW["oklch"][twn]
+        b._add({"type": "text", "parent": p, "x": 32 + i * 184, "y": 208, "text": f"{n} · {twn}", "props": dict(K.SUBF, fontSize=13, fill="#13304A")})
+        b._add({"type": "text", "parent": p, "x": 32 + i * 184, "y": 228, "text": f"oklch({L_*100:.1f}% {C_:.3f} {H_:.0f})", "props": dict(K.BODY, fontSize=10, fill="#2F6E99")})
     # type ramp
     ty = 140 + len(names) * 64 + 60 + 320
-    tf = section(b, None, "Type", 0, ty, 1700, 820, "Shrikhand (wordmark, display) · Righteous (titles, labels) · DM Mono (body, captions). All OFL, bundled with the app.")
+    tf = section(b, None, "Type", 0, ty, 1700, 820, "Seven styles. H1 Shrikhand · H2–H4 Righteous · P, Details, Label DM Mono. All OFL, bundled with the app.")
     yy = 110
-    for name, font, size in TYPE:
-        b._add({"type": "text", "parent": tf, "x": 32, "y": yy + size * 0.2, "text": name, "props": dict(K.BODY, fontSize=12, fill="#2F6E99")})
-        b._add({"type": "text", "parent": tf, "x": 260, "y": yy, "text": "Tang" if size > 60 else "The quiet return of the RSS reader", "name": f"type:{name}",
-                "props": dict(font, fontSize=size, fill="#13304A")})
-        yy += max(36, size * 1.35) + 14
+    for name, font, size, track in TYPE:
+        spec = f"{font['fontFamily']} {size:g}" + (f" · caps · +{track}%" if track else "")
+        b._add({"type": "text", "parent": tf, "x": 32, "y": yy + 4, "text": name, "props": dict(K.SUBF, fontSize=16, fill="#13304A")})
+        b._add({"type": "text", "parent": tf, "x": 32, "y": yy + 26, "text": spec, "props": dict(K.BODY, fontSize=10.5, fill="#2F6E99")})
+        sample = "THE QUIET RETURN OF THE RSS READER" if track else "The quiet return of the RSS reader"
+        pr = dict(font, fontSize=size, fill="#13304A")
+        if track: pr["letterSpacing"] = f"{track}%"
+        b._add({"type": "text", "parent": tf, "x": 260, "y": yy, "text": sample, "name": f"type:{name}", "props": pr})
+        yy += max(52, size * 1.4) + 16
+    b._add({"type": "text", "parent": tf, "x": 32, "y": yy + 20, "text": "Wordmark", "props": dict(K.SUBF, fontSize=16, fill="#13304A")})
+    b._add({"type": "text", "parent": tf, "x": 32, "y": yy + 42, "text": "widget asset, not a text style", "props": dict(K.BODY, fontSize=10.5, fill="#2F6E99")})
+    b._add({"type": "text", "parent": tf, "x": 260, "y": yy, "text": "Tang", "props": dict(K.DISP, fontSize=80, fill="#13304A")})
     # sizes
     sy = ty + 880
-    sf = section(b, None, "Size tokens · Size collection", 0, sy, 1700, 300, "Outlines, offset shadows, radii, row heights and hit areas used by tang-ui.")
+    sf = section(b, None, "Size tokens · Size collection", 0, sy, 1700, 300, "Every size is a power of two or the sum of two powers of two (2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 32, 34, 36, 40, 48, 64…).")
     for i, (n, val) in enumerate(SIZES.items()):
         x0 = 32 + (i % 8) * 206; y0 = 110 + (i // 8) * 90
         b._add({"type": "text", "parent": sf, "x": x0, "y": y0, "text": n, "props": dict(K.BODY, fontSize=12, fill="#2F6E99")})
@@ -134,7 +172,10 @@ def foundations(page_id):
         r_ = b.rect(ef, 32 + i * 260, 110, 200, 120, "#FBF1E1", 20, stroke="#13304A", shadow=(col, off, off), name=f"effect:{n}")
         b._add({"type": "text", "parent": ef, "x": 32 + i * 260, "y": 244, "text": f"{n} · ({off},{off}) 0 blur", "props": dict(K.BODY, fontSize=12, fill="#13304A")})
     out = batch(b.steps, "Foundations")
-    # styles from the sample nodes
+    # styles from the sample nodes (drop the old ten text styles first)
+    st = cmd("style.list"); st = st if isinstance(st, list) else st.get("styles", st)
+    for x in st:
+        if x["name"] in OLD_TYPE or x["name"] in [t_[0] for t_ in TYPE]: cmd("style.delete", {"style": x["id"]})
     ids = {}
     for st, res in zip(b.steps, out):
         nm = st["params"].get("name", "")
@@ -151,6 +192,6 @@ if __name__ == "__main__":
     what = sys.argv[1]
     pl = pages()
     if what == "foundations":
-        variables()
+        set_vars()
         print("foundations steps", foundations(pl["Foundations"]))
     P_.stdin.close(); P_.wait(timeout=10)

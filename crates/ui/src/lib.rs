@@ -10,7 +10,8 @@
 use gpui::{div, point, px, rgb, rgba, BoxShadow, Div, Hsla, ParentElement, Rgba, SharedString, Styled};
 use launcher_theme::{Rgb, Theme};
 
-/// Design tokens shared by all components.
+/// Design tokens shared by all components. Every size is a power of two or the
+/// sum of two powers of two (2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 32, 36, 40, 48, …).
 pub mod tokens {
     /// Outline width.
     pub const BORDER: f32 = 2.0;
@@ -21,7 +22,7 @@ pub mod tokens {
     pub const RADIUS_CARD: f32 = 20.0;
     pub const RADIUS_PILL: f32 = 24.0;
     pub const RADIUS_TILE: f32 = 12.0;
-    pub const RADIUS_ITEM: f32 = 14.0;
+    pub const RADIUS_ITEM: f32 = 12.0;
     /// Fill alpha of cards drawn over the wallpaper.
     pub const CARD_ALPHA: u8 = 0xf4;
 }
@@ -93,9 +94,9 @@ pub fn tag(t: &Theme, text: impl Into<SharedString>) -> Div {
     div()
         .px_2()
         .rounded(px(RADIUS_ITEM))
-        .border(px(1.5))
+        .border(px(1.0))
         .border_color(c(t.accent()))
-        .text_xs()
+        .text_size(px(10.0))
         .text_color(c(t.accent()))
         .child(text.into())
 }
