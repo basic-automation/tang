@@ -141,5 +141,5 @@ impl TestReport {
 }
 
 pub fn status_line(src: &str) -> String {
-    match RuleSet::parse(src) { Ok(r) => format!("✓ valid · {} rules", r.rules.len()), Err(e) => e.to_string() }
+    match RuleSet::parse(src) { Ok(r) => format!("✓ valid · {} rule{}", r.rules.len(), if r.rules.len() == 1 { "" } else { "s" }), Err(e) => e.to_string() }
 }
