@@ -774,6 +774,11 @@ impl LauncherView {
             }
             BridgeEvent::Back => {
                 if self.close_menu() {
+                } else if self.icon_picker.take().is_some() {
+                } else if self.weather_sheet.take().is_some() {
+                    self.hide_keyboard();
+                } else if std::mem::take(&mut self.weather_details) {
+                } else if self.glance_menu.take().is_some() {
                 } else if self.rec_back() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
@@ -2195,6 +2200,7 @@ impl LauncherView {
     fn swipe_to_close<E: InteractiveElement + 'static>(&self, el: E, cx: &mut Context<Self>) -> E {
         el.on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
             let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
+            log::info!("sheet pan: dy={dy:.1} phase={:?} pos={:?} acc={:?}", e.touch_phase, e.position, v.sheet_swipe);
             let acc = v.sheet_swipe.unwrap_or(0.0) + dy;
             if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                 v.sheet_swipe = None;
@@ -6682,6 +6688,10 @@ impl Render for LauncherView {
                         let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
                         if v.sheet.is_none() && v.sheet_ignore != Some(e.position) && dy > 0.0 && v.layout.home.swipe_down_notifications {
                             // Pixel: swipe down anywhere on home pulls the shade.
+                            log::info!(
+                                "home pan → shade: dy={dy:.1} phase={:?} pos={:?} swallow={:?} details={} picker={}",
+                                e.touch_phase, e.position, v.swallow_pan.map(|t| t.elapsed()), v.weather_details, v.icon_picker.is_some()
+                            );
                             v.sheet_ignore = Some(e.position);
                             actions::expand_notifications();
                             return;
