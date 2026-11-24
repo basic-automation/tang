@@ -1013,20 +1013,31 @@ impl LauncherView {
                     body = match b {
                         Block::Heading(l, s) => { let l = *l; body.child(rt(if l <= 2 { 20.0 } else { 16.0 }, c(t.text()), s.clone())) }
                         Block::Para(v) | Block::Bullet(v) | Block::Quote(v) => {
-                            let txt: String = v.iter().map(|i| match i { Inline::Text(s) => s.clone(), Inline::Link { text, .. } => text.clone() }).collect();
-                            let prefix = if matches!(b, Block::Bullet(_)) { "• " } else { "" };
-                            let mut p = div().flex().flex_col().gap_1()
-                                .child(dm(13.0, c(t.text()), format!("{prefix}{txt}")).line_height(px(21.0)))
-                                .when(matches!(b, Block::Quote(_)), |d| d.pl_3().border_l_2().border_color(c(t.accent())));
+                            // Links are tappable in place (accent + underline); they open in Vanadium.
+                            let mut txt = String::from(if matches!(b, Block::Bullet(_)) { "• " } else { "" });
+                            let (mut ranges, mut hrefs) = (vec![], vec![]);
                             for i in v {
-                                if let Inline::Link { text, href } = i {
-                                    let h = href.clone();
-                                    links += 1;
-                                    p = p.child(div().id(("feed-link", links)).child(dm(10.0, c(t.accent()), format!("↗ {text} · {}", host_of(&href))))
-                                        .on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&h, true); })));
+                                match i {
+                                    Inline::Text(s) => txt.push_str(s),
+                                    Inline::Link { text, href } => {
+                                        let a = txt.len();
+                                        txt.push_str(text);
+                                        ranges.push(a..txt.len());
+                                        hrefs.push(href.clone());
+                                    }
                                 }
                             }
-                            body.child(p)
+                            let style = gpui::HighlightStyle {
+                                color: Some(c(t.accent()).into()),
+                                underline: Some(gpui::UnderlineStyle { thickness: px(1.0), color: Some(c(t.accent()).into()), wavy: false }),
+                                ..Default::default()
+                            };
+                            let styled = gpui::StyledText::new(txt).with_highlights(ranges.iter().cloned().map(|r| (r, style)));
+                            links += 1;
+                            let text = gpui::InteractiveText::new(("feed-para", links), styled)
+                                .on_click(ranges, move |ix, _w, _cx| { if let Some(h) = hrefs.get(ix) { br::open_url(h, true); } });
+                            body.child(div().font_family("DM Mono").text_size(tang_ui::rem(13.0)).text_color(c(t.text())).line_height(px(21.0)).child(text)
+                                .when(matches!(b, Block::Quote(_)), |d| d.pl_3().border_l_2().border_color(c(t.accent()))))
                         }
                         Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(popup::muted(t))).child(dm(11.0, c(t.text()), s.clone()))),
                         Block::Image { src, .. } => body.child(self.feed_reader_image(t, "feed-img", src.clone(), cx).id(("feed-img", bi))),
