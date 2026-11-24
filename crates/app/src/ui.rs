@@ -233,6 +233,8 @@ struct LauncherView {
     settings_open: bool,
     shape_picker: bool,
     slider_drag: Option<(SliderKey, f32, f32)>,
+    /// Last slider pan event; a pending value applies once the finger rests.
+    slider_last: Instant,
     slider_pending: Option<(SliderKey, u32)>,
     slider_track: std::rc::Rc<std::cell::RefCell<HashMap<SliderKey, (f32, f32)>>>,
     pending_cols: Option<PendingColumns>,
@@ -369,6 +371,7 @@ impl LauncherView {
             settings_open: false,
             shape_picker: false,
             slider_drag: None,
+            slider_last: Instant::now(),
             slider_pending: None,
             slider_track: Default::default(),
             pending_cols: None,
@@ -1807,6 +1810,10 @@ impl LauncherView {
                         cx.stop_propagation();
                         let dx: f32 = e.delta.pixel_delta(px(16.0)).x.into();
                         let x0: f32 = e.position.x.into();
+                        v.slider_last = Instant::now();
+                        if v.slider_drag.is_some_and(|(k, sx, _)| k != key || sx != x0) {
+                            v.slider_drag = None;
+                        }
                         let (_, sx, acc) = v.slider_drag.get_or_insert((key, x0, 0.0));
                         *acc += dx;
                         let x = *sx + *acc;
@@ -3439,6 +3446,17 @@ impl Render for LauncherView {
             self.save_layout(cx);
         }
         self.preview_hold(window, cx);
+        // Slider pans don't reliably end with an Ended phase: apply the
+        // pending value once the finger has rested for 250 ms.
+        if let Some((key, val)) = self.slider_pending {
+            if self.slider_last.elapsed() >= Duration::from_millis(250) {
+                self.slider_pending = None;
+                self.slider_drag = None;
+                self.apply_slider(key, val, cx);
+            } else {
+                window.request_animation_frame();
+            }
+        }
         self.tile_bounds.borrow_mut().clear();
         self.drain_input(window, cx);
         let hits = self.hits();
