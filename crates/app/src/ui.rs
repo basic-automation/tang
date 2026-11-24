@@ -37,6 +37,12 @@ const PANEL_PY: f32 = 4.0;
 const ICON: f32 = 30.0;
 /// Icons are rasterised once at the largest size any surface draws (home grid).
 const ICON_MAX: f32 = 60.0;
+fn launch_from(v: &mut LauncherView, id: &AppId, p: gpui::Point<gpui::Pixels>, cx: &mut Context<LauncherView>) {
+    let scale = gpui_mobile::android::jni::platform().and_then(|p| p.primary_window()).map(|w| w.scale_factor()).unwrap_or(1.0);
+    let width = v.geo.x0 * 2.0 + v.geo.cell_w * v.geo.cols as f32;
+    v.launch_id(id, p.y.into(), scale, width, cx);
+}
+
 /// Window-wide follower for a long press that may become a drag: moves and
 /// ends arrive here wherever the finger goes.
 fn drag_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
@@ -50,6 +56,10 @@ fn drag_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                 }
                 let Some(entity) = entity.upgrade() else { return };
                 entity.update(cx, |v, cx| match e.phase {
+                    _ if v.preview.is_some() => {
+                        v.preview_at(e.position, e.phase == TouchPhase::Ended, e.phase == TouchPhase::Cancelled, cx);
+                        cx.notify();
+                    }
                     TouchPhase::Moved => {
                         if v.drag_move(e.position) {
                             cx.notify();
@@ -184,6 +194,8 @@ struct LauncherView {
     home_dims: (u32, u32),
     geo: Geo,
     drag: Option<Drag>,
+    /// Dense home grid: press-and-hold preview (app under the finger, finger pos).
+    preview: Option<(AppId, gpui::Point<gpui::Pixels>)>,
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
@@ -304,6 +316,7 @@ impl LauncherView {
             home_dims: (0, 0),
             geo: Geo::default(),
             drag: None,
+            preview: None,
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
             safe_mode,
@@ -823,8 +836,15 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let opened = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() {
+                        if v.menu_open() || v.drag.is_some() || v.preview.is_some() {
                             return false;
+                        }
+                        if matches!(from, lay::Source::Home(_)) && v.geo.cell_w < 40.0 {
+                            // Dense grid: preview bubble instead of the popup.
+                            v.buzz(actions::Haptic::LongPress);
+                            v.preview = Some((id.clone(), e.position));
+                            cx.notify();
+                            return true;
                         }
                         v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false });
                         v.open_menu(id.clone(), bounds.center().y.into(), cx);
@@ -1696,6 +1716,61 @@ impl LauncherView {
             .into_any_element()
     }
 
+    /// Dense-grid preview follows the finger between apps; lift opens.
+    fn preview_at(&mut self, p: gpui::Point<gpui::Pixels>, lift: bool, cancel: bool, cx: &mut Context<Self>) {
+        if cancel {
+            self.preview = None;
+            return;
+        }
+        let under = match self.target_at(p) {
+            lay::Target::Home(pos) => {
+                let ws = self.layout.default_workspace();
+                self.layout.workspaces[ws].cells.iter().find(|c| c.pos() == pos).and_then(|c| match &c.item {
+                    Item::App(id) => Some(id.clone()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        };
+        let Some((cur, _)) = self.preview.clone() else { return };
+        let now = under.unwrap_or(cur.clone());
+        if now != cur {
+            self.buzz(actions::Haptic::ClockTick);
+        }
+        if lift {
+            self.preview = None;
+            launch_from(self, &now, p, cx);
+        } else {
+            self.preview = Some((now, p));
+        }
+    }
+
+    fn preview_view(&self) -> Option<AnyElement> {
+        let (id, p) = self.preview.as_ref()?;
+        let t = self.themes.active();
+        let &i = self.by_id.get(id)?;
+        let size = 56.0;
+        let icon = match self.icons.get(id) {
+            Some((_, image)) => img(image.clone()).size(px(size)).into_any_element(),
+            None => tang_ui::letter_tile(t, size, &self.apps[i].label).into_any_element(),
+        };
+        Some(
+            tang_ui::card(t)
+                .absolute()
+                .left(p.x - px(80.0))
+                .top(p.y - px(150.0))
+                .w(px(160.0))
+                .p_3()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .child(icon)
+                .child(div().text_sm().text_color(c(t.text())).child(self.apps[i].label.clone()))
+                .into_any_element(),
+        )
+    }
+
     /// The lifted icon under the finger.
     fn drag_overlay(&self) -> Option<AnyElement> {
         let d = self.drag.as_ref().filter(|d| d.lifted)?;
@@ -2558,6 +2633,7 @@ impl Render for LauncherView {
             .children(self.confirm_columns_view(cx))
             .children(menu_els)
             .children(self.drag_overlay())
+            .children(self.preview_view())
             .child(drag_tracker(cx.entity().downgrade()).absolute().inset_0())
     }
 }
