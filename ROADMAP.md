@@ -133,18 +133,20 @@ Not possible for a third-party launcher (documented, not planned): recents / ove
 
 ## Phase 4.5 — Folders
 **Design:** `design/Tang.figcraft` → "Folders".
-- [ ] On home and dock only; the drawer stays a flat alphabetical list (searchable, filterable). Create by holding a dragged app over another ~300 ms (accent ring, `CLOCK_TICK`); dropping on a folder adds to it
-- [ ] While dragging over an app: source cell keeps a dim outline placeholder and a hint pill "Hold over ‹app› to make a folder" shows until the ring appears
-- [ ] Tile: outlined `surface` tile; ≥ 40 dp shows a 2×2 preview, smaller shows the initial + app-count badge; label rule applies
-- [ ] Open: centred card over a scrim; one-line title with rename pencil; columns follow the grid (max 6); 4 rows visible, then scroll with fade + thumb
-- [ ] Rename in place: pencil (or popup Rename) turns the title into a `muted` field with 2 dp `accent` border and caret, IME opens; Enter / tap outside saves, empty reverts. Folders over 4 rows show "‹N› apps · scroll for more" under the card
-- [ ] Drag apps out of the card onto home/dock; card closes when the finger leaves it
-- [ ] Inside the card: same icon rules and label rule as home, but labels are drawn plain (the card is already a `surface`, no chip); folder tiles take the icon size of their grid or dock
-- [ ] Long-press: Open, Rename, Ungroup (apps return to free home cells), Remove folder… (confirms; apps go to the drawer only)
-  - [ ] Popup header "FOLDER · ‹name› · ‹N› APPS"; each row has its glyph (open, pencil, 2×2 ungroup, trash); Remove folder… drawn in `accent`; folder tile stays above the scrim; `LONG_PRESS` haptic
-- [ ] A folder left with one app dissolves into it
-- [ ] Home search finds apps inside folders with reason "in ‹folder›"; drawer filter ignores folders
-- [ ] Default name from the apps' shared category, else "Folder"
+
+**Status (2026-11-24):** built on `claude/phase-4-implementation-24d110` (folders core with tests incl. the exit's 4→12→4 / 5→3→5 invariant; tile, card, rename, drag in/out, menu, dissolve, search reason); lands on main with schema 2; device checks pending. Simplifications: the folder menu is its own card (not the app popup's tabbed layout); "card closes when the finger leaves it" closes on lift.
+- [x] On home and dock only; the drawer stays a flat alphabetical list (searchable, filterable). Create by holding a dragged app over another ~300 ms (accent ring, `CLOCK_TICK`); dropping on a folder adds to it
+- [x] While dragging over an app: source cell keeps a dim outline placeholder and a hint pill "Hold over ‹app› to make a folder" shows until the ring appears
+- [x] Tile: outlined `surface` tile; ≥ 40 dp shows a 2×2 preview, smaller shows the initial + app-count badge; label rule applies
+- [x] Open: centred card over a scrim; one-line title with rename pencil; columns follow the grid (max 6); 4 rows visible, then scroll with fade + thumb
+- [x] Rename in place: pencil (or popup Rename) turns the title into a `muted` field with 2 dp `accent` border and caret, IME opens; Enter / tap outside saves, empty reverts. Folders over 4 rows show "‹N› apps · scroll for more" under the card
+- [x] Drag apps out of the card onto home/dock; card closes when the finger leaves it
+- [x] Inside the card: same icon rules and label rule as home, but labels are drawn plain (the card is already a `surface`, no chip); folder tiles take the icon size of their grid or dock
+- [x] Long-press: Open, Rename, Ungroup (apps return to free home cells), Remove folder… (confirms; apps go to the drawer only)
+  - [x] Popup header "FOLDER · ‹name› · ‹N› APPS"; each row has its glyph (open, pencil, 2×2 ungroup, trash); Remove folder… drawn in `accent`; folder tile stays above the scrim; `LONG_PRESS` haptic
+- [x] A folder left with one app dissolves into it
+- [x] Home search finds apps inside folders with reason "in ‹folder›"; drawer filter ignores folders
+- [x] Default name from the apps' shared category, else "Folder"
 
 **Exit:** ≥ 3 folders used daily for 7 days; a scripted test changes columns 4→12→4 and dock 5→3→5 and asserts the set of pinned apps (including folder contents) is unchanged.
 

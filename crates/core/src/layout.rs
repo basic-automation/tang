@@ -559,7 +559,7 @@ impl Layout {
     /// contents (the invariant density / column changes must keep).
     pub fn pinned_apps(&self) -> BTreeSet<AppId> {
         let mut set = BTreeSet::new();
-        let mut take = |it: &Item, set: &mut BTreeSet<AppId>| match it {
+        let take = |it: &Item, set: &mut BTreeSet<AppId>| match it {
             Item::App(a) => {
                 set.insert(a.clone());
             }

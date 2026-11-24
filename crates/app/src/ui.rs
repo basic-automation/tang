@@ -293,6 +293,18 @@ struct LauncherView {
     /// "Add to Home screen" request waiting on the confirm sheet.
     pin_request: Option<launcher_android_bridge::events::PinRequest>,
     widget_edit: Option<WidgetEdit>,
+    /// Open folder card.
+    folder_open: Option<String>,
+    folder_scroll: ScrollHandle,
+    /// Folder whose name is being edited (old name kept to revert an empty one).
+    folder_rename: Option<(String, String)>,
+    /// Long-pressed folder's menu (id, anchor).
+    folder_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
+    folder_confirm_remove: Option<String>,
+    /// A dragged app hovering a home / dock cell: target and since when.
+    folder_hover: Option<(lay::Target, Instant)>,
+    /// App dragged out of an open folder.
+    drag_from_folder: Option<String>,
     /// Grid page the lifted icon came from (a cross-page drop removes it there).
     drag_from_page: Option<usize>,
     /// Lifted icon held at a screen edge: direction (−1 / +1) and since when.
@@ -471,6 +483,13 @@ impl LauncherView {
             pending_widget: None,
             pin_request: None,
             widget_edit: None,
+            folder_open: None,
+            folder_scroll: ScrollHandle::new(),
+            folder_rename: None,
+            folder_menu: None,
+            folder_confirm_remove: None,
+            folder_hover: None,
+            drag_from_folder: None,
             drag_from_page: None,
             edge_hold: None,
             drag_new_pages: vec![],
@@ -643,6 +662,10 @@ impl LauncherView {
                 self.home_menu = None;
                 self.widget_menu = None;
                 self.widget_edit = None;
+                self.finish_folder_rename();
+                self.folder_open = None;
+                self.folder_menu = None;
+                self.folder_confirm_remove = None;
                 self.widget_picker = None;
                 self.editing_wordmark = false;
                 self.settings_open = false;
@@ -662,6 +685,12 @@ impl LauncherView {
                 if self.close_menu() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
+                } else if self.folder_rename.is_some() {
+                    self.finish_folder_rename();
+                } else if self.folder_confirm_remove.take().is_some() {
+                } else if self.folder_menu.take().is_some() {
+                    self.drag = None;
+                } else if self.folder_open.take().is_some() {
                 } else if self.widget_edit.take().is_some() {
                 } else if self.pin_request.is_some() {
                     self.answer_pin(false, cx);
@@ -1078,6 +1107,9 @@ impl LauncherView {
         if let Item::Shortcut(sc) = item {
             return self.shortcut_tile(key, sc, from, icon, cell_w, label, cx);
         }
+        if let Item::Folder(fid) = item {
+            return self.folder_tile(key, fid, from, icon, cell_w, label, cx);
+        }
         let Item::App(id) = item else {
             return div().w(px(cell_w)).into_any_element();
         };
@@ -1213,6 +1245,287 @@ impl LauncherView {
                 cx.notify();
             }))
             .into_any_element()
+    }
+
+    /// Folder tile: outlined `surface` square; ≥ 40 dp shows a 2×2 preview,
+    /// smaller the initial with a count badge. Tap opens, long-press gives
+    /// the folder menu (and lifts it into a drag past the slop).
+    fn folder_tile(&self, key: (&'static str, usize), fid: &str, from: lay::Source, icon: f32, cell_w: f32, label: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active();
+        let Some(f) = self.layout.folder(fid) else { return div().w(px(cell_w)).into_any_element() };
+        let name = f.name.clone();
+        let face = if icon >= 40.0 {
+            let mini = ((icon - 12.0) / 2.0).floor();
+            let cells: Vec<AnyElement> = f
+                .apps
+                .iter()
+                .take(4)
+                .map(|a| match self.icons.get(a) {
+                    Some((_, im)) => img(im.clone()).size(px(mini)).into_any_element(),
+                    None => {
+                        let l = self.by_id.get(a).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
+                        tang_ui::letter_tile(t, mini, &l).into_any_element()
+                    }
+                })
+                .collect();
+            div().flex().flex_wrap().gap(px(2.0)).w(px(mini * 2.0 + 2.0)).children(cells).into_any_element()
+        } else {
+            div()
+                .relative()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(tang_ui::rem(icon * 0.4 / tang_ui::font_scale().max(0.1)))
+                .text_color(c(t.text()))
+                .child(name.chars().next().unwrap_or('F').to_string())
+                .child(
+                    div().absolute().top(px(-4.0)).right(px(-4.0)).px_1().rounded(px(8.0)).bg(c(t.accent())).text_color(c(t.bg()))
+                        .text_size(tang_ui::rem(9.0)).child(f.apps.len().to_string()),
+                )
+                .into_any_element()
+        };
+        let fits = |s: &str| s.chars().count() as f32 * 0.6 * LABEL_TEXT * tang_ui::font_scale() <= cell_w;
+        let text = label.then(|| lay::grid_label(&name, cell_w, fits)).and_then(|l| match l {
+            Label::Full(s) | Label::FirstWord(s) => Some(s),
+            Label::None => None,
+        });
+        let entity = cx.entity().downgrade();
+        let (lp_fid, lp_from) = (fid.to_string(), from.clone());
+        let dragged = self.drag.as_ref().is_some_and(|d| d.lifted && d.from == from);
+        let long_press = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _cx| {
+                let visible = bounds.intersect(&window.content_mask().bounds);
+                let (entity, fid, from) = (entity.clone(), lp_fid.clone(), lp_from.clone());
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    let took = entity.update(cx, |v, cx| {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.folder_menu.is_some() {
+                            return false;
+                        }
+                        v.buzz(actions::Haptic::LongPress);
+                        v.drag = Some(Drag { item: Item::Folder(fid.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false });
+                        v.folder_menu = Some((fid.clone(), e.position));
+                        cx.notify();
+                        true
+                    });
+                    if took {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let open_id = fid.to_string();
+        div()
+            .id(key)
+            .relative()
+            .child(long_press)
+            .w(px(cell_w))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .when(dragged, |d| d.opacity(0.25))
+            .child(
+                div().size(px(icon)).rounded(px(icon * 0.3)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+                    .flex().items_center().justify_center().overflow_hidden().child(face),
+            )
+            .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
+            .on_mouse_up(MouseButton::Left, cx.listener(move |v, _: &MouseUpEvent, _w, cx| {
+                if v.menu_open() || v.drag.is_some() || v.folder_menu.is_some() {
+                    return;
+                }
+                v.folder_open = Some(open_id.clone());
+                v.folder_scroll.set_offset(gpui::Point::default());
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// The open folder: centred card over a scrim; title with a rename
+    /// pencil; columns follow the grid (max 6), 4 rows then scroll.
+    fn folder_card_view(&self, vw: f32, vh: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(fid) = self.folder_open.clone() else { return vec![] };
+        let Some(f) = self.layout.folder(&fid).cloned() else { return vec![] };
+        let t = self.themes.active();
+        let cols = self.geo.cols.clamp(1, 6) as usize;
+        let card_w = (vw - 48.0).min(360.0);
+        let cell_w = (card_w - 24.0) / cols as f32;
+        let icon = lay::grid_icon_for(cell_w, cols as u32).min(48.0);
+        let cell_h = icon + label_h() + 12.0;
+        let rows = f.apps.len().div_ceil(cols);
+        let visible_rows = rows.min(4);
+        let renaming = self.folder_rename.as_ref().is_some_and(|(id, _)| *id == fid);
+        let title: AnyElement = if renaming {
+            div().px_3().py_1().rounded(px(12.0)).bg(c(popup::muted(t))).border_2().border_color(c(t.accent()))
+                .text_color(c(t.text())).child(format!("{}▏", f.name)).into_any_element()
+        } else {
+            div().text_color(c(t.text())).overflow_hidden().whitespace_nowrap().child(f.name.clone()).into_any_element()
+        };
+        let mut grid = div().id("folder-grid").flex().flex_col().max_h(px(visible_rows as f32 * cell_h)).overflow_y_scroll().track_scroll(&self.folder_scroll);
+        for (r, chunk) in f.apps.chunks(cols).enumerate() {
+            let mut row = div().flex().flex_none().h(px(cell_h));
+            for (j, a) in chunk.iter().enumerate() {
+                let k = r * cols + j;
+                row = row.child(self.tile(("folder-app", k), &Item::App(a.clone()), lay::Source::External, icon, cell_w, true, cx));
+            }
+            grid = grid.child(row);
+        }
+        let rename_id = fid.clone();
+        let old = f.name.clone();
+        vec![
+            div()
+                .id("folder-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(t.bg(), 0x8c))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.finish_folder_rename();
+                    v.folder_open = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            tang_ui::card(t)
+                .id("folder-card")
+                .absolute()
+                .left(px((vw - card_w) / 2.0))
+                .top(px((vh - (visible_rows as f32 * cell_h + 96.0)) / 2.0))
+                .w(px(card_w))
+                .p_3()
+                .occlude()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div().flex().items_center().gap_2().px_1()
+                        .child(div().flex_1().overflow_hidden().child(title))
+                        .child(
+                            div().id("folder-rename").h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(12.0)).bg(c(popup::muted(t))).text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child("Rename")
+                                .on_click(cx.listener(move |v, _, _w, cx| {
+                                    v.folder_rename = Some((rename_id.clone(), old.clone()));
+                                    v.show_keyboard();
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(grid)
+                .when(rows > 4, |d| d.child(div().px_1().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(format!("{} apps · scroll for more", f.apps.len()))))
+                .into_any_element(),
+        ]
+    }
+
+    /// Commit (or revert an empty) folder name.
+    fn finish_folder_rename(&mut self) {
+        if let Some((id, old)) = self.folder_rename.take() {
+            if let Some(f) = self.layout.folder_mut(&id) {
+                if f.name.trim().is_empty() {
+                    f.name = old;
+                }
+            }
+            self.hide_keyboard();
+            self.layout_dirty = true;
+        }
+    }
+
+    /// Folder long-press menu: Open · Rename · Ungroup · Remove folder…
+    fn folder_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some((fid, at)) = self.folder_menu.clone() else { return vec![] };
+        if self.drag.as_ref().is_some_and(|d| d.lifted) {
+            return vec![];
+        }
+        let Some(f) = self.layout.folder(&fid) else { return vec![] };
+        let t = self.themes.active();
+        let w = 256.0;
+        let x = (f32::from(at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
+        let y = (f32::from(at.y) - 260.0).max(40.0);
+        let row = |id: &'static str, label: &'static str, danger: bool| {
+            div().id(id).h(px(48.0)).px_4().flex().items_center().text_color(c(if danger { t.accent() } else { t.text() })).active(|d| d.bg(c(popup::muted(t)))).child(label)
+        };
+        let (a, b, cc, d) = (fid.clone(), fid.clone(), fid.clone(), fid.clone());
+        vec![
+            div().id("folder-menu-scrim").absolute().inset_0().occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.folder_menu = None;
+                    v.drag = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            tang_ui::card(t)
+                .absolute().left(px(x)).top(px(y)).w(px(w)).py_1().occlude().flex().flex_col()
+                .child(div().px_4().pt_2().text_size(tang_ui::rem(9.0)).text_color(c(t.text_dim())).child(format!("FOLDER · {} · {} APPS", f.name.to_uppercase(), f.apps.len())))
+                .child(row("fm-open", "Open", false).on_click(cx.listener(move |v, _, _w, cx| {
+                    v.folder_menu = None;
+                    v.drag = None;
+                    v.folder_open = Some(a.clone());
+                    cx.notify();
+                })))
+                .child(row("fm-rename", "Rename", false).on_click(cx.listener(move |v, _, _w, cx| {
+                    v.folder_menu = None;
+                    v.drag = None;
+                    let old = v.layout.folder(&b).map(|f| f.name.clone()).unwrap_or_default();
+                    v.folder_open = Some(b.clone());
+                    v.folder_rename = Some((b.clone(), old));
+                    v.show_keyboard();
+                    cx.notify();
+                })))
+                .child(row("fm-ungroup", "Ungroup", false).on_click(cx.listener(move |v, _, _w, cx| {
+                    v.folder_menu = None;
+                    v.drag = None;
+                    let ws = v.layout.default_workspace();
+                    let (cols, rows) = (v.geo.cols.max(1), v.geo.rows.max(1));
+                    if v.layout.ungroup(ws, &cc, cols, rows) {
+                        v.save_layout(cx);
+                    } else {
+                        actions::toast("Not enough room on this page to ungroup");
+                    }
+                    cx.notify();
+                })))
+                .child(row("fm-remove", "Remove folder…", true).on_click(cx.listener(move |v, _, _w, cx| {
+                    v.folder_menu = None;
+                    v.drag = None;
+                    v.folder_confirm_remove = Some(d.clone());
+                    cx.notify();
+                })))
+                .into_any_element(),
+        ]
+    }
+
+    fn folder_remove_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let fid = self.folder_confirm_remove.clone()?;
+        let f = self.layout.folder(&fid)?;
+        let t = self.themes.active();
+        let n = f.apps.len();
+        Some(
+            div().id("folder-remove").absolute().inset_0().occlude().bg(ca(launcher_theme::Rgb(0), 0x80)).flex().flex_col().justify_end()
+                .child(
+                    tang_ui::card(t).m_3().p_4().flex().flex_col().gap_3()
+                        .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(format!("Remove “{}”?", f.name)))
+                        .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("Its {n} apps stay in the drawer.")))
+                        .child(
+                            div().flex().justify_end().gap_2()
+                                .child(div().id("fr-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
+                                    v.folder_confirm_remove = None;
+                                    cx.notify();
+                                })))
+                                .child(div().id("fr-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Remove").on_click(cx.listener(move |v, _, _w, cx| {
+                                    v.layout.remove_folder(&fid);
+                                    v.folder_confirm_remove = None;
+                                    v.save_layout(cx);
+                                    cx.notify();
+                                }))),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// A pinned app shortcut: the app's icon with a shortcut badge; tap starts
@@ -1987,6 +2300,9 @@ impl LauncherView {
             && self.pending_cols.is_none()
             && self.pin_request.is_none()
             && self.widget_edit.is_none()
+            && self.folder_open.is_none()
+            && self.folder_menu.is_none()
+            && self.folder_confirm_remove.is_none()
             && self.preview.is_none()
             && !self.drag.as_ref().is_some_and(|d| d.lifted);
         let rects: Vec<(i32, [i32; 4])> = self
@@ -2143,6 +2459,12 @@ impl LauncherView {
             let ws = self.layout.default_workspace();
             self.drag_from_page = if matches!(lift_from, lay::Source::Home(_)) { self.layout.grid_index(ws) } else { None };
             self.menu = None;
+            self.folder_menu = None;
+            if let Some(fid) = self.folder_open.take() {
+                // An app lifted out of the open card: the card closes and the
+                // app leaves the folder if it lands.
+                self.drag_from_folder = Some(fid);
+            }
             if self.drawer.pos > 0.0 || self.drawer.target > 0.0 {
                 // Dragged out of the drawer: drop onto home.
                 self.drawer = Spring::new(0.0, 0.0, 0.0);
@@ -2155,6 +2477,18 @@ impl LauncherView {
             }
             self.buzz(actions::Haptic::LongPress);
             self.drop_targets = self.targets_for(&lift_item, &lift_from);
+        }
+        // Hovering a home / dock cell holding an app or folder (folders form
+        // after a ~300 ms hold over an app; dropping on a folder adds).
+        let over = self.target_at(p);
+        let holds = self.item_at(&over).is_some_and(|it| matches!(it, Item::App(_) | Item::Folder(_)));
+        let dragging_app = self.drag.as_ref().is_some_and(|d| matches!(d.item, Item::App(_)));
+        if dragging_app && holds && !self.is_drag_source(&over) {
+            if self.folder_hover.as_ref().is_none_or(|(t, _)| *t != over) {
+                self.folder_hover = Some((over, Instant::now()));
+            }
+        } else {
+            self.folder_hover = None;
         }
         // Held at a screen edge → flip to the neighbouring grid page (render ticks it).
         let x: f32 = p.x.into();
@@ -2209,6 +2543,45 @@ impl LauncherView {
             })
             .collect();
         div().h(px(12.0)).flex().justify_center().items_center().gap_1().children(dots).into_any_element()
+    }
+
+    /// First manifest category keyword of an app (for folder names).
+    fn app_category(&self, id: &AppId) -> Option<String> {
+        let &i = self.by_id.get(id)?;
+        self.apps[i].keywords.iter().find(|k| k.source == launcher_core::Source::Category).map(|k| k.text.clone())
+    }
+
+    /// Item under a target (home: visual → data row; dock: slot).
+    fn item_at(&self, t: &lay::Target) -> Option<Item> {
+        let ws = self.layout.default_workspace();
+        match t {
+            lay::Target::Home(vp) if vp.row >= self.geo.shift => {
+                let pos = lay::Pos { row: vp.row - self.geo.shift, col: vp.col };
+                self.layout.cells(ws).iter().find(|c| c.pos() == pos).map(|c| c.item.clone())
+            }
+            lay::Target::Dock(i) => self.layout.dock.slots.get(*i).cloned(),
+            _ => None,
+        }
+    }
+
+    fn is_drag_source(&self, t: &lay::Target) -> bool {
+        let Some(d) = &self.drag else { return false };
+        match (t, &d.from) {
+            (lay::Target::Home(vp), lay::Source::Home(p)) => vp.row >= self.geo.shift && vp.row - self.geo.shift == p.row && vp.col == p.col,
+            (lay::Target::Dock(i), lay::Source::Dock(j)) => i == j,
+            _ => false,
+        }
+    }
+
+    /// Folder the drop would make / add to, once the hover qualifies.
+    fn folder_drop(&self) -> Option<(lay::Target, Item)> {
+        let (t, since) = self.folder_hover.clone()?;
+        let it = self.item_at(&t)?;
+        match it {
+            Item::Folder(_) => Some((t, it)),
+            Item::App(_) if since.elapsed() >= Duration::from_millis(300) => Some((t, it)),
+            _ => None,
+        }
     }
 
     /// Flip the shown grid page while dragging; past the last page a new
@@ -2329,6 +2702,63 @@ impl LauncherView {
                 }
             }
         };
+        let from_folder = self.drag_from_folder.take();
+        let fdrop = self.folder_drop();
+        self.folder_hover = None;
+        if let (Some((target, target_item)), Item::App(app)) = (fdrop, d.item.clone()) {
+            // Make a folder (held over an app) or add to one.
+            let ws = self.layout.default_workspace();
+            if cross {
+                remove_at_source(self);
+            } else {
+                match &d.from {
+                    lay::Source::Home(pos) => self.layout.cells_mut(ws).retain(|c| c.pos() != *pos),
+                    lay::Source::Dock(j) if *j < self.layout.dock.slots.len() => {
+                        self.layout.dock.slots.remove(*j);
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(src) = &from_folder {
+                if let Some(f) = self.layout.folder_mut(src) {
+                    f.apps.retain(|x| *x != app);
+                }
+            }
+            match target_item {
+                Item::Folder(fid) => {
+                    if let Some(f) = self.layout.folder_mut(&fid) {
+                        if !f.apps.contains(&app) {
+                            f.apps.push(app.clone());
+                        }
+                    }
+                }
+                Item::App(other) => {
+                    let cats: Vec<Option<String>> = [&other, &app].iter().map(|a| self.app_category(a)).collect();
+                    let name = lay::default_folder_name(&cats);
+                    let fid = self.layout.make_folder(&name, vec![other.clone(), app.clone()]);
+                    let new = Item::Folder(fid);
+                    let old = Item::App(other);
+                    // Found by identity: removing the source may have shifted dock slots.
+                    match target {
+                        lay::Target::Dock(_) => {
+                            if let Some(s) = self.layout.dock.slots.iter_mut().find(|s| **s == old) {
+                                *s = new;
+                            }
+                        }
+                        _ => {
+                            if let Some(c) = self.layout.cells_mut(ws).iter_mut().find(|c| c.item == old) {
+                                c.item = new;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            self.layout.dissolve_small_folders();
+            self.buzz(actions::Haptic::Confirm);
+            self.save_layout(cx);
+            return;
+        }
         let vw = self.geo.x0 * 2.0 + self.geo.cell_w * self.geo.cols as f32;
         if let Some(k) = self.bar_target_at(p, vw) {
             let ws = self.layout.default_workspace();
@@ -2430,6 +2860,12 @@ impl LauncherView {
                 self.buzz(actions::Haptic::Confirm);
                 if cross {
                     remove_at_source(self);
+                }
+                if let (Some(src), Item::App(a)) = (&from_folder, &d.item) {
+                    if let Some(f) = self.layout.folder_mut(src) {
+                        f.apps.retain(|x| x != a);
+                    }
+                    self.layout.dissolve_small_folders();
                 }
                 // A page the drag opened but didn't use goes away again.
                 let ws = self.layout.default_workspace();
@@ -3595,7 +4031,7 @@ impl LauncherView {
         match item {
             Item::App(id) => self.by_id.get(id).map(|&i| self.apps[i].label.clone()).unwrap_or_default(),
             Item::Shortcut(sc) => sc.label.clone(),
-            Item::Folder(f) => f.clone(),
+            Item::Folder(f) => self.layout.folder(f).map_or_else(|| f.clone(), |x| x.name.clone()),
         }
     }
 
@@ -3616,6 +4052,35 @@ impl LauncherView {
         };
         let name = self.app_label(&d.item);
         let mut out = vec![];
+        let pill = |text: String| {
+            div().absolute().left_0().right_0().top(px(g.dock_top - 40.0)).flex().justify_center()
+                .child(div().px_3().py_1().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).text_size(tang_ui::rem(12.0)).whitespace_nowrap().child(text))
+                .into_any_element()
+        };
+        if let Some((target, _)) = self.folder_hover.clone() {
+            let rect = match target {
+                lay::Target::Home(vp) => Some((g.x0 + vp.col as f32 * g.cell_w, full_top + vp.row as f32 * g.cell_h, g.cell_w, g.cell_h)),
+                lay::Target::Dock(i) => Some(dock_rect(i)),
+                lay::Target::Outside => None,
+            };
+            let target_name = self.item_at(&target).map(|it| self.app_label(&it)).unwrap_or_default();
+            match (self.folder_drop(), rect) {
+                (Some((_, Item::Folder(_))), Some((x, y, w, h))) => {
+                    out.push(ring(x, y, w, h, c(t.accent())));
+                    out.push(pill(format!("Add to {target_name}")));
+                }
+                (Some(_), Some((x, y, w, h))) => {
+                    out.push(ring(x, y, w, h, c(t.accent())));
+                    out.push(pill(format!("Make a folder with {target_name}")));
+                }
+                _ => out.push(pill(format!("Hold over {target_name} to make a folder"))),
+            }
+            // Source keeps its dim placeholder.
+            if let lay::Source::Home(p) = &d.from {
+                out.push(ring(g.x0 + p.col as f32 * g.cell_w, full_top + (p.row + g.shift) as f32 * g.cell_h, g.cell_w, g.cell_h, ca(t.text_dim(), 0xc0)));
+            }
+            return out;
+        }
         let mut swap_to_source = false;
         let hint: Option<String> = match self.target_at(d.pos) {
             _ if self.bar_target_at(d.pos, g.x0 * 2.0 + g.cell_w * g.cols as f32).is_some() => None,
@@ -3932,6 +4397,24 @@ impl LauncherView {
         let width: f32 = window.viewport_size().width.into();
         let pending: Vec<String> = PENDING.lock().unwrap().drain(..).collect();
         for t in pending {
+            if let Some((fid, _)) = self.folder_rename.clone() {
+                match t.as_str() {
+                    "\x08" => {
+                        if let Some(f) = self.layout.folder_mut(&fid) {
+                            f.name.pop();
+                        }
+                    }
+                    "\n" => self.finish_folder_rename(),
+                    s => {
+                        if let Some(f) = self.layout.folder_mut(&fid) {
+                            if f.name.chars().count() < 24 {
+                                f.name.push_str(s);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             if self.editing_wordmark {
                 // Typing edits the wordmark widget in place; Enter finishes.
                 match t.as_str() {
@@ -4125,6 +4608,14 @@ impl LauncherView {
                     // The profile is already shown as a tag; don't repeat it as the reason.
                     .filter(|k| k.source != launcher_core::Source::Profile)
                     .map(|k| div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("· {}", k.text))),
+            )
+            // Apps inside a folder say so when nothing else explains the hit.
+            .children(
+                hit.reason
+                    .is_none()
+                    .then(|| self.layout.folder_of(&app.id))
+                    .flatten()
+                    .map(|f| div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("· in {}", f.name))),
             )
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = app.id.clone();
@@ -4652,9 +5143,12 @@ impl Render for LauncherView {
         }
         self.preview_hold(window, cx);
         // App widget Views follow last frame's layout (one frame behind is invisible in practice).
-        if !(self.query.is_empty() && (!self.keyboard || self.editing_wordmark)) || self.safe_mode {
+        if !(self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some())) || self.safe_mode {
             // Home isn't drawn this frame: hide the widget Views.
             self.sync_widgets(scale, false);
+        }
+        if self.folder_hover.as_ref().is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(350)) {
+            window.request_animation_frame();
         }
         if let (Some((dir, since)), true) = (self.edge_hold, self.drag.as_ref().is_some_and(|d| d.lifted)) {
             if since.elapsed() >= Duration::from_millis(400) {
@@ -4870,7 +5364,7 @@ impl Render for LauncherView {
             .pb(px(bottom))
             .pl(px(left))
             .pr(px(right))
-            .child(if self.query.is_empty() && (!self.keyboard || self.editing_wordmark) {
+            .child(if self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some()) {
                 // Typing (or the keyboard up) hides home + dock so results
                 // grow straight up from the pill.
                 let el = self.home_view(vw - left - right, home_avail, (left, top), cx);
@@ -4960,6 +5454,9 @@ impl Render for LauncherView {
             .children(self.widget_menu_view(vw, cx))
             .children(self.widget_picker_view(top, bottom, cx))
             .children(self.pin_sheet_view(cx))
+            .children(self.folder_card_view(vw, vh, cx))
+            .children(self.folder_menu_view(vw, cx))
+            .children(self.folder_remove_view(cx))
             .children(self.widget_edit_view(cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
             .children(self.shape_picker_view(cx))
