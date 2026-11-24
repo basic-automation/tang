@@ -121,7 +121,7 @@ impl LauncherView {
     /// The Workspaces widget: the bar's chips, one row, scrolling when narrow.
     pub(super) fn workspace_chips(&self, cx: &mut Context<Self>) -> AnyElement {
         match self.workspace_bar_inner(cx) {
-            Some(b) => div().id("ws-widget").w_full().overflow_x_scroll().child(b).into_any_element(),
+            Some(b) => div().id("ws-widget").w_full().overflow_x_scroll().child(div().min_w_full().flex().justify_center().child(b)).into_any_element(),
             None => div().into_any_element(),
         }
     }
