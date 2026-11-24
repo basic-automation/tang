@@ -11,7 +11,7 @@ ok()  { echo "PASS  $1"; pass=$((pass+1)); }
 bad() { echo "FAIL  $1"; fail=$((fail+1)); }
 shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
 log_since() { adb logcat -d -T "$T0" 2>/dev/null | grep " launcher: " ; }
-mark() { T0=$(adb shell date +%m-%d\ %H:%M:%S.000); }
+mark() { T0=$(adb shell 'date +"%m-%d %H:%M:%S.000"'); }
 sz=$(adb shell wm size | awk '{print $3}' | tail -1); W=${sz%x*}; H=${sz#*x}
 cx=$((W/2))
 
@@ -21,6 +21,9 @@ hold_drag() { # x1 y1 x2 y2: long-press then drag
 }
 
 adb shell input keyevent KEYCODE_WAKEUP
+if adb shell dumpsys window | grep -q "isKeyguardShowing=true"; then
+  echo "Phone is locked: unlock it and re-run."; exit 2
+fi
 home
 mark
 
