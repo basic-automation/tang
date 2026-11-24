@@ -147,6 +147,22 @@ A desktop GPUI preview (`cargo run -p preview`, configured by `preview.toml`) sh
 
 **Exit:** 7 consecutive days as default home on the 10a with zero reverts and zero crash-loop-guard fallbacks (logcat `tang`); every item above device-checked and noted with its commit.
 
+## Phase 4.6 — Pixel Launcher parity
+**Goal:** Tang works feature-for-feature like Pixel Launcher wherever a third-party launcher can. Built on the Phase 4 branch: drop bar while dragging (Remove · App info · Uninstall), icon shape (System · Circle · Squircle · Rounded · Square · Teardrop) from long-press home and Home settings, "Wallpaper & style", swipe down on home for the notification shade, "Add new apps to Home screen", suggested-apps row atop the drawer.
+
+Still to build:
+- [ ] Accept `LauncherApps.PinItemRequest` (apps / Chrome "Add to Home screen" asking to pin a shortcut) — confirm sheet, then place like a drop
+- [ ] Notification dots (NotificationListenerService, user grants access) on home, dock and drawer icons; long-press shows the notification in the popup
+- [ ] Work profile: Personal / Work tabs in the drawer, "Pause work apps" toggle (`UserManager.requestQuietModeEnabled`); private space section (Android 15) with lock
+- [ ] "Pause app" in the long-press popup (Digital Wellbeing intent where available)
+- [ ] Popup "Widgets" entry for apps that provide widgets, and a widget picker from long-press home — decide here whether Tang hosts Android AppWidgets as well as its own widgets (Phase 6 currently says launcher-native only)
+- [ ] Suggestions in the dock / home (Pixel "Suggestions on Home screen"), from Tang's usage model only
+- [ ] Allow Home screen rotation toggle
+- [ ] Search beyond apps: contacts, device settings, web suggestions (fold into Phase 8)
+- [ ] Themed (monochrome) icons → Phase 6 icon theming; At a Glance → Phase 6; Discover feed → Phase 7; folders → Phase 4.5
+
+Not possible for a third-party launcher (documented, not planned): recents / overview and the gesture-nav home animation (QuickStep is the system launcher's), and Pixel's multi-page home with dots (Tang keeps one page by design; Phase 5 workspaces replace pages).
+
 ## Phase 4.5 — Folders
 **Design:** `design/Tang.figcraft` → "Folders".
 - [ ] On home and dock only; the drawer stays a flat alphabetical list (searchable, filterable). Create by holding a dragged app over another ~300 ms (accent ring, `CLOCK_TICK`); dropping on a folder adds to it

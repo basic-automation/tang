@@ -488,6 +488,38 @@ public final class LauncherBridge {
 
     // ── icons ───────────────────────────────────────────────────────────────
 
+    /** 0 system default, 1 circle, 2 squircle, 3 rounded square, 4 square, 5 teardrop. */
+    static volatile int iconShape = 0;
+    public static void setIconShape(int s) { iconShape = s; }
+
+    static android.graphics.Path shapePath(int s, int px) {
+        android.graphics.Path p = new android.graphics.Path();
+        android.graphics.RectF r = new android.graphics.RectF(0, 0, px, px);
+        float k;
+        switch (s) {
+            case 1: p.addOval(r, android.graphics.Path.Direction.CW); return p;
+            case 2: {
+                // Superellipse-ish squircle: four cubic arcs.
+                float h = px / 2f, c = px * 0.04f;
+                p.moveTo(h, 0);
+                p.cubicTo(px - c, 0, px, c, px, h);
+                p.cubicTo(px, px - c, px - c, px, h, px);
+                p.cubicTo(c, px, 0, px - c, 0, h);
+                p.cubicTo(0, c, c, 0, h, 0);
+                p.close();
+                return p;
+            }
+            case 3: k = px * 0.22f; p.addRoundRect(r, k, k, android.graphics.Path.Direction.CW); return p;
+            case 4: k = px * 0.06f; p.addRoundRect(r, k, k, android.graphics.Path.Direction.CW); return p;
+            case 5: {
+                float big = px / 2f, small = px * 0.12f;
+                p.addRoundRect(r, new float[] { big, big, big, big, small, small, big, big }, android.graphics.Path.Direction.CW);
+                return p;
+            }
+            default: return null;
+        }
+    }
+
     /** Draw the badged icon into `out` as px*px RGBA (premultiplied). */
     public static boolean iconInto(long serial, String pkg, String cls, int px, ByteBuffer out) {
         try {
@@ -496,12 +528,35 @@ public final class LauncherBridge {
             LauncherActivityInfo a = la.resolveActivity(new Intent(Intent.ACTION_MAIN)
                     .addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(pkg, cls)), u);
             if (a == null) return false;
-            Drawable d = a.getBadgedIcon(ctx.getResources().getDisplayMetrics().densityDpi);
-            if (d == null) return false;
+            int dpi = ctx.getResources().getDisplayMetrics().densityDpi;
+            int shape = iconShape;
+            Drawable raw = a.getIcon(dpi);
             Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(b);
-            d.setBounds(0, 0, px, px);
-            d.draw(c);
+            android.graphics.Path path = shapePath(shape, px);
+            if (path != null && raw instanceof android.graphics.drawable.AdaptiveIconDrawable) {
+                // Re-mask the adaptive layers (108 dp canvas, 72 dp visible).
+                android.graphics.drawable.AdaptiveIconDrawable ad = (android.graphics.drawable.AdaptiveIconDrawable) raw;
+                int e = px / 4;
+                c.save();
+                c.clipPath(path);
+                Drawable bg = ad.getBackground(), fg = ad.getForeground();
+                if (bg != null) { bg.setBounds(-e, -e, px + e, px + e); bg.draw(c); }
+                if (fg != null) { fg.setBounds(-e, -e, px + e, px + e); fg.draw(c); }
+                c.restore();
+                if (!u.equals(Process.myUserHandle())) {
+                    Drawable badged = ctx.getPackageManager().getUserBadgedIcon(
+                        new android.graphics.drawable.BitmapDrawable(ctx.getResources(), b.copy(Bitmap.Config.ARGB_8888, false)), u);
+                    b.eraseColor(0);
+                    badged.setBounds(0, 0, px, px);
+                    badged.draw(c);
+                }
+            } else {
+                Drawable d = a.getBadgedIcon(dpi);
+                if (d == null) return false;
+                d.setBounds(0, 0, px, px);
+                d.draw(c);
+            }
             out.rewind();
             b.copyPixelsToBuffer(out);
             b.recycle();
@@ -654,6 +709,15 @@ public final class LauncherBridge {
 
     /** Keep Back's edge swipe off this rect (physical px); empty clears. */
     public static void setGestureExclusion(int l, int t, int r, int b) { LauncherActivity.setGestureExclusion(l, t, r, b); }
+
+    /** Pull down the notification shade (StatusBarManager, EXPAND_STATUS_BAR). */
+    @SuppressWarnings({"WrongConstant", "JavaReflectionMemberAccess"})
+    public static void expandNotifications() {
+        try {
+            Object sb = ctx.getSystemService("statusbar");
+            Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel").invoke(sb);
+        } catch (Exception e) { Log.w(TAG, "expandNotifications: " + e); }
+    }
 
     /** System wallpaper picker (Tang's theme follows the wallpaper). */
     public static void openWallpaper() {

@@ -120,11 +120,18 @@ pub struct HomePrefs {
     pub haptics: bool,
     pub swipe_drawer: bool,
     pub rail: bool,
+    /// 0 system default, 1 circle, 2 squircle, 3 rounded square, 4 square, 5 teardrop.
+    pub icon_shape: u8,
+    /// Pin newly installed apps to the first free home cell (Pixel's
+    /// "Add app icons to Home screen").
+    pub add_new_apps: bool,
+    /// Swipe down on home pulls down the notification shade.
+    pub swipe_down_notifications: bool,
 }
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true }
     }
 }
 

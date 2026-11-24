@@ -286,6 +286,24 @@ pub fn set_gesture_exclusion(r: [i32; 4]) {
     });
 }
 
+/// Mask adaptive icons with `shape` (0 = system default); new renders only.
+pub fn set_icon_shape(shape: u8) {
+    crate::icons::SHAPE.store(shape as u32, std::sync::atomic::Ordering::Relaxed);
+    let _ = call_bridge("setIconShape", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("setIconShape"), jni::jni_sig!("(I)V"), &[JValue::Int(shape as i32)])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+}
+
+pub fn expand_notifications() {
+    let _ = call_bridge("expandNotifications", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("expandNotifications"), jni::jni_sig!("()V"), &[])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+}
+
 pub fn open_wallpaper() {
     let _ = call_bridge("openWallpaper", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("openWallpaper"), jni::jni_sig!("()V"), &[])

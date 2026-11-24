@@ -178,6 +178,14 @@ struct PendingColumns {
     overflow: lay::Overflow,
 }
 
+/// Pixel-style targets along the top while an icon is lifted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DropTarget {
+    Remove,
+    AppInfo,
+    Uninstall,
+}
+
 /// Scaled touch slop (ViewConfiguration default 8 dp).
 const TOUCH_SLOP: f32 = 8.0;
 
@@ -196,6 +204,9 @@ struct LauncherView {
     drag: Option<Drag>,
     /// Dense home grid: press-and-hold preview (app under the finger, finger pos).
     preview: Option<(AppId, gpui::Point<gpui::Pixels>)>,
+    drop_targets: Vec<DropTarget>,
+    /// Rows above the A–Z grid in the drawer (suggestions + divider).
+    suggest_rows: usize,
     /// App tiles painted this frame (for the dense preview's hit-test).
     tile_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId)>>>,
     /// Drawer sheet: 0 closed, 1 open.
@@ -204,6 +215,7 @@ struct LauncherView {
     /// Crash-loop guard tripped: plain app list only.
     safe_mode: bool,
     settings_open: bool,
+    shape_picker: bool,
     pending_cols: Option<PendingColumns>,
     settings_scroll: ScrollHandle,
     sheet: Option<SheetTrack>,
@@ -304,6 +316,7 @@ impl LauncherView {
                 log::error!("theme {}: {e}", config.theme);
             }
         }
+        actions::set_icon_shape(layout.home.icon_shape);
         let (worker, icon_rx) = IconWorker::spawn(paths.cache.clone());
 
         let mut this = Self {
@@ -319,11 +332,14 @@ impl LauncherView {
             geo: Geo::default(),
             drag: None,
             preview: None,
+            drop_targets: vec![],
+            suggest_rows: 0,
             tile_bounds: Default::default(),
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
             safe_mode,
             settings_open: false,
+            shape_picker: false,
             pending_cols: None,
             settings_scroll: ScrollHandle::new(),
             sheet: None,
@@ -466,6 +482,7 @@ impl LauncherView {
                 self.drag = None;
                 self.home_menu = None;
                 self.settings_open = false;
+                self.shape_picker = false;
                 self.pending_cols = None;
                 if fx.closed_overlays {
                     self.close_drawer();
@@ -481,6 +498,8 @@ impl LauncherView {
                 if self.close_menu() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
+                } else if self.shape_picker {
+                    self.shape_picker = false;
                 } else if self.settings_open {
                     self.settings_open = false;
                 } else if self.home_menu.take().is_some() {
@@ -720,6 +739,7 @@ impl LauncherView {
 
     /// Rebuild searchable apps from raw data + config; evict stale icons.
     fn rebuild(&mut self, log_coverage: bool) {
+        let before: std::collections::HashSet<AppId> = self.by_id.keys().cloned().collect();
         let (apps, cov) = build_apps(&self.raw, &self.meta, &self.config.search);
         if log_coverage {
             let total: usize = cov.values().sum();
@@ -748,6 +768,20 @@ impl LauncherView {
             }
         }
         self.apps = apps;
+        if self.layout.home.add_new_apps && self.layout.seeded && !before.is_empty() {
+            // Pixel's "Add app icons to Home screen": newly installed apps get a
+            // home cell. A burst (profile unlocked, storage mounted) is not an install.
+            let fresh: Vec<AppId> = self.apps.iter().map(|a| a.id.clone()).filter(|id| !before.contains(id)).collect();
+            if (1..=3).contains(&fresh.len()) {
+                let (cols, rows) = if self.home_dims.0 > 0 { self.home_dims } else { (self.layout.columns, 4) };
+                for id in fresh {
+                    if !self.layout.on_home(&id) && !self.layout.in_dock(&id) && self.layout.pin_home(&id, cols, rows) {
+                        log::info!("new app on home: {}", id.0);
+                        self.layout_dirty = true;
+                    }
+                }
+            }
+        }
         if !self.layout.seeded && !self.apps.is_empty() {
             // First run with Phase 4: fill home + dock from usage (else A–Z).
             let now = now();
@@ -1125,6 +1159,7 @@ impl LauncherView {
             }
             // Past the slop: the popup closes and the icon lifts.
             d.lifted = true;
+            let (lift_item, lift_from) = (d.item.clone(), d.from.clone());
             self.menu = None;
             if self.drawer.pos > 0.0 || self.drawer.target > 0.0 {
                 // Dragged out of the drawer: drop onto home.
@@ -1137,13 +1172,117 @@ impl LauncherView {
                 self.hide_keyboard();
             }
             self.buzz(actions::Haptic::LongPress);
+            self.drop_targets = self.targets_for(&lift_item, &lift_from);
         }
         true
+    }
+
+    fn targets_for(&self, item: &Item, from: &lay::Source) -> Vec<DropTarget> {
+        let mut v = vec![];
+        if !matches!(from, lay::Source::External) {
+            v.push(DropTarget::Remove);
+        }
+        if let Item::App(id) = item {
+            if let Some(&i) = self.by_id.get(id) {
+                let r = &self.raw[i];
+                v.push(DropTarget::AppInfo);
+                if r.flags & launcher_android_bridge::raw::FLAG_SYSTEM == 0 && actions::can_uninstall(r) {
+                    v.push(DropTarget::Uninstall);
+                }
+            }
+        }
+        v
+    }
+
+    /// Bar of drop targets: (top, bottom) in window px.
+    fn bar_span(&self) -> (f32, f32) {
+        let top = self.geo.grid_y0 - WORDMARK_H;
+        (top, top + 72.0)
+    }
+
+    fn bar_target_at(&self, p: gpui::Point<gpui::Pixels>, vw: f32) -> Option<DropTarget> {
+        let (t, b) = self.bar_span();
+        let (x, y): (f32, f32) = (p.x.into(), p.y.into());
+        if self.drop_targets.is_empty() || y < t || y >= b {
+            return None;
+        }
+        let n = self.drop_targets.len();
+        let k = ((x / vw) * n as f32).floor().clamp(0.0, (n - 1) as f32) as usize;
+        Some(self.drop_targets[k])
+    }
+
+    fn drop_bar_view(&self, vw: f32) -> Option<AnyElement> {
+        let d = self.drag.as_ref().filter(|d| d.lifted)?;
+        if self.drop_targets.is_empty() {
+            return None;
+        }
+        let t = self.themes.active();
+        let (top, bottom) = self.bar_span();
+        let hover = self.bar_target_at(d.pos, vw);
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(top))
+                .h(px(bottom - top))
+                .flex()
+                .children(self.drop_targets.iter().map(|k| {
+                    let on = hover == Some(*k);
+                    let label = match k {
+                        DropTarget::Remove => "✕  Remove",
+                        DropTarget::AppInfo => "ⓘ  App info",
+                        DropTarget::Uninstall => "Uninstall",
+                    };
+                    div()
+                        .flex_1()
+                        .m_2()
+                        .rounded(px(20.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(c(if on { t.bg() } else { t.text() }))
+                        .bg(if on { c(if *k == DropTarget::Uninstall { t.accent() } else { t.text() }) } else { ca(t.surface(), 0xd0) })
+                        .child(label)
+                }))
+                .into_any_element(),
+        )
     }
 
     fn drag_end(&mut self, p: Option<gpui::Point<gpui::Pixels>>, cx: &mut Context<Self>) {
         let Some(d) = self.drag.take() else { return };
         let Some(p) = p.filter(|_| d.lifted) else { return };
+        let vw = self.geo.x0 * 2.0 + self.geo.cell_w * self.geo.cols as f32;
+        if let Some(k) = self.bar_target_at(p, vw) {
+            let ws = self.layout.default_workspace();
+            match k {
+                DropTarget::Remove => {
+                    match &d.from {
+                        lay::Source::Home(pos) => self.layout.workspaces[ws].cells.retain(|c| c.pos() != *pos),
+                        lay::Source::Dock(i) if *i < self.layout.dock.slots.len() => {
+                            self.layout.dock.slots.remove(*i);
+                        }
+                        _ => {}
+                    }
+                    self.save_layout(cx);
+                }
+                DropTarget::AppInfo | DropTarget::Uninstall => {
+                    if let Item::App(id) = &d.item {
+                        if let Some(r) = self.by_id.get(id).map(|&i| self.raw[i].clone()) {
+                            if k == DropTarget::AppInfo {
+                                actions::app_info(&r);
+                            } else {
+                                actions::uninstall(&r);
+                            }
+                        }
+                    }
+                }
+            }
+            self.drop_targets.clear();
+            self.buzz(actions::Haptic::Confirm);
+            return;
+        }
+        self.drop_targets.clear();
         let (cols, rows) = (self.geo.cols.max(1), self.geo.rows);
         let mut from = d.from.clone();
         // From search: an app already on home moves rather than duplicates.
@@ -1269,14 +1408,19 @@ impl LauncherView {
                 .flex()
                 .flex_col()
                 .occlude()
+                .child(item("hm-wallpaper", "Wallpaper & style").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    actions::open_wallpaper();
+                    cx.notify();
+                })))
+                .child(item("hm-shape", "Icon shape").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    v.shape_picker = true;
+                    cx.notify();
+                })))
                 .child(item("hm-settings", "Home settings").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.settings_open = true;
-                    cx.notify();
-                })))
-                .child(item("hm-wallpaper", "Wallpaper & theme").on_click(cx.listener(|v, _, _w, cx| {
-                    v.home_menu = None;
-                    actions::open_wallpaper();
                     cx.notify();
                 })))
                 .into_any_element(),
@@ -1388,6 +1532,20 @@ impl LauncherView {
             .child(row("set-rail", "A–Z rail in drawer".into(), toggle(prefs.rail)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.rail = !v.layout.home.rail;
                 v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-notif", "Swipe down for notifications".into(), toggle(prefs.swipe_down_notifications)).on_click(cx.listener(|v, _, _w, cx| {
+                v.layout.home.swipe_down_notifications = !v.layout.home.swipe_down_notifications;
+                v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-newapps", "Add new apps to Home screen".into(), toggle(prefs.add_new_apps)).on_click(cx.listener(|v, _, _w, cx| {
+                v.layout.home.add_new_apps = !v.layout.home.add_new_apps;
+                v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-shape", "Icon shape".into(), ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop"][prefs.icon_shape.min(5) as usize].into()).on_click(cx.listener(|v, _, _w, cx| {
+                v.shape_picker = true;
                 cx.notify();
             })))
             .child(header("DEFAULT HOME"))
@@ -1547,6 +1705,91 @@ impl LauncherView {
             .child(div().id("safe-list").flex_1().min_h_0().overflow_y_scroll().children(rows))
     }
 
+    fn apply_icon_shape(&mut self, shape: u8, cx: &mut Context<Self>) {
+        if self.layout.home.icon_shape == shape {
+            return;
+        }
+        self.layout.home.icon_shape = shape;
+        self.save_layout(cx);
+        actions::set_icon_shape(shape);
+        // Redraw every icon with the new mask (the cache key includes it).
+        self.icons.clear();
+        self.last_icon_query = None;
+        self.drawer_icons_requested = false;
+        self.rebuild(false);
+    }
+
+    /// Icon shape picker (Pixel: Wallpaper & style → Icon shape).
+    fn shape_picker_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.shape_picker {
+            return None;
+        }
+        let t = self.themes.active();
+        const SHAPES: [(&str, f32); 6] = [("System", -1.0), ("Circle", 0.5), ("Squircle", 0.36), ("Rounded", 0.22), ("Square", 0.06), ("Teardrop", -2.0)];
+        let cur = self.layout.home.icon_shape;
+        let opts: Vec<AnyElement> = SHAPES
+            .iter()
+            .enumerate()
+            .map(|(n, (name, r))| {
+                let s = 48.0;
+                let swatch = div().size(px(s)).bg(c(t.accent()));
+                let swatch = match *r {
+                    x if x == -2.0 => swatch.rounded_tl(px(s / 2.0)).rounded_tr(px(s / 2.0)).rounded_bl(px(s / 2.0)).rounded_br(px(s * 0.12)),
+                    x if x < 0.0 => swatch.rounded(px(s * 0.3)).opacity(0.6),
+                    x => swatch.rounded(px(s * x)),
+                };
+                let on = cur as usize == n;
+                div()
+                    .id(("shape", n))
+                    .w(px(88.0))
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .rounded(px(12.0))
+                    .when(on, |d| d.bg(c(popup::muted(t))))
+                    .child(swatch)
+                    .child(div().text_xs().text_color(c(t.text())).child(*name))
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        v.apply_icon_shape(n as u8, cx);
+                        v.shape_picker = false;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            div()
+                .id("shape-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(launcher_theme::Rgb(0), 0x60))
+                .flex()
+                .flex_col()
+                .justify_end()
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.shape_picker = false;
+                    cx.notify();
+                }))
+                .child(
+                    tang_ui::card(t)
+                        .id("shape-card")
+                        .m_3()
+                        .p_3()
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(div().px_2().text_color(c(t.text())).child("Icon shape"))
+                        .child(div().flex().flex_wrap().justify_center().children(opts)),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn drawer_open(&self) -> bool {
         self.drawer.pos > 0.001 || self.drawer.target > 0.0
     }
@@ -1624,7 +1867,7 @@ impl LauncherView {
             s.letter = c;
         }
         if let Some(k) = drw::scroll_target(sections, c) {
-            self.drawer_scroll.scroll_to_top_of_item(k / cols.max(1));
+            self.drawer_scroll.scroll_to_top_of_item(k / cols.max(1) + self.suggest_rows);
         }
         self.buzz(actions::Haptic::ClockTick);
     }
@@ -1651,6 +1894,29 @@ impl LauncherView {
         }
         let first_of: std::collections::HashMap<usize, char> = sections.iter().map(|(c, k)| (*k, *c)).collect();
         let mut rows: Vec<AnyElement> = Vec::new();
+        if self.drawer_filter.is_empty() {
+            // Pixel's suggested-apps row: most used right now.
+            let now = now();
+            let mut top: Vec<usize> = entries.iter().copied().filter(|&i| self.state.usage.score(&self.apps[i].id, now) > 0.0).collect();
+            top.sort_by(|a, b| {
+                let (sa, sb) = (self.state.usage.score(&self.apps[*a].id, now), self.state.usage.score(&self.apps[*b].id, now));
+                sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            top.truncate(cols as usize);
+            if !top.is_empty() {
+                let mut row = div().flex().flex_none().pb_2();
+                for (j, &i) in top.iter().enumerate() {
+                    let item = Item::App(self.apps[i].id.clone());
+                    row = row.child(
+                        div().w(px(cell_w)).flex().flex_col().items_center().child(div().h(px(16.0)))
+                            .child(self.tile(("suggest", j), &item, lay::Source::External, icon, cell_w, labels, cx)),
+                    );
+                }
+                rows.push(row.into_any_element());
+                rows.push(div().mx_3().mb_2().h(px(1.0)).flex_none().bg(ca(t.text(), 0x30)).into_any_element());
+            }
+        }
+        self.suggest_rows = rows.len();
         for (r, chunk) in entries.chunks(cols as usize).enumerate() {
             let mut row = div().flex().flex_none().pb_2();
             for (j, &i) in chunk.iter().enumerate() {
@@ -2787,6 +3053,13 @@ impl Render for LauncherView {
                             return;
                         }
                         let vh: f32 = w.viewport_size().height.into();
+                        let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
+                        if v.sheet.is_none() && v.sheet_ignore != Some(e.position) && dy > 0.0 && v.layout.home.swipe_down_notifications {
+                            // Pixel: swipe down anywhere on home pulls the shade.
+                            v.sheet_ignore = Some(e.position);
+                            actions::expand_notifications();
+                            return;
+                        }
                         if v.sheet_pan(e, vh, true) {
                             w.request_animation_frame();
                             cx.notify();
@@ -2833,8 +3106,10 @@ impl Render for LauncherView {
             .when(self.drawer_open(), |d| d.child(self.drawer_view(vw, vh, top, bottom, left, right, cx)))
             .children(self.home_menu_view(vw, cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
+            .children(self.shape_picker_view(cx))
             .children(self.confirm_columns_view(cx))
             .children(menu_els)
+            .children(self.drop_bar_view(vw))
             .children(self.drop_hint())
             .children(self.drag_overlay())
             .children(self.preview_view())
