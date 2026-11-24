@@ -2413,8 +2413,16 @@ impl LauncherView {
                 .flex()
                 .flex_col()
                 .occlude()
+                .when(!self.layout.home.glance, |d| {
+                    d.child(item("hm-glance", "+  Add At a Glance").on_click(cx.listener(|v, _, _w, cx| {
+                        v.home_menu = None;
+                        v.layout.home.glance = true;
+                        v.save_layout(cx);
+                        cx.notify();
+                    })))
+                })
                 .when(self.layout.home.wordmark_rows == 0, |d| {
-                    d.child(item("hm-wordmark", "Add Tang wordmark").on_click(cx.listener(|v, _, _w, cx| {
+                    d.child(item("hm-wordmark", "+  Add Tang wordmark").on_click(cx.listener(|v, _, _w, cx| {
                         v.home_menu = None;
                         v.layout.home.wordmark_rows = 2;
                         v.save_layout(cx);

@@ -4,6 +4,7 @@
 pub mod app;
 pub mod config;
 pub mod drawer;
+pub mod glance;
 pub mod guard;
 pub mod motion;
 pub mod layout;
