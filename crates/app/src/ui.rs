@@ -161,6 +161,13 @@ struct Geo {
 }
 
 /// A long-pressed icon that may turn into a drag.
+#[derive(Clone, Copy, Default)]
+struct IconMoments {
+    launch: Option<Instant>,
+    settle: Option<Instant>,
+    reject: Option<Instant>,
+}
+
 struct Drag {
     item: Item,
     from: lay::Source,
@@ -355,6 +362,14 @@ struct LauncherView {
     listing: bool,
     /// Row pressed: id, when, row centre y (logical px).
     press: Option<(AppId, Instant, f32)>,
+    /// Icon motion (tang_ui::animated_icon): the tile a finger is down on, when
+    /// each app was last launched / dropped / refused, when the drawer opened,
+    /// and whether any icon is mid-moment (render then keeps frames coming).
+    tile_down: Option<AppId>,
+    icon_moments: HashMap<AppId, IconMoments>,
+    drawer_opened_at: Option<Instant>,
+    drawer_was_open: bool,
+    icons_moving: std::cell::Cell<bool>,
     menu: Option<Menu>,
     last_icon_query: Option<String>,
     /// Hash of the Monet ints + dark flag the wallpaper theme was made from.
@@ -500,6 +515,11 @@ impl LauncherView {
             listed_at: None,
             listing: false,
             press: None,
+            tile_down: None,
+            icon_moments: HashMap::new(),
+            drawer_opened_at: None,
+            drawer_was_open: false,
+            icons_moving: std::cell::Cell::new(false),
             menu: None,
             last_icon_query: None,
             wallpaper_key: None,
@@ -1056,10 +1076,29 @@ impl LauncherView {
         };
         let app = &self.apps[i];
         let paused = app.paused;
-        let img_el = match self.icons.get(id) {
+        let face = match self.icons.get(id) {
+            // Real icons arrive already masked to the system shape (LauncherBridge.iconInto).
             Some((_, image)) => img(image.clone()).size(px(icon)).into_any_element(),
-            None => tang_ui::letter_tile(t, icon, &app.label).into_any_element(),
+            None => tang_ui::letter_face(t, icon, &app.label).into_any_element(),
         };
+        // Icon as a sticker with motion: press / lift / launch / settle / refuse / appear.
+        let moments = self.icon_moments.get(id).copied().unwrap_or_default();
+        let lifted = self.menu.as_ref().is_some_and(|m| &m.id == id && m.closing.is_none())
+            || self.drag.as_ref().is_some_and(|d| d.lifted && d.item == Item::App(id.clone()) && d.from == from);
+        let motion = tang_ui::IconMotion {
+            pressed: self.tile_down.as_ref() == Some(id) && !lifted,
+            lifted,
+            launch_at: moments.launch,
+            settle_at: moments.settle,
+            reject_at: moments.reject,
+            // Drawer icons pop in, staggered, when the drawer opens.
+            appear_at: matches!(from, lay::Source::External).then_some(self.drawer_opened_at).flatten().map(|at| tang_ui::stagger(at, key.1 % 32)),
+        };
+        let (img_el, moving) =
+            tang_ui::animated_icon_ex(t, SharedString::from(format!("{}-{}-{}", key.0, key.1, id.0)), motion, icon, face, cx.reduce_motion());
+        if moving {
+            self.icons_moving.set(true);
+        }
         // Notification dot (top-right), Pixel-style.
         let dotted = self.notif_for(id).is_some();
         let img_el = div().relative().child(img_el).when(dotted, |d| {
@@ -1144,8 +1183,17 @@ impl LauncherView {
             .when(paused && !dragged, |d| d.opacity(0.45))
             .child(img_el)
             .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
+            .on_mouse_down(MouseButton::Left, cx.listener({
+                let id = id.clone();
+                move |v, _: &MouseDownEvent, _w, cx| {
+                    v.tile_down = Some(id.clone());
+                    cx.notify();
+                }
+            }))
             .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, w, cx| {
+                v.tile_down = None;
                 if v.menu_open() || v.drag.is_some() {
+                    cx.notify();
                     return;
                 }
                 let scale = w.scale_factor();
@@ -2249,12 +2297,21 @@ impl LauncherView {
         lay::normalize_top_all(&mut cells, &mut self.layout.widgets);
         self.layout.workspaces[ws].cells = cells;
         log::info!("drop {:?} -> {to:?}: {fb:?}", d.item);
+        let dropped = match &d.item { Item::App(a) => Some(a.clone()), _ => None };
         match fb {
             lay::Feedback::Confirm => {
                 self.buzz(actions::Haptic::Confirm);
                 self.save_layout(cx);
+                if let Some(a) = dropped {
+                    self.icon_moments.entry(a).or_default().settle = Some(Instant::now());
+                }
             }
-            lay::Feedback::Reject => self.buzz(actions::Haptic::Reject),
+            lay::Feedback::Reject => {
+                self.buzz(actions::Haptic::Reject);
+                if let Some(a) = dropped {
+                    self.icon_moments.entry(a).or_default().reject = Some(Instant::now());
+                }
+            }
         }
     }
 
@@ -3692,6 +3749,7 @@ impl LauncherView {
             log::info!("launch {}", id.0);
             self.state.usage.record(id, now());
             self.save_state(cx);
+            self.icon_moments.entry(id.clone()).or_default().launch = Some(Instant::now());
             self.query.clear();
             self.pill.launch_seq += 1;
             self.menu = None;
@@ -4347,6 +4405,16 @@ fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
 
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Icon motion: drawer icons pop in when it opens; keep frames coming while
+        // any icon is mid-moment (set by the previous frame's tiles).
+        let drawer_open = self.drawer.target >= 1.0;
+        if drawer_open && !self.drawer_was_open {
+            self.drawer_opened_at = Some(Instant::now());
+        }
+        self.drawer_was_open = drawer_open;
+        if self.icons_moving.replace(false) {
+            window.request_animation_frame();
+        }
         // Rem sizing: 1 rem = 16 dp × the system font scale.
         window.set_rem_size(tang_ui::rem_size());
         let scale = window.scale_factor();

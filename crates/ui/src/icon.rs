@@ -85,17 +85,17 @@ pub fn letter_face(t: &Theme, size: f32, label: &str) -> Div {
 }
 
 /// Progress 0..1 of a one-shot that started at `at` and lasts `dur`; None once
-/// it is over (or never started). Keeps frames coming while it runs.
-fn progress(at: Option<Instant>, dur: Duration, window: &mut Window, cx: &App) -> Option<f32> {
+/// it is over (or never started). Sets `moving` while it runs.
+fn progress(at: Option<Instant>, dur: Duration, reduce: bool, moving: &mut bool) -> Option<f32> {
     let at = at?;
-    if cx.reduce_motion() {
+    if reduce {
         return None;
     }
     let k = Instant::now().saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
     if k >= 1.0 {
         return None;
     }
-    window.request_animation_frame();
+    *moving = true;
     Some(k.max(0.0))
 }
 
@@ -112,6 +112,17 @@ pub fn animated_icon(
     window: &mut Window,
     cx: &App,
 ) -> AnyElement {
+    let (el, moving) = animated_icon_ex(t, id, m, size, face, cx.reduce_motion());
+    if moving {
+        window.request_animation_frame();
+    }
+    el
+}
+
+/// As [`animated_icon`] without a window: returns whether a timed moment is
+/// still running, so the caller can request the next frame itself.
+pub fn animated_icon_ex(t: &Theme, id: impl Into<ElementId>, m: IconMotion, size: f32, face: impl IntoElement, reduce: bool) -> (AnyElement, bool) {
+    let mut moving = false;
     let id: ElementId = id.into();
     // Held press and lift, as springs on stable ids.
     let body = div()
@@ -131,7 +142,7 @@ pub fn animated_icon(
     let mut dip = 0.0;
     for (at, depth, cfg) in [(m.launch_at, LAUNCH, LAUNCH_SPRING), (m.settle_at, PRESS, SETTLE_SPRING)] {
         let (dur, ease) = sampled_easing(spring(cfg), 0.001);
-        if let Some(k) = progress(at, dur, window, cx) {
+        if let Some(k) = progress(at, dur, reduce, &mut moving) {
             dip += depth * (1.0 - ease(k));
         }
     }
@@ -155,16 +166,16 @@ pub fn animated_icon(
 
     // Drop refused: the whole sticker shakes its head (the pill's shake, at half travel).
     let shake_dur = Duration::from_millis(crate::pill::motion::SHAKE_DELAY_MS + crate::pill::motion::WIGGLE_MS);
-    let shake = progress(m.reject_at, shake_dur, window, cx).map_or(0.0, |v| head_shake(shake_progress(v)) * 0.5);
+    let shake = progress(m.reject_at, shake_dur, reduce, &mut moving).map_or(0.0, |v| head_shake(shake_progress(v)) * 0.5);
     let sticker = sticker.left(px(shake));
 
     // Appear: rise and fade in, timed from the caller's appear_at.
     let (dur, ease) = sampled_easing(spring(HOLD_SPRING), 0.001);
     let v = match m.appear_at {
-        Some(at) if !cx.reduce_motion() => {
+        Some(at) if !reduce => {
             let k = Instant::now().saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
             if k < 1.0 {
-                window.request_animation_frame();
+                moving = true;
                 if k <= 0.0 { 0.0 } else { ease(k) }
             } else {
                 1.0
@@ -172,7 +183,7 @@ pub fn animated_icon(
         }
         _ => 1.0,
     };
-    div()
+    let el = div()
         .relative()
         .top(px(RISE * (1.0 - v)))
         .opacity(v.clamp(0.0, 1.0))
@@ -180,7 +191,8 @@ pub fn animated_icon(
         .pr(px(SHADOW))
         .pb(px(SHADOW))
         .child(sticker)
-        .into_any_element()
+        .into_any_element();
+    (el, moving)
 }
 
 /// Staggered appear time for the `i`-th icon of a group that appeared at `start`.
