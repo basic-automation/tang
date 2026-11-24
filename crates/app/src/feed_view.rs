@@ -1282,7 +1282,7 @@ impl LauncherView {
             Some(e) => { let e = e.lock().unwrap(); (e.status().unwrap_or_default(), e.subs.feeds.clone(), e.subs.lists.clone()) }
             None => (vec![], vec![], vec![]),
         };
-        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Manage feeds", &format!("{} feeds · {} lists", subs.len(), lists_.len())));
+        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Manage feeds", &format!("{} feed{} · {} list{}", subs.len(), if subs.len() == 1 { "" } else { "s" }, lists_.len(), if lists_.len() == 1 { "" } else { "s" })));
         let mut tags_: Vec<String> = vec![];
         for s in &subs { let k = s.tags.first().cloned().unwrap_or_else(|| "Untagged".into()); if !tags_.contains(&k) { tags_.push(k) } }
         let now = now_s();
@@ -1351,7 +1351,8 @@ impl LauncherView {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u5, |s| s.open_in = if s.open_in == OpenIn::Reader { OpenIn::Browser } else { OpenIn::Reader }); }
                 cx.notify();
             })))
-            .child(edit("ff-remove", "Remove feed".into(), "Its stored articles are deleted".into(), false).text_color(c(t.accent())).on_click(cx.listener(move |v, _, _w, cx| {
+            .child(div().id("ff-remove").px_5().min_h(px(52.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
+                .child(rt(16.0, c(t.danger()), "Remove feed")).child(dm(10.0, c(t.text_dim()), "Its stored articles are deleted")).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().remove(&u6); }
                 v.feed.screen = Screen::Manage; v.feed_reload(cx); cx.notify();
             })))
@@ -1432,7 +1433,15 @@ impl LauncherView {
                         let x = ((f32::from(e.position.x) - 20.0) / (width - 40.0)).clamp(0.0, 1.0);
                         set(&mut v.feed.prefs.weights, ((x * steps).round() / steps) as f64 * max);
                         v.feed_save_prefs(); v.feed_rerank(); cx.notify();
-                    })))
+                    }))
+                    .on_mouse_move(cx.listener(move |v, e: &gpui::MouseMoveEvent, w, cx| {
+                        if e.pressed_button != Some(MouseButton::Left) { return }
+                        let width: f32 = w.viewport_size().width.into();
+                        let x = ((f32::from(e.position.x) - 20.0) / (width - 40.0)).clamp(0.0, 1.0);
+                        set(&mut v.feed.prefs.weights, ((x * steps).round() / steps) as f64 * max);
+                        v.feed_rerank(); cx.notify();
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &gpui::MouseUpEvent, _w, _cx| v.feed_save_prefs())))
                 .child(div().flex().child(dm(9.0, c(t.text_dim()), lo).flex_1()).child(dm(9.0, c(t.text_dim()), hi))));
         }
         d = d.child(div().px_5().pt_2().child(dm(10.0, c(t.text_dim()), "PREVIEW · top of your feed")));
