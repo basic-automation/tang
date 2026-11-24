@@ -2175,6 +2175,8 @@ impl LauncherView {
                 v.sheet_swipe = None;
             } else if acc > 64.0 {
                 v.sheet_swipe = None;
+                // The rest of this pan must not reach home (shade / drawer).
+                v.sheet_ignore = Some(e.position);
                 v.weather_details = false;
                 v.icon_picker = None;
                 cx.notify();
@@ -6618,6 +6620,9 @@ impl Render for LauncherView {
                     .child(el)
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
                         if v.drag.is_some() || v.menu_open() || !v.layout.home.swipe_drawer || v.home_menu.is_some() {
+                            return;
+                        }
+                        if v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some() {
                             return;
                         }
                         let vh: f32 = w.viewport_size().height.into();
