@@ -1222,6 +1222,9 @@ public final class LauncherBridge {
 
     public static void setAllowRotation(boolean allow) { LauncherActivity.setAllowRotation(allow); }
 
+    /** Local calendar date "YYYY-MM-DD" (the soak log's day key). */
+    public static String today() { return java.time.LocalDate.now().toString(); }
+
     // ── notification dots (NotifListener) ──
     static native void nativeNotifications(String lines);
     public static boolean notificationAccess() { return NotifListener.enabled(ctx); }
