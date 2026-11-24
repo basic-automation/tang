@@ -105,10 +105,14 @@ fn now() -> u64 {
 /// Wordmark face (SIL OFL 1.1, Google Fonts). Bundled so the static
 /// wordmark matches the mockup on every device.
 static SHRIKHAND: &[u8] = include_bytes!("../assets/fonts/Shrikhand-Regular.ttf");
+/// Type ramp faces (SIL OFL 1.1, Google Fonts): H2–H4 Righteous, P/Details/Label DM Mono.
+static RIGHTEOUS: &[u8] = include_bytes!("../assets/fonts/Righteous-Regular.ttf");
+static DM_MONO: &[u8] = include_bytes!("../assets/fonts/DMMono-Regular.ttf");
 
 pub fn launch(cx: &mut App) {
-    if let Err(e) = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(SHRIKHAND)]) {
-        log::error!("load Shrikhand: {e:#}");
+    let fonts = [SHRIKHAND, RIGHTEOUS, DM_MONO].map(std::borrow::Cow::Borrowed).to_vec();
+    if let Err(e) = cx.text_system().add_fonts(fonts) {
+        log::error!("load fonts: {e:#}");
     }
     let opts = WindowOptions { window_background: WindowBackgroundAppearance::Transparent, ..Default::default() };
     if let Err(e) = cx.open_window(opts, |_w, cx| cx.new(LauncherView::new)) {
