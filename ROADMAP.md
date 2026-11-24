@@ -139,27 +139,10 @@ Folders live on home and the dock; the drawer stays flat (device-checked on the 
 
 **Exit:** switch theme with home, drawer, popup and a folder card open → colours, wallpaper and icons change in one frame (no mixed frame in a Perfetto capture), no restart; a themed workspace switch drops ≤ 2 frames at 120 Hz (`dumpsys gfxinfo`); workspaces (names, order, cells, folders, themes) survive `adb reboot`.
 
-## Phase 6 — At a Glance + icon theming
-**Design:** `design/Tang.figcraft` → "Phase 6 — At a Glance + icon theming".
-- [ ] Launcher-native widget host (alongside Android AppWidgets, which Tang already hosts — Phase 4.6): place / remove / re-add from the home edit menu (long-press empty home: Add At a Glance · Add Tang wordmark · Wallpaper & theme · Edit workspaces · Home settings); recoloured by the theme; replaces the Phase 4 static wordmark region
-  - [ ] Home menu 'Add: …' rows (+ glyph) appear only for widgets currently removed; with both placed the menu starts at Wallpaper & theme
-- [ ] **Tang wordmark widget** (Shrikhand, stacked shadow layers = `accent` / second accent / `muted` / `text`); results card slides over it
-- [ ] **Glance**, modelled on Google's At a Glance: plain text on the wallpaper (no chips, no card), left-aligned under the wordmark
-  - [ ] Line 1 (headline, H2 · 24): the date, or an upcoming event within 1 h ("Standup in 25 min"); weather inline after a divider ("☁ 14°")
-  - [ ] Line 2 (P · 12, quiet): event time/place, next alarm within 12 h, battery only when low or charging ("Charging · 64 % · full by 15:10")
-  - [ ] Each line one line with ellipsis; nothing wraps; with nothing to say, just the date (+ weather)
-  - [ ] Just text and a few icons — no background, card or gradient; a thin `bg` text shadow is the only legibility aid
-- [ ] Taps: date → calendar app; event → that event (`CalendarContract` URI); battery → battery settings; alarm → clock app; weather → details sheet
-- [ ] Long-press glance → Glance settings · Weather… · Remove glance; `glance = false` in config hides it
-  - [ ] Long-press feedback: `LONG_PRESS` haptic, home under a scrim, `accent` ring on the glance, menu anchored below it (caret, 'AT A GLANCE' header, glyph per row, Remove glance in `accent` with trash glyph)
-- [ ] Updates only while home is visible: `ACTION_TIME_TICK`; CalendarProvider `ContentObserver` (`READ_CALENDAR`, requested on first enable); `AlarmManager.getNextAlarmClock()` + `NEXT_ALARM_CLOCK_CHANGED`; battery from sticky `ACTION_BATTERY_CHANGED` on resume + broadcast while visible; nothing when the screen is off
-- [ ] Weather (opt-in sheet, off by default): typed city (no GPS), Open-Meteo (keyless, only lat/lon/units sent), WorkManager every 2 h on charging/unmetered, cached; stale values show their age
-  - [ ] Opt-in sheet rows: Location (typed city, resolved to lat/lon once; only coordinates sent), Provider (Open-Meteo ▾), Refresh (default 2 h, charging/unmetered), Units (°C / °F); buttons Not now · Turn on; nothing fetched before Turn on
-- [ ] Icon styles used by bundles (Phase 5): `original`; `tinted` = adaptive icon's monochrome layer (API 33) on a `surface` tile in `accent`, letter-glyph fallback
-- [ ] Icon packs (`pack:‹id›`): installed ADW/Nova appfilter packs listed with coverage (e.g. 41 / 48 apps); uncovered apps fall back to `tinted`, marked with a dot
-- [ ] Icons picker (bottom sheet): rows Original · Tinted · each installed pack, each with a 3-icon live preview and one-line description; packs show a coverage bar (41 / 48), Tinted shows the share of apps with a monochrome layer; selected row in `accent`; applies instantly to the current bundle
+## Phase 6 — At a Glance + icon theming ✅
+Home has a Google-style At a Glance and themed icons (67621a1 … 49d2e2c, device-checked on the 10a). The glance is a Tang-drawn widget (`tang:glance`, Phase 5's widget host, added from Widgets → TANG): plain text on the wallpaper, a headline that is the date or an event within the hour ("Standup in 24 min") with weather after a divider, and at 2 rows a quiet line with the event's time and place, the next alarm within 12 h, and battery only when low or charging. Sizes trim it (no weather under 4 cells, short date at 2). Its data comes only while home is visible: time tick, a calendar `ContentObserver` (`READ_CALENDAR` asked once), next-alarm and battery broadcasts, all unregistered on pause. Taps open the calendar, the event, battery settings, the clock or the weather sheet; long-press gives the widget menu (Size · Glance settings · Weather… · Remove) with caret, glyphs and the glance bright above a scrim. Weather is opt-in: typed city resolved once via Open-Meteo geocoding, then only coordinates + units are sent; a JobScheduler job (instead of WorkManager: no AndroidX here) refreshes every 2/4/6 h only while charging + unmetered; a details sheet shows current, feels/high/low, a 6-hour strip and the update age. Icons: Original, Tinted (API 33 monochrome layer in `accent` on a `surface` tile, letter fallback) and ADW/Nova icon packs with coverage, drawn on whichever of `surface`/`bg` contrasts with the pack's ink, uncovered apps falling back to Tinted with a dot; an Icons picker sheet applies a style instantly to the current bundle. Righteous and DM Mono are bundled (OFL).
 
-**Exit:** over 24 h with the glance and weather on, `dumpsys batterystats` shows 0 Tang wakeup alarms and 0 wake locks while the screen is off, and WorkManager runs only while charging + unmetered (`dumpsys jobscheduler`).
+Running it on the phone found and fixed a weather fetch race (Turn on's fetch and the first job wrote one temp file and corrupted the cache), sheets whose swipe-down fell through to the notification shade (with Phase 5), Arcticons' white lines vanishing on a light surface tile, Back not closing the sheets, glyphs drawn at a fixed 18 dp in larger boxes, and blank picker previews after schema 2. Two items moved on: the battery exit test is now a Phase 8 daily-driver gate (the 10a is a daily driver, so it is measured during normal use, not 24 h idle), and the battery → settings and alarm → clock taps are checked there too.
 
 ## Phase 7 — Feed: RSS reader on the −1 screen
 **Goal:** a right swipe from any workspace (where Pixel shows Google Discover) opens your own RSS/Atom feed. Workspaces themselves never swipe; the −1 page is the only horizontal target. No Google, no accounts, no tracking.
@@ -293,6 +276,8 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 - [x] Soak logger (`crates/core/src/soak.rs`, tested) and report (`scripts/soak-report.sh`)
 - [ ] **Daily driver:** 7 consecutive days on the 10a. On each day Tang is the default home at every check, with zero crash-loop-guard fallbacks. Counting since 2026-11-24, the first build with the logger (installed build 69c20b7 = main + Phases 5–6 + soak).
 - [ ] **Folders:** ≥ 3 distinct folders used on each of 7 consecutive days.
+- [ ] **Glance battery (moved from Phase 6):** over a day of normal use with the glance on, Tang's glance log (`files/glance-log.csv`, screen state per event) shows no glance work with the screen off, `dumpsys batterystats --charged` shows 0 Tang wakeup alarms and 0 Tang wake locks, and the weather job runs only while charging + unmetered. Judge with `scripts/glance-battery.sh report` (logging started 2026-11-24 15:28 with `start`).
+- [ ] **Glance taps (moved from Phase 6):** on the device, the battery line opens battery settings and the alarm line opens the clock app (date, event and weather taps are already checked).
 
 ## Later
 - Android AppWidgets (`AppWidgetHost` via native views over the Rust surface); Tang's own widgets are Phase 6

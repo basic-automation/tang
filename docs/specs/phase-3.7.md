@@ -939,6 +939,14 @@ Draw the shadow with the same path, offset (2, 2). At t ≥ 360 ms draw the plai
 
 **Tests (tang_ui):** `env(0) == 1`, `env(0.36) == 0`; wave radius stays within R·(1 ± 0.06); ripple and glyph `moving` flag false after their durations and under reduce motion.
 
+**Review corrections (checked against the code, 2026-11-24). These supersede the text above where they differ.**
+- **Location and API:** `tang_ui::menu::round_button` (inside item A's menu.rs, not a separate module). Signature mirrors `animated_icon_ex`: `round_button_ex(t, id, glyph, m: RoundButtonMotion, reduce) -> (AnyElement, bool /* moving */)`, with `RoundButtonMotion { pressed, focused, disabled: bool, released_at, appear_at, reject_at: Option<Instant> }`.
+- **Glyph moment timing:** a fixed 240 ms, not a spring: `k = elapsed / 240 ms`, `p = clamp(k, 0, 1)`, `bump = sin(π·p)`. No counter-swing, and the Hide slash never draws past its full length.
+- **Widgets glyph:** it doesn't exist yet. Add `Glyph::Widgets`: four stroked rounded squares, 7×7 units, radius 1.5, at (4,4), (13,4), (4,13), (13,13). Moment: each square's corners scale about (12,12) by `1 − 0.4·bump`.
+- **Hide eye:** scale the two control points' y about y = 12: (12,3) → (12, 12 − 9s), (12,21) → (12, 12 + 9s), with s = 1 − 0.9·bump; the pupil is hidden while s < 0.5.
+- **Pop-in:** the footer's start comes from item Q's index sequence (Q supersedes `open_at + 120 ms`). `stagger` has no cap; pass `i.min(8)` at the call site.
+- **Focus ring:** radius 22 plus a 1 dp half-stroke = 23 dp, inside item A's 48 dp target (24 dp radius). Draw it in that target; nothing clips it.
+
 ## P. Toggle motion (sticker, stretch, ink, ripple, pending)
 
 Design: Components → Toggle (adds Pressed and Pending states, 2 dp shadow) and Search & popup → "Toggle motion" (two boards, Chevron and Topo).
@@ -971,6 +979,15 @@ Design: Components → Toggle (adds Pressed and Pending states, 2 dp shadow) and
 
 **Tests (tang_ui):** stretch is 1.0 at p 0 and 1 and 1.4 at 0.5; ink width is monotonic in p; ripple env(0) = 1 and env(0.28) = 0; rubber-band never exceeds 4 dp; drag release at p 0.49 → off, at 0.51 → on; Pending only after 150 ms; reduce motion → no `moving`.
 
+**Review corrections (checked against the code, 2026-11-24). These supersede the text above where they differ.**
+- **Call sites:** there is no settings `toggle()` in ui.rs. The two switches are `popup::switch` (popup.rs:86, used at ui.rs:6233) and a private duplicate `rec_view::switch` (rec_view.rs:174, used at 1470 and 1693). `tang_ui::toggle` replaces both.
+- **State:** `ToggleMotion { on, pressed, focused, disabled: bool, from_p: f32, changed_at, pending_since, refused_at, disabled_tap_at: Option<Instant>, drag_x: Option<f32> }`. `from_p` is the knob position when the current flip began: 0 or 1 normally, the drag position on release, or 0.7 from Pending.
+- **Flip curve:** one curve, `sampled_easing(LIFT_SPRING 400/28/1)` from `from_p` to the target, over the duration it returns. ζ ≈ 0.7 overshoots about 5 % of the 16 dp travel (≈ 0.7 dp), which is the landing. No HOLD → SETTLE hand-off.
+- **Stretch:** `p_travel = clamp((p − from_p) / (target − from_p), 0, 1)`, width = 16·(1 + 0.4·sin(π·p_travel)), and exactly 16 outside the travel.
+- **Ink:** the accent rect spans from the track's left edge to the knob's centre + 8 dp (its trailing edge when on), with alpha `clamp(p / 0.15, 0, 1)`. At p = 0 there is no ink: the off state is today's plain muted track. At p = 1 it fills the track.
+- **Rubber-band:** cap at 2 dp, `2·tanh(o / 2)`. The track has a 2 dp inset and no side padding. Update the test bound to 2.
+- **Refused:** the flip back to 0 starts at `refused_at`. The head shake starts when that flip ends, using `shake_progress` over `SHAKE_DELAY_MS + WIGGLE_MS` (960 ms) at half travel. A disabled tap (`disabled_tap_at`) shakes the same way, with no flip.
+
 ## Q. Context menu motion (open, tabs, drag, overscroll, close)
 
 Owner: Phase 5, on top of `tang_ui::menu` once item A lands with the Phase 3.7 merge. Design: Components → Context menu (Motion notes) and Search & popup → "Context menu motion" (open, inside, close; Chevron + Topo).
@@ -1002,3 +1019,15 @@ Owner: Phase 5, on top of `tang_ui::menu` once item A lands with the Phase 3.7 m
 **Frames:** request animation frames only while any of the above runs.
 
 **Tests (tang_ui):** open scale(0) = 0.3 and reaches 1 within the LAUNCH duration; shadow 0 until the scale first reaches 1, then 4 by +80 ms; row i's appear instant = opened_at + 60 ms + 24·min(i, 8) ms; overscroll never exceeds 8 dp; close ends at 120 ms; reduce motion → `moving` false throughout.
+
+**Review corrections (checked against the code, 2026-11-24). These supersede the text above where they differ, including item A's Motion → Open and Tab switch.**
+- **No subtree scaling:** the vendored gpui can't scale a div subtree (TransformationMatrix only reaches sprites and SVG). "Scale about the notch" therefore means: lay the content out at its final size inside a clipped card whose box animates from the notch tip. Height = H·(0.3 + 0.7p), anchored on the notch side. Width = W·(0.92 + 0.08p), as in item A. Opacity = clamp(p, 0, 1); A's slide 12(1 − p) still applies.
+- **Open spring:** keep item A's LIFT_SPRING (400/28/1), started with the icon lift. ζ ≈ 0.7 gives the ≈ 4 % overshoot that the "1.04" frame shows (LAUNCH 300/16/1 would overshoot ≈ 14 %, so not that).
+- **Budget:** visually complete by ~250 ms, fully settled by ~0.5 s. Every element is hit-testable from frame one, so the long tail never blocks input.
+- **Shadow:** offset = 4·clamp((p − 0.9) / 0.1, 0, 1) dp, so it drops in over the last part of the open with no crossing search. Under reduce motion it is 4 dp at once.
+- **Scrim:** item C stands: theme `bg` at 0.55 × clamp(p, 0, 1). Not the 0.40 black.
+- **Close:** both closes run `from·(1 − t²)` starting from the current drawn p (A's mid-open rule): tap a row → `CLOSE_TAP` = 120 ms (new const next to `popup::CLOSE`), then the icon's `launch_at`; dismiss → `CLOSE` = 100 ms.
+- **Pop-in order:** one index sequence: header 0, tab bar 1, list rows 2…, then footer buttons from 2 + rows. Appear at `stagger(opened_at + 60 ms, idx.min(STAGGER_CAP))`; O's footer offset is superseded. The test uses the same indices.
+- **Tab pill:** one LIFT_SPRING curve, as A decided, plus item P's stretch (p_travel relative to the starting tab). No HOLD → SETTLE chain.
+- **Shield nod:** pivot (12, 22), the shield's bottom point on the 24 grid. Rotate the points about the pivot before building the path (PathBuilder rotates about the origin).
+- **Drag lift:** a static 4 dp `Theme::text()` hard shadow in the pressed-band shape (inset 4/2, radius 12, as item M). The row body lifts −4 dp up-left on LIFT_SPRING, so the shadow reads as 8 dp, the same as an icon lift.
