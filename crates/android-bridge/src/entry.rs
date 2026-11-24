@@ -274,6 +274,12 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeThemeCh
     guard("themeChanged", || send(BridgeEvent::ThemeChanged))
 }
 
+/// Glance receivers / calendar observer (registered only while home is visible).
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeGlanceChanged(_env: *mut c_void, _cls: *mut c_void) {
+    guard("glanceChanged", || send(BridgeEvent::GlanceChanged))
+}
+
 /// `Recordings.nativeRecordingEvent`: list / playback / waveform / trash outcome.
 #[no_mangle]
 pub extern "system" fn Java_dev_physics515_launcher_Recordings_nativeRecordingEvent(_env: *mut c_void, _cls: *mut c_void, kind: i32) {

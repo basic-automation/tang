@@ -692,6 +692,79 @@ def results_card(b, f, t, items, x, bottom, w, max_h, pressed=None):
     return ry
 
 
+# ---------------- Results motion storyboard ----------------
+RM_ITEMS = [dict(kind="setting", name="Screen saver", match=1), dict(kind="app", name="Spotify", match=1),
+            dict(kind="setting", name="Sound", match=1), dict(kind="app", name="Settings", match=1),
+            dict(kind="app", name="Signal", match=1, reason="app · 42 opens")]
+
+
+def rm_frame(b, name, x, y, tag):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.25)
+    return t, f
+
+
+def rm_arrow(b, f, t, x0, y0, x1, y1):
+    b.path(f, [(x0, y0), (x1, y1)], t["accent"], 2.5)
+    import math as _m
+    a_ = _m.atan2(y1 - y0, x1 - x0)
+    for s_ in (-0.5, 0.5):
+        b.path(f, [(x1, y1), (x1 - 9 * _m.cos(a_ + s_), y1 - 9 * _m.sin(a_ + s_))], t["accent"], 2.5)
+
+
+def rm_rise(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "rise")
+    bottom = SEARCH_Y4 - 12
+    b.rect(f, 12, bottom - (3 * ROWH + 8) + 8, W - 24, 3 * ROWH + 8, "none", 20, stroke=t["accent"], sw=1.5, opacity=0.6)  # start: 8 dp lower, transparent
+    results_card(b, f, t, RM_ITEMS[-3:], 12, bottom, W - 24, 3 * ROWH + 8)
+    rm_arrow(b, f, t, W - 40, bottom - 40, W - 40, bottom - 3 * ROWH - 16)
+    d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="s")
+    note(b, f, t, 16, 180, W - 32, "First results: the card rises 8 dp out from behind the pill and fades in, on the pill's focus spring (400/28/1). It sinks back the same way when the list empties.", 3)
+    theme_tag(b, f, t, f"{name} · results motion · card rises")
+
+
+def rm_popin(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "pop")
+    bottom = SEARCH_Y4 - 12
+    ry = results_card(b, f, t, RM_ITEMS[-4:], 12, bottom, W - 24, 4 * ROWH + 8)
+    # rows above the best hit are still arriving: veil them, nudged down
+    for i, op in ((0, 0.85), (1, 0.55), (2, 0.2)):
+        b.rect(f, 14, ry + 2 + i * ROWH, W - 28, ROWH, t["surface"], 0, opacity=op)
+    for i, dy in ((0, 6), (1, 4), (2, 1)):
+        rm_arrow(b, f, t, W - 44, ry + 12 + i * ROWH + 14 + dy, W - 44, ry + 12 + i * ROWH + dy)
+    d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="s")
+    note(b, f, t, 16, 180, W - 32, "New rows pop in: each rises 6 dp and fades in on the key spring (600/22/1). The best hit lands first, then each row above it 24 ms later (cap 8). Rows that stay never replay.", 3)
+    theme_tag(b, f, t, f"{name} · results motion · rows pop in")
+
+
+def rm_rerank(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "rerank")
+    bottom = SEARCH_Y4 - 12
+    items = RM_ITEMS[-4:]
+    new = [items[0], items[2], items[1], items[3]]     # "si": Sound and Spotify swap
+    ry = results_card(b, f, t, new, 12, bottom, W - 24, 4 * ROWH + 8)
+    # ghosts at the old places, arrows to the new ones
+    for old_i, new_i in ((1, 2), (2, 1)):
+        b.rect(f, 18, ry + 4 + old_i * ROWH, W - 36, ROWH - 6, "none", 12, stroke=t["accent"], sw=1.5, opacity=0.7)
+        rm_arrow(b, f, t, W - 60 - old_i * 8, ry + ROWH / 2 + old_i * ROWH, W - 60 - old_i * 8, ry + ROWH / 2 + new_i * ROWH + (6 if new_i < old_i else -6))
+    d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="si")
+    note(b, f, t, 16, 180, W - 32, "Re-ranking: rows that stay slide from their old place to the new one (spring 500/28/1) instead of jumping. Skipped when keys come < 100 ms apart or a row moves > 6 rows: then they just appear in place.", 3)
+    theme_tag(b, f, t, f"{name} · results motion · re-rank slide")
+
+
+def rm_settle(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "settle")
+    bottom = SEARCH_Y4 - 12
+    ry = results_card(b, f, t, RM_ITEMS[-3:], 12, bottom, W - 24, 3 * ROWH + 8)
+    by = ry + 2 + 2 * ROWH
+    b.rect(f, 14 + 8, by + 4, ROWH - 10, ROWH - 8, "none", 16, stroke=t["accent"], sw=2)       # the best hit's icon settles
+    rm_arrow(b, f, t, W / 2, ry - 40, W / 2, ry - 8)
+    b.text(f, "launch → card sinks into the pill", 24, ry - 64, BODY, 12, t["text"], w=W - 48, align="center")
+    d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="sig")
+    note(b, f, t, 16, 180, W - 32, "New best hit: its icon settles with a 2 dp bounce (500/18/1). Launch: the icon's launch press, then the card sinks back behind the pill (reverse of the rise). No match: the card sinks; the pill shakes its head.", 3)
+    theme_tag(b, f, t, f"{name} · results motion · settle & sink")
+
+
 def search_v2(b, f, t, q, y=None):
     y = y if y is not None else H - 92
     d = pill_focus(b, f, t, y)       # typing = keyboard up = focused
@@ -3431,6 +3504,13 @@ if __name__ == "__main__":
                    (">theme Topo (wallpaper)", "auto", [THEMES["Topo"][k] for k in ("bg", "accent", "accent2", "text")])], ">theme drill-in")
         p5_live_recolor(b, X0 + 6 * GAP, Y)
         p5_spec(b, X0 + 7 * GAP, Y)
+    elif sec == "resultsmotion":
+        Y = 2600
+        label(b, "Results motion — rise, pop in, re-rank, settle & sink", X0, Y - 60)
+        rm_rise(b, "Chevron", X0, Y)
+        rm_popin(b, "Chevron", X0 + GAP, Y)
+        rm_rerank(b, "Chevron", X0 + 2 * GAP, Y)
+        rm_settle(b, "Chevron", X0 + 3 * GAP, Y)
     elif sec == "pages":
         Y = 7200
         label(b, "Home pages — each workspace is a page set (user decision, Phase 5)", X0, Y - 60)

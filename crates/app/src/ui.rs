@@ -202,8 +202,28 @@ struct Scrub {
     letter: char,
 }
 
-/// Long-press on empty home: Home settings · Wallpaper & theme (later
-/// phases append Edit workspaces, Add At a Glance, Add Tang wordmark).
+/// Icons picker (Phase 6): Original · Tinted · installed packs with coverage.
+struct IconPicker {
+    /// (package, label, covered, total)
+    packs: Vec<(String, String, usize, usize)>,
+    /// Apps with a monochrome layer / launchable apps.
+    mono: (usize, usize),
+    loading: bool,
+}
+
+/// Weather opt-in sheet (Phase 6): a draft of the prefs until Turn on.
+struct WeatherSheet {
+    draft: launcher_core::weather::WeatherPrefs,
+    /// Typed city while the Location row is being edited.
+    query: String,
+    editing: bool,
+    places: Vec<launcher_core::weather::Place>,
+    /// "Looking up…", "No match", …
+    status: Option<&'static str>,
+}
+
+/// Long-press on empty home: Add: At a Glance / Add: Tang wordmark (only
+/// when removed) · Widgets · Wallpaper & theme · Icon shape · Home settings.
 struct HomeMenu {
     at: gpui::Point<gpui::Pixels>,
 }
@@ -291,6 +311,21 @@ struct LauncherView {
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
+    /// At a Glance lines (Phase 6); refreshed only while home is visible.
+    glance: Option<launcher_core::glance::Glance>,
+    /// Long-press menu on the glance, anchored at this point.
+    glance_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// Cached forecast from the weather job's file (only when weather is on).
+    forecast: Option<launcher_core::weather::Forecast>,
+    weather_sheet: Option<WeatherSheet>,
+    weather_details: bool,
+    /// (style, accent, surface) last sent to the icon renderer.
+    icon_style_applied: Option<(String, u32, u32)>,
+    /// Components the active icon pack covers (empty unless a pack is on).
+    pack_covers: std::collections::HashSet<(String, String)>,
+    icon_picker: Option<IconPicker>,
+    /// Start y of a pointer press on a Phase 6 bottom sheet (swipe down closes).
+    sheet_swipe: Option<f32>,
     /// Long-pressed widget's menu (anchor point).
     widget_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Which widget the menu is for: None = wordmark, Some(id) = app widget.
@@ -494,6 +529,15 @@ impl LauncherView {
             tile_bounds: Default::default(),
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
+            glance: None,
+            glance_menu: None,
+            forecast: None,
+            weather_sheet: None,
+            weather_details: false,
+            icon_style_applied: None,
+            pack_covers: Default::default(),
+            icon_picker: None,
+            sheet_swipe: None,
             widget_menu: None,
             widget_target: None,
             widget_rects: vec![],
@@ -792,7 +836,13 @@ impl LauncherView {
                 })
                 .detach();
             }
+            BridgeEvent::GlanceChanged => self.refresh_glance(),
             BridgeEvent::Resumed => {
+                launcher_android_bridge::glance::watch(self.layout.home.glance);
+                if self.layout.home.glance {
+                    launcher_android_bridge::glance::request_calendar();
+                }
+                self.refresh_glance();
                 self.anim_scale = actions::animator_scale();
                 popup::ANIM_SCALE.store(self.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
                 // Font size may have changed in Settings while we were away.
@@ -828,6 +878,8 @@ impl LauncherView {
                 .detach();
             }
             BridgeEvent::Paused => {
+                launcher_android_bridge::glance::watch(false);
+                self.glance_menu = None;
                 self.menu = None;
                 // Private call audio must not keep playing behind the lock
                 // screen or another app.
@@ -1194,9 +1246,17 @@ impl LauncherView {
         }
         // Notification dot (top-right), Pixel-style.
         let dotted = self.notif_for(id).is_some();
+        // Icon pack in use but this app is not in it (tinted fallback):
+        // 8 dp highlight dot, 2 dp surface ring, bottom-left (top-right is notifications).
+        let uncovered = !self.pack_covers.is_empty() && {
+            let r = &self.raw[i];
+            !self.pack_covers.contains(&(r.pkg.clone(), r.cls.clone()))
+        };
         let img_el = div().relative().child(img_el).when(dotted, |d| {
             let dot = (icon * 0.25).clamp(8.0, 12.0);
             d.child(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+        }).when(uncovered, |d| {
+            d.child(div().absolute().bottom(px(-4.0)).left(px(-4.0)).size(px(12.0)).rounded(px(6.0)).bg(c(t.highlight())).border_2().border_color(c(t.surface())))
         }).into_any_element();
         // ~7 px per character at text_xs; chip padding 8.
         // ~0.6 em per character at the label's (scaled) size; no chip padding now.
@@ -1680,7 +1740,8 @@ impl LauncherView {
         let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_PAD_TOP + DOCK_PAD_BOTTOM + chevron_h;
         // The grid runs from the status bar to the dock; the Tang wordmark is
         // a widget occupying its top rows (removable, 1–3 rows tall).
-        let total_rows = lay::home_rows(0.0, avail - dock_h, cell_h);
+        let glance_h = if self.layout.home.glance { GLANCE_GAP + glance_height() } else { 0.0 };
+        let total_rows = lay::home_rows(0.0, avail - dock_h - glance_h, cell_h);
         let wm_rows = (self.layout.home.wordmark_rows as u32).min(total_rows.saturating_sub(1));
         let wm_h = wm_rows as f32 * cell_h;
         // Android widgets stack under the wordmark, full grid width.
@@ -1839,6 +1900,7 @@ impl LauncherView {
             .flex_col()
             .child(bg_press)
             .when(wm_rows > 0, |d| d.child(self.wordmark_widget(&t, wm_h, cx)))
+            .when(self.layout.home.glance, |d| d.child(self.glance_view(&t, cx)))
             // Slots for Android widgets: their real Views are laid over these.
             .children(wrects.iter().filter(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.at.is_none())).map(|(id, r)| {
                 let on = self.widget_menu.is_some() && self.widget_target == Some(*id);
@@ -1901,6 +1963,628 @@ impl LauncherView {
             .child(wordmark(t, h, &self.wordmark_label(), self.geo_width()))
             .child(press)
             .into_any_element()
+    }
+
+
+    fn refresh_glance(&mut self) {
+        if !self.layout.home.glance {
+            self.glance = None;
+            return;
+        }
+        self.forecast = if self.layout.weather.enabled {
+            std::fs::read_to_string(actions::files_dir().join("weather.json")).ok().and_then(|s| launcher_core::weather::parse_forecast(&s))
+        } else {
+            None
+        };
+        if let Some(mut f) = launcher_android_bridge::glance::facts() {
+            f.weather = self.forecast.as_ref().map(|w| launcher_core::weather::glance_weather(w, now() as i64));
+            self.glance = Some(launcher_core::glance::compose(&f));
+        }
+    }
+
+    /// At a Glance: plain text on the wallpaper under the wordmark, left at
+    /// 24 dp; headline (+ inline weather) and one quiet line, each one line
+    /// with ellipsis. Only a 1 dp `bg` copy behind the text for legibility.
+    fn glance_view(&self, t: &launcher_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+        use launcher_core::glance::{Glyph as G, Tap};
+        let entity = cx.entity().downgrade();
+        let press = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let entity = entity.clone();
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !bounds.contains(&e.start_position) {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    let took = entity.update(cx, |v, cx| {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.glance_menu.is_some() {
+                            return false;
+                        }
+                        v.buzz(actions::Haptic::LongPress);
+                        v.glance_menu = Some(gpui::point(px(24.0), bounds.bottom()));
+                        cx.notify();
+                        true
+                    });
+                    if took {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let tap = |tap: &Tap| -> Option<(i32, i64)> {
+            match tap {
+                Tap::Calendar => Some((0, 0)),
+                Tap::Event(id) => Some((1, *id)),
+                Tap::Battery => Some((2, 0)),
+                Tap::Alarm => Some((3, 0)),
+                Tap::Weather => Some((9, 0)),
+            }
+        };
+        let glyph_of = |g: G| match g {
+            G::Calendar => popup::Glyph::Calendar,
+            G::Alarm => popup::Glyph::Alarm,
+            G::Battery => popup::Glyph::Battery,
+            G::Weather(w) => popup::weather_glyph(w),
+        };
+        let shadow = ca(t.bg(), 0xb0);
+        let text_el = |id: (&'static str, usize), text: String, size: f32, family: Option<&'static str>| {
+            div()
+                .id(id)
+                .relative()
+                .min_w_0()
+                .overflow_hidden()
+                .text_size(tang_ui::rem(size))
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .when_some(family, |d, f| d.font_family(f))
+                .child(div().absolute().top(px(1.0)).left(px(1.0)).text_color(shadow).child(text.clone()))
+                .child(div().relative().text_color(c(t.text())).child(text))
+        };
+        let Some(g) = self.glance.clone() else {
+            return div().h(px(glance_height())).mt(px(GLANCE_GAP)).flex_none().into_any_element();
+        };
+        let mut line1 = div().flex().items_center().gap_2().min_w_0();
+        let h = g.headline.clone();
+        let mut head = text_el(("glance-head", 0), h.text.clone(), 24.0, Some("Righteous")).flex_shrink(1.0);
+        if let Some(k) = tap(&h.tap) {
+            head = head.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
+        }
+        line1 = line1.child(head);
+        if let Some(w) = &g.weather {
+            line1 = line1
+                .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
+                .child(
+                    div().id("glance-wx").flex().items_center().gap_2().flex_none()
+                        .child(div().size(px(16.0)).flex_none().child(popup::glyph(w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
+                        .child(text_el(("glance-weather", 0), w.text.clone(), 24.0, Some("Righteous")).flex_none())
+                        .on_click(cx.listener(|v, _, _w, cx| v.glance_tap((9, 0), cx))),
+                );
+        }
+        let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
+        for (i, sp) in g.details.iter().enumerate() {
+            let mut item = div().id(("glance-d", i)).flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
+                .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().child(popup::glyph(glyph_of(gl), c(t.text())))))
+                .child(text_el(("glance-dt", i), sp.text.clone(), 12.0, Some("DM Mono")));
+            if let Some(k) = tap(&sp.tap) {
+                item = item.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
+            }
+            line2 = line2.child(item);
+        }
+        let on = self.glance_menu.is_some();
+        div()
+            .relative()
+            .flex_none()
+            .mt(px(GLANCE_GAP))
+            .mx(px(14.0))
+            .px(px(10.0))
+            .h(px(glance_height()))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(px(6.0))
+            .when(on, |d| d.rounded(px(16.0)).border_2().border_color(c(t.accent())))
+            .child(press)
+            .child(line1)
+            .when(!g.details.is_empty(), |d| d.child(line2))
+            .into_any_element()
+    }
+
+
+    /// Swipe down on a bottom sheet closes it (weather details, Icons).
+    fn swipe_to_close<E: InteractiveElement + 'static>(&self, el: E, cx: &mut Context<Self>) -> E {
+        el.on_mouse_down(MouseButton::Left, cx.listener(|v, e: &MouseDownEvent, _w, _cx| {
+            v.sheet_swipe = Some(f32::from(e.position.y));
+        }))
+        .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, _w, cx| {
+            let Some(y0) = v.sheet_swipe else { return };
+            if e.pressed_button != Some(MouseButton::Left) {
+                v.sheet_swipe = None;
+            } else if f32::from(e.position.y) - y0 > 64.0 {
+                v.sheet_swipe = None;
+                v.weather_details = false;
+                v.icon_picker = None;
+                cx.notify();
+            }
+        }))
+        .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _w, _cx| v.sheet_swipe = None))
+    }
+
+    /// Glance taps: platform targets, or the weather sheets (9).
+    fn glance_tap(&mut self, k: (i32, i64), cx: &mut Context<Self>) {
+        if k.0 == 9 {
+            if self.forecast.is_some() {
+                self.weather_details = true;
+            } else {
+                self.open_weather_sheet();
+            }
+            cx.notify();
+        } else {
+            launcher_android_bridge::glance::open(k.0, k.1);
+        }
+    }
+
+    fn open_weather_sheet(&mut self) {
+        let draft = self.layout.weather.clone();
+        self.weather_details = false;
+        self.weather_sheet = Some(WeatherSheet { query: draft.place.clone(), draft, editing: false, places: vec![], status: None });
+    }
+
+    /// Resolve a typed city to coordinates once (the name goes to the
+    /// geocoder; the forecast only ever gets coordinates).
+    fn geocode(&mut self, q: String, cx: &mut Context<Self>) {
+        let task = cx.background_executor().spawn(async move { launcher_core::weather::parse_places(&launcher_android_bridge::glance::geocode(&q)) });
+        cx.spawn(async move |this, cx| {
+            let places = task.await;
+            let _ = this.update(cx, |v, cx| {
+                if let Some(ws) = v.weather_sheet.as_mut() {
+                    match places.first() {
+                        Some(p) => {
+                            ws.draft.place = p.name.clone();
+                            ws.draft.lat = p.lat;
+                            ws.draft.lon = p.lon;
+                            ws.query = p.name.clone();
+                            ws.status = None;
+                        }
+                        None => ws.status = Some("No match. Check the spelling, or try a nearby city."),
+                    }
+                    ws.places = places.into_iter().take(4).collect();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn set_weather(&mut self, prefs: launcher_core::weather::WeatherPrefs, cx: &mut Context<Self>) {
+        let on = prefs.enabled && prefs.has_place();
+        launcher_android_bridge::glance::configure_weather(on, &launcher_core::weather::forecast_url(&prefs), prefs.refresh_h);
+        self.layout.weather = prefs;
+        self.save_layout(cx);
+        self.refresh_glance();
+    }
+
+    /// Weather opt-in / settings sheet (design p6_weather_optin).
+    fn weather_sheet_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use launcher_core::weather::{Units, REFRESH_CHOICES};
+        let Some(ws) = &self.weather_sheet else { return vec![] };
+        let t = self.themes.active();
+        let was_on = self.layout.weather.enabled;
+        let row = |id: &'static str, label: &'static str, value: String, sub: &'static str| {
+            div().id(id).px_5().py_2().flex().flex_col().gap_1().active(|d| d.bg(c(popup::muted(t))))
+                .child(
+                    div().flex().items_center().gap_3()
+                        .child(div().flex_1().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(label))
+                        .child(
+                            div().max_w(px(180.0)).h(px(32.0)).px_3().rounded(px(16.0)).bg(c(popup::muted(t))).flex().items_center()
+                                .overflow_hidden().whitespace_nowrap().text_ellipsis()
+                                .font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child(value),
+                        ),
+                )
+                .when(!sub.is_empty(), |d| d.child(div().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(sub)))
+        };
+        let loc_value = if ws.editing { format!("{}▏", ws.query) } else if ws.draft.has_place() { ws.draft.place.clone() } else { "Type a city".into() };
+        let ready = ws.draft.has_place();
+        let w = (vw - 32.0).min(480.0);
+        let mut card = tang_ui::card(t)
+            .id("weather-sheet")
+            .absolute()
+            .left(px((vw - w) / 2.0))
+            .top(px(96.0))
+            .w(px(w))
+            .py_4()
+            .occlude()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div().px_5().flex().items_center().gap_3()
+                    .child(div().size(px(32.0)).child(popup::glyph(popup::Glyph::Cloud, c(t.accent()))))
+                    .child(div().font_family("Righteous").text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child("Weather in the glance")),
+            )
+            .child(div().px_5().pb_2().font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Off by default. No GPS, no account, no tracking."))
+            .child(row("ws-loc", "Location", loc_value, "Typed city, stored on device. Only its coordinates are sent.").on_click(cx.listener(|v, _, _w, cx| {
+                if let Some(ws) = v.weather_sheet.as_mut() {
+                    ws.editing = true;
+                    ws.query.clear();
+                    ws.status = None;
+                }
+                v.keyboard = true;
+                gpui_mobile::set_text_input_callback(Some(Box::new(|t: &str| PENDING.lock().unwrap().push(t.to_string()))));
+                gpui_mobile::show_keyboard_with_type(gpui_mobile::KeyboardType::Default);
+                cx.notify();
+            })));
+        if let Some(st) = ws.status {
+            card = card.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.accent())).child(st));
+        }
+        if ws.places.len() > 1 && !ws.editing {
+            for (i, p) in ws.places.iter().enumerate() {
+                let on = p.name == ws.draft.place;
+                let p2 = p.clone();
+                card = card.child(
+                    div().id(("ws-place", i)).px_5().h(px(32.0)).flex().items_center().active(|d| d.bg(c(popup::muted(t))))
+                        .font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(if on { t.accent() } else { t.text_dim() }))
+                        .overflow_hidden().whitespace_nowrap().text_ellipsis()
+                        .child(p.name.clone())
+                        .on_click(cx.listener(move |v, _, _w, cx| {
+                            if let Some(ws) = v.weather_sheet.as_mut() {
+                                ws.draft.place = p2.name.clone();
+                                ws.draft.lat = p2.lat;
+                                ws.draft.lon = p2.lon;
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+        card = card
+            .child(row("ws-provider", "Provider", "Open-Meteo".into(), "Keyless open API. Request: lat, lon, units. No identifiers."))
+            .child(row("ws-refresh", "Refresh", format!("Every {} h, unmetered", ws.draft.refresh_h), "Charging and unmetered only; never wakes the device.").on_click(cx.listener(|v, _, _w, cx| {
+                if let Some(ws) = v.weather_sheet.as_mut() {
+                    let i = REFRESH_CHOICES.iter().position(|h| *h == ws.draft.refresh_h).map_or(0, |i| (i + 1) % REFRESH_CHOICES.len());
+                    ws.draft.refresh_h = REFRESH_CHOICES[i];
+                }
+                cx.notify();
+            })))
+            .child(row("ws-units", "Units", ws.draft.units.label().into(), "").on_click(cx.listener(|v, _, _w, cx| {
+                if let Some(ws) = v.weather_sheet.as_mut() {
+                    ws.draft.units = if ws.draft.units == Units::Celsius { Units::Fahrenheit } else { Units::Celsius };
+                }
+                cx.notify();
+            })))
+            .child(
+                div().px_5().pt_3().flex().gap_3()
+                    .child(
+                        div().id("ws-cancel").flex_1().h(px(40.0)).rounded(px(20.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
+                            .font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text()))
+                            .child(if was_on { "Turn off" } else { "Not now" })
+                            .on_click(cx.listener(move |v, _, _w, cx| {
+                                v.weather_sheet = None;
+                                v.hide_keyboard();
+                                if was_on {
+                                    let mut p = v.layout.weather.clone();
+                                    p.enabled = false;
+                                    v.set_weather(p, cx);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div().id("ws-on").flex_1().h(px(40.0)).rounded(px(20.0)).bg(c(if ready { t.accent() } else { popup::muted(t) })).flex().items_center().justify_center()
+                            .font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(if ready { t.bg() } else { t.text_dim() }))
+                            .child(if was_on { "Save" } else { "Turn on" })
+                            .on_click(cx.listener(|v, _, _w, cx| {
+                                let Some(ws) = v.weather_sheet.as_ref() else { return };
+                                if !ws.draft.has_place() {
+                                    return;
+                                }
+                                let mut p = ws.draft.clone();
+                                p.enabled = true;
+                                v.weather_sheet = None;
+                                v.hide_keyboard();
+                                v.set_weather(p, cx);
+                                cx.notify();
+                            })),
+                    ),
+            );
+        vec![
+            div()
+                .id("weather-sheet-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(t.bg(), 0x80))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.weather_sheet = None;
+                    v.hide_keyboard();
+                    cx.notify();
+                }))
+                .into_any_element(),
+            card.into_any_element(),
+        ]
+    }
+
+    /// Weather details (design p6_weather_sheet): bottom sheet with current
+    /// conditions, a 6-hour strip, app / settings rows and the update age.
+    fn weather_details_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use launcher_core::weather as wx;
+        if !self.weather_details {
+            return vec![];
+        }
+        let Some(f) = &self.forecast else { return vec![] };
+        let t = self.themes.active();
+        let dm = |n: f32, col: launcher_theme::Rgb, s: String| div().font_family("DM Mono").text_size(tang_ui::rem(n)).text_color(c(col)).child(s);
+        let h4 = |s: String| div().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(s);
+        let cell_w = ((vw - 48.0) / 6.0).floor();
+        let strip = div().px_4().flex().children(f.hours.iter().enumerate().map(|(i, h)| {
+            div().w(px(cell_w)).py_2().flex().flex_col().items_center().gap_1()
+                .when(i == 0, |d| d.rounded(px(12.0)).bg(c(popup::muted(t))))
+                .child(dm(10.0, t.text_dim(), h.label.clone()))
+                .child(div().size(px(16.0)).child(popup::glyph(popup::weather_glyph(h.glyph), c(t.text()))))
+                .child(h4(wx::deg(h.temp)))
+        }));
+        let link = |id: &'static str, title: &'static str, sub: String| {
+            div().id(id).px_5().h(px(56.0)).flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+                .child(div().flex_1().flex().flex_col().child(h4(title.into())).child(dm(10.0, t.text_dim(), sub)))
+                .child(div().text_color(c(t.text_dim())).child("›"))
+        };
+        let p = &self.layout.weather;
+        let sheet = div()
+            .id("weather-details")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .occlude()
+            .bg(c(t.surface()))
+            .rounded_t(px(24.0))
+            .border_2()
+            .border_color(c(t.text()))
+            .pb_8()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().pt_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
+            .child(
+                div().px_5().pt_2().flex().items_center().gap_3()
+                    .child(div().size(px(32.0)).child(popup::glyph(popup::weather_glyph(wx::glyph_for(f.code)), c(t.text()))))
+                    .child(div().font_family("Shrikhand").text_size(tang_ui::rem(34.0)).text_color(c(t.text())).child(wx::deg(f.temp)))
+                    .child(h4(wx::condition(f.code).into())),
+            )
+            .child(div().px_5().child(dm(12.0, t.text_dim(), format!("Feels {} · High {} · Low {}", wx::deg(f.feels), wx::deg(f.high), wx::deg(f.low)))))
+            .child(strip)
+            .child(link("wd-app", "Open weather app", "Your weather app".into()).on_click(cx.listener(|v, _, _w, cx| {
+                v.weather_details = false;
+                launcher_android_bridge::glance::open_weather_app();
+                cx.notify();
+            })))
+            .child(link("wd-settings", "Weather settings", format!("{} · Open-Meteo · every {} h", p.place, p.refresh_h)).on_click(cx.listener(|v, _, _w, cx| {
+                v.open_weather_sheet();
+                cx.notify();
+            })))
+            .child(div().px_5().child(dm(10.0, t.text_dim(), format!("{} · Open-Meteo", wx::updated(f, now() as i64)))));
+        vec![
+            div()
+                .id("weather-details-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(t.bg(), 0x8c))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.weather_details = false;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            self.swipe_to_close(sheet, cx).into_any_element(),
+        ]
+    }
+
+
+    /// Send the icon style (and, for tinted, the theme's colours) to the
+    /// renderer when it changes; icons redraw (the cache key includes it).
+    fn sync_icon_style(&mut self) {
+        let t = self.themes.active();
+        let style = if self.layout.icon_style.is_empty() { "original".to_string() } else { self.layout.icon_style.clone() };
+        let want = (style.clone(), 0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0);
+        if self.icon_style_applied.as_ref() == Some(&want) {
+            return;
+        }
+        let pack_changed = self.icon_style_applied.as_ref().map(|a| &a.0) != Some(&style);
+        actions::set_icon_style(&want.0, want.1, want.2);
+        if pack_changed {
+            self.pack_covers = match launcher_core::icon_pack::pack_id(&style) {
+                Some(p) => launcher_core::icon_pack::components(&actions::icon_pack_components(p)),
+                None => Default::default(),
+            };
+        }
+        self.icon_style_applied = Some(want);
+        self.icons.clear();
+        self.last_icon_query = None;
+        self.drawer_icons_requested = false;
+        self.rebuild(false);
+    }
+
+    fn open_icon_picker(&mut self, cx: &mut Context<Self>) {
+        self.icon_picker = Some(IconPicker { packs: vec![], mono: (0, 0), loading: true });
+        let apps: Vec<(String, String)> = self.raw.iter().filter(|r| r.primary).map(|r| (r.pkg.clone(), r.cls.clone())).collect();
+        let task = cx.background_executor().spawn(async move {
+            let packs = actions::icon_packs()
+                .into_iter()
+                .map(|(p, l)| {
+                    let comps = launcher_core::icon_pack::components(&actions::icon_pack_components(&p));
+                    let (n, t) = launcher_core::icon_pack::coverage(&comps, apps.iter().map(|(a, b)| (a.as_str(), b.as_str())));
+                    (p, l, n, t)
+                })
+                .collect::<Vec<_>>();
+            (packs, actions::monochrome_share())
+        });
+        cx.spawn(async move |this, cx| {
+            let (packs, mono) = task.await;
+            let _ = this.update(cx, |v, cx| {
+                if let Some(p) = v.icon_picker.as_mut() {
+                    *p = IconPicker { packs, mono, loading: false };
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Icons picker (design p6_pack_picker): bottom sheet, one row per style
+    /// with a 3-icon preview and a one-line description; packs show a
+    /// coverage bar; the selected row is outlined in accent. Applies at once.
+    fn icon_picker_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(pk) = &self.icon_picker else { return vec![] };
+        let t = self.themes.active();
+        let cur = if self.layout.icon_style.is_empty() { "original" } else { self.layout.icon_style.as_str() };
+        // Preview: the first three home apps as they look now (selected row),
+        // letter tiles for the others.
+        let home_ids: Vec<AppId> = self
+            .layout
+            .workspaces
+            .get(self.layout.default_workspace())
+            .map(|w| w.cells.iter().filter_map(|c| if let Item::App(id) = &c.item { Some(id.clone()) } else { None }).take(3).collect())
+            .unwrap_or_default();
+        let preview = |selected: bool| {
+            div().flex().gap_2().children(home_ids.iter().map(|id| {
+                let label = self.by_id.get(id).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
+                match self.icons.get(id).filter(|_| selected) {
+                    Some((_, im)) => img(im.clone()).size(px(28.0)).into_any_element(),
+                    None => tang_ui::letter_face(t, 28.0, &label).into_any_element(),
+                }
+            }))
+        };
+        let row = |id: (&'static str, usize), style: String, name: String, desc: String, cov: Option<(usize, usize)>| {
+            let sel = style == cur;
+            let bar_w = (vw - 32.0 - 150.0 - 16.0).max(40.0);
+            div()
+                .id(id)
+                .mx_4()
+                .p_3()
+                .rounded(px(16.0))
+                .bg(c(if sel { popup::muted(t) } else { t.bg() }))
+                .border_2()
+                .border_color(c(if sel { t.accent() } else { popup::muted(t) }))
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(div().w(px(104.0)).flex_none().child(preview(sel)))
+                .child(
+                    div().flex_1().min_w_0().flex().flex_col().gap_1()
+                        .child(div().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(name))
+                        .child(div().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(desc))
+                        .when_some(cov, |d, (n, tot)| {
+                            let f = if tot == 0 { 0.0 } else { n as f32 / tot as f32 };
+                            d.child(div().w(px(bar_w)).h(px(4.0)).rounded(px(2.0)).bg(c(popup::muted(t))).child(div().w(px(bar_w * f)).h_full().rounded(px(2.0)).bg(c(t.accent()))))
+                        }),
+                )
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    v.layout.icon_style = if style == "original" { String::new() } else { style.clone() };
+                    v.save_layout(cx);
+                    cx.notify();
+                }))
+        };
+        let mono = if pk.mono.1 == 0 { "Monochrome layer in the theme accent".to_string() } else { format!("Monochrome layer in the theme accent · {} % have one", pk.mono.0 * 100 / pk.mono.1) };
+        let mut sheet = div()
+            .id("icon-picker")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .occlude()
+            .bg(c(t.surface()))
+            .rounded_t(px(24.0))
+            .border_2()
+            .border_color(c(t.text()))
+            .pb_8()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().pt_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
+            .child(div().px_5().font_family("Righteous").text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("Icons"))
+            .child(row(("ip", 0), "original".into(), "Original".into(), "App icons as shipped".into(), None))
+            .child(row(("ip", 1), "tinted".into(), "Tinted".into(), mono, None));
+        for (i, (p, l, n, tot)) in pk.packs.iter().enumerate() {
+            sheet = sheet.child(row(("ip-pack", i), format!("pack:{p}"), l.clone(), format!("Icon pack · covers {n} / {tot} apps"), Some((*n, *tot))));
+        }
+        if pk.loading {
+            sheet = sheet.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child("Looking for icon packs…"));
+        }
+        sheet = sheet.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim()))
+            .child("Packs = installed apps exposing an ADW/Nova appfilter. Missing icons fall back to Tinted."));
+        vec![
+            div()
+                .id("icon-picker-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(t.bg(), 0x73))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.icon_picker = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            self.swipe_to_close(sheet, cx).into_any_element(),
+        ]
+    }
+
+    fn glance_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(at) = self.glance_menu else { return vec![] };
+        let t = self.themes.active();
+        let w = 230.0_f32.min(vw - 48.0);
+        let (x, y) = (f32::from(at.x), f32::from(at.y) + 18.0);
+        let row = |id: &'static str, g: popup::Glyph, label: &'static str, accent: bool| {
+            let col = if accent { t.accent() } else { t.text() };
+            div().id(id).h(px(36.0)).px(px(14.0)).flex().items_center().gap(px(10.0)).active(|d| d.bg(c(popup::muted(t))))
+                .child(div().size(px(20.0)).flex_none().child(popup::glyph(g, c(col))))
+                .child(div().text_color(c(col)).child(label))
+        };
+        vec![
+            div()
+                .id("glance-menu-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(t.bg(), 0x8c))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.glance_menu = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            tang_ui::card(t)
+                .id("glance-menu")
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .py_2()
+                .occlude()
+                .flex()
+                .flex_col()
+                .child(div().px(px(14.0)).pb_1().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child("AT A GLANCE"))
+                .child(row("gm-settings", popup::Glyph::Calendar, "Glance settings", false).on_click(cx.listener(|v, _, _w, cx| {
+                    v.glance_menu = None;
+                    v.settings_open = true;
+                    cx.notify();
+                })))
+                .child(row("gm-weather", popup::Glyph::Cloud, "Weather…", false).on_click(cx.listener(|v, _, _w, cx| {
+                    v.glance_menu = None;
+                    v.open_weather_sheet();
+                    cx.notify();
+                })))
+                .child(row("gm-remove", popup::Glyph::Uninstall, "Remove glance", true).on_click(cx.listener(|v, _, _w, cx| {
+                    v.glance_menu = None;
+                    v.layout.home.glance = false;
+                    v.glance = None;
+                    launcher_android_bridge::glance::watch(false);
+                    v.save_layout(cx);
+                    cx.notify();
+                })))
+                .into_any_element(),
+        ]
     }
 
     fn wordmark_label(&self) -> String {
@@ -3023,6 +3707,12 @@ impl LauncherView {
         let item = |id: &'static str, label: &'static str| {
             div().id(id).h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t)))).child(label)
         };
+        // Phase 6: 'Add: …' rows (accent + glyph) only for removed widgets.
+        let add = |id: &'static str, label: &'static str| {
+            div().id(id).h(px(48.0)).px_4().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+                .child(div().w(px(16.0)).text_size(tang_ui::rem(18.0)).font_family("Righteous").text_color(c(t.accent())).child("+"))
+                .child(div().text_color(c(t.text())).child(label))
+        };
         vec![
             div()
                 .id("home-menu-scrim")
@@ -3043,8 +3733,19 @@ impl LauncherView {
                 .flex()
                 .flex_col()
                 .occlude()
+                .when(!self.layout.home.glance, |d| {
+                    d.child(add("hm-glance", "Add: At a Glance").on_click(cx.listener(|v, _, _w, cx| {
+                        v.home_menu = None;
+                        v.layout.home.glance = true;
+                        launcher_android_bridge::glance::watch(true);
+                        v.refresh_glance();
+                        launcher_android_bridge::glance::request_calendar();
+                        v.save_layout(cx);
+                        cx.notify();
+                    })))
+                })
                 .when(self.layout.home.wordmark_rows == 0, |d| {
-                    d.child(item("hm-wordmark", "Add Tang wordmark").on_click(cx.listener(|v, _, _w, cx| {
+                    d.child(add("hm-wordmark", "Add: Tang wordmark").on_click(cx.listener(|v, _, _w, cx| {
                         v.home_menu = None;
                         v.layout.home.wordmark_rows = 2;
                         v.save_layout(cx);
@@ -3056,9 +3757,14 @@ impl LauncherView {
                     v.open_widget_picker(None, cx);
                     cx.notify();
                 })))
-                .child(item("hm-wallpaper", "Wallpaper & style").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-wallpaper", "Wallpaper & theme").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     actions::open_wallpaper();
+                    cx.notify();
+                })))
+                .child(item("hm-icons", "Icons").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    v.open_icon_picker(cx);
                     cx.notify();
                 })))
                 .child(item("hm-shape", "Icon shape").on_click(cx.listener(|v, _, _w, cx| {
@@ -3166,6 +3872,30 @@ impl LauncherView {
             .child(row("set-suggest", "Suggestions in the dock".into(), toggle(prefs.suggestions)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.suggestions = !v.layout.home.suggestions;
                 v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-glance", "At a Glance".into(), toggle(prefs.glance)).on_click(cx.listener(|v, _, _w, cx| {
+                v.layout.home.glance = !v.layout.home.glance;
+                launcher_android_bridge::glance::watch(v.layout.home.glance);
+                if v.layout.home.glance {
+                    launcher_android_bridge::glance::request_calendar();
+                }
+                v.refresh_glance();
+                v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-weather", "Weather in the glance".into(), toggle(self.layout.weather.enabled)).on_click(cx.listener(|v, _, _w, cx| {
+                v.settings_open = false;
+                v.open_weather_sheet();
+                cx.notify();
+            })))
+            .child(row("set-icons", "Icons".into(), match self.layout.icon_style.as_str() {
+                "" | "original" => "Original".to_string(),
+                "tinted" => "Tinted".to_string(),
+                _ => "Icon pack".to_string(),
+            }).on_click(cx.listener(|v, _, _w, cx| {
+                v.settings_open = false;
+                v.open_icon_picker(cx);
                 cx.notify();
             })))
             .child(row("set-rotate", "Allow Home screen rotation".into(), toggle(prefs.allow_rotation)).on_click(cx.listener(|v, _, _w, cx| {
@@ -4557,6 +5287,30 @@ impl LauncherView {
         let width: f32 = window.viewport_size().width.into();
         let pending: Vec<String> = PENDING.lock().unwrap().drain(..).collect();
         for t in pending {
+            if let Some(ws) = self.weather_sheet.as_mut().filter(|w| w.editing) {
+                match t.as_str() {
+                    "\x08" => {
+                        ws.query.pop();
+                    }
+                    "\n" => {
+                        ws.editing = false;
+                        let q = ws.query.trim().to_string();
+                        if !q.is_empty() {
+                            ws.status = Some("Looking up…");
+                        }
+                        self.hide_keyboard();
+                        if !q.is_empty() {
+                            self.geocode(q, cx);
+                        }
+                    }
+                    s => {
+                        if ws.query.chars().count() < 48 {
+                            ws.query.push_str(s);
+                        }
+                    }
+                }
+                continue;
+            }
             if let Some((fid, _)) = self.folder_rename.clone() {
                 match t.as_str() {
                     "\x08" => {
@@ -5374,14 +6128,23 @@ impl LauncherView {
 /// Static wordmark (mockup "Phase 4 — Pixel shell"): Shrikhand, a top
 /// layer in the text colour over three hard 3 px steps (surface, accent,
 /// deep accent), all from the wallpaper theme.
+/// Space between the wordmark widget's box and the glance (Design, Phase 6).
+const GLANCE_GAP: f32 = 24.0;
+
+/// Glance block height: H2 headline + 6 + P line, following the font scale.
+fn glance_height() -> f32 {
+    (24.0 * 1.25 + 6.0 + 12.0 * 1.5) * tang_ui::font_scale()
+}
+
 fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
     // 80 at two rows; scales with the widget and shrinks so the text fits
     // the width (Shrikhand runs ≈ 0.62 em per glyph), snapped to the size rule.
     let fit_w = (width - 48.0).max(64.0) / (text.chars().count().max(1) as f32 * 0.62);
     let size = lay::snap_size((h * 0.62).min(fit_w).clamp(24.0, 128.0));
     let step = if size >= 64.0 { 4.0 } else { 2.0 };
-    let deep = launcher_theme::Rgb(mix(t.accent().0, t.text().0, 0.45));
-    let layers = [(3.0 * step, deep), (2.0 * step, t.accent()), (step, t.surface()), (0.0, t.text())];
+    // Bottom → top: accent, second accent, muted, text (Phase 6 spec).
+    let muted = popup::muted(t);
+    let layers = [(3.0 * step, t.accent()), (2.0 * step, t.highlight()), (step, muted), (0.0, t.text())];
     let mut stack = div().relative().h(px(h)).w_full().overflow_hidden();
     for (off, col) in layers {
         stack = stack.child(
@@ -5414,13 +6177,6 @@ fn apply_tile_shape(shape: u8) {
     tang_ui::set_icon_shape(tang_ui::IconShape { corner, teardrop: shape == 5 });
 }
 
-fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let ch = |s: u32| {
-        let (x, y) = (((a >> s) & 0xff) as f32, ((b >> s) & 0xff) as f32);
-        ((x + (y - x) * t).round() as u32) << s
-    };
-    ch(16) | ch(8) | ch(0)
-}
 
 fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
     // Icons are sRGB bitmaps; on a P3-tagged surface re-encode them so they
@@ -5451,6 +6207,7 @@ impl Render for LauncherView {
             self.icon_px = (ICON_MAX * scale).round() as u32;
             self.rebuild(false);
         }
+        self.sync_icon_style();
         if launcher_theme::output_gamut() == Gamut::DisplayP3 && gpui_mobile::display_p3_state() == Some(false) {
             // Surface could not be tagged P3: re-encode everything as sRGB.
             log::warn!("display gamut: falling back to srgb");
@@ -5855,6 +6612,10 @@ impl Render for LauncherView {
             )
             .children(self.home_menu_view(vw, cx))
             .children(self.widget_menu_view(vw, cx))
+            .children(self.glance_menu_view(vw, cx))
+            .children(self.weather_details_view(vw, cx))
+            .children(self.weather_sheet_view(vw, cx))
+            .children(self.icon_picker_view(vw, cx))
             .children(self.widget_picker_view(top, bottom, cx))
             .children(self.pin_sheet_view(cx))
             .children(self.folder_card_view(vw, vh, cx))

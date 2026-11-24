@@ -61,6 +61,7 @@ public final class LauncherBridge {
     static native void nativeAppsChanged();
     static native void nativePackageRemoved(String pkg, long serial);
     static native void nativeThemeChanged();
+    static native void nativeGlanceChanged();
 
     /** Night mode of the activity's latest Configuration (set by LauncherActivity). */
     private static volatile boolean night;
@@ -797,6 +798,134 @@ public final class LauncherBridge {
         return 0.5f;
     }
 
+    // ── icon styles (Phase 6) ──────────────────────────────────────────────
+    /** "original" | "tinted" | "pack:<pkg>"; colours are the active theme's. */
+    static volatile String iconStyle = "original";
+    static volatile int tintAccent = 0xffffffff, tintSurface = 0xff000000;
+    /** "ComponentInfo{pkg/cls}" → drawable name, for the active pack. */
+    static volatile java.util.Map<String, String> packMap = java.util.Collections.emptyMap();
+    static volatile Resources packRes;
+    static volatile String packPkg;
+
+    public static void setIconStyle(String style, int accent, int surface) {
+        tintAccent = accent;
+        tintSurface = surface;
+        if (style.startsWith("pack:")) {
+            String pkg = style.substring(5);
+            if (!pkg.equals(packPkg)) {
+                java.util.Map<String, String> m = loadAppfilter(pkg);
+                try { packRes = pm.getResourcesForApplication(pkg); } catch (Exception e) { packRes = null; }
+                packMap = m;
+                packPkg = pkg;
+            }
+        } else {
+            packMap = java.util.Collections.emptyMap();
+            packRes = null;
+            packPkg = null;
+        }
+        iconStyle = style;
+    }
+
+    /** Installed ADW / Nova icon packs: "pkg\tlabel" lines. */
+    public static String iconPacks() {
+        java.util.LinkedHashMap<String, String> out = new java.util.LinkedHashMap<>();
+        for (String action : new String[] { "org.adw.launcher.THEMES", "com.novalauncher.THEME", "com.teslacoilsw.launcher.THEME" }) {
+            for (ResolveInfo r : pm.queryIntentActivities(new Intent(action), 0)) {
+                String p = r.activityInfo.packageName;
+                if (!out.containsKey(p)) out.put(p, String.valueOf(r.loadLabel(pm)));
+            }
+        }
+        StringBuilder b = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : out.entrySet()) b.append(e.getKey()).append('\t').append(clean(e.getValue())).append('\n');
+        return b.toString();
+    }
+
+    /** The pack's appfilter components ("ComponentInfo{pkg/cls}"), one per line. */
+    public static String iconPackComponents(String pkg) {
+        StringBuilder b = new StringBuilder();
+        for (String k : loadAppfilter(pkg).keySet()) b.append(k).append('\n');
+        return b.toString();
+    }
+
+    private static java.util.Map<String, String> loadAppfilter(String pkg) {
+        java.util.HashMap<String, String> m = new java.util.HashMap<>();
+        try {
+            Resources r = pm.getResourcesForApplication(pkg);
+            org.xmlpull.v1.XmlPullParser x;
+            int id = r.getIdentifier("appfilter", "xml", pkg);
+            if (id != 0) {
+                x = r.getXml(id);
+            } else {
+                x = org.xmlpull.v1.XmlPullParserFactory.newInstance().newPullParser();
+                x.setInput(r.getAssets().open("appfilter.xml"), "UTF-8");
+            }
+            for (int ev = x.getEventType(); ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT; ev = x.next()) {
+                if (ev == org.xmlpull.v1.XmlPullParser.START_TAG && "item".equals(x.getName())) {
+                    String comp = x.getAttributeValue(null, "component"), dr = x.getAttributeValue(null, "drawable");
+                    if (comp != null && dr != null) m.put(comp.trim(), dr.trim());
+                }
+            }
+        } catch (Exception e) { Log.w(TAG, "appfilter " + pkg + ": " + e); }
+        return m;
+    }
+
+    /** "withMonochrome\ttotal" over launchable apps of this profile (API 33 layer). */
+    public static String monochromeShare() {
+        int n = 0, t = 0;
+        int dpi = ctx.getResources().getDisplayMetrics().densityDpi;
+        for (LauncherActivityInfo a : la.getActivityList(null, Process.myUserHandle())) {
+            t++;
+            Drawable d = a.getIcon(dpi);
+            if (d instanceof android.graphics.drawable.AdaptiveIconDrawable && ((android.graphics.drawable.AdaptiveIconDrawable) d).getMonochrome() != null) n++;
+        }
+        return n + "\t" + t;
+    }
+
+    /** Tinted tile: surface fill in the icon mask, monochrome layer (or the
+     *  label's first letter) in accent, 2 dp accent border. */
+    private static void drawTinted(Canvas c, int px, Drawable raw, android.graphics.Path mask, CharSequence label) {
+        android.graphics.Paint fill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        fill.setColor(tintSurface);
+        c.drawPath(mask, fill);
+        Drawable mono = raw instanceof android.graphics.drawable.AdaptiveIconDrawable ? ((android.graphics.drawable.AdaptiveIconDrawable) raw).getMonochrome() : null;
+        c.save();
+        c.clipPath(mask);
+        if (mono != null) {
+            int e = px / 4;
+            mono = mono.mutate();
+            mono.setColorFilter(new android.graphics.PorterDuffColorFilter(tintAccent, android.graphics.PorterDuff.Mode.SRC_IN));
+            mono.setBounds(-e, -e, px + e, px + e);
+            mono.draw(c);
+        } else {
+            android.graphics.Paint t = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            t.setColor(tintAccent);
+            t.setTextSize(px * 0.5f);
+            t.setTextAlign(android.graphics.Paint.Align.CENTER);
+            t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            String s = label == null || label.length() == 0 ? "?" : label.subSequence(0, Character.charCount(Character.codePointAt(label, 0))).toString().toUpperCase();
+            c.drawText(s, px / 2f, px / 2f - (t.descent() + t.ascent()) / 2f, t);
+        }
+        c.restore();
+        android.graphics.Paint stroke = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        stroke.setStyle(android.graphics.Paint.Style.STROKE);
+        float w = 2f * ctx.getResources().getDisplayMetrics().density;
+        stroke.setStrokeWidth(w * 2); // half falls outside the clip
+        stroke.setColor(tintAccent);
+        c.save();
+        c.clipPath(mask);
+        c.drawPath(mask, stroke);
+        c.restore();
+    }
+
+    private static android.graphics.Path maskFor(int shape, int px) {
+        android.graphics.Path p = shapePath(shape, px);
+        if (p != null) return p;
+        android.graphics.drawable.AdaptiveIconDrawable ad = new android.graphics.drawable.AdaptiveIconDrawable(
+            new android.graphics.drawable.ColorDrawable(0xff000000), new android.graphics.drawable.ColorDrawable(0));
+        ad.setBounds(0, 0, px, px);
+        return new android.graphics.Path(ad.getIconMask());
+    }
+
     /** Draw the badged icon into `out` as px*px RGBA (premultiplied). */
     public static boolean iconInto(long serial, String pkg, String cls, int px, ByteBuffer out) {
         try {
@@ -811,7 +940,30 @@ public final class LauncherBridge {
             Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(b);
             android.graphics.Path path = shapePath(shape, px);
-            if (path != null && raw instanceof android.graphics.drawable.AdaptiveIconDrawable) {
+            String style = iconStyle;
+            Drawable fromPack = null;
+            if (style.startsWith("pack:") && packRes != null) {
+                String dr = packMap.get("ComponentInfo{" + pkg + "/" + cls + "}");
+                int rid = dr == null ? 0 : packRes.getIdentifier(dr, "drawable", packPkg);
+                if (rid != 0) fromPack = packRes.getDrawableForDensity(rid, dpi, null);
+            }
+            if (fromPack != null || !style.equals("original")) {
+                if (fromPack != null) {
+                    fromPack.setBounds(0, 0, px, px);
+                    fromPack.draw(c);
+                } else {
+                    // Tinted, and the pack fallback for apps the pack does not cover.
+                    drawTinted(c, px, raw, maskFor(shape, px), a.getLabel());
+                }
+                if (!u.equals(Process.myUserHandle())) {
+                    // Keep the work / private-space badge on themed icons.
+                    Drawable badged = ctx.getPackageManager().getUserBadgedIcon(
+                        new android.graphics.drawable.BitmapDrawable(ctx.getResources(), b.copy(Bitmap.Config.ARGB_8888, false)), u);
+                    b.eraseColor(0);
+                    badged.setBounds(0, 0, px, px);
+                    badged.draw(c);
+                }
+            } else if (path != null && raw instanceof android.graphics.drawable.AdaptiveIconDrawable) {
                 // Re-mask the adaptive layers (108 dp canvas, 72 dp visible).
                 android.graphics.drawable.AdaptiveIconDrawable ad = (android.graphics.drawable.AdaptiveIconDrawable) raw;
                 int e = px / 4;
@@ -1173,4 +1325,133 @@ public final class LauncherBridge {
 
     /** Last resort if a native relaunch guard trips: let HOME restart us. */
     public static void killProcess() { Process.killProcess(Process.myPid()); }
+
+    // ── At a Glance (Phase 6) ───────────────────────────────────────────────
+    // Receivers live only while home is visible (glanceWatch(true) on resume,
+    // false on pause): nothing runs with the screen off.
+
+    private static BroadcastReceiver glanceRx;
+    private static android.database.ContentObserver calObs;
+
+    public static synchronized void glanceWatch(boolean on) {
+        if (ctx == null) return;
+        if (!on) {
+            if (glanceRx != null) { try { ctx.unregisterReceiver(glanceRx); } catch (Exception e) {} glanceRx = null; }
+            if (calObs != null) { ctx.getContentResolver().unregisterContentObserver(calObs); calObs = null; }
+            return;
+        }
+        if (glanceRx != null) return;
+        IntentFilter f = new IntentFilter();
+        f.addAction(Intent.ACTION_TIME_TICK);
+        f.addAction(Intent.ACTION_TIME_CHANGED);
+        f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        f.addAction(Intent.ACTION_DATE_CHANGED);
+        f.addAction(Intent.ACTION_BATTERY_CHANGED);
+        f.addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
+        glanceRx = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) { nativeGlanceChanged(); }
+        };
+        ctx.registerReceiver(glanceRx, f, null, handler, Context.RECEIVER_EXPORTED);
+        if (hasCalendar()) {
+            calObs = new android.database.ContentObserver(handler) {
+                @Override public void onChange(boolean self) { nativeGlanceChanged(); }
+            };
+            ctx.getContentResolver().registerContentObserver(android.provider.CalendarContract.CONTENT_URI, true, calObs);
+        }
+    }
+
+    public static void requestCalendar() { LauncherActivity.requestCalendar(); }
+
+    public static boolean hasCalendar() {
+        return ctx != null && ctx.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private static String clean(String s) { return s == null ? "" : s.replace('\t', ' ').replace('\n', ' '); }
+
+    /** Tab-separated lines: now, date, bat, alarm, event (see crates/android-bridge/src/glance.rs). */
+    public static String glanceFacts() {
+        StringBuilder b = new StringBuilder();
+        long now = System.currentTimeMillis();
+        java.util.TimeZone tz = java.util.TimeZone.getDefault();
+        b.append("now\t").append(now).append('\t').append(tz.getOffset(now) / 1000).append('\n');
+        b.append("date\t").append(android.text.format.DateFormat.format(
+                android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "EEEMMMd"), now)).append('\n');
+        java.text.DateFormat tf = android.text.format.DateFormat.getTimeFormat(ctx);
+        try {
+            Intent bat = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (bat != null) {
+                int lvl = bat.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1), sc = bat.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+                int st = bat.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, 0);
+                boolean ch = st == android.os.BatteryManager.BATTERY_STATUS_CHARGING;
+                long full = ch ? ctx.getSystemService(android.os.BatteryManager.class).computeChargeTimeRemaining() : -1;
+                if (lvl >= 0) b.append("bat\t").append(lvl * 100 / Math.max(sc, 1)).append('\t').append(ch ? 1 : 0).append('\t').append(full).append('\n');
+            }
+        } catch (Exception e) { Log.w(TAG, "battery: " + e); }
+        AlarmManager am = ctx.getSystemService(AlarmManager.class);
+        AlarmManager.AlarmClockInfo a = am == null ? null : am.getNextAlarmClock();
+        if (a != null) b.append("alarm\t").append(a.getTriggerTime()).append('\t').append(tf.format(new java.util.Date(a.getTriggerTime()))).append('\n');
+        if (hasCalendar()) {
+            Uri.Builder ub = android.provider.CalendarContract.Instances.CONTENT_URI.buildUpon();
+            android.content.ContentUris.appendId(ub, now);
+            android.content.ContentUris.appendId(ub, now + 24L * 3600 * 1000);
+            String[] cols = { android.provider.CalendarContract.Instances.EVENT_ID, android.provider.CalendarContract.Instances.TITLE,
+                    android.provider.CalendarContract.Instances.BEGIN, android.provider.CalendarContract.Instances.END,
+                    android.provider.CalendarContract.Instances.EVENT_LOCATION };
+            try (android.database.Cursor c = ctx.getContentResolver().query(ub.build(), cols,
+                    android.provider.CalendarContract.Instances.ALL_DAY + "=0 AND " + android.provider.CalendarContract.Instances.END + ">?",
+                    new String[] { Long.toString(now) }, android.provider.CalendarContract.Instances.BEGIN + " ASC")) {
+                if (c != null && c.moveToFirst()) {
+                    long st = c.getLong(2), en = c.getLong(3);
+                    b.append("event\t").append(c.getLong(0)).append('\t').append(clean(c.getString(1))).append('\t').append(st).append('\t')
+                     .append(tf.format(new java.util.Date(st))).append(" – ").append(tf.format(new java.util.Date(en))).append('\t')
+                     .append(clean(c.getString(4))).append('\n');
+                }
+            } catch (Exception e) { Log.w(TAG, "calendar: " + e); }
+        }
+        return b.toString();
+    }
+
+    /** Glance taps: 0 calendar (today), 1 event id, 2 battery, 3 alarms. */
+    public static void glanceOpen(int kind, long id) {
+        Intent i;
+        switch (kind) {
+            case 1: i = new Intent(Intent.ACTION_VIEW, android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, id)); break;
+            case 2: i = new Intent(Intent.ACTION_POWER_USAGE_SUMMARY); break;
+            case 3: i = new Intent(AlarmClock.ACTION_SHOW_ALARMS); break;
+            default:
+                Uri.Builder ub = android.provider.CalendarContract.CONTENT_URI.buildUpon().appendPath("time");
+                android.content.ContentUris.appendId(ub, System.currentTimeMillis());
+                i = new Intent(Intent.ACTION_VIEW, ub.build());
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { ctx.startActivity(i); } catch (ActivityNotFoundException e) { Log.w(TAG, "glanceOpen " + kind + ": " + e); }
+    }
+
+    // ── weather (opt-in) ────────────────────────────────────────────────────
+
+    /** Open-Meteo geocoding for a typed city (called off the UI thread). "" on failure. */
+    public static String weatherGeocode(String city) {
+        try {
+            return WeatherJob.get("https://geocoding-api.open-meteo.com/v1/search?count=5&format=json&name="
+                    + java.net.URLEncoder.encode(city, "UTF-8"));
+        } catch (Exception e) { Log.w(TAG, "geocode: " + e); return ""; }
+    }
+
+    /** Turn on (schedule + one fetch now, on the bridge thread) or off (cancel, delete cache). */
+    public static void weatherConfigure(boolean on, String url, int hours) {
+        WeatherJob.configure(ctx, on, url, hours);
+        if (on) handler.post(() -> WeatherJob.fetch(ctx));
+    }
+
+    /** The user's weather app: first launchable app whose package or label says "weather". */
+    public static void openWeatherApp() {
+        for (LauncherActivityInfo i : la.getActivityList(null, Process.myUserHandle())) {
+            String p = i.getComponentName().getPackageName().toLowerCase(), l = i.getLabel().toString().toLowerCase();
+            if (p.contains("weather") || l.contains("weather")) {
+                la.startMainActivity(i.getComponentName(), i.getUser(), null, null);
+                return;
+            }
+        }
+        Log.i(TAG, "no weather app installed");
+    }
 }

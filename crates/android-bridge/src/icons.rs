@@ -18,6 +18,8 @@ const VERSION: u32 = 1;
 
 /// Icon shape (see `LauncherBridge.setIconShape`); part of the cache key.
 pub static SHAPE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Hash of the icon style and its tint colours (Phase 6); part of the cache key.
+pub static STYLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IconKey {
@@ -43,7 +45,7 @@ impl IconKey {
     }
     fn file(&self, dir: &Path) -> PathBuf {
         let mut h = DefaultHasher::new();
-        (self.serial, &self.pkg, &self.cls, self.updated_ms, self.flags, self.px, VERSION, SHAPE.load(std::sync::atomic::Ordering::Relaxed)).hash(&mut h);
+        (self.serial, &self.pkg, &self.cls, self.updated_ms, self.flags, self.px, VERSION, SHAPE.load(std::sync::atomic::Ordering::Relaxed), STYLE.load(std::sync::atomic::Ordering::Relaxed)).hash(&mut h);
         dir.join(format!("{:016x}.bgra", h.finish()))
     }
 }
