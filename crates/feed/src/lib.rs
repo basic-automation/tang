@@ -6,6 +6,10 @@ pub mod engine;
 pub mod fetch;
 pub mod thumbs;
 pub mod parse;
+pub mod rank;
+pub mod rules;
+pub mod signals;
+pub mod tags;
 pub mod store;
 
 pub use model::{Item, Subscription};
