@@ -96,6 +96,15 @@ pub fn place(row_top: f32, row_bottom: f32, safe_top: f32, safe_bottom: f32, gap
     }
 }
 
+impl Placement {
+    /// Card height on this side: the natural height `want` when it fits,
+    /// else the side's space, but never below `min_h` (fixed chrome, one
+    /// list row and the footer; the card may then overlap the scrim side).
+    pub fn height(&self, want: f32, min_h: f32) -> f32 {
+        want.min(self.max_h).max(min_h)
+    }
+}
+
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum HideError {
     #[error("config.toml does not parse: {0}")]
@@ -315,6 +324,11 @@ mod tests {
         assert_eq!(p, Placement { above: false, max_h: 336.0 });
         // Never negative when the row is under the status bar.
         assert_eq!(place(10.0, 66.0, 40.0, 100.0, 8.0, 500.0), Placement { above: false, max_h: 26.0 });
+        // Height: natural when it fits, capped by the side, floored at min_h.
+        let p = Placement { above: true, max_h: 300.0 };
+        assert_eq!(p.height(200.0, 150.0), 200.0);
+        assert_eq!(p.height(500.0, 150.0), 300.0);
+        assert_eq!(Placement { above: false, max_h: 26.0 }.height(500.0, 150.0), 150.0);
     }
 
     const CFG: &str = "# my launcher\ntheme = \"nord\"\n\n[search]\nt9 = true  # keypad\nhidden = []           # never shown\nmax_results = 9\n\n[search.aliases]\n\"a.b\" = [\"x\"]\n";

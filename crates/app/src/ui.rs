@@ -5812,13 +5812,13 @@ impl LauncherView {
         let row_bottom = m.y + ROW_H / 2.0;
         // Safe area: below the status bar, above the keyboard/nav bar.
         let perms = self.apps[ai].perms.clone();
-        let card_h = popup::tabbed_height(rows.len(), perms.len());
+        let card_h = popup::natural_height(rows.len(), perms.len(), true);
         let place = launcher_core::menu::place(row_top, row_bottom, top, vh - bottom, popup::GAP, card_h);
 
-        // Scale + fade from the anchor: GPUI divs have no transform, so the
-        // card grows from the row's side (offset + width) while fading in.
-        let shrink = 1.0 - p;
-        let slide = 12.0 * shrink;
+        // Scale + fade from the anchor on the open spring: GPUI divs have no
+        // transform, so the card grows from the row's side (offset + width).
+        let style = popup::open_style(p);
+        let slide = style.slide;
         // Tiles: centre the card over the pressed icon, kept on screen.
         let left = match m.x {
             Some(x) => (x - width / 2.0).clamp(16.0 + inset_l, (vw - 16.0 - width).max(16.0 + inset_l)),
@@ -5828,11 +5828,11 @@ impl LauncherView {
             .id("menu")
             .absolute()
             .left(px(left))
-            .w(px(width * (0.92 + 0.08 * p)))
+            .w(px(width * style.width))
             .max_h(px(place.max_h.max(ROW_H)))
             // Fixed to the taller tab so switching tabs never moves the card.
             .h(px(card_h.min(place.max_h.max(ROW_H))))
-            .opacity(p)
+            .opacity(style.opacity)
             .py(px(popup::PAD))
             .flex()
             .flex_col()
@@ -5846,19 +5846,7 @@ impl LauncherView {
             card.top(px(row_bottom + popup::GAP - slide))
         };
 
-        card = card.child(
-            div()
-                .flex_none()
-                .h(px(popup::HEADER_H))
-                .px(px(16.0))
-                .flex()
-                .items_center()
-                .text_size(tang_ui::rem(10.0))
-                .text_color(c(t.text_dim()))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(popup::small_caps(&app_label)),
-        );
+        card = card.child(popup::header(t, &app_label));
         card = card.child(self.menu_tabs(m.perms_tab, cx));
 
         let max_chars = ((width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0) / 7.5) as usize;
@@ -6021,7 +6009,6 @@ impl LauncherView {
             card = card.child(self.perm_list(m, &perms, cx));
         } else {
         card = card.child(list);
-        card = card.child(div().flex_none().mx(px(16.0)).my(px(popup::PAD / 2.0)).h(px(1.0)).bg(ca(t.text(), 0x40)));
         }
 
         let buttons = m.items.iter().filter(|it| !it.is_row()).enumerate().map(|(n, item)| {
@@ -6033,15 +6020,11 @@ impl LauncherView {
                 _ => (popup::Glyph::Hide, "Hide"),
             };
             let (id, item) = (m.id.clone(), item.clone());
+            let button = popup::round_button(t, glyph, popup::ButtonState::default());
             div()
                 .id(("menu-btn", n))
                 .flex_none()
-                .child(
-                    popup::round_button(t)
-                        .child(div().size_full().rounded(px(popup::BUTTON)).bg(popup::tint(t)).flex().items_center().justify_center()
-                            .child(popup::glyph(glyph, c(t.text())))),
-                )
-                .active(|d| d.opacity(0.7))
+                .child(button)
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     v.close_menu();
                     let raw = v.by_id.get(&id).map(|&i| v.raw[i].clone());
@@ -6060,14 +6043,29 @@ impl LauncherView {
         });
         let buttons = buttons.collect::<Vec<_>>();
         if !m.perms_tab {
-            card = card.child(div().flex().flex_none().gap_3().px(px(popup::PAD + 4.0)).pt(px(popup::PAD / 2.0)).children(buttons));
+            // Footer: 48 dp button row (36 dp stickers in touching 48 dp
+            // targets from the 12 dp inset), the divider on its top edge.
+            card = card.child(
+                div()
+                    .id("menu-footer")
+                    .flex_none()
+                    .h(px(popup::ACT_FOOTER))
+                    // Narrow cards never shrink a target: the row scrolls.
+                    .overflow_x_scroll()
+                    .mx(px(12.0))
+                    .border_t_1()
+                    .border_color(ca(t.text(), 0x40))
+                    .flex()
+                    .items_center()
+                    .children(buttons),
+            );
         }
 
         // Notch pointing at the pressed row's icon (row px_3 + half icon),
         // kept clear of the card's rounded corner.
         let icon_x = m.x.unwrap_or(12.0 + ICON / 2.0 + inset_l);
-        let nx = (icon_x - popup::NOTCH).max(left + popup::RADIUS - 4.0).min(left + width - popup::RADIUS - 2.0 * popup::NOTCH + 4.0);
-        let mut notch = div().absolute().left(px(nx)).opacity(p)
+        let nx = popup::notch_left(icon_x, left, width * style.width);
+        let mut notch = div().absolute().left(px(nx)).opacity(style.opacity)
             .child(popup::notch(c(t.surface()), c(t.text()), place.above));
         // Overlap the card's 2px border so the triangle reads as part of it.
         notch = if place.above {
@@ -6194,11 +6192,11 @@ impl LauncherView {
             .child(
                 div()
                     .flex_none()
-                    .h(px(popup::FOOTER_H))
+                    .h(px(popup::PERM_FOOTER))
                     .px(px(popup::INSET))
                     .flex()
                     .items_center()
-                    .text_size(tang_ui::rem(9.0))
+                    .text_size(tang_ui::rem(10.0))
                     .text_color(c(t.text_dim()))
                     .overflow_hidden()
                     .whitespace_nowrap()
