@@ -3225,6 +3225,30 @@ impl LauncherView {
                 v.save_layout(cx);
                 cx.notify();
             })))
+            .child(row("set-glance", "At a Glance".into(), toggle(prefs.glance)).on_click(cx.listener(|v, _, _w, cx| {
+                v.layout.home.glance = !v.layout.home.glance;
+                launcher_android_bridge::glance::watch(v.layout.home.glance);
+                if v.layout.home.glance {
+                    launcher_android_bridge::glance::request_calendar();
+                }
+                v.refresh_glance();
+                v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-weather", "Weather in the glance".into(), toggle(self.layout.weather.enabled)).on_click(cx.listener(|v, _, _w, cx| {
+                v.settings_open = false;
+                v.open_weather_sheet();
+                cx.notify();
+            })))
+            .child(row("set-icons", "Icons".into(), match self.layout.icon_style.as_str() {
+                "" | "original" => "Original".to_string(),
+                "tinted" => "Tinted".to_string(),
+                _ => "Icon pack".to_string(),
+            }).on_click(cx.listener(|v, _, _w, cx| {
+                v.settings_open = false;
+                v.open_icon_picker(cx);
+                cx.notify();
+            })))
             .child(row("set-rotate", "Allow Home screen rotation".into(), toggle(prefs.allow_rotation)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.allow_rotation = !v.layout.home.allow_rotation;
                 actions::set_allow_rotation(v.layout.home.allow_rotation);
