@@ -152,7 +152,10 @@ Not possible for a third-party launcher (documented, not planned): recents / ove
 **Goal:** what makes it this launcher and not a Pixel clone. Design: `design/Tang.figcraft` → "Phase 5 — Omarchy layer".
 
 **Workspaces**
-- [ ] Named home grids (Work / Home / Play…), switched only through the **workspace bar** (name chips under the wordmark) — no sideways swipe between workspaces; horizontal swipes stay free for the −1 feed (Phase 7, reachable from any workspace)
+- [ ] Named workspaces (Work / Home / Play…), each a **page set**: an ordered, Pixel-style horizontally swipeable list of pages with page dots above the dock. Page kinds: icon grid (any number, own cells), Feed (−1 RSS, Phase 7) and Recordings (Phase 3) as special pre-made pages that go in any slot, any number of times, in any workspace. Workspaces switch only through the **workspace bar** (name chips under the wordmark); swipes move between pages of the current workspace
+- [ ] A new workspace starts as Feed | Grid (lands on the grid); migrated layouts keep one grid page. HOME goes to the default workspace's home page. Unavailable special pages (Recordings off outside GrapheneOS until recordings are found; Feed before Phase 7) are skipped, not removed
+- [ ] Page sets are edited in home edit mode only (no Settings editor): add page (grid / Feed / Recordings), remove, reorder, set home page. Design: needs frames
+- [ ] `layout.toml` schema 2: `[[workspace.page]]` (id, kind, order), cells and placed widgets carry `page`, `home_page` per workspace; migration 1→2 tested (Phase 4 session owns the grid side)
 - [ ] Tapping a chip plays a slide animation (outgoing page slides out, incoming slides in from the chip's side, ~250 ms, honours reduce-motion); `CLOCK_TICK` on switch; HOME returns to the default workspace; `>ws` switches with the same animation
 - [ ] Workspace bar look: name chips on one centred `surface` capsule (~90 % opacity) under the wordmark; current chip inverted (`text` fill, `bg` label), others plain `text`; chips follow the 3.7 label rule
 - [ ] Dock, wordmark and search shared; home cells and folders per workspace (schema from Phase 4); an app may be pinned in several workspaces
