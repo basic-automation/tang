@@ -30,6 +30,8 @@ mod bundle_view;
 mod palette_view;
 #[path = "pager_view.rs"]
 mod pager_view;
+#[path = "edit_view.rs"]
+mod edit_view;
 
 use crate::persist::{self, Paths};
 
@@ -409,6 +411,10 @@ struct LauncherView {
     ws: usize,
     /// Horizontal page swipe in progress (pager_view.rs).
     hpan: pager_view::HPan,
+    /// Home edit mode: workspaces, pages, theme picker (edit_view.rs).
+    edit: edit_view::EditState,
+    /// Search-first: Back hid the keyboard for the rest of this visit.
+    sf_dismissed: bool,
 }
 
 impl LauncherView {
@@ -560,6 +566,8 @@ impl LauncherView {
             bundles: Default::default(),
             ws: 0,
             hpan: Default::default(),
+            edit: Default::default(),
+            sf_dismissed: false,
         };
         this.ws = this.layout.default_workspace();
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -661,6 +669,7 @@ impl LauncherView {
                     drawer_open: self.drawer_open(),
                     query: std::mem::take(&mut self.query),
                     keyboard_shown: self.keyboard,
+                    search_first_dismissed: self.sf_dismissed,
                     ..Default::default()
                 };
                 let fx = shell.on_home(self.layout.default_workspace(), self.config.search_on_home);
@@ -677,6 +686,7 @@ impl LauncherView {
                 self.widget_picker = None;
                 self.editing_wordmark = false;
                 self.settings_open = false;
+                self.edit = Default::default();
                 self.rec_close();
                 self.shape_picker = false;
                 self.pending_cols = None;
@@ -691,7 +701,8 @@ impl LauncherView {
                 }
             }
             BridgeEvent::Back => {
-                if self.close_menu() {
+                if self.edit_back() {
+                } else if self.close_menu() {
                 } else if self.rec_back() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
@@ -716,6 +727,12 @@ impl LauncherView {
                     }
                 } else if !self.query.is_empty() {
                     self.query.clear();
+                } else if self.keyboard {
+                    // Search-first: Back hides it for the rest of this visit.
+                    let mut sh = Shell { keyboard_shown: true, ..Default::default() };
+                    sh.on_back_keyboard(self.config.search_on_home);
+                    self.sf_dismissed = sh.search_first_dismissed;
+                    self.hide_keyboard();
                 }
             }
             BridgeEvent::WidgetReady(id, ok) => {
@@ -775,6 +792,13 @@ impl LauncherView {
                 tang_ui::set_font_scale(actions::font_scale());
                 self.reload_config_if_changed();
                 self.refresh_wallpaper();
+                // A new visit: Search-first opens the keyboard + Frequent row again.
+                let mut sh = Shell { keyboard_shown: self.keyboard, search_first_dismissed: self.sf_dismissed, ..Default::default() };
+                if sh.on_resume(self.config.search_on_home) == Some(true) && self.query.is_empty() && !self.drawer_open() {
+                    self.show_keyboard();
+                }
+                self.sf_dismissed = sh.search_first_dismissed;
+                self.recordings_prepare(cx);
                 match self.themes.reload_if_changed() {
                     Ok(true) => log::info!("theme reloaded"),
                     Err(e) => log::error!("theme: {e}"),
@@ -2619,6 +2643,21 @@ impl LauncherView {
                         cx.notify();
                     })))
                 })
+                .child(item("hm-themes", "Themes").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    v.edit.picker = Some(None);
+                    cx.notify();
+                })))
+                .child(item("hm-workspaces", "Edit workspaces").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    v.edit.screen = Some(edit_view::Edit::Workspaces);
+                    cx.notify();
+                })))
+                .child(item("hm-pages", "Edit pages").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    v.edit.screen = Some(edit_view::Edit::Pages);
+                    cx.notify();
+                })))
                 .child(item("hm-widgets", "Widgets").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.open_widget_picker(None, cx);
@@ -4000,6 +4039,9 @@ impl LauncherView {
             if self.rec_input(&t, cx) {
                 continue;
             }
+            if self.edit_input(&t) {
+                continue;
+            }
             if self.editing_wordmark {
                 // Typing edits the wordmark widget in place; Enter finishes.
                 match t.as_str() {
@@ -4103,6 +4145,41 @@ impl LauncherView {
                 self.pill.key_seq += 1;
             }
         }
+    }
+
+    /// Search-first "Frequent" row: one card, top 5 apps by frecency, icons only.
+    fn frequent_ids(&self) -> Vec<AppId> {
+        let ids: Vec<&AppId> = self.apps.iter().filter(|a| !self.config.search.is_hidden(&a.id)).map(|a| &a.id).collect();
+        self.state.usage.top(ids, 5, now())
+    }
+
+    fn frequent_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active();
+        let icons = self.frequent_ids().into_iter().map(|id| {
+            let im = self.icons.get(&id).map(|(_, r)| r.clone());
+            let key = id.clone();
+            div()
+                .id(SharedString::from(format!("freq-{}", id.0)))
+                .size(px(48.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(im.map(|r| img(r).size(px(40.0))))
+                .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, _w, cx| {
+                    launch_from(v, &key, e.position, cx);
+                    cx.notify();
+                }))
+        });
+        tang_ui::card(t)
+            .mx_3()
+            .mb_1()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().px_1().text_size(tang_ui::rem(11.0)).text_color(c(t.text_dim())).child("FREQUENT"))
+            .child(div().flex().justify_around().children(icons))
+            .into_any_element()
     }
 
     fn request_visible_icons(&mut self, hits: &[AnyHit]) {
@@ -5003,6 +5080,17 @@ impl Render for LauncherView {
         self.drain_input(window, cx);
         let hits = self.hits();
         self.request_visible_icons(&hits);
+        if self.config.search_on_home && self.keyboard && self.query.is_empty() && self.icon_px > 0 {
+            let keys: Vec<IconKey> = self
+                .frequent_ids()
+                .iter()
+                .filter(|id| !self.icons.contains_key(*id))
+                .filter_map(|id| self.by_id.get(id).map(|&i| IconKey::new(&self.raw[i], self.icon_px)))
+                .collect();
+            if !keys.is_empty() {
+                self.worker.request(keys, true);
+            }
+        }
 
         if self.safe_mode {
             return self.safe_view(window, cx);
@@ -5055,6 +5143,7 @@ impl Render for LauncherView {
         let in_palette = self.palette_text().is_some();
         let hits = if in_palette { vec![] } else { hits };
         let rec_rows = if in_palette { self.palette_view(&palette, cx) } else { rec_rows };
+        let frequent = (self.config.search_on_home && self.query.is_empty() && self.keyboard && !self.drawer_open()).then(|| self.frequent_view(cx));
         let results = div()
             .id("results")
             .flex_1()
@@ -5062,6 +5151,7 @@ impl Render for LauncherView {
             .flex()
             .flex_col()
             .justify_end()
+            .children(frequent)
             .when(!hits.is_empty() || !rec_rows.is_empty(), |d| {
                 d.child(
                     tang_ui::card(&t)
@@ -5232,7 +5322,7 @@ impl Render for LauncherView {
                     .flex_col()
                     .child(el)
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
-                        if v.drag.is_some() || v.menu_open() || v.home_menu.is_some() {
+                        if v.drag.is_some() || v.menu_open() || v.home_menu.is_some() || v.edit_open() {
                             return;
                         }
                         let vw: f32 = w.viewport_size().width.into();
@@ -5319,6 +5409,7 @@ impl Render for LauncherView {
             .children(self.widget_edit_view(cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
             .children(rec_overlay)
+            .children(self.edit_view(vw, top, bottom, cx))
             .children(self.shape_picker_view(cx))
             .children(self.confirm_columns_view(cx))
             .children(menu_els)
