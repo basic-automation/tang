@@ -156,3 +156,11 @@ pub fn theme_import_pick() -> bool {
     .map_err(|e| log::error!("themeImportPick: {e}"))
     .unwrap_or(false)
 }
+
+/// Dark system-bar icons for a light theme.
+pub fn set_light_bars(light: bool) {
+    let _ = call_bridge("setLightBars", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("setLightBars"), jni::jni_sig!("(Z)V"), &[jni::objects::JValue::Bool(light)]).map(|_| ()).map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::error!("setLightBars: {e}"));
+}

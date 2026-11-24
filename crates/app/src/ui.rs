@@ -470,6 +470,8 @@ struct LauncherView {
     sf_dismissed: bool,
     /// Workspace slide in progress: (+1 = incoming from the right, started).
     ws_slide: Option<(i32, Instant)>,
+    /// Last system-bar appearance sent (light theme → dark icons).
+    light_bars: Option<bool>,
 }
 
 impl LauncherView {
@@ -643,6 +645,7 @@ impl LauncherView {
             edit: Default::default(),
             sf_dismissed: false,
             ws_slide: None,
+            light_bars: None,
         };
         this.ws = this.layout.default_workspace();
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -2429,7 +2432,13 @@ impl LauncherView {
     fn sync_icon_style(&mut self) {
         let t = self.themes.active();
         let style = self.icon_style_str();
-        let want = (style.clone(), 0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0);
+        // Colours only matter for tinted icons; while a themed switch
+        // cross-fades, keep what's applied (the end frame re-applies).
+        if self.bundles.slide_from.is_some() && self.icon_style_applied.as_ref().is_some_and(|a| a.0 == style) {
+            return;
+        }
+        let (acc, sur) = if style == "tinted" { (0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0) } else { (0, 0) };
+        let want = (style.clone(), acc, sur);
         if self.icon_style_applied.as_ref() == Some(&want) {
             return;
         }
@@ -3287,7 +3296,9 @@ impl LauncherView {
     fn page_dots(&self, t: &launcher_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
         let ws = self.current_ws();
         let Some(w) = self.layout.workspaces.get(ws) else { return div().into_any_element() };
-        let cur = self.layout.grid_index(ws);
+        // The page on screen (special pages included), by index.
+        let (_, shown) = self.pager_state();
+        let cur = w.pages.iter().position(|p| p.id == shown).or(self.layout.grid_index(ws));
         let home = w.home_page as usize;
         let av = self.availability();
         let dots: Vec<AnyElement> = w
@@ -3959,6 +3970,15 @@ impl LauncherView {
             })))
             .child(row("set-dots", "Notification dots".into(), if actions::notification_access() { "On".into() } else { "Allow…".into() }).on_click(cx.listener(|_v, _, _w, cx| {
                 actions::open_notification_access();
+                cx.notify();
+            })))
+            .child(row("set-searchfirst", "Search-first".into(), toggle(self.config.search_on_home)).on_click(cx.listener(|v, _, _w, cx| {
+                // HOME / resume open the keyboard with the Frequent row; dock hides.
+                v.config.search_on_home = !v.config.search_on_home;
+                if let Err(e) = v.config.save(&v.paths.config) {
+                    log::error!("config.toml: {e}");
+                }
+                v.config_mtime = persist::mtime(&v.paths.config);
                 cx.notify();
             })))
             .child(row("set-suggest", "Suggestions in the dock".into(), toggle(prefs.suggestions)).on_click(cx.listener(|v, _, _w, cx| {
@@ -6410,6 +6430,12 @@ impl Render for LauncherView {
         // Themed workspace switch: chrome colours cross-fade this frame.
         self.step_slide_theme();
         let t = self.themes.active().clone();
+        // System bar icons follow the theme's light/dark mode.
+        let light = t.palette.mode == launcher_theme::Mode::Light;
+        if self.light_bars != Some(light) {
+            self.light_bars = Some(light);
+            launcher_android_bridge::theme::set_light_bars(light);
+        }
         // Insets: Java's listener, else gpui-mobile's view of the window.
         let [mut top, bottom, left, right, _] = self.insets.map(|v| v / scale);
         if top == 0.0 && bottom == 0.0 {

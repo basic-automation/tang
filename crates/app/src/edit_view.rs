@@ -312,8 +312,8 @@ impl LauncherView {
                         .flex_wrap()
                         .gap_2()
                         .child(
-                            self.edit_item(SharedString::from(format!("ws-theme-{i}")), format!("Theme ▾  {theme_label}"))
-                                .child(swatches(&bundle, &t))
+                            self.edit_item(SharedString::from(format!("ws-theme-{i}")), format!("Theme ›  {theme_label}"))
+                                .child(swatches(&bundle, self.state.bundle_bg.get(&bundle.id).copied().unwrap_or(0) as usize, &t))
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     v.edit.picker = Some(Some(id_t.clone()));
                                     cx.notify();
@@ -423,7 +423,7 @@ impl LauncherView {
                                     .items_center()
                                     .justify_center()
                                     .text_color(c(t.text()))
-                                    .child("✕")
+                                    .child("×")
                                     .on_click(cx.listener(move |v, _, _w, cx| {
                                         let ws = v.current_ws();
                                         match v.layout.remove_page_needs_confirm(ws, &pid_x) {
@@ -638,11 +638,11 @@ impl LauncherView {
                             .gap_1()
                             .child(div().text_color(c(t.text())).child(b.name.clone()))
                             .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(b.subtitle()))
-                            .child(div().flex().gap_2().items_center().child(swatches(b, &t)).child(tang_ui::tag(&t, b.icons.label().to_string()))),
+                            .child(div().flex().gap_2().items_center().child(swatches(b, self.state.bundle_bg.get(&b.id).copied().unwrap_or(0) as usize, &t)).child(tang_ui::tag(&t, b.icons.label().to_string()))),
                     )
                     .when(b.can_cycle() && on, |d| {
                         // Next background of this bundle (like Omarchy's cycling).
-                        d.child(self.edit_item(SharedString::from(format!("pick-next-{k}")), "↻").on_click(cx.listener(move |v, _, _w, cx| {
+                        d.child(self.edit_item(SharedString::from(format!("pick-next-{k}")), "Next background").on_click(cx.listener(move |v, _, _w, cx| {
                             cx.stop_propagation();
                             if v.active_bundle().id == id2 {
                                 v.theme_next();
@@ -726,8 +726,8 @@ impl LauncherView {
 }
 
 /// 4 swatches (accent, accent2, muted, highlight) of a bundle.
-fn swatches(b: &Bundle, t: &launcher_theme::Theme) -> AnyElement {
-    let Some(th) = b.theme_at(0) else {
+fn swatches(b: &Bundle, bg: usize, t: &launcher_theme::Theme) -> AnyElement {
+    let Some(th) = b.theme_at(bg) else {
         // Wallpaper (auto): colours come from the system wallpaper.
         return div().text_size(tang_ui::rem(11.0)).text_color(c(t.text_dim())).child(if b.backdrop == Backdrop::System { "auto" } else { "" }).into_any_element();
     };

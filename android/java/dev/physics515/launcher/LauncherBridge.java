@@ -147,6 +147,20 @@ public final class LauncherBridge {
         }
     }
 
+    /** Dark status/nav bar icons on a light theme (Phase 5 bundles). */
+    public static void setLightBars(boolean light) {
+        android.app.Activity a = LauncherActivity.live();
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            try {
+                android.view.WindowInsetsController c = a.getWindow().getInsetsController();
+                if (c == null) return;
+                int m = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                c.setSystemBarsAppearance(light ? m : 0, m);
+            } catch (Exception e) { Log.w(TAG, "setLightBars: " + e); }
+        });
+    }
+
     /** Theme picker "Import…" (SAF folder picker). */
     public static boolean themeImportPick() { return ThemeImport.pick(); }
     static void themeImportReady() { nativeThemeChanged(); }
