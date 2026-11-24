@@ -2248,6 +2248,8 @@ impl LauncherView {
                 v.sheet_swipe = None;
             } else if acc > 64.0 {
                 v.sheet_swipe = None;
+                // The rest of this pan must not reach home (shade / drawer).
+                v.sheet_ignore = Some(e.position);
                 v.weather_details = false;
                 v.icon_picker = None;
                 cx.notify();
@@ -6979,6 +6981,9 @@ impl Render for LauncherView {
                             return;
                         }
                         if !v.layout.home.swipe_drawer {
+                            return;
+                        }
+                        if v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some() {
                             return;
                         }
                         let vh: f32 = w.viewport_size().height.into();
