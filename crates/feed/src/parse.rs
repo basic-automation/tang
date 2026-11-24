@@ -7,6 +7,8 @@ pub struct ParseError(String);
 
 pub struct Parsed {
     pub title: String,
+    /// RSS `<ttl>` in seconds.
+    pub ttl_secs: Option<i64>,
     pub items: Vec<Item>,
 }
 
@@ -18,6 +20,7 @@ pub fn parse(feed_url: &str, bytes: &[u8]) -> Result<Parsed, ParseError> {
         .parse(bytes)
         .map_err(|e| ParseError(e.to_string()))?;
     let title = f.title.map(|t| clean(&t.content)).unwrap_or_default();
+    let ttl_secs = f.ttl.map(|m| m as i64 * 60);
     let items = f
         .entries
         .into_iter()
@@ -35,18 +38,23 @@ pub fn parse(feed_url: &str, bytes: &[u8]) -> Result<Parsed, ParseError> {
                 .iter()
                 .flat_map(|m| m.thumbnails.iter().map(|t| t.image.uri.clone()).chain(m.content.iter().filter_map(|c| c.url.as_ref().map(|u| u.to_string()))))
                 .next();
+            let content = e.content.and_then(|c| c.body);
+            let summary = e.summary.map(|s| s.content);
+            let words = content.as_deref().or(summary.as_deref()).map_or(0, |t| clean(t).split_whitespace().count() as u32);
+            let categories = e.categories.iter().map(|c| c.label.clone().unwrap_or_else(|| c.term.clone())).map(|c| clean(&c)).filter(|c| !c.is_empty()).collect();
             Item {
                 feed_url: feed_url.to_string(),
+                categories, content, words,
                 key,
                 title,
                 link,
                 published,
-                summary: e.summary.map(|s| clean(&s.content)),
+                summary: summary.map(|s| clean(&s)),
                 thumbnail,
             }
         })
         .collect();
-    Ok(Parsed { title, items })
+    Ok(Parsed { title, ttl_secs, items })
 }
 
 fn looks_synthetic(id: &str) -> bool {

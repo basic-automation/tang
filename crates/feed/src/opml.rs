@@ -40,7 +40,7 @@ fn sub(e: &BytesStart, groups: &[Option<String>]) -> Option<Subscription> {
     let url = attr(e, b"xmlUrl")?;
     let title = attr(e, b"title").or_else(|| attr(e, b"text")).unwrap_or_else(|| url.clone());
     let tags = groups.iter().flatten().cloned().collect();
-    Some(Subscription { url, title, tags, muted: false })
+    let mut s = Subscription::new(url, title); s.tags = tags; Some(s)
 }
 
 fn attr(e: &BytesStart, name: &[u8]) -> Option<String> {

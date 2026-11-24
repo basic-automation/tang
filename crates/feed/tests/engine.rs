@@ -1,0 +1,71 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use tang_feed::{discover, engine::*, fetch::*, thumbs::ThumbCache, Subscription};
+
+struct Mock(RefCell<HashMap<String, Outcome>>, RefCell<Vec<Request>>);
+impl Transport for Mock {
+    fn get(&self, r: &Request) -> Outcome { self.1.borrow_mut().push(r.clone()); self.0.borrow().get(&r.url).cloned().unwrap_or(Outcome::Failed("dns".into())) }
+}
+const RSS: &str = r#"<rss version="2.0"><channel><title>Ex</title><ttl>60</ttl><item><title>A</title><guid>a</guid><category>Rust</category><description>one two three</description></item></channel></rss>"#;
+
+#[test]
+fn refresh_cycle_persists() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut e = Engine::open(dir.path()).unwrap();
+    e.subscribe(Subscription::new("https://ex.com/f", "")).unwrap();
+    assert!(matches!(e.subscribe(Subscription::new("https://ex.com/f", "")), Err(Error::Duplicate)));
+    assert!(e.subscribe(Subscription::new("http://plain.com/f", "")).is_err());
+    let m = Mock(RefCell::new(HashMap::from([("https://ex.com/f".into(),
+        Outcome::Fresh { body: RSS.into(), etag: Some("E".into()), last_modified: None, retry_after: None })])), RefCell::default());
+    let due = e.due(1000, true).unwrap();
+    let r = e.refresh(&m, &due, 1000).unwrap();
+    assert_eq!((r.new_items, r.offline, r.errors.len()), (1, false, 0));
+    assert_eq!(e.find("https://ex.com/f").unwrap().title, "Ex");
+    assert!(e.due(1000 + 1000, true).unwrap().is_empty(), "ttl 60 min holds it back");
+    drop(e);
+    let e = Engine::open(dir.path()).unwrap();
+    let it = &e.store.all(10).unwrap()[0];
+    assert_eq!((it.item.categories.clone(), it.item.words), (vec!["Rust".to_string()], 3));
+    assert_eq!(e.store.fetch_state("https://ex.com/f").unwrap().etag.as_deref(), Some("E"));
+}
+
+#[test]
+fn offline_and_errors() {
+    let mut e = Engine::in_memory();
+    e.subscribe_all(vec![Subscription::new("https://a.com/f", "A"), Subscription::new("https://b.com/f", "B"), Subscription::new("http://c.com/f", "C")]).unwrap();
+    assert_eq!(e.subs.feeds.len(), 2);
+    let m = Mock(RefCell::default(), RefCell::default());
+    let urls = e.due(0, true).unwrap();
+    let r = e.refresh(&m, &urls, 0).unwrap();
+    assert!(r.offline);
+    assert_eq!(e.status().unwrap()[0].error.as_deref(), Some("dns"));
+    e.edit("https://a.com/f", |s| s.muted = true).unwrap();
+    assert_eq!(e.due(100_000, true).unwrap(), vec!["https://b.com/f".to_string()]);
+}
+
+#[test]
+fn discovery() {
+    let html = r#"<html><head><LINK rel="alternate" type="application/rss+xml" title="Posts" href="/feed.xml">
+      <link href='https://cdn.x/atom' rel='alternate' type='application/atom+xml'/><link rel="stylesheet" href="s.css"></head>"#;
+    let f = discover::links_in_html("https://x.com/blog/post", html);
+    assert_eq!(f.len(), 2);
+    assert_eq!(f[0].url, "https://x.com/feed.xml");
+    assert_eq!(f[0].title.as_deref(), Some("Posts"));
+    assert_eq!(f[1].url, "https://cdn.x/atom");
+    assert_eq!(discover::resolve("https://x.com/a/b?q", "c"), "https://x.com/a/c");
+    assert_eq!(discover::normalise_input(" x.com "), "https://x.com");
+    assert!(discover::common_candidates("https://x.com/").contains(&"https://x.com/feed".to_string()));
+}
+
+#[test]
+fn thumb_cache_caps() {
+    let d = tempfile::tempdir().unwrap();
+    let c = ThumbCache::new(d.path(), 250).unwrap();
+    for i in 0..5 { c.put(&format!("u{i}"), &[0u8; 100]).unwrap(); std::thread::sleep(std::time::Duration::from_millis(15)); }
+    let total: u64 = std::fs::read_dir(d.path()).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum();
+    assert!(total <= 250);
+    assert!(c.get("u4").is_some() && c.get("u0").is_none());
+}
+
+#[test]
+fn ages() { assert_eq!(age_label(7200, 0), "2 h"); assert_eq!(age_label(30, 0), "now"); }

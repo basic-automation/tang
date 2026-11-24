@@ -1,10 +1,49 @@
+use crate::fetch::FetchState;
 use crate::model::Item;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 
 pub struct Store { db: Connection }
 
 pub const DEFAULT_MAX_PER_FEED: usize = 500;
 pub const DEFAULT_MAX_AGE_SECS: i64 = 30 * 86_400;
+
+/// An item with its local state and reading signals.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub item: Item,
+    pub fetched: i64,
+    pub read: bool,
+    pub opened: bool,
+    /// Visible reader seconds accumulated.
+    pub read_secs: f64,
+    /// 0..=1 scroll depth in the reader.
+    pub depth: f64,
+    pub scrolled_past: bool,
+    pub shared: bool,
+    pub less_like: bool,
+    pub user_tags: Vec<String>,
+    pub rejected_tags: Vec<String>,
+}
+
+impl Entry {
+    /// Effective age anchor.
+    pub fn when(&self) -> i64 { self.item.published.unwrap_or(self.fetched) }
+}
+
+const COLS: &str = "feed_url,key,title,link,published,summary,thumbnail,categories,content,words,
+  fetched,read,opened,read_secs,depth,scrolled_past,shared,less_like,user_tags,rejected_tags";
+
+fn split(s: String) -> Vec<String> { s.split('\u{1f}').filter(|x| !x.is_empty()).map(str::to_string).collect() }
+fn join(v: &[String]) -> String { v.join("\u{1f}") }
+
+fn entry(r: &Row) -> rusqlite::Result<Entry> {
+    Ok(Entry {
+        item: Item { feed_url: r.get(0)?, key: r.get(1)?, title: r.get(2)?, link: r.get(3)?, published: r.get(4)?,
+                     summary: r.get(5)?, thumbnail: r.get(6)?, categories: split(r.get(7)?), content: r.get(8)?, words: r.get(9)? },
+        fetched: r.get(10)?, read: r.get(11)?, opened: r.get(12)?, read_secs: r.get(13)?, depth: r.get(14)?,
+        scrolled_past: r.get(15)?, shared: r.get(16)?, less_like: r.get(17)?, user_tags: split(r.get(18)?), rejected_tags: split(r.get(19)?),
+    })
+}
 
 impl Store {
     pub fn open(path: &std::path::Path) -> rusqlite::Result<Self> { Self::init(Connection::open(path)?) }
@@ -12,34 +51,49 @@ impl Store {
 
     fn init(db: Connection) -> rusqlite::Result<Self> {
         db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS items(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS items(
                feed_url TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL,
                link TEXT, published INTEGER, summary TEXT, thumbnail TEXT,
-               fetched INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0,
+               categories TEXT NOT NULL DEFAULT '', content TEXT, words INTEGER NOT NULL DEFAULT 0,
+               fetched INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0, opened INTEGER NOT NULL DEFAULT 0,
+               read_secs REAL NOT NULL DEFAULT 0, depth REAL NOT NULL DEFAULT 0,
+               scrolled_past INTEGER NOT NULL DEFAULT 0, shared INTEGER NOT NULL DEFAULT 0,
+               less_like INTEGER NOT NULL DEFAULT 0,
+               user_tags TEXT NOT NULL DEFAULT '', rejected_tags TEXT NOT NULL DEFAULT '',
                PRIMARY KEY(feed_url, key));
-             CREATE INDEX IF NOT EXISTS items_pub ON items(published DESC);",
+             CREATE INDEX IF NOT EXISTS items_pub ON items(published DESC);
+             CREATE TABLE IF NOT EXISTS fetch_state(feed_url TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);",
         )?;
         Ok(Self { db })
     }
 
-    /// Insert new items; existing keys keep their read state. Returns count inserted.
+    /// Insert new items; existing keys keep their read state and signals. Returns new-item count.
     pub fn upsert(&mut self, items: &[Item], now: i64) -> rusqlite::Result<usize> {
         let tx = self.db.transaction()?;
         let mut n = 0;
         {
+            let mut exists = tx.prepare("SELECT 1 FROM items WHERE feed_url=? AND key=?")?;
             let mut st = tx.prepare(
-                "INSERT INTO items(feed_url,key,title,link,published,summary,thumbnail,fetched)
-                 VALUES(?,?,?,?,?,?,?,?)
-                 ON CONFLICT(feed_url,key) DO UPDATE SET title=excluded.title,
-                   link=excluded.link, summary=excluded.summary, thumbnail=excluded.thumbnail",
+                "INSERT INTO items(feed_url,key,title,link,published,summary,thumbnail,categories,content,words,fetched)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                 ON CONFLICT(feed_url,key) DO UPDATE SET title=excluded.title, link=excluded.link,
+                   summary=excluded.summary, thumbnail=excluded.thumbnail, categories=excluded.categories,
+                   content=excluded.content, words=excluded.words",
             )?;
             for i in items {
-                st.execute(params![i.feed_url, i.key, i.title, i.link, i.published, i.summary, i.thumbnail, now])?;
-                n += 1;
+                if !exists.exists(params![i.feed_url, i.key])? { n += 1 }
+                st.execute(params![i.feed_url, i.key, i.title, i.link, i.published, i.summary, i.thumbnail,
+                                   join(&i.categories), i.content, i.words, now])?;
             }
         }
         tx.commit()?;
         Ok(n)
+    }
+
+    pub fn get(&self, feed_url: &str, key: &str) -> rusqlite::Result<Option<Entry>> {
+        self.db.query_row(&format!("SELECT {COLS} FROM items WHERE feed_url=? AND key=?"), [feed_url, key], entry).optional()
     }
 
     pub fn set_read(&self, feed_url: &str, key: &str, read: bool) -> rusqlite::Result<()> {
@@ -47,21 +101,50 @@ impl Store {
         Ok(())
     }
 
-    /// Newest first (undated items sort by fetch time). (item, read)
-    pub fn latest(&self, limit: usize) -> rusqlite::Result<Vec<(Item, bool)>> {
-        let mut st = self.db.prepare(
-            "SELECT feed_url,key,title,link,published,summary,thumbnail,read FROM items
-             ORDER BY COALESCE(published, fetched) DESC LIMIT ?",
-        )?;
-        let rows = st.query_map([limit as i64], |r| {
-            Ok((Item { feed_url: r.get(0)?, key: r.get(1)?, title: r.get(2)?, link: r.get(3)?,
-                       published: r.get(4)?, summary: r.get(5)?, thumbnail: r.get(6)? }, r.get(7)?))
-        })?;
+    /// Scrolled past in the list (marks read when `mark_read`).
+    pub fn scrolled_past(&self, feed_url: &str, key: &str, mark_read: bool) -> rusqlite::Result<()> {
+        self.db.execute("UPDATE items SET scrolled_past=1, read=MAX(read, ?) WHERE feed_url=? AND key=?", params![mark_read, feed_url, key])?;
+        Ok(())
+    }
+
+    pub fn opened(&self, feed_url: &str, key: &str) -> rusqlite::Result<()> {
+        self.db.execute("UPDATE items SET opened=1, read=1 WHERE feed_url=? AND key=?", [feed_url, key])?;
+        Ok(())
+    }
+
+    /// Add visible reader time and the deepest scroll position reached.
+    pub fn reading(&self, feed_url: &str, key: &str, secs: f64, depth: f64) -> rusqlite::Result<()> {
+        self.db.execute("UPDATE items SET read_secs=read_secs+?, depth=MAX(depth, ?) WHERE feed_url=? AND key=?",
+                        params![secs.max(0.0), depth.clamp(0.0, 1.0), feed_url, key])?;
+        Ok(())
+    }
+
+    pub fn flag(&self, feed_url: &str, key: &str, col: Flag) -> rusqlite::Result<()> {
+        let c = match col { Flag::Shared => "shared", Flag::LessLike => "less_like" };
+        self.db.execute(&format!("UPDATE items SET {c}=1 WHERE feed_url=? AND key=?"), [feed_url, key])?;
+        Ok(())
+    }
+
+    pub fn set_tags(&self, feed_url: &str, key: &str, user: &[String], rejected: &[String]) -> rusqlite::Result<()> {
+        self.db.execute("UPDATE items SET user_tags=?, rejected_tags=? WHERE feed_url=? AND key=?", params![join(user), join(rejected), feed_url, key])?;
+        Ok(())
+    }
+
+    /// Newest first (undated items sort by fetch time).
+    pub fn all(&self, limit: usize) -> rusqlite::Result<Vec<Entry>> {
+        let mut st = self.db.prepare(&format!("SELECT {COLS} FROM items ORDER BY COALESCE(published, fetched) DESC LIMIT ?"))?;
+        let rows = st.query_map([limit as i64], entry)?;
         rows.collect()
     }
 
     pub fn count(&self, feed_url: &str) -> rusqlite::Result<usize> {
         self.db.query_row("SELECT COUNT(*) FROM items WHERE feed_url=?", [feed_url], |r| r.get::<_, i64>(0)).map(|n| n as usize)
+    }
+
+    pub fn remove_feed(&self, feed_url: &str) -> rusqlite::Result<()> {
+        self.db.execute("DELETE FROM items WHERE feed_url=?", [feed_url])?;
+        self.db.execute("DELETE FROM fetch_state WHERE feed_url=?", [feed_url])?;
+        Ok(())
     }
 
     /// Retention: drop items older than `max_age`, then trim each feed to `max_per_feed`,
@@ -77,4 +160,25 @@ impl Store {
         )?;
         Ok(())
     }
+
+    pub fn fetch_state(&self, feed_url: &str) -> rusqlite::Result<FetchState> {
+        let j: Option<String> = self.db.query_row("SELECT json FROM fetch_state WHERE feed_url=?", [feed_url], |r| r.get(0)).optional()?;
+        Ok(j.and_then(|j| toml::from_str(&j).ok()).unwrap_or_default())
+    }
+
+    pub fn put_fetch_state(&self, feed_url: &str, s: &FetchState) -> rusqlite::Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO fetch_state VALUES(?,?)", [feed_url, &toml::to_string(s).unwrap()])?;
+        Ok(())
+    }
+
+    pub fn kv(&self, k: &str) -> rusqlite::Result<Option<String>> {
+        self.db.query_row("SELECT v FROM kv WHERE k=?", [k], |r| r.get(0)).optional()
+    }
+    pub fn set_kv(&self, k: &str, v: &str) -> rusqlite::Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", [k, v])?;
+        Ok(())
+    }
 }
+
+#[derive(Debug, Clone, Copy)]
+pub enum Flag { Shared, LessLike }

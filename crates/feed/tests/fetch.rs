@@ -1,0 +1,33 @@
+use tang_feed::fetch::*;
+
+#[test]
+fn refuses_http() {
+    assert_eq!(check_url("http://x.com/f"), Err(Refused::NotHttps));
+    assert!(check_url("HTTPS://x.com/f").is_ok());
+    assert!(FetchState::default().request("http://x.com").is_err());
+}
+
+#[test]
+fn conditional_get_and_backoff() {
+    let mut s = FetchState::default();
+    assert!(s.due(0, OPEN_REFRESH_AGE_SECS));
+    let body = s.apply(100, Outcome::Fresh { body: b"x".to_vec(), etag: Some("\"e\"".into()), last_modified: Some("Mon".into()), retry_after: None }, None);
+    assert_eq!(body.as_deref(), Some(&b"x"[..]));
+    let r = s.request("https://x.com/f").unwrap();
+    assert_eq!(r.if_none_match.as_deref(), Some("\"e\""));
+    assert_eq!(r.if_modified_since.as_deref(), Some("Mon"));
+    assert!(!s.due(100 + 60, OPEN_REFRESH_AGE_SECS), "fresh within 15 min");
+    assert!(s.due(100 + 901, OPEN_REFRESH_AGE_SECS));
+    // failures back off exponentially, capped at 24 h
+    let mut waits = vec![];
+    for i in 0..12 { let t = 10_000 * (i + 1); s.apply(t, Outcome::Failed("x".into()), None); waits.push(s.not_before - t); }
+    assert_eq!(waits[0], 900); assert_eq!(waits[1], 1800); assert_eq!(*waits.last().unwrap(), MAX_BACKOFF_SECS);
+    assert_eq!(s.last_success, Some(100), "last success kept for the error card");
+    // Retry-After respected when longer
+    let mut s = FetchState::default();
+    s.apply(0, Outcome::Status { code: 429, retry_after: Some(7200) }, None);
+    assert_eq!(s.not_before, 7200);
+    // 304 resets failures, ttl honoured
+    s.apply(8000, Outcome::NotModified, Some(3600));
+    assert_eq!((s.failures, s.not_before), (0, 11600));
+}

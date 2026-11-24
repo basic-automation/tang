@@ -41,11 +41,11 @@ fn store_keeps_read_state_and_prunes_read_first() {
     s.set_read("https://ex.com/feed.xml", "g1", true).unwrap();
     s.upsert(&p.items, now).unwrap();
     assert_eq!(s.count("https://ex.com/feed.xml").unwrap(), 3);
-    assert!(s.latest(10).unwrap().iter().any(|(i, r)| i.key == "g1" && *r));
+    assert!(s.all(10).unwrap().iter().any(|e| e.item.key == "g1" && e.read));
     s.prune(now, 2, i64::MAX / 2).unwrap();
-    let left = s.latest(10).unwrap();
+    let left = s.all(10).unwrap();
     assert_eq!(left.len(), 2);
-    assert!(left.iter().all(|(_, r)| !r), "read item pruned first");
+    assert!(left.iter().all(|e| !e.read), "read item pruned first");
 }
 
 #[test]
@@ -59,6 +59,6 @@ fn opml_round_trip() {
     let out = opml::export(&subs);
     assert_eq!(opml::import(&out).unwrap(), subs);
     assert_eq!(opml::export(&opml::import(&out).unwrap()), out);
-    let t = Subscriptions { feeds: subs.clone() }.to_toml();
+    let t = Subscriptions { feeds: subs.clone(), lists: vec![] }.to_toml();
     assert_eq!(Subscriptions::from_toml(&t).unwrap().feeds, subs);
 }
