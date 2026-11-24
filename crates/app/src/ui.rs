@@ -3090,6 +3090,8 @@ impl LauncherView {
                     .active(|d| d.bg(c(popup::muted(t))))
                     .child(icon)
                     .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(label))
+                    // Shortcut rows: 6-dot handle at the right edge — long-press and drag pins it.
+                    .when(matches!(item, MenuItem::Shortcut(_)), |d| d.child(div().flex_none().px_1().child(drag_dots(c(t.text_dim())))))
                     .on_click(cx.listener(move |v, _, w, cx| {
                         let scale = w.scale_factor();
                         let width: f32 = w.viewport_size().width.into();
