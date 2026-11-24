@@ -25,6 +25,11 @@ pub(super) struct HPan {
 const FLIP: f32 = 0.18;
 
 impl LauncherView {
+    /// No horizontal pan (or its momentum) in progress.
+    pub(super) fn hpan_idle(&self) -> bool {
+        self.hpan.start.is_none() && !self.hpan.ended_h.is_some_and(|t| t.elapsed().as_millis() < 3000)
+    }
+
     pub(super) fn availability(&self) -> Availability {
         // Feed arrives with Phase 7; until then its slots are skipped.
         Availability { feed: self.feed_page_available(), recordings: self.recordings_page_available() }
@@ -84,8 +89,14 @@ impl LauncherView {
         // so a pan is tracked by phase: it starts on Started (or the first
         // event after the last one ended) and lasts until Ended / Cancelled.
         let started = matches!(e.touch_phase, TouchPhase::Started);
-        log::info!("page pan: {:?} dx {dx:.1} dy {dy:.1} start {:?} done {}", e.touch_phase, self.hpan.start.is_some(), self.hpan.done);
-        if !started && self.hpan.start.is_none() && self.hpan.ended_h.is_some_and(|t| t.elapsed().as_millis() < 400) {
+        log::debug!("page pan: {:?} dx {dx:.1} dy {dy:.1} start {:?} done {}", e.touch_phase, self.hpan.start.is_some(), self.hpan.done);
+        // After a decided horizontal pan lifts, its fling momentum keeps
+        // arriving (Moved…, then its own Ended, ~1 s on the 10a): swallow
+        // all of it until that Ended or a new touch (Started). 3 s cap.
+        if !started && self.hpan.start.is_none() && self.hpan.ended_h.is_some_and(|t| t.elapsed().as_millis() < 3000) {
+            if ended {
+                self.hpan.ended_h = None;
+            }
             return true;
         }
         if started || self.hpan.start.is_none() {

@@ -345,6 +345,10 @@ struct LauncherView {
     /// A swipe closed a Phase 6 sheet: home ignores pan events until that
     /// gesture ends (its position is the finger's, so it can't be matched).
     swallow_pan: Option<Instant>,
+    /// Home saw this pan's Started: only such pans may turn pages, open the
+    /// drawer or pull the shade (a pan that began on a sheet / menu keeps
+    /// arriving here after that sheet closes).
+    home_pan_live: bool,
     /// Long-pressed widget's menu (anchor point).
     widget_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Which widget the menu is for: None = wordmark, Some(id) = app widget.
@@ -589,6 +593,7 @@ impl LauncherView {
             icon_picker: None,
             sheet_swipe: None,
             swallow_pan: None,
+            home_pan_live: false,
             widget_menu: None,
             widget_target: None,
             widget_rects: vec![],
@@ -7022,7 +7027,24 @@ impl Render for LauncherView {
                     .flex_col()
                     .child(el)
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
-                        if v.drag.is_some() || v.menu_open() || v.home_menu.is_some() || v.edit_open() {
+                        let overlay = v.drag.is_some() || v.menu_open() || v.home_menu.is_some() || v.edit_open()
+                            || v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some();
+                        match e.touch_phase {
+                            TouchPhase::Started => v.home_pan_live = !overlay,
+                            TouchPhase::Ended | TouchPhase::Cancelled => {
+                                let live = std::mem::replace(&mut v.home_pan_live, false);
+                                if !live {
+                                    return;
+                                }
+                            }
+                            _ => {}
+                        }
+                        // Momentum (no finger) after a live pan still counts;
+                        // a pan that began on a sheet / menu never does.
+                        if !v.home_pan_live && !matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) && v.hpan_idle() && v.sheet_ignore.is_none() && v.sheet.is_none() {
+                            return;
+                        }
+                        if overlay {
                             return;
                         }
                         // At most 800 ms, in case the pan's end lands elsewhere.
@@ -7119,7 +7141,7 @@ impl Render for LauncherView {
                         }
                     }))
             ))
-            .when(!self.special_page_shown() && self.query.is_empty() && (!self.keyboard || self.editing_wordmark), |d| d.children(self.tang_widget_views(cx)))
+            .when(!self.special_page_shown() && self.drawer.pos <= 0.001 && self.drawer.target <= 0.0 && self.sheet.is_none() && self.query.is_empty() && (!self.keyboard || self.editing_wordmark), |d| d.children(self.tang_widget_views(cx)))
             .children(self.home_menu_view(vw, cx))
             .children(self.widget_menu_view(vw, cx))
             .children(self.glance_menu_view(vw, cx))
