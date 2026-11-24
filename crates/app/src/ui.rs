@@ -1019,7 +1019,7 @@ impl LauncherView {
             let ids: Vec<AppId> = ranked.iter().map(|a| a.id.clone()).collect();
             let (cols, rows) = if self.home_dims.0 > 0 { self.home_dims } else { (self.layout.columns.min(lay::DEFAULT_COLUMNS), 4) };
             if self.layout.seed(&ids, cols, rows) {
-                log::info!("layout: seeded dock {} + home {}", self.layout.dock.slots.len(), self.layout.workspaces.first().map_or(0, |w| w.cells.len()));
+                log::info!("layout: seeded dock {} + home {}", self.layout.dock.slots.len(), self.layout.all_cells(self.layout.default_workspace()).count());
                 self.layout_dirty = true;
             }
         }
@@ -1045,7 +1045,7 @@ impl LauncherView {
     fn pinned(&self) -> impl Iterator<Item = &AppId> {
         let ws = self.layout.workspaces.get(self.layout.default_workspace());
         ws.into_iter()
-            .flat_map(|w| w.cells.iter().map(|c| &c.item))
+            .flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter()).map(|c| &c.item))
             .chain(self.layout.dock.slots.iter())
             .filter_map(|i| match i {
                 Item::App(id) => Some(id),
@@ -1312,7 +1312,8 @@ impl LauncherView {
         // Android widgets stack under the wordmark, full grid width.
         let mut top_rows = wm_rows;
         let mut wrects: Vec<(i32, [f32; 4])> = Vec::new();
-        for w in self.layout.widgets.iter().filter(|w| w.at.is_none()) {
+        let page_id = self.layout.grid_page_id(self.layout.default_workspace());
+        for w in self.layout.widgets.iter().filter(|w| w.at.is_none() && w.page == page_id) {
             let r = (w.rows as u32).min(total_rows.saturating_sub(1 + top_rows));
             if r == 0 {
                 continue;
@@ -1323,10 +1324,10 @@ impl LauncherView {
         let stack_h = top_rows as f32 * cell_h;
         let rows = total_rows - top_rows;
         let ws = self.layout.default_workspace();
-        let cells: Vec<Cell> = self.layout.workspaces.get(ws).map(|w| w.cells.clone()).unwrap_or_default();
+        let cells: Vec<Cell> = self.layout.cells(ws).clone();
         self.home_dims = (cols, rows);
         // Pixel-style: the grid fills upward, its last used row right above the dock.
-        let blocked = lay::with_widget_blocks(&cells, &self.layout.widgets, cols, None);
+        let blocked = lay::with_widget_blocks(&cells, &self.layout.page_widgets(ws), cols, None);
         let shift = lay::fill_shift(&blocked, rows);
         let used = rows - shift;
         // Offsets from the home area's top-left; render adds the insets.
@@ -1349,7 +1350,7 @@ impl LauncherView {
         };
         // Placed app widgets: their slot in the grid (data row + fill shift).
         let full_top = self.geo.dock_top - rows as f32 * cell_h;
-        for w in self.layout.widgets.iter().filter(|w| w.at.is_some()) {
+        for w in self.layout.widgets.iter().filter(|w| w.at.is_some() && w.page == page_id) {
             let at = w.at.unwrap();
             let (sw, sh) = w.span(cols);
             let vrow = at.row + shift;
@@ -1370,7 +1371,7 @@ impl LauncherView {
             }) {
                 Ok(fitted) => {
                     log::info!("home: {} pins moved into free cells of {cols}x{rows}", hidden.len());
-                    self.layout.workspaces[ws].cells = fitted;
+                    *self.layout.cells_mut(ws) = fitted;
                     self.layout_dirty = true;
                 }
                 Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow }),
@@ -1717,8 +1718,9 @@ impl LauncherView {
         let ws = self.layout.default_workspace();
         // Rows above the first used row: renumber everything down first.
         let dr = if row < 0 { (-row) as u32 } else { 0 };
-        let mut cells = self.layout.workspaces[ws].cells.clone();
-        let mut widgets = self.layout.widgets.clone();
+        let mut cells = self.layout.cells(ws).clone();
+        let page = self.layout.grid_page_id(ws);
+        let (mut widgets, others): (Vec<_>, Vec<_>) = self.layout.widgets.clone().into_iter().partition(|w| w.page == page);
         for c in cells.iter_mut() {
             c.row += dr;
         }
@@ -1739,8 +1741,8 @@ impl LauncherView {
             x.rows = h as u8;
         }
         lay::normalize_top_all(&mut cells, &mut widgets);
-        self.layout.workspaces[ws].cells = cells;
-        self.layout.widgets = widgets;
+        *self.layout.cells_mut(ws) = cells;
+        self.layout.widgets = widgets.into_iter().chain(others).collect();
         self.layout_dirty = true;
         self.buzz(actions::Haptic::Confirm);
     }
@@ -1843,9 +1845,10 @@ impl LauncherView {
         let (cols, grid_rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
         let span = if span == 0 { cols.min(4) as u8 } else { span };
         let ws = self.layout.default_workspace();
-        let occ = lay::with_widget_blocks(&self.layout.workspaces[ws].cells, &self.layout.widgets, cols, None);
+        let occ = lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), cols, None);
         let at = lay::find_span(&occ, cols, grid_rows, span as u32, rows as u32);
-        self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows, at, cols: if at.is_some() { span } else { 0 } });
+        let page = self.layout.grid_page_id(ws);
+        self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows, at, cols: if at.is_some() { span } else { 0 }, page });
         self.layout_dirty = true;
     }
 
@@ -1877,9 +1880,9 @@ impl LauncherView {
             }
             let item = Item::Shortcut(lay::PinnedShortcut { app, id: r.key.clone(), label: r.label.clone() });
             let ws = self.layout.default_workspace();
-            match lay::first_free(&lay::with_widget_blocks(&self.layout.workspaces[ws].cells, &self.layout.widgets, cols, None), cols, rows) {
+            match lay::first_free(&lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), cols, None), cols, rows) {
                 Some(p) => {
-                    self.layout.workspaces[ws].cells.push(lay::Cell { row: p.row, col: p.col, item });
+                    self.layout.cells_mut(ws).push(lay::Cell { row: p.row, col: p.col, item });
                     self.buzz(actions::Haptic::Confirm);
                     self.save_layout(cx);
                 }
@@ -2214,7 +2217,7 @@ impl LauncherView {
             match k {
                 DropTarget::Remove => {
                     match &d.from {
-                        lay::Source::Home(pos) => self.layout.workspaces[ws].cells.retain(|c| c.pos() != *pos),
+                        lay::Source::Home(pos) => self.layout.cells_mut(ws).retain(|c| c.pos() != *pos),
                         lay::Source::Dock(i) if *i < self.layout.dock.slots.len() => {
                             self.layout.dock.slots.remove(*i);
                         }
@@ -2244,7 +2247,7 @@ impl LauncherView {
         // From search: an app already on home moves rather than duplicates.
         if from == lay::Source::External {
             let ws = self.layout.default_workspace();
-            if let Some(c) = self.layout.workspaces[ws].cells.iter().find(|c| c.item == d.item) {
+            if let Some(c) = self.layout.cells(ws).iter().find(|c| c.item == d.item) {
                 from = lay::Source::Home(c.pos());
             } else if let Some(i) = self.layout.dock.slots.iter().position(|s| *s == d.item) {
                 from = lay::Source::Dock(i);
@@ -2255,7 +2258,7 @@ impl LauncherView {
         if to == lay::Target::Outside && matches!(d.item, Item::Shortcut(_)) {
             // Shortcuts have no menu: dropping one off the grid removes it.
             if let lay::Source::Home(pos) = &from {
-                self.layout.workspaces[ws].cells.retain(|c| c.pos() != *pos);
+                self.layout.cells_mut(ws).retain(|c| c.pos() != *pos);
             } else if let lay::Source::Dock(i) = &from {
                 if *i < self.layout.dock.slots.len() {
                     self.layout.dock.slots.remove(*i);
@@ -2267,7 +2270,7 @@ impl LauncherView {
                 return;
             }
         }
-        let mut cells = std::mem::take(&mut self.layout.workspaces[ws].cells);
+        let mut cells = std::mem::take(self.layout.cells_mut(ws));
         let (mut from, mut to) = (from, to);
         if let lay::Target::Home(vp) = to {
             // Visual row → data row. Above the first used row: renumber
@@ -2278,7 +2281,8 @@ impl LauncherView {
                 for c in cells.iter_mut() {
                     c.row += dr;
                 }
-                for w in self.layout.widgets.iter_mut() {
+                let page = self.layout.grid_page_id(ws);
+                for w in self.layout.widgets.iter_mut().filter(|w| w.page == page) {
                     if let Some(p) = &mut w.at {
                         p.row += dr;
                     }
@@ -2291,11 +2295,14 @@ impl LauncherView {
                 to = lay::Target::Home(lay::Pos { row: vp.row - shift, col: vp.col });
             }
         }
-        let mut cells = lay::with_widget_blocks(&cells, &self.layout.widgets, cols, None);
+        let mut cells = lay::with_widget_blocks(&cells, &self.layout.page_widgets(ws), cols, None);
         let fb = lay::drop_item(&mut cells, &mut self.layout.dock, cols, rows, d.item.clone(), from, to.clone());
         lay::strip_widget_blocks(&mut cells);
-        lay::normalize_top_all(&mut cells, &mut self.layout.widgets);
-        self.layout.workspaces[ws].cells = cells;
+        let page = self.layout.grid_page_id(ws);
+        let (mut mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.layout.widgets).into_iter().partition(|w| w.page == page);
+        lay::normalize_top_all(&mut cells, &mut mine);
+        self.layout.widgets = mine.into_iter().chain(others).collect();
+        *self.layout.cells_mut(ws) = cells;
         log::info!("drop {:?} -> {to:?}: {fb:?}", d.item);
         let dropped = match &d.item { Item::App(a) => Some(a.clone()), _ => None };
         match fb {
@@ -2326,20 +2333,20 @@ impl LauncherView {
     fn set_columns(&mut self, cols: u32, cx: &mut Context<Self>) {
         let ws = self.layout.default_workspace();
         let rows = self.geo.rows.max(1);
-        let placed = self.layout.widgets.iter().any(|w| w.at.is_some());
+        let placed = self.layout.page_widgets(ws).iter().any(|w| w.at.is_some());
         // With placed widgets, pins that still fit stay put and the rest take
         // free cells around the widgets; otherwise reflow in reading order.
         let res = if placed {
-            lay::fit_into(&lay::with_widget_blocks(&self.layout.workspaces[ws].cells, &self.layout.widgets, cols, None), cols, rows).map(|mut v| {
+            lay::fit_into(&lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), cols, None), cols, rows).map(|mut v| {
                 lay::strip_widget_blocks(&mut v);
                 v
             })
         } else {
-            lay::reflow(&self.layout.workspaces[ws].cells, cols, rows)
+            lay::reflow(self.layout.cells(ws), cols, rows)
         };
         match res {
             Ok(cells) => {
-                self.layout.workspaces[ws].cells = cells;
+                *self.layout.cells_mut(ws) = cells;
                 self.layout.columns = cols;
                 self.save_layout(cx);
             }
@@ -2351,12 +2358,12 @@ impl LauncherView {
         let ws = self.layout.default_workspace();
         let (cols, hrows) = (self.geo.cols.max(1), self.geo.rows.max(1));
         let mut dock = self.layout.dock.clone();
-        let mut cells = lay::with_widget_blocks(&self.layout.workspaces[ws].cells, &self.layout.widgets, cols, None);
+        let mut cells = lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), cols, None);
         match lay::set_dock_density(&mut dock, &mut cells, cols, hrows, icons, rows) {
             Ok(()) => {
                 lay::strip_widget_blocks(&mut cells);
                 self.layout.dock = dock;
-                self.layout.workspaces[ws].cells = cells;
+                *self.layout.cells_mut(ws) = cells;
                 self.save_layout(cx);
             }
             Err(lay::DensityError::HomeFull) => actions::toast("Home is full: make room before shrinking the dock"),
@@ -2614,7 +2621,7 @@ impl LauncherView {
         };
         let rows = self.home_dims.1.max(1);
         let ws = self.layout.default_workspace();
-        let n = self.layout.workspaces.get(ws).map_or(0, |w| w.cells.len()) as u32;
+        let n = self.layout.cells(ws).len() as u32;
         // Fixed frame: sliding must not change the preview's size (the
         // settings list below would reflow under the finger).
         let (w, h, pad) = (160.0, 224.0, 8.0);
@@ -2823,7 +2830,7 @@ impl LauncherView {
                                         .on_click(cx.listener(|v, _, _w, cx| {
                                             if let Some(p) = v.pending_cols.take() {
                                                 let ws = v.layout.default_workspace();
-                                                v.layout.workspaces[ws].cells = p.overflow.kept;
+                                                *v.layout.cells_mut(ws) = p.overflow.kept;
                                                 v.layout.columns = p.cols;
                                                 v.save_layout(cx);
                                             }
@@ -3475,7 +3482,7 @@ impl LauncherView {
             _ if self.bar_target_at(d.pos, g.x0 * 2.0 + g.cell_w * g.cols as f32).is_some() => None,
             lay::Target::Home(p) => {
                 let ws = self.layout.default_workspace();
-                let mut cells = lay::with_widget_blocks(&self.layout.workspaces[ws].cells, &self.layout.widgets, g.cols, None);
+                let mut cells = lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), g.cols, None);
                 if let lay::Source::Home(from) = &d.from {
                     cells.retain(|c| c.pos() != *from);
                 }

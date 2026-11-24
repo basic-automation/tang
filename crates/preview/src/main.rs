@@ -221,10 +221,10 @@ impl Preview {
                 let cur = lay::clamp_columns(self.layout.columns, w);
                 let want = if k.key == "up" { cur + 1 } else { cur.saturating_sub(1) };
                 let cols = lay::clamp_columns(want, w);
-                let ws = &mut self.layout.workspaces[0];
-                match lay::reflow(&ws.cells, cols, 64) {
-                    Ok(cells) => ws.cells = cells,
-                    Err(o) => ws.cells = o.kept,
+                let cells = self.layout.cells_mut(0);
+                match lay::reflow(cells, cols, 64) {
+                    Ok(v) => *cells = v,
+                    Err(o) => *cells = o.kept,
                 }
                 self.layout.columns = cols;
                 self.status = format!("columns {cols} (fit {})", lay::fit_columns(w));
@@ -240,8 +240,9 @@ impl Preview {
                     _ => rows = rows.saturating_sub(1).max(1),
                 }
                 let cols = lay::clamp_columns(self.layout.columns, w);
-                let (mut dock, ws) = (self.layout.dock.clone(), &mut self.layout.workspaces[0]);
-                self.status = match lay::set_dock_density(&mut dock, &mut ws.cells, cols, 64, ipr, rows) {
+                let mut dock = self.layout.dock.clone();
+                let cells = self.layout.cells_mut(0);
+                self.status = match lay::set_dock_density(&mut dock, cells, cols, 64, ipr, rows) {
                     Ok(()) => format!("dock {ipr} × {rows}"),
                     Err(e) => format!("refused: {e:?}"),
                 };
@@ -349,7 +350,7 @@ impl Preview {
         let dock_icon = lay::dock_icon(slot_w);
         let dock_h = dock.rows as f32 * (dock_icon + 8.) + 16. + 8.; // as the app: rows + 16 above + 8 below
         let rows = lay::home_rows(WORDMARK_H * tang_ui::font_scale().min(((vw - 48.) / 190.).max(1.)), avail - dock_h, cell_h);
-        let cells: &[Cell] = &self.layout.workspaces[0].cells;
+        let cells: &[Cell] = self.layout.cells(0);
         let mut grid = div().flex().flex_col().px_3();
         for r in 0..rows {
             let mut row = div().h(px(cell_h)).flex().items_start();
