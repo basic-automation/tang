@@ -2514,10 +2514,10 @@ impl LauncherView {
         // letter tiles for the others.
         let home_ids: Vec<AppId> = self
             .layout
-            .workspaces
-            .get(self.layout.default_workspace())
-            .map(|w| w.cells.iter().filter_map(|c| if let Item::App(id) = &c.item { Some(id.clone()) } else { None }).take(3).collect())
-            .unwrap_or_default();
+            .all_cells(self.layout.default_workspace())
+            .filter_map(|c| if let Item::App(id) = &c.item { Some(id.clone()) } else { None })
+            .take(3)
+            .collect();
         let preview = |selected: bool| {
             div().flex().gap_2().children(home_ids.iter().map(|id| {
                 let label = self.by_id.get(id).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
