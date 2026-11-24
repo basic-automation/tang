@@ -1,0 +1,41 @@
+package dev.physics515.launcher;
+
+import android.content.Context;
+import android.os.PowerManager;
+
+import java.io.File;
+import java.io.FileWriter;
+
+/**
+ * Phase 6 exit-test log: one CSV line per glance / weather event,
+ * "unix_ms,screen_on,event". Lets a normal day of use show whether Tang ever
+ * does glance or weather work with the screen off (scripts/glance-battery.sh
+ * pulls it with dumpsys batterystats). Capped at 256 KB (oldest half dropped).
+ */
+final class GlanceLog {
+    private static final long CAP = 256 * 1024;
+
+    private GlanceLog() {}
+
+    static synchronized void log(Context c, String event) {
+        if (c == null) return;
+        try {
+            PowerManager pm = c.getSystemService(PowerManager.class);
+            boolean on = pm != null && pm.isInteractive();
+            File f = new File(c.getFilesDir(), "glance-log.csv");
+            if (f.length() > CAP) trim(f);
+            try (FileWriter w = new FileWriter(f, true)) {
+                w.write(System.currentTimeMillis() + "," + (on ? 1 : 0) + "," + event.replace(',', ';') + "\n");
+            }
+        } catch (Exception ignored) {
+            // Logging must never break the glance.
+        }
+    }
+
+    private static void trim(File f) throws Exception {
+        byte[] all = java.nio.file.Files.readAllBytes(f.toPath());
+        int from = all.length / 2;
+        while (from < all.length && all[from] != '\n') from++;
+        java.nio.file.Files.write(f.toPath(), java.util.Arrays.copyOfRange(all, Math.min(from + 1, all.length), all.length));
+    }
+}

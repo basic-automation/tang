@@ -329,6 +329,9 @@ struct LauncherView {
     icon_picker: Option<IconPicker>,
     /// Start y of a pointer press on a Phase 6 bottom sheet (swipe down closes).
     sheet_swipe: Option<f32>,
+    /// A swipe closed a Phase 6 sheet: home ignores pan events until that
+    /// gesture ends (its position is the finger's, so it can't be matched).
+    swallow_pan: Option<Instant>,
     /// Long-pressed widget's menu (anchor point).
     widget_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Which widget the menu is for: None = wordmark, Some(id) = app widget.
@@ -554,6 +557,7 @@ impl LauncherView {
             pack_covers: Default::default(),
             icon_picker: None,
             sheet_swipe: None,
+            swallow_pan: None,
             widget_menu: None,
             widget_target: None,
             widget_rects: vec![],
@@ -2196,6 +2200,8 @@ impl LauncherView {
                 v.sheet_swipe = None;
             } else if acc > 64.0 {
                 v.sheet_swipe = None;
+                // The rest of this pan must not reach home (shade / drawer).
+                v.swallow_pan = Some(Instant::now());
                 v.weather_details = false;
                 v.icon_picker = None;
                 cx.notify();
@@ -6658,6 +6664,18 @@ impl Render for LauncherView {
                     .child(el)
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
                         if v.drag.is_some() || v.menu_open() || !v.layout.home.swipe_drawer || v.home_menu.is_some() {
+                            return;
+                        }
+                        // At most 800 ms, in case the pan's end lands elsewhere.
+                        if let Some(at) = v.swallow_pan {
+                            if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) || at.elapsed() > Duration::from_millis(800) {
+                                v.swallow_pan = None;
+                            }
+                            if v.swallow_pan.is_some() || matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                                return;
+                            }
+                        }
+                        if v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some() {
                             return;
                         }
                         let vh: f32 = w.viewport_size().height.into();
