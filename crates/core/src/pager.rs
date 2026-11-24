@@ -1,19 +1,60 @@
-//! Horizontal home pager: `[Feed] | Workspace(current) | [Recordings]`.
-//!
-//! Workspaces never swipe between each other (roadmap Phase 5): they switch
-//! only via the workspace bar / `>ws` / HOME. A right swipe from any
-//! workspace reaches the −1 Feed (Phase 7); Recordings sits only past the
-//! LAST workspace in bar order (left swipe from it). Coming back lands on the
-//! workspace you left.
+//! Home pager, Pixel-style: each workspace is a PAGE SET, an ordered list of
+//! pages swiped horizontally. Pages are icon grids or special pre-made pages
+//! (Feed, Recordings) that can sit in any slot, any number of times.
+//! Workspaces switch only via the workspace bar / `>ws` / HOME; swipes move
+//! between pages of the current workspace.
 
-/// One horizontal page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Page {
+/// Page kind as stored in `layout.toml` (`kind = "grid" | "feed" | "recordings"`).
+/// Unknown kinds from newer Tang versions are kept and skipped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageKind {
+    Grid,
     Feed,
-    /// Index into `Layout::workspaces`.
-    Workspace(usize),
     Recordings,
+    Unknown(String),
 }
+
+impl PageKind {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "grid" => Self::Grid,
+            "feed" => Self::Feed,
+            "recordings" => Self::Recordings,
+            o => Self::Unknown(o.into()),
+        }
+    }
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Grid => "grid",
+            Self::Feed => "feed",
+            Self::Recordings => "recordings",
+            Self::Unknown(s) => s,
+        }
+    }
+}
+
+/// Which special pages can be shown on this device right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Availability {
+    pub feed: bool,
+    /// App's `recordings_page_available()` (Phase 3): GrapheneOS, or readable
+    /// call recordings found.
+    pub recordings: bool,
+}
+
+impl Availability {
+    pub fn shows(&self, k: &PageKind) -> bool {
+        match k {
+            PageKind::Grid => true,
+            PageKind::Feed => self.feed,
+            PageKind::Recordings => self.recordings,
+            PageKind::Unknown(_) => false,
+        }
+    }
+}
+
+/// Pages of a new workspace (user decision): Feed | Grid, landing on the grid.
+pub const NEW_WORKSPACE_PAGES: [PageKind; 2] = [PageKind::Feed, PageKind::Grid];
 
 /// Horizontal swipe direction (finger movement).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,98 +64,99 @@ pub enum Swipe {
     Left,
 }
 
-/// How a page change is animated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transition {
-    /// Drag-follow pager motion between a workspace and a side page.
+    /// Drag-follow pager motion to a neighbouring page.
     Pager,
     /// Bar-chip slide between workspaces (~250 ms); +1 = incoming from the right.
     WorkspaceSlide(i32),
     None,
 }
 
+/// Pager state: current workspace and page id within it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pager {
-    pub page: Page,
-    /// Workspace shown when returning from a side page.
     pub workspace: usize,
-    pub feed_enabled: bool,
-    /// Set from the app's `recordings_page_available()` (Phase 3): on for
-    /// GrapheneOS, else only once readable call recordings are found.
-    pub recordings_enabled: bool,
-    /// Index of the last workspace in bar order (`Layout::workspace_order`);
-    /// keep it current after add / reorder / delete.
-    pub last_ws: usize,
+    /// Page id in the current workspace.
+    pub page: String,
+}
+
+/// Visible pages (ids) of a page list, in order, after availability gating.
+/// Hidden pages keep their slot in config; they're just skipped.
+pub fn visible(pages: &[(String, PageKind)], av: Availability) -> Vec<&str> {
+    pages.iter().filter(|(_, k)| av.shows(k)).map(|(id, _)| id.as_str()).collect()
+}
+
+/// The page HOME lands on: `home_page` if it is visible, else the first
+/// grid, else the first visible page.
+pub fn landing(pages: &[(String, PageKind)], home_page: usize, av: Availability) -> Option<&str> {
+    pages
+        .get(home_page)
+        .filter(|(_, k)| av.shows(k))
+        .or_else(|| pages.iter().find(|(_, k)| *k == PageKind::Grid))
+        .or_else(|| pages.iter().find(|(_, k)| av.shows(k)))
+        .map(|(id, _)| id.as_str())
 }
 
 impl Pager {
-    pub fn new(default_ws: usize) -> Self {
-        Pager { page: Page::Workspace(default_ws), workspace: default_ws, feed_enabled: false, recordings_enabled: false, last_ws: default_ws }
+    pub fn new(workspace: usize, page: impl Into<String>) -> Self {
+        Pager { workspace, page: page.into() }
     }
 
-    /// Pages in visual order left → right around the current workspace.
-    pub fn strip(&self) -> Vec<Page> {
-        let mut v = vec![];
-        if self.feed_enabled {
-            v.push(Page::Feed);
-        }
-        v.push(Page::Workspace(self.workspace));
-        if self.recordings_enabled && self.workspace == self.last_ws {
-            v.push(Page::Recordings);
-        }
-        v
-    }
-
-    /// Target of a completed swipe, if any (`None` = rubber-band).
-    pub fn swipe_target(&self, s: Swipe) -> Option<Page> {
-        let strip = self.strip();
-        let i = strip.iter().position(|p| *p == self.page)?;
+    /// Target page of a completed swipe in the current workspace
+    /// (`None` = rubber-band at either end).
+    pub fn swipe_target<'a>(&self, pages: &'a [(String, PageKind)], av: Availability, s: Swipe) -> Option<&'a str> {
+        let vis = visible(pages, av);
+        let i = vis.iter().position(|p| *p == self.page)?;
         match s {
-            Swipe::Right => i.checked_sub(1).map(|j| strip[j]),
-            Swipe::Left => strip.get(i + 1).copied(),
+            Swipe::Right => i.checked_sub(1).map(|j| vis[j]),
+            Swipe::Left => vis.get(i + 1).copied(),
         }
     }
 
-    pub fn swipe(&mut self, s: Swipe) -> Transition {
-        match self.swipe_target(s) {
+    pub fn swipe(&mut self, pages: &[(String, PageKind)], av: Availability, s: Swipe) -> Transition {
+        match self.swipe_target(pages, av, s) {
             Some(p) => {
-                self.page = p;
+                self.page = p.to_string();
                 Transition::Pager
             }
             None => Transition::None,
         }
     }
 
-    /// Workspace bar tap / `>ws`. `dir` from `Layout::slide_dir`. From a side
-    /// page this jumps back with the pager motion.
-    pub fn switch_workspace(&mut self, i: usize, dir: i32) -> Transition {
-        let from_side = !matches!(self.page, Page::Workspace(_));
-        let same = self.workspace == i;
-        self.workspace = i;
-        self.page = Page::Workspace(i);
-        match (from_side, same) {
-            (true, _) => Transition::Pager,
-            (false, true) => Transition::None,
-            (false, false) => Transition::WorkspaceSlide(dir),
+    /// Bar tap / `>ws` / HOME: go to workspace `ws`, landing on its home page.
+    /// `dir` from `Layout::slide_dir`. Same workspace → back to its home page
+    /// with the pager motion (Pixel's HOME on another page).
+    pub fn switch_workspace(&mut self, ws: usize, pages: &[(String, PageKind)], home_page: usize, av: Availability, dir: i32) -> Transition {
+        let Some(land) = landing(pages, home_page, av) else { return Transition::None };
+        let same_ws = ws == self.workspace;
+        let same_page = self.page == land;
+        self.workspace = ws;
+        self.page = land.to_string();
+        match (same_ws, same_page) {
+            (true, true) => Transition::None,
+            (true, false) => Transition::Pager,
+            (false, _) => Transition::WorkspaceSlide(dir),
         }
     }
 
-    /// HOME: back to the default workspace from anywhere.
-    pub fn home(&mut self, default_ws: usize, dir: i32) -> Transition {
-        self.switch_workspace(default_ws, dir)
+    /// Page list or availability changed: stay on the page if still visible,
+    /// else go to the nearest visible page before it, else the landing page.
+    pub fn clamp(&mut self, pages: &[(String, PageKind)], home_page: usize, av: Availability) {
+        let vis = visible(pages, av);
+        if vis.contains(&self.page.as_str()) {
+            return;
+        }
+        let before = pages.iter().position(|(id, _)| *id == self.page).and_then(|i| pages[..i].iter().rev().find(|(_, k)| av.shows(k)));
+        if let Some(id) = before.map(|(id, _)| id.as_str()).or_else(|| landing(pages, home_page, av)) {
+            self.page = id.to_string();
+        }
     }
 
-    /// Workspace list changed (delete): keep a valid index.
-    pub fn clamp(&mut self, n_workspaces: usize, default_ws: usize) {
-        if self.workspace >= n_workspaces {
-            self.workspace = default_ws;
-            if matches!(self.page, Page::Workspace(_)) {
-                self.page = Page::Workspace(default_ws);
-            }
-        }
-        if (self.page == Page::Feed && !self.feed_enabled) || (self.page == Page::Recordings && !(self.recordings_enabled && self.workspace == self.last_ws)) {
-            self.page = Page::Workspace(self.workspace);
-        }
+    /// Indicator: (index of current page, number of visible pages).
+    pub fn dots(&self, pages: &[(String, PageKind)], av: Availability) -> (usize, usize) {
+        let vis = visible(pages, av);
+        (vis.iter().position(|p| *p == self.page).unwrap_or(0), vis.len())
     }
 }
 
@@ -122,65 +164,81 @@ impl Pager {
 mod tests {
     use super::*;
 
-    fn full() -> Pager {
-        Pager { feed_enabled: true, recordings_enabled: true, last_ws: 2, ..Pager::new(0) }
+    const ALL: Availability = Availability { feed: true, recordings: true };
+
+    fn set(kinds: &[&str]) -> Vec<(String, PageKind)> {
+        kinds.iter().enumerate().map(|(i, k)| (format!("{k}-{i}"), PageKind::parse(k))).collect()
     }
 
     #[test]
-    fn side_pages_from_any_workspace() {
-        let mut p = full();
-        p.switch_workspace(2, 1);
-        assert_eq!(p.strip(), [Page::Feed, Page::Workspace(2), Page::Recordings]);
-        assert_eq!(p.swipe(Swipe::Left), Transition::Pager);
-        assert_eq!(p.page, Page::Recordings);
-        assert_eq!(p.swipe(Swipe::Left), Transition::None);
-        p.swipe(Swipe::Right);
-        assert_eq!(p.page, Page::Workspace(2));
-        p.swipe(Swipe::Right);
-        assert_eq!(p.page, Page::Feed);
+    fn swipe_within_workspace() {
+        let pages = set(&["feed", "grid", "grid", "recordings"]);
+        let mut p = Pager::new(0, "grid-1");
+        assert_eq!(p.swipe(&pages, ALL, Swipe::Left), Transition::Pager);
+        assert_eq!(p.page, "grid-2");
+        p.swipe(&pages, ALL, Swipe::Left);
+        assert_eq!(p.page, "recordings-3");
+        assert_eq!(p.swipe(&pages, ALL, Swipe::Left), Transition::None);
+        assert_eq!(p.dots(&pages, ALL), (3, 4));
     }
 
     #[test]
-    fn recordings_only_past_last_workspace() {
-        let mut p = full();
-        assert_eq!(p.strip(), [Page::Feed, Page::Workspace(0)]);
-        assert_eq!(p.swipe(Swipe::Left), Transition::None);
-        p.switch_workspace(2, 1);
-        assert_eq!(p.swipe(Swipe::Left), Transition::Pager);
-        assert_eq!(p.page, Page::Recordings);
-        // Reorder makes another workspace last: Recordings no longer valid here.
-        p.last_ws = 1;
-        p.clamp(3, 0);
-        assert_eq!(p.page, Page::Workspace(2));
+    fn special_pages_anywhere_and_repeated() {
+        let pages = set(&["grid", "feed", "grid", "feed", "recordings", "recordings"]);
+        let mut p = Pager::new(0, "grid-0");
+        for want in ["feed-1", "grid-2", "feed-3", "recordings-4", "recordings-5"] {
+            p.swipe(&pages, ALL, Swipe::Left);
+            assert_eq!(p.page, want);
+        }
     }
 
     #[test]
-    fn swipes_never_change_workspace() {
-        let mut p = Pager::new(1);
-        assert_eq!(p.swipe(Swipe::Left), Transition::None);
-        assert_eq!(p.swipe(Swipe::Right), Transition::None);
-        assert_eq!(p.page, Page::Workspace(1));
+    fn unavailable_pages_are_skipped_not_removed() {
+        let pages = set(&["recordings", "grid", "future-thing", "feed"]);
+        let av = Availability { feed: true, recordings: false };
+        assert_eq!(visible(&pages, av), ["grid-1", "feed-3"]);
+        let mut p = Pager::new(0, "grid-1");
+        assert_eq!(p.swipe(&pages, av, Swipe::Right), Transition::None);
+        p.swipe(&pages, av, Swipe::Left);
+        assert_eq!(p.page, "feed-3");
+        assert_eq!(pages.len(), 4);
     }
 
     #[test]
-    fn bar_switch_animations() {
-        let mut p = full();
-        assert_eq!(p.switch_workspace(0, 0), Transition::None);
-        assert_eq!(p.switch_workspace(1, 1), Transition::WorkspaceSlide(1));
-        p.swipe(Swipe::Right);
-        assert_eq!(p.page, Page::Feed);
-        assert_eq!(p.home(0, -1), Transition::Pager);
-        assert_eq!(p.page, Page::Workspace(0));
+    fn workspace_switch_lands_on_home_page() {
+        let a = set(&["feed", "grid"]);
+        let mut p = Pager::new(0, "feed-0");
+        assert_eq!(p.switch_workspace(0, &a, 1, ALL, 0), Transition::Pager);
+        assert_eq!(p.page, "grid-1");
+        assert_eq!(p.switch_workspace(0, &a, 1, ALL, 0), Transition::None);
+        let b = set(&["grid", "recordings"]);
+        assert_eq!(p.switch_workspace(1, &b, 0, ALL, 1), Transition::WorkspaceSlide(1));
+        assert_eq!((p.workspace, p.page.as_str()), (1, "grid-0"));
     }
 
     #[test]
-    fn clamp_after_delete_and_disable() {
-        let mut p = full();
-        p.switch_workspace(2, 1);
-        p.swipe(Swipe::Left);
-        p.recordings_enabled = false;
-        p.clamp(2, 0);
-        assert_eq!(p.page, Page::Workspace(0));
-        assert_eq!(p.workspace, 0);
+    fn landing_falls_back_when_home_page_hidden() {
+        let pages = set(&["recordings", "grid"]);
+        let av = Availability { feed: true, recordings: false };
+        assert_eq!(landing(&pages, 0, av), Some("grid-1"));
+    }
+
+    #[test]
+    fn clamp_moves_to_previous_visible() {
+        let pages = set(&["grid", "feed", "recordings"]);
+        let mut p = Pager::new(0, "recordings-2");
+        p.clamp(&pages, 0, Availability { feed: true, recordings: false });
+        assert_eq!(p.page, "feed-1");
+        let fewer = set(&["grid"]);
+        p.clamp(&fewer, 0, ALL);
+        assert_eq!(p.page, "grid-0");
+    }
+
+    #[test]
+    fn kind_round_trips() {
+        for k in ["grid", "feed", "recordings", "widgets"] {
+            assert_eq!(PageKind::parse(k).as_str(), k);
+        }
+        assert_eq!(NEW_WORKSPACE_PAGES, [PageKind::Feed, PageKind::Grid]);
     }
 }
