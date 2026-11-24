@@ -18,6 +18,8 @@ pub mod events;
 #[cfg(target_os = "android")]
 pub mod icons;
 #[cfg(target_os = "android")]
+pub mod recordings;
+#[cfg(target_os = "android")]
 pub mod refs;
 #[cfg(target_os = "android")]
 pub mod theme;

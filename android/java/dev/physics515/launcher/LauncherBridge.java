@@ -71,6 +71,7 @@ public final class LauncherBridge {
         la = ctx.getSystemService(LauncherApps.class);
         um = ctx.getSystemService(UserManager.class);
         pm = ctx.getPackageManager();
+        Recordings.attach(ctx);
         HandlerThread t = new HandlerThread("launcher-bridge");
         t.start();
         handler = new Handler(t.getLooper());
@@ -1015,6 +1016,29 @@ public final class LauncherBridge {
 
     /** Ask to become the default home (RoleManager on 29+, else Home settings). */
     public static void requestDefaultHome() { LauncherActivity.requestDefaultHome(); }
+
+    // ── call recordings (see Recordings) ─────────────────────────────────────
+
+    public static int recAccess() { return Recordings.access(); }
+    public static boolean recPickFolder() { return Recordings.pickFolder(); }
+    public static void recReleaseFolder() { Recordings.releaseFolder(); }
+    public static boolean recRequestPermission(int which) { return Recordings.requestPermission(which); }
+    public static String recList(boolean contacts, boolean direction) { return Recordings.list(contacts, direction); }
+    public static boolean recPlay(String uri, int posMs) { return Recordings.play(uri, posMs); }
+    public static void recPause() { Recordings.pause(); }
+    public static void recResume() { Recordings.resume(); }
+    public static void recSeek(int ms) { Recordings.seek(ms); }
+    public static void recSpeed(float s) { Recordings.speed(s); }
+    public static void recStop() { Recordings.stop(); }
+    public static long[] recPosition() { return Recordings.position(); }
+    public static byte[] recWaveform(String uri, String name, long size, int buckets) { return Recordings.waveform(uri, name, size, buckets); }
+    /** `uris` joined by U+001F. */
+    public static boolean recShare(String uris, String mime) { return Recordings.share(uris.split(Recordings.SEP), mime); }
+    public static boolean recOpen(String uri, String mime) { return Recordings.open(uri, mime); }
+    /** `uris` joined by U+001F. */
+    public static boolean recTrash(String uris, boolean permanent) { return Recordings.trash(uris.split(Recordings.SEP), permanent); }
+    public static boolean recHasPhoneSettings() { return Recordings.hasPhoneSettings(); }
+    public static boolean recOpenPhoneSettings() { return Recordings.openPhoneSettings(); }
 
     public static String filesDir() { return ctx.getFilesDir().getAbsolutePath(); }
     public static String cacheDir() { return ctx.getCacheDir().getAbsolutePath(); }

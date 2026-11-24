@@ -351,6 +351,9 @@ pub struct State {
     pub usage: Usage,
     /// Last keyboard mode the user picked; `None` = use the config default.
     pub keyboard: Option<KeyboardMode>,
+    /// Call-recording notes, keyed by file name (see [`crate::recordings`]).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub rec_notes: std::collections::BTreeMap<String, String>,
 }
 
 /// Load TOML from `path`; a missing file yields `T::default()`.

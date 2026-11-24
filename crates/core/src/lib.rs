@@ -10,6 +10,7 @@ pub mod layout;
 pub mod shell;
 pub mod menu;
 pub mod profiles;
+pub mod recordings;
 pub mod search;
 pub mod settings;
 pub mod usage;

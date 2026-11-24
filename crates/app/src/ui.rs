@@ -617,6 +617,8 @@ impl LauncherView {
                 }
             }
             BridgeEvent::Insets(v) => self.insets = v,
+            // Recordings screen lands in wave 2b; nothing consumes these yet.
+            BridgeEvent::Recordings(_) => {}
             BridgeEvent::Recreated => {
                 log::info!("activity recreated; GPUI app survived");
                 self.insets = *events::INSETS.lock().unwrap();

@@ -113,6 +113,20 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         super.onDestroy();
     }
 
+    /** The live instance, for flows that need an Activity (pickers, system
+     *  confirmation dialogs, runtime permission requests). May be null. */
+    static Activity live() { return current; }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        Recordings.onActivityResult(request, result, data);
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(request, perms, results);
+        Recordings.onPermissionsResult(request);
+    }
+
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_HOME)) {
