@@ -81,6 +81,9 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         current = this;
         LauncherBridge.configurationChanged(getResources().getConfiguration());
         nativeOnCreate(this);
+        // The notification listener may have been bound before the library
+        // loaded; let it deliver now.
+        NotifListener.launcherReady();
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, LauncherActivity::nativeBack);
