@@ -111,14 +111,15 @@ Running it on the phone found and fixed a render-thread panic from `request_anim
 **Goal:** Tang works feature-for-feature like Pixel Launcher wherever a third-party launcher can. Built on the Phase 4 branch: drop bar while dragging (Remove · App info · Uninstall), icon shape (System · Circle · Squircle · Rounded · Square · Teardrop) from long-press home and Home settings, "Wallpaper & style", swipe down on home for the notification shade, "Add new apps to Home screen", suggested-apps row atop the drawer.
 
 Still to build:
-- [ ] Accept `LauncherApps.PinItemRequest` (apps / Chrome "Add to Home screen" asking to pin a shortcut) — confirm sheet, then place like a drop
-- [ ] Notification dots (NotificationListenerService, user grants access) on home, dock and drawer icons; long-press shows the notification in the popup
+- [x] Accept `LauncherApps.PinItemRequest` (apps / Chrome "Add to Home screen" asking to pin a shortcut) — confirm sheet, then place like a drop — PinActivity + Tang confirm sheet; shortcuts and widgets (built, device check pending)
+- [x] Notification dots (NotificationListenerService, user grants access) on home, dock and drawer icons; long-press shows the notification in the popup — dot on tiles, newest notification in the popup, access row in Home settings (built, device check pending)
 - [ ] Work profile: Personal / Work tabs in the drawer, "Pause work apps" toggle (`UserManager.requestQuietModeEnabled`); private space section (Android 15) with lock
-- [ ] "Pause app" in the long-press popup (Digital Wellbeing intent where available)
+- [x] "Pause app" in the long-press popup (Digital Wellbeing intent where available) — app-usage settings intent, button only when something handles it; GrapheneOS ships no Digital Wellbeing (built, device check pending)
 - [x] Android app widgets: Tang hosts any AppWidget (AppWidgetHost; bind dialog + configure activity), stacked under the wordmark in the top rows, full grid width, 1–4 rows; picker from long-press home → Widgets; long-press a widget → Size · Remove. Decided: Tang hosts Android widgets as well as its own. Device-checked on the 10a: bind dialog, Digital clock placed and live, long-press menu, resize (min height from the provider), remove frees the id, survives a restart
-- [ ] Free placement of app widgets anywhere in the grid with column spans and drag-to-resize handles (today: full-width stack in the top region); popup "Widgets" entry on apps that provide widgets; widget previews in the picker
-- [ ] Suggestions in the dock / home (Pixel "Suggestions on Home screen"), from Tang's usage model only
-- [ ] Allow Home screen rotation toggle
+- [x] Popup "Widgets" entry on apps that provide widgets; widget previews in the picker (built, device check pending)
+- [ ] Free placement of app widgets anywhere in the grid with column spans and drag-to-resize handles (today: full-width stack in the top region)
+- [x] Suggestions in the dock / home (Pixel "Suggestions on Home screen"), from Tang's usage model only — empty dock slots, ringed; home suggestions not planned (built, device check pending)
+- [x] Allow Home screen rotation toggle — portrait by default (built, device check pending)
 - [ ] Search beyond apps: contacts, device settings, web suggestions (fold into Phase 8)
 - [ ] Themed (monochrome) icons → Phase 6 icon theming; At a Glance → Phase 6; Discover feed → Phase 7; folders → Phase 4.5
 
