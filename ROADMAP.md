@@ -191,6 +191,8 @@ Not possible for a third-party launcher (documented, not planned): recents / ove
 - [ ] Palette rows: '>' alone lists all commands with descriptions; arguments filter live candidates (`>theme to` → matching bundles with swatches); first row highlighted (`muted` fill) and Enter runs it
 - [ ] Unknown command → "No command" row + "Search for it instead"
 
+**Status (2026-11-24, branch `p5-ui-wip`, not device-checked):** built: workspace page sets + pager + workspace bar + slide, edit mode (workspaces, pages, add-page sheet, confirms), Recordings as a page, theme bundles (per-background colours, Tang-drawn SVG/raster wallpapers, ridges, picker, `>theme next`, Import… via SAF, set as system wallpaper), command palette, Search-first + Frequent. Open: drag across workspaces (needs `drag_from_ws` in drag_end, asked Phase 4), chrome cross-fade between themes during the slide, shared chrome icon style per bundle (Phase 6 swap), drag-to-reorder in edit mode (◀ ▶ buttons for now), all device checks and the Exit gate.
+
 **Exit:** switch theme with home, drawer, popup and a folder card open → colours, wallpaper and icons change in one frame (no mixed frame in a Perfetto capture), no restart; a themed workspace switch drops ≤ 2 frames at 120 Hz (`dumpsys gfxinfo`); workspaces (names, order, cells, folders, themes) survive `adb reboot`.
 
 ## Phase 6 — At a Glance + icon theming
