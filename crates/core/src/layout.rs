@@ -259,6 +259,18 @@ fn home_page_id() -> String {
     "home".into()
 }
 
+/// Default folder name: the category every app shares, else "Folder".
+pub fn default_folder_name(categories: &[Option<String>]) -> String {
+    let first = categories.first().cloned().flatten();
+    match first {
+        Some(c) if !c.is_empty() && categories.iter().all(|x| x.as_deref() == Some(c.as_str())) => {
+            let mut ch = c.chars();
+            ch.next().map(|f| f.to_uppercase().collect::<String>() + ch.as_str()).unwrap_or_default()
+        }
+        _ => "Folder".into(),
+    }
+}
+
 /// Marker item for grid cells covered by a placed widget (never saved).
 pub const WIDGET_BLOCK: &str = "\u{0}widget";
 
@@ -525,10 +537,122 @@ impl Layout {
         self.widgets.iter().filter(|w| w.page == page).cloned().collect()
     }
 
+    // ── folders (Phase 4.5) ──
+
+    pub fn folder(&self, id: &str) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.id == id)
+    }
+
+    pub fn folder_mut(&mut self, id: &str) -> Option<&mut Folder> {
+        self.folders.iter_mut().find(|f| f.id == id)
+    }
+
+    /// Folder holding `app`, if any.
+    pub fn folder_of(&self, app: &AppId) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.apps.contains(app))
+    }
+
+    /// Create a folder holding `apps`; returns its id ("f1", "f2"…).
+    pub fn make_folder(&mut self, name: &str, apps: Vec<AppId>) -> String {
+        let id = (1..).map(|n| format!("f{n}")).find(|id| self.folder(id).is_none()).unwrap();
+        self.folders.push(Folder { id: id.clone(), name: name.into(), apps });
+        id
+    }
+
+    /// Every pinned app: grid pages of every workspace, the dock and folder
+    /// contents (the invariant density / column changes must keep).
+    pub fn pinned_apps(&self) -> BTreeSet<AppId> {
+        let mut set = BTreeSet::new();
+        let take = |it: &Item, set: &mut BTreeSet<AppId>| match it {
+            Item::App(a) => {
+                set.insert(a.clone());
+            }
+            Item::Folder(f) => {
+                if let Some(f) = self.folder(f) {
+                    set.extend(f.apps.iter().cloned());
+                }
+            }
+            Item::Shortcut(_) => {}
+        };
+        for w in &self.workspaces {
+            for p in &w.pages {
+                for c in &p.cells {
+                    take(&c.item, &mut set);
+                }
+            }
+        }
+        for it in &self.dock.slots {
+            take(it, &mut set);
+        }
+        set
+    }
+
+    /// Replace every reference to folder `id` (cells on all pages, dock).
+    fn replace_folder_item(&mut self, id: &str, with: Option<Item>) {
+        let f = Item::Folder(id.into());
+        for w in &mut self.workspaces {
+            for p in &mut w.pages {
+                match &with {
+                    Some(it) => p.cells.iter_mut().filter(|c| c.item == f).for_each(|c| c.item = it.clone()),
+                    None => p.cells.retain(|c| c.item != f),
+                }
+            }
+        }
+        match &with {
+            Some(it) => self.dock.slots.iter_mut().filter(|s| **s == f).for_each(|s| *s = it.clone()),
+            None => self.dock.slots.retain(|s| *s != f),
+        }
+    }
+
+    /// Folders left with one app dissolve into it; empty ones disappear.
+    pub fn dissolve_small_folders(&mut self) {
+        let small: Vec<(String, Option<AppId>)> = self.folders.iter().filter(|f| f.apps.len() <= 1).map(|f| (f.id.clone(), f.apps.first().cloned())).collect();
+        for (id, last) in small {
+            self.replace_folder_item(&id, last.map(Item::App));
+            self.folders.retain(|f| f.id != id);
+        }
+    }
+
+    /// "Remove folder…": its tile goes, its apps return to the drawer only.
+    pub fn remove_folder(&mut self, id: &str) {
+        self.replace_folder_item(id, None);
+        self.folders.retain(|f| f.id != id);
+    }
+
+    /// Ungroup on the shown grid page: the first app takes the folder's
+    /// cell, the rest go to free cells; false (nothing changed) when they
+    /// don't all fit. Dock folders ungroup into the shown grid page too.
+    pub fn ungroup(&mut self, ws: usize, id: &str, cols: u32, rows: u32) -> bool {
+        let Some(f) = self.folder(id).cloned() else { return false };
+        let page_widgets = self.page_widgets(ws);
+        let mut cells = self.cells(ws).clone();
+        let mut dock = self.dock.slots.clone();
+        let mut apps = f.apps.clone().into_iter();
+        let fi = Item::Folder(id.into());
+        if let Some(c) = cells.iter_mut().find(|c| c.item == fi) {
+            if let Some(a) = apps.next() {
+                c.item = Item::App(a);
+            }
+        } else if let Some(s) = dock.iter_mut().find(|s| **s == fi) {
+            if let Some(a) = apps.next() {
+                *s = Item::App(a);
+            }
+        }
+        for a in apps {
+            let occ = with_widget_blocks(&cells, &page_widgets, cols, None);
+            let Some(p) = first_free(&occ, cols, rows) else { return false };
+            cells.push(Cell { row: p.row, col: p.col, item: Item::App(a) });
+        }
+        *self.cells_mut(ws) = cells;
+        self.dock.slots = dock;
+        self.folders.retain(|x| x.id != id);
+        true
+    }
+
     /// Pinned on any grid page of the default workspace?
     pub fn on_home(&self, id: &AppId) -> bool {
         let ws = self.default_workspace();
-        self.all_cells(ws).any(|c| c.item == Item::App(id.clone()))
+        self.all_cells(ws).any(|c| c.item == Item::App(id.clone())) || self.folder_of(id).is_some()
     }
 
     pub fn in_dock(&self, id: &AppId) -> bool {
@@ -1238,6 +1362,71 @@ mod tests {
         assert_eq!(w.prune_pages(&made, 1, |_| false), 1);
         assert_eq!(w.pages.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["feed-1", "grid-1", "rec-1", "grid-3"]);
         assert_eq!((user_page, w.home_page), (4, 1));
+    }
+
+    #[test]
+    fn folders_make_dissolve_ungroup_remove() {
+        let mut l = Layout::migrate(&Config::default());
+        let (a, b, c): (AppId, AppId, AppId) = ("a/A".into(), "b/B".into(), "c/C".into());
+        let f = l.make_folder("Folder", vec![a.clone(), b.clone(), c.clone()]);
+        l.cells_mut(0).push(Cell { row: 0, col: 0, item: Item::Folder(f.clone()) });
+        assert!(l.on_home(&b));
+        assert_eq!(l.pinned_apps().len(), 3);
+        assert!(l.ungroup(0, &f, 4, 2));
+        assert_eq!(l.cells(0).len(), 3);
+        assert_eq!(l.cells(0)[0].item, Item::App(a.clone()));
+        assert!(l.folders.is_empty());
+        // Dissolve: one app left → the tile becomes that app.
+        let g = l.make_folder("G", vec![c.clone()]);
+        l.dock.slots.push(Item::Folder(g.clone()));
+        l.dissolve_small_folders();
+        assert_eq!(l.dock.slots.last(), Some(&Item::App(c.clone())));
+        // Remove: apps go to the drawer only.
+        let h = l.make_folder("H", vec![a.clone(), b.clone()]);
+        l.cells_mut(0).push(Cell { row: 3, col: 0, item: Item::Folder(h.clone()) });
+        l.remove_folder(&h);
+        assert!(l.folder(&h).is_none());
+        assert!(!l.cells(0).iter().any(|x| x.item == Item::Folder(h.clone())));
+        // Ungroup refuses when the rest doesn't fit.
+        let k = l.make_folder("K", vec![a, b, c]);
+        l.cells_mut(0).push(Cell { row: 1, col: 1, item: Item::Folder(k.clone()) });
+        assert!(!l.ungroup(0, &k, 2, 2));
+        assert!(l.folder(&k).is_some());
+    }
+
+    #[test]
+    fn folder_names() {
+        assert_eq!(default_folder_name(&[Some("social".into()), Some("social".into())]), "Social");
+        assert_eq!(default_folder_name(&[Some("social".into()), None]), "Folder");
+        assert_eq!(default_folder_name(&[]), "Folder");
+    }
+
+    #[test]
+    fn density_round_trips_keep_every_pinned_app() {
+        // Exit test (4.5): columns 4→12→4 and dock 5→3→5 keep the set of
+        // pinned apps, folder contents included.
+        let mut l = Layout::migrate(&Config::default());
+        let ids: Vec<AppId> = (0..14).map(|i| format!("p/{i}").as_str().into()).collect();
+        for (i, id) in ids.iter().take(10).enumerate() {
+            l.cells_mut(0).push(Cell { row: i as u32 / 4, col: i as u32 % 4, item: Item::App(id.clone()) });
+        }
+        let f = l.make_folder("F", ids[10..12].to_vec());
+        l.cells_mut(0).push(Cell { row: 2, col: 2, item: Item::Folder(f.clone()) });
+        l.dock = Dock { icons_per_row: 5, rows: 1, slots: ids[12..14].iter().cloned().map(Item::App).chain([Item::Folder(l.make_folder("D", vec!["d/1".into(), "d/2".into()]))]).collect() };
+        let before = l.pinned_apps();
+        let rows = 6;
+        for cols in [4u32, 12, 4] {
+            let cells = reflow(l.cells(0), cols, rows).expect("fits");
+            *l.cells_mut(0) = cells;
+        }
+        for ipr in [5u32, 3, 5] {
+            let mut dock = l.dock.clone();
+            let mut cells = l.cells(0).clone();
+            set_dock_density(&mut dock, &mut cells, 4, rows, ipr, 1).expect("room");
+            l.dock = dock;
+            *l.cells_mut(0) = cells;
+        }
+        assert_eq!(l.pinned_apps(), before);
     }
 
     #[test]
