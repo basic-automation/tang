@@ -197,6 +197,7 @@ def run_page(page, secs, pl):
 
 # ---------- Components ----------
 
+DOC_CPL = 30   # characters per line in the 256 dp doc column (DM Mono 12, word-wrapped)
 INK, DIM, PAPER = "#052F4A", "#007595", "#FFF7ED"
 DOCS = {
     "Search pill": ("The one search field, on Home and in the drawer. It sits below the dock and searches apps, contacts and settings as you type; when the drawer opens, the sheet catches it and carries it to the top, where it filters the drawer (the query carries over both ways). The key on the right switches input: in T9 it shows the keyboard icon (tap for letters); in ABC it shows T9.",
@@ -205,8 +206,10 @@ DOCS = {
                  ["Style: Letter (fallback), Tinted (themed)", "Size: 48 (home, dock, drawer), 32 (results), 24 (popup shortcuts; Letter only)", "Label: none, or the name under it (font 1×, 1.5×, 2×)", "Shape: System (default) · Squircle · Rounded · Square · Teardrop"],
                  ["accent (letter tile, tinted strokes)", "bg (letter; label shadow 70 %)", "surface (tinted fill)", "text (tile shadow, label)"],
                  "Letter + shape: shipped · tang_ui::letter_tile / icon_shape (system corner from LauncherBridge.systemIconCorner). Label: shipped · tang_ui::label_text. Tinted: planned · Phase 5 (themed icons)"),
-    "Result row": ("One search result: icon, name and a detail line. Pressed shows the long-press highlight; Offline marks an app that is not installed on this profile.",
-                   ["State: Default, Pressed, Offline"], ["surface", "muted (pressed)", "dim", "accent"], "Shipped · app ui.rs (ROW_H 48, ICON 32)"),
+    "Results": ("Search results above the pill: a card of rows. Results are not grouped by kind: apps and settings are ranked together by score (apps win ties) and listed best-last, so the best hit sits right above the pill, where the thumb is. Each row says what it is: the app icon or a settings gear, the matched letters in the highlight colour, then why it matched (app · reason) or where it lives (Security › … and a GrapheneOS tag).",
+                ["Part: Row, Card", "Kind (row): App, Setting (call recordings join from the Phase 3 branch)", "State (row): Default, Pressed, Offline, In a section", "List (card): Short (hugs the pill), Long (capped, scrolls, top fade)"],
+                ["surface (card, row)", "text (outline, names)", "accent (shadow, tag)", "accent2 / muted (icon tiles, pressed)", "hl (matched letters)", "dim (reason, parent)"],
+                "Shipped · crates/app/src/ui.rs (row, setting_row, results card; ROW_H 48, ICON 32); ranking in launcher_core::search_all"),
     "Round button": ("Icon-only action in the long-press menu: app info, hide, uninstall, open in window.",
                      ["Icon: info, hide, trash, open", "State: Default, Pressed, Focused, Disabled"], ["muted", "accent (pressed)", "text"], "Shipped · app popup.rs"),
     "Toggle": ("On/off switch for quick toggles in the long-press menu and in Settings.",
@@ -270,7 +273,7 @@ STATE_NOTES = {
     "Context menu": "Opens above its anchor when it fits, else below, else capped on the larger side with the list scrolling; header, tabs and footer stay pinned. Both tabs keep the same height, so switching never moves it.",
     "App icon": "A real icon image replaces Letter as soon as it loads; with a workspace theme that recolours icons, Tinted replaces both.",
     "Search pill": "Typing on either keyboard filters the drawer as you go; the first result launches on Enter. In T9 you type digits (744 finds Signal). Focus reads by shape, not colour alone: the body lifts so the shadow doubles, and a 2 dp accent ring wraps body + shadow (2 dp gap top-left, flush with the shadow bottom-right).",
-    "Result row": "A long press on a row opens the app menu; the row stays pressed while the menu is open.",
+    "Results": "Ranked, not grouped: one list by score, best hit last (next to the pill). A short list hugs the pill; a long one stops at the space available and scrolls inside the card with a top fade. A long press on an app row opens its context menu; the row stays pressed while the menu is open.",
     "Round button": "Disabled when the action does not apply, for example Uninstall on a system app.",
     "Toggle": "Flips on tap; Disabled when the setting is managed elsewhere (a permission not granted).",
     "Chip": "Exactly one chip in a row is selected; a tap moves the selection.",
@@ -280,7 +283,7 @@ STATE_NOTES = {
 CAPTIONS = {
     "Default": "At rest.", "Search pill:Empty": "Placeholder until you type.", "Search pill:Focused": "Keyboard open: body lifts 4 dp (shadow reads 8 dp), ring wraps body + shadow; caret in the padding, hint stays.", "Search pill:Filled": "Still focused; each new character pops in and the caret slides after it like a noodle.",
     "Search pill:Loading": "Progress bar while the app index builds.", "Search pill:Error": "App index failed: ring, icon and a retry message.", "Search pill:Disabled": "Search turned off for this workspace.", "Search pill:Read-only": "Query shown in a preview or screenshot; cannot edit.", "Loading": "Skeleton until the content loads.", "Pressed": "While a finger is down.", "Focused": "Keyboard or switch focus: 2 dp accent ring, 2 dp gap.", "Disabled": "40 % opacity; does nothing.",
-    "Offline": "App not installed on this profile.", "Letter": "Fallback: no icon image.", "Tinted": "Recoloured by the theme.", "Font 1×": "Name as plain text.", "Font 1.5×": "Grows with the font size.", "Font 2×": "Too long: first word, else none.", "Squircle": "Settings override.", "Rounded": "Settings override.", "Square": "Settings override.", "Teardrop": "Settings override.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
+    "Offline": "App not installed on this profile.", "In a section": "Parent › name, GrapheneOS tag.", "Short": "Hugs the pill.", "Long": "Capped; scrolls with a top fade.", "Letter": "Fallback: no icon image.", "Tinted": "Recoloured by the theme.", "Font 1×": "Name as plain text.", "Font 1.5×": "Grows with the font size.", "Font 2×": "Too long: first word, else none.", "Squircle": "Settings override.", "Rounded": "Settings override.", "Square": "Settings override.", "Teardrop": "Settings override.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
     "Playing": "Waveform, scrub handle and actions.", "Selected": "Checked in select mode.", "Selecting": "Select mode, not checked yet.",
 }
 
@@ -347,9 +350,31 @@ def components(pid):
                                # Shape: the system mask by default (circle); Home settings can override it
                                + [(f"Style=Letter, Size=48, Shape={nm}", (lambda c_=c_, td=td: lambda b, f: K.tile(b, f, 4, 4, 48, "S", t, t["accent"], corner=c_, teardrop=td))(), 56, 56)
                                   for nm, c_, td in (("Squircle", 0.36, False), ("Rounded", 0.22, False), ("Square", 0.06, False), ("Teardrop", 0.5, True))]))
-    groups.append(("Result row", [(f"State={st}", (lambda st=st: lambda b, f: K.results_v2(b, f, t, [("Signal", "app · 42 opens")], 0 if st == "Pressed" else None, 0, 56,
-                                                                                         offline=(("Signal",) if st == "Offline" else ())))(), W, 60)
-                                  for st in ("Default", "Pressed", "Offline")]))
+    # Results: the rows and the card that holds them (merged from Result row).
+    RW_ = W - 24
+    APP = dict(kind="app", name="Signal", match=1, reason="app · 42 opens")
+    SET = dict(kind="setting", name="Screen timeout", match=1)
+    SETP = dict(kind="setting", name="Scramble PIN layout", match=1, parent="Security", tag="GrapheneOS")
+    MIX = [dict(kind="setting", name="Security", match=1), dict(kind="setting", name="Screen saver", match=1),
+           dict(kind="app", name="Spotify", match=1), SETP, dict(kind="app", name="Amazon Shopping", match=8),
+           dict(kind="app", name="Settings", match=1), dict(kind="setting", name="Sound", match=1),
+           dict(kind="app", name="Signal", match=1, reason="app · 42 opens")]
+    def rowv(item, pressed=False):
+        return lambda b, f: (b.rect(f, 0, 0, RW_, ROWH + 8, t["surface"], 12), K.result_row(b, f, t, 0, 4, RW_, item, pressed))
+    def cardv(items, max_h):
+        def fn(b, f):
+            K.results_card(b, f, t, items, 4, max_h + 4, RW_ - 8, max_h)
+        return fn
+    ROWH = K.ROWH
+    groups.append(("Results", [
+        ("Part=Row, Kind=App, State=Default", rowv(APP), RW_, ROWH + 8),
+        ("Part=Row, Kind=App, State=Pressed", rowv(APP, True), RW_, ROWH + 8),
+        ("Part=Row, Kind=App, State=Offline", rowv(dict(APP, offline=True)), RW_, ROWH + 8),
+        ("Part=Row, Kind=Setting, State=Default", rowv(SET), RW_, ROWH + 8),
+        ("Part=Row, Kind=Setting, State=In a section", rowv(SETP), RW_, ROWH + 8),
+        ("Part=Card, List=Short", cardv(MIX[-3:], 3 * ROWH + 8), RW_, 3 * ROWH + 24),
+        ("Part=Card, List=Long", cardv(MIX, 5 * ROWH + 8), RW_, 5 * ROWH + 24),
+    ]))
     groups.append(("Round button", [(f"Icon={ic}, State={st}", (lambda ic=ic, st=st: lambda b, f: (b.ell(f, 20, 20, 16, t["accent"] if st == "Pressed" else t["muted"]),
                                                                                                        K.ICONS[ic](b, f, 8, 8, t["bg"] if st == "Pressed" else t["text"])))(), 40, 40)
                                     for st in ("Default", "Pressed") for ic in ("info", "hide", "trash", "open")]
@@ -455,17 +480,22 @@ def components(pid):
         trows = (4 + per - 1) // per
         tend = ty + 48 + trows * (dh + 32 + 48)
         # left column height estimate
-        lh = sum(16 * (len(l_) // 34 + 1) + 8 for l_ in MOTION.get(gname, [])) + 40 + PADA + 48 * (2 if len(gname) > 11 else 1) + 24 + (len(desc) // 34 + 1) * 16 + 32 + 24 + len(props) * 32 + 24 + 24 + len(toks) * 16 + 24 + 24 + 48
+        # Doc column height: the same steps the placement below takes (one source of truth).
+        def lines_of(text_): return len(text_) // DOC_CPL + 1     # DM Mono 12 in 256 dp wraps at ~30 chars
+        heads = (("PROPERTIES", props), ("TOKENS", toks), ("CODE", [code])) + ((("MOTION", MOTION[gname]),) if gname in MOTION else ())
+        lh = PADA + 48 * (2 if len(gname) > 11 else 1) + 24 + lines_of(desc) * 16 + 32
+        for _, lines_ in heads:
+            lh += 24 + sum(16 * lines_of(ln) + 8 for ln in lines_) + 16
         AH = max(tend, lh) + PADA
         ab = b.frame(gname, 0, Y, AW, AH, PAPER, clip=False)
         # doc column
         txt(ab, PADA, PADA, gname, K.DISP, 34, INK, w=COL)
         ly = PADA + 48 * (2 if len(gname) > 11 else 1) + 24          # Shrikhand 34 wraps past ~11 chars at 256
-        txt(ab, PADA, ly, desc, K.BODY, 12, INK, w=COL); ly += (len(desc) // 34 + 1) * 16 + 32
-        for head, lines in (("PROPERTIES", props), ("TOKENS", toks), ("CODE", [code])) + ((("MOTION", MOTION[gname]),) if gname in MOTION else ()):
+        txt(ab, PADA, ly, desc, K.BODY, 12, INK, w=COL); ly += lines_of(desc) * 16 + 32
+        for head, lines in heads:
             txt(ab, PADA, ly, head, K.BODY, 9, DIM, letterSpacing="20%"); ly += 24
             for ln in lines:
-                txt(ab, PADA, ly, ln, K.BODY, 12, INK, w=COL); ly += 16 * (len(ln) // 34 + 1) + 8
+                txt(ab, PADA, ly, ln, K.BODY, 12, INK, w=COL); ly += 16 * lines_of(ln) + 8
             ly += 16
         # right column headers
         txt(ab, RX, ry, "VARIANTS", K.BODY, 9, DIM, letterSpacing="20%")
@@ -527,7 +557,7 @@ def components(pid):
 def themed_previews(sets, pid):
     """Instances of a few components in other Theme modes, to show the tokens at work."""
     L.cmd("page.select", {"id": pid})
-    show = [s for s in sets if s[0] in ("Search pill", "Result row", "Glance", "Feed card", "Recording row", "Workspace bar", "Chip", "Toggle")]
+    show = [s for s in sets if s[0] in ("Search pill", "Results", "Glance", "Feed card", "Recording row", "Workspace bar", "Chip", "Toggle")]
     x0 = 2000
     for j, mode in enumerate(("Topo", "Tokyo Night", "Gruvbox", "Rosé Pine Dawn")):
         fx = x0 + j * 480

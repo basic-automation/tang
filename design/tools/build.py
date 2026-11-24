@@ -631,6 +631,56 @@ def results_v2(b, f, t, rows, pressed, top, bottom, offline=()):
     return pressed_top
 
 
+def result_row(b, par, t, x, y, w, item, pressed=False):
+    """One result row, as crates/app (row / setting_row): 48 dp, 32 dp icon, name H4 16
+    with matched letters in the highlight colour, then the reason or tag.
+    item = dict(kind="app"|"setting", name, match (prefix length), reason, parent, tag, offline)."""
+    if pressed: b.rect(par, x + 4, y + 2, w - 8, ROWH - 4, t["muted"], 12)
+    if item["kind"] == "app":
+        tile(b, par, x + 12, y + 8, 32, item["name"][0], t, t["accent"] if pressed else t["accent2"])
+    else:   # setting: gear on a muted tile, same shape
+        b.rect(par, x + 12, y + 8, 32, 32, t["muted"], 32 * ICON_CORNER, shadow=(t["text"], 2, 2))
+        b.text(par, "⚙", x + 12, y + 13, BODY, 16, t["text"], w=32, align="center")
+    tx = x + 56
+    if item.get("parent"):
+        ref = b.text(par, item["parent"] + " ›", tx, y + 16, BODY, 12, t["dim"])
+        tx += len(item["parent"] + " ›") * 7.2 + 8
+    m = item.get("match", 0); name = item["name"]
+    # Whole name, then the matched letters drawn over it in the highlight colour
+    # (same origin, so the two never drift apart).
+    b.text(par, name, tx, y + 13, SUBF, 16, t["text"])
+    if m: b.text(par, name[:m], tx, y + 13, SUBF, 16, t["hl"])
+    rx = tx + len(name) * 9.6 + 8
+    room = x + w - 16 - rx       # keep clear of the card's right edge and rounded corners
+    if item.get("reason") and room > 48: b.text(par, "· " + item["reason"], rx, y + 16, BODY, 12, t["dim"])
+    if item.get("tag"):
+        tw = len(item["tag"]) * 6 + 16
+        if tw <= room:           # the tag drops before anything is cut
+            b.rect(par, rx, y + 15, tw, 18, "none", 9, stroke=t["accent"], sw=1)
+            b.text(par, item["tag"], rx, y + 18, BODY, 10, t["accent"], w=tw, align="center")
+    if item.get("offline"): glyph_wifi_off(b, par, x + w - 30, y + 15, t["dim"], k=18 / 24)
+
+
+def results_card(b, f, t, items, x, bottom, w, max_h, pressed=None):
+    """The results container, as crates/app: a card hugging the pill (bottom-anchored),
+    best hit last (right above the pill); if the rows overflow max_h the card stops
+    there, the rows scroll inside it, and a top fade shows there is more above."""
+    n_fit = int((max_h - 8) // ROWH)
+    shown = items if len(items) <= n_fit else items[-n_fit:]
+    ch = ROWH * len(shown) + 8; ry = bottom - ch
+    b.rect(f, x, ry, w, ch, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    # Rows clip to the card's inner rounded rect (radius 20 − 2 dp border), so nothing
+    # (row highlight, scroll thumb) pokes past the corners.
+    clip = b.frame("rows (scroll)", x + 2, ry + 2, w - 4, ch - 4, "#00000000", parent=f, clip=True, radii=(18, 18, 18, 18))
+    for i, it in enumerate(shown):
+        result_row(b, clip, t, 0, 2 + i * ROWH, w - 4, it, pressed=(pressed is not None and items.index(it) == pressed))
+    if len(items) > len(shown):
+        for i in range(4): b.rect(clip, 0, i * 5, w - 4, 5, t["surface"], opacity=0.95 - i * 0.22)
+        # Scroll thumb inset from the right edge and clear of the 18 dp corner curves.
+        b.rect(clip, w - 4 - 8, 18, 3, max(18, (ch - 40) * len(shown) / len(items)), t["dim"], 1.5, opacity=0.7)
+    return ry
+
+
 def search_v2(b, f, t, q, y=None):
     y = y if y is not None else H - 92
     d = pill_focus(b, f, t, y)       # typing = keyboard up = focused
