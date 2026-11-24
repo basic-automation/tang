@@ -175,6 +175,12 @@ struct HomeMenu {
     at: gpui::Point<gpui::Pixels>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum SliderKey {
+    Cols,
+    DockIcons,
+}
+
 /// Columns change waiting on "Unpin N apps?".
 struct PendingColumns {
     cols: u32,
@@ -226,6 +232,9 @@ struct LauncherView {
     safe_mode: bool,
     settings_open: bool,
     shape_picker: bool,
+    slider_drag: Option<(SliderKey, f32, f32)>,
+    slider_pending: Option<(SliderKey, u32)>,
+    slider_track: std::rc::Rc<std::cell::RefCell<HashMap<SliderKey, (f32, f32)>>>,
     pending_cols: Option<PendingColumns>,
     /// Grid size whose "doesn't fit" sheet was cancelled: don't ask again.
     fit_dismissed: Option<(u32, u32)>,
@@ -359,6 +368,9 @@ impl LauncherView {
             safe_mode,
             settings_open: false,
             shape_picker: false,
+            slider_drag: None,
+            slider_pending: None,
+            slider_track: Default::default(),
             pending_cols: None,
             fit_dismissed: None,
             settings_scroll: ScrollHandle::new(),
@@ -1553,16 +1565,6 @@ impl LauncherView {
                 .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(title))
                 .child(div().text_color(c(t.text_dim())).child(value))
         };
-        let step = |id: &'static str, label: &'static str| {
-            div().id(id).size(px(48.0)).flex().items_center().justify_center().text_size(px(24.0)).text_color(c(t.text())).child(label)
-        };
-        let stepper = |idt: &'static str, title: &'static str, val: String, minus: &'static str, plus: &'static str| {
-            div().min_h(px(48.0)).px_4().flex().items_center().gap_1()
-                .child(div().flex_1().text_color(c(t.text())).child(title))
-                .child(step(minus, "−"))
-                .child(div().id(idt).w(px(48.0)).flex().justify_center().text_color(c(t.text())).child(val))
-                .child(step(plus, "+"))
-        };
         let toggle = |b: bool| if b { "On".to_string() } else { "Off".to_string() };
         let hidden = self.config.search.hidden.clone();
         let label_of = |h: &str| {
@@ -1576,52 +1578,32 @@ impl LauncherView {
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.settings_scroll)
+            .child(header("PREVIEW"))
+            .child(self.mini_home(vw))
             .child(header("GRID"))
-            .child({
-                let s = stepper("cols-val", "Grid columns", if cols == fit { format!("{cols} (Fit)") } else { cols.to_string() }, "cols-", "cols+");
-                s.on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, w, cx| {
-                    let vw: f32 = w.viewport_size().width.into();
-                    let x: f32 = e.position.x.into();
-                    let cur = lay::clamp_columns(v.layout.columns, vw);
-                    // Left button (−) vs right button (+) by tap position.
-                    let want = if x > vw - 64.0 { cur + 1 } else if x > vw - 160.0 && x < vw - 112.0 { cur.saturating_sub(1) } else { return };
-                    let want = lay::clamp_columns(want, vw);
-                    if want != cur {
-                        v.set_columns(want, cx);
-                        cx.notify();
-                    }
-                }))
-            })
+            .child(self.slider(SliderKey::Cols, lay::MIN_COLUMNS, fit, cols, "Grid columns", "Home and drawer · labels hide below 40 dp cells", cx))
             .child(header("DOCK"))
+            .child(self.slider(SliderKey::DockIcons, lay::MIN_DOCK_ICONS, lay::fit_dock_icons(vw), dock.icons_per_row, "Icons per row", "Lowering moves the rightmost dock apps to home", cx))
             .child(
-                stepper("dock-i-val", "Icons per row", dock.icons_per_row.to_string(), "dock-i-", "dock-i+").on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(move |v, e: &MouseUpEvent, w, cx| {
-                        let vw: f32 = w.viewport_size().width.into();
-                        let x: f32 = e.position.x.into();
-                        let d = v.layout.dock.clone();
-                        let want = if x > vw - 64.0 { (d.icons_per_row + 1).min(lay::fit_dock_icons(vw)) } else if x > vw - 160.0 && x < vw - 112.0 { d.icons_per_row.saturating_sub(1).max(lay::MIN_DOCK_ICONS) } else { return };
-                        if want != d.icons_per_row {
-                            v.set_dock(want, d.rows, cx);
-                            cx.notify();
-                        }
-                    }),
-                ),
-            )
-            .child(
-                stepper("dock-r-val", "Rows", dock.rows.to_string(), "dock-r-", "dock-r+").on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(move |v, e: &MouseUpEvent, w, cx| {
-                        let vw: f32 = w.viewport_size().width.into();
-                        let x: f32 = e.position.x.into();
-                        let d = v.layout.dock.clone();
-                        let want = if x > vw - 64.0 { (d.rows + 1).min(*lay::DOCK_ROWS.end()) } else if x > vw - 160.0 && x < vw - 112.0 { d.rows.saturating_sub(1).max(*lay::DOCK_ROWS.start()) } else { return };
-                        if want != d.rows {
-                            v.set_dock(d.icons_per_row, want, cx);
-                            cx.notify();
-                        }
-                    }),
-                ),
+                div().min_h(px(48.0)).px_4().flex().items_center().gap_3()
+                    .child(div().flex_1().text_color(c(t.text())).child("Rows"))
+                    .child(div().flex().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
+                        (1u32..=3).map(|n| {
+                            let on = dock.rows == n;
+                            div().id(("dock-rows", n as usize)).w(px(48.0)).h(px(36.0)).flex().items_center().justify_center()
+                                .when(on, |d| d.bg(c(t.accent())))
+                                .text_color(c(if on { t.bg() } else { t.text() }))
+                                .child(n.to_string())
+                                .on_click(cx.listener(move |v, _, _w, cx| {
+                                    let d = v.layout.dock.clone();
+                                    if d.rows != n {
+                                        v.set_dock(d.icons_per_row, n, cx);
+                                    }
+                                    cx.notify();
+                                }))
+                                .into_any_element()
+                        }).collect::<Vec<_>>(),
+                    )),
             )
             .child(header("GESTURES & FEEDBACK"))
             .child(row("set-haptics", "Haptics".into(), toggle(prefs.haptics)).on_click(cx.listener(|v, _, _w, cx| {
@@ -1701,6 +1683,152 @@ impl LauncherView {
                     .child(div().text_size(px(20.0)).text_color(c(t.text())).child("Home settings")),
             )
             .child(list)
+            .into_any_element()
+    }
+
+    /// Live mini home (grid + dock rows), following a slider while it moves.
+    fn mini_home(&self, vw: f32) -> AnyElement {
+        let t = self.themes.active();
+        let cols = match self.slider_pending {
+            Some((SliderKey::Cols, v)) => v,
+            _ => lay::clamp_columns(self.layout.columns, vw),
+        };
+        let icons = match self.slider_pending {
+            Some((SliderKey::DockIcons, v)) => v,
+            _ => self.layout.dock.icons_per_row,
+        };
+        let rows = self.home_dims.1.max(1);
+        let ws = self.layout.default_workspace();
+        let n = self.layout.workspaces.get(ws).map_or(0, |w| w.cells.len()) as u32;
+        let (w, pad) = (160.0, 8.0);
+        let cell = (w - 2.0 * pad) / cols as f32;
+        let dot = |on: bool, sz: f32| {
+            div().size(px((sz * 0.7).max(2.0))).m(px(sz * 0.15)).rounded(px(sz * 0.2)).bg(if on { c(t.accent()) } else { ca(t.text_dim(), 0x50) })
+        };
+        let used = n.div_ceil(cols).min(rows);
+        let mut grid = div().flex().flex_col();
+        for r in 0..rows {
+            let mut row = div().flex();
+            for k in 0..cols {
+                // Filled from the bottom, as home fills upward.
+                let filled = r >= rows - used && ((r - (rows - used)) * cols + k) < n;
+                row = row.child(dot(filled, cell));
+            }
+            grid = grid.child(row);
+        }
+        let slot = (w - 2.0 * pad) / icons as f32;
+        let mut dock = div().flex().flex_col().pt_1();
+        for _ in 0..self.layout.dock.rows {
+            dock = dock.child(div().flex().children((0..icons).map(|_| dot(true, slot))));
+        }
+        div()
+            .px_4()
+            .py_2()
+            .flex()
+            .justify_center()
+            .child(
+                div().w(px(w)).p(px(pad)).rounded(px(20.0)).border_2().border_color(c(t.text())).bg(ca(t.bg(), 0x80))
+                    .flex().flex_col().child(div().h(px(16.0))).child(grid).child(dock),
+            )
+            .into_any_element()
+    }
+
+    fn slider_value_at(&self, key: SliderKey, x: f32, min: u32, max: u32) -> u32 {
+        let Some(&(x0, w)) = self.slider_track.borrow().get(&key) else { return min };
+        let f = ((x - x0) / w.max(1.0)).clamp(0.0, 1.0);
+        min + (f * (max - min) as f32).round() as u32
+    }
+
+    fn apply_slider(&mut self, key: SliderKey, v: u32, cx: &mut Context<Self>) {
+        match key {
+            SliderKey::Cols => {
+                if v != self.layout.columns {
+                    self.set_columns(v, cx);
+                }
+            }
+            SliderKey::DockIcons => {
+                let d = self.layout.dock.clone();
+                if v != d.icons_per_row {
+                    self.set_dock(v, d.rows, cx);
+                }
+            }
+        }
+    }
+
+    /// Stepped slider: tick per value, value in `accent`, end labels min and
+    /// "Fit (N)", one-line hint. Tap or drag; applied on release.
+    fn slider(&self, key: SliderKey, min: u32, max: u32, value: u32, title: &'static str, hint: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active();
+        let max = max.max(min + 1);
+        let shown = match self.slider_pending {
+            Some((k, v)) if k == key => v,
+            _ => value.clamp(min, max),
+        };
+        let frac = (shown - min) as f32 / (max - min) as f32;
+        let track = self.slider_track.clone();
+        let ticks = (min..=max).map(|v| {
+            let f = (v - min) as f32 / (max - min) as f32;
+            div().absolute().top(px(12.0)).left(gpui::relative(f)).ml(px(-1.0)).w(px(2.0)).h(px(8.0)).bg(ca(t.text_dim(), 0xa0)).into_any_element()
+        });
+        div()
+            .px_4()
+            .py_1()
+            .flex()
+            .flex_col()
+            .child(
+                div().flex().items_center()
+                    .child(div().flex_1().text_color(c(t.text())).child(title))
+                    .child(div().text_color(c(t.accent())).child(if shown == max { format!("{shown} (Fit)") } else { shown.to_string() })),
+            )
+            .child(
+                div()
+                    .id(("slider", key as usize))
+                    .relative()
+                    .h(px(32.0))
+                    .mx_2()
+                    .child(
+                        canvas(|_, _, _| {}, move |b, _, _, _| {
+                            track.borrow_mut().insert(key, (b.origin.x.into(), b.size.width.into()));
+                        })
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(div().absolute().top(px(14.0)).left_0().right_0().h(px(4.0)).rounded(px(2.0)).bg(ca(t.text_dim(), 0x60)))
+                    .child(div().absolute().top(px(14.0)).left_0().w(gpui::relative(frac)).h(px(4.0)).rounded(px(2.0)).bg(c(t.accent())))
+                    .children(ticks)
+                    .child(div().absolute().top(px(6.0)).left(gpui::relative(frac)).ml(px(-10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).border_2().border_color(c(t.text())))
+                    .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, _w, cx| {
+                        let val = v.slider_value_at(key, e.position.x.into(), min, max);
+                        v.slider_pending = None;
+                        v.apply_slider(key, val, cx);
+                        cx.notify();
+                    }))
+                    .on_scroll_wheel(cx.listener(move |v, e: &ScrollWheelEvent, _w, cx| {
+                        cx.stop_propagation();
+                        let dx: f32 = e.delta.pixel_delta(px(16.0)).x.into();
+                        let x0: f32 = e.position.x.into();
+                        let (_, sx, acc) = v.slider_drag.get_or_insert((key, x0, 0.0));
+                        *acc += dx;
+                        let x = *sx + *acc;
+                        let val = v.slider_value_at(key, x, min, max);
+                        if v.slider_pending != Some((key, val)) {
+                            v.buzz(actions::Haptic::ClockTick);
+                            v.slider_pending = Some((key, val));
+                        }
+                        if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                            v.slider_drag = None;
+                            v.slider_pending = None;
+                            v.apply_slider(key, val, cx);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div().flex().mx_2().text_size(px(10.0)).text_color(c(t.text_dim()))
+                    .child(div().flex_1().child(min.to_string()))
+                    .child(format!("Fit ({max})")),
+            )
+            .child(div().mx_2().pt_1().text_size(px(10.0)).text_color(c(t.text_dim())).child(hint))
             .into_any_element()
     }
 
