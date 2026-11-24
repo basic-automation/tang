@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- Swipe down on home pulls down the notification shade (normal permission). -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- Android 15+: lets the default home app see the Private Space profile. -->
+    <uses-permission android:name="android.permission.ACCESS_HIDDEN_PROFILES" />
 
     <queries>
         <intent>

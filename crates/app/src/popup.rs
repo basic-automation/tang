@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{canvas, div, point, px, Div, PathBuilder, Pixels, Point, Rgba, Styled};
+use gpui::{canvas, div, point, px, Div, ParentElement, PathBuilder, Pixels, Point, Rgba, Styled};
 use launcher_theme::{Rgb, Theme};
 use tang_ui::{c, ca, hard_shadow};
 
@@ -25,6 +25,15 @@ pub const PAD: f32 = 8.0;
 /// Gap between the pressed row and the card.
 pub const GAP: f32 = 10.0;
 pub const NOTCH: f32 = 8.0;
+/// Icon tab bar (bolt = Actions, shield = Permissions); tabs are 48 dp wide hits.
+pub const TABS_H: f32 = 32.0;
+pub const TAB_W: f32 = 48.0;
+/// Permissions tab footer ("Tap a switch → its system page.").
+pub const FOOTER_H: f32 = 24.0;
+/// Permission state switch.
+pub const SWITCH_W: f32 = 32.0;
+pub const SWITCH_H: f32 = 20.0;
+pub const KNOB: f32 = 16.0;
 pub const MAX_W: f32 = 256.0;
 /// Scrim alpha at full open.
 pub const SCRIM: f32 = 0.40;
@@ -33,6 +42,37 @@ pub const SCRIM: f32 = 0.40;
 pub fn height(rows: usize) -> f32 {
     // header, rows, divider (+ its PAD margins), the button row's PAD/2 top padding, buttons, bottom PAD, border.
     PAD + HEADER_H + rows as f32 * ROW_H + 1.0 + PAD + PAD / 2.0 + BUTTON + PAD + 2.0 * BORDER
+}
+
+/// Card height of the Permissions tab with `rows` permission rows.
+pub fn perms_height(rows: usize) -> f32 {
+    PAD + HEADER_H + TABS_H + rows.max(1) as f32 * ROW_H + FOOTER_H + PAD + 2.0 * BORDER
+}
+
+/// Card height for either tab: the taller one, so switching tabs never moves the card.
+pub fn tabbed_height(action_rows: usize, perm_rows: usize) -> f32 {
+    (height(action_rows) + TABS_H).max(perms_height(perm_rows))
+}
+
+/// Read-only state switch: `accent` track with the knob right when on,
+/// `muted` track with a `text_dim` knob left when off.
+pub fn switch(t: &Theme, on: bool) -> Div {
+    let inset = (SWITCH_H - KNOB) / 2.0;
+    let knob = div()
+        .absolute()
+        .top(px(inset))
+        .left(px(if on { SWITCH_W - KNOB - inset } else { inset }))
+        .size(px(KNOB))
+        .rounded(px(KNOB))
+        .bg(c(if on { t.surface() } else { t.text_dim() }));
+    div()
+        .relative()
+        .flex_none()
+        .w(px(SWITCH_W))
+        .h(px(SWITCH_H))
+        .rounded(px(SWITCH_H))
+        .bg(c(if on { t.accent() } else { muted(t) }))
+        .child(knob)
 }
 
 pub fn muted(t: &Theme) -> Rgb {
@@ -147,10 +187,21 @@ pub enum Glyph {
     Uninstall,
     Hide,
     Keyboard,
+    /// Actions tab.
+    Bolt,
+    /// Permissions tab.
+    Shield,
+    /// No Network permission.
+    WifiOff,
 }
 
 /// A Material-style outline icon drawn with strokes (no assets).
 pub fn glyph(g: Glyph, color: Rgba) -> impl gpui::IntoElement {
+    glyph_at(g, color, GLYPH)
+}
+
+/// [`glyph`] at `size` px.
+pub fn glyph_at(g: Glyph, color: Rgba, size: f32) -> impl gpui::IntoElement {
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
@@ -253,6 +304,47 @@ pub fn glyph(g: Glyph, color: Rgba) -> impl gpui::IntoElement {
                     keys.line_to(p(16., 16.));
                     paths.push(keys);
                 }
+                Glyph::Bolt => {
+                    let mut b = PathBuilder::stroke(w);
+                    b.move_to(p(13., 2.));
+                    b.line_to(p(5., 14.));
+                    b.line_to(p(12., 14.));
+                    b.line_to(p(11., 22.));
+                    b.line_to(p(19., 10.));
+                    b.line_to(p(12., 10.));
+                    b.close();
+                    paths.push(b);
+                }
+                Glyph::Shield => {
+                    let mut sh = PathBuilder::stroke(w);
+                    sh.move_to(p(12., 2.));
+                    sh.line_to(p(20., 5.));
+                    sh.line_to(p(20., 11.));
+                    sh.curve_to(p(12., 22.), p(20., 18.));
+                    sh.curve_to(p(4., 11.), p(4., 18.));
+                    sh.line_to(p(4., 5.));
+                    sh.close();
+                    paths.push(sh);
+                }
+                Glyph::WifiOff => {
+                    // wifi_off: three arcs, a dot, and a slash.
+                    let mut arcs = PathBuilder::stroke(w);
+                    arcs.move_to(p(2., 9.));
+                    arcs.curve_to(p(22., 9.), p(12., 0.));
+                    arcs.move_to(p(5., 13.));
+                    arcs.curve_to(p(19., 13.), p(12., 6.));
+                    arcs.move_to(p(8.5, 16.5));
+                    arcs.curve_to(p(15.5, 16.5), p(12., 13.));
+                    paths.push(arcs);
+                    let mut dot = PathBuilder::stroke(w * 1.4);
+                    dot.move_to(p(12., 19.6));
+                    dot.line_to(p(12., 20.4));
+                    paths.push(dot);
+                    let mut slash = PathBuilder::stroke(w);
+                    slash.move_to(p(3., 3.));
+                    slash.line_to(p(21., 21.));
+                    paths.push(slash);
+                }
             }
             for pb in paths {
                 if let Ok(path) = pb.build() {
@@ -261,7 +353,7 @@ pub fn glyph(g: Glyph, color: Rgba) -> impl gpui::IntoElement {
             }
         },
     )
-    .size(px(GLYPH))
+    .size(px(size))
 }
 
 /// Shift a start time so elapsed time runs `1/k` as fast (duration scale k).

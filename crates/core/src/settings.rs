@@ -147,6 +147,8 @@ pub struct SettingHit {
 pub enum AnyHit {
     App(Hit),
     Setting(SettingHit),
+    /// A profile action (lock / unlock Private Space, End session).
+    Action(crate::profiles::ActionHit),
 }
 
 impl AnyHit {
@@ -154,18 +156,26 @@ impl AnyHit {
         match self {
             AnyHit::App(h) => h.score,
             AnyHit::Setting(h) => h.score,
+            AnyHit::Action(h) => h.score,
         }
     }
 }
 
 /// Apps and settings for `query`, best first. Ties go to apps.
 pub fn search_all(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchConfig) -> Vec<AnyHit> {
+    search_all_with(apps, query, usage, now, cfg, crate::ProfileFacts::default())
+}
+
+/// [`search_all`] plus the profile actions `facts` allows.
+pub fn search_all_with(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchConfig, facts: crate::ProfileFacts) -> Vec<AnyHit> {
     let mut out: Vec<AnyHit> = search(apps, query, usage, now, cfg).into_iter().map(AnyHit::App).collect();
     let settings = catalog().search(query, cfg);
-    if settings.is_empty() {
+    let actions = crate::profiles::search_actions(facts, query, cfg);
+    if settings.is_empty() && actions.is_empty() {
         return out;
     }
     out.extend(settings.into_iter().map(AnyHit::Setting));
+    out.extend(actions.into_iter().map(AnyHit::Action));
     // Stable: app order (and its tie-breaks) is preserved; apps come first in ties.
     out.sort_by(|a, b| b.score().total_cmp(&a.score()));
     out
@@ -180,6 +190,7 @@ mod tests {
             .map(|h| match h {
                 AnyHit::App(h) => format!("app:{}", apps[h.index].label),
                 AnyHit::Setting(h) => format!("set:{}", catalog().entries[h.index].id),
+                AnyHit::Action(h) => format!("act:{:?}", h.action),
             })
             .collect()
     }
@@ -246,6 +257,23 @@ mod tests {
         let got = titles(&search_all(&apps, "settings", &Usage::default(), 0, &SearchConfig::default()), &apps);
         assert_eq!(got[0], "app:Settings", "{got:?}");
         assert!(got.iter().skip(1).any(|t| t.starts_with("set:")), "{got:?}");
+    }
+
+    #[test]
+    fn private_actions_and_locked_apps() {
+        let mut p = App::new("x.vault/Main", "Vault").with(Source::Profile, ["private"]);
+        p.private = true;
+        p.paused = true;
+        let apps = vec![p, App::new("x.cam/Main", "Camera")];
+        let facts = crate::ProfileFacts { private: Some(true), secondary_user: false };
+        let got = titles(&search_all_with(&apps, "private", &Usage::default(), 0, &SearchConfig::default(), facts), &apps);
+        assert!(got.contains(&"act:UnlockPrivate".to_string()), "{got:?}");
+        assert!(!got.iter().any(|t| t == "app:Vault"), "locked private app leaked: {got:?}");
+        let mut apps = apps;
+        apps[0].paused = false;
+        let facts = crate::ProfileFacts { private: Some(false), secondary_user: false };
+        let got = titles(&search_all_with(&apps, "private", &Usage::default(), 0, &SearchConfig::default(), facts), &apps);
+        assert!(got.contains(&"app:Vault".to_string()) && got.contains(&"act:LockPrivate".to_string()), "{got:?}");
     }
 
     #[test]

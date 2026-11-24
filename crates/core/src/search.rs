@@ -159,7 +159,7 @@ fn keyword_match(text: &str, qwords: &[Vec<char>], m: &impl Fn(char) -> char) ->
 pub fn search(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchConfig) -> Vec<Hit> {
     let query = query.trim();
     let t9 = cfg.t9 && is_t9_query(query);
-    let visible: Vec<(usize, &App)> = apps.iter().enumerate().filter(|(_, a)| !cfg.is_hidden(&a.id)).collect();
+    let visible: Vec<(usize, &App)> = apps.iter().enumerate().filter(|(_, a)| !cfg.is_hidden(&a.id) && !a.locked_away()).collect();
     // Document frequency of each keyword text: terms most apps share
     // ("text", "image") don't discriminate and would flood short queries.
     let generic_limit = (visible.len() >= GENERIC_MIN_APPS && cfg.generic_fraction < 1.0)

@@ -40,6 +40,7 @@ import android.util.Log;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 
 /**
@@ -233,6 +234,82 @@ public final class LauncherBridge {
         return h;
     }
 
+    // ── permission state (Permissions tab, "offline" / "no sensors") ───────
+
+    /** Tracked permissions with a single manifest name: wire name, permission. */
+    private static final String[][] SIMPLE_PERMS = {
+        {"network", "android.permission.INTERNET"},
+        {"sensors", "android.permission.OTHER_SENSORS"}, // GrapheneOS
+        {"camera", "android.permission.CAMERA"},
+        {"microphone", "android.permission.RECORD_AUDIO"},
+        {"notifications", "android.permission.POST_NOTIFICATIONS"},
+        {"contacts", "android.permission.READ_CONTACTS"},
+    };
+    private static final String[] NEARBY_PERMS = {
+        "android.permission.BLUETOOTH_SCAN", "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.BLUETOOTH_ADVERTISE", "android.permission.NEARBY_WIFI_DEVICES",
+        "android.permission.UWB_RANGING",
+    };
+
+    /**
+     * `name=on|fg|off` for each tracked permission the package requests, from
+     * requestedPermissionsFlags (no extra binder call). Only permissions it
+     * requests are reported, so "offline" never lists apps without INTERNET.
+     */
+    static ArrayList<String> permStates(PackageInfo p) {
+        ArrayList<String> out = new ArrayList<>();
+        String[] req = p.requestedPermissions;
+        if (req == null) return out;
+        int[] f = p.requestedPermissionsFlags;
+        HashMap<String, Boolean> g = new HashMap<>();
+        for (int i = 0; i < req.length; i++) {
+            g.put(req[i], f != null && i < f.length && (f[i] & PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0);
+        }
+        for (String[] sp : SIMPLE_PERMS) {
+            Boolean on = g.get(sp[1]);
+            if (on != null) out.add(sp[0] + "=" + (on ? "on" : "off"));
+        }
+        Boolean fine = g.get("android.permission.ACCESS_FINE_LOCATION");
+        Boolean coarse = g.get("android.permission.ACCESS_COARSE_LOCATION");
+        if (fine != null || coarse != null) {
+            boolean fg = Boolean.TRUE.equals(fine) || Boolean.TRUE.equals(coarse);
+            boolean bg = Boolean.TRUE.equals(g.get("android.permission.ACCESS_BACKGROUND_LOCATION"));
+            out.add("location=" + (!fg ? "off" : bg ? "on" : "fg"));
+        }
+        Boolean nearby = null;
+        for (String n : NEARBY_PERMS) {
+            Boolean on = g.get(n);
+            if (on != null) nearby = Boolean.TRUE.equals(nearby) || on;
+        }
+        if (nearby != null) out.add("nearby=" + (nearby ? "on" : "off"));
+        return out;
+    }
+
+    /**
+     * Hash of the tracked permission states of the launcher profile's apps.
+     * Permission changes send no broadcast to a launcher, so it is compared on
+     * resume (one getPackageInfo per launchable package).
+     */
+    public static long permStateHash() {
+        long h = 17;
+        try {
+            HashSet<String> pkgs = new HashSet<>();
+            for (LauncherActivityInfo a : la.getActivityList(null, Process.myUserHandle())) pkgs.add(a.getComponentName().getPackageName());
+            ArrayList<String> sorted = new ArrayList<>(pkgs);
+            java.util.Collections.sort(sorted);
+            for (String pkg : sorted) {
+                try {
+                    PackageInfo p = pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS));
+                    h = h * 31 + pkg.hashCode();
+                    for (String r : permStates(p)) h = h * 31 + r.hashCode();
+                } catch (Exception e) { }
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "permStateHash: " + e);
+        }
+        return h;
+    }
+
     public static boolean unpauseProfile(long serial) {
         try {
             UserHandle u = user(serial);
@@ -243,6 +320,55 @@ public final class LauncherBridge {
             Log.w(TAG, "unpauseProfile: " + e);
             return false;
         }
+    }
+
+    /** The Private Space profile, or null (none, or pre-Android 15). */
+    private static UserHandle privateProfile() {
+        for (UserHandle u : la.getProfiles()) {
+            if (!u.equals(Process.myUserHandle()) && isPrivate(u)) return u;
+        }
+        return null;
+    }
+
+    /** Private Space state: -1 none, 0 unlocked, 1 locked (quiet / stopped). */
+    public static int privateSpaceState() {
+        try {
+            UserHandle u = privateProfile();
+            if (u == null) return -1;
+            return profileUsable(u) ? 0 : 1;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "privateSpaceState: " + e);
+            return -1;
+        }
+    }
+
+    /**
+     * Lock (quiet mode on) or unlock Private Space. Allowed for the default
+     * launcher (requestQuietModeEnabled: MODIFY_QUIET_MODE or default home).
+     * Unlocking may show the system credential prompt (returns false while it
+     * is pending). True only when the system applied the change.
+     */
+    public static boolean setPrivateLocked(boolean lock) {
+        try {
+            UserHandle u = privateProfile();
+            if (u == null) return false;
+            boolean ok = um.requestQuietModeEnabled(lock, u);
+            Log.i(TAG, "setPrivateLocked(" + lock + ") -> " + ok);
+            // Accepted only when the system says so. An unlock returns false while it
+            // waits for the credential prompt; PROFILE_AVAILABLE then relists.
+            return ok;
+        } catch (SecurityException e) {
+            Log.w(TAG, "setPrivateLocked: not allowed: " + e);
+            return false;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "setPrivateLocked: " + e);
+            return false;
+        }
+    }
+
+    /** Running as a secondary (non-system) user: offer "End session". */
+    public static boolean isSecondaryUser() {
+        try { return !um.isSystemUser(); } catch (RuntimeException e) { return false; }
     }
 
     private static UserHandle user(long serial) {
@@ -320,6 +446,9 @@ public final class LauncherBridge {
             out.add(serial == null ? "" : serial.toString()); out.add(pkg); out.add(source); out.add(word);
         }
     }
+
+    private static final String GMS = "com.google.android.gms";
+    private static final String C2DM = "com.google.android.c2dm.permission.RECEIVE";
 
     private static void activities(Meta m, String source, String word, Intent i) {
         try {
@@ -421,6 +550,14 @@ public final class LauncherBridge {
         for (UserHandle u : la.getProfiles()) {
             long serial = um.getSerialNumberForUser(u);
             boolean mine = u.equals(me);
+            // Sandboxed Google Play: is Play services installed in this profile? (one call per profile)
+            // A locked / quiet profile cannot answer: report "unknown" so no app there is tagged.
+            if (!mine && !profileUsable(u)) {
+                m.add(serial, GMS, "play", "unknown");
+            } else try {
+                ApplicationInfo gms = la.getApplicationInfo(GMS, 0, u);
+                if (gms != null) m.add(serial, GMS, "play", gms.enabled ? "present" : "disabled");
+            } catch (Exception e) { }
             HashSet<String> pkgs = new HashSet<>();
             try {
                 for (LauncherActivityInfo a : la.getActivityList(null, u)) pkgs.add(a.getComponentName().getPackageName());
@@ -428,8 +565,10 @@ public final class LauncherBridge {
             for (String pkg : pkgs) {
                 // Cross-user: category, description, system flag.
                 ApplicationInfo ai = null;
-                try { ai = la.getApplicationInfo(pkg, 0, u); } catch (Exception e) { }
+                // GET_META_DATA rides the same cross-user call (no extra binder).
+                try { ai = la.getApplicationInfo(pkg, PackageManager.GET_META_DATA, u); } catch (Exception e) { }
                 if (ai != null) {
+                    if (ai.metaData != null && ai.metaData.containsKey("com.google.android.gms.version")) m.add(serial, pkg, "play", "gms");
                     String cat = category(ai.category);
                     if (cat != null) {
                         m.add(serial, pkg, "category", cat);
@@ -449,8 +588,15 @@ public final class LauncherBridge {
                 }
                 try {
                     PackageInfo p = pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS));
+                    // Grant state of the tracked permissions (Permissions tab, "offline").
+                    for (String row : permStates(p)) m.add(serial, pkg, "perm", row);
                     if (p.requestedPermissions != null) {
-                        for (String perm : p.requestedPermissions) m.add(serial, pkg, "permission", permission(perm));
+                        for (String perm : p.requestedPermissions) {
+                            m.add(serial, pkg, "permission", permission(perm));
+                            // FCM push needs Play services. Package-level (serial empty): the
+                            // manifest is shared, so Rust applies it to other profiles' copies.
+                            if (C2DM.equals(perm)) m.add(pkg, "play", "push");
+                        }
                     }
                 } catch (Exception e) { }
                 try {
