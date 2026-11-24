@@ -1376,6 +1376,8 @@ public final class LauncherBridge {
         b.append("now\t").append(now).append('\t').append(tz.getOffset(now) / 1000).append('\n');
         b.append("date\t").append(android.text.format.DateFormat.format(
                 android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "EEEMMMd"), now)).append('\n');
+        b.append("dshort\t").append(android.text.format.DateFormat.format(
+                android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "EEEd"), now)).append('\n');
         java.text.DateFormat tf = android.text.format.DateFormat.getTimeFormat(ctx);
         try {
             Intent bat = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));

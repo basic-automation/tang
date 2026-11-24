@@ -899,3 +899,42 @@ All sizes obey the size rule (12, 18, 36, 48).
 **Frames:** while any row or the card is mid-motion, request the next frame (as `icons_moving`); idle lists draw no extra frames.
 
 **Tests (`tang_ui` unit tests):** `update` with scripted key lists and fake instants — pop-in delays per index; stay → no replay; swap → slide dy; fast typing (< 100 ms) → no slide; > 6 rows → no slide; best-hit change → settle; empty ↔ non-empty → card target (and a sink mid-rise starts from the current value); `scale = 0` → all at rest; `scale = 2` → twice as long.
+
+## O. Round button motion (sticker, ripple, glyph moments)
+
+Design: Components → Round button (Default / Pressed / Focused / Disabled, 2 dp shadow) and Search & popup → "Round button motion" storyboard.
+
+**Where:** move the round button out of `crates/app/src/popup.rs` into `tang_ui::round_button` together with the context menu (item A). Glyph paths stay on the 24-unit grid and keep their current geometry at rest.
+
+**Sticker.** 36 dp circle (`BUTTON`) over a static hard shadow in `Theme::text()`, offset (2, 2). Room for the shadow: pad right and bottom by 2 dp, as `animated_icon_ex` does.
+
+**Press (held).** Spring on HOLD_SPRING (600, 22, 1), keyed by the button's element id: the body moves +2 dp onto its shadow, fill `muted` → `accent`, glyph `text` → `bg`. Release springs back (the overshoot is the spring's).
+
+**Ripple (one-shot on release, ~360 ms).** The outline is a closed path of 72 segments:
+
+    r(θ) = R · (1 + a · env(t) · sin(n·θ + φ(t)))
+    n = 6, a = 0.06, φ(t) = 2π · 3 · t   (t in s)
+    env(t) = exp(−t / 0.110) · max(0, 1 − t / 0.360)
+
+Draw the shadow with the same path, offset (2, 2). At t ≥ 360 ms draw the plain circle again (env is 0 there anyway). Timed from a caller-kept `released_at: Instant`, not a counter (GPUI forgets element state when the menu closes). Request animation frames while it runs.
+
+**Glyph moment (one-shot, 240 ms, starts with the ripple).** Progress p = HOLD_SPRING `sampled_easing` over 240 ms; the offset is `bump(p) = sin(π·p)` (out and back once). In grid units:
+
+| Glyph | Moment |
+|---|---|
+| Info | dot moves up 3·bump |
+| Hide | eye opening scales vertically to 1 − 0.9·bump; pupil hidden while opening < 0.5; the slash redraws from its start, drawn length = p × full length (complete at rest) |
+| Uninstall | lid (line + handle) rotates −18°·bump about (4, 6) |
+| Open | arrow (head + shaft) translates (+2, −2)·bump; box stays |
+| Pause | left bar +2·bump, right bar −2·bump (vertical) |
+| Widgets | each square scales toward the glyph centre by 1 − 0.4·bump |
+
+**Menu open pop-in.** Footer buttons appear left to right, `stagger(open_at + 120 ms, i)` (24 ms apart, cap 8): rise 6 dp and fade in on HOLD_SPRING, as `animated_icon` appear.
+
+**Focus.** 2 dp accent ring at radius 22 fades in on FOCUS/LIFT spring (400, 28, 1).
+
+**Disabled tap.** `head_shake` at half travel (as the icon's drop-refused shake); no ripple, no glyph moment.
+
+**Reduce motion.** State changes only: no ripple, glyph moment, pop-in or shake; press still swaps colours and offset without a spring.
+
+**Tests (tang_ui):** `env(0) == 1`, `env(0.36) == 0`; wave radius stays within R·(1 ± 0.06); ripple and glyph `moving` flag false after their durations and under reduce motion.

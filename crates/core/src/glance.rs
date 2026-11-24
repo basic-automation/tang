@@ -52,6 +52,8 @@ pub struct Facts {
     pub now: Instant,
     /// Preformatted "Fri, Nov 23".
     pub date: String,
+    /// Preformatted short date for narrow glances, "Fri 23".
+    pub date_short: String,
     /// Next event, if any (the platform passes the soonest not-yet-ended one).
     pub event: Option<Event>,
     /// Next alarm and its formatted time ("07:00").
@@ -94,6 +96,8 @@ pub struct Span {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Glance {
     pub headline: Span,
+    /// Short date, used as the headline when the glance is 2 cells wide.
+    pub date_short: String,
     pub weather: Option<Span>,
     pub details: Vec<Span>,
 }
@@ -139,7 +143,24 @@ pub fn compose(f: &Facts) -> Glance {
             details.push(Span { glyph: Some(Glyph::Battery), text: format!("{} %", b.percent), tap: Tap::Battery });
         }
     }
-    Glance { headline, weather, details }
+    Glance { headline, weather, details, date_short: f.date_short.clone() }
+}
+
+/// What a glance widget of `cols` × `rows` grid cells shows (Design: default
+/// 4×1, min 2×1, max 4×2). One row: headline (+ weather from 4 cells wide);
+/// 2 cells wide, a date headline shortens. Two or more rows add the quiet line.
+pub fn fit(g: &Glance, cols: u32, rows: u32) -> Glance {
+    let mut out = g.clone();
+    if rows < 2 {
+        out.details.clear();
+    }
+    if cols < 4 {
+        out.weather = None;
+    }
+    if cols <= 2 && out.headline.tap == Tap::Calendar && !g.date_short.is_empty() {
+        out.headline.text = g.date_short.clone();
+    }
+    out
 }
 
 fn age(min: u32) -> String {
@@ -158,7 +179,7 @@ mod tests {
 
     fn at(h: i64, m: i64) -> Instant { Instant { secs: 20_000 * 86_400 + h * 3600 + m * 60 } }
     fn base() -> Facts {
-        Facts { now: at(12, 35), date: "Fri, Nov 23".into(), event: None, alarm: None, battery: None, weather: None }
+        Facts { now: at(12, 35), date: "Fri, Nov 23".into(), date_short: "Fri 23".into(), event: None, alarm: None, battery: None, weather: None }
     }
     fn ev(h: i64, m: i64) -> Event {
         Event { title: "Standup".into(), start: at(h, m), time_range: "13:00 – 13:30".into(), location: Some("Room 3".into()), id: 7 }
@@ -201,6 +222,21 @@ mod tests {
         assert!(compose(&Facts { battery: b(64, false), ..base() }).details.is_empty());
         assert_eq!(compose(&Facts { battery: b(15, false), ..base() }).details[0].text, "15 %");
         assert_eq!(compose(&Facts { battery: b(64, true), ..base() }).details[0].text, "Charging · 64 % · full by 15:10");
+    }
+
+    #[test]
+    fn fits_widget_sizes() {
+        let w = Some(Weather { temp: "14°".into(), glyph: WeatherGlyph::Cloud, age_min: 0 });
+        let g = compose(&Facts { weather: w, battery: Some(Battery { percent: 9, charging: false, full_in_min: None }), ..base() });
+        let f = fit(&g, 4, 1);
+        assert!(f.weather.is_some() && f.details.is_empty() && f.headline.text == "Fri, Nov 23");
+        let f = fit(&g, 3, 1);
+        assert!(f.weather.is_none() && f.headline.text == "Fri, Nov 23");
+        assert_eq!(fit(&g, 2, 1).headline.text, "Fri 23");
+        assert_eq!(fit(&g, 4, 2).details.len(), 1);
+        // An event headline never shortens to the date.
+        let e = compose(&Facts { event: Some(ev(13, 0)), ..base() });
+        assert_eq!(fit(&e, 2, 1).headline.text, "Standup in 25 min");
     }
 
     #[test]

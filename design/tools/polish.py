@@ -94,11 +94,11 @@ for nm, fn in (("hint", hint), ("haptic", haptic), ("note", note), ("theme_tag",
 
 # ---------- page builds ----------
 PAGES = {
-    "Search & popup": ["tabs2", "resultsmotion"],
+    "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion"],
     "Home, dock & drawer": ["phase4v2"],
     "Density": ["density", "desktop"],
     "Folders": ["folders"],
-    "Workspaces & themes": ["phase5", "bundles", "pages"],
+    "Workspaces & themes": ["phase5", "bundles", "pages", "tangwidgets"],
     "Glance & icons": ["phase6"],
     "Feed": ["phase7", "ranking"],
     "GrapheneOS": ["recordings"],
@@ -211,7 +211,7 @@ DOCS = {
                 ["surface (card, row)", "text (outline, names)", "accent (shadow, tag)", "accent2 / muted (icon tiles, pressed)", "hl (matched letters)", "dim (reason, parent)"],
                 "Condensed (user decision 2026-11-24): row 2.5 rem (40 dp), icon 1.5 rem (24 dp, the name's text height), both in rem so they grow with the font · spec: docs/specs/phase-3.7.md items M (layout) and N (motion) · code: crates/app/src/ui.rs (row, setting_row, results card); ranking in launcher_core::search_all"),
     "Round button": ("Icon-only action in the long-press menu: app info, hide, uninstall, open in window.",
-                     ["Icon: info, hide, trash, open", "State: Default, Pressed, Focused, Disabled"], ["muted", "accent (pressed)", "text"], "Shipped · app popup.rs"),
+                     ["Icon: info, hide, trash, open", "State: Default, Pressed, Focused, Disabled"], ["muted", "accent (pressed)", "text"], "Shipped · app popup.rs; moves to tang-ui with the context menu (spec A); motion: spec item O"),
     "Toggle": ("On/off switch for quick toggles in the long-press menu and in Settings.",
                ["Value: On, Off", "State: Default, Focused, Disabled"], ["accent (on)", "muted (off)", "text"], "Shipped · app popup.rs quick toggles"),
     "Context menu": ("The long-press menu on an app (home, dock, drawer, results): header with the app name, icon tabs (bolt = Actions, shield = Permissions), a scrolling list (Open, up to 4 shortcuts with drag handles; or GrapheneOS permissions with toggles) and a pinned footer (App info, Hide, Uninstall round buttons; or a hint). Anchored to the pressed icon or row by a notch.",
@@ -249,6 +249,15 @@ MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.r
         "Appear (home, drawer, results): rises 6 dp and fades in, 24 ms stagger",
         "One-shots are timed from when they happened, so they never replay when home comes back",
         "Reduce motion: end states only",
+    ],
+    "Round button": [
+        "A sticker: 36 dp circle over a 2 dp hard text shadow (was flat)",
+        "Finger down: presses 2 dp onto its shadow, fill accent, glyph bg (spring 600/22/1); release springs back with overshoot",
+        "Release: the edge ripples as a travelling sine wave, r(θ) = R(1 + 0.06·env·sin(6θ + φ)), φ = 3 turns/s, env = e^(−t/110 ms)(1 − t/360 ms); the shadow follows; a circle again by 360 ms",
+        "Glyph moment with the ripple (240 ms): info dot hops 3 units; hide eye blinks shut as the slash draws in; uninstall lid tips open 18° and drops; open arrow nudges out 2 units; pause bars nod 2 units; widgets squares pop from the centre",
+        "Menu opens: footer buttons pop in left to right (6 dp rise + fade, 24 ms apart), 120 ms after the card",
+        "Focus: ring fades in on the focus spring (400/28/1); disabled tap: the head shake at half travel",
+        "Reduce motion: state changes only (no ripple, glyph moment, pop-in or shake)",
     ],
     "Results": [
         "Card rises from behind the pill when the first results appear: 8 dp up + fade in on the pill's focus spring (400/28/1); sinks back the same way when the list empties",
@@ -384,13 +393,18 @@ def components(pid):
         ("Part=Card, List=Short", cardv(MIX[-3:], 3 * ROWH + 8), RW_, 3 * ROWH + 24),
         ("Part=Card, List=Long", cardv(MIX, 5 * ROWH + 8), RW_, 5 * ROWH + 24),
     ]))
-    groups.append(("Round button", [(f"Icon={ic}, State={st}", (lambda ic=ic, st=st: lambda b, f: (b.ell(f, 20, 20, 16, t["accent"] if st == "Pressed" else t["muted"]),
-                                                                                                       K.ICONS[ic](b, f, 8, 8, t["bg"] if st == "Pressed" else t["text"])))(), 40, 40)
-                                    for st in ("Default", "Pressed") for ic in ("info", "hide", "trash", "open")]
-                                    + [(f"Icon={ic}, State=Focused", (lambda ic=ic: lambda b, f: (b.ell(f, 20, 20, 22, "none", stroke=t["accent"], sw=2), b.ell(f, 20, 20, 16, t["muted"]),
-                                                                                                    K.ICONS[ic](b, f, 8, 8, t["text"])))(), 40, 40) for ic in ("info", "hide", "trash", "open")]
-                                    + [(f"Icon={ic}, State=Disabled", (lambda ic=ic: lambda b, f: (dim(b, f), b.ell(f, 20, 20, 16, t["muted"]), K.ICONS[ic](b, f, 8, 8, t["text"])))(), 40, 40)
-                                       for ic in ("info", "hide", "trash", "open")]))
+    # Round button: a sticker (2 dp text shadow); Pressed lands on the shadow.
+    def rbtn(ic, st):
+        def fn(b, f):
+            if st == "Disabled": dim(b, f)
+            if st == "Focused": b.ell(f, 20, 20, 22, "none", stroke=t["accent"], sw=2)
+            d = 2 if st == "Pressed" else 0
+            b.ell(f, 22, 22, 16, t["text"])                                   # hard shadow, 2 dp
+            b.ell(f, 20 + d, 20 + d, 16, t["accent"] if st == "Pressed" else t["muted"])
+            K.ICONS[ic](b, f, 8 + d, 8 + d, t["bg"] if st == "Pressed" else t["text"])
+        return fn
+    groups.append(("Round button", [(f"Icon={ic}, State={st}", rbtn(ic, st), 48, 48)
+                                    for st in ("Default", "Pressed", "Focused", "Disabled") for ic in ("info", "hide", "trash", "open")]))
     groups.append(("Toggle", [(f"Value={'On' if on else 'Off'}, State={st}", (lambda on=on, st=st: lambda b, f: ((dim(b, f) if st == "Disabled" else None), K.toggle(b, f, t, 4, 4, on)))(), 48, 32)
                               for st in ("Default", "Disabled") for on in (True, False)]
                              + [("Value=Off, State=Focused", lambda b, f: (b.rect(f, 0, 0, 44, 28, "none", 14, stroke=t["accent"], sw=2), K.toggle(b, f, t, 4, 4, False)), 48, 32)]))
