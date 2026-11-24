@@ -1284,8 +1284,8 @@ impl LauncherView {
                 .children(self.drop_targets.iter().map(|k| {
                     let on = hover == Some(*k);
                     let label = match k {
-                        DropTarget::Remove => "✕  Remove",
-                        DropTarget::AppInfo => "ⓘ  App info",
+                        DropTarget::Remove => "Remove",
+                        DropTarget::AppInfo => "App info",
                         DropTarget::Uninstall => "Uninstall",
                     };
                     div()
