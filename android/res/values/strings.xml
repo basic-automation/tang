@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="widget_wordmark">Tang wordmark</string>
-    <string name="widget_workspaces">Workspaces</string>
-    <string name="widget_workspaces_desc">Switch Tang workspaces</string>
-    <string name="widget_wordmark_desc">The Tang wordmark in your theme</string>
-</resources>

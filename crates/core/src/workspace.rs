@@ -96,6 +96,13 @@ impl Layout {
 
     pub fn set_default_workspace(&mut self, id: &str) -> Result<(), WsError> {
         let i = self.workspace_index(id).ok_or(WsError::NotFound)?;
+        // Untagged widgets belong to the *current* default: pin them to it
+        // before the default moves.
+        if let Some(old) = self.workspaces.get(self.default_workspace()).map(|w| w.id.clone()) {
+            for w in self.widgets.iter_mut().filter(|w| w.ws.is_none()) {
+                w.ws = Some(old.clone());
+            }
+        }
         for (j, w) in self.workspaces.iter_mut().enumerate() {
             w.default = j == i;
         }
@@ -109,6 +116,8 @@ impl Layout {
         if i == self.default_workspace() {
             return Err(WsError::IsDefault);
         }
+        let gone_id = self.workspaces[i].id.clone();
+        self.widgets.retain(|w| w.ws.as_deref() != Some(gone_id.as_str()));
         let gone = self.workspaces.remove(i);
         self.drop_orphan_folders();
         self.renumber();

@@ -118,10 +118,22 @@ impl LauncherView {
 
     /// Workspace bar: name chips on one `surface` capsule under the wordmark;
     /// current chip inverted. Hidden with a single workspace.
+    /// The Workspaces widget: the bar's chips, one row, scrolling when narrow.
+    pub(super) fn workspace_chips(&self, cx: &mut Context<Self>) -> AnyElement {
+        match self.workspace_bar_inner(cx) {
+            Some(b) => div().id("ws-widget").w_full().overflow_x_scroll().child(b).into_any_element(),
+            None => div().into_any_element(),
+        }
+    }
+
     pub(super) fn workspace_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.layout.workspaces.len() < 2 {
             return None;
         }
+        self.workspace_bar_inner(cx)
+    }
+
+    fn workspace_bar_inner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.themes.active().clone();
         let cur = self.current_ws();
         let hot = self.drag.as_ref().filter(|d| d.lifted).and_then(|_| self.chip_hover.highlighted(cur));

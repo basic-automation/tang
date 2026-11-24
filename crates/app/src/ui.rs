@@ -32,6 +32,8 @@ mod palette_view;
 mod pager_view;
 #[path = "edit_view.rs"]
 mod edit_view;
+#[path = "tang_widgets.rs"]
+mod tang_widgets;
 
 use crate::persist::{self, Paths};
 
@@ -257,7 +259,7 @@ enum EditOp {
 }
 
 /// A placed app widget in edit mode (long-press): move / resize / remove.
-struct WidgetEdit {
+pub(crate) struct WidgetEdit {
     id: i32,
     /// Pan in progress: op, pan start, accumulated (dx, dy).
     pan: Option<(EditOp, gpui::Point<gpui::Pixels>, f32, f32)>,
@@ -653,6 +655,7 @@ impl LauncherView {
         tang_ui::set_font_scale(actions::font_scale());
         this.bundles = bundle_view::Bundles::load(&this.paths.themes);
         this.migrate_icon_style();
+        this.migrate_tang_widgets();
         this.apply_bundle();
 
         // Instant first frame from the last good listing.
@@ -1793,7 +1796,8 @@ impl LauncherView {
         let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_PAD_TOP + DOCK_PAD_BOTTOM + chevron_h;
         // The grid runs from the status bar to the dock; the Tang wordmark is
         // a widget occupying its top rows (removable, 1–3 rows tall).
-        let glance_h = if self.layout.home.glance { GLANCE_GAP + glance_height() } else { 0.0 };
+        // The glance and wordmark are Tang widgets now (tang_widgets.rs).
+        let glance_h = 0.0;
         let total_rows = lay::home_rows(0.0, avail - dock_h - glance_h, cell_h);
         let wm_rows = (self.layout.home.wordmark_rows as u32).min(total_rows.saturating_sub(1));
         let wm_h = wm_rows as f32 * cell_h;
@@ -1801,8 +1805,8 @@ impl LauncherView {
         let mut top_rows = wm_rows;
         let mut wrects: Vec<(i32, [f32; 4])> = Vec::new();
         let page_id = self.layout.grid_page_id(self.current_ws());
-        let widgets_here = self.current_ws() == self.layout.default_workspace();
-        for w in self.layout.widgets.iter().filter(|w| widgets_here && w.at.is_none() && w.page == page_id) {
+        let cur_ws = self.current_ws();
+        for w in self.layout.widgets.iter().filter(|w| w.at.is_none() && self.layout.widget_on(w, cur_ws, &page_id)) {
             let r = (w.rows as u32).min(total_rows.saturating_sub(1 + top_rows));
             if r == 0 {
                 continue;
@@ -1839,7 +1843,7 @@ impl LauncherView {
         };
         // Placed app widgets: their slot in the grid (data row + fill shift).
         let full_top = self.geo.dock_top - rows as f32 * cell_h;
-        for w in self.layout.widgets.iter().filter(|w| w.at.is_some() && w.page == page_id) {
+        for w in self.layout.widgets.iter().filter(|w| w.at.is_some() && self.layout.widget_on(w, cur_ws, &page_id)) {
             let at = w.at.unwrap();
             let (sw, sh) = w.span(cols);
             let vrow = at.row + shift;
@@ -1954,7 +1958,7 @@ impl LauncherView {
             .flex_col()
             .child(bg_press)
             .when(wm_rows > 0, |d| d.child(self.wordmark_widget(&t, wm_h, cx)))
-            .when(self.layout.home.glance, |d| d.child(self.glance_view(&t, cx)))
+
             // Slots for Android widgets: their real Views are laid over these.
             .children(wrects.iter().filter(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.at.is_none())).map(|(id, r)| {
                 let on = self.widget_menu.is_some() && self.widget_target == Some(*id);
@@ -1976,7 +1980,6 @@ impl LauncherView {
             })
             .child(dock_el)
             // Workspace bar: just under the wordmark, over the grid's top gap.
-            .children(self.workspace_bar(cx).map(|b| div().absolute().left_0().right_0().top(px((wm_h - 34.0).max(4.0))).child(b)))
             .into_any_element()
     }
 
@@ -2704,6 +2707,33 @@ impl LauncherView {
         let t = self.themes.active().clone();
         let cell_h = self.geo.cell_h.max(48.0);
         let mut body = div().id("widget-list").flex_1().min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&self.widget_picker_scroll);
+        // Tang's own widgets first: drawn by Tang, placed like any widget.
+        body = body.child(div().px_4().pt_4().pb_1().text_size(tang_ui::rem(10.0)).text_color(c(t.accent())).child("TANG"));
+        for (k, &(provider, label, cols, rows, _, _)) in lay::TANG_WIDGETS.iter().enumerate() {
+            if self.widget_picker_pkg.is_some() {
+                break;
+            }
+            let preview: AnyElement = match provider {
+                lay::TANG_WORDMARK => wordmark(&t, 64.0, &self.wordmark_label(), 120.0),
+                lay::TANG_WORKSPACES => self.workspace_chips(cx),
+                _ => div().text_size(tang_ui::rem(11.0)).text_color(c(t.text())).child("Tue, Nov 24 · ☀").into_any_element(),
+            };
+            body = body.child(
+                div().id(("tang-widget", k)).min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
+                    .active(|d| d.bg(c(popup::muted(&t))))
+                    .child(div().w(px(96.0)).h(px(64.0)).flex_none().rounded(px(12.0)).bg(ca(t.bg(), 0x60)).overflow_hidden().flex().items_center().justify_center().child(preview))
+                    .child(
+                        div().flex_1().overflow_hidden().flex().flex_col()
+                            .child(div().text_color(c(t.text())).child(label))
+                            .child(div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(format!("{cols}×{rows}"))),
+                    )
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        v.widget_picker = None;
+                        v.add_tang_widget(provider);
+                        cx.notify();
+                    })),
+            );
+        }
         let mut last_pkg = String::new();
         for (n, p) in list.iter().enumerate() {
             if p.package != last_pkg {
@@ -2735,7 +2765,7 @@ impl LauncherView {
                     })),
             );
         }
-        if list.is_empty() {
+        if list.is_empty() && self.widget_picker_pkg.is_some() {
             body = body.child(div().px_4().py_3().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("No widgets installed."));
         }
         body = body.child(div().h(px(24.0 + bottom)).flex_none());
@@ -2845,12 +2875,13 @@ impl LauncherView {
         let Some((row, col, w, h)) = ed.cand.take() else { return };
         let id = ed.id;
         let cols = self.geo.cols.max(1);
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         // Rows above the first used row: renumber everything down first.
         let dr = if row < 0 { (-row) as u32 } else { 0 };
         let mut cells = self.layout.cells(ws).clone();
-        let page = self.layout.grid_page_id(ws);
-        let (mut widgets, others): (Vec<_>, Vec<_>) = self.layout.widgets.clone().into_iter().partition(|w| w.page == page);
+
+        let here: std::collections::HashSet<i32> = self.layout.page_widgets(ws).iter().map(|w| w.id).collect();
+        let (mut widgets, others): (Vec<_>, Vec<_>) = self.layout.widgets.clone().into_iter().partition(|w| here.contains(&w.id));
         for c in cells.iter_mut() {
             c.row += dr;
         }
@@ -2954,8 +2985,9 @@ impl LauncherView {
                     div().id("wedit-remove").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("Remove")
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_edit = None;
+                            let prov = v.layout.widgets.iter().find(|w| w.id == id).map(|w| w.provider.clone()).unwrap_or_default();
                             v.layout.widgets.retain(|w| w.id != id);
-                            launcher_android_bridge::widgets::remove(id);
+                            v.widget_removed(id, &prov);
                             v.save_layout(cx);
                             cx.notify();
                         })),
@@ -2976,11 +3008,13 @@ impl LauncherView {
     fn place_new_widget(&mut self, id: i32, provider: String, rows: u8, span: u8) {
         let (cols, grid_rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
         let span = if span == 0 { cols.min(4) as u8 } else { span };
-        let ws = self.layout.default_workspace();
+        // New widgets land on the page shown, in the workspace shown.
+        let ws = self.current_ws();
         let occ = lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), cols, None);
         let at = lay::find_span(&occ, cols, grid_rows, span as u32, rows as u32);
         let page = self.layout.grid_page_id(ws);
-        self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows, at, cols: if at.is_some() { span } else { 0 }, page });
+        let tag = self.layout.widget_ws_tag(ws);
+        self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows, at, cols: if at.is_some() { span } else { 0 }, page, ws: tag });
         self.layout_dirty = true;
     }
 
@@ -3106,6 +3140,7 @@ impl LauncherView {
         let rects: Vec<(i32, [i32; 4])> = self
             .widget_rects
             .iter()
+            .filter(|(id, _)| *id >= 0)
             .map(|(id, r)| (*id, [(r[0] * scale) as i32, (r[1] * scale) as i32, (r[2] * scale) as i32, (r[3] * scale) as i32]))
             .collect();
         if rects != self.widget_sent {
@@ -3212,8 +3247,9 @@ impl LauncherView {
                             match target {
                                 None => v.layout.home.wordmark_rows = 0,
                                 Some(id) => {
+                                    let prov = v.layout.widgets.iter().find(|w| w.id == id).map(|w| w.provider.clone()).unwrap_or_default();
                                     v.layout.widgets.retain(|w| w.id != id);
-                                    launcher_android_bridge::widgets::remove(id);
+                                    v.widget_removed(id, &prov);
                                 }
                             }
                             v.save_layout(cx);
@@ -3636,8 +3672,9 @@ impl LauncherView {
                 for c in cells.iter_mut() {
                     c.row += dr;
                 }
-                let page = self.layout.grid_page_id(ws);
-                for w in self.layout.widgets.iter_mut().filter(|w| w.page == page) {
+
+                let here: std::collections::HashSet<i32> = self.layout.page_widgets(ws).iter().map(|w| w.id).collect();
+                for w in self.layout.widgets.iter_mut().filter(|w| here.contains(&w.id)) {
                     if let Some(p) = &mut w.at {
                         p.row += dr;
                     }
@@ -3653,8 +3690,9 @@ impl LauncherView {
         let mut cells = lay::with_widget_blocks(&cells, &self.layout.page_widgets(ws), cols, None);
         let fb = lay::drop_item(&mut cells, &mut self.layout.dock, cols, rows, d.item.clone(), from, to.clone());
         lay::strip_widget_blocks(&mut cells);
-        let page = self.layout.grid_page_id(ws);
-        let (mut mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.layout.widgets).into_iter().partition(|w| w.page == page);
+
+        let here: std::collections::HashSet<i32> = self.layout.page_widgets(ws).iter().map(|w| w.id).collect();
+        let (mut mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.layout.widgets).into_iter().partition(|w| here.contains(&w.id));
         lay::normalize_top_all(&mut cells, &mut mine);
         self.layout.widgets = mine.into_iter().chain(others).collect();
         *self.layout.cells_mut(ws) = cells;
@@ -3709,7 +3747,11 @@ impl LauncherView {
             let ids: Vec<String> = made.iter().filter(|(w, _)| *w == owner).map(|(_, id)| id.clone()).collect();
             let def = self.layout.default_workspace();
             // Widget pages only exist in the default workspace.
-            let has = |id: &str| owner == def && widgets.iter().any(|w| w.page == id);
+            let _ = def;
+            // Pages of this workspace that hold widgets (computed before the &mut).
+            let wpages: Vec<String> = self.layout.workspaces.get(owner).map_or(vec![], |w| w.pages.iter().map(|p| p.id.clone()).collect())
+                .into_iter().filter(|pid| widgets.iter().any(|w| self.layout.widget_on(w, owner, pid))).collect();
+            let has = |id: &str| wpages.iter().any(|p| p == id);
             if owner == ws {
                 let k = self.layout.workspaces[ws].prune_pages(&ids, keep, has);
                 self.layout.current_page = Some(k);
@@ -3808,7 +3850,7 @@ impl LauncherView {
             div().id(id).h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t)))).child(label)
         };
         // Phase 6: 'Add: …' rows (accent + glyph) only for removed widgets.
-        let add = |id: &'static str, label: &'static str| {
+        let _add = |id: &'static str, label: &'static str| {
             div().id(id).h(px(48.0)).px_4().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
                 .child(div().w(px(16.0)).text_size(tang_ui::rem(18.0)).font_family("Righteous").text_color(c(t.accent())).child("+"))
                 .child(div().text_color(c(t.text())).child(label))
@@ -3833,25 +3875,6 @@ impl LauncherView {
                 .flex()
                 .flex_col()
                 .occlude()
-                .when(!self.layout.home.glance, |d| {
-                    d.child(add("hm-glance", "Add: At a Glance").on_click(cx.listener(|v, _, _w, cx| {
-                        v.home_menu = None;
-                        v.layout.home.glance = true;
-                        launcher_android_bridge::glance::watch(true);
-                        v.refresh_glance();
-                        launcher_android_bridge::glance::request_calendar();
-                        v.save_layout(cx);
-                        cx.notify();
-                    })))
-                })
-                .when(self.layout.home.wordmark_rows == 0, |d| {
-                    d.child(add("hm-wordmark", "Add: Tang wordmark").on_click(cx.listener(|v, _, _w, cx| {
-                        v.home_menu = None;
-                        v.layout.home.wordmark_rows = 2;
-                        v.save_layout(cx);
-                        cx.notify();
-                    })))
-                })
                 // Workspace switcher: one chip per workspace, current inverted.
                 .when(self.layout.workspaces.len() > 1, |d| {
                     let cur = self.current_ws();
@@ -6230,7 +6253,7 @@ fn glance_height() -> f32 {
     (24.0 * 1.25 + 6.0 + 12.0 * 1.5) * tang_ui::font_scale()
 }
 
-fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
+pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
     // 80 at two rows; scales with the widget and shrinks so the text fits
     // the width (Shrikhand runs ≈ 0.62 em per glyph), snapped to the size rule.
     let fit_w = (width - 48.0).max(64.0) / (text.chars().count().max(1) as f32 * 0.62);
@@ -6809,6 +6832,7 @@ impl Render for LauncherView {
                         }
                     }))
             ))
+            .when(!self.special_page_shown() && self.query.is_empty() && (!self.keyboard || self.editing_wordmark), |d| d.children(self.tang_widget_views(cx)))
             .children(self.home_menu_view(vw, cx))
             .children(self.widget_menu_view(vw, cx))
             .children(self.glance_menu_view(vw, cx))

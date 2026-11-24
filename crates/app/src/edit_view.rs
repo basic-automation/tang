@@ -493,7 +493,7 @@ impl LauncherView {
     pub(super) fn remove_page_now(&mut self, ws: usize, page: &str) {
         match self.layout.remove_page(ws, page) {
             Ok(widgets) => {
-                for id in widgets {
+                for id in widgets.into_iter().filter(|&id| id >= 0) {
                     launcher_android_bridge::widgets::remove(id);
                 }
                 self.layout.current_page = None;

@@ -253,6 +253,36 @@ pub struct HostedWidget {
     /// Grid page it lives on (id in the default workspace); "home" for older files.
     #[serde(default = "home_page_id")]
     pub page: String,
+    /// Workspace id it lives in; `None` = the default workspace (older files).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ws: Option<String>,
+}
+
+/// Tang-drawn widgets (Phase 5): provider ids. They live in `Layout.widgets`
+/// like Android widgets, with a negative id (no AppWidgetHost behind them).
+pub const TANG_WORDMARK: &str = "tang:wordmark";
+pub const TANG_WORKSPACES: &str = "tang:workspaces";
+pub const TANG_GLANCE: &str = "tang:glance";
+
+/// (provider, label, default cols, default rows, min cols, max rows).
+pub const TANG_WIDGETS: [(&str, &str, u8, u8, u8, u8); 3] = [
+    (TANG_WORDMARK, "Tang wordmark", 4, 1, 2, 3),
+    (TANG_WORKSPACES, "Workspaces", 4, 1, 2, 1),
+    (TANG_GLANCE, "At a Glance", 4, 1, 2, 2),
+];
+
+impl HostedWidget {
+    /// Drawn by Tang itself (not an AppWidgetHost view).
+    pub fn is_tang(&self) -> bool {
+        self.id < 0 || self.provider.starts_with("tang:")
+    }
+}
+
+impl Layout {
+    /// Next free id for a Tang-drawn widget (-1, -2, …).
+    pub fn next_tang_id(&self) -> i32 {
+        self.widgets.iter().map(|w| w.id).filter(|&i| i < 0).min().unwrap_or(0) - 1
+    }
 }
 
 fn home_page_id() -> String {
@@ -540,12 +570,23 @@ impl Layout {
 
     /// Placed widgets on the grid page shown in `ws`.
     pub fn page_widgets(&self, ws: usize) -> Vec<HostedWidget> {
-        // Widgets live in the default workspace only (page ids are per workspace).
-        if ws != self.default_workspace() {
-            return vec![];
-        }
         let page = self.grid_page_id(ws);
-        self.widgets.iter().filter(|w| w.page == page).cloned().collect()
+        self.widgets.iter().filter(|w| self.widget_on(w, ws, &page)).cloned().collect()
+    }
+
+    /// Widget `w` lives on grid page `page` of workspace `ws` (page ids are
+    /// per workspace; `w.ws == None` means the default workspace).
+    pub fn widget_on(&self, w: &HostedWidget, ws: usize, page: &str) -> bool {
+        let in_ws = match &w.ws {
+            Some(id) => self.workspaces.get(ws).is_some_and(|x| &x.id == id),
+            None => ws == self.default_workspace(),
+        };
+        in_ws && w.page == page
+    }
+
+    /// Workspace id to record on a widget placed in `ws` (`None` for the default).
+    pub fn widget_ws_tag(&self, ws: usize) -> Option<String> {
+        (ws != self.default_workspace()).then(|| self.workspaces.get(ws).map(|w| w.id.clone())).flatten()
     }
 
     // ── folders (Phase 4.5) ──
@@ -1065,6 +1106,16 @@ mod tests {
     }
 
     #[test]
+    fn tang_widget_ids_are_negative_and_unique() {
+        let mut l = Layout::default();
+        assert_eq!(l.next_tang_id(), -1);
+        l.widgets.push(HostedWidget { id: -1, provider: TANG_WORDMARK.into(), rows: 1, min_rows: 1, at: None, cols: 0, page: "home".into(), ws: None });
+        l.widgets.push(HostedWidget { id: 9, provider: "a/.B".into(), rows: 1, min_rows: 1, at: None, cols: 0, page: "home".into(), ws: None });
+        assert_eq!(l.next_tang_id(), -2);
+        assert!(l.widgets[0].is_tang() && !l.widgets[1].is_tang());
+    }
+
+    #[test]
     fn fit_is_about_twelve_on_a_pixel() {
         assert_eq!(fit_columns(412.0), 12);
         assert_eq!(fit_columns(100.0), MIN_COLUMNS);
@@ -1287,7 +1338,7 @@ mod tests {
     #[test]
     fn widgets_round_trip() {
         let mut l = Layout::migrate(&Config::default());
-        l.widgets.push(HostedWidget { id: 7, provider: "com.a/.Clock".into(), rows: 2, min_rows: 2, at: Some(Pos { row: 1, col: 0 }), cols: 4, page: "home".into() });
+        l.widgets.push(HostedWidget { id: 7, provider: "com.a/.Clock".into(), rows: 2, min_rows: 2, at: Some(Pos { row: 1, col: 0 }), cols: 4, page: "home".into(), ws: None });
         let text = toml::to_string_pretty(&l).unwrap();
         let back: Layout = toml::from_str(&text).unwrap();
         assert_eq!(back.widgets, l.widgets, "{text}");
@@ -1295,7 +1346,7 @@ mod tests {
 
     #[test]
     fn placed_widgets_block_cells() {
-        let w = HostedWidget { id: 1, provider: "p".into(), rows: 2, min_rows: 1, at: Some(Pos { row: 0, col: 1 }), cols: 2, page: "home".into() };
+        let w = HostedWidget { id: 1, provider: "p".into(), rows: 2, min_rows: 1, at: Some(Pos { row: 0, col: 1 }), cols: 2, page: "home".into(), ws: None };
         assert_eq!(w.covered(4).len(), 4);
         let mut all = with_widget_blocks(&[cell(0, 0, "a")], std::slice::from_ref(&w), 4, None);
         assert_eq!(first_free(&all, 4, 3), Some(Pos { row: 0, col: 3 }));
