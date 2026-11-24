@@ -150,13 +150,15 @@ pub struct HomePrefs {
     pub wordmark_rows: u8,
     /// Pixel "Allow Home screen rotation" (off = portrait only).
     pub allow_rotation: bool,
+    /// Pixel "Suggestions on Home screen": empty dock slots show predicted apps.
+    pub suggestions: bool,
 }
 
 pub const WORDMARK_ROWS: std::ops::RangeInclusive<u8> = 1..=3;
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true }
     }
 }
 
