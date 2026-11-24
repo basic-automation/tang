@@ -81,7 +81,15 @@ fn drag_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
 
 /// Static wordmark region until the Phase 6 widget host.
 const WORDMARK_H: f32 = 112.0;
+/// Grid / dock label: P size (12) in rems, so it follows the system font
+/// size like the GrapheneOS launcher; plain text, no chip.
+const LABEL_TEXT: f32 = 12.0;
+/// Label line height at font scale 1; the cell grows with the font scale.
 const LABEL_H: f32 = 20.0;
+
+fn label_h() -> f32 {
+    LABEL_H * tang_ui::font_scale()
+}
 const DOCK_GAP: f32 = 8.0;
 /// Room above the dock (between the home grid and the top dock row).
 const DOCK_PAD_TOP: f32 = 16.0;
@@ -407,6 +415,7 @@ impl LauncherView {
             theme_gen: 0,
         };
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        tang_ui::set_font_scale(actions::font_scale());
         this.refresh_wallpaper();
 
         // Instant first frame from the last good listing.
@@ -560,6 +569,8 @@ impl LauncherView {
             BridgeEvent::Resumed => {
                 self.anim_scale = actions::animator_scale();
                 popup::ANIM_SCALE.store(self.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+                // Font size may have changed in Settings while we were away.
+                tang_ui::set_font_scale(actions::font_scale());
                 self.reload_config_if_changed();
                 self.refresh_wallpaper();
                 match self.themes.reload_if_changed() {
@@ -912,7 +923,8 @@ impl LauncherView {
             None => tang_ui::letter_tile(t, icon, &app.label).into_any_element(),
         };
         // ~7 px per character at text_xs; chip padding 8.
-        let fits = |s: &str| s.chars().count() as f32 * 6.0 + 8.0 <= cell_w;
+        // ~0.6 em per character at the label's (scaled) size; no chip padding now.
+        let fits = |s: &str| s.chars().count() as f32 * 0.6 * LABEL_TEXT * tang_ui::font_scale() <= cell_w;
         let text = if label {
             match lay::grid_label(&app.label, cell_w, fits) {
                 Label::Full(s) | Label::FirstWord(s) => Some(s),
@@ -986,9 +998,7 @@ impl LauncherView {
             // Paused work profile: greyed like Pixel; a tap asks to unpause.
             .when(paused && !dragged, |d| d.opacity(0.45))
             .child(img_el)
-            .children(text.map(|s| {
-                div().px_1().rounded(px(6.0)).bg(ca(t.bg(), 200)).text_size(px(10.0)).text_color(c(t.text())).child(s)
-            }))
+            .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
             .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, w, cx| {
                 if v.menu_open() || v.drag.is_some() {
                     return;
@@ -1009,7 +1019,8 @@ impl LauncherView {
             Some((_, image)) => img(image.clone()).size(px(icon)).into_any_element(),
             None => tang_ui::letter_tile(t, icon, &sc.label).into_any_element(),
         };
-        let fits = |s: &str| s.chars().count() as f32 * 6.0 + 8.0 <= cell_w;
+        // ~0.6 em per character at the label's (scaled) size; no chip padding now.
+        let fits = |s: &str| s.chars().count() as f32 * 0.6 * LABEL_TEXT * tang_ui::font_scale() <= cell_w;
         let text = label.then(|| lay::grid_label(&sc.label, cell_w, fits)).and_then(|l| match l {
             Label::Full(s) | Label::FirstWord(s) => Some(s),
             Label::None => None,
@@ -1067,7 +1078,7 @@ impl LauncherView {
                         .text_size(px(badge * 0.6)).text_color(c(t.bg())).child("↗"),
                 ),
             )
-            .children(text.map(|s| div().px_1().rounded(px(6.0)).bg(ca(t.bg(), 200)).text_size(px(10.0)).text_color(c(t.text())).child(s)))
+            .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
             .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, w, cx| {
                 if v.menu_open() || v.drag.is_some() {
                     return;
@@ -1094,7 +1105,7 @@ impl LauncherView {
         let cell_w = lay::cell_width(vw, cols);
         let icon = lay::grid_icon(cell_w);
         let labels = cell_w >= 40.0;
-        let cell_h = icon + if labels { LABEL_H + 4.0 } else { 0.0 } + 8.0;
+        let cell_h = icon + if labels { label_h() + 4.0 } else { 0.0 } + 8.0;
         let dock = self.layout.dock.clone();
         let slot_w = (vw - 24.0) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
@@ -1505,7 +1516,7 @@ impl LauncherView {
         let dock = self.layout.dock.clone();
         let prefs = self.layout.home;
         let default_home = actions::is_default_home();
-        let header = |s: &'static str| div().px_4().pt_4().pb_1().text_size(px(10.0)).text_color(c(t.accent())).child(s);
+        let header = |s: &'static str| div().px_4().pt_4().pb_1().text_size(tang_ui::rem(10.0)).text_color(c(t.accent())).child(s);
         let row = |id: &'static str, title: String, value: String| {
             div()
                 .id(id)
@@ -1628,7 +1639,7 @@ impl LauncherView {
             )
             .child(header("HIDDEN APPS"));
         if hidden.is_empty() {
-            list = list.child(div().px_4().py_3().text_size(px(12.0)).text_color(c(t.text_dim())).child("No hidden apps. Long-press an app → Hide."));
+            list = list.child(div().px_4().py_3().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("No hidden apps. Long-press an app → Hide."));
         }
         for (n, h) in hidden.iter().enumerate() {
             let entry = h.clone();
@@ -1663,7 +1674,7 @@ impl LauncherView {
                                 cx.notify();
                             })),
                     )
-                    .child(div().text_size(px(20.0)).text_color(c(t.text())).child("Home settings")),
+                    .child(div().text_size(tang_ui::rem(20.0)).text_color(c(t.text())).child("Home settings")),
             )
             .child(list)
             .into_any_element()
@@ -1700,8 +1711,8 @@ impl LauncherView {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(div().text_size(px(18.0)).text_color(c(t.text())).child(format!("Unpin {n} app{}?", if n == 1 { "" } else { "s" })))
-                        .child(div().text_size(px(12.0)).text_color(c(t.text_dim())).child(format!("They stay in the drawer. {}", names.join(", "))))
+                        .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(format!("Unpin {n} app{}?", if n == 1 { "" } else { "s" })))
+                        .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("They stay in the drawer. {}", names.join(", "))))
                         .child(
                             div().flex().justify_end().gap_2()
                                 .child(div().id("cols-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
@@ -1820,7 +1831,7 @@ impl LauncherView {
                     .rounded(px(12.0))
                     .when(on, |d| d.bg(c(popup::muted(t))))
                     .child(swatch)
-                    .child(div().text_size(px(10.0)).text_color(c(t.text())).child(*name))
+                    .child(div().text_size(tang_ui::rem(10.0)).text_color(c(t.text())).child(*name))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.apply_icon_shape(n as u8, cx);
                         v.shape_picker = false;
@@ -2013,7 +2024,7 @@ impl LauncherView {
                         .flex_col()
                         .items_center()
                         .child(
-                            div().h(px(16.0)).text_size(px(10.0)).font_weight(gpui::FontWeight::BOLD).text_color(c(t.accent()))
+                            div().h(px(16.0)).text_size(tang_ui::rem(10.0)).font_weight(gpui::FontWeight::BOLD).text_color(c(t.accent()))
                                 .children(letter.map(|l| l.to_string())),
                         )
                         .child(self.tile(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, cx)),
@@ -2132,7 +2143,7 @@ impl LauncherView {
                             .flex_col()
                             .justify_between()
                             .items_center()
-                            .text_size(px(10.0))
+                            .text_size(tang_ui::rem(10.0))
                             .children(drw::RAIL.iter().map(|l| {
                                 let on = present.contains(l);
                                 div().text_color(if on { c(t.text()) } else { ca(t.text(), 0x50) }).child(l.to_string())
@@ -2229,7 +2240,7 @@ impl LauncherView {
                 .items_center()
                 .gap_2()
                 .child(icon)
-                .child(div().text_size(px(12.0)).text_color(c(t.text())).child(self.apps[i].label.clone()))
+                .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child(self.apps[i].label.clone()))
                 .into_any_element(),
         )
     }
@@ -2660,6 +2671,8 @@ impl LauncherView {
         div()
             .id(("row", i))
             .relative()
+            // Never shrink: a long list scrolls (result-rows) instead of squeezing rows.
+            .flex_none()
             .h(px(ROW_H))
             .when(pressed, |d| d.mx_1().rounded(px(12.0)).bg(c(popup::muted(t))))
             .child(long_press)
@@ -2667,7 +2680,7 @@ impl LauncherView {
             .flex()
             .items_center()
             .gap_3()
-            .text_size(px(16.0))
+            .text_size(tang_ui::rem(16.0))
             .child(icon)
             .child(div().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .when(app.paused, |d| d.opacity(0.5))
@@ -2679,7 +2692,7 @@ impl LauncherView {
                     .filter(|k| self.config.search.shows_reason(k))
                     // The profile is already shown as a tag; don't repeat it as the reason.
                     .filter(|k| k.source != launcher_core::Source::Profile)
-                    .map(|k| div().text_size(px(12.0)).text_color(c(t.text_dim())).child(format!("· {}", k.text))),
+                    .map(|k| div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("· {}", k.text))),
             )
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = app.id.clone();
@@ -2750,14 +2763,15 @@ impl LauncherView {
         div()
             .id(SharedString::from(format!("setting-{}", e.id)))
             .relative()
+            .flex_none()
             .h(px(ROW_H))
             .px_3()
             .flex()
             .items_center()
             .gap_3()
-            .text_size(px(16.0))
+            .text_size(tang_ui::rem(16.0))
             .child(tile)
-            .children(cat.parent_label(e).map(|p| div().flex_none().text_size(px(12.0)).text_color(c(t.text_dim())).child(format!("{p} ›"))))
+            .children(cat.parent_label(e).map(|p| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("{p} ›"))))
             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .children(e.grapheneos.then(|| tang_ui::tag(t, "GrapheneOS")))
             .on_mouse_down(MouseButton::Left, cx.listener({
@@ -2825,7 +2839,7 @@ impl LauncherView {
                 .px(px(16.0))
                 .flex()
                 .items_center()
-                .text_size(px(10.0))
+                .text_size(tang_ui::rem(10.0))
                 .text_color(c(t.text_dim()))
                 .overflow_hidden()
                 .whitespace_nowrap()
@@ -2911,7 +2925,7 @@ impl LauncherView {
                     .flex_none()
                     .items_center()
                     .gap_3()
-                    .text_size(px(12.0))
+                    .text_size(tang_ui::rem(12.0))
                     .rounded(px(popup::RADIUS - popup::PAD))
                     .active(|d| d.bg(c(popup::muted(t))))
                     .child(icon)
@@ -3059,6 +3073,8 @@ fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
 
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Rem sizing: 1 rem = 16 dp × the system font scale.
+        window.set_rem_size(tang_ui::rem_size());
         let scale = window.scale_factor();
         if self.icon_px == 0 {
             self.icon_px = (ICON_MAX * scale).round() as u32;

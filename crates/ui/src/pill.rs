@@ -357,7 +357,7 @@ pub fn animated_search_pill(
         .size_full()
         .pl(px(8.))
         .pr(px(8.))
-        .text_size(px(TEXT))
+        .text_size(crate::rem(TEXT))
         .flex()
         .items_center()
         .justify_between()

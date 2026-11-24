@@ -343,6 +343,16 @@ pub fn haptic_kind(k: Haptic) {
 }
 
 /// Animator duration scale (0 = reduce motion).
+/// System font scale (`Configuration.fontScale`); 1.0 if the bridge is unavailable.
+pub fn font_scale() -> f32 {
+    call_bridge("fontScale", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("fontScale"), jni::jni_sig!("()F"), &[])
+            .and_then(|v| v.f())
+            .map_err(|e| e.to_string())
+    })
+    .unwrap_or(1.0)
+}
+
 pub fn animator_scale() -> f32 {
     call_bridge("animatorScale", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("animatorScale"), jni::jni_sig!("()F"), &[])
