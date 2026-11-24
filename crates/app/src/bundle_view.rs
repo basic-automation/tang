@@ -145,14 +145,31 @@ impl LauncherView {
 
     /// Icon style in effect for the active bundle: the user's override
     /// (state.bundle_icons), else the bundle's own.
-    #[allow(dead_code)]
     pub(super) fn bundle_icon_style(&self) -> launcher_theme::bundle::IconStyle {
         let b = self.active_bundle();
         self.state.bundle_icons.get(&b.id).and_then(|s| launcher_theme::bundle::IconStyle::parse(s)).unwrap_or_else(|| b.icons.clone())
     }
 
+    /// Icon style string for the active bundle (Phase 6 rendering).
+    pub(super) fn icon_style_str(&self) -> String {
+        self.bundle_icon_style().as_config()
+    }
+
+    /// One-time: Phase 6 kept the choice in layout.icon_style before bundles
+    /// existed; move it into the default bundle's override.
+    pub(super) fn migrate_icon_style(&mut self) {
+        if self.layout.icon_style.is_empty() {
+            return;
+        }
+        let id = bundle::resolve(&self.bundles.list, &self.config.theme, &self.config.theme).id.clone();
+        let style = std::mem::take(&mut self.layout.icon_style);
+        log::info!("icon style {style:?} moved to bundle {id}");
+        self.state.bundle_icons.entry(id).or_insert(style);
+        self.state_dirty = true;
+        self.layout_dirty = true;
+    }
+
     /// Icons picker: set the active bundle's icon style.
-    #[allow(dead_code)]
     pub(super) fn set_bundle_icon_style(&mut self, style: &str) {
         let id = self.active_bundle().id.clone();
         self.state.bundle_icons.insert(id, style.to_string());

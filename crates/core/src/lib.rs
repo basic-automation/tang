@@ -4,7 +4,9 @@
 pub mod app;
 pub mod config;
 pub mod drawer;
+pub mod glance;
 pub mod guard;
+pub mod icon_pack;
 pub mod motion;
 pub mod layout;
 pub mod shell;
@@ -17,6 +19,7 @@ pub mod usage;
 pub mod workspace;
 pub mod command;
 pub mod pager;
+pub mod weather;
 
 pub use app::{package_tokens, App, AppId, Grant, Keyword, NeedsPlay, Perm, Role, Source};
 pub use config::{unique_tmp as config_tmp, Config, DisplayGamut, KeyboardMode, PaletteConfig, PaletteMode, PaletteVibrance, SearchConfig, State, Workspace, FALLBACK_THEME, WALLPAPER_THEME};

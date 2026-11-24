@@ -353,13 +353,15 @@ pub struct HomePrefs {
     pub allow_rotation: bool,
     /// Pixel "Suggestions on Home screen": empty dock slots show predicted apps.
     pub suggestions: bool,
+    /// At a Glance under the wordmark (Phase 6); `glance = false` hides it.
+    pub glance: bool,
 }
 
 pub const WORDMARK_ROWS: std::ops::RangeInclusive<u8> = 1..=3;
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true, glance: true }
     }
 }
 
@@ -392,6 +394,13 @@ pub struct Layout {
     /// Android app widgets in the top region, in stack order.
     #[serde(default, rename = "widget")]
     pub widgets: Vec<HostedWidget>,
+    /// Icon style: "original" | "tinted" | "pack:‹id›" (Phase 6). Moves onto
+    /// the theme bundle once Phase 5 bundles land; empty = original.
+    #[serde(default)]
+    pub icon_style: String,
+    /// Glance weather (Phase 6): opt-in, off by default.
+    #[serde(default)]
+    pub weather: crate::weather::WeatherPrefs,
 }
 
 fn default_columns() -> u32 {
@@ -438,6 +447,8 @@ impl Layout {
             home: HomePrefs::default(),
             wordmark_text: String::new(),
             widgets: vec![],
+            icon_style: String::new(),
+            weather: Default::default(),
         }
     }
 

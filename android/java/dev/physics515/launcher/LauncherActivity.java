@@ -126,6 +126,13 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
 
     @Override public void onRequestPermissionsResult(int request, String[] perms, int[] results) {
         super.onRequestPermissionsResult(request, perms, results);
+        if (request == 61) {
+            // Glance calendar (requestCalendar): re-arm the observer and redraw.
+            LauncherBridge.glanceWatch(false);
+            LauncherBridge.glanceWatch(true);
+            LauncherBridge.nativeGlanceChanged();
+            return;
+        }
         Recordings.onPermissionsResult(request);
     }
 
@@ -220,6 +227,18 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         a.runOnUiThread(() -> a.setRequestedOrientation(allow
             ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+    }
+
+    /** Ask for READ_CALENDAR once (glance's first enable); the answer re-arms the glance. */
+    static void requestCalendar() {
+        LauncherActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            android.content.SharedPreferences p = a.getSharedPreferences("glance", MODE_PRIVATE);
+            if (p.getBoolean("asked_calendar", false) || LauncherBridge.hasCalendar()) return;
+            p.edit().putBoolean("asked_calendar", true).apply();
+            a.requestPermissions(new String[] { android.Manifest.permission.READ_CALENDAR }, 61);
+        });
     }
 
     static void haptic() { haptic(0); }

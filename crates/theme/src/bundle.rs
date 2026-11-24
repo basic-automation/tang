@@ -38,6 +38,14 @@ impl IconStyle {
             _ => s.strip_prefix("pack:").filter(|p| !p.is_empty()).map(|p| Self::Pack(p.into())),
         }
     }
+    /// The `icons =` / state string form ("original" | "tinted" | "pack:‹id›").
+    pub fn as_config(&self) -> String {
+        match self {
+            Self::Original => "original".into(),
+            Self::Tinted => "tinted".into(),
+            Self::Pack(p) => format!("pack:{p}"),
+        }
+    }
     pub fn label(&self) -> &str {
         match self {
             Self::Original => "original",
