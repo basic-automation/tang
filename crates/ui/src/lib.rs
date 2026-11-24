@@ -139,10 +139,14 @@ pub fn letter_tile(t: &Theme, size: f32, label: &str) -> Div {
 }
 
 /// Small outlined label, e.g. the `work` badge.
+/// 16 dp tall (grows with the font), radius 8, 1 dp `accent` outline (3.7 M).
 pub fn tag(t: &Theme, text: impl Into<SharedString>) -> Div {
     div()
         .px_2()
-        .rounded(px(RADIUS_ITEM))
+        .h(px(results::tag_height()))
+        .flex()
+        .items_center()
+        .rounded(px(results::metrics::TAG_RADIUS))
         .border(px(1.0))
         .border_color(c(t.accent()))
         .text_size(rem(10.0))

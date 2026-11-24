@@ -30,7 +30,12 @@ use crate::persist::{self, Paths};
 /// Text from the soft keyboard, drained on the next render.
 static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-const ROW_H: f32 = 48.0;
+/// Safe-mode list rows (not search results).
+const SAFE_ROW_H: f32 = 48.0;
+/// A search result row's height: `max(40 dp, rem(40))` (3.7 M).
+fn row_h() -> f32 {
+    tang_ui::results::row_height()
+}
 /// Search box: fixed height so a row's position is known without measuring.
 const SEARCH_H: f32 = 48.0;
 /// Space under the search box (mb_4), above it (mt_2), and the results panel's py_1.
@@ -4278,7 +4283,7 @@ impl LauncherView {
                 let id = self.apps[i].id.clone();
                 div()
                     .id(("safe", i))
-                    .h(px(ROW_H))
+                    .h(px(SAFE_ROW_H))
                     .px_4()
                     .flex()
                     .items_center()
@@ -5308,8 +5313,8 @@ impl LauncherView {
             cx.notify();
             return;
         }
-        let top = ((y_logical - ROW_H / 2.0) * scale) as i32;
-        let bounds = [0, top, (width * scale) as i32, top + (ROW_H * scale) as i32];
+        let top = ((y_logical - row_h() / 2.0) * scale) as i32;
+        let bounds = [0, top, (width * scale) as i32, top + (row_h() * scale) as i32];
         if actions::launch(&raw, bounds) {
             log::info!("launch {}", id.0);
             self.state.usage.record(id, now());
@@ -5333,7 +5338,7 @@ impl LauncherView {
     fn first_row_y(&self, window: &Window) -> f32 {
         let vh: f32 = window.viewport_size().height.into();
         let bottom = self.bottom_inset(window.scale_factor());
-        vh - bottom - SEARCH_MB - SEARCH_H - SEARCH_MT - PANEL_PY - ROW_H / 2.0
+        vh - bottom - SEARCH_MB - SEARCH_H - SEARCH_MT - PANEL_PY - row_h() / 2.0
     }
 
     fn bottom_inset(&self, scale: f32) -> f32 {
@@ -5534,7 +5539,7 @@ impl LauncherView {
             .map(|k| format!("· {}", k.text))
             // Apps inside a folder say so when nothing else explains the hit.
             .or_else(|| hit.reason.is_none().then(|| self.layout.folder_of(&app.id)).flatten().map(|f| format!("· in {}", f.name)));
-        let avail = tang_ui::results::name_room(row_w, ICON, app.offline());
+        let avail = tang_ui::results::name_room(row_w, tang_ui::results::icon_size(), app.offline());
         let name_w = text_w(window, &app.label, tang_ui::rem(16.0));
         let tag_ws: Vec<f32> = tags.iter().map(|s| tag_w(window, s)).collect();
         let reason_w = reason.as_deref().map_or(0.0, |r| text_w(window, r, tang_ui::rem(12.0)));
@@ -5551,9 +5556,11 @@ impl LauncherView {
             .filter(|(ci, _)| hit.indices.contains(&(*ci as u32)))
             .map(|(_, (b, ch))| (b..b + ch.len_utf8(), HighlightStyle { color: Some(c(hl).into()), ..Default::default() }))
             .collect::<Vec<_>>();
+        // Icon: rem(24), the name's line box (M).
+        let ri = tang_ui::results::icon_size();
         let icon = match self.icons.get(&app.id) {
-            Some((_, image)) => div().size(px(ICON)).child(img(image.clone()).size(px(ICON))).into_any_element(),
-            None => tang_ui::letter_tile(t, ICON, &app.label).into_any_element(),
+            Some((_, image)) => div().size(px(ri)).child(img(image.clone()).size(px(ri))).into_any_element(),
+            None => tang_ui::letter_tile(t, ri, &app.label).into_any_element(),
         };
         // Touch long press is a GPUI gesture (LongPressEvent), not a timed
         // mouse press: listen for it over this row's visible bounds and claim it.
@@ -5567,9 +5574,16 @@ impl LauncherView {
                 // Pressed highlight: only its visible part, rounded on every
                 // side, so a row scrolled under the card's curved corner never
                 // pokes past it (GPUI clips to rectangles).
+                // Band inset 4 dp left/right and 2 dp top/bottom, radius 12 (M).
                 if let Some(bg) = press_bg {
-                    if visible.size.height > px(0.0) {
-                        window.paint_quad(gpui::fill(visible, bg).corner_radii(px(tang_ui::tokens::RADIUS_ITEM)));
+                    use tang_ui::results::metrics::{PRESS_RADIUS, PRESS_X, PRESS_Y};
+                    let band = gpui::Bounds::from_corners(
+                        bounds.origin + gpui::point(px(PRESS_X), px(PRESS_Y)),
+                        bounds.bottom_right() - gpui::point(px(PRESS_X), px(PRESS_Y)),
+                    )
+                    .intersect(&window.content_mask().bounds);
+                    if band.size.height > px(0.0) {
+                        window.paint_quad(gpui::fill(band, bg).corner_radii(px(PRESS_RADIUS)));
                     }
                 }
                 let (entity, id) = (entity.clone(), lp_id.clone());
@@ -5604,8 +5618,7 @@ impl LauncherView {
             .relative()
             // Never shrink: a long list scrolls (result-rows) instead of squeezing rows.
             .flex_none()
-            .h(px(ROW_H))
-            .when(pressed, |d| d.mx_1())
+            .h(px(row_h()))
             .child(long_press)
             .px_3()
             .flex()
@@ -5703,7 +5716,7 @@ impl LauncherView {
         let label: SharedString = action.title().into();
         // The breadcrumb is the secondary text: it drops before the title ellipsizes.
         let crumb = (action == ProfileAction::EndSession).then_some("Users ›");
-        let avail = tang_ui::results::name_room(row_w, ICON, false);
+        let avail = tang_ui::results::name_room(row_w, tang_ui::results::icon_size(), false);
         let name_w = text_w(window, &label, tang_ui::rem(16.0));
         let crumb_w = crumb.map_or(0.0, |s| text_w(window, s, tang_ui::rem(12.0)));
         let fit = tang_ui::results::fit(avail, name_w, crumb_w, &[], 0.0);
@@ -5715,7 +5728,7 @@ impl LauncherView {
             .map(|(_, (b, ch))| (b..b + ch.len_utf8(), HighlightStyle { color: Some(c(t.highlight()).into()), ..Default::default() }))
             .collect::<Vec<_>>();
         let tile = div()
-            .size(px(ICON))
+            .size(px(tang_ui::results::icon_size()))
             .flex_none()
             .rounded(px(tang_ui::tokens::RADIUS_TILE))
             .bg(c(popup::muted(t)))
@@ -5730,7 +5743,7 @@ impl LauncherView {
         div()
             .id(SharedString::from(key.clone()))
             .relative()
-            .h(px(ROW_H))
+            .h(px(row_h()))
             .px_3()
             .flex()
             .items_center()
@@ -5764,7 +5777,7 @@ impl LauncherView {
         // Layout [gear][Parent ›][title][tag]: the tag drops whole first, then
         // the leading breadcrumb whole, then the title ellipsizes.
         let crumb = cat.parent_label(e).map(|p| format!("{p} ›"));
-        let avail = tang_ui::results::name_room(row_w, ICON, false);
+        let avail = tang_ui::results::name_room(row_w, tang_ui::results::icon_size(), false);
         let name_w = text_w(window, &label, tang_ui::rem(16.0));
         let tag_ws: Vec<f32> = if e.grapheneos { vec![tag_w(window, "GrapheneOS")] } else { vec![] };
         let crumb_w = crumb.as_deref().map_or(0.0, |s| text_w(window, s, tang_ui::rem(12.0)));
@@ -5777,7 +5790,7 @@ impl LauncherView {
             .map(|(_, (b, ch))| (b..b + ch.len_utf8(), HighlightStyle { color: Some(c(t.highlight()).into()), ..Default::default() }))
             .collect::<Vec<_>>();
         let tile = div()
-            .size(px(ICON))
+            .size(px(tang_ui::results::icon_size()))
             .flex_none()
             .rounded(px(tang_ui::tokens::RADIUS_TILE))
             .bg(c(popup::muted(t)))
@@ -5785,13 +5798,13 @@ impl LauncherView {
             .flex()
             .items_center()
             .justify_center()
-            .child(gear_glyph(c(t.text())));
+            .child(gear_glyph(c(t.text()), tang_ui::results::gear_size()));
         let id = e.id.clone();
         div()
             .id(SharedString::from(format!("setting-{}", e.id)))
             .relative()
             .flex_none()
-            .h(px(ROW_H))
+            .h(px(row_h()))
             .px_3()
             .flex()
             .items_center()
@@ -6006,8 +6019,8 @@ impl LauncherView {
                             }
                             Some(sid) => {
                                 let Some(r) = v.by_id.get(&id).map(|&i| v.raw[i].clone()) else { return };
-                                let top = ((y - ROW_H / 2.0) * scale) as i32;
-                                let bounds = [0, top, (width * scale) as i32, top + (ROW_H * scale) as i32];
+                                let top = ((y - row_h() / 2.0) * scale) as i32;
+                                let bounds = [0, top, (width * scale) as i32, top + (row_h() * scale) as i32];
                                 if actions::start_shortcut(&r, sid, bounds) {
                                     v.state.usage.record(&id, now());
                                     v.save_state(cx);
@@ -6080,7 +6093,7 @@ impl LauncherView {
 
         // Notch pointing at the pressed row's icon (row px_3 + half icon),
         // kept clear of the card's rounded corner.
-        let icon_x = m.x.unwrap_or(12.0 + ICON / 2.0 + inset_l);
+        let icon_x = m.x.unwrap_or(tang_ui::results::metrics::INSET + tang_ui::results::icon_size() / 2.0 + inset_l);
         let nx = popup::notch_left(icon_x, left, width * style.width);
         let mut notch = div().absolute().left(px(nx)).opacity(style.opacity)
             .child(popup::notch(c(t.surface()), c(t.text()), place.above));
@@ -6137,7 +6150,7 @@ impl LauncherView {
     fn menu_anchor(&self, m: &Menu) -> (f32, f32) {
         match self.menu_icon(m) {
             Some(b) => (f32::from(b.top()) - tang_ui::icon::motion::LIFT, f32::from(b.bottom())),
-            None => (m.y - ROW_H / 2.0, m.y + ROW_H / 2.0),
+            None => (m.y - row_h() / 2.0, m.y + row_h() / 2.0),
         }
     }
 
@@ -6868,7 +6881,7 @@ impl Render for LauncherView {
 }
 
 /// Settings gear: a ring with eight teeth, stroked like `popup::glyph`.
-fn gear_glyph(color: gpui::Rgba) -> impl IntoElement {
+fn gear_glyph(color: gpui::Rgba, size: f32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
@@ -6897,7 +6910,7 @@ fn gear_glyph(color: gpui::Rgba) -> impl IntoElement {
             }
         },
     )
-    .size(px(popup::GLYPH))
+    .size(px(size))
 }
 
 /// Small stroked chevron (swipe-up hint / generic arrow).

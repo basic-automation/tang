@@ -655,21 +655,23 @@ impl LauncherView {
         let row = |id: gpui::ElementId, title: String, sub: String, glyph: RecGlyph| {
             div()
                 .id(id)
-                .h(px(48.0))
+                // Condensed result row (3.7 M): max(40 dp, rem(40)), icon rem(24).
+                .flex_none()
+                .h(px(tang_ui::results::row_height()))
                 .px_3()
                 .flex()
                 .items_center()
                 .gap_3()
                 .child(
                     div()
-                        .size(px(32.0))
+                        .size(px(tang_ui::results::icon_size()))
                         .flex_none()
-                        .rounded(px(16.0))
+                        .rounded_full()
                         .bg(muted(&t))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(rec_glyph(glyph, c(t.text()), 16.0)),
+                        .child(rec_glyph(glyph, c(t.text()), tang_ui::results::gear_size())),
                 )
                 .child(
                     div()
