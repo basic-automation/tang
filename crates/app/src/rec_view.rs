@@ -1,0 +1,1420 @@
+//! Call recordings screen (ROADMAP 3.6; design build.py "recordings":
+//! cr_access, cr_list, cr_playing, cr_select, cr_cleanup, cr_search).
+//!
+//! A full-screen overlay like Home settings. Data comes from
+//! `launcher_android_bridge::recordings` (listing off the GPUI thread);
+//! filtering, grouping, formatting and review sets from
+//! `launcher_core::recordings`. Nothing here animates, so reduce motion
+//! (animator scale 0) needs no special case.
+
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{canvas, div, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ScrollHandle, ScrollWheelEvent, TouchPhase};
+use launcher_android_bridge::recordings::{self as br, Access, Event, Permission, Position};
+use launcher_core::recordings::{self as rc, Direction, Filter, Recording, ReviewSet};
+use launcher_theme::Theme;
+use tang_ui::{c, ca, hard_shadow, rec_glyph, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRowData, RecRowState};
+
+use super::LauncherView;
+use crate::popup;
+
+/// Text ramp (ROADMAP 3.7).
+const H2: f32 = 24.0;
+const H4: f32 = 16.0;
+const P: f32 = 12.0;
+const DETAILS: f32 = 10.0;
+/// Average glyph advance used to split the action row by label length.
+const CHAR_W: f32 = 7.0;
+const POLL: Duration = Duration::from_millis(250);
+const SEARCH_HITS: usize = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Page {
+    #[default]
+    List,
+    Access,
+    Storage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) enum Focus {
+    #[default]
+    None,
+    Search,
+    /// Editing the note of this file (display name).
+    Note(String),
+}
+
+#[derive(Default)]
+pub(super) struct Rec {
+    pub open: bool,
+    page: Page,
+    access: Access,
+    recs: Vec<Recording>,
+    loaded: bool,
+    loading: bool,
+    load_gen: u64,
+    error: Option<String>,
+    filter: Filter,
+    query: String,
+    focus: Focus,
+    note_buf: String,
+    /// Expanded (playing or paused) row: uri.
+    playing: Option<String>,
+    pos: Position,
+    speed: f32,
+    poll_gen: u64,
+    waves: HashMap<String, Vec<u8>>,
+    /// Select mode: chosen uris.
+    select: Option<BTreeSet<String>>,
+    menu: bool,
+    /// A long press just started select mode on this row: swallow its click.
+    swallow: Option<String>,
+    notice: Option<String>,
+    scroll: ScrollHandle,
+    phone_settings: Option<bool>,
+    /// Access screen: true = "Grant this folder only".
+    choose_all_audio: bool,
+    /// Waveform x / width (window px) as last painted.
+    wave: Rc<Cell<(f32, f32)>>,
+}
+
+/// Local wall-clock epoch seconds (recording times are local, see core).
+pub(super) fn now_local() -> i64 {
+    #[repr(C)]
+    struct Tm {
+        sec: i32,
+        min: i32,
+        hour: i32,
+        mday: i32,
+        mon: i32,
+        year: i32,
+        wday: i32,
+        yday: i32,
+        isdst: i32,
+        gmtoff: std::ffi::c_long,
+        zone: *const std::ffi::c_char,
+    }
+    extern "C" {
+        fn localtime_r(t: *const i64, tm: *mut Tm) -> *mut Tm;
+    }
+    let utc = super::now() as i64;
+    let mut tm = std::mem::MaybeUninit::<Tm>::zeroed();
+    // SAFETY: bionic localtime_r fills `tm` (time_t is 64-bit on arm64).
+    let ok = unsafe { !localtime_r(&utc, tm.as_mut_ptr()).is_null() };
+    if ok {
+        utc + unsafe { tm.assume_init() }.gmtoff as i64
+    } else {
+        utc
+    }
+}
+
+fn dir(d: Option<Direction>) -> Option<RecDir> {
+    match d {
+        Some(Direction::In) => Some(RecDir::In),
+        Some(Direction::Out) => Some(RecDir::Out),
+        _ => None,
+    }
+}
+
+fn row_data(r: &Recording, sounding: bool) -> RecRowData {
+    RecRowData {
+        title: r.title().to_string(),
+        title_dim: !r.is_contact(),
+        dir: dir(r.direction),
+        detail: rc::row_detail(r),
+        duration: rc::fmt_duration(r.duration_ms),
+        size: rc::fmt_size(r.size),
+        sounding,
+    }
+}
+
+fn muted(t: &Theme) -> gpui::Rgba {
+    c(popup::muted(t))
+}
+
+/// 36×20 switch as in the Permissions tab: accent track + surface knob when
+/// on, muted track + text_dim knob when off.
+fn switch(t: &Theme, on: bool) -> gpui::Div {
+    div()
+        .w(px(36.0))
+        .h(px(20.0))
+        .flex_none()
+        .rounded(px(10.0))
+        .bg(if on { c(t.accent()) } else { muted(t) })
+        .p(px(2.0))
+        .flex()
+        .when(on, |d| d.justify_end())
+        .child(div().size(px(16.0)).rounded(px(8.0)).bg(c(if on { t.surface() } else { t.text_dim() })))
+}
+
+fn caps(s: &str, t: &Theme) -> gpui::Div {
+    div().px(px(24.0)).h(px(24.0)).flex().items_center().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(s.to_uppercase())
+}
+
+impl LauncherView {
+    // ---------- state ----------
+
+    pub(super) fn rec_open(&mut self, cx: &mut Context<Self>) {
+        self.rec.open = true;
+        self.rec.access = br::access();
+        self.rec.page = if self.rec.access.any() { Page::List } else { Page::Access };
+        if self.rec.phone_settings.is_none() {
+            self.rec.phone_settings = Some(br::has_phone_settings());
+        }
+        self.hide_keyboard();
+        self.rec_reload(cx);
+    }
+
+    pub(super) fn rec_close(&mut self) {
+        if self.rec.playing.take().is_some() {
+            br::stop();
+        }
+        self.rec.poll_gen += 1;
+        if self.rec.focus != Focus::None {
+            self.rec.focus = Focus::None;
+            self.hide_keyboard();
+        }
+        self.rec.open = false;
+        self.rec.select = None;
+        self.rec.menu = false;
+        self.rec.notice = None;
+        self.rec.query.clear();
+    }
+
+    /// Back inside the screen: note → menu → selection → sub-page → close.
+    /// Returns false when the screen is not open.
+    pub(super) fn rec_back(&mut self) -> bool {
+        if !self.rec.open {
+            return false;
+        }
+        if self.rec.focus != Focus::None {
+            self.rec.focus = Focus::None;
+            self.hide_keyboard();
+        } else if self.rec.menu {
+            self.rec.menu = false;
+        } else if self.rec.select.take().is_some() {
+        } else if self.rec.page != Page::List && self.rec.access.any() {
+            self.rec.page = Page::List;
+        } else {
+            self.rec_close();
+        }
+        true
+    }
+
+    /// Re-list off the GPUI thread (only with access). Also used by the main
+    /// search to load recordings once.
+    pub(super) fn rec_reload(&mut self, cx: &mut Context<Self>) {
+        if !self.rec.access.any() {
+            return;
+        }
+        self.rec.loading = true;
+        self.rec.load_gen += 1;
+        let gen = self.rec.load_gen;
+        let (names, direction) = (self.state.rec_names && self.rec.access.contacts, self.state.rec_direction && self.rec.access.call_log);
+        let notes = self.state.rec_notes.clone();
+        let task = cx.background_executor().spawn(async move { br::list(names, direction, &notes) });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |v, cx| {
+                if v.rec.load_gen != gen {
+                    return;
+                }
+                v.rec.loading = false;
+                match r {
+                    Ok(recs) => {
+                        v.rec.error = None;
+                        v.rec.recs = recs;
+                        v.rec.loaded = true;
+                        if rc::prune_notes(&mut v.state.rec_notes, &v.rec.recs) {
+                            v.save_state(cx);
+                        }
+                        let alive: BTreeSet<&str> = v.rec.recs.iter().map(|r| r.uri.as_str()).collect();
+                        if let Some(s) = &mut v.rec.select {
+                            s.retain(|u| alive.contains(u.as_str()));
+                        }
+                    }
+                    Err(e) => {
+                        log::error!("recordings: list: {e}");
+                        v.rec.error = Some(e.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn rec_event(&mut self, code: i32, cx: &mut Context<Self>) {
+        match Event::from_code(code) {
+            Some(Event::List) => {
+                self.rec.access = br::access();
+                if self.rec.open && self.rec.page == Page::Access && self.rec.access.any() {
+                    self.rec.page = Page::List;
+                }
+                self.rec_reload(cx);
+            }
+            Some(Event::Playback) => {
+                self.rec.pos = br::position();
+                if self.rec.pos.playing {
+                    self.rec_poll(cx);
+                }
+            }
+            Some(Event::Waveform) => {
+                if let Some(r) = self.rec.playing.as_ref().and_then(|u| self.rec.recs.iter().find(|r| &r.uri == u)).cloned() {
+                    if let Some(w) = br::waveform(&r, rc::WAVE_BARS as u32) {
+                        self.rec.waves.insert(r.uri.clone(), w);
+                    }
+                }
+            }
+            Some(Event::TrashDone) => {
+                self.rec.select = None;
+                self.rec.notice = None;
+                if self.rec.playing.take().is_some() {
+                    br::stop();
+                }
+                self.rec_reload(cx);
+            }
+            Some(Event::TrashCancelled) | None => {}
+        }
+    }
+
+    /// Poll the player while it sounds (no per-frame loop).
+    fn rec_poll(&mut self, cx: &mut Context<Self>) {
+        self.rec.poll_gen += 1;
+        let gen = self.rec.poll_gen;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(POLL).await;
+            let go = this
+                .update(cx, |v, cx| {
+                    if v.rec.poll_gen != gen || v.rec.playing.is_none() {
+                        return false;
+                    }
+                    v.rec.pos = br::position();
+                    cx.notify();
+                    v.rec.pos.playing
+                })
+                .unwrap_or(false);
+            if !go {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn rec_tap(&mut self, uri: &str, cx: &mut Context<Self>) {
+        if self.rec.swallow.as_deref() == Some(uri) {
+            self.rec.swallow = None;
+            return;
+        }
+        if let Some(sel) = &mut self.rec.select {
+            if !sel.remove(uri) {
+                sel.insert(uri.to_string());
+            }
+            return;
+        }
+        if self.rec.playing.as_deref() == Some(uri) {
+            // Play / pause in place.
+            self.rec.pos = br::position();
+            if self.rec.pos.playing {
+                br::pause();
+                self.rec.pos.playing = false;
+            } else if self.rec.pos.completed {
+                br::play(uri, 0);
+                br::speed(self.rec.speed.max(1.0));
+                self.rec_poll(cx);
+            } else {
+                br::resume();
+                self.rec_poll(cx);
+            }
+            return;
+        }
+        self.rec_play(uri, cx);
+    }
+
+    fn rec_play(&mut self, uri: &str, cx: &mut Context<Self>) {
+        let Some(r) = self.rec.recs.iter().find(|r| r.uri == uri).cloned() else { return };
+        self.rec.playing = Some(uri.to_string());
+        self.rec.pos = Position { duration_ms: r.duration_ms, ..Default::default() };
+        if self.rec.speed == 0.0 {
+            self.rec.speed = 1.0;
+        }
+        if br::play(uri, 0) {
+            if self.rec.speed != 1.0 {
+                br::speed(self.rec.speed);
+            }
+            self.rec.pos.playing = true;
+            self.rec_poll(cx);
+        } else {
+            self.rec.notice = Some("Couldn't play this recording.".into());
+        }
+        if !self.rec.waves.contains_key(uri) {
+            if let Some(w) = br::waveform(&r, rc::WAVE_BARS as u32) {
+                self.rec.waves.insert(uri.to_string(), w);
+            }
+        }
+    }
+
+    fn rec_long_press(&mut self, uri: &str) {
+        if self.rec.select.is_some() {
+            return;
+        }
+        self.buzz(launcher_android_bridge::actions::Haptic::LongPress);
+        if self.rec.playing.take().is_some() {
+            br::stop();
+        }
+        self.rec.select = Some([uri.to_string()].into_iter().collect());
+        self.rec.swallow = Some(uri.to_string());
+    }
+
+    fn rec_seek_x(&mut self, x: f32) {
+        let (x0, w) = self.rec.wave.get();
+        let dur = self.rec.pos.duration_ms.max(1);
+        let ms = rc::scrub_ms(x - x0, w, dur);
+        br::seek(ms as u32);
+        self.rec.pos.pos_ms = ms;
+    }
+
+    fn rec_trash(&mut self, uris: Vec<String>) {
+        let ok: Vec<&str> =
+            uris.iter().filter(|u| self.rec.recs.iter().any(|r| &&r.uri == u && r.trashable)).map(String::as_str).collect();
+        if ok.is_empty() {
+            self.rec.notice = Some("Moving to trash needs “Allow all audio” (⋮ → Access).".into());
+            return;
+        }
+        if ok.len() < uris.len() {
+            self.rec.notice = Some(format!("{} not in MediaStore: Share or Open only.", rc::count_label(uris.len() - ok.len())));
+        }
+        if !br::trash(&ok, false) {
+            self.rec.notice = Some("Android refused the trash request.".into());
+        }
+    }
+
+    /// Keyboard text for the screen's search field or note. True if consumed.
+    pub(super) fn rec_input(&mut self, s: &str, cx: &mut Context<Self>) -> bool {
+        if !self.rec.open {
+            return false;
+        }
+        match self.rec.focus.clone() {
+            Focus::None => false,
+            Focus::Search => {
+                match s {
+                    "\x08" => {
+                        self.rec.query.pop();
+                    }
+                    "\n" => {
+                        self.rec.focus = Focus::None;
+                        self.hide_keyboard();
+                    }
+                    s => self.rec.query.push_str(s),
+                }
+                self.rec.scroll.set_offset(gpui::Point::default());
+                true
+            }
+            Focus::Note(name) => {
+                match s {
+                    "\x08" => {
+                        self.rec.note_buf.pop();
+                    }
+                    "\n" => {
+                        if rc::set_note(&mut self.state.rec_notes, &name, &self.rec.note_buf) {
+                            let note = self.state.rec_notes.get(&name).cloned();
+                            if let Some(r) = self.rec.recs.iter_mut().find(|r| r.display_name == name) {
+                                r.note = note;
+                            }
+                            self.save_state(cx);
+                        }
+                        self.rec.focus = Focus::None;
+                        self.hide_keyboard();
+                    }
+                    s => self.rec.note_buf.push_str(s),
+                }
+                true
+            }
+        }
+    }
+
+    fn rec_focus(&mut self, f: Focus) {
+        self.rec.focus = f;
+        self.show_keyboard();
+    }
+
+    // ---------- main search ----------
+
+    /// Recording rows (and the "Call recordings" entry) for the main search.
+    pub(super) fn rec_result_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let q = self.query.trim().to_string();
+        if q.is_empty() || self.drawer_open() {
+            return vec![];
+        }
+        if !self.rec.loaded && !self.rec.loading && self.rec.error.is_none() {
+            self.rec.access = br::access();
+            self.rec_reload(cx);
+        }
+        let t = self.themes.active().clone();
+        let now = now_local();
+        let mut out = vec![];
+        let row = |id: gpui::ElementId, title: String, sub: String, glyph: RecGlyph| {
+            div()
+                .id(id)
+                .h(px(48.0))
+                .px_3()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .size(px(32.0))
+                        .flex_none()
+                        .rounded(px(16.0))
+                        .bg(muted(&t))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(rec_glyph(glyph, c(t.text()), 16.0)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(H4)).text_color(c(t.text())).child(title))
+                        .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(sub)),
+                )
+        };
+        if self.rec.access.any() {
+            for i in rc::search_hits(&self.rec.recs, &q, SEARCH_HITS) {
+                let r = &self.rec.recs[i];
+                let uri = r.uri.clone();
+                out.push(
+                    row(("rec-hit", i).into(), r.title().to_string(), rc::search_subtitle(r, now), RecGlyph::Play)
+                        .on_click(cx.listener(move |v, _, _w, cx| {
+                            v.query.clear();
+                            v.rec_open(cx);
+                            v.rec_play(&uri, cx);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            }
+        }
+        if rc::entry_matches(&q) || !out.is_empty() {
+            let sub = if self.rec.loaded { format!("Tang · {}", rc::count_label(self.rec.recs.len())) } else { "Tang".into() };
+            out.push(
+                row("rec-entry".into(), "Call recordings".into(), sub, RecGlyph::Play)
+                    .on_click(cx.listener(|v, _, _w, cx| {
+                        v.query.clear();
+                        v.rec_open(cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
+    // ---------- views ----------
+
+    pub(super) fn rec_view(&mut self, top: f32, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active().clone();
+        let body = match self.rec.page {
+            Page::Access => self.rec_access_view(&t, bottom, cx),
+            Page::Storage => self.rec_storage_view(&t, bottom, cx),
+            Page::List => self.rec_list_view(&t, bottom, cx),
+        };
+        div()
+            .id("recordings")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(c(t.bg()))
+            .pt(px(top))
+            .flex()
+            .flex_col()
+            .text_color(c(t.text()))
+            .child(body)
+            .children(self.rec.menu.then(|| self.rec_menu_view(&t, top, cx)))
+            .into_any_element()
+    }
+
+    /// Back chevron, title (H2), dim subline, round ⋮.
+    fn rec_header(&self, t: &Theme, title: &str, sub: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id("rec-header")
+            .pt(px(8.0))
+            .pl(px(4.0))
+            .pr(px(16.0))
+            .flex()
+            .items_start()
+            .flex_none()
+            .child(
+                div()
+                    .id("rec-back")
+                    .size(px(48.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(rec_glyph(RecGlyph::Back, c(t.text()), 24.0))
+                    .on_click(cx.listener(|v, _, _w, cx| {
+                        v.rec_back();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pt(px(6.0))
+                    .flex()
+                    .flex_col()
+                    .child(div().text_size(px(H2)).font_weight(gpui::FontWeight::BOLD).text_color(c(t.text())).child(title.to_string()))
+                    .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(sub)),
+            )
+            .child(
+                div()
+                    .id("rec-more")
+                    .size(px(48.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .size(px(32.0))
+                            .rounded(px(16.0))
+                            .bg(c(t.surface()))
+                            .border(px(1.5))
+                            .border_color(c(t.text()))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(4.0))
+                            .children((0..3).map(|_| div().size(px(4.0)).rounded(px(2.0)).bg(c(t.text())))),
+                    )
+                    .on_click(cx.listener(|v, _, _w, cx| {
+                        v.rec.menu = !v.rec.menu;
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn rec_menu_view(&self, t: &Theme, top: f32, cx: &mut Context<Self>) -> AnyElement {
+        let item = |id: &'static str, label: &'static str| {
+            div().id(id).h(px(48.0)).px_4().flex().items_center().text_size(px(H4)).text_color(c(t.text())).active(|d| d.bg(muted(t))).child(label)
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .child(
+                div().id("rec-menu-scrim").absolute().inset_0().on_click(cx.listener(|v, _, _w, cx| {
+                    v.rec.menu = false;
+                    cx.notify();
+                })),
+            )
+            .child(
+                tang_ui::card(t)
+                    .absolute()
+                    .top(px(top + 56.0))
+                    .right(px(16.0))
+                    .w(px(208.0))
+                    .py_1()
+                    .flex()
+                    .flex_col()
+                    .occlude()
+                    .child(item("rec-m-storage", "Storage & cleanup").on_click(cx.listener(|v, _, _w, cx| {
+                        v.rec.menu = false;
+                        v.rec.select = None;
+                        v.rec.page = Page::Storage;
+                        cx.notify();
+                    })))
+                    .child(item("rec-m-access", "Access").on_click(cx.listener(|v, _, _w, cx| {
+                        v.rec.menu = false;
+                        v.rec.select = None;
+                        v.rec.access = br::access();
+                        v.rec.page = Page::Access;
+                        cx.notify();
+                    }))),
+            )
+            .into_any_element()
+    }
+
+    fn rec_list_view(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
+        let now = now_local();
+        let sel = rc::select(&self.rec.recs, self.rec.filter, &self.rec.query);
+        let groups = rc::group_by_day(&self.rec.recs, &sel, now);
+        let selecting = self.rec.select.is_some();
+
+        // Header: normal, or ✕ + "N selected" + size.
+        let header = if let Some(s) = &self.rec.select {
+            let idx: Vec<usize> = (0..self.rec.recs.len()).filter(|&i| s.contains(&self.rec.recs[i].uri)).collect();
+            div()
+                .pt(px(8.0))
+                .pl(px(4.0))
+                .flex()
+                .items_start()
+                .flex_none()
+                .child(
+                    div()
+                        .id("rec-sel-close")
+                        .size(px(48.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(rec_glyph(RecGlyph::Close, c(t.text()), 20.0))
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            v.rec.select = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .pt(px(6.0))
+                        .flex()
+                        .flex_col()
+                        .child(div().text_size(px(H2)).font_weight(gpui::FontWeight::BOLD).child(format!("{} selected", idx.len())))
+                        .child(div().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(rc::fmt_size(rc::total_size(&self.rec.recs, &idx)))),
+                )
+                .into_any_element()
+        } else {
+            self.rec_header(t, "Call recordings", rc::header_subline(&self.rec.recs), cx).into_any_element()
+        };
+
+        // Search field (inverted pill, hard shadow).
+        let empty = self.rec.query.is_empty();
+        let editing = self.rec.focus == Focus::Search;
+        let search = (!selecting).then(|| {
+            tang_ui::search_pill(t, empty)
+                .id("rec-search")
+                .mx(px(16.0))
+                .mt(px(8.0))
+                .h(px(48.0))
+                .flex_none()
+                .text_size(px(P))
+                .child(if empty && !editing {
+                    "Search name, number or note…".to_string()
+                } else {
+                    format!("{}{}", self.rec.query, if editing { "▏" } else { "" })
+                })
+                .on_click(cx.listener(|v, _, _w, cx| {
+                    v.rec_focus(Focus::Search);
+                    cx.notify();
+                }))
+        });
+
+        let chips = div().px(px(16.0)).pt(px(16.0)).pb(px(8.0)).flex().gap(px(8.0)).flex_none().children(Filter::ALL.iter().map(|&f| {
+            let on = f == self.rec.filter;
+            div()
+                .id(("rec-chip", f as usize))
+                .h(px(32.0))
+                .px(px(12.0))
+                .rounded(px(16.0))
+                .border(px(1.2))
+                .border_color(c(t.text()))
+                .bg(c(if on { t.text() } else { t.surface() }))
+                .text_color(c(if on { t.bg() } else { t.text() }))
+                .text_size(px(P))
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .child(f.label())
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    v.rec.filter = f;
+                    v.rec.scroll.set_offset(gpui::Point::default());
+                    cx.notify();
+                }))
+        }));
+
+        let mut list = div()
+            .id("rec-list")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&self.rec.scroll);
+
+        // Optional review reminder (only while Tang is open).
+        let old = rc::review(&self.rec.recs, ReviewSet::Old, now);
+        if !selecting && rc::should_remind(self.state.rec_remind, old.len(), self.state.rec_reminded, now) {
+            let n = old.len();
+            list = list.child(
+                div()
+                    .id("rec-remind")
+                    .mx(px(16.0))
+                    .mb(px(8.0))
+                    .p(px(12.0))
+                    .rounded(px(16.0))
+                    .bg(muted(t))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(div().flex_1().text_size(px(P)).child(format!("{} older than 90 days.", rc::count_label(n))))
+                    .child(div().text_size(px(P)).font_weight(gpui::FontWeight::BOLD).child("Review"))
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        v.state.rec_reminded = now;
+                        v.save_state(cx);
+                        v.rec_start_review(ReviewSet::Old);
+                        cx.notify();
+                    })),
+            );
+        }
+        if let Some(n) = self.rec.notice.clone() {
+            list = list.child(
+                div()
+                    .id("rec-notice")
+                    .mx(px(16.0))
+                    .mb(px(8.0))
+                    .p(px(12.0))
+                    .rounded(px(16.0))
+                    .border(px(1.2))
+                    .border_color(c(t.text()))
+                    .text_size(px(P))
+                    .child(n)
+                    .on_click(cx.listener(|v, _, _w, cx| {
+                        v.rec.notice = None;
+                        cx.notify();
+                    })),
+            );
+        }
+
+        // Empty / error states.
+        let state_msg = if let Some(e) = &self.rec.error {
+            Some((format!("Couldn't read recordings.\n{e}"), true))
+        } else if !self.rec.loaded {
+            Some(("Loading recordings…".to_string(), false))
+        } else if self.rec.recs.is_empty() {
+            Some((format!("No call recordings yet. The Phone app saves them to {}.", rc::FOLDER), false))
+        } else if sel.is_empty() {
+            Some(("Nothing matches.".to_string(), false))
+        } else {
+            None
+        };
+        if let Some((msg, retry)) = state_msg {
+            list = list.child(
+                div()
+                    .px(px(24.0))
+                    .py(px(24.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(div().text_size(px(P)).text_color(c(t.text_dim())).child(msg))
+                    .children(retry.then(|| {
+                        div()
+                            .id("rec-retry")
+                            .h(px(32.0))
+                            .px(px(16.0))
+                            .rounded(px(16.0))
+                            .bg(muted(t))
+                            .flex()
+                            .items_center()
+                            .text_size(px(P))
+                            .child("Retry")
+                            .on_click(cx.listener(|v, _, _w, cx| {
+                                v.rec.error = None;
+                                v.rec.access = br::access();
+                                v.rec_reload(cx);
+                                cx.notify();
+                            }))
+                    })),
+            );
+        }
+
+        for (day, idx) in groups {
+            list = list.child(caps(&day, t));
+            for i in idx {
+                list = list.child(self.rec_row_view(t, i, cx));
+            }
+            list = list.child(div().h(px(8.0)).flex_none());
+        }
+        list = list.child(div().h(px(if selecting { 96.0 } else { 24.0 } + bottom)).flex_none());
+
+        let bar = self.rec.select.as_ref().map(|s| {
+            let uris: Vec<String> = s.iter().cloned().collect();
+            let mimes: Vec<String> = self.rec.recs.iter().filter(|r| s.contains(&r.uri)).map(|r| r.mime.clone()).collect();
+            let mime = if mimes.iter().all(|m| Some(m) == mimes.first()) { mimes.first().cloned().unwrap_or_default() } else { "audio/*".into() };
+            let share_uris = uris.clone();
+            let n = uris.len();
+            let btn = |id: &'static str, label: &'static str, fill: gpui::Rgba, ink: gpui::Rgba| {
+                div()
+                    .id(id)
+                    .flex_1()
+                    .h(px(48.0))
+                    .rounded(px(24.0))
+                    .bg(fill)
+                    .text_color(ink)
+                    .text_size(px(H4))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(n == 0, |d| d.opacity(0.5))
+                    .child(label)
+            };
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .pt(px(16.0))
+                .pb(px(16.0 + bottom))
+                .px(px(16.0))
+                .bg(c(t.surface()))
+                .border_t(px(1.2))
+                .border_color(c(t.text()))
+                .flex()
+                .gap(px(12.0))
+                .occlude()
+                .child(btn("rec-share", "Share", muted(t), c(t.text())).on_click(cx.listener(move |_v, _, _w, _cx| {
+                    if !share_uris.is_empty() {
+                        let u: Vec<&str> = share_uris.iter().map(String::as_str).collect();
+                        br::share(&u, &mime);
+                    }
+                })))
+                .child(btn("rec-trash", "Move to trash", c(t.danger()), c(t.on_danger())).on_click(cx.listener(move |v, _, _w, cx| {
+                    if !uris.is_empty() {
+                        v.rec_trash(uris.clone());
+                        cx.notify();
+                    }
+                })))
+        });
+
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(header)
+            .children(search)
+            .child(chips)
+            .child(list)
+            .children(bar)
+            .into_any_element()
+    }
+
+    fn rec_row_view(&self, t: &Theme, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let r = &self.rec.recs[i];
+        let uri = r.uri.clone();
+        let playing = self.rec.playing.as_deref() == Some(r.uri.as_str()) && self.rec.select.is_none();
+        let st = match &self.rec.select {
+            Some(s) if s.contains(&r.uri) => RecRowState::Selected,
+            Some(_) => RecRowState::Selecting,
+            None if playing => RecRowState::Playing,
+            None => RecRowState::Default,
+        };
+        let head_uri = uri.clone();
+        let head = rec_row_head(t, st, &row_data(r, playing && self.rec.pos.playing))
+            .id(("rec-head", i))
+            .on_click(cx.listener(move |v, _, _w, cx| {
+                v.rec_tap(&head_uri, cx);
+                cx.notify();
+            }));
+        // Touch long press → select mode (same recogniser as result rows).
+        let entity = cx.entity().downgrade();
+        let lp_uri = uri.clone();
+        let lp = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let visible = bounds.intersect(&window.content_mask().bounds);
+                let (entity, uri) = (entity.clone(), lp_uri.clone());
+                window.on_mouse_event(move |e: &LongPressEvent, phase, _window, cx| {
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
+                        return;
+                    }
+                    if let Some(entity) = entity.upgrade() {
+                        entity.update(cx, |v, cx| {
+                            if v.rec.open && v.rec.page == Page::List && !v.rec.menu {
+                                v.rec_long_press(&uri);
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let mut card = rec_row_card(t, st).relative().child(head);
+        if playing {
+            card = card.child(self.rec_player_view(t, r, cx));
+        }
+        div().mx(px(16.0)).mb(px(8.0)).relative().child(card).child(lp).into_any_element()
+    }
+
+    /// Expanded row: waveform with scrub knob, elapsed / total, action pills.
+    fn rec_player_view(&self, t: &Theme, r: &Recording, cx: &mut Context<Self>) -> gpui::Div {
+        let dur = self.rec.pos.duration_ms.max(r.duration_ms).max(1);
+        let frac = (self.rec.pos.pos_ms as f32 / dur as f32).clamp(0.0, 1.0);
+        let bars = rc::resample(self.rec.waves.get(&r.uri).map(Vec::as_slice).unwrap_or(&[]), rc::WAVE_BARS);
+        let (accent, rest, knob, shadow) = (c(t.accent()), muted(t), c(t.text()), c(t.accent()));
+        let wave_cell = self.rec.wave.clone();
+        let wave = canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let x0: f32 = b.origin.x.into();
+                let w: f32 = b.size.width.into();
+                let y0: f32 = b.origin.y.into();
+                let h: f32 = b.size.height.into();
+                wave_cell.set((x0, w));
+                let n = bars.len().max(1) as f32;
+                let step = w / n;
+                for (k, &v) in bars.iter().enumerate() {
+                    let bh = 6.0 + (h - 10.0) * v as f32 / 255.0;
+                    let bx = x0 + k as f32 * step;
+                    let done = (k as f32 + 0.5) / n <= frac;
+                    window.paint_quad(gpui::fill(
+                        gpui::Bounds::new(gpui::point(px(bx), px(y0 + (h - bh) / 2.0)), gpui::size(px((step - 2.0).max(1.0)), px(bh))),
+                        if done { accent } else { rest },
+                    ).corner_radii(px(1.5)));
+                }
+                // Scrub knob (16 dp, text fill, accent hard shadow 2).
+                let kx = x0 + frac * w;
+                let ky = y0 + h / 2.0;
+                for (dx, col) in [(2.0, shadow), (0.0, knob)] {
+                    window.paint_quad(
+                        gpui::fill(gpui::Bounds::new(gpui::point(px(kx - 8.0 + dx), px(ky - 8.0 + dx)), gpui::size(px(16.0), px(16.0))), col)
+                            .corner_radii(px(8.0)),
+                    );
+                }
+            },
+        )
+        .size_full();
+        let scrub = div()
+            .id("rec-wave")
+            .mx(px(16.0))
+            .mt(px(16.0))
+            .h(px(32.0))
+            .child(wave)
+            .on_mouse_down(MouseButton::Left, cx.listener(|v, e: &MouseDownEvent, _w, cx| {
+                cx.stop_propagation();
+                v.rec_seek_x(e.position.x.into());
+                cx.notify();
+            }))
+            .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, _w, cx| {
+                if e.pressed_button == Some(MouseButton::Left) {
+                    v.rec_seek_x(e.position.x.into());
+                    cx.notify();
+                }
+            }))
+            // Touch drags arrive as scroll-wheel events: scrub, don't scroll.
+            .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
+                cx.stop_propagation();
+                v.rec_seek_x(e.position.x.into());
+                cx.notify();
+            }));
+        let times = div()
+            .mx(px(16.0))
+            .mt(px(4.0))
+            .h(px(16.0))
+            .flex()
+            .justify_between()
+            .text_size(px(DETAILS))
+            .text_color(c(t.text_dim()))
+            .child(rc::fmt_duration(self.rec.pos.pos_ms))
+            .child(rc::fmt_duration(dur));
+
+        let speed = rc::speed_label(if self.rec.speed == 0.0 { 1.0 } else { self.rec.speed });
+        let labels = [speed, "Share", "Open in…", "Note", "Delete"];
+        // Row width is unknown before layout: flex_grow by natural width
+        // (chars × CHAR_W + 16) splits it in the same proportions as
+        // rc::split_widths, with 4 dp gaps.
+        let (uri, mime, name) = (r.uri.clone(), r.mime.clone(), r.display_name.clone());
+        let note = r.note.clone();
+        let actions = div().mx(px(12.0)).mt(px(16.0)).mb(px(16.0)).h(px(32.0)).flex().gap(px(4.0)).children(labels.iter().enumerate().map(|(k, l)| {
+            let delete = k == 4;
+            let grow = l.chars().count() as f32 * CHAR_W + 16.0;
+            let (uri, mime, name, note) = (uri.clone(), mime.clone(), name.clone(), note.clone());
+            div()
+                .id(("rec-act", k))
+                .flex_grow(grow)
+                .flex_basis(px(0.0))
+                .min_w_0()
+                .h(px(32.0))
+                .rounded(px(16.0))
+                .border(px(1.2))
+                .border_color(c(t.text()))
+                .bg(c(if delete { t.danger() } else { t.bg() }))
+                .text_color(c(if delete { t.on_danger() } else { t.text() }))
+                .text_size(px(P))
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(l.to_string())
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    match k {
+                        0 => {
+                            v.rec.speed = rc::next_speed(if v.rec.speed == 0.0 { 1.0 } else { v.rec.speed });
+                            br::speed(v.rec.speed);
+                        }
+                        1 => {
+                            br::share(&[uri.as_str()], &mime);
+                        }
+                        2 => {
+                            br::open(&uri, &mime);
+                        }
+                        3 => {
+                            v.rec.note_buf = note.clone().unwrap_or_default();
+                            v.rec_focus(Focus::Note(name.clone()));
+                        }
+                        _ => v.rec_trash(vec![uri.clone()]),
+                    }
+                    cx.notify();
+                }))
+        }));
+        let note_line = match &self.rec.focus {
+            Focus::Note(n) if *n == r.display_name => Some((format!("{}▏", self.rec.note_buf), true)),
+            _ => r.note.clone().map(|n| (n, false)),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(scrub)
+            .child(times)
+            .child(actions)
+            .children(note_line.map(|(n, editing)| {
+                div()
+                    .mx(px(16.0))
+                    .mb(px(16.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(12.0))
+                    .bg(if editing { muted(t) } else { ca(t.text(), 0x10) })
+                    .text_size(px(P))
+                    .child(if editing && n == "▏" { "Type a note, Enter to save▏".to_string() } else { n })
+            }))
+    }
+
+    fn rec_start_review(&mut self, set: ReviewSet) {
+        let idx = rc::review(&self.rec.recs, set, now_local());
+        if self.rec.playing.take().is_some() {
+            br::stop();
+        }
+        self.rec.filter = Filter::All;
+        self.rec.query.clear();
+        self.rec.page = Page::List;
+        self.rec.select = Some(idx.iter().map(|&i| self.rec.recs[i].uri.clone()).collect());
+    }
+
+    fn rec_access_view(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
+        let all = self.rec.choose_all_audio;
+        let a = self.rec.access;
+        let option = |id: &'static str, title: &'static str, desc: &'static str, on: bool, granted: bool| {
+            div()
+                .id(id)
+                .mx(px(16.0))
+                .mb(px(12.0))
+                .p(px(16.0))
+                .rounded(px(16.0))
+                .bg(c(t.surface()))
+                .border(px(if on { 2.0 } else { 1.2 }))
+                .border_color(c(if on { t.accent() } else { t.text() }))
+                .when(on, |d| d.shadow(hard_shadow(t.accent(), 3.0, 3.0)))
+                .flex()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .mt(px(2.0))
+                        .size(px(18.0))
+                        .flex_none()
+                        .rounded(px(9.0))
+                        .border(px(1.5))
+                        .border_color(c(t.text()))
+                        .when(on, |d| d.bg(c(t.accent()))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(div().text_size(px(H4)).font_weight(gpui::FontWeight::SEMIBOLD).child(if granted { format!("{title} ✓") } else { title.to_string() }))
+                        .child(div().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(desc)),
+                )
+        };
+        let toggle_row = |id: &'static str, title: &'static str, desc: &'static str, on: bool| {
+            div()
+                .id(id)
+                .px(px(24.0))
+                .min_h(px(48.0))
+                .mb(px(8.0))
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(div().text_size(px(H4)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                        .child(div().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(desc)),
+                )
+                .child(switch(t, on))
+        };
+        let names_on = self.state.rec_names && a.contacts;
+        let dir_on = self.state.rec_direction && a.call_log;
+        let cta = if all { if a.all_audio { "Done" } else { "Allow all audio…" } } else if a.folder { "Choose another folder…" } else { "Choose folder…" };
+        div()
+            .id("rec-access")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("rec-access-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("rec-access-back")
+                            .size(px(48.0))
+                            .ml(px(4.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(rec_glyph(RecGlyph::Back, c(t.text()), 24.0))
+                            .on_click(cx.listener(|v, _, _w, cx| {
+                                v.rec_back();
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().px(px(24.0)).text_size(px(H2)).font_weight(gpui::FontWeight::BOLD).child("Call recordings"))
+                    .child(
+                        div()
+                            .px(px(24.0))
+                            .pt(px(8.0))
+                            .pb(px(24.0))
+                            .text_size(px(P))
+                            .text_color(c(t.text_dim()))
+                            .child(format!("The Phone app saves recordings to {}. Tang can show, play and tidy them up.", rc::FOLDER)),
+                    )
+                    .child(
+                        option(
+                            "rec-opt-folder",
+                            "Grant this folder only",
+                            "Recommended. You pick Recordings/CallRecordings in the system picker; Tang sees nothing else.",
+                            !all,
+                            a.folder,
+                        )
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            v.rec.choose_all_audio = false;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        option("rec-opt-all", "Allow all audio", "Read all audio on the phone (music included). Simpler, broader.", all, a.all_audio)
+                            .on_click(cx.listener(|v, _, _w, cx| {
+                                v.rec.choose_all_audio = true;
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().pt(px(12.0)).child(caps("Optional", t)))
+                    .child(toggle_row("rec-t-names", "Show contact names", "Contacts permission · names instead of numbers", names_on).on_click(
+                        cx.listener(|v, _, _w, cx| {
+                            v.state.rec_names = !(v.state.rec_names && v.rec.access.contacts);
+                            if v.state.rec_names && !v.rec.access.contacts {
+                                br::request_permission(Permission::Contacts);
+                            }
+                            v.save_state(cx);
+                            v.rec_reload(cx);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(toggle_row("rec-t-dir", "Show call direction", "Call log permission · matched by time and number", dir_on).on_click(
+                        cx.listener(|v, _, _w, cx| {
+                            v.state.rec_direction = !(v.state.rec_direction && v.rec.access.call_log);
+                            if v.state.rec_direction && !v.rec.access.call_log {
+                                br::request_permission(Permission::CallLog);
+                            }
+                            v.save_state(cx);
+                            v.rec_reload(cx);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(
+                        div()
+                            .mx(px(16.0))
+                            .mt(px(8.0))
+                            .mb(px(24.0))
+                            .p(px(16.0))
+                            .rounded(px(16.0))
+                            .bg(muted(t))
+                            .text_size(px(P))
+                            .child("Recording laws differ by place. GrapheneOS leaves informing the other party to you."),
+                    ),
+            )
+            .child(
+                div()
+                    .id("rec-cta")
+                    .mx(px(16.0))
+                    .mb(px(16.0 + bottom))
+                    .h(px(48.0))
+                    .flex_none()
+                    .rounded(px(24.0))
+                    .bg(c(t.accent()))
+                    .text_color(c(t.bg()))
+                    .text_size(px(P))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(cta)
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        if all {
+                            if v.rec.access.all_audio {
+                                v.rec.page = Page::List;
+                            } else {
+                                br::request_permission(Permission::AllAudio);
+                            }
+                        } else {
+                            br::pick_folder();
+                        }
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn rec_storage_view(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
+        let now = now_local();
+        let s = rc::storage(&self.rec.recs, now);
+        let total = (s.contacts + s.unknown + s.old).max(1) as f32;
+        let segs = [("Contacts", s.contacts, c(t.accent())), ("Unknown numbers", s.unknown, c(t.danger())), ("Older than 90 days", s.old, c(t.text_dim()))];
+        let bar = div().mx(px(16.0)).mt(px(24.0)).h(px(24.0)).flex().gap(px(4.0)).children(
+            segs.iter().filter(|x| x.1 > 0).map(|&(_, v, col)| div().flex_grow(v as f32 / total).flex_basis(px(0.0)).h_full().rounded(px(6.0)).bg(col)),
+        );
+        let legend = div().px(px(24.0)).pt(px(12.0)).flex().flex_col().gap(px(8.0)).children(segs.iter().map(|&(n, v, col)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().size(px(12.0)).rounded(px(2.0)).bg(col))
+                .child(div().text_size(px(P)).child(format!("{n} · {}", rc::fmt_size(v))))
+        }));
+        let mut body = div()
+            .id("rec-storage")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .child(bar)
+            .child(legend)
+            .child(div().h(px(16.0)));
+        for (k, set) in ReviewSet::ALL.iter().enumerate() {
+            let idx = rc::review(&self.rec.recs, *set, now);
+            let d = if idx.is_empty() { "none found".to_string() } else { format!("{} · {}", rc::count_label(idx.len()), rc::fmt_size(rc::total_size(&self.rec.recs, &idx))) };
+            let set = *set;
+            body = body.child(
+                div()
+                    .mx(px(16.0))
+                    .mt(px(12.0))
+                    .min_h(px(72.0))
+                    .px(px(16.0))
+                    .rounded(px(16.0))
+                    .bg(c(t.surface()))
+                    .border(px(1.2))
+                    .border_color(c(t.text()))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(div().text_size(px(P)).font_weight(gpui::FontWeight::SEMIBOLD).child(set.label()))
+                            .child(div().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(d)),
+                    )
+                    .children((!idx.is_empty()).then(|| {
+                        div()
+                            .id(("rec-review", k))
+                            .h(px(32.0))
+                            .w(px(80.0))
+                            .rounded(px(16.0))
+                            .bg(muted(t))
+                            .text_size(px(P))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child("Review")
+                            .on_click(cx.listener(move |v, _, _w, cx| {
+                                v.rec_start_review(set);
+                                cx.notify();
+                            }))
+                    })),
+            );
+        }
+        let remind = self.state.rec_remind;
+        body = body
+            .child(
+                div()
+                    .id("rec-remind-t")
+                    .px(px(24.0))
+                    .pt(px(24.0))
+                    .min_h(px(48.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(div().flex_1().text_size(px(P)).font_weight(gpui::FontWeight::SEMIBOLD).child("Remind me to review old recordings"))
+                    .child(switch(t, remind))
+                    .on_click(cx.listener(|v, _, _w, cx| {
+                        v.state.rec_remind = !v.state.rec_remind;
+                        v.save_state(cx);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .px(px(24.0))
+                    .pt(px(8.0))
+                    .text_size(px(DETAILS))
+                    .text_color(c(t.text_dim()))
+                    .child("Tang never deletes on its own: every cleanup ends in Android's trash confirmation (recoverable for 30 days). Reminders only appear while Tang is open."),
+            );
+        if self.rec.phone_settings == Some(true) {
+            body = body.child(
+                div()
+                    .id("rec-phone")
+                    .mx(px(16.0))
+                    .mt(px(24.0))
+                    .h(px(48.0))
+                    .rounded(px(16.0))
+                    .border(px(1.2))
+                    .border_color(c(t.text()))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(P))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Recording settings (Phone app) ↗")
+                    .on_click(cx.listener(|_v, _, _w, _cx| {
+                        br::open_phone_settings();
+                    })),
+            );
+        }
+        body = body.child(div().h(px(24.0 + bottom)).flex_none());
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.rec_header(t, "Storage & cleanup", format!("{} in {}", rc::fmt_size(s.total), rc::count_label(s.count)), cx))
+            .child(body)
+            .into_any_element()
+    }
+}

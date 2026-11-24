@@ -427,6 +427,122 @@ pub fn prune_notes(notes: &mut BTreeMap<String, String>, recs: &[Recording]) -> 
     notes.len() != before
 }
 
+
+// ---------- UI helpers (wave 2b) ----------
+
+/// Folder the GrapheneOS Phone app writes to.
+pub const FOLDER: &str = "Recordings/CallRecordings";
+/// Remind (while Tang is open) at most this often.
+pub const REMIND_EVERY: i64 = 30 * DAY;
+/// Waveform buckets drawn in a playing row (design: 54 bars).
+pub const WAVE_BARS: usize = 54;
+
+/// "1 recording" / "143 recordings".
+pub fn count_label(n: usize) -> String {
+    if n == 1 { "1 recording".into() } else { format!("{n} recordings") }
+}
+
+/// Header subline: "143 recordings · 412 MB · Recordings/CallRecordings".
+pub fn header_subline(recs: &[Recording]) -> String {
+    let total: u64 = recs.iter().map(|r| r.size).sum();
+    format!("{} · {} · {FOLDER}", count_label(recs.len()), fmt_size(total))
+}
+
+/// Lower-case day for inline text: "today", "yesterday", "Mon 20 Nov".
+pub fn rel_day(day: i64, today: i64) -> String {
+    match day_label(day, today).as_str() {
+        "Today" => "today".into(),
+        "Yesterday" => "yesterday".into(),
+        s => s.into(),
+    }
+}
+
+/// Second line of a main-search result: "call recording · 4:12 · today".
+pub fn search_subtitle(r: &Recording, now: i64) -> String {
+    format!("call recording · {} · {}", fmt_duration(r.duration_ms), rel_day(r.day(), now.div_euclid(DAY)))
+}
+
+/// Row detail line: "+33 6 12 34 56 78 · 14:25", or "not in contacts · 11:02"
+/// for a number without a contact (the number is already the title).
+pub fn row_detail(r: &Recording) -> String {
+    let who = if r.is_contact() {
+        r.number.clone()
+    } else if r.number.is_empty() {
+        "withheld number".into()
+    } else {
+        "not in contacts".into()
+    };
+    format!("{who} · {}", fmt_clock(r.time))
+}
+
+/// Recordings for the main search (at least 2 characters), newest first, capped.
+pub fn search_hits(recs: &[Recording], query: &str, max: usize) -> Vec<usize> {
+    let q = query.trim();
+    if q.chars().count() < 2 {
+        return vec![];
+    }
+    (0..recs.len()).filter(|&i| matches_query(&recs[i], q)).take(max).collect()
+}
+
+/// Whether a main-search query should offer the "Call recordings" entry.
+pub fn entry_matches(query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    if q.chars().count() < 3 {
+        return false;
+    }
+    ["call recordings", "recordings", "recorder", "call recorder"].iter().any(|k| k.starts_with(&q))
+        || q.split_whitespace().all(|w| "call recordings".split(' ').any(|k| k.starts_with(w)))
+}
+
+/// Split `total` px among labels in proportion to their natural width
+/// (chars × `char_w` + `pad`), with `gap` px between: never overflows.
+pub fn split_widths(labels: &[&str], total: f32, gap: f32, char_w: f32, pad: f32) -> Vec<f32> {
+    if labels.is_empty() {
+        return vec![];
+    }
+    let nat: Vec<f32> = labels.iter().map(|l| l.chars().count() as f32 * char_w + pad).collect();
+    let avail = (total - gap * (labels.len() - 1) as f32).max(0.0);
+    let sum: f32 = nat.iter().sum();
+    nat.iter().map(|n| n * avail / sum).collect()
+}
+
+/// Seek target for a scrub at `x` within a waveform `width` px wide.
+pub fn scrub_ms(x: f32, width: f32, duration_ms: u64) -> u64 {
+    if width <= 0.0 {
+        return 0;
+    }
+    ((x / width).clamp(0.0, 1.0) as f64 * duration_ms as f64) as u64
+}
+
+/// 1× → 1.5× → 2× → 1×.
+pub fn next_speed(s: f32) -> f32 {
+    if s < 1.25 { 1.5 } else if s < 1.75 { 2.0 } else { 1.0 }
+}
+
+pub fn speed_label(s: f32) -> &'static str {
+    if s < 1.25 { "1×" } else if s < 1.75 { "1.5×" } else { "2×" }
+}
+
+/// Resample decoded peaks to `n` bars (max per bar); empty input → flat bars.
+pub fn resample(peaks: &[u8], n: usize) -> Vec<u8> {
+    if peaks.is_empty() {
+        return vec![24; n];
+    }
+    (0..n)
+        .map(|k| {
+            let a = k * peaks.len() / n;
+            let b = ((k + 1) * peaks.len() / n).max(a + 1).min(peaks.len());
+            peaks[a..b].iter().copied().max().unwrap_or(0)
+        })
+        .collect()
+}
+
+/// The optional review reminder: on, something old to review, and not shown
+/// (or acted on) in the last [`REMIND_EVERY`]. Only evaluated while Tang is open.
+pub fn should_remind(enabled: bool, old_count: usize, last: i64, now: i64) -> bool {
+    enabled && old_count > 0 && now - last >= REMIND_EVERY
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,5 +717,52 @@ mod tests {
         assert_eq!(notes.len(), 1);
         assert!(set_note(&mut notes, "CallRecord_20261120-120000_1.m4a", ""));
         assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn ui_helpers() {
+        assert_eq!(count_label(1), "1 recording");
+        assert_eq!(count_label(143), "143 recordings");
+        let today = days_from_civil(2026, 11, 24);
+        assert_eq!(rel_day(today, today), "today");
+        assert_eq!(rel_day(today - 1, today), "yesterday");
+        assert_eq!(rel_day(days_from_civil(2026, 11, 20), today), "Fri 20 Nov");
+        let w = split_widths(&["1.5×", "Share", "Open in…", "Note", "Delete"], 352.0, 4.0, 7.0, 16.0);
+        assert_eq!(w.len(), 5);
+        assert!((w.iter().sum::<f32>() + 16.0 - 352.0).abs() < 0.01);
+        assert!(w[2] > w[1] && w[1] > w[3]);
+        assert_eq!(scrub_ms(50.0, 100.0, 1000), 500);
+        assert_eq!(scrub_ms(-5.0, 100.0, 1000), 0);
+        assert_eq!(scrub_ms(500.0, 100.0, 1000), 1000);
+        assert_eq!(next_speed(1.0), 1.5);
+        assert_eq!(next_speed(1.5), 2.0);
+        assert_eq!(next_speed(2.0), 1.0);
+        assert_eq!(speed_label(1.5), "1.5×");
+        assert_eq!(resample(&[1, 9, 3, 4], 2), vec![9, 4]);
+        assert_eq!(resample(&[5], 3), vec![5, 5, 5]);
+        assert_eq!(resample(&[], 2).len(), 2);
+        assert!(should_remind(true, 3, 0, REMIND_EVERY));
+        assert!(!should_remind(true, 3, 10, REMIND_EVERY));
+        assert!(!should_remind(false, 3, 0, REMIND_EVERY));
+        assert!(!should_remind(true, 0, 0, REMIND_EVERY));
+        assert!(entry_matches("call rec"));
+        assert!(entry_matches("recor"));
+        assert!(!entry_matches("ca"));
+        assert!(!entry_matches("calendar"));
+    }
+
+    #[test]
+    fn search_rows() {
+        let now = t(2026, 11, 24, 18, 0, 0);
+        let a = rec("CallRecord_20261124-142500_+33612345678.m4a", Some("Alice Moreau"), 252, 1_000_000);
+        let b = rec("CallRecord_20261124-110200_+15550104477.m4a", None, 48, 190_000);
+        assert_eq!(search_subtitle(&a, now), "call recording · 4:12 · today");
+        assert_eq!(row_detail(&a), "+33612345678 · 14:25");
+        assert_eq!(row_detail(&b), "not in contacts · 11:02");
+        let recs = vec![a, b];
+        assert_eq!(search_hits(&recs, "alice", 5), vec![0]);
+        assert_eq!(search_hits(&recs, "a", 5), Vec::<usize>::new());
+        assert_eq!(search_hits(&recs, "4477", 5), vec![1]);
+        assert!(header_subline(&recs).starts_with("2 recordings · 1.2 MB · Recordings/CallRecordings"));
     }
 }

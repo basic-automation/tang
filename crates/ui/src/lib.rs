@@ -8,6 +8,8 @@
 //! pill is inverted (`text` fill, `bg` label).
 
 pub mod pill;
+pub mod rec_row;
+pub use rec_row::{rec_glyph, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRowData, RecRowState};
 pub use pill::{animated_search_pill, keyboard_glyph, pill_label, PillMotion};
 
 use gpui::{div, point, px, rgb, rgba, BoxShadow, Div, Hsla, ParentElement, Rgba, SharedString, Styled};

@@ -354,6 +354,14 @@ pub struct State {
     /// Call-recording notes, keyed by file name (see [`crate::recordings`]).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub rec_notes: std::collections::BTreeMap<String, String>,
+    /// Recordings: show contact names (READ_CONTACTS asked when enabled).
+    pub rec_names: bool,
+    /// Recordings: show call direction (READ_CALL_LOG asked when enabled).
+    pub rec_direction: bool,
+    /// Recordings: remind (only while Tang is open) to review old recordings.
+    pub rec_remind: bool,
+    /// Last time the review reminder was shown or acted on (epoch s).
+    pub rec_reminded: i64,
 }
 
 /// Load TOML from `path`; a missing file yields `T::default()`.

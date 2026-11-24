@@ -173,6 +173,17 @@ impl Theme {
     pub fn text_dim(&self) -> Rgb { self.palette.dark_foreground.to_rgb_in(output_gamut()) }
     pub fn accent(&self) -> Rgb { self.palette.accent.to_rgb_in(output_gamut()) }
     pub fn highlight(&self) -> Rgb { self.palette.yellow.to_rgb_in(output_gamut()) }
+    /// Destructive actions (design `accent2`: Delete, Move to trash), drawn
+    /// with a `bg` label: whichever palette red reads better against `bg`.
+    pub fn danger(&self) -> Rgb {
+        let (bg, r, br) = (self.bg(), self.palette.red.to_rgb_in(output_gamut()), self.palette.bright_red.to_rgb_in(output_gamut()));
+        if contrast_ratio(r, bg) >= contrast_ratio(br, bg) { r } else { br }
+    }
+    /// Label on a [`Theme::danger`] fill: `bg` or `text`, whichever contrasts more.
+    pub fn on_danger(&self) -> Rgb {
+        let d = self.danger();
+        if contrast_ratio(self.bg(), d) >= contrast_ratio(self.text(), d) { self.bg() } else { self.text() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -294,6 +305,17 @@ fn mtime(p: &Path) -> SystemTime {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn danger_contrast() {
+        // Delete / Move to trash: bg label on a danger fill. Report every
+        // builtin; require at least the 3:1 graphic/large-text floor.
+        for n in builtin_names() {
+            let t = builtin(n).unwrap();
+            let r = contrast_ratio(t.on_danger(), t.danger());
+            eprintln!("danger {n}: label {r:.2}, vs bg {:.2}", contrast_ratio(t.bg(), t.danger()));
+            assert!(r >= 3.0, "{n}: label on danger {r:.2}");
+        }
+    }
     use super::*;
 
     #[test]

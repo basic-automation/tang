@@ -22,6 +22,9 @@ use tang_ui::{c, ca};
 
 use crate::popup;
 
+#[path = "rec_view.rs"]
+mod rec_view;
+
 use crate::persist::{self, Paths};
 
 /// Text from the soft keyboard, drained on the next render.
@@ -50,7 +53,7 @@ fn drag_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
         |_, _, _| {},
         move |_, _, window, _| {
             let entity = entity.clone();
-            window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+            window.on_mouse_event(move |e: &LongPressEvent, phase, _window, cx| {
                 if !phase.bubble() || e.phase == TouchPhase::Started {
                     return;
                 }
@@ -291,6 +294,8 @@ struct LauncherView {
     profile_facts: ProfileFacts,
     /// Bumped per ThemeChanged; only the newest delayed re-check runs.
     theme_gen: u64,
+    /// Call recordings screen (rec_view.rs).
+    rec: rec_view::Rec,
 }
 
 impl LauncherView {
@@ -410,6 +415,7 @@ impl LauncherView {
             profile_hash: None,
             profile_facts: ProfileFacts::default(),
             theme_gen: 0,
+            rec: Default::default(),
         };
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
         this.refresh_wallpaper();
@@ -514,6 +520,7 @@ impl LauncherView {
                 self.drag = None;
                 self.home_menu = None;
                 self.settings_open = false;
+                self.rec_close();
                 self.shape_picker = false;
                 self.pending_cols = None;
                 if fx.closed_overlays {
@@ -528,6 +535,7 @@ impl LauncherView {
             }
             BridgeEvent::Back => {
                 if self.close_menu() {
+                } else if self.rec_back() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
                 } else if self.shape_picker {
@@ -617,8 +625,7 @@ impl LauncherView {
                 }
             }
             BridgeEvent::Insets(v) => self.insets = v,
-            // Recordings screen lands in wave 2b; nothing consumes these yet.
-            BridgeEvent::Recordings(_) => {}
+            BridgeEvent::Recordings(k) => self.rec_event(k, cx),
             BridgeEvent::Recreated => {
                 log::info!("activity recreated; GPUI app survived");
                 self.insets = *events::INSETS.lock().unwrap();
@@ -1643,6 +1650,12 @@ impl LauncherView {
                 v.shape_picker = true;
                 cx.notify();
             })))
+            .child(header("GRAPHENEOS"))
+            .child(row("set-recordings", "Call recordings".into(), "›".into()).on_click(cx.listener(|v, _, _w, cx| {
+                v.settings_open = false;
+                v.rec_open(cx);
+                cx.notify();
+            })))
             .child(header("DEFAULT HOME"))
             .child(
                 row("set-default", "Set Tang as default home".into(), if default_home { "✓ Default".into() } else { "Set…".into() })
@@ -2533,6 +2546,9 @@ impl LauncherView {
         let width: f32 = window.viewport_size().width.into();
         let pending: Vec<String> = PENDING.lock().unwrap().drain(..).collect();
         for t in pending {
+            if self.rec_input(&t, cx) {
+                continue;
+            }
             if self.drawer_open() {
                 let before = self.query.clone();
                 match t.as_str() {
@@ -3441,6 +3457,7 @@ impl Render for LauncherView {
         // scroll (touch drags arrive as scroll-wheel events with momentum).
         // justify_end hugs a short list to the pill; a long one shrinks the
         // card to the space available (min_h_0) and the inner list scrolls.
+        let rec_rows = self.rec_result_rows(cx);
         let results = div()
             .id("results")
             .flex_1()
@@ -3448,7 +3465,7 @@ impl Render for LauncherView {
             .flex()
             .flex_col()
             .justify_end()
-            .when(!hits.is_empty(), |d| {
+            .when(!hits.is_empty() || !rec_rows.is_empty(), |d| {
                 d.child(
                     tang_ui::card(&t)
                         .min_h_0()
@@ -3469,6 +3486,7 @@ impl Render for LauncherView {
                                 .track_scroll(&self.scroll)
                                 // A drag is a scroll, not a long press.
                                 .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, _cx| v.press = None))
+                                .children(rec_rows)
                                 .children(
                                     hits.iter()
                                         .rev()
@@ -3523,6 +3541,7 @@ impl Render for LauncherView {
                 _ => {}
             }
         }
+        let rec_overlay = self.rec.open.then(|| self.rec_view(top, bottom, cx));
         let mut menu_els: Vec<AnyElement> = Vec::new();
         if let Some(m) = &self.menu {
             let (p, moving) = popup::progress(m.opened, m.closing);
@@ -3655,6 +3674,7 @@ impl Render for LauncherView {
             )
             .children(self.home_menu_view(vw, cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
+            .children(rec_overlay)
             .children(self.shape_picker_view(cx))
             .children(self.confirm_columns_view(cx))
             .children(menu_els)
