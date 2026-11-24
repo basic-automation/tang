@@ -6,7 +6,7 @@
 //!
 //! | Moment | Motion | Says |
 //! |---|---|---|
-//! | Focus | body lifts 4 dp up-left, so the shadow doubles to 8 dp | ready for you |
+//! | Focus | body lifts 4 dp up-left (shadow doubles to 8 dp); a ring wraps body + shadow and grows with the lift | ready for you |
 //! | Key | body presses into its shadow and springs back | heard you |
 //! | Mode key | key label slides up and fades in | input changed |
 //! | No match | whole sticker wiggles side to side | nothing found (not an error) |
@@ -48,7 +48,12 @@ pub mod motion {
     pub const WIGGLE_MS: u64 = 768;
     pub const WIGGLE_SWINGS: f32 = 2.5;
     pub const MODE_MS: u64 = 160;
-    /// Focus lift: a touch of overshoot (damping ratio 0.7).
+    /// Focus ring: 2 dp accent line. Top-left it sits a 2 dp gap outside the
+    /// body; bottom-right its outer edge is flush with the shadow's, so ring
+    /// and shadow read as one outline.
+    pub const RING: f32 = 2.0;
+    pub const RING_GAP: f32 = 2.0;
+    /// Focus lift and ring: a touch of overshoot (damping ratio 0.7).
     pub const FOCUS_SPRING: (f32, f32, f32) = (400.0, 28.0, 1.0);
     /// Key press: bouncy (damping ratio 0.45), the "happy" part.
     pub const PRESS_SPRING: (f32, f32, f32) = (600.0, 22.0, 1.0);
@@ -122,6 +127,45 @@ pub fn pill_label(t: &Theme, query: &str, placeholder: &str, focused: bool) -> i
         .children((focused && query.is_empty()).then(|| {
             div().absolute().left(px(-6.)).top(px(2.)).bottom(px(2.)).w(px(2.)).rounded(px(1.)).bg(c(t.bg()))
         }))
+}
+
+/// Moves only the ring's top-left edge with a press (same spring as the body),
+/// so the ring keeps its gap while the body dips into the shadow. The wrapper
+/// fills the sticker and is inset from the top-left by the press depth.
+fn ring_follows_press(el: AnyElement, id: &'static str, seq: u32, depth: f32, cfg: (f32, f32, f32)) -> AnyElement {
+    let wrap = div().absolute().top(px(0.)).left(px(0.)).right(px(0.)).bottom(px(0.)).child(el);
+    if seq == 0 {
+        return wrap.into_any_element();
+    }
+    let (dur, ease) = sampled_easing(spring(cfg), 0.001);
+    wrap.with_animation((id, seq), Animation::new(dur).with_easing(ease), move |w, v| {
+        let d = px(depth * (1.0 - v));
+        w.top(d).left(d)
+    })
+    .into_any_element()
+}
+
+/// Focus ring around body + shadow. Bottom and right are flush with the
+/// shadow's outer edge; top and left follow the body's lift on the same spring, and the
+/// ring lives inside the sticker, so it also shakes with it. It fades with the
+/// lift, so blurring never leaves a ring behind.
+fn focus_ring(t: &Theme, focused: bool) -> impl IntoElement {
+    let accent = t.accent();
+    let out = RING + RING_GAP;
+    div()
+        .absolute()
+        .right(px(0.))
+        .bottom(px(0.))
+        .border(px(RING))
+        .rounded(px(RADIUS_PILL + out))
+        .with_spring(
+            "pill-ring",
+            SpringAnimation::new(spring(FOCUS_SPRING)).to(if focused { 1.0f32 } else { 0.0 }),
+            move |r, v: f32| {
+                let edge = px(-(out + LIFT * v));
+                r.top(edge).left(edge).border_color(ca(accent, (v.clamp(0.0, 1.0) * 255.0) as u8))
+            },
+        )
 }
 
 /// Sideways offset of the no-match head shake at progress `v` in 0..1.
@@ -202,7 +246,8 @@ pub fn animated_search_pill(
                 .rounded(px(RADIUS_PILL))
                 .bg(c(t.accent())),
         )
-        .child(lift);
+        .child(lift)
+        .child(ring_follows_press(ring_follows_press(focus_ring(t, m.focused).into_any_element(), "ring-key", m.key_seq, PRESS, PRESS_SPRING), "ring-launch", m.launch_seq, LAUNCH, LAUNCH_SPRING));
 
     // No match: the whole sticker shakes its head. The envelope eases in over
     // the first ~15 % (no jolt) and decays after, like a real "no".
@@ -216,8 +261,10 @@ pub fn animated_search_pill(
             .into_any_element()
     };
 
-    // Room for the lift is always reserved, so focusing never shifts layout.
-    div().pt(px(LIFT)).pl(px(LIFT)).child(sticker)
+    // Room for the lift and the ring is always reserved, so focusing never
+    // shifts layout.
+    let out = RING + RING_GAP;
+    div().pt(px(LIFT + out)).pl(px(LIFT + out)).child(sticker)
 }
 
 #[cfg(test)]
