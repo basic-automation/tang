@@ -148,6 +148,10 @@ pub enum Glyph {
     Hide,
     Pause,
     Keyboard,
+    Calendar,
+    Alarm,
+    Battery,
+    Cloud,
 }
 
 /// A Material-style outline icon drawn with strokes (no assets).
@@ -212,6 +216,61 @@ pub fn glyph(g: Glyph, color: Rgba) -> impl gpui::IntoElement {
                     body.move_to(p(14., 10.));
                     body.line_to(p(14., 16.));
                     paths.push(body);
+                }
+                Glyph::Calendar => {
+                    let mut bx = PathBuilder::stroke(w);
+                    bx.move_to(p(3., 5.));
+                    bx.line_to(p(21., 5.));
+                    bx.line_to(p(21., 21.));
+                    bx.line_to(p(3., 21.));
+                    bx.close();
+                    bx.move_to(p(3., 10.));
+                    bx.line_to(p(21., 10.));
+                    bx.move_to(p(8., 3.));
+                    bx.line_to(p(8., 7.));
+                    bx.move_to(p(16., 3.));
+                    bx.line_to(p(16., 7.));
+                    paths.push(bx);
+                }
+                Glyph::Alarm => {
+                    let mut c = PathBuilder::stroke(w);
+                    c.move_to(p(12., 5.5));
+                    c.arc_to(p(7.5, 7.5) - o, px(0.), false, true, p(12., 20.5));
+                    c.arc_to(p(7.5, 7.5) - o, px(0.), false, true, p(12., 5.5));
+                    paths.push(c);
+                    let mut h = PathBuilder::stroke(w);
+                    h.move_to(p(12., 9.));
+                    h.line_to(p(12., 13.));
+                    h.line_to(p(15., 15.));
+                    h.move_to(p(4., 6.));
+                    h.line_to(p(7., 3.5));
+                    h.move_to(p(20., 6.));
+                    h.line_to(p(17., 3.5));
+                    paths.push(h);
+                }
+                Glyph::Battery => {
+                    let mut b2 = PathBuilder::stroke(w);
+                    b2.move_to(p(2., 7.));
+                    b2.line_to(p(20., 7.));
+                    b2.line_to(p(20., 17.));
+                    b2.line_to(p(2., 17.));
+                    b2.close();
+                    b2.move_to(p(22., 10.));
+                    b2.line_to(p(22., 14.));
+                    b2.move_to(p(5., 10.));
+                    b2.line_to(p(5., 14.));
+                    b2.move_to(p(8., 10.));
+                    b2.line_to(p(8., 14.));
+                    paths.push(b2);
+                }
+                Glyph::Cloud => {
+                    let mut cl = PathBuilder::stroke(w);
+                    cl.move_to(p(6., 18.));
+                    for (x, y) in [(3., 15.), (4., 11.), (8., 10.), (10., 6.), (15., 5.5), (18., 9.), (21., 12.), (20., 17.), (17., 18.)] {
+                        cl.line_to(p(x, y));
+                    }
+                    cl.close();
+                    paths.push(cl);
                 }
                 Glyph::Pause => {
                     // pause_circle: a ring with two bars (hourglass-free).

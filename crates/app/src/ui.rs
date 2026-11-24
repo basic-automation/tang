@@ -273,6 +273,10 @@ struct LauncherView {
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
+    /// At a Glance lines (Phase 6); refreshed only while home is visible.
+    glance: Option<launcher_core::glance::Glance>,
+    /// Long-press menu on the glance, anchored at this point.
+    glance_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Long-pressed widget's menu (anchor point).
     widget_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Which widget the menu is for: None = wordmark, Some(id) = app widget.
@@ -453,6 +457,8 @@ impl LauncherView {
             tile_bounds: Default::default(),
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
+            glance: None,
+            glance_menu: None,
             widget_menu: None,
             widget_target: None,
             widget_rects: vec![],
@@ -724,7 +730,10 @@ impl LauncherView {
                 })
                 .detach();
             }
+            BridgeEvent::GlanceChanged => self.refresh_glance(),
             BridgeEvent::Resumed => {
+                launcher_android_bridge::glance::watch(self.layout.home.glance);
+                self.refresh_glance();
                 self.anim_scale = actions::animator_scale();
                 popup::ANIM_SCALE.store(self.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
                 // Font size may have changed in Settings while we were away.
@@ -750,6 +759,8 @@ impl LauncherView {
                 }
             }
             BridgeEvent::Paused => {
+                launcher_android_bridge::glance::watch(false);
+                self.glance_menu = None;
                 self.menu = None;
                 // A gesture cut off by lock / app switch never gets its end
                 // event; drop its state so the first tap after resume works.
@@ -1306,7 +1317,8 @@ impl LauncherView {
         let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_PAD_TOP + DOCK_PAD_BOTTOM + chevron_h;
         // The grid runs from the status bar to the dock; the Tang wordmark is
         // a widget occupying its top rows (removable, 1–3 rows tall).
-        let total_rows = lay::home_rows(0.0, avail - dock_h, cell_h);
+        let glance_h = if self.layout.home.glance { GLANCE_GAP + glance_height() } else { 0.0 };
+        let total_rows = lay::home_rows(0.0, avail - dock_h - glance_h, cell_h);
         let wm_rows = (self.layout.home.wordmark_rows as u32).min(total_rows.saturating_sub(1));
         let wm_h = wm_rows as f32 * cell_h;
         // Android widgets stack under the wordmark, full grid width.
@@ -1464,6 +1476,7 @@ impl LauncherView {
             .flex_col()
             .child(bg_press)
             .when(wm_rows > 0, |d| d.child(self.wordmark_widget(&t, wm_h, cx)))
+            .when(self.layout.home.glance, |d| d.child(self.glance_view(&t, cx)))
             // Slots for Android widgets: their real Views are laid over these.
             .children(wrects.iter().filter(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.at.is_none())).map(|(id, r)| {
                 let on = self.widget_menu.is_some() && self.widget_target == Some(*id);
@@ -1518,6 +1531,180 @@ impl LauncherView {
             .child(wordmark(t, h, &self.wordmark_label(), self.geo_width()))
             .child(press)
             .into_any_element()
+    }
+
+
+    fn refresh_glance(&mut self) {
+        if !self.layout.home.glance {
+            self.glance = None;
+            return;
+        }
+        if let Some(f) = launcher_android_bridge::glance::facts() {
+            self.glance = Some(launcher_core::glance::compose(&f));
+        }
+    }
+
+    /// At a Glance: plain text on the wallpaper under the wordmark, left at
+    /// 24 dp; headline (+ inline weather) and one quiet line, each one line
+    /// with ellipsis. Only a 1 dp `bg` copy behind the text for legibility.
+    fn glance_view(&self, t: &launcher_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+        use launcher_core::glance::{Glyph as G, Tap};
+        let entity = cx.entity().downgrade();
+        let press = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let entity = entity.clone();
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !bounds.contains(&e.start_position) {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    let took = entity.update(cx, |v, cx| {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.glance_menu.is_some() {
+                            return false;
+                        }
+                        v.buzz(actions::Haptic::LongPress);
+                        v.glance_menu = Some(gpui::point(px(24.0), bounds.bottom()));
+                        cx.notify();
+                        true
+                    });
+                    if took {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let tap = |tap: &Tap| -> Option<(i32, i64)> {
+            match tap {
+                Tap::Calendar => Some((0, 0)),
+                Tap::Event(id) => Some((1, *id)),
+                Tap::Battery => Some((2, 0)),
+                Tap::Alarm => Some((3, 0)),
+                Tap::Weather => None, // details sheet: with the weather work
+            }
+        };
+        let glyph_of = |g: G| match g {
+            G::Calendar => popup::Glyph::Calendar,
+            G::Alarm => popup::Glyph::Alarm,
+            G::Battery => popup::Glyph::Battery,
+            G::Weather(_) => popup::Glyph::Cloud,
+        };
+        let shadow = ca(t.bg(), 0xb0);
+        let text_el = |id: (&'static str, usize), text: String, size: f32, family: Option<&'static str>| {
+            div()
+                .id(id)
+                .relative()
+                .min_w_0()
+                .overflow_hidden()
+                .text_size(tang_ui::rem(size))
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .when_some(family, |d, f| d.font_family(f))
+                .child(div().absolute().top(px(1.0)).left(px(1.0)).text_color(shadow).child(text.clone()))
+                .child(div().relative().text_color(c(t.text())).child(text))
+        };
+        let Some(g) = self.glance.clone() else {
+            return div().h(px(glance_height())).mt(px(GLANCE_GAP)).flex_none().into_any_element();
+        };
+        let mut line1 = div().flex().items_center().gap_2().min_w_0();
+        let h = g.headline.clone();
+        let mut head = text_el(("glance-head", 0), h.text.clone(), 24.0, None).flex_shrink(1.0);
+        if let Some(k) = tap(&h.tap) {
+            head = head.on_click(cx.listener(move |_v, _, _w, _cx| launcher_android_bridge::glance::open(k.0, k.1)));
+        }
+        line1 = line1.child(head);
+        if let Some(w) = &g.weather {
+            line1 = line1
+                .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
+                .child(div().size(px(16.0)).flex_none().child(popup::glyph(popup::Glyph::Cloud, c(t.text()))))
+                .child(text_el(("glance-weather", 0), w.text.clone(), 24.0, None).flex_none());
+        }
+        let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
+        for (i, sp) in g.details.iter().enumerate() {
+            let mut item = div().id(("glance-d", i)).flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
+                .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().child(popup::glyph(glyph_of(gl), c(t.text())))))
+                .child(text_el(("glance-dt", i), sp.text.clone(), 12.0, None));
+            if let Some(k) = tap(&sp.tap) {
+                item = item.on_click(cx.listener(move |_v, _, _w, _cx| launcher_android_bridge::glance::open(k.0, k.1)));
+            }
+            line2 = line2.child(item);
+        }
+        let on = self.glance_menu.is_some();
+        div()
+            .relative()
+            .flex_none()
+            .mt(px(GLANCE_GAP))
+            .mx(px(14.0))
+            .px(px(10.0))
+            .h(px(glance_height()))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(px(6.0))
+            .when(on, |d| d.rounded(px(16.0)).border_2().border_color(c(t.accent())))
+            .child(press)
+            .child(line1)
+            .when(!g.details.is_empty(), |d| d.child(line2))
+            .into_any_element()
+    }
+
+    fn glance_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(at) = self.glance_menu else { return vec![] };
+        let t = self.themes.active();
+        let w = 230.0_f32.min(vw - 48.0);
+        let (x, y) = (f32::from(at.x), f32::from(at.y) + 18.0);
+        let row = |id: &'static str, g: popup::Glyph, label: &'static str, accent: bool| {
+            let col = if accent { t.accent() } else { t.text() };
+            div().id(id).h(px(36.0)).px(px(14.0)).flex().items_center().gap(px(10.0)).active(|d| d.bg(c(popup::muted(t))))
+                .child(div().size(px(20.0)).flex_none().child(popup::glyph(g, c(col))))
+                .child(div().text_color(c(col)).child(label))
+        };
+        vec![
+            div()
+                .id("glance-menu-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(t.bg(), 0x8c))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.glance_menu = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            tang_ui::card(t)
+                .id("glance-menu")
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .py_2()
+                .occlude()
+                .flex()
+                .flex_col()
+                .child(div().px(px(14.0)).pb_1().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child("AT A GLANCE"))
+                .child(row("gm-settings", popup::Glyph::Calendar, "Glance settings", false).on_click(cx.listener(|v, _, _w, cx| {
+                    v.glance_menu = None;
+                    v.settings_open = true;
+                    cx.notify();
+                })))
+                .child(row("gm-weather", popup::Glyph::Cloud, "Weather…", false).on_click(cx.listener(|v, _, _w, cx| {
+                    v.glance_menu = None;
+                    actions::toast("Weather is coming soon");
+                    cx.notify();
+                })))
+                .child(row("gm-remove", popup::Glyph::Uninstall, "Remove glance", true).on_click(cx.listener(|v, _, _w, cx| {
+                    v.glance_menu = None;
+                    v.layout.home.glance = false;
+                    v.glance = None;
+                    launcher_android_bridge::glance::watch(false);
+                    v.save_layout(cx);
+                    cx.notify();
+                })))
+                .into_any_element(),
+        ]
     }
 
     fn wordmark_label(&self) -> String {
@@ -2417,6 +2604,8 @@ impl LauncherView {
                     d.child(item("hm-glance", "+  Add At a Glance").on_click(cx.listener(|v, _, _w, cx| {
                         v.home_menu = None;
                         v.layout.home.glance = true;
+                        launcher_android_bridge::glance::watch(true);
+                        v.refresh_glance();
                         v.save_layout(cx);
                         cx.notify();
                     })))
@@ -4355,6 +4544,14 @@ impl LauncherView {
 /// Static wordmark (mockup "Phase 4 — Pixel shell"): Shrikhand, a top
 /// layer in the text colour over three hard 3 px steps (surface, accent,
 /// deep accent), all from the wallpaper theme.
+/// Space between the wordmark widget's box and the glance (Design, Phase 6).
+const GLANCE_GAP: f32 = 24.0;
+
+/// Glance block height: H2 headline + 6 + P line, following the font scale.
+fn glance_height() -> f32 {
+    (24.0 * 1.25 + 6.0 + 12.0 * 1.5) * tang_ui::font_scale()
+}
+
 fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
     // 80 at two rows; scales with the widget and shrinks so the text fits
     // the width (Shrikhand runs ≈ 0.62 em per glyph), snapped to the size rule.
@@ -4815,6 +5012,7 @@ impl Render for LauncherView {
             )
             .children(self.home_menu_view(vw, cx))
             .children(self.widget_menu_view(vw, cx))
+            .children(self.glance_menu_view(vw, cx))
             .children(self.widget_picker_view(top, bottom, cx))
             .children(self.pin_sheet_view(cx))
             .children(self.widget_edit_view(cx))

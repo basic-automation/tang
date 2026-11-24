@@ -1,0 +1,115 @@
+//! At a Glance facts from `LauncherBridge.glanceFacts()` (tab-separated
+//! lines). The parser is platform-free so it runs under `cargo test`.
+
+use launcher_core::glance::{Battery, Event, Facts, Instant};
+
+/// Parse the bridge's lines. `now` is turned into local wall-clock seconds
+/// (UTC millis / 1000 + zone offset) so the core can format clock times.
+pub fn parse(s: &str) -> Facts {
+    let mut f = Facts { now: Instant { secs: 0 }, date: String::new(), event: None, alarm: None, battery: None, weather: None };
+    let mut off = 0i64;
+    let local = |ms: i64, off: i64| Instant { secs: ms.div_euclid(1000) + off };
+    // `now` comes first; the other lines use its offset.
+    for l in s.lines() {
+        let p: Vec<&str> = l.split('\t').collect();
+        if p[0] == "now" && p.len() >= 3 {
+            off = p[2].parse().unwrap_or(0);
+            f.now = local(p[1].parse().unwrap_or(0), off);
+        }
+    }
+    for l in s.lines() {
+        let p: Vec<&str> = l.split('\t').collect();
+        let n = |i: usize| p.get(i).and_then(|v| v.parse::<i64>().ok());
+        match p[0] {
+            "date" if p.len() >= 2 => f.date = p[1].to_string(),
+            "bat" => {
+                if let (Some(pct), Some(ch)) = (n(1), n(2)) {
+                    let full = n(3).filter(|m| *m > 0).map(|m| (m / 60_000) as u32);
+                    f.battery = Some(Battery { percent: pct.clamp(0, 100) as u8, charging: ch != 0, full_in_min: full });
+                }
+            }
+            "alarm" if p.len() >= 3 => {
+                if let Some(ms) = n(1) {
+                    f.alarm = Some((local(ms, off), p[2].to_string()));
+                }
+            }
+            "event" if p.len() >= 5 => {
+                if let (Some(id), Some(st)) = (n(1), n(3)) {
+                    let loc = p.get(5).map(|s| s.trim()).filter(|s| !s.is_empty()).map(str::to_string);
+                    f.event = Some(Event { id, title: p[2].to_string(), start: local(st, off), time_range: p[4].to_string(), location: loc });
+                }
+            }
+            _ => {}
+        }
+    }
+    f
+}
+
+#[cfg(target_os = "android")]
+mod jni_calls {
+    use crate::refs::{call_bridge, jstring};
+    use jni::objects::JValue;
+
+    /// Current facts; `None` on a JNI failure (the glance keeps its last state).
+    pub fn facts() -> Option<launcher_core::glance::Facts> {
+        call_bridge("glanceFacts", |env, cls| {
+            let v = env
+                .call_static_method(cls, jni::jni_str!("glanceFacts"), jni::jni_sig!("()Ljava/lang/String;"), &[])
+                .and_then(|v| v.l())
+                .map_err(|e| e.to_string())?;
+            Ok(jstring(env, v))
+        })
+        .map(|s| super::parse(&s))
+        .map_err(|e| log::error!("glanceFacts: {e}"))
+        .ok()
+    }
+
+    /// Receivers on while home is visible, off otherwise.
+    pub fn watch(on: bool) {
+        let _ = call_bridge("glanceWatch", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("glanceWatch"), jni::jni_sig!("(Z)V"), &[JValue::Bool(on)]).map(|_| ()).map_err(|e| e.to_string())
+        })
+        .map_err(|e| log::error!("glanceWatch: {e}"));
+    }
+
+    /// 0 calendar, 1 event `id`, 2 battery, 3 alarms.
+    pub fn open(kind: i32, id: i64) {
+        let _ = call_bridge("glanceOpen", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("glanceOpen"), jni::jni_sig!("(IJ)V"), &[JValue::Int(kind), JValue::Long(id)])
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+        .map_err(|e| log::error!("glanceOpen: {e}"));
+    }
+}
+#[cfg(target_os = "android")]
+pub use jni_calls::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_all_lines() {
+        // 2026-11-23 12:35 UTC, zone +1 h.
+        let now = 1_795_437_300_000i64;
+        let s = format!(
+            "now\t{now}\t3600\ndate\tMon, Nov 23\nbat\t64\t1\t9300000\nalarm\t{}\t07:00\nevent\t7\tStandup\t{}\t13:00 – 13:30\tRoom 3\n",
+            now + 3_600_000,
+            now + 25 * 60_000
+        );
+        let f = parse(&s);
+        assert_eq!(f.date, "Mon, Nov 23");
+        assert_eq!(f.battery, Some(Battery { percent: 64, charging: true, full_in_min: Some(155) }));
+        assert_eq!(f.now.minutes_until(f.event.as_ref().unwrap().start), 25);
+        assert_eq!(f.event.unwrap().location.as_deref(), Some("Room 3"));
+        assert_eq!(launcher_core::glance::hhmm(f.now), "13:35");
+    }
+
+    #[test]
+    fn tolerates_missing_and_bad_lines() {
+        let f = parse("now\t0\t0\nbat\tx\nevent\t1\tNo loc\t60000\t00:01 – 00:30\t\n");
+        assert!(f.battery.is_none());
+        assert_eq!(f.event.unwrap().location, None);
+    }
+}

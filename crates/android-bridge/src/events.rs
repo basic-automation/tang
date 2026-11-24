@@ -27,6 +27,8 @@ pub enum BridgeEvent {
     PinRequested,
     /// Active notifications changed; summary in [`NOTIFICATIONS`].
     NotificationsChanged,
+    /// Time tick, battery, next alarm or calendar changed (only while home is visible).
+    GlanceChanged,
 }
 
 /// Notification dot summary for one app.

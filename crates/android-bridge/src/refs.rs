@@ -76,6 +76,9 @@ pub const METHODS: &[(&str, &str)] = &[
     ("haptic", "()V"),
     ("monetColors", "()[I"),
     ("nightMode", "()Z"),
+    ("glanceFacts", "()Ljava/lang/String;"),
+    ("glanceWatch", "(Z)V"),
+    ("glanceOpen", "(IJ)V"),
 ];
 
 pub(crate) fn self_test(env: &mut Env) {

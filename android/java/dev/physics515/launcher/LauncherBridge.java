@@ -60,6 +60,7 @@ public final class LauncherBridge {
     static native void nativeAppsChanged();
     static native void nativePackageRemoved(String pkg, long serial);
     static native void nativeThemeChanged();
+    static native void nativeGlanceChanged();
 
     /** Night mode of the activity's latest Configuration (set by LauncherActivity). */
     private static volatile boolean night;
@@ -968,4 +969,103 @@ public final class LauncherBridge {
 
     /** Last resort if a native relaunch guard trips: let HOME restart us. */
     public static void killProcess() { Process.killProcess(Process.myPid()); }
+
+    // ── At a Glance (Phase 6) ───────────────────────────────────────────────
+    // Receivers live only while home is visible (glanceWatch(true) on resume,
+    // false on pause): nothing runs with the screen off.
+
+    private static BroadcastReceiver glanceRx;
+    private static android.database.ContentObserver calObs;
+
+    public static synchronized void glanceWatch(boolean on) {
+        if (ctx == null) return;
+        if (!on) {
+            if (glanceRx != null) { try { ctx.unregisterReceiver(glanceRx); } catch (Exception e) {} glanceRx = null; }
+            if (calObs != null) { ctx.getContentResolver().unregisterContentObserver(calObs); calObs = null; }
+            return;
+        }
+        if (glanceRx != null) return;
+        IntentFilter f = new IntentFilter();
+        f.addAction(Intent.ACTION_TIME_TICK);
+        f.addAction(Intent.ACTION_TIME_CHANGED);
+        f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        f.addAction(Intent.ACTION_DATE_CHANGED);
+        f.addAction(Intent.ACTION_BATTERY_CHANGED);
+        f.addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
+        glanceRx = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) { nativeGlanceChanged(); }
+        };
+        ctx.registerReceiver(glanceRx, f, null, handler, Context.RECEIVER_EXPORTED);
+        if (hasCalendar()) {
+            calObs = new android.database.ContentObserver(handler) {
+                @Override public void onChange(boolean self) { nativeGlanceChanged(); }
+            };
+            ctx.getContentResolver().registerContentObserver(android.provider.CalendarContract.CONTENT_URI, true, calObs);
+        }
+    }
+
+    public static boolean hasCalendar() {
+        return ctx != null && ctx.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private static String clean(String s) { return s == null ? "" : s.replace('\t', ' ').replace('\n', ' '); }
+
+    /** Tab-separated lines: now, date, bat, alarm, event (see crates/android-bridge/src/glance.rs). */
+    public static String glanceFacts() {
+        StringBuilder b = new StringBuilder();
+        long now = System.currentTimeMillis();
+        java.util.TimeZone tz = java.util.TimeZone.getDefault();
+        b.append("now\t").append(now).append('\t').append(tz.getOffset(now) / 1000).append('\n');
+        b.append("date\t").append(android.text.format.DateFormat.format(
+                android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "EEEMMMd"), now)).append('\n');
+        java.text.DateFormat tf = android.text.format.DateFormat.getTimeFormat(ctx);
+        try {
+            Intent bat = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (bat != null) {
+                int lvl = bat.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1), sc = bat.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+                int st = bat.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, 0);
+                boolean ch = st == android.os.BatteryManager.BATTERY_STATUS_CHARGING;
+                long full = ch ? ctx.getSystemService(android.os.BatteryManager.class).computeChargeTimeRemaining() : -1;
+                if (lvl >= 0) b.append("bat\t").append(lvl * 100 / Math.max(sc, 1)).append('\t').append(ch ? 1 : 0).append('\t').append(full).append('\n');
+            }
+        } catch (Exception e) { Log.w(TAG, "battery: " + e); }
+        AlarmManager am = ctx.getSystemService(AlarmManager.class);
+        AlarmManager.AlarmClockInfo a = am == null ? null : am.getNextAlarmClock();
+        if (a != null) b.append("alarm\t").append(a.getTriggerTime()).append('\t').append(tf.format(new java.util.Date(a.getTriggerTime()))).append('\n');
+        if (hasCalendar()) {
+            Uri.Builder ub = android.provider.CalendarContract.Instances.CONTENT_URI.buildUpon();
+            android.content.ContentUris.appendId(ub, now);
+            android.content.ContentUris.appendId(ub, now + 24L * 3600 * 1000);
+            String[] cols = { android.provider.CalendarContract.Instances.EVENT_ID, android.provider.CalendarContract.Instances.TITLE,
+                    android.provider.CalendarContract.Instances.BEGIN, android.provider.CalendarContract.Instances.END,
+                    android.provider.CalendarContract.Instances.EVENT_LOCATION };
+            try (android.database.Cursor c = ctx.getContentResolver().query(ub.build(), cols,
+                    android.provider.CalendarContract.Instances.ALL_DAY + "=0 AND " + android.provider.CalendarContract.Instances.END + ">?",
+                    new String[] { Long.toString(now) }, android.provider.CalendarContract.Instances.BEGIN + " ASC")) {
+                if (c != null && c.moveToFirst()) {
+                    long st = c.getLong(2), en = c.getLong(3);
+                    b.append("event\t").append(c.getLong(0)).append('\t').append(clean(c.getString(1))).append('\t').append(st).append('\t')
+                     .append(tf.format(new java.util.Date(st))).append(" – ").append(tf.format(new java.util.Date(en))).append('\t')
+                     .append(clean(c.getString(4))).append('\n');
+                }
+            } catch (Exception e) { Log.w(TAG, "calendar: " + e); }
+        }
+        return b.toString();
+    }
+
+    /** Glance taps: 0 calendar (today), 1 event id, 2 battery, 3 alarms. */
+    public static void glanceOpen(int kind, long id) {
+        Intent i;
+        switch (kind) {
+            case 1: i = new Intent(Intent.ACTION_VIEW, android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, id)); break;
+            case 2: i = new Intent(Intent.ACTION_POWER_USAGE_SUMMARY); break;
+            case 3: i = new Intent(AlarmClock.ACTION_SHOW_ALARMS); break;
+            default:
+                Uri.Builder ub = android.provider.CalendarContract.CONTENT_URI.buildUpon().appendPath("time");
+                android.content.ContentUris.appendId(ub, System.currentTimeMillis());
+                i = new Intent(Intent.ACTION_VIEW, ub.build());
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { ctx.startActivity(i); } catch (ActivityNotFoundException e) { Log.w(TAG, "glanceOpen " + kind + ": " + e); }
+    }
 }

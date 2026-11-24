@@ -274,6 +274,12 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeThemeCh
     guard("themeChanged", || send(BridgeEvent::ThemeChanged))
 }
 
+/// Glance receivers / calendar observer (registered only while home is visible).
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeGlanceChanged(_env: *mut c_void, _cls: *mut c_void) {
+    guard("glanceChanged", || send(BridgeEvent::GlanceChanged))
+}
+
 #[no_mangle]
 pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeWidgetReady(_env: *mut c_void, _cls: *mut c_void, id: i32, ok: u8) {
     guard("widgetReady", || send(BridgeEvent::WidgetReady(id, ok != 0)))

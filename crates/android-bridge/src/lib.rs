@@ -24,6 +24,7 @@ pub mod theme;
 #[cfg(target_os = "android")]
 pub mod widgets;
 
+pub mod glance;
 pub mod widget_providers;
 
 pub mod raw;
