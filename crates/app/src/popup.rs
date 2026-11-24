@@ -102,7 +102,20 @@ pub fn notch(fill: Rgba, outline: Rgba, down: bool) -> impl gpui::IntoElement {
 }
 
 /// Open/close progress in 0..=1 (1 = fully open) and whether it is still moving.
+/// Animator duration scale (0 = reduce motion), set by the view on resume.
+pub static ANIM_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+pub fn anim_scale() -> f32 {
+    f32::from_bits(ANIM_SCALE.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 pub fn progress(opened: Instant, closing: Option<Instant>) -> (f32, bool) {
+    let k = anim_scale();
+    if k <= 0.0 {
+        // Reduce motion: jump to the end state.
+        return (if closing.is_some() { 0.0 } else { 1.0 }, false);
+    }
+    let (opened, closing) = (stretch(opened, k), closing.map(|c| stretch(c, k)));
     match closing {
         Some(at) => {
             let t = (at.elapsed().as_secs_f32() / CLOSE.as_secs_f32()).min(1.0);
@@ -248,4 +261,13 @@ pub fn glyph(g: Glyph, color: Rgba) -> impl gpui::IntoElement {
         },
     )
     .size(px(GLYPH))
+}
+
+/// Shift a start time so elapsed time runs `1/k` as fast (duration scale k).
+fn stretch(at: Instant, k: f32) -> Instant {
+    if (k - 1.0).abs() < 1e-3 {
+        return at;
+    }
+    let e = at.elapsed().as_secs_f32();
+    Instant::now() - std::time::Duration::from_secs_f32(e / k)
 }

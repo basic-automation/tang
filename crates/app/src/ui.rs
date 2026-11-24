@@ -360,6 +360,7 @@ impl LauncherView {
             wallpaper_key: None,
             theme_gen: 0,
         };
+        popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
         this.refresh_wallpaper();
 
         // Instant first frame from the last good listing.
@@ -509,6 +510,7 @@ impl LauncherView {
             }
             BridgeEvent::Resumed => {
                 self.anim_scale = actions::animator_scale();
+                popup::ANIM_SCALE.store(self.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
                 self.reload_config_if_changed();
                 self.refresh_wallpaper();
                 match self.themes.reload_if_changed() {
