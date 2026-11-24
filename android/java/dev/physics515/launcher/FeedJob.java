@@ -18,7 +18,7 @@ public final class FeedJob extends JobService {
     private static final String TAG = "tang";
     static { System.loadLibrary("launcher"); }
 
-    static native int nativeRefresh(String filesDir);
+    static native int nativeRefresh(String filesDir, String ctx);
 
     static void configure(Context c, boolean on) {
         JobScheduler js = c.getSystemService(JobScheduler.class);
@@ -35,10 +35,22 @@ public final class FeedJob extends JobService {
     @Override public boolean onStartJob(JobParameters p) {
         new Thread(() -> {
             int n = -1;
-            try { n = nativeRefresh(getFilesDir().getAbsolutePath()); } catch (Throwable t) { Log.w(TAG, "feed job: " + t); }
+            try { n = nativeRefresh(getFilesDir().getAbsolutePath(), context()); } catch (Throwable t) { Log.w(TAG, "feed job: " + t); }
             jobFinished(p, n < 0);
         }, "feed").start();
         return true;
+    }
+
+    /** "screen,charging,unmetered" as 0/1 at job start, for the exit-test log. */
+    private String context() {
+        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+        android.os.BatteryManager bm = getSystemService(android.os.BatteryManager.class);
+        android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+        android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        boolean screen = pm != null && pm.isInteractive();
+        boolean charging = bm != null && bm.isCharging();
+        boolean unmetered = nc != null && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        return (screen ? 1 : 0) + "," + (charging ? 1 : 0) + "," + (unmetered ? 1 : 0);
     }
 
     @Override public boolean onStopJob(JobParameters p) { return true; }

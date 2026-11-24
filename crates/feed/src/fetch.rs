@@ -26,6 +26,8 @@ pub struct FetchState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub url: String,
+    /// Recorded in the exit-test log with the host (see `flog`).
+    pub kind: crate::flog::Kind,
     pub if_none_match: Option<String>,
     pub if_modified_since: Option<String>,
 }
@@ -52,6 +54,11 @@ pub fn check_url(url: &str) -> Result<(), Refused> {
     if url.len() > 8 && url[..8].eq_ignore_ascii_case("https://") { Ok(()) } else { Err(Refused::NotHttps) }
 }
 
+impl Request {
+    /// Unconditional GET of `url` for `kind`.
+    pub fn plain(url: impl Into<String>, kind: crate::flog::Kind) -> Self { Self { url: url.into(), kind, if_none_match: None, if_modified_since: None } }
+}
+
 impl FetchState {
     /// Due for a fetch at `now`. `min_age` is the open-page freshness rule
     /// (or the per-feed refresh floor for the periodic job).
@@ -61,7 +68,7 @@ impl FetchState {
 
     pub fn request(&self, url: &str) -> Result<Request, Refused> {
         check_url(url)?;
-        Ok(Request { url: url.into(), if_none_match: self.etag.clone(), if_modified_since: self.last_modified.clone() })
+        Ok(Request { url: url.into(), kind: crate::flog::Kind::Feed, if_none_match: self.etag.clone(), if_modified_since: self.last_modified.clone() })
     }
 
     /// Fold a result in. `ttl_secs` is the feed's own `<ttl>` (RSS, minutes×60) if any.
@@ -143,6 +150,15 @@ fn root_certs() -> ureq::tls::RootCerts {
 
 impl Transport for HttpTransport {
     fn get(&self, req: &Request) -> Outcome {
+        let o = self.get_inner(req);
+        let res = match &o { Outcome::Fresh { .. } => "200".to_string(), Outcome::NotModified => "304".into(), Outcome::Status { code, .. } => code.to_string(), Outcome::Failed(_) => "fail".into() };
+        crate::flog::event(&["net", &crate::flog::host(&req.url), req.kind.as_str(), &res]);
+        o
+    }
+}
+
+impl HttpTransport {
+    fn get_inner(&self, req: &Request) -> Outcome {
         if check_url(&req.url).is_err() { return Outcome::Failed(Refused::NotHttps.to_string()) }
         let mut r = self.agent.get(&req.url);
         if let Some(e) = &req.if_none_match { r = r.header("If-None-Match", e) }

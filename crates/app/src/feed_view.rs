@@ -17,6 +17,7 @@ use launcher_theme::Theme;
 use tang_feed::discover::{self, Found};
 use tang_feed::engine::{age_label, Engine, Report};
 use tang_feed::fetch::{HttpTransport, Outcome, Request, Transport};
+use tang_feed::flog::{self, Kind};
 use tang_feed::lists::{self, Host};
 use tang_feed::model::{ListSource, OpenIn, Subscription};
 use tang_feed::prefs::Prefs;
@@ -80,6 +81,7 @@ pub(super) enum Field {
     Rules,
     Rename,
     NewTag,
+    Retag,
 }
 
 /// A feed found by "Add by URL", with a preview of its first items.
@@ -141,6 +143,10 @@ pub(super) struct Feed {
     gen: u64,
     picking: bool,
     kb: f32,
+    /// Exit-test log state: page-enter time, scroll gesture (start, frames), Browse window open.
+    open_t0: Option<Instant>,
+    scroll_t0: Option<(Instant, u32)>,
+    browse_logged: bool,
 }
 
 impl Default for Feed {
@@ -150,7 +156,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0,
+            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, scroll_t0: None, browse_logged: false,
         }
     }
 }
@@ -187,6 +193,7 @@ impl LauncherView {
         }
         self.feed.hosted = true;
         self.feed.seen_past = 0;
+        self.feed.open_t0 = Some(Instant::now());
         if self.feed_engine().is_none() {
             return;
         }
@@ -249,6 +256,7 @@ impl LauncherView {
     fn feed_engine(&mut self) -> Option<Arc<Mutex<Engine>>> {
         if self.feed.eng.is_none() {
             let files = actions::files_dir();
+            flog::init(files.join("feed-log.csv"), "ui");
             match Engine::open(&br::dir(&files)) {
                 Ok(e) => {
                     self.feed.prefs = Prefs::load(&e.store);
@@ -291,6 +299,10 @@ impl LauncherView {
                 v.feed.entries = entries;
                 v.feed.last_refreshed = last;
                 v.feed_rerank();
+                if let Some(t0) = v.feed.open_t0.take() {
+                    let feeds = v.feed_subs().len();
+                    flog::event(&["open", &t0.elapsed().as_millis().to_string(), &v.feed.entries.len().to_string(), &feeds.to_string()]);
+                }
                 cx.notify();
             });
         })
@@ -345,7 +357,10 @@ impl LauncherView {
             let _ = this.update(cx, |v, cx| {
                 v.feed.refreshing = false;
                 match r {
-                    Ok(rep) => v.feed.report = Some(rep),
+                    Ok(rep) => {
+                        flog::event(&["refresh", &rep.fetched.to_string(), &rep.new_items.to_string(), &rep.errors.len().to_string()]);
+                        v.feed.report = Some(rep)
+                    }
                     Err(e) => log::error!("feed refresh: {e}"),
                 }
                 v.feed_reload(cx);
@@ -363,6 +378,14 @@ impl LauncherView {
 
     // ---------- thumbnails ----------
 
+    /// Only cards within about two screens of the viewport may load thumbnails
+    /// (the list draws every card; 500 items must not mean 500 image requests).
+    fn feed_near_view(&self, i: usize) -> bool {
+        let off = -f32::from(self.feed.scroll.offset().y);
+        let first = ((off - HERO_H) / (COMPACT_H + GAP)).max(0.0) as usize;
+        i <= first + 14
+    }
+
     fn feed_thumb(&mut self, url: &str, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         if let Some(t) = self.feed.thumbs.get(url) {
             return t.clone();
@@ -377,7 +400,7 @@ impl LauncherView {
             let bytes = match cache.as_ref().and_then(|c| c.get(&u)) {
                 Some(b) => b,
                 None => {
-                    let req = Request { url: u.clone(), if_none_match: None, if_modified_since: None };
+                    let req = Request::plain(u.clone(), Kind::Thumb);
                     match HttpTransport::default().get(&req) {
                         Outcome::Fresh { body, .. } => {
                             if let Some(c) = &cache { let _ = c.put(&u, &body); }
@@ -449,6 +472,13 @@ impl LauncherView {
                     }
                 }
             }
+            Field::Retag => {
+                if let (Some(url), Some(eng)) = (self.feed.rename_target.take(), self.feed.eng.clone()) {
+                    let tags: Vec<String> = text.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+                    let _ = eng.lock().unwrap().edit(&url, |s| s.tags = tags);
+                    self.feed_rerank();
+                }
+            }
             Field::Rename => {
                 if let (Some(url), Some(eng)) = (self.feed.rename_target.take(), self.feed.eng.clone()) {
                     if !text.is_empty() { let _ = eng.lock().unwrap().edit(&url, |s| s.title = text); }
@@ -515,13 +545,19 @@ impl LauncherView {
     /// The picked OPML text (from the document picker callback).
     pub(super) fn feed_opml_picked(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(eng) = self.feed_engine() else { return };
+        let t0 = Instant::now();
         match opml::import(text) {
             Ok(subs) => {
+                let n = subs.len();
                 let r = eng.lock().unwrap().subscribe_all(subs);
+                match &r {
+                    Ok((a, _)) => flog::event(&["import", &n.to_string(), &a.to_string(), &t0.elapsed().as_millis().to_string()]),
+                    Err(e) => flog::event(&["import-error", &e.to_string()]),
+                }
                 self.feed.status = Some(match r { Ok((a, h)) => format!("Imported {a} feeds{}", if h > 0 { format!(" · {h} HTTP-only refused") } else { String::new() }), Err(e) => e.to_string() });
                 self.feed_refresh(true, cx);
             }
-            Err(e) => self.feed.status = Some(e.to_string()),
+            Err(e) => { flog::event(&["import-error", &e.to_string()]); self.feed.status = Some(e.to_string()) }
         }
         cx.notify();
     }
@@ -569,9 +605,9 @@ impl LauncherView {
         let task = cx.background_executor().spawn(async move {
             let paths = match lists::tree_url(&host) {
                 None => vec![String::new()],
-                Some(t) => match get_text(&t) { Ok(j) => lists::opml_paths(&j), Err(e) => return Err(e) },
+                Some(t) => match get_text(&t, Kind::List) { Ok(j) => lists::opml_paths(&j), Err(e) => return Err(e) },
             };
-            Ok(paths.into_iter().map(|p| { let u = lists::raw_url(&host, &p); let subs = get_text(&u).ok().and_then(|x| opml::import(&x).ok()); (if p.is_empty() { u } else { p }, subs) }).collect::<Vec<_>>())
+            Ok(paths.into_iter().map(|p| { let u = lists::raw_url(&host, &p); let subs = get_text(&u, Kind::List).ok().and_then(|x| opml::import(&x).ok()); (if p.is_empty() { u } else { p }, subs) }).collect::<Vec<_>>())
         });
         cx.spawn(async move |this, cx| {
             let r = task.await;
@@ -655,7 +691,7 @@ impl LauncherView {
         self.feed.screen = Screen::Reader;
         self.feed.sheet_scroll = ScrollHandle::new();
         let task = cx.background_executor().spawn(async move {
-            let html = match content { Some(c) => c, None => get_text(&link)? };
+            let html = match content { Some(c) => c, None => get_text(&link, Kind::Article)? };
             Ok::<_, String>(reader::extract(&link, &html))
         });
         cx.spawn(async move |this, cx| {
@@ -675,6 +711,7 @@ impl LauncherView {
         let depth = scroll_depth(&self.feed.sheet_scroll);
         let words = match &art { Some(Ok(a)) if a.words > 0 => a.words, _ => e.item.words };
         let secs = clock.total;
+        flog::event(&["read", &host_of(&e.item.feed_url), &format!("{secs:.0}")]);
         if self.feed.prefs.speed.observe(e.read_secs + secs, words, depth) {
             self.feed_save_prefs();
         }
@@ -691,6 +728,12 @@ impl LauncherView {
             self.feed_page_enter(cx);
         }
         self.feed.kb = self.bottom_inset(window.scale_factor());
+        if let Some((_, n)) = self.feed.scroll_t0.as_mut() { *n += 1 }
+        let browsing = matches!(self.feed.screen, Screen::Browse | Screen::ListDetail(_) | Screen::AddGit);
+        if browsing != self.feed.browse_logged {
+            self.feed.browse_logged = browsing;
+            flog::event(&["browse", if browsing { "open" } else { "close" }]);
+        }
         if self.feed.picking {
             if let Some((tag, text)) = br::take_document() {
                 self.feed.picking = false;
@@ -769,6 +812,14 @@ impl LauncherView {
         let mut col = div().id("feed-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.scroll)
             .px(px(SIDE)).pt(px(8.0)).pb(px(bottom + 16.0)).flex().flex_col().gap(px(GAP))
             .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
+                match e.touch_phase {
+                    TouchPhase::Started => v.feed.scroll_t0 = Some((Instant::now(), 0)),
+                    TouchPhase::Ended | TouchPhase::Cancelled => if let Some((t0, n)) = v.feed.scroll_t0.take() {
+                        let ms = t0.elapsed().as_millis().max(1);
+                        if n >= 5 { flog::event(&["frames", &n.to_string(), &ms.to_string(), &format!("{:.0}", n as f64 * 1000.0 / ms as f64)]); }
+                    },
+                    _ => {}
+                }
                 let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
                 let at_top = f32::from(v.feed.scroll.offset().y) >= -0.5;
                 if at_top && dy > 0.0 { v.feed.pull += dy } else if dy < 0.0 { v.feed.pull = 0.0 }
@@ -895,7 +946,7 @@ impl LauncherView {
 
     fn feed_hero(&mut self, t: &Theme, i: usize, subs: &[Subscription], cx: &mut Context<Self>) -> AnyElement {
         let r = self.feed.ranked[i].clone();
-        let image = r.entry.item.thumbnail.clone().and_then(|u| self.feed_thumb(&u, cx));
+        let image = r.entry.item.thumbnail.clone().filter(|_| self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
         let title_col = if r.entry.read { t.text_dim() } else { t.text() };
         let mut card = div().id(("feed-hero", i)).relative().h(px(hero_h(r.entry.item.thumbnail.is_some() && self.feed.thumbs.get(r.entry.item.thumbnail.as_deref().unwrap_or("")).is_some_and(|x| x.is_some())))).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 4.0, 4.0)).overflow_hidden().flex().flex_col();
@@ -914,7 +965,7 @@ impl LauncherView {
 
     fn feed_compact(&mut self, t: &Theme, i: usize, subs: &[Subscription], cx: &mut Context<Self>) -> AnyElement {
         let r = self.feed.ranked[i].clone();
-        let image = r.entry.item.thumbnail.clone().and_then(|u| self.feed_thumb(&u, cx));
+        let image = r.entry.item.thumbnail.clone().filter(|_| self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
         let title_col = if r.entry.read { t.text_dim() } else { t.text() };
         div().id(("feed-item", i)).relative().h(px(COMPACT_H)).flex_none().rounded(px(18.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 3.0, 3.0)).flex().gap(px(10.0)).pl(px(14.0)).pr(px(14.0)).pt(px(12.0))
@@ -1014,20 +1065,31 @@ impl LauncherView {
                     body = match b {
                         Block::Heading(l, s) => { let l = *l; body.child(rt(if l <= 2 { 20.0 } else { 16.0 }, c(t.text()), s.clone())) }
                         Block::Para(v) | Block::Bullet(v) | Block::Quote(v) => {
-                            let txt: String = v.iter().map(|i| match i { Inline::Text(s) => s.clone(), Inline::Link { text, .. } => text.clone() }).collect();
-                            let prefix = if matches!(b, Block::Bullet(_)) { "• " } else { "" };
-                            let mut p = div().flex().flex_col().gap_1()
-                                .child(dm(13.0, c(t.text()), format!("{prefix}{txt}")).line_height(px(21.0)))
-                                .when(matches!(b, Block::Quote(_)), |d| d.pl_3().border_l_2().border_color(c(t.accent())));
+                            // Links are tappable in place (accent + underline); they open in Vanadium.
+                            let mut txt = String::from(if matches!(b, Block::Bullet(_)) { "• " } else { "" });
+                            let (mut ranges, mut hrefs) = (vec![], vec![]);
                             for i in v {
-                                if let Inline::Link { text, href } = i {
-                                    let h = href.clone();
-                                    links += 1;
-                                    p = p.child(div().id(("feed-link", links)).child(dm(10.0, c(t.accent()), format!("↗ {text} · {}", host_of(&href))))
-                                        .on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&h, true); })));
+                                match i {
+                                    Inline::Text(s) => txt.push_str(s),
+                                    Inline::Link { text, href } => {
+                                        let a = txt.len();
+                                        txt.push_str(text);
+                                        ranges.push(a..txt.len());
+                                        hrefs.push(href.clone());
+                                    }
                                 }
                             }
-                            body.child(p)
+                            let style = gpui::HighlightStyle {
+                                color: Some(c(t.accent()).into()),
+                                underline: Some(gpui::UnderlineStyle { thickness: px(1.0), color: Some(c(t.accent()).into()), wavy: false }),
+                                ..Default::default()
+                            };
+                            let styled = gpui::StyledText::new(txt).with_highlights(ranges.iter().cloned().map(|r| (r, style)));
+                            links += 1;
+                            let text = gpui::InteractiveText::new(("feed-para", links), styled)
+                                .on_click(ranges, move |ix, _w, _cx| { if let Some(h) = hrefs.get(ix) { br::open_url(h, true); } });
+                            body.child(div().font_family("DM Mono").text_size(tang_ui::rem(13.0)).text_color(c(t.text())).line_height(px(21.0)).child(text)
+                                .when(matches!(b, Block::Quote(_)), |d| d.pl_3().border_l_2().border_color(c(t.accent()))))
                         }
                         Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(popup::muted(t))).child(dm(11.0, c(t.text()), s.clone()))),
                         Block::Image { src, .. } => body.child(self.feed_reader_image(t, "feed-img", src.clone(), cx).id(("feed-img", bi))),
@@ -1256,7 +1318,7 @@ impl LauncherView {
             Some(e) => { let e = e.lock().unwrap(); (e.status().unwrap_or_default(), e.subs.feeds.clone(), e.subs.lists.clone()) }
             None => (vec![], vec![], vec![]),
         };
-        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Manage feeds", &format!("{} feeds · {} lists", subs.len(), lists_.len())));
+        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Manage feeds", &format!("{} feed{} · {} list{}", subs.len(), if subs.len() == 1 { "" } else { "s" }, lists_.len(), if lists_.len() == 1 { "" } else { "s" })));
         let mut tags_: Vec<String> = vec![];
         for s in &subs { let k = s.tags.first().cloned().unwrap_or_else(|| "Untagged".into()); if !tags_.contains(&k) { tags_.push(k) } }
         let now = now_s();
@@ -1308,16 +1370,11 @@ impl LauncherView {
                 v.feed.rename_target = Some(u1.clone()); v.feed_focus(Field::Rename, cur); cx.notify();
             })))
             .children((self.feed.focus == Some(Field::Rename)).then(|| self.field(t, "ff-rename-field", Field::Rename, "Name", String::new())))
-            .child(edit("ff-tag", "Re-tag".into(), if s.tags.is_empty() { "untagged".into() } else { s.tags.join(", ") }, false).on_click(cx.listener(move |v, _, _w, cx| {
-                // Cycle through existing tags, then untagged (a typed tag comes from "Edit tags").
-                let tags = v.feed.eng.as_ref().map(|e| e.lock().unwrap().tags()).unwrap_or_default();
-                if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u2, |s| {
-                    let cur = s.tags.first().cloned();
-                    let i = cur.and_then(|c| tags.iter().position(|t| *t == c)).map_or(0, |i| i + 1);
-                    s.tags = tags.get(i).cloned().into_iter().collect();
-                }); }
-                cx.notify();
+            .child(edit("ff-tag", "Re-tag".into(), if s.tags.is_empty() { "untagged · comma-separated".into() } else { s.tags.join(", ") }, false).on_click(cx.listener(move |v, _, _w, cx| {
+                let cur = v.feed_subs().into_iter().find(|s| s.url == u2).map(|s| s.tags.join(", ")).unwrap_or_default();
+                v.feed.rename_target = Some(u2.clone()); v.feed_focus(Field::Retag, cur); cx.notify();
             })))
+            .children((self.feed.focus == Some(Field::Retag)).then(|| self.field(t, "ff-tag-field", Field::Retag, "tech, news", String::new())))
             .child(edit("ff-mute", if s.muted { "Unmute".into() } else { "Mute".into() }, "Muted feeds don't refresh or show".into(), false).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u3, |s| s.muted = !s.muted); }
                 v.feed_rerank(); cx.notify();
@@ -1330,7 +1387,8 @@ impl LauncherView {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u5, |s| s.open_in = if s.open_in == OpenIn::Reader { OpenIn::Browser } else { OpenIn::Reader }); }
                 cx.notify();
             })))
-            .child(edit("ff-remove", "Remove feed".into(), "Its stored articles are deleted".into(), false).text_color(c(t.accent())).on_click(cx.listener(move |v, _, _w, cx| {
+            .child(div().id("ff-remove").px_5().min_h(px(52.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
+                .child(rt(16.0, c(t.danger()), "Remove feed")).child(dm(10.0, c(t.text_dim()), "Its stored articles are deleted")).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().remove(&u6); }
                 v.feed.screen = Screen::Manage; v.feed_reload(cx); cx.notify();
             })))
@@ -1411,7 +1469,15 @@ impl LauncherView {
                         let x = ((f32::from(e.position.x) - 20.0) / (width - 40.0)).clamp(0.0, 1.0);
                         set(&mut v.feed.prefs.weights, ((x * steps).round() / steps) as f64 * max);
                         v.feed_save_prefs(); v.feed_rerank(); cx.notify();
-                    })))
+                    }))
+                    .on_mouse_move(cx.listener(move |v, e: &gpui::MouseMoveEvent, w, cx| {
+                        if e.pressed_button != Some(MouseButton::Left) { return }
+                        let width: f32 = w.viewport_size().width.into();
+                        let x = ((f32::from(e.position.x) - 20.0) / (width - 40.0)).clamp(0.0, 1.0);
+                        set(&mut v.feed.prefs.weights, ((x * steps).round() / steps) as f64 * max);
+                        v.feed_rerank(); cx.notify();
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &gpui::MouseUpEvent, _w, _cx| v.feed_save_prefs())))
                 .child(div().flex().child(dm(9.0, c(t.text_dim()), lo).flex_1()).child(dm(9.0, c(t.text_dim()), hi))));
         }
         d = d.child(div().px_5().pt_2().child(dm(10.0, c(t.text_dim()), "PREVIEW · top of your feed")));
@@ -1598,8 +1664,8 @@ fn scroll_depth(h: &ScrollHandle) -> f64 {
     if max <= 1.0 { 1.0 } else { (off / max).clamp(0.0, 1.0) as f64 }
 }
 
-fn get_text(url: &str) -> Result<String, String> {
-    let req = Request { url: url.to_string(), if_none_match: None, if_modified_since: None };
+fn get_text(url: &str, kind: Kind) -> Result<String, String> {
+    let req = Request::plain(url, kind);
     match HttpTransport::default().get(&req) {
         Outcome::Fresh { body, .. } => Ok(String::from_utf8_lossy(&body).into_owned()),
         Outcome::Status { code, .. } => Err(format!("HTTP {code}")),
@@ -1612,7 +1678,7 @@ fn fetch_opml_all(urls: &[String]) -> Result<Vec<Subscription>, String> {
     let mut all: Vec<Subscription> = vec![];
     let mut err = None;
     for u in urls {
-        match get_text(u).and_then(|x| opml::import(&x).map_err(|e| e.to_string())) {
+        match get_text(u, Kind::List).and_then(|x| opml::import(&x).map_err(|e| e.to_string())) {
             Ok(mut subs) => {
                 // A per-category file without groups: the file name is the tag.
                 let name = u.rsplit('/').next().unwrap_or("").trim_end_matches(".opml").replace("%20", " ").replace("%26", "&");
@@ -1628,11 +1694,11 @@ fn fetch_opml_all(urls: &[String]) -> Result<Vec<Subscription>, String> {
 /// Feed URL or site URL → candidate feeds with their first items.
 fn discover_feeds(url: &str) -> Result<Vec<Candidate>, String> {
     let preview = |u: &str| -> Result<(String, Vec<String>), String> {
-        let body = get_text(u)?;
+        let body = get_text(u, Kind::Discover)?;
         let p = tang_feed::parse::parse(u, body.as_bytes()).map_err(|e| e.to_string())?;
         Ok((p.title, p.items.iter().take(3).map(|i| i.title.clone()).collect()))
     };
-    let body = get_text(url)?;
+    let body = get_text(url, Kind::Discover)?;
     // The URL itself is a feed.
     if let Ok(p) = tang_feed::parse::parse(url, body.as_bytes()) {
         return Ok(vec![Candidate { found: Found { url: url.to_string(), title: Some(p.title) }, preview: p.items.iter().take(3).map(|i| i.title.clone()).collect(), error: None }]);

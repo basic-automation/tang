@@ -8,12 +8,18 @@ use tang_feed::fetch::HttpTransport;
 pub fn dir(files: &Path) -> PathBuf { files.join("feed") }
 
 /// One periodic refresh pass: only due feeds, then prune. Runs on the job's thread.
-pub fn job_refresh(files: &Path) -> Result<usize, String> {
+/// `ctx` = "screen,charging,unmetered" as 0/1 from the job (logged for the exit test).
+pub fn job_refresh(files: &Path, ctx: &str) -> Result<usize, String> {
+    tang_feed::flog::init(files.join("feed-log.csv"), "job");
+    let c: Vec<&str> = ctx.split(',').collect();
+    tang_feed::flog::event(&["job", "start", c.first().unwrap_or(&"?"), c.get(1).unwrap_or(&"?"), c.get(2).unwrap_or(&"?")]);
     let mut e = Engine::open(&dir(files)).map_err(|e| e.to_string())?;
+    e.read_only_subs = true;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let due = e.due(now, false).map_err(|e| e.to_string())?;
     let r = e.refresh(&HttpTransport::default(), &due, now).map_err(|e| e.to_string())?;
     log::info!("feed job: {} fetched, {} new, {} errors", r.fetched, r.new_items, r.errors.len());
+    tang_feed::flog::event(&["job", "end", &r.fetched.to_string(), &r.new_items.to_string(), &r.errors.len().to_string()]);
     Ok(r.new_items)
 }
 
