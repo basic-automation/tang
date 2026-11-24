@@ -1,0 +1,201 @@
+//! Reader view: a small readability-style extractor. Output is plain blocks the UI draws with
+//! Tang fonts; no scripts, styles or remote JS survive. Images are listed, loaded only on demand.
+use crate::discover::resolve;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Inline { Text(String), Link { text: String, href: String } }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Block {
+    Heading(u8, String),
+    Para(Vec<Inline>),
+    Quote(Vec<Inline>),
+    Bullet(Vec<Inline>),
+    Code(String),
+    Image { src: String, alt: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Article { pub title: Option<String>, pub hero: Option<String>, pub blocks: Vec<Block>, pub words: u32 }
+
+impl Article {
+    pub fn minutes(&self, wpm: f64) -> u32 { ((self.words as f64 / wpm).round() as u32).max(1) }
+}
+
+const DROP: &[&str] = &["script", "style", "noscript", "nav", "header", "footer", "aside", "form", "svg", "iframe", "button", "select", "template", "figcaption"];
+
+/// Lightweight tag tokenizer.
+#[derive(Debug)]
+enum Tok<'a> { Open(String, &'a str), Close(String), Text(&'a str) }
+
+fn tokenize(h: &str) -> Vec<Tok<'_>> {
+    let mut out = vec![];
+    let b = h.as_bytes();
+    let mut i = 0;
+    while i < h.len() {
+        if b[i] == b'<' {
+            if h[i..].starts_with("<!--") { i = h[i..].find("-->").map_or(h.len(), |e| i + e + 3); continue }
+            let end = match h[i..].find('>') { Some(e) => i + e, None => break };
+            let inner = &h[i + 1..end];
+            if let Some(n) = inner.strip_prefix('/') { out.push(Tok::Close(n.trim().to_ascii_lowercase())) }
+            else if !inner.starts_with('!') && !inner.starts_with('?') {
+                let name_end = inner.find(|c: char| c.is_whitespace() || c == '/').unwrap_or(inner.len());
+                out.push(Tok::Open(inner[..name_end].to_ascii_lowercase(), &inner[name_end..]));
+            }
+            i = end + 1;
+        } else {
+            let end = h[i..].find('<').map_or(h.len(), |e| i + e);
+            out.push(Tok::Text(&h[i..end]));
+            i = end;
+        }
+    }
+    out
+}
+
+fn attr(a: &str, name: &str) -> Option<String> {
+    let l = a.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(p) = l[from..].find(name) {
+        let at = from + p;
+        let ok_before = at == 0 || l.as_bytes()[at - 1].is_ascii_whitespace();
+        let rest = &a[at + name.len()..];
+        let rest_t = rest.trim_start();
+        if ok_before && rest_t.starts_with('=') {
+            let v = rest_t[1..].trim_start();
+            let (q, body) = match v.chars().next() { Some(c @ ('"' | '\'')) => (Some(c), &v[1..]), _ => (None, v) };
+            let end = match q { Some(c) => body.find(c), None => body.find(char::is_whitespace) }.unwrap_or(body.len());
+            return Some(decode(&body[..end]));
+        }
+        from = at + name.len();
+    }
+    None
+}
+
+pub fn decode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(p) = rest.find('&') {
+        out.push_str(&rest[..p]);
+        let r = &rest[p..];
+        let end = r.find(';').filter(|e| *e < 10);
+        let rep = end.and_then(|e| {
+            let ent = &r[1..e];
+            let ch = match ent { "amp" => Some('&'), "lt" => Some('<'), "gt" => Some('>'), "quot" => Some('"'), "apos" | "#39" => Some('\''),
+                "nbsp" => Some(' '), "mdash" => Some('—'), "ndash" => Some('–'), "hellip" => Some('…'), "rsquo" => Some('’'), "lsquo" => Some('‘'),
+                "ldquo" => Some('“'), "rdquo" => Some('”'),
+                _ if ent.starts_with("#x") || ent.starts_with("#X") => u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32),
+                _ if ent.starts_with('#') => ent[1..].parse().ok().and_then(char::from_u32), _ => None };
+            ch.map(|c| (c, e))
+        });
+        match rep { Some((c, e)) => { out.push(c); rest = &r[e + 1..] } None => { out.push('&'); rest = &r[1..] } }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Pick the content root: <article>, else <main>, else the element with the most <p> text.
+fn content_slice(h: &str) -> &str {
+    let l = h.to_ascii_lowercase();
+    for tag in ["article", "main"] {
+        if let Some(s) = l.find(&format!("<{tag}")) {
+            if let Some(e) = l.rfind(&format!("</{tag}>")) { if e > s { return &h[s..e] } }
+        }
+    }
+    // densest window of paragraphs: span from first to last <p> in the largest cluster
+    let ps: Vec<usize> = l.match_indices("<p").filter(|(i, _)| l[i + 2..].starts_with(|c: char| c == '>' || c.is_whitespace())).map(|x| x.0).collect();
+    if ps.len() >= 2 { if let Some(e) = l[*ps.last().unwrap()..].find("</p>") { return &h[ps[0]..ps.last().unwrap() + e + 4] } }
+    l.find("<body").map_or(h, |s| &h[s..])
+}
+
+pub fn extract(base_url: &str, html: &str) -> Article {
+    let title = { let l = html.to_ascii_lowercase(); l.find("<title").and_then(|s| { let a = l[s..].find('>')? + s + 1; let e = l[a..].find("</title>")? + a; Some(collapse(&decode(&html[a..e]))) }) };
+    let hero = meta(html, "og:image").map(|u| resolve(base_url, &u));
+    let mut blocks: Vec<Block> = vec![];
+    let mut cur: Vec<Inline> = vec![];
+    let mut kind: Option<&'static str> = None;
+    let mut drop_depth = 0usize;
+    let mut link: Option<(String, String)> = None;
+    let mut pre = false;
+    let mut pre_buf = String::new();
+    let flush = |blocks: &mut Vec<Block>, cur: &mut Vec<Inline>, kind: Option<&str>| {
+        let txt: String = cur.iter().map(|i| match i { Inline::Text(t) => t.as_str(), Inline::Link { text, .. } => text.as_str() }).collect();
+        if !txt.trim().is_empty() {
+            let v = std::mem::take(cur);
+            blocks.push(match kind { Some(h) if h.starts_with('h') => Block::Heading(h[1..].parse().unwrap_or(2), collapse(&txt)),
+                Some("blockquote") => Block::Quote(v), Some("li") => Block::Bullet(v), _ => Block::Para(v) });
+        }
+        cur.clear();
+    };
+    for t in tokenize(content_slice(html)) {
+        match t {
+            Tok::Open(n, a) => {
+                if DROP.contains(&n.as_str()) && !a.trim_end().ends_with('/') { drop_depth += 1; continue }
+                if drop_depth > 0 { continue }
+                match n.as_str() {
+                    "p" | "div" | "section" | "br" | "tr" => { if n != "br" { flush(&mut blocks, &mut cur, kind); kind = None } else { cur.push(Inline::Text(" ".into())) } }
+                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { flush(&mut blocks, &mut cur, kind); kind = Some(["h1","h2","h3","h4","h5","h6"][n.as_bytes()[1] as usize - b'1' as usize]) }
+                    "blockquote" => { flush(&mut blocks, &mut cur, kind); kind = Some("blockquote") }
+                    "li" => { flush(&mut blocks, &mut cur, kind); kind = Some("li") }
+                    "pre" => { flush(&mut blocks, &mut cur, kind); pre = true; pre_buf.clear() }
+                    "a" => { if let Some(h) = attr(a, "href") { if !h.starts_with("javascript:") { link = Some((resolve(base_url, &h), String::new())) } } }
+                    "img" => {
+                        let src = attr(a, "src").or_else(|| attr(a, "data-src"));
+                        if let Some(s) = src.filter(|s| !s.starts_with("data:")) {
+                            flush(&mut blocks, &mut cur, kind);
+                            blocks.push(Block::Image { src: resolve(base_url, &s), alt: attr(a, "alt").unwrap_or_default() });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Tok::Close(n) => {
+                if DROP.contains(&n.as_str()) { drop_depth = drop_depth.saturating_sub(1); continue }
+                if drop_depth > 0 { continue }
+                match n.as_str() {
+                    "a" => if let Some((href, text)) = link.take() { if !text.trim().is_empty() { cur.push(Inline::Link { text: collapse(&text), href }) } },
+                    "pre" => { pre = false; if !pre_buf.trim().is_empty() { blocks.push(Block::Code(decode(pre_buf.trim_matches('\n')))) } }
+                    "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "li" | "div" | "section" => { flush(&mut blocks, &mut cur, kind); kind = None }
+                    _ => {}
+                }
+            }
+            Tok::Text(s) => {
+                if drop_depth > 0 { continue }
+                if pre { pre_buf.push_str(s); continue }
+                let d = decode(s);
+                match &mut link { Some((_, t)) => t.push_str(&d), None => cur.push(Inline::Text(d)) }
+            }
+        }
+    }
+    flush(&mut blocks, &mut cur, kind);
+    // normalise whitespace inside inlines
+    for b in &mut blocks { if let Block::Para(v) | Block::Quote(v) | Block::Bullet(v) = b { normalise(v) } }
+    let words = blocks.iter().map(|b| match b { Block::Heading(_, t) | Block::Code(t) => t.split_whitespace().count(),
+        Block::Para(v) | Block::Quote(v) | Block::Bullet(v) => v.iter().map(|i| match i { Inline::Text(t) => t.split_whitespace().count(), Inline::Link { text, .. } => text.split_whitespace().count() }).sum(),
+        Block::Image { .. } => 0 }).sum::<usize>() as u32;
+    Article { title, hero, blocks, words }
+}
+
+fn normalise(v: &mut Vec<Inline>) {
+    let mut out: Vec<Inline> = vec![];
+    for i in v.drain(..) {
+        match (out.last_mut(), i) {
+            (Some(Inline::Text(a)), Inline::Text(b)) => a.push_str(&b),
+            (_, x) => out.push(x),
+        }
+    }
+    for i in &mut out { if let Inline::Text(t) = i { let ends = t.ends_with(char::is_whitespace); let starts = t.starts_with(char::is_whitespace); let mut c = collapse(t); if starts && !c.is_empty() { c.insert(0, ' ') } if ends && !c.is_empty() { c.push(' ') } *t = c } }
+    if let Some(Inline::Text(t)) = out.first_mut() { *t = t.trim_start().into() }
+    if let Some(Inline::Text(t)) = out.last_mut() { *t = t.trim_end().into() }
+    out.retain(|i| !matches!(i, Inline::Text(t) if t.is_empty()));
+    *v = out;
+}
+
+fn collapse(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
+
+fn meta(html: &str, prop: &str) -> Option<String> {
+    for t in tokenize(html) {
+        if let Tok::Open(n, a) = &t { if n == "meta" && attr(a, "property").or_else(|| attr(a, "name")).as_deref() == Some(prop) { return attr(a, "content") } }
+        if let Tok::Open(n, _) = &t { if n == "body" { break } }
+    }
+    None
+}

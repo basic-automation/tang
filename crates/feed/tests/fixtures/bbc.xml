@@ -1,0 +1,234 @@
+<?xml version="1.0" encoding="UTF-8"?><rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom" version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+    <channel>
+        <title><![CDATA[BBC News]]></title>
+        <description><![CDATA[BBC News - News Front Page]]></description>
+        <link>https://www.bbc.co.uk/news</link>
+        <image>
+            <url>https://news.bbcimg.co.uk/nol/shared/img/bbc_news_120x60.gif</url>
+            <title>BBC News</title>
+            <link>https://www.bbc.co.uk/news</link>
+        </image>
+        <generator>RSS for Node</generator>
+        <lastBuildDate>Tue, 24 Nov 2026 21:10:15 GMT</lastBuildDate>
+        <atom:link href="https://feeds.bbci.co.uk/news/rss.xml" rel="self" type="application/rss+xml"/>
+        <copyright><![CDATA[Copyright: (C) British Broadcasting Corporation, see https://www.bbc.co.uk/usingthebbc/terms-of-use/#15metadataandrssfeeds for terms and conditions of reuse.]]></copyright>
+        <language><![CDATA[en-gb]]></language>
+        <ttl>15</ttl>
+        <item>
+            <title><![CDATA[Disability benefit review calls for closer link with claimant costs]]></title>
+            <description><![CDATA[A government-commissioned report calls for a "rebalancing" of the amount paid to different claimants.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/cm4gn6gn9057o?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/cm4gn6gn9057o#1</guid>
+            <pubDate>Tue, 24 Nov 2026 19:49:04 GMT</pubDate>
+            <media:thumbnail width="240" height="134" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/8836/live/971a11c0-e828-11f1-8d9d-c156c75bcdb5.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Two arrested on suspicion of burglary at Prince and Princess of Wales's Norfolk home]]></title>
+            <description><![CDATA[The break-in took place at the family's country retreat in Norfolk, on the Sandringham Estate.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/cr9d7qdg24vno?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/cr9d7qdg24vno#1</guid>
+            <pubDate>Tue, 24 Nov 2026 16:19:29 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/7ecc/live/c4219c10-e80a-11f1-a094-5fdc692f3e33.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[US attorney general dodges questions about Nvidia investigation]]></title>
+            <description><![CDATA[Nvidia's share price have fallen 7% as lawmakers demand answers about President Donald Trump's involvement in Huang's reinstatement.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/crpdw1qx7jgxo?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/crpdw1qx7jgxo#1</guid>
+            <pubDate>Tue, 24 Nov 2026 18:55:59 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/067a/live/dc6baca0-e839-11f1-a094-5fdc692f3e33.png"/>
+        </item>
+        <item>
+            <title><![CDATA[Faisal Islam: Fears over the AI boom haven't gone away]]></title>
+            <description><![CDATA[There were legitimate fears before Huang's abrupt exit from Nvidia - and his return won't fix it]]></description>
+            <link>https://www.bbc.co.uk/news/articles/c6894evgpel5o?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/c6894evgpel5o#1</guid>
+            <pubDate>Tue, 24 Nov 2026 18:21:43 GMT</pubDate>
+            <media:thumbnail width="240" height="134" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/7ec8/live/8b0c59c0-e831-11f1-917e-35f1674fb52c.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Substance released at Manchester concert could be linked to robberies, police say]]></title>
+            <description><![CDATA[Police are investigating a possible link between the Co-op Live evacuation and reported robberies.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/cqrmgvnzwrm3o?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/cqrmgvnzwrm3o#1</guid>
+            <pubDate>Tue, 24 Nov 2026 20:10:14 GMT</pubDate>
+            <media:thumbnail width="240" height="134" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/887f/live/11589370-e83e-11f1-917e-35f1674fb52c.png"/>
+        </item>
+        <item>
+            <title><![CDATA[Businesses supporting Ukraine told to 'act now' to protect against Russian sabotage]]></title>
+            <description><![CDATA[An alert issued on Tuesday warns of an increased risk of sabotage attacks such as arson and threats to staff.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/ckpdw4d0z2dwo?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/ckpdw4d0z2dwo#1</guid>
+            <pubDate>Tue, 24 Nov 2026 17:39:32 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/fad6/live/34023470-e830-11f1-99b6-a35a62fa4264.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA['I'm proud of it': Killer confesses after murdering Ian Huntley]]></title>
+            <description><![CDATA[Triple murderer Anthony Russell said he planned to kill Ian Huntley and that he had "nothing to lose".]]></description>
+            <link>https://www.bbc.co.uk/news/videos/c60evp1g7r7no?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/videos/c60evp1g7r7no#1</guid>
+            <pubDate>Tue, 24 Nov 2026 16:24:34 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/3d25/live/f33cf4f0-e81d-11f1-99b6-a35a62fa4264.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Sacked London Pride boss given suspended prison sentence]]></title>
+            <description><![CDATA[The sentencing brings a long-running legal battle to an end.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/cwr5gvmme9q7o?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/cwr5gvmme9q7o#1</guid>
+            <pubDate>Tue, 24 Nov 2026 17:58:11 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/5ef5/live/b1e19780-e82d-11f1-99a1-253766e7ad8b.png"/>
+        </item>
+        <item>
+            <title><![CDATA[Former police chief inspector jailed for rape]]></title>
+            <description><![CDATA[Glen Mahony once worked with Wayne Couzens, who was convicted of the 2021 murder of Sarah Everard.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/crjeq7ey7llqo?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/crjeq7ey7llqo#1</guid>
+            <pubDate>Tue, 24 Nov 2026 17:27:26 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/57fd/live/148104c0-e80b-11f1-a094-5fdc692f3e33.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[French ex-President Sarkozy and wife Carla Bruni to face trial]]></title>
+            <description><![CDATA[It is the latest case involving Nicolas Sarkozy who became the first French ex-president to go to jail last year.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/c65y17pwv1z7o?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/c65y17pwv1z7o#1</guid>
+            <pubDate>Tue, 24 Nov 2026 16:49:07 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/84cb/live/68cc7a10-e81e-11f1-ab42-55d8d8278025.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Tories accuse Burnham of turning No 10 into 'joke' after influencer video row]]></title>
+            <description><![CDATA[Social media influencer Max Balegde has deleted a video filmed outside the door of Number 10, which was posted on TikTok, in which he mimed along to explicit lyrics.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/cv0l3nlgl80ro?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/cv0l3nlgl80ro#1</guid>
+            <pubDate>Tue, 24 Nov 2026 16:11:29 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/2299/live/7d060080-e802-11f1-99a1-253766e7ad8b.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Watch: Would you let Meta's AI agent run parts of your life?]]></title>
+            <description><![CDATA[Technology and AI editor Zoe Kleinman spent a week with Meta's new AI agent, Muse - but how useful was it?]]></description>
+            <link>https://www.bbc.co.uk/news/videos/crz6qgj35yjpo?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/videos/crz6qgj35yjpo#2</guid>
+            <pubDate>Tue, 24 Nov 2026 18:08:10 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/a1d6/live/4d05a030-e82e-11f1-99a1-253766e7ad8b.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Key takeaways from the Timms review into Pip disability benefit]]></title>
+            <description><![CDATA[Disability minister Sir Stephen Timms has published his review of the personal independence payment (Pip), along with recommended changes.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/c69w9gw9wx9no?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/c69w9gw9wx9no#2</guid>
+            <pubDate>Tue, 24 Nov 2026 13:46:07 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/2bcc/live/108ab590-e811-11f1-a094-5fdc692f3e33.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Will I get the £100 energy payment and when will I receive it?]]></title>
+            <description><![CDATA[Here is what you need to know about the payment that millions will receive from January.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/c35yn8x748e9o?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/c35yn8x748e9o#2</guid>
+            <pubDate>Tue, 24 Nov 2026 20:16:24 GMT</pubDate>
+            <media:thumbnail width="240" height="134" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/c06e/live/66b0c920-d2ed-11f1-8d86-83eebc838351.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[From dancing on the Tube to being sectioned: Sabrina Bahsoon on her psychosis misdiagnosis]]></title>
+            <description><![CDATA[The content creator's self-shot videos of her dancing on the London Underground blew up online in 2023.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/c65y1vk4wp7po?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/c65y1vk4wp7po#2</guid>
+            <pubDate>Tue, 24 Nov 2026 09:47:20 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/18f7/live/8775e830-e813-11f1-99b6-a35a62fa4264.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[What Jensen Huang's return teaches China's Xi about Trump]]></title>
+            <description><![CDATA[Huang being back at the helm of Nvidia is no guarantee of relief for Beijing.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/c63rgpy50x98o?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/c63rgpy50x98o#2</guid>
+            <pubDate>Tue, 24 Nov 2026 07:26:27 GMT</pubDate>
+            <media:thumbnail width="240" height="134" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/47a8/live/2d61caf0-e7d5-11f1-939f-471cde339c0e.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Watch: Trump pardons turkeys Freedom and Feathers]]></title>
+            <description><![CDATA[Donald Trump continued a long-standing White House holiday tradition, pardoning two turkeys named Freedom and Feathers.]]></description>
+            <link>https://www.bbc.co.uk/news/videos/crwy8g3zwq3yo?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/videos/crwy8g3zwq3yo#4</guid>
+            <pubDate>Tue, 24 Nov 2026 20:45:09 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/179d/live/4d5ca260-e845-11f1-a094-5fdc692f3e33.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Nigerian monarch, 92, suspended after alleged sexual assault of Polish tourist]]></title>
+            <description><![CDATA[The Emir of Daura is one of Nigeria's best-known monarchs, with politicians often trying to gain his support.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/cmglrz462nn6o?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/cmglrz462nn6o#4</guid>
+            <pubDate>Tue, 24 Nov 2026 19:10:31 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/342b/live/2203fe30-e82f-11f1-917e-35f1674fb52c.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Senegal reinstated as winners of the 2025 Africa Cup of Nations after appeal upheld]]></title>
+            <description><![CDATA[Ten months after the 2025 Africa Cup of Nations final, Senegal are reinstated as champions following a ruling by the Court of Arbitration for Sport.]]></description>
+            <link>https://www.bbc.co.uk/sport/football/articles/crn80y2l1404o?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/sport/football/articles/crn80y2l1404o#4</guid>
+            <pubDate>Tue, 24 Nov 2026 17:16:09 GMT</pubDate>
+            <media:thumbnail width="240" height="134" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/08c6/live/67284a50-e7fa-11f1-ab60-79086b6495b8.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Nephew demands reforms after uncles killed by schizophrenic man released from custody]]></title>
+            <description><![CDATA[Alexander Lewis-Ranwell killed Roger and Dick Carter while in an acutely psychotic episode.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/crx27q7vzyewo?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/crx27q7vzyewo#4</guid>
+            <pubDate>Tue, 24 Nov 2026 17:25:54 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/19ce/live/7b590520-ceda-11f1-8507-45cb00a1c41c.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Inquiry into Birmingham housing scheme 'exploitation' after BBC investigation]]></title>
+            <description><![CDATA[Birmingham has more than 34,000 people living in Supported Exempt Accommodation. ]]></description>
+            <link>https://www.bbc.co.uk/news/articles/cm0rk19kl52do?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/cm0rk19kl52do#4</guid>
+            <pubDate>Tue, 24 Nov 2026 17:10:40 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/8509/live/e31149b0-e7f9-11f1-99a1-253766e7ad8b.png"/>
+        </item>
+        <item>
+            <title><![CDATA[Man charged with murder of missing 20-year-old woman]]></title>
+            <description><![CDATA[Kelsey Hunter has been missing since Saturday night, when she was seen in Castle Douglas. ]]></description>
+            <link>https://www.bbc.co.uk/news/articles/c3702xzgljr0o?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/c3702xzgljr0o#4</guid>
+            <pubDate>Tue, 24 Nov 2026 17:46:53 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/60b8/live/9165e5f0-e82e-11f1-917e-35f1674fb52c.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Southport survivors' parents 'disgusted' by school recovery funding ]]></title>
+            <description><![CDATA[Southport survivors' families are criticising disparities in school recovery funding.]]></description>
+            <link>https://www.bbc.co.uk/news/articles/c3wy0x4774dpo?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/articles/c3wy0x4774dpo#4</guid>
+            <pubDate>Tue, 24 Nov 2026 15:50:44 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/6406/live/b2b7c680-e81d-11f1-99a1-253766e7ad8b.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Download now]]></title>
+            <description><![CDATA[Top stories, breaking news, live reporting, and follow news topics that match your interests]]></description>
+            <link>https://www.bbc.co.uk/news/10628994?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/news/10628994#5</guid>
+            <pubDate>Wed, 30 Apr 2025 14:04:28 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/2cf6/live/d1e71250-9509-11ee-8df3-1d2983d8814f.png"/>
+        </item>
+        <item>
+            <title><![CDATA[Yoro red card overturned, but refs' chief Webb backs decision]]></title>
+            <description><![CDATA[Manchester United defender Leny Yoro is clear to face Brentford on Saturday as his red card at Anfield is overturned.]]></description>
+            <link>https://www.bbc.co.uk/sport/football/articles/ck868g93djl5o?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/sport/football/articles/ck868g93djl5o#8</guid>
+            <pubDate>Tue, 24 Nov 2026 17:00:32 GMT</pubDate>
+            <media:thumbnail width="240" height="134" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/8849/live/f41d1460-e820-11f1-a58d-43263bea41a8.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Senegal reinstated as Afcon 2025 winners - 10 months after tournament]]></title>
+            <description><![CDATA[Ten months after the 2025 Africa Cup of Nations final, Senegal are reinstated as champions following a ruling by the Court of Arbitration for Sport.]]></description>
+            <link>https://www.bbc.co.uk/sport/football/articles/crn80y2l1404o?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/sport/football/articles/crn80y2l1404o#8</guid>
+            <pubDate>Tue, 24 Nov 2026 17:16:09 GMT</pubDate>
+            <media:thumbnail width="240" height="134" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/08c6/live/67284a50-e7fa-11f1-ab60-79086b6495b8.jpg"/>
+        </item>
+        <item>
+            <title><![CDATA[Sooryavanshi, 15, breaks sixes record by scoring 204 off 53 balls]]></title>
+            <description><![CDATA[India's 15-year-old sensation Vaibhav Sooryavanshi blazes 204 from 53 balls for India A, almost halving the record for the fastest double-century in List A cricket.]]></description>
+            <link>https://www.bbc.co.uk/sport/cricket/articles/c6y9709xx4qwo?at_medium=RSS&amp;at_campaign=rss</link>
+            <guid isPermaLink="false">https://www.bbc.co.uk/sport/cricket/articles/c6y9709xx4qwo#8</guid>
+            <pubDate>Tue, 24 Nov 2026 14:52:50 GMT</pubDate>
+            <media:thumbnail width="240" height="135" url="https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/f124/live/9f6b8b40-e802-11f1-95bb-3f37d3e026b0.jpg"/>
+        </item>
+    </channel>
+</rss>

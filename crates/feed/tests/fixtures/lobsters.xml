@@ -1,0 +1,288 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Lobsters</title>
+    <link>https://lobste.rs/</link>
+    <atom:link href="https://lobste.rs/rss/" rel="self"/>
+    <description></description>
+    <pubDate>Tue, 24 Nov 2026 00:30:15 -0600</pubDate>
+    <ttl>120</ttl>
+    <item>
+      <title>2035 came early</title>
+      <link>https://fzakaria.com/2026/11/23/2035-came-early</link>
+      <guid>https://lobste.rs/s/rkk6o8</guid>
+      <author>fzakaria.com by fzakaria</author>
+      <pubDate>Tue, 24 Nov 2026 00:30:15 -0600</pubDate>
+      <comments>https://lobste.rs/s/rkk6o8/2035_came_early</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/rkk6o8/2035_came_early"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>wasm</category>
+      <category>nix</category>
+    </item>
+    <item>
+      <title>Security incident on Hex.pm</title>
+      <link>https://hex.pm/blog/security-incident-on-hexpm</link>
+      <guid>https://lobste.rs/s/rfcgkx</guid>
+      <author>hex.pm via munksgaard</author>
+      <pubDate>Tue, 24 Nov 2026 08:52:19 -0600</pubDate>
+      <comments>https://lobste.rs/s/rfcgkx/security_incident_on_hex_pm</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/rfcgkx/security_incident_on_hex_pm"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>erlang</category>
+      <category>elixir</category>
+      <category>gleam</category>
+    </item>
+    <item>
+      <title>I checked Clojure's core with Lean and found 17 unreported bugs</title>
+      <link>https://s.conao3.com/blog/2026/e4f733</link>
+      <guid>https://lobste.rs/s/yyktrz</guid>
+      <author>s.conao3.com via nathell</author>
+      <pubDate>Tue, 24 Nov 2026 09:22:24 -0600</pubDate>
+      <comments>https://lobste.rs/s/yyktrz/i_checked_clojure_s_core_with_lean_found_17</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/yyktrz/i_checked_clojure_s_core_with_lean_found_17"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>clojure</category>
+    </item>
+    <item>
+      <title>Per Vognsen on the effect of AVX-512 on lexing and parsing</title>
+      <link>https://mastodon.social/@pervognsen/117668394962974183</link>
+      <guid>https://lobste.rs/s/m7gqr6</guid>
+      <author>mastodon.social via dvogel</author>
+      <pubDate>Tue, 24 Nov 2026 12:11:49 -0600</pubDate>
+      <comments>https://lobste.rs/s/m7gqr6/per_vognsen_on_effect_avx_512_on_lexing</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/m7gqr6/per_vognsen_on_effect_avx_512_on_lexing"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>compilers</category>
+      <category>performance</category>
+    </item>
+    <item>
+      <title>Ladybird is now in alpha</title>
+      <link>https://ladybird.org/posts/alpha/</link>
+      <guid>https://lobste.rs/s/h6webg</guid>
+      <author>ladybird.org via j11g</author>
+      <pubDate>Mon, 23 Nov 2026 10:13:03 -0600</pubDate>
+      <comments>https://lobste.rs/s/h6webg/ladybird_is_now_alpha</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/h6webg/ladybird_is_now_alpha"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>browsers</category>
+    </item>
+    <item>
+      <title>What VP != VNP Means (In 3 Minutes)</title>
+      <link>https://www.friedgil.com/vpvnp/</link>
+      <guid>https://lobste.rs/s/2k95fs</guid>
+      <author>friedgil.com via nicosalm</author>
+      <pubDate>Mon, 23 Nov 2026 20:10:30 -0600</pubDate>
+      <comments>https://lobste.rs/s/2k95fs/what_vp_vnp_means_3_minutes</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/2k95fs/what_vp_vnp_means_3_minutes"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>math</category>
+    </item>
+    <item>
+      <title>Bypassing iOS Safari 60 FPS Limit</title>
+      <link>https://rida.dev/blog/bypassing-ios-safari-60-fps-limit</link>
+      <guid>https://lobste.rs/s/pxvmxo</guid>
+      <author>rida.dev via HugoDaniel</author>
+      <pubDate>Tue, 24 Nov 2026 04:35:19 -0600</pubDate>
+      <comments>https://lobste.rs/s/pxvmxo/bypassing_ios_safari_60_fps_limit</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/pxvmxo/bypassing_ios_safari_60_fps_limit"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>browsers</category>
+      <category>mobile</category>
+      <category>graphics</category>
+    </item>
+    <item>
+      <title>Lua for data representation</title>
+      <link>https://citrons.xyz/journal/2025-07-23</link>
+      <guid>https://lobste.rs/s/ezml41</guid>
+      <author>citrons.xyz via gavinmorrow</author>
+      <pubDate>Mon, 23 Nov 2026 18:22:05 -0600</pubDate>
+      <comments>https://lobste.rs/s/ezml41/lua_for_data_representation</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/ezml41/lua_for_data_representation"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>lua</category>
+    </item>
+    <item>
+      <title>Beyond Linux: A Journey Through the Open Source Ecosystem</title>
+      <link>https://it-notes.dragas.net/2026/11/17/beyond-linux-a-journey-through-the-open-source-ecosystem/</link>
+      <guid>https://lobste.rs/s/y56k2b</guid>
+      <author>it-notes.dragas.net via abnercoimbre</author>
+      <pubDate>Tue, 24 Nov 2026 11:45:29 -0600</pubDate>
+      <comments>https://lobste.rs/s/y56k2b/beyond_linux_journey_through_open_source</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/y56k2b/beyond_linux_journey_through_open_source"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>openbsd</category>
+      <category>freebsd</category>
+      <category>netbsd</category>
+    </item>
+    <item>
+      <title>Signal is Serious About Protecting Your Privacy</title>
+      <link>https://signal.org/blog/protecting-your-privacy/</link>
+      <guid>https://lobste.rs/s/vldbcn</guid>
+      <author>signal.org via sjamaan</author>
+      <pubDate>Mon, 23 Nov 2026 01:44:09 -0600</pubDate>
+      <comments>https://lobste.rs/s/vldbcn/signal_is_serious_about_protecting_your</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/vldbcn/signal_is_serious_about_protecting_your"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>mobile</category>
+      <category>privacy</category>
+    </item>
+    <item>
+      <title>9/UX: a Macintosh-inspired desktop for 9front</title>
+      <link>https://progrium.github.io/9ux/</link>
+      <guid>https://lobste.rs/s/vciex6</guid>
+      <author>progrium.github.io via lproven</author>
+      <pubDate>Tue, 24 Nov 2026 12:37:29 -0600</pubDate>
+      <comments>https://lobste.rs/s/vciex6/9_ux_macintosh_inspired_desktop_for</comments>
+      <description>&lt;p&gt;I have written a story about this on the Register, but of course I can't post that here.&lt;/p&gt;
+&lt;p&gt;I think this is a quite astonishing effort and could make 9front &lt;em&gt;considerably&lt;/em&gt; more usable... but it's bot-assisted, so I don't think they'll take it.&lt;/p&gt;
+&lt;p&gt;&lt;a href="https://lobste.rs/s/vciex6/9_ux_macintosh_inspired_desktop_for"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>ai</category>
+      <category>osdev</category>
+    </item>
+    <item>
+      <title>cgo's pointer check is all over the place</title>
+      <link>https://theconsensus.dev/p/2026/11/15/cgos-pointer-check.html</link>
+      <guid>https://lobste.rs/s/fgbvtt</guid>
+      <author>theconsensus.dev via eatonphil</author>
+      <pubDate>Mon, 23 Nov 2026 17:36:14 -0600</pubDate>
+      <comments>https://lobste.rs/s/fgbvtt/cgo_s_pointer_check_is_all_over_place</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/fgbvtt/cgo_s_pointer_check_is_all_over_place"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>go</category>
+    </item>
+    <item>
+      <title>Sneakernet</title>
+      <link>https://sneakernet.eu/</link>
+      <guid>https://lobste.rs/s/pdecff</guid>
+      <author>sneakernet.eu via FedericoSchonborn</author>
+      <pubDate>Mon, 23 Nov 2026 10:20:21 -0600</pubDate>
+      <comments>https://lobste.rs/s/pdecff/sneakernet</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/pdecff/sneakernet"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>networking</category>
+      <category>distributed</category>
+    </item>
+    <item>
+      <title>iTerm2 Arbitrary Command Execution via Kitty Image Protocol APC Response Injection</title>
+      <link>https://ii4gsp.github.io/iterm2-rce/</link>
+      <guid>https://lobste.rs/s/j66n8x</guid>
+      <author>ii4gsp.github.io via nortti</author>
+      <pubDate>Tue, 24 Nov 2026 08:06:14 -0600</pubDate>
+      <comments>https://lobste.rs/s/j66n8x/iterm2_arbitrary_command_execution_via</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/j66n8x/iterm2_arbitrary_command_execution_via"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>security</category>
+    </item>
+    <item>
+      <title>UQ researchers send an unblockable message using gravity</title>
+      <link>https://news.uq.edu.au/2026-11-uq-researchers-send-unblockable-message-using-gravity</link>
+      <guid>https://lobste.rs/s/ht8v1g</guid>
+      <author>news.uq.edu.au via mempko</author>
+      <pubDate>Mon, 23 Nov 2026 14:01:46 -0600</pubDate>
+      <comments>https://lobste.rs/s/ht8v1g/uq_researchers_send_unblockable_message</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/ht8v1g/uq_researchers_send_unblockable_message"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>science</category>
+      <category>compsci</category>
+    </item>
+    <item>
+      <title>SeaStore: Redesigning Ceph’s Storage Backend for CPU-Efficient NVMe Performance</title>
+      <link>https://dl.acm.org/doi/10.1145/3828523.3857112</link>
+      <guid>https://lobste.rs/s/w3zni2</guid>
+      <author>dl.acm.org via shraddhaag</author>
+      <pubDate>Tue, 24 Nov 2026 10:35:47 -0600</pubDate>
+      <comments>https://lobste.rs/s/w3zni2/seastore_redesigning_ceph_s_storage</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/w3zni2/seastore_redesigning_ceph_s_storage"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>databases</category>
+    </item>
+    <item>
+      <title>Nightmare mode: simulating disk failures</title>
+      <link>https://antithesis.com/blog/2026/nightmare-mode/</link>
+      <guid>https://lobste.rs/s/xst6fv</guid>
+      <author>antithesis.com via eatonphil</author>
+      <pubDate>Tue, 24 Nov 2026 10:26:44 -0600</pubDate>
+      <comments>https://lobste.rs/s/xst6fv/nightmare_mode_simulating_disk_failures</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/xst6fv/nightmare_mode_simulating_disk_failures"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>testing</category>
+      <category>osdev</category>
+    </item>
+    <item>
+      <title>Held together by spare time: Reviving wiki.alpinelinux.org during PHP2Shell</title>
+      <link>https://lambdacreate.com/posts/held-together-by-spare-time</link>
+      <guid>https://lobste.rs/s/gtc9rg</guid>
+      <author>lambdacreate.com by durrendal</author>
+      <pubDate>Mon, 23 Nov 2026 09:16:31 -0600</pubDate>
+      <comments>https://lobste.rs/s/gtc9rg/held_together_by_spare_time_reviving_wiki</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/gtc9rg/held_together_by_spare_time_reviving_wiki"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>devops</category>
+    </item>
+    <item>
+      <title>the algebra of dependent types (2025)</title>
+      <link>https://dotat.at/@/2025-05-28-types.html</link>
+      <guid>https://lobste.rs/s/n2krd2</guid>
+      <author>dotat.at via AviKav</author>
+      <pubDate>Mon, 23 Nov 2026 18:51:41 -0600</pubDate>
+      <comments>https://lobste.rs/s/n2krd2/algebra_dependent_types_2025</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/n2krd2/algebra_dependent_types_2025"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>plt</category>
+    </item>
+    <item>
+      <title>Go Without Wires: TinyGo on ESP32</title>
+      <link>https://www.youtube.com/watch?v=Vi5M-uD2x_U</link>
+      <guid>https://lobste.rs/s/qrhnbc</guid>
+      <author>youtube.com via hartzell</author>
+      <pubDate>Tue, 24 Nov 2026 11:19:10 -0600</pubDate>
+      <comments>https://lobste.rs/s/qrhnbc/go_without_wires_tinygo_on_esp32</comments>
+      <description>&lt;p&gt;[edited to call out the connection to TinyFlight first thing, since the YouTube title doesn't call it out]&lt;/p&gt;
+&lt;p&gt;I originally tried to submit the URL for the Github project, &lt;a href="https://github.com/hybridgroup/tinyflight" rel="ugc"&gt;https://github.com/hybridgroup/tinyflight&lt;/a&gt;, but was thwarted by submission system.&lt;/p&gt;
+&lt;p&gt;I wanted to call attention to the project because it is very &lt;em&gt;nicely documented&lt;/em&gt;, full of clear (to me, an intermediate gopher) examples of TinyGo code to interact with devices, handle multicore concurrency on an MCU, and build a testable design for a microcontroller application.  Started off with &lt;a href="https://github.com/hybridgroup/tinyflight/blob/main/docs/architecture.md" rel="ugc"&gt;the architecture doc&lt;/a&gt; and have been reading and playing happy.  I really appreciate the documentation effort.&lt;/p&gt;
+&lt;p&gt;Do folks have other small-enough-to-swallow-but-big-enough-to-be-real projects that helped them move up the learning ladder?&lt;/p&gt;
+&lt;p&gt;(It's also a cool project in its own right, my Stampfly is in the mail)&lt;/p&gt;
+&lt;p&gt;&lt;a href="https://lobste.rs/s/qrhnbc/go_without_wires_tinygo_on_esp32"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>video</category>
+      <category>go</category>
+    </item>
+    <item>
+      <title>metro: The Documentary on Microsoft's Boldest Design</title>
+      <link>https://youtu.be/MYyyhAhHgT8</link>
+      <guid>https://lobste.rs/s/to5j9p</guid>
+      <author>youtu.be via natsukagami</author>
+      <pubDate>Tue, 24 Nov 2026 14:01:07 -0600</pubDate>
+      <comments>https://lobste.rs/s/to5j9p/metro_documentary_on_microsoft_s_boldest</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/to5j9p/metro_documentary_on_microsoft_s_boldest"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>design</category>
+      <category>video</category>
+      <category>windows</category>
+    </item>
+    <item>
+      <title>Worshipping at the altar of Brendan Gregg</title>
+      <link>https://fzakaria.com/2026/11/12/worshipping-at-the-altar-of-brendan-gregg</link>
+      <guid>https://lobste.rs/s/voxuev</guid>
+      <author>fzakaria.com via kqr</author>
+      <pubDate>Tue, 24 Nov 2026 04:50:52 -0600</pubDate>
+      <comments>https://lobste.rs/s/voxuev/worshipping_at_altar_brendan_gregg</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/voxuev/worshipping_at_altar_brendan_gregg"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>virtualization</category>
+      <category>performance</category>
+    </item>
+    <item>
+      <title>Release: Roto v0.14.0</title>
+      <link>https://community.nlnetlabs.nl/t/release-roto-v0-14-0/3511</link>
+      <guid>https://lobste.rs/s/fygpme</guid>
+      <author>community.nlnetlabs.nl via fanf</author>
+      <pubDate>Mon, 23 Nov 2026 15:32:07 -0600</pubDate>
+      <comments>https://lobste.rs/s/fygpme/release_roto_v0_14_0</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/fygpme/release_roto_v0_14_0"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>release</category>
+      <category>rust</category>
+    </item>
+    <item>
+      <title>Illiterate Programming</title>
+      <link>https://deadsimpletech.com/blog/illiterate-programming</link>
+      <guid>https://lobste.rs/s/xxgezw</guid>
+      <author>deadsimpletech.com via AviKav</author>
+      <pubDate>Mon, 23 Nov 2026 14:45:29 -0600</pubDate>
+      <comments>https://lobste.rs/s/xxgezw/illiterate_programming</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/xxgezw/illiterate_programming"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>culture</category>
+    </item>
+    <item>
+      <title>Quality IMAP, Part 2: Mailbox Concurrency</title>
+      <link>https://aerogramme.deuxfleurs.fr/blog/2026-quality-imap-part-2/</link>
+      <guid>https://lobste.rs/s/lnpwpu</guid>
+      <author>aerogramme.deuxfleurs.fr by armael</author>
+      <pubDate>Mon, 23 Nov 2026 05:05:08 -0600</pubDate>
+      <comments>https://lobste.rs/s/lnpwpu/quality_imap_part_2_mailbox_concurrency</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/lnpwpu/quality_imap_part_2_mailbox_concurrency"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>distributed</category>
+      <category>testing</category>
+      <category>email</category>
+    </item>
+  </channel>
+</rss>

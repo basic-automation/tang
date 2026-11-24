@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Quirks &amp; <b>bold</b></title><link>https://q.example/</link>
+<item><title><![CDATA[CDATA <em>title</em> &amp; more]]></title><link>../posts/relative</link><pubDate>Mon, 32 Foo 2025 99:99:99 XYZ</pubDate></item>
+<item><title>Same link, no guid</title><link>https://q.example/dup</link></item>
+<item><title>Same link, no guid</title><link>https://q.example/dup</link></item>
+<item><title>Date only</title><pubDate>2025-03-04</pubDate></item>
+<item><description>No title at all, only a description with &lt;p&gt;markup&lt;/p&gt;</description><guid isPermaLink="false">tag:q,1</guid></item>
+</channel></rss>
