@@ -82,10 +82,17 @@ impl LauncherView {
 
     /// Tang widgets on screen this frame, drawn at their slots (window px).
     pub(super) fn tang_widget_views(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let ids: Vec<i32> = self.widget_rects.iter().map(|(id, _)| *id).collect();
+        ids.into_iter().filter_map(|id| self.tang_widget_view(id, cx)).collect()
+    }
+
+    /// One Tang widget at its slot (also redrawn above the menu scrim while
+    /// its long-press menu is open).
+    pub(super) fn tang_widget_view(&self, id: i32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.themes.active().clone();
-        self.widget_rects
-            .iter()
-            .filter_map(|&(id, r)| {
+        let &(_, r) = self.widget_rects.iter().find(|(w, _)| *w == id)?;
+        {
+            {
                 let w = self.layout.widgets.iter().find(|w| w.id == id && w.is_tang())?;
                 let content: AnyElement = match w.provider.as_str() {
                     lay::TANG_WORDMARK => wordmark(&t, r[3], &self.wordmark_label(), r[2] + 24.0),
@@ -110,8 +117,8 @@ impl LauncherView {
                         .child(self.tang_widget_press(id, cx))
                         .into_any_element(),
                 )
-            })
-            .collect()
+            }
+        }
     }
 
     /// Long-press over a Tang widget behaves like the Java Frame's long-press.

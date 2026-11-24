@@ -3313,7 +3313,11 @@ impl LauncherView {
         let t = self.themes.active();
         let w = 256.0;
         let x = (f32::from(at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
-        let y = f32::from(at.y) + 24.0;
+        // Under the widget's slot when we know it (Tang widgets), with a notch
+        // pointing up at it; else under the press point.
+        let slot = self.widget_target.and_then(|id| self.widget_rects.iter().find(|(w, _)| *w == id)).map(|(_, r)| *r);
+        let y = slot.map_or(f32::from(at.y) + 24.0, |r| r[1] + r[3] + 12.0);
+        let notch_x = slot.map_or(f32::from(at.x), |r| r[0] + r[2] / 2.0).clamp(x + 24.0, x + w - 24.0);
         let target = self.widget_target;
         let prov = target.and_then(|id| self.layout.widgets.iter().find(|w| w.id == id)).map(|w| w.provider.clone()).unwrap_or_default();
         let tang = lay::TANG_WIDGETS.iter().find(|x| x.0 == prov).copied();
@@ -3342,6 +3346,12 @@ impl LauncherView {
                     cx.notify();
                 }))
                 .into_any_element(),
+            // The long-pressed Tang widget stays bright above the scrim.
+            match target.filter(|&id| id < 0).and_then(|id| self.tang_widget_view(id, cx)) {
+                Some(el) => el,
+                None => div().into_any_element(),
+            },
+            div().absolute().left(px(notch_x - 8.0)).top(px(y - 8.0)).w(px(16.0)).h(px(9.0)).child(popup::notch(c(t.surface()), c(t.text()), false)).into_any_element(),
             tang_ui::card(t)
                 .id("widget-menu")
                 .absolute()
@@ -3380,14 +3390,16 @@ impl LauncherView {
                         )),
                 )
                 .when(is_glance, |d| d
-                    .child(div().id("gl-settings").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
+                    .child(div().id("gl-settings").h(px(48.0)).px_4().flex().items_center().gap_3().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
+                        .child(popup::glyph_at(popup::Glyph::Calendar, c(t.text()), 20.0))
                         .child("Glance settings")
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_menu = None;
                             v.settings_open = true;
                             cx.notify();
                         })))
-                    .child(div().id("gl-weather").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
+                    .child(div().id("gl-weather").h(px(48.0)).px_4().flex().items_center().gap_3().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
+                        .child(popup::glyph_at(popup::Glyph::Cloud, c(t.text()), 20.0))
                         .child("Weather…")
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_menu = None;
@@ -3408,7 +3420,8 @@ impl LauncherView {
                         })),
                 ))
                 .child(
-                    div().id("wm-remove").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
+                    div().id("wm-remove").h(px(48.0)).px_4().flex().items_center().gap_3().text_color(c(t.accent())).active(|d| d.bg(c(popup::muted(t))))
+                        .child(popup::glyph_at(popup::Glyph::Uninstall, c(t.accent()), 20.0))
                         .child("Remove")
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_menu = None;
