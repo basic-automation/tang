@@ -1985,6 +1985,37 @@ def pages_edit(b, name, x, y, drag=False, picker=False):
     return f
 
 
+def pages_remove_confirm(b, name, x, y):
+    """✕ on a page that holds pins → confirm first (empty grid pages and Feed / Recordings
+    pages go at once). Bottom sheet in the Context menu card style; the page being
+    removed stays highlighted above the scrim. Destructive button = Theme::danger
+    (design accent2) with a bg label; Cancel = muted."""
+    t = THEMES[name] if name in THEMES else OMARCHY[name]
+    f = pages_edit(b, name, x, y)
+    # page 3 (a grid page with apps) is the one being removed: keep it bright, ringed
+    cols_, gap = 3, 16
+    cw = (W - 48 - gap * (cols_ - 1)) / cols_; ch = 196
+    cx, cy = 24 + 2 * (cw + gap), 176
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55)                                    # scrim (tap = Cancel)
+    mini_page(b, f, t, cx, cy, cw, ch, "grid", home=False, removable=False)
+    b.rect(f, cx - 4, cy - 4, cw + 8, ch + 8, "none", 18, stroke="#C10007", sw=2)
+    sh_h = 272; sy = H - sh_h
+    b.rect(f, 0, sy, W, sh_h + 32, t["surface"], 24, stroke=t["text"], sw=2, shadow=(t["accent"], 4, 4))
+    b.rect(f, W / 2 - 16, sy + 8, 32, 4, t["dim"], 2)                              # grab handle
+    b.text(f, "Remove this page?", 24, sy + 32, SUBF, 24, t["text"])
+    b.text(f, "6 apps and 1 folder move to the drawer. The clock widget on it is removed.", 24, sy + 72, BODY, 12, t["text"], w=W - 48)
+    b.text(f, "Work · page 3 of 4", 24, sy + 120, BODY, 10, t["dim"])
+    bw = (W - 48 - 16) / 2
+    b.rect(f, 24, sy + 160, bw, 48, t["muted"], 24)
+    b.text(f, "Cancel", 24, sy + 173, SUBF, 16, t["text"], w=bw, align="center")
+    # Theme::danger: the palette red, darkened until its bg label reaches WCAG AA (4.5:1);
+    # in Chevron that lands on red-700. (The raw accent2 orange would be ~2:1.)
+    danger = "#C10007"
+    b.rect(f, 24 + bw + 16, sy + 160, bw, 48, danger, 24, shadow=(t["text"], 2, 2))
+    b.text(f, "Remove", 24 + bw + 16, sy + 173, SUBF, 16, t["bg"], w=bw, align="center")
+    theme_tag(b, f, t, f"{name} · pages · remove (confirm)")
+
+
 def pages_spec(b, x, y):
     t = THEMES["Chevron"]
     f = b.frame("Home pages · spec", x, y, W, H, "#FBF6EE", clip=True)
@@ -1994,6 +2025,7 @@ def pages_spec(b, x, y):
         ("DOTS", "Above the dock, one per page. Grid: 6 dp dot, current = 16 dp pill. Feed / Recordings: glyph dot, current = 2 dp underline. On special pages the dots float at the bottom on a surface capsule (no dock or pill there)."),
         ("SPECIAL PAGES", "Full height to the dots; no dock or pill. Recordings hosted as a page has an H1 title, no back chevron; its ⋮ menu and select bar stay. Opened from search it is still full screen with a chevron."),
         ("EDIT", "Home edit mode only (long-press empty home → Edit pages). Workspace bar on top switches workspace. Cards: drag to reorder (lifts 6 dp, accent drop slot), ✕ removes (apps go to the drawer; the home grid page can't be removed), ⌂ sets the home page. Trailing + opens Add a page."),
+        ("REMOVE", "✕ on a page with pins (apps, folders, shortcuts, placed widgets) asks first: bottom sheet 'Remove this page?', what moves to the drawer and what is removed, Cancel (muted) / Remove (Theme::danger: palette red stepped darker until its bg label passes AA 4.5:1; red-700 in Chevron), 48 dp buttons; the page stays ringed above a 55 % scrim (tap = Cancel). Empty grid pages and Feed / Recordings pages are removed at once. Same sheet for deleting a workspace."),
         ("HOME", "HOME goes to the default workspace's home page (⌂)."),
     ]
     yy = 32
@@ -3520,7 +3552,8 @@ if __name__ == "__main__":
         pages_edit(b, "Chevron", X0 + 3 * GAP, Y)
         pages_edit(b, "Chevron", X0 + 4 * GAP, Y, drag=True)
         pages_edit(b, "Chevron", X0 + 5 * GAP, Y, picker=True)
-        pages_spec(b, X0 + 6 * GAP, Y)
+        pages_remove_confirm(b, "Chevron", X0 + 6 * GAP, Y)
+        pages_spec(b, X0 + 7 * GAP, Y)
     elif sec == "bundles":
         Y = 10260
         label(b, "Theme bundles: colours + wallpaper + icons, per workspace", X0, Y - 60)
