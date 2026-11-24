@@ -50,7 +50,7 @@ fn drag_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
         |_, _, _| {},
         move |_, _, window, _| {
             let entity = entity.clone();
-            window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+            window.on_mouse_event(move |e: &LongPressEvent, phase, _window, cx| {
                 if !phase.bubble() || e.phase == TouchPhase::Started {
                     return;
                 }
@@ -134,6 +134,8 @@ struct Geo {
     cell_h: f32,
     cols: u32,
     rows: u32,
+    /// Visual rows above the first data row (fill-upward offset).
+    shift: u32,
     /// Top of the search pill; dock row 0 sits right above it.
     pill_top: f32,
     dock_top: f32,
@@ -222,6 +224,8 @@ struct LauncherView {
     settings_open: bool,
     shape_picker: bool,
     pending_cols: Option<PendingColumns>,
+    /// Grid size whose "doesn't fit" sheet was cancelled: don't ask again.
+    fit_dismissed: Option<(u32, u32)>,
     settings_scroll: ScrollHandle,
     sheet: Option<SheetTrack>,
     /// Momentum of a released sheet pan still arrives with this start position; ignore it.
@@ -351,6 +355,7 @@ impl LauncherView {
             settings_open: false,
             shape_picker: false,
             pending_cols: None,
+            fit_dismissed: None,
             settings_scroll: ScrollHandle::new(),
             sheet: None,
             sheet_ignore: None,
@@ -1077,22 +1082,27 @@ impl LauncherView {
         let t = self.themes.active().clone();
         let cols = lay::clamp_columns(self.layout.columns, vw);
         let cell_w = lay::cell_width(vw, cols);
-        let icon = lay::grid_icon(cell_w);
+        let icon = lay::grid_icon_for(cell_w, cols);
         let labels = cell_w >= 40.0;
         let cell_h = icon + if labels { LABEL_H + 4.0 } else { 0.0 } + 8.0;
         let dock = self.layout.dock.clone();
         let slot_w = (vw - 24.0) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
-        let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_GAP;
+        let chevron_h = if self.layout.home.swipe_drawer { 12.0 } else { 0.0 };
+        let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_GAP + chevron_h;
         let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
         let ws = self.layout.default_workspace();
         let cells: Vec<Cell> = self.layout.workspaces.get(ws).map(|w| w.cells.clone()).unwrap_or_default();
         self.home_dims = (cols, rows);
+        // Pixel-style: the grid fills upward, its last used row right above the dock.
+        let shift = lay::fill_shift(&cells, rows);
+        let used = rows - shift;
         // Offsets from the home area's top-left; render adds the insets.
         // Window coordinates (insets included) so target_at works mid-build.
         self.geo = Geo {
             x0: 12.0 + left,
             grid_y0: WORDMARK_H + top,
+            shift,
             cell_w,
             cell_h,
             cols,
@@ -1102,12 +1112,22 @@ impl LauncherView {
             slot_w,
             dock_row_h: dock_icon + DOCK_GAP,
         };
+        // Rows that stopped fitting (top region grew, settings, rotation):
+        // pins that still fit never move; the others take free cells, and
+        // any that can't go through the confirm sheet.
         let hidden = lay::out_of_bounds(&cells, cols, rows);
-        if !hidden.is_empty() {
-            log::warn!("home: {} pinned apps outside {cols}x{rows}; reflow needs confirm", hidden.len());
+        if !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
+            match lay::fit_into(&cells, cols, rows) {
+                Ok(fitted) => {
+                    log::info!("home: {} pins moved into free cells of {cols}x{rows}", hidden.len());
+                    self.layout.workspaces[ws].cells = fitted;
+                    self.layout_dirty = true;
+                }
+                Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow }),
+            }
         }
         let mut grid = div().flex().flex_col().px_3();
-        for r in 0..rows {
+        for r in 0..used {
             let mut row = div().h(px(cell_h)).flex().items_start();
             for col in 0..cols {
                 let el = match cells.iter().find(|c| c.row == r && c.col == col) {
@@ -1180,8 +1200,12 @@ impl LauncherView {
             .flex_col()
             .child(bg_press)
             .child(wordmark(&t))
-            .child(grid)
             .child(div().flex_1())
+            .child(grid)
+            .when(self.layout.home.swipe_drawer && self.drag.is_none(), |d| {
+                // Swipe-up hint just above the top dock row.
+                d.child(div().h(px(12.0)).flex().justify_center().child(chevron(ca(t.text(), 0x8c), true)))
+            })
             .child(dock_el)
             .into_any_element()
     }
@@ -1196,7 +1220,9 @@ impl LauncherView {
             return lay::Target::Dock(((r * self.layout.dock.icons_per_row + k) as usize).min(self.layout.dock.slots.len()));
         }
         if y >= g.grid_y0 && y < g.dock_top && g.rows > 0 {
-            let row = (((y - g.grid_y0) / g.cell_h).floor() as u32).min(g.rows - 1);
+            // Visual row counted up from the dock; data row = visual − shift.
+            let from_bottom = ((g.dock_top - y) / g.cell_h).floor() as u32;
+            let row = g.rows.saturating_sub(1 + from_bottom.min(g.rows - 1));
             let col = (((x - g.x0) / g.cell_w).floor().max(0.0) as u32).min(g.cols - 1);
             return lay::Target::Home(lay::Pos { row, col });
         }
@@ -1366,7 +1392,26 @@ impl LauncherView {
             }
         }
         let mut cells = std::mem::take(&mut self.layout.workspaces[ws].cells);
+        let (mut from, mut to) = (from, to);
+        if let lay::Target::Home(vp) = to {
+            // Visual row → data row. Above the first used row: renumber
+            // everything down so the new row becomes row 0 (nothing moves on screen).
+            let shift = self.geo.shift;
+            if vp.row < shift {
+                let dr = shift - vp.row;
+                for c in cells.iter_mut() {
+                    c.row += dr;
+                }
+                if let lay::Source::Home(p) = &mut from {
+                    p.row += dr;
+                }
+                to = lay::Target::Home(lay::Pos { row: 0, col: vp.col });
+            } else {
+                to = lay::Target::Home(lay::Pos { row: vp.row - shift, col: vp.col });
+            }
+        }
         let fb = lay::drop_item(&mut cells, &mut self.layout.dock, cols, rows, d.item.clone(), from, to.clone());
+        lay::normalize_top(&mut cells);
         self.layout.workspaces[ws].cells = cells;
         log::info!("drop {:?} -> {to:?}: {fb:?}", d.item);
         match fb {
@@ -1689,7 +1734,9 @@ impl LauncherView {
                         .child(
                             div().flex().justify_end().gap_2()
                                 .child(div().id("cols-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
-                                    v.pending_cols = None;
+                                    if let Some(p) = v.pending_cols.take() {
+                                        v.fit_dismissed = Some((p.cols, v.geo.rows));
+                                    }
                                     cx.notify();
                                 })))
                                 .child(
@@ -2232,41 +2279,97 @@ impl LauncherView {
         )
     }
 
-    /// Outline of where the lifted icon would land (cell or dock slot).
-    fn drop_hint(&self) -> Option<AnyElement> {
-        let d = self.drag.as_ref().filter(|d| d.lifted)?;
+    fn app_label(&self, item: &Item) -> String {
+        match item {
+            Item::App(id) => self.by_id.get(id).map(|&i| self.apps[i].label.clone()).unwrap_or_default(),
+            Item::Shortcut(sc) => sc.label.clone(),
+            Item::Folder(f) => f.clone(),
+        }
+    }
+
+    /// Drag visuals under the lifted icon: target ring (or dock gap), the
+    /// source cell's outline, and a hint pill above the dock with the outcome.
+    fn drop_hint(&self) -> Vec<AnyElement> {
+        let Some(d) = self.drag.as_ref().filter(|d| d.lifted) else { return vec![] };
         let t = self.themes.active();
         let g = self.geo;
-        let (x, y, w, h) = match self.target_at(d.pos) {
+        let full_top = g.dock_top - g.rows as f32 * g.cell_h;
+        let ring = |x: f32, y: f32, w: f32, h: f32, col: gpui::Rgba| {
+            div().absolute().left(px(x + 2.0)).top(px(y + 2.0)).w(px(w - 4.0)).h(px(h - 4.0)).rounded(px(16.0)).border_2().border_color(col).into_any_element()
+        };
+        let dock_rect = |i: usize| {
+            let ipr = self.layout.dock.icons_per_row.max(1) as usize;
+            let (r, k) = (i / ipr, i % ipr);
+            (g.x0 + k as f32 * g.slot_w, g.pill_top - (r as f32 + 1.0) * g.dock_row_h, g.slot_w, g.dock_row_h)
+        };
+        let name = self.app_label(&d.item);
+        let mut out = vec![];
+        let mut swap_to_source = false;
+        let hint: Option<String> = match self.target_at(d.pos) {
+            _ if self.bar_target_at(d.pos, g.x0 * 2.0 + g.cell_w * g.cols as f32).is_some() => None,
             lay::Target::Home(p) => {
                 let ws = self.layout.default_workspace();
                 let mut cells = self.layout.workspaces[ws].cells.clone();
                 if let lay::Source::Home(from) = &d.from {
                     cells.retain(|c| c.pos() != *from);
                 }
-                let free = lay::nearest_free(&cells, g.cols, g.rows, p)?;
-                (g.x0 + free.col as f32 * g.cell_w, g.grid_y0 + free.row as f32 * g.cell_h, g.cell_w, g.cell_h)
+                let spot = if p.row < g.shift {
+                    Some((p.row, p.col))
+                } else {
+                    lay::nearest_free(&cells, g.cols, g.rows, lay::Pos { row: p.row - g.shift, col: p.col }).map(|f| (f.row + g.shift, f.col))
+                };
+                match spot {
+                    Some((r, cc)) => {
+                        out.push(ring(g.x0 + cc as f32 * g.cell_w, full_top + r as f32 * g.cell_h, g.cell_w, g.cell_h, c(t.accent())));
+                        Some(format!("{name} lands here"))
+                    }
+                    None => Some("Home is full".into()),
+                }
             }
             lay::Target::Dock(i) => {
-                let ipr = self.layout.dock.icons_per_row as usize;
-                let (r, k) = (i / ipr, i % ipr);
-                (g.x0 + k as f32 * g.slot_w, g.pill_top - (r as f32 + 1.0) * g.dock_row_h, g.slot_w, g.dock_row_h)
+                let dock = &self.layout.dock;
+                let own = matches!(d.from, lay::Source::Dock(_));
+                if dock.slots.len() - (own as usize) < dock.capacity() {
+                    // The gap itself opens in home_view; outline it.
+                    let (x, y, w, h) = dock_rect(i.min(dock.capacity() - 1));
+                    out.push(ring(x, y, w, h, c(t.accent())));
+                    Some(format!("Drop to add {name} to the dock"))
+                } else {
+                    let k = i.min(dock.slots.len().saturating_sub(1));
+                    let (x, y, w, h) = dock_rect(k);
+                    out.push(ring(x, y, w, h, c(t.accent())));
+                    swap_to_source = true;
+                    Some(format!("Dock full · swap with {}", self.app_label(&dock.slots[k])))
+                }
             }
-            lay::Target::Outside => return None,
+            lay::Target::Outside => None,
         };
-        Some(
-            div()
-                .absolute()
-                .left(px(x + 2.0))
-                .top(px(y + 2.0))
-                .w(px(w - 4.0))
-                .h(px(h - 4.0))
-                .rounded(px(16.0))
-                .border_2()
-                .border_color(ca(t.accent(), 0xc0))
-                .bg(ca(t.accent(), 0x30))
-                .into_any_element(),
-        )
+        // Source cell: text_dim outline, accent when a swap lands there.
+        let src_col = if swap_to_source { c(t.accent()) } else { ca(t.text_dim(), 0xc0) };
+        match &d.from {
+            lay::Source::Home(p) => out.push(ring(g.x0 + p.col as f32 * g.cell_w, full_top + (p.row + g.shift) as f32 * g.cell_h, g.cell_w, g.cell_h, src_col)),
+            lay::Source::Dock(i) => {
+                let (x, y, w, h) = dock_rect(*i);
+                out.push(ring(x, y, w, h, src_col));
+            }
+            lay::Source::External => {}
+        }
+        if let Some(text) = hint {
+            out.push(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(g.dock_top - 40.0))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div().px_3().py_1().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).text_size(px(12.0)).whitespace_nowrap().child(text),
+                    )
+                    .into_any_element(),
+            );
+        }
+        out
     }
 
     /// The lifted icon under the finger.
@@ -2277,7 +2380,7 @@ impl LauncherView {
             Item::Shortcut(sc) => &sc.app,
             Item::Folder(_) => return None,
         };
-        let size = lay::snap_size(lay::grid_icon(self.geo.cell_w.max(48.0)) * 1.2);
+        let size = 64.0;
         let el = match self.icons.get(id) {
             Some((_, image)) => img(image.clone()).size(px(size)).into_any_element(),
             None => {
@@ -2291,7 +2394,12 @@ impl LauncherView {
                 .left(d.pos.x - px(size / 2.0))
                 .top(d.pos.y - px(size * 0.9))
                 .size(px(size))
-                .opacity(0.9)
+                .rounded(px(size * 0.3))
+                .shadow(vec![
+                    // Soft ground shadow, then the accent hard shadow.
+                    gpui::BoxShadow { color: gpui::hsla(0.0, 0.0, 0.0, 0.35), offset: gpui::point(px(0.0), px(12.0)), blur_radius: px(16.0), spread_radius: px(-4.0), inset: false },
+                    gpui::BoxShadow { color: c(self.themes.active().accent()).into(), offset: gpui::point(px(4.0), px(4.0)), blur_radius: px(0.0), spread_radius: px(0.0), inset: false },
+                ])
                 .child(el)
                 .into_any_element(),
         )
@@ -3353,4 +3461,38 @@ fn gear_glyph(color: gpui::Rgba) -> impl IntoElement {
         },
     )
     .size(px(popup::GLYPH))
+}
+
+/// Small stroked chevron (swipe-up hint / generic arrow).
+fn chevron(color: gpui::Rgba, up: bool) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let (x, y): (f32, f32) = (b.origin.x.into(), b.origin.y.into());
+            let (w, h): (f32, f32) = (b.size.width.into(), b.size.height.into());
+            let (cxp, top, bot) = (x + w / 2.0, y + h * 0.3, y + h * 0.7);
+            let mut p = gpui::PathBuilder::stroke(px(2.0));
+            if up {
+                p.move_to(gpui::point(px(cxp - 8.0), px(bot)));
+                p.line_to(gpui::point(px(cxp), px(top)));
+                p.line_to(gpui::point(px(cxp + 8.0), px(bot)));
+            } else {
+                p.move_to(gpui::point(px(cxp - 8.0), px(top)));
+                p.line_to(gpui::point(px(cxp), px(bot)));
+                p.line_to(gpui::point(px(cxp + 8.0), px(top)));
+            }
+            if let Ok(path) = p.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .w(px(32.0))
+    .h(px(12.0))
+}
+
+/// Six-dot drag handle (2 × 3 dots).
+fn drag_dots(color: gpui::Rgba) -> impl IntoElement {
+    div().flex().gap(px(2.0)).children((0..2).map(move |_| {
+        div().flex().flex_col().gap(px(2.0)).children((0..3).map(move |_| div().size(px(2.0)).rounded(px(2.0)).bg(color)))
+    }))
 }
