@@ -197,6 +197,17 @@ struct Scrub {
     letter: char,
 }
 
+/// Weather opt-in sheet (Phase 6): a draft of the prefs until Turn on.
+struct WeatherSheet {
+    draft: launcher_core::weather::WeatherPrefs,
+    /// Typed city while the Location row is being edited.
+    query: String,
+    editing: bool,
+    places: Vec<launcher_core::weather::Place>,
+    /// "Looking up…", "No match", …
+    status: Option<&'static str>,
+}
+
 /// Long-press on empty home: Add: At a Glance / Add: Tang wordmark (only
 /// when removed) · Widgets · Wallpaper & theme · Icon shape · Home settings.
 struct HomeMenu {
@@ -281,6 +292,10 @@ struct LauncherView {
     glance: Option<launcher_core::glance::Glance>,
     /// Long-press menu on the glance, anchored at this point.
     glance_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// Cached forecast from the weather job's file (only when weather is on).
+    forecast: Option<launcher_core::weather::Forecast>,
+    weather_sheet: Option<WeatherSheet>,
+    weather_details: bool,
     /// Long-pressed widget's menu (anchor point).
     widget_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Which widget the menu is for: None = wordmark, Some(id) = app widget.
@@ -463,6 +478,9 @@ impl LauncherView {
             home_menu: None,
             glance: None,
             glance_menu: None,
+            forecast: None,
+            weather_sheet: None,
+            weather_details: false,
             widget_menu: None,
             widget_target: None,
             widget_rects: vec![],
@@ -737,6 +755,9 @@ impl LauncherView {
             BridgeEvent::GlanceChanged => self.refresh_glance(),
             BridgeEvent::Resumed => {
                 launcher_android_bridge::glance::watch(self.layout.home.glance);
+                if self.layout.home.glance {
+                    launcher_android_bridge::glance::request_calendar();
+                }
                 self.refresh_glance();
                 self.anim_scale = actions::animator_scale();
                 popup::ANIM_SCALE.store(self.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -1543,7 +1564,13 @@ impl LauncherView {
             self.glance = None;
             return;
         }
-        if let Some(f) = launcher_android_bridge::glance::facts() {
+        self.forecast = if self.layout.weather.enabled {
+            std::fs::read_to_string(actions::files_dir().join("weather.json")).ok().and_then(|s| launcher_core::weather::parse_forecast(&s))
+        } else {
+            None
+        };
+        if let Some(mut f) = launcher_android_bridge::glance::facts() {
+            f.weather = self.forecast.as_ref().map(|w| launcher_core::weather::glance_weather(w, now() as i64));
             self.glance = Some(launcher_core::glance::compose(&f));
         }
     }
@@ -1587,7 +1614,7 @@ impl LauncherView {
                 Tap::Event(id) => Some((1, *id)),
                 Tap::Battery => Some((2, 0)),
                 Tap::Alarm => Some((3, 0)),
-                Tap::Weather => None, // details sheet: with the weather work
+                Tap::Weather => Some((9, 0)),
             }
         };
         let glyph_of = |g: G| match g {
@@ -1617,14 +1644,18 @@ impl LauncherView {
         let h = g.headline.clone();
         let mut head = text_el(("glance-head", 0), h.text.clone(), 24.0, Some("Righteous")).flex_shrink(1.0);
         if let Some(k) = tap(&h.tap) {
-            head = head.on_click(cx.listener(move |_v, _, _w, _cx| launcher_android_bridge::glance::open(k.0, k.1)));
+            head = head.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
         }
         line1 = line1.child(head);
         if let Some(w) = &g.weather {
             line1 = line1
                 .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
-                .child(div().size(px(16.0)).flex_none().child(popup::glyph(popup::Glyph::Cloud, c(t.text()))))
-                .child(text_el(("glance-weather", 0), w.text.clone(), 24.0, Some("Righteous")).flex_none());
+                .child(
+                    div().id("glance-wx").flex().items_center().gap_2().flex_none()
+                        .child(div().size(px(16.0)).flex_none().child(popup::glyph(popup::Glyph::Cloud, c(t.text()))))
+                        .child(text_el(("glance-weather", 0), w.text.clone(), 24.0, Some("Righteous")).flex_none())
+                        .on_click(cx.listener(|v, _, _w, cx| v.glance_tap((9, 0), cx))),
+                );
         }
         let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
         for (i, sp) in g.details.iter().enumerate() {
@@ -1632,7 +1663,7 @@ impl LauncherView {
                 .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().child(popup::glyph(glyph_of(gl), c(t.text())))))
                 .child(text_el(("glance-dt", i), sp.text.clone(), 12.0, Some("DM Mono")));
             if let Some(k) = tap(&sp.tap) {
-                item = item.on_click(cx.listener(move |_v, _, _w, _cx| launcher_android_bridge::glance::open(k.0, k.1)));
+                item = item.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
             }
             line2 = line2.child(item);
         }
@@ -1653,6 +1684,276 @@ impl LauncherView {
             .child(line1)
             .when(!g.details.is_empty(), |d| d.child(line2))
             .into_any_element()
+    }
+
+
+    /// Glance taps: platform targets, or the weather sheets (9).
+    fn glance_tap(&mut self, k: (i32, i64), cx: &mut Context<Self>) {
+        if k.0 == 9 {
+            if self.forecast.is_some() {
+                self.weather_details = true;
+            } else {
+                self.open_weather_sheet();
+            }
+            cx.notify();
+        } else {
+            launcher_android_bridge::glance::open(k.0, k.1);
+        }
+    }
+
+    fn open_weather_sheet(&mut self) {
+        let draft = self.layout.weather.clone();
+        self.weather_details = false;
+        self.weather_sheet = Some(WeatherSheet { query: draft.place.clone(), draft, editing: false, places: vec![], status: None });
+    }
+
+    /// Resolve a typed city to coordinates once (the name goes to the
+    /// geocoder; the forecast only ever gets coordinates).
+    fn geocode(&mut self, q: String, cx: &mut Context<Self>) {
+        let task = cx.background_executor().spawn(async move { launcher_core::weather::parse_places(&launcher_android_bridge::glance::geocode(&q)) });
+        cx.spawn(async move |this, cx| {
+            let places = task.await;
+            let _ = this.update(cx, |v, cx| {
+                if let Some(ws) = v.weather_sheet.as_mut() {
+                    match places.first() {
+                        Some(p) => {
+                            ws.draft.place = p.name.clone();
+                            ws.draft.lat = p.lat;
+                            ws.draft.lon = p.lon;
+                            ws.query = p.name.clone();
+                            ws.status = None;
+                        }
+                        None => ws.status = Some("No match. Check the spelling, or try a nearby city."),
+                    }
+                    ws.places = places.into_iter().take(4).collect();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn set_weather(&mut self, prefs: launcher_core::weather::WeatherPrefs, cx: &mut Context<Self>) {
+        let on = prefs.enabled && prefs.has_place();
+        launcher_android_bridge::glance::configure_weather(on, &launcher_core::weather::forecast_url(&prefs), prefs.refresh_h);
+        self.layout.weather = prefs;
+        self.save_layout(cx);
+        self.refresh_glance();
+    }
+
+    /// Weather opt-in / settings sheet (design p6_weather_optin).
+    fn weather_sheet_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use launcher_core::weather::{Units, REFRESH_CHOICES};
+        let Some(ws) = &self.weather_sheet else { return vec![] };
+        let t = self.themes.active();
+        let was_on = self.layout.weather.enabled;
+        let row = |id: &'static str, label: &'static str, value: String, sub: &'static str| {
+            div().id(id).px_5().py_2().flex().flex_col().gap_1().active(|d| d.bg(c(popup::muted(t))))
+                .child(
+                    div().flex().items_center().gap_3()
+                        .child(div().flex_1().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(label))
+                        .child(
+                            div().max_w(px(180.0)).h(px(32.0)).px_3().rounded(px(16.0)).bg(c(popup::muted(t))).flex().items_center()
+                                .overflow_hidden().whitespace_nowrap().text_ellipsis()
+                                .font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child(value),
+                        ),
+                )
+                .when(!sub.is_empty(), |d| d.child(div().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(sub)))
+        };
+        let loc_value = if ws.editing { format!("{}▏", ws.query) } else if ws.draft.has_place() { ws.draft.place.clone() } else { "Type a city".into() };
+        let ready = ws.draft.has_place();
+        let w = (vw - 32.0).min(480.0);
+        let mut card = tang_ui::card(t)
+            .id("weather-sheet")
+            .absolute()
+            .left(px((vw - w) / 2.0))
+            .top(px(96.0))
+            .w(px(w))
+            .py_4()
+            .occlude()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div().px_5().flex().items_center().gap_3()
+                    .child(div().size(px(32.0)).child(popup::glyph(popup::Glyph::Cloud, c(t.accent()))))
+                    .child(div().font_family("Righteous").text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child("Weather in the glance")),
+            )
+            .child(div().px_5().pb_2().font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Off by default. No GPS, no account, no tracking."))
+            .child(row("ws-loc", "Location", loc_value, "Typed city, stored on device. Only its coordinates are sent.").on_click(cx.listener(|v, _, _w, cx| {
+                if let Some(ws) = v.weather_sheet.as_mut() {
+                    ws.editing = true;
+                    ws.query.clear();
+                    ws.status = None;
+                }
+                v.keyboard = true;
+                gpui_mobile::set_text_input_callback(Some(Box::new(|t: &str| PENDING.lock().unwrap().push(t.to_string()))));
+                gpui_mobile::show_keyboard_with_type(gpui_mobile::KeyboardType::Default);
+                cx.notify();
+            })));
+        if let Some(st) = ws.status {
+            card = card.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.accent())).child(st));
+        }
+        if ws.places.len() > 1 && !ws.editing {
+            for (i, p) in ws.places.iter().enumerate() {
+                let on = p.name == ws.draft.place;
+                let p2 = p.clone();
+                card = card.child(
+                    div().id(("ws-place", i)).px_5().h(px(32.0)).flex().items_center().active(|d| d.bg(c(popup::muted(t))))
+                        .font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(if on { t.accent() } else { t.text_dim() }))
+                        .overflow_hidden().whitespace_nowrap().text_ellipsis()
+                        .child(p.name.clone())
+                        .on_click(cx.listener(move |v, _, _w, cx| {
+                            if let Some(ws) = v.weather_sheet.as_mut() {
+                                ws.draft.place = p2.name.clone();
+                                ws.draft.lat = p2.lat;
+                                ws.draft.lon = p2.lon;
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+        card = card
+            .child(row("ws-provider", "Provider", "Open-Meteo".into(), "Keyless open API. Request: lat, lon, units. No identifiers."))
+            .child(row("ws-refresh", "Refresh", format!("Every {} h, unmetered", ws.draft.refresh_h), "Charging and unmetered only; never wakes the device.").on_click(cx.listener(|v, _, _w, cx| {
+                if let Some(ws) = v.weather_sheet.as_mut() {
+                    let i = REFRESH_CHOICES.iter().position(|h| *h == ws.draft.refresh_h).map_or(0, |i| (i + 1) % REFRESH_CHOICES.len());
+                    ws.draft.refresh_h = REFRESH_CHOICES[i];
+                }
+                cx.notify();
+            })))
+            .child(row("ws-units", "Units", ws.draft.units.label().into(), "").on_click(cx.listener(|v, _, _w, cx| {
+                if let Some(ws) = v.weather_sheet.as_mut() {
+                    ws.draft.units = if ws.draft.units == Units::Celsius { Units::Fahrenheit } else { Units::Celsius };
+                }
+                cx.notify();
+            })))
+            .child(
+                div().px_5().pt_3().flex().gap_3()
+                    .child(
+                        div().id("ws-cancel").flex_1().h(px(40.0)).rounded(px(20.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
+                            .font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text()))
+                            .child(if was_on { "Turn off" } else { "Not now" })
+                            .on_click(cx.listener(move |v, _, _w, cx| {
+                                v.weather_sheet = None;
+                                v.hide_keyboard();
+                                if was_on {
+                                    let mut p = v.layout.weather.clone();
+                                    p.enabled = false;
+                                    v.set_weather(p, cx);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div().id("ws-on").flex_1().h(px(40.0)).rounded(px(20.0)).bg(c(if ready { t.accent() } else { popup::muted(t) })).flex().items_center().justify_center()
+                            .font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(if ready { t.bg() } else { t.text_dim() }))
+                            .child(if was_on { "Save" } else { "Turn on" })
+                            .on_click(cx.listener(|v, _, _w, cx| {
+                                let Some(ws) = v.weather_sheet.as_ref() else { return };
+                                if !ws.draft.has_place() {
+                                    return;
+                                }
+                                let mut p = ws.draft.clone();
+                                p.enabled = true;
+                                v.weather_sheet = None;
+                                v.hide_keyboard();
+                                v.set_weather(p, cx);
+                                cx.notify();
+                            })),
+                    ),
+            );
+        vec![
+            div()
+                .id("weather-sheet-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(t.bg(), 0x80))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.weather_sheet = None;
+                    v.hide_keyboard();
+                    cx.notify();
+                }))
+                .into_any_element(),
+            card.into_any_element(),
+        ]
+    }
+
+    /// Weather details (design p6_weather_sheet): bottom sheet with current
+    /// conditions, a 6-hour strip, app / settings rows and the update age.
+    fn weather_details_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use launcher_core::weather as wx;
+        if !self.weather_details {
+            return vec![];
+        }
+        let Some(f) = &self.forecast else { return vec![] };
+        let t = self.themes.active();
+        let dm = |n: f32, col: launcher_theme::Rgb, s: String| div().font_family("DM Mono").text_size(tang_ui::rem(n)).text_color(c(col)).child(s);
+        let h4 = |s: String| div().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(s);
+        let cell_w = ((vw - 48.0) / 6.0).floor();
+        let strip = div().px_4().flex().children(f.hours.iter().enumerate().map(|(i, h)| {
+            div().w(px(cell_w)).py_2().flex().flex_col().items_center().gap_1()
+                .when(i == 0, |d| d.rounded(px(12.0)).bg(c(popup::muted(t))))
+                .child(dm(10.0, t.text_dim(), h.label.clone()))
+                .child(div().size(px(16.0)).child(popup::glyph(popup::Glyph::Cloud, c(t.text()))))
+                .child(h4(wx::deg(h.temp)))
+        }));
+        let link = |id: &'static str, title: &'static str, sub: String| {
+            div().id(id).px_5().h(px(56.0)).flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+                .child(div().flex_1().flex().flex_col().child(h4(title.into())).child(dm(10.0, t.text_dim(), sub)))
+                .child(div().text_color(c(t.text_dim())).child("›"))
+        };
+        let p = &self.layout.weather;
+        let sheet = div()
+            .id("weather-details")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .occlude()
+            .bg(c(t.surface()))
+            .rounded_t(px(24.0))
+            .border_2()
+            .border_color(c(t.text()))
+            .pb_8()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().pt_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
+            .child(
+                div().px_5().pt_2().flex().items_center().gap_3()
+                    .child(div().size(px(32.0)).child(popup::glyph(popup::Glyph::Cloud, c(t.text()))))
+                    .child(div().font_family("Shrikhand").text_size(tang_ui::rem(34.0)).text_color(c(t.text())).child(wx::deg(f.temp)))
+                    .child(h4(wx::condition(f.code).into())),
+            )
+            .child(div().px_5().child(dm(12.0, t.text_dim(), format!("Feels {} · High {} · Low {}", wx::deg(f.feels), wx::deg(f.high), wx::deg(f.low)))))
+            .child(strip)
+            .child(link("wd-app", "Open weather app", "Your weather app".into()).on_click(cx.listener(|v, _, _w, cx| {
+                v.weather_details = false;
+                launcher_android_bridge::glance::open_weather_app();
+                cx.notify();
+            })))
+            .child(link("wd-settings", "Weather settings", format!("{} · Open-Meteo · every {} h", p.place, p.refresh_h)).on_click(cx.listener(|v, _, _w, cx| {
+                v.open_weather_sheet();
+                cx.notify();
+            })))
+            .child(div().px_5().child(dm(10.0, t.text_dim(), format!("{} · Open-Meteo", wx::updated(f, now() as i64)))));
+        vec![
+            div()
+                .id("weather-details-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(t.bg(), 0x8c))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.weather_details = false;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            sheet.into_any_element(),
+        ]
     }
 
     fn glance_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1696,7 +1997,7 @@ impl LauncherView {
                 })))
                 .child(row("gm-weather", popup::Glyph::Cloud, "Weather…", false).on_click(cx.listener(|v, _, _w, cx| {
                     v.glance_menu = None;
-                    actions::toast("Weather is coming soon");
+                    v.open_weather_sheet();
                     cx.notify();
                 })))
                 .child(row("gm-remove", popup::Glyph::Uninstall, "Remove glance", true).on_click(cx.listener(|v, _, _w, cx| {
@@ -2616,6 +2917,7 @@ impl LauncherView {
                         v.layout.home.glance = true;
                         launcher_android_bridge::glance::watch(true);
                         v.refresh_glance();
+                        launcher_android_bridge::glance::request_calendar();
                         v.save_layout(cx);
                         cx.notify();
                     })))
@@ -3995,6 +4297,30 @@ impl LauncherView {
         let width: f32 = window.viewport_size().width.into();
         let pending: Vec<String> = PENDING.lock().unwrap().drain(..).collect();
         for t in pending {
+            if let Some(ws) = self.weather_sheet.as_mut().filter(|w| w.editing) {
+                match t.as_str() {
+                    "\x08" => {
+                        ws.query.pop();
+                    }
+                    "\n" => {
+                        ws.editing = false;
+                        let q = ws.query.trim().to_string();
+                        if !q.is_empty() {
+                            ws.status = Some("Looking up…");
+                        }
+                        self.hide_keyboard();
+                        if !q.is_empty() {
+                            self.geocode(q, cx);
+                        }
+                    }
+                    s => {
+                        if ws.query.chars().count() < 48 {
+                            ws.query.push_str(s);
+                        }
+                    }
+                }
+                continue;
+            }
             if self.editing_wordmark {
                 // Typing edits the wordmark widget in place; Enter finishes.
                 match t.as_str() {
@@ -5017,6 +5343,8 @@ impl Render for LauncherView {
             .children(self.home_menu_view(vw, cx))
             .children(self.widget_menu_view(vw, cx))
             .children(self.glance_menu_view(vw, cx))
+            .children(self.weather_details_view(vw, cx))
+            .children(self.weather_sheet_view(vw, cx))
             .children(self.widget_picker_view(top, bottom, cx))
             .children(self.pin_sheet_view(cx))
             .children(self.widget_edit_view(cx))

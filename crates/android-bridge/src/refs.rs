@@ -79,6 +79,10 @@ pub const METHODS: &[(&str, &str)] = &[
     ("glanceFacts", "()Ljava/lang/String;"),
     ("glanceWatch", "(Z)V"),
     ("glanceOpen", "(IJ)V"),
+    ("requestCalendar", "()V"),
+    ("weatherGeocode", "(Ljava/lang/String;)Ljava/lang/String;"),
+    ("weatherConfigure", "(ZLjava/lang/String;I)V"),
+    ("openWeatherApp", "()V"),
 ];
 
 pub(crate) fn self_test(env: &mut Env) {

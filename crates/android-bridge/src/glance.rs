@@ -72,6 +72,54 @@ mod jni_calls {
         .map_err(|e| log::error!("glanceWatch: {e}"));
     }
 
+    /// Open-Meteo geocoding body for `city` ("" on failure). Blocking: call
+    /// from a background executor.
+    pub fn geocode(city: &str) -> String {
+        call_bridge("weatherGeocode", |env, cls| {
+            let a = env.new_string(city).map_err(|e| e.to_string())?;
+            let v = env
+                .call_static_method(cls, jni::jni_str!("weatherGeocode"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"), &[JValue::Object(&a)])
+                .and_then(|v| v.l())
+                .map_err(|e| e.to_string())?;
+            Ok(jstring(env, v))
+        })
+        .unwrap_or_else(|e| {
+            log::error!("weatherGeocode: {e}");
+            String::new()
+        })
+    }
+
+    /// Schedule (charging + unmetered, every `hours`) and fetch once, or cancel.
+    pub fn configure_weather(on: bool, url: &str, hours: u8) {
+        let _ = call_bridge("weatherConfigure", |env, cls| {
+            let a = env.new_string(url).map_err(|e| e.to_string())?;
+            env.call_static_method(
+                cls,
+                jni::jni_str!("weatherConfigure"),
+                jni::jni_sig!("(ZLjava/lang/String;I)V"),
+                &[JValue::Bool(on), JValue::Object(&a), JValue::Int(hours as i32)],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        })
+        .map_err(|e| log::error!("weatherConfigure: {e}"));
+    }
+
+    pub fn open_weather_app() {
+        let _ = call_bridge("openWeatherApp", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("openWeatherApp"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string())
+        })
+        .map_err(|e| log::error!("openWeatherApp: {e}"));
+    }
+
+    /// Ask for READ_CALENDAR once (no-op if granted or already asked).
+    pub fn request_calendar() {
+        let _ = call_bridge("requestCalendar", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("requestCalendar"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string())
+        })
+        .map_err(|e| log::error!("requestCalendar: {e}"));
+    }
+
     /// 0 calendar, 1 event `id`, 2 battery, 3 alarms.
     pub fn open(kind: i32, id: i64) {
         let _ = call_bridge("glanceOpen", |env, cls| {

@@ -1004,6 +1004,8 @@ public final class LauncherBridge {
         }
     }
 
+    public static void requestCalendar() { LauncherActivity.requestCalendar(); }
+
     public static boolean hasCalendar() {
         return ctx != null && ctx.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED;
     }
@@ -1067,5 +1069,33 @@ public final class LauncherBridge {
         }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try { ctx.startActivity(i); } catch (ActivityNotFoundException e) { Log.w(TAG, "glanceOpen " + kind + ": " + e); }
+    }
+
+    // ── weather (opt-in) ────────────────────────────────────────────────────
+
+    /** Open-Meteo geocoding for a typed city (called off the UI thread). "" on failure. */
+    public static String weatherGeocode(String city) {
+        try {
+            return WeatherJob.get("https://geocoding-api.open-meteo.com/v1/search?count=5&format=json&name="
+                    + java.net.URLEncoder.encode(city, "UTF-8"));
+        } catch (Exception e) { Log.w(TAG, "geocode: " + e); return ""; }
+    }
+
+    /** Turn on (schedule + one fetch now, on the bridge thread) or off (cancel, delete cache). */
+    public static void weatherConfigure(boolean on, String url, int hours) {
+        WeatherJob.configure(ctx, on, url, hours);
+        if (on) handler.post(() -> WeatherJob.fetch(ctx));
+    }
+
+    /** The user's weather app: first launchable app whose package or label says "weather". */
+    public static void openWeatherApp() {
+        for (LauncherActivityInfo i : la.getActivityList(null, Process.myUserHandle())) {
+            String p = i.getComponentName().getPackageName().toLowerCase(), l = i.getLabel().toString().toLowerCase();
+            if (p.contains("weather") || l.contains("weather")) {
+                la.startMainActivity(i.getComponentName(), i.getUser(), null, null);
+                return;
+            }
+        }
+        Log.i(TAG, "no weather app installed");
     }
 }

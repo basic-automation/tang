@@ -1,0 +1,245 @@
+//! Weather for the glance (Phase 6): opt-in prefs, Open-Meteo forecast and
+//! geocoding JSON, and what the glance / details sheet show. Pure: the Java
+//! side does the network (charging + unmetered job) and writes the raw JSON.
+
+use serde::{Deserialize, Serialize};
+
+use crate::glance::{Weather, WeatherGlyph};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Units {
+    #[default]
+    Celsius,
+    Fahrenheit,
+}
+
+impl Units {
+    pub fn label(self) -> &'static str {
+        match self { Units::Celsius => "°C", Units::Fahrenheit => "°F" }
+    }
+}
+
+/// `[weather]` in layout.toml. Off by default; nothing is fetched before
+/// the user taps Turn on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeatherPrefs {
+    pub enabled: bool,
+    /// Display name of the typed city, e.g. "Berlin, Germany".
+    pub place: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub units: Units,
+    /// Refresh interval in hours (job runs only while charging + unmetered).
+    pub refresh_h: u8,
+}
+
+pub const REFRESH_CHOICES: [u8; 3] = [2, 4, 6];
+
+impl Default for WeatherPrefs {
+    fn default() -> Self {
+        WeatherPrefs { enabled: false, place: String::new(), lat: 0.0, lon: 0.0, units: Units::Celsius, refresh_h: 2 }
+    }
+}
+
+impl WeatherPrefs {
+    pub fn has_place(&self) -> bool {
+        !self.place.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// Open-Meteo geocoding (`/v1/search`) → best matches.
+pub fn parse_places(json: &str) -> Vec<Place> {
+    #[derive(Deserialize)]
+    struct R { #[serde(default)] results: Vec<P> }
+    #[derive(Deserialize)]
+    struct P { name: String, latitude: f64, longitude: f64, #[serde(default)] admin1: Option<String>, #[serde(default)] country: Option<String> }
+    let Ok(r) = serde_json::from_str::<R>(json) else { return vec![] };
+    r.results
+        .into_iter()
+        .map(|p| {
+            let mut name = p.name;
+            for extra in [p.admin1, p.country].into_iter().flatten() {
+                if !extra.is_empty() && !name.contains(&extra) {
+                    name.push_str(", ");
+                    name.push_str(&extra);
+                }
+            }
+            Place { name, lat: p.latitude, lon: p.longitude }
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hour {
+    /// "Now" or "15:00".
+    pub label: String,
+    pub temp: f64,
+    pub glyph: WeatherGlyph,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Forecast {
+    pub temp: f64,
+    pub feels: f64,
+    pub high: f64,
+    pub low: f64,
+    pub code: u16,
+    /// Up to 6 hours from the current hour.
+    pub hours: Vec<Hour>,
+    /// Unix seconds (UTC) when fetched.
+    pub fetched_at: i64,
+}
+
+/// WMO weather interpretation codes (Open-Meteo `weather_code`).
+pub fn glyph_for(code: u16) -> WeatherGlyph {
+    match code {
+        0 | 1 => WeatherGlyph::Clear,
+        2 | 3 => WeatherGlyph::Cloud,
+        45 | 48 => WeatherGlyph::Fog,
+        51..=67 | 80..=82 => WeatherGlyph::Rain,
+        71..=77 | 85 | 86 => WeatherGlyph::Snow,
+        95..=99 => WeatherGlyph::Storm,
+        _ => WeatherGlyph::Cloud,
+    }
+}
+
+pub fn condition(code: u16) -> &'static str {
+    match code {
+        0 => "Clear",
+        1 => "Mostly clear",
+        2 => "Partly cloudy",
+        3 => "Cloudy",
+        45 | 48 => "Fog",
+        51..=57 => "Drizzle",
+        61..=67 => "Rain",
+        71..=77 => "Snow",
+        80..=82 => "Showers",
+        85 | 86 => "Snow showers",
+        95..=99 => "Thunderstorm",
+        _ => "—",
+    }
+}
+
+/// The job's file: `{"fetched_at": <unix s>, "forecast": <Open-Meteo body>}`.
+/// `forecast` must be requested with `timezone=auto`, so hourly times are
+/// local "YYYY-MM-DDTHH:MM" and `current.time` picks the current hour.
+pub fn parse_forecast(json: &str) -> Option<Forecast> {
+    #[derive(Deserialize)]
+    struct File { fetched_at: i64, forecast: F }
+    #[derive(Deserialize)]
+    struct F { current: Cur, hourly: Hourly, daily: Daily }
+    #[derive(Deserialize)]
+    struct Cur { time: String, temperature_2m: f64, apparent_temperature: f64, weather_code: u16 }
+    #[derive(Deserialize)]
+    struct Hourly { time: Vec<String>, temperature_2m: Vec<f64>, weather_code: Vec<u16> }
+    #[derive(Deserialize)]
+    struct Daily { temperature_2m_max: Vec<f64>, temperature_2m_min: Vec<f64> }
+    let f: File = serde_json::from_str(json).ok()?;
+    let c = &f.forecast.current;
+    let hour = c.time.get(..13)?; // "YYYY-MM-DDTHH"
+    let h = &f.forecast.hourly;
+    let start = h.time.iter().position(|t| t.starts_with(hour)).unwrap_or(0);
+    let hours = (start..h.time.len().min(start + 6))
+        .filter_map(|i| {
+            let label = if i == start { "Now".to_string() } else { h.time[i].get(11..16)?.to_string() };
+            Some(Hour { label, temp: *h.temperature_2m.get(i)?, glyph: glyph_for(*h.weather_code.get(i)?) })
+        })
+        .collect();
+    Some(Forecast {
+        temp: c.temperature_2m,
+        feels: c.apparent_temperature,
+        high: *f.forecast.daily.temperature_2m_max.first()?,
+        low: *f.forecast.daily.temperature_2m_min.first()?,
+        code: c.weather_code,
+        hours,
+        fetched_at: f.fetched_at,
+    })
+}
+
+pub fn deg(t: f64) -> String {
+    format!("{}°", t.round() as i64)
+}
+
+/// The glance's inline weather from a cached forecast; `now_utc` in unix s.
+pub fn glance_weather(f: &Forecast, now_utc: i64) -> Weather {
+    Weather { temp: deg(f.temp), glyph: glyph_for(f.code), age_min: ((now_utc - f.fetched_at).max(0) / 60) as u32 }
+}
+
+/// "Updated 12 min ago".
+pub fn updated(f: &Forecast, now_utc: i64) -> String {
+    let m = (now_utc - f.fetched_at).max(0) / 60;
+    if m < 1 { "Updated just now".into() } else if m < 60 { format!("Updated {m} min ago") } else if m < 48 * 60 { format!("Updated {} h ago", m / 60) } else { format!("Updated {} d ago", m / 1440) }
+}
+
+/// Open-Meteo forecast URL: only coordinates and units leave the device.
+pub fn forecast_url(p: &WeatherPrefs) -> String {
+    format!(
+        "https://api.open-meteo.com/v1/forecast?latitude={:.2}&longitude={:.2}&current=temperature_2m,apparent_temperature,weather_code\
+&hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=2&timezone=auto{}",
+        p.lat,
+        p.lon,
+        if p.units == Units::Fahrenheit { "&temperature_unit=fahrenheit" } else { "" }
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FILE: &str = r#"{"fetched_at": 1000, "forecast": {
+      "current": {"time": "2026-11-24T14:15", "temperature_2m": 13.6, "apparent_temperature": 11.2, "weather_code": 3},
+      "hourly": {"time": ["2026-11-24T13:00","2026-11-24T14:00","2026-11-24T15:00","2026-11-24T16:00","2026-11-24T17:00","2026-11-24T18:00","2026-11-24T19:00","2026-11-24T20:00"],
+                 "temperature_2m": [13,14,13,12,11,10,9,8], "weather_code": [3,3,61,61,2,0,0,0]},
+      "daily": {"temperature_2m_max": [15.4, 12], "temperature_2m_min": [7.6, 5]}}}"#;
+
+    #[test]
+    fn forecast_from_job_file() {
+        let f = parse_forecast(FILE).unwrap();
+        assert_eq!(deg(f.temp), "14°");
+        assert_eq!((deg(f.high), deg(f.low)), ("15°".into(), "8°".into()));
+        assert_eq!(f.hours.len(), 6);
+        assert_eq!(f.hours[0].label, "Now");
+        assert_eq!(f.hours[1].label, "15:00");
+        assert_eq!(f.hours[1].glyph, WeatherGlyph::Rain);
+        assert_eq!(condition(f.code), "Cloudy");
+        let w = glance_weather(&f, 1000 + 4 * 3600);
+        assert_eq!((w.temp.as_str(), w.age_min), ("14°", 240));
+        assert_eq!(updated(&f, 1000 + 12 * 60), "Updated 12 min ago");
+    }
+
+    #[test]
+    fn bad_file_is_none() {
+        assert!(parse_forecast("{}").is_none());
+        assert!(parse_forecast("not json").is_none());
+    }
+
+    #[test]
+    fn places_with_region() {
+        let p = parse_places(r#"{"results":[{"name":"Berlin","latitude":52.52,"longitude":13.41,"admin1":"State of Berlin","country":"Germany"}]}"#);
+        assert_eq!(p[0].name, "Berlin, State of Berlin, Germany");
+        assert!(parse_places(r#"{"generationtime_ms":0.1}"#).is_empty());
+    }
+
+    #[test]
+    fn url_sends_only_coordinates_and_units() {
+        let p = WeatherPrefs { enabled: true, place: "Berlin".into(), lat: 52.5200, lon: 13.4050, units: Units::Fahrenheit, refresh_h: 2 };
+        let u = forecast_url(&p);
+        assert!(u.contains("latitude=52.52&longitude=13.40") || u.contains("longitude=13.41"));
+        assert!(u.contains("temperature_unit=fahrenheit") && !u.contains("Berlin"));
+    }
+
+    #[test]
+    fn prefs_default_off() {
+        let p: WeatherPrefs = toml::from_str("").unwrap();
+        assert!(!p.enabled && p.refresh_h == 2);
+    }
+}

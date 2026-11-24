@@ -253,6 +253,9 @@ pub struct Layout {
     /// Android app widgets in the top region, in stack order.
     #[serde(default, rename = "widget")]
     pub widgets: Vec<HostedWidget>,
+    /// Glance weather (Phase 6): opt-in, off by default.
+    #[serde(default)]
+    pub weather: crate::weather::WeatherPrefs,
 }
 
 fn default_columns() -> u32 {
@@ -296,6 +299,7 @@ impl Layout {
             home: HomePrefs::default(),
             wordmark_text: String::new(),
             widgets: vec![],
+            weather: Default::default(),
         }
     }
 
