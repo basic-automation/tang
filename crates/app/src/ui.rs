@@ -1851,7 +1851,10 @@ impl LauncherView {
         // pins that still fit never move; the others take free cells, and
         // any that can't go through the confirm sheet.
         let hidden = lay::out_of_bounds(&cells, cols, rows);
-        if !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
+        // Landscape is a temporary view of the same layout: never move or
+        // unpin anything because fewer rows fit sideways.
+        let landscape = vw > avail + top;
+        if !landscape && !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
             match lay::fit_into(&blocked, cols, rows).map(|mut v| {
                 lay::strip_widget_blocks(&mut v);
                 v
