@@ -72,6 +72,8 @@ struct Preview {
     focus: FocusHandle,
     status: String,
     layout: Layout,
+    /// Search pill motion: counters the pill replays a moment for.
+    pill: tang_ui::PillMotion,
 }
 
 impl Preview {
@@ -92,6 +94,31 @@ impl Preview {
             }) else { break };
         })
         .detach();
+        // PREVIEW_DEMO=1: play every pill moment on a loop, hands-free.
+        if std::env::var_os("PREVIEW_DEMO").is_some() {
+            cx.spawn(async |this, cx| loop {
+                let steps: &[(u64, &str)] = &[(900, "focus"), (240, "s"), (240, "i"), (240, "g"), (900, "launch"), (700, "mode"), (700, "z"), (240, "q"), (900, "blur"), (700, "mode")];
+                for (ms, step) in steps {
+                    cx.background_executor().timer(Duration::from_millis(*ms)).await;
+                    let Ok(()) = this.update(cx, |p, cx| {
+                        match *step {
+                            "focus" => p.pill.focused = true,
+                            "blur" => { p.pill.focused = false; p.query.clear(); }
+                            "launch" => { p.query.clear(); p.pill.launch_seq += 1; }
+                            "mode" => { p.search_cfg.t9 = !p.search_cfg.t9; p.pill.mode_seq += 1; }
+                            ch => {
+                                p.query.push_str(ch);
+                                p.pill.key_seq += 1;
+                                if search(&p.apps, &p.query, &p.usage, now(), &p.search_cfg).is_empty() { p.pill.miss_seq += 1; }
+                            }
+                        }
+                        p.status = format!("demo: {step}");
+                        cx.notify();
+                    }) else { return };
+                }
+            })
+            .detach();
+        }
         let apps = fake_apps(&config.search);
         let mut cfg = config.clone();
         cfg.workspaces[0].apps = apps.iter().take(14).map(|a| a.id.clone()).collect();
@@ -105,7 +132,8 @@ impl Preview {
             query: String::new(),
             themes: ThemeStore::new(dir),
             focus: cx.focus_handle(),
-            status: "↑↓ columns · ←→ dock icons · pgup/pgdn dock rows · tab theme".into(),
+            status: "↑↓ columns · ←→ dock · pgup/pgdn rows · tab theme · esc blur · ^T mode · ^R reduce motion".into(),
+            pill: tang_ui::PillMotion::default(),
         }
     }
 
@@ -120,10 +148,21 @@ impl Preview {
 
     fn on_key(&mut self, ev: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
+        let before = self.query.clone();
         match k.key.as_str() {
-            "backspace" => { self.query.pop(); }
-            "escape" => self.query.clear(),
+            "backspace" => { self.pill.focused = true; self.query.pop(); }
+            "escape" => { self.query.clear(); self.pill.focused = false; }
             "tab" => self.next_theme(),
+            "t" if k.modifiers.control => {
+                self.search_cfg.t9 = !self.search_cfg.t9;
+                self.pill.mode_seq += 1;
+                self.status = format!("mode: {}", if self.search_cfg.t9 { "T9" } else { "ABC" });
+            }
+            "r" if k.modifiers.control => {
+                let on = !cx.reduce_motion();
+                cx.set_reduce_motion(on);
+                self.status = format!("reduce motion: {}", if on { "on" } else { "off" });
+            }
             "up" | "down" => {
                 let w: f32 = _w.viewport_size().width.into();
                 let cur = lay::clamp_columns(self.layout.columns, w);
@@ -161,14 +200,26 @@ impl Preview {
                     self.usage.record(&app.id, now());
                     self.status = format!("launched {}", app.label);
                     self.query.clear();
+                    self.pill.launch_seq += 1;
+                } else if !self.query.is_empty() {
+                    self.pill.miss_seq += 1;
                 }
             }
             _ => {
                 if let Some(ch) = &k.key_char {
                     if !k.modifiers.control && !k.modifiers.platform {
+                        self.pill.focused = true;
                         self.query.push_str(ch);
                     }
                 }
+            }
+        }
+        if self.query != before && k.key != "escape" {
+            self.pill.key_seq += 1;
+            // Wiggle once, on the key that leaves nothing to show.
+            let none = |q: &str| search(&self.apps, q, &self.usage, now(), &self.search_cfg).is_empty();
+            if !self.query.is_empty() && none(&self.query) && (before.is_empty() || !none(&before)) {
+                self.pill.miss_seq += 1;
             }
         }
         cx.notify();
@@ -321,14 +372,19 @@ impl Render for Preview {
                     .overflow_hidden()
                     .children(hits.iter().take(self.search_cfg.max_results).rev().map(|h| self.row(h))),
             ))
-            .child(
-                div()
-                    .mx_4().mt_2().mb_6().px_4().py_3()
-                    .rounded(px(24.))
-                    .bg(c(t.surface()))
-                    .text_color(c(if self.query.is_empty() { t.text_dim() } else { t.text() }))
-                    .child(shown),
-            )
+            .child(div().mx_4().mt_2().mb_6().child(tang_ui::animated_search_pill(
+                &t,
+                self.pill,
+                self.query.is_empty(),
+                48.,
+                shown,
+                // The key names the mode a tap switches to: in T9 it offers letters, in ABC it offers T9.
+                if self.search_cfg.t9 {
+                    tang_ui::keyboard_glyph(t.bg()).into_any_element()
+                } else {
+                    div().font_weight(gpui::FontWeight::BOLD).child("T9").into_any_element()
+                },
+            )))
     }
 }
 

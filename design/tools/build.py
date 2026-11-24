@@ -220,13 +220,8 @@ def search_pill(b, f, t, label, empty=True, y=None):
     y = y if y is not None else H - 92
     b.rect(f, 16, y, W - 32, 52, t["text"], 26, shadow=(t["accent"], 4, 4))
     b.text(f, label, 36, y + 15, BODY, 17, t["bg"] if not empty else t["dim"] if t["mode"] == "dark" else t["muted"])
-    # Keyboard-mode toggle: keyboard glyph + "T9", no outline.
-    kx, ky, c = W - 16 - 14 - 62, y + 17, t["bg"]
-    b.rect(f, kx, ky, 22, 16, "none", 3, stroke=c, sw=1.6)
-    for row, n in ((0, 4), (1, 4)):
-        for k in range(n): b.rect(f, kx + 4 + k * 4, ky + 4 + row * 4, 2, 2, c, 0.5)
-    b.rect(f, kx + 6, ky + 12, 10, 1.6, c, 0.8)
-    b.text(f, "T9", kx + 28, y + 15, SUBF, 17, c)
+    # Keyboard-mode key: these screens type letters, so the key offers T9 (word only).
+    b.text(f, "T9", W - 16 - 20 - 40, y + 15, SUBF, 17, t["bg"], w=40, align="right")
 
 
 def tile(b, f, x, y, s, letter, t, fill):
@@ -625,12 +620,8 @@ def search_v2(b, f, t, q, y=None):
     clip = b.frame("query (clips at start)", 36, y + 12, avail, 28, "#00000000", parent=f, clip=True)
     est = (len(q) + 1) * 10.25 + 2   # DM Mono advance ≈ 0.6em
     b.text(clip, q + "▏", min(0, avail - est), 3, BODY, 17, t["bg"])
-    kx, ky, c = W - 16 - 14 - 62, y + 17, t["bg"]
-    b.rect(f, kx, ky, 22, 16, "none", 3, stroke=c, sw=1.6)
-    for row in (0, 1):
-        for k in range(4): b.rect(f, kx + 4 + k * 4, ky + 4 + row * 4, 2, 2, c, 0.5)
-    b.rect(f, kx + 6, ky + 12, 10, 1.6, c, 0.8)
-    b.text(f, "T9", kx + 28, y + 15, SUBF, 17, c)
+    # Keyboard-mode key: these screens type letters, so the key offers T9 (word only).
+    b.text(f, "T9", W - 16 - 20 - 40, y + 15, SUBF, 17, t["bg"], w=40, align="right")
 
 
 PERMS = [("Network", glyph_wifi_off, False, "GrapheneOS"), ("Sensors", glyph_sensors_off, False, "GrapheneOS"),
@@ -737,12 +728,8 @@ def dock(b, f, t, apps, y=H - 104, dragging_gap=None):
 def home_search(b, f, t, y):
     b.rect(f, 16, y, W - 32, 52, t["text"], 26, shadow=(t["accent"], 4, 4))
     b.text(f, "Search apps…", 36, y + 15, BODY, 17, t["dim"] if t["mode"] == "dark" else t["muted"])
-    kx, ky, c = W - 16 - 14 - 62, y + 17, t["bg"]
-    b.rect(f, kx, ky, 22, 16, "none", 3, stroke=c, sw=1.6)
-    for row in (0, 1):
-        for k in range(4): b.rect(f, kx + 4 + k * 4, ky + 4 + row * 4, 2, 2, c, 0.5)
-    b.rect(f, kx + 6, ky + 12, 10, 1.6, c, 0.8)
-    b.text(f, "T9", kx + 28, y + 15, SUBF, 17, c)
+    # Keyboard-mode key: these screens type letters, so the key offers T9 (word only).
+    b.text(f, "T9", W - 16 - 20 - 40, y + 15, SUBF, 17, t["bg"], w=40, align="right")
 
 
 def home_grid(b, f, t, apps, top, rows=2, dim=None):
@@ -956,12 +943,15 @@ def pill(b, f, t, y, q=None, x0=16, w=None, kb="T9"):
     b.rect(f, x0, y, w, 52, t["text"], 26, shadow=(t["accent"], 4, 4))
     if q is None: b.text(f, "Search apps…", x0 + 20, y + 15, BODY, 17, t["dim"] if t["mode"] == "dark" else t["muted"])
     else: b.text(f, q + "▏", x0 + 20, y + 15, BODY, 17, t["bg"])
-    kx, ky, c = x0 + w - 14 - 62, y + 17, t["bg"]
-    b.rect(f, kx, ky, 22, 16, "none", 3, stroke=c, sw=1.6)
-    for row in (0, 1):
-        for k in range(4): b.rect(f, kx + 4 + k * 4, ky + 4 + row * 4, 2, 2, c, 0.5)
-    b.rect(f, kx + 6, ky + 12, 10, 1.6, c, 0.8)
-    b.text(f, kb, kx + 28, y + 15, SUBF, 17, c)
+    c = t["bg"]
+    if kb == "T9":                       # key switches to T9: the word only
+        b.text(f, "T9", x0 + w - 20 - 40, y + 15, SUBF, 17, c, w=40, align="right")
+    else:                                # key switches to letters: keyboard icon only
+        kx, ky = x0 + w - 20 - 24, y + 17
+        b.rect(f, kx, ky, 24, 16, "none", 3, stroke=c, sw=1.6)
+        for row in (0, 1):
+            for k_ in range(4): b.rect(f, kx + 4 + k_ * 4, ky + 4 + row * 4, 2, 2, c, 0.5)
+        b.rect(f, kx + 6, ky + 12, 12, 1.6, c, 0.8)
 
 
 def dock2(b, f, t, apps, gap=None, target=None):

@@ -7,6 +7,9 @@
 //! shadow vanishes when a light theme sits on a dark wallpaper); the search
 //! pill is inverted (`text` fill, `bg` label).
 
+pub mod pill;
+pub use pill::{animated_search_pill, keyboard_glyph, PillMotion};
+
 use gpui::{div, point, px, rgb, rgba, BoxShadow, Div, Hsla, ParentElement, Rgba, SharedString, Styled};
 use launcher_theme::{Rgb, Theme};
 

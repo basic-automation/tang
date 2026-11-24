@@ -199,8 +199,8 @@ def run_page(page, secs, pl):
 
 INK, DIM, PAPER = "#052F4A", "#007595", "#FFF7ED"
 DOCS = {
-    "Search pill": ("The one search field on Home. It sits below the dock and filters apps, contacts and settings as you type. The right end switches between T9 and ABC input.",
-                    ["Keyboard: T9, ABC", "State: Empty, Focused, Filled, Loading"], ["surface", "text", "dim", "accent (shadow)"], "Shipped · tang-ui::search_pill"),
+    "Search pill": ("The one search field on Home. It sits below the dock and filters apps, contacts and settings as you type. The key on the right switches input: in T9 it shows the keyboard icon (tap for letters); in ABC it shows T9.",
+                    ["Mode (what you type): T9, ABC", "State: Empty, Focused, Filled, Loading, Error, Disabled, Read-only"], ["surface", "text", "dim", "accent (shadow)"], "Shipped · tang-ui::search_pill"),
     "Letter tile": ("Fallback app icon: the app's first letter on an accent tile with a hard offset shadow. Used wherever an icon has not loaded or the app has none.",
                     ["Size: 48 (drawer), 32 (results), 24 (popup shortcuts)"], ["accent", "bg (letter)", "text (shadow)"], "Shipped · tang-ui::letter_tile"),
     "Tinted icon": ("App icon redrawn in the theme's colours, so a workspace theme can recolour every icon on it.",
@@ -210,11 +210,11 @@ DOCS = {
     "Result row": ("One search result: icon, name and a detail line. Pressed shows the long-press highlight; Offline marks an app that is not installed on this profile.",
                    ["State: Default, Pressed, Offline"], ["surface", "muted (pressed)", "dim", "accent"], "Shipped · app ui.rs (ROW_H 48, ICON 32)"),
     "Round button": ("Icon-only action in the long-press menu: app info, hide, uninstall, open in window.",
-                     ["Icon: info, hide, trash, open", "State: Default, Pressed, Disabled"], ["muted", "accent (pressed)", "text"], "Shipped · app popup.rs"),
+                     ["Icon: info, hide, trash, open", "State: Default, Pressed, Focused, Disabled"], ["muted", "accent (pressed)", "text"], "Shipped · app popup.rs"),
     "Toggle": ("On/off switch for quick toggles in the long-press menu and in Settings.",
-               ["Value: On, Off", "State: Default, Disabled"], ["accent (on)", "muted (off)", "text"], "Shipped · app popup.rs quick toggles"),
+               ["Value: On, Off", "State: Default, Focused, Disabled"], ["accent (on)", "muted (off)", "text"], "Shipped · app popup.rs quick toggles"),
     "Chip": ("Filter chip in a horizontal row (feed topics, recording filters). One chip in a row is selected.",
-             ["Selected: True, False", "State: Default, Pressed, Disabled"], ["text (selected fill)", "surface", "bg (selected label)"], "Planned · Phase 7 (feed)"),
+             ["Selected: True, False", "State: Default, Pressed, Focused, Disabled"], ["text (selected fill)", "surface", "bg (selected label)"], "Planned · Phase 7 (feed)"),
     "Hint pill": ("Short one-line message that floats above the dock while you drag, then fades.",
                   ["—"], ["text (fill)", "bg (label)"], "Planned · Phase 4 (dock editing)"),
     "Status bar": ("System status bar drawn in mocks only, to show the theme behind it. Tang does not draw it.",
@@ -226,7 +226,7 @@ DOCS = {
     "Folder tile": ("A folder on Home or in the dock: a 2×2 preview of its apps. Large has a label; Small is the dock size.",
                     ["Size: Large, Small"], ["surface", "accent", "text"], "Planned · Phase 4 (folders)"),
     "Feed card": ("An article in the Feed. Hero leads the feed with a picture; Compact is every card after it; Text only is a compact card for a story with no picture. Read cards dim their title; Pressed is the long-press state that opens the card menu.",
-                  ["Type: Hero, Compact, Text only", "State: Unread, Read, Pressed, Loading"], ["surface", "muted (pressed)", "text", "dim", "accent (unread dot, shadow)"], "Planned · Phase 7 (feed)"),
+                  ["Type: Hero, Compact, Text only", "State: Unread, Read, Pressed, Focused, Loading"], ["surface", "muted (pressed)", "text", "dim", "accent (unread dot, shadow)"], "Planned · Phase 7 (feed)"),
     "Recording row": ("A GrapheneOS call recording. Playing expands with a waveform, a scrub handle and actions; Selected is multi-select for share or delete.",
                       ["State: Default, Playing, Selecting, Selected"], ["surface", "accent", "accent2 (delete)", "muted", "dim"], "Planned · Phase 7.5 (call recordings)"),
     "Gesture bar": ("System gesture handle drawn in mocks only.",
@@ -234,7 +234,7 @@ DOCS = {
 }
 
 STATE_NOTES = {
-    "Search pill": "Typing on either keyboard filters the drawer as you go; the first result launches on Enter. The keyboard key on the right flips between T9 and ABC.",
+    "Search pill": "Typing on either keyboard filters the drawer as you go; the first result launches on Enter. In T9 you type digits (744 finds Signal). Focus is a 2 dp accent ring with a 2 dp gap plus the caret, so it reads without colour alone and meets 3:1 non-text contrast.",
     "Result row": "A long press on a row opens the app menu; the row stays pressed while the menu is open.",
     "Round button": "Disabled when the action does not apply, for example Uninstall on a system app.",
     "Toggle": "Flips on tap; Disabled when the setting is managed elsewhere (a permission not granted).",
@@ -243,8 +243,8 @@ STATE_NOTES = {
     "Recording row": "A tap plays in place; a long press starts selecting, and every row shows a check box.",
 }
 CAPTIONS = {
-    "Default": "At rest.", "Empty": "Placeholder until you type.", "Focused": "Caret, no text yet: the keyboard is open.", "Filled": "Results update with each key.",
-    "Loading": "Placeholder while content loads.", "Pressed": "While a finger is down.", "Disabled": "40 % opacity; does nothing.",
+    "Default": "At rest.", "Search pill:Empty": "Placeholder until you type.", "Search pill:Focused": "Keyboard open: accent ring and a caret where the text will go.", "Search pill:Filled": "Still focused; results update with each key.",
+    "Search pill:Loading": "Progress bar while the app index builds.", "Search pill:Error": "App index failed: ring, icon and a retry message.", "Search pill:Disabled": "Search turned off for this workspace.", "Search pill:Read-only": "Query shown in a preview or screenshot; cannot edit.", "Loading": "Skeleton until the content loads.", "Pressed": "While a finger is down.", "Focused": "Keyboard or switch focus: 2 dp accent ring, 2 dp gap.", "Disabled": "40 % opacity; does nothing.",
     "Offline": "App not installed on this profile.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
     "Playing": "Waveform, scrub handle and actions.", "Selected": "Checked in select mode.", "Selecting": "Select mode, not checked yet.",
 }
@@ -267,10 +267,31 @@ def components(pid):
         b.rect(f, 4, 4, w, h, t["surface"], r, stroke=t["muted"], sw=1)
         for yy_, frac in lines: b.rect(f, 20, 4 + yy_ + (h - 96 if h > 120 else 0), (w - 40) * frac, 10, t["muted"], 4)
         if h > 120: b.rect(f, 6, 6, w - 4, h - 104, t["muted"], 20)
-    groups.append(("Search pill", [(f"Keyboard={kb}, State={st}", (lambda st=st, kb=kb: lambda b, f: K.pill(b, f, t, 0, kb=kb,
-                                        q={"Empty": None, "Focused": "", "Filled": ("744" if kb == "ABC" else "sig"), "Loading": None}[st]))(), W, 60)
-                                    for kb in ("T9", "ABC") for st in ("Empty", "Focused", "Filled")]
-                                   + [("Keyboard=T9, State=Loading", lambda b, f: (K.pill(b, f, t, 0, q=None), b.rect(f, 16 + 20, 50, 96, 2, t["accent"], 1)), W, 60)]))
+    def spill(mode, st):
+        """mode = the input mode you are typing in; the key names the other one."""
+        def fn(b, f):
+            focused = st in ("Focused", "Filled")
+            if focused:                  # focus: 2 dp accent ring, 2 dp gap, plus a 2 dp accent caret
+                b.rect(f, 12, -4, W - 24, 60, "none", 30, stroke=t["accent"], sw=2)
+            q = {"Filled": ("744" if mode == "T9" else "sig"), "Focused": ""}.get(st)
+            if st == "Disabled": dim(b, f)
+            if st == "Read-only":        # query shown, no caret, no key: dashed outline instead of the shadow
+                b.rect(f, 16, 0, W - 32, 52, t["surface"], 26, stroke=t["text"], sw=1)
+                b.text(f, "sig", 36, 15, K.BODY, 17, t["text"]); return
+            K.pill(b, f, t, 0, kb=("ABC" if mode == "T9" else "T9"), q=q)
+
+            if st == "Error":            # ring + icon + message: never colour alone
+                b.rect(f, 12, -4, W - 24, 60, "none", 30, stroke=t["accent2"], sw=2)
+                b.ell(f, 24, 72, 6, t["accent2"]); b.text(f, "!", 18, 64, K.SUBF, 12, t["bg"], w=12, align="center")
+                b.text(f, "Couldn't load your apps · tap to retry", 36, 64, K.BODY, 12, t["text"])
+            if st == "Loading":          # not colour-only: 4 dp progress bar and its own text
+                b.rect(f, 40, 40, W - 80, 4, t["dim"], 2, opacity=0.5)          # track inside the pill, 24 dp inset
+                b.rect(f, 40, 40, (W - 80) * 0.4, 4, t["accent"], 2)
+        return fn
+    groups.append(("Search pill", [(f"Mode={m}, State={st}", spill(m, st), W, 64)
+                                   for m in ("T9", "ABC") for st in ("Empty", "Focused", "Filled")]
+                                  + [("Mode=T9, State=Loading", spill("T9", "Loading"), W, 64), ("Mode=T9, State=Error", spill("T9", "Error"), W, 88),
+                                     ("Mode=T9, State=Disabled", spill("T9", "Disabled"), W, 64), ("Mode=T9, State=Read-only", spill("T9", "Read-only"), W, 64)]))
     groups.append(("Letter tile", [(f"Size={s}", (lambda s=s: lambda b, f: K.tile(b, f, 4, 4, s, "S", t, t["accent"]))(), s + 8, s + 8) for s in (48, 32, 24)]))
     groups.append(("Tinted icon", [(f"Size={s}", (lambda s=s: lambda b, f: K.tinted_icon(b, f, t, s / 2 + 4, 4, s, "S"))(), s + 8, s + 8) for s in (48, 32)]))
     groups.append(("Label chip", [("Default", lambda b, f: K.label_chip(b, f, t, 48, 4, "Calendar"), 96, 26)]))
@@ -280,19 +301,23 @@ def components(pid):
     groups.append(("Round button", [(f"Icon={ic}, State={st}", (lambda ic=ic, st=st: lambda b, f: (b.ell(f, 20, 20, 16, t["accent"] if st == "Pressed" else t["muted"]),
                                                                                                        K.ICONS[ic](b, f, 8, 8, t["bg"] if st == "Pressed" else t["text"])))(), 40, 40)
                                     for st in ("Default", "Pressed") for ic in ("info", "hide", "trash", "open")]
+                                    + [(f"Icon={ic}, State=Focused", (lambda ic=ic: lambda b, f: (b.ell(f, 20, 20, 22, "none", stroke=t["accent"], sw=2), b.ell(f, 20, 20, 16, t["muted"]),
+                                                                                                    K.ICONS[ic](b, f, 8, 8, t["text"])))(), 40, 40) for ic in ("info", "hide", "trash", "open")]
                                     + [(f"Icon={ic}, State=Disabled", (lambda ic=ic: lambda b, f: (dim(b, f), b.ell(f, 20, 20, 16, t["muted"]), K.ICONS[ic](b, f, 8, 8, t["text"])))(), 40, 40)
                                        for ic in ("info", "hide", "trash", "open")]))
     groups.append(("Toggle", [(f"Value={'On' if on else 'Off'}, State={st}", (lambda on=on, st=st: lambda b, f: ((dim(b, f) if st == "Disabled" else None), K.toggle(b, f, t, 4, 4, on)))(), 48, 32)
-                              for st in ("Default", "Disabled") for on in (True, False)]))
+                              for st in ("Default", "Disabled") for on in (True, False)]
+                             + [("Value=Off, State=Focused", lambda b, f: (b.rect(f, 0, 0, 44, 28, "none", 14, stroke=t["accent"], sw=2), K.toggle(b, f, t, 4, 4, False)), 48, 32)]))
     def chip(sel, st):
         def fn(b, f):
             if st == "Disabled": dim(b, f)
+            if st == "Focused": b.rect(f, -4, -4, 104, 40, "none", 20, stroke=t["accent"], sw=2)
             fill = t["text"] if sel else (t["muted"] if st == "Pressed" else t["surface"])
             b.rect(f, 0, 0, 96, 32, fill, 16, stroke=t["text"], sw=1)
             b.text(f, "Tech", 0, 8, K.BODY, 12, t["bg"] if sel else t["text"], w=96, align="center")
         return fn
     groups.append(("Chip", [("Selected=True, State=Default", chip(True, "Default"), 96, 32), ("Selected=False, State=Default", chip(False, "Default"), 96, 32),
-                            ("Selected=False, State=Pressed", chip(False, "Pressed"), 96, 32), ("Selected=False, State=Disabled", chip(False, "Disabled"), 96, 32)]))
+                            ("Selected=False, State=Pressed", chip(False, "Pressed"), 96, 32), ("Selected=False, State=Focused", chip(False, "Focused"), 96, 32), ("Selected=False, State=Disabled", chip(False, "Disabled"), 96, 32)]))
     groups.append(("Hint pill", [("Default", lambda b, f: _orig_hint(b, f, t, 120, 0, "Dock full · swap with Camera"), 240, 26)]))
     groups.append(("Status bar", [("Default", lambda b, f: status_bar(b, f, t), W, 40)]))
     groups.append(("Workspace bar", [(f"Current={w}", (lambda i=i: lambda b, f: K.ws_chips(b, f, t, 8, i))(), W, 44) for i, w in enumerate(K.WS)]))
@@ -310,6 +335,8 @@ def components(pid):
                                  ("Type=Compact, State=Unread", lambda b, f: K.compact_card(b, f, t, 4, 4, W - 32, art(2, True, True), 8), W - 24, 136),
                                  ("Type=Compact, State=Read", lambda b, f: K.compact_card(b, f, t, 4, 4, W - 32, art(2, False, True), 8), W - 24, 136),
                                  ("Type=Compact, State=Pressed", lambda b, f: K.compact_card(b, f, t, 4, 4, W - 32, art(2, True, True), 8, pressed=True), W - 24, 136),
+                                 ("Type=Compact, State=Focused", lambda b, f: (b.rect(f, 0, 0, W - 24, 136, "none", 22, stroke=t["accent"], sw=2),
+                                                                               K.compact_card(b, f, t, 4, 4, W - 32, art(2, True, True), 8)), W - 24, 136),
                                  ("Type=Text only, State=Unread", lambda b, f: K.compact_card(b, f, t, 4, 4, W - 32, art(1, True, False), 8), W - 24, 136),
                                  ("Type=Hero, State=Loading", lambda b, f: skel(b, f, W - 32, 286, 22), W - 24, 296),
                                  ("Type=Compact, State=Loading", lambda b, f: skel(b, f, W - 32, 128, 18), W - 24, 136)]))
@@ -377,7 +404,7 @@ def components(pid):
         for (vname, fn, w, h), (sx, cyy) in zip(variants, spos):
             label = ", ".join(p_.split("=")[1] for p_ in vname.split(", ")) if "=" in vname else vname
             txt(ab, RX + sx, cyy - 64, label, K.SUBF, 16, INK)
-            cap = [CAPTIONS[k] for k in CAPTIONS if k in label.split(", ")]
+            cap = [CAPTIONS.get(f"{gname}:{k}", CAPTIONS.get(k)) for k in label.split(", ") if f"{gname}:{k}" in CAPTIONS or k in CAPTIONS]
             if cap: txt(ab, RX + sx, cyy - 40, cap[0], K.BODY, 10, DIM, w=max(w, 160))
         plans.append((ab, [(RX + sx, cyy) for sx, cyy in spos], (RX, ty + 48, tw, dh, per)))
         Y += AH + 64
