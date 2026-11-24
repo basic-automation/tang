@@ -3852,6 +3852,31 @@ impl LauncherView {
                         cx.notify();
                     })))
                 })
+                // Workspace switcher: one chip per workspace, current inverted.
+                .when(self.layout.workspaces.len() > 1, |d| {
+                    let cur = self.current_ws();
+                    let chips = self.layout.workspace_order().into_iter().map(|i| {
+                        let on = i == cur;
+                        div()
+                            .id(("hm-ws", i))
+                            .px_3()
+                            .h(px(32.0))
+                            .rounded(px(16.0))
+                            .flex()
+                            .items_center()
+                            .text_size(tang_ui::rem(14.0))
+                            .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
+                            .when(!on, |d| d.bg(c(popup::muted(t))).text_color(c(t.text())))
+                            .child(self.layout.workspaces[i].name.clone())
+                            .on_click(cx.listener(move |v, _, _w, cx| {
+                                v.home_menu = None;
+                                v.switch_workspace(i);
+                                cx.notify();
+                            }))
+                    });
+                    d.child(div().px_4().pt_2().text_size(tang_ui::rem(11.0)).text_color(c(t.text_dim())).child("WORKSPACES"))
+                        .child(div().px_3().py_2().flex().flex_wrap().gap_2().children(chips))
+                })
                 .child(item("hm-themes", "Themes").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.edit.picker = Some(None);

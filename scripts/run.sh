@@ -62,10 +62,17 @@ cp "$CARGO_TARGET_DIR/aarch64-linux-android/$PROFILE/lib$CRATE.so" "$OUT/lib/arm
 dbg=(--debug-mode); [[ $RELEASE_APK == 1 ]] && dbg=()
 # Bundled assets (theme bundle wallpapers…) → AssetManager.open("bundles/…").
 assets=(); [ -d android/assets ] && assets=(-A android/assets)
-"$BT/aapt2" link "${dbg[@]}" "${assets[@]}" -o "$OUT/unaligned.apk" --manifest "$MANIFEST" -I "$PLATFORM"
+# Android resources (home-screen widget layouts + provider info) → R.java.
+res=(); gen=()
+if [ -d android/res ] && [[ $JAVA_DIR == android/java ]]; then
+  rm -rf "$OUT/res-flat" "$OUT/gen"; mkdir -p "$OUT/res-flat" "$OUT/gen"
+  "$BT/aapt2" compile --dir android/res -o "$OUT/res-flat/res.zip"
+  res=("$OUT/res-flat/res.zip"); gen=(--java "$OUT/gen")
+fi
+"$BT/aapt2" link "${dbg[@]}" "${assets[@]}" "${gen[@]}" -o "$OUT/unaligned.apk" --manifest "$MANIFEST" -I "$PLATFORM" "${res[@]}"
 # Java shell (IME bridge etc.) -> classes.dex
-mkdir -p "$OUT/classes" "$OUT/dex"
-javac --release 11 -nowarn -cp "$PLATFORM" -d "$OUT/classes" $(find "$JAVA_DIR" -name '*.java')
+rm -rf "$OUT/classes"; mkdir -p "$OUT/classes" "$OUT/dex"
+javac --release 11 -nowarn -cp "$PLATFORM" -d "$OUT/classes" $(find "$JAVA_DIR" "$OUT/gen" -name '*.java' 2>/dev/null)
 "$BT/d8" --min-api 31 --lib "$PLATFORM" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 cp "$OUT/dex/classes.dex" "$OUT/"
 (cd "$OUT" && zip -q -0 unaligned.apk lib/arm64-v8a/liblauncher.so && zip -q unaligned.apk classes.dex)
