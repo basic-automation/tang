@@ -187,6 +187,8 @@ struct LauncherView {
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
+    /// Crash-loop guard tripped: plain app list only.
+    safe_mode: bool,
     settings_open: bool,
     pending_cols: Option<PendingColumns>,
     settings_scroll: ScrollHandle,
@@ -248,6 +250,25 @@ impl LauncherView {
         let config = persist::load_config(&paths);
         let state = persist::load_state(&paths);
         let layout = persist::load_layout(&paths, &config);
+        let mut guard: launcher_core::guard::Guard = launcher_core::config::load(&paths.guard).unwrap_or_default();
+        let safe_mode = guard.on_start(now());
+        if safe_mode {
+            log::error!("tang: crash-loop guard fallback: {} unstable starts", guard.starts.len());
+        }
+        if let Err(e) = launcher_core::config::save(&paths.guard, &guard) {
+            log::error!("guard.toml: {e}");
+        }
+        {
+            let path = paths.guard.clone();
+            cx.spawn(async move |_this, cx| {
+                cx.background_executor().timer(Duration::from_secs(launcher_core::guard::STABLE_AFTER)).await;
+                let mut g: launcher_core::guard::Guard = launcher_core::config::load(&path).unwrap_or_default();
+                g.on_stable();
+                let _ = launcher_core::config::save(&path, &g);
+                log::info!("crash guard: stable");
+            })
+            .detach();
+        }
         let kb_mode = state.keyboard.unwrap_or(config.search.default_keyboard);
         let display_wide = launcher_android_bridge::theme::wide_color_gamut().unwrap_or_else(|e| {
             log::warn!("display gamut: isWideColorGamut unavailable ({e}); assuming sRGB display");
@@ -285,6 +306,7 @@ impl LauncherView {
             drag: None,
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
+            safe_mode,
             settings_open: false,
             pending_cols: None,
             settings_scroll: ScrollHandle::new(),
@@ -1331,6 +1353,55 @@ impl LauncherView {
         )
     }
 
+    /// Crash-loop fallback: an alphabetical list that only launches apps.
+    fn safe_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let t = self.themes.active().clone();
+        let scale = window.scale_factor();
+        let [top, _, _, _, _] = self.insets.map(|v| v / scale);
+        let bottom = self.bottom_inset(scale);
+        let entries = drw::entries(&self.apps, "", false, |a| self.config.search.is_hidden(&a.id));
+        let rows: Vec<AnyElement> = entries
+            .iter()
+            .map(|&i| {
+                let id = self.apps[i].id.clone();
+                div()
+                    .id(("safe", i))
+                    .h(px(ROW_H))
+                    .px_4()
+                    .flex()
+                    .items_center()
+                    .text_color(c(t.text()))
+                    .child(self.apps[i].label.clone())
+                    .on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
+                        let width: f32 = w.viewport_size().width.into();
+                        v.launch_id(&id, e.position().y.into(), w.scale_factor(), width, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .id("root")
+            .size_full()
+            .bg(c(t.bg()))
+            .pt(px(top))
+            .pb(px(bottom))
+            .flex()
+            .flex_col()
+            .child(
+                div().p_4().flex().flex_col().gap_2().text_color(c(t.text()))
+                    .child("Tang hit a crash loop, so this is the plain app list.")
+                    .child(
+                        div().id("safe-retry").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Try the normal home")
+                            .on_click(cx.listener(|v, _, _w, cx| {
+                                v.safe_mode = false;
+                                let _ = launcher_core::config::save(&v.paths.guard, &launcher_core::guard::Guard::default());
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(div().id("safe-list").flex_1().min_h_0().overflow_y_scroll().children(rows))
+    }
+
     fn drawer_open(&self) -> bool {
         self.drawer.pos > 0.001 || self.drawer.target > 0.0
     }
@@ -2287,6 +2358,9 @@ impl Render for LauncherView {
         let hits = self.hits();
         self.request_visible_icons(&hits);
 
+        if self.safe_mode {
+            return self.safe_view(window, cx);
+        }
         let t = self.themes.active().clone();
         // Insets: Java's listener, else gpui-mobile's view of the window.
         let [mut top, bottom, left, right, _] = self.insets.map(|v| v / scale);
