@@ -98,7 +98,7 @@ PAGES = {
     "Home, dock & drawer": ["phase4v2"],
     "Density": ["density", "desktop"],
     "Folders": ["folders"],
-    "Workspaces & themes": ["phase5", "bundles"],
+    "Workspaces & themes": ["phase5", "bundles", "pages"],
     "Glance & icons": ["phase6"],
     "Feed": ["phase7", "ranking"],
     "GrapheneOS": ["recordings"],
