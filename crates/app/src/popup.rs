@@ -31,15 +31,16 @@ pub const SCRIM: f32 = 0.40;
 
 /// Card height for placement: header, rows (Open + shortcuts), divider, buttons.
 pub fn height(rows: usize) -> f32 {
-    PAD + HEADER_H + rows as f32 * ROW_H + 1.0 + PAD + BUTTON + PAD + 2.0 * BORDER
+    // header, rows, divider (+ its PAD margins), the button row's PAD/2 top padding, buttons, bottom PAD, border.
+    PAD + HEADER_H + rows as f32 * ROW_H + 1.0 + PAD + PAD / 2.0 + BUTTON + PAD + 2.0 * BORDER
 }
 
 pub fn muted(t: &Theme) -> Rgb {
     t.palette.muted.to_rgb_in(launcher_theme::output_gamut())
 }
 
-/// Tang card at the popup's 28px radius: surface fill, 2px text outline,
-/// hard (no-blur) accent shadow offset (5,5).
+/// Tang card at the popup's `RADIUS`: surface fill, `BORDER` text outline,
+/// hard (no-blur) accent shadow offset (`SHADOW`, `SHADOW`).
 pub fn card(t: &Theme) -> Div {
     div()
         .rounded(px(RADIUS))
