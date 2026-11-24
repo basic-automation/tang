@@ -1026,12 +1026,24 @@ impl LauncherView {
         }
         // Dock rows stack upward from the pill: slot 0 is bottom-left.
         let mut dock_el = div().flex().flex_col_reverse().px_3().gap(px(DOCK_GAP)).pt(px(DOCK_GAP));
+        // While a drag hovers a dock with room, a gap opens at the target slot.
+        let mut shown: Vec<Option<usize>> = (0..dock.slots.len()).map(Some).collect();
+        if let Some(d) = self.drag.as_ref().filter(|d| d.lifted) {
+            if let lay::Target::Dock(i) = self.target_at(d.pos) {
+                if let lay::Source::Dock(j) = d.from {
+                    shown.retain(|s| *s != Some(j));
+                }
+                if shown.len() < dock.capacity() {
+                    shown.insert(i.min(shown.len()), None);
+                }
+            }
+        }
         for r in 0..dock.rows {
             let mut row = div().flex();
             for k in 0..dock.icons_per_row {
-                let idx = (r * dock.icons_per_row + k) as usize;
-                row = row.child(match dock.slots.get(idx) {
-                    Some(item) => self.tile(("dock", idx), item, lay::Source::Dock(idx), dock_icon, slot_w, false, cx),
+                let pos = (r * dock.icons_per_row + k) as usize;
+                row = row.child(match shown.get(pos).copied().flatten() {
+                    Some(idx) => self.tile(("dock", idx), &dock.slots[idx], lay::Source::Dock(idx), dock_icon, slot_w, false, cx),
                     None => div().w(px(slot_w)).into_any_element(),
                 });
             }
