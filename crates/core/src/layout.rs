@@ -159,6 +159,9 @@ pub struct Layout {
     pub seeded: bool,
     #[serde(default)]
     pub home: HomePrefs,
+    /// Text of the wordmark widget; empty = "Tang".
+    #[serde(default)]
+    pub wordmark_text: String,
 }
 
 fn default_columns() -> u32 {
@@ -200,6 +203,7 @@ impl Layout {
             read_only: false,
             seeded: false,
             home: HomePrefs::default(),
+            wordmark_text: String::new(),
         }
     }
 

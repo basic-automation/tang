@@ -135,6 +135,8 @@ struct Geo {
     rows: u32,
     /// Top of the home area (status bar inset), window px.
     top: f32,
+    /// Left inset, window px.
+    left: f32,
     /// Visual rows above the first data row (fill-upward offset).
     shift: u32,
     /// Top of the search pill; dock row 0 sits right above it.
@@ -231,6 +233,8 @@ struct LauncherView {
     home_menu: Option<HomeMenu>,
     /// Long-pressed widget's menu (anchor point).
     widget_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// Keyboard input goes to the wordmark text.
+    editing_wordmark: bool,
     /// Crash-loop guard tripped: plain app list only.
     safe_mode: bool,
     settings_open: bool,
@@ -374,6 +378,7 @@ impl LauncherView {
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
             widget_menu: None,
+            editing_wordmark: false,
             safe_mode,
             settings_open: false,
             shape_picker: false,
@@ -528,6 +533,7 @@ impl LauncherView {
                 self.drag = None;
                 self.home_menu = None;
                 self.widget_menu = None;
+                self.editing_wordmark = false;
                 self.settings_open = false;
                 self.shape_picker = false;
                 self.pending_cols = None;
@@ -549,6 +555,9 @@ impl LauncherView {
                     self.shape_picker = false;
                 } else if self.settings_open {
                     self.settings_open = false;
+                } else if self.editing_wordmark {
+                    self.editing_wordmark = false;
+                    self.hide_keyboard();
                 } else if self.widget_menu.take().is_some() || self.home_menu.take().is_some() {
                 } else if self.drawer_open() {
                     if !self.drawer_filter.is_empty() {
@@ -1139,6 +1148,7 @@ impl LauncherView {
             x0: 12.0 + left,
             grid_y0: wm_h + top,
             top,
+            left,
             shift,
             cell_w,
             cell_h,
@@ -1281,13 +1291,22 @@ impl LauncherView {
             .relative()
             .h(px(h))
             .flex_none()
-            .when(self.widget_menu.is_some(), |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent())))
-            .child(wordmark(t, h))
+            .when(self.widget_menu.is_some() || self.editing_wordmark, |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent())))
+            .child(wordmark(t, h, &self.wordmark_label(), self.geo_width()))
             .child(press)
             .into_any_element()
     }
 
-    /// Widget menu: Remove · size 1·2·3 rows.
+    fn wordmark_label(&self) -> String {
+        let s = if self.layout.wordmark_text.is_empty() { "Tang" } else { self.layout.wordmark_text.as_str() };
+        if self.editing_wordmark { format!("{s}▏") } else { s.to_string() }
+    }
+
+    fn geo_width(&self) -> f32 {
+        self.geo.x0 * 2.0 + self.geo.cell_w * self.geo.cols as f32 - 2.0 * self.geo.left
+    }
+
+    /// Widget menu: Edit text · size 1·2·3 rows · Remove.
     fn widget_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(at) = self.widget_menu else { return vec![] };
         let t = self.themes.active();
@@ -1335,6 +1354,19 @@ impl LauncherView {
                                     .into_any_element()
                             }).collect::<Vec<_>>(),
                         )),
+                )
+                .child(
+                    div().id("wm-edit").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
+                        .child("Edit text")
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            v.widget_menu = None;
+                            if v.layout.wordmark_text.is_empty() {
+                                v.layout.wordmark_text = "Tang".into();
+                            }
+                            v.editing_wordmark = true;
+                            v.show_keyboard();
+                            cx.notify();
+                        })),
                 )
                 .child(
                     div().id("wm-remove").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
@@ -3006,6 +3038,25 @@ impl LauncherView {
         let width: f32 = window.viewport_size().width.into();
         let pending: Vec<String> = PENDING.lock().unwrap().drain(..).collect();
         for t in pending {
+            if self.editing_wordmark {
+                // Typing edits the wordmark widget in place; Enter finishes.
+                match t.as_str() {
+                    "\x08" => {
+                        self.layout.wordmark_text.pop();
+                    }
+                    "\n" => {
+                        self.editing_wordmark = false;
+                        self.hide_keyboard();
+                    }
+                    s => {
+                        if self.layout.wordmark_text.chars().count() < 16 {
+                            self.layout.wordmark_text.push_str(s);
+                        }
+                    }
+                }
+                self.layout_dirty = true;
+                continue;
+            }
             if self.drawer_open() {
                 match t.as_str() {
                     "\x08" => {
@@ -3483,9 +3534,11 @@ impl LauncherView {
 /// Static wordmark (mockup "Phase 4 — Pixel shell"): Shrikhand, a top
 /// layer in the text colour over three hard 3 px steps (surface, accent,
 /// deep accent), all from the wallpaper theme.
-fn wordmark(t: &launcher_theme::Theme, h: f32) -> AnyElement {
-    // 80 at two rows; scales with the widget, snapped to the size rule.
-    let size = lay::snap_size((h * 0.62).clamp(32.0, 128.0));
+fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
+    // 80 at two rows; scales with the widget and shrinks so the text fits
+    // the width (Shrikhand runs ≈ 0.62 em per glyph), snapped to the size rule.
+    let fit_w = (width - 48.0).max(64.0) / (text.chars().count().max(1) as f32 * 0.62);
+    let size = lay::snap_size((h * 0.62).min(fit_w).clamp(24.0, 128.0));
     let step = if size >= 64.0 { 4.0 } else { 2.0 };
     let deep = launcher_theme::Rgb(mix(t.accent().0, t.text().0, 0.45));
     let layers = [(3.0 * step, deep), (2.0 * step, t.accent()), (step, t.surface()), (0.0, t.text())];
@@ -3500,7 +3553,8 @@ fn wordmark(t: &launcher_theme::Theme, h: f32) -> AnyElement {
                 .text_size(px(size))
                 .line_height(px(size * 1.2))
                 .text_color(c(col))
-                .child("Tang"),
+                .whitespace_nowrap()
+                .child(text.to_string()),
         );
     }
     stack.into_any_element()
@@ -3765,7 +3819,7 @@ impl Render for LauncherView {
             .pb(px(bottom))
             .pl(px(left))
             .pr(px(right))
-            .child(if self.query.is_empty() && !self.keyboard {
+            .child(if self.query.is_empty() && (!self.keyboard || self.editing_wordmark) {
                 // Typing (or the keyboard up) hides home + dock so results
                 // grow straight up from the pill.
                 let el = self.home_view(vw - left - right, home_avail, (left, top), cx);
