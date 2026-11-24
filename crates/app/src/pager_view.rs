@@ -84,6 +84,7 @@ impl LauncherView {
         // so a pan is tracked by phase: it starts on Started (or the first
         // event after the last one ended) and lasts until Ended / Cancelled.
         let started = matches!(e.touch_phase, TouchPhase::Started);
+        log::info!("page pan: {:?} dx {dx:.1} dy {dy:.1} start {:?} done {}", e.touch_phase, self.hpan.start.is_some(), self.hpan.done);
         if !started && self.hpan.start.is_none() && self.hpan.ended_h.is_some_and(|t| t.elapsed().as_millis() < 400) {
             return true;
         }
@@ -125,6 +126,7 @@ impl LauncherView {
         p.done = true;
         // Finger moving left (dx < 0) reveals the page on the right.
         let s = if p.dx < 0.0 { Swipe::Left } else { Swipe::Right };
+        log::info!("page pan: flip {s:?} (dx {:.0})", p.dx);
         let (pages, cur) = self.pager_state();
         let pg = pager::Pager::new(self.current_ws(), cur);
         match pg.swipe_target(&pages, self.availability(), s) {

@@ -938,3 +938,35 @@ Draw the shadow with the same path, offset (2, 2). At t ≥ 360 ms draw the plai
 **Reduce motion.** State changes only: no ripple, glyph moment, pop-in or shake; press still swaps colours and offset without a spring.
 
 **Tests (tang_ui):** `env(0) == 1`, `env(0.36) == 0`; wave radius stays within R·(1 ± 0.06); ripple and glyph `moving` flag false after their durations and under reduce motion.
+
+## P. Toggle motion (sticker, stretch, ink, ripple, pending)
+
+Design: Components → Toggle (adds Pressed and Pending states, 2 dp shadow) and Search & popup → "Toggle motion" (two boards, Chevron and Topo).
+
+**Where:** one `tang_ui::toggle` replaces both `popup::switch` (36×20, knob 16, 2 dp inset) and the settings `toggle()` in `ui.rs`. The state is the caller's: `ToggleMotion { on: bool, pressed: bool, changed_at: Option<Instant>, pending_since: Option<Instant>, refused_at: Option<Instant>, drag_x: Option<f32> }`, timed from instants the caller keeps (as `IconMotion`).
+
+**Sticker.** A static hard shadow, the track's rounded rect in `Theme::text()`, at (2, 2). Pad right and bottom by 2 dp.
+
+**Press (held).** HOLD_SPRING (600, 22, 1): track and knob move +2 dp onto the shadow.
+
+**Flip (one-shot from `changed_at`).**
+- Knob position p (0 off … 1 on) eases on HOLD_SPRING `sampled_easing`, then lands with SETTLE_SPRING (500, 18, 1) overshoot (≈ 2 dp past the end at 3× in the frames, so ≈ 0.7 dp real).
+- Stretch: knob width = 16 · (1 + 0.4 · sin(π · p_travel)) dp, centred on its position, so it is widest mid-travel and round at both ends; height stays 16.
+- Knob fill switches `text_dim` → `surface` at p = 0.5.
+- Ink: the accent fill is a rounded rect from the track's left edge to the knob's trailing edge + half a knob (min the track height), so it spreads as the knob goes on and drains as it goes off. The muted track sits under it. No crossfade.
+
+**Ripple (on only).** When p reaches 1 on an off → on flip, the knob outline runs the round button's wave once: `r(θ) = 8 · (1 + 0.08 · env(t) · sin(5θ + φ))`, φ = 3 turns/s, env as item O but over 280 ms (`exp(−t/0.09) · max(0, 1 − t/0.28)`), 48 segments. Off → on only; on → off is quiet.
+
+**Drag.** While `drag_x` is Some, p follows the finger (track travel 16 dp = 1.0), rubber-banding past either end: overshoot o → 4 · tanh(o / 4) dp. On release, flip to the nearer side (p ≥ 0.5 → on) with the flip motion from the current p.
+
+**Pending.** For toggles whose change is asynchronous (a runtime permission dialog, weather opt-in, calendar access for the glance, returning from a permission's system page): when no answer arrives 150 ms after the tap, the knob holds at p = 0.7 (ink to match) and breathes: x offset `sin(2π · t / 1.2 s)` dp. Confirmed → the flip finishes from 0.7. Refused (`refused_at`) → flip back to 0, then `head_shake` at half travel. Synchronous prefs never enter Pending (they answer within a frame).
+
+**Focus.** 2 dp accent ring with a 2 dp gap fades in on the focus spring (400, 28, 1).
+
+**Disabled tap.** `head_shake` at half travel; nothing else moves.
+
+**Reduce motion.** No stretch, ripple, breathing, rubber-band or shake; the knob and ink jump to their state; Pending shows the knob at 0.7 without breathing.
+
+**Frames:** request animation frames only while a flip, ripple, shake or Pending runs.
+
+**Tests (tang_ui):** stretch is 1.0 at p 0 and 1 and 1.4 at 0.5; ink width is monotonic in p; ripple env(0) = 1 and env(0.28) = 0; rubber-band never exceeds 4 dp; drag release at p 0.49 → off, at 0.51 → on; Pending only after 150 ms; reduce motion → no `moving`.

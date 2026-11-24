@@ -1015,8 +1015,18 @@ public final class LauncherBridge {
             }
             if (fromPack != null || !style.equals("original")) {
                 if (fromPack != null) {
+                    // Packs are drawn for a dark backdrop (e.g. Arcticons: white
+                    // lines); put them on the theme surface in the icon mask so
+                    // the sticker tile behind never washes them out.
+                    android.graphics.Path m = maskFor(shape, px);
+                    android.graphics.Paint fill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                    fill.setColor(tintSurface);
+                    c.drawPath(m, fill);
+                    c.save();
+                    c.clipPath(m);
                     fromPack.setBounds(0, 0, px, px);
                     fromPack.draw(c);
+                    c.restore();
                 } else {
                     // Tinted, and the pack fallback for apps the pack does not cover.
                     drawTinted(c, px, raw, maskFor(shape, px), a.getLabel());
