@@ -630,7 +630,7 @@ impl LauncherView {
                 if let Some((pid, provider, rows)) = self.pending_widget.take() {
                     if pid == id && ok {
                         log::info!("widget {id} added: {provider}");
-                        self.layout.widgets.push(lay::HostedWidget { id, provider, rows });
+                        self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows });
                         self.save_layout(cx);
                     } else {
                         log::info!("widget {id}: not added");
@@ -1409,7 +1409,7 @@ impl LauncherView {
             .relative()
             .h(px(h))
             .flex_none()
-            .when(self.widget_menu.is_some() || self.editing_wordmark, |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent())))
+            .when((self.widget_menu.is_some() && self.widget_target.is_none()) || self.editing_wordmark, |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent())))
             .child(wordmark(t, h, &self.wordmark_label(), self.geo_width()))
             .child(press)
             .into_any_element()
@@ -1530,11 +1530,15 @@ impl LauncherView {
         let target = self.widget_target;
         let (cur, range, title) = match target {
             None => (self.layout.home.wordmark_rows, *lay::WORDMARK_ROWS.start()..=*lay::WORDMARK_ROWS.end(), "TANG WORDMARK".to_string()),
-            Some(id) => (
-                self.layout.widgets.iter().find(|w| w.id == id).map_or(1, |w| w.rows),
-                *lay::WIDGET_ROWS.start()..=*lay::WIDGET_ROWS.end(),
+            Some(id) => {
+                let w = self.layout.widgets.iter().find(|w| w.id == id);
+                (
+                    w.map_or(1, |w| w.rows),
+                    // Never smaller than the provider's minimum height.
+                    w.map_or(1, |w| w.min_rows.clamp(*lay::WIDGET_ROWS.start(), *lay::WIDGET_ROWS.end()))..=*lay::WIDGET_ROWS.end(),
                 "WIDGET".to_string(),
-            ),
+                )
+            }
         };
         vec![
             div()
@@ -4170,8 +4174,10 @@ impl Render for LauncherView {
         }
         self.preview_hold(window, cx);
         // App widget Views follow last frame's layout (one frame behind is invisible in practice).
-        let home_visible = self.query.is_empty() && (!self.keyboard || self.editing_wordmark) && !self.safe_mode;
-        self.sync_widgets(scale, home_visible);
+        if !(self.query.is_empty() && (!self.keyboard || self.editing_wordmark)) || self.safe_mode {
+            // Home isn't drawn this frame: hide the widget Views.
+            self.sync_widgets(scale, false);
+        }
         // Slider pans don't reliably end with an Ended phase: apply the
         // pending value once the finger has rested for 250 ms.
         if let Some((key, val)) = self.slider_pending {
@@ -4373,6 +4379,8 @@ impl Render for LauncherView {
                 // Typing (or the keyboard up) hides home + dock so results
                 // grow straight up from the pill.
                 let el = self.home_view(vw - left - right, home_avail, (left, top), cx);
+                // Place app widget Views for this frame's layout right away.
+                self.sync_widgets(scale, true);
                 // Swipe up on home opens the drawer (1:1, then a spring).
                 div()
                     .id("home")
