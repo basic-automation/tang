@@ -47,7 +47,7 @@ case "${1:-}" in
     screenjobs=$(awk -F, '$5 == "1"' <<<"$jobs" | grep -c . || true)
     echo "  $njobs job runs, $badjobs not on charging + unmetered, $screenjobs with the screen on"
     bs=$(adb shell dumpsys batterystats --charged "$PKG" 2>/dev/null || true)
-    wake=$(grep -oE "Wakeup alarm \*walarm\*:[^:]*: [0-9]+" <<<"$bs" | awk '{s+=$NF} END {print s+0}')
+    wake=$( { grep -oE "Wakeup alarm \*walarm\*:[^:]*: [0-9]+" <<<"$bs" || true; } | awk '{s+=$NF} END {print s+0}')
     echo "  batterystats --charged: $wake Tang wakeup alarms"
     grep -E "FeedJob|Wake lock" <<<"$bs" | sed 's/^ */    /' | head -8 || true
     [[ $badjobs -eq 0 && $wake -eq 0 ]] && verdict ok "background work only on charging + unmetered, 0 wakeup alarms" || verdict no "see above"

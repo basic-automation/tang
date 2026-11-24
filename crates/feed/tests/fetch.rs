@@ -44,4 +44,17 @@ fn flog_writes_csv_lines() {
     let l: Vec<&str> = s.lines().collect();
     assert!(l[0].ends_with(",ui,net,example.com:443,thumb,200"), "{}", l[0]);
     assert!(l[1].ends_with(",ui,read,a;b.com,12"), "commas escaped: {}", l[1]);
+    flog_src_is_per_thread(); // same global log: run in sequence, not as a parallel test
+}
+
+fn flog_src_is_per_thread() {
+    use tang_feed::flog;
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("l.csv");
+    flog::init(p.clone(), "ui");
+    let p2 = p.clone();
+    std::thread::spawn(move || { flog::init(p2, "job"); flog::event(&["job", "start"]); }).join().unwrap();
+    flog::event(&["open"]);
+    let s = std::fs::read_to_string(&p).unwrap();
+    assert!(s.contains(",job,job,start") && s.contains(",ui,open"), "{s}");
 }
