@@ -13,7 +13,7 @@ use launcher_android_bridge::events::{self, BridgeEvent};
 use launcher_android_bridge::icons::{IconKey, IconStamp, IconWorker, Handle as IconHandle, IconRgba};
 use launcher_android_bridge::{actions, apps as bridge_apps, build_apps, AppsCache, RawApp, RawMeta, RawShortcut};
 use launcher_core::menu::{menu_items, MenuFacts, MenuItem};
-use launcher_core::{search, App as LApp, AppId, Config, Hit, KeyboardMode, State};
+use launcher_core::{search_all, settings_catalog, AnyHit, App as LApp, AppId, Config, Hit, KeyboardMode, SettingHit, State};
 use launcher_theme::{Gamut, ThemeStore};
 use tang_ui::{c, ca};
 
@@ -525,11 +525,11 @@ impl LauncherView {
         }
     }
 
-    fn hits(&self) -> Vec<Hit> {
+    fn hits(&self) -> Vec<AnyHit> {
         if self.query.trim().is_empty() {
             return vec![];
         }
-        let mut h = search(&self.apps, &self.query, &self.state.usage, now(), &self.config.search);
+        let mut h = search_all(&self.apps, &self.query, &self.state.usage, now(), &self.config.search);
         h.truncate(self.config.search.max_results);
         h
     }
@@ -702,10 +702,17 @@ impl LauncherView {
                     self.close_menu();
                 }
                 "\n" => {
-                    if let Some(h) = self.hits().first() {
-                        let id = self.apps[h.index].id.clone();
-                        let y = self.first_row_y(window);
-                        self.launch_id(&id, y, scale, width, cx);
+                    match self.hits().first() {
+                        Some(AnyHit::App(h)) => {
+                            let id = self.apps[h.index].id.clone();
+                            let y = self.first_row_y(window);
+                            self.launch_id(&id, y, scale, width, cx);
+                        }
+                        Some(AnyHit::Setting(h)) => {
+                            let id = settings_catalog().entries[h.index].id.clone();
+                            self.launch_setting(&id);
+                        }
+                        None => {}
                     }
                 }
                 s => {
@@ -716,13 +723,17 @@ impl LauncherView {
         }
     }
 
-    fn request_visible_icons(&mut self, hits: &[Hit]) {
+    fn request_visible_icons(&mut self, hits: &[AnyHit]) {
         if self.icon_px == 0 || self.last_icon_query.as_deref() == Some(self.query.as_str()) {
             return;
         }
         self.last_icon_query = Some(self.query.clone());
         let keys: Vec<IconKey> = hits
             .iter()
+            .filter_map(|h| match h {
+                AnyHit::App(h) => Some(h),
+                AnyHit::Setting(_) => None,
+            })
             .filter(|h| !self.icons.contains_key(&self.apps[h.index].id))
             .map(|h| IconKey::new(&self.raw[h.index], self.icon_px))
             .collect();
@@ -823,6 +834,74 @@ impl LauncherView {
                     }
                     cx.notify();
                 }
+            }))
+    }
+
+    /// Open a catalog setting (with its fallback chain) and reset like an app launch.
+    fn launch_setting(&mut self, id: &str) {
+        match actions::launch_setting(id) {
+            Some(opened) => {
+                log::info!("launch setting {id} -> {opened}");
+                self.query.clear();
+                self.menu = None;
+                self.press = None;
+                self.hide_keyboard();
+            }
+            None => log::warn!("launch setting {id} failed"),
+        }
+    }
+
+    /// A Settings-screen result: gear tile, title, dim "Parent ›" breadcrumb
+    /// when it opens a parent screen, and a GrapheneOS tag. Tap opens it; no
+    /// long-press menu.
+    fn setting_row(&self, hit: &SettingHit, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.themes.active();
+        let cat = settings_catalog();
+        let e = &cat.entries[hit.index];
+        let label: SharedString = e.title.clone().into();
+        let highlights = label
+            .char_indices()
+            .enumerate()
+            .filter(|(ci, _)| hit.indices.contains(&(*ci as u32)))
+            .map(|(_, (b, ch))| (b..b + ch.len_utf8(), HighlightStyle { color: Some(c(t.highlight()).into()), ..Default::default() }))
+            .collect::<Vec<_>>();
+        let tile = div()
+            .size(px(ICON))
+            .flex_none()
+            .rounded(px(tang_ui::tokens::RADIUS_TILE))
+            .bg(c(popup::muted(t)))
+            .shadow(tang_ui::hard_shadow(t.text(), 2.0, 2.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(gear_glyph(c(t.text())));
+        let id = e.id.clone();
+        div()
+            .id(SharedString::from(format!("setting-{}", e.id)))
+            .relative()
+            .h(px(ROW_H))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_3()
+            .text_size(px(15.0))
+            .child(tile)
+            .children(cat.parent_label(e).map(|p| div().flex_none().text_sm().text_color(c(t.text_dim())).child(format!("{p} ›"))))
+            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            .children(e.grapheneos.then(|| tang_ui::tag(t, "GrapheneOS")))
+            .on_mouse_down(MouseButton::Left, cx.listener({
+                let key = format!("setting:{id}");
+                move |v, e: &MouseDownEvent, _w, _cx| v.press = Some((launcher_core::AppId(key.clone()), Instant::now(), e.position.y.into()))
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(move |v, _: &MouseUpEvent, _w, cx| {
+                // Pair with this row's own mouse-down (like app rows): a scroll
+                // or a press that started elsewhere clears/mismatches `press`.
+                let Some((pid, at, _)) = v.press.take() else { return };
+                if v.menu_open() || pid.0 != format!("setting:{id}") || at.elapsed() >= LONG_PRESS {
+                    return;
+                }
+                v.launch_setting(&id);
+                cx.notify();
             }))
     }
 
@@ -1082,7 +1161,15 @@ impl Render for LauncherView {
                         .py_1()
                         .flex()
                         .flex_col()
-                        .children(hits.iter().rev().map(|h| self.row(h, cx)).collect::<Vec<_>>()),
+                        .children(
+                            hits.iter()
+                                .rev()
+                                .map(|h| match h {
+                                    AnyHit::App(h) => self.row(h, cx).into_any_element(),
+                                    AnyHit::Setting(h) => self.setting_row(h, cx).into_any_element(),
+                                })
+                                .collect::<Vec<_>>(),
+                        ),
                 )
             });
 
@@ -1188,4 +1275,37 @@ impl Render for LauncherView {
             )
             .children(menu_els)
     }
+}
+
+/// Settings gear: a ring with eight teeth, stroked like `popup::glyph`.
+fn gear_glyph(color: gpui::Rgba) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let s = b.size.width.min(b.size.height) / 24.0;
+            let o = b.origin;
+            let p = |x: f32, y: f32| gpui::point(o.x + s * x, o.y + s * y);
+            let mut ring = gpui::PathBuilder::stroke(s * 2.0);
+            ring.move_to(p(12., 6.5));
+            ring.arc_to(p(5.5, 5.5) - o, px(0.), false, true, p(12., 17.5));
+            ring.arc_to(p(5.5, 5.5) - o, px(0.), false, true, p(12., 6.5));
+            let mut hub = gpui::PathBuilder::stroke(s * 2.0);
+            hub.move_to(p(12., 10.));
+            hub.arc_to(p(2., 2.) - o, px(0.), false, true, p(12., 14.));
+            hub.arc_to(p(2., 2.) - o, px(0.), false, true, p(12., 10.));
+            let mut teeth = gpui::PathBuilder::stroke(s * 2.6);
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = (a.cos(), a.sin());
+                teeth.move_to(p(12. + 5.5 * dx, 12. + 5.5 * dy));
+                teeth.line_to(p(12. + 8.5 * dx, 12. + 8.5 * dy));
+            }
+            for pb in [ring, hub, teeth] {
+                if let Ok(path) = pb.build() {
+                    window.paint_path(path, color);
+                }
+            }
+        },
+    )
+    .size(px(popup::GLYPH))
 }

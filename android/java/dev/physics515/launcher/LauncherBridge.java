@@ -526,6 +526,41 @@ public final class LauncherBridge {
         }
     }
 
+    /**
+     * Open a Settings screen. extras: "k=v" pairs joined by U+001F ("" for none).
+     * Returns 0 started, 1 not found, 2 not allowed (SecurityException), 3 other error.
+     */
+    public static int launchSetting(String action, String component, String data, String extras) {
+        try {
+            Intent i = new Intent();
+            if (!action.isEmpty()) i.setAction(action);
+            if (!component.isEmpty()) {
+                ComponentName cn = ComponentName.unflattenFromString(component);
+                if (cn == null) return 1;
+                i.setComponent(cn);
+            }
+            if (!data.isEmpty()) i.setData(Uri.parse(data));
+            if (!extras.isEmpty()) {
+                for (String kv : extras.split("\u001f")) {
+                    int eq = kv.indexOf('=');
+                    if (eq > 0) i.putExtra(kv.substring(0, eq), kv.substring(eq + 1));
+                }
+            }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            return 0;
+        } catch (ActivityNotFoundException e) {
+            Log.w(TAG, "launchSetting " + action + " " + component + ": " + e);
+            return 1;
+        } catch (SecurityException e) {
+            Log.w(TAG, "launchSetting " + action + " " + component + ": " + e);
+            return 2;
+        } catch (Exception e) {
+            Log.w(TAG, "launchSetting " + action + " " + component + ": " + e);
+            return 3;
+        }
+    }
+
     public static void appInfo(long serial, String pkg, String cls) {
         try {
             UserHandle u = user(serial);

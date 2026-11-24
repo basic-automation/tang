@@ -77,6 +77,75 @@ pub fn launch(app: &RawApp, bounds: [i32; 4]) -> bool {
     }
 }
 
+/// Why a Settings intent didn't start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingError {
+    NotFound,
+    NotAllowed,
+    Other,
+}
+
+/// Start one Settings intent (`FLAG_ACTIVITY_NEW_TASK`); no fallback here.
+pub fn launch_setting_intent(action: &str, component: &str, data: &str, extras: &[(&str, &str)]) -> std::result::Result<(), SettingError> {
+    let joined: Vec<String> = extras.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let joined = joined.join("\u{1f}");
+    let r = call_bridge("launchSetting", |env, cls| {
+        let a = env.new_string(action).map_err(|e| e.to_string())?;
+        let c = env.new_string(component).map_err(|e| e.to_string())?;
+        let d = env.new_string(data).map_err(|e| e.to_string())?;
+        let x = env.new_string(&joined).map_err(|e| e.to_string())?;
+        env.call_static_method(
+            cls,
+            jni::jni_str!("launchSetting"),
+            jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"),
+            &[JValue::Object(&a), JValue::Object(&c), JValue::Object(&d), JValue::Object(&x)],
+        )
+        .and_then(|v| v.i())
+        .map_err(|e| e.to_string())
+    });
+    match r {
+        Ok(0) => Ok(()),
+        Ok(1) => Err(SettingError::NotFound),
+        Ok(2) => Err(SettingError::NotAllowed),
+        Ok(_) => Err(SettingError::Other),
+        Err(e) => {
+            log::error!("launchSetting {action}: {e}");
+            Err(SettingError::Other)
+        }
+    }
+}
+
+/// Open catalog entry `id`, walking its fallback chain (up to
+/// [`launcher_core::settings::MAX_FALLBACKS`] hops). Returns the id that opened.
+pub fn launch_setting(id: &str) -> Option<String> {
+    let cat = launcher_core::settings_catalog();
+    for e in cat.chain(id) {
+        if e.action.is_none() && e.component.is_none() {
+            log::info!("setting {}: no intent, trying fallback", e.id);
+            continue;
+        }
+        let extras: Vec<(&str, &str)> = e.extras.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        match launch_setting_intent(
+            e.action.as_deref().unwrap_or(""),
+            e.component.as_deref().unwrap_or(""),
+            e.data.as_deref().unwrap_or(""),
+            &extras,
+        ) {
+            Ok(()) => {
+                if e.id == id {
+                    log::info!("setting {id}: opened");
+                } else {
+                    log::info!("setting {id}: opened fallback {}", e.id);
+                }
+                return Some(e.id.clone());
+            }
+            Err(err) => log::warn!("setting {}: {err:?}", e.id),
+        }
+    }
+    log::warn!("setting {id}: nothing in the fallback chain opened");
+    None
+}
+
 fn app_call(name: &'static str, app: &RawApp) {
     let r = call_bridge(name, |env, cls| {
         let p = env.new_string(&app.pkg).map_err(|e| e.to_string())?;

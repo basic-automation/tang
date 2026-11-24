@@ -1,0 +1,261 @@
+//! System-settings search: a bundled catalog of Settings screens, matched
+//! with the same rules as apps (see [`crate::search`]) and merged with app
+//! results by score.
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+use crate::{search, App, Hit, SearchConfig, Source, Usage};
+
+const CATALOG: &str = include_str!("../data/settings_catalog.toml");
+
+/// One Settings screen the launcher can open.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingEntry {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    #[serde(default)]
+    pub grapheneos: bool,
+    pub action: Option<String>,
+    /// `pkg/.Cls` or `pkg/full.Cls` (ComponentName flattened form).
+    pub component: Option<String>,
+    pub data: Option<String>,
+    #[serde(default)]
+    pub extras: BTreeMap<String, String>,
+    /// Entry id to open when this one can't be started.
+    pub fallback: Option<String>,
+    /// Research note; `parent-only: …` means this opens a parent screen.
+    #[serde(default)]
+    pub verified: String,
+}
+
+impl SettingEntry {
+    /// Opens a parent screen rather than the setting itself.
+    pub fn parent_only(&self) -> bool {
+        self.verified.starts_with("parent-only")
+    }
+}
+
+#[derive(Deserialize)]
+struct CatalogFile {
+    setting: Vec<SettingEntry>,
+}
+
+/// Parsed catalog plus its search index (one [`App`] per entry, same order).
+pub struct Catalog {
+    pub entries: Vec<SettingEntry>,
+    index: Vec<App>,
+}
+
+impl Catalog {
+    pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        let entries = toml::from_str::<CatalogFile>(text)?.setting;
+        let index = entries
+            .iter()
+            .map(|e| {
+                let mut a = App::new(format!("setting/{}", e.id).as_str(), e.title.clone());
+                a.keywords.clear(); // no package tokens
+                a.add(Source::Tag, e.keywords.iter().map(String::as_str));
+                if e.grapheneos {
+                    a.add(Source::Tag, ["grapheneos"]);
+                }
+                a
+            })
+            .collect();
+        Ok(Self { entries, index })
+    }
+
+    pub fn get(&self, id: &str) -> Option<&SettingEntry> {
+        self.entries.iter().find(|e| e.id == id)
+    }
+
+    /// `id`, then its fallbacks: at most `1 + MAX_FALLBACKS` entries, no repeats.
+    pub fn chain(&self, id: &str) -> Vec<&SettingEntry> {
+        let mut out: Vec<&SettingEntry> = Vec::new();
+        let mut next = Some(id);
+        while let Some(id) = next {
+            let Some(e) = self.get(id) else { break };
+            if out.iter().any(|o| o.id == e.id) || out.len() > MAX_FALLBACKS {
+                break;
+            }
+            out.push(e);
+            next = e.fallback.as_deref();
+        }
+        out
+    }
+
+    /// Short name of the screen a parent-only entry actually opens
+    /// ("Safety Center"), for a dim breadcrumb. `None` for direct entries.
+    pub fn parent_label(&self, e: &SettingEntry) -> Option<String> {
+        if !e.parent_only() {
+            return None;
+        }
+        let same = |o: &&SettingEntry| !o.parent_only() && o.action == e.action && (e.component.is_none() || o.component == e.component);
+        let p = self.entries.iter().find(same).or_else(|| e.fallback.as_deref().and_then(|f| self.get(f)))?;
+        // "Security & privacy (Safety Center)" → "Safety Center".
+        let t = &p.title;
+        Some(match (t.find('('), t.rfind(')')) {
+            (Some(a), Some(b)) if a < b => t[a + 1..b].to_string(),
+            _ => t.clone(),
+        })
+    }
+
+    /// Rank entries for `query` (non-empty only); scores already scaled by
+    /// `cfg.settings_weight`.
+    pub fn search(&self, query: &str, cfg: &SearchConfig) -> Vec<SettingHit> {
+        if !cfg.settings || cfg.settings_weight <= 0.0 || query.trim().is_empty() {
+            return vec![];
+        }
+        let mut c = cfg.clone();
+        c.hidden.clear();
+        c.generic_fraction = 1.0;
+        // Respect the user's Tag weight / min_chars; defaults only when unset.
+        c.weights.entry(Source::Tag).or_insert_with(|| Source::Tag.default_weight());
+        c.min_chars.entry(Source::Tag).or_insert_with(|| Source::Tag.default_min_chars());
+        search(&self.index, query, &Usage::default(), 0, &c)
+            .into_iter()
+            .map(|h| SettingHit { index: h.index, score: h.score * cfg.settings_weight, indices: h.indices })
+            .collect()
+    }
+}
+
+/// Max fallback hops after the first entry.
+pub const MAX_FALLBACKS: usize = 3;
+
+/// The bundled catalog, parsed once.
+pub fn catalog() -> &'static Catalog {
+    static C: OnceLock<Catalog> = OnceLock::new();
+    C.get_or_init(|| Catalog::parse(CATALOG).expect("bundled settings catalog parses"))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingHit {
+    /// Index into [`Catalog::entries`].
+    pub index: usize,
+    pub score: f64,
+    /// Matched char positions in the title.
+    pub indices: Vec<u32>,
+}
+
+/// One row of unified results.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnyHit {
+    App(Hit),
+    Setting(SettingHit),
+}
+
+impl AnyHit {
+    pub fn score(&self) -> f64 {
+        match self {
+            AnyHit::App(h) => h.score,
+            AnyHit::Setting(h) => h.score,
+        }
+    }
+}
+
+/// Apps and settings for `query`, best first. Ties go to apps.
+pub fn search_all(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchConfig) -> Vec<AnyHit> {
+    let mut out: Vec<AnyHit> = search(apps, query, usage, now, cfg).into_iter().map(AnyHit::App).collect();
+    let settings = catalog().search(query, cfg);
+    if settings.is_empty() {
+        return out;
+    }
+    out.extend(settings.into_iter().map(AnyHit::Setting));
+    // Stable: app order (and its tie-breaks) is preserved; apps come first in ties.
+    out.sort_by(|a, b| b.score().total_cmp(&a.score()));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn titles(hits: &[AnyHit], apps: &[App]) -> Vec<String> {
+        hits.iter()
+            .map(|h| match h {
+                AnyHit::App(h) => format!("app:{}", apps[h.index].label),
+                AnyHit::Setting(h) => format!("set:{}", catalog().entries[h.index].id),
+            })
+            .collect()
+    }
+
+    fn top_setting(q: &str) -> String {
+        let c = catalog();
+        c.search(q, &SearchConfig::default()).first().map(|h| c.entries[h.index].id.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn catalog_parses_unique_ids_and_valid_fallbacks() {
+        let c = catalog();
+        assert_eq!(c.entries.len(), 100);
+        let mut ids: Vec<&str> = c.entries.iter().map(|e| e.id.as_str()).collect();
+        ids.sort();
+        let n = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "duplicate ids");
+        for e in &c.entries {
+            if let Some(f) = &e.fallback {
+                assert!(c.get(f).is_some(), "{}: fallback {f} missing", e.id);
+                assert_ne!(f, &e.id);
+            }
+            assert!(e.action.is_some() || e.component.is_some() || e.fallback.is_some(), "{} can't open anything", e.id);
+        }
+    }
+
+    #[test]
+    fn fallback_chain_is_bounded() {
+        let ch: Vec<&str> = catalog().chain("auto_reboot").iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ch, ["auto_reboot", "exploit_protection", "safety_center"]);
+        assert!(catalog().chain("nope").is_empty());
+    }
+
+    #[test]
+    fn finds_grapheneos_entries() {
+        assert_eq!(top_setting("usb"), "usb_port");
+        assert_eq!(top_setting("auto reboot"), "auto_reboot");
+        assert_eq!(top_setting("exploit"), "exploit_protection");
+        assert_eq!(top_setting("duress"), "duress");
+        assert_eq!(top_setting("wifi"), "wifi");
+        assert_eq!(top_setting("bluetooth"), "bluetooth");
+        assert_eq!(top_setting("dark"), "dark_theme");
+        let gos = catalog().search("grapheneos", &SearchConfig::default());
+        assert!(gos.len() >= 10, "{}", gos.len());
+    }
+
+    #[test]
+    fn t9_finds_settings() {
+        // "wifi" = 9434
+        assert_eq!(top_setting("9434"), "wifi");
+    }
+
+    #[test]
+    fn parent_breadcrumb() {
+        let c = catalog();
+        assert_eq!(c.parent_label(c.get("usb_port").unwrap()).as_deref(), Some("Safety Center"));
+        assert_eq!(c.parent_label(c.get("wifi").unwrap()), None);
+    }
+
+    #[test]
+    fn apps_win_over_settings() {
+        let apps = vec![App::new("com.android.settings/Main", "Settings"), App::new("x.cam/Main", "Camera")];
+        let got = titles(&search_all(&apps, "settings", &Usage::default(), 0, &SearchConfig::default()), &apps);
+        assert_eq!(got[0], "app:Settings", "{got:?}");
+        assert!(got.iter().skip(1).any(|t| t.starts_with("set:")), "{got:?}");
+    }
+
+    #[test]
+    fn settings_can_be_disabled() {
+        let apps = vec![App::new("x.cam/Main", "Camera")];
+        let mut c = SearchConfig::default();
+        c.settings = false;
+        assert!(search_all(&apps, "wifi", &Usage::default(), 0, &c).is_empty());
+        let mut c = SearchConfig::default();
+        c.settings_weight = 0.0;
+        assert!(search_all(&apps, "wifi", &Usage::default(), 0, &c).is_empty());
+    }
+}

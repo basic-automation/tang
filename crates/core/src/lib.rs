@@ -5,9 +5,11 @@ pub mod app;
 pub mod config;
 pub mod menu;
 pub mod search;
+pub mod settings;
 pub mod usage;
 
 pub use app::{package_tokens, App, AppId, Keyword, Role, Source};
 pub use config::{unique_tmp as config_tmp, Config, DisplayGamut, KeyboardMode, PaletteConfig, PaletteMode, PaletteVibrance, SearchConfig, State, Workspace, FALLBACK_THEME, WALLPAPER_THEME};
 pub use search::{is_t9_query, search, t9_digit, Hit};
+pub use settings::{catalog as settings_catalog, search_all, AnyHit, SettingEntry, SettingHit};
 pub use usage::Usage;
