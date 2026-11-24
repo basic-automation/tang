@@ -132,7 +132,7 @@ fn adjustments_only_move_l_keep_chroma_when_gamut_allows() {
     let g = generate_report(&m, Mode::Light);
     assert!(!g.adjustments.is_empty());
     for a in &g.adjustments {
-        let cap = edge(a.to.l, a.to.h);
+        let cap = edge(a.to.l, a.to.h, Gamut::Srgb);
         assert!((a.to.c - a.from.c.min(cap)).abs() < 1e-9, "{a:?}");
         assert!(a.to.l < a.from.l, "light mode darkens: {a:?}");
     }
@@ -141,7 +141,7 @@ fn adjustments_only_move_l_keep_chroma_when_gamut_allows() {
 
 #[test]
 fn named_colors_pushed_toward_gamut_edge() {
-    let full = Options { vibrance: Vibrance::Fixed(1.0), hue_shift: 0.0 };
+    let full = Options { vibrance: Vibrance::Fixed(1.0), hue_shift: 0.0, ..Options::default() };
     let p = generate_with(&synthetic(250.0, 0.2), Mode::Dark, &full, None);
     for c in [p.bright_red, p.bright_green, p.bright_blue] {
         let edge = max_chroma(c.l, c.h, Gamut::Srgb);
@@ -259,7 +259,7 @@ fn auto_vibrance_mapping() {
 fn fixed_vibrance_extremes() {
     let m = synthetic(250.0, 0.12);
     for mode in [Mode::Dark, Mode::Light] {
-        let full = generate_report_with(&m, mode, &Options { vibrance: Vibrance::Fixed(1.0), hue_shift: 0.0 }, None);
+        let full = generate_report_with(&m, mode, &Options { vibrance: Vibrance::Fixed(1.0), hue_shift: 0.0, ..Options::default() }, None);
         assert_eq!(full.vibrance, 1.0);
         // Fixed(1.0): every bright named colour is at the gamut edge (AA moves
         // only L, keeping C unless the gamut shrinks).
@@ -267,7 +267,7 @@ fn fixed_vibrance_extremes() {
             assert!(c.c > 0.95 * max_chroma(c.l, c.h, Gamut::Srgb), "{mode:?} {c:?}");
         }
         check_aa(&full.palette, "fixed 1.0");
-        let zero = generate_with(&m, mode, &Options { vibrance: Vibrance::Fixed(0.0), hue_shift: 0.0 }, None);
+        let zero = generate_with(&m, mode, &Options { vibrance: Vibrance::Fixed(0.0), hue_shift: 0.0, ..Options::default() }, None);
         for (n, h) in NAMED {
             let c = zero.colors().into_iter().find(|(x, _)| *x == n).unwrap().1;
             assert!(c.c < 0.005, "{mode:?} {n} {c:?}");
@@ -281,7 +281,7 @@ fn fixed_vibrance_extremes() {
 fn hue_shift_moves_toward_seed_bounded() {
     let m = synthetic(250.0, 0.12);
     let seed = Oklch::new(0.6, 0.15, 250.0).to_rgb().0;
-    let p = generate_with(&m, Mode::Dark, &Options { vibrance: Vibrance::Auto, hue_shift: 8.0 }, Some(seed));
+    let p = generate_with(&m, Mode::Dark, &Options { vibrance: Vibrance::Auto, hue_shift: 8.0, ..Options::default() }, Some(seed));
     let seed_h = Rgb(seed).to_oklch().h;
     for (n, h) in NAMED {
         let c = p.colors().into_iter().find(|(x, _)| *x == n).unwrap().1;
@@ -290,9 +290,9 @@ fn hue_shift_moves_toward_seed_bounded() {
         assert!(hue_dist(c.h, seed_h) <= hue_dist(h, seed_h) + 1e-9, "{n} moved away from seed");
     }
     // Huge requests are clamped; a grey seed shifts nothing.
-    let p = generate_with(&m, Mode::Dark, &Options { vibrance: Vibrance::Auto, hue_shift: 90.0 }, Some(seed));
+    let p = generate_with(&m, Mode::Dark, &Options { vibrance: Vibrance::Auto, hue_shift: 90.0, ..Options::default() }, Some(seed));
     assert!(hue_dist(p.red.h, hue::RED) <= MAX_HUE_SHIFT + 1e-9);
-    let p = generate_with(&m, Mode::Dark, &Options { vibrance: Vibrance::Auto, hue_shift: 15.0 }, Some(0x808080));
+    let p = generate_with(&m, Mode::Dark, &Options { vibrance: Vibrance::Auto, hue_shift: 15.0, ..Options::default() }, Some(0x808080));
     assert!(hue_dist(p.red.h, hue::RED) < 1e-9);
     check_aa(&p, "hue shift");
 }
@@ -302,7 +302,7 @@ fn options_deserialize() {
     let o: Options = toml::from_str("").unwrap();
     assert_eq!(o, Options::default());
     let o: Options = toml::from_str("vibrance = \"auto\"\nhue_shift = 8").unwrap();
-    assert_eq!(o, Options { vibrance: Vibrance::Auto, hue_shift: 8.0 });
+    assert_eq!(o, Options { vibrance: Vibrance::Auto, hue_shift: 8.0, ..Options::default() });
     let o: Options = toml::from_str("vibrance = 0.7").unwrap();
     assert_eq!(o.vibrance, Vibrance::Fixed(0.7));
     assert!(toml::from_str::<Options>("vibrance = 1.5").is_err());
@@ -311,6 +311,44 @@ fn options_deserialize() {
     }
     assert!(toml::from_str::<Options>("vibrance = \"loud\"").is_err());
     assert!(toml::from_str::<Options>("vibrancy = 1").is_err());
+    assert_eq!(toml::from_str::<Options>("gamut = \"p3\"").unwrap().gamut, Gamut::DisplayP3);
+    assert_eq!(toml::from_str::<Options>("gamut = \"Display-P3\"").unwrap().gamut, Gamut::DisplayP3);
+    assert_eq!(toml::from_str::<Options>("gamut = \"srgb\"").unwrap().gamut, Gamut::Srgb);
+    assert!(toml::from_str::<Options>("gamut = \"rec2020\"").is_err());
+}
+
+#[test]
+fn p3_palette_is_wider_and_aa_on_p3_bytes() {
+    for (h, c) in [(145.0, 0.2), (27.0, 0.15), (260.0, 0.1)] {
+        let m = synthetic(h, c);
+        for mode in [Mode::Dark, Mode::Light] {
+            let o = |gamut| Options { vibrance: Vibrance::Fixed(1.0), gamut, ..Options::default() };
+            let s = generate_report_with(&m, mode, &o(Gamut::Srgb), None).palette;
+            let p = generate_report_with(&m, mode, &o(Gamut::DisplayP3), None).palette;
+            // P3 green/red edges are well beyond sRGB's.
+            assert!(p.green.c > s.green.c + 0.02, "{mode:?} green {} vs {}", p.green.c, s.green.c);
+            assert!(p.red.c > s.red.c, "{mode:?} red {} vs {}", p.red.c, s.red.c);
+            assert!(!p.green.in_gamut(Gamut::Srgb) && p.green.in_gamut(Gamut::DisplayP3));
+            let tb = [p.background, p.lighter_background];
+            for f in [p.foreground, p.bright_foreground, p.light_foreground, p.dark_foreground, p.accent, p.yellow] {
+                assert!(min_ratio(f, &tb, Gamut::DisplayP3) >= TEXT_MIN, "{mode:?} {f}");
+            }
+            for (n, f) in [p.red, p.orange, p.green, p.cyan, p.blue, p.magenta, p.brown, p.bright_red, p.bright_green].into_iter().enumerate() {
+                assert!(f.contrast_in(p.background, Gamut::DisplayP3) >= GRAPHIC_MIN, "{mode:?} #{n} {f}");
+            }
+        }
+    }
+}
+
+#[test]
+fn auto_grey_dominant_caps_vibrance() {
+    // Grey dominant colour with a vivid red detail: lifted, but capped.
+    let m = synthetic(27.0, 0.15);
+    let seeds = WallpaperSeeds { primary: Some(0x808080), secondary: Some(0xff0000), tertiary: None };
+    let g = generate_report_seeds(&m, Mode::Dark, &Options::default(), &seeds);
+    assert!(g.vibrance > AUTO_MIN && g.vibrance <= AUTO_GREY_MAX, "{}", g.vibrance);
+    let only = generate_report_seeds(&m, Mode::Dark, &Options::default(), &WallpaperSeeds { primary: Some(0x808080), ..Default::default() });
+    assert!((only.vibrance - AUTO_MIN).abs() < 1e-12);
 }
 
 #[cfg(feature = "desktop")]
@@ -345,7 +383,7 @@ mod vibrance_seeds {
                 let m = desktop::from_seed(seed);
                 for vib in [Vibrance::Auto, Vibrance::Fixed(0.0), Vibrance::Fixed(0.5), Vibrance::Fixed(1.0)] {
                     for mode in [Mode::Dark, Mode::Light] {
-                        let p = generate_with(&m, mode, &Options { vibrance: vib, hue_shift: 0.0 }, Some(seed));
+                        let p = generate_with(&m, mode, &Options { vibrance: vib, hue_shift: 0.0, ..Options::default() }, Some(seed));
                         let ctx = format!("seed {seed:06x} {vib:?} {mode:?}");
                         check_aa(&p, &ctx);
                         check_hues(&p, &ctx);

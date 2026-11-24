@@ -5,14 +5,15 @@
 //!   selection from `accent1`.
 //! * Named colours keep their identity: hue is fixed to a canonical OKLCH
 //!   hue (red stays red), lightness is borrowed from `accent1`, and chroma
-//!   is `vibrance x` the sRGB gamut edge at that L/H (see [`Vibrance`]).
+//!   is `vibrance x` the [`Options::gamut`] edge at that L/H (see [`Vibrance`]).
 //! * The accent keeps the seed hue; its chroma is at least `vibrance x` the
 //!   gamut edge, so a vivid seed gives a vivid accent rather than Monet's
 //!   capped TonalSpot pastel.
 //! * WCAG 2.1 AA is then enforced by moving only L (H fixed, C kept as far
 //!   as the gamut allows); every move is reported in [`Adjustment`]s.
 //!
-//! Contrast rules (checked on the rendered 8-bit sRGB):
+//! Contrast rules (checked on the rendered 8-bit bytes of [`Options::gamut`]:
+//! sRGB by default, Display-P3 when the app renders P3):
 //! * `foreground`, `bright_foreground`, `light_foreground` vs `background`
 //!   and `lighter_background`: >= 4.5:1.
 //! * `accent` and all named colours vs `background`: >= 3:1.
@@ -162,21 +163,46 @@ impl<'de> serde::Deserialize<'de> for Vibrance {
     }
 }
 
-/// Seed chroma below which `Auto` gives the minimum vibrance.
-pub const AUTO_CHROMA_LO: f64 = 0.02;
-/// Seed chroma at and above which `Auto` gives full vibrance.
-pub const AUTO_CHROMA_HI: f64 = 0.20;
+/// Seed chroma below which `Auto` gives the minimum vibrance (greys and
+/// near-greys such as a charcoal-blue photo, C ~0.01).
+pub const AUTO_CHROMA_LO: f64 = 0.03;
+/// Seed chroma at and above which `Auto` gives full vibrance. Typical
+/// saturated primaries sit at 0.13..0.25 (dark saturated greens/blues are
+/// the low end: OKLCH chroma shrinks with L), so they get full vibrance.
+pub const AUTO_CHROMA_HI: f64 = 0.13;
 /// `Auto` vibrance for a grey seed.
 pub const AUTO_MIN: f64 = 0.35;
+/// Weight of the most chromatic secondary/tertiary wallpaper colour in the
+/// effective `Auto` chroma, so a vivid detail on a muted dominant colour
+/// still counts, but less than the dominant colour itself.
+pub const AUTO_DETAIL_WEIGHT: f64 = 0.6;
+/// `Auto` ceiling when the dominant (primary) wallpaper colour is grey
+/// (C < [`AUTO_CHROMA_LO`]): no neon named colours on a grey UI, however
+/// vivid a small detail is.
+pub const AUTO_GREY_MAX: f64 = 0.6;
 /// Upper bound for [`Options::hue_shift`], so red stays red.
 pub const MAX_HUE_SHIFT: f64 = 20.0;
 
 /// Seed OKLCH chroma [`AUTO_CHROMA_LO`]..[`AUTO_CHROMA_HI`] mapped linearly
-/// to vibrance [`AUTO_MIN`]..1.0 (clamped). E.g. #ccd1e8 (C~0.04) -> ~0.42,
-/// #ff8800 (C~0.18) -> ~0.93.
+/// to vibrance [`AUTO_MIN`]..1.0 (clamped), monotonic non-decreasing.
+/// Mapping (rounded): C <= 0.03 grey -> 0.35; C 0.05..0.08 pastel ->
+/// 0.48..0.68; C 0.10 muted -> 0.80; C >= 0.13 saturated -> 1.0.
+/// E.g. #ccd1e8 (C~0.04) -> 0.42, #1c6412 (C~0.13) -> 1.0,
+/// #ff8800 (C~0.18) -> 1.0.
+///
+/// [`generate_report_seeds`] feeds it [`auto_chroma`] of all known
+/// wallpaper colours and caps it at [`AUTO_GREY_MAX`] when the dominant
+/// colour is grey.
 pub fn auto_vibrance(seed_c: f64) -> f64 {
     let t = ((seed_c - AUTO_CHROMA_LO) / (AUTO_CHROMA_HI - AUTO_CHROMA_LO)).clamp(0.0, 1.0);
     AUTO_MIN + (1.0 - AUTO_MIN) * t
+}
+
+/// Effective seed chroma for `Auto`: the dominant colour's chroma, or
+/// [`AUTO_DETAIL_WEIGHT`] x the most chromatic other wallpaper colour,
+/// whichever is larger.
+pub fn auto_chroma(primary_c: f64, others_c: &[f64]) -> f64 {
+    others_c.iter().fold(primary_c, |a, &c| a.max(AUTO_DETAIL_WEIGHT * c))
 }
 
 /// Generation options; the `[palette]` table of config.toml.
@@ -189,6 +215,26 @@ pub struct Options {
     /// Ignored for an achromatic seed.
     #[serde(deserialize_with = "de_hue_shift")]
     pub hue_shift: f64,
+    /// Output gamut the palette is generated for: chroma edges (named
+    /// colours, accent, tints) and every AA check use it. Pass
+    /// `Gamut::DisplayP3` when the window renders P3 (`display_gamut`
+    /// resolved to p3); AA is then checked on the P3-encoded bytes.
+    /// TOML: `gamut = "srgb" | "p3"` (also `"display-p3"`).
+    #[serde(deserialize_with = "de_gamut")]
+    pub gamut: Gamut,
+}
+
+/// Parse `srgb` / `p3` / `display-p3` (case-insensitive).
+pub fn parse_gamut(s: &str) -> Result<Gamut, String> {
+    match s.to_ascii_lowercase().as_str() {
+        "srgb" => Ok(Gamut::Srgb),
+        "p3" | "display-p3" | "displayp3" => Ok(Gamut::DisplayP3),
+        _ => Err(format!("gamut must be \"srgb\" or \"p3\", got {s:?}")),
+    }
+}
+
+fn de_gamut<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Gamut, D::Error> {
+    parse_gamut(&<String as serde::Deserialize>::deserialize(d)?).map_err(serde::de::Error::custom)
 }
 
 fn de_hue_shift<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
@@ -202,7 +248,7 @@ fn de_hue_shift<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error>
 
 impl Default for Options {
     fn default() -> Self {
-        Options { vibrance: Vibrance::Auto, hue_shift: 0.0 }
+        Options { vibrance: Vibrance::Auto, hue_shift: 0.0, gamut: Gamut::Srgb }
     }
 }
 
@@ -221,8 +267,6 @@ pub mod hue {
     pub const MAGENTA: f64 = 330.0;
     pub const BROWN: f64 = 55.0;
 }
-
-const GAMUT: Gamut = Gamut::Srgb;
 
 /// The palette only.
 pub fn generate(m: &MonetPalettes, mode: Mode) -> Palette {
@@ -248,8 +292,8 @@ pub fn to_toml(p: &Palette) -> String {
 /// (6-decimal) values stay in gamut and reload to the same 8-bit sRGB.
 const EDGE: f64 = 0.9999;
 
-fn edge(l: f64, h: f64) -> f64 {
-    max_chroma(l, h, GAMUT) * EDGE
+fn edge(l: f64, h: f64, g: Gamut) -> f64 {
+    max_chroma(l, h, g) * EDGE
 }
 
 fn with_l(c: Oklch, l: f64) -> Oklch {
@@ -291,6 +335,8 @@ pub struct WallpaperSeeds {
 
 pub fn generate_report_seeds(m: &MonetPalettes, mode: Mode, opts: &Options, seeds: &WallpaperSeeds) -> Generated {
     let dark = mode == Mode::Dark;
+    let g = opts.gamut;
+    let edge = |l: f64, h: f64| edge(l, h, g);
     let (n1, n2, a1) = (&m.neutral1, &m.neutral2, &m.accent1);
     let ok = |s: Option<u32>| s.map(|s| launcher_theme::Rgb(s & 0x00ff_ffff).to_oklch());
     let seed = ok(seeds.primary).unwrap_or_else(|| a1.tone(500));
@@ -305,7 +351,14 @@ pub fn generate_report_seeds(m: &MonetPalettes, mode: Mode, opts: &Options, seed
         .flatten()
         .filter(|c| c.c >= ACHROMATIC)
         .max_by(|a, b| a.c.total_cmp(&b.c));
-    let v = opts.vibrance.resolve(seed.c);
+    let v = match opts.vibrance {
+        Vibrance::Auto => {
+            let others: Vec<f64> = [ok(seeds.secondary), ok(seeds.tertiary)].into_iter().flatten().map(|c| c.c).collect();
+            let v = auto_vibrance(auto_chroma(seed.c, &others));
+            if seed.c < AUTO_CHROMA_LO { v.min(AUTO_GREY_MAX) } else { v }
+        }
+        fixed => fixed.resolve(seed.c),
+    };
     let hue_shift = if opts.hue_shift.is_finite() { opts.hue_shift.clamp(0.0, MAX_HUE_SHIFT) } else { 0.0 };
     // Shift a canonical hue toward the seed hue by at most `hue_shift` degrees.
     let harmonize = |h: f64| {
@@ -330,7 +383,7 @@ pub fn generate_report_seeds(m: &MonetPalettes, mode: Mode, opts: &Options, seed
         dark_foreground = n2.tone(400);
         muted = n2.tone(700);
         selection = retarget(a1.tone(700), accent_src);
-        accent = vivid_accent(retarget(a1.tone(200), accent_src), v, 0.62, 0.90);
+        accent = vivid_accent(retarget(a1.tone(200), accent_src), v, 0.62, 0.90, g);
     } else {
         background = n1.tone(10);
         dark_background = n1.tone(50);
@@ -342,7 +395,7 @@ pub fn generate_report_seeds(m: &MonetPalettes, mode: Mode, opts: &Options, seed
         dark_foreground = n2.tone(500);
         muted = n2.tone(300);
         selection = retarget(a1.tone(100), accent_src);
-        accent = vivid_accent(retarget(a1.tone(600), accent_src), v, 0.35, 0.55);
+        accent = vivid_accent(retarget(a1.tone(600), accent_src), v, 0.35, 0.55, g);
     }
     // Tint every neutral (backgrounds, surfaces, text) toward the wallpaper's
     // hue so the whole UI reads as derived from it, not just the accent.
@@ -425,7 +478,7 @@ pub fn generate_report_seeds(m: &MonetPalettes, mode: Mode, opts: &Options, seed
     let bg = [p.background];
     macro_rules! enforce {
         ($bgs:expr, $min:expr; $($f:ident),*) => {$(
-            if let Some(a) = enforce(stringify!($f), p.$f, &$bgs, $min, dir) {
+            if let Some(a) = enforce(stringify!($f), p.$f, &$bgs, $min, dir, g) {
                 p.$f = a.to;
                 adjustments.push(a);
             }
@@ -453,13 +506,14 @@ fn retarget(tone: Oklch, src: Option<Oklch>) -> Oklch {
     }
 }
 
-fn vivid_accent(monet: Oklch, v: f64, lo: f64, hi: f64) -> Oklch {
+fn vivid_accent(monet: Oklch, v: f64, lo: f64, hi: f64, g: Gamut) -> Oklch {
+    let edge = |l: f64, h: f64| edge(l, h, g);
     if monet.c < ACHROMATIC {
         return Oklch { c: 0.0, h: 0.0, ..monet };
     }
     let h = monet.h;
     let cusp = (0..=100).map(|i| i as f64 / 100.0).fold((0.5, 0.0), |b, l| {
-        let c = max_chroma(l, h, GAMUT);
+        let c = max_chroma(l, h, g);
         if c > b.1 { (l, c) } else { b }
     }).0;
     let l = monet.l + (cusp.clamp(lo, hi) - monet.l) * v;
@@ -467,8 +521,9 @@ fn vivid_accent(monet: Oklch, v: f64, lo: f64, hi: f64) -> Oklch {
     Oklch::new(l, c, h)
 }
 
-fn min_ratio(c: Oklch, bgs: &[Oklch]) -> f64 {
-    bgs.iter().map(|b| c.contrast(*b)).fold(f64::INFINITY, f64::min)
+/// Lowest WCAG ratio of `c` against `bgs`, on the bytes `g` will show.
+pub fn min_ratio(c: Oklch, bgs: &[Oklch], g: Gamut) -> f64 {
+    bgs.iter().map(|b| c.contrast_in(*b, g)).fold(f64::INFINITY, f64::min)
 }
 
 /// Step only L (toward `dir` first, then the other way) until `c` reaches
@@ -478,13 +533,14 @@ fn min_ratio(c: Oklch, bgs: &[Oklch]) -> f64 {
 /// colour is re-quantized to another gamut's 8-bit grid (Display-P3 output).
 pub const AA_MARGIN: f64 = 0.05;
 
-fn enforce(field: &'static str, c: Oklch, bgs: &[Oklch], min: f64, dir: f64) -> Option<Adjustment> {
+fn enforce(field: &'static str, c: Oklch, bgs: &[Oklch], min: f64, dir: f64, g: Gamut) -> Option<Adjustment> {
+    let min_ratio = |c: Oklch, bgs: &[Oklch]| min_ratio(c, bgs, g);
     let before = min_ratio(c, bgs);
     let target = min + AA_MARGIN;
     if before >= target {
         return None;
     }
-    let adjust = |l: f64| Oklch::new(l, c.c.min(edge(l, c.h)), c.h);
+    let adjust = |l: f64| Oklch::new(l, c.c.min(edge(l, c.h, g)), c.h);
     let found = [dir, -dir].into_iter().find_map(|d| {
         (1..=500).map(|i| c.l + d * 0.002 * i as f64).take_while(|l| (0.0..=1.0).contains(l)).map(adjust).find(|x| min_ratio(*x, bgs) >= target)
     });

@@ -1,0 +1,286 @@
+//! Recording row (design `rec_row`, polish.py "Recording row"): a GrapheneOS
+//! call recording. States: Default, Playing (accent outline + hard shadow,
+//! the app adds the waveform and action pills below the head), Selecting
+//! (check box instead of the play button), Selected (checked, accent outline).
+//!
+//! The card and its 64 dp head are separate so the app can append the
+//! expanded player under the head.
+
+use gpui::{canvas, div, point, px, Div, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, Styled};
+use launcher_theme::{output_gamut, Theme};
+
+use crate::{c, hard_shadow};
+
+/// Sizes (power of two or a sum of two). Design values in brackets.
+pub mod rec_tokens {
+    /// Collapsed row / head height [64].
+    pub const ROW_H: f32 = 64.0;
+    /// Round play button [r 18].
+    pub const PLAY: f32 = 36.0;
+    /// Check box [20, radius 6].
+    pub const CHECK: f32 = 20.0;
+    pub const CHECK_RADIUS: f32 = 6.0;
+    pub const RADIUS: f32 = 16.0;
+    /// Outline: default [1.2], playing / selected [2].
+    pub const OUTLINE: f32 = 1.2;
+    pub const OUTLINE_ON: f32 = 2.0;
+    /// Hard shadow when playing [3].
+    pub const SHADOW: f32 = 3.0;
+    /// Left / right padding [14 / 14].
+    pub const PAD: f32 = 12.0;
+    pub const PAD_R: f32 = 16.0;
+    /// Direction arrow [~14 box].
+    pub const DIR: f32 = 12.0;
+    /// Text ramp: name H4, detail + size Details, duration P.
+    pub const NAME: f32 = 16.0;
+    pub const DETAIL: f32 = 10.0;
+    pub const DURATION: f32 = 12.0;
+}
+use rec_tokens::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecRowState {
+    Default,
+    Playing,
+    Selecting,
+    Selected,
+}
+
+impl RecRowState {
+    fn on(self) -> bool {
+        matches!(self, RecRowState::Playing | RecRowState::Selected)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecDir {
+    In,
+    Out,
+}
+
+/// What a row shows; strings are preformatted by the caller.
+#[derive(Debug, Clone)]
+pub struct RecRowData {
+    pub title: String,
+    /// A bare number (not in contacts): title in `accent` (render cr_list).
+    pub title_dim: bool,
+    pub dir: Option<RecDir>,
+    /// "number · time".
+    pub detail: String,
+    pub duration: String,
+    pub size: String,
+    /// Playing (not paused): the button shows a pause glyph.
+    pub sounding: bool,
+}
+
+fn muted(t: &Theme) -> Rgba {
+    c(t.palette.muted.to_rgb_in(output_gamut()))
+}
+
+/// The outlined card. Playing / Selected: accent outline 2; Playing also the
+/// accent hard shadow.
+pub fn rec_row_card(t: &Theme, st: RecRowState) -> Div {
+    let d = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS))
+        .bg(c(t.surface()))
+        .border(px(if st.on() { OUTLINE_ON } else { OUTLINE }))
+        .border_color(c(if st.on() { t.accent() } else { t.text() }));
+    if st == RecRowState::Playing {
+        d.shadow(hard_shadow(t.accent(), SHADOW, SHADOW))
+    } else {
+        d
+    }
+}
+
+/// The 64 dp head: play button or check box, name + direction + detail,
+/// duration + size right-aligned.
+pub fn rec_row_head(t: &Theme, st: RecRowState, d: &RecRowData) -> Div {
+    let lead = match st {
+        RecRowState::Selecting | RecRowState::Selected => {
+            let on = st == RecRowState::Selected;
+            let b = div()
+                .size(px(CHECK))
+                .flex_none()
+                .rounded(px(CHECK_RADIUS))
+                .border(px(1.5))
+                .border_color(c(t.text()))
+                .flex()
+                .items_center()
+                .justify_center();
+            if on {
+                b.bg(c(t.accent())).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0))
+            } else {
+                b
+            }
+        }
+        _ => {
+            let playing = st == RecRowState::Playing;
+            div()
+                .size(px(PLAY))
+                .flex_none()
+                .rounded(px(PLAY / 2.0))
+                .bg(if playing { c(t.accent()) } else { muted(t) })
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(rec_glyph(
+                    if d.sounding { RecGlyph::Pause } else { RecGlyph::Play },
+                    c(if playing { t.bg() } else { t.text() }),
+                    16.0,
+                ))
+        }
+    };
+    let detail = div()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .min_w_0()
+        .children(d.dir.map(|dir| rec_glyph(if dir == RecDir::In { RecGlyph::In } else { RecGlyph::Out }, c(t.text_dim()), DIR)))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(crate::rem(DETAIL))
+                .text_color(c(t.text_dim()))
+                .child(d.detail.clone()),
+        );
+    div()
+        .h(px(ROW_H))
+        .flex_none()
+        .pl(px(PAD))
+        .pr(px(PAD_R))
+        .flex()
+        .items_center()
+        .gap(px(PAD))
+        .child(lead)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(crate::rem(NAME))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(c(if d.title_dim { t.accent() } else { t.text() }))
+                        .child(d.title.clone()),
+                )
+                .child(detail),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(6.0))
+                .child(div().text_size(crate::rem(DURATION)).text_color(c(t.text())).child(d.duration.clone()))
+                .child(div().text_size(crate::rem(DETAIL)).text_color(c(t.text_dim())).child(d.size.clone())),
+        )
+}
+
+/// Stroked / filled glyphs for the recordings screen, in a 24-unit box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecGlyph {
+    Play,
+    Pause,
+    Check,
+    /// Incoming call (arrow down-left, design `g_dir` "in").
+    In,
+    /// Outgoing call (arrow up-right).
+    Out,
+    /// Back chevron.
+    Back,
+    Close,
+}
+
+pub fn rec_glyph(g: RecGlyph, color: Rgba, size: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let s = b.size.width.min(b.size.height) / 24.0;
+            let o = b.origin;
+            let p = |x: f32, y: f32| -> Point<Pixels> { point(o.x + s * x, o.y + s * y) };
+            let stroke = |w: f32| PathBuilder::stroke(s * w);
+            let mut paths: Vec<PathBuilder> = vec![];
+            match g {
+                RecGlyph::Play => {
+                    let mut f = PathBuilder::fill();
+                    f.move_to(p(8., 5.));
+                    f.line_to(p(19., 12.));
+                    f.line_to(p(8., 19.));
+                    f.close();
+                    paths.push(f);
+                }
+                RecGlyph::Pause => {
+                    for x in [7., 14.] {
+                        let mut f = PathBuilder::fill();
+                        f.move_to(p(x, 5.));
+                        f.line_to(p(x + 3.5, 5.));
+                        f.line_to(p(x + 3.5, 19.));
+                        f.line_to(p(x, 19.));
+                        f.close();
+                        paths.push(f);
+                    }
+                }
+                RecGlyph::Check => {
+                    let mut k = stroke(2.6);
+                    k.move_to(p(5., 12.5));
+                    k.line_to(p(10., 17.5));
+                    k.line_to(p(19., 7.));
+                    paths.push(k);
+                }
+                RecGlyph::In => {
+                    let mut a = stroke(2.8);
+                    a.move_to(p(20., 4.));
+                    a.line_to(p(5., 19.));
+                    a.move_to(p(5., 8.));
+                    a.line_to(p(5., 19.));
+                    a.line_to(p(16., 19.));
+                    paths.push(a);
+                }
+                RecGlyph::Out => {
+                    let mut a = stroke(2.8);
+                    a.move_to(p(5., 19.));
+                    a.line_to(p(20., 4.));
+                    a.move_to(p(9., 4.));
+                    a.line_to(p(20., 4.));
+                    a.line_to(p(20., 15.));
+                    paths.push(a);
+                }
+                RecGlyph::Back => {
+                    let mut a = stroke(2.2);
+                    a.move_to(p(15., 3.));
+                    a.line_to(p(6., 12.));
+                    a.line_to(p(15., 21.));
+                    paths.push(a);
+                }
+                RecGlyph::Close => {
+                    let mut a = stroke(2.2);
+                    a.move_to(p(6., 6.));
+                    a.line_to(p(18., 18.));
+                    a.move_to(p(18., 6.));
+                    a.line_to(p(6., 18.));
+                    paths.push(a);
+                }
+            }
+            for pb in paths {
+                if let Ok(path) = pb.build() {
+                    window.paint_path(path, color);
+                }
+            }
+        },
+    )
+    .size(px(size))
+    .flex_none()
+}

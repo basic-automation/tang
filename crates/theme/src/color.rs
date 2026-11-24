@@ -230,6 +230,15 @@ impl Oklch {
     pub fn contrast(self, other: Oklch) -> f64 {
         contrast_ratio(self.to_rgb(), other.to_rgb())
     }
+
+    /// WCAG 2.1 contrast ratio of the colours as `gamut` will show them:
+    /// both are gamut-mapped and quantized to 8-bit in `gamut` (the bytes
+    /// the surface receives), then luminance is taken with that gamut's
+    /// primaries. Equal to [`contrast`](Self::contrast) for `Gamut::Srgb`.
+    pub fn contrast_in(self, other: Oklch, gamut: Gamut) -> f64 {
+        let (x, y) = (luminance_in(self.to_rgb_in(gamut), gamut), luminance_in(other.to_rgb_in(gamut), gamut));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
 }
 
 /// Largest chroma at (`l`, `h`) that is still inside `gamut`, strictly (no
@@ -254,6 +263,19 @@ pub fn max_chroma(l: f64, h: f64, gamut: Gamut) -> f64 {
 pub fn relative_luminance(c: Rgb) -> f64 {
     let [r, g, b] = [c.r(), c.g(), c.b()].map(|v| decode(v as f64 / 255.0));
     0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// Relative luminance (CIE Y, D65) of 8-bit bytes encoded in `gamut`.
+/// For `Gamut::Srgb` this is exactly [`relative_luminance`]; for
+/// Display-P3 it uses P3's Y row (0.2290, 0.6917, 0.0793).
+fn luminance_in(c: Rgb, gamut: Gamut) -> f64 {
+    match gamut {
+        Gamut::Srgb => relative_luminance(c),
+        Gamut::DisplayP3 => {
+            let [r, g, b] = [c.r(), c.g(), c.b()].map(|v| decode(v as f64 / 255.0));
+            0.228_974_564_1 * r + 0.691_738_521_8 * g + 0.079_286_914_1 * b
+        }
+    }
 }
 
 /// WCAG 2.1 contrast ratio, 1..21.
@@ -362,5 +384,24 @@ pub fn srgb8_to_p3_in_place(px: &mut [u8], bgra: bool) {
         p[ri] = out[0];
         p[1] = out[1];
         p[bi] = out[2];
+    }
+}
+
+#[cfg(test)]
+mod contrast_in_tests {
+    use super::*;
+
+    #[test]
+    fn srgb_matches_contrast_and_p3_is_close() {
+        for (a, b) in [(0x101010, 0xf0f0f0), (0xe06c75, 0x1e1e2e), (0x40a02b, 0xeff1f5), (0x0000ff, 0xffffff)] {
+            let (a, b) = (Rgb(a).to_oklch(), Rgb(b).to_oklch());
+            assert!((a.contrast_in(b, Gamut::Srgb) - a.contrast(b)).abs() < 1e-12);
+            // Same colours, re-encoded for P3: only 8-bit quantization differs.
+            let p3 = a.contrast_in(b, Gamut::DisplayP3);
+            assert!((p3 - a.contrast(b)).abs() < 0.05 * a.contrast(b), "{p3} vs {}", a.contrast(b));
+        }
+        // Greys are identical in both (shared D65 white and transfer curve).
+        let (k, w) = (Oklch::new(0.0, 0.0, 0.0), Oklch::new(1.0, 0.0, 0.0));
+        assert!((k.contrast_in(w, Gamut::DisplayP3) - 21.0).abs() < 1e-6);
     }
 }
