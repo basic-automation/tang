@@ -92,8 +92,22 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeSurfa
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeSurfaceDestroyed(_env: *mut c_void, _cls: *mut c_void) {
-    guard("surfaceDestroyed", host::surface_destroyed)
+pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeSurfaceDestroyed(
+    env: *mut c_void,
+    _cls: *mut c_void,
+    surface: *mut c_void,
+) {
+    guard("surfaceDestroyed", || {
+        // Only the identity is needed: the temporary reference is dropped right away.
+        // SAFETY: valid JNIEnv + Surface from the JVM for this call.
+        let addr = if surface.is_null() {
+            0
+        } else {
+            unsafe { ndk::native_window::NativeWindow::from_surface(env as *mut _, surface as *mut _) }
+                .map_or(0, |w| w.ptr().as_ptr() as usize)
+        };
+        host::surface_destroyed(addr)
+    })
 }
 
 /// `onDestroy`: release gpui-mobile's global ref to this Activity once unused.

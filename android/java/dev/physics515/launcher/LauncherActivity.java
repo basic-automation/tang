@@ -96,9 +96,9 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         nativeSurface(h.getSurface(), getResources().getDisplayMetrics().density);
     }
     @Override public void surfaceDestroyed(SurfaceHolder h) {
-        // A stale instance's surface was already replaced on the render thread.
-        if (current != this) return;
-        nativeSurfaceDestroyed();
+        // Always report it, stale instance included: the render thread tears down
+        // only if this surface is the one it is still attached to.
+        nativeSurfaceDestroyed(h.getSurface());
     }
 
     // ── lifecycle ──
@@ -361,7 +361,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     // ── natives (crates/android-bridge/src/entry.rs) ──
     private static native void nativeOnCreate(Activity self);
     private static native void nativeSurface(Object surface, float density);
-    private static native void nativeSurfaceDestroyed();
+    private static native void nativeSurfaceDestroyed(Object surface);
     private static native void nativeDestroyed(Activity self);
     private static native void nativeResumed();
     private static native void nativePaused();
