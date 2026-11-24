@@ -554,6 +554,21 @@ impl LauncherView {
             }
             BridgeEvent::Paused => {
                 self.menu = None;
+                // A gesture cut off by lock / app switch never gets its end
+                // event; drop its state so the first tap after resume works.
+                self.drag = None;
+                self.preview = None;
+                self.press = None;
+                self.home_menu = None;
+                self.scrub = None;
+                self.drop_targets.clear();
+                if self.sheet.take().is_some() {
+                    let pos = self.drawer.pos;
+                    self.drawer = Spring::new(pos, 0.0, if pos > 0.5 { 1.0 } else { 0.0 });
+                }
+                self.sheet_ignore = None;
+                self.rail_ignore = None;
+                self.pinned_grid = None;
                 if self.state_dirty {
                     self.save_state(cx);
                 }
