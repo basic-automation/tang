@@ -872,10 +872,16 @@ impl LauncherView {
                     let name = st.map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(url));
                     let last = st.and_then(|s| s.last_success).map_or("never".into(), |x| format!("{} ago", age_label(now_s(), x)));
                     let u = url.clone();
-                    out.push(tang_ui::card(t).id(("feed-err", i)).p_4().flex().flex_col().gap_2()
-                        .child(rt(16.0, c(t.danger()), name))
+                    // Feed settings live behind ⋮ / long-press (user decision), not a button on the card.
+                    let u2 = u.clone();
+                    out.push(tang_ui::card(t).id(("feed-err", i)).relative().p_4().flex().flex_col().gap_2()
+                        .child(div().flex().items_center()
+                            .child(div().flex_1().min_w_0().child(rt(16.0, c(t.danger()), name)))
+                            .child(div().id(("feed-err-more", i)).size(px(28.0)).flex_none().flex().items_center().justify_center().rounded(px(14.0))
+                                .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
+                                .on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))))
                         .child(dm(12.0, c(t.text_dim()), format!("{err} · last success {last} · retrying with backoff")))
-                        .child(action("feed-err-open", "Open feed settings").on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); })))
+                        .child(self.feed_err_long_press(u2, cx))
                         .into_any_element());
                 }
             }
@@ -931,6 +937,30 @@ impl LauncherView {
                     let took = entity.update(cx, |v, cx| {
                         if v.feed.hosted && v.feed.screen == Screen::List && v.feed.menu.is_none() {
                             v.feed.menu = Some(i);
+                            v.buzz(actions::Haptic::LongPress);
+                            cx.notify();
+                            return true;
+                        }
+                        false
+                    });
+                    if took { window.prevent_default(); cx.stop_propagation(); }
+                }
+            });
+        }).absolute().inset_0()
+    }
+
+    /// Long-press on a per-feed error card → that feed's settings.
+    fn feed_err_long_press(&self, url: String, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity().downgrade();
+        canvas(|_, _, _| {}, move |bounds, _, window, _| {
+            let visible = bounds.intersect(&window.content_mask().bounds);
+            let (entity, url) = (entity.clone(), url.clone());
+            window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) { return }
+                if let Some(entity) = entity.upgrade() {
+                    let took = entity.update(cx, |v, cx| {
+                        if v.feed.hosted && v.feed.screen == Screen::List && v.feed.menu.is_none() {
+                            v.feed.screen = Screen::FeedMenu(url.clone());
                             v.buzz(actions::Haptic::LongPress);
                             cx.notify();
                             return true;

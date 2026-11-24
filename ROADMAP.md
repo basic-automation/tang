@@ -178,7 +178,7 @@ Folders live on home and the dock; the drawer stays flat (device-checked on the 
 - [x] Colours follow the active workspace's theme bundle (`bg/surface/text/text_dim/accent/muted`); no hard-coded colours
 - [x] Pull-to-refresh; mark read on scroll past (toggleable) and on open; long-press item → popup (Mark unread · Open in browser · Share · Mute feed) using the existing popup overflow rules
 - [x] Empty / offline / error states as cards (no toasts): "No feeds — add one", "Offline · showing cached", per-feed error with last success age
-- [x] State cards have one action each: empty → "Add feeds", per-feed error → "Open feed settings" ("retrying with backoff"), offline → "Last refreshed N ago. Pull to retry"
+- [x] State cards have one action each: empty → "Add feeds", per-feed error → feed settings from its ⋮ overflow or long-press, no button on the card (user decision 2026-11-24; "retrying with backoff"), offline → "Last refreshed N ago. Pull to retry"
 
 **Ranking** — design: "Feed ranking: algorithms, tags, bring your own" row
 - [x] Algorithm picker in the feed header: **Latest** · **Unread first** · **Balanced** (max 3 in a row per feed) · **For you** · **Digest** (top 5 per tag, twice a day, shown as a card) · user rules files; choice stored per device, applies live
