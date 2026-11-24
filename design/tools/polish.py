@@ -94,7 +94,7 @@ for nm, fn in (("hint", hint), ("haptic", haptic), ("note", note), ("theme_tag",
 
 # ---------- page builds ----------
 PAGES = {
-    "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion"],
+    "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion", "togglemotion"],
     "Home, dock & drawer": ["phase4v2"],
     "Density": ["density", "desktop"],
     "Folders": ["folders"],
@@ -213,7 +213,7 @@ DOCS = {
     "Round button": ("Icon-only action in the long-press menu: app info, hide, uninstall, open in window.",
                      ["Icon: info, hide, trash, open", "State: Default, Pressed, Focused, Disabled"], ["muted", "accent (pressed)", "text"], "Shipped · app popup.rs; moves to tang-ui with the context menu (spec A); motion: spec item O"),
     "Toggle": ("On/off switch for quick toggles in the long-press menu and in Settings.",
-               ["Value: On, Off", "State: Default, Focused, Disabled"], ["accent (on)", "muted (off)", "text"], "Shipped · app popup.rs quick toggles"),
+               ["Value: On, Off", "State: Default, Pressed, Focused, Disabled, Pending"], ["accent (on)", "muted (off)", "text (shadow)", "surface / dim (knob)"], "Shipped · app popup.rs switch + ui.rs settings toggle; motion: spec item P"),
     "Context menu": ("The long-press menu on an app (home, dock, drawer, results): header with the app name, icon tabs (bolt = Actions, shield = Permissions), a scrolling list (Open, up to 4 shortcuts with drag handles; or GrapheneOS permissions with toggles) and a pinned footer (App info, Hide, Uninstall round buttons; or a hint). Anchored to the pressed icon or row by a notch.",
                      ["Tab: Actions, Permissions", "Side: Above, Below (notch points at the anchor)", "Overflow: list scrolls with a bottom fade and thumb"],
                      ["surface (card)", "text (2 dp outline, labels)", "accent (4 dp shadow)", "muted (tabs, buttons)", "dim (header, hint)"],
@@ -249,6 +249,15 @@ MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.r
         "Appear (home, drawer, results): rises 6 dp and fades in, 24 ms stagger",
         "One-shots are timed from when they happened, so they never replay when home comes back",
         "Reduce motion: end states only",
+    ],
+    "Toggle": [
+        "A sticker: 36×20 track over a 2 dp hard text shadow; finger down presses it 2 dp onto the shadow (600/22/1)",
+        "Flip: the knob stretches toward its target (up to 1.4× wide, 16 → 22 dp) while it travels, then lands round with a small overshoot (500/18/1)",
+        "Ink: accent spreads across the track from the knob's side as it moves (on), and drains back the same way (off); no crossfade",
+        "On only: the knob's edge ripples once (the round button's wave, n 5, a 0.08, 280 ms); off stays quiet",
+        "Drag: the knob follows the finger, rubber-bands 4 dp past either end, and lets go to the nearer side",
+        "Waiting on the system (> 150 ms): the knob holds at 70 % of its travel and breathes (±1 dp, 1.2 s); confirm → finishes the flip; refused → slides back and shakes its head",
+        "Disabled tap: head shake at half travel; reduce motion: state changes only",
     ],
     "Round button": [
         "A sticker: 36 dp circle over a 2 dp hard text shadow (was flat)",
@@ -293,14 +302,14 @@ STATE_NOTES = {
     "Search pill": "Typing on either keyboard filters the drawer as you go; the first result launches on Enter. In T9 you type digits (744 finds Signal). Focus reads by shape, not colour alone: the body lifts so the shadow doubles, and a 2 dp accent ring wraps body + shadow (2 dp gap top-left, flush with the shadow bottom-right).",
     "Results": "Ranked, not grouped: one list by score, best hit last (next to the pill). A short list hugs the pill; a long one stops at the space available and scrolls inside the card with a top fade. A long press on an app row opens its context menu; the row stays pressed while the menu is open.",
     "Round button": "Disabled when the action does not apply, for example Uninstall on a system app.",
-    "Toggle": "Flips on tap; Disabled when the setting is managed elsewhere (a permission not granted).",
+    "Toggle": "Flips on tap; Pending while the system confirms; Disabled when the setting is managed elsewhere (a permission not granted).",
     "Chip": "Exactly one chip in a row is selected; a tap moves the selection.",
     "Feed card": "Loading shows a skeleton until the article loads; a read card keeps its place but dims its title.",
     "Recording row": "A tap plays in place; a long press starts selecting, and every row shows a check box.",
 }
 CAPTIONS = {
     "Default": "At rest.", "Search pill:Empty": "Placeholder until you type.", "Search pill:Focused": "Keyboard open: body lifts 4 dp (shadow reads 8 dp), ring wraps body + shadow; caret in the padding, hint stays.", "Search pill:Filled": "Still focused; each new character pops in and the caret slides after it like a noodle.",
-    "Search pill:Loading": "Progress bar while the app index builds.", "Search pill:Error": "App index failed: ring, icon and a retry message.", "Search pill:Disabled": "Search turned off for this workspace.", "Search pill:Read-only": "Query shown in a preview or screenshot; cannot edit.", "Loading": "Skeleton until the content loads.", "Pressed": "While a finger is down.", "Focused": "Keyboard or switch focus: 2 dp accent ring, 2 dp gap.", "Disabled": "40 % opacity; does nothing.",
+    "Search pill:Loading": "Progress bar while the app index builds.", "Search pill:Error": "App index failed: ring, icon and a retry message.", "Search pill:Disabled": "Search turned off for this workspace.", "Search pill:Read-only": "Query shown in a preview or screenshot; cannot edit.", "Loading": "Skeleton until the content loads.", "Pressed": "While a finger is down.", "Focused": "Keyboard or switch focus: 2 dp accent ring, 2 dp gap.", "Disabled": "40 % opacity; does nothing.", "Toggle:Pending": "Waiting on the system: knob at 70 %, breathing.",
     "Offline": "App not installed on this profile.", "In a section": "Parent › name, GrapheneOS tag.", "Short": "Hugs the pill.", "Long": "Capped; scrolls with a top fade.", "Letter": "Fallback: no icon image.", "Tinted": "Recoloured by the theme.", "Font 1×": "Name as plain text.", "Font 1.5×": "Grows with the font size.", "Font 2×": "Too long: first word, else none.", "Squircle": "Settings override.", "Rounded": "Settings override.", "Square": "Settings override.", "Teardrop": "Settings override.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
     "Playing": "Waveform, scrub handle and actions.", "Selected": "Checked in select mode.", "Selecting": "Select mode, not checked yet.",
 }
@@ -405,9 +414,18 @@ def components(pid):
         return fn
     groups.append(("Round button", [(f"Icon={ic}, State={st}", rbtn(ic, st), 48, 48)
                                     for st in ("Default", "Pressed", "Focused", "Disabled") for ic in ("info", "hide", "trash", "open")]))
-    groups.append(("Toggle", [(f"Value={'On' if on else 'Off'}, State={st}", (lambda on=on, st=st: lambda b, f: ((dim(b, f) if st == "Disabled" else None), K.toggle(b, f, t, 4, 4, on)))(), 48, 32)
-                              for st in ("Default", "Disabled") for on in (True, False)]
-                             + [("Value=Off, State=Focused", lambda b, f: (b.rect(f, 0, 0, 44, 28, "none", 14, stroke=t["accent"], sw=2), K.toggle(b, f, t, 4, 4, False)), 48, 32)]))
+    # Toggle: a sticker (2 dp text shadow under the track); Pressed lands on the shadow.
+    def tgl(on, st):
+        def fn(b, f):
+            if st == "Disabled": dim(b, f)
+            if st == "Focused": b.rect(f, 0, 0, 44, 28, "none", 14, stroke=t["accent"], sw=2)
+            d = 2 if st == "Pressed" else 0
+            b.rect(f, 6, 6, 36, 20, t["text"], 10)
+            K.toggle(b, f, t, 4 + d, 4 + d, on)
+        return fn
+    groups.append(("Toggle", [(f"Value={'On' if on else 'Off'}, State={st}", tgl(on, st), 48, 32)
+                              for st in ("Default", "Pressed", "Disabled") for on in (True, False)]
+                             + [("Value=Off, State=Focused", tgl(False, "Focused"), 48, 32), ("Value=On, State=Pending", (lambda b, f: (b.rect(f, 6, 6, 36, 20, t["text"], 10), b.rect(f, 4, 4, 36, 20, t["accent"], 10), b.rect(f, 4 + 19 - 4, 4 + 2, 16, 16, t["surface"], 8, opacity=0.85))), 48, 32)]))
     def chip(sel, st):
         def fn(b, f):
             if st == "Disabled": dim(b, f)

@@ -918,6 +918,56 @@ def tw_spec(b, x, y):
         b.text(f, l, 24, yy, SUBF if i == 0 else BODY, 16 if i == 0 else 12, t["text"], w=W - 48); yy += 56 if i == 0 else 100
 
 
+
+# ---- Toggle motion (spec item P) ----
+def tg_draw(b, f, t, x, y, s, prog, stretch=0.0, ink=None, pressed=0.0, ripple_ms=None, knob_dx=0.0):
+    """Toggle at scale s; prog 0 (off) .. 1 (on) knob position; stretch 0..1 widens the knob toward travel."""
+    TW_, TH_, K_ = 36 * s, 20 * s, 16 * s; ins = 2 * s; d = 2 * s * pressed
+    b.rect(f, x + 2 * s, y + 2 * s, TW_, TH_, t["text"], TH_ / 2)                       # shadow
+    x += d; y += d
+    b.rect(f, x, y, TW_, TH_, t["muted"], TH_ / 2)
+    ink = prog if ink is None else ink
+    if ink > 0: b.rect(f, x, y, max(TH_, TW_ * ink), TH_, t["accent"], TH_ / 2)           # ink from the left
+    kw = K_ * (1 + 0.4 * stretch)
+    kx = x + ins + (TW_ - 2 * ins - K_) * prog + knob_dx - (kw - K_) * (1 - prog) * 0   # leading edge leads
+    if ripple_ms is not None:
+        b.path(f, rb_wave(kx + K_ / 2, y + TH_ / 2, K_ / 2, ripple_ms, n=5, a=0.08), None, 0, fill=t["surface"], closed=True)
+    else:
+        b.rect(f, kx - (kw - K_) * (0.5), y + ins, kw, K_, t["surface"] if prog > 0.5 else t["dim"], K_ / 2)
+
+def tg_board(b, name, x, y, title, rows, foot):
+    t, f = rm_frame(b, name, x, y, "toggle")
+    b.rect(f, 12, 64, W - 24, 760, t["bg"], 24, opacity=0.88)
+    b.text(f, title, 24, 80, SUBF, 18, t["text"], w=W - 48)
+    yy = 132
+    for lab, kw in rows:
+        b.text(f, lab, 24, yy + 8, BODY, 11, t["text"], w=120)
+        tg_draw(b, f, t, 160, yy, 3, **kw)
+        yy += 92
+    b.text(f, foot, 24, 760, BODY, 10, t["dim"], w=W - 48)
+    theme_tag(b, f, t, f"{name} · toggle · {title.split(':')[0].lower()}")
+
+def tg_flip(b, name, x, y):
+    tg_board(b, name, x, y, "Flip on: stretch, ink, land, ripple", [
+        ("0 ms · press", dict(prog=0, pressed=1)),
+        ("60 ms · stretch", dict(prog=0.35, stretch=1, ink=0.4)),
+        ("120 ms · travel", dict(prog=0.8, stretch=0.6, ink=0.85)),
+        ("180 ms · overshoot", dict(prog=1.0, knob_dx=2, ink=1)),
+        ("200 ms · ripple", dict(prog=1.0, ripple_ms=40)),
+        ("360 ms · rest", dict(prog=1.0)),
+        ("off: drain, no ripple", dict(prog=0.4, stretch=0.8, ink=0.45)),
+    ], "Drawn at 3×. Knob 600/22/1 travel, lands on 500/18/1; ink follows the knob's trailing edge. Off mirrors it without the ripple.")
+
+def tg_wait(b, name, x, y):
+    tg_board(b, name, x, y, "Waiting, refused, drag, disabled", [
+        ("tap → pending", dict(prog=0.7, ink=0.75)),
+        ("breathes ±1 dp", dict(prog=0.7, ink=0.75, knob_dx=1)),
+        ("confirmed", dict(prog=1.0)),
+        ("refused: back + shake", dict(prog=0.0, knob_dx=-1)),
+        ("drag past the end", dict(prog=1.0, knob_dx=4 / 3 * 3, stretch=0.4)),
+        ("disabled tap: shake", dict(prog=0.0)),
+    ], "Pending only after 150 ms with no answer (quick prefs never show it). Refused reuses the drop-refused head shake.")
+
 def search_v2(b, f, t, q, y=None):
     y = y if y is not None else H - 92
     d = pill_focus(b, f, t, y)       # typing = keyboard up = focused
@@ -3713,6 +3763,12 @@ if __name__ == "__main__":
         tw_home(b, "Topo", X0 + 3 * GAP, Y, [("wordmark", 0, 0, 4, 2, False), ("glance", 0, 2, 4, 2, True)], "tall 4×2",
                 "Wordmark scales with height. Glance at 4×2 adds the next event or alarm. Workspaces stays 1 row tall (horizontal resize only).")
         tw_spec(b, X0 + 4 * GAP, Y)
+    elif sec == "togglemotion":
+        Y = 5500
+        label(b, "Toggle motion — sticker, stretch, ink, ripple, pending (spec P)", X0, Y - 60)
+        tg_flip(b, "Chevron", X0, Y)
+        tg_wait(b, "Chevron", X0 + GAP, Y)
+        tg_flip(b, "Topo", X0 + 2 * GAP, Y)
     elif sec == "pages":
         Y = 7200
         label(b, "Home pages — each workspace is a page set (user decision, Phase 5)", X0, Y - 60)
