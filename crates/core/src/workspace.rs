@@ -1,0 +1,264 @@
+//! Phase 5 workspaces: named home grids sharing one dock, wordmark and search.
+//! Edit-mode operations (add, rename, reorder, set default, delete) and `>ws`
+//! target resolution. Pure data on [`Layout`]; the UI animates the result.
+
+use crate::layout::{Item, Layout, WorkspaceLayout};
+
+/// Why an edit-mode operation was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WsError {
+    NotFound,
+    /// The default workspace has no trash until another one is default.
+    IsDefault,
+    EmptyName,
+    ReadOnly,
+}
+
+impl Layout {
+    /// Workspaces as shown in the bar, left to right.
+    pub fn workspace_order(&self) -> Vec<usize> {
+        let mut idx: Vec<usize> = (0..self.workspaces.len()).collect();
+        idx.sort_by_key(|&i| (self.workspaces[i].order, i));
+        idx
+    }
+
+    pub fn workspace_index(&self, id: &str) -> Option<usize> {
+        self.workspaces.iter().position(|w| w.id == id)
+    }
+
+    fn renumber(&mut self) {
+        for (n, i) in self.workspace_order().into_iter().enumerate() {
+            self.workspaces[i].order = n as u32;
+        }
+    }
+
+    fn unique_id(&self, name: &str) -> String {
+        let base: String = name
+            .trim()
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+            .trim_matches('-')
+            .to_string();
+        let base = if base.is_empty() { "ws".to_string() } else { base };
+        let mut id = base.clone();
+        let mut n = 2;
+        while self.workspace_index(&id).is_some() {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        id
+    }
+
+    /// "+ New workspace": appended at the end, theme "Same as default".
+    pub fn add_workspace(&mut self, name: &str) -> Result<String, WsError> {
+        if self.read_only {
+            return Err(WsError::ReadOnly);
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(WsError::EmptyName);
+        }
+        let id = self.unique_id(name);
+        let order = self.workspaces.iter().map(|w| w.order + 1).max().unwrap_or(0);
+        self.workspaces.push(WorkspaceLayout {
+            id: id.clone(),
+            name: name.into(),
+            order,
+            default: self.workspaces.is_empty(),
+            theme: "default".into(),
+            cells: vec![],
+        });
+        Ok(id)
+    }
+
+    /// Empty names revert (the caller keeps the old one).
+    pub fn rename_workspace(&mut self, id: &str, name: &str) -> Result<(), WsError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(WsError::EmptyName);
+        }
+        let i = self.workspace_index(id).ok_or(WsError::NotFound)?;
+        self.workspaces[i].name = name.into();
+        Ok(())
+    }
+
+    /// Drag-reorder: move `id` to bar position `to` (clamped).
+    pub fn move_workspace(&mut self, id: &str, to: usize) -> Result<(), WsError> {
+        let i = self.workspace_index(id).ok_or(WsError::NotFound)?;
+        let mut order = self.workspace_order();
+        order.retain(|&j| j != i);
+        order.insert(to.min(order.len()), i);
+        for (n, j) in order.into_iter().enumerate() {
+            self.workspaces[j].order = n as u32;
+        }
+        Ok(())
+    }
+
+    pub fn set_default_workspace(&mut self, id: &str) -> Result<(), WsError> {
+        let i = self.workspace_index(id).ok_or(WsError::NotFound)?;
+        for (j, w) in self.workspaces.iter_mut().enumerate() {
+            w.default = j == i;
+        }
+        Ok(())
+    }
+
+    /// Delete (after the UI confirmed). Its apps simply leave home (they stay
+    /// in the drawer); folders no other workspace or the dock uses go too.
+    pub fn delete_workspace(&mut self, id: &str) -> Result<WorkspaceLayout, WsError> {
+        let i = self.workspace_index(id).ok_or(WsError::NotFound)?;
+        if i == self.default_workspace() {
+            return Err(WsError::IsDefault);
+        }
+        let gone = self.workspaces.remove(i);
+        let still_used = |f: &str, l: &Layout| {
+            let it = Item::Folder(f.to_string());
+            l.dock.slots.contains(&it) || l.workspaces.iter().any(|w| w.cells.iter().any(|c| c.item == it))
+        };
+        let keep: Vec<bool> = self.folders.iter().map(|f| still_used(&f.id, self)).collect();
+        let mut k = keep.into_iter();
+        self.folders.retain(|_| k.next().unwrap_or(true));
+        self.renumber();
+        Ok(gone)
+    }
+
+    /// `>ws ‹n | name›`: 1-based bar position, else exact name / id, else
+    /// a unique case-insensitive name prefix.
+    pub fn resolve_workspace(&self, arg: &str) -> Option<usize> {
+        let arg = arg.trim();
+        let order = self.workspace_order();
+        if let Ok(n) = arg.parse::<usize>() {
+            return n.checked_sub(1).and_then(|k| order.get(k).copied());
+        }
+        let lower = arg.to_lowercase();
+        if let Some(&i) = order.iter().find(|&&i| self.workspaces[i].name.to_lowercase() == lower || self.workspaces[i].id == lower) {
+            return Some(i);
+        }
+        let hits: Vec<usize> = order.into_iter().filter(|&i| self.workspaces[i].name.to_lowercase().starts_with(&lower)).collect();
+        (hits.len() == 1).then(|| hits[0])
+    }
+
+    /// Slide direction for switching `from` → `to` in bar order: +1 means the
+    /// incoming page enters from the right.
+    pub fn slide_dir(&self, from: usize, to: usize) -> i32 {
+        let order = self.workspace_order();
+        let p = |i| order.iter().position(|&j| j == i).unwrap_or(0) as i32;
+        (p(to) - p(from)).signum()
+    }
+
+    /// Theme bundle for a workspace: its own, or the config default.
+    pub fn workspace_theme<'a>(&'a self, i: usize, default: &'a str) -> &'a str {
+        match self.workspaces.get(i).map(|w| w.theme.as_str()) {
+            Some("default") | None => default,
+            Some(t) => t,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::{Cell, Folder};
+
+    fn three() -> Layout {
+        let mut l = Layout::default();
+        l.add_workspace("Work").unwrap();
+        l.add_workspace("Play").unwrap();
+        l
+    }
+
+    #[test]
+    fn add_rename_and_order() {
+        let mut l = three();
+        assert_eq!(l.workspaces.len(), 3);
+        assert_eq!(l.add_workspace("work").unwrap(), "work-2");
+        assert_eq!(l.add_workspace("  "), Err(WsError::EmptyName));
+        l.rename_workspace("play", "Games").unwrap();
+        assert_eq!(l.rename_workspace("play", ""), Err(WsError::EmptyName));
+        let names: Vec<_> = l.workspace_order().iter().map(|&i| l.workspaces[i].name.clone()).collect();
+        assert_eq!(names, ["Home", "Work", "Games", "work"]);
+    }
+
+    #[test]
+    fn reorder_by_drag() {
+        let mut l = three();
+        l.move_workspace("play", 0).unwrap();
+        let ids: Vec<_> = l.workspace_order().iter().map(|&i| l.workspaces[i].id.clone()).collect();
+        assert_eq!(ids, ["play", "home", "work"]);
+        l.move_workspace("play", 99).unwrap();
+        assert_eq!(l.workspaces[l.workspace_order()[2]].id, "play");
+    }
+
+    #[test]
+    fn default_cannot_be_deleted_until_moved() {
+        let mut l = three();
+        assert_eq!(l.delete_workspace("home"), Err(WsError::IsDefault));
+        l.set_default_workspace("work").unwrap();
+        assert!(l.delete_workspace("home").is_ok());
+        assert_eq!(l.workspaces[l.default_workspace()].id, "work");
+        assert_eq!(l.workspace_order().iter().map(|&i| l.workspaces[i].order).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn delete_drops_orphan_folders_only() {
+        let mut l = three();
+        l.folders = vec![
+            Folder { id: "f1".into(), name: "A".into(), apps: vec!["a".into()] },
+            Folder { id: "f2".into(), name: "B".into(), apps: vec!["b".into()] },
+        ];
+        let play = l.workspace_index("play").unwrap();
+        l.workspaces[play].cells.push(Cell { row: 0, col: 0, item: Item::Folder("f1".into()) });
+        l.workspaces[play].cells.push(Cell { row: 0, col: 1, item: Item::Folder("f2".into()) });
+        l.dock.slots.push(Item::Folder("f2".into()));
+        l.delete_workspace("play").unwrap();
+        assert_eq!(l.folders.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["f2"]);
+    }
+
+    #[test]
+    fn same_app_in_several_workspaces() {
+        let mut l = three();
+        for w in &mut l.workspaces {
+            w.cells.push(Cell { row: 0, col: 0, item: "mail".into() });
+        }
+        l.delete_workspace("work").unwrap();
+        assert!(l.on_home(&"mail".into()));
+    }
+
+    #[test]
+    fn resolve_ws_argument() {
+        let l = three();
+        assert_eq!(l.resolve_workspace("2"), l.workspace_index("work"));
+        assert_eq!(l.resolve_workspace("0"), None);
+        assert_eq!(l.resolve_workspace("PLAY"), l.workspace_index("play"));
+        assert_eq!(l.resolve_workspace("wo"), l.workspace_index("work"));
+        assert_eq!(l.resolve_workspace("zz"), None);
+    }
+
+    #[test]
+    fn slide_direction_follows_bar() {
+        let mut l = three();
+        let (h, p) = (l.workspace_index("home").unwrap(), l.workspace_index("play").unwrap());
+        assert_eq!(l.slide_dir(h, p), 1);
+        assert_eq!(l.slide_dir(p, h), -1);
+        l.move_workspace("play", 0).unwrap();
+        assert_eq!(l.slide_dir(h, p), -1);
+    }
+
+    #[test]
+    fn theme_falls_back_to_default() {
+        let mut l = three();
+        l.workspaces[1].theme = "outrun".into();
+        assert_eq!(l.workspace_theme(0, "wallpaper"), "wallpaper");
+        assert_eq!(l.workspace_theme(1, "wallpaper"), "outrun");
+    }
+
+    #[test]
+    fn workspaces_round_trip_toml() {
+        let mut l = three();
+        l.workspaces[2].theme = "nord".into();
+        l.move_workspace("play", 0).unwrap();
+        let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
+    }
+}

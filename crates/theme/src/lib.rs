@@ -12,6 +12,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub mod bundle;
 pub mod color;
 pub use color::{contrast_ratio, srgb8_to_p3_in_place, ACHROMATIC, max_chroma, relative_luminance, Gamut, Oklab, Oklch};
 
