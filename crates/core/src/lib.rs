@@ -14,6 +14,7 @@ pub mod settings;
 pub mod usage;
 pub mod workspace;
 pub mod command;
+pub mod pager;
 
 pub use app::{package_tokens, App, AppId, Keyword, Role, Source};
 pub use config::{unique_tmp as config_tmp, Config, DisplayGamut, KeyboardMode, PaletteConfig, PaletteMode, PaletteVibrance, SearchConfig, State, Workspace, FALLBACK_THEME, WALLPAPER_THEME};
