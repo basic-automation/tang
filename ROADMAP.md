@@ -92,46 +92,48 @@ Folders live on home and the dock; the drawer stays flat (device-checked on the 
 **Goal:** what makes it this launcher and not a Pixel clone. Design: `design/Tang.figcraft` → "Phase 5 — Omarchy layer".
 
 **Workspaces**
-- [ ] Named workspaces (Work / Home / Play…), each a **page set**: an ordered, Pixel-style horizontally swipeable list of pages with page dots above the dock. Page kinds: icon grid (any number, own cells), Feed (−1 RSS, Phase 7) and Recordings (Phase 3) as special pre-made pages that go in any slot, any number of times, in any workspace. Workspaces switch only through the **workspace bar** (name chips under the wordmark); swipes move between pages of the current workspace
-- [ ] A new workspace starts as Feed | Grid (lands on the grid); migrated layouts keep one grid page. HOME goes to the default workspace's home page. Unavailable special pages (Recordings off outside GrapheneOS until recordings are found; Feed before Phase 7) are skipped, not removed
-- [ ] Page sets are edited in home edit mode only (no Settings editor): add page (grid / Feed / Recordings), remove, reorder, set home page. Design: needs frames
+- [x] Named workspaces (Work / Home / Play…), each a **page set**: an ordered, Pixel-style horizontally swipeable list of pages with page dots above the dock. Page kinds: icon grid (any number, own cells), Feed (−1 RSS, Phase 7) and Recordings (Phase 3) as special pre-made pages that go in any slot, any number of times, in any workspace. Workspaces switch only through the **workspace bar** (name chips under the wordmark); swipes move between pages of the current workspace — device-checked (pages, swipes, Recordings page, one swipe = one page, 9959f2c)
+- [x] A new workspace starts as Feed | Grid (lands on the grid); migrated layouts keep one grid page. HOME goes to the default workspace's home page. Unavailable special pages (Recordings off outside GrapheneOS until recordings are found; Feed before Phase 7) are skipped, not removed — device-checked
+- [x] Page sets are edited in home edit mode only (no Settings editor): add page (grid / Feed / Recordings), remove, reorder, set home page. Design: needs frames — device-checked (add / ✕ / ⌂; drag-reorder not yet)
 - [ ] `layout.toml` schema 2: `[[workspace.page]]` (id, kind, order), cells and placed widgets carry `page`, `home_page` per workspace; migration 1→2 tested (Phase 4 session owns the grid side)
-- [ ] Tapping a chip plays a slide animation (outgoing page slides out, incoming slides in from the chip's side, ~250 ms, honours reduce-motion); `CLOCK_TICK` on switch; HOME returns to the default workspace; `>ws` switches with the same animation
-- [ ] Workspace bar look: name chips on one centred `surface` capsule (~90 % opacity) under the wordmark; current chip inverted (`text` fill, `bg` label), others plain `text`; chips follow the 3.7 label rule
+- [x] Tapping a chip plays a slide animation (outgoing page slides out, incoming slides in from the chip's side, ~250 ms, honours reduce-motion); `CLOCK_TICK` on switch; HOME returns to the default workspace; `>ws` switches with the same animation — device-checked (slide + cross-fade, HOME → default)
+- [x] Workspace bar → **"Workspaces" Tang widget** (user decision): placed anywhere like any widget; name chips on one centred `surface` capsule (~90 % opacity), scroll with edge fade; current chip inverted (`text` fill, `bg` label), others plain `text`; chips follow the 3.7 label rule
 - [ ] Dock, wordmark and search shared; home cells and folders per workspace (schema from Phase 4); an app may be pinned in several workspaces
 - [ ] Drag across workspaces: hold a dragged icon over a workspace chip ~400 ms to switch to it (chip highlights, `CLOCK_TICK`), then drop on that page
 - [ ] Edit mode (long-press empty home → Edit workspaces): add, rename, reorder by drag, set default, delete (its apps return to the drawer, after confirm)
 - [ ] Edit-mode cards: mini preview of the workspace's home icons, name + 'default' tag, 'Theme ▾' pill with bg/accent/accent2 swatches and 'Icons: tinted/original' under it; the default workspace has no trash until another is default; '+ New workspace' at the end
 
 **Theme bundles** (Omarchy-style: a theme sets colours, wallpaper and icons) — design: "Theme bundles" row
-- [ ] Bundle = theme dir: `colors.toml` + `backgrounds/` (one or more images) + icon style (`original` · `tinted` · `pack:‹id›`); bundled: Retro Stripe set, Outrun, Omarchy themes (Tokyo Night, Catppuccin, Gruvbox, Everforest, Nord, Rosé Pine Dawn); user bundles in the themes dir
-- [ ] "Wallpaper (auto)" stays the default: no image, colours derived from the system wallpaper (3.5)
-- [ ] Retro Stripe bundle from `design/Tang.figcraft`: six backgrounds (Memphis, Chevron, Topo, Waves, Ribbon, Band) rendered at screen size and cycled with `>theme next`; one `colors.toml` per background built from the nine-colour palette (cream, paper, navy, steel, teal, peach, orange, red, crimson), dark only for Topo, each passing the WCAG AA check
+- [x] Bundle = theme dir: `colors.toml` + `backgrounds/` (one or more images) + icon style (`original` · `tinted` · `pack:‹id›`); bundled: Retro Stripe set, Outrun, Omarchy themes (Tokyo Night, Catppuccin, Gruvbox, Everforest, Nord, Rosé Pine Dawn); user bundles in the themes dir — device-checked (Retro Stripe SVG, Outrun ridges)
+- [x] "Wallpaper (auto)" stays the default: no image, colours derived from the system wallpaper (3.5) — device-checked
+- [x] Retro Stripe bundle from `design/Tang.figcraft`: six backgrounds (Memphis, Chevron, Topo, Waves, Ribbon, Band) rendered at screen size and cycled with `>theme next`; one `colors.toml` per background built from the nine-colour palette (cream, paper, navy, steel, teal, peach, orange, red, crimson), dark only for Topo, each passing the WCAG AA check — device-checked (Memphis, Chevron; `>theme next`)
 - [ ] Config: `theme = "‹bundle id›"` names the default bundle (`"wallpaper"` = Wallpaper (auto)); per-workspace overrides live in `layout.toml`. `palette_mode` and luminance-based light/dark apply only to Wallpaper (auto); a fixed bundle uses its `colors.toml` mode. Old configs keep working (test)
-- [ ] Tang draws the bundle's wallpaper itself behind its surface (decode once, cached at screen size); the system wallpaper is untouched, so switching is instant and other apps' Material You colours don't churn
-- [ ] Bundles without `backgrounds/` (stock Omarchy palettes) get a generated wallpaper from their palette (layered ridges in surface/muted/accent2/accent + `highlight` sun), so every bundle has a thumbnail
+- [x] Tang draws the bundle's wallpaper itself behind its surface (decode once, cached at screen size); the system wallpaper is untouched, so switching is instant and other apps' Material You colours don't churn — device-checked (SVG decode 70–110 ms, cached)
+- [x] Bundles without `backgrounds/` (stock Omarchy palettes) get a generated wallpaper from their palette (layered ridges in surface/muted/accent2/accent + `highlight` sun), so every bundle has a thumbnail — device-checked
 - [ ] Optional "Also set as system wallpaper" for the default workspace's background (`WallpaperManager`, home and/or lock, on demand) — never on workspace switches
 - [ ] Cycle a bundle's backgrounds (`>theme next`, or long-press that bundle's card in the picker; only bundles with more than one background), like Omarchy's background cycling
-- [ ] Picker: bottom sheet of live preview cards (wallpaper thumbnail, swatches, icon-style chip) in order Wallpaper (auto, default) · Retro Stripe · Outrun · Omarchy themes · user themes · Import…; selection applies instantly
+- [x] Picker: bottom sheet of live preview cards (wallpaper thumbnail, swatches, icon-style chip) in order Wallpaper (auto, default) · Retro Stripe · Outrun · Omarchy themes · user themes · Import…; selection applies instantly — device-checked
 - [ ] Picker card = thumbnail, 4 swatches (accent, accent2, muted, highlight), icon-style chip, name and one-line subtitle (wallpaper kind · icon style); current bundle outlined in `accent`; sheet subtitle "Colours, wallpaper and icons together"
 - [ ] Import an Omarchy theme folder via SAF: `colors.toml` validated and WCAG-adjusted, backgrounds copied, icon style defaults to tinted
 
 **Per-workspace themes**
-- [ ] Each workspace picks a bundle or "Same as default" (edit mode shows thumbnail + "Theme ▾")
-- [ ] Switching: during the slide animation each page's wallpaper moves with its page; shared chrome (chips, dock, search) cross-fades between the two themes; popups/drawer use the current workspace's theme
+- [x] Each workspace picks a bundle or "Same as default" (edit mode shows thumbnail + "Theme ▾") — device-checked
+- [x] Switching: during the slide animation each page's wallpaper moves with its page; shared chrome (chips, dock, search) cross-fades between the two themes; popups/drawer use the current workspace's theme — device-checked (dock icons stay real mid-fade)
 - [ ] Shared chrome (workspace bar, dock icons, search pill) renders in the current workspace's bundle including its icon style (a `tinted` Work workspace shows tinted dock icons)
 
 **Search-first mode**
-- [ ] Toggle: on HOME / resume the keyboard opens, the dock hides and a Frequent row sits above the pill; HOME does not dismiss it while the toggle is on; Back hides it for the rest of the visit
-- [ ] Frequent row = one `tang-ui` card with the top 5 apps by frecency (icons only, 'FREQUENT' caption), tap launches; the Search-first toggle lives in Home settings
+- [x] Toggle: on HOME / resume the keyboard opens, the dock hides and a Frequent row sits above the pill; HOME does not dismiss it while the toggle is on; Back hides it for the rest of the visit — device-checked (incl. IME-consumed Back)
+- [x] Frequent row = one `tang-ui` card with the top 5 apps by frecency (icons only, 'FREQUENT' caption), tap launches; the Search-first toggle lives in Home settings — device-checked
 
 **Command palette**
-- [ ] `>` (ABC) or a leading `#` (T9 pad) in the **home** pill switches to commands; the drawer pill never runs commands
+- [x] `>` (ABC) or a leading `#` (T9 pad) in the **home** pill switches to commands; the drawer pill never runs commands — device-checked (ABC)
 - [ ] Commands: `>theme ‹name›`, `>settings ‹page›` (reuses the Phase 3.6 Settings catalog), `>ws ‹n | name›`, `>dock ‹n›`, `>cols ‹n›`; rows show command, description and theme swatches
-- [ ] Palette rows: '>' alone lists all commands with descriptions; arguments filter live candidates (`>theme to` → matching bundles with swatches); first row highlighted (`muted` fill) and Enter runs it
+- [x] Palette rows: '>' alone lists all commands with descriptions; arguments filter live candidates (`>theme to` → matching bundles with swatches); first row highlighted (`muted` fill) and Enter runs it — device-checked
 - [ ] Unknown command → "No command" row + "Search for it instead"
 
-**Status (2026-11-24, branch `p5-ui-wip`, not device-checked):** built: workspace page sets + pager + workspace bar + slide, edit mode (workspaces, pages, add-page sheet, confirms), Recordings as a page, theme bundles (per-background colours, Tang-drawn SVG/raster wallpapers, ridges, picker, `>theme next`, Import… via SAF, set as system wallpaper), command palette, Search-first + Frequent. Also built since: drag across workspaces, themed-switch chrome cross-fade + sliding wallpapers, drag-to-reorder cards in edit mode. Open: shared chrome icon style per bundle (Phase 6 swap after merge), all device checks and the Exit gate.
+**Tang-drawn widgets (user decision, 2026-11-24):** the Tang wordmark, the Workspaces switcher and At a Glance are widgets like any other (Widgets picker "Tang" group, placed / moved / resized / removed, any page of any workspace) but drawn by Tang (negative ids, `tang:` providers in `layout.toml`), so they keep the exact look and the theme cross-fade. The built-in wordmark row, the bar under it and the fixed glance slot migrate into widgets once. Device-checked on the 10a.
+
+**Status (2026-11-24, branch `p5-ui-wip`):** everything above is built; unticked items are built but not yet device-checked (drag across workspaces, edit-mode drag-reorder, Import… via SAF, set as system wallpaper, `>settings` / `>ws` / `>dock` / `>cols`, `#` on T9). Open: the Exit gate measurements below.
 
 **Exit:** switch theme with home, drawer, popup and a folder card open → colours, wallpaper and icons change in one frame (no mixed frame in a Perfetto capture), no restart; a themed workspace switch drops ≤ 2 frames at 120 Hz (`dumpsys gfxinfo`); workspaces (names, order, cells, folders, themes) survive `adb reboot`.
 
