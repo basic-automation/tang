@@ -182,6 +182,13 @@ fn switch(t: &Theme, on: bool) -> gpui::Div {
         .child(div().size(px(16.0)).rounded(px(8.0)).bg(c(if on { t.surface() } else { t.text_dim() })))
 }
 
+/// Invisible touch target over a smaller visual: extends the parent's box by
+/// `dx` / `dy` on each side (parent must be `relative`, not clipping), so a
+/// 32 dp control still takes a 48 dp press without moving the layout.
+fn hit(dx: f32, dy: f32) -> gpui::Div {
+    div().absolute().left(px(-dx)).right(px(-dx)).top(px(-dy)).bottom(px(-dy))
+}
+
 fn caps(s: &str, t: &Theme) -> gpui::Div {
     div().px(px(24.0)).h(px(24.0)).flex().items_center().text_size(tang_ui::rem(DETAILS)).text_color(c(t.text_dim())).child(s.to_uppercase())
 }
@@ -907,7 +914,7 @@ impl LauncherView {
         let chips = div().px(px(16.0)).pt(px(16.0)).pb(px(8.0)).flex().gap(px(8.0)).flex_none().children(Filter::ALL.iter().map(|&f| {
             let on = f == self.rec.filter;
             div()
-                .id(("rec-chip", f as usize))
+                .relative()
                 .h(px(32.0))
                 .px(px(12.0))
                 .rounded(px(16.0))
@@ -920,11 +927,11 @@ impl LauncherView {
                 .items_center()
                 .whitespace_nowrap()
                 .child(f.label())
-                .on_click(cx.listener(move |v, _, _w, cx| {
+                .child(hit(4.0, 8.0).id(("rec-chip", f as usize)).on_click(cx.listener(move |v, _, _w, cx| {
                     v.rec.filter = f;
                     v.rec.scroll.set_offset(gpui::Point::default());
                     cx.notify();
-                }))
+                })))
         }));
 
         let mut list = div()
@@ -942,7 +949,7 @@ impl LauncherView {
             let n = old.len();
             list = list.child(
                 div()
-                    .id("rec-remind")
+                    .relative()
                     .mx(px(16.0))
                     .mb(px(8.0))
                     .p(px(12.0))
@@ -953,18 +960,18 @@ impl LauncherView {
                     .gap(px(8.0))
                     .child(div().flex_1().text_size(tang_ui::rem(P)).child(format!("{} older than 90 days.", rc::count_label(n))))
                     .child(div().text_size(tang_ui::rem(P)).font_weight(gpui::FontWeight::BOLD).child("Review"))
-                    .on_click(cx.listener(move |v, _, _w, cx| {
+                    .child(hit(0.0, 4.0).id("rec-remind").on_click(cx.listener(move |v, _, _w, cx| {
                         v.state.rec_reminded = now;
                         v.save_state(cx);
                         v.rec_start_review(ReviewSet::Old);
                         cx.notify();
-                    })),
+                    }))),
             );
         }
         if let Some(n) = self.rec.notice.clone() {
             list = list.child(
                 div()
-                    .id("rec-notice")
+                    .relative()
                     .mx(px(16.0))
                     .mb(px(8.0))
                     .p(px(12.0))
@@ -973,10 +980,10 @@ impl LauncherView {
                     .border_color(c(t.text()))
                     .text_size(tang_ui::rem(P))
                     .child(n)
-                    .on_click(cx.listener(|v, _, _w, cx| {
+                    .child(hit(0.0, 4.0).id("rec-notice").on_click(cx.listener(|v, _, _w, cx| {
                         v.rec.notice = None;
                         cx.notify();
-                    })),
+                    }))),
             );
         }
 
@@ -1003,7 +1010,7 @@ impl LauncherView {
                     .child(div().text_size(tang_ui::rem(P)).text_color(c(t.text_dim())).child(msg))
                     .children(retry.then(|| {
                         div()
-                            .id("rec-retry")
+                            .relative()
                             .h(px(32.0))
                             .px(px(16.0))
                             .rounded(px(16.0))
@@ -1012,12 +1019,12 @@ impl LauncherView {
                             .items_center()
                             .text_size(tang_ui::rem(P))
                             .child("Retry")
-                            .on_click(cx.listener(|v, _, _w, cx| {
+                            .child(hit(0.0, 8.0).id("rec-retry").on_click(cx.listener(|v, _, _w, cx| {
                                 v.rec.error = None;
                                 v.rec.access = br::access();
                                 v.rec_reload(cx);
                                 cx.notify();
-                            }))
+                            })))
                     })),
             );
         }
@@ -1253,13 +1260,8 @@ impl LauncherView {
         )
         .absolute()
         .inset_0();
-        let scrub = div()
+        let scrub_hit = hit(0.0, 8.0)
             .id("rec-wave")
-            .relative()
-            .mx(px(16.0))
-            .mt(px(16.0))
-            .h(px(32.0))
-            .child(wave)
             .on_mouse_down(MouseButton::Left, cx.listener(|v, e: &MouseDownEvent, _w, cx| {
                 cx.stop_propagation();
                 v.rec_scrub_move(e.position.x.into());
@@ -1280,6 +1282,7 @@ impl LauncherView {
                 cx.notify();
             }))
             .child(pan);
+        let scrub = div().relative().mx(px(16.0)).mt(px(16.0)).h(px(32.0)).child(wave).child(scrub_hit);
         let times = div()
             .mx(px(16.0))
             .mt(px(4.0))
@@ -1305,12 +1308,8 @@ impl LauncherView {
             let chars = if k == 0 { 4 } else { l.chars().count() };
             let grow = chars as f32 * CHAR_W + 16.0;
             let (uri, mime, name, note) = (uri.clone(), mime.clone(), name.clone(), note.clone());
-            div()
-                .id(("rec-act", k))
-                .flex_grow(grow)
-                .flex_basis(px(0.0))
-                .min_w_0()
-                .h(px(32.0))
+            let pill = div()
+                .size_full()
                 .rounded(px(16.0))
                 .border(px(1.2))
                 .border_color(c(t.text()))
@@ -1322,8 +1321,15 @@ impl LauncherView {
                 .justify_center()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .child(l.to_string())
-                .on_click(cx.listener(move |v, _, _w, cx| {
+                .child(l.to_string());
+            div()
+                .relative()
+                .flex_grow(grow)
+                .flex_basis(px(0.0))
+                .min_w_0()
+                .h(px(32.0))
+                .child(pill)
+                .child(hit(2.0, 8.0).id(("rec-act", k)).on_click(cx.listener(move |v, _, _w, cx| {
                     match k {
                         0 => {
                             v.rec.speed = rc::next_speed(if v.rec.speed == 0.0 { 1.0 } else { v.rec.speed });
@@ -1342,7 +1348,7 @@ impl LauncherView {
                         _ => v.rec_trash(vec![uri.clone()]),
                     }
                     cx.notify();
-                }))
+                })))
         }));
         let note_line = match &self.rec.focus {
             Focus::Note(n) if *n == r.display_name => Some((format!("{}▏", self.rec.note_buf), true)),
@@ -1629,7 +1635,7 @@ impl LauncherView {
                     )
                     .children((!idx.is_empty()).then(|| {
                         div()
-                            .id(("rec-review", k))
+                            .relative()
                             .h(px(32.0))
                             .w(px(80.0))
                             .rounded(px(16.0))
@@ -1639,10 +1645,10 @@ impl LauncherView {
                             .items_center()
                             .justify_center()
                             .child("Review")
-                            .on_click(cx.listener(move |v, _, _w, cx| {
+                            .child(hit(0.0, 8.0).id(("rec-review", k)).on_click(cx.listener(move |v, _, _w, cx| {
                                 v.rec_start_review(set);
                                 cx.notify();
-                            }))
+                            })))
                     })),
             );
         }

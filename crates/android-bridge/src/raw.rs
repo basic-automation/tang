@@ -10,6 +10,8 @@ pub const FLAG_WORK: u32 = 1;
 pub const FLAG_QUIET: u32 = 2;
 pub const FLAG_SYSTEM: u32 = 4;
 pub const FLAG_PRIVATE: u32 = 8;
+/// Preinstalled app with a newer version installed (ApplicationInfo.FLAG_UPDATED_SYSTEM_APP).
+pub const FLAG_UPDATED_SYSTEM: u32 = 16;
 
 /// One launcher activity in one profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

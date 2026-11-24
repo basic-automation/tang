@@ -14,6 +14,8 @@ pub enum MenuItem {
     Shortcut(usize),
     AppInfo,
     Uninstall,
+    /// Updated system app: remove updates, back to the factory version.
+    UninstallUpdates,
     Hide,
     /// Pin to the first free home cell.
     AddHome,
@@ -28,6 +30,8 @@ pub enum MenuItem {
 pub struct MenuFacts {
     /// Preinstalled (FLAG_SYSTEM): uninstall would only remove updates.
     pub system: bool,
+    /// System app with updates installed (FLAG_UPDATED_SYSTEM_APP).
+    pub updated: bool,
     /// The launcher may start an uninstall for it (own profile, no
     /// DISALLOW_UNINSTALL_APPS / DISALLOW_APPS_CONTROL restriction).
     pub can_uninstall: bool,
@@ -49,8 +53,12 @@ pub fn menu_items(f: MenuFacts) -> Vec<MenuItem> {
     let mut v: Vec<MenuItem> = vec![MenuItem::Open];
     v.extend((0..f.shortcuts.min(MAX_SHORTCUTS)).map(MenuItem::Shortcut));
     v.push(MenuItem::AppInfo);
-    if !f.system && f.can_uninstall {
-        v.push(MenuItem::Uninstall);
+    if f.can_uninstall {
+        if !f.system {
+            v.push(MenuItem::Uninstall);
+        } else if f.updated {
+            v.push(MenuItem::UninstallUpdates);
+        }
     }
     v.push(MenuItem::Hide);
     v
@@ -240,7 +248,7 @@ mod tests {
 
     #[test]
     fn items_for_user_app_with_shortcuts() {
-        let v = menu_items(MenuFacts { system: false, can_uninstall: true, shortcuts: 7 });
+        let v = menu_items(MenuFacts { system: false, updated: false, can_uninstall: true, shortcuts: 7 });
         assert_eq!(
             v,
             vec![
@@ -259,14 +267,25 @@ mod tests {
     #[test]
     fn system_or_disallowed_apps_have_no_uninstall() {
         for f in [
-            MenuFacts { system: true, can_uninstall: true, shortcuts: 0 },
-            MenuFacts { system: false, can_uninstall: false, shortcuts: 0 },
+            MenuFacts { system: true, updated: false, can_uninstall: true, shortcuts: 0 },
+            MenuFacts { system: false, updated: false, can_uninstall: false, shortcuts: 0 },
+            MenuFacts { system: true, updated: true, can_uninstall: false, shortcuts: 0 },
         ] {
             let v = menu_items(f);
             assert!(!v.contains(&MenuItem::Uninstall));
             assert_eq!(v, vec![MenuItem::Open, MenuItem::AppInfo, MenuItem::Hide]);
             assert_eq!(v.iter().filter(|i| i.is_row()).count(), 1);
         }
+    }
+
+    #[test]
+    fn updated_system_apps_offer_uninstall_updates() {
+        let v = menu_items(MenuFacts { system: true, updated: true, can_uninstall: true, shortcuts: 0 });
+        assert_eq!(v, vec![MenuItem::Open, MenuItem::AppInfo, MenuItem::UninstallUpdates, MenuItem::Hide]);
+        assert!(!MenuItem::UninstallUpdates.is_row());
+        // A user app never gets the updates entry, even if the flag leaked.
+        let v = menu_items(MenuFacts { system: false, updated: true, can_uninstall: true, shortcuts: 0 });
+        assert!(v.contains(&MenuItem::Uninstall) && !v.contains(&MenuItem::UninstallUpdates));
     }
 
     #[test]

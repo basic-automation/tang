@@ -379,7 +379,7 @@ public final class LauncherBridge {
     // ── app list ────────────────────────────────────────────────────────────
 
     /** Bits of the flags column. */
-    static final int WORK = 1, QUIET = 2, SYSTEM = 4, PRIVATE = 8;
+    static final int WORK = 1, QUIET = 2, SYSTEM = 4, PRIVATE = 8, UPDATED_SYSTEM = 16;
     static final int STRIDE = 7;
 
     /** Flat stride-7 (joined by U+001F): serial, pkg, cls, label, flags, lastUpdateTime, appLabel. */
@@ -397,7 +397,8 @@ public final class LauncherBridge {
             if (!u.equals(me) && !profileUsable(u)) uf |= QUIET;
             for (LauncherActivityInfo a : la.getActivityList(null, u)) {
                 ApplicationInfo ai = a.getApplicationInfo();
-                int fl = uf | ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0 ? SYSTEM : 0);
+                int fl = uf | ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0 ? SYSTEM : 0)
+                        | ((ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0 ? UPDATED_SYSTEM : 0);
                 ComponentName cn = a.getComponentName();
                 String appLabel = "";
                 try { appLabel = String.valueOf(ai.loadLabel(pm)); } catch (Exception e) { }
@@ -858,6 +859,11 @@ public final class LauncherBridge {
         } catch (Exception e) { Log.w(TAG, "appInfo " + pkg + ": " + e); }
     }
 
+    /**
+     * Uninstall, or for an updated system app uninstall its updates: the
+     * system installer's ACTION_DELETE handler checks FLAG_UPDATED_SYSTEM_APP
+     * itself and asks to replace the app with the factory version.
+     */
     public static void uninstall(long serial, String pkg, String cls) {
         if (serial != um.getSerialNumberForUser(Process.myUserHandle())) {
             appInfo(serial, pkg, cls);
@@ -946,14 +952,19 @@ public final class LauncherBridge {
         }
     }
 
-    /** Whether the launcher may start an uninstall for this app (own profile, not system, not restricted). */
+    /**
+     * Whether the launcher may start an uninstall for this app: own profile,
+     * not restricted, and either not a system app or an updated system app
+     * (ACTION_DELETE then shows the installer's "uninstall updates" dialog).
+     */
     public static boolean canUninstall(long serial, String pkg) {
         try {
             if (serial != um.getSerialNumberForUser(Process.myUserHandle())) return false;
             if (um.hasUserRestriction(UserManager.DISALLOW_UNINSTALL_APPS)
                     || um.hasUserRestriction(UserManager.DISALLOW_APPS_CONTROL)) return false;
             ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
-            return (ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0;
+            return (ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0
+                    || (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
         } catch (Exception e) { return false; }
     }
 

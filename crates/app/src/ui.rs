@@ -3169,6 +3169,7 @@ impl LauncherView {
         shortcuts.truncate(launcher_core::menu::MAX_SHORTCUTS);
         let facts = MenuFacts {
             system: raw.flags & launcher_android_bridge::raw::FLAG_SYSTEM != 0,
+            updated: raw.flags & launcher_android_bridge::raw::FLAG_UPDATED_SYSTEM != 0,
             can_uninstall: actions::can_uninstall(&raw),
             shortcuts: shortcuts.len(),
         };
@@ -3945,6 +3946,7 @@ impl LauncherView {
             let (glyph, _label) = match item {
                 MenuItem::AppInfo => (popup::Glyph::Info, "App info"),
                 MenuItem::Uninstall => (popup::Glyph::Uninstall, "Uninstall"),
+                MenuItem::UninstallUpdates => (popup::Glyph::Uninstall, "Uninstall updates"),
                 _ => (popup::Glyph::Hide, "Hide"),
             };
             let (id, item) = (m.id.clone(), item.clone());
@@ -3962,7 +3964,7 @@ impl LauncherView {
                     let raw = v.by_id.get(&id).map(|&i| v.raw[i].clone());
                     match (&item, raw) {
                         (MenuItem::AppInfo, Some(r)) => actions::app_info(&r),
-                        (MenuItem::Uninstall, Some(r)) => actions::uninstall(&r),
+                        (MenuItem::Uninstall | MenuItem::UninstallUpdates, Some(r)) => actions::uninstall(&r),
                         (MenuItem::Hide, _) => {
                             v.menu = None;
                             v.hide_app(&id);
