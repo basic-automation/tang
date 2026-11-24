@@ -4084,16 +4084,6 @@ impl LauncherView {
                 v.save_layout(cx);
                 cx.notify();
             })))
-            .child(row("set-glance", "At a Glance".into(), toggle(prefs.glance)).on_click(cx.listener(|v, _, _w, cx| {
-                v.layout.home.glance = !v.layout.home.glance;
-                launcher_android_bridge::glance::watch(v.layout.home.glance);
-                if v.layout.home.glance {
-                    launcher_android_bridge::glance::request_calendar();
-                }
-                v.refresh_glance();
-                v.save_layout(cx);
-                cx.notify();
-            })))
             .child(row("set-weather", "Weather in the glance".into(), toggle(self.layout.weather.enabled)).on_click(cx.listener(|v, _, _w, cx| {
                 v.settings_open = false;
                 v.open_weather_sheet();
