@@ -90,7 +90,7 @@ A desktop GPUI preview (`cargo run -p preview`, configured by `preview.toml`) sh
   - [x] Uninstall hidden for system apps (`menu::menu_items`, `MenuFacts.system`), confirmed by the system `ACTION_DELETE` dialog
   - [x] Hide = hide from Tang search (`search.hidden`)
   - [ ] "Uninstall updates" for updated system apps
-  - [ ] Unhide from Home settings → Hidden apps (Phase 4)
+  - [x] Unhide from Home settings → Hidden apps (Phase 4, a809b1c)
 
 **Exit (3.7):** screenshots of results, popup (both tabs) and pill at font scale 1.0 and 2.0 in light and dark: no clipped grid label, no target < 48 dp in the layout inspector, every icon-only control announced by TalkBack.
 
