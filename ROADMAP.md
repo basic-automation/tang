@@ -117,17 +117,16 @@ Running it on the phone found and fixed a render-thread panic from `request_anim
 Still to build:
 - [x] Accept `LauncherApps.PinItemRequest` (apps / Chrome "Add to Home screen" asking to pin a shortcut) — confirm sheet, then place like a drop — PinActivity + Tang confirm sheet; shortcuts and widgets (built, device check pending)
 - [x] Notification dots (NotificationListenerService, user grants access) on home, dock and drawer icons; long-press shows the notification in the popup — dot on tiles, newest notification in the popup, access row in Home settings (built, device check pending)
-- [ ] Work profile: Personal / Work tabs in the drawer, "Pause work apps" toggle (`UserManager.requestQuietModeEnabled`); private space section (Android 15) with lock
+- [ ] Work profile: Personal / Work tabs in the drawer, "Pause work apps" toggle (`UserManager.requestQuietModeEnabled`); private space section (Android 15) with lock — **blocked** on the `phase-3.5-3.6` merge (that branch owns quiet mode / unpause / private-space lock)
 - [x] "Pause app" in the long-press popup (Digital Wellbeing intent where available) — app-usage settings intent, button only when something handles it; on the 10a (GrapheneOS, no Digital Wellbeing) correctly absent
 - [x] Android app widgets: Tang hosts any AppWidget (AppWidgetHost; bind dialog + configure activity), stacked under the wordmark in the top rows, full grid width, 1–4 rows; picker from long-press home → Widgets; long-press a widget → Size · Remove. Decided: Tang hosts Android widgets as well as its own. Device-checked on the 10a: bind dialog, Digital clock placed and live, long-press menu, resize (min height from the provider), remove frees the id, survives a restart
 - [x] Popup "Widgets" entry on apps that provide widgets; widget previews in the picker (device-checked 2026-11-24; edit handles kept off the Back-gesture edge, fff940b)
 - [x] Free placement of app widgets anywhere in the grid with column spans and drag-to-resize handles — widgets sit at a cell with a span (pins treat covered cells as taken); new ones land at the first free area that fits their minimum size; long-press → edit mode: drag to move, right / bottom handles to resize, Remove · Done. Older stacked widgets keep the top-region stack and their Size menu (device-checked 2026-11-24; edit handles kept off the Back-gesture edge, fff940b)
 - [x] Suggestions in the dock / home (Pixel "Suggestions on Home screen"), from Tang's usage model only — empty dock slots, ringed; home suggestions not planned (built, device check pending)
 - [x] Allow Home screen rotation toggle — portrait by default (built, device check pending)
-- [ ] Search beyond apps: contacts, device settings, web suggestions (fold into Phase 8)
-- [ ] Themed (monochrome) icons → Phase 6 icon theming; At a Glance → Phase 6; Discover feed → Phase 7; folders → Phase 4.5
+Elsewhere: Themed (monochrome) icons → Phase 6 icon theming; At a Glance → Phase 6; Discover feed → Phase 7; folders → Phase 4.5; search beyond apps (contacts, web suggestions) → Phase 8
 
-Not possible for a third-party launcher (documented, not planned): recents / overview and the gesture-nav home animation (QuickStep is the system launcher's), and Pixel's multi-page home with dots (Tang keeps one page by design; Phase 5 workspaces replace pages).
+Not possible for a third-party launcher (documented, not planned): recents / overview and the gesture-nav home animation (QuickStep is the system launcher's), and ~~Pixel's multi-page home with dots~~ — reversed by the user: pages are now built (layout schema 2, page dots, edge-flip drag between pages; Phase 5 owns the pager).
 
 **Exit (4.6, carries Phase 4's gate):** 7 consecutive days as default home on the 10a with zero reverts and zero crash-loop-guard fallbacks (logcat `tang`), counted from the first build after `phase-3.5-3.6` merges; every 4.6 item device-checked and noted with its commit.
 
@@ -293,6 +292,9 @@ Not possible for a third-party launcher (documented, not planned): recents / ove
 
 ## Phase 8 — Polish & release
 **Goal:** one coherent, accessible, privacy-clean v1.0. No new features; settings owned by Phases 4–7 stay defined there — Phase 8 only unifies their presentation.
+
+**Search (moved from Phase 4.6; the one feature exception here)**
+- [ ] Search beyond apps: contacts (`READ_CONTACTS`-gated source, its own min query length), web suggestions
 
 **Unified settings**
 - [ ] One searchable settings screen gathering the existing Phase 4–7 settings (home, dock, theme bundles, workspaces, glance, feed); pinned header with search field, scrolling sectioned list of `tang-ui` rows (titles one line with ellipsis)
