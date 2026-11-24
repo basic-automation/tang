@@ -893,6 +893,8 @@ impl LauncherView {
             }
             BridgeEvent::GlanceChanged => self.refresh_glance(),
             BridgeEvent::Resumed => {
+                // The activity may not have existed at startup: apply each resume.
+                actions::set_allow_rotation(self.layout.home.allow_rotation);
                 launcher_android_bridge::glance::watch(self.layout.home.glance);
                 if self.layout.home.glance {
                     launcher_android_bridge::glance::request_calendar();
@@ -981,6 +983,7 @@ impl LauncherView {
             }
             BridgeEvent::Recordings(k) => self.rec_event(k, cx),
             BridgeEvent::Recreated => {
+                actions::set_allow_rotation(self.layout.home.allow_rotation);
                 log::info!("activity recreated; GPUI app survived");
                 self.insets = *events::INSETS.lock().unwrap();
                 self.refresh_wallpaper();
@@ -1186,6 +1189,9 @@ impl LauncherView {
         // time, quiet/work flags) are unchanged; stale ones are re-requested.
         let (by_id, raw) = (&self.by_id, &self.raw);
         self.icons.retain(|id, (stamp, _)| by_id.get(id).is_some_and(|&i| (raw[i].updated_ms, raw[i].flags) == *stamp));
+        // Icons dropped here (profile paused / resumed, app updated) must be
+        // asked for again by the drawer too, not just the home prefetch.
+        self.drawer_icons_requested = false;
         self.last_icon_query = None;
         // Usage is pruned only for real uninstalls, never for an app that is
         // just missing from this listing (locked profile, unmounted storage).
@@ -1283,8 +1289,10 @@ impl LauncherView {
             return div().w(px(cell_w)).into_any_element();
         };
         let Some(&i) = self.by_id.get(id) else {
-            // Pinned but not listed (uninstalled, locked profile): keep the cell.
-            return div().w(px(cell_w)).into_any_element();
+            // Pinned but not listed (uninstalled, profile locked or removed):
+            // a dim placeholder so the cell reads as taken; long-press lifts it
+            // (drop on Remove to clear it). It never becomes a folder target.
+            return self.ghost_tile(key, id, from, icon, cell_w, cx);
         };
         let app = &self.apps[i];
         let paused = app.paused;
@@ -1421,6 +1429,53 @@ impl LauncherView {
                 v.launch_id(&id, e.position.y.into(), scale, width, cx);
                 cx.notify();
             }))
+            .into_any_element()
+    }
+
+    fn ghost_tile(&self, key: (&'static str, usize), id: &AppId, from: lay::Source, icon: f32, cell_w: f32, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active();
+        let name = id.package().rsplit('.').next().unwrap_or("?").to_string();
+        let entity = cx.entity().downgrade();
+        let (lp_id, lp_from) = (id.clone(), from.clone());
+        let long_press = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _cx| {
+                let visible = bounds.intersect(&window.content_mask().bounds);
+                let (entity, id, from) = (entity.clone(), lp_id.clone(), lp_from.clone());
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    let took = entity.update(cx, |v, cx| {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() {
+                            return false;
+                        }
+                        v.buzz(actions::Haptic::LongPress);
+                        v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false });
+                        cx.notify();
+                        true
+                    });
+                    if took {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        div()
+            .id(key)
+            .relative()
+            .child(long_press)
+            .w(px(cell_w))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .opacity(0.35)
+            .child(tang_ui::letter_tile(t, icon, &name))
             .into_any_element()
     }
 
@@ -1868,7 +1923,10 @@ impl LauncherView {
         // pins that still fit never move; the others take free cells, and
         // any that can't go through the confirm sheet.
         let hidden = lay::out_of_bounds(&cells, cols, rows);
-        if !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
+        // Landscape is a temporary view of the same layout: never move or
+        // unpin anything because fewer rows fit sideways.
+        let landscape = vw > avail + top;
+        if !landscape && !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
             match lay::fit_into(&blocked, cols, rows).map(|mut v| {
                 lay::strip_widget_blocks(&mut v);
                 v
@@ -3355,8 +3413,12 @@ impl LauncherView {
         // Hovering a home / dock cell holding an app or folder (folders form
         // after a ~300 ms hold over an app; dropping on a folder adds).
         let over = self.target_at(p);
-        let holds = self.item_at(&over).is_some_and(|it| matches!(it, Item::App(_) | Item::Folder(_)));
-        let dragging_app = self.drag.as_ref().is_some_and(|d| matches!(d.item, Item::App(_)));
+        let holds = self.item_at(&over).is_some_and(|it| match it {
+            Item::App(a) => self.by_id.contains_key(&a),
+            Item::Folder(_) => true,
+            _ => false,
+        });
+        let dragging_app = self.drag.as_ref().is_some_and(|d| matches!(&d.item, Item::App(a) if self.by_id.contains_key(a)));
         if dragging_app && holds && !self.is_drag_source(&over) {
             if self.folder_hover.as_ref().is_none_or(|(t, _)| *t != over) {
                 self.folder_hover = Some((over, Instant::now()));
@@ -3459,7 +3521,7 @@ impl LauncherView {
         let it = self.item_at(&t)?;
         match it {
             Item::Folder(_) => Some((t, it)),
-            Item::App(_) if since.elapsed() >= Duration::from_millis(300) => Some((t, it)),
+            Item::App(ref a) if self.by_id.contains_key(a) && since.elapsed() >= Duration::from_millis(300) => Some((t, it)),
             _ => None,
         }
     }
@@ -3480,6 +3542,8 @@ impl LauncherView {
         };
         if let Some(n) = next {
             self.layout.current_page = Some(n);
+            // A hover from the old page means nothing here.
+            self.folder_hover = None;
             self.buzz(actions::Haptic::ClockTick);
         }
     }
@@ -5147,7 +5211,7 @@ impl LauncherView {
                 .child(div().px_3().py_1().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).text_size(tang_ui::rem(12.0)).whitespace_nowrap().child(text))
                 .into_any_element()
         };
-        if let Some((target, _)) = self.folder_hover.clone() {
+        if let Some((target, _)) = self.folder_hover.clone().filter(|(t, _)| self.item_at(t).is_some()) {
             let rect = match target {
                 lay::Target::Home(vp) => Some((g.x0 + vp.col as f32 * g.cell_w, full_top + vp.row as f32 * g.cell_h, g.cell_w, g.cell_h)),
                 lay::Target::Dock(i) => Some(dock_rect(i)),

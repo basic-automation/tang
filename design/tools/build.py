@@ -835,6 +835,87 @@ def rb_glyphs(b, name, x, y):
     note(b, f, t, 24, H - 140, W - 48, "Each moment eases on HOLD (600/22/1), out and back once; glyph points on the 24-unit grid. Reduce motion: none.", 2)
     theme_tag(b, f, t, f"{name} · round button · glyphs")
 
+
+# ---- Tang widgets: wordmark, workspaces, At a Glance as ordinary (Tang-drawn) widgets ----
+TW_X, TW_Y, TW_CW, TW_CH = 16, 120, 95, 96      # 4-column home grid, 96 dp rows
+
+def tw_slot(b, f, t, col, row, cw, ch, sel=False, name="widget"):
+    x = TW_X + col * TW_CW; y = TW_Y + row * TW_CH; w = cw * TW_CW; h = ch * TW_CH
+    s = b.frame(name, x, y, w, h, "#00000000", parent=f, clip=True)
+    if sel:
+        b.rect(f, x - 2, y - 2, w + 4, h + 4, "none", 16, stroke=t["accent"], sw=2)
+        for hx, hy in ((x + w / 2, y - 2), (x + w / 2, y + h + 2), (x - 2, y + h / 2), (x + w + 2, y + h / 2)):
+            b.ell(f, hx, hy, 6, t["accent"], stroke=t["text"], sw=1.5)
+    return s, w, h
+
+def tw_wordmark(b, s, t, w, h):
+    size = min(84 * h / 96, (w - 24) / 3.0)        # scales with height, shrinks to fit width
+    wordmark(b, s, t, 8, (h - size * 1.25) / 2, size=size)
+
+def tw_chips(b, s, t, w, h, sel=0, ws=None):
+    ws = ws or WS + ["Travel", "Study"]
+    y = (h - 28) / 2
+    b.rect(s, 4, y - 4, w - 8, 36, t["surface"], 18, opacity=0.9)
+    x = 10
+    for i, n in enumerate(ws):
+        cw = len(n) * 9.5 + 28
+        if i == sel: b.rect(s, x, y, cw, 28, t["text"], 14)
+        b.text(s, n, x, y + 5, SUBF, 14, t["bg"] if i == sel else t["text"], w=cw, align="center")
+        x += cw + 8
+    if x > w - 8:   # more chips than fit: scrolls; a fade on the overflowing edge says so
+        for k in range(4): b.rect(s, w - 8 - 6 * (k + 1), y - 4, 6, 36, t["surface"], opacity=0.25 * (k + 1))
+
+def tw_glance(b, s, t, w, h):
+    if w < 3 * TW_CW:     # narrow: weather drops first, date shortens
+        stext(b, s, t, "Fri 23", 8, (h - 28) / 2, SUBF, 22); return
+    weather = "14°" if w >= 3.5 * TW_CW else None
+    yy = 20 if h <= TW_CH else 40
+    glance(b, s, t, yy, [(g_cal, "Fri, Nov 23", None)] + ([(g_alarm, "Standup 09:30 · Room 4", None)] if h > TW_CH else []),
+           x0=8, w=w - 16, weather=weather)
+
+def tw_home(b, name, x, y, layout, tag, note_=None):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    for kind, col, row, cw, ch, sel in layout:
+        s, w, h = tw_slot(b, f, t, col, row, cw, ch, sel, name=f"Tang widget · {kind} {cw}×{ch}")
+        {"wordmark": tw_wordmark, "workspaces": tw_chips, "glance": tw_glance}[kind](b, s, t, w, h)
+    if note_: note(b, f, t, 16, H - 300, W - 32, note_, 3)
+    pill(b, f, t, SEARCH_Y4); gbar(b, f, t); theme_tag(b, f, t, f"{name} · Tang widgets · {tag}")
+
+def tw_picker(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5)
+    sy = 96
+    b.rect(f, 8, sy, W - 16, H - sy + 24, t["surface"], 24, stroke=t["text"], sw=1.5)
+    b.rect(f, W / 2 - 16, sy + 10, 32, 4, t["dim"], 2)
+    b.text(f, "Widgets", 24, sy + 28, SUBF, 24, t["text"])
+    gy = sy + 76
+    b.text(f, "Tang", 24, gy, SUBF, 18, t["text"]); b.text(f, "drawn by Tang · live in this theme", 24, gy + 24, BODY, 10, t["dim"])
+    ty = gy + 52
+    for kind, cw, info in (("wordmark", 4, "4×1 · min 2×1 · resize both"), ("workspaces", 4, "4×1 · min 2×1 · resize ↔"), ("glance", 4, "At a Glance · 4×1 · min 2×1 · max 4×2")):
+        tile = b.frame(f"preview · {kind}", 24, ty, W - 48, 84, t["muted"], parent=f, clip=True)
+        s = b.frame("live", 0, 0, W - 48, 84, "#00000000", parent=tile, clip=True)
+        {"wordmark": tw_wordmark, "workspaces": tw_chips, "glance": tw_glance}[kind](b, s, t, W - 48, 84)
+        b.text(f, info, 24, ty + 90, BODY, 10, t["text"])
+        ty += 124
+    b.path(f, [(24, ty), (W - 24, ty)], t["dim"], 1)
+    for i, app in enumerate(("Calendar", "Clock", "Weather")):
+        b.text(f, app, 24, ty + 16 + i * 36, SUBF, 16, t["text"]); b.text(f, "›", W - 40, ty + 16 + i * 36, SUBF, 16, t["dim"])
+    note(b, f, t, 24, H - 96, W - 48, "Tang group first, then other apps' widgets by app. Long-press a preview to drag it onto any page of any workspace.", 2)
+    theme_tag(b, f, t, f"{name} · Tang widgets · picker")
+
+def tw_spec(b, x, y):
+    t = THEMES["Chevron"]; f = b.frame("Tang widgets · spec", x, y, W, H, t["bg"])
+    lines = ["TANG WIDGETS (Phase 5 defaults; the user may correct)",
+             "Wordmark · default 4×1 · min 2×1 · resize both · layered accent/accent2/muted/text; size = min(84·h/96, (w−24)/3)",
+             "Workspaces · default 4×1 · min 2×1 · resize horizontal only · one row of chips, current inverted; scrolls when they don't fit (edge fade), never truncates",
+             "At a Glance · default 4×1 · min 2×1 · max 4×2 · 1 row: date · weather; under 3 cells drop weather, date → 'Fri 23'; 2 rows: + next event/alarm (Details)",
+             "All three: Widgets picker 'Tang' group (first), live previews; place/move/resize/remove like any widget, any page, any workspace; drawn by Tang so the theme cross-fade applies",
+             "Long-press: the standard widget menu (Resize, Remove)"]
+    yy = 40
+    for i, l in enumerate(lines):
+        b.text(f, l, 24, yy, SUBF if i == 0 else BODY, 16 if i == 0 else 12, t["text"], w=W - 48); yy += 56 if i == 0 else 100
+
+
 def search_v2(b, f, t, q, y=None):
     y = y if y is not None else H - 92
     d = pill_focus(b, f, t, y)       # typing = keyboard up = focused
@@ -3619,6 +3700,17 @@ if __name__ == "__main__":
         rb_ripple(b, "Chevron", X0, Y)
         rb_glyphs(b, "Chevron", X0 + GAP, Y)
         rb_ripple(b, "Topo", X0 + 2 * GAP, Y)
+    elif sec == "tangwidgets":
+        Y = 16400
+        label(b, "Tang widgets — wordmark, workspaces, At a Glance (picker, default, narrow, tall)", X0, Y - 60)
+        tw_picker(b, "Chevron", X0, Y)
+        tw_home(b, "Chevron", X0 + GAP, Y, [("wordmark", 0, 0, 4, 1, False), ("workspaces", 0, 1, 4, 1, False), ("glance", 0, 2, 4, 1, False)], "defaults (4×1 each)",
+                "Today's home, rebuilt from three ordinary widgets: each can move, resize or go.")
+        tw_home(b, "Chevron", X0 + 2 * GAP, Y, [("wordmark", 0, 0, 2, 1, False), ("glance", 2, 0, 2, 1, True), ("workspaces", 0, 1, 2, 1, False)], "minimum 2×1",
+                "At 2×1 the wordmark shrinks to fit, the glance drops weather and shortens the date, the chips scroll (edge fade). Selected widget shows resize handles.")
+        tw_home(b, "Topo", X0 + 3 * GAP, Y, [("wordmark", 0, 0, 4, 2, False), ("glance", 0, 2, 4, 2, True)], "tall 4×2",
+                "Wordmark scales with height. Glance at 4×2 adds the next event or alarm. Workspaces stays 1 row tall (horizontal resize only).")
+        tw_spec(b, X0 + 4 * GAP, Y)
     elif sec == "pages":
         Y = 7200
         label(b, "Home pages — each workspace is a page set (user decision, Phase 5)", X0, Y - 60)
