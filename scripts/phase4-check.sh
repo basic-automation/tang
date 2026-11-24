@@ -43,7 +43,8 @@ home; shot 04-home-after-HOME
 
 # 4. Drag first home icon to an empty lower cell
 mark
-hold_drag $((W*12/100)) $((H*27/100)) $((W*50/100)) $((H*55/100)); sleep 1
+# Moves the icon under (49%,51%) to the first cell (run once more to swap back).
+hold_drag $((W*49/100)) $((H*51/100)) $((W*12/100)) $((H*22/100)); sleep 1
 shot 05-after-drag
 log_since | grep -q "drop .*Confirm" && ok "drag home icon -> Confirm" || bad "drag home icon -> Confirm (see $OUT/05-after-drag.png)"
 
