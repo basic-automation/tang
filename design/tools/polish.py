@@ -227,7 +227,7 @@ def components(pid):
     groups.append(("Folder tile", [("Size=Large", lambda b, f: K.folder_tile(b, f, t, 34, 6, 54, "Social", K.SOCIAL, label=True), 70, 96),
                                    ("Size=Small", lambda b, f: K.folder_tile(b, f, t, 20, 10, 26, "Social", K.SOCIAL, label=False), 44, 44)]))
     groups.append(("Feed card", [("Type=Hero", lambda b, f: K.hero_card(b, f, t, 4, 4, W - 32, K.ARTICLES[0], 3), W - 20, 300),
-                                 ("Type=Compact", lambda b, f: K.compact_card(b, f, t, 4, 4, W - 32, K.ARTICLES[2], 8), W - 20, 108)]))
+                                 ("Type=Compact", lambda b, f: K.compact_card(b, f, t, 4, 4, W - 32, K.ARTICLES[2], 8), W - 20, 136)]))
     groups.append(("Recording row", [(f"State={st}", (lambda st=st: lambda b, f: K.rec_row(b, f, t, 4, 4, W - 32, K.RECS[0][1][0], expanded=(st == "Playing"),
                                                                                         selected=(True if st == "Selected" else None)))(), W - 20, 212 if st == "Playing" else 74)
                                      for st in ("Default", "Playing", "Selected")]))
