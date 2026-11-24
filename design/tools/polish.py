@@ -94,7 +94,7 @@ for nm, fn in (("hint", hint), ("haptic", haptic), ("note", note), ("theme_tag",
 
 # ---------- page builds ----------
 PAGES = {
-    "Search & popup": ["tabs2"],
+    "Search & popup": ["tabs2", "resultsmotion"],
     "Home, dock & drawer": ["phase4v2"],
     "Density": ["density", "desktop"],
     "Folders": ["folders"],
@@ -209,7 +209,7 @@ DOCS = {
     "Results": ("Search results above the pill: a card of rows. Results are not grouped by kind: apps and settings are ranked together by score (apps win ties) and listed best-last, so the best hit sits right above the pill, where the thumb is. Each row says what it is: the app icon or a settings gear, the matched letters in the highlight colour, then why it matched (app · reason) or where it lives (Security › … and a GrapheneOS tag).",
                 ["Part: Row, Card", "Kind (row): App, Setting (call recordings join from the Phase 3 branch)", "State (row): Default, Pressed, Offline, In a section", "List (card): Short (hugs the pill), Long (capped, scrolls, top fade)"],
                 ["surface (card, row)", "text (outline, names)", "accent (shadow, tag)", "accent2 / muted (icon tiles, pressed)", "hl (matched letters)", "dim (reason, parent)"],
-                "Condensed (user decision 2026-11-24): row 2.5 rem (40 dp), icon 1.5 rem (24 dp, the name's text height), both in rem so they grow with the font · spec: docs/specs/phase-3.7.md item M · code: crates/app/src/ui.rs (row, setting_row, results card); ranking in launcher_core::search_all"),
+                "Condensed (user decision 2026-11-24): row 2.5 rem (40 dp), icon 1.5 rem (24 dp, the name's text height), both in rem so they grow with the font · spec: docs/specs/phase-3.7.md items M (layout) and N (motion) · code: crates/app/src/ui.rs (row, setting_row, results card); ranking in launcher_core::search_all"),
     "Round button": ("Icon-only action in the long-press menu: app info, hide, uninstall, open in window.",
                      ["Icon: info, hide, trash, open", "State: Default, Pressed, Focused, Disabled"], ["muted", "accent (pressed)", "text"], "Shipped · app popup.rs"),
     "Toggle": ("On/off switch for quick toggles in the long-press menu and in Settings.",
@@ -249,6 +249,15 @@ MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.r
         "Appear (home, drawer, results): rises 6 dp and fades in, 24 ms stagger",
         "One-shots are timed from when they happened, so they never replay when home comes back",
         "Reduce motion: end states only",
+    ],
+    "Results": [
+        "Card rises from behind the pill when the first results appear: 8 dp up + fade in on the pill's focus spring (400/28/1); sinks back the same way when the list empties",
+        "New rows pop in: rise 6 dp + fade on the key spring (600/22/1), best hit first, 24 ms stagger upward (cap 8 rows); rows that stay don't replay",
+        "Re-ranking: rows that stay slide from their old place to the new one (spring 500/28/1); skipped when keys arrive < 100 ms apart, or a row moves more than 6 rows",
+        "New best hit: its icon settles with a 2 dp bounce (500/18/1)",
+        "Press / long-press / launch: the row icon is an App icon sticker (press, lift, launch); after a launch the card sinks into the pill",
+        "No match: the card sinks; the pill shakes its head",
+        "Reduce motion: rows and card appear and disappear at once",
     ],
     "Context menu": [
         "Opens with the long-press: the anchor icon lifts while the card grows from the notch, 180 ms decelerate",
