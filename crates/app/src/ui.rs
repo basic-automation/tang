@@ -1667,9 +1667,9 @@ impl LauncherView {
         if ed.pan.is_none() {
             let (x, y): (f32, f32) = (e.position.x.into(), e.position.y.into());
             let near = |hx: f32, hy: f32| (x - hx).abs() < 28.0 && (y - hy).abs() < 28.0;
-            let op = if near(r[0] + r[2], r[1] + r[3] / 2.0) {
+            let op = if near(r[0] + r[2] - 16.0, r[1] + r[3] / 2.0) {
                 EditOp::Width
-            } else if near(r[0] + r[2] / 2.0, r[1] + r[3]) {
+            } else if near(r[0] + r[2] / 2.0, r[1] + r[3] - 16.0) {
                 EditOp::Height
             } else if x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3] {
                 EditOp::Move
@@ -1761,7 +1761,9 @@ impl LauncherView {
         };
         let label = self.layout.widgets.iter().find(|w| w.id == ed.id).map(|w| self.package_label(w.provider.split('/').next().unwrap_or(""))).unwrap_or_default();
         let preview = self.layout.widgets.iter().find(|w| w.id == ed.id).and_then(|w| self.widget_previews.get(&w.provider).cloned());
-        let handle = |x: f32, y: f32| div().absolute().left(px(x - 10.0)).top(px(y - 10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).border_2().border_color(c(t.text()));
+        // Handles sit just inside the widget's edges (24 dp, 48 dp hit area
+        // via edit_pan's 28 dp radius), clear of the screen edge.
+        let handle = |x: f32, y: f32| div().absolute().left(px(x - 12.0)).top(px(y - 12.0)).size(px(24.0)).rounded(px(12.0)).bg(c(t.accent())).border_2().border_color(c(t.text()));
         let bar_y = if rect[1] > 64.0 { rect[1] - 48.0 } else { rect[1] + rect[3] + 8.0 };
         let id = ed.id;
         let entity = cx.entity().downgrade();
@@ -1810,8 +1812,8 @@ impl LauncherView {
                     None => div().child(label).into_any_element(),
                 })
                 .into_any_element(),
-            handle(rect[0] + rect[2], rect[1] + rect[3] / 2.0).into_any_element(),
-            handle(rect[0] + rect[2] / 2.0, rect[1] + rect[3]).into_any_element(),
+            handle(rect[0] + rect[2] - 16.0, rect[1] + rect[3] / 2.0).into_any_element(),
+            handle(rect[0] + rect[2] / 2.0, rect[1] + rect[3] - 16.0).into_any_element(),
             div()
                 .absolute()
                 .left(px(rect[0]))
@@ -4489,7 +4491,19 @@ impl Render for LauncherView {
         let (x, t0, b0) = self.rail;
         let mid = self.scrub.as_ref().map_or((t0 + b0) / 2.0, |s| s.start_y + s.accum);
         let band = ((mid - 100.0).max(t0), (mid + 100.0).min(b0));
-        let r = if rail_wanted { [(x * scale) as i32, (band.0 * scale) as i32, ((x + 32.0) * scale) as i32 + 4, (band.1 * scale) as i32] } else { [0; 4] };
+        // Widget edit mode: keep Back's edge swipe off the resize handles.
+        let edit_rect = self.widget_edit.as_ref().and_then(|ed| self.widget_rects.iter().find(|(id, _)| *id == ed.id)).map(|(_, r)| *r);
+        let vw_now: f32 = window.viewport_size().width.into();
+        let r = if rail_wanted {
+            [(x * scale) as i32, (band.0 * scale) as i32, ((x + 32.0) * scale) as i32 + 4, (band.1 * scale) as i32]
+        } else if let Some(er) = edit_rect {
+            // Whole widget height (≤ 200 dp) along both edges it may touch.
+            let (cy, half) = (er[1] + er[3] / 2.0, (er[3] / 2.0 + 24.0).min(100.0));
+            [0, ((cy - half) * scale) as i32, (vw_now * scale) as i32, ((cy + half) * scale) as i32]
+        } else {
+            [0; 4]
+        };
+        let rail_wanted = rail_wanted || edit_rect.is_some();
         if rail_wanted != self.rail_excluded || (rail_wanted && r != self.rail_rect) {
             self.rail_excluded = rail_wanted;
             self.rail_rect = r;
