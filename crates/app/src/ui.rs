@@ -773,6 +773,7 @@ impl LauncherView {
                 }
             }
             BridgeEvent::ThemeChanged => {
+                self.finish_theme_imports();
                 self.refresh_wallpaper();
                 self.theme_gen += 1;
                 let gen = self.theme_gen;
@@ -802,6 +803,7 @@ impl LauncherView {
                 }
                 self.sf_dismissed = sh.search_first_dismissed;
                 self.recordings_prepare(cx);
+                self.finish_theme_imports();
                 match self.themes.reload_if_changed() {
                     Ok(true) => log::info!("theme reloaded"),
                     Err(e) => log::error!("theme: {e}"),

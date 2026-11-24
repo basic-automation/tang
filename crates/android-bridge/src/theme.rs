@@ -146,3 +146,13 @@ pub fn set_system_wallpaper(argb: &[i32], w: u32, h: u32, which: i32) -> Result<
         .map_err(|e| e.to_string())
     })
 }
+
+/// Theme picker "Import…": SAF folder picker; the copy lands in
+/// `cache/theme-import/‹name›/` (with `.ready`) before the next resume.
+pub fn theme_import_pick() -> bool {
+    call_bridge("themeImportPick", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("themeImportPick"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::error!("themeImportPick: {e}"))
+    .unwrap_or(false)
+}

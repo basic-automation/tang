@@ -213,6 +213,29 @@ impl LauncherView {
         true
     }
 
+    /// Finish an "Import…" copied by ThemeImport.java: validate, WCAG-fix,
+    /// move into the themes dir, reload the list, select it.
+    pub(super) fn finish_theme_imports(&mut self) {
+        let dir = self.paths.cache.join("theme-import");
+        let Ok(rd) = std::fs::read_dir(&dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.join(".ready").is_file() {
+                continue;
+            }
+            match bundle::import(&p, &self.paths.themes) {
+                Ok(b) => {
+                    log::info!("theme imported: {} ({})", b.id, b.subtitle());
+                    let id = b.id.clone();
+                    self.bundles = Bundles::load(&self.paths.themes);
+                    self.set_default_bundle(&id);
+                }
+                Err(e) => log::error!("theme import {}: {e}", p.display()),
+            }
+            let _ = std::fs::remove_dir_all(&p);
+        }
+    }
+
     /// "Also set as system wallpaper" (on demand, never on workspace
     /// switches): the default bundle's current background, home and/or lock.
     pub(super) fn set_system_wallpaper(&mut self, which: i32, w: u32, h: u32) -> bool {

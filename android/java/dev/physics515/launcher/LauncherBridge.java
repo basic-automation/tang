@@ -72,6 +72,7 @@ public final class LauncherBridge {
         um = ctx.getSystemService(UserManager.class);
         pm = ctx.getPackageManager();
         Recordings.attach(ctx);
+        ThemeImport.attach(ctx);
         HandlerThread t = new HandlerThread("launcher-bridge");
         t.start();
         handler = new Handler(t.getLooper());
@@ -144,6 +145,10 @@ public final class LauncherBridge {
             return false;
         }
     }
+
+    /** Theme picker "Import…" (SAF folder picker). */
+    public static boolean themeImportPick() { return ThemeImport.pick(); }
+    static void themeImportReady() { nativeThemeChanged(); }
 
     /** Bytes of an APK asset (theme bundle wallpapers), or null. */
     public static byte[] assetBytes(String path) {

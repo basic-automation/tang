@@ -553,6 +553,17 @@ impl LauncherView {
                     .into_any_element(),
             );
         }
+        if target.is_none() {
+            rows.push(
+                self.edit_item("pick-import", "Import…  (Omarchy theme folder)")
+                    .on_click(cx.listener(|v, _, _w, cx| {
+                        v.edit.picker = None;
+                        launcher_android_bridge::theme::theme_import_pick();
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
         self.sheet("theme-picker", "Themes", rows, cx)
     }
 
