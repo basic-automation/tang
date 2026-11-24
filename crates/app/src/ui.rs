@@ -28,6 +28,8 @@ mod rec_view;
 mod bundle_view;
 #[path = "palette_view.rs"]
 mod palette_view;
+#[path = "pager_view.rs"]
+mod pager_view;
 
 use crate::persist::{self, Paths};
 
@@ -405,6 +407,8 @@ struct LauncherView {
     bundles: bundle_view::Bundles,
     /// Workspace shown (index into layout.workspaces); HOME → default.
     ws: usize,
+    /// Horizontal page swipe in progress (pager_view.rs).
+    hpan: pager_view::HPan,
 }
 
 impl LauncherView {
@@ -555,6 +559,7 @@ impl LauncherView {
             rec: Default::default(),
             bundles: Default::default(),
             ws: 0,
+            hpan: Default::default(),
         };
         this.ws = this.layout.default_workspace();
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -659,6 +664,9 @@ impl LauncherView {
                     ..Default::default()
                 };
                 let fx = shell.on_home(self.layout.default_workspace(), self.config.search_on_home);
+                // Phase 5: HOME returns to the default workspace (its ⌂ page).
+                let def = self.layout.default_workspace();
+                self.switch_workspace(def);
                 self.menu = None;
                 self.drag = None;
                 // HOME lands on the workspace's home page (Phase 5 animates it).
@@ -1362,8 +1370,9 @@ impl LauncherView {
         // Android widgets stack under the wordmark, full grid width.
         let mut top_rows = wm_rows;
         let mut wrects: Vec<(i32, [f32; 4])> = Vec::new();
-        let page_id = self.layout.grid_page_id(self.layout.default_workspace());
-        for w in self.layout.widgets.iter().filter(|w| w.at.is_none() && w.page == page_id) {
+        let page_id = self.layout.grid_page_id(self.current_ws());
+        let widgets_here = self.current_ws() == self.layout.default_workspace();
+        for w in self.layout.widgets.iter().filter(|w| widgets_here && w.at.is_none() && w.page == page_id) {
             let r = (w.rows as u32).min(total_rows.saturating_sub(1 + top_rows));
             if r == 0 {
                 continue;
@@ -1373,7 +1382,7 @@ impl LauncherView {
         }
         let stack_h = top_rows as f32 * cell_h;
         let rows = total_rows - top_rows;
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         let cells: Vec<Cell> = self.layout.cells(ws).clone();
         self.home_dims = (cols, rows);
         // Pixel-style: the grid fills upward, its last used row right above the dock.
@@ -1525,7 +1534,7 @@ impl LauncherView {
             .map(|d| {
                 // Page dots replace the swipe-up hint once there are several
                 // pages (shown while dragging too, so an edge flip is visible).
-                if self.layout.workspaces.get(ws).is_some_and(|w| w.pages.len() > 1) {
+                if self.pager_state().0.iter().filter(|(_, k)| self.availability().shows(k)).count() > 1 {
                     d.child(self.page_dots(&t, cx))
                 } else if self.layout.home.swipe_drawer && self.drag.is_none() {
                     // Swipe-up hint just above the top dock row.
@@ -1535,6 +1544,8 @@ impl LauncherView {
                 }
             })
             .child(dock_el)
+            // Workspace bar: just under the wordmark, over the grid's top gap.
+            .children(self.workspace_bar(cx).map(|b| div().absolute().left_0().right_0().top(px((wm_h - 34.0).max(4.0))).child(b)))
             .into_any_element()
     }
 
@@ -1939,7 +1950,7 @@ impl LauncherView {
                 return actions::toast("The app withdrew the shortcut");
             }
             let item = Item::Shortcut(lay::PinnedShortcut { app, id: r.key.clone(), label: r.label.clone() });
-            let ws = self.layout.default_workspace();
+            let ws = self.current_ws();
             match lay::first_free(&lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), cols, None), cols, rows) {
                 Some(p) => {
                     self.layout.cells_mut(ws).push(lay::Cell { row: p.row, col: p.col, item });
@@ -2179,7 +2190,7 @@ impl LauncherView {
             // Past the slop: the popup closes and the icon lifts.
             d.lifted = true;
             let (lift_item, lift_from) = (d.item.clone(), d.from.clone());
-            let ws = self.layout.default_workspace();
+            let ws = self.current_ws();
             self.drag_from_page = if matches!(lift_from, lay::Source::Home(_)) { self.layout.grid_index(ws) } else { None };
             self.menu = None;
             if self.drawer.pos > 0.0 || self.drawer.target > 0.0 {
@@ -2211,14 +2222,16 @@ impl LauncherView {
     /// ringed), a bar for Feed, a ring for Recordings; the shown page is
     /// accent and larger. Tapping a grid page's dot shows it.
     fn page_dots(&self, t: &launcher_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         let Some(w) = self.layout.workspaces.get(ws) else { return div().into_any_element() };
         let cur = self.layout.grid_index(ws);
         let home = w.home_page as usize;
+        let av = self.availability();
         let dots: Vec<AnyElement> = w
             .pages
             .iter()
             .enumerate()
+            .filter(|(_, p)| av.shows(&launcher_core::pager::PageKind::parse(&p.kind)))
             .map(|(i, p)| {
                 let on = Some(i) == cur;
                 let col = if on { c(t.accent()) } else { ca(t.text(), 0x99) };
@@ -2229,6 +2242,7 @@ impl LauncherView {
                     _ => div().size(px(if on { 8.0 } else { 6.0 })).rounded(px(4.0)).bg(col),
                 };
                 let grid = p.is_grid();
+                let pid = p.id.clone();
                 div()
                     .id(("page-dot", i))
                     .size(px(20.0))
@@ -2240,9 +2254,10 @@ impl LauncherView {
                         if grid {
                             v.layout.current_page = Some(i);
                             v.buzz(actions::Haptic::ClockTick);
-                            cx.notify();
+                        } else {
+                            v.go_page(&pid);
                         }
-                        // Feed / Recordings pages open through the pager (Phase 5).
+                        cx.notify();
                     }))
                     .into_any_element()
             })
@@ -2253,7 +2268,7 @@ impl LauncherView {
     /// Flip the shown grid page while dragging; past the last page a new
     /// empty one opens (Pixel), and an unused new page goes away on drop.
     fn flip_page(&mut self, dir: i32) {
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         let Some(cur) = self.layout.grid_index(ws) else { return };
         let next = match self.layout.workspaces[ws].next_grid(cur, dir) {
             Some(n) => Some(n),
@@ -2348,7 +2363,7 @@ impl LauncherView {
         let src_page = self.drag_from_page.take();
         let Some(p) = p.filter(|_| d.lifted) else {
             // Cancelled: forget any page this drag opened.
-            let ws = self.layout.default_workspace();
+            let ws = self.current_ws();
             let made = std::mem::take(&mut self.drag_new_pages);
             // Back to the page the icon came from, then drop unused new pages.
             if let Some(keep) = src_page.or(self.layout.grid_index(ws)) {
@@ -2359,7 +2374,7 @@ impl LauncherView {
             return;
         };
         // Lifted on one grid page, dropped on another (edge flip).
-        let ws0 = self.layout.default_workspace();
+        let ws0 = self.current_ws();
         let cross = matches!(d.from, lay::Source::Home(_)) && src_page.is_some() && src_page != self.layout.grid_index(ws0);
         let remove_at_source = |v: &mut Self| {
             if let (Some(sp), lay::Source::Home(pos)) = (src_page, &d.from) {
@@ -2370,7 +2385,7 @@ impl LauncherView {
         };
         let vw = self.geo.x0 * 2.0 + self.geo.cell_w * self.geo.cols as f32;
         if let Some(k) = self.bar_target_at(p, vw) {
-            let ws = self.layout.default_workspace();
+            let ws = self.current_ws();
             match k {
                 DropTarget::Remove if cross => remove_at_source(self),
                 DropTarget::Remove => {
@@ -2405,7 +2420,7 @@ impl LauncherView {
         let mut from = if cross { lay::Source::External } else { d.from.clone() };
         // From search: an app already on home moves rather than duplicates.
         if from == lay::Source::External && !cross {
-            let ws = self.layout.default_workspace();
+            let ws = self.current_ws();
             if let Some(c) = self.layout.cells(ws).iter().find(|c| c.item == d.item) {
                 from = lay::Source::Home(c.pos());
             } else if let Some(i) = self.layout.dock.slots.iter().position(|s| *s == d.item) {
@@ -2413,7 +2428,7 @@ impl LauncherView {
             }
         }
         let to = self.target_at(p);
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         if to == lay::Target::Outside && matches!(d.item, Item::Shortcut(_)) {
             // Shortcuts have no menu: dropping one off the grid removes it.
             if let lay::Source::Home(pos) = &from {
@@ -2471,7 +2486,7 @@ impl LauncherView {
                     remove_at_source(self);
                 }
                 // A page the drag opened but didn't use goes away again.
-                let ws = self.layout.default_workspace();
+                let ws = self.current_ws();
                 if let Some(cur) = self.layout.grid_index(ws) {
                     let widgets = self.layout.widgets.clone();
                     let made = std::mem::take(&mut self.drag_new_pages);
@@ -2485,7 +2500,7 @@ impl LauncherView {
             }
             lay::Feedback::Reject => {
                 self.buzz(actions::Haptic::Reject);
-                let ws = self.layout.default_workspace();
+                let ws = self.current_ws();
                 // The icon springs back to its page.
                 if let Some(cur) = src_page.or(self.layout.grid_index(ws)) {
                     let widgets = self.layout.widgets.clone();
@@ -2809,7 +2824,7 @@ impl LauncherView {
             _ => self.layout.dock.icons_per_row,
         };
         let rows = self.home_dims.1.max(1);
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         let n = self.layout.cells(ws).len() as u32;
         // Fixed frame: sliding must not change the preview's size (the
         // settings list below would reflow under the finger).
@@ -3670,7 +3685,7 @@ impl LauncherView {
         let hint: Option<String> = match self.target_at(d.pos) {
             _ if self.bar_target_at(d.pos, g.x0 * 2.0 + g.cell_w * g.cols as f32).is_some() => None,
             lay::Target::Home(p) => {
-                let ws = self.layout.default_workspace();
+                let ws = self.current_ws();
                 let mut cells = lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), g.cols, None);
                 if let lay::Source::Home(from) = &d.from {
                     cells.retain(|c| c.pos() != *from);
@@ -5128,6 +5143,31 @@ impl Render for LauncherView {
         }
         let rec_overlay = self.rec.open.then(|| self.rec_view(top, bottom, cx));
         let backdrop = self.backdrop_view(vw, vh, scale, cx);
+        // Special pages (Recordings; Feed in Phase 7): full height down to the
+        // floating page dots, no dock or pill.
+        let on_home = self.query.is_empty() && (!self.keyboard || self.editing_wordmark) && !self.drawer_open();
+        let special = (on_home && self.page_kind() == launcher_core::pager::PageKind::Recordings).then(|| {
+            let dots_h = 40.0;
+            let page = self.recordings_page(top, bottom + dots_h, window, cx);
+            let dots = self.page_dots(&t, cx);
+            div()
+                .id("special-page")
+                .absolute()
+                .inset_0()
+                .child(page)
+                .child(
+                    div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center().child(
+                        div().px_3().py_2().rounded(px(16.0)).bg(ca(t.surface(), 0xe6)).child(dots),
+                    ),
+                )
+                .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
+                    let vw: f32 = w.viewport_size().width.into();
+                    if v.page_pan(e, vw) {
+                        cx.notify();
+                    }
+                }))
+                .into_any_element()
+        });
         let mut menu_els: Vec<AnyElement> = Vec::new();
         if let Some(m) = &self.menu {
             let (p, moving) = popup::progress(m.opened, m.closing);
@@ -5175,7 +5215,9 @@ impl Render for LauncherView {
             .pl(px(left))
             .pr(px(right))
             .children(backdrop)
-            .child(if self.query.is_empty() && (!self.keyboard || self.editing_wordmark) {
+            .child(if special.is_some() {
+                div().flex_1().into_any_element()
+            } else if self.query.is_empty() && (!self.keyboard || self.editing_wordmark) {
                 // Typing (or the keyboard up) hides home + dock so results
                 // grow straight up from the pill.
                 let el = self.home_view(vw - left - right, home_avail, (left, top), cx);
@@ -5190,7 +5232,15 @@ impl Render for LauncherView {
                     .flex_col()
                     .child(el)
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
-                        if v.drag.is_some() || v.menu_open() || !v.layout.home.swipe_drawer || v.home_menu.is_some() {
+                        if v.drag.is_some() || v.menu_open() || v.home_menu.is_some() {
+                            return;
+                        }
+                        let vw: f32 = w.viewport_size().width.into();
+                        if v.page_pan(e, vw) {
+                            cx.notify();
+                            return;
+                        }
+                        if !v.layout.home.swipe_drawer {
                             return;
                         }
                         let vh: f32 = w.viewport_size().height.into();
@@ -5216,7 +5266,8 @@ impl Render for LauncherView {
             // The one search pill. At rest it sits in its slot above the bottom
             // inset; as the drawer rises, the sheet's pill slot catches it and
             // carries it up (its body follows min(rest, slot)).
-            .child(
+            .children(special)
+            .when(!self.special_page_shown(), |d| d.child(
                 div()
                     .id("search")
                     .absolute()
@@ -5260,7 +5311,7 @@ impl Render for LauncherView {
                             cx.notify();
                         }
                     }))
-            )
+            ))
             .children(self.home_menu_view(vw, cx))
             .children(self.widget_menu_view(vw, cx))
             .children(self.widget_picker_view(top, bottom, cx))

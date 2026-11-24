@@ -517,6 +517,10 @@ impl Layout {
 
     /// Placed widgets on the grid page shown in `ws`.
     pub fn page_widgets(&self, ws: usize) -> Vec<HostedWidget> {
+        // Widgets live in the default workspace only (page ids are per workspace).
+        if ws != self.default_workspace() {
+            return vec![];
+        }
         let page = self.grid_page_id(ws);
         self.widgets.iter().filter(|w| w.page == page).cloned().collect()
     }
