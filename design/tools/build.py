@@ -78,8 +78,11 @@ class B:
         n = ref["$ref"] if isinstance(ref, dict) else ref
         while s.parent.get(n): n = s.parent[n]
         return n
-    def frame(s, name, x, y, w, h, fill, parent=None, clip=True):
+    def frame(s, name, x, y, w, h, fill, parent=None, clip=True, radii=None):
         p = {"type": "frame", "name": name, "x": x, "y": y, "width": w, "height": h, "props": {"fill": fill, "clip": clip}}
+        if radii:
+            for k, v in zip(("topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"), radii):
+                p["props"][k] = v
         if parent: p["parent"] = parent
         return s._add(p)
     def rect(s, par, x, y, w, h, fill, r=0, stroke=None, sw=2, shadow=None, opacity=None, name=None):
@@ -2295,11 +2298,11 @@ ARTICLES = [
 ]
 
 
-def thumb(b, f, t, x, y, w, h, seed):
+def thumb(b, f, t, x, y, w, h, seed, radii=None):
     """Placeholder article image: geometric blocks in the theme palette."""
     rnd = random.Random(seed)
     cols = [t["accent"], t["accent2"], t["muted"], t["hl"], t["dim"]]
-    fr = b.frame("image", x, y, w, h, cols[seed % 5], parent=f, clip=True)
+    fr = b.frame("image", x, y, w, h, cols[seed % 5], parent=f, clip=True, radii=radii)
     for k in range(5):
         cx, cy, r = rnd.random() * w, rnd.random() * h, (0.25 + rnd.random() * 0.5) * h
         b.ell(fr, cx, cy, r, cols[(seed + k + 1) % 5])
@@ -2334,18 +2337,18 @@ def hero_card(b, f, t, x, y, w, art, seed):
     src, age, title, tag, unread, img = art
     h = 286
     b.rect(f, x, y, w, h, t["surface"], 22, stroke=t["text"], shadow=(t["accent"], 4, 4))
-    thumb(b, f, t, x + 2, y + 2, w - 4, 168, seed)
+    thumb(b, f, t, x + 2, y + 2, w - 4, 166, seed, radii=(20, 20, 0, 0))   # card radius 22 − 2 inset
     b.rect(f, x + 2, y + 168, w - 4, 2, t["text"], opacity=0.3)
     if unread: b.ell(f, x + 20, y + 192, 4.5, t["accent"])
     b.text(f, src + " · " + age, x + 32, y + 184, BODY, 11.5, t["dim"])
-    b.text(f, title, x + 18, y + 206, SUBF, 19, t["text"], w=w - 36)
+    b.text(f, title, x + 18, y + 206, SUBF, 19, t["text"] if unread else t["dim"], w=w - 36)
     for k in range(3): b.ell(f, x + w - 24, y + 186 + k * 5, 1.5, t["dim"])
     return y + h
 
 
 def compact_card(b, f, t, x, y, w, art, seed, pressed=False):
     src, age, title, tag, unread, img = art
-    h = 112   # 96 + 16: fits three H4 lines
+    h = 128   # 36 top + 3 H4 lines × 24 + 16 bottom padding
     b.rect(f, x, y, w, h, t["muted"] if pressed else t["surface"], 18, stroke=t["text"], shadow=(t["accent"], 3, 3))
     tw = w - 36 - (88 if img else 0)
     if unread: b.ell(f, x + 20, y + 22, 4, t["accent"])
@@ -2397,7 +2400,7 @@ def p7_longpress(b, x, y):
     t, f = feed_frame(b, "Topo", x, y, "long-press item", draw_tag=True, pressed=2)
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5, name="scrim")
     # re-draw the pressed card above the scrim
-    ay = 48 + 118 + 8 + 286 + 14 + 112 + 12
+    ay = 48 + 118 + 8 + 286 + 14 + 128 + 12
     compact_card(b, f, t, 16, ay, W - 32, ARTICLES[2], 8, pressed=True)
     PX, PW = 40, 232; rows = [("open", "Mark unread"), ("open", "Open in browser"), ("open", "Share"), ("hide", "Mute feed")]
     PH = 8 + 22 + len(rows) * 36 + 8; PY = ay - 10 - PH
@@ -2877,12 +2880,14 @@ def rec_row(b, f, t, x, y, w, rec, expanded=False, selected=None):
         b.ell(f, bx + 21 * bw / 54, by + 14, 8, t["text"], shadow=(t["accent"], 2, 2))
         b.text(f, "1:38", bx, by + 34, BODY, 11, t["dim"]); b.text(f, dur, bx + bw - 40, by + 34, BODY, 11, t["dim"], w=40, align="right")
         acts = ["1.5×", "Share", "Open in…", "Note", "Delete"]
-        ax = x + 14
-        for a in acts:
-            aw = len(a) * 8 + 26
+        ax, gap = x + 14, 4
+        nat = [len(a) * CH_W + 16 for a in acts]          # text + 8 px padding each side
+        k_ = (w - 28 - gap * (len(acts) - 1)) / sum(nat)  # share the row width; never overflow
+        for a, n in zip(acts, nat):
+            aw = n * k_
             b.rect(f, ax, y + h - 46, aw, 32, t["accent2"] if a == "Delete" else t["bg"], 16, stroke=t["text"], sw=1.2)
             b.text(f, a, ax, y + h - 39, BODY, 12, t["bg"] if a == "Delete" else t["text"], w=aw, align="center")
-            ax += aw + 6
+            ax += aw + gap
     return y + h
 
 

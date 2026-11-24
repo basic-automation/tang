@@ -21,22 +21,9 @@ The launcher's brain lives in platform-free crates that test on the desktop (e18
 A desktop GPUI preview (`cargo run -p preview`, configured by `preview.toml`) shows the bottom search box over a fake app list, so search and theming can be tuned without a phone. The numeric-keypad toggle listed here shipped later with the Phase 3.7 search pill (b3b91c2). Search has since grown sourced keywords, weights and damping in Phase 3, all still covered by the desktop test suite.
 
 ## Phase 3 — Android bridge ✅
-**Goal:** real data in and real actions out.
-- [x] JNI: enumerate apps via `LauncherApps` (all profiles), listen for install/remove/update
-- [x] Load icons (adaptive → bitmap → GPU texture), memory + disk cache, refreshed on app update
-- [x] Launch apps, open app info, uninstall request — long-press menu device-tested (b3b91c2)
-- [x] Wallpaper drawn behind (transparent pre-multiplied surface); system bars transparent
-- [x] Home press resets state (query cleared, keyboard hidden)
-- [x] Rich search: 13 keyword sources batched per role/type, `[search]` config (weights, roles, aliases, tags, hidden)
-- [ ] Prove the in-process relaunch fix ("Don't keep activities" / SystemUI relaunch) — host-driven render thread in vendor/gpui-mobile is untested on that path; stopgap 445a1d5 exits so Android restarts Home when the render thread dies or misses a surface handoff
-- [x] Keyword matching: word/prefix only; labels by word-start/initials (+ tight fuzzy fallback); per-source min query length + generic-term damping (`[search.min_chars]`, `generic_fraction`) — checked on device
-- [x] Results list bounded by status bar / search box / IME, scrollable — checked on device
-- [x] Device-test: long-press menu, live package add/remove, rotation, 10-min run (PSS +14%, all Graphics, stepwise) — b3b91c2
-- [ ] Device-test: work profile (no profile on test device); longer leak run to confirm the Graphics growth plateaus
-- [ ] Startup surface panic `ERROR_NATIVE_WINDOW_IN_USE_KHR` when launched under the lock screen (seen twice) — stopgap in 445a1d5 (exit so Android restarts Home); root surface-lifecycle race unfixed
-- [x] Remove `android:debuggable` for release builds (`scripts/run.sh --release-apk`, injected only for dev via `aapt2 --debug-mode`; see docs/release.md)
+Tang is a working Home app on the Pixel 10a: it lists every launchable app across the owner, work and private profiles through `LauncherApps`, keeps the list live on install, update and removal, renders adaptive icons from a memory and disk cache, launches with source bounds, opens App info and requests uninstall. The wallpaper shows through a pre-multiplied transparent surface under transparent system bars, Home resets the screen, and search draws on 13 metadata sources with per-source weights, minimum query lengths and generic-term damping, all configurable in `[search]` (a007320, 2fbe4ea, e49e1a7, b3b91c2). Release builds drop `debuggable` and sign from `TANG_*` keys (docs/release.md).
 
-**Exit:** daily-drivable as a plain search launcher: type → launch any app. ✅ (11/11 acceptance checks on Pixel 10a)
+The hard part was lifecycle. gpui-mobile is vendored with a host-driven render thread that survives activity recreation; a surface-handoff race (one shared "released" flag) let the render thread build a Vulkan surface on a destroyed window, panicking with `ERROR_NATIVE_WINDOW_IN_USE_KHR` and leaving a blank Home. It was fixed with counted handoffs, retry-instead-of-panic and a clean surface disconnect (f9732a2); a restart-Home safety net stays as a backstop (445a1d5). Work and paused profiles were finished in 085ffcb/6a93cc1/bc74277: paused, stopped or locked profiles dim their rows and tiles, a tap asks Android to resume work apps instead of launching, and Tang relists when profile state changes. Device-verified on the 10a: 10/10 in-process recreations, a temporary managed profile (tag, launch, real quiet mode via Quick Settings, stopped state, removal), and a 45-minute run with a flat native heap and no restarts or panics. That code currently lives on branches `wallpaper-derived` and `claude/phase-4-implementation-24d110`, pending merge to main.
 
 ## Phase 3.5 — Wallpaper theme (OKLCH)
 - [x] OKLCH color model everywhere (`oklch()` or hex in theme files), CSS Color 4 gamut mapping, `max_chroma` for vibrance, `Gamut::DisplayP3` seam
