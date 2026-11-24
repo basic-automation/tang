@@ -108,6 +108,27 @@ public final class LauncherBridge {
 
     // ── theme ───────────────────────────────────────────────────────────────
 
+    /**
+     * Decode a raster image (PNG / WebP / JPEG / AVIF via ImageDecoder) to
+     * {w, h, argb…}, or null.
+     */
+    public static int[] decodeArgb(byte[] data) {
+        try {
+            android.graphics.ImageDecoder.Source src = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(data));
+            Bitmap bm = android.graphics.ImageDecoder.decodeBitmap(src, (d, info, s) -> d.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE));
+            int w = bm.getWidth(), h = bm.getHeight();
+            int[] out = new int[2 + w * h];
+            out[0] = w;
+            out[1] = h;
+            bm.getPixels(out, 2, w, 0, 0, w, h);
+            bm.recycle();
+            return out;
+        } catch (Exception e) {
+            Log.w(TAG, "decode: " + e);
+            return null;
+        }
+    }
+
     /** Bytes of an APK asset (theme bundle wallpapers), or null. */
     public static byte[] assetBytes(String path) {
         try (java.io.InputStream in = ctx.getAssets().open(path)) {

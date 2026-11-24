@@ -93,7 +93,6 @@ impl LauncherView {
                     .child(
                         div()
                             .flex_none()
-                            .font_family(tang_ui::MONO)
                             .text_size(tang_ui::rem(15.0))
                             .text_color(c(if r.action.is_some() { t.text() } else { t.text_dim() }))
                             .child(r.title.clone()),

@@ -26,6 +26,8 @@ use crate::popup;
 mod rec_view;
 #[path = "bundle_view.rs"]
 mod bundle_view;
+#[path = "palette_view.rs"]
+mod palette_view;
 
 use crate::persist::{self, Paths};
 
@@ -401,6 +403,8 @@ struct LauncherView {
     rec: rec_view::Rec,
     /// Phase 5 theme bundles (bundle_view.rs).
     bundles: bundle_view::Bundles,
+    /// Workspace shown (index into layout.workspaces); HOME → default.
+    ws: usize,
 }
 
 impl LauncherView {
@@ -550,7 +554,9 @@ impl LauncherView {
             theme_gen: 0,
             rec: Default::default(),
             bundles: Default::default(),
+            ws: 0,
         };
+        this.ws = this.layout.default_workspace();
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
         actions::set_allow_rotation(this.layout.home.allow_rotation);
         tang_ui::set_font_scale(actions::font_scale());
@@ -4035,6 +4041,12 @@ impl LauncherView {
                     self.query.pop();
                     self.close_menu();
                 }
+                "\n" if self.palette_text().is_some() => {
+                    match self.palette_rows().into_iter().find_map(|r| r.action) {
+                        Some(a) => self.run_palette(a, cx),
+                        None => self.pill.miss_seq += 1,
+                    }
+                }
                 "\n" => {
                     if !self.query.is_empty() && self.hits().is_empty() {
                         self.pill.miss_seq += 1;
@@ -5024,6 +5036,10 @@ impl Render for LauncherView {
         // justify_end hugs a short list to the pill; a long one shrinks the
         // card to the space available (min_h_0) and the inner list scrolls.
         let rec_rows = self.rec_result_rows(cx);
+        let palette = self.palette_rows();
+        let in_palette = self.palette_text().is_some();
+        let hits = if in_palette { vec![] } else { hits };
+        let rec_rows = if in_palette { self.palette_view(&palette, cx) } else { rec_rows };
         let results = div()
             .id("results")
             .flex_1()

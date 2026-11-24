@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! themes/‹id›/colors.toml      required
-//! themes/‹id›/backgrounds/*    zero or more images (png/jpg/jpeg/webp);
+//! themes/‹id›/backgrounds/*    zero or more images (svg/png/jpg/webp/avif);
 //!                              `‹stem›.toml` beside one = its own colors.toml
 //! themes/‹id›/tang.toml        optional: name, subtitle, icons = "tinted"
 //! ```
@@ -136,7 +136,7 @@ struct Meta {
     icons: Option<String>,
 }
 
-const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp"];
+const IMAGE_EXT: &[&str] = &["svg", "png", "jpg", "jpeg", "webp", "avif"];
 
 fn backgrounds(dir: &Path) -> Result<Vec<Background>, Error> {
     image_files(dir)
@@ -211,7 +211,7 @@ pub fn retro_stripe() -> Bundle {
         .iter()
         .map(|n| Background {
             name: title(n),
-            image: Image::Asset(format!("bundles/retro-stripe/{n}.png")),
+            image: Image::Asset(format!("bundles/retro-stripe/{n}.svg")),
             theme: builtin(&format!("retro-stripe-{n}")),
         })
         .collect::<Vec<_>>();
@@ -469,7 +469,7 @@ mod tests {
         let rs = &b[1];
         assert!(rs.can_cycle());
         assert_eq!(rs.subtitle(), "6 backgrounds · original");
-        assert_eq!(rs.background(2).unwrap().image, Image::Asset("bundles/retro-stripe/topo.png".into()));
+        assert_eq!(rs.background(2).unwrap().image, Image::Asset("bundles/retro-stripe/topo.svg".into()));
         assert_eq!(rs.theme_at(2).unwrap().palette.mode, Mode::Dark);
         assert_eq!(rs.theme_at(0).unwrap().palette.mode, Mode::Light);
     }

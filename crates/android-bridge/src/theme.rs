@@ -105,3 +105,28 @@ pub fn asset_bytes(path: &str) -> Result<Vec<u8>> {
         Ok(b.into_iter().map(|v| v as u8).collect())
     })
 }
+
+/// Decode a raster image (PNG / WebP / JPEG / AVIF) with Android's
+/// ImageDecoder: (width, height, ARGB pixels).
+pub fn decode_argb(data: &[u8]) -> Result<(u32, u32, Vec<i32>)> {
+    call_bridge("decodeArgb", |env, cls| {
+        let arr = env.byte_array_from_slice(data).map_err(|e| e.to_string())?;
+        let obj = env
+            .call_static_method(cls, jni::jni_str!("decodeArgb"), jni::jni_sig!("([B)[I"), &[jni::objects::JValue::Object(&arr)])
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        if obj.is_null() {
+            return Err("decodeArgb: could not decode".into());
+        }
+        let ints = env.cast_local::<JIntArray>(obj).map_err(|e| e.to_string())?;
+        let len = ints.len(env).map_err(|e| e.to_string())?;
+        let mut buf = vec![0i32; len];
+        ints.get_region(env, 0, &mut buf).map_err(|e| e.to_string())?;
+        if buf.len() < 2 {
+            return Err("decodeArgb: short".into());
+        }
+        let (w, h) = (buf[0] as u32, buf[1] as u32);
+        buf.drain(..2);
+        Ok((w, h, buf))
+    })
+}

@@ -34,6 +34,46 @@ impl Bundles {
     }
 }
 
+/// RGBA8 pixels → gpui image (BGRA), P3-encoded if the surface is.
+fn finish(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
+    for p in rgba.pixels_mut() {
+        p.0.swap(0, 2);
+    }
+    if launcher_theme::output_gamut() == Gamut::DisplayP3 {
+        launcher_theme::srgb8_to_p3_in_place(&mut rgba, true);
+    }
+    Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(rgba)]))
+}
+
+/// SVG rasterised straight at `w`×`h` with cover (xMidYMid slice) scaling.
+fn svg_cover(data: &[u8], w: u32, h: u32) -> Result<Arc<RenderImage>, String> {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| e.to_string())?;
+    let size = tree.size();
+    let k = (w as f32 / size.width()).max(h as f32 / size.height());
+    let (dx, dy) = ((w as f32 - size.width() * k) / 2.0, (h as f32 - size.height() * k) / 2.0);
+    let mut pm = tiny_skia::Pixmap::new(w, h).ok_or("pixmap")?;
+    resvg::render(&tree, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, dx, dy), &mut pm.as_mut());
+    let mut out = image::RgbaImage::new(w, h);
+    for (o, p) in out.pixels_mut().zip(pm.pixels()) {
+        let c = p.demultiply();
+        o.0 = [c.red(), c.green(), c.blue(), c.alpha()];
+    }
+    Ok(finish(out))
+}
+
+/// Raster (PNG / WebP / JPEG / AVIF) decoded by Android's ImageDecoder, then
+/// cover-scaled and centre-cropped.
+fn raster_cover(data: &[u8], w: u32, h: u32) -> Result<Arc<RenderImage>, String> {
+    let (sw, sh, argb) = launcher_android_bridge::theme::decode_argb(data)?;
+    let mut img = image::RgbaImage::new(sw, sh);
+    for (o, &v) in img.pixels_mut().zip(argb.iter()) {
+        let v = v as u32;
+        o.0 = [(v >> 16) as u8, (v >> 8) as u8, v as u8, (v >> 24) as u8];
+    }
+    cover(image::DynamicImage::ImageRgba8(img), w, h).ok_or_else(|| "cover".into())
+}
+
 /// Cover-crop `src` to `w`×`h` (centre), BGRA for gpui, P3-encoded if needed.
 fn cover(src: image::DynamicImage, w: u32, h: u32) -> Option<Arc<RenderImage>> {
     let (sw, sh) = (src.width() as f32, src.height() as f32);
@@ -41,14 +81,15 @@ fn cover(src: image::DynamicImage, w: u32, h: u32) -> Option<Arc<RenderImage>> {
     let (cw, ch) = ((w as f32 / k).round() as u32, (h as f32 / k).round() as u32);
     let (cx, cy) = (((sw as u32).saturating_sub(cw)) / 2, ((sh as u32).saturating_sub(ch)) / 2);
     let cropped = src.crop_imm(cx, cy, cw.min(sw as u32), ch.min(sh as u32));
-    let mut rgba = image::imageops::resize(&cropped.to_rgba8(), w, h, image::imageops::FilterType::Triangle);
-    for p in rgba.pixels_mut() {
-        p.0.swap(0, 2);
-    }
-    if launcher_theme::output_gamut() == Gamut::DisplayP3 {
-        launcher_theme::srgb8_to_p3_in_place(&mut rgba, true);
-    }
-    Some(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(rgba)])))
+    Some(finish(image::imageops::resize(&cropped.to_rgba8(), w, h, image::imageops::FilterType::Triangle)))
+}
+
+fn is_svg(image: &Image) -> bool {
+    let name = match image {
+        Image::File(p) => p.to_string_lossy().into_owned(),
+        Image::Asset(a) => a.clone(),
+    };
+    name.to_lowercase().ends_with(".svg")
 }
 
 fn read(image: &Image) -> Result<Vec<u8>, String> {
@@ -61,7 +102,22 @@ fn read(image: &Image) -> Result<Vec<u8>, String> {
 impl LauncherView {
     /// Workspace shown now (its theme override applies).
     pub(super) fn current_ws(&self) -> usize {
-        self.layout.default_workspace()
+        if self.ws < self.layout.workspaces.len() { self.ws } else { self.layout.default_workspace() }
+    }
+
+    /// Bar chip / `>ws` / HOME: show workspace `i` (its theme applies).
+    pub(super) fn switch_workspace(&mut self, i: usize) {
+        if i >= self.layout.workspaces.len() || i == self.current_ws() {
+            return;
+        }
+        let before = self.bundle_id();
+        self.ws = i;
+        self.layout.current_page = None;
+        if self.bundle_id() != before {
+            self.apply_bundle();
+        }
+        self.buzz(launcher_android_bridge::actions::Haptic::ClockTick);
+        log::info!("workspace → {}", self.layout.workspaces[i].name);
     }
 
     /// Id of the bundle in effect: the current workspace's, else config's.
@@ -150,8 +206,8 @@ impl LauncherView {
                 if self.bundles.backdrop.as_ref().map(|(k, _)| k) != Some(&key) && self.bundles.failed.as_ref() != Some(&key) {
                     let t0 = Instant::now();
                     let bg = b.background(i)?;
-                    let img = read(&bg.image).and_then(|bytes| image::load_from_memory(&bytes).map_err(|e| e.to_string()));
-                    match img.ok().and_then(|im| cover(im, w, h)) {
+                    let img = read(&bg.image).and_then(|bytes| if is_svg(&bg.image) { svg_cover(&bytes, w, h) } else { raster_cover(&bytes, w, h) });
+                    match img.map_err(|e| log::error!("backdrop {} #{i}: {e}", b.id)).ok() {
                         Some(r) => {
                             log::info!("backdrop {} #{i} decoded at {w}x{h} in {:?}", b.id, t0.elapsed());
                             self.bundles.backdrop = Some((key, r));
