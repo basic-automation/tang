@@ -2159,7 +2159,7 @@ impl LauncherView {
                 .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
                 .child(
                     div().id("glance-wx").flex().items_center().gap_2().flex_none()
-                        .child(div().size(px(16.0)).flex_none().child(popup::glyph(w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
+                        .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
                         .child(text_el(("glance-weather", 0), w.text.clone(), 24.0, Some("Righteous")).flex_none())
                         .on_click(cx.listener(|v, _, _w, cx| v.glance_tap((9, 0), cx))),
                 );
@@ -2167,7 +2167,7 @@ impl LauncherView {
         let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
         for (i, sp) in g.details.iter().enumerate() {
             let mut item = div().id(("glance-d", i)).flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
-                .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().child(popup::glyph(glyph_of(gl), c(t.text())))))
+                .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, glyph_of(gl), c(t.text())))))
                 .child(text_el(("glance-dt", i), sp.text.clone(), 12.0, Some("DM Mono")));
             if let Some(k) = tap(&sp.tap) {
                 item = item.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
@@ -2307,7 +2307,7 @@ impl LauncherView {
             .gap_1()
             .child(
                 div().px_5().flex().items_center().gap_3()
-                    .child(div().size(px(32.0)).child(popup::glyph(popup::Glyph::Cloud, c(t.accent()))))
+                    .child(div().size(px(32.0)).flex().items_center().justify_center().child(glyph_px(32.0, popup::Glyph::Cloud, c(t.accent()))))
                     .child(div().font_family("Righteous").text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child("Weather in the glance")),
             )
             .child(div().px_5().pb_2().font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Off by default. No GPS, no account, no tracking."))
@@ -2428,7 +2428,7 @@ impl LauncherView {
             div().w(px(cell_w)).py_2().flex().flex_col().items_center().gap_1()
                 .when(i == 0, |d| d.rounded(px(12.0)).bg(c(popup::muted(t))))
                 .child(dm(10.0, t.text_dim(), h.label.clone()))
-                .child(div().size(px(16.0)).child(popup::glyph(popup::weather_glyph(h.glyph), c(t.text()))))
+                .child(div().size(px(16.0)).flex().items_center().justify_center().child(glyph_px(16.0, popup::weather_glyph(h.glyph), c(t.text()))))
                 .child(h4(wx::deg(h.temp)))
         }));
         let link = |id: &'static str, title: &'static str, sub: String| {
@@ -2455,7 +2455,7 @@ impl LauncherView {
             .child(div().pt_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
             .child(
                 div().px_5().pt_2().flex().items_center().gap_3()
-                    .child(div().size(px(32.0)).child(popup::glyph(popup::weather_glyph(wx::glyph_for(f.code)), c(t.text()))))
+                    .child(div().size(px(32.0)).flex().items_center().justify_center().child(glyph_px(32.0, popup::weather_glyph(wx::glyph_for(f.code)), c(t.text()))))
                     .child(div().font_family("Shrikhand").text_size(tang_ui::rem(34.0)).text_color(c(t.text())).child(wx::deg(f.temp)))
                     .child(h4(wx::condition(f.code).into())),
             )
@@ -2547,9 +2547,11 @@ impl LauncherView {
         let cur = if self.layout.icon_style.is_empty() { "original" } else { self.layout.icon_style.as_str() };
         // Preview: the first three home apps as they look now (selected row),
         // letter tiles for the others.
-        let home_ids: Vec<AppId> = self
-            .layout
-            .all_cells(self.layout.default_workspace())
+        // The first three apps as they read on screen (grid page, row, col).
+        let mut cells: Vec<&lay::Cell> = self.layout.cells(self.layout.default_workspace()).iter().collect();
+        cells.sort_by_key(|c| (c.row, c.col));
+        let home_ids: Vec<AppId> = cells
+            .into_iter()
             .filter_map(|c| if let Item::App(id) = &c.item { Some(id.clone()) } else { None })
             .take(3)
             .collect();
@@ -2644,7 +2646,7 @@ impl LauncherView {
         let row = |id: &'static str, g: popup::Glyph, label: &'static str, accent: bool| {
             let col = if accent { t.accent() } else { t.text() };
             div().id(id).h(px(36.0)).px(px(14.0)).flex().items_center().gap(px(10.0)).active(|d| d.bg(c(popup::muted(t))))
-                .child(div().size(px(20.0)).flex_none().child(popup::glyph(g, c(col))))
+                .child(div().size(px(20.0)).flex_none().flex().items_center().justify_center().child(glyph_px(20.0, g, c(col))))
                 .child(div().text_color(c(col)).child(label))
         };
         vec![
@@ -6258,6 +6260,11 @@ impl LauncherView {
 /// Static wordmark (mockup "Phase 4 — Pixel shell"): Shrikhand, a top
 /// layer in the text colour over three hard 3 px steps (surface, accent,
 /// deep accent), all from the wallpaper theme.
+/// A popup glyph drawn at `size` dp (popup::glyph is fixed at GLYPH).
+fn glyph_px(size: f32, g: popup::Glyph, color: gpui::Rgba) -> impl IntoElement {
+    popup::glyph_at(g, color, size)
+}
+
 /// Space between the wordmark widget's box and the glance (Design, Phase 6).
 const GLANCE_GAP: f32 = 24.0;
 
