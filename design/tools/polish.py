@@ -218,7 +218,7 @@ DOCS = {
                      ["Tab: Actions, Permissions", "Side: Above, Below (notch points at the anchor)", "Overflow: list scrolls with a bottom fade and thumb"],
                      ["surface (card)", "text (2 dp outline, labels)", "accent (4 dp shadow)", "muted (tabs, buttons)", "dim (header, hint)"],
                      "Shipped in app · crates/app/src/popup.rs; moves into tang-ui after the Phase 3 branch (Permissions tab) merges"),
-    "Chip": ("A capsule of one line of text. Filter: a chip in a horizontal row (feed topics, recording filters), one selected. Hint: a short message that floats above the dock while you drag, then fades; drawn as a selected chip, not tappable.",
+    "Chip": ("A capsule of one line of text. Filter: a chip in a horizontal row (feed topics, recording filters), one selected. Hint: a short message that floats above the dock while you drag, then fades; drawn as a selected chip, not tappable. Sized in rem from the label's line: height = 1 rem line + 0.5 rem top and bottom = 2 rem (32 dp at 1×); side padding 1 rem; follows the system font scale (exempt from the power-of-two rule, like result rows).",
              ["Kind: Filter, Hint", "Selected: True, False (Hint is always True)", "State: Default, Pressed, Focused, Disabled (Filter only)"], ["text (selected fill)", "surface", "bg (selected label)"], "Planned · Filter: Phase 7 (feed) · Hint: Phase 4 (dock editing)"),
     "Status bar": ("System status bar drawn in mocks only, to show the theme behind it. Tang does not draw it.",
                    ["—"], ["text"], "Mock only · Android draws it"),
@@ -462,7 +462,7 @@ def components(pid):
     groups.append(("Context menu", variants))
     groups.append(("Chip", [(f"Kind=Filter, Selected={'True' if s_ else 'False'}, State={st}", chip(s_, st), 96, 32)
                             for s_, st in ((True, "Default"), (False, "Default"), (False, "Pressed"), (False, "Focused"), (False, "Disabled"))]
-                           + [("Kind=Hint, Selected=True, State=Default", lambda b, f: _orig_hint(b, f, t, 120, 0, "Dock full · swap with Camera"), 240, 26)]))
+                           + [("Kind=Hint, Selected=True, State=Default", lambda b, f: (b.rect(f, 0, 0, 240, 32, t["text"], 16), b.text(f, "Dock full · swap with Camera", 0, 8, K.BODY, 12, t["bg"], w=240, align="center")), 240, 32)]))
     groups.append(("Status bar", [("Default", lambda b, f: status_bar(b, f, t), W, 40)]))
     groups.append(("Workspace bar", [(f"Current={w}", (lambda i=i: lambda b, f: K.ws_chips(b, f, t, 8, i))(), W, 44) for i, w in enumerate(K.WS)]))
     groups.append(("Glance", [("Kind=Date", lambda b, f: K.glance(b, f, t, 10, K.GL_FULL, weather="14°"), W, 76),

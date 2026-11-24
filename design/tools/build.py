@@ -1466,9 +1466,10 @@ def lifted(b, f, t, cx, cy, name):
 
 
 def hint(b, f, t, cx, y, text):
-    w = len(text) * 6.9 + 24
-    b.rect(f, cx - w / 2, y, w, 24, t["text"], 12)
-    b.text(f, text, cx - w / 2, y + 5, BODY, 11, t["bg"], w=w, align="center")
+    # Chip, Kind=Hint: 2 rem tall (1 rem line + 0.5 rem top/bottom), 1 rem side padding, P label.
+    w = len(text) * 7.2 + 32
+    b.rect(f, cx - w / 2, y, w, 32, t["text"], 16)
+    b.text(f, text, cx - w / 2, y + 8, BODY, 12, t["bg"], w=w, align="center")
 
 
 def base_home(b, name, x, y, tag, dock_apps=DOCK5, grid=HOME8, skip=(), wordmark_on=True):
