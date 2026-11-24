@@ -175,6 +175,15 @@ impl Layout {
         Ok(gone)
     }
 
+    /// ✕ needs the "Remove this page?" sheet only when the page has pins
+    /// (apps, folders, shortcuts) or placed widgets. Returns the count of
+    /// pins for the body copy, `None` = remove at once.
+    pub fn remove_page_needs_confirm(&self, ws: usize, page: &str) -> Option<usize> {
+        let p = self.workspaces.get(ws)?.pages.iter().find(|p| p.id == page)?;
+        let widgets = ws == self.default_workspace() && self.widgets.iter().any(|w| w.page == page);
+        (!p.cells.is_empty() || widgets).then_some(p.cells.len())
+    }
+
     /// Drag-reorder a page card to slot `to` (clamped); ⌂ follows its page.
     pub fn move_page(&mut self, ws: usize, page: &str, to: usize) -> Result<(), WsError> {
         let w = self.workspaces.get_mut(ws).ok_or(WsError::NotFound)?;
@@ -273,6 +282,18 @@ mod tests {
         l.remove_page(w, "grid-1").unwrap();
         assert_eq!(ids(&l), [r.as_str(), g.as_str(), "feed-2"]);
         assert_eq!(l.workspaces[w].home_page, 1);
+    }
+
+    #[test]
+    fn confirm_only_with_pins() {
+        let mut l = three();
+        let w = l.workspace_index("work").unwrap();
+        let g = l.add_page(w, &PageKind::Grid).unwrap();
+        assert_eq!(l.remove_page_needs_confirm(w, "feed-1"), None);
+        assert_eq!(l.remove_page_needs_confirm(w, &g), None);
+        let i = l.workspaces[w].pages.iter().position(|p| p.id == g).unwrap();
+        l.workspaces[w].pages[i].cells.push(Cell { row: 0, col: 0, item: "a".into() });
+        assert_eq!(l.remove_page_needs_confirm(w, &g), Some(1));
     }
 
     #[test]
