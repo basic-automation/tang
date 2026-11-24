@@ -203,6 +203,7 @@ final class WidgetHost {
                     try { f.view.updateAppWidgetOptions(o); } catch (Exception ignored) {}
                 }
             }
+            if (fresh) { f.view.requestLayout(); f.view.invalidate(); }
             f.setX(l);
             f.setY(t);
             f.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
@@ -235,7 +236,11 @@ final class WidgetHost {
         if (activity == null) return;
         visible = v;
         activity.runOnUiThread(() -> {
-            for (Frame f : views.values()) f.setVisibility(v ? View.VISIBLE : View.INVISIBLE);
+            for (Frame f : views.values()) {
+                f.setVisibility(v ? View.VISIBLE : View.INVISIBLE);
+                // A widget resized while hidden must lay out and draw again.
+                if (v) { f.requestLayout(); f.invalidate(); f.view.requestLayout(); f.view.invalidate(); }
+            }
         });
     }
 
