@@ -274,6 +274,12 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeThemeCh
     guard("themeChanged", || send(BridgeEvent::ThemeChanged))
 }
 
+/// `Recordings.nativeRecordingEvent`: list / playback / waveform / trash outcome.
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_Recordings_nativeRecordingEvent(_env: *mut c_void, _cls: *mut c_void, kind: i32) {
+    guard("recordingEvent", || send(BridgeEvent::Recordings(kind)))
+}
+
 #[no_mangle]
 pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeWidgetReady(_env: *mut c_void, _cls: *mut c_void, id: i32, ok: u8) {
     guard("widgetReady", || send(BridgeEvent::WidgetReady(id, ok != 0)))

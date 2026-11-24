@@ -1,19 +1,23 @@
 //! tang-palette <image | #rrggbb> [--dark | --light] [--oklch] [--quiet]
-//!              [--vibrance auto|0.0..1.0] [--hue-shift DEG]
+//!              [--vibrance auto|0.0..1.0] [--hue-shift DEG] [--gamut srgb|p3]
 //!
 //! Prints an Omarchy colors.toml generated the way the
 //! launcher does from Android's Monet palettes. Values are "#rrggbb"
 //! (what Omarchy's desktop templates accept) unless --oklch, which writes
 //! CSS oklch() for the launcher or hand-editing; the other form is kept as
 //! a trailing comment. Contrast fixes go to
-//! stderr unless --quiet. Example:
+//! stderr unless --quiet. --gamut p3 generates for a Display-P3 surface
+//! (wider chroma edges, AA checked on P3 bytes); hex output is always
+//! gamut-mapped sRGB, so use --oklch to keep the P3 colours. For an image, the wallpaper's
+//! three most populous colours drive auto vibrance and the role hues, as
+//! Android's WallpaperColors do. Example:
 //!   tang-palette ~/.config/omarchy/current/background > colors.toml
 
 use std::path::Path;
 use std::process::ExitCode;
 
 use launcher_theme::{Mode, Rgb};
-use tang_palette::{desktop, generate_report_with, Options};
+use tang_palette::{desktop, generate_report_seeds, parse_gamut, Options, WallpaperSeeds};
 
 fn main() -> ExitCode {
     let mut mode = Mode::Dark;
@@ -33,13 +37,18 @@ fn main() -> ExitCode {
                 Some(Ok(v)) if v >= 0.0 => opts.hue_shift = v,
                 _ => return fail("--hue-shift needs degrees >= 0"),
             },
+            "--gamut" => match args.next().map(|v| parse_gamut(&v)) {
+                Some(Ok(g)) => opts.gamut = g,
+                Some(Err(e)) => return fail(&e),
+                None => return fail("--gamut needs srgb or p3"),
+            },
             "--dark" => mode = Mode::Dark,
             "--light" => mode = Mode::Light,
             "--quiet" | "-q" => quiet = true,
             "--oklch" => oklch = true,
             "--hex" => oklch = false,
             "-h" | "--help" => {
-                println!("usage: tang-palette <image | #rrggbb> [--dark | --light] [--oklch] [--quiet] [--vibrance auto|0.0..1.0] [--hue-shift DEG]");
+                println!("usage: tang-palette <image | #rrggbb> [--dark | --light] [--oklch] [--quiet] [--vibrance auto|0.0..1.0] [--hue-shift DEG] [--gamut srgb|p3]");
                 return ExitCode::SUCCESS;
             }
             _ if input.is_none() => input = Some(a),
@@ -49,23 +58,27 @@ fn main() -> ExitCode {
     let Some(input) = input else { return fail("missing <image | #rrggbb>") };
 
     let bare_hex = input.len() == 6 && input.bytes().all(|b| b.is_ascii_hexdigit());
-    let seed = if input.starts_with('#') || (bare_hex && !Path::new(&input).exists()) {
+    let (seed, seeds) = if input.starts_with('#') || (bare_hex && !Path::new(&input).exists()) {
         let hex = if input.starts_with('#') { input.clone() } else { format!("#{input}") };
         match hex.parse::<Rgb>() {
-            Ok(c) => c.0,
+            Ok(c) => (c.0, WallpaperSeeds { primary: Some(c.0), ..Default::default() }),
             Err(e) => return fail(&e),
         }
     } else if !Path::new(&input).exists() {
         return fail(&format!("{input:?} is not a file and not a #rrggbb seed (quote it: '#ff8800')"));
     } else {
-        match desktop::seed_from_image(Path::new(&input)) {
+        match desktop::analyze_image(Path::new(&input)) {
             Ok(s) => s,
             Err(e) => return fail(&e),
         }
     };
-    let g = generate_report_with(&desktop::from_seed(seed), mode, &opts, Some(seed));
+    let g = generate_report_seeds(&desktop::from_seed(seed), mode, &opts, &seeds);
     if !quiet {
-        eprintln!("seed {} vibrance {:.2}", Rgb(seed), g.vibrance);
+        let hex = |s: Option<u32>| s.map_or("-".to_string(), |s| Rgb(s).to_string());
+        eprintln!(
+            "seed {} wallpaper {} {} {} gamut {:?} vibrance {:.2}",
+            Rgb(seed), hex(seeds.primary), hex(seeds.secondary), hex(seeds.tertiary), opts.gamut, g.vibrance
+        );
         for a in &g.adjustments {
             eprintln!(
                 "adjusted {}: L {:.3} -> {:.3} (contrast {:.2} -> {:.2}, need {})",
