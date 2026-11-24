@@ -2015,6 +2015,8 @@ impl LauncherView {
             self.worker.request(keys, true);
         }
         let first_of: std::collections::HashMap<usize, char> = sections.iter().map(|(c, k)| (*k, *c)).collect();
+        let filtering = !self.drawer_filter.is_empty();
+        let match_count = entries.len();
         let mut rows: Vec<AnyElement> = Vec::new();
         if self.drawer_filter.is_empty() {
             // Pixel's suggested-apps row: most used right now.
@@ -2043,7 +2045,8 @@ impl LauncherView {
             let mut row = div().flex().flex_none().pb_2();
             for (j, &i) in chunk.iter().enumerate() {
                 let k = r * cols as usize + j;
-                let letter = first_of.get(&k).copied();
+                // Section letters hide while a filter is active.
+                let letter = if filtering { None } else { first_of.get(&k).copied() };
                 let item = Item::App(self.apps[i].id.clone());
                 row = row.child(
                     div()
@@ -2052,7 +2055,7 @@ impl LauncherView {
                         .flex_col()
                         .items_center()
                         .child(
-                            div().h(px(16.0)).text_size(px(10.0)).font_weight(gpui::FontWeight::BOLD).text_color(c(t.accent()))
+                            div().h(px(if filtering { 0.0 } else { 16.0 })).text_size(px(10.0)).font_weight(gpui::FontWeight::BOLD).text_color(c(t.accent()))
                                 .children(letter.map(|l| l.to_string())),
                         )
                         .child(self.tile(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, cx)),
@@ -2073,15 +2076,21 @@ impl LauncherView {
         let sections_tap = sections.clone();
         let cols_u = cols as usize;
         let rail_top = self.rail.1;
-        div()
+        let pos = self.drawer.pos.clamp(0.0, 1.05);
+        // `bg` scrim over home: ~30 % mid-swipe, 40 % open.
+        let scrim = (0.4 * pos.clamp(0.0, 1.0).sqrt() * 255.0) as u8;
+        let sheet = div()
             .id("drawer")
             .absolute()
             .left_0()
             .right_0()
-            .top(px(vh * (1.0 - self.drawer.pos)))
-            .h(px(vh))
+            // The spring may overshoot open by a little; never past the top.
+            .top(px((vh * (1.0 - pos)).max(-24.0)))
+            .h(px(vh + 24.0))
             .bg(c(t.surface()))
-            .rounded_t(px(24.0 * (1.0 - self.drawer.pos)))
+            .border_2()
+            .border_color(c(t.text()))
+            .rounded_t(px(24.0))
             .occlude()
             .pt(px(top))
             .pl(px(left))
@@ -2097,6 +2106,11 @@ impl LauncherView {
                     cx.notify();
                 }
             }))
+            .child(
+                // Drag handle.
+                div().absolute().top(px(8.0)).left_0().right_0().flex().justify_center()
+                    .child(div().w(px(36.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))),
+            )
             .child(
                 tang_ui::search_pill(&t, self.drawer_filter.is_empty())
                     .id("drawer-pill")
@@ -2142,6 +2156,7 @@ impl LauncherView {
                                 .gap_3()
                                 .text_color(c(t.text()))
                                 .child("No apps match")
+                                .child(div().text_size(px(12.0)).text_color(c(t.text_dim())).child("Check T9 mode, or search the web for it."))
                                 .child(
                                     div()
                                         .id("drawer-web")
@@ -2236,6 +2251,29 @@ impl LauncherView {
                             .child(l.to_string())
                     })),
             )
+            .when(filtering && match_count > 0, |d| {
+                d.child(
+                    div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center()
+                        .child(div().text_size(px(10.0)).text_color(c(t.text_dim())).whitespace_nowrap()
+                            .child(format!("Filtering {match_count} apps by name · Enter opens the first"))),
+                )
+            });
+        div()
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .id("drawer-scrim")
+                    .absolute()
+                    .inset_0()
+                    .bg(ca(t.bg(), scrim))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                        v.close_drawer();
+                        v.hide_keyboard();
+                        cx.notify();
+                    })),
+            )
+            .child(sheet)
             .into_any_element()
     }
 
