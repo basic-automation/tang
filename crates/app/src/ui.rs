@@ -5542,11 +5542,14 @@ impl LauncherView {
         let fit = tang_ui::results::fit(avail, name_w, 0.0, &tag_ws, reason_w);
         let (show_reason, kept) = (fit.reason, fit.tags);
         let label: SharedString = app.label.clone().into();
+        // Pressed: the band is `muted` (exempt from the AA checks), so the
+        // matched letters go to `text` there (F).
+        let hl = if pressed { t.text() } else { t.highlight() };
         let highlights = label
             .char_indices()
             .enumerate()
             .filter(|(ci, _)| hit.indices.contains(&(*ci as u32)))
-            .map(|(_, (b, ch))| (b..b + ch.len_utf8(), HighlightStyle { color: Some(c(t.highlight()).into()), ..Default::default() }))
+            .map(|(_, (b, ch))| (b..b + ch.len_utf8(), HighlightStyle { color: Some(c(hl).into()), ..Default::default() }))
             .collect::<Vec<_>>();
         let icon = match self.icons.get(&app.id) {
             Some((_, image)) => div().size(px(ICON)).child(img(image.clone()).size(px(ICON))).into_any_element(),
@@ -6596,6 +6599,8 @@ impl Render for LauncherView {
             .when(!hits.is_empty() || !rec_rows.is_empty(), |d| {
                 d.child(
                     tang_ui::card(&t)
+                        // Opaque: the match highlight's AA check is against solid surface (F).
+                        .bg(c(t.surface()))
                         .relative()
                         .min_h_0()
                         .mx_3()
