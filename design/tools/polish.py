@@ -94,7 +94,7 @@ for nm, fn in (("hint", hint), ("haptic", haptic), ("note", note), ("theme_tag",
 
 # ---------- page builds ----------
 PAGES = {
-    "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion", "togglemotion"],
+    "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion", "togglemotion", "menumotion"],
     "Home, dock & drawer": ["phase4v2"],
     "Density": ["density", "desktop"],
     "Folders": ["folders"],
@@ -278,9 +278,14 @@ MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.r
         "Reduce motion: rows and card appear and disappear at once",
     ],
     "Context menu": [
-        "Opens with the long-press: the anchor icon lifts while the card grows from the notch, 180 ms decelerate",
-        "Closes in 100 ms (accelerate); a 40 % scrim fades with it, the anchor stays bright",
-        "Planned: open on the icon's lift spring so card and icon move as one",
+        "Open: the card springs out of the notch (scale 0.3 → 1, 300/16/1 with a little overshoot) as the anchor icon lifts; the notch stays pinned to the icon",
+        "Shadow drops in: the 4 dp accent shadow grows 0 → 4 dp in the 80 ms after the card lands (the sticker is set down)",
+        "Contents pop in: header, tabs, rows rise 6 dp and fade 24 ms apart (cap 8), footer buttons last (spec O); everything is tappable from frame one",
+        "Tab switch: the selected pill slides and stretches like the toggle knob (spec P); the list slides 16 dp toward the new tab while cross-fading; the tab glyph plays its moment (bolt zaps, shield nods)",
+        "Drag a shortcut: the row lifts 4 dp onto an 8 dp shadow; neighbours slide out of the way on the slide spring (500/28/1)",
+        "Overscroll: the list stretches up to 8 dp and springs back; permission switches use the toggle motion (spec P)",
+        "Close by tapping a row: row presses, the card shrinks back into the notch (120 ms), then the icon plays its launch press",
+        "Dismiss (back, scrim): 100 ms shrink + fade, the icon settles down; disabled action: head shake at half travel",
         "Reduce motion: appears and disappears at once",
     ],
     "Search pill": [
