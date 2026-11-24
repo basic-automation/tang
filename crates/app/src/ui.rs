@@ -838,6 +838,8 @@ impl LauncherView {
             }
             BridgeEvent::GlanceChanged => self.refresh_glance(),
             BridgeEvent::Resumed => {
+                // The activity may not have existed at startup: apply each resume.
+                actions::set_allow_rotation(self.layout.home.allow_rotation);
                 launcher_android_bridge::glance::watch(self.layout.home.glance);
                 if self.layout.home.glance {
                     launcher_android_bridge::glance::request_calendar();
@@ -906,6 +908,7 @@ impl LauncherView {
             BridgeEvent::Insets(v) => self.insets = v,
             BridgeEvent::Recordings(k) => self.rec_event(k, cx),
             BridgeEvent::Recreated => {
+                actions::set_allow_rotation(self.layout.home.allow_rotation);
                 log::info!("activity recreated; GPUI app survived");
                 self.insets = *events::INSETS.lock().unwrap();
                 self.refresh_wallpaper();
