@@ -311,6 +311,19 @@ public final class LauncherBridge {
         return h;
     }
 
+    /** "Pause work apps": quiet mode on for the profile (the launcher must be default home). */
+    public static boolean pauseProfile(long serial) {
+        try {
+            UserHandle u = user(serial);
+            if (u == null) return false;
+            um.requestQuietModeEnabled(true, u);
+            return true;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "pauseProfile: " + e);
+            return false;
+        }
+    }
+
     public static boolean unpauseProfile(long serial) {
         try {
             UserHandle u = user(serial);

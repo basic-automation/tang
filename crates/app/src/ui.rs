@@ -220,6 +220,15 @@ struct PendingColumns {
     overflow: lay::Overflow,
 }
 
+/// Drawer profile tabs (shown only when there is a work profile or a private space).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum DrawerTab {
+    #[default]
+    Personal,
+    Work,
+    Private,
+}
+
 /// What a pan in widget edit mode is doing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum EditOp {
@@ -304,6 +313,7 @@ struct LauncherView {
     widget_edit: Option<WidgetEdit>,
     /// Open folder card.
     folder_open: Option<String>,
+    drawer_tab: DrawerTab,
     folder_scroll: ScrollHandle,
     /// Folder whose name is being edited (old name kept to revert an empty one).
     folder_rename: Option<(String, String)>,
@@ -497,6 +507,7 @@ impl LauncherView {
             pin_request: None,
             widget_edit: None,
             folder_open: None,
+            drawer_tab: DrawerTab::default(),
             folder_scroll: ScrollHandle::new(),
             folder_rename: None,
             folder_menu: None,
@@ -3618,7 +3629,105 @@ impl LauncherView {
 
     fn drawer_entries(&self) -> Vec<usize> {
         let cfg = &self.config.search;
-        drw::entries(&self.apps, &self.query, cfg.t9, |a| cfg.is_hidden(&a.id) || a.locked_away())
+        // Tabs split the list by profile once there's more than one (filtering
+        // searches every profile, like Pixel).
+        let tabs = self.drawer_tabs().len() > 1 && self.query.is_empty();
+        let tab = self.drawer_tab;
+        drw::entries(&self.apps, &self.query, cfg.t9, |a| {
+            cfg.is_hidden(&a.id)
+                || a.locked_away()
+                || (tabs
+                    && match tab {
+                        DrawerTab::Personal => a.work || a.private,
+                        DrawerTab::Work => !a.work,
+                        DrawerTab::Private => !a.private,
+                    })
+        })
+    }
+
+    /// Which profile tabs exist: Personal always, Work with a work profile,
+    /// Private with a private space (locked or not).
+    fn drawer_tabs(&self) -> Vec<DrawerTab> {
+        let mut v = vec![DrawerTab::Personal];
+        if self.raw.iter().any(|r| r.flags & launcher_android_bridge::raw::FLAG_WORK != 0) {
+            v.push(DrawerTab::Work);
+        }
+        if self.profile_facts.private.is_some() || self.raw.iter().any(|r| r.flags & launcher_android_bridge::raw::FLAG_PRIVATE != 0) {
+            v.push(DrawerTab::Private);
+        }
+        v
+    }
+
+    /// Tab bar + the selected tab's profile control (Pause work apps / Lock).
+    fn drawer_tabs_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tabs = self.drawer_tabs();
+        if tabs.len() < 2 || !self.query.is_empty() {
+            return None;
+        }
+        let t = self.themes.active();
+        let work_serial = self.raw.iter().find(|r| r.flags & launcher_android_bridge::raw::FLAG_WORK != 0).map(|r| r.serial);
+        let work_paused = self.raw.iter().any(|r| r.flags & launcher_android_bridge::raw::FLAG_WORK != 0 && r.flags & launcher_android_bridge::raw::FLAG_QUIET != 0);
+        let private_locked = self.profile_facts.private.unwrap_or(false);
+        let bar = div().flex().mx_4().rounded(px(16.0)).border_2().border_color(c(t.text())).overflow_hidden().children(tabs.iter().map(|&tab| {
+            let on = tab == self.drawer_tab;
+            let label = match tab {
+                DrawerTab::Personal => "Personal",
+                DrawerTab::Work => "Work",
+                DrawerTab::Private => "Private",
+            };
+            div()
+                .id(("drawer-tab", tab as usize))
+                .flex_1()
+                .h(px(36.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(tang_ui::rem(12.0))
+                .when(on, |d| d.bg(c(t.accent())))
+                .text_color(c(if on { t.bg() } else { t.text() }))
+                .child(label)
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    v.drawer_tab = tab;
+                    v.drawer_scroll.set_offset(gpui::Point::default());
+                    v.drawer_icons_requested = false;
+                    cx.notify();
+                }))
+                .into_any_element()
+        }));
+        let control: Option<AnyElement> = match self.drawer_tab {
+            DrawerTab::Work => work_serial.map(|serial| {
+                let label = if work_paused { "Turn on work apps" } else { "Pause work apps" };
+                div().id("work-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(16.0))
+                    .bg(c(popup::muted(t))).text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child(label)
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        let ok = if work_paused { actions::unpause_profile(serial) } else { actions::pause_profile(serial) };
+                        if !ok {
+                            actions::toast("Couldn't change work apps (Tang must be the default home)");
+                        }
+                        // The profile-state change relists on its own (Phase 3 hash check); ask now too.
+                        v.apps_dirty = true;
+                        v.relist(cx);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }),
+            DrawerTab::Private => Some(
+                div().id("private-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(16.0))
+                    .bg(c(popup::muted(t))).text_size(tang_ui::rem(12.0)).text_color(c(t.text()))
+                    .child(if private_locked { "Unlock private space" } else { "Lock private space" })
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        if !actions::set_private_locked(!private_locked) {
+                            actions::toast("Couldn't change private space");
+                        }
+                        v.apps_dirty = true;
+                        v.relist(cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            ),
+            DrawerTab::Personal => None,
+        };
+        Some(div().flex().flex_col().flex_none().mb_2().child(bar).children(control).into_any_element())
     }
 
     /// One pan step on the sheet (opening from home or closing from the top).
@@ -3818,6 +3927,7 @@ impl LauncherView {
             // Slot for the shared search pill, which is drawn above the drawer
             // (render, "search") and rides this slot once the sheet catches it.
             .child(div().id("drawer-pill-slot").flex_none().mt(px(SEARCH_MT)).mb_2().h(px(SEARCH_H)))
+            .children(self.drawer_tabs_view(cx))
             .child(
                 div()
                     .relative()
