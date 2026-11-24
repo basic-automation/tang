@@ -423,6 +423,21 @@ pub fn set_icon_shape(shape: u8) {
     });
 }
 
+pub fn can_pause_app(pkg: &str) -> bool {
+    call_bridge("canPauseApp", |env, cls| {
+        let s = env.new_string(pkg).map_err(|e| e.to_string())?;
+        env.call_static_method(cls, jni::jni_str!("canPauseApp"), jni::jni_sig!("(Ljava/lang/String;)Z"), &[JValue::Object(&s)]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn pause_app(pkg: &str) {
+    let _ = call_bridge("pauseApp", |env, cls| {
+        let s = env.new_string(pkg).map_err(|e| e.to_string())?;
+        env.call_static_method(cls, jni::jni_str!("pauseApp"), jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&s)]).map(|_| ()).map_err(|e| e.to_string())
+    });
+}
+
 pub fn set_allow_rotation(allow: bool) {
     let _ = call_bridge("setAllowRotation", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("setAllowRotation"), jni::jni_sig!("(Z)V"), &[JValue::Bool(allow)]).map(|_| ()).map_err(|e| e.to_string())

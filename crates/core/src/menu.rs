@@ -15,6 +15,8 @@ pub enum MenuItem {
     AppInfo,
     Uninstall,
     Hide,
+    /// Pause the app (Digital Wellbeing / app usage settings), when available.
+    Pause,
     /// Pin to the first free home cell.
     AddHome,
     /// Pin to the dock (when it has room).
@@ -33,6 +35,8 @@ pub struct MenuFacts {
     pub can_uninstall: bool,
     /// Number of app shortcuts available (0 when not default home).
     pub shortcuts: usize,
+    /// Something handles the app-usage ("Pause app") intent for it.
+    pub can_pause: bool,
 }
 
 /// At most this many shortcuts are listed (Android caps launcher shortcuts at 4–5).
@@ -53,6 +57,9 @@ pub fn menu_items(f: MenuFacts) -> Vec<MenuItem> {
         v.push(MenuItem::Uninstall);
     }
     v.push(MenuItem::Hide);
+    if f.can_pause {
+        v.push(MenuItem::Pause);
+    }
     v
 }
 
@@ -240,7 +247,7 @@ mod tests {
 
     #[test]
     fn items_for_user_app_with_shortcuts() {
-        let v = menu_items(MenuFacts { system: false, can_uninstall: true, shortcuts: 7 });
+        let v = menu_items(MenuFacts { system: false, can_uninstall: true, shortcuts: 7, can_pause: false });
         assert_eq!(
             v,
             vec![
@@ -257,10 +264,17 @@ mod tests {
     }
 
     #[test]
+    fn pause_only_when_available() {
+        let f = MenuFacts { can_pause: true, ..Default::default() };
+        assert_eq!(menu_items(f).last(), Some(&MenuItem::Pause));
+        assert!(!menu_items(MenuFacts::default()).contains(&MenuItem::Pause));
+    }
+
+    #[test]
     fn system_or_disallowed_apps_have_no_uninstall() {
         for f in [
-            MenuFacts { system: true, can_uninstall: true, shortcuts: 0 },
-            MenuFacts { system: false, can_uninstall: false, shortcuts: 0 },
+            MenuFacts { system: true, can_uninstall: true, shortcuts: 0, can_pause: false },
+            MenuFacts { system: false, can_uninstall: false, shortcuts: 0, can_pause: false },
         ] {
             let v = menu_items(f);
             assert!(!v.contains(&MenuItem::Uninstall));

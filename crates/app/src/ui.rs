@@ -3200,6 +3200,7 @@ impl LauncherView {
             system: raw.flags & launcher_android_bridge::raw::FLAG_SYSTEM != 0,
             can_uninstall: actions::can_uninstall(&raw),
             shortcuts: shortcuts.len(),
+            can_pause: actions::can_pause_app(&raw.pkg),
         };
         log::info!("menu {}: {facts:?}", id.0);
         let opened = Instant::now();
@@ -3842,6 +3843,7 @@ impl LauncherView {
             let (glyph, _label) = match item {
                 MenuItem::AppInfo => (popup::Glyph::Info, "App info"),
                 MenuItem::Uninstall => (popup::Glyph::Uninstall, "Uninstall"),
+                MenuItem::Pause => (popup::Glyph::Pause, "Pause app"),
                 _ => (popup::Glyph::Hide, "Hide"),
             };
             let (id, item) = (m.id.clone(), item.clone());
@@ -3860,6 +3862,7 @@ impl LauncherView {
                     match (&item, raw) {
                         (MenuItem::AppInfo, Some(r)) => actions::app_info(&r),
                         (MenuItem::Uninstall, Some(r)) => actions::uninstall(&r),
+                        (MenuItem::Pause, Some(r)) => actions::pause_app(&r.pkg),
                         (MenuItem::Hide, _) => {
                             v.menu = None;
                             v.hide_app(&id);

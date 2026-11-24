@@ -146,6 +146,7 @@ pub enum Glyph {
     Info,
     Uninstall,
     Hide,
+    Pause,
     Keyboard,
 }
 
@@ -211,6 +212,20 @@ pub fn glyph(g: Glyph, color: Rgba) -> impl gpui::IntoElement {
                     body.move_to(p(14., 10.));
                     body.line_to(p(14., 16.));
                     paths.push(body);
+                }
+                Glyph::Pause => {
+                    // pause_circle: a ring with two bars (hourglass-free).
+                    let mut c = PathBuilder::stroke(w);
+                    c.move_to(p(12., 3.));
+                    c.arc_to(p(9., 9.) - o, px(0.), false, true, p(12., 21.));
+                    c.arc_to(p(9., 9.) - o, px(0.), false, true, p(12., 3.));
+                    paths.push(c);
+                    let mut bars = PathBuilder::stroke(w);
+                    bars.move_to(p(10., 9.));
+                    bars.line_to(p(10., 15.));
+                    bars.move_to(p(14., 9.));
+                    bars.line_to(p(14., 15.));
+                    paths.push(bars);
                 }
                 Glyph::Hide => {
                     // visibility_off: an eye with a slash.

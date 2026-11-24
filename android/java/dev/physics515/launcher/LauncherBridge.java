@@ -876,6 +876,18 @@ public final class LauncherBridge {
         } catch (Exception e) { Log.w(TAG, "expandNotifications: " + e); }
     }
 
+    /** "Pause app": the app-usage settings for `pkg` (Digital Wellbeing where installed). */
+    static Intent pauseIntent(String pkg) {
+        return new Intent("android.settings.action.APP_USAGE_SETTINGS")
+            .putExtra(Intent.EXTRA_PACKAGE_NAME, pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+    public static boolean canPauseApp(String pkg) {
+        return ctx.getPackageManager().resolveActivity(pauseIntent(pkg), 0) != null;
+    }
+    public static void pauseApp(String pkg) {
+        try { ctx.startActivity(pauseIntent(pkg)); } catch (Exception e) { Log.w(TAG, "pauseApp " + pkg + ": " + e); }
+    }
+
     public static void setAllowRotation(boolean allow) { LauncherActivity.setAllowRotation(allow); }
 
     // ── pin requests (PinActivity) ──
