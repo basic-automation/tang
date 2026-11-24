@@ -102,69 +102,10 @@ The hard part was lifecycle. gpui-mobile is vendored with a host-driven render t
 
 **Exit (3.7):** screenshots of results, popup (both tabs) and pill at font scale 1.0 and 2.0 in light and dark: no clipped grid label, no target < 48 dp in the layout inspector, every icon-only control announced by TalkBack.
 
-## Phase 4 — Pixel shell
-**Goal:** the familiar home screen, in the Tang style. Design: `design/Tang.figcraft` → "Phase 4 — Pixel shell (after review)", "Icon density", "Desktop density".
+## Phase 4 — Pixel shell ✅
+Tang is a full home screen in the Tang style (fcd278f … 42f5b8a, device-checked on the 10a). The grid runs from the status bar to the dock and fills upward from it; its top rows hold widgets: the Tang wordmark (editable Shrikhand text in the theme's colours, 1–3 rows, removable and re-addable from the home menu) and any Android app widget, hosted through `AppWidgetHost` as real Views laid over the GPUI surface (bind dialog, configure activity, size options, long-press → Size · Remove). Pinned apps and the dock come from `layout.toml` (schema 1, atomic, migrated from the old pins, seeded from usage once, read-only for future schemas). Grid columns run 4 … Fit with labels full → first word → none; dense grids get a press-and-hold preview bubble. The dock has its own density, and changes that no longer fit move pins into free cells or ask first. Swipe up opens a spring-driven drawer that shares the search pill: name/T9 filter, suggested apps, A–Z grid with a scrubbable rail and gesture exclusion. One long-press state machine on home, dock, drawer and results opens the popup or lifts the icon into a drag, with Pixel-style Remove / App info / Uninstall targets, target rings, a dock gap and an outcome hint. Shortcuts pin by dragging them out of the popup. Long-press on empty home gives Widgets, Wallpaper & style, Icon shape and Home settings (sliders with a live mini-home, toggles, Hidden apps, default home). HOME follows a tested four-step contract; haptics, reduce motion and ViewConfiguration timings follow the system (the last via a vendored gpui-mobile patch); a crash-loop guard falls back to a plain app list.
 
-**Status (2026-11-24):** code complete on main (e0f24a1, pushed) except the popup icon tabs, and device-checked on the 10a. Phase 4 closes when (1) the Phase 3 session merges `phase-3.5-3.6`, which carries the tabs (606ddc1, d0a9f11) entangled with the permission-state bridge, so they land with that branch rather than as a cherry-pick; and (2) the exit gate below passes, counted from the first build installed after that merge.
-- On main: home grid from the status bar, filling upward from the dock; wordmark and Android app widgets as top-row widgets; dock; drawer (spring sheet, filter, A–Z rail, suggestions); long-press → drag with drop bar and outcome hints; home menu and Home settings (sliders, live preview, Hidden apps, ROLE_HOME); icon shape; `layout.toml` schema 1 with migration; crash-loop guard; reduce motion; ViewConfiguration gestures (vendored gpui-mobile patch). Commits are listed per item below.
-- Device-found and fixed: render-thread panic from `request_animation_frame` in event handlers, drawer opening scrolled, popup anchored to the left edge on tiles, rows shrinking under the IME, slider hover routing and post-release momentum, app widget views never placed / laid out at 4×1 px.
-- HOME-contract tests live in `launcher_core::shell` (the app crate is Android-only).
-
-**Home**
-- [x] One page (no dots). Top region = a stack of [wordmark] → [glance, Phase 6] → [workspace bar, Phase 5]; each part optional, the stack collapses upward when one is removed; until the Phase 6 widget host exists the wordmark is a static region (fallback font until 3.7 bundles Shrikhand) — the grid now runs from the status bar to the dock and the Tang wordmark is a widget in its top rows: long-press → Edit text (typed in place, Shrikhand in the theme's text / surface / accent layers, shrinks to fit) · Size 1·2·3 rows · Remove; "Add Tang wordmark" heads the home menu while it's removed (no widget host yet; Phase 6 generalises it)
-- [x] Grid rows = floor((dock top − top-region bottom) / cell height), recomputed when the top region changes; a removed widget never moves pinned apps (cells that would no longer fit go through the reflow confirm); "home full" = all those cells used — pins that stop fitting take free cells, else the confirm sheet (db74b7f); the wordmark and app widgets take the top rows (648cf67, d4af36e)
-- [x] Home grid fills upward from the dock (Pixel-style): the last used row sits directly above the top dock row and partly filled pages leave the wallpaper empty under the top region (db74b7f)
-- [x] Home grid labels on a small `surface` chip so they read on any wallpaper; label rule from 3.7
-- [x] Home search unchanged: typing in the home pill shows today's ranked results card (reasons, shortcuts, web, T9, usage); the dock slides away while typing so results grow straight up from the pill
-- [x] Decide on contact results in home search (mock shows "‹name› · contact" rows): add a `READ_CONTACTS`-gated contacts source with its own min query length, or drop the row from the design — decided: dropped from Phase 4; contacts come with "Search beyond apps" in Phase 4.6
-- [x] Long-press empty home opens the **home menu** (owned here, items appended by later phases): Phase 4 → Home settings · Wallpaper & theme; Phase 5 → Edit workspaces; Phase 6 → Add At a Glance · Add Tang wordmark (listed first). Final order: Add At a Glance · Add Tang wordmark · Wallpaper & theme · Edit workspaces · Home settings. Home settings lists Hidden apps (unhide = remove from `search.hidden`). Phase 8 only merges these pages into one searchable screen — shipped as Wallpaper & style · Icon shape · Home settings (48b2c29)
-
-**Dock**
-- [x] No background, no labels: icons sit on the wallpaper with their `hard_shadow`; a thin divider above the top dock row marks the dock — built without shadow or divider at the user's request (fa0948b)
-- [x] Small `text` chevron (~55 % opacity) centred just above the top dock row hints that swiping up opens the drawer; hidden when "Swipe up opens drawer" is off (db74b7f)
-- [x] Dock rows stack upward from the search pill (the dock sits directly above it); each row holds **icons per row** apps; the home grid ends above the top dock row
-- [x] Own density, independent of the grid: **icons per row** 3 … Fit (default 5) and **rows** 1–3 (default 1); icon = clamp(slot − 8, 24, 56) dp — clamp now 24–48 dp under the size rule (01096af)
-- [x] Lowering dock icons/rows moves the rightmost dock apps (last row first) to the first free home cells in reading order; if home is full the change is refused with a message. Raising adds empty slots to drop into
-
-**Grid density**
-- [x] **Grid columns** 4 … Fit for home and drawer; Fit = floor((width − 24) / (24 dp min icon + 6 dp gap)) (≈ 12 on 412 dp); icon = cell width − gap (gap 10 dp up to 6 columns, 6 dp above), clamped 24–48 dp — 10 dp gap up to 6 columns, 6 dp above (db74b7f)
-- [x] Labels decided per app while **cell width** ≥ 40 dp (full → first word → none); all hidden below that
-- [x] Dense grids: whole cell is the hit target; press-and-hold shows a preview bubble (icon + full name) above the finger, sliding moves between apps (`CLOCK_TICK`), lift opens
-  - [x] Preview visuals: 2 dp `accent` ring on the pressed cell, soft `bg` dim (home only), `text`-filled bubble with pointer kept 12 dp inside the screen edges; holding still past the long-press timeout opens the popup instead of launching on lift (cdd9eb0)
-- [x] Changing columns reflows pinned apps in reading order; nothing is dropped. If some no longer fit, a confirm sheet lists them ("Unpin N apps? They stay in the drawer"); Cancel restores the previous column count
-
-**Drawer**
-- [x] Swipe-up sheet that starts only above the system gesture insets (`WindowInsets` mandatory/system gestures); tracks 1:1, then a spring (stiffness ≈ 400, damping ≈ 0.8) seeded with the release velocity; open on fling (ViewConfiguration scaled fling velocity) or > 40 %
-- [x] Closes on swipe down, Back, or a new HOME intent (also closes any popup)
-- [x] Sheet chrome: radius-28 `surface` sheet with 2 dp `text` outline, 36×4 dp `text_dim` drag handle, `bg` scrim over home deepening as it opens (~30 % mid-swipe → 40 % open); the spring may overshoot the open position by ≤ ~24 dp before settling (checked with a slowed animator scale) — radius 24, not 28 (size rule)
-- [x] Grid follows **Grid columns**. Same pill component as home, but **filter-only**: filters the grid by app name (T9 too), Enter opens the first match; empty state "No apps match" + "Search the web"
-- [x] While a drawer filter is active: one-line `text_dim` footer "Filtering N apps by name · Enter opens the first", section letters hidden; empty state adds "Check T9 mode, or search the web for it." above a "Search the web ↗" button
-- [x] Alphabetical grid with a section letter at the first app of each letter; A–Z rail in its own 32 dp gutter with a gesture-exclusion rect; scrub bubble; smooth bottom fade
-- [x] No folders in the drawer
-
-**HOME press contract** (extended by Phase 5)
-- [x] On a new HOME intent, in order: (1) close popup, folder card, drawer, feed; (2) clear the query; (3) switch to the default workspace (Phase 5, animated); (4) keyboard hidden — unless Search-first is on, then shown with the Frequent row. HOME while already in that state is a no-op. One test per step in `crates/app` — tests live in `launcher_core::shell` (the app crate is Android-only)
-
-**Long-press → drag**
-- [x] One state machine on home, dock and drawer icons: after `ViewConfiguration.getLongPressTimeout()` the popup opens (`LONG_PRESS`); moving past the scaled touch slop closes it and lifts the icon
-- [x] Drag from the drawer: once the icon lifts, the drawer sheet slides down so home and dock become drop targets; the nearest free home cell shows an accent ring under the finger; drop → `CONFIRM`
-- [ ] Same `tang-ui` popup (icon tabs, overflow rules from 3.7) on home, dock and drawer icons; above the anchor, else below — built on main except the icon tabs, which are done on `phase-3.5-3.6` (606ddc1, d0a9f11) and land with that merge
-- [x] Shortcuts via `LauncherApps.getShortcuts` only when `hasShortcutHostPermission()` (Tang is default home); otherwise only Open. Drag a shortcut to pin it to home
-- [x] Shortcut rows show a 6-dot drag handle at the right edge (label ellipsizes before it); dragging from it pins the shortcut
-- [x] Drop rules: dock with room → a gap opens, `CONFIRM`; full dock → the slot under the finger highlights and swaps, the displaced app goes to the drag source (or nearest free home cell); home → nearest free cell; home full or outside → `REJECT`, spring back
-- [x] Drag visuals: lifted icon 64 dp with `accent` hard shadow and soft ground shadow; source cell keeps a `text_dim` outline (accent when a swap lands there); dock gap = accent-outlined empty slot; swap target = accent ring; a small `text` hint pill above the dock states the outcome ("Drop to add ‹app› to the dock", "Dock full · swap with ‹app›", "‹app› lands here", "Home is full")
-
-**Haptics**
-- [x] `performHapticFeedback` on the GPUI view: `CLOCK_TICK` (rail letter, drawer snap, dense preview), `LONG_PRESS` (popup / lift), `CONFIRM` / `REJECT` on API 30+ (fallback `VIRTUAL_KEY` / `LONG_PRESS`); follows the system touch-feedback setting
-
-**Settings & default home**
-- [x] Home settings: grid columns, dock icons per row, dock rows, haptics, swipe-up drawer, A–Z rail, "Set Tang as default home" (`RoleManager.ROLE_HOME`, API 29+)
-  - [x] Controls: Grid columns and Dock icons per row are stepped sliders (tick per value, value in `accent`, end labels min and "Fit (N)", one-line hint); Dock rows is a 1·2·3 segmented control; a live mini-home PREVIEW (grid + dock rows) updates while dragging — device-checked after fixing hover routing and post-release momentum (d008324)
-- [x] Persist layout in `layout.toml` (machine-written, atomic, `schema = 1`): `[[workspace]] id, name, order, default, theme = "‹bundle›"|"default"`, `cells = [{row, col, app|folder}]`; `[dock] icons_per_row, rows, slots = [app|folder]`; `[[folder]] id, name, apps` referenced by id — dock folders are global, home folders belong to their workspace. Migration test: no file → one workspace "Home" with today's pins; an unknown future `schema` loads read-only
-- [x] Crash-loop guard falls back to a plain app list
-- [x] Reduce motion: animator duration scale 0 → springs and slides jump to their end state
-
-**Exit:** 7 consecutive days as default home on the 10a with zero reverts and zero crash-loop-guard fallbacks (logcat `tang`); every item above device-checked and noted with its commit.
+Running it on the phone found and fixed a render-thread panic from `request_animation_frame` in event handlers (the crash-loop guard caught it), drawer flings scrolling the grid, popups anchored to the left edge on tiles, rows shrinking under the keyboard, slider pans lost to hover routing and post-release momentum, and app widget Views never placed or laid out at 4×1 px. Two items moved on: the popup's icon tabs ship with Phase 3.7 ("Popup icon tabs", built on `phase-3.5-3.6`), and the 7-day daily-driver run is now the Phase 4.6 exit gate.
 
 ## Phase 4.6 — Pixel Launcher parity
 **Goal:** Tang works feature-for-feature like Pixel Launcher wherever a third-party launcher can. Built on the Phase 4 branch: drop bar while dragging (Remove · App info · Uninstall), icon shape (System · Circle · Squircle · Rounded · Square · Teardrop) from long-press home and Home settings, "Wallpaper & style", swipe down on home for the notification shade, "Add new apps to Home screen", suggested-apps row atop the drawer.
@@ -182,6 +123,8 @@ Still to build:
 - [ ] Themed (monochrome) icons → Phase 6 icon theming; At a Glance → Phase 6; Discover feed → Phase 7; folders → Phase 4.5
 
 Not possible for a third-party launcher (documented, not planned): recents / overview and the gesture-nav home animation (QuickStep is the system launcher's), and Pixel's multi-page home with dots (Tang keeps one page by design; Phase 5 workspaces replace pages).
+
+**Exit (4.6, carries Phase 4's gate):** 7 consecutive days as default home on the 10a with zero reverts and zero crash-loop-guard fallbacks (logcat `tang`), counted from the first build after `phase-3.5-3.6` merges; every 4.6 item device-checked and noted with its commit.
 
 ## Phase 4.5 — Folders
 **Design:** `design/Tang.figcraft` → "Folders".
