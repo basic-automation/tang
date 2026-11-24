@@ -10,6 +10,7 @@ pub mod icon_pack;
 pub mod motion;
 pub mod layout;
 pub mod shell;
+pub mod soak;
 pub mod menu;
 pub mod profiles;
 pub mod recordings;

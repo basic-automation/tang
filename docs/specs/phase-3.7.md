@@ -938,3 +938,67 @@ Draw the shadow with the same path, offset (2, 2). At t ≥ 360 ms draw the plai
 **Reduce motion.** State changes only: no ripple, glyph moment, pop-in or shake; press still swaps colours and offset without a spring.
 
 **Tests (tang_ui):** `env(0) == 1`, `env(0.36) == 0`; wave radius stays within R·(1 ± 0.06); ripple and glyph `moving` flag false after their durations and under reduce motion.
+
+## P. Toggle motion (sticker, stretch, ink, ripple, pending)
+
+Design: Components → Toggle (adds Pressed and Pending states, 2 dp shadow) and Search & popup → "Toggle motion" (two boards, Chevron and Topo).
+
+**Where:** one `tang_ui::toggle` replaces both `popup::switch` (36×20, knob 16, 2 dp inset) and the settings `toggle()` in `ui.rs`. The state is the caller's: `ToggleMotion { on: bool, pressed: bool, changed_at: Option<Instant>, pending_since: Option<Instant>, refused_at: Option<Instant>, drag_x: Option<f32> }`, timed from instants the caller keeps (as `IconMotion`).
+
+**Sticker.** A static hard shadow, the track's rounded rect in `Theme::text()`, at (2, 2). Pad right and bottom by 2 dp.
+
+**Press (held).** HOLD_SPRING (600, 22, 1): track and knob move +2 dp onto the shadow.
+
+**Flip (one-shot from `changed_at`).**
+- Knob position p (0 off … 1 on) eases on HOLD_SPRING `sampled_easing`, then lands with SETTLE_SPRING (500, 18, 1) overshoot (≈ 2 dp past the end at 3× in the frames, so ≈ 0.7 dp real).
+- Stretch: knob width = 16 · (1 + 0.4 · sin(π · p_travel)) dp, centred on its position, so it is widest mid-travel and round at both ends; height stays 16.
+- Knob fill switches `text_dim` → `surface` at p = 0.5.
+- Ink: the accent fill is a rounded rect from the track's left edge to the knob's trailing edge + half a knob (min the track height), so it spreads as the knob goes on and drains as it goes off. The muted track sits under it. No crossfade.
+
+**Ripple (on only).** When p reaches 1 on an off → on flip, the knob outline runs the round button's wave once: `r(θ) = 8 · (1 + 0.08 · env(t) · sin(5θ + φ))`, φ = 3 turns/s, env as item O but over 280 ms (`exp(−t/0.09) · max(0, 1 − t/0.28)`), 48 segments. Off → on only; on → off is quiet.
+
+**Drag.** While `drag_x` is Some, p follows the finger (track travel 16 dp = 1.0), rubber-banding past either end: overshoot o → 4 · tanh(o / 4) dp. On release, flip to the nearer side (p ≥ 0.5 → on) with the flip motion from the current p.
+
+**Pending.** For toggles whose change is asynchronous (a runtime permission dialog, weather opt-in, calendar access for the glance, returning from a permission's system page): when no answer arrives 150 ms after the tap, the knob holds at p = 0.7 (ink to match) and breathes: x offset `sin(2π · t / 1.2 s)` dp. Confirmed → the flip finishes from 0.7. Refused (`refused_at`) → flip back to 0, then `head_shake` at half travel. Synchronous prefs never enter Pending (they answer within a frame).
+
+**Focus.** 2 dp accent ring with a 2 dp gap fades in on the focus spring (400, 28, 1).
+
+**Disabled tap.** `head_shake` at half travel; nothing else moves.
+
+**Reduce motion.** No stretch, ripple, breathing, rubber-band or shake; the knob and ink jump to their state; Pending shows the knob at 0.7 without breathing.
+
+**Frames:** request animation frames only while a flip, ripple, shake or Pending runs.
+
+**Tests (tang_ui):** stretch is 1.0 at p 0 and 1 and 1.4 at 0.5; ink width is monotonic in p; ripple env(0) = 1 and env(0.28) = 0; rubber-band never exceeds 4 dp; drag release at p 0.49 → off, at 0.51 → on; Pending only after 150 ms; reduce motion → no `moving`.
+
+## Q. Context menu motion (open, tabs, drag, overscroll, close)
+
+Owner: Phase 5, on top of `tang_ui::menu` once item A lands with the Phase 3.7 merge. Design: Components → Context menu (Motion notes) and Search & popup → "Context menu motion" (open, inside, close; Chevron + Topo).
+
+**Budget.** Every row, tab and button is hit-testable from the first frame; motion never delays input. Open settles by ~240 ms, close by 120 ms.
+
+**Open (one-shot from `opened_at`).**
+- Card scale 0.3 → 1 about the notch tip on LAUNCH_SPRING (300, 16, 1) via `sampled_easing` (its overshoot peaks ≈ 1.04). Replaces today's 180 ms decelerate. The notch tip stays pinned to the anchor; the anchor icon lifts (`IconMotion.lifted`) at the same instant.
+- Shadow: the 4 dp accent hard shadow is offset 0 while the card is scaling and grows 0 → 4 dp linearly over the 80 ms after the scale first reaches 1.
+- Pop-in: header, tab bar, then each list row rise 6 dp and fade in on HOLD_SPRING, `stagger(opened_at + 60 ms, i)` (24 ms apart, cap 8); the footer buttons follow (item O's pop-in).
+- Scrim fades 0 → 40 % over the same open.
+
+**Tab switch (one-shot from `tab_changed_at`).**
+- The selected pill slides between tabs with the toggle knob's motion (item P): position on HOLD_SPRING, width × (1 + 0.4 · sin(π · p)), landing on SETTLE_SPRING.
+- List: the outgoing list slides 16 dp away from the new tab and fades out; the incoming slides in from 16 dp on the other side and fades in; both over the HOLD_SPRING duration. Card height never changes (`tabbed_height`).
+- Tab glyph moment (240 ms, `bump = sin(π · p)`): bolt translates (+1.5, −1.5)·bump grid units and back (a zap); shield rotates 8°·bump about its bottom point (a nod).
+
+**Drag a shortcut (held).** The dragged row lifts 4 dp up-left onto an 8 dp text shadow (the icon's lift on LIFT_SPRING 400/28/1); neighbours slide to their new slots on SLIDE_SPRING (500, 28, 1); dropping settles the row with SETTLE_SPRING.
+
+**Overscroll.** Past either end, the list content offsets by `8 · tanh(o / 8)` dp and springs back on SETTLE_SPRING on release. Permission switches use item P (including Pending on return from a system page).
+
+**Close.**
+- Tap a row: the row's pressed band (HOLD press), then the card scales 1 → 0.3 about the notch tip and fades over 120 ms (accelerate); the icon then plays its launch press (`IconMotion.launch_at` = close end) and the app opens.
+- Dismiss (back, scrim tap): 100 ms scale 1 → 0.9 + fade (today's close, now with scale); the icon un-lifts on LIFT_SPRING.
+- Disabled action (e.g. uninstall a system app): the card runs `head_shake` at half travel; it stays open.
+
+**Reduce motion.** Appears and disappears at once; no stagger, pill stretch, list slide, glyph moment, overscroll or shake; drag still moves the row with the finger (it is direct manipulation), without the lift spring.
+
+**Frames:** request animation frames only while any of the above runs.
+
+**Tests (tang_ui):** open scale(0) = 0.3 and reaches 1 within the LAUNCH duration; shadow 0 until the scale first reaches 1, then 4 by +80 ms; row i's appear instant = opened_at + 60 ms + 24·min(i, 8) ms; overscroll never exceeds 8 dp; close ends at 120 ms; reduce motion → `moving` false throughout.

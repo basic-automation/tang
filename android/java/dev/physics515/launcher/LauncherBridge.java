@@ -949,8 +949,18 @@ public final class LauncherBridge {
             }
             if (fromPack != null || !style.equals("original")) {
                 if (fromPack != null) {
+                    // Packs are drawn for a dark backdrop (e.g. Arcticons: white
+                    // lines); put them on the theme surface in the icon mask so
+                    // the sticker tile behind never washes them out.
+                    android.graphics.Path m = maskFor(shape, px);
+                    android.graphics.Paint fill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                    fill.setColor(tintSurface);
+                    c.drawPath(m, fill);
+                    c.save();
+                    c.clipPath(m);
                     fromPack.setBounds(0, 0, px, px);
                     fromPack.draw(c);
+                    c.restore();
                 } else {
                     // Tinted, and the pack fallback for apps the pack does not cover.
                     drawTinted(c, px, raw, maskFor(shape, px), a.getLabel());
@@ -1222,6 +1232,9 @@ public final class LauncherBridge {
 
     public static void setAllowRotation(boolean allow) { LauncherActivity.setAllowRotation(allow); }
 
+    /** Local calendar date "YYYY-MM-DD" (the soak log's day key). */
+    public static String today() { return java.time.LocalDate.now().toString(); }
+
     // ── notification dots (NotifListener) ──
     static native void nativeNotifications(String lines);
     public static boolean notificationAccess() { return NotifListener.enabled(ctx); }
@@ -1335,6 +1348,7 @@ public final class LauncherBridge {
 
     public static synchronized void glanceWatch(boolean on) {
         if (ctx == null) return;
+        GlanceLog.log(ctx, on ? "watch-on" : "watch-off");
         if (!on) {
             if (glanceRx != null) { try { ctx.unregisterReceiver(glanceRx); } catch (Exception e) {} glanceRx = null; }
             if (calObs != null) { ctx.getContentResolver().unregisterContentObserver(calObs); calObs = null; }
@@ -1349,12 +1363,18 @@ public final class LauncherBridge {
         f.addAction(Intent.ACTION_BATTERY_CHANGED);
         f.addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
         glanceRx = new BroadcastReceiver() {
-            @Override public void onReceive(Context c, Intent i) { nativeGlanceChanged(); }
+            @Override public void onReceive(Context c, Intent i) {
+                GlanceLog.log(c, "rx:" + i.getAction());
+                nativeGlanceChanged();
+            }
         };
         ctx.registerReceiver(glanceRx, f, null, handler, Context.RECEIVER_EXPORTED);
         if (hasCalendar()) {
             calObs = new android.database.ContentObserver(handler) {
-                @Override public void onChange(boolean self) { nativeGlanceChanged(); }
+                @Override public void onChange(boolean self) {
+                    GlanceLog.log(ctx, "calendar-changed");
+                    nativeGlanceChanged();
+                }
             };
             ctx.getContentResolver().registerContentObserver(android.provider.CalendarContract.CONTENT_URI, true, calObs);
         }

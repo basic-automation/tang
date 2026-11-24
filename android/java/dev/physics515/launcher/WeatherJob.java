@@ -71,24 +71,30 @@ public final class WeatherJob extends JobService {
     }
 
     /** Fetch now (job thread, or right after Turn on). True on success. */
-    static boolean fetch(Context c) {
+    static synchronized boolean fetch(Context c) {
         String url = prefs(c).getString("url", null);
         if (url == null || !url.startsWith("https://")) return false;
+        GlanceLog.log(c, "weather-fetch-start");
         try {
             String body = get(url);
             String file = "{\"fetched_at\": " + (System.currentTimeMillis() / 1000) + ", \"forecast\": " + body + "}";
-            File tmp = new File(c.getFilesDir(), "weather.json.tmp");
+            // One fetch at a time (Turn on and the first job run can overlap),
+            // each through its own temp file, then an atomic rename.
+            File tmp = File.createTempFile("weather", ".tmp", c.getFilesDir());
             try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(file.getBytes(StandardCharsets.UTF_8)); }
-            if (!tmp.renameTo(new File(c.getFilesDir(), "weather.json"))) return false;
+            if (!tmp.renameTo(new File(c.getFilesDir(), "weather.json"))) { tmp.delete(); return false; }
             try { LauncherBridge.nativeGlanceChanged(); } catch (Throwable t) { /* job process without the UI */ }
+            GlanceLog.log(c, "weather-fetch-ok");
             return true;
         } catch (Exception e) {
             Log.w(TAG, "weather: " + e);
+            GlanceLog.log(c, "weather-fetch-fail");
             return false;
         }
     }
 
     @Override public boolean onStartJob(JobParameters p) {
+        GlanceLog.log(this, "job-start");
         new Thread(() -> jobFinished(p, !fetch(this)), "weather").start();
         return true;
     }

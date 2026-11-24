@@ -512,6 +512,15 @@ pub fn monochrome_share() -> (usize, usize) {
         .unwrap_or((0, 0))
 }
 
+/// Local date "YYYY-MM-DD" ("" if the bridge is unavailable).
+pub fn today() -> String {
+    call_bridge("today", |env, cls| {
+        let o = env.call_static_method(cls, jni::jni_str!("today"), jni::jni_sig!("()Ljava/lang/String;"), &[]).and_then(|v| v.l()).map_err(|e| e.to_string())?;
+        Ok(jstring(env, o))
+    })
+    .unwrap_or_default()
+}
+
 pub fn notification_access() -> bool {
     call_bridge("notificationAccess", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("notificationAccess"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())

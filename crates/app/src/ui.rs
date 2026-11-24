@@ -314,6 +314,9 @@ struct LauncherView {
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
+    /// Daily-driver soak log (soak.toml): what the soak gates are judged on.
+    soak: launcher_core::soak::Soak,
+    soak_writer: persist::Writer,
     /// At a Glance lines (Phase 6); refreshed only while home is visible.
     glance: Option<launcher_core::glance::Glance>,
     /// Long-press menu on the glance, anchored at this point.
@@ -329,6 +332,9 @@ struct LauncherView {
     icon_picker: Option<IconPicker>,
     /// Start y of a pointer press on a Phase 6 bottom sheet (swipe down closes).
     sheet_swipe: Option<f32>,
+    /// A swipe closed a Phase 6 sheet: home ignores pan events until that
+    /// gesture ends (its position is the finger's, so it can't be matched).
+    swallow_pan: Option<Instant>,
     /// Long-pressed widget's menu (anchor point).
     widget_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Which widget the menu is for: None = wordmark, Some(id) = app widget.
@@ -470,6 +476,17 @@ impl LauncherView {
         let layout = persist::load_layout(&paths, &config);
         let mut guard: launcher_core::guard::Guard = launcher_core::config::load(&paths.guard).unwrap_or_default();
         let safe_mode = guard.on_start_after(now(), actions::last_exit_was_crash());
+        let mut soak: launcher_core::soak::Soak = launcher_core::config::load(&paths.soak).unwrap_or_default();
+        {
+            let today = actions::today();
+            if !today.is_empty() {
+                soak.start(&today, safe_mode);
+                log::info!("tang soak: start {today} fallback={safe_mode}");
+                if let Err(e) = launcher_core::config::save(&paths.soak, &soak) {
+                    log::error!("soak.toml: {e}");
+                }
+            }
+        }
         if safe_mode {
             log::error!("tang: crash-loop guard fallback: {} unstable starts", guard.starts.len());
         }
@@ -534,6 +551,8 @@ impl LauncherView {
             tile_bounds: Default::default(),
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
+            soak,
+            soak_writer: persist::Writer::default(),
             glance: None,
             glance_menu: None,
             forecast: None,
@@ -543,6 +562,7 @@ impl LauncherView {
             pack_covers: Default::default(),
             icon_picker: None,
             sheet_swipe: None,
+            swallow_pan: None,
             widget_menu: None,
             widget_target: None,
             widget_rects: vec![],
@@ -760,6 +780,11 @@ impl LauncherView {
             }
             BridgeEvent::Back => {
                 if self.close_menu() {
+                } else if self.icon_picker.take().is_some() {
+                } else if self.weather_sheet.take().is_some() {
+                    self.hide_keyboard();
+                } else if std::mem::take(&mut self.weather_details) {
+                } else if self.glance_menu.take().is_some() {
                 } else if self.rec_back() {
                 } else if self.feed_back() {
                 } else if self.pending_cols.is_some() {
@@ -845,6 +870,9 @@ impl LauncherView {
             }
             BridgeEvent::GlanceChanged => self.refresh_glance(),
             BridgeEvent::Resumed => {
+                // Soak: was Tang still the default home when the user came back?
+                let is_default = actions::is_default_home();
+                self.soak_note(if is_default { "home-check default" } else { "home-check NOT-DEFAULT" }, |s, d| s.home_check(d, is_default), cx);
                 // The activity may not have existed at startup: apply each resume.
                 actions::set_allow_rotation(self.layout.home.allow_rotation);
                 launcher_android_bridge::glance::watch(self.layout.home.glance);
@@ -1517,6 +1545,8 @@ impl LauncherView {
                 }
                 v.folder_open = Some(open_id.clone());
                 v.folder_scroll.set_offset(gpui::Point::default());
+                let f = open_id.clone();
+                v.soak_note("folder-open", move |s, d| s.folder_used(d, &f), cx);
                 cx.notify();
             }))
             .into_any_element()
@@ -2172,22 +2202,27 @@ impl LauncherView {
 
 
     /// Swipe down on a bottom sheet closes it (weather details, Icons).
+    /// Touch drags arrive as ScrollWheelEvent pans on gpui-mobile: add up
+    /// the downward travel of one pan and close past 64 dp.
     fn swipe_to_close<E: InteractiveElement + 'static>(&self, el: E, cx: &mut Context<Self>) -> E {
-        el.on_mouse_down(MouseButton::Left, cx.listener(|v, e: &MouseDownEvent, _w, _cx| {
-            v.sheet_swipe = Some(f32::from(e.position.y));
-        }))
-        .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, _w, cx| {
-            let Some(y0) = v.sheet_swipe else { return };
-            if e.pressed_button != Some(MouseButton::Left) {
+        el.on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
+            let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
+            log::info!("sheet pan: dy={dy:.1} phase={:?} pos={:?} acc={:?}", e.touch_phase, e.position, v.sheet_swipe);
+            let acc = v.sheet_swipe.unwrap_or(0.0) + dy;
+            if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                 v.sheet_swipe = None;
-            } else if f32::from(e.position.y) - y0 > 64.0 {
+            } else if acc > 64.0 {
                 v.sheet_swipe = None;
+                // The rest of this pan must not reach home (shade / drawer).
+                v.swallow_pan = Some(Instant::now());
                 v.weather_details = false;
                 v.icon_picker = None;
                 cx.notify();
+            } else {
+                v.sheet_swipe = Some(acc.max(0.0));
             }
+            cx.stop_propagation();
         }))
-        .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _w, _cx| v.sheet_swipe = None))
     }
 
     /// Glance taps: platform targets, or the weather sheets (9).
@@ -2995,6 +3030,20 @@ impl LauncherView {
         let page = self.layout.grid_page_id(ws);
         self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows, at, cols: if at.is_some() { span } else { 0 }, page });
         self.layout_dirty = true;
+    }
+
+    /// Record a soak event for today and save soak.toml in the background.
+    fn soak_note(&mut self, what: &str, f: impl FnOnce(&mut launcher_core::soak::Soak, &str), cx: &mut Context<Self>) {
+        let today = actions::today();
+        if today.is_empty() {
+            return;
+        }
+        f(&mut self.soak, &today);
+        log::info!("tang soak: {what} {today}");
+        let soak = self.soak.clone();
+        let path = self.paths.soak.clone();
+        let (w, gen) = (self.soak_writer.clone(), self.soak_writer.ticket());
+        cx.background_executor().spawn(async move { w.write(gen, "soak.toml", || launcher_core::config::save(&path, &soak)) }).detach();
     }
 
     /// Notification summary for an app (same profile and package).
@@ -5337,6 +5386,11 @@ impl LauncherView {
         let bounds = [0, top, (width * scale) as i32, top + (ROW_H * scale) as i32];
         if actions::launch(&raw, bounds) {
             log::info!("launch {}", id.0);
+            let from_folder = self.folder_open.clone().filter(|f| self.layout.folder(f).is_some_and(|x| x.apps.contains(id)));
+            self.soak_note("launch", |s, d| s.launched(d), cx);
+            if let Some(f) = from_folder {
+                self.soak_note("folder-launch", |s, d| s.folder_used(d, &f), cx);
+            }
             self.state.usage.record(id, now());
             self.save_state(cx);
             self.icon_moments.entry(id.clone()).or_default().launch = Some(Instant::now());
@@ -6634,10 +6688,26 @@ impl Render for LauncherView {
                         if v.drag.is_some() || v.menu_open() || !v.layout.home.swipe_drawer || v.home_menu.is_some() {
                             return;
                         }
+                        // At most 800 ms, in case the pan's end lands elsewhere.
+                        if let Some(at) = v.swallow_pan {
+                            if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) || at.elapsed() > Duration::from_millis(800) {
+                                v.swallow_pan = None;
+                            }
+                            if v.swallow_pan.is_some() || matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                                return;
+                            }
+                        }
+                        if v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some() {
+                            return;
+                        }
                         let vh: f32 = w.viewport_size().height.into();
                         let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
                         if v.sheet.is_none() && v.sheet_ignore != Some(e.position) && dy > 0.0 && v.layout.home.swipe_down_notifications {
                             // Pixel: swipe down anywhere on home pulls the shade.
+                            log::info!(
+                                "home pan → shade: dy={dy:.1} phase={:?} pos={:?} swallow={:?} details={} picker={}",
+                                e.touch_phase, e.position, v.swallow_pan.map(|t| t.elapsed()), v.weather_details, v.icon_picker.is_some()
+                            );
                             v.sheet_ignore = Some(e.position);
                             actions::expand_notifications();
                             return;
