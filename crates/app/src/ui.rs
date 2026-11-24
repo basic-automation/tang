@@ -13,7 +13,8 @@ use launcher_android_bridge::events::{self, BridgeEvent};
 use launcher_android_bridge::icons::{IconKey, IconStamp, IconWorker, Handle as IconHandle, IconRgba};
 use launcher_android_bridge::{actions, apps as bridge_apps, build_apps, AppsCache, RawApp, RawMeta, RawShortcut};
 use launcher_core::menu::{menu_items, MenuFacts, MenuItem};
-use launcher_core::{search, App as LApp, AppId, Config, Hit, KeyboardMode, State};
+use launcher_core::layout::{self as lay, Cell, Item, Label, Layout};
+use launcher_core::{search, App as LApp, AppId, Config, Hit, KeyboardMode, Shell, State};
 use launcher_theme::{Gamut, ThemeStore};
 use tang_ui::{c, ca};
 
@@ -32,6 +33,12 @@ const SEARCH_MB: f32 = 16.0;
 const SEARCH_MT: f32 = 8.0;
 const PANEL_PY: f32 = 4.0;
 const ICON: f32 = 30.0;
+/// Icons are rasterised once at the largest size any surface draws (home grid).
+const ICON_MAX: f32 = 60.0;
+/// Static wordmark region until the Phase 6 widget host.
+const WORDMARK_H: f32 = 112.0;
+const LABEL_H: f32 = 20.0;
+const DOCK_GAP: f32 = 8.0;
 const LONG_PRESS: Duration = Duration::from_millis(450);
 const STALE_LIST: Duration = Duration::from_secs(300);
 
@@ -70,6 +77,9 @@ struct LauncherView {
     config_mtime: SystemTime,
     state: State,
     state_dirty: bool,
+    layout: Layout,
+    #[allow(dead_code)]
+    layout_writer: persist::Writer,
     themes: ThemeStore,
     state_writer: persist::Writer,
     cache_writer: persist::Writer,
@@ -110,6 +120,7 @@ impl LauncherView {
         let paths = Paths::new();
         let config = persist::load_config(&paths);
         let state = persist::load_state(&paths);
+        let layout = persist::load_layout(&paths, &config);
         let kb_mode = state.keyboard.unwrap_or(config.search.default_keyboard);
         let display_wide = launcher_android_bridge::theme::wide_color_gamut().unwrap_or_else(|e| {
             log::warn!("display gamut: isWideColorGamut unavailable ({e}); assuming sRGB display");
@@ -139,6 +150,8 @@ impl LauncherView {
             config,
             state,
             state_dirty: false,
+            layout,
+            layout_writer: persist::Writer::default(),
             themes,
             state_writer: persist::Writer::default(),
             cache_writer: persist::Writer::default(),
@@ -252,9 +265,22 @@ impl LauncherView {
                 self.relist(cx);
             }
             BridgeEvent::Home => {
-                self.query.clear();
+                // HOME press contract (launcher_core::shell): overlays, query,
+                // default workspace, keyboard — in that order.
+                let mut shell = Shell {
+                    popup_open: self.menu.is_some(),
+                    query: std::mem::take(&mut self.query),
+                    keyboard_shown: self.keyboard,
+                    ..Default::default()
+                };
+                let fx = shell.on_home(self.layout.default_workspace(), self.config.search_on_home);
                 self.menu = None;
-                self.hide_keyboard();
+                self.query = shell.query;
+                match fx.keyboard {
+                    Some(true) => self.show_keyboard(),
+                    Some(false) => self.hide_keyboard(),
+                    None => {}
+                }
             }
             BridgeEvent::Back => {
                 if !self.close_menu() && !self.query.is_empty() {
@@ -522,7 +548,149 @@ impl LauncherView {
             });
             let keys: Vec<IconKey> = order.iter().take(30).map(|i| IconKey::new(&self.raw[*i], self.icon_px)).collect();
             self.worker.request(keys, false);
+            // Everything on home and in the dock is visible without typing.
+            let pinned: Vec<IconKey> = self
+                .pinned()
+                .filter_map(|id| self.by_id.get(id).map(|&i| IconKey::new(&self.raw[i], self.icon_px)))
+                .collect();
+            self.worker.request(pinned, true);
         }
+    }
+
+    fn pinned(&self) -> impl Iterator<Item = &AppId> {
+        let ws = self.layout.workspaces.get(self.layout.default_workspace());
+        ws.into_iter()
+            .flat_map(|w| w.cells.iter().map(|c| &c.item))
+            .chain(self.layout.dock.slots.iter())
+            .filter_map(|i| match i {
+                Item::App(id) => Some(id),
+                Item::Folder(_) => None,
+            })
+    }
+
+    #[allow(dead_code)] // used by long-press drag (next)
+    fn save_layout(&mut self, cx: &mut Context<Self>) {
+        let layout = self.layout.clone();
+        let path = self.paths.layout.clone();
+        let (w, gen) = (self.layout_writer.clone(), self.layout_writer.ticket());
+        cx.background_executor().spawn(async move { w.write(gen, "layout.toml", || layout.save(&path)) }).detach();
+    }
+
+    /// One home / dock icon: tap launches, label per the grid rule.
+    fn tile(&self, key: (&'static str, usize), item: &Item, icon: f32, cell_w: f32, label: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active();
+        let Item::App(id) = item else {
+            return div().w(px(cell_w)).into_any_element();
+        };
+        let Some(&i) = self.by_id.get(id) else {
+            // Pinned but not listed (uninstalled, locked profile): keep the cell.
+            return div().w(px(cell_w)).into_any_element();
+        };
+        let app = &self.apps[i];
+        let img_el = match self.icons.get(id) {
+            Some((_, image)) => img(image.clone()).size(px(icon)).into_any_element(),
+            None => tang_ui::letter_tile(t, icon, &app.label).into_any_element(),
+        };
+        // ~7 px per character at text_xs; chip padding 8.
+        let fits = |s: &str| s.chars().count() as f32 * 7.0 + 8.0 <= cell_w;
+        let text = if label {
+            match lay::grid_label(&app.label, cell_w, fits) {
+                Label::Full(s) | Label::FirstWord(s) => Some(s),
+                Label::None => None,
+            }
+        } else {
+            None
+        };
+        let id = id.clone();
+        div()
+            .id(key)
+            .w(px(cell_w))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .child(div().rounded(px(icon * 0.28)).shadow(tang_ui::hard_shadow(t.bg(), 2.0, 2.0)).child(img_el))
+            .children(text.map(|s| {
+                div().px_1().rounded(px(6.0)).bg(ca(t.bg(), 200)).text_xs().text_color(c(t.text())).child(s)
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, w, cx| {
+                if v.menu_open() {
+                    return;
+                }
+                let scale = w.scale_factor();
+                let width: f32 = w.viewport_size().width.into();
+                v.launch_id(&id, e.position.y.into(), scale, width, cx);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// Home: wordmark, the pinned grid of the default workspace, then the
+    /// dock (no background or labels, thin divider above its top row).
+    fn home_view(&mut self, vw: f32, avail: f32, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active().clone();
+        let cols = lay::clamp_columns(self.layout.columns, vw);
+        let cell_w = lay::cell_width(vw, cols);
+        let icon = lay::grid_icon(cell_w);
+        let labels = cell_w >= 40.0;
+        let cell_h = icon + if labels { LABEL_H + 4.0 } else { 0.0 } + 8.0;
+        let dock = self.layout.dock.clone();
+        let slot_w = (vw - 24.0) / dock.icons_per_row as f32;
+        let dock_icon = lay::dock_icon(slot_w);
+        let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + 1.0 + DOCK_GAP;
+        let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
+        let ws = self.layout.default_workspace();
+        let cells: Vec<Cell> = self.layout.workspaces.get(ws).map(|w| w.cells.clone()).unwrap_or_default();
+        let hidden = lay::out_of_bounds(&cells, cols, rows);
+        if !hidden.is_empty() {
+            log::warn!("home: {} pinned apps outside {cols}x{rows}; reflow needs confirm", hidden.len());
+        }
+        let mut grid = div().flex().flex_col().px_3();
+        for r in 0..rows {
+            let mut row = div().h(px(cell_h)).flex().items_start();
+            for col in 0..cols {
+                let el = match cells.iter().find(|c| c.row == r && c.col == col) {
+                    Some(c) => self.tile(("home", (r * cols + col) as usize), &c.item, icon, cell_w, labels, cx),
+                    None => div().w(px(cell_w)).into_any_element(),
+                };
+                row = row.child(el);
+            }
+            grid = grid.child(row);
+        }
+        // Dock rows stack upward from the pill: slot 0 is bottom-left.
+        let mut dock_el = div().flex().flex_col_reverse().px_3().gap(px(DOCK_GAP)).pt(px(DOCK_GAP));
+        for r in 0..dock.rows {
+            let mut row = div().flex();
+            for k in 0..dock.icons_per_row {
+                let idx = (r * dock.icons_per_row + k) as usize;
+                row = row.child(match dock.slots.get(idx) {
+                    Some(item) => self.tile(("dock", idx), item, dock_icon, slot_w, false, cx),
+                    None => div().w(px(slot_w)).into_any_element(),
+                });
+            }
+            dock_el = dock_el.child(row);
+        }
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .h(px(WORDMARK_H))
+                    .flex()
+                    .items_center()
+                    .px_5()
+                    .text_size(px(56.0))
+                    .font_weight(gpui::FontWeight::BLACK)
+                    .text_color(c(t.accent()))
+                    .child("Tang"),
+            )
+            .child(grid)
+            .child(div().flex_1())
+            .child(div().mx_4().h(px(1.0)).bg(ca(t.text(), 60)))
+            .child(dock_el)
+            .into_any_element()
     }
 
     fn hits(&self) -> Vec<Hit> {
@@ -1014,7 +1182,7 @@ impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         if self.icon_px == 0 {
-            self.icon_px = (ICON * scale).round() as u32;
+            self.icon_px = (ICON_MAX * scale).round() as u32;
             self.rebuild(false);
         }
         if launcher_theme::output_gamut() == Gamut::DisplayP3 && gpui_mobile::display_p3_state() == Some(false) {
@@ -1151,7 +1319,13 @@ impl Render for LauncherView {
             .pb(px(bottom))
             .pl(px(left))
             .pr(px(right))
-            .child(results)
+            .child(if self.query.is_empty() && !self.keyboard {
+                // Typing (or the keyboard up) hides home + dock so results
+                // grow straight up from the pill.
+                self.home_view(vw - left - right, avail, cx)
+            } else {
+                results.into_any_element()
+            })
             .child(
                 tang_ui::search_pill(&t, self.query.is_empty())
                     .id("search")

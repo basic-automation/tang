@@ -4,11 +4,12 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use launcher_core::{Config, State};
+use launcher_core::{Config, Layout, State};
 
 pub struct Paths {
     pub config: PathBuf,
     pub state: PathBuf,
+    pub layout: PathBuf,
     pub apps_cache: PathBuf,
     pub themes: PathBuf,
     pub cache: PathBuf,
@@ -21,6 +22,7 @@ impl Paths {
         Self {
             config: files.join("config.toml"),
             state: files.join("state.toml"),
+            layout: files.join("layout.toml"),
             apps_cache: cache.join("apps.cache"),
             themes: files.join("themes"),
             cache,
@@ -46,6 +48,32 @@ pub fn load_config(paths: &Paths) -> Config {
         Err(e) => {
             log::error!("config.toml: {e} — using defaults");
             Config::default()
+        }
+    }
+}
+
+/// layout.toml, migrated from config pins on first run (and written so the
+/// migration happens once). A broken file falls back to the migration in
+/// memory and is left alone.
+pub fn load_layout(paths: &Paths, cfg: &Config) -> Layout {
+    let first = !paths.layout.exists();
+    match Layout::load(&paths.layout, cfg) {
+        Ok(l) => {
+            if l.read_only {
+                log::warn!("layout.toml: schema {} is newer than this Tang; read-only", l.schema);
+            }
+            if first {
+                if let Err(e) = l.save(&paths.layout) {
+                    log::error!("layout.toml: {e}");
+                }
+            }
+            l
+        }
+        Err(e) => {
+            log::error!("layout.toml: {e} — using pins from config.toml");
+            let mut l = Layout::migrate(cfg);
+            l.read_only = true;
+            l
         }
     }
 }
