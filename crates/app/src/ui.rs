@@ -4094,14 +4094,6 @@ impl LauncherView {
                         cx.notify();
                     })))
                 })
-                .when(!self.layout.home.feed, |d| {
-                    d.child(add("hm-feed", "Add: Feed page").on_click(cx.listener(|v, _, _w, cx| {
-                        v.home_menu = None;
-                        v.feed_set_enabled(true);
-                        v.save_layout(cx);
-                        cx.notify();
-                    })))
-                })
                 .child(item("hm-widgets", "Widgets").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.open_widget_picker(None, cx);
