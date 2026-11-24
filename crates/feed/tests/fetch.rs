@@ -31,3 +31,17 @@ fn conditional_get_and_backoff() {
     s.apply(8000, Outcome::NotModified, Some(3600));
     assert_eq!((s.failures, s.not_before), (0, 11600));
 }
+
+#[test]
+fn flog_writes_csv_lines() {
+    use tang_feed::flog;
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("feed-log.csv");
+    flog::init(p.clone(), "ui");
+    flog::event(&["net", &flog::host("https://User@Example.com:443/a?b"), flog::Kind::Thumb.as_str(), "200"]);
+    flog::event(&["read", "a,b.com", "12"]);
+    let s = std::fs::read_to_string(&p).unwrap();
+    let l: Vec<&str> = s.lines().collect();
+    assert!(l[0].ends_with(",ui,net,example.com:443,thumb,200"), "{}", l[0]);
+    assert!(l[1].ends_with(",ui,read,a;b.com,12"), "commas escaped: {}", l[1]);
+}

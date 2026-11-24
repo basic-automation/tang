@@ -214,6 +214,8 @@ Folders live on home and the dock; the drawer stays flat (device-checked on the 
 - [x] Removable like the glance: `feed = false` disables the −1 page entirely (no swipe target, no scheduled work, store untouched); toggle in Home settings and Feed settings
   - [x] Long-press home menu shows "Add: Feed page" while it is off (same pattern as the glance / wordmark Add rows)
 
+**Exit measurement:** `files/feed-log.csv` on the phone (`crates/feed/src/flog.rs`: every HTTP request with host + kind + ui/job, page-open latency with item/feed counts, scroll fps per gesture, reads, OPML imports, Browse-lists window, job runs with screen/charging/unmetered at start). `scripts/feed-report.sh start` marks the start; `scripts/feed-report.sh report` evaluates all five exit tests (also reading `feeds.toml`, `dumpsys batterystats --charged` and logcat crash-loop fallbacks) and prints PASS / ---- per test.
+
 **Exit:**
 - [ ] A week of reading news from the −1 page instead of another app (≥ 20 feeds subscribed)
 - [ ] Battery stats over 24 h show zero Tang wake-ups/alarms and background work only while charging + unmetered

@@ -20,7 +20,7 @@ fn main() {
     let t = Counting(HttpTransport::default(), Default::default());
     let subs: Vec<Subscription> = match std::env::args().nth(1) {
         Some(u) => {
-            let r = t.0.get(&Request { url: u, if_none_match: None, if_modified_since: None });
+            let r = t.0.get(&Request::plain(u, tang_feed::flog::Kind::List));
             let Outcome::Fresh { body, .. } = r else { panic!("opml fetch: {r:?}") };
             opml::import(&String::from_utf8_lossy(&body)).unwrap()
         }
@@ -41,6 +41,6 @@ fn main() {
     let r2 = e.refresh(&t, &due, now()).unwrap();
     let (nm, fresh) = t.1.get();
     println!("pass 2: {} fetched, {nm} not-modified, {fresh} full bodies, {} new", r2.fetched, r2.new_items);
-    let html = match t.0.get(&Request { url: "https://simonwillison.net/".into(), if_none_match: None, if_modified_since: None }) { Outcome::Fresh { body, .. } => String::from_utf8_lossy(&body).into_owned(), o => panic!("{o:?}") };
+    let html = match t.0.get(&Request::plain("https://simonwillison.net/", tang_feed::flog::Kind::Discover)) { Outcome::Fresh { body, .. } => String::from_utf8_lossy(&body).into_owned(), o => panic!("{o:?}") };
     println!("discovery simonwillison.net: {:?}", discover::links_in_html("https://simonwillison.net/", &html));
 }

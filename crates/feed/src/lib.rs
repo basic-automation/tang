@@ -4,6 +4,7 @@ pub mod opml;
 pub mod discover;
 pub mod engine;
 pub mod fetch;
+pub mod flog;
 pub mod thumbs;
 pub mod parse;
 pub mod prefs;

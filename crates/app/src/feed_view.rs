@@ -17,6 +17,7 @@ use launcher_theme::Theme;
 use tang_feed::discover::{self, Found};
 use tang_feed::engine::{age_label, Engine, Report};
 use tang_feed::fetch::{HttpTransport, Outcome, Request, Transport};
+use tang_feed::flog::{self, Kind};
 use tang_feed::lists::{self, Host};
 use tang_feed::model::{ListSource, OpenIn, Subscription};
 use tang_feed::prefs::Prefs;
@@ -142,6 +143,10 @@ pub(super) struct Feed {
     gen: u64,
     picking: bool,
     kb: f32,
+    /// Exit-test log state: page-enter time, scroll gesture (start, frames), Browse window open.
+    open_t0: Option<Instant>,
+    scroll_t0: Option<(Instant, u32)>,
+    browse_logged: bool,
 }
 
 impl Default for Feed {
@@ -151,7 +156,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0,
+            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, scroll_t0: None, browse_logged: false,
         }
     }
 }
@@ -187,6 +192,7 @@ impl LauncherView {
         }
         self.feed.hosted = true;
         self.feed.seen_past = 0;
+        self.feed.open_t0 = Some(Instant::now());
         if self.feed_engine().is_none() {
             return;
         }
@@ -249,6 +255,7 @@ impl LauncherView {
     fn feed_engine(&mut self) -> Option<Arc<Mutex<Engine>>> {
         if self.feed.eng.is_none() {
             let files = actions::files_dir();
+            flog::init(files.join("feed-log.csv"), "ui");
             match Engine::open(&br::dir(&files)) {
                 Ok(e) => {
                     self.feed.prefs = Prefs::load(&e.store);
@@ -291,6 +298,10 @@ impl LauncherView {
                 v.feed.entries = entries;
                 v.feed.last_refreshed = last;
                 v.feed_rerank();
+                if let Some(t0) = v.feed.open_t0.take() {
+                    let feeds = v.feed_subs().len();
+                    flog::event(&["open", &t0.elapsed().as_millis().to_string(), &v.feed.entries.len().to_string(), &feeds.to_string()]);
+                }
                 cx.notify();
             });
         })
@@ -345,7 +356,10 @@ impl LauncherView {
             let _ = this.update(cx, |v, cx| {
                 v.feed.refreshing = false;
                 match r {
-                    Ok(rep) => v.feed.report = Some(rep),
+                    Ok(rep) => {
+                        flog::event(&["refresh", &rep.fetched.to_string(), &rep.new_items.to_string(), &rep.errors.len().to_string()]);
+                        v.feed.report = Some(rep)
+                    }
                     Err(e) => log::error!("feed refresh: {e}"),
                 }
                 v.feed_reload(cx);
@@ -385,7 +399,7 @@ impl LauncherView {
             let bytes = match cache.as_ref().and_then(|c| c.get(&u)) {
                 Some(b) => b,
                 None => {
-                    let req = Request { url: u.clone(), if_none_match: None, if_modified_since: None };
+                    let req = Request::plain(u.clone(), Kind::Thumb);
                     match HttpTransport::default().get(&req) {
                         Outcome::Fresh { body, .. } => {
                             if let Some(c) = &cache { let _ = c.put(&u, &body); }
@@ -530,13 +544,19 @@ impl LauncherView {
     /// The picked OPML text (from the document picker callback).
     pub(super) fn feed_opml_picked(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(eng) = self.feed_engine() else { return };
+        let t0 = Instant::now();
         match opml::import(text) {
             Ok(subs) => {
+                let n = subs.len();
                 let r = eng.lock().unwrap().subscribe_all(subs);
+                match &r {
+                    Ok((a, _)) => flog::event(&["import", &n.to_string(), &a.to_string(), &t0.elapsed().as_millis().to_string()]),
+                    Err(e) => flog::event(&["import-error", &e.to_string()]),
+                }
                 self.feed.status = Some(match r { Ok((a, h)) => format!("Imported {a} feeds{}", if h > 0 { format!(" · {h} HTTP-only refused") } else { String::new() }), Err(e) => e.to_string() });
                 self.feed_refresh(true, cx);
             }
-            Err(e) => self.feed.status = Some(e.to_string()),
+            Err(e) => { flog::event(&["import-error", &e.to_string()]); self.feed.status = Some(e.to_string()) }
         }
         cx.notify();
     }
@@ -584,9 +604,9 @@ impl LauncherView {
         let task = cx.background_executor().spawn(async move {
             let paths = match lists::tree_url(&host) {
                 None => vec![String::new()],
-                Some(t) => match get_text(&t) { Ok(j) => lists::opml_paths(&j), Err(e) => return Err(e) },
+                Some(t) => match get_text(&t, Kind::List) { Ok(j) => lists::opml_paths(&j), Err(e) => return Err(e) },
             };
-            Ok(paths.into_iter().map(|p| { let u = lists::raw_url(&host, &p); let subs = get_text(&u).ok().and_then(|x| opml::import(&x).ok()); (if p.is_empty() { u } else { p }, subs) }).collect::<Vec<_>>())
+            Ok(paths.into_iter().map(|p| { let u = lists::raw_url(&host, &p); let subs = get_text(&u, Kind::List).ok().and_then(|x| opml::import(&x).ok()); (if p.is_empty() { u } else { p }, subs) }).collect::<Vec<_>>())
         });
         cx.spawn(async move |this, cx| {
             let r = task.await;
@@ -670,7 +690,7 @@ impl LauncherView {
         self.feed.screen = Screen::Reader;
         self.feed.sheet_scroll = ScrollHandle::new();
         let task = cx.background_executor().spawn(async move {
-            let html = match content { Some(c) => c, None => get_text(&link)? };
+            let html = match content { Some(c) => c, None => get_text(&link, Kind::Article)? };
             Ok::<_, String>(reader::extract(&link, &html))
         });
         cx.spawn(async move |this, cx| {
@@ -690,6 +710,7 @@ impl LauncherView {
         let depth = scroll_depth(&self.feed.sheet_scroll);
         let words = match &art { Some(Ok(a)) if a.words > 0 => a.words, _ => e.item.words };
         let secs = clock.total;
+        flog::event(&["read", &host_of(&e.item.feed_url), &format!("{secs:.0}")]);
         if self.feed.prefs.speed.observe(e.read_secs + secs, words, depth) {
             self.feed_save_prefs();
         }
@@ -706,6 +727,12 @@ impl LauncherView {
             self.feed_page_enter(cx);
         }
         self.feed.kb = self.bottom_inset(window.scale_factor());
+        if let Some((_, n)) = self.feed.scroll_t0.as_mut() { *n += 1 }
+        let browsing = matches!(self.feed.screen, Screen::Browse | Screen::ListDetail(_) | Screen::AddGit);
+        if browsing != self.feed.browse_logged {
+            self.feed.browse_logged = browsing;
+            flog::event(&["browse", if browsing { "open" } else { "close" }]);
+        }
         if self.feed.picking {
             if let Some((tag, text)) = br::take_document() {
                 self.feed.picking = false;
@@ -784,6 +811,14 @@ impl LauncherView {
         let mut col = div().id("feed-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.scroll)
             .px(px(SIDE)).pt(px(8.0)).pb(px(bottom + 16.0)).flex().flex_col().gap(px(GAP))
             .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
+                match e.touch_phase {
+                    TouchPhase::Started => v.feed.scroll_t0 = Some((Instant::now(), 0)),
+                    TouchPhase::Ended | TouchPhase::Cancelled => if let Some((t0, n)) = v.feed.scroll_t0.take() {
+                        let ms = t0.elapsed().as_millis().max(1);
+                        if n >= 5 { flog::event(&["frames", &n.to_string(), &ms.to_string(), &format!("{:.0}", n as f64 * 1000.0 / ms as f64)]); }
+                    },
+                    _ => {}
+                }
                 let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
                 let at_top = f32::from(v.feed.scroll.offset().y) >= -0.5;
                 if at_top && dy > 0.0 { v.feed.pull += dy } else if dy < 0.0 { v.feed.pull = 0.0 }
@@ -1628,8 +1663,8 @@ fn scroll_depth(h: &ScrollHandle) -> f64 {
     if max <= 1.0 { 1.0 } else { (off / max).clamp(0.0, 1.0) as f64 }
 }
 
-fn get_text(url: &str) -> Result<String, String> {
-    let req = Request { url: url.to_string(), if_none_match: None, if_modified_since: None };
+fn get_text(url: &str, kind: Kind) -> Result<String, String> {
+    let req = Request::plain(url, kind);
     match HttpTransport::default().get(&req) {
         Outcome::Fresh { body, .. } => Ok(String::from_utf8_lossy(&body).into_owned()),
         Outcome::Status { code, .. } => Err(format!("HTTP {code}")),
@@ -1642,7 +1677,7 @@ fn fetch_opml_all(urls: &[String]) -> Result<Vec<Subscription>, String> {
     let mut all: Vec<Subscription> = vec![];
     let mut err = None;
     for u in urls {
-        match get_text(u).and_then(|x| opml::import(&x).map_err(|e| e.to_string())) {
+        match get_text(u, Kind::List).and_then(|x| opml::import(&x).map_err(|e| e.to_string())) {
             Ok(mut subs) => {
                 // A per-category file without groups: the file name is the tag.
                 let name = u.rsplit('/').next().unwrap_or("").trim_end_matches(".opml").replace("%20", " ").replace("%26", "&");
@@ -1658,11 +1693,11 @@ fn fetch_opml_all(urls: &[String]) -> Result<Vec<Subscription>, String> {
 /// Feed URL or site URL → candidate feeds with their first items.
 fn discover_feeds(url: &str) -> Result<Vec<Candidate>, String> {
     let preview = |u: &str| -> Result<(String, Vec<String>), String> {
-        let body = get_text(u)?;
+        let body = get_text(u, Kind::Discover)?;
         let p = tang_feed::parse::parse(u, body.as_bytes()).map_err(|e| e.to_string())?;
         Ok((p.title, p.items.iter().take(3).map(|i| i.title.clone()).collect()))
     };
-    let body = get_text(url)?;
+    let body = get_text(url, Kind::Discover)?;
     // The URL itself is a feed.
     if let Ok(p) = tang_feed::parse::parse(url, body.as_bytes()) {
         return Ok(vec![Candidate { found: Found { url: url.to_string(), title: Some(p.title) }, preview: p.items.iter().take(3).map(|i| i.title.clone()).collect(), error: None }]);
