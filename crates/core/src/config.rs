@@ -365,6 +365,10 @@ pub struct State {
     /// Theme bundles: background index in use per bundle id (`>theme next`).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub bundle_bg: std::collections::BTreeMap<String, u32>,
+    /// Theme bundles: icon style override per bundle id ("original" |
+    /// "tinted" | "pack:‹pkg›"); missing = the bundle's own.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub bundle_icons: std::collections::BTreeMap<String, String>,
 }
 
 /// Load TOML from `path`; a missing file yields `T::default()`.

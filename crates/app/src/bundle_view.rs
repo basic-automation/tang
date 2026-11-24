@@ -111,6 +111,8 @@ impl LauncherView {
             return;
         }
         let before = self.bundle_id();
+        let dir = self.layout.slide_dir(self.current_ws(), i);
+        self.ws_slide = Some((dir, Instant::now()));
         self.ws = i;
         self.layout.current_page = None;
         if self.bundle_id() != before {
@@ -127,6 +129,22 @@ impl LauncherView {
 
     pub(super) fn active_bundle(&self) -> &Bundle {
         bundle::resolve(&self.bundles.list, &self.bundle_id(), &self.config.theme)
+    }
+
+    /// Icon style in effect for the active bundle: the user's override
+    /// (state.bundle_icons), else the bundle's own.
+    #[allow(dead_code)]
+    pub(super) fn bundle_icon_style(&self) -> launcher_theme::bundle::IconStyle {
+        let b = self.active_bundle();
+        self.state.bundle_icons.get(&b.id).and_then(|s| launcher_theme::bundle::IconStyle::parse(s)).unwrap_or_else(|| b.icons.clone())
+    }
+
+    /// Icons picker: set the active bundle's icon style.
+    #[allow(dead_code)]
+    pub(super) fn set_bundle_icon_style(&mut self, style: &str) {
+        let id = self.active_bundle().id.clone();
+        self.state.bundle_icons.insert(id, style.to_string());
+        self.state_dirty = true;
     }
 
     fn bundle_bg(&self, id: &str) -> usize {

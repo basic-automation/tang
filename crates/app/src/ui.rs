@@ -415,6 +415,8 @@ struct LauncherView {
     edit: edit_view::EditState,
     /// Search-first: Back hid the keyboard for the rest of this visit.
     sf_dismissed: bool,
+    /// Workspace slide in progress: (+1 = incoming from the right, started).
+    ws_slide: Option<(i32, Instant)>,
 }
 
 impl LauncherView {
@@ -568,6 +570,7 @@ impl LauncherView {
             hpan: Default::default(),
             edit: Default::default(),
             sf_dismissed: false,
+            ws_slide: None,
         };
         this.ws = this.layout.default_workspace();
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -5313,9 +5316,29 @@ impl Render for LauncherView {
                 let el = self.home_view(vw - left - right, home_avail, (left, top), cx);
                 // Place app widget Views for this frame's layout right away.
                 self.sync_widgets(scale, true);
+                // Workspace switch: the incoming page slides in from the chip's
+                // side (~250 ms, ease-out; none with reduce motion).
+                let slide = match self.ws_slide {
+                    Some((dir, at)) if self.anim_scale > 0.0 => {
+                        let k = (at.elapsed().as_secs_f32() / (0.25 * self.anim_scale)).min(1.0);
+                        if k >= 1.0 {
+                            self.ws_slide = None;
+                            0.0
+                        } else {
+                            window.request_animation_frame();
+                            dir as f32 * vw * (1.0 - k).powi(3)
+                        }
+                    }
+                    _ => {
+                        self.ws_slide = None;
+                        0.0
+                    }
+                };
                 // Swipe up on home opens the drawer (1:1, then a spring).
                 div()
                     .id("home")
+                    .relative()
+                    .left(px(slide))
                     .flex_1()
                     .min_h_0()
                     .flex()
