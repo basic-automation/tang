@@ -47,7 +47,14 @@ fn now() -> u64 {
 }
 
 
+/// Wordmark face (SIL OFL 1.1, Google Fonts). Bundled so the static
+/// wordmark matches the mockup on every device.
+static SHRIKHAND: &[u8] = include_bytes!("../assets/fonts/Shrikhand-Regular.ttf");
+
 pub fn launch(cx: &mut App) {
+    if let Err(e) = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(SHRIKHAND)]) {
+        log::error!("load Shrikhand: {e:#}");
+    }
     let opts = WindowOptions { window_background: WindowBackgroundAppearance::Transparent, ..Default::default() };
     if let Err(e) = cx.open_window(opts, |_w, cx| cx.new(LauncherView::new)) {
         log::error!("open_window: {e:#}");
@@ -78,8 +85,10 @@ struct LauncherView {
     state: State,
     state_dirty: bool,
     layout: Layout,
-    #[allow(dead_code)]
     layout_writer: persist::Writer,
+    layout_dirty: bool,
+    /// Home grid (columns, rows) as last laid out, for pinning from menus.
+    home_dims: (u32, u32),
     themes: ThemeStore,
     state_writer: persist::Writer,
     cache_writer: persist::Writer,
@@ -152,6 +161,8 @@ impl LauncherView {
             state_dirty: false,
             layout,
             layout_writer: persist::Writer::default(),
+            layout_dirty: false,
+            home_dims: (0, 0),
             themes,
             state_writer: persist::Writer::default(),
             cache_writer: persist::Writer::default(),
@@ -538,6 +549,21 @@ impl LauncherView {
             }
         }
         self.apps = apps;
+        if !self.layout.seeded && !self.apps.is_empty() {
+            // First run with Phase 4: fill home + dock from usage (else A–Z).
+            let now = now();
+            let mut ranked: Vec<&LApp> = self.apps.iter().filter(|a| !self.config.search.is_hidden(&a.id)).collect();
+            ranked.sort_by(|a, b| {
+                let (sa, sb) = (self.state.usage.score(&a.id, now), self.state.usage.score(&b.id, now));
+                sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+            });
+            let ids: Vec<AppId> = ranked.iter().map(|a| a.id.clone()).collect();
+            let (cols, rows) = if self.home_dims.0 > 0 { self.home_dims } else { (self.layout.columns, 4) };
+            if self.layout.seed(&ids, cols, rows) {
+                log::info!("layout: seeded dock {} + home {}", self.layout.dock.slots.len(), self.layout.workspaces.first().map_or(0, |w| w.cells.len()));
+                self.layout_dirty = true;
+            }
+        }
         // Prefetch: most-used first.
         if self.icon_px > 0 {
             let now = now();
@@ -568,7 +594,6 @@ impl LauncherView {
             })
     }
 
-    #[allow(dead_code)] // used by long-press drag (next)
     fn save_layout(&mut self, cx: &mut Context<Self>) {
         let layout = self.layout.clone();
         let path = self.paths.layout.clone();
@@ -602,8 +627,40 @@ impl LauncherView {
             None
         };
         let id = id.clone();
+        // Same touch long-press as result rows: opens the popup on this tile.
+        let entity = cx.entity().downgrade();
+        let lp_id = id.clone();
+        let long_press = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _cx| {
+                let visible = bounds.intersect(&window.content_mask().bounds);
+                let (entity, id) = (entity.clone(), lp_id.clone());
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    let opened = entity.update(cx, |v, cx| {
+                        if v.menu_open() {
+                            return false;
+                        }
+                        v.open_menu(id.clone(), bounds.center().y.into(), cx);
+                        cx.notify();
+                        true
+                    });
+                    if opened {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
         div()
             .id(key)
+            .relative()
+            .child(long_press)
             .w(px(cell_w))
             .flex()
             .flex_col()
@@ -641,6 +698,7 @@ impl LauncherView {
         let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
         let ws = self.layout.default_workspace();
         let cells: Vec<Cell> = self.layout.workspaces.get(ws).map(|w| w.cells.clone()).unwrap_or_default();
+        self.home_dims = (cols, rows);
         let hidden = lay::out_of_bounds(&cells, cols, rows);
         if !hidden.is_empty() {
             log::warn!("home: {} pinned apps outside {cols}x{rows}; reflow needs confirm", hidden.len());
@@ -675,17 +733,7 @@ impl LauncherView {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .h(px(WORDMARK_H))
-                    .flex()
-                    .items_center()
-                    .px_5()
-                    .text_size(px(56.0))
-                    .font_weight(gpui::FontWeight::BLACK)
-                    .text_color(c(t.accent()))
-                    .child("Tang"),
-            )
+            .child(wordmark(&t))
             .child(grid)
             .child(div().flex_1())
             .child(div().mx_4().h(px(1.0)).bg(ca(t.text(), 60)))
@@ -767,7 +815,21 @@ impl LauncherView {
             })
             .detach();
         }
-        self.menu = Some(Menu { id, y, items: menu_items(facts), shortcuts, icons, opened, layout: None, closing: None });
+        let mut items = menu_items(facts);
+        // Pin rows go right after Open / shortcuts.
+        let at = items.iter().take_while(|i| i.is_row()).count();
+        let mut pins = vec![];
+        if self.layout.on_home(&id) || self.layout.in_dock(&id) {
+            pins.push(MenuItem::Unpin);
+        }
+        if !self.layout.on_home(&id) {
+            pins.push(MenuItem::AddHome);
+        }
+        if !self.layout.in_dock(&id) && self.layout.dock.has_room() {
+            pins.push(MenuItem::AddDock);
+        }
+        items.splice(at..at, pins);
+        self.menu = Some(Menu { id, y, items, shortcuts, icons, opened, layout: None, closing: None });
     }
 
     /// Add the app to `search.hidden`, editing config.toml in place.
@@ -1067,6 +1129,16 @@ impl LauncherView {
                     };
                     (icon, s.display_label(max_chars).to_string().into())
                 }
+                MenuItem::AddHome | MenuItem::AddDock | MenuItem::Unpin => (
+                    div().size(px(popup::SHORTCUT_ICON)).flex().items_center().justify_center().text_color(c(t.text()))
+                        .child(if matches!(item, MenuItem::Unpin) { "−" } else { "+" }).into_any_element(),
+                    match item {
+                        MenuItem::AddHome => "Add to home",
+                        MenuItem::AddDock => "Add to dock",
+                        _ => "Remove from home",
+                    }
+                    .into(),
+                ),
                 _ => continue,
             };
             let (id, y, item) = (m.id.clone(), m.y, (*item).clone());
@@ -1093,6 +1165,26 @@ impl LauncherView {
                         let scale = w.scale_factor();
                         let width: f32 = w.viewport_size().width.into();
                         v.close_menu();
+                        if matches!(item, MenuItem::AddHome | MenuItem::AddDock | MenuItem::Unpin) {
+                            let (cols, rows) = v.home_dims;
+                            let ok = match item {
+                                MenuItem::AddHome => v.layout.pin_home(&id, cols.max(4), rows.max(1)),
+                                MenuItem::AddDock => v.layout.pin_dock(&id),
+                                _ => {
+                                    v.layout.unpin(&id);
+                                    true
+                                }
+                            };
+                            if ok {
+                                v.save_layout(cx);
+                                v.query.clear();
+                                v.hide_keyboard();
+                            } else {
+                                log::info!("pin {}: no room", id.0);
+                            }
+                            cx.notify();
+                            return;
+                        }
                         match &sid {
                             None => {
                                 v.menu = None;
@@ -1168,6 +1260,38 @@ impl LauncherView {
     }
 }
 
+/// Static wordmark (mockup "Phase 4 — Pixel shell"): Shrikhand, a top
+/// layer in the text colour over three hard 3 px steps (surface, accent,
+/// deep accent), all from the wallpaper theme.
+fn wordmark(t: &launcher_theme::Theme) -> AnyElement {
+    const SIZE: f32 = 84.0;
+    let deep = launcher_theme::Rgb(mix(t.accent().0, t.text().0, 0.45));
+    let layers = [(9.0, deep), (6.0, t.accent()), (3.0, t.surface()), (0.0, t.text())];
+    let mut stack = div().relative().h(px(WORDMARK_H)).w_full();
+    for (off, col) in layers {
+        stack = stack.child(
+            div()
+                .absolute()
+                .left(px(24.0 + off))
+                .top(px(4.0 + off))
+                .font_family("Shrikhand")
+                .text_size(px(SIZE))
+                .line_height(px(SIZE * 1.2))
+                .text_color(c(col))
+                .child("Tang"),
+        );
+    }
+    stack.into_any_element()
+}
+
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let ch = |s: u32| {
+        let (x, y) = (((a >> s) & 0xff) as f32, ((b >> s) & 0xff) as f32);
+        ((x + (y - x) * t).round() as u32) << s
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
 fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
     // Icons are sRGB bitmaps; on a P3-tagged surface re-encode them so they
     // are not shown over-saturated.
@@ -1199,6 +1323,10 @@ impl Render for LauncherView {
             self.icons.clear();
             self.last_icon_query = None;
             cx.notify();
+        }
+        if self.layout_dirty {
+            self.layout_dirty = false;
+            self.save_layout(cx);
         }
         self.drain_input(window, cx);
         let hits = self.hits();

@@ -15,6 +15,12 @@ pub enum MenuItem {
     AppInfo,
     Uninstall,
     Hide,
+    /// Pin to the first free home cell.
+    AddHome,
+    /// Pin to the dock (when it has room).
+    AddDock,
+    /// Remove from home and dock (stays in search / drawer).
+    Unpin,
 }
 
 /// What the platform knows about the pressed app.
@@ -35,7 +41,7 @@ pub const MAX_SHORTCUTS: usize = 4;
 impl MenuItem {
     /// Open and shortcuts are rows above the divider.
     pub fn is_row(&self) -> bool {
-        matches!(self, MenuItem::Open | MenuItem::Shortcut(_))
+        matches!(self, MenuItem::Open | MenuItem::Shortcut(_) | MenuItem::AddHome | MenuItem::AddDock | MenuItem::Unpin)
     }
 }
 

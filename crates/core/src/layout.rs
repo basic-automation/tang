@@ -119,6 +119,9 @@ pub struct Layout {
     /// Set when the file came from a newer Tang: never written back.
     #[serde(skip)]
     pub read_only: bool,
+    /// Home/dock were filled from usage once; never re-seed after that.
+    #[serde(default)]
+    pub seeded: bool,
 }
 
 fn default_columns() -> u32 {
@@ -158,6 +161,7 @@ impl Layout {
             dock: Dock { icons_per_row: icons, rows: 1, slots: dock_slots },
             folders: vec![],
             read_only: false,
+            seeded: false,
         }
     }
 
@@ -178,6 +182,67 @@ impl Layout {
             return Ok(());
         }
         config::save(path, self)
+    }
+
+    /// Fill an empty, never-seeded layout: dock = first `dock` of `ranked`,
+    /// home = the next ones in reading order. Returns whether it changed.
+    pub fn seed(&mut self, ranked: &[AppId], cols: u32, rows: u32) -> bool {
+        if self.seeded || self.read_only {
+            return false;
+        }
+        self.seeded = true;
+        let ws = self.default_workspace();
+        if !self.dock.slots.is_empty() || self.workspaces.get(ws).is_none_or(|w| !w.cells.is_empty()) {
+            return true;
+        }
+        let n = self.dock.capacity();
+        self.dock.slots = ranked.iter().take(n).cloned().map(Item::App).collect();
+        let cells = &mut self.workspaces[ws].cells;
+        for id in ranked.iter().skip(n).take((cols * rows.min(2)) as usize) {
+            let Some(p) = first_free(cells, cols, rows) else { break };
+            cells.push(Cell { row: p.row, col: p.col, item: Item::App(id.clone()) });
+        }
+        true
+    }
+
+    pub fn on_home(&self, id: &AppId) -> bool {
+        let ws = self.default_workspace();
+        self.workspaces.get(ws).is_some_and(|w| w.cells.iter().any(|c| c.item == Item::App(id.clone())))
+    }
+
+    pub fn in_dock(&self, id: &AppId) -> bool {
+        self.dock.slots.contains(&Item::App(id.clone()))
+    }
+
+    /// Pin to the first free cell of the default workspace.
+    pub fn pin_home(&mut self, id: &AppId, cols: u32, rows: u32) -> bool {
+        let ws = self.default_workspace();
+        let Some(w) = self.workspaces.get_mut(ws) else { return false };
+        match first_free(&w.cells, cols, rows) {
+            Some(p) => {
+                w.cells.push(Cell { row: p.row, col: p.col, item: Item::App(id.clone()) });
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn pin_dock(&mut self, id: &AppId) -> bool {
+        if !self.dock.has_room() || self.in_dock(id) {
+            return false;
+        }
+        self.dock.slots.push(Item::App(id.clone()));
+        true
+    }
+
+    /// Remove from home (default workspace) and dock.
+    pub fn unpin(&mut self, id: &AppId) {
+        let it = Item::App(id.clone());
+        let ws = self.default_workspace();
+        if let Some(w) = self.workspaces.get_mut(ws) {
+            w.cells.retain(|c| c.item != it);
+        }
+        self.dock.slots.retain(|s| *s != it);
     }
 
     pub fn default_workspace(&self) -> usize {
@@ -606,6 +671,33 @@ mod tests {
         let mut dock = Dock { icons_per_row: 1, rows: 1, slots: vec![app("a")] };
         assert_eq!(drop_item(&mut home, &mut dock, 1, 1, app("n"), Source::External, Target::Dock(0)), Feedback::Reject);
         assert_eq!(dock.slots, vec![app("a")]);
+    }
+
+    #[test]
+    fn seed_fills_once_then_never_again() {
+        let mut l = Layout::migrate(&Config::default());
+        let ranked: Vec<AppId> = (0..20).map(|i| format!("p/{i}").as_str().into()).collect();
+        assert!(l.seed(&ranked, 4, 5));
+        assert_eq!(l.dock.slots.len(), 5);
+        assert_eq!(l.workspaces[0].cells.len(), 8);
+        assert_eq!(l.workspaces[0].cells[0], cell(0, 0, "p/5"));
+        l.unpin(&"p/0".into());
+        l.workspaces[0].cells.clear();
+        l.dock.slots.clear();
+        assert!(!l.seed(&ranked, 4, 5));
+        assert!(l.dock.slots.is_empty());
+    }
+
+    #[test]
+    fn pin_and_unpin() {
+        let mut l = Layout::migrate(&Config::default());
+        let a: AppId = "a/A".into();
+        assert!(l.pin_home(&a, 4, 1));
+        assert!(l.pin_dock(&a));
+        assert!(!l.pin_dock(&a));
+        assert!(l.on_home(&a) && l.in_dock(&a));
+        l.unpin(&a);
+        assert!(!l.on_home(&a) && !l.in_dock(&a));
     }
 
     #[test]
