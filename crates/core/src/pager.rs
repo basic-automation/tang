@@ -39,6 +39,8 @@ pub struct Pager {
     /// Workspace shown when returning from a side page.
     pub workspace: usize,
     pub feed_enabled: bool,
+    /// Set from the app's `recordings_page_available()` (Phase 3): on for
+    /// GrapheneOS, else only once readable call recordings are found.
     pub recordings_enabled: bool,
     /// Index of the last workspace in bar order (`Layout::workspace_order`);
     /// keep it current after add / reorder / delete.
