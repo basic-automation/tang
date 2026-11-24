@@ -169,12 +169,12 @@ fn host_of(url: &str) -> String {
 impl LauncherView {
     // ---------- pager contract ----------
 
-    /// Feed slots exist unless `feed = false` in Home settings.
     /// A feed text field has the keyboard (keeps the page up while the IME is open).
     pub(super) fn feed_has_focus(&self) -> bool {
         self.feed.focus.is_some()
     }
 
+    /// Feed slots exist unless `feed = false` in Home settings.
     pub(super) fn feed_page_available(&self) -> bool {
         self.layout.home.feed
     }
