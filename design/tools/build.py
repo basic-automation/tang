@@ -2341,7 +2341,7 @@ def hero_card(b, f, t, x, y, w, art, seed):
     b.rect(f, x + 2, y + 168, w - 4, 2, t["text"], opacity=0.3)
     if unread: b.ell(f, x + 20, y + 192, 4.5, t["accent"])
     b.text(f, src + " · " + age, x + 32, y + 184, BODY, 11.5, t["dim"])
-    b.text(f, title, x + 18, y + 206, SUBF, 19, t["text"], w=w - 36)
+    b.text(f, title, x + 18, y + 206, SUBF, 19, t["text"] if unread else t["dim"], w=w - 36)
     for k in range(3): b.ell(f, x + w - 24, y + 186 + k * 5, 1.5, t["dim"])
     return y + h
 

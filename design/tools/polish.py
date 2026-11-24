@@ -196,6 +196,60 @@ def run_page(page, secs, pl):
 
 
 # ---------- Components ----------
+
+INK, DIM, PAPER = "#052F4A", "#007595", "#FFF7ED"
+DOCS = {
+    "Search pill": ("The one search field on Home. It sits below the dock and filters apps, contacts and settings as you type. The right end switches between T9 and ABC input.",
+                    ["Keyboard: T9, ABC", "State: Empty, Focused, Filled, Loading"], ["surface", "text", "dim", "accent (shadow)"], "Shipped · tang-ui::search_pill"),
+    "Letter tile": ("Fallback app icon: the app's first letter on an accent tile with a hard offset shadow. Used wherever an icon has not loaded or the app has none.",
+                    ["Size: 48 (drawer), 32 (results), 24 (popup shortcuts)"], ["accent", "bg (letter)", "text (shadow)"], "Shipped · tang-ui::letter_tile"),
+    "Tinted icon": ("App icon redrawn in the theme's colours, so a workspace theme can recolour every icon on it.",
+                    ["Size: 48, 32"], ["surface", "accent", "text"], "Planned · Phase 5 (themed icons)"),
+    "Label chip": ("Small caps label under a pill, naming the kind of result (Calendar, Contact, Setting).",
+                   ["—"], ["dim", "text (1 dp border)"], "Shipped · tang-ui::tag"),
+    "Result row": ("One search result: icon, name and a detail line. Pressed shows the long-press highlight; Offline marks an app that is not installed on this profile.",
+                   ["State: Default, Pressed, Offline"], ["surface", "muted (pressed)", "dim", "accent"], "Shipped · app ui.rs (ROW_H 48, ICON 32)"),
+    "Round button": ("Icon-only action in the long-press menu: app info, hide, uninstall, open in window.",
+                     ["Icon: info, hide, trash, open", "State: Default, Pressed, Disabled"], ["muted", "accent (pressed)", "text"], "Shipped · app popup.rs"),
+    "Toggle": ("On/off switch for quick toggles in the long-press menu and in Settings.",
+               ["Value: On, Off", "State: Default, Disabled"], ["accent (on)", "muted (off)", "text"], "Shipped · app popup.rs quick toggles"),
+    "Chip": ("Filter chip in a horizontal row (feed topics, recording filters). One chip in a row is selected.",
+             ["Selected: True, False", "State: Default, Pressed, Disabled"], ["text (selected fill)", "surface", "bg (selected label)"], "Planned · Phase 7 (feed)"),
+    "Hint pill": ("Short one-line message that floats above the dock while you drag, then fades.",
+                  ["—"], ["text (fill)", "bg (label)"], "Planned · Phase 4 (dock editing)"),
+    "Status bar": ("System status bar drawn in mocks only, to show the theme behind it. Tang does not draw it.",
+                   ["—"], ["text"], "Mock only · Android draws it"),
+    "Workspace bar": ("Switches between workspaces. Workspaces are not swipeable; you change them here. Each workspace can carry its own theme.",
+                      ["Current: Work, Home, Play"], ["text (current)", "surface", "dim"], "Planned · Phase 5 (workspaces)"),
+    "Glance": ("At a Glance line on Home: plain text and a few icons, no card or gradient. Shows the date and weather, or the next event when one is close.",
+               ["Kind: Date, Event"], ["text", "dim", "accent (icons)"], "Planned · Phase 6 (glance)"),
+    "Folder tile": ("A folder on Home or in the dock: a 2×2 preview of its apps. Large has a label; Small is the dock size.",
+                    ["Size: Large, Small"], ["surface", "accent", "text"], "Planned · Phase 4 (folders)"),
+    "Feed card": ("An article in the Feed. Hero leads the feed with a picture; Compact is every card after it; Text only is a compact card for a story with no picture. Read cards dim their title; Pressed is the long-press state that opens the card menu.",
+                  ["Type: Hero, Compact, Text only", "State: Unread, Read, Pressed, Loading"], ["surface", "muted (pressed)", "text", "dim", "accent (unread dot, shadow)"], "Planned · Phase 7 (feed)"),
+    "Recording row": ("A GrapheneOS call recording. Playing expands with a waveform, a scrub handle and actions; Selected is multi-select for share or delete.",
+                      ["State: Default, Playing, Selecting, Selected"], ["surface", "accent", "accent2 (delete)", "muted", "dim"], "Planned · Phase 7.5 (call recordings)"),
+    "Gesture bar": ("System gesture handle drawn in mocks only.",
+                    ["—"], ["text (70%)"], "Mock only · Android draws it"),
+}
+
+STATE_NOTES = {
+    "Search pill": "Typing on either keyboard filters the drawer as you go; the first result launches on Enter. The keyboard key on the right flips between T9 and ABC.",
+    "Result row": "A long press on a row opens the app menu; the row stays pressed while the menu is open.",
+    "Round button": "Disabled when the action does not apply, for example Uninstall on a system app.",
+    "Toggle": "Flips on tap; Disabled when the setting is managed elsewhere (a permission not granted).",
+    "Chip": "Exactly one chip in a row is selected; a tap moves the selection.",
+    "Feed card": "Loading shows a skeleton until the article loads; a read card keeps its place but dims its title.",
+    "Recording row": "A tap plays in place; a long press starts selecting, and every row shows a check box.",
+}
+CAPTIONS = {
+    "Default": "At rest.", "Empty": "Placeholder until you type.", "Focused": "Caret, no text yet: the keyboard is open.", "Filled": "Results update with each key.",
+    "Loading": "Placeholder while content loads.", "Pressed": "While a finger is down.", "Disabled": "40 % opacity; does nothing.",
+    "Offline": "App not installed on this profile.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
+    "Playing": "Waveform, scrub handle and actions.", "Selected": "Checked in select mode.", "Selecting": "Select mode, not checked yet.",
+}
+
+
 def components(pid):
     clear_page(pid)
     L.cmd("page.select", {"id": pid})
@@ -205,20 +259,40 @@ def components(pid):
     def comp(fn, w, h):
         return (fn, w, h)
 
-    groups.append(("Search pill", [(f"State={st}, Keyboard={kb}", (lambda st=st, kb=kb: lambda b, f: K.pill(b, f, t, 0, q=(None if st == "Empty" else ("744" if kb == "ABC" else "sig")), kb=kb))(), W, 60)
-                                    for st in ("Empty", "Typing") for kb in ("T9", "ABC")]))
-    groups.append(("Letter tile", [(f"Size={s}", (lambda s=s: lambda b, f: K.tile(b, f, 4, 4, s, "S", t, t["accent"]))(), s + 10, s + 10) for s in (54, 30, 22)]))
-    groups.append(("Tinted icon", [(f"Size={s}", (lambda s=s: lambda b, f: K.tinted_icon(b, f, t, s / 2 + 4, 4, s, "S"))(), s + 10, s + 10) for s in (54, 30)]))
+    def dim(b, f, op=0.4):                       # disabled look: the whole variant at 40 %
+        for st_ in b.steps:
+            if st_.get("as") == f["$ref"]: st_["params"]["props"]["opacity"] = op
+        return f
+    def skel(b, f, w, h, r=16, lines=((16, 0.5), (40, 0.8), (64, 0.6))):   # loading skeleton
+        b.rect(f, 4, 4, w, h, t["surface"], r, stroke=t["muted"], sw=1)
+        for yy_, frac in lines: b.rect(f, 20, 4 + yy_ + (h - 96 if h > 120 else 0), (w - 40) * frac, 10, t["muted"], 4)
+        if h > 120: b.rect(f, 6, 6, w - 4, h - 104, t["muted"], 20)
+    groups.append(("Search pill", [(f"Keyboard={kb}, State={st}", (lambda st=st, kb=kb: lambda b, f: K.pill(b, f, t, 0, kb=kb,
+                                        q={"Empty": None, "Focused": "", "Filled": ("744" if kb == "ABC" else "sig"), "Loading": None}[st]))(), W, 60)
+                                    for kb in ("T9", "ABC") for st in ("Empty", "Focused", "Filled")]
+                                   + [("Keyboard=T9, State=Loading", lambda b, f: (K.pill(b, f, t, 0, q=None), b.rect(f, 16 + 20, 50, 96, 2, t["accent"], 1)), W, 60)]))
+    groups.append(("Letter tile", [(f"Size={s}", (lambda s=s: lambda b, f: K.tile(b, f, 4, 4, s, "S", t, t["accent"]))(), s + 8, s + 8) for s in (48, 32, 24)]))
+    groups.append(("Tinted icon", [(f"Size={s}", (lambda s=s: lambda b, f: K.tinted_icon(b, f, t, s / 2 + 4, 4, s, "S"))(), s + 8, s + 8) for s in (48, 32)]))
     groups.append(("Label chip", [("Default", lambda b, f: K.label_chip(b, f, t, 48, 4, "Calendar"), 96, 26)]))
     groups.append(("Result row", [(f"State={st}", (lambda st=st: lambda b, f: K.results_v2(b, f, t, [("Signal", "app · 42 opens")], 0 if st == "Pressed" else None, 0, 56,
                                                                                          offline=(("Signal",) if st == "Offline" else ())))(), W, 60)
                                   for st in ("Default", "Pressed", "Offline")]))
-    groups.append(("Round button", [(f"Icon={ic}", (lambda ic=ic: lambda b, f: (b.ell(f, 22, 22, 16, t["muted"]), K.ICONS[ic](b, f, 10, 10, t["text"])))(), 44, 44)
-                                    for ic in ("info", "hide", "trash", "open")]))
-    groups.append(("Toggle", [(f"Value={'On' if on else 'Off'}", (lambda on=on: lambda b, f: K.toggle(b, f, t, 4, 4, on))(), 44, 28) for on in (True, False)]))
-    groups.append(("Chip", [(f"Selected={sel}", (lambda sel=sel: lambda b, f: (b.rect(f, 0, 0, 90, 30, t["text"] if sel else t["surface"], 15, stroke=t["text"], sw=1.5),
-                                                                              b.text(f, "Tech", 0, 7, K.BODY, 12.5, t["bg"] if sel else t["text"], w=90, align="center")))(), 92, 32)
-                            for sel in (True, False)]))
+    groups.append(("Round button", [(f"Icon={ic}, State={st}", (lambda ic=ic, st=st: lambda b, f: (b.ell(f, 20, 20, 16, t["accent"] if st == "Pressed" else t["muted"]),
+                                                                                                       K.ICONS[ic](b, f, 8, 8, t["bg"] if st == "Pressed" else t["text"])))(), 40, 40)
+                                    for st in ("Default", "Pressed") for ic in ("info", "hide", "trash", "open")]
+                                    + [(f"Icon={ic}, State=Disabled", (lambda ic=ic: lambda b, f: (dim(b, f), b.ell(f, 20, 20, 16, t["muted"]), K.ICONS[ic](b, f, 8, 8, t["text"])))(), 40, 40)
+                                       for ic in ("info", "hide", "trash", "open")]))
+    groups.append(("Toggle", [(f"Value={'On' if on else 'Off'}, State={st}", (lambda on=on, st=st: lambda b, f: ((dim(b, f) if st == "Disabled" else None), K.toggle(b, f, t, 4, 4, on)))(), 48, 32)
+                              for st in ("Default", "Disabled") for on in (True, False)]))
+    def chip(sel, st):
+        def fn(b, f):
+            if st == "Disabled": dim(b, f)
+            fill = t["text"] if sel else (t["muted"] if st == "Pressed" else t["surface"])
+            b.rect(f, 0, 0, 96, 32, fill, 16, stroke=t["text"], sw=1)
+            b.text(f, "Tech", 0, 8, K.BODY, 12, t["bg"] if sel else t["text"], w=96, align="center")
+        return fn
+    groups.append(("Chip", [("Selected=True, State=Default", chip(True, "Default"), 96, 32), ("Selected=False, State=Default", chip(False, "Default"), 96, 32),
+                            ("Selected=False, State=Pressed", chip(False, "Pressed"), 96, 32), ("Selected=False, State=Disabled", chip(False, "Disabled"), 96, 32)]))
     groups.append(("Hint pill", [("Default", lambda b, f: _orig_hint(b, f, t, 120, 0, "Dock full · swap with Camera"), 240, 26)]))
     groups.append(("Status bar", [("Default", lambda b, f: status_bar(b, f, t), W, 40)]))
     groups.append(("Workspace bar", [(f"Current={w}", (lambda i=i: lambda b, f: K.ws_chips(b, f, t, 8, i))(), W, 44) for i, w in enumerate(K.WS)]))
@@ -226,30 +300,87 @@ def components(pid):
                               ("Kind=Event", lambda b, f: K.glance(b, f, t, 10, [(K.g_cal, "13:00 – 13:30 · Room 3", None)], headline="Standup in 25 min", weather="14°"), W, 76)]))
     groups.append(("Folder tile", [("Size=Large", lambda b, f: K.folder_tile(b, f, t, 34, 6, 54, "Social", K.SOCIAL, label=True), 70, 96),
                                    ("Size=Small", lambda b, f: K.folder_tile(b, f, t, 20, 10, 26, "Social", K.SOCIAL, label=False), 44, 44)]))
-    groups.append(("Feed card", [("Type=Hero", lambda b, f: K.hero_card(b, f, t, 4, 4, W - 32, K.ARTICLES[0], 3), W - 20, 300),
-                                 ("Type=Compact", lambda b, f: K.compact_card(b, f, t, 4, 4, W - 32, K.ARTICLES[2], 8), W - 20, 136)]))
+    def art(i, unread=None, img=None):
+        a = list(K.ARTICLES[i])
+        if unread is not None: a[4] = unread
+        if img is not None: a[5] = img
+        return tuple(a)
+    groups.append(("Feed card", [("Type=Hero, State=Unread", lambda b, f: K.hero_card(b, f, t, 4, 4, W - 32, art(0, True), 3), W - 24, 296),
+                                 ("Type=Hero, State=Read", lambda b, f: K.hero_card(b, f, t, 4, 4, W - 32, art(0, False), 3), W - 24, 296),
+                                 ("Type=Compact, State=Unread", lambda b, f: K.compact_card(b, f, t, 4, 4, W - 32, art(2, True, True), 8), W - 24, 136),
+                                 ("Type=Compact, State=Read", lambda b, f: K.compact_card(b, f, t, 4, 4, W - 32, art(2, False, True), 8), W - 24, 136),
+                                 ("Type=Compact, State=Pressed", lambda b, f: K.compact_card(b, f, t, 4, 4, W - 32, art(2, True, True), 8, pressed=True), W - 24, 136),
+                                 ("Type=Text only, State=Unread", lambda b, f: K.compact_card(b, f, t, 4, 4, W - 32, art(1, True, False), 8), W - 24, 136),
+                                 ("Type=Hero, State=Loading", lambda b, f: skel(b, f, W - 32, 286, 22), W - 24, 296),
+                                 ("Type=Compact, State=Loading", lambda b, f: skel(b, f, W - 32, 128, 18), W - 24, 136)]))
     groups.append(("Recording row", [(f"State={st}", (lambda st=st: lambda b, f: K.rec_row(b, f, t, 4, 4, W - 32, K.RECS[0][1][0], expanded=(st == "Playing"),
-                                                                                        selected=(True if st == "Selected" else None)))(), W - 20, 212 if st == "Playing" else 74)
-                                     for st in ("Default", "Playing", "Selected")]))
+                                                                                        selected=(True if st == "Selected" else None)))(), W - 20, 216 if st == "Playing" else 80)
+                                     for st in ("Default", "Playing", "Selected")]
+                                    + [("State=Selecting", lambda b, f: K.rec_row(b, f, t, 4, 4, W - 32, K.RECS[0][1][0], selected=False), W - 20, 74)]))
     groups.append(("Gesture bar", [("Default", lambda b, f: b.rect(f, W / 2 - 54, 8, 108, 4, t["text"], 2, opacity=0.7), W, 20)]))
 
     b = K.B(); CUR["b"] = b
     roots = []              # (group index, variant name, ref)
-    b._add({"type": "text", "x": 0, "y": 0, "text": "Components · tang-ui", "props": dict(K.SUBF, fontSize=34, fill="#13304A")})
-    b._add({"type": "text", "x": 0, "y": 50, "width": 1500, "text": "Main components bound to the Theme variables (default mode Chevron). The previews on the right are instances set to other modes.",
-            "props": dict(K.BODY, fontSize=13, fill="#2F6E99", textAutoResize="height")})
-    y = 120
+    AW, PADA, COL = 1536, 64, 256
+    RX = PADA + COL + PADA                      # right column x
+    RW = AW - RX - PADA                         # right column width
+    plans = []                                   # per group: artboard ref, y offsets for instances/themes
+    Y = 0
+    def txt(par, x, y, text, font, size, fill, w=None, **kw):
+        p = {"type": "text", "parent": par, "x": x, "y": y, "text": text, "props": dict(font, fontSize=size, fill=fill, **kw)}
+        if w: p["width"] = w; p["props"]["textAutoResize"] = "height"
+        return b._add(p)
     for gi, (gname, variants) in enumerate(groups):
-        b._add({"type": "text", "x": 0, "y": y, "text": gname, "props": dict(K.SUBF, fontSize=18, fill="#13304A")})
-        x = 0; rowh = 0; y += 34
+        desc, props, toks, code = DOCS[gname]
+        # right column: variants, then states (label + instance), then themes
+        ry = PADA
+        vy = ry + 32
+        x = 0; rowh = 0; vpos = []
         for vname, fn, w, h in variants:
-            f = b.frame(vname, x, y, w, h, "#00000000", clip=False)
+            if x and x + w > RW: x = 0; vy += rowh + 32; rowh = 0
+            vpos.append((x, vy)); x += w + 32; rowh = max(rowh, h)
+        sy = vy + rowh + 64 + 32                 # combineVariants adds padding around the set
+        x = 0; rowh = 0; spos = []
+        cy = sy + 64 + (32 if gname in STATE_NOTES else 0) + 64   # heading, note, then label + caption
+        for vname, fn, w, h in variants:
+            lw = max(w, 160)
+            if x and x + lw > RW: x = 0; cy += rowh + 32 + 64; rowh = 0
+            spos.append((x, cy)); x += lw + 32; rowh = max(rowh, h)
+        ty = cy + rowh + 64
+        dw, dh = variants[0][2], variants[0][3]
+        tw = max(dw + 32, 128)
+        per = max(1, min(4, (RW + 32) // (tw + 32)))     # wide components wrap to 2 or 1 per row
+        trows = (4 + per - 1) // per
+        tend = ty + 48 + trows * (dh + 32 + 48)
+        # left column height estimate
+        lh = PADA + 48 * (2 if len(gname) > 11 else 1) + 24 + (len(desc) // 34 + 1) * 16 + 32 + 24 + len(props) * 32 + 24 + 24 + len(toks) * 16 + 24 + 24 + 48
+        AH = max(tend, lh) + PADA
+        ab = b.frame(gname, 0, Y, AW, AH, PAPER, clip=False)
+        # doc column
+        txt(ab, PADA, PADA, gname, K.DISP, 34, INK, w=COL)
+        ly = PADA + 48 * (2 if len(gname) > 11 else 1) + 24          # Shrikhand 34 wraps past ~11 chars at 256
+        txt(ab, PADA, ly, desc, K.BODY, 12, INK, w=COL); ly += (len(desc) // 34 + 1) * 16 + 32
+        for head, lines in (("PROPERTIES", props), ("TOKENS", toks), ("CODE", [code])):
+            txt(ab, PADA, ly, head, K.BODY, 9, DIM, letterSpacing="20%"); ly += 24
+            for ln in lines:
+                txt(ab, PADA, ly, ln, K.BODY, 12, INK, w=COL); ly += 16 * (len(ln) // 34 + 1) + 8
+            ly += 16
+        # right column headers
+        txt(ab, RX, ry, "VARIANTS", K.BODY, 9, DIM, letterSpacing="20%")
+        txt(ab, RX, sy, "States", K.SUBF, 24, INK)
+        if gname in STATE_NOTES: txt(ab, RX, sy + 40, STATE_NOTES[gname], K.BODY, 12, INK, w=RW)
+        txt(ab, RX, ty, "In each theme", K.SUBF, 24, INK)
+        for (vname, fn, w, h), (vx, vyy) in zip(variants, vpos):
+            f = b.frame(vname, RX + vx, vyy, w, h, "#00000000", parent=ab, clip=False)
             fn(b, f)
             roots.append((gi, vname, f))
-            x += w + 40; rowh = max(rowh, h)
-        y += rowh + 60
-    b.steps.insert(0, {"as": "board", "command": "node.create", "params": {"type": "rectangle", "name": "board", "x": -60, "y": -60, "width": 4100, "height": y + 160,
-                       "props": {"fill": "#F4EDE1", "cornerRadius": 40, "locked": True}}})
+        for (vname, fn, w, h), (sx, cyy) in zip(variants, spos):
+            label = ", ".join(p_.split("=")[1] for p_ in vname.split(", ")) if "=" in vname else vname
+            txt(ab, RX + sx, cyy - 64, label, K.SUBF, 16, INK)
+            cap = [CAPTIONS[k] for k in CAPTIONS if k in label.split(", ")]
+            if cap: txt(ab, RX + sx, cyy - 40, cap[0], K.BODY, 10, DIM, w=max(w, 160))
+        plans.append((ab, [(RX + sx, cyy) for sx, cyy in spos], (RX, ty + 48, tw, dh, per)))
+        Y += AH + 64
     for s_ in b.steps:   # library components always bind (default mode Chevron)
         s_.pop("_th", None)
         pr = s_.get("params", {}).get("props") or {}
@@ -261,17 +392,32 @@ def components(pid):
         if st.get("as") and isinstance(res, dict) and "id" in res: idmap[st["as"]] = res["id"]
     sets = []
     for gi, (gname, variants) in enumerate(groups):
+        ab_id = idmap[plans[gi][0]["$ref"]]
         ids = [idmap[r["$ref"]] for g, vn, r in roots if g == gi]
         made = L.cmd("component.createMultiple", {"ids": ids})
         cids = [m["id"] if isinstance(m, dict) else m for m in (made if isinstance(made, list) else made.get("ids", made.get("components", [])))] or ids
         if len(variants) > 1:
             res = L.cmd("component.combineVariants", {"ids": cids})
             sid = res.get("id") if isinstance(res, dict) else None
-            if sid: L.tool("set_properties", {"ids": [sid], "props": {"name": gname, "stroke": "none"}})
+            if sid: L.tool("set_properties", {"ids": [sid], "props": {"name": gname}})
             sets.append((gname, sid or cids[0]))
         else:
             L.tool("set_properties", {"ids": cids, "props": {"name": gname}})
             sets.append((gname, cids[0]))
+        # states: one instance per variant, under its label
+        for cid, (ix, iy) in zip(cids, plans[gi][1]):
+            try: L.cmd("instance.create", {"component": cid, "parent": ab_id, "x": ix, "y": iy})
+            except Exception as e: print("state inst fail", gname, e)
+        # themes: default variant in four modes
+        tx, tyy, tw, dh, per = plans[gi][2]
+        for j, mode in enumerate(("Topo", "Tokyo Night", "Gruvbox", "Rosé Pine Dawn")):
+            fr = L.tool("create_node", {"type": "frame", "name": f"{gname} · {mode}", "parent": ab_id, "x": tx + (j % per) * (tw + 32), "y": tyy + (j // per) * (dh + 80),
+                                         "width": tw, "height": dh + 32, "props": {"fill": {"$var": "bg"}, "cornerRadius": 16, "clip": True}})
+            L.cmd("variable.setMode", {"ids": [fr["id"]], "collection": "Theme", "mode": mode})
+            try: L.cmd("instance.create", {"component": cids[0], "parent": fr["id"], "x": 16, "y": 16})
+            except Exception as e: print("theme inst fail", gname, e)
+            L.tool("create_node", {"type": "text", "parent": ab_id, "x": tx + (j % per) * (tw + 32), "y": tyy + (j // per) * (dh + 80) + dh + 40, "text": mode,
+                                   "props": dict(K.BODY, fontSize=10, fill=DIM)})
     print("components:", len(sets))
     return sets
 
@@ -302,7 +448,6 @@ if __name__ == "__main__":
     what = sys.argv[1:]
     if "components" in what:
         sets = components(pl["Components"])
-        themed_previews(sets, pl["Components"])
     if any(pg in what or "all" in what for pg in PAGES): lib_ids(); print("library:", sorted(LIB))
     for page, secs in PAGES.items():
         if page in what or "all" in what:
