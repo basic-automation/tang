@@ -1,4 +1,4 @@
-# From design/tools/build.py THEMES (proposal, not yet reviewed by the user)
+# From design/tools/build.py THEMES
 mode = "light"
 
 accent = "#C10007"
