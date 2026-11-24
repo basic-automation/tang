@@ -207,6 +207,9 @@ struct LauncherView {
     drag: Option<Drag>,
     /// Dense home grid: press-and-hold preview (app under the finger, finger pos).
     preview: Option<(AppId, gpui::Point<gpui::Pixels>)>,
+    preview_since: Instant,
+    /// ViewConfiguration long-press timeout (ms).
+    long_press_ms: u32,
     drop_targets: Vec<DropTarget>,
     /// Drawer grid offset held fixed while a sheet pan (and its momentum) runs.
     pinned_grid: Option<gpui::Point<gpui::Pixels>>,
@@ -344,6 +347,8 @@ impl LauncherView {
             geo: Geo::default(),
             drag: None,
             preview: None,
+            preview_since: Instant::now(),
+            long_press_ms: 400,
             drop_targets: vec![],
             pinned_grid: None,
             rail_ignore: None,
@@ -941,6 +946,7 @@ impl LauncherView {
                             // Dense grid: preview bubble instead of the popup.
                             v.buzz(actions::Haptic::LongPress);
                             v.preview = Some((id.clone(), e.position));
+                            v.preview_since = Instant::now();
                             cx.notify();
                             return true;
                         }
@@ -2244,6 +2250,7 @@ impl LauncherView {
         let now = under.unwrap_or(cur.clone());
         if now != cur {
             self.buzz(actions::Haptic::ClockTick);
+            self.preview_since = Instant::now();
         }
         if lift {
             self.preview = None;
@@ -2253,30 +2260,90 @@ impl LauncherView {
         }
     }
 
-    fn preview_view(&self) -> Option<AnyElement> {
-        let (id, p) = self.preview.as_ref()?;
+    /// Holding still on one app past the long-press timeout turns the
+    /// preview into that app's popup (checked every frame while previewing).
+    fn preview_hold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, _)) = self.preview.clone() else { return };
+        window.request_animation_frame();
+        if self.preview_since.elapsed() < Duration::from_millis(self.long_press_ms as u64) {
+            return;
+        }
+        let b = self.tile_bounds.borrow().iter().rev().find(|(_, t)| *t == id).map(|(b, _)| *b);
+        self.preview = None;
+        if let Some(b) = b {
+            self.open_menu(id, b.center().y.into(), cx);
+            if let Some(m) = &mut self.menu {
+                m.x = Some(b.center().x.into());
+            }
+        }
+    }
+
+    fn preview_view(&self, vw: f32) -> Vec<AnyElement> {
+        let Some((id, p)) = self.preview.as_ref() else { return vec![] };
         let t = self.themes.active();
-        let &i = self.by_id.get(id)?;
+        let Some(&i) = self.by_id.get(id) else { return vec![] };
+        let mut out = vec![];
+        if !self.drawer_open() {
+            // Soft dim over home so the bubble reads.
+            out.push(div().absolute().inset_0().bg(ca(t.bg(), 0x50)).into_any_element());
+        }
+        if let Some(b) = self.tile_bounds.borrow().iter().rev().find(|(_, t)| t == id).map(|(b, _)| *b) {
+            out.push(
+                div().absolute().left(b.origin.x).top(b.origin.y).w(b.size.width).h(b.size.height)
+                    .rounded(px(12.0)).border_2().border_color(c(t.accent())).into_any_element(),
+            );
+        }
         let size = 48.0;
         let icon = match self.icons.get(id) {
             Some((_, image)) => img(image.clone()).size(px(size)).into_any_element(),
             None => tang_ui::letter_tile(t, size, &self.apps[i].label).into_any_element(),
         };
-        Some(
-            tang_ui::card(t)
+        let w = 160.0;
+        let fx: f32 = p.x.into();
+        // Bubble kept 12 dp inside the screen; the pointer still marks the finger.
+        let left = (fx - w / 2.0).clamp(12.0, (vw - 12.0 - w).max(12.0));
+        let top = f32::from(p.y) - 144.0;
+        let fill = c(t.text());
+        out.push(
+            div()
                 .absolute()
-                .left(p.x - px(80.0))
-                .top(p.y - px(144.0))
-                .w(px(160.0))
+                .left(px(left))
+                .top(px(top))
+                .w(px(w))
                 .p_3()
+                .rounded(px(20.0))
+                .bg(fill)
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap_2()
                 .child(icon)
-                .child(div().text_size(px(12.0)).text_color(c(t.text())).child(self.apps[i].label.clone()))
+                .child(div().text_size(px(12.0)).text_color(c(t.bg())).child(self.apps[i].label.clone()))
                 .into_any_element(),
-        )
+        );
+        out.push(
+            canvas(
+                |_, _, _| {},
+                move |b, _, window, _| {
+                    let (x, y): (f32, f32) = (b.origin.x.into(), b.origin.y.into());
+                    let mut path = gpui::PathBuilder::fill();
+                    path.move_to(gpui::point(px(x), px(y)));
+                    path.line_to(gpui::point(px(x + 16.0), px(y)));
+                    path.line_to(gpui::point(px(x + 8.0), px(y + 8.0)));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, fill);
+                    }
+                },
+            )
+            .absolute()
+            .left(px((fx - 8.0).clamp(left + 16.0, left + w - 32.0)))
+            .top(px(top + 108.0 - 1.0))
+            .w(px(16.0))
+            .h(px(8.0))
+            .into_any_element(),
+        );
+        out
     }
 
     fn app_label(&self, item: &Item) -> String {
@@ -3157,6 +3224,7 @@ impl Render for LauncherView {
                 // GPUI's recogniser then uses the device's long-press timeout,
                 // touch slop and fling threshold (vendored gpui-mobile patch).
                 if lp > 0 {
+                    self.long_press_ms = lp as u32;
                     VIEW_CONFIG_LONG_PRESS_MS.store(lp as u32, Relaxed);
                 }
                 if slop > 0 {
@@ -3202,6 +3270,7 @@ impl Render for LauncherView {
             self.layout_dirty = false;
             self.save_layout(cx);
         }
+        self.preview_hold(window, cx);
         self.tile_bounds.borrow_mut().clear();
         self.drain_input(window, cx);
         let hits = self.hits();
@@ -3425,7 +3494,7 @@ impl Render for LauncherView {
             .children(self.drop_bar_view(vw))
             .children(self.drop_hint())
             .children(self.drag_overlay())
-            .children(self.preview_view())
+            .children(self.preview_view(vw))
             .child(drag_tracker(cx.entity().downgrade()).absolute().inset_0())
     }
 }
