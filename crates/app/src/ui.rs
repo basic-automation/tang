@@ -952,7 +952,19 @@ impl LauncherView {
                     self.save_state(cx);
                 }
             }
-            BridgeEvent::Insets(v) => self.insets = v,
+            BridgeEvent::Insets(v) => {
+                // The IME consumed Back and hid itself (we never see that
+                // Back): follow it, and under Search-first that is the
+                // visit's dismissal.
+                let was_up = self.insets[4] > 0.0;
+                self.insets = v;
+                if was_up && v[4] <= 0.0 && self.keyboard && !self.editing_wordmark && self.edit.renaming.is_none() && self.folder_rename.is_none() {
+                    self.keyboard = false;
+                    if self.config.search_on_home && self.query.is_empty() {
+                        self.sf_dismissed = true;
+                    }
+                }
+            }
             BridgeEvent::Recordings(k) => self.rec_event(k, cx),
             BridgeEvent::Recreated => {
                 log::info!("activity recreated; GPUI app survived");
