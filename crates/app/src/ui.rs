@@ -315,11 +315,9 @@ struct LauncherView {
     /// Lifted icon held at a screen edge: direction (−1 / +1) and since when.
     edge_hold: Option<(i32, Instant)>,
     /// Grid pages this drag opened (only these may be pruned on drop).
-    drag_new_pages: Vec<String>,
+    drag_new_pages: Vec<(usize, String)>,
     /// Workspace the lifted icon came from (home icons only; the dock is global).
     drag_from_ws: Option<usize>,
-    /// Workspace that owns `drag_new_pages`.
-    drag_pages_ws: Option<usize>,
     /// Drag across workspaces: hold over a bar chip (pager::ChipHover).
     chip_hover: launcher_core::pager::ChipHover,
     /// Workspace bar chips as last painted (window px), for drag hover.
@@ -512,7 +510,6 @@ impl LauncherView {
             edge_hold: None,
             drag_new_pages: vec![],
             drag_from_ws: None,
-            drag_pages_ws: None,
             chip_hover: Default::default(),
             chip_bounds: Default::default(),
             notifs: HashMap::new(),
@@ -2319,8 +2316,7 @@ impl LauncherView {
             Some(n) => Some(n),
             None if dir > 0 && !self.layout.cells(ws).is_empty() => {
                 let i = self.layout.workspaces[ws].insert_grid_after(cur);
-                self.drag_new_pages.push(self.layout.workspaces[ws].pages[i].id.clone());
-                self.drag_pages_ws = Some(ws);
+                self.drag_new_pages.push((ws, self.layout.workspaces[ws].pages[i].id.clone()));
                 Some(i)
             }
             None => None,
@@ -2555,16 +2551,26 @@ impl LauncherView {
     /// page to stay on in `ws` (the current workspace); pages opened in
     /// another workspace are pruned there, keeping its home grid.
     fn prune_drag_pages(&mut self, ws: usize, keep: usize) {
+        // Page ids are unique per workspace only: prune each workspace's own.
         let made = std::mem::take(&mut self.drag_new_pages);
-        let owner = self.drag_pages_ws.take().unwrap_or(ws);
         let widgets = self.layout.widgets.clone();
-        let has = |id: &str| widgets.iter().any(|w| w.page == id);
-        if owner == ws {
-            let k = self.layout.workspaces[ws].prune_pages(&made, keep, has);
-            self.layout.current_page = Some(k);
-        } else if let Some(w) = self.layout.workspaces.get_mut(owner) {
-            let home = w.home_grid().unwrap_or(0);
-            w.prune_pages(&made, home, has);
+        // Stay on `keep` even when this workspace opened no pages.
+        self.layout.current_page = Some(keep);
+        let mut owners: Vec<usize> = made.iter().map(|(w, _)| *w).collect();
+        owners.sort_unstable();
+        owners.dedup();
+        for owner in owners {
+            let ids: Vec<String> = made.iter().filter(|(w, _)| *w == owner).map(|(_, id)| id.clone()).collect();
+            let def = self.layout.default_workspace();
+            // Widget pages only exist in the default workspace.
+            let has = |id: &str| owner == def && widgets.iter().any(|w| w.page == id);
+            if owner == ws {
+                let k = self.layout.workspaces[ws].prune_pages(&ids, keep, has);
+                self.layout.current_page = Some(k);
+            } else if let Some(w) = self.layout.workspaces.get_mut(owner) {
+                let home = w.home_grid().unwrap_or(0);
+                w.prune_pages(&ids, home, has);
+            }
         }
     }
 
