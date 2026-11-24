@@ -124,6 +124,69 @@ pub struct HostedWidget {
     /// Smallest height the provider asks for, in rows (its minHeight).
     #[serde(default = "one")]
     pub min_rows: u8,
+    /// Placed in the home grid at this cell (data coordinates, like pins);
+    /// `None` = stacked full width in the top region (older layouts).
+    #[serde(default)]
+    pub at: Option<Pos>,
+    /// Column span when placed (0 = all columns).
+    #[serde(default)]
+    pub cols: u8,
+}
+
+/// Marker item for grid cells covered by a placed widget (never saved).
+pub const WIDGET_BLOCK: &str = "\u{0}widget";
+
+impl HostedWidget {
+    /// Cells this widget covers in a `grid_cols`-wide grid (placed only).
+    pub fn covered(&self, grid_cols: u32) -> Vec<Pos> {
+        let Some(at) = self.at else { return vec![] };
+        let w = if self.cols == 0 { grid_cols } else { (self.cols as u32).min(grid_cols) };
+        (at.row..at.row + self.rows as u32)
+            .flat_map(|r| (at.col..(at.col + w).min(grid_cols)).map(move |c| Pos { row: r, col: c }))
+            .collect()
+    }
+
+    pub fn span(&self, grid_cols: u32) -> (u32, u32) {
+        let w = if self.cols == 0 { grid_cols } else { (self.cols as u32).min(grid_cols) };
+        (w, self.rows as u32)
+    }
+}
+
+/// Home cells plus marker cells for placed widgets, for the placement
+/// helpers (`first_free`, `nearest_free`, `drop_item`, `fill_shift`).
+pub fn with_widget_blocks(cells: &[Cell], widgets: &[HostedWidget], cols: u32, skip: Option<i32>) -> Vec<Cell> {
+    let mut v = cells.to_vec();
+    for w in widgets.iter().filter(|w| Some(w.id) != skip) {
+        for p in w.covered(cols) {
+            v.push(Cell { row: p.row, col: p.col, item: Item::Folder(WIDGET_BLOCK.into()) });
+        }
+    }
+    v
+}
+
+/// Drop the widget marker cells again.
+pub fn strip_widget_blocks(cells: &mut Vec<Cell>) {
+    cells.retain(|c| c.item != Item::Folder(WIDGET_BLOCK.into()));
+}
+
+/// Top-left of the first `w`×`h` free area in reading order (data rows < `rows`).
+pub fn find_span(occupied: &[Cell], cols: u32, rows: u32, w: u32, h: u32) -> Option<Pos> {
+    let used: BTreeSet<Pos> = occupied.iter().map(Cell::pos).collect();
+    if w > cols || h > rows {
+        return None;
+    }
+    (0..=rows - h).flat_map(|r| (0..=cols - w).map(move |c| Pos { row: r, col: c })).find(|p| {
+        (p.row..p.row + h).all(|r| (p.col..p.col + w).all(|c| !used.contains(&Pos { row: r, col: c })))
+    })
+}
+
+/// Is a `w`×`h` area at `at` free (bounds included)?
+pub fn span_free(occupied: &[Cell], cols: u32, rows: u32, at: Pos, w: u32, h: u32) -> bool {
+    if at.col + w > cols || at.row + h > rows {
+        return false;
+    }
+    let used: BTreeSet<Pos> = occupied.iter().map(Cell::pos).collect();
+    (at.row..at.row + h).all(|r| (at.col..at.col + w).all(|c| !used.contains(&Pos { row: r, col: c })))
 }
 
 fn one() -> u8 {
@@ -286,8 +349,9 @@ impl Layout {
     /// Pin to the first free cell of the default workspace.
     pub fn pin_home(&mut self, id: &AppId, cols: u32, rows: u32) -> bool {
         let ws = self.default_workspace();
+        let blocked = with_widget_blocks(&self.workspaces.get(ws).map(|w| w.cells.clone()).unwrap_or_default(), &self.widgets, cols, None);
         let Some(w) = self.workspaces.get_mut(ws) else { return false };
-        match first_free(&w.cells, cols, rows) {
+        match first_free(&blocked, cols, rows) {
             Some(p) => {
                 w.cells.push(Cell { row: p.row, col: p.col, item: Item::App(id.clone()) });
                 true
@@ -485,6 +549,21 @@ pub fn normalize_top(cells: &mut [Cell]) {
     if let Some(min) = cells.iter().map(|c| c.row).min() {
         for c in cells.iter_mut() {
             c.row -= min;
+        }
+    }
+}
+
+/// [`normalize_top`] over pins and placed widgets together.
+pub fn normalize_top_all(cells: &mut [Cell], widgets: &mut [HostedWidget]) {
+    let min = cells.iter().map(|c| c.row).chain(widgets.iter().filter_map(|w| w.at.map(|p| p.row))).min();
+    if let Some(min) = min.filter(|m| *m > 0) {
+        for c in cells.iter_mut() {
+            c.row -= min;
+        }
+        for w in widgets.iter_mut() {
+            if let Some(p) = &mut w.at {
+                p.row -= min;
+            }
         }
     }
 }
@@ -871,10 +950,26 @@ mod tests {
     #[test]
     fn widgets_round_trip() {
         let mut l = Layout::migrate(&Config::default());
-        l.widgets.push(HostedWidget { id: 7, provider: "com.a/.Clock".into(), rows: 2, min_rows: 2 });
+        l.widgets.push(HostedWidget { id: 7, provider: "com.a/.Clock".into(), rows: 2, min_rows: 2, at: Some(Pos { row: 1, col: 0 }), cols: 4 });
         let text = toml::to_string_pretty(&l).unwrap();
         let back: Layout = toml::from_str(&text).unwrap();
         assert_eq!(back.widgets, l.widgets, "{text}");
+    }
+
+    #[test]
+    fn placed_widgets_block_cells() {
+        let w = HostedWidget { id: 1, provider: "p".into(), rows: 2, min_rows: 1, at: Some(Pos { row: 0, col: 1 }), cols: 2 };
+        assert_eq!(w.covered(4).len(), 4);
+        let mut all = with_widget_blocks(&[cell(0, 0, "a")], std::slice::from_ref(&w), 4, None);
+        assert_eq!(first_free(&all, 4, 3), Some(Pos { row: 0, col: 3 }));
+        assert_eq!(find_span(&all, 4, 3, 2, 1), Some(Pos { row: 2, col: 0 }));
+        assert!(!span_free(&all, 4, 3, Pos { row: 1, col: 0 }, 2, 1));
+        assert!(span_free(&all, 4, 3, Pos { row: 2, col: 2 }, 2, 1));
+        strip_widget_blocks(&mut all);
+        assert_eq!(all, vec![cell(0, 0, "a")]);
+        // Moving the widget itself ignores its own cells.
+        let own = with_widget_blocks(&[], std::slice::from_ref(&w), 4, Some(1));
+        assert!(own.is_empty());
     }
 
     #[test]

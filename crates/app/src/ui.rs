@@ -204,6 +204,27 @@ struct PendingColumns {
     overflow: lay::Overflow,
 }
 
+/// What a pan in widget edit mode is doing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum EditOp {
+    Move,
+    Width,
+    Height,
+}
+
+/// A placed app widget in edit mode (long-press): move / resize / remove.
+struct WidgetEdit {
+    id: i32,
+    /// Pan in progress: op, pan start, accumulated (dx, dy).
+    pan: Option<(EditOp, gpui::Point<gpui::Pixels>, f32, f32)>,
+    /// Candidate placement while panning: data (row, col) — row may be
+    /// negative (above the first used row) — and span (w, h).
+    cand: Option<(i32, u32, u32, u32)>,
+    /// Momentum after a finished pan arrives with this start: ignored.
+    done: Option<gpui::Point<gpui::Pixels>>,
+    last: Instant,
+}
+
 /// Pixel-style targets along the top while an icon is lifted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DropTarget {
@@ -261,9 +282,10 @@ struct LauncherView {
     /// Provider previews for the picker, by provider.
     widget_previews: HashMap<String, Arc<RenderImage>>,
     /// Widget being bound / configured: (id, provider, rows).
-    pending_widget: Option<(i32, String, u8)>,
+    pending_widget: Option<(i32, String, u8, u8)>,
     /// "Add to Home screen" request waiting on the confirm sheet.
     pin_request: Option<launcher_android_bridge::events::PinRequest>,
+    widget_edit: Option<WidgetEdit>,
     /// Notification dots: (user serial, package) → summary.
     notifs: HashMap<(u64, String), launcher_android_bridge::events::AppNotifs>,
     /// Keyboard input goes to the wordmark text.
@@ -427,6 +449,7 @@ impl LauncherView {
             widget_previews: HashMap::new(),
             pending_widget: None,
             pin_request: None,
+            widget_edit: None,
             notifs: HashMap::new(),
             editing_wordmark: false,
             safe_mode,
@@ -588,6 +611,7 @@ impl LauncherView {
                 self.drag = None;
                 self.home_menu = None;
                 self.widget_menu = None;
+                self.widget_edit = None;
                 self.widget_picker = None;
                 self.editing_wordmark = false;
                 self.settings_open = false;
@@ -607,6 +631,7 @@ impl LauncherView {
                 if self.close_menu() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
+                } else if self.widget_edit.take().is_some() {
                 } else if self.pin_request.is_some() {
                     self.answer_pin(false, cx);
                 } else if self.widget_picker.take().is_some() {
@@ -630,10 +655,10 @@ impl LauncherView {
                 }
             }
             BridgeEvent::WidgetReady(id, ok) => {
-                if let Some((pid, provider, rows)) = self.pending_widget.take() {
+                if let Some((pid, provider, rows, span)) = self.pending_widget.take() {
                     if pid == id && ok {
                         log::info!("widget {id} added: {provider}");
-                        self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows });
+                        self.place_new_widget(id, provider, rows, span);
                         self.save_layout(cx);
                     } else {
                         log::info!("widget {id}: not added");
@@ -651,6 +676,10 @@ impl LauncherView {
                     self.close_drawer();
                     self.pin_request = Some(r);
                 }
+            }
+            BridgeEvent::WidgetLongPress(id) if self.layout.widgets.iter().any(|w| w.id == id && w.at.is_some()) => {
+                self.buzz(actions::Haptic::LongPress);
+                self.widget_edit = Some(WidgetEdit { id, pan: None, cand: None, done: None, last: Instant::now() });
             }
             BridgeEvent::WidgetLongPress(id) => {
                 if let Some((_, r)) = self.widget_rects.iter().find(|(w, _)| *w == id) {
@@ -1235,7 +1264,7 @@ impl LauncherView {
         // Android widgets stack under the wordmark, full grid width.
         let mut top_rows = wm_rows;
         let mut wrects: Vec<(i32, [f32; 4])> = Vec::new();
-        for w in &self.layout.widgets {
+        for w in self.layout.widgets.iter().filter(|w| w.at.is_none()) {
             let r = (w.rows as u32).min(total_rows.saturating_sub(1 + top_rows));
             if r == 0 {
                 continue;
@@ -1243,14 +1272,14 @@ impl LauncherView {
             wrects.push((w.id, [left + 12.0, top + top_rows as f32 * cell_h, vw - 24.0, r as f32 * cell_h]));
             top_rows += r;
         }
-        self.widget_rects = wrects.clone();
         let stack_h = top_rows as f32 * cell_h;
         let rows = total_rows - top_rows;
         let ws = self.layout.default_workspace();
         let cells: Vec<Cell> = self.layout.workspaces.get(ws).map(|w| w.cells.clone()).unwrap_or_default();
         self.home_dims = (cols, rows);
         // Pixel-style: the grid fills upward, its last used row right above the dock.
-        let shift = lay::fill_shift(&cells, rows);
+        let blocked = lay::with_widget_blocks(&cells, &self.layout.widgets, cols, None);
+        let shift = lay::fill_shift(&blocked, rows);
         let used = rows - shift;
         // Offsets from the home area's top-left; render adds the insets.
         // Window coordinates (insets included) so target_at works mid-build.
@@ -1270,12 +1299,27 @@ impl LauncherView {
             slot_w,
             dock_row_h: dock_icon + DOCK_GAP,
         };
+        // Placed app widgets: their slot in the grid (data row + fill shift).
+        let full_top = self.geo.dock_top - rows as f32 * cell_h;
+        for w in self.layout.widgets.iter().filter(|w| w.at.is_some()) {
+            let at = w.at.unwrap();
+            let (sw, sh) = w.span(cols);
+            let vrow = at.row + shift;
+            if vrow + sh > rows {
+                continue;
+            }
+            wrects.push((w.id, [self.geo.x0 + at.col as f32 * cell_w, full_top + vrow as f32 * cell_h, sw as f32 * cell_w, sh as f32 * cell_h]));
+        }
+        self.widget_rects = wrects.clone();
         // Rows that stopped fitting (top region grew, settings, rotation):
         // pins that still fit never move; the others take free cells, and
         // any that can't go through the confirm sheet.
         let hidden = lay::out_of_bounds(&cells, cols, rows);
         if !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
-            match lay::fit_into(&cells, cols, rows) {
+            match lay::fit_into(&blocked, cols, rows).map(|mut v| {
+                lay::strip_widget_blocks(&mut v);
+                v
+            }) {
                 Ok(fitted) => {
                     log::info!("home: {} pins moved into free cells of {cols}x{rows}", hidden.len());
                     self.layout.workspaces[ws].cells = fitted;
@@ -1373,7 +1417,7 @@ impl LauncherView {
             .child(bg_press)
             .when(wm_rows > 0, |d| d.child(self.wordmark_widget(&t, wm_h, cx)))
             // Slots for Android widgets: their real Views are laid over these.
-            .children(wrects.iter().map(|(id, r)| {
+            .children(wrects.iter().filter(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.at.is_none())).map(|(id, r)| {
                 let on = self.widget_menu.is_some() && self.widget_target == Some(*id);
                 div().h(px(r[3])).flex_none().mx_3().when(on, |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent()))).into_any_element()
             }))
@@ -1488,6 +1532,7 @@ impl LauncherView {
                 body = body.child(div().px_4().pt_4().pb_1().text_size(tang_ui::rem(10.0)).text_color(c(t.accent())).child(self.package_label(&p.package).to_uppercase()));
             }
             let rows = ((p.min_h_dp as f32 / cell_h).ceil() as u8).clamp(*lay::WIDGET_ROWS.start(), *lay::WIDGET_ROWS.end());
+            let span = ((p.min_w_dp as f32 / self.geo.cell_w.max(1.0)).ceil() as u8).clamp(1, self.geo.cols.max(1) as u8);
             let (provider, serial) = (p.provider.clone(), p.serial);
             body = body.child(
                 div().id(("widget-provider", n)).min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
@@ -1504,7 +1549,7 @@ impl LauncherView {
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.widget_picker = None;
                         match launcher_android_bridge::widgets::add(&provider, serial) {
-                            Some(id) => v.pending_widget = Some((id, provider.clone(), rows)),
+                            Some(id) => v.pending_widget = Some((id, provider.clone(), rows, span)),
                             None => actions::toast("Couldn't add that widget"),
                         }
                         cx.notify();
@@ -1555,6 +1600,207 @@ impl LauncherView {
         v.into_iter().take(n).map(|(_, id)| id).collect()
     }
 
+    /// One pan step in widget edit mode.
+    fn edit_pan(&mut self, e: &ScrollWheelEvent) -> bool {
+        let g = self.geo;
+        let Some(ed) = self.widget_edit.as_mut() else { return false };
+        let ended = matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
+        if ed.done == Some(e.position) {
+            if ended {
+                ed.done = None;
+            }
+            return true;
+        }
+        let Some(w) = self.layout.widgets.iter().find(|w| w.id == ed.id) else { return false };
+        let Some(at) = w.at else { return false };
+        let (sw, sh) = w.span(g.cols);
+        let Some(&(_, r)) = self.widget_rects.iter().find(|(id, _)| *id == ed.id) else { return false };
+        if ed.pan.is_none() {
+            let (x, y): (f32, f32) = (e.position.x.into(), e.position.y.into());
+            let near = |hx: f32, hy: f32| (x - hx).abs() < 28.0 && (y - hy).abs() < 28.0;
+            let op = if near(r[0] + r[2], r[1] + r[3] / 2.0) {
+                EditOp::Width
+            } else if near(r[0] + r[2] / 2.0, r[1] + r[3]) {
+                EditOp::Height
+            } else if x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3] {
+                EditOp::Move
+            } else {
+                return false;
+            };
+            ed.pan = Some((op, e.position, 0.0, 0.0));
+        }
+        let Some((op, start, ax, ay)) = ed.pan.as_mut() else { return false };
+        if *start != e.position {
+            ed.pan = None;
+            return false;
+        }
+        let d = e.delta.pixel_delta(px(16.0));
+        *ax += f32::from(d.x);
+        *ay += f32::from(d.y);
+        let (dc, dr) = ((*ax / g.cell_w).round() as i32, (*ay / g.cell_h).round() as i32);
+        let (mut row, mut col, mut cw, mut ch) = (at.row as i32, at.col as i32, sw as i32, sh as i32);
+        let min_h = w.min_rows.max(1) as i32;
+        match op {
+            EditOp::Move => {
+                row += dr;
+                col = (col + dc).clamp(0, g.cols as i32 - cw);
+            }
+            EditOp::Width => cw = (cw + dc).clamp(1, g.cols as i32 - col),
+            EditOp::Height => ch = (ch + dr).clamp(min_h, *lay::WIDGET_ROWS.end() as i32),
+        }
+        // Visual bounds: data rows run from −shift to rows − 1 − shift.
+        row = row.clamp(-(g.shift as i32), g.rows as i32 - g.shift as i32 - ch);
+        ed.cand = Some((row, col as u32, cw as u32, ch as u32));
+        ed.last = Instant::now();
+        if ended {
+            ed.done = Some(e.position);
+            ed.pan = None;
+            self.commit_edit();
+        }
+        true
+    }
+
+    /// Apply the edit candidate if the area is free (else it snaps back).
+    fn commit_edit(&mut self) {
+        let Some(ed) = self.widget_edit.as_mut() else { return };
+        let Some((row, col, w, h)) = ed.cand.take() else { return };
+        let id = ed.id;
+        let cols = self.geo.cols.max(1);
+        let ws = self.layout.default_workspace();
+        // Rows above the first used row: renumber everything down first.
+        let dr = if row < 0 { (-row) as u32 } else { 0 };
+        let mut cells = self.layout.workspaces[ws].cells.clone();
+        let mut widgets = self.layout.widgets.clone();
+        for c in cells.iter_mut() {
+            c.row += dr;
+        }
+        for x in widgets.iter_mut() {
+            if let Some(p) = &mut x.at {
+                p.row += dr;
+            }
+        }
+        let at = lay::Pos { row: (row + dr as i32) as u32, col };
+        let occ = lay::with_widget_blocks(&cells, &widgets, cols, Some(id));
+        if !lay::span_free(&occ, cols, self.geo.rows + dr, at, w, h) {
+            self.buzz(actions::Haptic::Reject);
+            return;
+        }
+        if let Some(x) = widgets.iter_mut().find(|x| x.id == id) {
+            x.at = Some(at);
+            x.cols = w as u8;
+            x.rows = h as u8;
+        }
+        lay::normalize_top_all(&mut cells, &mut widgets);
+        self.layout.workspaces[ws].cells = cells;
+        self.layout.widgets = widgets;
+        self.layout_dirty = true;
+        self.buzz(actions::Haptic::Confirm);
+    }
+
+    /// Edit-mode chrome over the widget: outline at the candidate, handles,
+    /// Remove / Done. The widget's own View hides while editing.
+    fn widget_edit_view(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(ed) = self.widget_edit.as_ref() else { return vec![] };
+        let t = self.themes.active();
+        let g = self.geo;
+        let Some(&(_, r)) = self.widget_rects.iter().find(|(id, _)| *id == ed.id) else { return vec![] };
+        let full_top = g.dock_top - g.rows as f32 * g.cell_h;
+        let rect = match ed.cand {
+            Some((row, col, w, h)) => [g.x0 + col as f32 * g.cell_w, full_top + (row + g.shift as i32) as f32 * g.cell_h, w as f32 * g.cell_w, h as f32 * g.cell_h],
+            None => r,
+        };
+        let label = self.layout.widgets.iter().find(|w| w.id == ed.id).map(|w| self.package_label(w.provider.split('/').next().unwrap_or(""))).unwrap_or_default();
+        let preview = self.layout.widgets.iter().find(|w| w.id == ed.id).and_then(|w| self.widget_previews.get(&w.provider).cloned());
+        let handle = |x: f32, y: f32| div().absolute().left(px(x - 10.0)).top(px(y - 10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).border_2().border_color(c(t.text()));
+        let bar_y = if rect[1] > 64.0 { rect[1] - 48.0 } else { rect[1] + rect[3] + 8.0 };
+        let id = ed.id;
+        let entity = cx.entity().downgrade();
+        vec![
+            // Pans anywhere: the edit decides by where they start.
+            canvas(|_, _, _| {}, move |_, _, window, _| {
+                let entity = entity.clone();
+                window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _w, cx| {
+                    if !phase.bubble() {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    let used = entity.update(cx, |v, cx| {
+                        let r = v.edit_pan(e);
+                        if r {
+                            cx.notify();
+                        }
+                        r
+                    });
+                    if used {
+                        cx.stop_propagation();
+                    }
+                });
+            })
+            .absolute()
+            .inset_0()
+            .into_any_element(),
+            div()
+                .absolute()
+                .left(px(rect[0] + 2.0))
+                .top(px(rect[1] + 2.0))
+                .w(px(rect[2] - 4.0))
+                .h(px(rect[3] - 4.0))
+                .rounded(px(16.0))
+                .border_2()
+                .border_color(c(t.accent()))
+                .bg(ca(t.surface(), 0xb0))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(tang_ui::rem(12.0))
+                .text_color(c(t.text()))
+                .child(match preview {
+                    Some(im) => img(im).w(px((rect[2] - 16.0).max(16.0))).h(px((rect[3] - 16.0).max(16.0))).into_any_element(),
+                    None => div().child(label).into_any_element(),
+                })
+                .into_any_element(),
+            handle(rect[0] + rect[2], rect[1] + rect[3] / 2.0).into_any_element(),
+            handle(rect[0] + rect[2] / 2.0, rect[1] + rect[3]).into_any_element(),
+            div()
+                .absolute()
+                .left(px(rect[0]))
+                .top(px(bar_y))
+                .flex()
+                .gap_2()
+                .child(
+                    div().id("wedit-remove").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("Remove")
+                        .on_click(cx.listener(move |v, _, _w, cx| {
+                            v.widget_edit = None;
+                            v.layout.widgets.retain(|w| w.id != id);
+                            launcher_android_bridge::widgets::remove(id);
+                            v.save_layout(cx);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div().id("wedit-done").px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Done")
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            v.widget_edit = None;
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        ]
+    }
+
+    /// Put a newly added widget in the first free area of the grid that fits
+    /// its minimum size; with no room, it joins the top-region stack.
+    fn place_new_widget(&mut self, id: i32, provider: String, rows: u8, span: u8) {
+        let (cols, grid_rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
+        let span = if span == 0 { cols.min(4) as u8 } else { span };
+        let ws = self.layout.default_workspace();
+        let occ = lay::with_widget_blocks(&self.layout.workspaces[ws].cells, &self.layout.widgets, cols, None);
+        let at = lay::find_span(&occ, cols, grid_rows, span as u32, rows as u32);
+        self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows, at, cols: if at.is_some() { span } else { 0 } });
+        self.layout_dirty = true;
+    }
+
     /// Notification summary for an app (same profile and package).
     fn notif_for(&self, id: &AppId) -> Option<&launcher_android_bridge::events::AppNotifs> {
         let &i = self.by_id.get(id)?;
@@ -1583,7 +1829,7 @@ impl LauncherView {
             }
             let item = Item::Shortcut(lay::PinnedShortcut { app, id: r.key.clone(), label: r.label.clone() });
             let ws = self.layout.default_workspace();
-            match lay::first_free(&self.layout.workspaces[ws].cells, cols, rows) {
+            match lay::first_free(&lay::with_widget_blocks(&self.layout.workspaces[ws].cells, &self.layout.widgets, cols, None), cols, rows) {
                 Some(p) => {
                     self.layout.workspaces[ws].cells.push(lay::Cell { row: p.row, col: p.col, item });
                     self.buzz(actions::Haptic::Confirm);
@@ -1594,7 +1840,7 @@ impl LauncherView {
         } else {
             let Some(id) = launcher_android_bridge::widgets::allocate() else { return };
             if actions::pin_accept_widget(id) {
-                self.layout.widgets.push(lay::HostedWidget { id, provider: r.key.clone(), rows: 2, min_rows: 1 });
+                self.place_new_widget(id, r.key.clone(), 2, 0);
                 self.buzz(actions::Haptic::Confirm);
                 self.save_layout(cx);
             } else {
@@ -1668,6 +1914,7 @@ impl LauncherView {
             && !self.shape_picker
             && self.pending_cols.is_none()
             && self.pin_request.is_none()
+            && self.widget_edit.is_none()
             && self.preview.is_none()
             && !self.drag.as_ref().is_some_and(|d| d.lifted);
         let rects: Vec<(i32, [i32; 4])> = self
@@ -1983,6 +2230,11 @@ impl LauncherView {
                 for c in cells.iter_mut() {
                     c.row += dr;
                 }
+                for w in self.layout.widgets.iter_mut() {
+                    if let Some(p) = &mut w.at {
+                        p.row += dr;
+                    }
+                }
                 if let lay::Source::Home(p) = &mut from {
                     p.row += dr;
                 }
@@ -1991,8 +2243,10 @@ impl LauncherView {
                 to = lay::Target::Home(lay::Pos { row: vp.row - shift, col: vp.col });
             }
         }
+        let mut cells = lay::with_widget_blocks(&cells, &self.layout.widgets, cols, None);
         let fb = lay::drop_item(&mut cells, &mut self.layout.dock, cols, rows, d.item.clone(), from, to.clone());
-        lay::normalize_top(&mut cells);
+        lay::strip_widget_blocks(&mut cells);
+        lay::normalize_top_all(&mut cells, &mut self.layout.widgets);
         self.layout.workspaces[ws].cells = cells;
         log::info!("drop {:?} -> {to:?}: {fb:?}", d.item);
         match fb {
@@ -2015,7 +2269,18 @@ impl LauncherView {
     fn set_columns(&mut self, cols: u32, cx: &mut Context<Self>) {
         let ws = self.layout.default_workspace();
         let rows = self.geo.rows.max(1);
-        match lay::reflow(&self.layout.workspaces[ws].cells, cols, rows) {
+        let placed = self.layout.widgets.iter().any(|w| w.at.is_some());
+        // With placed widgets, pins that still fit stay put and the rest take
+        // free cells around the widgets; otherwise reflow in reading order.
+        let res = if placed {
+            lay::fit_into(&lay::with_widget_blocks(&self.layout.workspaces[ws].cells, &self.layout.widgets, cols, None), cols, rows).map(|mut v| {
+                lay::strip_widget_blocks(&mut v);
+                v
+            })
+        } else {
+            lay::reflow(&self.layout.workspaces[ws].cells, cols, rows)
+        };
+        match res {
             Ok(cells) => {
                 self.layout.workspaces[ws].cells = cells;
                 self.layout.columns = cols;
@@ -2029,9 +2294,10 @@ impl LauncherView {
         let ws = self.layout.default_workspace();
         let (cols, hrows) = (self.geo.cols.max(1), self.geo.rows.max(1));
         let mut dock = self.layout.dock.clone();
-        let mut cells = self.layout.workspaces[ws].cells.clone();
+        let mut cells = lay::with_widget_blocks(&self.layout.workspaces[ws].cells, &self.layout.widgets, cols, None);
         match lay::set_dock_density(&mut dock, &mut cells, cols, hrows, icons, rows) {
             Ok(()) => {
+                lay::strip_widget_blocks(&mut cells);
                 self.layout.dock = dock;
                 self.layout.workspaces[ws].cells = cells;
                 self.save_layout(cx);
@@ -3152,7 +3418,7 @@ impl LauncherView {
             _ if self.bar_target_at(d.pos, g.x0 * 2.0 + g.cell_w * g.cols as f32).is_some() => None,
             lay::Target::Home(p) => {
                 let ws = self.layout.default_workspace();
-                let mut cells = self.layout.workspaces[ws].cells.clone();
+                let mut cells = lay::with_widget_blocks(&self.layout.workspaces[ws].cells, &self.layout.widgets, g.cols, None);
                 if let lay::Source::Home(from) = &d.from {
                     cells.retain(|c| c.pos() != *from);
                 }
@@ -4164,6 +4430,20 @@ impl Render for LauncherView {
             // Home isn't drawn this frame: hide the widget Views.
             self.sync_widgets(scale, false);
         }
+        if let Some(ed) = &self.widget_edit {
+            if ed.cand.is_some() {
+                if ed.last.elapsed() >= Duration::from_millis(250) {
+                    if let Some(ed) = self.widget_edit.as_mut() {
+                        if let Some((_, start, _, _)) = ed.pan.take() {
+                            ed.done = Some(start);
+                        }
+                    }
+                    self.commit_edit();
+                } else {
+                    window.request_animation_frame();
+                }
+            }
+        }
         // Slider pans don't reliably end with an Ended phase: apply the
         // pending value once the finger has rested for 250 ms.
         if let Some((key, val)) = self.slider_pending {
@@ -4447,6 +4727,7 @@ impl Render for LauncherView {
             .children(self.widget_menu_view(vw, cx))
             .children(self.widget_picker_view(top, bottom, cx))
             .children(self.pin_sheet_view(cx))
+            .children(self.widget_edit_view(cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
             .children(self.shape_picker_view(cx))
             .children(self.confirm_columns_view(cx))
