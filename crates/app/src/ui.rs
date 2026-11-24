@@ -497,6 +497,8 @@ struct LauncherView {
     sf_dismissed: bool,
     /// Workspace slide in progress: (+1 = incoming from the right, started).
     ws_slide: Option<(i32, Instant)>,
+    /// Frame intervals (s) during the current workspace slide (exit-gate log).
+    slide_frames: Vec<f32>,
     /// Last system-bar appearance sent (light theme → dark icons).
     light_bars: Option<bool>,
 }
@@ -689,6 +691,7 @@ impl LauncherView {
             edit: Default::default(),
             sf_dismissed: false,
             ws_slide: None,
+            slide_frames: Vec::new(),
             light_bars: None,
         };
         this.ws = this.layout.default_workspace();
@@ -6645,7 +6648,22 @@ impl Render for LauncherView {
         }
         let now_t = Instant::now();
         // Clamped: after idle the first frame must not jump 100 ms of spring.
-        let dt = now_t.duration_since(self.last_tick).as_secs_f32().min(1.0 / 30.0);
+        let raw_dt = now_t.duration_since(self.last_tick).as_secs_f32();
+        // Exit-gate metric (Phase 5): frame intervals while a workspace slide
+        // runs; logged once it ends ("ws switch frames").
+        if self.ws_slide.is_some() {
+            self.slide_frames.push(raw_dt);
+        } else if !self.slide_frames.is_empty() {
+            let f = std::mem::take(&mut self.slide_frames);
+            // The 10a's panel runs at 120 Hz (the exit gate's rate).
+            let budget = 1.0 / 120.0;
+            // The first interval spans the tap (idle before it): skip it.
+            let body = &f[1.min(f.len())..];
+            let dropped: u32 = body.iter().map(|d| ((d / budget).round() as u32).saturating_sub(1)).sum();
+            let worst = body.iter().cloned().fold(0.0f32, f32::max);
+            log::info!("ws switch frames: {} frames, {dropped} dropped at {:.0} Hz, worst {:.1} ms", body.len(), 1.0 / budget, worst * 1000.0);
+        }
+        let dt = raw_dt.min(1.0 / 30.0);
         self.last_tick = now_t;
         if self.sheet.is_none() && !self.drawer.settled() {
             self.drawer.step(dt, self.anim_scale);
