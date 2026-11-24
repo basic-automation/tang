@@ -6,6 +6,7 @@ pub mod engine;
 pub mod fetch;
 pub mod thumbs;
 pub mod parse;
+pub mod prefs;
 pub mod lists;
 pub mod rank;
 pub mod reader;

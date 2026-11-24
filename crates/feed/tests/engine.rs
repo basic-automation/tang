@@ -69,3 +69,14 @@ fn thumb_cache_caps() {
 
 #[test]
 fn ages() { assert_eq!(age_label(7200, 0), "2 h"); assert_eq!(age_label(30, 0), "now"); }
+
+#[test]
+fn prefs_persist() {
+    use tang_feed::{prefs::Prefs, rank::Algorithm};
+    let e = Engine::in_memory();
+    let mut p = Prefs::load(&e.store);
+    assert_eq!(p.algorithm, Algorithm::Latest);
+    p.algorithm = Algorithm::Rules("mine".into()); p.tag_weights.set("rust", 2); p.rules.insert("mine".into(), "base = \"latest\"".into());
+    p.save(&e.store).unwrap();
+    assert_eq!(Prefs::load(&e.store), p);
+}
