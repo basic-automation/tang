@@ -104,3 +104,16 @@ fn open_500_items_fast() {
     assert_eq!(entries.len(), 500);
     assert!(ms < 150, "{ms} ms");
 }
+
+#[test]
+fn job_never_overwrites_subscriptions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Engine::open(dir.path()).unwrap();
+    ui.subscribe(Subscription::new("https://a.com/f", "A")).unwrap();
+    let mut job = Engine::open(dir.path()).unwrap();
+    job.read_only_subs = true;
+    ui.subscribe(Subscription::new("https://b.com/f", "B")).unwrap(); // while the job runs
+    let m = Mock(RefCell::default(), RefCell::default());
+    job.refresh(&m, &["https://a.com/f".to_string()], 0).unwrap();
+    assert_eq!(Engine::open(dir.path()).unwrap().subs.feeds.len(), 2);
+}

@@ -363,6 +363,14 @@ impl LauncherView {
 
     // ---------- thumbnails ----------
 
+    /// Only cards within about two screens of the viewport may load thumbnails
+    /// (the list draws every card; 500 items must not mean 500 image requests).
+    fn feed_near_view(&self, i: usize) -> bool {
+        let off = -f32::from(self.feed.scroll.offset().y);
+        let first = ((off - HERO_H) / (COMPACT_H + GAP)).max(0.0) as usize;
+        i <= first + 14
+    }
+
     fn feed_thumb(&mut self, url: &str, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         if let Some(t) = self.feed.thumbs.get(url) {
             return t.clone();
@@ -902,7 +910,7 @@ impl LauncherView {
 
     fn feed_hero(&mut self, t: &Theme, i: usize, subs: &[Subscription], cx: &mut Context<Self>) -> AnyElement {
         let r = self.feed.ranked[i].clone();
-        let image = r.entry.item.thumbnail.clone().and_then(|u| self.feed_thumb(&u, cx));
+        let image = r.entry.item.thumbnail.clone().filter(|_| self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
         let title_col = if r.entry.read { t.text_dim() } else { t.text() };
         let mut card = div().id(("feed-hero", i)).relative().h(px(hero_h(r.entry.item.thumbnail.is_some() && self.feed.thumbs.get(r.entry.item.thumbnail.as_deref().unwrap_or("")).is_some_and(|x| x.is_some())))).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 4.0, 4.0)).overflow_hidden().flex().flex_col();
@@ -921,7 +929,7 @@ impl LauncherView {
 
     fn feed_compact(&mut self, t: &Theme, i: usize, subs: &[Subscription], cx: &mut Context<Self>) -> AnyElement {
         let r = self.feed.ranked[i].clone();
-        let image = r.entry.item.thumbnail.clone().and_then(|u| self.feed_thumb(&u, cx));
+        let image = r.entry.item.thumbnail.clone().filter(|_| self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
         let title_col = if r.entry.read { t.text_dim() } else { t.text() };
         div().id(("feed-item", i)).relative().h(px(COMPACT_H)).flex_none().rounded(px(18.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 3.0, 3.0)).flex().gap(px(10.0)).pl(px(14.0)).pr(px(14.0)).pt(px(12.0))

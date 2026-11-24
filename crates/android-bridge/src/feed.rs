@@ -10,6 +10,7 @@ pub fn dir(files: &Path) -> PathBuf { files.join("feed") }
 /// One periodic refresh pass: only due feeds, then prune. Runs on the job's thread.
 pub fn job_refresh(files: &Path) -> Result<usize, String> {
     let mut e = Engine::open(&dir(files)).map_err(|e| e.to_string())?;
+    e.read_only_subs = true;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let due = e.due(now, false).map_err(|e| e.to_string())?;
     let r = e.refresh(&HttpTransport::default(), &due, now).map_err(|e| e.to_string())?;
