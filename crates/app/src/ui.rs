@@ -2999,7 +2999,11 @@ impl LauncherView {
             Some((row, col, w, h)) => [g.x0 + col as f32 * g.cell_w, full_top + (row + g.shift as i32) as f32 * g.cell_h, w as f32 * g.cell_w, h as f32 * g.cell_h],
             None => r,
         };
-        let label = self.layout.widgets.iter().find(|w| w.id == ed.id).map(|w| self.package_label(w.provider.split('/').next().unwrap_or(""))).unwrap_or_default();
+        let tang = self.layout.widgets.iter().find(|w| w.id == ed.id).and_then(|w| lay::TANG_WIDGETS.iter().find(|x| x.0 == w.provider)).copied();
+        let label = match tang {
+            Some(x) => x.1.to_string(),
+            None => self.layout.widgets.iter().find(|w| w.id == ed.id).map(|w| self.package_label(w.provider.split('/').next().unwrap_or(""))).unwrap_or_default(),
+        };
         let preview = self.layout.widgets.iter().find(|w| w.id == ed.id).and_then(|w| self.widget_previews.get(&w.provider).cloned());
         // Handles sit just inside the widget's edges (24 dp, 48 dp hit area
         // via edit_pan's 28 dp radius), clear of the screen edge.
@@ -3053,7 +3057,8 @@ impl LauncherView {
                 })
                 .into_any_element(),
             handle(rect[0] + rect[2] - 16.0, rect[1] + rect[3] / 2.0).into_any_element(),
-            handle(rect[0] + rect[2] / 2.0, rect[1] + rect[3] - 16.0).into_any_element(),
+            // No height handle for widgets that only resize sideways (Workspaces).
+            if tang.is_some_and(|x| x.5 <= 1) { div().into_any_element() } else { handle(rect[0] + rect[2] / 2.0, rect[1] + rect[3] - 16.0).into_any_element() },
             div()
                 .absolute()
                 .left(px(rect[0]))
