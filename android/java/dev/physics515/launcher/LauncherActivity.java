@@ -109,6 +109,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     @Override protected void onResume() { super.onResume(); nativeResumed(); }
     @Override protected void onPause() { nativePaused(); super.onPause(); }
     @Override protected void onDestroy() {
+        if (!isChangingConfigurations()) Recordings.stop();
         nativeDestroyed(this);
         super.onDestroy();
     }

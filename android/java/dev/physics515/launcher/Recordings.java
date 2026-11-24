@@ -342,7 +342,13 @@ final class Recordings {
         long min = Long.MAX_VALUE;
         long[] start = new long[rows.size()];
         for (int i = 0; i < rows.size(); i++) {
-            start[i] = utcFromName(rows.get(i).name, rows.get(i).utcMs);
+            Row r = rows.get(i);
+            long named = utcFromName(r.name, r.utcMs);
+            // File time (UTC, written at the end) minus duration is immune to
+            // timezone / DST changes; trust it unless it is further off than
+            // any timezone offset (file copied or touched later).
+            long fromFile = r.utcMs > 0 && r.durationMs > 0 ? r.utcMs - r.durationMs : 0;
+            start[i] = fromFile > 0 && Math.abs(fromFile - named) <= 14 * 3_600_000L ? fromFile : named;
             min = Math.min(min, start[i]);
         }
         String[] proj = { CallLog.Calls.NUMBER, CallLog.Calls.DATE, CallLog.Calls.DURATION, CallLog.Calls.TYPE };
@@ -362,7 +368,9 @@ final class Recordings {
             for (int k = 0; k < calls.size(); k++) {
                 long[] cl = calls.get(k);
                 if (!n.equals(nums.get(k))) continue;
-                if (start[i] < cl[0] - 10_000 || start[i] > cl[0] + cl[1] + 10_000) continue;
+                // DATE is when the call was placed / began ringing and DURATION counts
+                // from connect, so allow up to 2 min of ringing before the recording.
+                if (start[i] < cl[0] - 10_000 || start[i] > cl[0] + cl[1] + 120_000) continue;
                 int type = (int) cl[2];
                 rows.get(i).dir = type == CallLog.Calls.OUTGOING_TYPE ? "o"
                         : type == CallLog.Calls.MISSED_TYPE || type == CallLog.Calls.REJECTED_TYPE ? "m" : "i";
@@ -388,51 +396,105 @@ final class Recordings {
     private static MediaPlayer player;
     private static String playing = "";
     private static volatile boolean completed;
+    /** False until onPrepared; calls before then are recorded as pending. */
+    private static boolean prepared;
+    private static boolean pendingStart;
+    private static int pendingSeek;
+    private static float pendingSpeed = 1f;
+    private static android.media.AudioFocusRequest focus;
+    private static final android.media.AudioAttributes ATTRS = new android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build();
 
-    /** Start (or restart) playback of `uri` at `posMs`. */
+    private static void requestFocus() {
+        try {
+            android.media.AudioManager am = ctx.getSystemService(android.media.AudioManager.class);
+            if (focus == null) {
+                focus = new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(ATTRS)
+                        .setOnAudioFocusChangeListener(ch -> {
+                            if (ch == android.media.AudioManager.AUDIOFOCUS_LOSS
+                                    || ch == android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                                    || ch == android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) pause();
+                        }).build();
+            }
+            am.requestAudioFocus(focus);
+        } catch (Exception e) { Log.w(TAG, "audio focus: " + e); }
+    }
+
+    private static void abandonFocus() {
+        try {
+            if (focus != null) ctx.getSystemService(android.media.AudioManager.class).abandonAudioFocusRequest(focus);
+        } catch (Exception e) { Log.w(TAG, "audio focus: " + e); }
+    }
+
+    /** Start (or restart) playback of `uri` at `posMs`. Prepares
+     *  asynchronously so a slow provider never blocks the caller; returns
+     *  false only when the source cannot be set. */
     static synchronized boolean play(String uri, int posMs) {
         stop();
         try {
             MediaPlayer p = new MediaPlayer();
-            p.setAudioAttributes(new android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            p.setAudioAttributes(ATTRS);
             p.setDataSource(ctx, Uri.parse(uri));
-            p.setOnCompletionListener(mp -> { completed = true; event(EV_PLAYBACK); });
+            p.setOnCompletionListener(mp -> { completed = true; abandonFocus(); event(EV_PLAYBACK); });
             p.setOnErrorListener((mp, what, extra) -> { Log.w(TAG, "player error " + what + "/" + extra); completed = true; event(EV_PLAYBACK); return true; });
-            p.prepare();
-            if (posMs > 0) p.seekTo(posMs);
-            p.start();
+            p.setOnPreparedListener(mp -> {
+                synchronized (Recordings.class) {
+                    if (mp != player) return;
+                    prepared = true;
+                    if (pendingSeek > 0) mp.seekTo(pendingSeek);
+                    if (pendingSpeed != 1f) {
+                        try { mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(pendingSpeed)); } catch (Exception e) { Log.w(TAG, "speed: " + e); }
+                    }
+                    if (pendingStart) { requestFocus(); mp.start(); } else if (mp.isPlaying()) mp.pause();
+                }
+                event(EV_PLAYBACK);
+            });
             player = p;
             playing = uri;
             completed = false;
+            prepared = false;
+            pendingStart = true;
+            pendingSeek = posMs;
+            pendingSpeed = 1f;
+            p.prepareAsync();
             event(EV_PLAYBACK);
             return true;
         } catch (Exception e) {
             Log.w(TAG, "play: " + e);
+            if (player != null) { try { player.release(); } catch (Exception x) { } player = null; playing = ""; }
             return false;
         }
     }
 
     static synchronized void pause() {
-        if (player != null && player.isPlaying()) { player.pause(); event(EV_PLAYBACK); }
+        if (player == null) return;
+        if (!prepared) { pendingStart = false; event(EV_PLAYBACK); return; }
+        if (player.isPlaying()) { player.pause(); abandonFocus(); event(EV_PLAYBACK); }
     }
 
     static synchronized void resume() {
-        if (player != null && !player.isPlaying()) {
+        if (player == null) return;
+        if (!prepared) { pendingStart = true; event(EV_PLAYBACK); return; }
+        if (!player.isPlaying()) {
             if (completed) { player.seekTo(0); completed = false; }
+            requestFocus();
             player.start();
             event(EV_PLAYBACK);
         }
     }
 
     static synchronized void seek(int ms) {
-        if (player != null) { player.seekTo(ms); completed = false; }
+        if (player == null) return;
+        if (!prepared) { pendingSeek = ms; return; }
+        player.seekTo(ms); completed = false;
     }
 
     /** 1, 1.5, 2. Applying params to a paused player starts it, so re-pause. */
     static synchronized void speed(float s) {
         if (player == null) return;
+        if (!prepared) { pendingSpeed = s; return; }
         try {
             boolean was = player.isPlaying();
             PlaybackParams pp = player.getPlaybackParams();
@@ -446,13 +508,17 @@ final class Recordings {
             try { player.release(); } catch (Exception e) { }
             player = null;
             playing = "";
+            prepared = false;
+            abandonFocus();
             event(EV_PLAYBACK);
         }
     }
 
-    /** Polled by Rust while a row is playing: posMs, durationMs, playing(1/0), completed(1/0). */
+    /** Polled by Rust while a row is playing: posMs, durationMs, playing(1/0), completed(1/0).
+     *  While preparing, reports the pending position and intent to play. */
     static synchronized long[] position() {
         if (player == null) return new long[] { 0, 0, 0, 0 };
+        if (!prepared) return new long[] { pendingSeek, 0, pendingStart && !completed ? 1 : 0, completed ? 1 : 0 };
         try {
             return new long[] { player.getCurrentPosition(), player.getDuration(), player.isPlaying() ? 1 : 0, completed ? 1 : 0 };
         } catch (Exception e) {

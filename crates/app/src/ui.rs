@@ -605,6 +605,9 @@ impl LauncherView {
             }
             BridgeEvent::Paused => {
                 self.menu = None;
+                // Private call audio must not keep playing behind the lock
+                // screen or another app.
+                self.rec_pause_for_background();
                 // A gesture cut off by lock / app switch never gets its end
                 // event; drop its state so the first tap after resume works.
                 self.drag = None;
@@ -1654,6 +1657,7 @@ impl LauncherView {
             .child(row("set-recordings", "Call recordings".into(), "›".into()).on_click(cx.listener(|v, _, _w, cx| {
                 v.settings_open = false;
                 v.rec_open(cx);
+                v.rec_from_settings();
                 cx.notify();
             })))
             .child(header("DEFAULT HOME"))

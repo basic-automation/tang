@@ -76,6 +76,8 @@ pub(super) struct Rec {
     notice: Option<String>,
     scroll: ScrollHandle,
     phone_settings: Option<bool>,
+    /// Opened from Settings: the final Back returns there.
+    from_settings: bool,
     /// Access screen: true = "Grant this folder only".
     choose_all_audio: bool,
     /// Waveform x / width (window px) as last painted.
@@ -160,6 +162,7 @@ impl LauncherView {
 
     pub(super) fn rec_open(&mut self, cx: &mut Context<Self>) {
         self.rec.open = true;
+        self.rec.from_settings = false;
         self.rec.access = br::access();
         self.rec.page = if self.rec.access.any() { Page::List } else { Page::Access };
         if self.rec.phone_settings.is_none() {
@@ -167,6 +170,20 @@ impl LauncherView {
         }
         self.hide_keyboard();
         self.rec_reload(cx);
+    }
+
+    /// Opened from the Settings sheet: the final Back reopens it.
+    pub(super) fn rec_from_settings(&mut self) {
+        self.rec.from_settings = true;
+    }
+
+    /// Launcher paused (lock, app switch): pause playback, stop polling.
+    pub(super) fn rec_pause_for_background(&mut self) {
+        if self.rec.playing.is_some() {
+            br::pause();
+            self.rec.pos.playing = false;
+            self.rec.poll_gen += 1;
+        }
     }
 
     pub(super) fn rec_close(&mut self) {
@@ -201,6 +218,9 @@ impl LauncherView {
             self.rec.page = Page::List;
         } else {
             self.rec_close();
+            if std::mem::take(&mut self.rec.from_settings) {
+                self.settings_open = true;
+            }
         }
         true
     }
@@ -622,7 +642,7 @@ impl LauncherView {
                     .absolute()
                     .top(px(top + 56.0))
                     .right(px(16.0))
-                    .w(px(208.0))
+                    .w(px(192.0))
                     .py_1()
                     .flex()
                     .flex_col()
@@ -924,7 +944,10 @@ impl LauncherView {
                 let visible = bounds.intersect(&window.content_mask().bounds);
                 let (entity, uri) = (entity.clone(), lp_uri.clone());
                 window.on_mouse_event(move |e: &LongPressEvent, phase, _window, cx| {
-                    if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
+                    // Only the 64 dp head starts selecting; presses on the
+                    // expanded player (knob, pills) are left alone.
+                    let in_head = e.start_position.y < bounds.origin.y + px(64.0);
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) || !in_head {
                         return;
                     }
                     if let Some(entity) = entity.upgrade() {
