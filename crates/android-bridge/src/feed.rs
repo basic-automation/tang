@@ -1,0 +1,68 @@
+//! −1 feed (Phase 7): background refresh job, opening links in Vanadium, sharing,
+//! and the metered-network check used for thumbnails.
+use std::path::{Path, PathBuf};
+use tang_feed::engine::Engine;
+use tang_feed::fetch::HttpTransport;
+
+/// The feed store lives in `files/feed/` next to layout.toml.
+pub fn dir(files: &Path) -> PathBuf { files.join("feed") }
+
+/// One periodic refresh pass: only due feeds, then prune. Runs on the job's thread.
+pub fn job_refresh(files: &Path) -> Result<usize, String> {
+    let mut e = Engine::open(&dir(files)).map_err(|e| e.to_string())?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let due = e.due(now, false).map_err(|e| e.to_string())?;
+    let r = e.refresh(&HttpTransport::default(), &due, now).map_err(|e| e.to_string())?;
+    log::info!("feed job: {} fetched, {} new, {} errors", r.fetched, r.new_items, r.errors.len());
+    Ok(r.new_items)
+}
+
+#[cfg(target_os = "android")]
+pub use jni_calls::*;
+
+#[cfg(not(target_os = "android"))]
+mod desktop {
+    pub fn configure_job(_on: bool) {}
+    pub fn open_url(url: &str, _vanadium: bool) -> bool { log::info!("open {url}"); true }
+    pub fn share_text(_subject: &str, _text: &str) -> bool { true }
+    pub fn unmetered() -> bool { true }
+}
+#[cfg(not(target_os = "android"))]
+pub use desktop::*;
+
+#[cfg(target_os = "android")]
+mod jni_calls {
+    use crate::refs::call_bridge;
+    use jni::objects::JValue;
+
+    /// Schedule (charging + unmetered, ≥ 2 h, persisted) or cancel the refresh job.
+    pub fn configure_job(on: bool) {
+        let _ = call_bridge("feedConfigure", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("feedConfigure"), jni::jni_sig!("(Z)V"), &[JValue::Bool(on)]).map(|_| ()).map_err(|e| e.to_string())
+        }).map_err(|e| log::error!("feedConfigure: {e}"));
+    }
+
+    /// ACTION_VIEW, preferring Vanadium when `vanadium` (Custom Tabs not used).
+    pub fn open_url(url: &str, vanadium: bool) -> bool {
+        call_bridge("feedOpenUrl", |env, cls| {
+            let u = env.new_string(url).map_err(|e| e.to_string())?;
+            env.call_static_method(cls, jni::jni_str!("feedOpenUrl"), jni::jni_sig!("(Ljava/lang/String;Z)Z"), &[JValue::Object(&u), JValue::Bool(vanadium)])
+                .and_then(|v| v.z()).map_err(|e| e.to_string())
+        }).unwrap_or_else(|e| { log::error!("feedOpenUrl: {e}"); false })
+    }
+
+    pub fn share_text(subject: &str, text: &str) -> bool {
+        call_bridge("feedShare", |env, cls| {
+            let s = env.new_string(subject).map_err(|e| e.to_string())?;
+            let t = env.new_string(text).map_err(|e| e.to_string())?;
+            env.call_static_method(cls, jni::jni_str!("feedShare"), jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"), &[JValue::Object(&s), JValue::Object(&t)])
+                .and_then(|v| v.z()).map_err(|e| e.to_string())
+        }).unwrap_or(false)
+    }
+
+    pub fn unmetered() -> bool {
+        call_bridge("feedUnmetered", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("feedUnmetered"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
+        }).unwrap_or(false)
+    }
+}

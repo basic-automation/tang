@@ -1456,4 +1456,32 @@ public final class LauncherBridge {
         }
         Log.i(TAG, "no weather app installed");
     }
+
+    // ---------- −1 feed (Phase 7) ----------
+
+    public static void feedConfigure(boolean on) { FeedJob.configure(ctx, on); }
+
+    /** Open a link: Vanadium when asked and installed, else the default browser. Never Custom Tabs. */
+    public static boolean feedOpenUrl(String url, boolean vanadium) {
+        if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return false;
+        Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (vanadium) {
+            Intent v = new Intent(i).setPackage("app.vanadium.browser");
+            if (v.resolveActivity(ctx.getPackageManager()) != null) i = v;
+        }
+        try { ctx.startActivity(i); return true; } catch (Exception e) { Log.w(TAG, "feedOpenUrl: " + e); return false; }
+    }
+
+    public static boolean feedShare(String subject, String text) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text);
+        try { ctx.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true; }
+        catch (Exception e) { return false; }
+    }
+
+    public static boolean feedUnmetered() {
+        android.net.ConnectivityManager cm = ctx.getSystemService(android.net.ConnectivityManager.class);
+        android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        return nc != null && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+    }
 }

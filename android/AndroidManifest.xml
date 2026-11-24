@@ -73,6 +73,10 @@
         </activity>
         <!-- Notification dots (the user grants notification access in Settings). -->
         <service
+            android:name=".FeedJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
             android:name=".WeatherJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />

@@ -3161,6 +3161,7 @@ dependencies = [
  "log",
  "ndk",
  "serde",
+ "tang-feed",
  "toml 0.8.23",
 ]
 
