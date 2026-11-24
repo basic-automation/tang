@@ -1356,29 +1356,40 @@ impl Render for LauncherView {
             self.scrolled_for = Some(anchor);
             self.scroll.scroll_to_bottom();
         }
+        // The card stays put inside [top inset, search box); only its rows
+        // scroll (touch drags arrive as scroll-wheel events with momentum).
+        // justify_end hugs a short list to the pill; a long one shrinks the
+        // card to the space available (min_h_0) and the inner list scrolls.
         let results = div()
             .id("results")
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            // A drag is a scroll, not a long press.
-            .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, _cx| v.press = None))
+            .justify_end()
             .when(!hits.is_empty(), |d| {
                 d.child(
-                    // mt_auto bottom-aligns rows when they fit and resolves to
-                    // 0 when they overflow, so every row stays scrollable.
                     tang_ui::card(&t)
-                        .flex_none()
-                        .mt_auto()
+                        .min_h_0()
                         .mx_3()
                         .mb_1()
-                        .py_1()
                         .flex()
                         .flex_col()
-                        .children(hits.iter().rev().map(|h| self.row(h, cx)).collect::<Vec<_>>()),
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .id("result-rows")
+                                .flex_1()
+                                .min_h_0()
+                                .py_1()
+                                .flex()
+                                .flex_col()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
+                                // A drag is a scroll, not a long press.
+                                .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, _cx| v.press = None))
+                                .children(hits.iter().rev().map(|h| self.row(h, cx)).collect::<Vec<_>>()),
+                        ),
                 )
             });
 
