@@ -786,6 +786,7 @@ impl LauncherView {
             .chain(self.layout.dock.slots.iter())
             .filter_map(|i| match i {
                 Item::App(id) => Some(id),
+                Item::Shortcut(sc) => Some(&sc.app),
                 Item::Folder(_) => None,
             })
     }
@@ -800,6 +801,9 @@ impl LauncherView {
     /// One home / dock icon: tap launches, label per the grid rule.
     fn tile(&self, key: (&'static str, usize), item: &Item, from: lay::Source, icon: f32, cell_w: f32, label: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active();
+        if let Item::Shortcut(sc) = item {
+            return self.shortcut_tile(key, sc, from, icon, cell_w, label, cx);
+        }
         let Item::App(id) = item else {
             return div().w(px(cell_w)).into_any_element();
         };
@@ -884,6 +888,91 @@ impl LauncherView {
                 let scale = w.scale_factor();
                 let width: f32 = w.viewport_size().width.into();
                 v.launch_id(&id, e.position.y.into(), scale, width, cx);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// A pinned app shortcut: the app's icon with a shortcut badge; tap starts
+    /// it, long-press drags it (drop it outside the grid to remove it).
+    fn shortcut_tile(&self, key: (&'static str, usize), sc: &lay::PinnedShortcut, from: lay::Source, icon: f32, cell_w: f32, label: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active();
+        let img_el = match self.icons.get(&sc.app) {
+            Some((_, image)) => img(image.clone()).size(px(icon)).into_any_element(),
+            None => tang_ui::letter_tile(t, icon, &sc.label).into_any_element(),
+        };
+        let fits = |s: &str| s.chars().count() as f32 * 7.0 + 8.0 <= cell_w;
+        let text = label.then(|| lay::grid_label(&sc.label, cell_w, fits)).and_then(|l| match l {
+            Label::Full(s) | Label::FirstWord(s) => Some(s),
+            Label::None => None,
+        });
+        let entity = cx.entity().downgrade();
+        let item = Item::Shortcut(sc.clone());
+        let lp_item = item.clone();
+        let dragged = self.drag.as_ref().is_some_and(|d| d.lifted && d.from == from);
+        let lp_from = from.clone();
+        let long_press = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _cx| {
+                let visible = bounds.intersect(&window.content_mask().bounds);
+                let (entity, item, from) = (entity.clone(), lp_item.clone(), lp_from.clone());
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    let took = entity.update(cx, |v, cx| {
+                        if v.menu_open() || v.drag.is_some() {
+                            return false;
+                        }
+                        v.buzz(actions::Haptic::LongPress);
+                        v.drag = Some(Drag { item: item.clone(), from: from.clone(), start: e.position, pos: e.position, lifted: false });
+                        cx.notify();
+                        true
+                    });
+                    if took {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let sc2 = sc.clone();
+        let badge = icon * 0.36;
+        div()
+            .id(key)
+            .relative()
+            .child(long_press)
+            .w(px(cell_w))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .when(dragged, |d| d.opacity(0.25))
+            .child(
+                div().relative().size(px(icon)).child(img_el).child(
+                    div().absolute().right(px(-2.0)).bottom(px(-2.0)).size(px(badge)).rounded(px(badge)).bg(c(t.accent()))
+                        .border_2().border_color(c(t.surface())).flex().items_center().justify_center()
+                        .text_size(px(badge * 0.6)).text_color(c(t.bg())).child("↗"),
+                ),
+            )
+            .children(text.map(|s| div().px_1().rounded(px(6.0)).bg(ca(t.bg(), 200)).text_xs().text_color(c(t.text())).child(s)))
+            .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, w, cx| {
+                if v.menu_open() || v.drag.is_some() {
+                    return;
+                }
+                let Some(r) = v.by_id.get(&sc2.app).map(|&i| v.raw[i].clone()) else { return };
+                let scale = w.scale_factor();
+                let y: f32 = e.position.y.into();
+                let top = ((y - 30.0) * scale) as i32;
+                let width: f32 = w.viewport_size().width.into();
+                if actions::start_shortcut(&r, &sc2.id, [0, top, (width * scale) as i32, top + (60.0 * scale) as i32]) {
+                    v.state.usage.record(&sc2.app, now());
+                    v.save_state(cx);
+                }
                 cx.notify();
             }))
             .into_any_element()
@@ -1050,6 +1139,21 @@ impl LauncherView {
         }
         let to = self.target_at(p);
         let ws = self.layout.default_workspace();
+        if to == lay::Target::Outside && matches!(d.item, Item::Shortcut(_)) {
+            // Shortcuts have no menu: dropping one off the grid removes it.
+            if let lay::Source::Home(pos) = &from {
+                self.layout.workspaces[ws].cells.retain(|c| c.pos() != *pos);
+            } else if let lay::Source::Dock(i) = &from {
+                if *i < self.layout.dock.slots.len() {
+                    self.layout.dock.slots.remove(*i);
+                }
+            }
+            if from != lay::Source::External {
+                self.buzz(actions::Haptic::Confirm);
+                self.save_layout(cx);
+                return;
+            }
+        }
         let mut cells = std::mem::take(&mut self.layout.workspaces[ws].cells);
         let fb = lay::drop_item(&mut cells, &mut self.layout.dock, cols, rows, d.item.clone(), from, to.clone());
         self.layout.workspaces[ws].cells = cells;
@@ -1330,6 +1434,7 @@ impl LauncherView {
             .filter_map(|it| match it {
                 Item::App(id) => self.by_id.get(id).map(|&i| self.apps[i].label.clone()),
                 Item::Folder(f) => Some(f.clone()),
+                Item::Shortcut(sc) => Some(sc.label.clone()),
             })
             .collect();
         Some(
@@ -1813,7 +1918,11 @@ impl LauncherView {
     /// The lifted icon under the finger.
     fn drag_overlay(&self) -> Option<AnyElement> {
         let d = self.drag.as_ref().filter(|d| d.lifted)?;
-        let Item::App(id) = &d.item else { return None };
+        let id = match &d.item {
+            Item::App(id) => id,
+            Item::Shortcut(sc) => &sc.app,
+            Item::Folder(_) => return None,
+        };
         let size = lay::grid_icon(self.geo.cell_w.max(48.0)) * 1.1;
         let el = match self.icons.get(id) {
             Some((_, image)) => img(image.clone()).size(px(size)).into_any_element(),
@@ -2263,9 +2372,40 @@ impl LauncherView {
                 MenuItem::Shortcut(k) => m.shortcuts.get(*k).map(|s| s.id.clone()),
                 _ => None,
             };
+            // Long-press a shortcut row, then drag it out to pin it to home.
+            let sc_drag = match (&item, &sid) {
+                (MenuItem::Shortcut(k), Some(sid)) => m.shortcuts.get(*k).map(|sc| lay::PinnedShortcut { app: id.clone(), id: sid.clone(), label: sc.label.clone() }),
+                _ => None,
+            };
+            let entity = cx.entity().downgrade();
+            let sc_press = sc_drag.map(|sc| {
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let (entity, sc) = (entity.clone(), sc.clone());
+                        window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                            if !phase.bubble() || e.phase != TouchPhase::Started || !bounds.contains(&e.start_position) {
+                                return;
+                            }
+                            let Some(entity) = entity.upgrade() else { return };
+                            entity.update(cx, |v, cx| {
+                                v.buzz(actions::Haptic::LongPress);
+                                v.drag = Some(Drag { item: Item::Shortcut(sc.clone()), from: lay::Source::External, start: e.position, pos: e.position, lifted: false });
+                                cx.notify();
+                            });
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0()
+            });
             list = list.child(
                 div()
                     .id(("menu-row", n))
+                    .relative()
+                    .children(sc_press)
                     .mx(px(popup::PAD))
                     .h(px(popup::ROW_H))
                     .px(px(8.0))

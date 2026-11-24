@@ -26,6 +26,15 @@ pub enum Item {
     App(AppId),
     /// Folder id (see [`Folder`]).
     Folder(String),
+    /// A pinned app shortcut (LauncherApps), launched by id.
+    Shortcut(PinnedShortcut),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct PinnedShortcut {
+    pub app: AppId,
+    pub id: String,
+    pub label: String,
 }
 
 impl From<&str> for Item {
@@ -716,6 +725,16 @@ mod tests {
         assert!(l.on_home(&a) && l.in_dock(&a));
         l.unpin(&a);
         assert!(!l.on_home(&a) && !l.in_dock(&a));
+    }
+
+    #[test]
+    fn shortcut_cells_round_trip() {
+        let mut l = Layout::migrate(&Config::default());
+        let sc = Item::Shortcut(PinnedShortcut { app: "a/A".into(), id: "compose".into(), label: "Compose".into() });
+        l.workspaces[0].cells.push(Cell { row: 0, col: 1, item: sc.clone() });
+        let text = toml::to_string_pretty(&l).unwrap();
+        let back: Layout = toml::from_str(&text).unwrap();
+        assert_eq!(back.workspaces[0].cells[0].item, sc, "{text}");
     }
 
     #[test]
