@@ -130,3 +130,19 @@ pub fn decode_argb(data: &[u8]) -> Result<(u32, u32, Vec<i32>)> {
         Ok((w, h, buf))
     })
 }
+
+/// Set the system wallpaper (which: 1 home, 2 lock, 3 both) from ARGB pixels.
+pub fn set_system_wallpaper(argb: &[i32], w: u32, h: u32, which: i32) -> Result<bool> {
+    call_bridge("setSystemWallpaper", |env, cls| {
+        let arr = env.new_int_array(argb.len()).map_err(|e| e.to_string())?;
+        arr.set_region(env, 0, argb).map_err(|e| e.to_string())?;
+        env.call_static_method(
+            cls,
+            jni::jni_str!("setSystemWallpaper"),
+            jni::jni_sig!("([IIII)Z"),
+            &[jni::objects::JValue::Object(&arr), jni::objects::JValue::Int(w as i32), jni::objects::JValue::Int(h as i32), jni::objects::JValue::Int(which)],
+        )
+        .and_then(|v| v.z())
+        .map_err(|e| e.to_string())
+    })
+}

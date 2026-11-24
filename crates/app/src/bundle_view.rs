@@ -46,7 +46,7 @@ fn finish(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
 }
 
 /// SVG rasterised straight at `w`×`h` with cover (xMidYMid slice) scaling.
-fn svg_cover(data: &[u8], w: u32, h: u32) -> Result<Arc<RenderImage>, String> {
+fn svg_cover(data: &[u8], w: u32, h: u32) -> Result<image::RgbaImage, String> {
     use resvg::{tiny_skia, usvg};
     let tree = usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| e.to_string())?;
     let size = tree.size();
@@ -59,29 +59,35 @@ fn svg_cover(data: &[u8], w: u32, h: u32) -> Result<Arc<RenderImage>, String> {
         let c = p.demultiply();
         o.0 = [c.red(), c.green(), c.blue(), c.alpha()];
     }
-    Ok(finish(out))
+    Ok(out)
 }
 
 /// Raster (PNG / WebP / JPEG / AVIF) decoded by Android's ImageDecoder, then
 /// cover-scaled and centre-cropped.
-fn raster_cover(data: &[u8], w: u32, h: u32) -> Result<Arc<RenderImage>, String> {
+fn raster_cover(data: &[u8], w: u32, h: u32) -> Result<image::RgbaImage, String> {
     let (sw, sh, argb) = launcher_android_bridge::theme::decode_argb(data)?;
     let mut img = image::RgbaImage::new(sw, sh);
     for (o, &v) in img.pixels_mut().zip(argb.iter()) {
         let v = v as u32;
         o.0 = [(v >> 16) as u8, (v >> 8) as u8, v as u8, (v >> 24) as u8];
     }
-    cover(image::DynamicImage::ImageRgba8(img), w, h).ok_or_else(|| "cover".into())
+    Ok(cover(image::DynamicImage::ImageRgba8(img), w, h))
 }
 
 /// Cover-crop `src` to `w`×`h` (centre), BGRA for gpui, P3-encoded if needed.
-fn cover(src: image::DynamicImage, w: u32, h: u32) -> Option<Arc<RenderImage>> {
+fn cover(src: image::DynamicImage, w: u32, h: u32) -> image::RgbaImage {
     let (sw, sh) = (src.width() as f32, src.height() as f32);
     let k = (w as f32 / sw).max(h as f32 / sh);
     let (cw, ch) = ((w as f32 / k).round() as u32, (h as f32 / k).round() as u32);
     let (cx, cy) = (((sw as u32).saturating_sub(cw)) / 2, ((sh as u32).saturating_sub(ch)) / 2);
     let cropped = src.crop_imm(cx, cy, cw.min(sw as u32), ch.min(sh as u32));
-    Some(finish(image::imageops::resize(&cropped.to_rgba8(), w, h, image::imageops::FilterType::Triangle)))
+    image::imageops::resize(&cropped.to_rgba8(), w, h, image::imageops::FilterType::Triangle)
+}
+
+/// Background image at `w`×`h`, cover-scaled, RGBA8.
+fn rasterise(image: &Image, w: u32, h: u32) -> Result<image::RgbaImage, String> {
+    let bytes = read(image)?;
+    if is_svg(image) { svg_cover(&bytes, w, h) } else { raster_cover(&bytes, w, h) }
 }
 
 fn is_svg(image: &Image) -> bool {
@@ -207,6 +213,30 @@ impl LauncherView {
         true
     }
 
+    /// "Also set as system wallpaper" (on demand, never on workspace
+    /// switches): the default bundle's current background, home and/or lock.
+    pub(super) fn set_system_wallpaper(&mut self, which: i32, w: u32, h: u32) -> bool {
+        let b = bundle::resolve(&self.bundles.list, &self.config.theme, &self.config.theme).clone();
+        let Some(bg) = b.background(self.bundle_bg(&b.id)) else {
+            log::info!("system wallpaper: {} has no image background", b.id);
+            return false;
+        };
+        let img = match rasterise(&bg.image, w, h) {
+            Ok(i) => i,
+            Err(e) => {
+                log::error!("system wallpaper: {e}");
+                return false;
+            }
+        };
+        let argb: Vec<i32> = img.pixels().map(|p| (u32::from(p.0[3]) << 24 | u32::from(p.0[0]) << 16 | u32::from(p.0[1]) << 8 | u32::from(p.0[2])) as i32).collect();
+        let ok = launcher_android_bridge::theme::set_system_wallpaper(&argb, w, h, which).unwrap_or_else(|e| {
+            log::error!("system wallpaper: {e}");
+            false
+        });
+        log::info!("system wallpaper from {} → {ok}", b.id);
+        ok
+    }
+
     /// The bundle's wallpaper behind everything (Wallpaper (auto) = none: the
     /// window is transparent over the system wallpaper).
     pub(super) fn backdrop_view(&mut self, vw: f32, vh: f32, scale: f32, _cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -224,7 +254,7 @@ impl LauncherView {
                 if self.bundles.backdrop.as_ref().map(|(k, _)| k) != Some(&key) && self.bundles.failed.as_ref() != Some(&key) {
                     let t0 = Instant::now();
                     let bg = b.background(i)?;
-                    let img = read(&bg.image).and_then(|bytes| if is_svg(&bg.image) { svg_cover(&bytes, w, h) } else { raster_cover(&bytes, w, h) });
+                    let img = rasterise(&bg.image, w, h).map(finish);
                     match img.map_err(|e| log::error!("backdrop {} #{i}: {e}", b.id)).ok() {
                         Some(r) => {
                             log::info!("backdrop {} #{i} decoded at {w}x{h} in {:?}", b.id, t0.elapsed());

@@ -129,6 +129,22 @@ public final class LauncherBridge {
         }
     }
 
+    /**
+     * Set the system wallpaper from ARGB pixels. which: 1 home, 2 lock, 3 both.
+     * Needs SET_WALLPAPER (normal permission). Only on explicit user request.
+     */
+    public static boolean setSystemWallpaper(int[] argb, int w, int h, int which) {
+        try {
+            Bitmap bm = Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888);
+            int flags = ((which & 1) != 0 ? WallpaperManager.FLAG_SYSTEM : 0) | ((which & 2) != 0 ? WallpaperManager.FLAG_LOCK : 0);
+            WallpaperManager.getInstance(ctx).setBitmap(bm, null, true, flags);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "setSystemWallpaper: " + e);
+            return false;
+        }
+    }
+
     /** Bytes of an APK asset (theme bundle wallpapers), or null. */
     public static byte[] assetBytes(String path) {
         try (java.io.InputStream in = ctx.getAssets().open(path)) {

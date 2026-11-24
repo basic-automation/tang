@@ -11,6 +11,8 @@
          core function of the app, which is what QUERY_ALL_PACKAGES is for.
          No network permission: nothing leaves the device. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Theme bundles: "Also set as system wallpaper" (on demand only). -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- Swipe down on home pulls down the notification shade (normal permission). -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
