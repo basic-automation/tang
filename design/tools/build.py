@@ -207,7 +207,7 @@ THEMES = {
     "Topo": dict(mode="dark", bg="#1D293D", surface="#053345", text="#F1F3F3", dim="#8EC5FF", accent="#74D4FF", accent2="#0092B8", muted="#104E64", hl="#FFB86A"),
     # Waves, Ribbon, Band: all seven stripes in equal measure on cream, so there is no single
     # dominant seed; each gets its own (teal, navy, crimson) to keep the six themes distinct.
-    # Proposals (Tailwind v4 colours), not yet reviewed.
+    # Tailwind v4 colours; approved by the user 2026-11-24.
     "Waves": dict(mode="light", bg="#FFF7ED", surface="#FFF7ED", text="#053345", dim="#007595", accent="#0092B8", accent2="#FF8904", muted="#D0D6D8", hl="#F54900"),
     "Ribbon": dict(mode="dark", bg="#052F4A", surface="#053345", text="#F1F3F3", dim="#74D4FF", accent="#FF8904", accent2="#FFB86A", muted="#104E64", hl="#FFB86A"),
     "Band": dict(mode="light", bg="#FFF7ED", surface="#FFF7ED", text="#052F4A", dim="#007595", accent="#C10007", accent2="#0092B8", muted="#FFD6A7", hl="#C10007"),
