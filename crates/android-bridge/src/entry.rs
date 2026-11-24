@@ -313,3 +313,21 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativePinRequ
         send(BridgeEvent::PinRequested);
     })
 }
+
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeNotifications(env: *mut c_void, _cls: *mut c_void, lines: *mut c_void) {
+    guard("notifications", || {
+        let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
+        let r = unowned.with_env(|env| -> Result<(), jni::errors::Error> {
+            let o = unsafe { JObject::from_raw(env, lines as jni::sys::jobject) };
+            let s = gjni::get_string(env, &o);
+            std::mem::forget(o);
+            *crate::events::NOTIFICATIONS.lock().unwrap() = crate::events::parse_notifs(&s);
+            Ok(())
+        });
+        if let jni::Outcome::Err(e) = r.into_outcome() {
+            log::error!("nativeNotifications env: {e}");
+        }
+        send(BridgeEvent::NotificationsChanged);
+    })
+}

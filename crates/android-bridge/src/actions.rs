@@ -423,6 +423,19 @@ pub fn set_icon_shape(shape: u8) {
     });
 }
 
+pub fn notification_access() -> bool {
+    call_bridge("notificationAccess", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("notificationAccess"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn open_notification_access() {
+    let _ = call_bridge("openNotificationAccess", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("openNotificationAccess"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string())
+    });
+}
+
 pub fn can_pause_app(pkg: &str) -> bool {
     call_bridge("canPauseApp", |env, cls| {
         let s = env.new_string(pkg).map_err(|e| e.to_string())?;

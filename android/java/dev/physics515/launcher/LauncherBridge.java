@@ -890,6 +890,21 @@ public final class LauncherBridge {
 
     public static void setAllowRotation(boolean allow) { LauncherActivity.setAllowRotation(allow); }
 
+    // ── notification dots (NotifListener) ──
+    static native void nativeNotifications(String lines);
+    public static boolean notificationAccess() { return NotifListener.enabled(ctx); }
+    public static void openNotificationAccess() {
+        try {
+            ctx.startActivity(new Intent("android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS")
+                .putExtra("android.provider.extra.NOTIFICATION_LISTENER_COMPONENT_NAME",
+                    new ComponentName(ctx, NotifListener.class).flattenToString())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            try { ctx.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+            catch (Exception ignored) {}
+        }
+    }
+
     // ── pin requests (PinActivity) ──
     /** kind 0 = shortcut (key = shortcut id), 1 = widget (key = provider). */
     static native void nativePinRequested(int kind, String pkg, String key, String label, long serial);

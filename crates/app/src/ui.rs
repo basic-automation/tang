@@ -260,6 +260,8 @@ struct LauncherView {
     pending_widget: Option<(i32, String, u8)>,
     /// "Add to Home screen" request waiting on the confirm sheet.
     pin_request: Option<launcher_android_bridge::events::PinRequest>,
+    /// Notification dots: (user serial, package) → summary.
+    notifs: HashMap<(u64, String), launcher_android_bridge::events::AppNotifs>,
     /// Keyboard input goes to the wordmark text.
     editing_wordmark: bool,
     /// Crash-loop guard tripped: plain app list only.
@@ -419,6 +421,7 @@ impl LauncherView {
             widget_picker_scroll: ScrollHandle::new(),
             pending_widget: None,
             pin_request: None,
+            notifs: HashMap::new(),
             editing_wordmark: false,
             safe_mode,
             settings_open: false,
@@ -630,6 +633,10 @@ impl LauncherView {
                         log::info!("widget {id}: not added");
                     }
                 }
+            }
+            BridgeEvent::NotificationsChanged => {
+                let list = launcher_android_bridge::events::NOTIFICATIONS.lock().unwrap().clone();
+                self.notifs = list.into_iter().map(|n| ((n.serial, n.package.clone()), n)).collect();
             }
             BridgeEvent::PinRequested => {
                 if let Some(r) = launcher_android_bridge::events::PIN_REQUEST.lock().unwrap().take() {
@@ -1018,6 +1025,12 @@ impl LauncherView {
             Some((_, image)) => img(image.clone()).size(px(icon)).into_any_element(),
             None => tang_ui::letter_tile(t, icon, &app.label).into_any_element(),
         };
+        // Notification dot (top-right), Pixel-style.
+        let dotted = self.notif_for(id).is_some();
+        let img_el = div().relative().child(img_el).when(dotted, |d| {
+            let dot = (icon * 0.25).clamp(8.0, 12.0);
+            d.child(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+        }).into_any_element();
         // ~7 px per character at text_xs; chip padding 8.
         // ~0.6 em per character at the label's (scaled) size; no chip padding now.
         let fits = |s: &str| s.chars().count() as f32 * 0.6 * LABEL_TEXT * tang_ui::font_scale() <= cell_w;
@@ -1465,6 +1478,13 @@ impl LauncherView {
                 .child(body)
                 .into_any_element(),
         )
+    }
+
+    /// Notification summary for an app (same profile and package).
+    fn notif_for(&self, id: &AppId) -> Option<&launcher_android_bridge::events::AppNotifs> {
+        let &i = self.by_id.get(id)?;
+        let r = &self.raw[i];
+        self.notifs.get(&(r.serial, r.pkg.clone()))
     }
 
     /// Accept or decline the parked pin request.
@@ -2109,6 +2129,10 @@ impl LauncherView {
             .child(row("set-notif", "Swipe down for notifications".into(), toggle(prefs.swipe_down_notifications)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.swipe_down_notifications = !v.layout.home.swipe_down_notifications;
                 v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-dots", "Notification dots".into(), if actions::notification_access() { "On".into() } else { "Allow…".into() }).on_click(cx.listener(|_v, _, _w, cx| {
+                actions::open_notification_access();
                 cx.notify();
             })))
             .child(row("set-rotate", "Allow Home screen rotation".into(), toggle(prefs.allow_rotation)).on_click(cx.listener(|v, _, _w, cx| {
@@ -3705,6 +3729,15 @@ impl LauncherView {
 
         let max_chars = ((width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0) / 7.5) as usize;
         let mut list = div().id("menu-rows").flex_1().min_h_0().flex().flex_col().overflow_y_scroll();
+        if let Some(n) = self.notif_for(&m.id) {
+            // Long-press shows the newest notification, as on Pixel.
+            list = list.child(
+                div().mx(px(popup::PAD)).px(px(8.0)).py_1().flex().flex_col().flex_none()
+                    .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text())).overflow_hidden().whitespace_nowrap()
+                        .child(if n.count > 1 { format!("{} · {}", n.title, n.count) } else { n.title.clone() }))
+                    .when(!n.text.is_empty(), |d| d.child(div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().child(n.text.clone()))),
+            );
+        }
         for (n, item) in rows.iter().enumerate() {
             let (icon, label): (AnyElement, SharedString) = match item {
                 MenuItem::Open => (

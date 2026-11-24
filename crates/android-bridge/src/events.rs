@@ -25,6 +25,36 @@ pub enum BridgeEvent {
     WidgetLongPress(i32),
     /// An app asked to pin a shortcut / widget; details in [`PIN_REQUEST`].
     PinRequested,
+    /// Active notifications changed; summary in [`NOTIFICATIONS`].
+    NotificationsChanged,
+}
+
+/// Notification dot summary for one app.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppNotifs {
+    pub serial: u64,
+    pub package: String,
+    pub count: u32,
+    pub title: String,
+    pub text: String,
+}
+
+pub static NOTIFICATIONS: std::sync::Mutex<Vec<AppNotifs>> = std::sync::Mutex::new(Vec::new());
+
+/// Parse `NotifListener` lines ("serial \t package \t count \t title \t text").
+pub fn parse_notifs(s: &str) -> Vec<AppNotifs> {
+    s.lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.splitn(5, '\t').collect();
+            (f.len() == 5).then(|| AppNotifs {
+                serial: f[0].parse().unwrap_or(0),
+                package: f[1].to_string(),
+                count: f[2].parse().unwrap_or(1),
+                title: f[3].to_string(),
+                text: f[4].to_string(),
+            })
+        })
+        .collect()
 }
 
 /// "Add to Home screen" request parked by PinActivity.
