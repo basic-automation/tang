@@ -961,6 +961,11 @@ public final class LauncherBridge {
     public static void haptic() { LauncherActivity.haptic(); }
     public static void hapticKind(int kind) { LauncherActivity.haptic(kind); }
 
+    /** System font size (Settings → Display → Font size): Configuration.fontScale. */
+    public static float fontScale() {
+        return ctx.getResources().getConfiguration().fontScale;
+    }
+
     /** Settings.Global.ANIMATOR_DURATION_SCALE (0 = "Remove animations"). */
     public static float animatorScale() {
         return android.provider.Settings.Global.getFloat(ctx.getContentResolver(),
@@ -988,6 +993,16 @@ public final class LauncherBridge {
             Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel").invoke(sb);
         } catch (Exception e) { Log.w(TAG, "expandNotifications: " + e); }
     }
+
+    // ── app widgets (WidgetHost) ──
+    static native void nativeWidgetReady(int id, boolean ok);
+    static native void nativeWidgetLongPress(int id);
+    public static String widgetProviders() { return WidgetHost.providers(ctx); }
+    public static int widgetAdd(String provider, long serial) { return WidgetHost.add(provider, serial); }
+    public static void widgetPlace(int id, int l, int t, int w, int h, int wDp, int hDp) { WidgetHost.place(id, l, t, w, h, wDp, hDp); }
+    public static void widgetRetain(int[] ids) { WidgetHost.retain(ids); }
+    public static void widgetRemove(int id) { WidgetHost.remove(id); }
+    public static void widgetsVisible(boolean v) { WidgetHost.setVisible(v); }
 
     /** System wallpaper picker (Tang's theme follows the wallpaper). */
     public static void openWallpaper() {

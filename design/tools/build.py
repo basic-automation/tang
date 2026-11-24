@@ -909,20 +909,26 @@ HOME8 = ["Calendar", "Gmail", "Maps", "Keep Notes", "Weather", "Bitwarden", "Goo
 CH_W = 7.2    # DM Mono 12px advance (P)
 
 
-def fit_label(name, avail):
-    """Option 3: full name if it fits, else its first word, else nothing (no ellipses)."""
-    if len(name) * CH_W <= avail: return name
+def fit_label(name, avail, size=None):
+    """Option 3: full name if it fits, else its first word, else nothing (no ellipses).
+    `size` = text size (≈ 0.6 em per character), default the P advance CH_W."""
+    adv = CH_W if size is None else 0.6 * size
+    if len(name) * adv <= avail: return name
     first = name.split()[0]
-    if len(first) * CH_W <= avail: return first
+    if len(first) * adv <= avail: return first
     return None
 
 
-def label_chip(b, f, t, cx, y, text, opacity=None, avail=None):
-    text = fit_label(text, (avail or CELL_W - 6) - 14)
+def label_chip(b, f, t, cx, y, text, opacity=None, avail=None, scale=1.0):
+    """App label, as crates/app (tang_ui::label_text): plain text, no chip, P size (12)
+    in rems so it follows the system font size, with a soft bg-coloured copy 1 dp
+    below-right for legibility on the wallpaper (as the GrapheneOS launcher does)."""
+    size = 12 * scale * FS
+    text = fit_label(text, (avail or CELL_W - 6), size)
     if not text: return
-    w = len(text) * CH_W + 14
-    b.rect(f, cx - w / 2, y - 2, w, 18, t["surface"], 9, opacity=0.88 if opacity is None else opacity)
-    b.text(f, text, cx - w / 2, y, BODY, 11.5, t["text"], w=w, align="center")
+    w = (avail or CELL_W - 6)
+    b.text(f, text, cx - w / 2 + 1, y + 1, BODY, size, t["bg"], w=w, align="center")
+    b.text(f, text, cx - w / 2, y, BODY, size, t["text"], w=w, align="center")
 
 
 def app_icon2(b, f, t, cx, top, name, size=ICON, label="chip", opacity=None):
@@ -936,7 +942,10 @@ def app_icon2(b, f, t, cx, top, name, size=ICON, label="chip", opacity=None):
 
 
 def cell_cx(i): return 12 + CELL_W * (i % 4 + 0.5)
-def cell_top(i, top=GRID_Y4): return top + (i // 4) * CELL_H
+def cell_top(i, top=GRID_Y4):
+    # The label row grows with the font size, as the app's cell_h (icon + label_h() + 12),
+    # label_h() = 20 dp × font scale.
+    return top + (i // 4) * (CELL_H + 20 * (sys.modules[__name__].FS - 1))
 
 
 def home_grid2(b, f, t, apps, skip=(), top=GRID_Y4):
@@ -948,21 +957,23 @@ def home_grid2(b, f, t, apps, skip=(), top=GRID_Y4):
 # body 48 tall (SEARCH_H), radius 24 (RADIUS_PILL), text 16 (pill::TEXT) starting
 # 16 dp in, placeholder = bg at 72 % (0xb8), mode key ending 20 dp from the right.
 PILL_H, PILL_R, PILL_TEXT, PILL_INSET, KEY_INSET = 48, 24, 16, 16, 20
+# System font scale for the frame being drawn (rem sizing): text × FS, layout stays dp.
+FS = 1.0
 
 
 def pill_body(b, f, t, x0, y, w, q=None, kb="T9", hint="Search apps…"):
     """The pill body + its 4 dp hard shadow. q None = placeholder; kb names the key shown."""
     b.rect(f, x0, y, w, PILL_H, t["text"], PILL_R, shadow=(t["accent"], 4, 4))
-    ty = y + (PILL_H - 20) / 2
+    ty = y + (PILL_H - 20 * FS) / 2
     if q is None:
-        ref = b.text(f, hint, x0 + PILL_INSET, ty, BODY, PILL_TEXT, t["bg"])
+        ref = b.text(f, hint, x0 + PILL_INSET, ty, BODY, PILL_TEXT * FS, t["bg"])
         for st_ in b.steps:
             if st_.get("as") == ref["$ref"]: st_["params"]["props"]["opacity"] = 0.72
     else:
-        b.text(f, q + "▏", x0 + PILL_INSET, ty, BODY, PILL_TEXT, t["bg"])
+        b.text(f, q + "▏", x0 + PILL_INSET, ty, BODY, PILL_TEXT * FS, t["bg"])
     c = t["bg"]
     if kb == "T9":                       # key switches to T9: the word only
-        b.text(f, "T9", x0 + w - KEY_INSET - 40, ty, SUBF, PILL_TEXT, c, w=40, align="right")
+        b.text(f, "T9", x0 + w - KEY_INSET - 40 * FS, ty, SUBF, PILL_TEXT * FS, c, w=40 * FS, align="right")
     elif kb:                             # key switches to letters: keyboard icon only
         kx, ky = x0 + w - KEY_INSET - 24, y + (PILL_H - 16) / 2
         b.rect(f, kx, ky, 24, 16, "none", 3, stroke=c, sw=1.6)
@@ -3111,6 +3122,9 @@ if __name__ == "__main__":
         v2_settings(b, "Chevron", X0 + 5 * GAP, Y2)
         v2_home_search(b, "Chevron", X0 + 6 * GAP, Y2)
         v2_home_search_t9(b, "Topo", X0 + 7 * GAP, Y2)
+        sys.modules[__name__].FS = 2.0   # (module attr: polish runs this block on a copy of globals) Android Font size at its largest step: labels and pill text double, layout stays
+        v2_home(b, "Chevron", X0 + 8 * GAP, Y2, tag="home · font size 2× (rem sizing)")
+        sys.modules[__name__].FS = 1.0
     elif sec == "density":
         Y = 6340
         label(b, "Icon density: columns 4 … Fit, labels full → first word → hidden", X0, Y - 60)

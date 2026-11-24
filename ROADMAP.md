@@ -79,6 +79,8 @@ The hard part was lifecycle. gpui-mobile is vendored with a host-driven render t
 - [x] Device-verified on the 10a with the combined build (b3b91c2): menu, shortcuts, App info / Hide / Uninstall, T9 keypad
 - [ ] Bundle the fonts (OFL): Shrikhand (wordmark), Righteous (labels), DM Mono (body) — GPUI font loading on Android. Shrikhand bundled and loaded (ac4239a); Righteous and DM Mono not yet
 - [x] Size rule: every size (type, spacing, radius, stroke, icon, row) is a power of two or the sum of two (2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 32, 36, 40, 48, 64…). Applied on main (b368a10) and to the Phase 4 UI (01096af)
+- [x] Rem sizing: 1 rem = 16 dp × the system font size (`Configuration.fontScale`, read on start and resume via `LauncherBridge.fontScale`; `window.set_rem_size(tang_ui::rem_size())` every frame). Every font size is a rem (`tang_ui::rem(n)` = n / 16), glyph text included (badge arrow and scrub bubble letter grow with their circles; stepper ± and back arrow inside fixed 48 dp targets); the wordmark follows the font scale too, capped so "Tang" still fits the screen width, and its region (`wordmark_h`, `Geo.wordmark_h`) grows with it. Desktop-verified at 1× and 2× (`PREVIEW_FONT_SCALE`); app compiles, not yet run on the phone
+- [x] App labels as the GrapheneOS launcher: plain text, no chip, P (12) in rems, with a soft `bg` copy 1 dp below-right for legibility (`tang_ui::label_text`); the label row height and the label fit test (full name → first word → none) scale with the font size
 - [ ] Type ramp (7 styles): H1 Shrikhand 34 · H2 Righteous 24 · H3 Righteous 18 · H4 Righteous 16 · P DM Mono 12 · Details DM Mono 10 · Label DM Mono 9 (caps, +20 %); the wordmark is a widget asset (80), not a text style
 - [x] Light/dark from the wallpaper's luminance (a near-black wallpaper currently yields a light theme; outlines vanish) — implemented on branch `wallpaper-derived` (eb6b4bc, 26b9029: `palette_mode = "wallpaper"`, per-role hues from WallpaperColors), merged into main (9ff4ce2)
 - [ ] Match highlight colour readable on `surface` in both modes
@@ -108,7 +110,7 @@ The hard part was lifecycle. gpui-mobile is vendored with a host-driven render t
 - Not done: HOME-contract tests live in `launcher-core`, not `crates/app` (the app crate is Android-only)
 
 **Home**
-- [x] One page (no dots). Top region = a stack of [wordmark] → [glance, Phase 6] → [workspace bar, Phase 5]; each part optional, the stack collapses upward when one is removed; until the Phase 6 widget host exists the wordmark is a static region (fallback font until 3.7 bundles Shrikhand)
+- [x] One page (no dots). Top region = a stack of [wordmark] → [glance, Phase 6] → [workspace bar, Phase 5]; each part optional, the stack collapses upward when one is removed; until the Phase 6 widget host exists the wordmark is a static region (fallback font until 3.7 bundles Shrikhand) — the grid now runs from the status bar to the dock and the Tang wordmark is a widget in its top rows: long-press → Edit text (typed in place, Shrikhand in the theme's text / surface / accent layers, shrinks to fit) · Size 1·2·3 rows · Remove; "Add Tang wordmark" heads the home menu while it's removed (no widget host yet; Phase 6 generalises it)
 - [ ] Grid rows = floor((dock top − top-region bottom) / cell height), recomputed when the top region changes; a removed widget never moves pinned apps (cells that would no longer fit go through the reflow confirm); "home full" = all those cells used — not yet: rows that stop fitting are only logged
 - [ ] Home grid fills upward from the dock (Pixel-style): the last used row sits directly above the top dock row and partly filled pages leave the wallpaper empty under the top region
 - [x] Home grid labels on a small `surface` chip so they read on any wallpaper; label rule from 3.7
@@ -171,7 +173,8 @@ Still to build:
 - [ ] Notification dots (NotificationListenerService, user grants access) on home, dock and drawer icons; long-press shows the notification in the popup
 - [ ] Work profile: Personal / Work tabs in the drawer, "Pause work apps" toggle (`UserManager.requestQuietModeEnabled`); private space section (Android 15) with lock
 - [ ] "Pause app" in the long-press popup (Digital Wellbeing intent where available)
-- [ ] Popup "Widgets" entry for apps that provide widgets, and a widget picker from long-press home — decide here whether Tang hosts Android AppWidgets as well as its own widgets (Phase 6 currently says launcher-native only)
+- [x] Android app widgets: Tang hosts any AppWidget (AppWidgetHost; bind dialog + configure activity), stacked under the wordmark in the top rows, full grid width, 1–4 rows; picker from long-press home → Widgets; long-press a widget → Size · Remove. Decided: Tang hosts Android widgets as well as its own (built on the Phase 4 branch, device check pending)
+- [ ] Free placement of app widgets anywhere in the grid with column spans and drag-to-resize handles (today: full-width stack in the top region); popup "Widgets" entry on apps that provide widgets; widget previews in the picker
 - [ ] Suggestions in the dock / home (Pixel "Suggestions on Home screen"), from Tang's usage model only
 - [ ] Allow Home screen rotation toggle
 - [ ] Search beyond apps: contacts, device settings, web suggestions (fold into Phase 8)
@@ -240,7 +243,7 @@ Not possible for a third-party launcher (documented, not planned): recents / ove
 
 ## Phase 6 — At a Glance + icon theming
 **Design:** `design/Tang.figcraft` → "Phase 6 — At a Glance + icon theming".
-- [ ] Launcher-native widget host (not Android AppWidgets): place / remove / re-add from the home edit menu (long-press empty home: Add At a Glance · Add Tang wordmark · Wallpaper & theme · Edit workspaces · Home settings); recoloured by the theme; replaces the Phase 4 static wordmark region
+- [ ] Launcher-native widget host (alongside Android AppWidgets, which Tang already hosts — Phase 4.6): place / remove / re-add from the home edit menu (long-press empty home: Add At a Glance · Add Tang wordmark · Wallpaper & theme · Edit workspaces · Home settings); recoloured by the theme; replaces the Phase 4 static wordmark region
   - [ ] Home menu 'Add: …' rows (+ glyph) appear only for widgets currently removed; with both placed the menu starts at Wallpaper & theme
 - [ ] **Tang wordmark widget** (Shrikhand, stacked shadow layers = `accent` / second accent / `muted` / `text`); results card slides over it
 - [ ] **Glance**, modelled on Google's At a Glance: plain text on the wallpaper (no chips, no card), left-aligned under the wordmark

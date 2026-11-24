@@ -154,7 +154,8 @@ final class Recordings {
         if (request == REQ_PERM) event(EV_LIST);
     }
 
-    static void onActivityResult(int request, int result, Intent data) {
+    /** True when `request` is one of ours (0x5201–0x5203) and was handled. */
+    static boolean onActivityResult(int request, int result, Intent data) {
         if (request == REQ_TREE) {
             if (result == Activity.RESULT_OK && data != null && data.getData() != null) {
                 try {
@@ -165,7 +166,10 @@ final class Recordings {
         } else if (request == REQ_TRASH) {
             event(result == Activity.RESULT_OK ? EV_TRASH_DONE : EV_TRASH_CANCELLED);
             event(EV_LIST);
+        } else {
+            return false;
         }
+        return true;
     }
 
     // ── listing ─────────────────────────────────────────────────────────────

@@ -113,6 +113,18 @@ pub struct Folder {
     pub apps: Vec<AppId>,
 }
 
+/// An Android app widget hosted on home (AppWidgetHost id), stacked in the
+/// top region under the wordmark, full grid width, `rows` grid rows tall.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostedWidget {
+    pub id: i32,
+    /// Flattened ComponentName of the provider.
+    pub provider: String,
+    pub rows: u8,
+}
+
+pub const WIDGET_ROWS: std::ops::RangeInclusive<u8> = 1..=4;
+
 /// Home settings that aren't layout but are machine-written with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -127,11 +139,15 @@ pub struct HomePrefs {
     pub add_new_apps: bool,
     /// Swipe down on home pulls down the notification shade.
     pub swipe_down_notifications: bool,
+    /// Tang wordmark widget height in grid rows at the top of home; 0 = removed.
+    pub wordmark_rows: u8,
 }
+
+pub const WORDMARK_ROWS: std::ops::RangeInclusive<u8> = 1..=3;
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2 }
     }
 }
 
@@ -155,6 +171,12 @@ pub struct Layout {
     pub seeded: bool,
     #[serde(default)]
     pub home: HomePrefs,
+    /// Text of the wordmark widget; empty = "Tang".
+    #[serde(default)]
+    pub wordmark_text: String,
+    /// Android app widgets in the top region, in stack order.
+    #[serde(default, rename = "widget")]
+    pub widgets: Vec<HostedWidget>,
 }
 
 fn default_columns() -> u32 {
@@ -196,6 +218,8 @@ impl Layout {
             read_only: false,
             seeded: false,
             home: HomePrefs::default(),
+            wordmark_text: String::new(),
+            widgets: vec![],
         }
     }
 
@@ -316,9 +340,19 @@ pub fn snap_size(x: f32) -> f32 {
     n as f32
 }
 
+/// Gap between grid icons: 10 dp up to 6 columns, 6 dp above.
+pub fn grid_gap(cols: u32) -> f32 {
+    if cols <= 6 { 10.0 } else { 6.0 }
+}
+
 /// Home icon = cell width − gap, clamped 24–48 dp, snapped to the size rule.
 pub fn grid_icon(cell_w: f32) -> f32 {
     snap_size((cell_w - 6.0).clamp(24.0, 48.0))
+}
+
+/// Home icon for `cols` columns (column-dependent gap).
+pub fn grid_icon_for(cell_w: f32, cols: u32) -> f32 {
+    snap_size((cell_w - grid_gap(cols)).clamp(24.0, 48.0))
 }
 
 /// Dock icon = clamp(slot − 8, 24, 48) dp, snapped to the size rule.
@@ -405,6 +439,43 @@ pub fn reflow(cells: &[Cell], cols: u32, rows: u32) -> Result<Vec<Cell>, Overflo
 /// on confirm.
 pub fn out_of_bounds(cells: &[Cell], cols: u32, rows: u32) -> Vec<Item> {
     reading_order(cells).into_iter().filter(|c| c.row >= rows || c.col >= cols).map(|c| c.item).collect()
+}
+
+/// Fit pins into a grid that lost rows or columns without moving any pin
+/// that still fits: out-of-bounds pins take the first free cells in reading
+/// order. `Err(Overflow)` lists those that still don't fit (for the confirm
+/// sheet; `kept` is the grid if confirmed).
+pub fn fit_into(cells: &[Cell], cols: u32, rows: u32) -> Result<Vec<Cell>, Overflow> {
+    let (mut kept, out): (Vec<Cell>, Vec<Cell>) = reading_order(cells).into_iter().partition(|c| c.row < rows && c.col < cols);
+    let mut dropped = Vec::new();
+    for c in out {
+        match first_free(&kept, cols, rows) {
+            Some(p) => kept.push(Cell { row: p.row, col: p.col, item: c.item }),
+            None => dropped.push(c.item),
+        }
+    }
+    if dropped.is_empty() {
+        Ok(kept)
+    } else {
+        Err(Overflow { kept, dropped })
+    }
+}
+
+/// Rows the home grid is shifted down by so its last used row sits directly
+/// above the dock ("fills upward"): `rows − used rows`.
+pub fn fill_shift(cells: &[Cell], rows: u32) -> u32 {
+    let used = cells.iter().map(|c| c.row + 1).max().unwrap_or(0);
+    rows.saturating_sub(used)
+}
+
+/// Drop leading empty rows (row indices start at the first used row). With
+/// [`fill_shift`] the grid looks the same; the data just stays compact.
+pub fn normalize_top(cells: &mut [Cell]) {
+    if let Some(min) = cells.iter().map(|c| c.row).min() {
+        for c in cells.iter_mut() {
+            c.row -= min;
+        }
+    }
 }
 
 /// First free cell in reading order.
@@ -766,6 +837,33 @@ mod tests {
         let text = toml::to_string_pretty(&l).unwrap();
         let back: Layout = toml::from_str(&text).unwrap();
         assert_eq!(back.workspaces[0].cells[0].item, sc, "{text}");
+    }
+
+    #[test]
+    fn fit_into_keeps_fitting_pins_still() {
+        let cells = vec![cell(0, 0, "a"), cell(0, 2, "b"), cell(3, 1, "c")];
+        let ok = fit_into(&cells, 4, 2).unwrap();
+        assert_eq!(ok, vec![cell(0, 0, "a"), cell(0, 2, "b"), cell(0, 1, "c")]);
+        let err = fit_into(&cells, 1, 1).unwrap_err();
+        assert_eq!(err.kept, vec![cell(0, 0, "a")]);
+        assert_eq!(err.dropped, vec![app("b"), app("c")]);
+    }
+
+    #[test]
+    fn grid_fills_upward() {
+        assert_eq!(fill_shift(&[cell(0, 0, "a"), cell(1, 3, "b")], 5), 3);
+        assert_eq!(fill_shift(&[], 5), 5);
+        assert_eq!(grid_gap(5), 10.0);
+        assert_eq!(grid_gap(7), 6.0);
+    }
+
+    #[test]
+    fn widgets_round_trip() {
+        let mut l = Layout::migrate(&Config::default());
+        l.widgets.push(HostedWidget { id: 7, provider: "com.a/.Clock".into(), rows: 2 });
+        let text = toml::to_string_pretty(&l).unwrap();
+        let back: Layout = toml::from_str(&text).unwrap();
+        assert_eq!(back.widgets, l.widgets, "{text}");
     }
 
     #[test]

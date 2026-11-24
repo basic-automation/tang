@@ -22,6 +22,10 @@ pub enum BridgeEvent {
     /// Call recordings (`Recordings.java`): kind code, see
     /// `recordings::Event::from_code`.
     Recordings(i32),
+    /// An app widget finished binding / configuring (`ok`) or was cancelled.
+    WidgetReady(i32, bool),
+    /// Long-press on a hosted app widget.
+    WidgetLongPress(i32),
 }
 
 static CH: LazyLock<(Sender<BridgeEvent>, Receiver<BridgeEvent>)> = LazyLock::new(|| async_channel::unbounded());

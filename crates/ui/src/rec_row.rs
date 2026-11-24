@@ -145,7 +145,7 @@ pub fn rec_row_head(t: &Theme, st: RecRowState, d: &RecRowData) -> Div {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(DETAIL))
+                .text_size(crate::rem(DETAIL))
                 .text_color(c(t.text_dim()))
                 .child(d.detail.clone()),
         );
@@ -170,7 +170,7 @@ pub fn rec_row_head(t: &Theme, st: RecRowState, d: &RecRowData) -> Div {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(px(NAME))
+                        .text_size(crate::rem(NAME))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(c(if d.title_dim { t.text_dim() } else { t.text() }))
                         .child(d.title.clone()),
@@ -184,8 +184,8 @@ pub fn rec_row_head(t: &Theme, st: RecRowState, d: &RecRowData) -> Div {
                 .flex_col()
                 .items_end()
                 .gap(px(6.0))
-                .child(div().text_size(px(DURATION)).text_color(c(t.text())).child(d.duration.clone()))
-                .child(div().text_size(px(DETAIL)).text_color(c(t.text_dim())).child(d.size.clone())),
+                .child(div().text_size(crate::rem(DURATION)).text_color(c(t.text())).child(d.duration.clone()))
+                .child(div().text_size(crate::rem(DETAIL)).text_color(c(t.text_dim())).child(d.size.clone())),
         )
 }
 

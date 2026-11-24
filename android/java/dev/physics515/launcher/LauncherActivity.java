@@ -69,6 +69,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         surface.setFocusableInTouchMode(true);
         root.addView(surface, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
+        WidgetHost.attach(this, root);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             android.graphics.Insets s = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
@@ -106,6 +107,11 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         super.onConfigurationChanged(c);
         if (current == this) LauncherBridge.configurationChanged(c);
     }
+    @Override protected void onStart() { super.onStart(); WidgetHost.start(); }
+    @Override protected void onStop() { WidgetHost.stop(); super.onStop(); }
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (!WidgetHost.onActivityResult(req, res, data) && !Recordings.onActivityResult(req, res, data)) super.onActivityResult(req, res, data);
+    }
     @Override protected void onResume() { super.onResume(); nativeResumed(); }
     @Override protected void onPause() { nativePaused(); super.onPause(); }
     @Override protected void onDestroy() {
@@ -117,11 +123,6 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     /** The live instance, for flows that need an Activity (pickers, system
      *  confirmation dialogs, runtime permission requests). May be null. */
     static Activity live() { return current; }
-
-    @Override protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        Recordings.onActivityResult(request, result, data);
-    }
 
     @Override public void onRequestPermissionsResult(int request, String[] perms, int[] results) {
         super.onRequestPermissionsResult(request, perms, results);
@@ -144,6 +145,8 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     // ── input ──
     @Override public boolean onTouchEvent(MotionEvent e) { return touch(e); }
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        // Gestures that start on an Android widget belong to its views.
+        if (WidgetHost.routeToViews(e)) return super.dispatchTouchEvent(e);
         if (touch(e)) return true;
         return super.dispatchTouchEvent(e);
     }

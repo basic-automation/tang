@@ -74,6 +74,7 @@ struct Preview {
     layout: Layout,
     /// Search pill motion: counters the pill replays a moment for.
     pill: tang_ui::PillMotion,
+    results_scroll: gpui::ScrollHandle,
     /// When each character of `query` was typed (drives the pop-in).
     typed_at: Vec<std::time::Instant>,
     /// Query as last rendered, and when it last changed (drives the noodle caret).
@@ -141,11 +142,13 @@ impl Preview {
             apps,
             search_cfg: config.search.clone(),
             usage: Usage::default(),
-            query: String::new(),
+            // PREVIEW_QUERY=s starts with text typed (e.g. to check a long result list).
+            query: std::env::var("PREVIEW_QUERY").unwrap_or_default(),
             themes: ThemeStore::new(dir),
             focus: cx.focus_handle(),
             status: "↑↓ columns · ←→ dock · pgup/pgdn rows · tab theme · esc blur · ^T mode · ^R reduce motion".into(),
             pill: tang_ui::PillMotion::default(),
+            results_scroll: gpui::ScrollHandle::new(),
             typed_at: Vec::new(),
             shown_query: String::new(),
             last_edit: None,
@@ -251,7 +254,7 @@ impl Preview {
         let t = self.themes.active();
         let Item::App(id) = item else { return div().w(px(cell_w)).into_any_element() };
         let Some(app) = self.apps.iter().find(|a| &a.id == id) else { return div().w(px(cell_w)).into_any_element() };
-        let fits = |s: &str| s.chars().count() as f32 * 7.0 + 8.0 <= cell_w;
+        let fits = |s: &str| s.chars().count() as f32 * 0.6 * 12. * tang_ui::font_scale() <= cell_w;
         let text = if label {
             match lay::grid_label(&app.label, cell_w, fits) {
                 Label::Full(s) | Label::FirstWord(s) => Some(s),
@@ -279,7 +282,7 @@ impl Preview {
                     .text_color(c(t.bg()))
                     .child(letter),
             )
-            .children(text.map(|s| div().px_1().rounded(px(6.)).bg(c(t.surface())).text_xs().text_color(c(t.text())).child(s)))
+            .children(text.map(|s| tang_ui::label_text(s, 12., t.text(), t.bg())))
             .into_any_element()
     }
 
@@ -291,12 +294,12 @@ impl Preview {
         let cell_w = lay::cell_width(vw, cols);
         let icon = lay::grid_icon(cell_w);
         let labels = cell_w >= 40.;
-        let cell_h = icon + if labels { 24. } else { 0. } + 8.;
+        let cell_h = icon + if labels { 20. * tang_ui::font_scale() + 4. } else { 0. } + 8.;
         let dock = &self.layout.dock;
         let slot_w = (vw - 24.) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
         let dock_h = dock.rows as f32 * (dock_icon + 8.) + 16. + 8.; // as the app: rows + 16 above + 8 below
-        let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
+        let rows = lay::home_rows(WORDMARK_H * tang_ui::font_scale().min(((vw - 48.) / 190.).max(1.)), avail - dock_h, cell_h);
         let cells: &[Cell] = &self.layout.workspaces[0].cells;
         let mut grid = div().flex().flex_col().px_3();
         for r in 0..rows {
@@ -327,7 +330,11 @@ impl Preview {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(div().h(px(WORDMARK_H)).flex().items_center().px_5().text_size(px(56.)).font_weight(gpui::FontWeight::BLACK).text_color(c(t.accent())).child("Tang"))
+            .child({
+                // As the app: the wordmark follows the font size, capped to fit the width.
+                let k = tang_ui::font_scale().min(((vw - 48.) / 190.).max(1.));
+                div().h(px(WORDMARK_H * k)).flex().items_center().px_5().text_size(px(56. * k)).font_weight(gpui::FontWeight::BLACK).text_color(c(t.accent())).child("Tang")
+            })
             .child(grid)
             .child(div().flex_1())
             .child(dock_el)
@@ -370,8 +377,11 @@ impl Preview {
                 (b..b + ch.len_utf8(), HighlightStyle { color: Some(c(t.highlight()).into()), ..Default::default() })
             })
             .collect::<Vec<_>>();
+        // PREVIEW_ROW_H=200 (test only): tall rows force the card to overflow and scroll.
+        let row_h: f32 = std::env::var("PREVIEW_ROW_H").ok().and_then(|v| v.parse().ok()).unwrap_or(56.);
         div()
-            .h(px(56.))
+            .flex_none()
+            .h(px(row_h))
             .px_4()
             .flex()
             .items_center()
@@ -390,6 +400,8 @@ impl Preview {
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.focus(&self.focus, cx);
+        // Rem sizing, as the app: 1 rem = 16 dp × font scale (PREVIEW_FONT_SCALE).
+        window.set_rem_size(tang_ui::rem_size());
         // Keep one timestamp per character: new characters get "now", deleted ones drop.
         let n = self.query.chars().count();
         self.typed_at.truncate(n);
@@ -433,14 +445,34 @@ impl Render for Preview {
                 // Status line + pill margins, as laid out below.
                 d.child(self.home(vw, vh - 40. - 80.))
             })
+            // As the app: the card hugs the pill; a long list scrolls inside it
+            // (rows are flex_none, so they never squeeze).
             .when(!self.query.is_empty(), |d| d.child(
                 div()
                     .flex_1()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .justify_end()
-                    .overflow_hidden()
-                    .children(hits.iter().take(self.search_cfg.max_results).rev().map(|h| self.row(h))),
+                    .child(
+                        tang_ui::card(&t)
+                            .min_h_0()
+                            .mx_3()
+                            .flex()
+                            .flex_col()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .id("result-rows")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .flex()
+                                    .flex_col()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.results_scroll)
+                                    .children(hits.iter().take(self.search_cfg.max_results).rev().map(|h| self.row(h))),
+                            ),
+                    ),
             ))
             // Layout slot for the pill (the pill itself is drawn on top, below).
             .child(div().flex_none().h(px(48. + tang_ui::pill::RESERVED_ABOVE + tang_ui::pill::RESERVED_BELOW)).mb(px(PILL_MB)))
@@ -471,6 +503,10 @@ fn main() {
             |_, cx| cx.new(Preview::new),
         )
         .unwrap();
+        // PREVIEW_FONT_SCALE=1.3 stands in for Android's system font size.
+        if let Some(fs) = std::env::var("PREVIEW_FONT_SCALE").ok().and_then(|v| v.parse::<f32>().ok()) {
+            tang_ui::set_font_scale(fs);
+        }
         // PREVIEW_REDUCE_MOTION=1 starts with reduce motion on (Ctrl+R toggles).
         if std::env::var_os("PREVIEW_REDUCE_MOTION").is_some() {
             cx.set_reduce_motion(true);

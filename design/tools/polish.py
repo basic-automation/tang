@@ -205,8 +205,8 @@ DOCS = {
                     ["Size: 48 (drawer), 32 (results), 24 (popup shortcuts)"], ["accent", "bg (letter)", "text (shadow)"], "Shipped · tang-ui::letter_tile"),
     "Tinted icon": ("App icon redrawn in the theme's colours, so a workspace theme can recolour every icon on it.",
                     ["Size: 48, 32"], ["surface", "accent", "text"], "Planned · Phase 5 (themed icons)"),
-    "Label chip": ("Small caps label under a pill, naming the kind of result (Calendar, Contact, Setting).",
-                   ["—"], ["dim", "text (1 dp border)"], "Shipped · tang-ui::tag"),
+    "App label": ("Name under an app on Home, in the dock and in the drawer. Plain text with no chip, as in the GrapheneOS launcher; a soft copy 1 dp below-right keeps it legible on any wallpaper. Size is in rems (P, 12), so it follows the system font size, and the label row grows with it. Full name → first word → none, never an ellipsis.",
+                  ["Font scale: 1×, 1.5×, 2× (Android Settings → Font size)"], ["text", "bg (shadow, 70 %)"], "Shipped · tang_ui::label_text (crates/ui/src/text.rs), used by crates/app tiles and the preview (PREVIEW_FONT_SCALE=2)"),
     "Result row": ("One search result: icon, name and a detail line. Pressed shows the long-press highlight; Offline marks an app that is not installed on this profile.",
                    ["State: Default, Pressed, Offline"], ["surface", "muted (pressed)", "dim", "accent"], "Shipped · app ui.rs (ROW_H 48, ICON 32)"),
     "Round button": ("Icon-only action in the long-press menu: app info, hide, uninstall, open in window.",
@@ -318,7 +318,9 @@ def components(pid):
                                      ("Mode=T9, State=Disabled", spill("T9", "Disabled"), W, 72), ("Mode=T9, State=Read-only", spill("T9", "Read-only"), W, 72)]))
     groups.append(("Letter tile", [(f"Size={s}", (lambda s=s: lambda b, f: K.tile(b, f, 4, 4, s, "S", t, t["accent"]))(), s + 8, s + 8) for s in (48, 32, 24)]))
     groups.append(("Tinted icon", [(f"Size={s}", (lambda s=s: lambda b, f: K.tinted_icon(b, f, t, s / 2 + 4, 4, s, "S"))(), s + 8, s + 8) for s in (48, 32)]))
-    groups.append(("Label chip", [("Default", lambda b, f: K.label_chip(b, f, t, 48, 4, "Calendar"), 96, 26)]))
+    groups.append(("App label", [(f"Font scale={fs_}×", (lambda fs_=fs_: lambda b, f: (b.rect(f, 0, 0, 96, 48, t["accent"], 12),
+                                                                                        K.label_chip(b, f, t, 48, 12, "Calendar", avail=96, scale=fs_)))(), 96, 48)
+                                   for fs_ in (1, 1.5, 2)]))
     groups.append(("Result row", [(f"State={st}", (lambda st=st: lambda b, f: K.results_v2(b, f, t, [("Signal", "app · 42 opens")], 0 if st == "Pressed" else None, 0, 56,
                                                                                          offline=(("Signal",) if st == "Offline" else ())))(), W, 60)
                                   for st in ("Default", "Pressed", "Offline")]))

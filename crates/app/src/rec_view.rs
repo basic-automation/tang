@@ -154,7 +154,7 @@ fn switch(t: &Theme, on: bool) -> gpui::Div {
 }
 
 fn caps(s: &str, t: &Theme) -> gpui::Div {
-    div().px(px(24.0)).h(px(24.0)).flex().items_center().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(s.to_uppercase())
+    div().px(px(24.0)).h(px(24.0)).flex().items_center().text_size(tang_ui::rem(DETAILS)).text_color(c(t.text_dim())).child(s.to_uppercase())
 }
 
 impl LauncherView {
@@ -502,8 +502,8 @@ impl LauncherView {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(H4)).text_color(c(t.text())).child(title))
-                        .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(sub)),
+                        .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(tang_ui::rem(H4)).text_color(c(t.text())).child(title))
+                        .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(tang_ui::rem(DETAILS)).text_color(c(t.text_dim())).child(sub)),
                 )
         };
         if self.rec.access.any() {
@@ -592,8 +592,8 @@ impl LauncherView {
                     .pt(px(6.0))
                     .flex()
                     .flex_col()
-                    .child(div().text_size(px(H2)).font_weight(gpui::FontWeight::BOLD).text_color(c(t.text())).child(title.to_string()))
-                    .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(sub)),
+                    .child(div().text_size(tang_ui::rem(H2)).font_weight(gpui::FontWeight::BOLD).text_color(c(t.text())).child(title.to_string()))
+                    .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(tang_ui::rem(DETAILS)).text_color(c(t.text_dim())).child(sub)),
             )
             .child(
                 div()
@@ -626,7 +626,7 @@ impl LauncherView {
 
     fn rec_menu_view(&self, t: &Theme, top: f32, cx: &mut Context<Self>) -> AnyElement {
         let item = |id: &'static str, label: &'static str| {
-            div().id(id).h(px(48.0)).px_4().flex().items_center().text_size(px(H4)).text_color(c(t.text())).active(|d| d.bg(muted(t))).child(label)
+            div().id(id).h(px(48.0)).px_4().flex().items_center().text_size(tang_ui::rem(H4)).text_color(c(t.text())).active(|d| d.bg(muted(t))).child(label)
         };
         div()
             .absolute()
@@ -697,8 +697,8 @@ impl LauncherView {
                         .pt(px(6.0))
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(H2)).font_weight(gpui::FontWeight::BOLD).child(format!("{} selected", idx.len())))
-                        .child(div().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(rc::fmt_size(rc::total_size(&self.rec.recs, &idx)))),
+                        .child(div().text_size(tang_ui::rem(H2)).font_weight(gpui::FontWeight::BOLD).child(format!("{} selected", idx.len())))
+                        .child(div().text_size(tang_ui::rem(DETAILS)).text_color(c(t.text_dim())).child(rc::fmt_size(rc::total_size(&self.rec.recs, &idx)))),
                 )
                 .into_any_element()
         } else {
@@ -715,7 +715,7 @@ impl LauncherView {
                 .mt(px(8.0))
                 .h(px(48.0))
                 .flex_none()
-                .text_size(px(P))
+                .text_size(tang_ui::rem(P))
                 .child(if empty && !editing {
                     "Search name, number or note…".to_string()
                 } else {
@@ -738,7 +738,7 @@ impl LauncherView {
                 .border_color(c(t.text()))
                 .bg(c(if on { t.text() } else { t.surface() }))
                 .text_color(c(if on { t.bg() } else { t.text() }))
-                .text_size(px(P))
+                .text_size(tang_ui::rem(P))
                 .flex()
                 .items_center()
                 .whitespace_nowrap()
@@ -774,8 +774,8 @@ impl LauncherView {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(div().flex_1().text_size(px(P)).child(format!("{} older than 90 days.", rc::count_label(n))))
-                    .child(div().text_size(px(P)).font_weight(gpui::FontWeight::BOLD).child("Review"))
+                    .child(div().flex_1().text_size(tang_ui::rem(P)).child(format!("{} older than 90 days.", rc::count_label(n))))
+                    .child(div().text_size(tang_ui::rem(P)).font_weight(gpui::FontWeight::BOLD).child("Review"))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.state.rec_reminded = now;
                         v.save_state(cx);
@@ -794,7 +794,7 @@ impl LauncherView {
                     .rounded(px(16.0))
                     .border(px(1.2))
                     .border_color(c(t.text()))
-                    .text_size(px(P))
+                    .text_size(tang_ui::rem(P))
                     .child(n)
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.rec.notice = None;
@@ -823,7 +823,7 @@ impl LauncherView {
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
-                    .child(div().text_size(px(P)).text_color(c(t.text_dim())).child(msg))
+                    .child(div().text_size(tang_ui::rem(P)).text_color(c(t.text_dim())).child(msg))
                     .children(retry.then(|| {
                         div()
                             .id("rec-retry")
@@ -833,7 +833,7 @@ impl LauncherView {
                             .bg(muted(t))
                             .flex()
                             .items_center()
-                            .text_size(px(P))
+                            .text_size(tang_ui::rem(P))
                             .child("Retry")
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 v.rec.error = None;
@@ -868,7 +868,7 @@ impl LauncherView {
                     .rounded(px(24.0))
                     .bg(fill)
                     .text_color(ink)
-                    .text_size(px(H4))
+                    .text_size(tang_ui::rem(H4))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .flex()
                     .items_center()
@@ -1037,7 +1037,7 @@ impl LauncherView {
             .h(px(16.0))
             .flex()
             .justify_between()
-            .text_size(px(DETAILS))
+            .text_size(tang_ui::rem(DETAILS))
             .text_color(c(t.text_dim()))
             .child(rc::fmt_duration(self.rec.pos.pos_ms))
             .child(rc::fmt_duration(dur));
@@ -1064,7 +1064,7 @@ impl LauncherView {
                 .border_color(c(t.text()))
                 .bg(c(if delete { t.danger() } else { t.bg() }))
                 .text_color(c(if delete { t.on_danger() } else { t.text() }))
-                .text_size(px(P))
+                .text_size(tang_ui::rem(P))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1110,7 +1110,7 @@ impl LauncherView {
                     .py(px(8.0))
                     .rounded(px(12.0))
                     .bg(if editing { muted(t) } else { ca(t.text(), 0x10) })
-                    .text_size(px(P))
+                    .text_size(tang_ui::rem(P))
                     .child(if editing && n == "▏" { "Type a note, Enter to save▏".to_string() } else { n })
             }))
     }
@@ -1158,8 +1158,8 @@ impl LauncherView {
                         .flex()
                         .flex_col()
                         .gap(px(8.0))
-                        .child(div().text_size(px(H4)).font_weight(gpui::FontWeight::SEMIBOLD).child(if granted { format!("{title} ✓") } else { title.to_string() }))
-                        .child(div().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(desc)),
+                        .child(div().text_size(tang_ui::rem(H4)).font_weight(gpui::FontWeight::SEMIBOLD).child(if granted { format!("{title} ✓") } else { title.to_string() }))
+                        .child(div().text_size(tang_ui::rem(DETAILS)).text_color(c(t.text_dim())).child(desc)),
                 )
         };
         let toggle_row = |id: &'static str, title: &'static str, desc: &'static str, on: bool| {
@@ -1177,8 +1177,8 @@ impl LauncherView {
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
-                        .child(div().text_size(px(H4)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                        .child(div().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(desc)),
+                        .child(div().text_size(tang_ui::rem(H4)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                        .child(div().text_size(tang_ui::rem(DETAILS)).text_color(c(t.text_dim())).child(desc)),
                 )
                 .child(switch(t, on))
         };
@@ -1213,13 +1213,13 @@ impl LauncherView {
                                 cx.notify();
                             })),
                     )
-                    .child(div().px(px(24.0)).text_size(px(H2)).font_weight(gpui::FontWeight::BOLD).child("Call recordings"))
+                    .child(div().px(px(24.0)).text_size(tang_ui::rem(H2)).font_weight(gpui::FontWeight::BOLD).child("Call recordings"))
                     .child(
                         div()
                             .px(px(24.0))
                             .pt(px(8.0))
                             .pb(px(24.0))
-                            .text_size(px(P))
+                            .text_size(tang_ui::rem(P))
                             .text_color(c(t.text_dim()))
                             .child(format!("The Phone app saves recordings to {}. Tang can show, play and tidy them up.", rc::FOLDER)),
                     )
@@ -1274,7 +1274,7 @@ impl LauncherView {
                             .p(px(16.0))
                             .rounded(px(16.0))
                             .bg(muted(t))
-                            .text_size(px(P))
+                            .text_size(tang_ui::rem(P))
                             .child("Recording laws differ by place. GrapheneOS leaves informing the other party to you."),
                     ),
             )
@@ -1288,7 +1288,7 @@ impl LauncherView {
                     .rounded(px(24.0))
                     .bg(c(t.accent()))
                     .text_color(c(t.bg()))
-                    .text_size(px(P))
+                    .text_size(tang_ui::rem(P))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .flex()
                     .items_center()
@@ -1324,7 +1324,7 @@ impl LauncherView {
                 .items_center()
                 .gap(px(8.0))
                 .child(div().size(px(12.0)).rounded(px(2.0)).bg(col))
-                .child(div().text_size(px(P)).child(format!("{n} · {}", rc::fmt_size(v))))
+                .child(div().text_size(tang_ui::rem(P)).child(format!("{n} · {}", rc::fmt_size(v))))
         }));
         let mut body = div()
             .id("rec-storage")
@@ -1360,8 +1360,8 @@ impl LauncherView {
                             .flex()
                             .flex_col()
                             .gap(px(8.0))
-                            .child(div().text_size(px(P)).font_weight(gpui::FontWeight::SEMIBOLD).child(set.label()))
-                            .child(div().text_size(px(DETAILS)).text_color(c(t.text_dim())).child(d)),
+                            .child(div().text_size(tang_ui::rem(P)).font_weight(gpui::FontWeight::SEMIBOLD).child(set.label()))
+                            .child(div().text_size(tang_ui::rem(DETAILS)).text_color(c(t.text_dim())).child(d)),
                     )
                     .children((!idx.is_empty()).then(|| {
                         div()
@@ -1370,7 +1370,7 @@ impl LauncherView {
                             .w(px(80.0))
                             .rounded(px(16.0))
                             .bg(muted(t))
-                            .text_size(px(P))
+                            .text_size(tang_ui::rem(P))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1393,7 +1393,7 @@ impl LauncherView {
                     .flex()
                     .items_center()
                     .gap(px(12.0))
-                    .child(div().flex_1().text_size(px(P)).font_weight(gpui::FontWeight::SEMIBOLD).child("Remind me to review old recordings"))
+                    .child(div().flex_1().text_size(tang_ui::rem(P)).font_weight(gpui::FontWeight::SEMIBOLD).child("Remind me to review old recordings"))
                     .child(switch(t, remind))
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.state.rec_remind = !v.state.rec_remind;
@@ -1405,7 +1405,7 @@ impl LauncherView {
                 div()
                     .px(px(24.0))
                     .pt(px(8.0))
-                    .text_size(px(DETAILS))
+                    .text_size(tang_ui::rem(DETAILS))
                     .text_color(c(t.text_dim()))
                     .child("Tang never deletes on its own: every cleanup ends in Android's trash confirmation (recoverable for 30 days). Reminders only appear while Tang is open."),
             );
@@ -1422,7 +1422,7 @@ impl LauncherView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(P))
+                    .text_size(tang_ui::rem(P))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Recording settings (Phone app) ↗")
                     .on_click(cx.listener(|_v, _, _w, _cx| {
