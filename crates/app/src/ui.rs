@@ -1119,6 +1119,9 @@ impl LauncherView {
         // time, quiet/work flags) are unchanged; stale ones are re-requested.
         let (by_id, raw) = (&self.by_id, &self.raw);
         self.icons.retain(|id, (stamp, _)| by_id.get(id).is_some_and(|&i| (raw[i].updated_ms, raw[i].flags) == *stamp));
+        // Icons dropped here (profile paused / resumed, app updated) must be
+        // asked for again by the drawer too, not just the home prefetch.
+        self.drawer_icons_requested = false;
         self.last_icon_query = None;
         // Usage is pruned only for real uninstalls, never for an app that is
         // just missing from this listing (locked profile, unmounted storage).
