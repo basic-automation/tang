@@ -250,6 +250,15 @@ struct PendingColumns {
     overflow: lay::Overflow,
 }
 
+/// Drawer profile tabs (shown only when there is a work profile or a private space).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum DrawerTab {
+    #[default]
+    Personal,
+    Work,
+    Private,
+}
+
 /// What a pan in widget edit mode is doing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum EditOp {
@@ -349,6 +358,7 @@ struct LauncherView {
     widget_edit: Option<WidgetEdit>,
     /// Open folder card.
     folder_open: Option<String>,
+    drawer_tab: DrawerTab,
     folder_scroll: ScrollHandle,
     /// Folder whose name is being edited (old name kept to revert an empty one).
     folder_rename: Option<(String, String)>,
@@ -567,6 +577,7 @@ impl LauncherView {
             pin_request: None,
             widget_edit: None,
             folder_open: None,
+            drawer_tab: DrawerTab::default(),
             folder_scroll: ScrollHandle::new(),
             folder_rename: None,
             folder_menu: None,
@@ -1958,7 +1969,6 @@ impl LauncherView {
             .flex_col()
             .child(bg_press)
             .when(wm_rows > 0, |d| d.child(self.wordmark_widget(&t, wm_h, cx)))
-
             // Slots for Android widgets: their real Views are laid over these.
             .children(wrects.iter().filter(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.at.is_none())).map(|(id, r)| {
                 let on = self.widget_menu.is_some() && self.widget_target == Some(*id);
@@ -2044,7 +2054,16 @@ impl LauncherView {
     /// At a Glance: plain text on the wallpaper under the wordmark, left at
     /// 24 dp; headline (+ inline weather) and one quiet line, each one line
     /// with ellipsis. Only a 1 dp `bg` copy behind the text for legibility.
-    fn glance_view(&self, t: &launcher_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// The glance in a `w` × `h` px slot (a placed tang:glance widget): the
+    /// cell size picks the variant (launcher_core::glance::fit).
+    #[allow(dead_code)] // called by Phase 5 tang:glance widget slots
+    fn glance_view(&self, t: &launcher_theme::Theme, w: f32, h: f32, cx: &mut Context<Self>) -> AnyElement {
+        let cols = (w / self.geo.cell_w.max(1.0)).round().max(1.0) as u32;
+        let rows = (h / self.geo.cell_h.max(1.0)).round().max(1.0) as u32;
+        self.glance_view_cells(t, w, h, cols, rows, cx)
+    }
+
+    fn glance_view_cells(&self, t: &launcher_theme::Theme, slot_w: f32, slot_h: f32, cols: u32, rows: u32, cx: &mut Context<Self>) -> AnyElement {
         use launcher_core::glance::{Glyph as G, Tap};
         let entity = cx.entity().downgrade();
         let press = canvas(
@@ -2103,8 +2122,8 @@ impl LauncherView {
                 .child(div().absolute().top(px(1.0)).left(px(1.0)).text_color(shadow).child(text.clone()))
                 .child(div().relative().text_color(c(t.text())).child(text))
         };
-        let Some(g) = self.glance.clone() else {
-            return div().h(px(glance_height())).mt(px(GLANCE_GAP)).flex_none().into_any_element();
+        let Some(g) = self.glance.as_ref().map(|g| launcher_core::glance::fit(g, cols, rows)) else {
+            return div().w(px(slot_w)).h(px(slot_h)).flex_none().into_any_element();
         };
         let mut line1 = div().flex().items_center().gap_2().min_w_0();
         let h = g.headline.clone();
@@ -2137,10 +2156,10 @@ impl LauncherView {
         div()
             .relative()
             .flex_none()
-            .mt(px(GLANCE_GAP))
-            .mx(px(14.0))
+            .w(px(slot_w))
             .px(px(10.0))
-            .h(px(glance_height()))
+            .h(px(slot_h))
+            .overflow_hidden()
             .flex()
             .flex_col()
             .justify_center()
@@ -3166,6 +3185,10 @@ impl LauncherView {
         let x = (f32::from(at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
         let y = f32::from(at.y) + 24.0;
         let target = self.widget_target;
+        let prov = target.and_then(|id| self.layout.widgets.iter().find(|w| w.id == id)).map(|w| w.provider.clone()).unwrap_or_default();
+        let tang = lay::TANG_WIDGETS.iter().find(|x| x.0 == prov).copied();
+        let is_wordmark = target.is_none() || prov == lay::TANG_WORDMARK;
+        let is_glance = prov == lay::TANG_GLANCE;
         let (cur, range, title) = match target {
             None => (self.layout.home.wordmark_rows, *lay::WORDMARK_ROWS.start()..=*lay::WORDMARK_ROWS.end(), "TANG WORDMARK".to_string()),
             Some(id) => {
@@ -3173,8 +3196,8 @@ impl LauncherView {
                 (
                     w.map_or(1, |w| w.rows),
                     // Never smaller than the provider's minimum height.
-                    w.map_or(1, |w| w.min_rows.clamp(*lay::WIDGET_ROWS.start(), *lay::WIDGET_ROWS.end()))..=*lay::WIDGET_ROWS.end(),
-                "WIDGET".to_string(),
+                    w.map_or(1, |w| w.min_rows.clamp(*lay::WIDGET_ROWS.start(), *lay::WIDGET_ROWS.end()))..=tang.map_or(*lay::WIDGET_ROWS.end(), |x| x.5),
+                tang.map_or("WIDGET".to_string(), |x| x.1.to_uppercase()),
                 )
             }
         };
@@ -3226,7 +3249,22 @@ impl LauncherView {
                             }).collect::<Vec<_>>(),
                         )),
                 )
-                .when(target.is_none(), |d| d.child(
+                .when(is_glance, |d| d
+                    .child(div().id("gl-settings").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
+                        .child("Glance settings")
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            v.widget_menu = None;
+                            v.settings_open = true;
+                            cx.notify();
+                        })))
+                    .child(div().id("gl-weather").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
+                        .child("Weather…")
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            v.widget_menu = None;
+                            v.open_weather_sheet();
+                            cx.notify();
+                        }))))
+                .when(is_wordmark, |d| d.child(
                     div().id("wm-edit").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
                         .child("Edit text")
                         .on_click(cx.listener(|v, _, _w, cx| {
@@ -4531,7 +4569,105 @@ impl LauncherView {
 
     fn drawer_entries(&self) -> Vec<usize> {
         let cfg = &self.config.search;
-        drw::entries(&self.apps, &self.query, cfg.t9, |a| cfg.is_hidden(&a.id) || a.locked_away())
+        // Tabs split the list by profile once there's more than one (filtering
+        // searches every profile, like Pixel).
+        let tabs = self.drawer_tabs().len() > 1 && self.query.is_empty();
+        let tab = self.drawer_tab;
+        drw::entries(&self.apps, &self.query, cfg.t9, |a| {
+            cfg.is_hidden(&a.id)
+                || a.locked_away()
+                || (tabs
+                    && match tab {
+                        DrawerTab::Personal => a.work || a.private,
+                        DrawerTab::Work => !a.work,
+                        DrawerTab::Private => !a.private,
+                    })
+        })
+    }
+
+    /// Which profile tabs exist: Personal always, Work with a work profile,
+    /// Private with a private space (locked or not).
+    fn drawer_tabs(&self) -> Vec<DrawerTab> {
+        let mut v = vec![DrawerTab::Personal];
+        if self.raw.iter().any(|r| r.flags & launcher_android_bridge::raw::FLAG_WORK != 0) {
+            v.push(DrawerTab::Work);
+        }
+        if self.profile_facts.private.is_some() || self.raw.iter().any(|r| r.flags & launcher_android_bridge::raw::FLAG_PRIVATE != 0) {
+            v.push(DrawerTab::Private);
+        }
+        v
+    }
+
+    /// Tab bar + the selected tab's profile control (Pause work apps / Lock).
+    fn drawer_tabs_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tabs = self.drawer_tabs();
+        if tabs.len() < 2 || !self.query.is_empty() {
+            return None;
+        }
+        let t = self.themes.active();
+        let work_serial = self.raw.iter().find(|r| r.flags & launcher_android_bridge::raw::FLAG_WORK != 0).map(|r| r.serial);
+        let work_paused = self.raw.iter().any(|r| r.flags & launcher_android_bridge::raw::FLAG_WORK != 0 && r.flags & launcher_android_bridge::raw::FLAG_QUIET != 0);
+        let private_locked = self.profile_facts.private.unwrap_or(false);
+        let bar = div().flex().mx_4().rounded(px(16.0)).border_2().border_color(c(t.text())).overflow_hidden().children(tabs.iter().map(|&tab| {
+            let on = tab == self.drawer_tab;
+            let label = match tab {
+                DrawerTab::Personal => "Personal",
+                DrawerTab::Work => "Work",
+                DrawerTab::Private => "Private",
+            };
+            div()
+                .id(("drawer-tab", tab as usize))
+                .flex_1()
+                .h(px(36.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(tang_ui::rem(12.0))
+                .when(on, |d| d.bg(c(t.accent())))
+                .text_color(c(if on { t.bg() } else { t.text() }))
+                .child(label)
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    v.drawer_tab = tab;
+                    v.drawer_scroll.set_offset(gpui::Point::default());
+                    v.drawer_icons_requested = false;
+                    cx.notify();
+                }))
+                .into_any_element()
+        }));
+        let control: Option<AnyElement> = match self.drawer_tab {
+            DrawerTab::Work => work_serial.map(|serial| {
+                let label = if work_paused { "Turn on work apps" } else { "Pause work apps" };
+                div().id("work-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(16.0))
+                    .bg(c(popup::muted(t))).text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child(label)
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        let ok = if work_paused { actions::unpause_profile(serial) } else { actions::pause_profile(serial) };
+                        if !ok {
+                            actions::toast("Couldn't change work apps (Tang must be the default home)");
+                        }
+                        // The profile-state change relists on its own (Phase 3 hash check); ask now too.
+                        v.apps_dirty = true;
+                        v.relist(cx);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }),
+            DrawerTab::Private => Some(
+                div().id("private-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(16.0))
+                    .bg(c(popup::muted(t))).text_size(tang_ui::rem(12.0)).text_color(c(t.text()))
+                    .child(if private_locked { "Unlock private space" } else { "Lock private space" })
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        if !actions::set_private_locked(!private_locked) {
+                            actions::toast("Couldn't change private space");
+                        }
+                        v.apps_dirty = true;
+                        v.relist(cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            ),
+            DrawerTab::Personal => None,
+        };
+        Some(div().flex().flex_col().flex_none().mb_2().child(bar).children(control).into_any_element())
     }
 
     /// One pan step on the sheet (opening from home or closing from the top).
@@ -4731,6 +4867,7 @@ impl LauncherView {
             // Slot for the shared search pill, which is drawn above the drawer
             // (render, "search") and rides this slot once the sheet catches it.
             .child(div().id("drawer-pill-slot").flex_none().mt(px(SEARCH_MT)).mb_2().h(px(SEARCH_H)))
+            .children(self.drawer_tabs_view(cx))
             .child(
                 div()
                     .relative()
@@ -6246,12 +6383,7 @@ impl LauncherView {
 /// layer in the text colour over three hard 3 px steps (surface, accent,
 /// deep accent), all from the wallpaper theme.
 /// Space between the wordmark widget's box and the glance (Design, Phase 6).
-const GLANCE_GAP: f32 = 24.0;
 
-/// Glance block height: H2 headline + 6 + P line, following the font scale.
-fn glance_height() -> f32 {
-    (24.0 * 1.25 + 6.0 + 12.0 * 1.5) * tang_ui::font_scale()
-}
 
 pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
     // 80 at two rows; scales with the widget and shrinks so the text fits

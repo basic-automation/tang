@@ -90,7 +90,7 @@ impl LauncherView {
                 let content: AnyElement = match w.provider.as_str() {
                     lay::TANG_WORDMARK => wordmark(&t, r[3], &self.wordmark_label(), r[2] + 24.0),
                     lay::TANG_WORKSPACES => self.workspace_chips(cx),
-                    lay::TANG_GLANCE => self.glance_view(&t, cx),
+                    lay::TANG_GLANCE => self.glance_view(&t, r[2], r[3], cx),
                     _ => div().into_any_element(),
                 };
                 let on = (self.widget_menu.is_some() && self.widget_target == Some(id)) || self.widget_edit.as_ref().is_some_and(|e| e.id == id);

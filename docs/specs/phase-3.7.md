@@ -854,3 +854,87 @@ All sizes obey the size rule (12, 18, 36, 48).
 - **Popup anchoring:** the pressed-row band and the menu's anchor use the new row height (`first_row_y`, `menu.y` centre).
 - **Touch target:** rows sit edge to edge, so the target is the row height, 40 dp at 1×. The user accepted this below Android's 48 dp guideline for result rows; it reaches 48+ dp from font scale 1.2.
 - **Design:** Components → Results; search screens on "Search & popup" (`build.py` `ROWH = 40`, `RICON = 24`, `result_row`, `results_v2`).
+
+## 7 · Results motion (user decision, 2026-11-24)
+
+### N. Results: card rise / sink, row pop-in, re-rank slide, best-hit settle
+
+**Component:** new `tang_ui::results_motion` module: plain state + functions over `std::time::Instant`, using only gpui's `sampled_easing` / `SpringConfig` (no elements or windows), used by `crates/app/src/ui.rs` results card, `row`, `setting_row`. Ready to implement. Design: Components → Results (Motion section); storyboard on "Search & popup" → "Results motion" (`build.py` `rm_rise`, `rm_popin`, `rm_rerank`, `rm_settle`). Every moment reuses an existing spring so the screen moves with one personality.
+
+**State the app keeps** (`ResultsMotion`), updated once per render from the current hit list (best hit last, as drawn):
+- `rows: HashMap<RowKey, RowState>` where `RowKey` = app id or setting id (stable across queries) and `RowState { first_seen: Instant, index: usize, slide: Option<(f32 /*dy dp*/, Instant)>, settle: Option<Instant> }`.
+- `card_target: bool`, `card_since: Instant`, `card_from: f32` (the card's drawn value when the target last changed), `last_edit: Instant`, `prev_best: Option<RowKey>`.
+- `fn update(&mut self, keys: &[RowKey], row_h: f32, now: Instant, scale: f32)` computes everything below. `scale` is Android's animator duration scale (`actions::animator_scale()`, the app's `anim_scale`); `scale == 0` (or `App::reduce_motion`) means reduce motion. Every progress `k` below is `elapsed / (dur × scale)`; `fn row(&self, key) -> RowMotion { rise: f32 /*dp*/, opacity: f32, dy: f32 /*dp*/, settle_at: Option<Instant> }` and `fn card(&self) -> (offset_dp: f32, opacity: f32)` are read while drawing.
+
+**1. Card rise / sink**
+- Shown when the list goes empty → non-empty: card target 1; hidden when it goes non-empty → empty (query cleared, no match) or right after a launch: target 0.
+- Curve: the pill's focus spring `(400, 28, 1)` (`tang_ui::pill::motion::FOCUS_SPRING`) as a timed curve, `(dur, ease) = sampled_easing(spring(FOCUS_SPRING), 0.001)`, the same way `tang_ui::icon` times its appear (not `launcher_core::motion::Spring`, whose stiffness and damping are fixed). `v = card_from + (target − card_from) × ease(k)` with `k = (now − card_since) / (dur × scale)`, target 1 shown / 0 hidden; on a target change set `card_from` = the current `v` and `card_since = now`. Offset = `8 dp × (1 − v)` downward (it rises out from behind the pill), opacity = `v` clamped 0…1. The card is drawn **under** the pill (z-order), so it appears to come from behind it.
+- While sinking, keep drawing the last non-empty rows until opacity < 0.01, then drop them.
+- After a launch, start the sink 120 ms after `launch_at` (once the icon's launch press has landed).
+
+**2. Row pop-in** (only rows not present in the previous list)
+- `first_seen` = now when a key first appears; stagger by its position counted from the best hit: `tang_ui::stagger(first_seen, i.min(STAGGER_CAP))` with `icon::motion::STAGGER_MS` = 24 ms and a new `STAGGER_CAP = 8`, where `i = 0` is the best hit (bottom row).
+- Progress `k = (now − appear_at) / (dur × scale)`, where `(dur, ease) = sampled_easing(spring(icon::motion::HOLD_SPRING), 0.001)`: `(600, 22, 1)`, exactly as `tang_ui::icon` appear. `rise = 6 dp × (1 − ease(k))` downward offset, `opacity = clamp(ease(k))`. k ≤ 0 → invisible; k ≥ 1 → at rest.
+- Rows that stay from one query to the next keep their `first_seen` and never replay. A key that leaves and comes back later replays (it is new again).
+- When the card itself is rising (step 1), rows still pop in on top of it (both springs run together).
+
+**3. Re-rank slide** (rows present before and after, at a different index)
+- `dy = (old_index − new_index) × row_h` in dp (positive = it was lower). Start `slide = (dy, now)`; draw the row at `offset = dy × (1 − ease(k))` with a new `SLIDE_SPRING = (500, 28, 1)` via `sampled_easing(spring(SLIDE_SPRING), 0.001)` (ζ ≈ 0.63, ~250 ms, a little overshoot).
+- **Skip** (jump straight to the new place, no slide) when `now − last_edit < 100 ms` (fast typing: never lag behind the keys) or `|old − new| > 6` rows (a far move would sweep through the list; it just appears).
+- A slide already running when a new update arrives restarts from the row's **current drawn** offset (no snap).
+- Rows that leave the list are removed at once (no exit animation); the rows that stay slide into the gap.
+- Rows clip to the card's inner rounded rect (item E), so sliding rows never paint outside the card.
+
+**4. Best-hit settle**
+- When the bottom row's key differs from `prev_best` (and the list was not empty before), set its `settle = now`: pass it as the row icon's `settle_at` (`tang_ui::IconMotion`), a 2 dp bounce on `(500, 18, 1)` (`icon::motion::SETTLE_SPRING`). No settle on the very first list (the card rise already says "here").
+
+**5. Press, long-press, launch**
+- The row icon is an App icon sticker (`tang_ui::animated_icon_ex`, as home tiles): `pressed` while a finger is down on the row, `lifted` while its context menu is open, `launch_at` on launch. The row's pressed band (item M) stays.
+
+**6. No match**
+- The list empties → card sinks (step 1) and the pill plays its head shake (already shipped).
+
+**Reduce motion** (`scale == 0` passed to `update`, or `App::reduce_motion`): no card offset or fade (shown/hidden at once), no pop-in, no slide, no settle; icon moments as `animated_icon_ex` already handles. Animator scale > 0 stretches every duration by that factor (as the popup), via the `dur × scale` above.
+
+**Frames:** while any row or the card is mid-motion, request the next frame (as `icons_moving`); idle lists draw no extra frames.
+
+**Tests (`tang_ui` unit tests):** `update` with scripted key lists and fake instants — pop-in delays per index; stay → no replay; swap → slide dy; fast typing (< 100 ms) → no slide; > 6 rows → no slide; best-hit change → settle; empty ↔ non-empty → card target (and a sink mid-rise starts from the current value); `scale = 0` → all at rest; `scale = 2` → twice as long.
+
+## O. Round button motion (sticker, ripple, glyph moments)
+
+Design: Components → Round button (Default / Pressed / Focused / Disabled, 2 dp shadow) and Search & popup → "Round button motion" storyboard.
+
+**Where:** move the round button out of `crates/app/src/popup.rs` into `tang_ui::round_button` together with the context menu (item A). Glyph paths stay on the 24-unit grid and keep their current geometry at rest.
+
+**Sticker.** 36 dp circle (`BUTTON`) over a static hard shadow in `Theme::text()`, offset (2, 2). Room for the shadow: pad right and bottom by 2 dp, as `animated_icon_ex` does.
+
+**Press (held).** Spring on HOLD_SPRING (600, 22, 1), keyed by the button's element id: the body moves +2 dp onto its shadow, fill `muted` → `accent`, glyph `text` → `bg`. Release springs back (the overshoot is the spring's).
+
+**Ripple (one-shot on release, ~360 ms).** The outline is a closed path of 72 segments:
+
+    r(θ) = R · (1 + a · env(t) · sin(n·θ + φ(t)))
+    n = 6, a = 0.06, φ(t) = 2π · 3 · t   (t in s)
+    env(t) = exp(−t / 0.110) · max(0, 1 − t / 0.360)
+
+Draw the shadow with the same path, offset (2, 2). At t ≥ 360 ms draw the plain circle again (env is 0 there anyway). Timed from a caller-kept `released_at: Instant`, not a counter (GPUI forgets element state when the menu closes). Request animation frames while it runs.
+
+**Glyph moment (one-shot, 240 ms, starts with the ripple).** Progress p = HOLD_SPRING `sampled_easing` over 240 ms; the offset is `bump(p) = sin(π·p)` (out and back once). In grid units:
+
+| Glyph | Moment |
+|---|---|
+| Info | dot moves up 3·bump |
+| Hide | eye opening scales vertically to 1 − 0.9·bump; pupil hidden while opening < 0.5; the slash redraws from its start, drawn length = p × full length (complete at rest) |
+| Uninstall | lid (line + handle) rotates −18°·bump about (4, 6) |
+| Open | arrow (head + shaft) translates (+2, −2)·bump; box stays |
+| Pause | left bar +2·bump, right bar −2·bump (vertical) |
+| Widgets | each square scales toward the glyph centre by 1 − 0.4·bump |
+
+**Menu open pop-in.** Footer buttons appear left to right, `stagger(open_at + 120 ms, i)` (24 ms apart, cap 8): rise 6 dp and fade in on HOLD_SPRING, as `animated_icon` appear.
+
+**Focus.** 2 dp accent ring at radius 22 fades in on FOCUS/LIFT spring (400, 28, 1).
+
+**Disabled tap.** `head_shake` at half travel (as the icon's drop-refused shake); no ripple, no glyph moment.
+
+**Reduce motion.** State changes only: no ripple, glyph moment, pop-in or shake; press still swaps colours and offset without a spring.
+
+**Tests (tang_ui):** `env(0) == 1`, `env(0.36) == 0`; wave radius stays within R·(1 ± 0.06); ripple and glyph `moving` flag false after their durations and under reduce motion.

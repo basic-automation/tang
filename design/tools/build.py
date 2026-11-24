@@ -692,6 +692,149 @@ def results_card(b, f, t, items, x, bottom, w, max_h, pressed=None):
     return ry
 
 
+# ---------------- Results motion storyboard ----------------
+RM_ITEMS = [dict(kind="setting", name="Screen saver", match=1), dict(kind="app", name="Spotify", match=1),
+            dict(kind="setting", name="Sound", match=1), dict(kind="app", name="Settings", match=1),
+            dict(kind="app", name="Signal", match=1, reason="app · 42 opens")]
+
+
+def rm_frame(b, name, x, y, tag):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.25)
+    return t, f
+
+
+def rm_arrow(b, f, t, x0, y0, x1, y1):
+    b.path(f, [(x0, y0), (x1, y1)], t["accent"], 2.5)
+    import math as _m
+    a_ = _m.atan2(y1 - y0, x1 - x0)
+    for s_ in (-0.5, 0.5):
+        b.path(f, [(x1, y1), (x1 - 9 * _m.cos(a_ + s_), y1 - 9 * _m.sin(a_ + s_))], t["accent"], 2.5)
+
+
+def rm_rise(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "rise")
+    bottom = SEARCH_Y4 - 12
+    b.rect(f, 12, bottom - (3 * ROWH + 8) + 8, W - 24, 3 * ROWH + 8, "none", 20, stroke=t["accent"], sw=1.5, opacity=0.6)  # start: 8 dp lower, transparent
+    results_card(b, f, t, RM_ITEMS[-3:], 12, bottom, W - 24, 3 * ROWH + 8)
+    rm_arrow(b, f, t, W - 40, bottom - 40, W - 40, bottom - 3 * ROWH - 16)
+    d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="s")
+    note(b, f, t, 16, 180, W - 32, "First results: the card rises 8 dp out from behind the pill and fades in, on the pill's focus spring (400/28/1). It sinks back the same way when the list empties.", 3)
+    theme_tag(b, f, t, f"{name} · results motion · card rises")
+
+
+def rm_popin(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "pop")
+    bottom = SEARCH_Y4 - 12
+    ry = results_card(b, f, t, RM_ITEMS[-4:], 12, bottom, W - 24, 4 * ROWH + 8)
+    # rows above the best hit are still arriving: veil them, nudged down
+    for i, op in ((0, 0.85), (1, 0.55), (2, 0.2)):
+        b.rect(f, 14, ry + 2 + i * ROWH, W - 28, ROWH, t["surface"], 0, opacity=op)
+    for i, dy in ((0, 6), (1, 4), (2, 1)):
+        rm_arrow(b, f, t, W - 44, ry + 12 + i * ROWH + 14 + dy, W - 44, ry + 12 + i * ROWH + dy)
+    d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="s")
+    note(b, f, t, 16, 180, W - 32, "New rows pop in: each rises 6 dp and fades in on the key spring (600/22/1). The best hit lands first, then each row above it 24 ms later (cap 8). Rows that stay never replay.", 3)
+    theme_tag(b, f, t, f"{name} · results motion · rows pop in")
+
+
+def rm_rerank(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "rerank")
+    bottom = SEARCH_Y4 - 12
+    items = RM_ITEMS[-4:]
+    new = [items[0], items[2], items[1], items[3]]     # "si": Sound and Spotify swap
+    ry = results_card(b, f, t, new, 12, bottom, W - 24, 4 * ROWH + 8)
+    # ghosts at the old places, arrows to the new ones
+    for old_i, new_i in ((1, 2), (2, 1)):
+        b.rect(f, 18, ry + 4 + old_i * ROWH, W - 36, ROWH - 6, "none", 12, stroke=t["accent"], sw=1.5, opacity=0.7)
+        rm_arrow(b, f, t, W - 60 - old_i * 8, ry + ROWH / 2 + old_i * ROWH, W - 60 - old_i * 8, ry + ROWH / 2 + new_i * ROWH + (6 if new_i < old_i else -6))
+    d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="si")
+    note(b, f, t, 16, 180, W - 32, "Re-ranking: rows that stay slide from their old place to the new one (spring 500/28/1) instead of jumping. Skipped when keys come < 100 ms apart or a row moves > 6 rows: then they just appear in place.", 3)
+    theme_tag(b, f, t, f"{name} · results motion · re-rank slide")
+
+
+def rm_settle(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "settle")
+    bottom = SEARCH_Y4 - 12
+    ry = results_card(b, f, t, RM_ITEMS[-3:], 12, bottom, W - 24, 3 * ROWH + 8)
+    by = ry + 2 + 2 * ROWH
+    b.rect(f, 14 + 8, by + 4, ROWH - 10, ROWH - 8, "none", 16, stroke=t["accent"], sw=2)       # the best hit's icon settles
+    rm_arrow(b, f, t, W / 2, ry - 40, W / 2, ry - 8)
+    b.text(f, "launch → card sinks into the pill", 24, ry - 64, BODY, 12, t["text"], w=W - 48, align="center")
+    d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="sig")
+    note(b, f, t, 16, 180, W - 32, "New best hit: its icon settles with a 2 dp bounce (500/18/1). Launch: the icon's launch press, then the card sinks back behind the pill (reverse of the rise). No match: the card sinks; the pill shakes its head.", 3)
+    theme_tag(b, f, t, f"{name} · results motion · settle & sink")
+
+
+
+# ---- Round button motion (spec item O) ----
+import math as _rb_m
+def rb_env(ms):
+    t = ms / 1000.0
+    return _rb_m.exp(-t / 0.11) * max(0.0, 1 - t / 0.36)
+
+def rb_wave(cx, cy, R, ms, n=6, a=0.06, seg=72):
+    e = rb_env(ms); ph = 2 * _rb_m.pi * 3 * ms / 1000.0
+    return [(cx + R * (1 + a * e * _rb_m.sin(n * th + ph)) * _rb_m.cos(th), cy + R * (1 + a * e * _rb_m.sin(n * th + ph)) * _rb_m.sin(th))
+            for th in (2 * _rb_m.pi * i / seg for i in range(seg))]
+
+def rb_ripple(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "ripple")
+    b.text(f, "Release: the edge ripples", 24, 80, SUBF, 18, t["text"])
+    note(b, f, t, 24, 112, W - 48, "r(θ) = R(1 + 0.06·env·sin(6θ + φ)); φ = 3 turns/s; env = e^(−t/110ms)(1 − t/360ms). Drawn at 2× (R 36). The 2 dp shadow follows the same outline.", 3)
+    for k, ms in enumerate((0, 30, 60, 120, 200, 360)):
+        cx = 24 + 64 + (k % 2) * 180; cy = 260 + (k // 2) * 190
+        s = 4 if ms == 0 else 0      # t = 0 is still pressed onto the shadow
+        b.path(f, rb_wave(cx + 4, cy + 4, 36, ms), None, 0, fill=t["text"], closed=True)
+        b.path(f, rb_wave(cx + s, cy + s, 36, ms), t["text"] if False else None, 0, fill=t["accent"] if ms == 0 else t["muted"], closed=True)
+        ICONS["trash"](b, f, cx + s - 12, cy + s - 12, t["bg"] if ms == 0 else t["text"])
+        b.text(f, f"{ms} ms" + (" · released" if ms == 0 else (" · circle" if ms == 360 else "")), cx + 52, cy - 8, BODY, 12, t["text"])
+    theme_tag(b, f, t, f"{name} · round button · ripple")
+
+def rb_glyphs(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "glyphs")
+    b.text(f, "Glyph moments (240 ms, with the ripple)", 24, 80, SUBF, 18, t["text"])
+    c = t["text"]
+    def btn(cx, cy):
+        b.ell(f, cx + 2, cy + 2, 16, t["text"]); b.ell(f, cx, cy, 16, t["muted"])
+    rows = []
+    def info(x0, y0, k):   # dot hops 3 units at mid
+        hop = [0, 3, 0][k]
+        b.ell(f, x0 + 12, y0 + 12, 10, "none", stroke=c); b.path(f, [(x0 + 12, y0 + 11), (x0 + 12, y0 + 17)], c, 2.2); b.ell(f, x0 + 12, y0 + 7.5 - hop, 1.4, c)
+    def hide(x0, y0, k):   # eye blinks shut while slash draws in
+        o = [1.0, 0.1, 1.0][k]; L = [0.0, 0.5, 1.0][k]
+        pts = [(2, 12), (7, 12 - 5 * o), (12, 12 - 6.5 * o), (17, 12 - 5 * o), (22, 12), (17, 12 + 5 * o), (12, 12 + 6.5 * o), (7, 12 + 5 * o)]
+        b.path(f, [(x0 + px, y0 + py) for px, py in pts], c, 2, closed=True)
+        if o > 0.5: b.ell(f, x0 + 12, y0 + 12, 3.5, "none", stroke=c)
+        if L > 0: b.path(f, [(x0 + 4, y0 + 20), (x0 + 4 + 16 * L, y0 + 20 - 16 * L)], c, 2.2)
+    def trash(x0, y0, k):  # lid tips 18° about its left end, then drops
+        a = _rb_m.radians([0, -18, 0][k]); ox, oy = 4, 7
+        rot = lambda px, py: (x0 + ox + (px - ox) * _rb_m.cos(a) - (py - oy) * _rb_m.sin(a), y0 + oy + (px - ox) * _rb_m.sin(a) + (py - oy) * _rb_m.cos(a))
+        b.path(f, [rot(4, 7), rot(20, 7)], c, 2); b.path(f, [rot(9, 7), rot(10, 3), rot(14, 3), rot(15, 7)], c, 2)
+        b.path(f, [(x0 + 6, y0 + 7), (x0 + 7, y0 + 21), (x0 + 17, y0 + 21), (x0 + 18, y0 + 7)], c, 2)
+    def open_(x0, y0, k):  # arrow nudges out 2 units
+        d = [0, 2, 0][k]
+        b.path(f, [(x0 + 13 + d, y0 + 4 - d), (x0 + 20 + d, y0 + 4 - d), (x0 + 20 + d, y0 + 11 - d)], c, 2); b.path(f, [(x0 + 20 + d, y0 + 4 - d), (x0 + 11 + d, y0 + 13 - d)], c, 2)
+        b.path(f, [(x0 + 17, y0 + 15), (x0 + 17, y0 + 20), (x0 + 4, y0 + 20), (x0 + 4, y0 + 7), (x0 + 9, y0 + 7)], c, 2)
+    def pause(x0, y0, k):  # bars nod 2 units, alternating
+        d = [0, 2, 0][k]
+        b.ell(f, x0 + 12, y0 + 12, 10, "none", stroke=c)
+        b.path(f, [(x0 + 10, y0 + 9 + d), (x0 + 10, y0 + 15 + d)], c, 2); b.path(f, [(x0 + 14, y0 + 9 - d), (x0 + 14, y0 + 15 - d)], c, 2)
+    def widgets(x0, y0, k):  # squares pop from the centre
+        sc = [1.0, 0.0, 1.0][k] if False else [1.0, 0.6, 1.0][k]
+        for qx, qy in ((7.5, 7.5), (16.5, 7.5), (7.5, 16.5), (16.5, 16.5)):
+            cxq = 12 + (qx - 12) * sc; cyq = 12 + (qy - 12) * sc; h = 3.5 * sc
+            b.rect(f, x0 + cxq - h, y0 + cyq - h, 2 * h, 2 * h, "none", 1.5, stroke=c, sw=2)
+    for r, (nm, fn, says) in enumerate((("info", info, "dot hops 3"), ("hide", hide, "blink + slash"), ("uninstall", trash, "lid tips 18°"),
+                                        ("open", open_, "arrow out 2"), ("pause", pause, "bars nod 2"), ("widgets", widgets, "pop from centre"))):
+        yy = 150 + r * 96
+        b.text(f, nm, 24, yy - 6, BODY, 12, t["text"]); b.text(f, says, 24, yy + 10, BODY, 10, t["dim"])
+        for k, ms in enumerate((0, 120, 240)):
+            cx = 190 + k * 76
+            btn(cx, yy); fn(cx - 12, yy - 12, k)
+            if r == 0: b.text(f, f"{ms} ms", cx - 20, 112, BODY, 10, t["text"])
+    note(b, f, t, 24, H - 140, W - 48, "Each moment eases on HOLD (600/22/1), out and back once; glyph points on the 24-unit grid. Reduce motion: none.", 2)
+    theme_tag(b, f, t, f"{name} · round button · glyphs")
+
 def search_v2(b, f, t, q, y=None):
     y = y if y is not None else H - 92
     d = pill_focus(b, f, t, y)       # typing = keyboard up = focused
@@ -1912,6 +2055,37 @@ def pages_edit(b, name, x, y, drag=False, picker=False):
     return f
 
 
+def pages_remove_confirm(b, name, x, y):
+    """✕ on a page that holds pins → confirm first (empty grid pages and Feed / Recordings
+    pages go at once). Bottom sheet in the Context menu card style; the page being
+    removed stays highlighted above the scrim. Destructive button = Theme::danger
+    (design accent2) with a bg label; Cancel = muted."""
+    t = THEMES[name] if name in THEMES else OMARCHY[name]
+    f = pages_edit(b, name, x, y)
+    # page 3 (a grid page with apps) is the one being removed: keep it bright, ringed
+    cols_, gap = 3, 16
+    cw = (W - 48 - gap * (cols_ - 1)) / cols_; ch = 196
+    cx, cy = 24 + 2 * (cw + gap), 176
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55)                                    # scrim (tap = Cancel)
+    mini_page(b, f, t, cx, cy, cw, ch, "grid", home=False, removable=False)
+    b.rect(f, cx - 4, cy - 4, cw + 8, ch + 8, "none", 18, stroke="#C10007", sw=2)
+    sh_h = 272; sy = H - sh_h
+    b.rect(f, 0, sy, W, sh_h + 32, t["surface"], 24, stroke=t["text"], sw=2, shadow=(t["accent"], 4, 4))
+    b.rect(f, W / 2 - 16, sy + 8, 32, 4, t["dim"], 2)                              # grab handle
+    b.text(f, "Remove this page?", 24, sy + 32, SUBF, 24, t["text"])
+    b.text(f, "6 apps and 1 folder move to the drawer. The clock widget on it is removed.", 24, sy + 72, BODY, 12, t["text"], w=W - 48)
+    b.text(f, "Work · page 3 of 4", 24, sy + 120, BODY, 10, t["dim"])
+    bw = (W - 48 - 16) / 2
+    b.rect(f, 24, sy + 160, bw, 48, t["muted"], 24)
+    b.text(f, "Cancel", 24, sy + 173, SUBF, 16, t["text"], w=bw, align="center")
+    # Theme::danger: the palette red, darkened until its bg label reaches WCAG AA (4.5:1);
+    # in Chevron that lands on red-700. (The raw accent2 orange would be ~2:1.)
+    danger = "#C10007"
+    b.rect(f, 24 + bw + 16, sy + 160, bw, 48, danger, 24, shadow=(t["text"], 2, 2))
+    b.text(f, "Remove", 24 + bw + 16, sy + 173, SUBF, 16, t["bg"], w=bw, align="center")
+    theme_tag(b, f, t, f"{name} · pages · remove (confirm)")
+
+
 def pages_spec(b, x, y):
     t = THEMES["Chevron"]
     f = b.frame("Home pages · spec", x, y, W, H, "#FBF6EE", clip=True)
@@ -1921,6 +2095,7 @@ def pages_spec(b, x, y):
         ("DOTS", "Above the dock, one per page. Grid: 6 dp dot, current = 16 dp pill. Feed / Recordings: glyph dot, current = 2 dp underline. On special pages the dots float at the bottom on a surface capsule (no dock or pill there)."),
         ("SPECIAL PAGES", "Full height to the dots; no dock or pill. Recordings hosted as a page has an H1 title, no back chevron; its ⋮ menu and select bar stay. Opened from search it is still full screen with a chevron."),
         ("EDIT", "Home edit mode only (long-press empty home → Edit pages). Workspace bar on top switches workspace. Cards: drag to reorder (lifts 6 dp, accent drop slot), ✕ removes (apps go to the drawer; the home grid page can't be removed), ⌂ sets the home page. Trailing + opens Add a page."),
+        ("REMOVE", "✕ on a page with pins (apps, folders, shortcuts, placed widgets) asks first: bottom sheet 'Remove this page?', what moves to the drawer and what is removed, Cancel (muted) / Remove (Theme::danger: palette red stepped darker until its bg label passes AA 4.5:1; red-700 in Chevron), 48 dp buttons; the page stays ringed above a 55 % scrim (tap = Cancel). Empty grid pages and Feed / Recordings pages are removed at once. Same sheet for deleting a workspace."),
         ("HOME", "HOME goes to the default workspace's home page (⌂)."),
     ]
     yy = 32
@@ -3431,6 +3606,19 @@ if __name__ == "__main__":
                    (">theme Topo (wallpaper)", "auto", [THEMES["Topo"][k] for k in ("bg", "accent", "accent2", "text")])], ">theme drill-in")
         p5_live_recolor(b, X0 + 6 * GAP, Y)
         p5_spec(b, X0 + 7 * GAP, Y)
+    elif sec == "resultsmotion":
+        Y = 2600
+        label(b, "Results motion — rise, pop in, re-rank, settle & sink", X0, Y - 60)
+        rm_rise(b, "Chevron", X0, Y)
+        rm_popin(b, "Chevron", X0 + GAP, Y)
+        rm_rerank(b, "Chevron", X0 + 2 * GAP, Y)
+        rm_settle(b, "Chevron", X0 + 3 * GAP, Y)
+    elif sec == "roundbuttonmotion":
+        Y = 4400
+        label(b, "Round button motion — sticker, ripple, glyph moments (spec O)", X0, Y - 60)
+        rb_ripple(b, "Chevron", X0, Y)
+        rb_glyphs(b, "Chevron", X0 + GAP, Y)
+        rb_ripple(b, "Topo", X0 + 2 * GAP, Y)
     elif sec == "pages":
         Y = 7200
         label(b, "Home pages — each workspace is a page set (user decision, Phase 5)", X0, Y - 60)
@@ -3440,7 +3628,8 @@ if __name__ == "__main__":
         pages_edit(b, "Chevron", X0 + 3 * GAP, Y)
         pages_edit(b, "Chevron", X0 + 4 * GAP, Y, drag=True)
         pages_edit(b, "Chevron", X0 + 5 * GAP, Y, picker=True)
-        pages_spec(b, X0 + 6 * GAP, Y)
+        pages_remove_confirm(b, "Chevron", X0 + 6 * GAP, Y)
+        pages_spec(b, X0 + 7 * GAP, Y)
     elif sec == "bundles":
         Y = 10260
         label(b, "Theme bundles: colours + wallpaper + icons, per workspace", X0, Y - 60)

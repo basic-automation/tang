@@ -378,6 +378,19 @@ public final class LauncherBridge {
         return h;
     }
 
+    /** "Pause work apps": quiet mode on for the profile (the launcher must be default home). */
+    public static boolean pauseProfile(long serial) {
+        try {
+            UserHandle u = user(serial);
+            if (u == null) return false;
+            um.requestQuietModeEnabled(true, u);
+            return true;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "pauseProfile: " + e);
+            return false;
+        }
+    }
+
     public static boolean unpauseProfile(long serial) {
         try {
             UserHandle u = user(serial);
@@ -1429,6 +1442,8 @@ public final class LauncherBridge {
         b.append("now\t").append(now).append('\t').append(tz.getOffset(now) / 1000).append('\n');
         b.append("date\t").append(android.text.format.DateFormat.format(
                 android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "EEEMMMd"), now)).append('\n');
+        b.append("dshort\t").append(android.text.format.DateFormat.format(
+                android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "EEEd"), now)).append('\n');
         java.text.DateFormat tf = android.text.format.DateFormat.getTimeFormat(ctx);
         try {
             Intent bat = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));

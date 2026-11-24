@@ -84,6 +84,13 @@ pub fn perm_state_hash() -> Option<i64> {
 
 /// Ask the system to turn a paused / stopped profile back on (it may show its
 /// own confirmation or credential prompt). True if the request was accepted.
+pub fn pause_profile(serial: u64) -> bool {
+    call_bridge("pauseProfile", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("pauseProfile"), jni::jni_sig!("(J)Z"), &[JValue::Long(serial as i64)]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
 pub fn unpause_profile(serial: u64) -> bool {
     call_bridge("unpauseProfile", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("unpauseProfile"), jni::jni_sig!("(J)Z"), &[JValue::Long(serial as i64)])
