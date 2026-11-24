@@ -41,16 +41,20 @@ pub const FALLBACK_THEME: &str = "tokyo-night";
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PaletteMode {
+    /// Dark wallpaper → dark theme, light wallpaper → light theme.
     #[default]
+    Wallpaper,
     System,
     Dark,
     Light,
 }
 
 impl PaletteMode {
-    /// Whether the wallpaper theme is dark, given the system's night mode.
-    pub fn is_dark(self, system_dark: bool) -> bool {
+    /// Whether the wallpaper theme is dark, given the system's night mode
+    /// and (when known) whether the wallpaper itself is dark.
+    pub fn is_dark(self, system_dark: bool, wallpaper_dark: Option<bool>) -> bool {
         match self {
+            PaletteMode::Wallpaper => wallpaper_dark.unwrap_or(system_dark),
             PaletteMode::System => system_dark,
             PaletteMode::Dark => true,
             PaletteMode::Light => false,
@@ -329,7 +333,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: WALLPAPER_THEME.into(),
-            palette_mode: PaletteMode::System,
+            palette_mode: PaletteMode::Wallpaper,
             display_gamut: DisplayGamut::Auto,
             search_on_home: false,
             dock: vec![],
@@ -439,7 +443,7 @@ mod tests {
         let c = Config::default();
         assert_eq!(c.theme, WALLPAPER_THEME);
         assert!(c.wants_wallpaper());
-        assert_eq!(c.palette_mode, PaletteMode::System);
+        assert_eq!(c.palette_mode, PaletteMode::Wallpaper);
         // An empty / theme-less file (new-style install) gets the wallpaper too.
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("config.toml");
@@ -495,10 +499,14 @@ mod tests {
         fs::write(&p, "palette_mode = \"light\"\n").unwrap();
         let m = Config::load(&p).unwrap().palette_mode;
         assert_eq!(m, PaletteMode::Light);
-        assert!(!m.is_dark(true));
-        assert!(PaletteMode::Dark.is_dark(false));
-        assert!(PaletteMode::System.is_dark(true));
-        assert!(!PaletteMode::System.is_dark(false));
+        assert!(!m.is_dark(true, Some(true)));
+        assert!(PaletteMode::Dark.is_dark(false, Some(false)));
+        assert!(PaletteMode::System.is_dark(true, Some(false)));
+        assert!(!PaletteMode::System.is_dark(false, Some(true)));
+        // Wallpaper mode follows the wallpaper, falling back to the system.
+        assert!(PaletteMode::Wallpaper.is_dark(false, Some(true)));
+        assert!(!PaletteMode::Wallpaper.is_dark(true, Some(false)));
+        assert!(PaletteMode::Wallpaper.is_dark(true, None));
         fs::write(&p, "palette_mode = \"sepia\"\n").unwrap();
         assert!(Config::load(&p).is_err());
     }

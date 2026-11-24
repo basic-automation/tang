@@ -1115,6 +1115,19 @@ pub fn poll_events(timeout_ms: i32) -> bool {
 /// replaces the previous hook.
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
+        if super::host::in_surface_op() {
+            // Caught by `host::guard_surface_op` and retried; not fatal.
+            log::warn!(
+                "gpui-main: recoverable failure while creating a surface: {} ({:?})",
+                info.payload()
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| info.payload().downcast_ref::<String>().cloned())
+                    .unwrap_or_default(),
+                info.location().map(|l| (l.file(), l.line()))
+            );
+            return;
+        }
         let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
             (*s).to_string()
         } else if let Some(s) = info.payload().downcast_ref::<String>() {
@@ -1137,8 +1150,7 @@ pub fn install_panic_hook() {
         // (e.g. wgpu ERROR_NATIVE_WINDOW_IN_USE_KHR on a surface abandoned during
         // lock). Exit so the system restarts Home with a fresh surface.
         if std::thread::current().name() == Some("gpui-main") {
-            log::error!("render thread panicked; exiting so the system restarts Home");
-            std::process::exit(0);
+            super::host::safety_exit("render thread panicked");
         }
     }));
 }

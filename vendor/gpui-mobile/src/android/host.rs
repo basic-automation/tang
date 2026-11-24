@@ -44,16 +44,17 @@
 //!   for (see [`super::frame_source`]).
 //! - `Java UI thread` — calls the functions below. They only touch the command queue
 //!   and a few atomics, never GPUI state.
-//! - [`surface_destroyed`] **blocks** until the render thread has stopped using the
-//!   surface. That wait is mandatory: destroying a `Surface` while a thread sits inside
-//!   `ANativeWindow_lock` is a use-after-free.
+//! - [`surface_destroyed`] **blocks** (bounded, [`RELEASE_WAIT`]) until the render
+//!   thread has dropped the wgpu surface and its `ANativeWindow` reference. Past the
+//!   bound it returns anyway: the render thread's own reference keeps the window object
+//!   valid, and a surface whose destroy is outstanding is never attached or drawn into.
 
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui::{App, Application, ApplicationHandle};
@@ -71,8 +72,142 @@ static COMMANDS: Mutex<Vec<Command>> = Mutex::new(Vec::new());
 /// Set once the render thread is running; guards against a second spawn.
 static STARTED: OnceLock<()> = OnceLock::new();
 
-/// Cleared by the render thread once it has released the outgoing surface.
-static SURFACE_RELEASED: AtomicBool = AtomicBool::new(true);
+/// Surface handoff, as two counters instead of a flag.
+///
+/// [`surface_destroyed`] bumps `DESTROY_REQUESTED` on the Java UI thread *before*
+/// posting, and waits until the render thread has raised `DESTROY_DONE` to that value.
+/// A plain "released" flag raced: it was still `true` from the previous handoff when
+/// `surfaceDestroyed` arrived before the render thread had even picked up the
+/// matching `surfaceCreated`, so the wait returned at once and the render thread then
+/// built a Vulkan surface on an abandoned BufferQueue
+/// (`ERROR_NATIVE_WINDOW_IN_USE_KHR`, a panic inside wgpu-hal).
+///
+/// Each `SurfaceCreated` also records `DESTROY_REQUESTED` at post time: if the counter
+/// has moved on by the time the render thread gets to it, that surface is already
+/// being torn down and must not be touched.
+static DESTROY_REQUESTED: AtomicU64 = AtomicU64::new(0);
+static DESTROY_DONE: AtomicU64 = AtomicU64::new(0);
+/// Bookkeeping for requested destroys, written only by [`surface_destroyed`] (with the
+/// `DESTROY_REQUESTED` bump done under the same lock, so entries are in seq order).
+///
+/// - `pending`: `(seq, requested_at_ms)` per destroy. The stuck detector drops entries
+///   with `seq <= DESTROY_DONE` and times the oldest remaining one, so a time is always
+///   tied to its own destroy; the render thread never writes here, which removes the
+///   old race on a shared "pending since" slot.
+/// - `by_window`: latest destroy seq per `ANativeWindow` address (0 = unknown, which
+///   means "any surface"). A `SurfaceCreated` is skipped only when *its own* window
+///   was destroyed after it was posted, so a stale instance's destroy cannot cancel
+///   the new instance's surface.
+struct DestroyLog {
+    pending: std::collections::VecDeque<(u64, u64)>,
+    by_window: Vec<(usize, u64)>,
+}
+static DESTROY_LOG: Mutex<DestroyLog> = Mutex::new(DestroyLog {
+    pending: std::collections::VecDeque::new(),
+    by_window: Vec::new(),
+});
+/// Bound on `DestroyLog::by_window`; old entries only matter for surfaces still queued.
+const DESTROY_LOG_WINDOWS: usize = 16;
+
+/// Latest destroy seq requested for `addr` (or for an unknown surface).
+fn destroyed_seq_for(addr: usize) -> u64 {
+    let log = DESTROY_LOG.lock().expect("poisoned");
+    log.by_window
+        .iter()
+        .filter(|(a, _)| *a == addr || *a == 0)
+        .map(|(_, seq)| *seq)
+        .max()
+        .unwrap_or(0)
+}
+
+/// How long [`surface_destroyed`] blocks the Java UI thread. Far below the 5 s input
+/// ANR, far above a frame. Running past it is *not* fatal: the render thread holds its
+/// own `ANativeWindow` reference, so a late release only means the BufferQueue is
+/// already abandoned when it gets there — every use of the window is guarded for that.
+const RELEASE_WAIT: Duration = Duration::from_secs(2);
+
+/// A destroy still unacknowledged after this long means the render thread is truly
+/// stuck (not merely busy, e.g. in the ~2 s first GPU initialisation). Only then does
+/// the 445a1d5 safety net exit the process.
+const STUCK_AFTER: Duration = Duration::from_secs(10);
+
+/// Retry schedule for a surface whose wgpu/Vulkan creation failed. After the last
+/// step it keeps retrying at that interval while the surface is alive.
+const SURFACE_RETRY_BACKOFF_MS: [u64; 6] = [16, 50, 100, 250, 500, 1000];
+
+/// A live surface that still cannot be attached after this long means Home would stay
+/// blank with nothing else to wake it (no new `surfaceCreated` is coming): fire the
+/// safety net.
+const ATTACH_GIVE_UP_AFTER: Duration = Duration::from_secs(20);
+
+fn epoch() -> Instant {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+fn now_ms() -> u64 {
+    epoch().elapsed().as_millis() as u64
+}
+
+/// A `surfaceDestroyed` has been requested that the render thread has not handled yet.
+fn destroy_outstanding() -> bool {
+    DESTROY_DONE.load(Ordering::SeqCst) < DESTROY_REQUESTED.load(Ordering::SeqCst)
+}
+
+/// Whether an `ANativeWindow` still has a live BufferQueue behind it. An abandoned one
+/// answers `ANativeWindow_getWidth` with an error code (`-19`, `NO_INIT`). Vulkan's
+/// `vkCreateAndroidSurfaceKHR` maps *any* `native_window_api_connect` failure —
+/// including "BufferQueue has been abandoned" — to `ERROR_NATIVE_WINDOW_IN_USE_KHR`.
+fn window_alive(window: &NativeWindow) -> bool {
+    window.width() > 0 && window.height() > 0
+}
+
+std::thread_local! {
+    /// Set while the render thread builds a wgpu surface. wgpu-hal `expect`s on
+    /// `vkCreateAndroidSurfaceKHR`, so a window that dies between our liveness check
+    /// and the call panics; [`guard_surface_op`] catches that and the panic hook
+    /// must neither report it as fatal nor fire the safety net.
+    static IN_SURFACE_OP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// True on the render thread while a surface is being built (see [`IN_SURFACE_OP`]).
+pub(crate) fn in_surface_op() -> bool {
+    IN_SURFACE_OP.with(|f| f.get())
+}
+
+fn guard_surface_op<T>(f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    IN_SURFACE_OP.with(|flag| flag.set(true));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    IN_SURFACE_OP.with(|flag| flag.set(false));
+    match result {
+        Ok(result) => result,
+        Err(payload) => {
+            let msg = payload
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "non-string panic".into());
+            if !is_surface_creation_panic(&msg) {
+                // A genuine bug (a RefCell borrow, a missing GPU context, ...), not
+                // the transient wgpu-hal surface `expect`: do not turn it into a
+                // silent retry loop. The panic hook stayed quiet because the flag
+                // was set, so take the safety net here, then keep unwinding.
+                log::error!("gpui-main: panic while attaching a surface: {msg}");
+                safety_exit("panic while attaching a surface");
+                std::panic::resume_unwind(payload);
+            }
+            Err(anyhow::anyhow!("surface creation panicked: {msg}"))
+        }
+    }
+}
+
+/// The panics worth retrying: wgpu-hal's `expect` on Vulkan surface creation
+/// (`"AndroidSurface failed: ERROR_NATIVE_WINDOW_IN_USE_KHR"`) and similar
+/// surface/swapchain creation failures.
+fn is_surface_creation_panic(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    m.contains("surface") || m.contains("swapchain") || m.contains("native_window")
+}
 
 /// Scale factor of the current surface (`f32` bits), for the platform-view hit test
 /// in [`motion_event`], which runs on the Java UI thread and must not touch the window.
@@ -94,8 +229,16 @@ enum Command {
     SurfaceCreated {
         window: NativeWindow,
         scale: f32,
+        /// `DESTROY_REQUESTED` when this surface was handed over.
+        generation: u64,
     },
-    SurfaceDestroyed,
+    SurfaceDestroyed {
+        /// The `DESTROY_REQUESTED` value this destroy acknowledges.
+        seq: u64,
+        /// `ANativeWindow` address of the surface being destroyed; 0 when unknown,
+        /// which is treated as "whatever surface is current".
+        window: usize,
+    },
     Resumed,
     Paused,
     /// Input arrives on the Java UI thread but GPUI may only be touched from the
@@ -216,6 +359,8 @@ fn render_thread(launch: Launch) {
         launch: Some(launch),
         handle: None,
     };
+    // A surface whose creation failed, to retry with bounded backoff.
+    let mut retry: Option<PendingSurface> = None;
 
     loop {
         // Drain into a local first: a `for` over `COMMANDS.lock()…` would keep the
@@ -225,16 +370,47 @@ fn render_thread(launch: Launch) {
         let commands: Vec<Command> = COMMANDS.lock().expect("poisoned").drain(..).collect();
         for command in commands {
             match command {
-                Command::SurfaceCreated { window, scale } => {
-                    on_surface_created(&platform, window, scale, &mut app);
+                Command::SurfaceCreated {
+                    window,
+                    scale,
+                    generation,
+                } => {
+                    // A newer surface supersedes any pending retry (overwritten below).
+                    let pending = PendingSurface {
+                        window,
+                        scale,
+                        generation,
+                        attempt: 0,
+                        due: Instant::now(),
+                        since: Instant::now(),
+                    };
+                    retry = attach_surface(&platform, pending, &mut app);
                 }
-                Command::SurfaceDestroyed => {
-                    if let Some(win) = platform.primary_window() {
-                        // Keeps the renderer (and its atlas) alive; only the surface goes.
-                        win.term_window();
+                Command::SurfaceDestroyed { seq, window: target } => {
+                    if retry
+                        .as_ref()
+                        .is_some_and(|p| target == 0 || p.addr() == target)
+                    {
+                        retry = None;
                     }
-                    CURRENT_SURFACE.store(std::ptr::null_mut(), Ordering::SeqCst);
-                    SURFACE_RELEASED.store(true, Ordering::SeqCst);
+                    let current = CURRENT_SURFACE.load(Ordering::SeqCst) as usize;
+                    if target == 0 || target == current {
+                        if let Some(win) = platform.primary_window() {
+                            // Drops the wgpu surface (and the swapchain's BufferQueue
+                            // connection) and our `ANativeWindow` reference; keeps the
+                            // renderer's atlas alive for the next surface.
+                            win.term_window();
+                        }
+                        CURRENT_SURFACE.store(std::ptr::null_mut(), Ordering::SeqCst);
+                        log::info!("gpui-main: surface released (destroy #{seq})");
+                    } else {
+                        // A stale Activity's surface that was already replaced (or
+                        // never attached): nothing of ours is bound to it.
+                        log::info!(
+                            "gpui-main: destroy #{seq} is for a surface no longer attached; acknowledged"
+                        );
+                    }
+                    DESTROY_DONE.fetch_max(seq, Ordering::SeqCst);
                 }
                 Command::Resumed => {
                     platform.did_become_active();
@@ -260,6 +436,11 @@ fn render_thread(launch: Launch) {
             }
         }
 
+        if retry.as_ref().is_some_and(|p| Instant::now() >= p.due) {
+            let pending = retry.take().expect("checked");
+            retry = attach_surface(&platform, pending, &mut app);
+        }
+
         platform.tick();
         platform.flush_main_thread_tasks();
         if crate::TEXT_INPUT_DIRTY.load(Ordering::Acquire) {
@@ -268,7 +449,10 @@ fn render_thread(launch: Launch) {
             super::frame_source::schedule_frame();
         }
         let window = platform.primary_window();
-        let can_draw = window.as_ref().is_some_and(|win| win.is_active());
+        // Never draw into a surface that is being torn down: the destroy is queued
+        // (or about to be) and is handled at the top of the next iteration.
+        let can_draw =
+            window.as_ref().is_some_and(|win| win.is_active()) && !destroy_outstanding();
         if can_draw && super::frame_source::take_frame() {
             if let Some(win) = &window {
                 win.request_frame();
@@ -278,7 +462,11 @@ fn render_thread(launch: Launch) {
         // Sleep on the looper until a command, a dispatcher task or the vsync
         // callback for a wanted frame arrives; the timeout only covers delayed
         // dispatcher tasks and the clock fallback without a choreographer.
-        let timeout = super::frame_source::poll_timeout(platform.next_delayed_due(), can_draw);
+        let mut timeout =
+            super::frame_source::poll_timeout(platform.next_delayed_due(), can_draw);
+        if let Some(pending) = &retry {
+            timeout = timeout.min(pending.due.saturating_duration_since(Instant::now()));
+        }
         // SAFETY: called only from the thread that owns this looper.
         unsafe {
             ndk_sys::ALooper_pollOnce(
@@ -291,14 +479,80 @@ fn render_thread(launch: Launch) {
     }
 }
 
+/// A surface handed over by Java, possibly waiting for a retry.
+struct PendingSurface {
+    window: NativeWindow,
+    scale: f32,
+    generation: u64,
+    attempt: usize,
+    due: Instant,
+    /// When the first attach attempt was made.
+    since: Instant,
+}
+
+impl PendingSurface {
+    fn addr(&self) -> usize {
+        self.window.ptr().as_ptr() as usize
+    }
+}
+
+/// Attach `pending` to the renderer. Returns it back (with the next due time) when
+/// creation failed and is worth retrying.
+fn attach_surface(
+    platform: &Arc<AndroidPlatform>,
+    mut pending: PendingSurface,
+    app: &mut HostApp,
+) -> Option<PendingSurface> {
+    if destroyed_seq_for(pending.addr()) > pending.generation {
+        // `surfaceDestroyed` for this surface has already been requested: it is
+        // being (or has been) torn down. Building on it is what panicked before.
+        log::info!("gpui-main: skipping a surface that was destroyed before it was attached");
+        return None;
+    }
+    if !window_alive(&pending.window) {
+        log::warn!(
+            "gpui-main: surface is already abandoned ({}×{}); waiting for the next one",
+            pending.window.width(),
+            pending.window.height()
+        );
+        return None;
+    }
+    let window = pending.window.clone();
+    match on_surface_created(platform, window, pending.scale, app) {
+        Ok(()) => None,
+        Err(err) => {
+            if pending.since.elapsed() >= ATTACH_GIVE_UP_AFTER {
+                // The surface is alive and Home is in front, so no new
+                // `surfaceCreated` will come: without this Home stays blank forever.
+                log::error!(
+                    "gpui-main: surface attach still failing after {} attempts: {err:#}",
+                    pending.attempt + 1
+                );
+                safety_exit("surface attach failed permanently");
+                return None;
+            }
+            let delay = SURFACE_RETRY_BACKOFF_MS
+                .get(pending.attempt)
+                .or(SURFACE_RETRY_BACKOFF_MS.last())
+                .copied()
+                .expect("non-empty backoff");
+            log::warn!(
+                "gpui-main: surface attach failed (attempt {}), retrying in {delay} ms: {err:#}",
+                pending.attempt + 1
+            );
+            pending.attempt += 1;
+            pending.due = Instant::now() + Duration::from_millis(delay);
+            Some(pending)
+        }
+    }
+}
+
 fn on_surface_created(
     platform: &Arc<AndroidPlatform>,
     window: NativeWindow,
     scale: f32,
     app: &mut HostApp,
-) {
-    SURFACE_RELEASED.store(false, Ordering::SeqCst);
-
+) -> anyhow::Result<()> {
     let incoming = window.ptr().as_ptr();
     if CURRENT_SURFACE.load(Ordering::SeqCst) == incoming {
         // `surfaceChanged` for a surface we are already rendering into: the size may
@@ -306,29 +560,32 @@ fn on_surface_created(
         if let Some(existing) = platform.primary_window() {
             existing.handle_resize();
         }
-        return;
+        return Ok(());
     }
 
     if let Some(existing) = platform.primary_window() {
         // Recreated Activity (or a resumed one): re-attach the new surface to the
         // renderer we already have. GPUI's scene cache and the texture atlas survive.
         let gpu = platform.gpu_context();
-        match existing.init_window(window, gpu) {
-            Ok(()) => {
-                CURRENT_SURFACE.store(incoming, Ordering::SeqCst);
-                log::info!("gpui-main: surface re-attached to existing window");
-                // The Java `InputProxy` died with the old Activity while GPUI still
-                // considers the same field focused; ask the new Activity for the IME.
-                super::jni::restore_keyboard();
-            }
-            Err(err) => log::error!("gpui-main: init_window failed: {err:#}"),
-        }
+        if let Err(err) = guard_surface_op(|| existing.init_window(window, gpu)) {
+        // `init_window` already left the window inert; make sure nothing believes
+        // a surface is attached while the retry backs off.
+        existing.set_active(false);
+        CURRENT_SURFACE.store(std::ptr::null_mut(), Ordering::SeqCst);
+        return Err(err);
+    }
+        CURRENT_SURFACE.store(incoming, Ordering::SeqCst);
+        log::info!("gpui-main: surface re-attached to existing window");
+        // The Java `InputProxy` died with the old Activity while GPUI still
+        // considers the same field focused; ask the new Activity for the IME.
+        super::jni::restore_keyboard();
         existing.set_active(true);
-        return;
+        return Ok(());
     }
 
     // First surface: create the window, then let the host build its UI.
-    match platform.open_window(window, scale, TRANSPARENT.load(Ordering::SeqCst)) {
+    let transparent = TRANSPARENT.load(Ordering::SeqCst);
+    match guard_surface_op(|| platform.open_window(window, scale, transparent)) {
         Ok(win) => {
             CURRENT_SURFACE.store(incoming, Ordering::SeqCst);
             win.set_active(true);
@@ -345,15 +602,38 @@ fn on_surface_created(
                 app.handle = Some(application.run_embedded(launch));
             }
         }
-        Err(err) => log::error!("gpui-main: open_window failed: {err:#}"),
+        Err(err) => return Err(err.context("open_window failed")),
     }
+    Ok(())
 }
 
 /// Hand a `Surface` to the render thread. Call from both `surfaceCreated` and
 /// `surfaceChanged`; a repeat of the surface already held is treated as a resize.
 pub fn surface_created(window: NativeWindow, scale: f32) {
+    check_stuck();
     SCALE_BITS.store(scale.to_bits(), Ordering::Relaxed);
-    post(Command::SurfaceCreated { window, scale });
+    let generation = DESTROY_REQUESTED.load(Ordering::SeqCst);
+    post(Command::SurfaceCreated {
+        window,
+        scale,
+        generation,
+    });
+}
+
+/// Last-resort detector: a destroy the render thread has not handled for
+/// [`STUCK_AFTER`] means it will never draw again.
+fn check_stuck() {
+    let oldest = {
+        let done = DESTROY_DONE.load(Ordering::SeqCst);
+        let mut log = DESTROY_LOG.lock().expect("poisoned");
+        while log.pending.front().is_some_and(|&(seq, _)| seq <= done) {
+            log.pending.pop_front();
+        }
+        log.pending.front().map(|&(_, at)| at)
+    };
+    if oldest.is_some_and(|at| now_ms().saturating_sub(at) > STUCK_AFTER.as_millis() as u64) {
+        safety_exit("render thread has not released a surface for 10 s");
+    }
 }
 
 /// Take the surface back and **block until the render thread has let go of it**.
@@ -361,25 +641,58 @@ pub fn surface_created(window: NativeWindow, scale: f32) {
 /// Call this from `SurfaceHolder.Callback.surfaceDestroyed` before returning to the
 /// framework, otherwise the `Surface` is torn down underneath a thread that may be
 /// inside `ANativeWindow_lock`.
-pub fn surface_destroyed() {
-    post(Command::SurfaceDestroyed);
+///
+/// `window` is the `ANativeWindow` address of the surface going away (0 if unknown).
+/// Call it for *every* `surfaceDestroyed`, including a stale Activity instance's: the
+/// render thread then tears down only if that surface is the one it holds.
+pub fn surface_destroyed(window: usize) {
+    check_stuck();
+    let seq = {
+        let mut log = DESTROY_LOG.lock().expect("poisoned");
+        let seq = DESTROY_REQUESTED.fetch_add(1, Ordering::SeqCst) + 1;
+        log.pending.push_back((seq, now_ms()));
+        log.by_window.retain(|(a, _)| *a != window);
+        log.by_window.push((window, seq));
+        if log.by_window.len() > DESTROY_LOG_WINDOWS {
+            log.by_window.remove(0);
+        }
+        seq
+    };
+    post(Command::SurfaceDestroyed { seq, window });
 
-    // Bounded wait: a stuck render thread must not turn into an ANR. 2 s is far below
-    // the 5 s input-dispatch timeout while being far above a worst-case frame.
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while !SURFACE_RELEASED.load(Ordering::SeqCst) {
-        if std::time::Instant::now() >= deadline {
-            log::error!(
-                "gpui-main: timed out waiting for the render thread to release the surface"
+    let deadline = Instant::now() + RELEASE_WAIT;
+    while DESTROY_DONE.load(Ordering::SeqCst) < seq {
+        if Instant::now() >= deadline {
+            // The render thread is busy (the first GPU initialisation alone takes
+            // ~2 s on a Pixel 10a). Letting Java proceed is safe: our
+            // `ANativeWindow` reference keeps the window object alive, its
+            // BufferQueue merely becomes abandoned, and the render thread neither
+            // attaches nor draws into a surface whose destroy is outstanding.
+            log::warn!(
+                "gpui-main: render thread busy; surface #{seq} will be released late"
             );
-            // A render thread that misses a surface handoff never draws again
-            // (blank Home screen). As a Home app we are restarted immediately,
-            // so exiting is the fastest recovery until the root cause is fixed.
-            log::error!("gpui-main: render thread stuck; exiting so the system restarts Home");
-            std::process::exit(0);
+            return;
         }
         std::thread::sleep(Duration::from_micros(200));
     }
+}
+
+/// Last-resort recovery (commit 445a1d5): a render thread that panicked or missed a
+/// surface handoff never draws again, so a Home app is better off exiting — the
+/// system restarts it with a fresh surface. The surface lifecycle is meant to make
+/// this unreachable; if it fires, it is a bug and is logged as loudly as we can.
+///
+/// Build with `TANG_NO_SAFETY_EXIT=1` to disable the exit while reproducing failures.
+pub(crate) fn safety_exit(reason: &str) {
+    for _ in 0..3 {
+        log::error!("gpui-main: SAFETY NET FIRED ({reason}) — this is a bug");
+    }
+    if option_env!("TANG_NO_SAFETY_EXIT").is_some() {
+        log::error!("gpui-main: safety exit disabled at build time (TANG_NO_SAFETY_EXIT); staying alive");
+        return;
+    }
+    log::error!("gpui-main: {reason}; exiting so the system restarts Home");
+    std::process::exit(0);
 }
 
 /// Deliver a whole `MotionEvent`.

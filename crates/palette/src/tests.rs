@@ -355,3 +355,53 @@ mod vibrance_seeds {
         }
     }
 }
+
+
+#[test]
+fn neutrals_follow_wallpaper_hue() {
+    use launcher_theme::Rgb;
+    // Vivid magenta seed: surfaces and text must carry its hue, not grey.
+    let seed = 0xc020c0u32;
+    let m = crate::desktop::from_seed(seed);
+    for mode in [launcher_theme::Mode::Dark, launcher_theme::Mode::Light] {
+        let p = crate::generate_with(&m, mode, &crate::Options::default(), Some(seed));
+        let sh = Rgb(seed).to_oklch().h;
+        for (name, c) in [("background", p.background), ("lighter_background", p.lighter_background), ("foreground", p.foreground)] {
+            assert!(c.c > 0.015, "{mode:?} {name} still grey: {c:?}");
+            // Only the background follows the primary seed; other roles take
+            // their own wallpaper colour (see roles_take_hues_from_...).
+            if name == "background" {
+                let d = ((c.h - sh + 180.0).rem_euclid(360.0) - 180.0).abs();
+                assert!(d < 25.0, "{mode:?} {name} hue {} far from seed {}", c.h, sh);
+            }
+        }
+    }
+    // Grey seed keeps neutrals neutral.
+    let grey = 0x808080u32;
+    let m = crate::desktop::from_seed(grey);
+    let p = crate::generate_with(&m, launcher_theme::Mode::Dark, &crate::Options::default(), Some(grey));
+    assert!(p.background.c < 0.03, "{:?}", p.background);
+}
+
+
+#[test]
+fn roles_take_hues_from_different_wallpaper_colours() {
+    use launcher_theme::Rgb;
+    // Blue-dominant wallpaper with teal secondary and orange tertiary.
+    let (p1, p2, p3) = (0x1a2a80u32, 0x20a0a0u32, 0xe08020u32);
+    let m = crate::desktop::from_seed(p1);
+    let seeds = crate::WallpaperSeeds { primary: Some(p1), secondary: Some(p2), tertiary: Some(p3) };
+    let hd = |a: f64, b: f64| ((a - b + 180.0).rem_euclid(360.0) - 180.0).abs();
+    for mode in [launcher_theme::Mode::Dark, launcher_theme::Mode::Light] {
+        let g = crate::generate_report_seeds(&m, mode, &crate::Options::default(), &seeds);
+        let p = g.palette;
+        let (h1, h2, h3) = (Rgb(p1).to_oklch().h, Rgb(p2).to_oklch().h, Rgb(p3).to_oklch().h);
+        assert!(hd(p.background.h, h1) < 15.0, "{mode:?} bg {} vs primary {}", p.background.h, h1);
+        assert!(hd(p.lighter_background.h, h2) < 15.0, "{mode:?} surface {} vs secondary {}", p.lighter_background.h, h2);
+        assert!(hd(p.foreground.h, h3) < 15.0, "{mode:?} text {} vs tertiary {}", p.foreground.h, h3);
+        // Most chromatic of the three (orange here) drives the accent.
+        let most = [p1, p2, p3].into_iter().map(|c| Rgb(c).to_oklch()).max_by(|a, b| a.c.total_cmp(&b.c)).unwrap();
+        assert!(hd(p.accent.h, most.h) < 15.0, "{mode:?} accent {} vs {}", p.accent.h, most.h);
+        assert!(hd(p.background.h, p.lighter_background.h) > 30.0, "bg and surface should differ");
+    }
+}

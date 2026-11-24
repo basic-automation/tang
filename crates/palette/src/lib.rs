@@ -266,10 +266,45 @@ pub fn generate_report(m: &MonetPalettes, mode: Mode) -> Generated {
 /// It drives [`Vibrance::Auto`] and hue harmony. Android's default TonalSpot
 /// style fixes accent1's chroma whatever the seed, so without a seed `Auto`
 /// falls back to accent1 tone 500 and is roughly constant (about 0.6).
+/// Neutral tint strength (OKLCH chroma at vibrance 1.0) per role.
+const NEUTRAL_TINT_BG: f64 = 0.045;
+const NEUTRAL_TINT_SURFACE: f64 = 0.06;
+const NEUTRAL_TINT_TEXT: f64 = 0.025;
+const LIGHT_SURFACE_MAX_L: f64 = 0.95;
+
 pub fn generate_report_with(m: &MonetPalettes, mode: Mode, opts: &Options, seed: Option<u32>) -> Generated {
+    generate_report_seeds(m, mode, opts, &WallpaperSeeds { primary: seed, secondary: None, tertiary: None })
+}
+
+/// The wallpaper's own colours (on Android: `WallpaperColors` primary /
+/// secondary / tertiary, 0xRRGGBB). Each UI role takes its hue from a
+/// different one, so the theme isn't a single-hue wash:
+/// background ← primary (dominant), surfaces ← secondary,
+/// text ← tertiary, accent/selection ← the most chromatic of the three.
+/// Missing colours fall back to Monet's accent2 / accent3 hues.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WallpaperSeeds {
+    pub primary: Option<u32>,
+    pub secondary: Option<u32>,
+    pub tertiary: Option<u32>,
+}
+
+pub fn generate_report_seeds(m: &MonetPalettes, mode: Mode, opts: &Options, seeds: &WallpaperSeeds) -> Generated {
     let dark = mode == Mode::Dark;
     let (n1, n2, a1) = (&m.neutral1, &m.neutral2, &m.accent1);
-    let seed = seed.map(|s| launcher_theme::Rgb(s & 0x00ff_ffff).to_oklch()).unwrap_or_else(|| a1.tone(500));
+    let ok = |s: Option<u32>| s.map(|s| launcher_theme::Rgb(s & 0x00ff_ffff).to_oklch());
+    let seed = ok(seeds.primary).unwrap_or_else(|| a1.tone(500));
+    // Per-role hue sources; None = keep neutral.
+    let chroma_hue = |c: Oklch| (c.c >= ACHROMATIC).then_some(c.h);
+    let hue_bg = chroma_hue(seed);
+    let hue_surface = ok(seeds.secondary).and_then(chroma_hue).or_else(|| chroma_hue(m.accent2.tone(500))).or(hue_bg);
+    let hue_text = ok(seeds.tertiary).and_then(chroma_hue).or_else(|| chroma_hue(m.accent3.tone(500))).or(hue_bg);
+    // Accent: the most colourful wallpaper colour, so it pops.
+    let accent_src = [ok(seeds.primary), ok(seeds.secondary), ok(seeds.tertiary)]
+        .into_iter()
+        .flatten()
+        .filter(|c| c.c >= ACHROMATIC)
+        .max_by(|a, b| a.c.total_cmp(&b.c));
     let v = opts.vibrance.resolve(seed.c);
     let hue_shift = if opts.hue_shift.is_finite() { opts.hue_shift.clamp(0.0, MAX_HUE_SHIFT) } else { 0.0 };
     // Shift a canonical hue toward the seed hue by at most `hue_shift` degrees.
@@ -294,8 +329,8 @@ pub fn generate_report_with(m: &MonetPalettes, mode: Mode, opts: &Options, seed:
         light_foreground = n2.tone(200);
         dark_foreground = n2.tone(400);
         muted = n2.tone(700);
-        selection = a1.tone(700);
-        accent = vivid_accent(a1.tone(200), v, 0.62, 0.90);
+        selection = retarget(a1.tone(700), accent_src);
+        accent = vivid_accent(retarget(a1.tone(200), accent_src), v, 0.62, 0.90);
     } else {
         background = n1.tone(10);
         dark_background = n1.tone(50);
@@ -306,9 +341,32 @@ pub fn generate_report_with(m: &MonetPalettes, mode: Mode, opts: &Options, seed:
         light_foreground = n2.tone(700);
         dark_foreground = n2.tone(500);
         muted = n2.tone(300);
-        selection = a1.tone(100);
-        accent = vivid_accent(a1.tone(600), v, 0.35, 0.55);
+        selection = retarget(a1.tone(100), accent_src);
+        accent = vivid_accent(retarget(a1.tone(600), accent_src), v, 0.35, 0.55);
     }
+    // Tint every neutral (backgrounds, surfaces, text) toward the wallpaper's
+    // hue so the whole UI reads as derived from it, not just the accent.
+    // Monet neutrals are nearly grey (chroma ~0.01) for any wallpaper.
+    // Strength scales with vibrance; achromatic seeds stay neutral.
+    let tint = |x: Oklch, k: f64, hue: Option<f64>| -> Oklch {
+        let Some(h) = hue else { return x };
+        // Near-white has no chroma headroom in sRGB; pull light surfaces
+        // down a touch so the tint can show.
+        let l = if !dark && k != NEUTRAL_TINT_TEXT { x.l.min(LIGHT_SURFACE_MAX_L) } else { x.l };
+        let c = (k * v).max(x.c).min(edge(l, h) * 0.9);
+        Oklch::new(l, c, h)
+    };
+    let (background, dark_background, darker_background) =
+        (tint(background, NEUTRAL_TINT_BG, hue_bg), tint(dark_background, NEUTRAL_TINT_BG, hue_bg), tint(darker_background, NEUTRAL_TINT_BG, hue_bg));
+    let lighter_background = tint(lighter_background, NEUTRAL_TINT_SURFACE, hue_surface);
+    let muted = tint(muted, NEUTRAL_TINT_SURFACE, hue_surface);
+    let (foreground, bright_foreground, light_foreground, dark_foreground) = (
+        tint(foreground, NEUTRAL_TINT_TEXT, hue_text),
+        tint(bright_foreground, NEUTRAL_TINT_TEXT, hue_text),
+        tint(light_foreground, NEUTRAL_TINT_TEXT, hue_text),
+        tint(dark_foreground, NEUTRAL_TINT_TEXT, hue_text),
+    );
+
     // Selection: same hue as the accent, Monet L, chroma raised consistently
     // but kept at half the accent's share so it still recedes.
     let selection = if selection.c < ACHROMATIC {
@@ -387,6 +445,14 @@ pub fn generate_report_with(m: &MonetPalettes, mode: Mode, opts: &Options, seed:
 /// toward the hue's chroma cusp (within the mode's `[lo, hi]` text-friendly
 /// window) by `v`, then chroma raised to `v x` the gamut edge there.
 /// Achromatic input stays grey.
+/// Monet's tone (L, C) moved to the hue of `src`, the chosen wallpaper colour.
+fn retarget(tone: Oklch, src: Option<Oklch>) -> Oklch {
+    match src {
+        Some(s) if tone.c >= ACHROMATIC || s.c >= ACHROMATIC => Oklch::new(tone.l, tone.c.max(ACHROMATIC * 2.0), s.h),
+        _ => tone,
+    }
+}
+
 fn vivid_accent(monet: Oklch, v: f64, lo: f64, hi: f64) -> Oklch {
     if monet.c < ACHROMATIC {
         return Oklch { c: 0.0, h: 0.0, ..monet };

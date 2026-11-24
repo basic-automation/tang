@@ -53,3 +53,36 @@ pub fn wallpaper_seed() -> Result<Option<u32>> {
         Ok((v >= 0).then_some((v & 0x00ff_ffff) as u32))
     })
 }
+
+/// Whether the system wallpaper is dark (`None` if unknown).
+pub fn wallpaper_dark() -> Result<Option<bool>> {
+    call_bridge("wallpaperDark", |env, cls| {
+        let v = env
+            .call_static_method(cls, jni::jni_str!("wallpaperDark"), jni::jni_sig!("()I"), &[])
+            .and_then(|v| v.i())
+            .map_err(|e| e.to_string())?;
+        Ok(match v {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        })
+    })
+}
+
+/// Wallpaper primary / secondary / tertiary colours (0xRRGGBB), each `None`
+/// when the system doesn't provide it.
+pub fn wallpaper_seeds() -> Result<[Option<u32>; 3]> {
+    call_bridge("wallpaperSeeds", |env, cls| {
+        let arr = env
+            .call_static_method(cls, jni::jni_str!("wallpaperSeeds"), jni::jni_sig!("()[J"), &[])
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        if arr.is_null() {
+            return Ok([None; 3]);
+        }
+        let arr: jni::objects::JLongArray = env.cast_local::<jni::objects::JLongArray>(arr).map_err(|e| e.to_string())?;
+        let mut buf = [0i64; 3];
+        arr.get_region(env, 0, &mut buf).map_err(|e| e.to_string())?;
+        Ok(buf.map(|v| (v >= 0).then_some((v & 0x00ff_ffff) as u32)))
+    })
+}

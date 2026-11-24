@@ -566,62 +566,46 @@ impl AndroidWindow {
         // replace its surface.  This preserves the atlas and all cached
         // AtlasTextureIds so GPUI's scene cache remains valid.
         let incoming_addr = native_window.ptr().as_ptr() as usize;
-        if state.renderer.is_some() && state.surface_window_addr == incoming_addr {
-            // Same live `ANativeWindow` as the surface we already hold. Two things
-            // rule out the paths used elsewhere in this function:
+        if state.renderer.is_some() {
+            // The renderer survived `term_window`, which already dropped its wgpu
+            // surface (and with it the Vulkan swapchain's connection to the old
+            // `ANativeWindow`). Rebuild the surface-bound resources on the incoming
+            // window. This is the only path, whether or not the window is the same
+            // one as before:
             //
             // - `replace_surface` creates the new surface *before* dropping the old
-            //   one, and Vulkan refuses a second surface on a window that is still
-            //   connected (`ERROR_NATIVE_WINDOW_IN_USE_KHR`, an `expect` inside
-            //   wgpu-hal that cannot be caught).
-            // - `update_drawable_size` alone is not enough: `term_window` left the
-            //   surface unconfigured, and nothing but a surface rebuild re-arms it,
-            //   so `draw` would keep bailing out and the window would stay black.
-            //
-            // `destroy` releases the old surface first; `recover` then rebuilds the
-            // renderer on the same window while keeping the atlas `Arc` that GPUI
-            // holds (its tiles are cleared and re-rasterised on the next paint, which
-            // `force_render_once` below guarantees).
+            //   one; if Android hands back the same `ANativeWindow` (it does, e.g.
+            //   for visibility toggles under the lock screen) Vulkan refuses the
+            //   second surface with `ERROR_NATIVE_WINDOW_IN_USE_KHR`, an `expect`
+            //   inside wgpu-hal.
+            // - `recover` keeps the atlas `Arc` that GPUI holds; its tiles are
+            //   re-rasterised on the next paint, which `force_render_once` guarantees.
             log::info!(
-                "AndroidWindow::init_window — same native window, rebuilding surface {}×{}",
+                "AndroidWindow::init_window — rebuilding surface {}×{} (same window: {})",
                 width,
-                height
+                height,
+                state.surface_window_addr == incoming_addr
             );
             let raw = Self::raw_window(&native_window);
+            // From here until `recover` succeeds the renderer has no surface. Make
+            // the window inert first, so a failed attempt (an `Err`, or a panic
+            // caught by the host's surface guard) leaves nothing that would draw
+            // into a destroyed surface or the outgoing `ANativeWindow` during the
+            // host's retry backoff. Success below re-activates it.
+            state.is_active = false;
+            self.active
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+            state.native_window = None;
             let renderer = state.renderer.as_mut().unwrap();
             renderer.destroy();
             renderer
                 .recover(&raw)
-                .context("failed to rebuild the wgpu surface on the same native window")?;
+                .context("failed to rebuild the wgpu surface")?;
             renderer.update_drawable_size(gpui::size(
                 gpui::DevicePixels(width),
                 gpui::DevicePixels(height),
             ));
-        } else if state.renderer.is_some() {
-            let raw = Self::raw_window(&native_window);
-            let config = WgpuSurfaceConfig {
-                size: gpui::size(gpui::DevicePixels(width), gpui::DevicePixels(height)),
-                transparent,
-                preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
-            };
-            let instance = state
-                .gpu_context
-                .borrow()
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("gpu_context missing during surface replacement"))?
-                .instance
-                .clone();
-            state
-                .renderer
-                .as_mut()
-                .unwrap()
-                .replace_surface(&raw, config, &instance)?;
             state.surface_window_addr = incoming_addr;
-            log::info!(
-                "AndroidWindow::init_window — replaced surface {}×{}",
-                width,
-                height
-            );
         } else {
             // First init or after a full destroy — create a fresh renderer.
             let ctx = if state.gpu_context.borrow().is_some() {
@@ -707,9 +691,18 @@ impl AndroidWindow {
         // Unconfigure the surface so the renderer stops trying to present,
         // but keep the renderer alive so the atlas (with all cached
         // texture IDs) survives across the background/foreground cycle.
+        //
+        // The wgpu surface itself must go too: it owns the Vulkan swapchain, which
+        // stays *connected* to the outgoing `ANativeWindow`'s BufferQueue until it
+        // is destroyed. Leaving it alive meant (a) the host acknowledged the
+        // surface as released while we still held it, and (b) a later surface on
+        // the same window failed with `ERROR_NATIVE_WINDOW_IN_USE_KHR`.
+        // `destroy` drops only the surface-bound resources; the atlas survives and
+        // `init_window` rebuilds the rest with `recover`.
         if let Some(ref mut renderer) = state.renderer {
             renderer.unconfigure_surface();
-            log::info!("AndroidWindow::term_window — surface unconfigured (renderer kept alive)");
+            renderer.destroy();
+            log::info!("AndroidWindow::term_window — surface released (renderer and atlas kept)");
         }
 
         // Release our reference on the native window.
@@ -739,6 +732,14 @@ impl AndroidWindow {
 
             let new_w = nw.width();
             let new_h = nw.height();
+
+            // An abandoned BufferQueue answers queries with an error code
+            // (`-19`/`NO_INIT`): the surface is being torn down. Never size the
+            // swapchain from that; `surface_destroyed` follows.
+            if new_w <= 0 || new_h <= 0 {
+                log::warn!("handle_resize: native window is gone ({new_w}×{new_h}); ignoring");
+                return;
+            }
 
             if new_w == state.width && new_h == state.height {
                 log::debug!("handle_resize: no change ({}×{})", new_w, new_h);

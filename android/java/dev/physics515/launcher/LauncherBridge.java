@@ -159,6 +159,41 @@ public final class LauncherBridge {
         }
     }
 
+    /** Wallpaper primary, secondary, tertiary as 0xRRGGBB; -1 where absent. */
+    public static long[] wallpaperSeeds() {
+        long[] out = {-1, -1, -1};
+        try {
+            android.app.WallpaperColors wc = WallpaperManager.getInstance(ctx)
+                    .getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
+            if (wc == null) return out;
+            android.graphics.Color[] cs = {wc.getPrimaryColor(), wc.getSecondaryColor(), wc.getTertiaryColor()};
+            for (int i = 0; i < 3; i++) if (cs[i] != null) out[i] = cs[i].toArgb() & 0xffffffL;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "wallpaperSeeds: " + e);
+        }
+        return out;
+    }
+
+    /**
+     * Whether the system wallpaper is dark: 1 dark, 0 light, -1 unknown.
+     * Uses WallpaperColors' HINT_SUPPORTS_DARK_THEME / HINT_SUPPORTS_DARK_TEXT,
+     * falling back to the primary colour's luminance.
+     */
+    public static int wallpaperDark() {
+        try {
+            android.app.WallpaperColors wc = WallpaperManager.getInstance(ctx)
+                    .getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
+            if (wc == null) return -1;
+            int hints = wc.getColorHints();
+            if ((hints & android.app.WallpaperColors.HINT_SUPPORTS_DARK_THEME) != 0) return 1;
+            if ((hints & android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0) return 0;
+            return wc.getPrimaryColor().luminance() < 0.5f ? 1 : 0;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "wallpaperDark: " + e);
+            return -1;
+        }
+    }
+
     private static UserHandle user(long serial) {
         return um.getUserForSerialNumber(serial);
     }
