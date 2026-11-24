@@ -16,9 +16,28 @@ import java.util.HashMap;
  */
 public class NotifListener extends NotificationListenerService {
     private static NotifListener live;
+    /** Latest summary; kept so the launcher can fetch it once its native
+     *  library is loaded (the system may bind this listener first, in a fresh
+     *  process where calling a native would throw UnsatisfiedLinkError). */
+    static volatile String last = "";
+    /** Set by LauncherActivity after System.loadLibrary. */
+    static volatile boolean nativeReady = false;
+
+    private static void deliver(String lines) {
+        last = lines;
+        if (!nativeReady) return;
+        try { LauncherBridge.nativeNotifications(lines); } catch (Throwable t) { nativeReady = false; }
+    }
+
+    /** Called by the launcher once Rust is up: hand over what we have. */
+    static void launcherReady() {
+        nativeReady = true;
+        NotifListener l = live;
+        if (l != null) l.publish(); else deliver(last);
+    }
 
     @Override public void onListenerConnected() { live = this; publish(); }
-    @Override public void onListenerDisconnected() { if (live == this) live = null; LauncherBridge.nativeNotifications(""); }
+    @Override public void onListenerDisconnected() { if (live == this) live = null; deliver(""); }
     @Override public void onNotificationPosted(StatusBarNotification sbn) { publish(); }
     @Override public void onNotificationRemoved(StatusBarNotification sbn) { publish(); }
 
@@ -46,7 +65,7 @@ public class NotifListener extends NotificationListenerService {
             String[] t = by.get(key);
             sb.append(key).append('\t').append(count.get(key)).append('\t').append(t[0]).append('\t').append(t[1]).append('\n');
         }
-        LauncherBridge.nativeNotifications(sb.toString());
+        deliver(sb.toString());
     }
 
     private static String clean(CharSequence c) {
