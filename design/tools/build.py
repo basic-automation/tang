@@ -779,6 +779,7 @@ def rb_wave(cx, cy, R, ms, n=6, a=0.06, seg=72):
 
 def rb_ripple(b, name, x, y):
     t, f = rm_frame(b, name, x, y, "ripple")
+    b.rect(f, 12, 64, W - 24, 680, t["bg"], 24, opacity=0.85)
     b.text(f, "Release: the edge ripples", 24, 80, SUBF, 18, t["text"])
     note(b, f, t, 24, 112, W - 48, "r(θ) = R(1 + 0.06·env·sin(6θ + φ)); φ = 3 turns/s; env = e^(−t/110ms)(1 − t/360ms). Drawn at 2× (R 36). The 2 dp shadow follows the same outline.", 3)
     for k, ms in enumerate((0, 30, 60, 120, 200, 360)):
@@ -787,11 +788,12 @@ def rb_ripple(b, name, x, y):
         b.path(f, rb_wave(cx + 4, cy + 4, 36, ms), None, 0, fill=t["text"], closed=True)
         b.path(f, rb_wave(cx + s, cy + s, 36, ms), t["text"] if False else None, 0, fill=t["accent"] if ms == 0 else t["muted"], closed=True)
         ICONS["trash"](b, f, cx + s - 12, cy + s - 12, t["bg"] if ms == 0 else t["text"])
-        b.text(f, f"{ms} ms" + (" · released" if ms == 0 else (" · circle" if ms == 360 else "")), cx + 52, cy - 8, BODY, 12, t["text"])
+        b.text(f, f"{ms} ms" + (" · release" if ms == 0 else (" · circle" if ms == 360 else "")), cx - 70, cy + 50, BODY, 12, t["text"], w=140, align="center")
     theme_tag(b, f, t, f"{name} · round button · ripple")
 
 def rb_glyphs(b, name, x, y):
     t, f = rm_frame(b, name, x, y, "glyphs")
+    b.rect(f, 12, 64, W - 24, 680, t["bg"], 24, opacity=0.85)
     b.text(f, "Glyph moments (240 ms, with the ripple)", 24, 80, SUBF, 18, t["text"])
     c = t["text"]
     def btn(cx, cy):
