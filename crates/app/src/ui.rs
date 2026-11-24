@@ -1233,7 +1233,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let opened = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.preview.is_some() || v.rec.open {
+                        if v.edit_open() || v.menu_open() || v.drag.is_some() || v.preview.is_some() || v.rec.open {
                             return false;
                         }
                         if v.drawer_open() && !matches!(from, lay::Source::External) {
@@ -1332,7 +1332,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.rec.open || (v.drawer_open() && !matches!(from, lay::Source::External)) {
+                        if v.edit_open() || v.menu_open() || v.drag.is_some() || v.rec.open || (v.drawer_open() && !matches!(from, lay::Source::External)) {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -1539,7 +1539,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let opened = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.rec.open {
+                        if v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -1602,7 +1602,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
+                        if v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);

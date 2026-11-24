@@ -3,7 +3,7 @@
 //! ✕ remove, ⌂ home page, + Add a page), and the theme picker sheet.
 //! Reached from the home long-press menu only.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, MouseDownEvent, SharedString};
+use gpui::{canvas, div, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, SharedString, TouchPhase};
 use launcher_core::pager::PageKind;
 use launcher_theme::bundle::{Backdrop, Bundle};
 use tang_ui::{c, ca};
@@ -34,6 +34,68 @@ pub(super) struct EditState {
     pub add_page: bool,
     /// Theme picker open, for `None` = the default bundle, or a workspace id.
     pub picker: Option<Option<String>>,
+    /// Card being dragged (long-press): its index and the slot under the finger.
+    pub drag: Option<CardDrag>,
+    /// Cards as last painted (window px) → index, for drag hit tests.
+    pub cards: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, usize)>>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CardDrag {
+    pub from: usize,
+    pub over: usize,
+    pub pos: gpui::Point<gpui::Pixels>,
+    pub start: gpui::Point<gpui::Pixels>,
+}
+
+/// Long-press a card, drag, release: reorder (workspace cards or page cards).
+fn card_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let entity = entity.clone();
+            window.on_mouse_event(move |e: &LongPressEvent, phase, _w, cx| {
+                if !phase.bubble() {
+                    return;
+                }
+                let Some(entity) = entity.upgrade() else { return };
+                entity.update(cx, |v, cx| {
+                    let hit = v.edit.cards.borrow().iter().find(|(b, _)| b.contains(&e.position)).map(|(_, i)| *i);
+                    match e.phase {
+                        TouchPhase::Started => {
+                            if let Some(i) = hit {
+                                v.buzz(launcher_android_bridge::actions::Haptic::LongPress);
+                                v.edit.drag = Some(CardDrag { from: i, over: i, pos: e.position, start: e.position });
+                            }
+                        }
+                        TouchPhase::Moved => {
+                            if let Some(d) = v.edit.drag.as_mut() {
+                                d.pos = e.position;
+                                if let Some(i) = hit {
+                                    if i != d.over {
+                                        d.over = i;
+                                        v.buzz(launcher_android_bridge::actions::Haptic::ClockTick);
+                                    }
+                                }
+                            }
+                        }
+                        TouchPhase::Ended => {
+                            if let Some(d) = v.edit.drag.take() {
+                                v.drop_card(d.from, d.over);
+                            }
+                        }
+                        _ => v.edit.drag = None,
+                    }
+                    cx.notify();
+                });
+            });
+        },
+    )
+}
+
+/// Child that records its parent's bounds as card `i`.
+fn card_probe(cards: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, usize)>>>, i: usize) -> AnyElement {
+    canvas(move |b, _, _| cards.borrow_mut().push((b, i)), |_, _, _, _| {}).absolute().inset_0().into_any_element()
 }
 
 const CARD_W: f32 = 110.0;
@@ -101,9 +163,47 @@ impl LauncherView {
             .child(label.into())
     }
 
+    /// Apply a finished card drag in the open editor.
+    fn drop_card(&mut self, from: usize, to: usize) {
+        if from == to {
+            return;
+        }
+        match self.edit.screen {
+            Some(Edit::Workspaces) => {
+                if let Some(&i) = self.layout.workspace_order().get(from) {
+                    let id = self.layout.workspaces[i].id.clone();
+                    let _ = self.layout.move_workspace(&id, to);
+                }
+            }
+            Some(Edit::Pages) => {
+                let ws = self.current_ws();
+                if let Some(id) = self.layout.workspaces.get(ws).and_then(|w| w.pages.get(from)).map(|p| p.id.clone()) {
+                    let _ = self.layout.move_page(ws, &id, to);
+                }
+            }
+            None => return,
+        }
+        self.buzz(launcher_android_bridge::actions::Haptic::Confirm);
+        self.layout_dirty = true;
+    }
+
+    /// Lift / drop-slot look for card `i` while a card drag runs.
+    fn card_drag_style(&self, i: usize, d: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+        let t = self.themes.active();
+        match self.edit.drag {
+            Some(g) if g.from == i => {
+                let (dx, dy): (f32, f32) = ((g.pos.x - g.start.x).into(), (g.pos.y - g.start.y).into());
+                d.relative().left(px(dx)).top(px(dy - 6.0)).shadow(tang_ui::hard_shadow(t.text(), 3.0, 3.0))
+            }
+            Some(g) if g.over == i => d.border_2().border_color(c(t.accent())),
+            _ => d,
+        }
+    }
+
     /// Full-screen edit surfaces (over home), in paint order.
     pub(super) fn edit_view(&self, vw: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
+        self.edit.cards.borrow_mut().clear();
         if let Some(screen) = &self.edit.screen {
             let t = self.themes.active().clone();
             let body = match screen {
@@ -141,7 +241,8 @@ impl LauncherView {
                             }))),
                     )
                     .children(matches!(screen, Edit::Pages).then(|| self.workspace_bar(cx)).flatten())
-                    .child(div().id("edit-body").flex_1().min_h_0().overflow_y_scroll().px_3().child(body))
+                    .child(div().id("edit-body").flex_1().min_h_0().when(self.edit.drag.is_none(), |d| d.overflow_y_scroll()).px_3().child(body))
+                    .child(card_tracker(cx.entity().downgrade()).absolute().inset_0())
                     .into_any_element(),
             );
         }
@@ -171,8 +272,9 @@ impl LauncherView {
             let theme_label: SharedString = if w.theme == "default" { "Same as default".into() } else { theme_id.clone().into() };
             let bundle = launcher_theme::bundle::resolve(&self.bundles.list, &w.theme, &self.config.theme).clone();
             let (id_r, id_t, id_l, id_rgt, id_def, id_del) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
-            div()
+            let card = div()
                 .id(("ws-card", i))
+                .child(card_probe(self.edit.cards.clone(), pos))
                 .p_3()
                 .rounded(px(16.0))
                 .bg(c(t.surface()))
@@ -249,7 +351,8 @@ impl LauncherView {
                                 cx.notify();
                             })))
                         }),
-                )
+                );
+            self.card_drag_style(pos, card)
         });
         div()
             .flex()
@@ -292,8 +395,9 @@ impl LauncherView {
                 .items_center()
                 .gap_1()
                 .child(
-                    div()
+                    self.card_drag_style(i, div()
                         .id(("page-card", i))
+                        .child(card_probe(self.edit.cards.clone(), i)))
                         .relative()
                         .w(px(CARD_W))
                         .h(px(CARD_H))
