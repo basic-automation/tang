@@ -383,6 +383,7 @@ impl LauncherView {
             }
         }
         actions::set_icon_shape(layout.home.icon_shape);
+        apply_tile_shape(layout.home.icon_shape);
         let (worker, icon_rx) = IconWorker::spawn(paths.cache.clone());
 
         let mut this = Self {
@@ -2350,6 +2351,7 @@ impl LauncherView {
             return;
         }
         self.layout.home.icon_shape = shape;
+        apply_tile_shape(shape);
         self.save_layout(cx);
         actions::set_icon_shape(shape);
         // Redraw every icon with the new mask (the cache key includes it).
@@ -2365,9 +2367,10 @@ impl LauncherView {
             return None;
         }
         let t = self.themes.active();
-        const SHAPES: [(&str, f32); 6] = [("System", -1.0), ("Circle", 0.5), ("Squircle", 0.36), ("Rounded", 0.22), ("Square", 0.06), ("Teardrop", -2.0)];
+        let sys = actions::system_icon_corner();
+        let shapes: [(&str, f32); 6] = [("System", sys), ("Circle", 0.5), ("Squircle", 0.36), ("Rounded", 0.22), ("Square", 0.06), ("Teardrop", -2.0)];
         let cur = self.layout.home.icon_shape;
-        let opts: Vec<AnyElement> = SHAPES
+        let opts: Vec<AnyElement> = shapes
             .iter()
             .enumerate()
             .map(|(n, (name, r))| {
@@ -2375,7 +2378,7 @@ impl LauncherView {
                 let swatch = div().size(px(s)).bg(c(t.accent()));
                 let swatch = match *r {
                     x if x == -2.0 => swatch.rounded_tl(px(s / 2.0)).rounded_tr(px(s / 2.0)).rounded_bl(px(s / 2.0)).rounded_br(px(s * 0.12)),
-                    x if x < 0.0 => swatch.rounded(px(s * 0.3)).opacity(0.6),
+                    // System: the system mask's measured corner.
                     x => swatch.rounded(px(s * x)),
                 };
                 let on = cur as usize == n;
@@ -3796,6 +3799,20 @@ fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyEle
         );
     }
     stack.into_any_element()
+}
+
+/// Letter tiles follow the icon shape: the setting's value, or the system
+/// adaptive-icon mask for "System" (0).
+fn apply_tile_shape(shape: u8) {
+    let corner = match shape {
+        1 => 0.5,
+        2 => 0.36,
+        3 => 0.22,
+        4 => 0.06,
+        5 => 0.5,
+        _ => actions::system_icon_corner(),
+    };
+    tang_ui::set_icon_shape(tang_ui::IconShape { corner, teardrop: shape == 5 });
 }
 
 fn mix(a: u32, b: u32, t: f32) -> u32 {

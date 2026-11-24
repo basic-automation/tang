@@ -78,13 +78,49 @@ pub fn search_pill(t: &Theme, empty: bool) -> Div {
         .shadow(hard_shadow(t.accent(), SHADOW, SHADOW))
 }
 
-/// Fallback app icon: the first letter on an accent tile (no outline, small hard shadow).
+/// App icon shape, set by the app from Home settings → Icon shape (System
+/// uses the system adaptive-icon mask). Corner radius as a fraction of the
+/// icon size; `teardrop` = every corner round except a small bottom-right.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IconShape {
+    pub corner: f32,
+    pub teardrop: bool,
+}
+
+static ICON_SHAPE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f00_0000); // 0.5 = circle
+static ICON_TEARDROP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_icon_shape(shape: IconShape) {
+    ICON_SHAPE.store(shape.corner.clamp(0.0, 0.5).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    ICON_TEARDROP.store(shape.teardrop, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn icon_shape() -> IconShape {
+    IconShape {
+        corner: f32::from_bits(ICON_SHAPE.load(std::sync::atomic::Ordering::Relaxed)),
+        teardrop: ICON_TEARDROP.load(std::sync::atomic::Ordering::Relaxed),
+    }
+}
+
+/// Clip `d` (a square of `size`) to the current icon shape.
+pub fn icon_shaped(d: Div, size: f32) -> Div {
+    let s = icon_shape();
+    if s.teardrop {
+        let big = px(size / 2.0);
+        d.rounded_tl(big).rounded_tr(big).rounded_bl(big).rounded_br(px(size * 0.12))
+    } else {
+        d.rounded(px(size * s.corner))
+    }
+}
+
+/// Fallback app icon: the first letter on an accent tile (no outline, small
+/// hard shadow), in the same shape as real icons (system mask or Home
+/// settings → Icon shape), so a missing icon never looks out of place.
 pub fn letter_tile(t: &Theme, size: f32, label: &str) -> Div {
     let letter: SharedString = label.chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default().into();
-    div()
+    icon_shaped(div(), size)
         .size(px(size))
         .flex_none()
-        .rounded(px(RADIUS_TILE))
         .bg(c(t.accent()))
         .shadow(hard_shadow(t.text(), 2.0, 2.0))
         .flex()

@@ -343,6 +343,17 @@ pub fn haptic_kind(k: Haptic) {
 }
 
 /// Animator duration scale (0 = reduce motion).
+/// Corner radius of the system adaptive-icon mask as a fraction of the icon
+/// size (0.5 = circle); 0.5 if the bridge is unavailable.
+pub fn system_icon_corner() -> f32 {
+    call_bridge("systemIconCorner", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("systemIconCorner"), jni::jni_sig!("()F"), &[])
+            .and_then(|v| v.f())
+            .map_err(|e| e.to_string())
+    })
+    .unwrap_or(0.5)
+}
+
 /// System font scale (`Configuration.fontScale`); 1.0 if the bridge is unavailable.
 pub fn font_scale() -> f32 {
     call_bridge("fontScale", |env, cls| {

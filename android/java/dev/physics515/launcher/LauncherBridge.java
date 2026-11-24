@@ -608,6 +608,35 @@ public final class LauncherBridge {
         }
     }
 
+    /**
+     * Corner radius of the system adaptive-icon mask as a fraction of the icon
+     * size (0.5 = circle), measured along the diagonal: a rounded corner of
+     * radius R first reaches the diagonal at R·(1 − 1/√2).
+     */
+    public static float systemIconCorner() {
+        try {
+            android.graphics.drawable.AdaptiveIconDrawable ad = new android.graphics.drawable.AdaptiveIconDrawable(
+                new android.graphics.drawable.ColorDrawable(0xff000000), new android.graphics.drawable.ColorDrawable(0));
+            ad.setBounds(0, 0, 400, 400);
+            android.graphics.Path mask = ad.getIconMask();
+            android.graphics.RectF b = new android.graphics.RectF();
+            mask.computeBounds(b, true);
+            android.graphics.Region clip = new android.graphics.Region(0, 0, 400, 400);
+            android.graphics.Region r = new android.graphics.Region();
+            r.setPath(mask, clip);
+            float size = Math.max(1f, b.width());
+            for (int d = 0; d < 200; d++) {
+                if (r.contains((int) (b.left + d), (int) (b.top + d))) {
+                    float frac = (d / (1f - (float) (1 / Math.sqrt(2)))) / size;
+                    return Math.max(0f, Math.min(0.5f, frac));
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "systemIconCorner: " + t);
+        }
+        return 0.5f;
+    }
+
     /** Draw the badged icon into `out` as px*px RGBA (premultiplied). */
     public static boolean iconInto(long serial, String pkg, String cls, int px, ByteBuffer out) {
         try {
