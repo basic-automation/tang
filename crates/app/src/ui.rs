@@ -2754,7 +2754,11 @@ impl LauncherView {
         // card grows from the row's side (offset + width) while fading in.
         let shrink = 1.0 - p;
         let slide = 12.0 * shrink;
-        let left = 16.0 + inset_l;
+        // Tiles: centre the card over the pressed icon, kept on screen.
+        let left = match m.x {
+            Some(x) => (x - width / 2.0).clamp(16.0 + inset_l, (vw - 16.0 - width).max(16.0 + inset_l)),
+            None => 16.0 + inset_l,
+        };
         let mut card = popup::card(t)
             .id("menu")
             .absolute()
@@ -2959,7 +2963,7 @@ impl LauncherView {
         // Notch pointing at the pressed row's icon (row px_3 + half icon),
         // kept clear of the card's rounded corner.
         let icon_x = m.x.unwrap_or(12.0 + ICON / 2.0 + inset_l);
-        let nx = (icon_x - popup::NOTCH).max(left + popup::RADIUS - 4.0);
+        let nx = (icon_x - popup::NOTCH).max(left + popup::RADIUS - 4.0).min(left + width - popup::RADIUS - 2.0 * popup::NOTCH + 4.0);
         let mut notch = div().absolute().left(px(nx)).opacity(p)
             .child(popup::notch(c(t.surface()), c(t.text()), place.above));
         // Overlap the card's 2px border so the triangle reads as part of it.
