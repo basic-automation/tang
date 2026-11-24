@@ -837,3 +837,20 @@ All sizes obey the size rule (12, 18, 36, 48).
 - ROADMAP.md:78 (round 36 dp action buttons Info/Hide/Uninstall)
 
 </details>
+
+## 6 · Condensed results (user decision, 2026-11-24)
+
+### M. Result rows: icons match the name's text height, in rem
+
+**Component:** `crates/app/src/ui.rs` `row` / `setting_row` / results card (and the Recordings search rows on the Phase 3 branch). Ready to implement. Supersedes the 48 dp / 32 dp row metrics in item E ("Row (shipped metrics)").
+
+- **Icon:** `tang_ui::rem(24.0)`, i.e. 1.5 rem: the name's line box (H4 16 × line height 1.5). It grows with the system font size, like the text. Letter tiles, setting gears and real icons all use this size; the gear glyph is `rem(12.0)` centred on its tile.
+- **Row height:** `max(40 dp, rem(40.0))` = 2.5 rem (40 dp at font scale 1). Rows are `flex_none` (already shipped) and the list scrolls.
+- **Horizontal:** 12 dp left inset, icon, 12 dp gap, then the text. Text starts at 12 + 1.5 rem + 12.
+- **Text:** name H4 Righteous `rem(16.0)`; reason / parent P DM Mono `rem(12.0)`; GrapheneOS tag Details `rem(10.0)` in a 1 dp `accent` outline, 16 dp tall, radius 8. Everything vertically centred in the row.
+- **Pressed band:** `muted`, inset 4 dp left/right and 2 dp top/bottom, radius 12.
+- **Offline glyph:** 16 dp, `text_dim`, 12 dp from the right.
+- **Card:** unchanged (radius 20, 2 dp `text` border, `accent` 4 dp shadow, inner clip radius 18, top fade + thumb as in E).
+- **Popup anchoring:** the pressed-row band and the menu's anchor use the new row height (`first_row_y`, `menu.y` centre).
+- **Touch target:** rows sit edge to edge, so the target is the row height, 40 dp at 1×. The user accepted this below Android's 48 dp guideline for result rows; it reaches 48+ dp from font scale 1.2.
+- **Design:** Components → Results; search screens on "Search & popup" (`build.py` `ROWH = 40`, `RICON = 24`, `result_row`, `results_v2`).

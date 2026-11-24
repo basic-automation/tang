@@ -526,7 +526,10 @@ def palette(b, x, y):
 
 
 # ================= Tabbed popup v2: icon tabs + overflow rules =================
-TOP_SAFE, ROWH, LH = 44, 48, 40   # status bar, result row (48), popup row (40)
+# Condensed results: the icon matches the name's text height in rem (H4 16 × line 1.5 =
+# 1.5 rem = 24 dp at font scale 1), the row is 2.5 rem (40 dp); both grow with the font.
+TOP_SAFE, ROWH, LH = 44, 40, 40   # status bar, result row (2.5 rem), popup row (40)
+RICON = 24                         # result icon: 1.5 rem
 
 
 def tt(b, par, s, x, y, w, font, size, col, align=None):
@@ -623,14 +626,14 @@ def results_v2(b, f, t, rows, pressed, top, bottom, offline=()):
     clip = b.frame("results (scrolls)", 14, RY + 2, W - 28, CH - 4, "#00000000", parent=f, clip=True)
     for k, (name, reason) in enumerate(shown):
         y = 2 + k * ROWH; on = (rows.index((name, reason)) == pressed)
-        if on: b.rect(clip, 4, y, W - 36, ROWH - 4, t["muted"], 14)
-        tile(b, clip, 12, y + 6, 32, name[0], t, t["accent"] if on else t["accent2"])
+        if on: b.rect(clip, 4, y + 2, W - 36, ROWH - 4, t["muted"], 12)
+        tile(b, clip, 12, y + (ROWH - RICON) / 2, RICON, name[0], t, t["accent"] if on else t["accent2"])
         right = (W - 28) - 12 - (26 if name in offline else 0)
-        nw = min(len(name) * 8.8 + 4, right - 54)
-        tt(b, clip, name, 54, y + 10, nw, SUBF, 15, t["text"])
-        if reason and right - (54 + nw + 6) > 40:
-            tt(b, clip, "· " + reason, 54 + nw + 6, y + 13, right - (54 + nw + 6), BODY, 12, t["dim"])
-        if name in offline: glyph_wifi_off(b, clip, (W - 28) - 12 - 18, y + 11, t["dim"], k=18 / 24)
+        nw = min(len(name) * 9.6 + 4, right - 48)
+        tt(b, clip, name, 48, y + 10, nw, SUBF, 16, t["text"])
+        if reason and right - (48 + nw + 6) > 40:
+            tt(b, clip, "· " + reason, 48 + nw + 6, y + 13, right - (48 + nw + 6), BODY, 12, t["dim"])
+        if name in offline: glyph_wifi_off(b, clip, (W - 28) - 12 - 16, y + 12, t["dim"], k=16 / 24)
     if len(rows) > len(shown):   # more above: top fade
         for i in range(4): b.rect(clip, 0, i * 5, W - 28, 5, t["surface"], opacity=0.95 - i * 0.22)
     pressed_top = RY + 4 + shown.index(rows[pressed]) * ROWH if (pressed is not None and rows[pressed] in shown) else None
@@ -638,33 +641,35 @@ def results_v2(b, f, t, rows, pressed, top, bottom, offline=()):
 
 
 def result_row(b, par, t, x, y, w, item, pressed=False):
-    """One result row, as crates/app (row / setting_row): 48 dp, 32 dp icon, name H4 16
+    """One result row (condensed): 2.5 rem row (40 dp), 1.5 rem icon (24 dp = the name's
+    line height), 12 dp icon gap, name H4 16
     with matched letters in the highlight colour, then the reason or tag.
     item = dict(kind="app"|"setting", name, match (prefix length), reason, parent, tag, offline)."""
     if pressed: b.rect(par, x + 4, y + 2, w - 8, ROWH - 4, t["muted"], 12)
+    iy = y + (ROWH - RICON) / 2
     if item["kind"] == "app":
-        tile(b, par, x + 12, y + 8, 32, item["name"][0], t, t["accent"] if pressed else t["accent2"])
+        tile(b, par, x + 12, iy, RICON, item["name"][0], t, t["accent"] if pressed else t["accent2"])
     else:   # setting: gear on a muted tile, same shape
-        b.rect(par, x + 12, y + 8, 32, 32, t["muted"], 32 * ICON_CORNER, shadow=(t["text"], 2, 2))
-        b.text(par, "⚙", x + 12, y + 13, BODY, 16, t["text"], w=32, align="center")
-    tx = x + 56
+        b.rect(par, x + 12, iy, RICON, RICON, t["muted"], RICON * ICON_CORNER, shadow=(t["text"], 2, 2))
+        b.text(par, "⚙", x + 12, iy + 3, BODY, 12, t["text"], w=RICON, align="center")
+    tx = x + 12 + RICON + 12
     if item.get("parent"):
-        ref = b.text(par, item["parent"] + " ›", tx, y + 16, BODY, 12, t["dim"])
+        ref = b.text(par, item["parent"] + " ›", tx, y + 13, BODY, 12, t["dim"])
         tx += len(item["parent"] + " ›") * 7.2 + 8
     m = item.get("match", 0); name = item["name"]
     # Whole name, then the matched letters drawn over it in the highlight colour
     # (same origin, so the two never drift apart).
-    b.text(par, name, tx, y + 13, SUBF, 16, t["text"])
-    if m: b.text(par, name[:m], tx, y + 13, SUBF, 16, t["hl"])
+    b.text(par, name, tx, y + 10, SUBF, 16, t["text"])
+    if m: b.text(par, name[:m], tx, y + 10, SUBF, 16, t["hl"])
     rx = tx + len(name) * 9.6 + 8
     room = x + w - 16 - rx       # keep clear of the card's right edge and rounded corners
-    if item.get("reason") and room > 48: b.text(par, "· " + item["reason"], rx, y + 16, BODY, 12, t["dim"])
+    if item.get("reason") and room > 48: b.text(par, "· " + item["reason"], rx, y + 13, BODY, 12, t["dim"])
     if item.get("tag"):
         tw = len(item["tag"]) * 6 + 16
         if tw <= room:           # the tag drops before anything is cut
-            b.rect(par, rx, y + 15, tw, 18, "none", 9, stroke=t["accent"], sw=1)
-            b.text(par, item["tag"], rx, y + 18, BODY, 10, t["accent"], w=tw, align="center")
-    if item.get("offline"): glyph_wifi_off(b, par, x + w - 30, y + 15, t["dim"], k=18 / 24)
+            b.rect(par, rx, y + 12, tw, 16, "none", 8, stroke=t["accent"], sw=1)
+            b.text(par, item["tag"], rx, y + 14, BODY, 10, t["accent"], w=tw, align="center")
+    if item.get("offline"): glyph_wifi_off(b, par, x + w - 28, y + 12, t["dim"], k=16 / 24)
 
 
 def results_card(b, f, t, items, x, bottom, w, max_h, pressed=None):
@@ -2476,6 +2481,38 @@ def p6_weather_optin(b, x, y):
     gbar(b, f, t); theme_tag(b, f, t, "Topo · weather opt-in")
 
 
+def p6_weather_sheet(b, x, y):
+    """Tap the glance weather → this sheet (Context menu card style, bottom sheet).
+    Sizes on the size rule; text on the ramp (H1 / H4 / P / Details)."""
+    t, f = p6_home(b, "Chevron", x, y, tag="weather sheet", weather=True)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55)                                  # scrim, tap closes
+    sy = H - 456
+    b.rect(f, 0, sy, W, 456 + 32, t["surface"], 24, stroke=t["text"], sw=2, shadow=(t["accent"], 4, 4))
+    b.rect(f, W / 2 - 16, sy + 8, 32, 4, t["dim"], 2)                             # grab handle
+    # now: icon + temperature (H1) + condition (H4)
+    g_cloud(b, f, 24, sy + 36, t["accent"], k=1.6)
+    b.text(f, "14°", 72, sy + 28, DISP, 34, t["text"])
+    b.text(f, "Partly cloudy", 160, sy + 40, SUBF, 16, t["text"])
+    b.text(f, "Feels 12° · High 16° · Low 8°", 24, sy + 88, BODY, 12, t["dim"])
+    # hourly strip: 6 × 48 dp cells (time, glyph, temp)
+    hy = sy + 120; cw = (W - 48) / 6
+    b.rect(f, 16, hy - 8, W - 32, 112, t["bg"], 16)
+    for i, (hr, tp) in enumerate((("Now", "14°"), ("15", "15°"), ("16", "16°"), ("17", "15°"), ("18", "13°"), ("19", "11°"))):
+        cx = 24 + i * cw
+        if i == 0: b.rect(f, cx + 2, hy - 2, cw - 4, 100, t["muted"], 12)
+        b.text(f, hr, cx, hy + 6, BODY, 10, t["dim"], w=cw, align="center")
+        g_cloud(b, f, cx + cw / 2 - 12, hy + 30, t["text"], k=0.9)
+        b.text(f, tp, cx, hy + 66, SUBF, 16, t["text"], w=cw, align="center")
+    # rows: open the weather app; settings
+    ry = hy + 128
+    for lab, sub in (("Open weather app", "Breezy Weather"), ("Weather settings", "Berlin · Open-Meteo · every 2 h")):
+        b.text(f, lab, 24, ry, SUBF, 16, t["text"]); b.text(f, sub, 24, ry + 22, BODY, 10, t["dim"])
+        b.path(f, [(W - 36, ry + 4), (W - 28, ry + 12), (W - 36, ry + 20)], t["text"], 2)
+        ry += 56
+    b.text(f, "Updated 12 min ago · Open-Meteo", 24, ry + 4, BODY, 10, t["dim"])
+    gbar(b, f, t); theme_tag(b, f, t, "Chevron · weather details sheet")
+
+
 def p6_icon_style(b, x, y, style, name="Topo"):
     t = THEMES[name] if name in THEMES else OMARCHY[name]
     if name in THEMES: f = wallpaper(b, name, x, y)
@@ -3427,6 +3464,7 @@ if __name__ == "__main__":
         p6_longpress(b, X0 + 7 * GAP, Y)
         p6_edit_menu(b, X0 + 8 * GAP, Y)
         p6_weather_optin(b, X0 + 9 * GAP, Y)
+        p6_weather_sheet(b, X0 + 15 * GAP, Y)
         p6_icon_style(b, X0 + 10 * GAP, Y, "original", "Tokyo Night")
         p6_icon_style(b, X0 + 11 * GAP, Y, "tinted", "Tokyo Night")
         p6_icon_style(b, X0 + 12 * GAP, Y, "pack", "Tokyo Night")
