@@ -197,8 +197,8 @@ struct Scrub {
     letter: char,
 }
 
-/// Long-press on empty home: Home settings · Wallpaper & theme (later
-/// phases append Edit workspaces, Add At a Glance, Add Tang wordmark).
+/// Long-press on empty home: Add: At a Glance / Add: Tang wordmark (only
+/// when removed) · Widgets · Wallpaper & theme · Icon shape · Home settings.
 struct HomeMenu {
     at: gpui::Point<gpui::Pixels>,
 }
@@ -2584,6 +2584,12 @@ impl LauncherView {
         let item = |id: &'static str, label: &'static str| {
             div().id(id).h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t)))).child(label)
         };
+        // Phase 6: 'Add: …' rows (accent + glyph) only for removed widgets.
+        let add = |id: &'static str, label: &'static str| {
+            div().id(id).h(px(48.0)).px_4().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+                .child(div().w(px(16.0)).text_size(tang_ui::rem(18.0)).font_family("Righteous").text_color(c(t.accent())).child("+"))
+                .child(div().text_color(c(t.text())).child(label))
+        };
         vec![
             div()
                 .id("home-menu-scrim")
@@ -2605,7 +2611,7 @@ impl LauncherView {
                 .flex_col()
                 .occlude()
                 .when(!self.layout.home.glance, |d| {
-                    d.child(item("hm-glance", "+  Add At a Glance").on_click(cx.listener(|v, _, _w, cx| {
+                    d.child(add("hm-glance", "Add: At a Glance").on_click(cx.listener(|v, _, _w, cx| {
                         v.home_menu = None;
                         v.layout.home.glance = true;
                         launcher_android_bridge::glance::watch(true);
@@ -2615,7 +2621,7 @@ impl LauncherView {
                     })))
                 })
                 .when(self.layout.home.wordmark_rows == 0, |d| {
-                    d.child(item("hm-wordmark", "+  Add Tang wordmark").on_click(cx.listener(|v, _, _w, cx| {
+                    d.child(add("hm-wordmark", "Add: Tang wordmark").on_click(cx.listener(|v, _, _w, cx| {
                         v.home_menu = None;
                         v.layout.home.wordmark_rows = 2;
                         v.save_layout(cx);
@@ -2627,7 +2633,7 @@ impl LauncherView {
                     v.open_widget_picker(None, cx);
                     cx.notify();
                 })))
-                .child(item("hm-wallpaper", "Wallpaper & style").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-wallpaper", "Wallpaper & theme").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     actions::open_wallpaper();
                     cx.notify();
@@ -4562,8 +4568,9 @@ fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyEle
     let fit_w = (width - 48.0).max(64.0) / (text.chars().count().max(1) as f32 * 0.62);
     let size = lay::snap_size((h * 0.62).min(fit_w).clamp(24.0, 128.0));
     let step = if size >= 64.0 { 4.0 } else { 2.0 };
-    let deep = launcher_theme::Rgb(mix(t.accent().0, t.text().0, 0.45));
-    let layers = [(3.0 * step, deep), (2.0 * step, t.accent()), (step, t.surface()), (0.0, t.text())];
+    // Bottom → top: accent, second accent, muted, text (Phase 6 spec).
+    let muted = popup::muted(t);
+    let layers = [(3.0 * step, t.accent()), (2.0 * step, t.highlight()), (step, muted), (0.0, t.text())];
     let mut stack = div().relative().h(px(h)).w_full().overflow_hidden();
     for (off, col) in layers {
         stack = stack.child(
@@ -4596,13 +4603,6 @@ fn apply_tile_shape(shape: u8) {
     tang_ui::set_icon_shape(tang_ui::IconShape { corner, teardrop: shape == 5 });
 }
 
-fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let ch = |s: u32| {
-        let (x, y) = (((a >> s) & 0xff) as f32, ((b >> s) & 0xff) as f32);
-        ((x + (y - x) * t).round() as u32) << s
-    };
-    ch(16) | ch(8) | ch(0)
-}
 
 fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
     // Icons are sRGB bitmaps; on a P3-tagged surface re-encode them so they
