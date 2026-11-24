@@ -6503,6 +6503,22 @@ impl Render for LauncherView {
             .flex()
             .flex_col()
             .justify_end()
+            // Empty space above the results: a tap clears the pill and goes home.
+            .child(
+                div()
+                    .id("results-gap")
+                    .flex_1()
+                    .min_h(px(24.0))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                        v.query.clear();
+                        v.close_menu();
+                        v.hide_keyboard();
+                        if v.config.search_on_home {
+                            v.sf_dismissed = true;
+                        }
+                        cx.notify();
+                    })),
+            )
             .children(frequent)
             .when(!hits.is_empty() || !rec_rows.is_empty(), |d| {
                 d.child(
