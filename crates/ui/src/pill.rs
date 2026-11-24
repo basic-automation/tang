@@ -6,7 +6,7 @@
 //!
 //! | Moment | Motion | Says |
 //! |---|---|---|
-//! | Focus | body lifts up-left off its shadow, accent ring fades in | ready for you |
+//! | Focus | body lifts 4 dp up-left, so the shadow doubles to 8 dp | ready for you |
 //! | Key | body presses into its shadow and springs back | heard you |
 //! | Mode key | key label slides up and fades in | input changed |
 //! | No match | whole sticker wiggles side to side | nothing found (not an error) |
@@ -34,8 +34,9 @@ use crate::{c, ca};
 
 /// Motion constants. Distances in dp, springs as (stiffness, damping, mass).
 pub mod motion {
-    /// How far the body lifts off its shadow when focused.
-    pub const LIFT: f32 = 2.0;
+    /// How far the body lifts off its shadow when focused: the shadow reads
+    /// 8 dp instead of 4, a change of shape rather than colour.
+    pub const LIFT: f32 = 4.0;
     /// How far a key press pushes the body into its shadow.
     pub const PRESS: f32 = 2.0;
     /// How far a launch pushes it: all the way onto the shadow.
@@ -44,10 +45,7 @@ pub mod motion {
     pub const WIGGLE: f32 = 6.0;
     pub const WIGGLE_MS: u64 = 360;
     pub const MODE_MS: u64 = 160;
-    /// Focus ring: 2 dp accent line with a 2 dp gap (meets 3:1 non-text contrast).
-    pub const RING: f32 = 2.0;
-    pub const RING_GAP: f32 = 2.0;
-    /// Focus lift and ring: a touch of overshoot (damping ratio 0.7).
+    /// Focus lift: a touch of overshoot (damping ratio 0.7).
     pub const FOCUS_SPRING: (f32, f32, f32) = (400.0, 28.0, 1.0);
     /// Key press: bouncy (damping ratio 0.45), the "happy" part.
     pub const PRESS_SPRING: (f32, f32, f32) = (600.0, 22.0, 1.0);
@@ -111,8 +109,8 @@ pub fn keyboard_glyph(color: Rgb) -> impl IntoElement {
 }
 
 /// The animated search pill. `label` is the query or placeholder, `key` the
-/// mode key on the right; `height` is the body height (the shadow and focus
-/// ring add `SHADOW` and `RING + RING_GAP` around it).
+/// mode key on the right; `height` is the body height (the shadow adds
+/// `SHADOW` below-right, the lift room `LIFT` above-left).
 pub fn animated_search_pill(
     t: &Theme,
     m: PillMotion,
@@ -190,16 +188,6 @@ pub fn animated_search_pill(
             .into_any_element()
     };
 
-    // Focus ring: space is always reserved so focusing never shifts layout.
-    let accent = t.accent();
-    div()
-        .p(px(RING_GAP))
-        .border(px(RING))
-        .rounded(px(RADIUS_PILL + RING + RING_GAP))
-        .child(sticker)
-        .with_spring(
-            "pill-ring",
-            SpringAnimation::new(spring(FOCUS_SPRING)).to(if m.focused { 1.0f32 } else { 0.0 }),
-            move |r, v: f32| r.border_color(ca(accent, (v.clamp(0.0, 1.0) * 255.0) as u8)),
-        )
+    // Room for the lift is always reserved, so focusing never shifts layout.
+    div().pt(px(LIFT)).pl(px(LIFT)).child(sticker)
 }
