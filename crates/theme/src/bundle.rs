@@ -207,6 +207,20 @@ pub fn list(user_dir: Option<&Path>) -> (Vec<Bundle>, Vec<Error>) {
     (out, errs)
 }
 
+/// Resolve a bundle id from config / a workspace override. `"default"`
+/// means the config default; an unknown or broken id falls back to
+/// Wallpaper (auto) so a removed user theme never breaks home.
+pub fn resolve<'a>(bundles: &'a [Bundle], id: &str, config_default: &str) -> &'a Bundle {
+    let id = if id == "default" { config_default } else { id };
+    bundles.iter().find(|b| b.id == id).or_else(|| bundles.iter().find(|b| b.id == WALLPAPER)).unwrap_or(&bundles[0])
+}
+
+/// Whether light/dark is decided by `palette_mode` + wallpaper luminance
+/// (only Wallpaper (auto)); fixed bundles use their `colors.toml` mode.
+pub fn uses_palette_mode(b: &Bundle) -> bool {
+    b.backdrop == Backdrop::System
+}
+
 /// WCAG AA ratios the import enforces (text on bg/surface, accent on bg).
 pub const MIN_TEXT: f64 = 4.5;
 pub const MIN_ACCENT: f64 = 3.0;
@@ -369,6 +383,26 @@ mod tests {
         assert_eq!(ids[0], WALLPAPER);
         assert!(ids[1].starts_with("retro-stripe"));
         assert_eq!(ids[7], "outrun");
+    }
+
+    #[test]
+    fn resolve_default_and_fallback() {
+        let (b, _) = list(None);
+        assert_eq!(resolve(&b, "default", "outrun").id, "outrun");
+        assert_eq!(resolve(&b, "nord", "outrun").id, "nord");
+        assert_eq!(resolve(&b, "deleted-user-theme", "outrun").id, WALLPAPER);
+        assert_eq!(resolve(&b, "default", "wallpaper").id, WALLPAPER);
+        assert!(uses_palette_mode(resolve(&b, "wallpaper", "")));
+        assert!(!uses_palette_mode(resolve(&b, "nord", "")));
+    }
+
+    #[test]
+    fn old_config_theme_names_still_resolve() {
+        // Pre-bundle configs name a builtin palette or "wallpaper".
+        let (b, _) = list(None);
+        for old in ["wallpaper", "tokyo-night", "catppuccin", "catppuccin-latte", "gruvbox", "nord", "rose-pine", "everforest", "kanagawa"] {
+            assert_eq!(resolve(&b, old, "wallpaper").id, old);
+        }
     }
 
     #[test]
