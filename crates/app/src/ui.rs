@@ -81,6 +81,20 @@ fn drag_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
 
 /// Static wordmark region until the Phase 6 widget host.
 const WORDMARK_H: f32 = 112.0;
+/// Wordmark "Tang" at font scale 1: 80 dp Shrikhand, about 260 dp wide.
+const WORDMARK_SIZE: f32 = 80.0;
+const WORDMARK_W: f32 = 260.0;
+
+/// Wordmark scale: the system font scale (rem sizing), capped so "Tang" still
+/// fits the screen width with a 24 dp margin each side.
+fn wordmark_scale(vw: f32) -> f32 {
+    tang_ui::font_scale().min(((vw - 48.0) / WORDMARK_W).max(1.0))
+}
+
+/// Height of the wordmark region; grows with the wordmark.
+fn wordmark_h(vw: f32) -> f32 {
+    WORDMARK_H * wordmark_scale(vw)
+}
 /// Grid / dock label: P size (12) in rems, so it follows the system font
 /// size like the GrapheneOS launcher; plain text, no chip.
 const LABEL_TEXT: f32 = 12.0;
@@ -149,6 +163,8 @@ struct Geo {
     rows: u32,
     /// Top of the search pill; dock row 0 sits right above it.
     pill_top: f32,
+    /// Height of the wordmark region above the grid (grows with the font size).
+    wordmark_h: f32,
     /// Bottom of the bottom dock row (pill_top minus the room under the dock).
     dock_bottom: f32,
     dock_top: f32,
@@ -1073,9 +1089,9 @@ impl LauncherView {
             .when(dragged, |d| d.opacity(0.25))
             .child(
                 div().relative().size(px(icon)).child(img_el).child(
-                    div().absolute().right(px(-2.0)).bottom(px(-2.0)).size(px(badge)).rounded(px(badge)).bg(c(t.accent()))
+                    div().absolute().right(px(-2.0)).bottom(px(-2.0)).size(tang_ui::rem(badge)).rounded(tang_ui::rem(badge)).bg(c(t.accent()))
                         .border_2().border_color(c(t.surface())).flex().items_center().justify_center()
-                        .text_size(px(badge * 0.6)).text_color(c(t.bg())).child("↗"),
+                        .text_size(tang_ui::rem(badge * 0.6)).text_color(c(t.bg())).child("↗"),
                 ),
             )
             .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
@@ -1110,7 +1126,8 @@ impl LauncherView {
         let slot_w = (vw - 24.0) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
         let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_PAD_TOP + DOCK_PAD_BOTTOM;
-        let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
+        let wm_h = wordmark_h(vw);
+        let rows = lay::home_rows(wm_h, avail - dock_h, cell_h);
         let ws = self.layout.default_workspace();
         let cells: Vec<Cell> = self.layout.workspaces.get(ws).map(|w| w.cells.clone()).unwrap_or_default();
         self.home_dims = (cols, rows);
@@ -1118,7 +1135,8 @@ impl LauncherView {
         // Window coordinates (insets included) so target_at works mid-build.
         self.geo = Geo {
             x0: 12.0 + left,
-            grid_y0: WORDMARK_H + top,
+            grid_y0: wm_h + top,
+            wordmark_h: wm_h,
             cell_w,
             cell_h,
             cols,
@@ -1206,7 +1224,7 @@ impl LauncherView {
             .flex()
             .flex_col()
             .child(bg_press)
-            .child(wordmark(&t))
+            .child(wordmark(&t, vw))
             .child(grid)
             .child(div().flex_1())
             .child(dock_el)
@@ -1277,7 +1295,7 @@ impl LauncherView {
 
     /// Bar of drop targets: (top, bottom) in window px.
     fn bar_span(&self) -> (f32, f32) {
-        let top = self.geo.grid_y0 - WORDMARK_H;
+        let top = self.geo.grid_y0 - self.geo.wordmark_h;
         (top, top + 64.0)
     }
 
@@ -1530,7 +1548,7 @@ impl LauncherView {
                 .child(div().text_color(c(t.text_dim())).child(value))
         };
         let step = |id: &'static str, label: &'static str| {
-            div().id(id).size(px(48.0)).flex().items_center().justify_center().text_size(px(24.0)).text_color(c(t.text())).child(label)
+            div().id(id).size(px(48.0)).flex().items_center().justify_center().text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child(label)
         };
         let stepper = |idt: &'static str, title: &'static str, val: String, minus: &'static str, plus: &'static str| {
             div().min_h(px(48.0)).px_4().flex().items_center().gap_1()
@@ -1668,7 +1686,7 @@ impl LauncherView {
             .child(
                 div().h(px(48.0)).px_2().flex().items_center().gap_2().flex_none()
                     .child(
-                        div().id("settings-back").size(px(48.0)).flex().items_center().justify_center().text_size(px(24.0)).text_color(c(t.text())).child("←")
+                        div().id("settings-back").size(px(48.0)).flex().items_center().justify_center().text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 v.settings_open = false;
                                 cx.notify();
@@ -2185,13 +2203,13 @@ impl LauncherView {
                             .absolute()
                             .right(px(RAIL_W + 12.0))
                             .top(px(((self.scrub.as_ref().map_or(0.0, |s| s.start_y + s.accum)) - rail_top).max(0.0)))
-                            .size(px(48.0))
-                            .rounded(px(24.0))
+                            .size(tang_ui::rem(48.0))
+                            .rounded(tang_ui::rem(24.0))
                             .bg(c(t.accent()))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(24.0))
+                            .text_size(tang_ui::rem(24.0))
                             .text_color(c(t.bg()))
                             .child(l.to_string())
                     })),
@@ -3032,11 +3050,13 @@ impl LauncherView {
 /// Static wordmark (mockup "Phase 4 — Pixel shell"): Shrikhand, a top
 /// layer in the text colour over three hard 3 px steps (surface, accent,
 /// deep accent), all from the wallpaper theme.
-fn wordmark(t: &launcher_theme::Theme) -> AnyElement {
-    const SIZE: f32 = 80.0;
+fn wordmark(t: &launcher_theme::Theme, vw: f32) -> AnyElement {
+    // Rem sizing, capped to the screen width (wordmark_scale).
+    let k = wordmark_scale(vw);
+    let size = WORDMARK_SIZE * k;
     let deep = launcher_theme::Rgb(mix(t.accent().0, t.text().0, 0.45));
     let layers = [(12.0, deep), (8.0, t.accent()), (4.0, t.surface()), (0.0, t.text())];
-    let mut stack = div().relative().h(px(WORDMARK_H)).w_full();
+    let mut stack = div().relative().h(px(wordmark_h(vw))).w_full();
     for (off, col) in layers {
         stack = stack.child(
             div()
@@ -3044,8 +3064,8 @@ fn wordmark(t: &launcher_theme::Theme) -> AnyElement {
                 .left(px(24.0 + off))
                 .top(px(4.0 + off))
                 .font_family("Shrikhand")
-                .text_size(px(SIZE))
-                .line_height(px(SIZE * 1.2))
+                .text_size(px(size))
+                .line_height(px(size * 1.2))
                 .text_color(c(col))
                 .child("Tang"),
         );

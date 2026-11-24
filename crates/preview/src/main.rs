@@ -299,7 +299,7 @@ impl Preview {
         let slot_w = (vw - 24.) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
         let dock_h = dock.rows as f32 * (dock_icon + 8.) + 16. + 8.; // as the app: rows + 16 above + 8 below
-        let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
+        let rows = lay::home_rows(WORDMARK_H * tang_ui::font_scale().min(((vw - 48.) / 190.).max(1.)), avail - dock_h, cell_h);
         let cells: &[Cell] = &self.layout.workspaces[0].cells;
         let mut grid = div().flex().flex_col().px_3();
         for r in 0..rows {
@@ -330,7 +330,11 @@ impl Preview {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(div().h(px(WORDMARK_H)).flex().items_center().px_5().text_size(px(56.)).font_weight(gpui::FontWeight::BLACK).text_color(c(t.accent())).child("Tang"))
+            .child({
+                // As the app: the wordmark follows the font size, capped to fit the width.
+                let k = tang_ui::font_scale().min(((vw - 48.) / 190.).max(1.));
+                div().h(px(WORDMARK_H * k)).flex().items_center().px_5().text_size(px(56. * k)).font_weight(gpui::FontWeight::BLACK).text_color(c(t.accent())).child("Tang")
+            })
             .child(grid)
             .child(div().flex_1())
             .child(dock_el)
