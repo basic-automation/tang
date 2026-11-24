@@ -185,6 +185,8 @@ struct Menu {
     closing: Option<Instant>,
     /// Permissions tab shown instead of Actions.
     perms_tab: bool,
+    /// The scrolling list (either tab), for the scroll cue.
+    scroll: ScrollHandle,
 }
 
 /// Where home and dock were laid out in the last frame (logical px), for
@@ -351,6 +353,10 @@ struct LauncherView {
     suggest_rows: usize,
     /// App tiles painted this frame (for the dense preview's hit-test).
     tile_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId)>>>,
+    /// App tile icons painted this frame: the menu's anchor and its redraw above the scrim.
+    icon_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId)>>>,
+    /// `icon_bounds` from the previous frame (read while this one renders).
+    icon_anchor: Vec<(gpui::Bounds<gpui::Pixels>, AppId)>,
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
@@ -570,6 +576,8 @@ impl LauncherView {
             rail_ignore: None,
             suggest_rows: 0,
             tile_bounds: Default::default(),
+            icon_bounds: Default::default(),
+            icon_anchor: Vec::new(),
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
             glance: None,
@@ -1295,7 +1303,10 @@ impl LauncherView {
             let r = &self.raw[i];
             !self.pack_covers.contains(&(r.pkg.clone(), r.cls.clone()))
         };
-        let img_el = div().relative().child(img_el).when(dotted, |d| {
+        let icon_painted = (self.icon_bounds.clone(), id.clone());
+        let img_el = div().relative().child(img_el)
+            .child(canvas(|_, _, _| {}, move |b, _, _, _| icon_painted.0.borrow_mut().push((b, icon_painted.1.clone()))).absolute().inset_0())
+            .when(dotted, |d| {
             let dot = (icon * 0.25).clamp(8.0, 12.0);
             d.child(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
         }).when(uncovered, |d| {
@@ -5222,7 +5233,7 @@ impl LauncherView {
             pins.push(MenuItem::Widgets);
         }
         items.splice(at..at, pins);
-        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false });
+        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new() });
     }
 
     /// Add the app to `search.hidden`, editing config.toml in place.
@@ -5808,12 +5819,13 @@ impl LauncherView {
         let app_label = self.apps[ai].label.clone();
         let rows: Vec<&MenuItem> = m.items.iter().filter(|it| it.is_row()).collect();
         let width = (vw - 32.0 - inset_l).min(popup::MAX_W);
-        let row_top = m.y - ROW_H / 2.0;
-        let row_bottom = m.y + ROW_H / 2.0;
+        let (row_top, row_bottom) = self.menu_anchor(m);
         // Safe area: below the status bar, above the keyboard/nav bar.
         let perms = self.apps[ai].perms.clone();
-        let card_h = popup::natural_height(rows.len(), perms.len(), true);
-        let place = launcher_core::menu::place(row_top, row_bottom, top, vh - bottom, popup::GAP, card_h);
+        let natural = popup::natural_height(rows.len(), perms.len(), true);
+        let place = launcher_core::menu::place(row_top, row_bottom, top, vh - bottom, popup::GAP, natural);
+        // Natural when it fits, else the side's space, never below min_h.
+        let card_h = place.height(natural, popup::min_height(true));
 
         // Scale + fade from the anchor on the open spring: GPUI divs have no
         // transform, so the card grows from the row's side (offset + width).
@@ -5829,9 +5841,8 @@ impl LauncherView {
             .absolute()
             .left(px(left))
             .w(px(width * style.width))
-            .max_h(px(place.max_h.max(ROW_H)))
             // Fixed to the taller tab so switching tabs never moves the card.
-            .h(px(card_h.min(place.max_h.max(ROW_H))))
+            .h(px(card_h))
             .opacity(style.opacity)
             .py(px(popup::PAD))
             .flex()
@@ -5850,7 +5861,7 @@ impl LauncherView {
         card = card.child(self.menu_tabs(m.perms_tab, cx));
 
         let max_chars = ((width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0) / 7.5) as usize;
-        let mut list = div().id("menu-rows").flex_1().min_h_0().flex().flex_col().overflow_y_scroll();
+        let mut list = div().id("menu-rows").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&m.scroll);
         if let Some(n) = self.notif_for(&m.id) {
             // Long-press shows the newest notification, as on Pixel.
             list = list.child(
@@ -6008,7 +6019,7 @@ impl LauncherView {
         if m.perms_tab {
             card = card.child(self.perm_list(m, &perms, cx));
         } else {
-        card = card.child(list);
+            card = card.child(self.menu_scroll(m, list, cx));
         }
 
         let buttons = m.items.iter().filter(|it| !it.is_row()).enumerate().map(|(n, item)| {
@@ -6078,6 +6089,38 @@ impl LauncherView {
 }
 
 impl LauncherView {
+    /// The pressed icon this frame (tiles): its painted bounds.
+    fn menu_icon(&self, m: &Menu) -> Option<gpui::Bounds<gpui::Pixels>> {
+        m.x?;
+        self.icon_anchor.iter().rev().find(|(_, id)| *id == m.id).map(|(b, _)| *b)
+    }
+
+    /// Top and bottom of the menu's anchor: a tile's lifted icon (its
+    /// bounds raised by LIFT), else the 40 dp result row around `m.y`.
+    fn menu_anchor(&self, m: &Menu) -> (f32, f32) {
+        match self.menu_icon(m) {
+            Some(b) => (f32::from(b.top()) - tang_ui::icon::motion::LIFT, f32::from(b.bottom())),
+            None => (m.y - ROW_H / 2.0, m.y + ROW_H / 2.0),
+        }
+    }
+
+    /// The menu list with its scroll cue (bottom fade + thumb) laid over
+    /// it; only this part of the card scrolls.
+    fn menu_scroll(&self, m: &Menu, list: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.themes.active();
+        let view_h = f32::from(m.scroll.bounds().size.height);
+        let max = f32::from(m.scroll.max_offset().y);
+        let scroll = -f32::from(m.scroll.offset().y);
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            // Redraw the cue as the list moves.
+            .child(list.on_scroll_wheel(cx.listener(|_, _: &ScrollWheelEvent, _w, cx| cx.notify())))
+            .children(popup::scroll_cue(t, view_h, view_h + max, scroll))
+    }
+
     /// Icon tab bar (design "tabs2"): a muted pill split into two segments,
     /// bolt = Actions, shield = Permissions; the selected one is filled with
     /// the text colour and its glyph drawn in `bg`. 48 dp tall hits.
@@ -6132,7 +6175,7 @@ impl LauncherView {
     /// profile. Tang never flips a permission itself. Footer pinned.
     fn perm_list(&self, m: &Menu, perms: &[(launcher_core::Perm, launcher_core::Grant)], cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
-        let mut list = div().id("menu-perms").flex_1().min_h_0().flex().flex_col().overflow_y_scroll();
+        let mut list = div().id("menu-perms").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&m.scroll);
         if perms.is_empty() {
             let primary = self.by_id.get(&m.id).is_some_and(|&i| self.raw[i].primary);
             let msg = if primary { "No tracked permissions requested." } else { "Not readable for this profile." };
@@ -6163,7 +6206,7 @@ impl LauncherView {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text())).text_ellipsis().child(perm.label()))
-                .children(perm.sublabel(*grant).map(|s| div().text_size(tang_ui::rem(9.0)).text_color(c(t.text_dim())).text_ellipsis().child(s)));
+                .children(perm.sublabel(*grant).map(|s| div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).text_ellipsis().child(s)));
             list = list.child(
                 div()
                     .id(("perm-row", n))
@@ -6188,7 +6231,7 @@ impl LauncherView {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(list)
+            .child(self.menu_scroll(m, list, cx))
             .child(
                 div()
                     .flex_none()
@@ -6421,6 +6464,7 @@ impl Render for LauncherView {
             }
         }
         self.tile_bounds.borrow_mut().clear();
+        self.icon_anchor = std::mem::take(&mut *self.icon_bounds.borrow_mut());
         self.drain_input(window, cx);
         let hits = self.hits();
         self.request_visible_icons(&hits);
