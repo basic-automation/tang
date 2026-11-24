@@ -1,0 +1,616 @@
+//! Phase 4 home layout: `layout.toml`, grid / dock density math, reflow and
+//! drop rules. Pure data, no Android: every rule in the roadmap's "Pixel shell"
+//! section that can be decided without a screen lives (and is tested) here.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::{self, Error};
+use crate::{AppId, Config};
+
+/// Current `layout.toml` schema. A file with a higher number loads read-only.
+pub const SCHEMA: u32 = 1;
+
+pub const MIN_COLUMNS: u32 = 4;
+pub const MIN_DOCK_ICONS: u32 = 3;
+pub const DOCK_ROWS: std::ops::RangeInclusive<u32> = 1..=3;
+pub const DEFAULT_DOCK_ICONS: u32 = 5;
+pub const DEFAULT_COLUMNS: u32 = 5;
+
+/// Something that occupies a home cell or dock slot.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Item {
+    App(AppId),
+    /// Folder id (see [`Folder`]).
+    Folder(String),
+}
+
+impl From<&str> for Item {
+    fn from(s: &str) -> Self {
+        Item::App(s.into())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Pos {
+    pub row: u32,
+    pub col: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cell {
+    pub row: u32,
+    pub col: u32,
+    #[serde(flatten)]
+    pub item: Item,
+}
+
+impl Cell {
+    pub fn pos(&self) -> Pos {
+        Pos { row: self.row, col: self.col }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceLayout {
+    pub id: String,
+    pub name: String,
+    pub order: u32,
+    #[serde(default)]
+    pub default: bool,
+    /// Theme bundle name, or `"default"`.
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default)]
+    pub cells: Vec<Cell>,
+}
+
+fn default_theme() -> String {
+    "default".into()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dock {
+    pub icons_per_row: u32,
+    pub rows: u32,
+    /// Reading order: row 0 (bottom, next to the pill) left→right, then row 1…
+    #[serde(default)]
+    pub slots: Vec<Item>,
+}
+
+impl Default for Dock {
+    fn default() -> Self {
+        Dock { icons_per_row: DEFAULT_DOCK_ICONS, rows: 1, slots: vec![] }
+    }
+}
+
+impl Dock {
+    pub fn capacity(&self) -> usize {
+        (self.icons_per_row * self.rows) as usize
+    }
+    pub fn has_room(&self) -> bool {
+        self.slots.len() < self.capacity()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub apps: Vec<AppId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Layout {
+    pub schema: u32,
+    /// Grid columns for home and drawer (`4 … Fit`).
+    #[serde(default = "default_columns")]
+    pub columns: u32,
+    #[serde(default, rename = "workspace")]
+    pub workspaces: Vec<WorkspaceLayout>,
+    #[serde(default)]
+    pub dock: Dock,
+    #[serde(default, rename = "folder")]
+    pub folders: Vec<Folder>,
+    /// Set when the file came from a newer Tang: never written back.
+    #[serde(skip)]
+    pub read_only: bool,
+}
+
+fn default_columns() -> u32 {
+    DEFAULT_COLUMNS
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self::migrate(&Config::default())
+    }
+}
+
+impl Layout {
+    /// No `layout.toml` yet: one workspace "Home" holding today's pins in
+    /// reading order, and today's dock.
+    pub fn migrate(cfg: &Config) -> Self {
+        let columns = DEFAULT_COLUMNS;
+        let pins = cfg.workspaces.first().map(|w| w.apps.as_slice()).unwrap_or(&[]);
+        let cells = pins
+            .iter()
+            .enumerate()
+            .map(|(i, a)| Cell { row: i as u32 / columns, col: i as u32 % columns, item: Item::App(a.clone()) })
+            .collect();
+        let dock_slots: Vec<Item> = cfg.dock.iter().cloned().map(Item::App).collect();
+        let icons = (dock_slots.len() as u32).max(DEFAULT_DOCK_ICONS);
+        Layout {
+            schema: SCHEMA,
+            columns,
+            workspaces: vec![WorkspaceLayout {
+                id: "home".into(),
+                name: "Home".into(),
+                order: 0,
+                default: true,
+                theme: default_theme(),
+                cells,
+            }],
+            dock: Dock { icons_per_row: icons, rows: 1, slots: dock_slots },
+            folders: vec![],
+            read_only: false,
+        }
+    }
+
+    /// Load `path`; a missing file migrates from `cfg`. An unknown future
+    /// schema loads read-only so an older Tang never clobbers it.
+    pub fn load(path: &Path, cfg: &Config) -> Result<Self, Error> {
+        if !path.exists() {
+            return Ok(Self::migrate(cfg));
+        }
+        let mut l: Layout = config::load(path)?;
+        l.read_only = l.schema > SCHEMA;
+        Ok(l)
+    }
+
+    /// Atomic write. A read-only layout is silently kept as it is on disk.
+    pub fn save(&self, path: &Path) -> Result<(), Error> {
+        if self.read_only {
+            return Ok(());
+        }
+        config::save(path, self)
+    }
+
+    pub fn default_workspace(&self) -> usize {
+        self.workspaces.iter().position(|w| w.default).unwrap_or(0)
+    }
+}
+
+// ---------------------------------------------------------------- grid math
+
+/// Fit = floor((width − 24) / (24 dp min icon + 6 dp gap)).
+pub fn fit_columns(width_dp: f32) -> u32 {
+    (((width_dp - 24.0) / 30.0).floor() as u32).max(MIN_COLUMNS)
+}
+
+/// Clamp a requested column count to `4 … Fit`.
+pub fn clamp_columns(cols: u32, width_dp: f32) -> u32 {
+    cols.clamp(MIN_COLUMNS, fit_columns(width_dp))
+}
+
+/// Cell width for `cols` columns across `width_dp` (12 dp side margins).
+pub fn cell_width(width_dp: f32, cols: u32) -> f32 {
+    (width_dp - 24.0) / cols as f32
+}
+
+/// Home icon = cell width − gap, clamped 24–60 dp.
+pub fn grid_icon(cell_w: f32) -> f32 {
+    (cell_w - 6.0).clamp(24.0, 60.0)
+}
+
+/// Dock icon = clamp(slot − 8, 24, 56) dp.
+pub fn dock_icon(slot_w: f32) -> f32 {
+    (slot_w - 8.0).clamp(24.0, 56.0)
+}
+
+/// Fit for dock icons per row: same 24 dp + gap floor as the grid, min 3.
+pub fn fit_dock_icons(width_dp: f32) -> u32 {
+    fit_columns(width_dp).max(MIN_DOCK_ICONS)
+}
+
+/// Rows = floor((dock top − top-region bottom) / cell height).
+pub fn home_rows(top_region_bottom: f32, dock_top: f32, cell_h: f32) -> u32 {
+    if cell_h <= 0.0 || dock_top <= top_region_bottom {
+        return 0;
+    }
+    ((dock_top - top_region_bottom) / cell_h).floor() as u32
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Label {
+    Full(String),
+    FirstWord(String),
+    None,
+}
+
+/// Grid label rule: full name if it fits, else its first word, else nothing —
+/// never an ellipsis. All hidden when cells are under 40 dp. `fits` measures
+/// text against the cell.
+pub fn grid_label(name: &str, cell_w: f32, fits: impl Fn(&str) -> bool) -> Label {
+    if cell_w < 40.0 {
+        return Label::None;
+    }
+    if fits(name) {
+        return Label::Full(name.to_string());
+    }
+    match name.split_whitespace().next() {
+        Some(w) if w != name && fits(w) => Label::FirstWord(w.to_string()),
+        _ => Label::None,
+    }
+}
+
+// ---------------------------------------------------------------- reflow
+
+/// Cells in reading order.
+fn reading_order(cells: &[Cell]) -> Vec<Cell> {
+    let mut c = cells.to_vec();
+    c.sort_by_key(|c| (c.row, c.col));
+    c
+}
+
+/// Outcome of a reflow that can't keep every pin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Overflow {
+    /// What the grid would look like if confirmed.
+    pub kept: Vec<Cell>,
+    /// Items that no longer fit ("Unpin N apps? They stay in the drawer").
+    pub dropped: Vec<Item>,
+}
+
+/// Re-pack pins into `cols × rows` in reading order. `Ok` when everything
+/// fits; `Err(Overflow)` for the confirm sheet (Cancel = keep the old grid).
+pub fn reflow(cells: &[Cell], cols: u32, rows: u32) -> Result<Vec<Cell>, Overflow> {
+    let cap = (cols * rows) as usize;
+    let mut kept = Vec::new();
+    let mut dropped = Vec::new();
+    for (i, c) in reading_order(cells).into_iter().enumerate() {
+        if i < cap {
+            kept.push(Cell { row: i as u32 / cols, col: i as u32 % cols, item: c.item });
+        } else {
+            dropped.push(c.item);
+        }
+    }
+    if dropped.is_empty() {
+        Ok(kept)
+    } else {
+        Err(Overflow { kept, dropped })
+    }
+}
+
+/// Pins outside a shrunken `cols × rows` area (e.g. the top region grew).
+/// A removed widget never moves pins: this only reports, the caller reflows
+/// on confirm.
+pub fn out_of_bounds(cells: &[Cell], cols: u32, rows: u32) -> Vec<Item> {
+    reading_order(cells).into_iter().filter(|c| c.row >= rows || c.col >= cols).map(|c| c.item).collect()
+}
+
+/// First free cell in reading order.
+pub fn first_free(cells: &[Cell], cols: u32, rows: u32) -> Option<Pos> {
+    let used: BTreeSet<Pos> = cells.iter().map(Cell::pos).collect();
+    (0..rows).flat_map(|row| (0..cols).map(move |col| Pos { row, col })).find(|p| !used.contains(p))
+}
+
+/// Free cell closest to `to` (squared distance, reading order breaks ties).
+pub fn nearest_free(cells: &[Cell], cols: u32, rows: u32, to: Pos) -> Option<Pos> {
+    let used: BTreeSet<Pos> = cells.iter().map(Cell::pos).collect();
+    (0..rows)
+        .flat_map(|row| (0..cols).map(move |col| Pos { row, col }))
+        .filter(|p| !used.contains(p))
+        .min_by_key(|p| {
+            let dr = p.row as i64 - to.row as i64;
+            let dc = p.col as i64 - to.col as i64;
+            (dr * dr + dc * dc, p.row, p.col)
+        })
+}
+
+pub fn is_full(cells: &[Cell], cols: u32, rows: u32) -> bool {
+    first_free(cells, cols, rows).is_none()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DensityError {
+    /// Home has no free cell for the displaced dock apps.
+    HomeFull,
+}
+
+/// Change dock density. Lowering moves the rightmost dock apps (last row
+/// first) to the first free home cells in reading order; refused if home
+/// can't take them. Raising only adds empty slots.
+pub fn set_dock_density(
+    dock: &mut Dock,
+    home: &mut Vec<Cell>,
+    cols: u32,
+    rows: u32,
+    icons_per_row: u32,
+    dock_rows: u32,
+) -> Result<(), DensityError> {
+    let new_cap = (icons_per_row * dock_rows) as usize;
+    let extra = dock.slots.len().saturating_sub(new_cap);
+    let mut trial = home.clone();
+    // Rightmost of the last row first.
+    let mut moved: Vec<Item> = dock.slots[new_cap.min(dock.slots.len())..].iter().rev().cloned().collect();
+    moved.truncate(extra);
+    for item in &moved {
+        let p = first_free(&trial, cols, rows).ok_or(DensityError::HomeFull)?;
+        trial.push(Cell { row: p.row, col: p.col, item: item.clone() });
+    }
+    dock.slots.truncate(new_cap);
+    dock.icons_per_row = icons_per_row;
+    dock.rows = dock_rows;
+    *home = trial;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- drop rules
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    Home(Pos),
+    Dock(usize),
+    /// Drawer, shortcut, anywhere that keeps its item when dragged out.
+    External,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Home(Pos),
+    /// Dock slot under the finger (may be == len for "after the last").
+    Dock(usize),
+    Outside,
+}
+
+/// Haptic the drop should play.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feedback {
+    Confirm,
+    Reject,
+}
+
+/// Apply a drop. On `Reject` nothing changes and the icon springs back.
+pub fn drop_item(
+    layout_home: &mut Vec<Cell>,
+    dock: &mut Dock,
+    cols: u32,
+    rows: u32,
+    item: Item,
+    from: Source,
+    to: Target,
+) -> Feedback {
+    let mut home = layout_home.clone();
+    let mut slots = dock.slots.clone();
+    // Lift the item off its source.
+    match &from {
+        Source::Home(p) => home.retain(|c| c.pos() != *p),
+        Source::Dock(i) if *i < slots.len() => {
+            slots.remove(*i);
+        }
+        _ => {}
+    }
+    let cap = dock.capacity();
+    let ok = match to {
+        Target::Outside => false,
+        Target::Home(p) => match nearest_free(&home, cols, rows, p) {
+            Some(free) => {
+                home.push(Cell { row: free.row, col: free.col, item });
+                true
+            }
+            None => false,
+        },
+        Target::Dock(i) if slots.len() < cap => {
+            slots.insert(i.min(slots.len()), item);
+            true
+        }
+        Target::Dock(i) => {
+            // Full dock: swap with the slot under the finger.
+            let i = i.min(slots.len().saturating_sub(1));
+            let displaced = std::mem::replace(&mut slots[i], item);
+            match from {
+                Source::Dock(j) => {
+                    slots.insert(j.min(slots.len()), displaced);
+                    true
+                }
+                Source::Home(p) => {
+                    home.push(Cell { row: p.row, col: p.col, item: displaced });
+                    true
+                }
+                Source::External => match first_free(&home, cols, rows) {
+                    Some(free) => {
+                        home.push(Cell { row: free.row, col: free.col, item: displaced });
+                        true
+                    }
+                    None => false,
+                },
+            }
+        }
+    };
+    if ok {
+        *layout_home = home;
+        dock.slots = slots;
+        Feedback::Confirm
+    } else {
+        Feedback::Reject
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Workspace;
+
+    fn app(s: &str) -> Item {
+        Item::App(s.into())
+    }
+    fn cell(r: u32, c: u32, s: &str) -> Cell {
+        Cell { row: r, col: c, item: app(s) }
+    }
+
+    #[test]
+    fn fit_is_about_twelve_on_a_pixel() {
+        assert_eq!(fit_columns(412.0), 12);
+        assert_eq!(fit_columns(100.0), MIN_COLUMNS);
+        assert_eq!(clamp_columns(20, 412.0), 12);
+        assert_eq!(clamp_columns(2, 412.0), 4);
+    }
+
+    #[test]
+    fn icon_sizes_clamp() {
+        assert_eq!(grid_icon(100.0), 60.0);
+        assert_eq!(grid_icon(20.0), 24.0);
+        assert_eq!(grid_icon(40.0), 34.0);
+        assert_eq!(dock_icon(80.0), 56.0);
+        assert_eq!(dock_icon(10.0), 24.0);
+    }
+
+    #[test]
+    fn rows_fill_between_top_region_and_dock() {
+        assert_eq!(home_rows(200.0, 700.0, 96.0), 5);
+        assert_eq!(home_rows(700.0, 200.0, 96.0), 0);
+    }
+
+    #[test]
+    fn labels_full_then_first_word_then_none() {
+        let fits = |s: &str| s.len() <= 6;
+        assert_eq!(grid_label("Maps", 60.0, fits), Label::Full("Maps".into()));
+        assert_eq!(grid_label("Keep Notes", 60.0, fits), Label::FirstWord("Keep".into()));
+        assert_eq!(grid_label("Bitwarden", 60.0, fits), Label::None);
+        assert_eq!(grid_label("Maps", 39.0, fits), Label::None);
+    }
+
+    #[test]
+    fn migration_from_config() {
+        let mut cfg = Config::default();
+        cfg.workspaces = vec![Workspace { name: "main".into(), apps: (0..7).map(|i| format!("p/{i}").as_str().into()).collect() }];
+        cfg.dock = vec!["d/a".into(), "d/b".into()];
+        let l = Layout::migrate(&cfg);
+        assert_eq!(l.workspaces.len(), 1);
+        assert_eq!(l.workspaces[0].name, "Home");
+        assert!(l.workspaces[0].default);
+        assert_eq!(l.workspaces[0].cells[5], cell(1, 0, "p/5"));
+        assert_eq!(l.dock.slots, vec![app("d/a"), app("d/b")]);
+        assert_eq!(l.dock.icons_per_row, DEFAULT_DOCK_ICONS);
+    }
+
+    #[test]
+    fn missing_file_migrates_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("layout.toml");
+        let mut cfg = Config::default();
+        cfg.workspaces[0].apps = vec!["a/A".into()];
+        let l = Layout::load(&p, &cfg).unwrap();
+        l.save(&p).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("schema = 1"), "{text}");
+        assert!(text.contains("[[workspace]]"), "{text}");
+        assert_eq!(Layout::load(&p, &Config::default()).unwrap(), l);
+    }
+
+    #[test]
+    fn future_schema_is_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("layout.toml");
+        let src = "schema = 9\nmystery = true\n";
+        std::fs::write(&p, src).unwrap();
+        let l = Layout::load(&p, &Config::default()).unwrap();
+        assert!(l.read_only);
+        l.save(&p).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), src);
+    }
+
+    #[test]
+    fn column_reflow_keeps_reading_order_and_reports_overflow() {
+        let cells = vec![cell(0, 0, "a"), cell(0, 4, "b"), cell(1, 2, "c")];
+        let ok = reflow(&cells, 4, 2).unwrap();
+        assert_eq!(ok, vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(0, 2, "c")]);
+        let err = reflow(&cells, 4, 0).unwrap_err();
+        assert_eq!(err.dropped.len(), 3);
+        let err = reflow(&(0..9).map(|i| cell(0, i, &i.to_string())).collect::<Vec<_>>(), 4, 2).unwrap_err();
+        assert_eq!(err.dropped, vec![app("8")]);
+    }
+
+    #[test]
+    fn lowering_dock_moves_rightmost_to_home() {
+        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: ["a", "b", "c", "d", "e"].map(app).to_vec() };
+        let mut home = vec![cell(0, 0, "x")];
+        set_dock_density(&mut dock, &mut home, 4, 2, 3, 1).unwrap();
+        assert_eq!(dock.slots, ["a", "b", "c"].map(app).to_vec());
+        assert_eq!(home, vec![cell(0, 0, "x"), cell(0, 1, "e"), cell(0, 2, "d")]);
+    }
+
+    #[test]
+    fn lowering_dock_refused_when_home_full() {
+        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: ["a", "b", "c", "d", "e"].map(app).to_vec() };
+        let mut home: Vec<Cell> = (0..4).map(|i| cell(0, i, &format!("h{i}"))).collect();
+        let before = (dock.clone(), home.clone());
+        assert_eq!(set_dock_density(&mut dock, &mut home, 4, 1, 4, 1), Err(DensityError::HomeFull));
+        assert_eq!((dock, home), before);
+    }
+
+    #[test]
+    fn raising_dock_adds_room() {
+        let mut dock = Dock { icons_per_row: 3, rows: 1, slots: ["a", "b", "c"].map(app).to_vec() };
+        let mut home = vec![];
+        set_dock_density(&mut dock, &mut home, 4, 4, 3, 2).unwrap();
+        assert!(dock.has_room());
+        assert!(home.is_empty());
+    }
+
+    #[test]
+    fn drop_on_home_snaps_to_nearest_free() {
+        let mut home = vec![cell(1, 1, "x")];
+        let mut dock = Dock::default();
+        let f = drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::External, Target::Home(Pos { row: 1, col: 1 }));
+        assert_eq!(f, Feedback::Confirm);
+        assert_eq!(home[1], cell(0, 1, "n"));
+    }
+
+    #[test]
+    fn drop_on_full_home_or_outside_rejects() {
+        let mut home = vec![cell(0, 0, "x")];
+        let mut dock = Dock::default();
+        assert_eq!(drop_item(&mut home, &mut dock, 1, 1, app("n"), Source::External, Target::Home(Pos { row: 0, col: 0 })), Feedback::Reject);
+        assert_eq!(drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::External, Target::Outside), Feedback::Reject);
+        assert_eq!(home, vec![cell(0, 0, "x")]);
+    }
+
+    #[test]
+    fn drop_into_dock_with_room_inserts() {
+        let mut home = vec![cell(0, 0, "n")];
+        let mut dock = Dock { icons_per_row: 3, rows: 1, slots: ["a", "b"].map(app).to_vec() };
+        let f = drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::Home(Pos { row: 0, col: 0 }), Target::Dock(1));
+        assert_eq!(f, Feedback::Confirm);
+        assert_eq!(dock.slots, ["a", "n", "b"].map(app).to_vec());
+        assert!(home.is_empty());
+    }
+
+    #[test]
+    fn drop_onto_full_dock_swaps_to_source() {
+        let mut home = vec![cell(2, 3, "n")];
+        let mut dock = Dock { icons_per_row: 2, rows: 1, slots: ["a", "b"].map(app).to_vec() };
+        drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::Home(Pos { row: 2, col: 3 }), Target::Dock(1));
+        assert_eq!(dock.slots, ["a", "n"].map(app).to_vec());
+        assert_eq!(home, vec![cell(2, 3, "b")]);
+    }
+
+    #[test]
+    fn drawer_drop_onto_full_dock_and_full_home_rejects() {
+        let mut home = vec![cell(0, 0, "x")];
+        let mut dock = Dock { icons_per_row: 1, rows: 1, slots: vec![app("a")] };
+        assert_eq!(drop_item(&mut home, &mut dock, 1, 1, app("n"), Source::External, Target::Dock(0)), Feedback::Reject);
+        assert_eq!(dock.slots, vec![app("a")]);
+    }
+
+    #[test]
+    fn out_of_bounds_reports_only() {
+        let cells = vec![cell(0, 0, "a"), cell(5, 0, "b")];
+        assert_eq!(out_of_bounds(&cells, 4, 4), vec![app("b")]);
+    }
+}
