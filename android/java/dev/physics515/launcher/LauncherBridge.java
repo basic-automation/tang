@@ -159,6 +159,26 @@ public final class LauncherBridge {
         }
     }
 
+    /**
+     * Whether the system wallpaper is dark: 1 dark, 0 light, -1 unknown.
+     * Uses WallpaperColors' HINT_SUPPORTS_DARK_THEME / HINT_SUPPORTS_DARK_TEXT,
+     * falling back to the primary colour's luminance.
+     */
+    public static int wallpaperDark() {
+        try {
+            android.app.WallpaperColors wc = WallpaperManager.getInstance(ctx)
+                    .getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
+            if (wc == null) return -1;
+            int hints = wc.getColorHints();
+            if ((hints & android.app.WallpaperColors.HINT_SUPPORTS_DARK_THEME) != 0) return 1;
+            if ((hints & android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0) return 0;
+            return wc.getPrimaryColor().luminance() < 0.5f ? 1 : 0;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "wallpaperDark: " + e);
+            return -1;
+        }
+    }
+
     private static UserHandle user(long serial) {
         return um.getUserForSerialNumber(serial);
     }

@@ -266,6 +266,12 @@ pub fn generate_report(m: &MonetPalettes, mode: Mode) -> Generated {
 /// It drives [`Vibrance::Auto`] and hue harmony. Android's default TonalSpot
 /// style fixes accent1's chroma whatever the seed, so without a seed `Auto`
 /// falls back to accent1 tone 500 and is roughly constant (about 0.6).
+/// Neutral tint strength (OKLCH chroma at vibrance 1.0) per role.
+const NEUTRAL_TINT_BG: f64 = 0.045;
+const NEUTRAL_TINT_SURFACE: f64 = 0.06;
+const NEUTRAL_TINT_TEXT: f64 = 0.025;
+const LIGHT_SURFACE_MAX_L: f64 = 0.95;
+
 pub fn generate_report_with(m: &MonetPalettes, mode: Mode, opts: &Options, seed: Option<u32>) -> Generated {
     let dark = mode == Mode::Dark;
     let (n1, n2, a1) = (&m.neutral1, &m.neutral2, &m.accent1);
@@ -309,6 +315,32 @@ pub fn generate_report_with(m: &MonetPalettes, mode: Mode, opts: &Options, seed:
         selection = a1.tone(100);
         accent = vivid_accent(a1.tone(600), v, 0.35, 0.55);
     }
+    // Tint every neutral (backgrounds, surfaces, text) toward the wallpaper's
+    // hue so the whole UI reads as derived from it, not just the accent.
+    // Monet neutrals are nearly grey (chroma ~0.01) for any wallpaper.
+    // Strength scales with vibrance; achromatic seeds stay neutral.
+    let tint = |x: Oklch, k: f64| -> Oklch {
+        if seed.c < ACHROMATIC {
+            return x;
+        }
+        let h = seed.h;
+        // Near-white has no chroma headroom in sRGB; pull light surfaces
+        // down a touch so the tint can show.
+        let l = if !dark && k != NEUTRAL_TINT_TEXT { x.l.min(LIGHT_SURFACE_MAX_L) } else { x.l };
+        let c = (k * v).max(x.c).min(edge(l, h) * 0.9);
+        Oklch::new(l, c, h)
+    };
+    let (background, dark_background, darker_background) =
+        (tint(background, NEUTRAL_TINT_BG), tint(dark_background, NEUTRAL_TINT_BG), tint(darker_background, NEUTRAL_TINT_BG));
+    let lighter_background = tint(lighter_background, NEUTRAL_TINT_SURFACE);
+    let muted = tint(muted, NEUTRAL_TINT_SURFACE);
+    let (foreground, bright_foreground, light_foreground, dark_foreground) = (
+        tint(foreground, NEUTRAL_TINT_TEXT),
+        tint(bright_foreground, NEUTRAL_TINT_TEXT),
+        tint(light_foreground, NEUTRAL_TINT_TEXT),
+        tint(dark_foreground, NEUTRAL_TINT_TEXT),
+    );
+
     // Selection: same hue as the accent, Monet L, chroma raised consistently
     // but kept at half the accent's share so it still recedes.
     let selection = if selection.c < ACHROMATIC {

@@ -356,7 +356,11 @@ impl LauncherView {
             log::error!("nightMode: {e}");
             true
         });
-        let dark = self.config.palette_mode.is_dark(system_dark);
+        let wallpaper_dark = launcher_android_bridge::theme::wallpaper_dark().unwrap_or_else(|e| {
+            log::error!("wallpaperDark: {e}");
+            None
+        });
+        let dark = self.config.palette_mode.is_dark(system_dark, wallpaper_dark);
         let seed = launcher_android_bridge::theme::wallpaper_seed().unwrap_or_else(|e| {
             log::error!("wallpaperSeed: {e}");
             None
@@ -387,7 +391,7 @@ impl LauncherView {
         let report = tang_palette::generate_report_with(&monet, mode, &opts, seed);
         let theme = launcher_theme::Theme { name: launcher_core::WALLPAPER_THEME.into(), palette: report.palette };
         log::info!(
-            "wallpaper palette generated in {:?}: mode={mode:?} (system dark={system_dark}, palette_mode={:?}) key={key:016x} \
+            "wallpaper palette generated in {:?}: mode={mode:?} (system dark={system_dark}, wallpaper dark={wallpaper_dark:?}, palette_mode={:?}) key={key:016x} \
              seed={} vibrance={:.2} ({:?}) hue_shift={} \
              accent1_500=#{:06x} neutral1_900=#{:06x} -> bg={} surface={} text={} text_dim={} accent={} highlight={} ({} contrast fixes)",
             t0.elapsed(),

@@ -355,3 +355,26 @@ mod vibrance_seeds {
         }
     }
 }
+
+
+#[test]
+fn neutrals_follow_wallpaper_hue() {
+    use launcher_theme::Rgb;
+    // Vivid magenta seed: surfaces and text must carry its hue, not grey.
+    let seed = 0xc020c0u32;
+    let m = crate::desktop::from_seed(seed);
+    for mode in [launcher_theme::Mode::Dark, launcher_theme::Mode::Light] {
+        let p = crate::generate_with(&m, mode, &crate::Options::default(), Some(seed));
+        let sh = Rgb(seed).to_oklch().h;
+        for (name, c) in [("background", p.background), ("lighter_background", p.lighter_background), ("foreground", p.foreground)] {
+            assert!(c.c > 0.015, "{mode:?} {name} still grey: {c:?}");
+            let d = ((c.h - sh + 180.0).rem_euclid(360.0) - 180.0).abs();
+            assert!(d < 25.0, "{mode:?} {name} hue {} far from seed {}", c.h, sh);
+        }
+    }
+    // Grey seed keeps neutrals neutral.
+    let grey = 0x808080u32;
+    let m = crate::desktop::from_seed(grey);
+    let p = crate::generate_with(&m, launcher_theme::Mode::Dark, &crate::Options::default(), Some(grey));
+    assert!(p.background.c < 0.03, "{:?}", p.background);
+}

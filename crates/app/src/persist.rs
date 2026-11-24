@@ -68,7 +68,7 @@ pub const DEFAULT_CONFIG: &str = r#"# Launcher config. Re-read when the launcher
 # follows wallpaper and dark-mode changes; it is also written to
 # files/themes/wallpaper/colors.toml so you can copy it.
 theme = "wallpaper"
-palette_mode = "system"  # wallpaper theme: "system" (follow dark mode), "dark" or "light"
+palette_mode = "wallpaper"  # "wallpaper" (dark wallpaper → dark theme), "system" (follow dark mode), "dark" or "light"
 display_gamut = "auto"   # "auto" (Display-P3 on wide-gamut screens), "srgb" or "p3"; read at startup
 
 [palette]             # wallpaper theme generation
