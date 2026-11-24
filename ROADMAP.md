@@ -38,7 +38,7 @@ The hard part was lifecycle. gpui-mobile is vendored with a host-driven render t
 
 ## Phase 3.6 — GrapheneOS integration
 **Goal:** make GrapheneOS's own features faster to reach than through Settings — within what an unprivileged launcher may do.
-- [ ] Settings search (in progress): catalog of 100 screens in `crates/core/data/settings_catalog.toml` (16 GrapheneOS-specific, ~85 resolve on device; catalog committed in 65aadd0 — the matcher in `settings.rs`, the `launchSetting` bridge and the result rows are uncommitted, desktop-tested only, not yet run on device)
+- [x] Settings search: matcher, `launchSetting` bridge and result rows merged (60641ef); per-entry device check is the 3.6 exit. Catalog of 100 screens in `crates/core/data/settings_catalog.toml` (16 GrapheneOS-specific, ~85 resolve on device; catalog committed in 65aadd0 — the matcher in `settings.rs`, the `launchSetting` bridge and the result rows are uncommitted, desktop-tested only, not yet run on device)
   - Direct: system update, App Store, Auditor, GrapheneOS info, memory tagging, and most stock Android pages
   - Parent + highlighted row: exploit protection, auto reboot, USB-C port, Wi-Fi/BT/NFC auto-off, duress (Safety Center); PIN scrambling (Security); LTE-only (Mobile network); Contact/Storage Scopes (app list) — the GrapheneOS fragments are only reachable via non-exported `SubSettings`
   - Each entry verified by launching from Tang; `ActivityNotFound`/`SecurityException` → fallback to parent
@@ -54,7 +54,7 @@ The hard part was lifecycle. gpui-mobile is vendored with a host-driven render t
   - [ ] Results in main search ("call recording · 4:12 · today") and a "Call recordings" entry; link to the Phone app's recording settings if an exported entry point exists (unverified)
   - [ ] One-line legal reminder (laws differ; GrapheneOS leaves informing the other party to the user)
 - [ ] Profiles & Private Space:
-  - [ ] profile filter in search (`work`, `private`, or a profile chip)
+  - [x] profile filter in search (`work`, `private` match the Profile keyword source; no chip)
   - [ ] lock / unlock Private Space from search (`UserManager.requestQuietModeEnabled` — allowed for the default launcher [Likely])
   - [ ] "End session" shortcut for secondary users — [Guessing] may need privileges; fall back to opening the system user switcher
 - [ ] Network / Sensors permission state (design: `design/Tang.figcraft` → "Long-press tabs v2"):
@@ -74,10 +74,10 @@ The hard part was lifecycle. gpui-mobile is vendored with a host-driven render t
 - [x] Results list condensed: 48 dp rows, 32 dp icons, H4 (16) names; pressed row = `muted` fill, no outline; letter tiles without outline
 - [x] Long-press popup, Pixel-style: anchored card with notch, header, Open + up to 4 shortcuts, divider, round 36 dp action buttons (Info / Hide / Uninstall); only the rows list scrolls so actions never clip; width min(256, screen − 32) dp, 40 dp visual rows / 48 dp hit area
 - [x] Device-verified on the 10a with the combined build (b3b91c2): menu, shortcuts, App info / Hide / Uninstall, T9 keypad
-- [ ] Bundle the fonts (OFL): Shrikhand (wordmark), Righteous (labels), DM Mono (body) — GPUI font loading on Android
-- [ ] Size rule: every size (type, spacing, radius, stroke, icon, row) is a power of two or the sum of two (2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 32, 36, 40, 48, 64…). Applied to `ui.rs` / `popup.rs` / `tang-ui` constants on main; Phase 4 branch to follow
+- [ ] Bundle the fonts (OFL): Shrikhand (wordmark), Righteous (labels), DM Mono (body) — GPUI font loading on Android. Shrikhand bundled and loaded (ac4239a); Righteous and DM Mono not yet
+- [x] Size rule: every size (type, spacing, radius, stroke, icon, row) is a power of two or the sum of two (2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 32, 36, 40, 48, 64…). Applied on main (b368a10) and to the Phase 4 UI (01096af)
 - [ ] Type ramp (7 styles): H1 Shrikhand 34 · H2 Righteous 24 · H3 Righteous 18 · H4 Righteous 16 · P DM Mono 12 · Details DM Mono 10 · Label DM Mono 9 (caps, +20 %); the wordmark is a widget asset (80), not a text style
-- [ ] Light/dark from the wallpaper's luminance (a near-black wallpaper currently yields a light theme; outlines vanish) — implemented on branch `wallpaper-derived` (eb6b4bc, 26b9029: `palette_mode = "wallpaper"`, per-role hues from WallpaperColors), installed on the 10a, not yet merged
+- [x] Light/dark from the wallpaper's luminance (a near-black wallpaper currently yields a light theme; outlines vanish) — implemented on branch `wallpaper-derived` (eb6b4bc, 26b9029: `palette_mode = "wallpaper"`, per-role hues from WallpaperColors), merged into main (9ff4ce2)
 - [ ] Match highlight colour readable on `surface` in both modes
 - [ ] Popup icon tabs: bolt = Actions, shield = Permissions (Permissions content lands with 3.6); card height = the taller tab, so switching never moves it
 - [ ] Overflow rules everywhere:
@@ -105,58 +105,58 @@ The hard part was lifecycle. gpui-mobile is vendored with a host-driven render t
 - Not done: HOME-contract tests live in `launcher-core`, not `crates/app` (the app crate is Android-only)
 
 **Home**
-- [ ] One page (no dots). Top region = a stack of [wordmark] → [glance, Phase 6] → [workspace bar, Phase 5]; each part optional, the stack collapses upward when one is removed; until the Phase 6 widget host exists the wordmark is a static region (fallback font until 3.7 bundles Shrikhand)
-- [ ] Grid rows = floor((dock top − top-region bottom) / cell height), recomputed when the top region changes; a removed widget never moves pinned apps (cells that would no longer fit go through the reflow confirm); "home full" = all those cells used
+- [x] One page (no dots). Top region = a stack of [wordmark] → [glance, Phase 6] → [workspace bar, Phase 5]; each part optional, the stack collapses upward when one is removed; until the Phase 6 widget host exists the wordmark is a static region (fallback font until 3.7 bundles Shrikhand)
+- [ ] Grid rows = floor((dock top − top-region bottom) / cell height), recomputed when the top region changes; a removed widget never moves pinned apps (cells that would no longer fit go through the reflow confirm); "home full" = all those cells used — not yet: rows that stop fitting are only logged
 - [ ] Home grid fills upward from the dock (Pixel-style): the last used row sits directly above the top dock row and partly filled pages leave the wallpaper empty under the top region
-- [ ] Home grid labels on a small `surface` chip so they read on any wallpaper; label rule from 3.7
-- [ ] Home search unchanged: typing in the home pill shows today's ranked results card (reasons, shortcuts, web, T9, usage); the dock slides away while typing so results grow straight up from the pill
+- [x] Home grid labels on a small `surface` chip so they read on any wallpaper; label rule from 3.7
+- [x] Home search unchanged: typing in the home pill shows today's ranked results card (reasons, shortcuts, web, T9, usage); the dock slides away while typing so results grow straight up from the pill
 - [ ] Decide on contact results in home search (mock shows "‹name› · contact" rows): add a `READ_CONTACTS`-gated contacts source with its own min query length, or drop the row from the design
-- [ ] Long-press empty home opens the **home menu** (owned here, items appended by later phases): Phase 4 → Home settings · Wallpaper & theme; Phase 5 → Edit workspaces; Phase 6 → Add At a Glance · Add Tang wordmark (listed first). Final order: Add At a Glance · Add Tang wordmark · Wallpaper & theme · Edit workspaces · Home settings. Home settings lists Hidden apps (unhide = remove from `search.hidden`). Phase 8 only merges these pages into one searchable screen
+- [x] Long-press empty home opens the **home menu** (owned here, items appended by later phases): Phase 4 → Home settings · Wallpaper & theme; Phase 5 → Edit workspaces; Phase 6 → Add At a Glance · Add Tang wordmark (listed first). Final order: Add At a Glance · Add Tang wordmark · Wallpaper & theme · Edit workspaces · Home settings. Home settings lists Hidden apps (unhide = remove from `search.hidden`). Phase 8 only merges these pages into one searchable screen — shipped as Wallpaper & style · Icon shape · Home settings (48b2c29)
 
 **Dock**
-- [ ] No background, no labels: icons sit on the wallpaper with their `hard_shadow`; a thin divider above the top dock row marks the dock
+- [x] No background, no labels: icons sit on the wallpaper with their `hard_shadow`; a thin divider above the top dock row marks the dock — built without shadow or divider at the user's request (fa0948b)
 - [ ] Small `text` chevron (~55 % opacity) centred just above the top dock row hints that swiping up opens the drawer; hidden when "Swipe up opens drawer" is off
-- [ ] Dock rows stack upward from the search pill (the dock sits directly above it); each row holds **icons per row** apps; the home grid ends above the top dock row
-- [ ] Own density, independent of the grid: **icons per row** 3 … Fit (default 5) and **rows** 1–3 (default 1); icon = clamp(slot − 8, 24, 56) dp
-- [ ] Lowering dock icons/rows moves the rightmost dock apps (last row first) to the first free home cells in reading order; if home is full the change is refused with a message. Raising adds empty slots to drop into
+- [x] Dock rows stack upward from the search pill (the dock sits directly above it); each row holds **icons per row** apps; the home grid ends above the top dock row
+- [x] Own density, independent of the grid: **icons per row** 3 … Fit (default 5) and **rows** 1–3 (default 1); icon = clamp(slot − 8, 24, 56) dp — clamp now 24–48 dp under the size rule (01096af)
+- [x] Lowering dock icons/rows moves the rightmost dock apps (last row first) to the first free home cells in reading order; if home is full the change is refused with a message. Raising adds empty slots to drop into
 
 **Grid density**
-- [ ] **Grid columns** 4 … Fit for home and drawer; Fit = floor((width − 24) / (24 dp min icon + 6 dp gap)) (≈ 12 on 412 dp); icon = cell width − gap (gap 10 dp up to 6 columns, 6 dp above), clamped 24–48 dp
-- [ ] Labels decided per app while **cell width** ≥ 40 dp (full → first word → none); all hidden below that
-- [ ] Dense grids: whole cell is the hit target; press-and-hold shows a preview bubble (icon + full name) above the finger, sliding moves between apps (`CLOCK_TICK`), lift opens
+- [ ] **Grid columns** 4 … Fit for home and drawer; Fit = floor((width − 24) / (24 dp min icon + 6 dp gap)) (≈ 12 on 412 dp); icon = cell width − gap (gap 10 dp up to 6 columns, 6 dp above), clamped 24–48 dp — not yet: gap is 6 dp at every column count
+- [x] Labels decided per app while **cell width** ≥ 40 dp (full → first word → none); all hidden below that
+- [x] Dense grids: whole cell is the hit target; press-and-hold shows a preview bubble (icon + full name) above the finger, sliding moves between apps (`CLOCK_TICK`), lift opens
   - [ ] Preview visuals: 2 dp `accent` ring on the pressed cell, soft `bg` dim (home only), `text`-filled bubble with pointer kept 12 dp inside the screen edges; holding still past the long-press timeout opens the popup instead of launching on lift
-- [ ] Changing columns reflows pinned apps in reading order; nothing is dropped. If some no longer fit, a confirm sheet lists them ("Unpin N apps? They stay in the drawer"); Cancel restores the previous column count
+- [x] Changing columns reflows pinned apps in reading order; nothing is dropped. If some no longer fit, a confirm sheet lists them ("Unpin N apps? They stay in the drawer"); Cancel restores the previous column count
 
 **Drawer**
-- [ ] Swipe-up sheet that starts only above the system gesture insets (`WindowInsets` mandatory/system gestures); tracks 1:1, then a spring (stiffness ≈ 400, damping ≈ 0.8) seeded with the release velocity; open on fling (ViewConfiguration scaled fling velocity) or > 40 %
-- [ ] Closes on swipe down, Back, or a new HOME intent (also closes any popup)
+- [x] Swipe-up sheet that starts only above the system gesture insets (`WindowInsets` mandatory/system gestures); tracks 1:1, then a spring (stiffness ≈ 400, damping ≈ 0.8) seeded with the release velocity; open on fling (ViewConfiguration scaled fling velocity) or > 40 %
+- [x] Closes on swipe down, Back, or a new HOME intent (also closes any popup)
 - [ ] Sheet chrome: radius-28 `surface` sheet with 2 dp `text` outline, 36×4 dp `text_dim` drag handle, `bg` scrim over home deepening as it opens (~30 % mid-swipe → 40 % open); the spring may overshoot the open position by ≤ ~24 dp before settling (checked with a slowed animator scale)
-- [ ] Grid follows **Grid columns**. Same pill component as home, but **filter-only**: filters the grid by app name (T9 too), Enter opens the first match; empty state "No apps match" + "Search the web"
+- [x] Grid follows **Grid columns**. Same pill component as home, but **filter-only**: filters the grid by app name (T9 too), Enter opens the first match; empty state "No apps match" + "Search the web"
 - [ ] While a drawer filter is active: one-line `text_dim` footer "Filtering N apps by name · Enter opens the first", section letters hidden; empty state adds "Check T9 mode, or search the web for it." above a "Search the web ↗" button
-- [ ] Alphabetical grid with a section letter at the first app of each letter; A–Z rail in its own 32 dp gutter with a gesture-exclusion rect; scrub bubble; smooth bottom fade
-- [ ] No folders in the drawer
+- [x] Alphabetical grid with a section letter at the first app of each letter; A–Z rail in its own 32 dp gutter with a gesture-exclusion rect; scrub bubble; smooth bottom fade
+- [x] No folders in the drawer
 
 **HOME press contract** (extended by Phase 5)
-- [ ] On a new HOME intent, in order: (1) close popup, folder card, drawer, feed; (2) clear the query; (3) switch to the default workspace (Phase 5, animated); (4) keyboard hidden — unless Search-first is on, then shown with the Frequent row. HOME while already in that state is a no-op. One test per step in `crates/app`
+- [x] On a new HOME intent, in order: (1) close popup, folder card, drawer, feed; (2) clear the query; (3) switch to the default workspace (Phase 5, animated); (4) keyboard hidden — unless Search-first is on, then shown with the Frequent row. HOME while already in that state is a no-op. One test per step in `crates/app` — tests live in `launcher_core::shell` (the app crate is Android-only)
 
 **Long-press → drag**
-- [ ] One state machine on home, dock and drawer icons: after `ViewConfiguration.getLongPressTimeout()` the popup opens (`LONG_PRESS`); moving past the scaled touch slop closes it and lifts the icon
-- [ ] Drag from the drawer: once the icon lifts, the drawer sheet slides down so home and dock become drop targets; the nearest free home cell shows an accent ring under the finger; drop → `CONFIRM`
-- [ ] Same `tang-ui` popup (icon tabs, overflow rules from 3.7) on home, dock and drawer icons; above the anchor, else below
-- [ ] Shortcuts via `LauncherApps.getShortcuts` only when `hasShortcutHostPermission()` (Tang is default home); otherwise only Open. Drag a shortcut to pin it to home
+- [x] One state machine on home, dock and drawer icons: after `ViewConfiguration.getLongPressTimeout()` the popup opens (`LONG_PRESS`); moving past the scaled touch slop closes it and lifts the icon
+- [x] Drag from the drawer: once the icon lifts, the drawer sheet slides down so home and dock become drop targets; the nearest free home cell shows an accent ring under the finger; drop → `CONFIRM`
+- [ ] Same `tang-ui` popup (icon tabs, overflow rules from 3.7) on home, dock and drawer icons; above the anchor, else below — built except icon tabs (wait on 3.7)
+- [x] Shortcuts via `LauncherApps.getShortcuts` only when `hasShortcutHostPermission()` (Tang is default home); otherwise only Open. Drag a shortcut to pin it to home
 - [ ] Shortcut rows show a 6-dot drag handle at the right edge (label ellipsizes before it); dragging from it pins the shortcut
-- [ ] Drop rules: dock with room → a gap opens, `CONFIRM`; full dock → the slot under the finger highlights and swaps, the displaced app goes to the drag source (or nearest free home cell); home → nearest free cell; home full or outside → `REJECT`, spring back
+- [x] Drop rules: dock with room → a gap opens, `CONFIRM`; full dock → the slot under the finger highlights and swaps, the displaced app goes to the drag source (or nearest free home cell); home → nearest free cell; home full or outside → `REJECT`, spring back
 - [ ] Drag visuals: lifted icon 64 dp with `accent` hard shadow and soft ground shadow; source cell keeps a `text_dim` outline (accent when a swap lands there); dock gap = accent-outlined empty slot; swap target = accent ring; a small `text` hint pill above the dock states the outcome ("Drop to add ‹app› to the dock", "Dock full · swap with ‹app›", "‹app› lands here", "Home is full")
 
 **Haptics**
-- [ ] `performHapticFeedback` on the GPUI view: `CLOCK_TICK` (rail letter, drawer snap, dense preview), `LONG_PRESS` (popup / lift), `CONFIRM` / `REJECT` on API 30+ (fallback `VIRTUAL_KEY` / `LONG_PRESS`); follows the system touch-feedback setting
+- [x] `performHapticFeedback` on the GPUI view: `CLOCK_TICK` (rail letter, drawer snap, dense preview), `LONG_PRESS` (popup / lift), `CONFIRM` / `REJECT` on API 30+ (fallback `VIRTUAL_KEY` / `LONG_PRESS`); follows the system touch-feedback setting
 
 **Settings & default home**
-- [ ] Home settings: grid columns, dock icons per row, dock rows, haptics, swipe-up drawer, A–Z rail, "Set Tang as default home" (`RoleManager.ROLE_HOME`, API 29+)
+- [x] Home settings: grid columns, dock icons per row, dock rows, haptics, swipe-up drawer, A–Z rail, "Set Tang as default home" (`RoleManager.ROLE_HOME`, API 29+)
   - [ ] Controls: Grid columns and Dock icons per row are stepped sliders (tick per value, value in `accent`, end labels min and "Fit (N)", one-line hint); Dock rows is a 1·2·3 segmented control; a live mini-home PREVIEW (grid + dock rows) updates while dragging
-- [ ] Persist layout in `layout.toml` (machine-written, atomic, `schema = 1`): `[[workspace]] id, name, order, default, theme = "‹bundle›"|"default"`, `cells = [{row, col, app|folder}]`; `[dock] icons_per_row, rows, slots = [app|folder]`; `[[folder]] id, name, apps` referenced by id — dock folders are global, home folders belong to their workspace. Migration test: no file → one workspace "Home" with today's pins; an unknown future `schema` loads read-only
-- [ ] Crash-loop guard falls back to a plain app list
-- [ ] Reduce motion: animator duration scale 0 → springs and slides jump to their end state
+- [x] Persist layout in `layout.toml` (machine-written, atomic, `schema = 1`): `[[workspace]] id, name, order, default, theme = "‹bundle›"|"default"`, `cells = [{row, col, app|folder}]`; `[dock] icons_per_row, rows, slots = [app|folder]`; `[[folder]] id, name, apps` referenced by id — dock folders are global, home folders belong to their workspace. Migration test: no file → one workspace "Home" with today's pins; an unknown future `schema` loads read-only
+- [x] Crash-loop guard falls back to a plain app list
+- [x] Reduce motion: animator duration scale 0 → springs and slides jump to their end state
 
 **Exit:** 7 consecutive days as default home on the 10a with zero reverts and zero crash-loop-guard fallbacks (logcat `tang`); every item above device-checked and noted with its commit.
 
