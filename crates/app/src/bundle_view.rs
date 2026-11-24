@@ -126,6 +126,10 @@ impl LauncherView {
         let before = self.bundle_id();
         let dir = self.layout.slide_dir(self.current_ws(), i);
         self.ws_slide = Some((dir, Instant::now()));
+        if self.anim_scale > 0.0 && !self.refresh_held {
+            self.refresh_held = true;
+            launcher_android_bridge::theme::set_animating(true);
+        }
         self.ws = i;
         self.layout.current_page = None;
         if self.bundle_id() != before {

@@ -164,3 +164,11 @@ pub fn set_light_bars(light: bool) {
     })
     .map_err(|e| log::error!("setLightBars: {e}"));
 }
+
+/// Hold the display's top refresh rate while an animation runs (`false` releases it).
+pub fn set_animating(on: bool) {
+    let _ = call_bridge("setAnimating", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("setAnimating"), jni::jni_sig!("(Z)V"), &[jni::objects::JValue::Bool(on)]).map(|_| ()).map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::error!("setAnimating: {e}"));
+}

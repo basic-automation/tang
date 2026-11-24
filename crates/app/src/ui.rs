@@ -499,6 +499,8 @@ struct LauncherView {
     ws_slide: Option<(i32, Instant)>,
     /// Frame intervals (s) during the current workspace slide (exit-gate log).
     slide_frames: Vec<f32>,
+    /// The window asked for the top refresh rate for a slide (released after).
+    refresh_held: bool,
     /// Dock suggestions, reused for a second (see suggested_apps).
     suggest_cache: std::cell::RefCell<Option<(u64, Instant, Vec<AppId>)>>,
     /// Last system-bar appearance sent (light theme → dark icons).
@@ -694,6 +696,7 @@ impl LauncherView {
             sf_dismissed: false,
             ws_slide: None,
             slide_frames: Vec::new(),
+            refresh_held: false,
             suggest_cache: Default::default(),
             light_bars: None,
         };
@@ -6702,7 +6705,12 @@ impl Render for LauncherView {
         // runs; logged once it ends ("ws switch frames").
         if self.ws_slide.is_some() {
             self.slide_frames.push(raw_dt);
-        } else if !self.slide_frames.is_empty() {
+        } else if self.refresh_held {
+            // Release the refresh-rate vote ~once the slide has ended.
+            self.refresh_held = false;
+            launcher_android_bridge::theme::set_animating(false);
+        }
+        if self.ws_slide.is_none() && !self.slide_frames.is_empty() {
             let f = std::mem::take(&mut self.slide_frames);
             // Refresh rate in use, from the median interval snapped to the
             // panel's modes (the 10a runs 60 or 120 Hz; Smooth Display decides).

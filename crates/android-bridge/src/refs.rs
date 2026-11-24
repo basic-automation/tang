@@ -110,6 +110,7 @@ pub const METHODS: &[(&str, &str)] = &[
     ("setSystemWallpaper", "([IIII)Z"),
     ("themeImportPick", "()Z"),
     ("setLightBars", "(Z)V"),
+    ("setAnimating", "(Z)V"),
 ];
 
 pub(crate) fn self_test(env: &mut Env) {
