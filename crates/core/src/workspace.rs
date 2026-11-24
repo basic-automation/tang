@@ -62,14 +62,9 @@ impl Layout {
         }
         let id = self.unique_id(name);
         let order = self.workspaces.iter().map(|w| w.order + 1).max().unwrap_or(0);
-        self.workspaces.push(WorkspaceLayout {
-            id: id.clone(),
-            name: name.into(),
-            order,
-            default: self.workspaces.is_empty(),
-            theme: "default".into(),
-            cells: vec![],
-        });
+        let mut w = WorkspaceLayout::new(&id, name, order);
+        w.default = self.workspaces.is_empty();
+        self.workspaces.push(w);
         Ok(id)
     }
 
@@ -114,7 +109,7 @@ impl Layout {
         let gone = self.workspaces.remove(i);
         let still_used = |f: &str, l: &Layout| {
             let it = Item::Folder(f.to_string());
-            l.dock.slots.contains(&it) || l.workspaces.iter().any(|w| w.cells.iter().any(|c| c.item == it))
+            l.dock.slots.contains(&it) || (0..l.workspaces.len()).any(|w| l.all_cells(w).any(|c| c.item == it))
         };
         let keep: Vec<bool> = self.folders.iter().map(|f| still_used(&f.id, self)).collect();
         let mut k = keep.into_iter();
@@ -145,6 +140,11 @@ impl Layout {
         let order = self.workspace_order();
         let p = |i| order.iter().position(|&j| j == i).unwrap_or(0) as i32;
         (p(to) - p(from)).signum()
+    }
+
+    /// Page list of workspace `i` for [`crate::pager`].
+    pub fn pager_pages(&self, i: usize) -> Vec<(String, crate::pager::PageKind)> {
+        self.workspaces.get(i).map_or(vec![], |w| w.pages.iter().map(|p| (p.id.clone(), crate::pager::PageKind::parse(&p.kind))).collect())
     }
 
     /// Theme bundle for a workspace: its own, or the config default.
@@ -181,6 +181,15 @@ mod tests {
     }
 
     #[test]
+    fn new_workspace_is_feed_then_grid() {
+        let l = three();
+        let w = &l.workspaces[l.workspace_index("work").unwrap()];
+        let kinds: Vec<_> = w.pages.iter().map(|p| p.kind.as_str()).collect();
+        assert_eq!(kinds, ["feed", "grid"]);
+        assert_eq!(w.home_page, 1);
+    }
+
+    #[test]
     fn reorder_by_drag() {
         let mut l = three();
         l.move_workspace("play", 0).unwrap();
@@ -208,8 +217,8 @@ mod tests {
             Folder { id: "f2".into(), name: "B".into(), apps: vec!["b".into()] },
         ];
         let play = l.workspace_index("play").unwrap();
-        l.workspaces[play].cells.push(Cell { row: 0, col: 0, item: Item::Folder("f1".into()) });
-        l.workspaces[play].cells.push(Cell { row: 0, col: 1, item: Item::Folder("f2".into()) });
+        l.cells_mut(play).push(Cell { row: 0, col: 0, item: Item::Folder("f1".into()) });
+        l.cells_mut(play).push(Cell { row: 0, col: 1, item: Item::Folder("f2".into()) });
         l.dock.slots.push(Item::Folder("f2".into()));
         l.delete_workspace("play").unwrap();
         assert_eq!(l.folders.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["f2"]);
@@ -218,8 +227,8 @@ mod tests {
     #[test]
     fn same_app_in_several_workspaces() {
         let mut l = three();
-        for w in &mut l.workspaces {
-            w.cells.push(Cell { row: 0, col: 0, item: "mail".into() });
+        for w in 0..l.workspaces.len() {
+            l.cells_mut(w).push(Cell { row: 0, col: 0, item: "mail".into() });
         }
         l.delete_workspace("work").unwrap();
         assert!(l.on_home(&"mail".into()));
