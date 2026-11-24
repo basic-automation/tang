@@ -863,6 +863,7 @@ impl LauncherView {
             return div().w(px(cell_w)).into_any_element();
         };
         let app = &self.apps[i];
+        let paused = app.paused;
         let img_el = match self.icons.get(id) {
             Some((_, image)) => img(image.clone()).size(px(icon)).into_any_element(),
             None => tang_ui::letter_tile(t, icon, &app.label).into_any_element(),
@@ -935,6 +936,8 @@ impl LauncherView {
             .justify_center()
             .gap_1()
             .when(dragged, |d| d.opacity(0.25))
+            // Paused work profile: greyed like Pixel; a tap asks to unpause.
+            .when(paused && !dragged, |d| d.opacity(0.45))
             .child(img_el)
             .children(text.map(|s| {
                 div().px_1().rounded(px(6.0)).bg(ca(t.bg(), 200)).text_size(px(10.0)).text_color(c(t.text())).child(s)
