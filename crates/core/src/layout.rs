@@ -707,11 +707,12 @@ impl Layout {
     /// Pinned on any grid page of the default workspace?
     pub fn on_home(&self, id: &AppId) -> bool {
         let ws = self.default_workspace();
-        self.all_cells(ws).any(|c| c.item == Item::App(id.clone())) || self.folder_of(id).is_some()
+        // No AppId clone per cell: this runs per app per frame (dock suggestions).
+        self.all_cells(ws).any(|c| matches!(&c.item, Item::App(a) if a == id)) || self.folder_of(id).is_some()
     }
 
     pub fn in_dock(&self, id: &AppId) -> bool {
-        self.dock.slots.contains(&Item::App(id.clone()))
+        self.dock.slots.iter().any(|s| matches!(s, Item::App(a) if a == id))
     }
 
     /// Pin to the first free cell of the default workspace.

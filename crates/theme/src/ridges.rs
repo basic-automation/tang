@@ -32,7 +32,9 @@ pub fn ridges(t: &Theme, w: f32, h: f32) -> Ridges {
     let cols = [t.surface(), t.palette.muted.to_rgb_in(g), accent2(t), t.accent(), t.bg()];
     // Design file is 360 dp wide; amplitude and step scale with width.
     let s = w / 360.0;
-    let step = 20.0 * s;
+    // 30 dp between points: smooth enough for the 40 dp-tall waves, and
+    // fewer vertices to tessellate every frame of a slide.
+    let step = 30.0 * s;
     let layers = cols
         .iter()
         .enumerate()

@@ -499,6 +499,8 @@ struct LauncherView {
     ws_slide: Option<(i32, Instant)>,
     /// Frame intervals (s) during the current workspace slide (exit-gate log).
     slide_frames: Vec<f32>,
+    /// Dock suggestions, reused for a second (see suggested_apps).
+    suggest_cache: std::cell::RefCell<Option<(u64, Instant, Vec<AppId>)>>,
     /// Last system-bar appearance sent (light theme → dark icons).
     light_bars: Option<bool>,
 }
@@ -692,6 +694,7 @@ impl LauncherView {
             sf_dismissed: false,
             ws_slide: None,
             slide_frames: Vec::new(),
+            suggest_cache: Default::default(),
             light_bars: None,
         };
         this.ws = this.layout.default_workspace();
@@ -2927,6 +2930,28 @@ impl LauncherView {
 
     /// Apps to suggest: by current usage score, not hidden, not pinned anywhere.
     fn suggested_apps(&self, n: usize) -> Vec<AppId> {
+        // Ranking every app costs ~13 % of a frame: reuse it for a second
+        // unless what it depends on (n, pins, dock, app count) changed.
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (n, self.apps.len(), &self.layout.dock.slots).hash(&mut h);
+            for w in 0..self.layout.workspaces.len() {
+                self.layout.all_cells(w).count().hash(&mut h);
+            }
+            h.finish()
+        };
+        if let Some((k, at, v)) = self.suggest_cache.borrow().as_ref() {
+            if *k == key && at.elapsed() < Duration::from_secs(1) {
+                return v.clone();
+            }
+        }
+        let v = self.suggested_apps_uncached(n);
+        *self.suggest_cache.borrow_mut() = Some((key, Instant::now(), v.clone()));
+        v
+    }
+
+    fn suggested_apps_uncached(&self, n: usize) -> Vec<AppId> {
         let now = now();
         let mut v: Vec<(f64, AppId)> = self
             .apps
