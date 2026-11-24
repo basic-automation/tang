@@ -51,6 +51,49 @@ const SEARCH_MB: f32 = 16.0;
 const SEARCH_MT: f32 = 8.0;
 const PANEL_PY: f32 = 4.0;
 const ICON: f32 = 32.0;
+/// A result row's name: kept whole while it fits, else it is the one that ellipsizes.
+fn name_el(fits: bool, color: gpui::Rgba) -> gpui::Div {
+    div().whitespace_nowrap().text_color(color).map(|d| if fits { d.flex_none() } else { d.min_w_0().overflow_hidden().text_ellipsis() })
+}
+
+/// Results card inner corner radius (RADIUS_CARD less the border).
+const RESULTS_INNER_RADIUS: f32 = 18.0;
+/// Thumb track keeps this far from the card's top and bottom (clear of the curves).
+const RESULTS_CORNER_CLEAR: f32 = 20.0;
+/// Gap between a result row's children (gap_3).
+const ROW_GAP: f32 = 12.0;
+/// A match reason narrower than this is dropped rather than squeezed.
+const REASON_MIN: f32 = 40.0;
+
+/// Advance width of `text` at `size`, shaped by GPUI's text system in the
+/// window's font (not a character count).
+fn text_w(window: &mut Window, text: &str, size: gpui::Rems) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let style = window.text_style();
+    let size = size.to_pixels(window.rem_size());
+    let run = style.to_run(text.len());
+    window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None).width.into()
+}
+
+/// Width of a `tang_ui::tag`: px_2 each side, 1 dp border each side, rem(10) text.
+fn tag_w(window: &mut Window, text: &str) -> f32 {
+    text_w(window, text, tang_ui::rem(10.0)) + 16.0 + 2.0
+}
+
+/// What a result row keeps when `avail` (content width after icon and
+/// right-edge glyph) is tight: (show the reason, tags kept from the front).
+/// The reason drops first; then tags drop whole, last first; the name
+/// ellipsizes only once both are gone. `reason_min` is the narrowest the
+/// reason may be squeezed to before it is dropped.
+fn fit_row(avail: f32, name: f32, tags: &[f32], reason: f32, reason_min: f32) -> (bool, usize) {
+    let with = |n: usize| name + tags[..n].iter().map(|w| w + ROW_GAP).sum::<f32>();
+    let all = with(tags.len());
+    let reason_fits = reason > 0.0 && avail - all - ROW_GAP >= reason.min(reason_min);
+    let kept = (0..=tags.len()).rev().find(|&n| with(n) <= avail).unwrap_or(0);
+    (reason_fits, kept)
+}
 /// Icons are rasterised once at the largest size any surface draws (home grid).
 const ICON_MAX: f32 = 48.0;
 fn launch_from(v: &mut LauncherView, id: &AppId, p: gpui::Point<gpui::Pixels>, cx: &mut Context<LauncherView>) {
@@ -155,6 +198,8 @@ struct Menu {
     closing: Option<Instant>,
     /// Permissions tab shown instead of Actions.
     perms_tab: bool,
+    /// The scrolling list (either tab), for the scroll cue.
+    scroll: ScrollHandle,
 }
 
 /// Where home and dock were laid out in the last frame (logical px), for
@@ -321,6 +366,10 @@ struct LauncherView {
     suggest_rows: usize,
     /// App tiles painted this frame (for the dense preview's hit-test).
     tile_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId)>>>,
+    /// App tile icons painted this frame: the menu's anchor and its redraw above the scrim.
+    icon_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId)>>>,
+    /// `icon_bounds` from the previous frame (read while this one renders).
+    icon_anchor: Vec<(gpui::Bounds<gpui::Pixels>, AppId)>,
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
@@ -585,6 +634,8 @@ impl LauncherView {
             rail_ignore: None,
             suggest_rows: 0,
             tile_bounds: Default::default(),
+            icon_bounds: Default::default(),
+            icon_anchor: Vec::new(),
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
             soak,
@@ -1377,7 +1428,10 @@ impl LauncherView {
             let r = &self.raw[i];
             !self.pack_covers.contains(&(r.pkg.clone(), r.cls.clone()))
         };
-        let img_el = div().relative().child(img_el).when(dotted, |d| {
+        let icon_painted = (self.icon_bounds.clone(), id.clone());
+        let img_el = div().relative().child(img_el)
+            .child(canvas(|_, _, _| {}, move |b, _, _, _| icon_painted.0.borrow_mut().push((b, icon_painted.1.clone()))).absolute().inset_0())
+            .when(dotted, |d| {
             let dot = (icon * 0.25).clamp(8.0, 12.0);
             d.child(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
         }).when(uncovered, |d| {
@@ -5517,6 +5571,7 @@ impl LauncherView {
         shortcuts.truncate(launcher_core::menu::MAX_SHORTCUTS);
         let facts = MenuFacts {
             system: raw.flags & launcher_android_bridge::raw::FLAG_SYSTEM != 0,
+            updated: raw.flags & launcher_android_bridge::raw::FLAG_UPDATED_SYSTEM != 0,
             can_uninstall: actions::can_uninstall(&raw),
             shortcuts: shortcuts.len(),
             can_pause: actions::can_pause_app(&raw.pkg),
@@ -5560,7 +5615,7 @@ impl LauncherView {
             pins.push(MenuItem::Widgets);
         }
         items.splice(at..at, pins);
-        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false });
+        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new() });
     }
 
     /// Add the app to `search.hidden`, editing config.toml in place.
@@ -5896,10 +5951,31 @@ impl LauncherView {
         }
     }
 
-    fn row(&self, hit: &Hit, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `row_w`: the card's inner width (rows fill it).
+    fn row(&self, hit: &Hit, row_w: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
         let i = hit.index;
         let app = &self.apps[i];
+        let pressed = self.menu.as_ref().is_some_and(|m| m.id == app.id);
+        // Fit by measured widths: reason drops first, then tags whole, then the name ellipsizes.
+        let tags: Vec<&'static str> = [(app.work, "work"), (app.private, "private"), (app.paused, "paused"), (app.play_missing(), "needs Play")]
+            .into_iter()
+            .filter_map(|(on, s)| on.then_some(s))
+            .collect();
+        let reason = hit
+            .reason
+            .as_ref()
+            .filter(|k| self.config.search.shows_reason(k))
+            // The profile is already shown as a tag; don't repeat it as the reason.
+            .filter(|k| k.source != launcher_core::Source::Profile)
+            .map(|k| format!("· {}", k.text))
+            // Apps inside a folder say so when nothing else explains the hit.
+            .or_else(|| hit.reason.is_none().then(|| self.layout.folder_of(&app.id)).flatten().map(|f| format!("· in {}", f.name)));
+        let avail = row_w - if pressed { 8.0 } else { 0.0 } - 24.0 - ICON - ROW_GAP - if app.offline() { 16.0 + ROW_GAP } else { 0.0 };
+        let name_w = text_w(window, &app.label, tang_ui::rem(16.0));
+        let tag_ws: Vec<f32> = tags.iter().map(|s| tag_w(window, s)).collect();
+        let reason_w = reason.as_deref().map_or(0.0, |r| text_w(window, r, tang_ui::rem(12.0)));
+        let (show_reason, kept) = fit_row(avail, name_w, &tag_ws, reason_w, REASON_MIN);
         let label: SharedString = app.label.clone().into();
         let highlights = label
             .char_indices()
@@ -5915,10 +5991,19 @@ impl LauncherView {
         // mouse press: listen for it over this row's visible bounds and claim it.
         let entity = cx.entity().downgrade();
         let lp_id = app.id.clone();
+        let press_bg = pressed.then(|| c(popup::muted(t)));
         let long_press = canvas(
             |_, _, _| {},
             move |bounds, _, window, _cx| {
                 let visible = bounds.intersect(&window.content_mask().bounds);
+                // Pressed highlight: only its visible part, rounded on every
+                // side, so a row scrolled under the card's curved corner never
+                // pokes past it (GPUI clips to rectangles).
+                if let Some(bg) = press_bg {
+                    if visible.size.height > px(0.0) {
+                        window.paint_quad(gpui::fill(visible, bg).corner_radii(px(tang_ui::tokens::RADIUS_ITEM)));
+                    }
+                }
                 let (entity, id) = (entity.clone(), lp_id.clone());
                 window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
                     if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
@@ -5946,14 +6031,13 @@ impl LauncherView {
         )
         .absolute()
         .inset_0();
-        let pressed = self.menu.as_ref().is_some_and(|m| m.id == app.id);
         div()
             .id(("row", i))
             .relative()
             // Never shrink: a long list scrolls (result-rows) instead of squeezing rows.
             .flex_none()
             .h(px(ROW_H))
-            .when(pressed, |d| d.mx_1().rounded(px(12.0)).bg(c(popup::muted(t))))
+            .when(pressed, |d| d.mx_1())
             .child(long_press)
             .px_3()
             .flex()
@@ -5961,29 +6045,13 @@ impl LauncherView {
             .gap_3()
             .text_size(tang_ui::rem(16.0))
             .child(icon)
-            .child(div().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            .child(name_el(name_w <= avail, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .when(app.paused, |d| d.opacity(0.5))
-            .children(app.work.then(|| tang_ui::tag(t, "work")))
-            .children(app.private.then(|| tang_ui::tag(t, "private")))
-            .children(app.paused.then(|| tang_ui::tag(t, "paused")))
-            // Depends on Play services, which this profile doesn't have.
-            .children(app.play_missing().then(|| tang_ui::tag(t, "needs Play")))
-            .children(
-                hit.reason
-                    .as_ref()
-                    .filter(|k| self.config.search.shows_reason(k))
-                    // The profile is already shown as a tag; don't repeat it as the reason.
-                    .filter(|k| k.source != launcher_core::Source::Profile)
-                    .map(|k| div().min_w_0().overflow_hidden().whitespace_nowrap().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("· {}", k.text))),
-            )
-            // Apps inside a folder say so when nothing else explains the hit.
-            .children(
-                hit.reason
-                    .is_none()
-                    .then(|| self.layout.folder_of(&app.id))
-                    .flatten()
-                    .map(|f| div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("· in {}", f.name))),
-            )
+            // Tags (work / private / paused / needs Play) drop whole, never clipped.
+            .children(tags.into_iter().take(kept).map(|s| tang_ui::tag(t, s).flex_none()))
+            .children(reason.filter(|_| show_reason).map(|r| {
+                div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(r)
+            }))
             // No Network: wifi-off at the right edge; its space is kept, the reason shrinks first.
             .children(app.offline().then(|| div().flex_none().ml_auto().size(px(16.0)).child(popup::glyph_at(popup::Glyph::WifiOff, c(t.text_dim()), 16.0))))
             .on_mouse_down(MouseButton::Left, cx.listener({
@@ -6060,10 +6128,16 @@ impl LauncherView {
 
     /// A profile action result: lock glyph-free tile with the action's
     /// initial, title, and a "Settings ›" breadcrumb for End session.
-    fn action_row(&self, hit: &ActionHit, cx: &mut Context<Self>) -> impl IntoElement {
+    fn action_row(&self, hit: &ActionHit, row_w: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
         let action = hit.action;
         let label: SharedString = action.title().into();
+        // The breadcrumb is the secondary text: it drops before the title ellipsizes.
+        let crumb = (action == ProfileAction::EndSession).then_some("Users ›");
+        let avail = row_w - 24.0 - ICON - ROW_GAP;
+        let name_w = text_w(window, &label, tang_ui::rem(16.0));
+        let crumb_w = crumb.map_or(0.0, |s| text_w(window, s, tang_ui::rem(12.0)));
+        let (show_crumb, _) = fit_row(avail, name_w, &[], crumb_w, crumb_w);
         let highlights = label
             .char_indices()
             .enumerate()
@@ -6093,8 +6167,8 @@ impl LauncherView {
             .gap_3()
             .text_size(tang_ui::rem(16.0))
             .child(tile)
-            .children((action == ProfileAction::EndSession).then(|| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Users ›")))
-            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(s)))
+            .child(name_el(name_w <= avail, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let key = key.clone();
                 move |v, e: &MouseDownEvent, _w, _cx| v.press = Some((launcher_core::AppId(key.clone()), Instant::now(), e.position.y.into()))
@@ -6112,11 +6186,18 @@ impl LauncherView {
     /// A Settings-screen result: gear tile, title, dim "Parent ›" breadcrumb
     /// when it opens a parent screen, and a GrapheneOS tag. Tap opens it; no
     /// long-press menu.
-    fn setting_row(&self, hit: &SettingHit, cx: &mut Context<Self>) -> impl IntoElement {
+    fn setting_row(&self, hit: &SettingHit, row_w: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
         let cat = settings_catalog();
         let e = &cat.entries[hit.index];
         let label: SharedString = e.title.clone().into();
+        // Breadcrumb drops first, then the GrapheneOS tag whole, then the title ellipsizes.
+        let crumb = cat.parent_label(e).map(|p| format!("{p} ›"));
+        let avail = row_w - 24.0 - ICON - ROW_GAP;
+        let name_w = text_w(window, &label, tang_ui::rem(16.0));
+        let tag_ws: Vec<f32> = if e.grapheneos { vec![tag_w(window, "GrapheneOS")] } else { vec![] };
+        let crumb_w = crumb.as_deref().map_or(0.0, |s| text_w(window, s, tang_ui::rem(12.0)));
+        let (show_crumb, kept) = fit_row(avail, name_w, &tag_ws, crumb_w, crumb_w);
         let highlights = label
             .char_indices()
             .enumerate()
@@ -6145,9 +6226,9 @@ impl LauncherView {
             .gap_3()
             .text_size(tang_ui::rem(16.0))
             .child(tile)
-            .children(cat.parent_label(e).map(|p| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("{p} ›"))))
-            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
-            .children(e.grapheneos.then(|| tang_ui::tag(t, "GrapheneOS")))
+            .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(s)))
+            .child(name_el(name_w <= avail, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            .children((kept > 0).then(|| tang_ui::tag(t, "GrapheneOS").flex_none()))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let key = format!("setting:{id}");
                 move |v, e: &MouseDownEvent, _w, _cx| v.press = Some((launcher_core::AppId(key.clone()), Instant::now(), e.position.y.into()))
@@ -6172,17 +6253,18 @@ impl LauncherView {
         let app_label = self.apps[ai].label.clone();
         let rows: Vec<&MenuItem> = m.items.iter().filter(|it| it.is_row()).collect();
         let width = (vw - 32.0 - inset_l).min(popup::MAX_W);
-        let row_top = m.y - ROW_H / 2.0;
-        let row_bottom = m.y + ROW_H / 2.0;
+        let (row_top, row_bottom) = self.menu_anchor(m);
         // Safe area: below the status bar, above the keyboard/nav bar.
         let perms = self.apps[ai].perms.clone();
-        let card_h = popup::tabbed_height(rows.len(), perms.len());
-        let place = launcher_core::menu::place(row_top, row_bottom, top, vh - bottom, popup::GAP, card_h);
+        let natural = popup::natural_height(rows.len(), perms.len(), true);
+        let place = launcher_core::menu::place(row_top, row_bottom, top, vh - bottom, popup::GAP, natural);
+        // Natural when it fits, else the side's space, never below min_h.
+        let card_h = place.height(natural, popup::min_height(true));
 
-        // Scale + fade from the anchor: GPUI divs have no transform, so the
-        // card grows from the row's side (offset + width) while fading in.
-        let shrink = 1.0 - p;
-        let slide = 12.0 * shrink;
+        // Scale + fade from the anchor on the open spring: GPUI divs have no
+        // transform, so the card grows from the row's side (offset + width).
+        let style = popup::open_style(p);
+        let slide = style.slide;
         // Tiles: centre the card over the pressed icon, kept on screen.
         let left = match m.x {
             Some(x) => (x - width / 2.0).clamp(16.0 + inset_l, (vw - 16.0 - width).max(16.0 + inset_l)),
@@ -6192,11 +6274,10 @@ impl LauncherView {
             .id("menu")
             .absolute()
             .left(px(left))
-            .w(px(width * (0.92 + 0.08 * p)))
-            .max_h(px(place.max_h.max(ROW_H)))
+            .w(px(width * style.width))
             // Fixed to the taller tab so switching tabs never moves the card.
-            .h(px(card_h.min(place.max_h.max(ROW_H))))
-            .opacity(p)
+            .h(px(card_h))
+            .opacity(style.opacity)
             .py(px(popup::PAD))
             .flex()
             .flex_col()
@@ -6210,23 +6291,11 @@ impl LauncherView {
             card.top(px(row_bottom + popup::GAP - slide))
         };
 
-        card = card.child(
-            div()
-                .flex_none()
-                .h(px(popup::HEADER_H))
-                .px(px(16.0))
-                .flex()
-                .items_center()
-                .text_size(tang_ui::rem(10.0))
-                .text_color(c(t.text_dim()))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(popup::small_caps(&app_label)),
-        );
+        card = card.child(popup::header(t, &app_label));
         card = card.child(self.menu_tabs(m.perms_tab, cx));
 
         let max_chars = ((width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0) / 7.5) as usize;
-        let mut list = div().id("menu-rows").flex_1().min_h_0().flex().flex_col().overflow_y_scroll();
+        let mut list = div().id("menu-rows").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&m.scroll);
         if let Some(n) = self.notif_for(&m.id) {
             // Long-press shows the newest notification, as on Pixel.
             list = list.child(
@@ -6384,33 +6453,29 @@ impl LauncherView {
         if m.perms_tab {
             card = card.child(self.perm_list(m, &perms, cx));
         } else {
-        card = card.child(list);
-        card = card.child(div().flex_none().mx(px(16.0)).my(px(popup::PAD / 2.0)).h(px(1.0)).bg(ca(t.text(), 0x40)));
+            card = card.child(self.menu_scroll(m, list, cx));
         }
 
         let buttons = m.items.iter().filter(|it| !it.is_row()).enumerate().map(|(n, item)| {
             let (glyph, _label) = match item {
                 MenuItem::AppInfo => (popup::Glyph::Info, "App info"),
                 MenuItem::Uninstall => (popup::Glyph::Uninstall, "Uninstall"),
+                MenuItem::UninstallUpdates => (popup::Glyph::Uninstall, "Uninstall updates"),
                 MenuItem::Pause => (popup::Glyph::Pause, "Pause app"),
                 _ => (popup::Glyph::Hide, "Hide"),
             };
             let (id, item) = (m.id.clone(), item.clone());
+            let button = popup::round_button(t, glyph, popup::ButtonState::default());
             div()
                 .id(("menu-btn", n))
                 .flex_none()
-                .child(
-                    popup::round_button(t)
-                        .child(div().size_full().rounded(px(popup::BUTTON)).bg(popup::tint(t)).flex().items_center().justify_center()
-                            .child(popup::glyph(glyph, c(t.text())))),
-                )
-                .active(|d| d.opacity(0.7))
+                .child(button)
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     v.close_menu();
                     let raw = v.by_id.get(&id).map(|&i| v.raw[i].clone());
                     match (&item, raw) {
                         (MenuItem::AppInfo, Some(r)) => actions::app_info(&r),
-                        (MenuItem::Uninstall, Some(r)) => actions::uninstall(&r),
+                        (MenuItem::Uninstall | MenuItem::UninstallUpdates, Some(r)) => actions::uninstall(&r),
                         (MenuItem::Pause, Some(r)) => actions::pause_app(&r.pkg),
                         (MenuItem::Hide, _) => {
                             v.menu = None;
@@ -6423,14 +6488,29 @@ impl LauncherView {
         });
         let buttons = buttons.collect::<Vec<_>>();
         if !m.perms_tab {
-            card = card.child(div().flex().flex_none().gap_3().px(px(popup::PAD + 4.0)).pt(px(popup::PAD / 2.0)).children(buttons));
+            // Footer: 48 dp button row (36 dp stickers in touching 48 dp
+            // targets from the 12 dp inset), the divider on its top edge.
+            card = card.child(
+                div()
+                    .id("menu-footer")
+                    .flex_none()
+                    .h(px(popup::ACT_FOOTER))
+                    // Narrow cards never shrink a target: the row scrolls.
+                    .overflow_x_scroll()
+                    .mx(px(12.0))
+                    .border_t_1()
+                    .border_color(ca(t.text(), 0x40))
+                    .flex()
+                    .items_center()
+                    .children(buttons),
+            );
         }
 
         // Notch pointing at the pressed row's icon (row px_3 + half icon),
         // kept clear of the card's rounded corner.
         let icon_x = m.x.unwrap_or(12.0 + ICON / 2.0 + inset_l);
-        let nx = (icon_x - popup::NOTCH).max(left + popup::RADIUS - 4.0).min(left + width - popup::RADIUS - 2.0 * popup::NOTCH + 4.0);
-        let mut notch = div().absolute().left(px(nx)).opacity(p)
+        let nx = popup::notch_left(icon_x, left, width * style.width);
+        let mut notch = div().absolute().left(px(nx)).opacity(style.opacity)
             .child(popup::notch(c(t.surface()), c(t.text()), place.above));
         // Overlap the card's 2px border so the triangle reads as part of it.
         notch = if place.above {
@@ -6443,6 +6523,69 @@ impl LauncherView {
 }
 
 impl LauncherView {
+    /// The pressed tile's icon redrawn above the scrim in its lifted state
+    /// (with its notification dot); not interactive, so the long-press's
+    /// drag carries on underneath.
+    fn menu_anchor_icon(&self, m: &Menu, b: gpui::Bounds<gpui::Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = self.themes.active();
+        let &i = self.by_id.get(&m.id)?;
+        let size = f32::from(b.size.width);
+        let face = match self.icons.get(&m.id) {
+            Some((_, image)) => img(image.clone()).size(px(size)).into_any_element(),
+            None => tang_ui::letter_face(t, size, &self.apps[i].label).into_any_element(),
+        };
+        let motion = tang_ui::IconMotion { lifted: m.closing.is_none(), ..Default::default() };
+        let (el, moving) = tang_ui::animated_icon_ex(t, SharedString::from(format!("menu-anchor-{}", m.id.0)), motion, size, face, cx.reduce_motion());
+        if moving {
+            self.icons_moving.set(true);
+        }
+        let dot = (size * 0.25).clamp(8.0, 12.0);
+        Some(
+            div()
+                .absolute()
+                .left(b.origin.x)
+                .top(b.origin.y)
+                .size(px(size))
+                .child(el)
+                .when(self.notif_for(&m.id).is_some(), |d| {
+                    d.child(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// The pressed icon this frame (tiles): its painted bounds.
+    fn menu_icon(&self, m: &Menu) -> Option<gpui::Bounds<gpui::Pixels>> {
+        m.x?;
+        self.icon_anchor.iter().rev().find(|(_, id)| *id == m.id).map(|(b, _)| *b)
+    }
+
+    /// Top and bottom of the menu's anchor: a tile's lifted icon (its
+    /// bounds raised by LIFT), else the 40 dp result row around `m.y`.
+    fn menu_anchor(&self, m: &Menu) -> (f32, f32) {
+        match self.menu_icon(m) {
+            Some(b) => (f32::from(b.top()) - tang_ui::icon::motion::LIFT, f32::from(b.bottom())),
+            None => (m.y - ROW_H / 2.0, m.y + ROW_H / 2.0),
+        }
+    }
+
+    /// The menu list with its scroll cue (bottom fade + thumb) laid over
+    /// it; only this part of the card scrolls.
+    fn menu_scroll(&self, m: &Menu, list: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.themes.active();
+        let view_h = f32::from(m.scroll.bounds().size.height);
+        let max = f32::from(m.scroll.max_offset().y);
+        let scroll = -f32::from(m.scroll.offset().y);
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            // Redraw the cue as the list moves.
+            .child(list.on_scroll_wheel(cx.listener(|_, _: &ScrollWheelEvent, _w, cx| cx.notify())))
+            .children(popup::scroll_cue(t, view_h, view_h + max, scroll))
+    }
+
     /// Icon tab bar (design "tabs2"): a muted pill split into two segments,
     /// bolt = Actions, shield = Permissions; the selected one is filled with
     /// the text colour and its glyph drawn in `bg`. 48 dp tall hits.
@@ -6497,7 +6640,7 @@ impl LauncherView {
     /// profile. Tang never flips a permission itself. Footer pinned.
     fn perm_list(&self, m: &Menu, perms: &[(launcher_core::Perm, launcher_core::Grant)], cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
-        let mut list = div().id("menu-perms").flex_1().min_h_0().flex().flex_col().overflow_y_scroll();
+        let mut list = div().id("menu-perms").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&m.scroll);
         if perms.is_empty() {
             let primary = self.by_id.get(&m.id).is_some_and(|&i| self.raw[i].primary);
             let msg = if primary { "No tracked permissions requested." } else { "Not readable for this profile." };
@@ -6528,7 +6671,7 @@ impl LauncherView {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text())).text_ellipsis().child(perm.label()))
-                .children(perm.sublabel(*grant).map(|s| div().text_size(tang_ui::rem(9.0)).text_color(c(t.text_dim())).text_ellipsis().child(s)));
+                .children(perm.sublabel(*grant).map(|s| div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).text_ellipsis().child(s)));
             list = list.child(
                 div()
                     .id(("perm-row", n))
@@ -6553,15 +6696,15 @@ impl LauncherView {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(list)
+            .child(self.menu_scroll(m, list, cx))
             .child(
                 div()
                     .flex_none()
-                    .h(px(popup::FOOTER_H))
+                    .h(px(popup::PERM_FOOTER))
                     .px(px(popup::INSET))
                     .flex()
                     .items_center()
-                    .text_size(tang_ui::rem(9.0))
+                    .text_size(tang_ui::rem(10.0))
                     .text_color(c(t.text_dim()))
                     .overflow_hidden()
                     .whitespace_nowrap()
@@ -6827,6 +6970,7 @@ impl Render for LauncherView {
         }
         self.tile_bounds.borrow_mut().clear();
         self.chip_bounds.borrow_mut().clear();
+        self.icon_anchor = std::mem::take(&mut *self.icon_bounds.borrow_mut());
         self.drain_input(window, cx);
         let hits = self.hits();
         self.request_visible_icons(&hits);
@@ -6891,6 +7035,8 @@ impl Render for LauncherView {
         if self.scrolled_for.as_ref() != Some(&anchor) {
             self.scrolled_for = Some(anchor);
             self.scroll.scroll_to_bottom();
+            // Fade and thumb read the offset after this layout: draw once more.
+            window.request_animation_frame();
         }
         // The card stays put inside [top inset, search box); only its rows
         // scroll (touch drags arrive as scroll-wheel events with momentum).
@@ -6902,6 +7048,39 @@ impl Render for LauncherView {
         let hits = if in_palette { vec![] } else { hits };
         let rec_rows = if in_palette { self.palette_view(&palette, cx) } else { rec_rows };
         let frequent = (self.config.search_on_home && self.query.is_empty() && self.keyboard && !self.drawer_open()).then(|| self.frequent_view(cx));
+        // Card inner width: viewport less safe insets, mx_3 each side, border each side.
+        let vw_now: f32 = window.viewport_size().width.into();
+        let row_w = vw_now - left - right - 24.0 - 2.0 * tang_ui::tokens::BORDER;
+        let hit_rows: Vec<AnyElement> = hits
+            .iter()
+            .rev()
+            .map(|h| match h {
+                AnyHit::App(h) => self.row(h, row_w, window, cx).into_any_element(),
+                AnyHit::Setting(h) => self.setting_row(h, row_w, window, cx).into_any_element(),
+                AnyHit::Action(h) => self.action_row(h, row_w, window, cx).into_any_element(),
+            })
+            .collect();
+        // Scroll state from the last layout: top fade when rows sit above,
+        // and a thumb inset from the right edge, clear of the corner curves.
+        let (off, max, view_h) = (-f32::from(self.scroll.offset().y), f32::from(self.scroll.max_offset().y), f32::from(self.scroll.bounds().size.height));
+        let rows_above = max > 0.5 && off > 0.5;
+        let thumb = (max > 0.5 && view_h > 0.0).then(|| {
+            let track = (view_h - 2.0 * RESULTS_CORNER_CLEAR).max(0.0);
+            let h = (track * view_h / (view_h + max)).max(16.0).min(track);
+            let y = RESULTS_CORNER_CLEAR + (track - h) * (off / max).clamp(0.0, 1.0);
+            div().absolute().top(px(y)).right(px(6.0)).w(px(4.0)).h(px(h)).rounded(px(2.0)).bg(ca(t.text_dim(), 0xb3))
+        });
+        let fade = rows_above.then(|| {
+            let s = t.surface();
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(20.0))
+                .rounded_t(px(RESULTS_INNER_RADIUS))
+                .bg(gpui::linear_gradient(180.0, gpui::linear_color_stop(ca(s, tang_ui::tokens::CARD_ALPHA), 0.0), gpui::linear_color_stop(ca(s, 0), 1.0)))
+        });
         let results = div()
             .id("results")
             .flex_1()
@@ -6929,6 +7108,7 @@ impl Render for LauncherView {
             .when(!hits.is_empty() || !rec_rows.is_empty(), |d| {
                 d.child(
                     tang_ui::card(&t)
+                        .relative()
                         .min_h_0()
                         .mx_3()
                         .mb_1()
@@ -6945,20 +7125,16 @@ impl Render for LauncherView {
                                 .flex_col()
                                 .overflow_y_scroll()
                                 .track_scroll(&self.scroll)
-                                // A drag is a scroll, not a long press.
-                                .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, _cx| v.press = None))
+                                // A drag is a scroll, not a long press; redraw the fade and thumb.
+                                .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, cx| {
+                                    v.press = None;
+                                    cx.notify();
+                                }))
                                 .children(rec_rows)
-                                .children(
-                                    hits.iter()
-                                        .rev()
-                                        .map(|h| match h {
-                                            AnyHit::App(h) => self.row(h, cx).into_any_element(),
-                                            AnyHit::Setting(h) => self.setting_row(h, cx).into_any_element(),
-                                            AnyHit::Action(h) => self.action_row(h, cx).into_any_element(),
-                                        })
-                                        .collect::<Vec<_>>(),
-                                ),
-                        ),
+                                .children(hit_rows),
+                        )
+                        .children(fade)
+                        .children(thumb),
                 )
             });
 
@@ -7047,16 +7223,12 @@ impl Render for LauncherView {
                 self.menu = None;
                 window.request_animation_frame();
             } else {
-                let row_top = m.y - ROW_H / 2.0;
-                let row_bottom = m.y + ROW_H / 2.0;
-                let scrim = ca(launcher_theme::Rgb(0), (popup::SCRIM * p * 255.0) as u8);
-                // Scrim above and below the pressed row (which stays bright
-                // and highlighted); any tap or drag on it dismisses.
+                // Scrim: the theme `bg` at 55 % × p over the whole screen
+                // except the anchor; any tap or drag on it closes the menu.
+                let t = self.themes.active();
+                let alpha = popup::open_style(p).scrim;
                 let dismiss = |d: gpui::Stateful<gpui::Div>| {
-                    d.absolute()
-                        .left_0()
-                        .right_0()
-                        .occlude()
+                    d.occlude()
                         .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                             v.close_menu();
                             cx.notify();
@@ -7066,9 +7238,19 @@ impl Render for LauncherView {
                             cx.notify();
                         }))
                 };
-                menu_els.push(dismiss(div().id("scrim-top")).top_0().h(px(row_top.max(0.0))).bg(scrim).into_any_element());
-                menu_els.push(dismiss(div().id("scrim-row")).top(px(row_top)).h(px(ROW_H)).into_any_element());
-                menu_els.push(dismiss(div().id("scrim-bottom")).top(px(row_bottom)).bottom_0().bg(scrim).into_any_element());
+                let m = self.menu.as_ref().unwrap();
+                if let Some(icon) = self.menu_icon(m) {
+                    // Tiles: scrim everything, then redraw the lifted icon above it.
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-all").top_0().bottom_0()).into_any_element());
+                    menu_els.extend(self.menu_anchor_icon(m, icon, cx));
+                } else {
+                    // Result rows: the pressed row's 40 dp band stays clear
+                    // (full width), keeping its pressed highlight.
+                    let (band_top, band_bottom) = popup::clear_band(m.y, vh);
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-top")).top_0().h(px(band_top)).into_any_element());
+                    menu_els.push(dismiss(div().id("scrim-row").absolute().left_0().right_0()).top(px(band_top)).h(px(band_bottom - band_top)).into_any_element());
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-bottom")).top(px(band_bottom)).bottom_0().into_any_element());
+                }
                 let m = self.menu.as_ref().unwrap();
                 menu_els.extend(self.menu_view(m, p, vw, vh, top, bottom, left, cx));
             }
@@ -7321,4 +7503,27 @@ fn drag_dots(color: gpui::Rgba) -> impl IntoElement {
     div().flex().gap(px(2.0)).children((0..2).map(move |_| {
         div().flex().flex_col().gap(px(2.0)).children((0..3).map(move |_| div().size(px(2.0)).rounded(px(2.0)).bg(color)))
     }))
+}
+
+#[cfg(test)]
+mod fit_row_tests {
+    use super::{fit_row, ROW_GAP};
+
+    #[test]
+    fn everything_fits() {
+        assert_eq!(fit_row(300.0, 100.0, &[40.0, 40.0], 60.0, 40.0), (true, 2));
+    }
+
+    #[test]
+    fn reason_drops_before_tags() {
+        // name + 2 tags fit (100 + 52 + 52 = 204), reason would get < 40.
+        assert_eq!(fit_row(204.0 + ROW_GAP + 30.0, 100.0, &[40.0, 40.0], 60.0, 40.0), (false, 2));
+    }
+
+    #[test]
+    fn tags_drop_whole_last_first_then_name() {
+        assert_eq!(fit_row(160.0, 100.0, &[40.0, 40.0], 60.0, 40.0), (false, 1));
+        assert_eq!(fit_row(120.0, 100.0, &[40.0, 40.0], 0.0, 40.0), (false, 0));
+        assert_eq!(fit_row(50.0, 100.0, &[40.0], 60.0, 40.0), (false, 0));
+    }
 }

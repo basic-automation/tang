@@ -258,7 +258,8 @@ pub fn shortcuts(app: &RawApp) -> Vec<crate::RawShortcut> {
     }
 }
 
-/// Own profile, not a system app, no uninstall restriction.
+/// Own profile, no uninstall restriction, and not a system app unless it
+/// has updates (then the uninstall removes only the updates).
 pub fn can_uninstall(app: &RawApp) -> bool {
     let r = call_bridge("canUninstall", |env, cls| {
         let p = env.new_string(&app.pkg).map_err(|e| e.to_string())?;

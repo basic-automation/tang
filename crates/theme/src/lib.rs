@@ -188,7 +188,31 @@ impl Theme {
     pub fn text(&self) -> Rgb { self.palette.bright_foreground.to_rgb_in(output_gamut()) }
     pub fn text_dim(&self) -> Rgb { self.palette.dark_foreground.to_rgb_in(output_gamut()) }
     pub fn accent(&self) -> Rgb { self.palette.accent.to_rgb_in(output_gamut()) }
-    pub fn highlight(&self) -> Rgb { self.palette.yellow.to_rgb_in(output_gamut()) }
+    /// Search match letters, drawn on the results card (`surface`). Starts
+    /// from the palette's yellow and, if it misses WCAG AA (4.5:1) against
+    /// `surface` in the output gamut, steps only OKLCH L away from `surface`
+    /// (hue kept, chroma gamut-mapped) until it passes.
+    pub fn highlight(&self) -> Rgb {
+        self.highlight_in(output_gamut())
+    }
+
+    fn highlight_in(&self, g: Gamut) -> Rgb {
+        const AA: f64 = 4.5;
+        let surface = self.palette.lighter_background.to_rgb_in(g);
+        let mut c = self.palette.yellow;
+        let mut out = c.to_rgb_in(g);
+        // Dark surface -> lighter yellow; light surface -> darker.
+        let dark_surface = contrast_ratio(surface, Rgb(0xffffff)) > contrast_ratio(surface, Rgb(0));
+        let step = if dark_surface { 0.01 } else { -0.01 };
+        for _ in 0..100 {
+            if contrast_ratio(surface, out) >= AA {
+                break;
+            }
+            c = launcher_theme_oklch_with_l(c, (c.l + step).clamp(0.0, 1.0));
+            out = c.to_rgb_in(g);
+        }
+        out
+    }
     /// Destructive actions (design `accent2`: Delete, Move to trash), drawn
     /// with a `bg` label: whichever palette red reads better against `bg`.
     pub fn danger(&self) -> Rgb {
@@ -389,6 +413,18 @@ mod tests {
         let mid = a.mix(&b, 0.5);
         assert_eq!(mid.mode, b.mode);
         assert!(mid.background.l > a.background.l && mid.background.l < b.background.l);
+    }
+
+    #[test]
+    fn highlight_contrast_on_surface() {
+        // Match letters on the results card must reach AA in both gamuts.
+        for g in [Gamut::Srgb, Gamut::DisplayP3] {
+            for n in builtin_names() {
+                let t = builtin(n).unwrap();
+                let r = contrast_ratio(t.highlight_in(g), t.palette.lighter_background.to_rgb_in(g));
+                assert!(r >= 4.5, "{n} {g:?}: highlight on surface {r:.2}");
+            }
+        }
     }
 
     #[test]

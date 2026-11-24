@@ -1,0 +1,458 @@
+//! The context menu (long-press popup) as a component (Phase 3.7 A–C):
+//! card, notch, header caps, state switch, round sticker buttons, the scrolling list's cue (bottom fade + thumb), the scrim, and
+//! the pure layout and motion maths behind them. The app keeps only the
+//! wiring (which rows, what a tap does).
+//!
+//! Sizes are dp and follow the size rule (powers of two or sums of two;
+//! 1 dp lines exempt). Every colour is a theme role.
+
+use std::time::{Duration, Instant};
+
+use gpui::{
+    canvas, div, linear_color_stop, linear_gradient, point, px, sampled_easing, AnyElement, Div, 
+    Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, SpringConfig, Styled,
+};
+use launcher_theme::{Rgb, Theme};
+
+pub use crate::glyph::{glyph, glyph_at, glyph_moment, Glyph, GLYPH};
+use crate::icon::motion::LIFT_SPRING;
+use crate::{c, ca, hard_shadow};
+
+/// Close: emphasized accelerate from wherever the open had got to.
+pub const CLOSE: Duration = Duration::from_millis(100);
+pub const RADIUS: f32 = 20.0;
+pub const BORDER: f32 = 2.0;
+pub const SHADOW: f32 = 4.0;
+pub const HEADER_H: f32 = 24.0;
+/// List row: 40 dp visual, 48 dp hit (4 dp slop above and below).
+pub const ROW_H: f32 = 40.0;
+pub const ROW_HIT: f32 = 48.0;
+pub const SHORTCUT_ICON: f32 = 24.0;
+/// Round system-action button: 36 dp sticker in a 48 dp target.
+pub const BUTTON: f32 = 36.0;
+pub const BUTTON_HIT: f32 = 48.0;
+/// The button's hard shadow offset (and its press travel).
+pub const BUTTON_SHADOW: f32 = 2.0;
+pub const PAD: f32 = 8.0;
+/// Gap between the anchor and the card.
+pub const GAP: f32 = 10.0;
+pub const NOTCH: f32 = 8.0;
+/// The notch tip keeps at least this far from either card edge.
+pub const NOTCH_CLEAR: f32 = 24.0;
+/// Tab band (design TABS 34): a 24 dp `muted` track with a 20 dp selected
+/// segment (2 dp inset), then a 10 dp gap to the list. Hits are 48 dp.
+pub const TABS: f32 = 34.0;
+pub const TABS_H: f32 = 24.0;
+pub const TAB_INSET: f32 = 2.0;
+pub const TABS_GAP: f32 = TABS - TABS_H;
+pub const TAB_GLYPH: f32 = 18.0;
+/// Card-edge inset of the header, tab bar and footer text.
+pub const INSET: f32 = 16.0;
+pub const PERM_GLYPH: f32 = 20.0;
+/// Actions footer: one 48 dp button row, the 1 dp divider on its top edge.
+pub const ACT_FOOTER: f32 = 48.0;
+/// Permissions footer: the hint line.
+pub const PERM_FOOTER: f32 = 24.0;
+pub const FOOTER_TEXT: &str = "Tap a switch \u{2192} its system page.";
+/// State switch: 36×20 track, 16 dp knob (2 dp inset).
+pub const SWITCH_W: f32 = 36.0;
+pub const SWITCH_H: f32 = 20.0;
+pub const KNOB: f32 = 16.0;
+pub const MAX_W: f32 = 256.0;
+/// Scrim: the theme `bg` at this alpha when fully open.
+pub const SCRIM: f32 = 0.55;
+/// Bottom fade of an overflowing list.
+pub const FADE: f32 = 20.0;
+pub const FADE_MAX: f32 = 0.95;
+/// Scroll thumb: 3 dp wide, ≥ 18 long, 2 dp from the right, 3 dp from the top.
+pub const THUMB_W: f32 = 3.0;
+pub const THUMB_MIN: f32 = 18.0;
+pub const THUMB_RIGHT: f32 = 2.0;
+pub const THUMB_TOP: f32 = 3.0;
+/// Focus ring radius (2 dp accent stroke).
+pub const FOCUS_R: f32 = 22.0;
+
+fn spring((k, d, m): (f32, f32, f32)) -> SpringConfig {
+    SpringConfig::new(k, d, m)
+}
+
+// ---------------------------------------------------------------- layout
+
+fn chrome(tabs: bool) -> f32 {
+    2.0 * PAD + HEADER_H + if tabs { TABS } else { 0.0 } + 2.0 * BORDER
+}
+
+/// Natural card height: pinned chrome plus the taller tab (list + footer),
+/// so switching tabs never moves or resizes the card. The 2·BORDER term is
+/// a code-side addition (build.py leaves it out): the border is drawn inside
+/// the card's box here.
+pub fn natural_height(action_rows: usize, perm_rows: usize, tabs: bool) -> f32 {
+    let actions = action_rows as f32 * ROW_H + ACT_FOOTER;
+    let perms = if tabs { perm_rows.max(1) as f32 * ROW_H + PERM_FOOTER } else { 0.0 };
+    chrome(tabs) + actions.max(perms)
+}
+
+/// Smallest card: chrome, one list row and the larger footer.
+pub fn min_height(tabs: bool) -> f32 {
+    chrome(tabs) + ROW_H + ACT_FOOTER.max(if tabs { PERM_FOOTER } else { 0.0 })
+}
+
+/// Left edge of the notch whose tip points at `anchor_x`, kept
+/// [`NOTCH_CLEAR`] from either edge of a card at `left` that is `width` wide.
+pub fn notch_left(anchor_x: f32, left: f32, width: f32) -> f32 {
+    let lo = left + NOTCH_CLEAR;
+    let hi = (left + width - NOTCH_CLEAR).max(lo);
+    anchor_x.clamp(lo, hi) - NOTCH
+}
+
+/// Bottom-fade alpha of a list scrolled `scroll` of `max_scroll`: [`FADE_MAX`]
+/// while more is below, easing out over the last [`FADE`] dp; 0 when the
+/// list does not overflow.
+pub fn fade_alpha(scroll: f32, max_scroll: f32) -> f32 {
+    if max_scroll <= 0.5 {
+        return 0.0;
+    }
+    FADE_MAX * ((max_scroll - scroll) / FADE).clamp(0.0, 1.0)
+}
+
+/// Scroll thumb (length, top) for a list `view_h` tall showing `content_h`
+/// of content scrolled by `scroll`; None when nothing overflows.
+pub fn thumb(view_h: f32, content_h: f32, scroll: f32) -> Option<(f32, f32)> {
+    if content_h <= view_h + 0.5 || view_h <= 2.0 * THUMB_TOP {
+        return None;
+    }
+    let track = view_h - 2.0 * THUMB_TOP;
+    let len = (view_h * view_h / content_h).max(THUMB_MIN).min(track);
+    let frac = (scroll / (content_h - view_h)).clamp(0.0, 1.0);
+    Some((len, THUMB_TOP + frac * (track - len)))
+}
+
+// ---------------------------------------------------------------- motion
+
+/// Open spring (the icon's LIFT spring) progress `elapsed` seconds in.
+fn open_at(elapsed: f32) -> f32 {
+    let (dur, ease) = sampled_easing(spring(LIFT_SPRING), 0.001);
+    let k = elapsed / dur.as_secs_f32();
+    if k >= 1.0 {
+        1.0
+    } else if k <= 0.0 {
+        0.0
+    } else {
+        ease(k)
+    }
+}
+
+/// Open/close progress `p` (1 = open; the spring may overshoot a little)
+/// and whether it is still moving. `k` is the animator duration scale:
+/// durations stretch by `k`, and `k` = 0 (reduce motion) jumps to the end.
+/// A close starts from wherever the open had got to.
+pub fn open_progress(opened: Instant, closing: Option<Instant>, k: f32) -> (f32, bool) {
+    if k <= 0.0 {
+        return (if closing.is_some() { 0.0 } else { 1.0 }, false);
+    }
+    let now = Instant::now();
+    let secs = |a: Instant, b: Instant| b.saturating_duration_since(a).as_secs_f32() / k;
+    let settle = sampled_easing(spring(LIFT_SPRING), 0.001).0.as_secs_f32();
+    match closing {
+        Some(at) => {
+            let from = open_at(secs(opened, at)).min(1.0);
+            let t = (secs(at, now) / CLOSE.as_secs_f32()).min(1.0);
+            (from * (1.0 - t * t), t < 1.0)
+        }
+        None => {
+            let e = secs(opened, now);
+            (open_at(e), e < settle)
+        }
+    }
+}
+
+/// How the card looks at open progress `p`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OpenStyle {
+    pub opacity: f32,
+    /// Width factor (0.92 → 1).
+    pub width: f32,
+    /// Slide toward the anchor (dp).
+    pub slide: f32,
+    /// Scrim alpha (0..=SCRIM).
+    pub scrim: f32,
+}
+
+/// Opacity and scrim clamp; width and slide keep the spring's overshoot.
+pub fn open_style(p: f32) -> OpenStyle {
+    let q = p.clamp(0.0, 1.0);
+    OpenStyle { opacity: q, width: 0.92 + 0.08 * p, slide: 12.0 * (1.0 - p), scrim: SCRIM * q }
+}
+
+// ---------------------------------------------------------------- pieces
+
+pub fn muted(t: &Theme) -> Rgb {
+    t.palette.muted.to_rgb_in(launcher_theme::output_gamut())
+}
+
+/// Subtle text-coloured tint (~15%) laid over a muted fill.
+pub fn tint(t: &Theme) -> Rgba {
+    ca(t.text(), 0x26)
+}
+
+/// The card: `RADIUS`, surface fill, `BORDER` text outline, hard (no-blur)
+/// accent shadow offset (`SHADOW`, `SHADOW`).
+pub fn card(t: &Theme) -> Div {
+    div()
+        .rounded(px(RADIUS))
+        .bg(c(t.surface()))
+        .border(px(BORDER))
+        .border_color(c(t.text()))
+        .shadow(hard_shadow(t.accent(), SHADOW, SHADOW))
+}
+
+/// Header text: small caps look (uppercase, hair-spaced letters).
+pub fn small_caps(s: &str) -> String {
+    let up: Vec<String> = s.chars().map(|ch| ch.to_uppercase().to_string()).collect();
+    up.join("\u{200A}")
+}
+
+/// Header band: the app name in caps, Details (rem 10) `text_dim`, ellipsized.
+pub fn header(t: &Theme, label: &str) -> Div {
+    div()
+        .flex_none()
+        .h(px(HEADER_H))
+        .px(px(INSET))
+        .flex()
+        .items_center()
+        .text_size(crate::rem(10.0))
+        .text_color(c(t.text_dim()))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .child(small_caps(label))
+}
+
+/// Read-only state switch: `accent` track with a `surface` knob right when
+/// on, `muted` track with a `text_dim` knob left when off.
+pub fn switch(t: &Theme, on: bool) -> Div {
+    let inset = (SWITCH_H - KNOB) / 2.0;
+    let knob = div()
+        .absolute()
+        .top(px(inset))
+        .left(px(if on { SWITCH_W - KNOB - inset } else { inset }))
+        .size(px(KNOB))
+        .rounded(px(KNOB))
+        .bg(c(if on { t.surface() } else { t.text_dim() }));
+    div()
+        .relative()
+        .flex_none()
+        .w(px(SWITCH_W))
+        .h(px(SWITCH_H))
+        .rounded(px(SWITCH_H))
+        .bg(c(if on { t.accent() } else { muted(t) }))
+        .child(knob)
+}
+
+/// Small triangle pointing at the anchor: `down` when the card is above it.
+/// Filled `fill`, stroked `outline` on the two slanted sides only.
+pub fn notch(fill: Rgba, outline: Rgba, down: bool) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let (o, w, h) = (b.origin, b.size.width, b.size.height);
+            let p = |x: Pixels, y: Pixels| -> Point<Pixels> { point(o.x + x, o.y + y) };
+            let (base, tip) = if down { (px(0.), h) } else { (h, px(0.)) };
+            let mut f = PathBuilder::fill();
+            f.move_to(p(px(0.), base));
+            f.line_to(p(w / 2., tip));
+            f.line_to(p(w, base));
+            f.close();
+            if let Ok(path) = f.build() {
+                window.paint_path(path, fill);
+            }
+            let mut s = PathBuilder::stroke(px(BORDER));
+            s.move_to(p(px(0.), base));
+            s.line_to(p(w / 2., tip));
+            s.line_to(p(w, base));
+            if let Ok(path) = s.build() {
+                window.paint_path(path, outline);
+            }
+        },
+    )
+    .w(px(NOTCH * 2.0))
+    .h(px(NOTCH))
+}
+
+/// Overlays for an overflowing list (place inside a `relative` wrapper of
+/// the list): the bottom fade in `surface` and the thumb in `text_dim` 70%.
+/// Neither takes input.
+pub fn scroll_cue(t: &Theme, view_h: f32, content_h: f32, scroll: f32) -> Vec<AnyElement> {
+    let mut v = Vec::new();
+    let a = fade_alpha(scroll, content_h - view_h);
+    if a > 0.0 {
+        let s = Hsla::from(c(t.surface()));
+        v.push(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(FADE))
+                .bg(linear_gradient(180.0, linear_color_stop(s.opacity(0.0), 0.0), linear_color_stop(s.opacity(a), 1.0)))
+                .into_any_element(),
+        );
+    }
+    if let Some((len, top)) = thumb(view_h, content_h, scroll) {
+        v.push(
+            div()
+                .absolute()
+                .right(px(THUMB_RIGHT))
+                .top(px(top))
+                .w(px(THUMB_W))
+                .h(px(len))
+                .rounded(px(THUMB_W / 2.0))
+                .bg(ca(t.text_dim(), 0xb3))
+                .into_any_element(),
+        );
+    }
+    v
+}
+
+/// Full-screen scrim strip from `top` to `bottom` (None = viewport bottom):
+/// the theme `bg` at `alpha`. The caller wires the dismiss handlers.
+pub fn scrim(t: &Theme, alpha: f32) -> Div {
+    div().absolute().left_0().right_0().bg(ca(t.bg(), (alpha.clamp(0.0, 1.0) * 255.0) as u8))
+}
+
+/// The clear band of a result-row anchor centred on `y`: [top, bottom),
+/// `ROW_H` tall, clamped to the viewport `0..vh`.
+pub fn clear_band(y: f32, vh: f32) -> (f32, f32) {
+    let top = (y - ROW_H / 2.0).clamp(0.0, vh);
+    let bottom = (y + ROW_H / 2.0).clamp(top, vh);
+    (top, bottom)
+}
+
+// ---------------------------------------------------------------- round button
+
+/// A round button's state. Static for now: the press / ripple / glyph
+/// moment / pop-in motion (spec O) belongs to Phase 5 and slots in here.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ButtonState {
+    pub pressed: bool,
+    pub focused: bool,
+    pub disabled: bool,
+}
+
+/// The round sticker button, [`BUTTON_HIT`] square: a 36 dp `muted` disc
+/// with a `text` hard shadow and an 18 dp glyph, centred in the 48 dp
+/// target. The caller gives it an id, a click handler and a TalkBack label.
+pub fn round_button(t: &Theme, glyph: Glyph, s: ButtonState) -> AnyElement {
+    let pressed = s.pressed && !s.disabled;
+    let fill = if pressed { t.accent() } else { muted(t) };
+    let ink = if s.disabled {
+        t.text_dim()
+    } else if pressed {
+        t.bg()
+    } else {
+        t.text()
+    };
+    let g = (BUTTON - GLYPH) / 2.0;
+    let d = px(if pressed { BUTTON_SHADOW } else { 0.0 });
+    let face = div()
+        .absolute()
+        .top(d)
+        .left(d)
+        .size(px(BUTTON))
+        .rounded(px(BUTTON))
+        .bg(c(fill))
+        .child(div().absolute().top(px(g)).left(px(g)).child(glyph_at(glyph, c(ink), GLYPH)));
+    let shadow = div()
+        .absolute()
+        .top(px(BUTTON_SHADOW))
+        .left(px(BUTTON_SHADOW))
+        .size(px(BUTTON))
+        .rounded(px(BUTTON))
+        .bg(c(t.text()));
+    let inset = (BUTTON_HIT - BUTTON) / 2.0;
+    let sticker = div().absolute().top(px(inset)).left(px(inset)).size(px(BUTTON + BUTTON_SHADOW)).child(shadow).child(face);
+    let ring_at = BUTTON_HIT / 2.0 - FOCUS_R;
+    let mut el = div().relative().flex_none().size(px(BUTTON_HIT)).child(sticker);
+    if s.focused {
+        el = el.child(
+            div()
+                .absolute()
+                .top(px(ring_at))
+                .left(px(ring_at))
+                .size(px(2.0 * FOCUS_R))
+                .rounded(px(2.0 * FOCUS_R))
+                .border(px(2.0))
+                .border_color(c(t.accent())),
+        );
+    }
+    el.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pow2_sum(x: f32) -> bool {
+        let n = x as u32;
+        x.fract() == 0.0 && n > 0 && n.count_ones() <= 2
+    }
+
+    #[test]
+    fn sizes_follow_the_rule() {
+        for s in [RADIUS, HEADER_H, ROW_H, ROW_HIT, SHORTCUT_ICON, BUTTON, BUTTON_HIT, PAD, NOTCH, NOTCH_CLEAR, TABS, TABS_H, TAB_GLYPH, INSET, ACT_FOOTER, PERM_FOOTER, SWITCH_W, SWITCH_H, KNOB, MAX_W, FADE, THUMB_MIN, GAP] {
+            assert!(pow2_sum(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn heights() {
+        // Open + 2 shortcuts, 3 perms: actions tab is taller.
+        let h = natural_height(3, 3, true);
+        assert_eq!(h, 2.0 * PAD + HEADER_H + TABS + 3.0 * ROW_H + ACT_FOOTER + 2.0 * BORDER);
+        // 8 perms: the permissions tab sets the height for both.
+        assert_eq!(natural_height(1, 8, true), 2.0 * PAD + HEADER_H + TABS + 8.0 * ROW_H + PERM_FOOTER + 2.0 * BORDER);
+        assert_eq!(min_height(true), 2.0 * PAD + HEADER_H + TABS + ROW_H + ACT_FOOTER + 2.0 * BORDER);
+        assert!(min_height(false) < min_height(true));
+        assert!(natural_height(1, 0, false) >= min_height(false));
+    }
+
+    #[test]
+    fn notch_clamps() {
+        assert_eq!(notch_left(100.0, 16.0, 256.0), 92.0);
+        assert_eq!(notch_left(0.0, 16.0, 256.0), 16.0 + NOTCH_CLEAR - NOTCH);
+        assert_eq!(notch_left(1000.0, 16.0, 256.0), 16.0 + 256.0 - NOTCH_CLEAR - NOTCH);
+    }
+
+    #[test]
+    fn scroll_cue_maths() {
+        assert_eq!(fade_alpha(0.0, 0.0), 0.0);
+        assert_eq!(fade_alpha(0.0, 100.0), FADE_MAX);
+        assert_eq!(fade_alpha(100.0, 100.0), 0.0);
+        assert!((fade_alpha(90.0, 100.0) - FADE_MAX * 0.5).abs() < 1e-5);
+        assert_eq!(thumb(200.0, 200.0, 0.0), None);
+        let (len, top) = thumb(200.0, 400.0, 0.0).unwrap();
+        assert_eq!((len, top), (100.0, THUMB_TOP));
+        let (len, top) = thumb(200.0, 400.0, 200.0).unwrap();
+        assert_eq!(top + len, 200.0 - THUMB_TOP);
+        assert_eq!(thumb(100.0, 10_000.0, 0.0).unwrap().0, THUMB_MIN);
+    }
+
+    #[test]
+    fn open_motion() {
+        let now = Instant::now();
+        // Reduce motion: end states only.
+        assert_eq!(open_progress(now, None, 0.0), (1.0, false));
+        assert_eq!(open_progress(now, Some(now), 0.0), (0.0, false));
+        // Long after: settled open; long-finished close.
+        let past = now - Duration::from_secs(5);
+        assert_eq!(open_progress(past, None, 1.0), (1.0, false));
+        let (p, moving) = open_progress(past, Some(past + Duration::from_secs(1)), 1.0);
+        assert_eq!((p, moving), (0.0, false));
+        let s = open_style(1.04);
+        assert_eq!(s.opacity, 1.0);
+        assert!(s.width > 1.0 && s.slide < 0.0);
+        assert_eq!(open_style(0.0).scrim, 0.0);
+        assert!((open_style(1.0).scrim - SCRIM).abs() < 1e-6);
+    }
+
+}

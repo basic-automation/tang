@@ -376,7 +376,21 @@ pub fn animated_search_pill(
         .text_color(if empty { ca(t.bg(), 0xb8) } else { c(t.bg()) })
         // 8 dp of the 16 dp inset lives inside the clip, so the empty-state caret
         // (drawn left of the text) is not clipped.
-        .child(div().flex_1().pl(px(8.)).overflow_hidden().child(label))
+        // Row-reverse with a growing spacer: a short query sits at the left as
+        // before; a long one overflows to the left, so it clips at its start
+        // and the caret (at the end) stays visible.
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .pl(px(8.))
+                .overflow_hidden()
+                .flex()
+                .flex_row_reverse()
+                .items_center()
+                .child(div().flex_1())
+                .child(div().flex_none().child(label)),
+        )
         .child(key)
         .into_any_element();
 
