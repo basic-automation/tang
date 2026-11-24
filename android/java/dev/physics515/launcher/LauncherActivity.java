@@ -157,6 +157,44 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         return super.dispatchKeyEvent(e);
     }
 
+    static int[] gestureInsets() {
+        LauncherActivity a = current;
+        if (a == null || android.os.Build.VERSION.SDK_INT < 29) return new int[] {0, 0, 0};
+        android.view.WindowInsets wi = a.root.getRootWindowInsets();
+        if (wi == null) return new int[] {0, 0, 0};
+        android.graphics.Insets g = wi.getMandatorySystemGestureInsets();
+        android.graphics.Insets s = wi.getSystemGestureInsets();
+        return new int[] { Math.max(g.bottom, 0), s.left, s.right };
+    }
+
+    static void setGestureExclusion(int l, int t, int r, int b) {
+        LauncherActivity a = current;
+        if (a == null || android.os.Build.VERSION.SDK_INT < 29) return;
+        java.util.List<android.graphics.Rect> rects = new java.util.ArrayList<>();
+        if (r > l && b > t) rects.add(new android.graphics.Rect(l, t, r, b));
+        a.runOnUiThread(() -> a.root.setSystemGestureExclusionRects(rects));
+    }
+
+    static void requestDefaultHome() {
+        LauncherActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    android.app.role.RoleManager rm = a.getSystemService(android.app.role.RoleManager.class);
+                    if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)
+                            && !rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)) {
+                        a.startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME), 7);
+                        return;
+                    }
+                }
+                a.startActivity(new Intent(android.provider.Settings.ACTION_HOME_SETTINGS));
+            } catch (Exception e) {
+                android.util.Log.w("launcher", "requestDefaultHome", e);
+            }
+        });
+    }
+
     static void haptic() { haptic(0); }
 
     /** 0 LONG_PRESS, 1 CLOCK_TICK, 2 CONFIRM, 3 REJECT (API 30+, else

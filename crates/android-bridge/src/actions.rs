@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use jni::objects::JValue;
 
 use crate::refs::{call_bridge, jstring, Result};
+use jni::Env;
 use crate::RawApp;
 
 fn string_call(name: &'static str) -> Result<String> {
@@ -230,6 +231,82 @@ pub enum Haptic {
 pub fn haptic_kind(k: Haptic) {
     let _ = call_bridge("hapticKind", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("hapticKind"), jni::jni_sig!("(I)V"), &[JValue::Int(k as i32)])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+}
+
+/// Animator duration scale (0 = reduce motion).
+pub fn animator_scale() -> f32 {
+    call_bridge("animatorScale", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("animatorScale"), jni::jni_sig!("()F"), &[])
+            .and_then(|v| v.f())
+            .map_err(|e| e.to_string())
+    })
+    .unwrap_or(1.0)
+}
+
+fn ints(env: &mut Env, obj: jni::objects::JObject, n: usize) -> std::result::Result<Vec<i32>, String> {
+    let arr: jni::objects::JIntArray = env.cast_local::<jni::objects::JIntArray>(obj).map_err(|e| e.to_string())?;
+    let mut out = vec![0i32; n];
+    arr.get_region(env, 0, &mut out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// ViewConfiguration: (touch slop px, min fling px/s, long-press timeout ms), physical px.
+pub fn view_config() -> (i32, i32, i32) {
+    let v = call_bridge("viewConfig", |env, cls| {
+        let o = env.call_static_method(cls, jni::jni_str!("viewConfig"), jni::jni_sig!("()[I"), &[]).and_then(|v| v.l()).map_err(|e| e.to_string())?;
+        ints(env, o, 3)
+    })
+    .unwrap_or_else(|_| vec![0; 3]);
+    (v[0], v[1], v[2])
+}
+
+/// Mandatory system-gesture insets: (bottom, left, right), physical px.
+pub fn gesture_insets() -> (i32, i32, i32) {
+    let v = call_bridge("gestureInsets", |env, cls| {
+        let o = env.call_static_method(cls, jni::jni_str!("gestureInsets"), jni::jni_sig!("()[I"), &[]).and_then(|v| v.l()).map_err(|e| e.to_string())?;
+        ints(env, o, 3)
+    })
+    .unwrap_or_else(|_| vec![0; 3]);
+    (v[0], v[1], v[2])
+}
+
+pub fn set_gesture_exclusion(r: [i32; 4]) {
+    let _ = call_bridge("setGestureExclusion", |env, cls| {
+        env.call_static_method(
+            cls,
+            jni::jni_str!("setGestureExclusion"),
+            jni::jni_sig!("(IIII)V"),
+            &[JValue::Int(r[0]), JValue::Int(r[1]), JValue::Int(r[2]), JValue::Int(r[3])],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    });
+}
+
+pub fn web_search(q: &str) {
+    let _ = call_bridge("webSearch", |env, cls| {
+        let s = env.new_string(q).map_err(|e| e.to_string())?;
+        env.call_static_method(cls, jni::jni_str!("webSearch"), jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&s)])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+}
+
+pub fn is_default_home() -> bool {
+    call_bridge("isDefaultHome", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("isDefaultHome"), jni::jni_sig!("()Z"), &[])
+            .and_then(|v| v.z())
+            .map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn request_default_home() {
+    let _ = call_bridge("requestDefaultHome", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("requestDefaultHome"), jni::jni_sig!("()V"), &[])
             .map(|_| ())
             .map_err(|e| e.to_string())
     });

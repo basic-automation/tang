@@ -636,6 +636,46 @@ public final class LauncherBridge {
     public static void haptic() { LauncherActivity.haptic(); }
     public static void hapticKind(int kind) { LauncherActivity.haptic(kind); }
 
+    /** Settings.Global.ANIMATOR_DURATION_SCALE (0 = "Remove animations"). */
+    public static float animatorScale() {
+        return android.provider.Settings.Global.getFloat(ctx.getContentResolver(),
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
+    }
+
+    /** ViewConfiguration values in physical px (and ms): {slop, minFling, longPressMs}. */
+    public static int[] viewConfig() {
+        android.view.ViewConfiguration vc = android.view.ViewConfiguration.get(ctx);
+        return new int[] { vc.getScaledTouchSlop(), vc.getScaledMinimumFlingVelocity(),
+            android.view.ViewConfiguration.getLongPressTimeout() };
+    }
+
+    /** Mandatory system-gesture insets (bottom, left, right; physical px). */
+    public static int[] gestureInsets() { return LauncherActivity.gestureInsets(); }
+
+    /** Keep Back's edge swipe off this rect (physical px); empty clears. */
+    public static void setGestureExclusion(int l, int t, int r, int b) { LauncherActivity.setGestureExclusion(l, t, r, b); }
+
+    /** Web search for `q` in the default browser / search app. */
+    public static void webSearch(String q) {
+        Intent i = new Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, q)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { ctx.startActivity(i); } catch (Exception e) {
+            Intent v = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
+                "https://duckduckgo.com/?q=" + android.net.Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try { ctx.startActivity(v); } catch (Exception ignored) {}
+        }
+    }
+
+    /** Whether Tang holds ROLE_HOME (API 29+). */
+    public static boolean isDefaultHome() {
+        if (android.os.Build.VERSION.SDK_INT < 29) return false;
+        android.app.role.RoleManager rm = ctx.getSystemService(android.app.role.RoleManager.class);
+        return rm != null && rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME);
+    }
+
+    /** Ask to become the default home (RoleManager on 29+, else Home settings). */
+    public static void requestDefaultHome() { LauncherActivity.requestDefaultHome(); }
+
     public static String filesDir() { return ctx.getFilesDir().getAbsolutePath(); }
     public static String cacheDir() { return ctx.getCacheDir().getAbsolutePath(); }
     public static int densityDpi() { return ctx.getResources().getDisplayMetrics().densityDpi; }

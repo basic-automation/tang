@@ -3,6 +3,8 @@
 
 pub mod app;
 pub mod config;
+pub mod drawer;
+pub mod motion;
 pub mod layout;
 pub mod shell;
 pub mod menu;
