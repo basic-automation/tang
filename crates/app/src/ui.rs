@@ -156,6 +156,18 @@ struct Scrub {
     letter: char,
 }
 
+/// Long-press on empty home: Home settings · Wallpaper & theme (later
+/// phases append Edit workspaces, Add At a Glance, Add Tang wordmark).
+struct HomeMenu {
+    at: gpui::Point<gpui::Pixels>,
+}
+
+/// Columns change waiting on "Unpin N apps?".
+struct PendingColumns {
+    cols: u32,
+    overflow: lay::Overflow,
+}
+
 /// Scaled touch slop (ViewConfiguration default 8 dp).
 const TOUCH_SLOP: f32 = 8.0;
 
@@ -174,6 +186,10 @@ struct LauncherView {
     drag: Option<Drag>,
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
+    home_menu: Option<HomeMenu>,
+    settings_open: bool,
+    pending_cols: Option<PendingColumns>,
+    settings_scroll: ScrollHandle,
     sheet: Option<SheetTrack>,
     /// Momentum of a released sheet pan still arrives with this start position; ignore it.
     sheet_ignore: Option<gpui::Point<gpui::Pixels>>,
@@ -268,6 +284,10 @@ impl LauncherView {
             geo: Geo::default(),
             drag: None,
             drawer: Spring::new(0.0, 0.0, 0.0),
+            home_menu: None,
+            settings_open: false,
+            pending_cols: None,
+            settings_scroll: ScrollHandle::new(),
             sheet: None,
             sheet_ignore: None,
             drawer_filter: String::new(),
@@ -405,6 +425,9 @@ impl LauncherView {
                 let fx = shell.on_home(self.layout.default_workspace(), self.config.search_on_home);
                 self.menu = None;
                 self.drag = None;
+                self.home_menu = None;
+                self.settings_open = false;
+                self.pending_cols = None;
                 if fx.closed_overlays {
                     self.close_drawer();
                 }
@@ -417,6 +440,11 @@ impl LauncherView {
             }
             BridgeEvent::Back => {
                 if self.close_menu() {
+                } else if self.pending_cols.is_some() {
+                    self.pending_cols = None;
+                } else if self.settings_open {
+                    self.settings_open = false;
+                } else if self.home_menu.take().is_some() {
                 } else if self.drawer_open() {
                     if !self.drawer_filter.is_empty() {
                         self.drawer_filter.clear();
@@ -876,11 +904,42 @@ impl LauncherView {
             }
             dock_el = dock_el.child(row);
         }
+        // Long-press on empty home (tiles claim their own presses first).
+        let entity = cx.entity().downgrade();
+        let bg_press = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let entity = entity.clone();
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !bounds.contains(&e.start_position) {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    let opened = entity.update(cx, |v, cx| {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() {
+                            return false;
+                        }
+                        v.buzz(actions::Haptic::LongPress);
+                        v.home_menu = Some(HomeMenu { at: e.position });
+                        cx.notify();
+                        true
+                    });
+                    if opened {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
         div()
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
+            .child(bg_press)
             .child(wordmark(&t))
             .child(grid)
             .child(div().flex_1())
@@ -926,7 +985,7 @@ impl LauncherView {
                 self.query.clear();
                 self.hide_keyboard();
             }
-            actions::haptic_kind(actions::Haptic::LongPress);
+            self.buzz(actions::Haptic::LongPress);
         }
         true
     }
@@ -953,11 +1012,323 @@ impl LauncherView {
         log::info!("drop {:?} -> {to:?}: {fb:?}", d.item);
         match fb {
             lay::Feedback::Confirm => {
-                actions::haptic_kind(actions::Haptic::Confirm);
+                self.buzz(actions::Haptic::Confirm);
                 self.save_layout(cx);
             }
-            lay::Feedback::Reject => actions::haptic_kind(actions::Haptic::Reject),
+            lay::Feedback::Reject => self.buzz(actions::Haptic::Reject),
         }
+    }
+
+    /// Haptic feedback unless turned off in Home settings.
+    fn buzz(&self, k: actions::Haptic) {
+        if self.layout.home.haptics {
+            actions::haptic_kind(k);
+        }
+    }
+
+    /// Apply a Grid columns change; asks first when pins would be dropped.
+    fn set_columns(&mut self, cols: u32, cx: &mut Context<Self>) {
+        let ws = self.layout.default_workspace();
+        let rows = self.geo.rows.max(1);
+        match lay::reflow(&self.layout.workspaces[ws].cells, cols, rows) {
+            Ok(cells) => {
+                self.layout.workspaces[ws].cells = cells;
+                self.layout.columns = cols;
+                self.save_layout(cx);
+            }
+            Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow }),
+        }
+    }
+
+    fn set_dock(&mut self, icons: u32, rows: u32, cx: &mut Context<Self>) {
+        let ws = self.layout.default_workspace();
+        let (cols, hrows) = (self.geo.cols.max(1), self.geo.rows.max(1));
+        let mut dock = self.layout.dock.clone();
+        let mut cells = self.layout.workspaces[ws].cells.clone();
+        match lay::set_dock_density(&mut dock, &mut cells, cols, hrows, icons, rows) {
+            Ok(()) => {
+                self.layout.dock = dock;
+                self.layout.workspaces[ws].cells = cells;
+                self.save_layout(cx);
+            }
+            Err(lay::DensityError::HomeFull) => actions::toast("Home is full: make room before shrinking the dock"),
+        }
+    }
+
+    fn unhide(&mut self, entry: &str) {
+        let path = self.paths.config.clone();
+        let Ok(text) = std::fs::read_to_string(&path) else { return actions::toast("Couldn't read config.toml") };
+        match launcher_core::menu::remove_hidden(&text, entry) {
+            Ok(Some(new)) => {
+                let tmp = launcher_core::config_tmp(&path);
+                if std::fs::write(&tmp, new).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                    return actions::toast("Couldn't write config.toml");
+                }
+                log::info!("unhidden: {entry}");
+                self.reload_config_if_changed();
+                self.rebuild(false);
+            }
+            Ok(None) => {}
+            Err(_) => actions::toast("Couldn't unhide: edit search.hidden in config.toml by hand"),
+        }
+    }
+
+    fn home_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(m) = &self.home_menu else { return vec![] };
+        let t = self.themes.active();
+        let w = 220.0;
+        let x = (f32::from(m.at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
+        let y = (f32::from(m.at.y) - 120.0).max(40.0);
+        let item = |id: &'static str, label: &'static str| {
+            div().id(id).h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t)))).child(label)
+        };
+        vec![
+            div()
+                .id("home-menu-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.home_menu = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            tang_ui::card(t)
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .py_1()
+                .flex()
+                .flex_col()
+                .occlude()
+                .child(item("hm-settings", "Home settings").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    v.settings_open = true;
+                    cx.notify();
+                })))
+                .child(item("hm-wallpaper", "Wallpaper & theme").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    actions::open_wallpaper();
+                    cx.notify();
+                })))
+                .into_any_element(),
+        ]
+    }
+
+    /// Home settings (Phase 8 merges this into one searchable screen).
+    fn settings_view(&self, vw: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active().clone();
+        let fit = lay::fit_columns(vw);
+        let cols = lay::clamp_columns(self.layout.columns, vw);
+        let dock = self.layout.dock.clone();
+        let prefs = self.layout.home;
+        let default_home = actions::is_default_home();
+        let header = |s: &'static str| div().px_4().pt_4().pb_1().text_xs().text_color(c(t.accent())).child(s);
+        let row = |id: &'static str, title: String, value: String| {
+            div()
+                .id(id)
+                .min_h(px(56.0))
+                .px_4()
+                .flex()
+                .items_center()
+                .gap_3()
+                .active(|d| d.bg(c(popup::muted(&t))))
+                .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(title))
+                .child(div().text_color(c(t.text_dim())).child(value))
+        };
+        let step = |id: &'static str, label: &'static str| {
+            div().id(id).size(px(48.0)).flex().items_center().justify_center().text_size(px(22.0)).text_color(c(t.text())).child(label)
+        };
+        let stepper = |idt: &'static str, title: &'static str, val: String, minus: &'static str, plus: &'static str| {
+            div().min_h(px(56.0)).px_4().flex().items_center().gap_1()
+                .child(div().flex_1().text_color(c(t.text())).child(title))
+                .child(step(minus, "−"))
+                .child(div().id(idt).w(px(44.0)).flex().justify_center().text_color(c(t.text())).child(val))
+                .child(step(plus, "+"))
+        };
+        let toggle = |b: bool| if b { "On".to_string() } else { "Off".to_string() };
+        let hidden = self.config.search.hidden.clone();
+        let label_of = |h: &str| {
+            self.apps.iter().find(|a| a.id.0 == h || a.id.package() == h).map(|a| a.label.clone()).unwrap_or_else(|| h.to_string())
+        };
+        let mut list = div()
+            .id("settings-list")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&self.settings_scroll)
+            .child(header("GRID"))
+            .child({
+                let s = stepper("cols-val", "Grid columns", if cols == fit { format!("{cols} (Fit)") } else { cols.to_string() }, "cols-", "cols+");
+                s.on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, w, cx| {
+                    let vw: f32 = w.viewport_size().width.into();
+                    let x: f32 = e.position.x.into();
+                    let cur = lay::clamp_columns(v.layout.columns, vw);
+                    // Left button (−) vs right button (+) by tap position.
+                    let want = if x > vw - 60.0 { cur + 1 } else if x > vw - 160.0 && x < vw - 104.0 { cur.saturating_sub(1) } else { return };
+                    let want = lay::clamp_columns(want, vw);
+                    if want != cur {
+                        v.set_columns(want, cx);
+                        cx.notify();
+                    }
+                }))
+            })
+            .child(header("DOCK"))
+            .child(
+                stepper("dock-i-val", "Icons per row", dock.icons_per_row.to_string(), "dock-i-", "dock-i+").on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |v, e: &MouseUpEvent, w, cx| {
+                        let vw: f32 = w.viewport_size().width.into();
+                        let x: f32 = e.position.x.into();
+                        let d = v.layout.dock.clone();
+                        let want = if x > vw - 60.0 { (d.icons_per_row + 1).min(lay::fit_dock_icons(vw)) } else if x > vw - 160.0 && x < vw - 104.0 { d.icons_per_row.saturating_sub(1).max(lay::MIN_DOCK_ICONS) } else { return };
+                        if want != d.icons_per_row {
+                            v.set_dock(want, d.rows, cx);
+                            cx.notify();
+                        }
+                    }),
+                ),
+            )
+            .child(
+                stepper("dock-r-val", "Rows", dock.rows.to_string(), "dock-r-", "dock-r+").on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |v, e: &MouseUpEvent, w, cx| {
+                        let vw: f32 = w.viewport_size().width.into();
+                        let x: f32 = e.position.x.into();
+                        let d = v.layout.dock.clone();
+                        let want = if x > vw - 60.0 { (d.rows + 1).min(*lay::DOCK_ROWS.end()) } else if x > vw - 160.0 && x < vw - 104.0 { d.rows.saturating_sub(1).max(*lay::DOCK_ROWS.start()) } else { return };
+                        if want != d.rows {
+                            v.set_dock(d.icons_per_row, want, cx);
+                            cx.notify();
+                        }
+                    }),
+                ),
+            )
+            .child(header("GESTURES & FEEDBACK"))
+            .child(row("set-haptics", "Haptics".into(), toggle(prefs.haptics)).on_click(cx.listener(|v, _, _w, cx| {
+                v.layout.home.haptics = !v.layout.home.haptics;
+                v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-swipe", "Swipe up for app drawer".into(), toggle(prefs.swipe_drawer)).on_click(cx.listener(|v, _, _w, cx| {
+                v.layout.home.swipe_drawer = !v.layout.home.swipe_drawer;
+                v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-rail", "A–Z rail in drawer".into(), toggle(prefs.rail)).on_click(cx.listener(|v, _, _w, cx| {
+                v.layout.home.rail = !v.layout.home.rail;
+                v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(header("DEFAULT HOME"))
+            .child(
+                row("set-default", "Set Tang as default home".into(), if default_home { "✓ Default".into() } else { "Set…".into() })
+                    .on_click(cx.listener(|_v, _, _w, cx| {
+                        actions::request_default_home();
+                        cx.notify();
+                    })),
+            )
+            .child(header("HIDDEN APPS"));
+        if hidden.is_empty() {
+            list = list.child(div().px_4().py_3().text_sm().text_color(c(t.text_dim())).child("No hidden apps. Long-press an app → Hide."));
+        }
+        for (n, h) in hidden.iter().enumerate() {
+            let entry = h.clone();
+            list = list.child(
+                div().id(("hidden", n)).min_h(px(56.0)).px_4().flex().items_center().gap_3()
+                    .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(label_of(h)))
+                    .child(
+                        div().id(("unhide", n)).px_3().py_2().rounded(px(16.0)).bg(c(popup::muted(&t))).text_color(c(t.text())).child("Unhide")
+                            .on_click(cx.listener(move |v, _, _w, cx| {
+                                v.unhide(&entry);
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        list = list.child(div().h(px(24.0 + bottom)).flex_none());
+        div()
+            .id("settings")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(c(t.surface()))
+            .pt(px(top))
+            .flex()
+            .flex_col()
+            .child(
+                div().h(px(56.0)).px_2().flex().items_center().gap_2().flex_none()
+                    .child(
+                        div().id("settings-back").size(px(48.0)).flex().items_center().justify_center().text_size(px(22.0)).text_color(c(t.text())).child("←")
+                            .on_click(cx.listener(|v, _, _w, cx| {
+                                v.settings_open = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().text_size(px(20.0)).text_color(c(t.text())).child("Home settings")),
+            )
+            .child(list)
+            .into_any_element()
+    }
+
+    fn confirm_columns_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.pending_cols.as_ref()?;
+        let t = self.themes.active();
+        let n = p.overflow.dropped.len();
+        let names: Vec<String> = p
+            .overflow
+            .dropped
+            .iter()
+            .filter_map(|it| match it {
+                Item::App(id) => self.by_id.get(id).map(|&i| self.apps[i].label.clone()),
+                Item::Folder(f) => Some(f.clone()),
+            })
+            .collect();
+        Some(
+            div()
+                .id("confirm-cols")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(launcher_theme::Rgb(0), 0x80))
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(
+                    tang_ui::card(t)
+                        .m_3()
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(div().text_size(px(18.0)).text_color(c(t.text())).child(format!("Unpin {n} app{}?", if n == 1 { "" } else { "s" })))
+                        .child(div().text_sm().text_color(c(t.text_dim())).child(format!("They stay in the drawer. {}", names.join(", "))))
+                        .child(
+                            div().flex().justify_end().gap_2()
+                                .child(div().id("cols-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
+                                    v.pending_cols = None;
+                                    cx.notify();
+                                })))
+                                .child(
+                                    div().id("cols-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Unpin")
+                                        .on_click(cx.listener(|v, _, _w, cx| {
+                                            if let Some(p) = v.pending_cols.take() {
+                                                let ws = v.layout.default_workspace();
+                                                v.layout.workspaces[ws].cells = p.overflow.kept;
+                                                v.layout.columns = p.cols;
+                                                v.save_layout(cx);
+                                            }
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     fn drawer_open(&self) -> bool {
@@ -1017,7 +1388,7 @@ impl LauncherView {
             let open = motion::should_open(pos, v_px, self.fling.max(50.0));
             self.drawer = Spring::new(pos, v_px / vh, if open { 1.0 } else { 0.0 });
             if open {
-                actions::haptic_kind(actions::Haptic::ClockTick);
+                self.buzz(actions::Haptic::ClockTick);
             } else {
                 self.drawer_filter.clear();
             }
@@ -1039,7 +1410,7 @@ impl LauncherView {
         if let Some(k) = drw::scroll_target(sections, c) {
             self.drawer_scroll.scroll_to_top_of_item(k / cols.max(1));
         }
-        actions::haptic_kind(actions::Haptic::ClockTick);
+        self.buzz(actions::Haptic::ClockTick);
     }
 
     /// The drawer sheet: filter pill, A–Z grid, rail. `p` = open progress.
@@ -1197,7 +1568,7 @@ impl LauncherView {
                             .children([0x10u8, 0x30, 0x60, 0x90, 0xc0, 0xe8].map(|a| div().h(px(6.0)).bg(fade(a)))),
                     )
                     // A–Z rail in its own gutter.
-                    .child(
+                    .when(self.layout.home.rail, |d| d.child(
                         div()
                             .id("drawer-rail")
                             .absolute()
@@ -1234,7 +1605,7 @@ impl LauncherView {
                                 v.scrub = None;
                                 cx.notify();
                             })),
-                    )
+                    ))
                     .children(scrub_letter.map(|l| {
                         div()
                             .absolute()
@@ -1322,7 +1693,7 @@ impl LauncherView {
     fn open_menu(&mut self, id: AppId, y: f32, cx: &mut Context<Self>) {
         let Some(&i) = self.by_id.get(&id) else { return };
         // Feedback first: the binder calls below can be slow when system_server is busy.
-        actions::haptic();
+        self.buzz(actions::Haptic::LongPress);
         let raw = self.raw[i].clone();
         let mut shortcuts = actions::shortcuts(&raw);
         shortcuts.truncate(launcher_core::menu::MAX_SHORTCUTS);
@@ -2060,7 +2431,7 @@ impl Render for LauncherView {
                     .flex_col()
                     .child(el)
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
-                        if v.drag.is_some() || v.menu_open() {
+                        if v.drag.is_some() || v.menu_open() || !v.layout.home.swipe_drawer || v.home_menu.is_some() {
                             return;
                         }
                         let vh: f32 = w.viewport_size().height.into();
@@ -2108,6 +2479,9 @@ impl Render for LauncherView {
                     })),
             )
             .when(self.drawer_open(), |d| d.child(self.drawer_view(vw, vh, top, bottom, left, right, cx)))
+            .children(self.home_menu_view(vw, cx))
+            .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
+            .children(self.confirm_columns_view(cx))
             .children(menu_els)
             .children(self.drag_overlay())
             .child(drag_tracker(cx.entity().downgrade()).absolute().inset_0())

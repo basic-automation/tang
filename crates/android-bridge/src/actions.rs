@@ -286,6 +286,14 @@ pub fn set_gesture_exclusion(r: [i32; 4]) {
     });
 }
 
+pub fn open_wallpaper() {
+    let _ = call_bridge("openWallpaper", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("openWallpaper"), jni::jni_sig!("()V"), &[])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+}
+
 pub fn web_search(q: &str) {
     let _ = call_bridge("webSearch", |env, cls| {
         let s = env.new_string(q).map_err(|e| e.to_string())?;

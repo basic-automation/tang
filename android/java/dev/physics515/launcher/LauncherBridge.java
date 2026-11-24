@@ -655,6 +655,13 @@ public final class LauncherBridge {
     /** Keep Back's edge swipe off this rect (physical px); empty clears. */
     public static void setGestureExclusion(int l, int t, int r, int b) { LauncherActivity.setGestureExclusion(l, t, r, b); }
 
+    /** System wallpaper picker (Tang's theme follows the wallpaper). */
+    public static void openWallpaper() {
+        Intent i = Intent.createChooser(new Intent(Intent.ACTION_SET_WALLPAPER), "Wallpaper")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { ctx.startActivity(i); } catch (Exception e) { android.util.Log.w("launcher", "openWallpaper", e); }
+    }
+
     /** Web search for `q` in the default browser / search app. */
     public static void webSearch(String q) {
         Intent i = new Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, q)

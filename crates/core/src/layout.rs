@@ -104,6 +104,21 @@ pub struct Folder {
     pub apps: Vec<AppId>,
 }
 
+/// Home settings that aren't layout but are machine-written with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HomePrefs {
+    pub haptics: bool,
+    pub swipe_drawer: bool,
+    pub rail: bool,
+}
+
+impl Default for HomePrefs {
+    fn default() -> Self {
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     pub schema: u32,
@@ -122,6 +137,8 @@ pub struct Layout {
     /// Home/dock were filled from usage once; never re-seed after that.
     #[serde(default)]
     pub seeded: bool,
+    #[serde(default)]
+    pub home: HomePrefs,
 }
 
 fn default_columns() -> u32 {
@@ -162,6 +179,7 @@ impl Layout {
             folders: vec![],
             read_only: false,
             seeded: false,
+            home: HomePrefs::default(),
         }
     }
 

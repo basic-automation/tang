@@ -100,6 +100,22 @@ pub fn add_hidden(text: &str, entry: &str) -> Result<Option<String>, HideError> 
     }
     let mut want = before.clone();
     want.search.hidden.push(entry.to_string());
+    rewrite_hidden(text, want).map(Some)
+}
+
+/// Remove `entry` from `search.hidden` ("Unhide" in Home settings), with the
+/// same comment-preserving rewrite as [`add_hidden`]. `Ok(None)` when absent.
+pub fn remove_hidden(text: &str, entry: &str) -> Result<Option<String>, HideError> {
+    let before: Config = toml::from_str(text).map_err(|e| HideError::Parse(e.to_string()))?;
+    if !before.search.hidden.iter().any(|h| h == entry) {
+        return Ok(None);
+    }
+    let mut want = before.clone();
+    want.search.hidden.retain(|h| h != entry);
+    rewrite_hidden(text, want).map(Some)
+}
+
+fn rewrite_hidden(text: &str, want: Config) -> Result<String, HideError> {
     let array = toml_array(&want.search.hidden);
 
     let lines: Vec<&str> = text.lines().collect();
@@ -152,7 +168,7 @@ pub fn add_hidden(text: &str, entry: &str) -> Result<Option<String>, HideError> 
         new.push('\n');
     }
     match toml::from_str::<Config>(&new) {
-        Ok(after) if after == want => Ok(Some(new)),
+        Ok(after) if after == want => Ok(new),
         _ => Err(HideError::Unsafe),
     }
 }
@@ -213,6 +229,14 @@ fn bracket_delta(code: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unhide_round_trips() {
+        let text = "theme = \"x\"\n[search]\nhidden = [\"a/A\", \"b\"]  # mine\n";
+        let out = remove_hidden(text, "a/A").unwrap().unwrap();
+        assert!(out.contains("hidden = [\"b\"]  # mine"), "{out}");
+        assert_eq!(remove_hidden(&out, "a/A").unwrap(), None);
+    }
 
     #[test]
     fn items_for_user_app_with_shortcuts() {
