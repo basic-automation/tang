@@ -3071,6 +3071,13 @@ impl Render for LauncherView {
         if !self.drawer_open() {
             self.drawer_icons_requested = false;
         }
+        // Pixel opens the drawer at the top every time: hold the grid there
+        // while closed and while it is opening (pan or spring), so a pan's
+        // steps or fling momentum landing on the grid can't scroll it.
+        let opening = self.drawer.target >= 1.0 && self.drawer.pos < 0.999 || self.sheet.as_ref().is_some_and(|t| t.base < 0.5);
+        if !self.drawer_open() || opening {
+            self.drawer_scroll.set_offset(gpui::Point::default());
+        }
         // Android honours at most 200 dp of edge exclusion: centre it on the
         // scrub (or the rail's middle) and resend when it moves.
         let rail_wanted = self.drawer.pos >= 0.999 && self.layout.home.rail;
