@@ -324,6 +324,9 @@ struct LauncherView {
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
+    /// Daily-driver soak log (soak.toml): what the soak gates are judged on.
+    soak: launcher_core::soak::Soak,
+    soak_writer: persist::Writer,
     /// At a Glance lines (Phase 6); refreshed only while home is visible.
     glance: Option<launcher_core::glance::Glance>,
     /// Long-press menu on the glance, anchored at this point.
@@ -500,6 +503,17 @@ impl LauncherView {
         let layout = persist::load_layout(&paths, &config);
         let mut guard: launcher_core::guard::Guard = launcher_core::config::load(&paths.guard).unwrap_or_default();
         let safe_mode = guard.on_start_after(now(), actions::last_exit_was_crash());
+        let mut soak: launcher_core::soak::Soak = launcher_core::config::load(&paths.soak).unwrap_or_default();
+        {
+            let today = actions::today();
+            if !today.is_empty() {
+                soak.start(&today, safe_mode);
+                log::info!("tang soak: start {today} fallback={safe_mode}");
+                if let Err(e) = launcher_core::config::save(&paths.soak, &soak) {
+                    log::error!("soak.toml: {e}");
+                }
+            }
+        }
         if safe_mode {
             log::error!("tang: crash-loop guard fallback: {} unstable starts", guard.starts.len());
         }
@@ -560,6 +574,8 @@ impl LauncherView {
             tile_bounds: Default::default(),
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
+            soak,
+            soak_writer: persist::Writer::default(),
             glance: None,
             glance_menu: None,
             forecast: None,
@@ -900,6 +916,9 @@ impl LauncherView {
             }
             BridgeEvent::GlanceChanged => self.refresh_glance(),
             BridgeEvent::Resumed => {
+                // Soak: was Tang still the default home when the user came back?
+                let is_default = actions::is_default_home();
+                self.soak_note(if is_default { "home-check default" } else { "home-check NOT-DEFAULT" }, |s, d| s.home_check(d, is_default), cx);
                 // The activity may not have existed at startup: apply each resume.
                 actions::set_allow_rotation(self.layout.home.allow_rotation);
                 launcher_android_bridge::glance::watch(self.layout.home.glance);
@@ -1584,6 +1603,8 @@ impl LauncherView {
                 }
                 v.folder_open = Some(open_id.clone());
                 v.folder_scroll.set_offset(gpui::Point::default());
+                let f = open_id.clone();
+                v.soak_note("folder-open", move |s, d| s.folder_used(d, &f), cx);
                 cx.notify();
             }))
             .into_any_element()
@@ -3109,6 +3130,20 @@ impl LauncherView {
         let tag = self.layout.widget_ws_tag(ws);
         self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows, at, cols: if at.is_some() { span } else { 0 }, page, ws: tag });
         self.layout_dirty = true;
+    }
+
+    /// Record a soak event for today and save soak.toml in the background.
+    fn soak_note(&mut self, what: &str, f: impl FnOnce(&mut launcher_core::soak::Soak, &str), cx: &mut Context<Self>) {
+        let today = actions::today();
+        if today.is_empty() {
+            return;
+        }
+        f(&mut self.soak, &today);
+        log::info!("tang soak: {what} {today}");
+        let soak = self.soak.clone();
+        let path = self.paths.soak.clone();
+        let (w, gen) = (self.soak_writer.clone(), self.soak_writer.ticket());
+        cx.background_executor().spawn(async move { w.write(gen, "soak.toml", || launcher_core::config::save(&path, &soak)) }).detach();
     }
 
     /// Notification summary for an app (same profile and package).
@@ -5534,6 +5569,11 @@ impl LauncherView {
         let bounds = [0, top, (width * scale) as i32, top + (ROW_H * scale) as i32];
         if actions::launch(&raw, bounds) {
             log::info!("launch {}", id.0);
+            let from_folder = self.folder_open.clone().filter(|f| self.layout.folder(f).is_some_and(|x| x.apps.contains(id)));
+            self.soak_note("launch", |s, d| s.launched(d), cx);
+            if let Some(f) = from_folder {
+                self.soak_note("folder-launch", |s, d| s.folder_used(d, &f), cx);
+            }
             self.state.usage.record(id, now());
             self.save_state(cx);
             self.icon_moments.entry(id.clone()).or_default().launch = Some(Instant::now());
