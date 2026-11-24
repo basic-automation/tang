@@ -867,15 +867,16 @@ public final class LauncherBridge {
     // ── icon styles (Phase 6) ──────────────────────────────────────────────
     /** "original" | "tinted" | "pack:<pkg>"; colours are the active theme's. */
     static volatile String iconStyle = "original";
-    static volatile int tintAccent = 0xffffffff, tintSurface = 0xff000000;
+    static volatile int tintAccent = 0xffffffff, tintSurface = 0xff000000, tintBg = 0xff000000;
     /** "ComponentInfo{pkg/cls}" → drawable name, for the active pack. */
     static volatile java.util.Map<String, String> packMap = java.util.Collections.emptyMap();
     static volatile Resources packRes;
     static volatile String packPkg;
 
-    public static void setIconStyle(String style, int accent, int surface) {
+    public static void setIconStyle(String style, int accent, int surface, int bg) {
         tintAccent = accent;
         tintSurface = surface;
+        tintBg = bg;
         if (style.startsWith("pack:")) {
             String pkg = style.substring(5);
             if (!pkg.equals(packPkg)) {
@@ -983,6 +984,36 @@ public final class LauncherBridge {
         c.restore();
     }
 
+    /** Relative luminance (sRGB, 0..1) of an ARGB colour. */
+    private static double lum(int c) {
+        double r = ((c >> 16) & 0xff) / 255.0, g = ((c >> 8) & 0xff) / 255.0, b = (c & 0xff) / 255.0;
+        r = r <= 0.03928 ? r / 12.92 : Math.pow((r + 0.055) / 1.055, 2.4);
+        g = g <= 0.03928 ? g / 12.92 : Math.pow((g + 0.055) / 1.055, 2.4);
+        b = b <= 0.03928 ? b / 12.92 : Math.pow((b + 0.055) / 1.055, 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    /** Tile behind a pack icon: of the theme surface and bg, the one with the
+     *  higher contrast to the icon's own ink (e.g. Arcticons' white lines get
+     *  the dark one), so packs read on light and dark themes alike. */
+    private static int packTile(Drawable d, int px) {
+        int n = Math.max(16, px / 4);
+        Bitmap t = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+        d.setBounds(0, 0, n, n);
+        d.draw(new Canvas(t));
+        double sum = 0;
+        int count = 0;
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+            int c = t.getPixel(x, y);
+            if ((c >>> 24) > 128) { sum += lum(c); count++; }
+        }
+        t.recycle();
+        if (count == 0) return tintSurface;
+        double ink = sum / count;
+        java.util.function.DoubleUnaryOperator ratio = l -> (Math.max(l, ink) + 0.05) / (Math.min(l, ink) + 0.05);
+        return ratio.applyAsDouble(lum(tintSurface)) >= ratio.applyAsDouble(lum(tintBg)) ? tintSurface : tintBg;
+    }
+
     private static android.graphics.Path maskFor(int shape, int px) {
         android.graphics.Path p = shapePath(shape, px);
         if (p != null) return p;
@@ -1020,7 +1051,7 @@ public final class LauncherBridge {
                     // the sticker tile behind never washes them out.
                     android.graphics.Path m = maskFor(shape, px);
                     android.graphics.Paint fill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-                    fill.setColor(tintSurface);
+                    fill.setColor(packTile(fromPack, px));
                     c.drawPath(m, fill);
                     c.save();
                     c.clipPath(m);

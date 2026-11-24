@@ -336,7 +336,7 @@ struct LauncherView {
     weather_sheet: Option<WeatherSheet>,
     weather_details: bool,
     /// (style, accent, surface) last sent to the icon renderer.
-    icon_style_applied: Option<(String, u32, u32)>,
+    icon_style_applied: Option<(String, u32, u32, u32)>,
     /// Components the active icon pack covers (empty unless a pack is on).
     pack_covers: std::collections::HashSet<(String, String)>,
     icon_picker: Option<IconPicker>,
@@ -2574,18 +2574,18 @@ impl LauncherView {
     fn sync_icon_style(&mut self) {
         let t = self.themes.active();
         let style = self.icon_style_str();
-        // Colours only matter for tinted icons; while a themed switch
-        // cross-fades, keep what's applied (the end frame re-applies).
+        // Colours matter for tinted and for packs (tile + tinted fallback);
+        // while a themed switch cross-fades, keep what's applied.
         if self.bundles.slide_from.is_some() && self.icon_style_applied.as_ref().is_some_and(|a| a.0 == style) {
             return;
         }
-        let (acc, sur) = if style == "tinted" { (0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0) } else { (0, 0) };
-        let want = (style.clone(), acc, sur);
+        let (acc, sur, bg) = if style != "original" { (0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0, 0xff00_0000 | t.bg().0) } else { (0, 0, 0) };
+        let want = (style.clone(), acc, sur, bg);
         if self.icon_style_applied.as_ref() == Some(&want) {
             return;
         }
         let pack_changed = self.icon_style_applied.as_ref().map(|a| &a.0) != Some(&style);
-        actions::set_icon_style(&want.0, want.1, want.2);
+        actions::set_icon_style(&want.0, want.1, want.2, want.3);
         if pack_changed {
             self.pack_covers = match launcher_core::icon_pack::pack_id(&style) {
                 Some(p) => launcher_core::icon_pack::components(&actions::icon_pack_components(p)),
