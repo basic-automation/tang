@@ -194,6 +194,23 @@ public final class LauncherBridge {
         }
     }
 
+    /**
+     * Ask the system to turn a paused / stopped profile back on (the system may
+     * show its own confirmation or credential prompt). Allowed for the default
+     * launcher. Returns true if the request was accepted.
+     */
+    public static boolean unpauseProfile(long serial) {
+        try {
+            UserHandle u = user(serial);
+            if (u == null) return false;
+            um.requestQuietModeEnabled(false, u);
+            return true;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "unpauseProfile: " + e);
+            return false;
+        }
+    }
+
     private static UserHandle user(long serial) {
         return um.getUserForSerialNumber(serial);
     }
@@ -214,7 +231,9 @@ public final class LauncherBridge {
             if (!u.equals(me)) {
                 if (isPrivate(u)) uf |= PRIVATE; else uf |= WORK;
             }
-            if (um.isQuietModeEnabled(u)) uf |= QUIET;
+            // Paused (quiet mode) OR stopped/locked: either way its apps can't
+            // launch until the profile is turned back on.
+            if (!u.equals(me) && (um.isQuietModeEnabled(u) || !um.isUserUnlocked(u))) uf |= QUIET;
             for (LauncherActivityInfo a : la.getActivityList(null, u)) {
                 ApplicationInfo ai = a.getApplicationInfo();
                 int fl = uf | ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0 ? SYSTEM : 0);

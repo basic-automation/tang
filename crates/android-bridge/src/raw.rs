@@ -194,6 +194,7 @@ pub fn build_apps(raw: &[RawApp], meta: &[RawMeta], cfg: &SearchConfig) -> (Vec<
         .map(|r| {
             let mut a = App::new(r.id(), r.label.clone());
             a.work = r.flags & FLAG_WORK != 0;
+            a.paused = r.flags & FLAG_QUIET != 0;
             if !r.app_label.is_empty() && !r.app_label.eq_ignore_ascii_case(&r.label) {
                 a.add(Source::ActivityLabel, [&r.app_label]);
             }
@@ -272,6 +273,18 @@ mod build_tests {
 
     fn raw(pkg: &str, label: &str, app_label: &str, serial: u64, flags: u32) -> RawApp {
         RawApp { serial, primary: serial == 0, pkg: pkg.into(), cls: format!("{pkg}.Main"), label: label.into(), app_label: app_label.into(), flags, updated_ms: 1 }
+    }
+
+    #[test]
+    fn paused_profile_flag_marks_apps_paused() {
+        let cfg = SearchConfig::default();
+        let raws = vec![
+            raw("org.mozilla.firefox", "Firefox", "Firefox", 0, 0),
+            raw("org.mozilla.firefox", "Firefox", "Firefox", 10, FLAG_WORK | FLAG_QUIET),
+        ];
+        let (apps, _) = build_apps(&raws, &[], &cfg);
+        assert!(!apps[0].paused);
+        assert!(apps[1].paused && apps[1].work);
     }
 
     #[test]

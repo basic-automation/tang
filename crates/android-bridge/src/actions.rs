@@ -47,6 +47,20 @@ pub fn my_serial() -> u64 {
     .unwrap_or(0)
 }
 
+/// Ask the system to turn a paused / stopped profile back on (it may show its
+/// own confirmation or credential prompt). True if the request was accepted.
+pub fn unpause_profile(serial: u64) -> bool {
+    call_bridge("unpauseProfile", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("unpauseProfile"), jni::jni_sig!("(J)Z"), &[JValue::Long(serial as i64)])
+            .and_then(|v| v.z())
+            .map_err(|e| e.to_string())
+    })
+    .unwrap_or_else(|e| {
+        log::warn!("unpauseProfile: {e}");
+        false
+    })
+}
+
 /// Start the app's main activity, animating from `bounds` (l, t, r, b; physical px).
 pub fn launch(app: &RawApp, bounds: [i32; 4]) -> bool {
     let r = call_bridge("launch", |env, cls| {

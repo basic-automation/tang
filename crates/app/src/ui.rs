@@ -2410,6 +2410,17 @@ impl LauncherView {
             return;
         };
         let raw = self.raw[i].clone();
+        // Paused / stopped profile: launching would fail. Every launch path
+        // (results, home, dock, drawer) comes through here, so ask the system
+        // to turn the profile back on instead; the app list refreshes when the
+        // profile becomes available.
+        if raw.flags & launcher_android_bridge::raw::FLAG_QUIET != 0 {
+            let ok = actions::unpause_profile(raw.serial);
+            log::info!("launch {}: profile paused, requested unpause (accepted={ok})", id.0);
+            self.menu = None;
+            cx.notify();
+            return;
+        }
         let top = ((y_logical - ROW_H / 2.0) * scale) as i32;
         let bounds = [0, top, (width * scale) as i32, top + (ROW_H * scale) as i32];
         if actions::launch(&raw, bounds) {
@@ -2578,11 +2589,15 @@ impl LauncherView {
             .text_size(px(16.0))
             .child(icon)
             .child(div().text_color(c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            .when(app.paused, |d| d.opacity(0.5))
             .children(app.work.then(|| tang_ui::tag(t, "work")))
+            .children(app.paused.then(|| tang_ui::tag(t, "paused")))
             .children(
                 hit.reason
                     .as_ref()
                     .filter(|k| self.config.search.shows_reason(k))
+                    // The profile is already shown as a tag; don't repeat it as the reason.
+                    .filter(|k| k.source != launcher_core::Source::Profile)
                     .map(|k| div().text_size(px(12.0)).text_color(c(t.text_dim())).child(format!("· {}", k.text))),
             )
             .on_mouse_down(MouseButton::Left, cx.listener({

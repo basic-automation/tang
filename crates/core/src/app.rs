@@ -141,6 +141,9 @@ pub struct App {
     pub keywords: Vec<Keyword>,
     /// Lives in a managed (work) profile.
     pub work: bool,
+    /// Its profile is paused (quiet mode) or stopped/locked: it can't launch
+    /// until the profile is turned back on.
+    pub paused: bool,
 }
 
 impl App {
@@ -148,7 +151,7 @@ impl App {
     pub fn new(id: impl Into<AppId>, label: impl Into<String>) -> Self {
         let id = id.into();
         let tokens = package_tokens(id.package());
-        Self { id, label: label.into(), keywords: vec![], work: false }.with(Source::Package, tokens)
+        Self { id, label: label.into(), keywords: vec![], work: false, paused: false }.with(Source::Package, tokens)
     }
 
     /// Add keywords from `source` (trimmed, lowercased, deduplicated per source).
