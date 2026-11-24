@@ -153,11 +153,23 @@ impl LauncherView {
     /// Workspace bar: name chips on one `surface` capsule under the wordmark;
     /// current chip inverted. Hidden with a single workspace.
     /// The Workspaces widget: the bar's chips, one row, scrolling when narrow.
-    pub(super) fn workspace_chips(&self, cx: &mut Context<Self>) -> AnyElement {
-        match self.workspace_bar_inner(cx) {
-            Some(b) => div().id("ws-widget").w_full().overflow_x_scroll().child(div().min_w_full().flex().justify_center().child(b)).into_any_element(),
-            None => div().into_any_element(),
-        }
+    pub(super) fn workspace_chips(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        let Some(b) = self.workspace_bar_inner(cx) else { return div().into_any_element() };
+        // Estimated chip row width (13 sp text ≈ 7.5 dp/char + 24 dp padding,
+        // 4 dp gaps, 8 dp capsule padding): fade the edges only when it scrolls.
+        let est: f32 = self.layout.workspaces.iter().map(|w| w.name.chars().count() as f32 * 7.5 + 28.0).sum::<f32>() + 8.0;
+        let t = self.themes.active();
+        let fade = |angle: f32| {
+            let solid: gpui::Hsla = gpui::Rgba::from(tang_ui::ca(t.surface(), 0xe6)).into();
+            let clear: gpui::Hsla = gpui::Rgba::from(tang_ui::ca(t.surface(), 0x00)).into();
+            div().absolute().top_0().bottom_0().w(px(20.0)).bg(gpui::linear_gradient(angle, gpui::linear_color_stop(solid, 0.0), gpui::linear_color_stop(clear, 1.0)))
+        };
+        div()
+            .relative()
+            .w_full()
+            .child(div().id("ws-widget").w_full().overflow_x_scroll().child(div().min_w_full().flex().justify_center().child(b)))
+            .when(est > width, |d| d.child(fade(90.0).left_0()).child(fade(270.0).right_0()))
+            .into_any_element()
     }
 
     pub(super) fn workspace_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

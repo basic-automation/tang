@@ -3,7 +3,7 @@
 //! ✕ remove, ⌂ home page, + Add a page), and the theme picker sheet.
 //! Reached from the home long-press menu only.
 
-use gpui::{canvas, div, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, SharedString, TouchPhase};
+use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, SharedString, TouchPhase};
 use launcher_core::pager::PageKind;
 use launcher_theme::bundle::{Backdrop, Bundle};
 use tang_ui::{c, ca};
@@ -200,6 +200,53 @@ impl LauncherView {
         }
     }
 
+    /// Edit-mode card preview: workspace `i`'s home grid in miniature (its
+    /// icons at their cells, dock row), on the workspace's own theme colours.
+    fn ws_preview(&self, i: usize) -> AnyElement {
+        let t = self.themes.active();
+        let w = &self.layout.workspaces[i];
+        let b = launcher_theme::bundle::resolve(&self.bundles.list, &w.theme, &self.config.theme);
+        let th = b.theme_at(self.state.bundle_bg.get(&b.id).copied().unwrap_or(0) as usize).cloned().unwrap_or_else(|| t.clone());
+        let cols = self.geo.cols.max(4);
+        let rows = self.geo.rows.max(4).min(6);
+        let (pw, ph) = (72.0, 120.0);
+        let cell = ((pw - 8.0) / cols as f32).min((ph - 28.0) / rows as f32);
+        let cells = w.home_grid().map(|g| w.pages[g].cells.clone()).unwrap_or_default();
+        let icon = |item: &launcher_core::layout::Item| -> AnyElement {
+            let sz = (cell * 0.8).max(4.0);
+            match item {
+                launcher_core::layout::Item::App(id) => match self.icons.get(id) {
+                    Some((_, r)) => img(r.clone()).size(px(sz)).into_any_element(),
+                    None => div().size(px(sz)).rounded(px(sz / 2.0)).bg(c(th.accent())).into_any_element(),
+                },
+                _ => div().size(px(sz)).rounded(px(sz / 4.0)).bg(c(th.surface())).into_any_element(),
+            }
+        };
+        let mut grid = div().relative().w(px(cell * cols as f32)).h(px(cell * rows as f32));
+        for c0 in cells.iter().filter(|c| c.row < rows && c.col < cols) {
+            grid = grid.child(div().absolute().left(px(c0.col as f32 * cell)).top(px(c0.row as f32 * cell)).size(px(cell)).flex().items_center().justify_center().child(icon(&c0.item)));
+        }
+        let dock = div().flex().gap(px(2.0)).children(self.layout.dock.slots.iter().take(6).map(|it| icon(it)));
+        div()
+            .flex_none()
+            .w(px(pw))
+            .h(px(ph))
+            .rounded(px(10.0))
+            .bg(c(th.bg()))
+            .border_1()
+            .border_color(c(th.accent()))
+            .p(px(4.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_end()
+            .gap(px(4.0))
+            .overflow_hidden()
+            .child(grid)
+            .child(dock)
+            .into_any_element()
+    }
+
     /// Full-screen edit surfaces (over home), in paint order.
     pub(super) fn edit_view(&self, vw: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
@@ -281,6 +328,7 @@ impl LauncherView {
                 .flex()
                 .flex_col()
                 .gap_2()
+                .child(self.ws_preview(i))
                 .child(
                     div()
                         .flex()

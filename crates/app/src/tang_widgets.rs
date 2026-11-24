@@ -89,7 +89,7 @@ impl LauncherView {
                 let w = self.layout.widgets.iter().find(|w| w.id == id && w.is_tang())?;
                 let content: AnyElement = match w.provider.as_str() {
                     lay::TANG_WORDMARK => wordmark(&t, r[3], &self.wordmark_label(), r[2] + 24.0),
-                    lay::TANG_WORKSPACES => self.workspace_chips(cx),
+                    lay::TANG_WORKSPACES => self.workspace_chips(r[2], cx),
                     lay::TANG_GLANCE => self.glance_view(&t, r[2], r[3], cx),
                     _ => div().into_any_element(),
                 };
