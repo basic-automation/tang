@@ -74,7 +74,6 @@ fn drag_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                         cx.notify();
                     }
                 });
-                window.request_animation_frame();
             });
         },
     )
@@ -2007,7 +2006,6 @@ impl LauncherView {
                 let at_top = f32::from(v.drawer_scroll.offset().y) >= -0.5;
                 if (v.sheet.is_some() || at_top) && v.scrub.is_none() && v.sheet_pan(e, vh, false) {
                     cx.stop_propagation();
-                    w.request_animation_frame();
                     cx.notify();
                 }
             }))
@@ -3195,7 +3193,6 @@ impl Render for LauncherView {
                             return;
                         }
                         if v.sheet_pan(e, vh, true) {
-                            w.request_animation_frame();
                             cx.notify();
                         }
                     }))
