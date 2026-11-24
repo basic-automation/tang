@@ -80,7 +80,7 @@
    "muted": "gray-600",
    "hl": "orange-200"
   },
-  "Rosé Pine Dawn": {
+  "Ros\u00e9 Pine Dawn": {
    "bg": "olive-100",
    "surface": "olive-50",
    "text": "slate-700",
@@ -99,6 +99,36 @@
    "accent2": "blue-600",
    "muted": "blue-950",
    "hl": "amber-400"
+  },
+  "Waves": {
+   "bg": "orange-50",
+   "surface": "orange-50",
+   "text": "cyan-950",
+   "dim": "cyan-700",
+   "accent": "cyan-600",
+   "accent2": "orange-400",
+   "muted": "mist-300",
+   "hl": "orange-600"
+  },
+  "Ribbon": {
+   "bg": "sky-950",
+   "surface": "cyan-950",
+   "text": "mist-100",
+   "dim": "sky-300",
+   "accent": "orange-400",
+   "accent2": "orange-300",
+   "muted": "cyan-900",
+   "hl": "orange-300"
+  },
+  "Band": {
+   "bg": "orange-50",
+   "surface": "orange-50",
+   "text": "sky-950",
+   "dim": "cyan-700",
+   "accent": "red-700",
+   "accent2": "cyan-600",
+   "muted": "orange-200",
+   "hl": "red-700"
   }
  },
  "hex": {

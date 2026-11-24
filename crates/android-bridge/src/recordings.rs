@@ -27,6 +27,9 @@ pub enum Event {
     TrashDone,
     /// … or dismissed.
     TrashCancelled,
+    /// Watched files changed outside Tang (debounced; only while watching).
+    /// Relist without re-probing access.
+    Changed,
 }
 
 impl Event {
@@ -37,6 +40,7 @@ impl Event {
             2 => Self::Waveform,
             3 => Self::TrashDone,
             4 => Self::TrashCancelled,
+            5 => Self::Changed,
             _ => return None,
         })
     }
@@ -100,6 +104,12 @@ pub fn access() -> Access {
 /// System folder picker at Recordings/CallRecordings; result → `Event::List`.
 pub fn pick_folder() -> bool {
     boolean("recPickFolder", "()Z", &[])
+}
+
+/// Observe outside changes (MediaStore audio, the granted folder) while the
+/// screen is up; `false` unregisters.
+pub fn watch(on: bool) {
+    void("recWatch", "(Z)V", &[JValue::Bool(on)])
 }
 
 pub fn release_folder() {

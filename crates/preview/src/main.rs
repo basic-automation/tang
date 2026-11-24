@@ -83,6 +83,10 @@ struct Preview {
     /// Drawer sheet (0 closed .. 1 open), the app's spring; Ctrl+D toggles.
     drawer: launcher_core::motion::Spring,
     last_frame: std::time::Instant,
+    /// Icon motion per app id (tang_ui::animated_icon), and when home / the drawer appeared.
+    icons: std::collections::HashMap<String, tang_ui::IconMotion>,
+    home_at: std::time::Instant,
+    drawer_at: Option<std::time::Instant>,
 }
 
 impl Preview {
@@ -106,7 +110,13 @@ impl Preview {
         // PREVIEW_DEMO=1: play every pill moment on a loop, hands-free.
         if std::env::var_os("PREVIEW_DEMO").is_some() {
             cx.spawn(async |this, cx| loop {
-                let steps: &[(u64, &str)] = &[(900, "focus"), (240, "s"), (240, "i"), (240, "g"), (700, "drawer"), (1400, "drawer"), (700, "launch"), (700, "mode"), (700, "z"), (240, "q"), (900, "blur"), (700, "mode")];
+                // PREVIEW_ICON_DEMO=1: only the icon moments on home (plus a drawer round trip,
+                // which must not replay the launch press when home comes back).
+                let icon_only: &[(u64, &str)] = &[(900, "tap"), (160, "release"), (1200, "hold"), (700, "lift"), (1200, "drop"), (1200, "reject"),
+                    (1600, "drawer"), (1200, "drawer"), (1600, "noop")];
+                let all: &[(u64, &str)] = &[(900, "focus"), (240, "s"), (240, "i"), (240, "g"), (700, "drawer"), (1400, "drawer"), (700, "launch"), (700, "mode"), (700, "z"), (240, "q"), (900, "blur"), (700, "mode"),
+                    (700, "tap"), (160, "release"), (900, "hold"), (700, "lift"), (900, "drop"), (900, "reject"), (1400, "mode")];
+                let steps = if std::env::var_os("PREVIEW_ICON_DEMO").is_some() { icon_only } else { all };
                 for (ms, step) in steps {
                     cx.background_executor().timer(Duration::from_millis(*ms)).await;
                     let Ok(()) = this.update(cx, |p, cx| {
@@ -115,10 +125,24 @@ impl Preview {
                             "blur" => { p.pill.focused = false; p.query.clear(); }
                             "launch" => { p.query.clear(); p.pill.launch_seq += 1; }
                             "mode" => { p.search_cfg.t9 = !p.search_cfg.t9; p.pill.mode_seq += 1; }
+                            // Icon moments on the first home icon.
+                            "tap" | "hold" | "release" | "lift" | "drop" | "reject" => {
+                                let key = format!("{}", p.apps[0].id.0);
+                                let m = p.icons.entry(key).or_default();
+                                match *step {
+                                    "tap" | "hold" => m.pressed = true,
+                                    "release" => { m.pressed = false; m.launch_at = Some(std::time::Instant::now()); }
+                                    "lift" => { m.pressed = false; m.lifted = true; }
+                                    "drop" => { m.lifted = false; m.settle_at = Some(std::time::Instant::now()); }
+                                    _ => m.reject_at = Some(std::time::Instant::now()),
+                                }
+                            }
                             "drawer" => {
                                 let open = p.drawer.target < 0.5;
                                 p.drawer = launcher_core::motion::Spring::new(p.drawer.pos, p.drawer.vel, if open { 1.0 } else { 0.0 });
+                                if open { p.drawer_at = Some(std::time::Instant::now()); }
                             }
+                            "noop" => {}
                             ch => {
                                 p.query.push_str(ch);
                                 p.pill.key_seq += 1;
@@ -154,6 +178,9 @@ impl Preview {
             last_edit: None,
             drawer: launcher_core::motion::Spring::new(0.0, 0.0, 0.0),
             last_frame: std::time::Instant::now(),
+            icons: Default::default(),
+            home_at: std::time::Instant::now(),
+            drawer_at: None,
         }
     }
 
@@ -181,6 +208,7 @@ impl Preview {
             "d" if k.modifiers.control => {
                 let open = self.drawer.target < 0.5;
                 self.drawer = launcher_core::motion::Spring::new(self.drawer.pos, self.drawer.vel, if open { 1.0 } else { 0.0 });
+                if open { self.drawer_at = Some(std::time::Instant::now()); }
                 self.status = format!("drawer {}", if open { "open: the sheet catches the pill" } else { "closed" });
             }
             "r" if k.modifiers.control => {
@@ -193,10 +221,10 @@ impl Preview {
                 let cur = lay::clamp_columns(self.layout.columns, w);
                 let want = if k.key == "up" { cur + 1 } else { cur.saturating_sub(1) };
                 let cols = lay::clamp_columns(want, w);
-                let ws = &mut self.layout.workspaces[0];
-                match lay::reflow(&ws.cells, cols, 64) {
-                    Ok(cells) => ws.cells = cells,
-                    Err(o) => ws.cells = o.kept,
+                let cells = self.layout.cells_mut(0);
+                match lay::reflow(cells, cols, 64) {
+                    Ok(v) => *cells = v,
+                    Err(o) => *cells = o.kept,
                 }
                 self.layout.columns = cols;
                 self.status = format!("columns {cols} (fit {})", lay::fit_columns(w));
@@ -212,8 +240,9 @@ impl Preview {
                     _ => rows = rows.saturating_sub(1).max(1),
                 }
                 let cols = lay::clamp_columns(self.layout.columns, w);
-                let (mut dock, ws) = (self.layout.dock.clone(), &mut self.layout.workspaces[0]);
-                self.status = match lay::set_dock_density(&mut dock, &mut ws.cells, cols, 64, ipr, rows) {
+                let mut dock = self.layout.dock.clone();
+                let cells = self.layout.cells_mut(0);
+                self.status = match lay::set_dock_density(&mut dock, cells, cols, 64, ipr, rows) {
                     Ok(()) => format!("dock {ipr} × {rows}"),
                     Err(e) => format!("refused: {e:?}"),
                 };
@@ -250,8 +279,8 @@ impl Preview {
         cx.notify();
     }
 
-    fn tile(&self, item: &Item, icon: f32, cell_w: f32, label: bool) -> gpui::AnyElement {
-        let t = self.themes.active();
+    fn tile(&self, item: &Item, icon: f32, cell_w: f32, label: bool, appear: Option<std::time::Instant>, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = self.themes.active().clone();
         let Item::App(id) = item else { return div().w(px(cell_w)).into_any_element() };
         let Some(app) = self.apps.iter().find(|a| &a.id == id) else { return div().w(px(cell_w)).into_any_element() };
         let fits = |s: &str| s.chars().count() as f32 * 0.6 * 12. * tang_ui::font_scale() <= cell_w;
@@ -263,31 +292,52 @@ impl Preview {
         } else {
             None
         };
-        let letter = app.label.chars().next().unwrap_or('?').to_string();
+        let key = format!("{}", app.id.0);
+        let mut m = self.icons.get(&key).copied().unwrap_or_default();
+        m.appear_at = appear;
+        let face = tang_ui::letter_face(&t, icon, &app.label).text_size(px(icon * 0.45));
+        let (k_down, k_up) = (key.clone(), key.clone());
         div()
+            .id(SharedString::from(format!("tile-{key}")))
             .w(px(cell_w))
             .flex()
             .flex_col()
             .items_center()
             .gap_1()
-            .child(
-                div()
-                    .size(px(icon))
-                    .rounded(px(icon * 0.28))
-                    .bg(c(t.accent()))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(icon * 0.45))
-                    .text_color(c(t.bg()))
-                    .child(letter),
-            )
+            .child(tang_ui::animated_icon(&t, SharedString::from(key.clone()), m, icon, face, window, cx))
             .children(text.map(|s| tang_ui::label_text(s, 12., t.text(), t.bg())))
+            // Finger down presses; holding 500 ms lifts; release springs back and launches.
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |p, _, _w, cx| {
+                p.icons.entry(k_down.clone()).or_default().pressed = true;
+                let k = k_down.clone();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(500)).await;
+                    let _ = this.update(cx, |p, cx| {
+                        let m = p.icons.entry(k).or_default();
+                        if m.pressed { m.pressed = false; m.lifted = true; p.status = "lifted: drag or release".into(); cx.notify(); }
+                    });
+                })
+                .detach();
+                cx.notify();
+            }))
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(move |p, _, _w, cx| {
+                let m = p.icons.entry(k_up.clone()).or_default();
+                if m.lifted {
+                    m.lifted = false;
+                    m.settle_at = Some(std::time::Instant::now());
+                    p.status = "dropped".into();
+                } else if m.pressed {
+                    m.pressed = false;
+                    m.launch_at = Some(std::time::Instant::now());
+                    p.status = format!("launched {k_up}");
+                }
+                cx.notify();
+            }))
             .into_any_element()
     }
 
     /// Mirrors crates/app `home_view`: wordmark, pinned grid, divider, dock.
-    fn home(&self, vw: f32, avail: f32) -> gpui::AnyElement {
+    fn home(&self, vw: f32, avail: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         const WORDMARK_H: f32 = 112.;
         let t = self.themes.active();
         let cols = lay::clamp_columns(self.layout.columns, vw);
@@ -300,13 +350,13 @@ impl Preview {
         let dock_icon = lay::dock_icon(slot_w);
         let dock_h = dock.rows as f32 * (dock_icon + 8.) + 16. + 8.; // as the app: rows + 16 above + 8 below
         let rows = lay::home_rows(WORDMARK_H * tang_ui::font_scale().min(((vw - 48.) / 190.).max(1.)), avail - dock_h, cell_h);
-        let cells: &[Cell] = &self.layout.workspaces[0].cells;
+        let cells: &[Cell] = self.layout.cells(0);
         let mut grid = div().flex().flex_col().px_3();
         for r in 0..rows {
             let mut row = div().h(px(cell_h)).flex().items_start();
             for col in 0..cols {
                 row = row.child(match cells.iter().find(|c| c.row == r && c.col == col) {
-                    Some(cl) => self.tile(&cl.item, icon, cell_w, labels),
+                    Some(cl) => self.tile(&cl.item, icon, cell_w, labels, Some(tang_ui::stagger(self.home_at, (r * cols + col) as usize)), window, cx),
                     None => div().w(px(cell_w)).into_any_element(),
                 });
             }
@@ -319,7 +369,7 @@ impl Preview {
             for k in 0..dock.icons_per_row {
                 let i = (r * dock.icons_per_row + k) as usize;
                 row = row.child(match dock.slots.get(i) {
-                    Some(it) => self.tile(it, dock_icon, slot_w, false),
+                    Some(it) => self.tile(it, dock_icon, slot_w, false, Some(tang_ui::stagger(self.home_at, 32 + i)), window, cx),
                     None => div().w(px(slot_w)).into_any_element(),
                 });
             }
@@ -343,12 +393,12 @@ impl Preview {
 
     /// Mirrors the app drawer: a sheet with the pill slot at the top, then an
     /// A–Z grid filtered by the same query the pill edits (carry-over).
-    fn drawer_sheet(&self, t: &launcher_theme::Theme, vh: f32) -> gpui::AnyElement {
+    fn drawer_sheet(&self, t: &launcher_theme::Theme, vh: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let cfg = &self.search_cfg;
         let entries = launcher_core::drawer::entries(&self.apps, &self.query, cfg.t9, |a| cfg.is_hidden(&a.id));
         let mut grid = div().flex().flex_wrap().px_3();
-        for &i in &entries {
-            grid = grid.child(self.tile(&Item::App(self.apps[i].id.clone()), 48., 96., true));
+        for (n, &i) in entries.iter().enumerate() {
+            grid = grid.child(self.tile(&Item::App(self.apps[i].id.clone()), 48., 96., true, self.drawer_at.map(|at| tang_ui::stagger(at, n)), window, cx));
         }
         div()
             .absolute()
@@ -443,7 +493,7 @@ impl Render for Preview {
                 let vw: f32 = window.viewport_size().width.into();
                 let vh: f32 = window.viewport_size().height.into();
                 // Status line + pill margins, as laid out below.
-                d.child(self.home(vw, vh - 40. - 80.))
+                d.child(self.home(vw, vh - 40. - 80., window, cx))
             })
             // As the app: the card hugs the pill; a long list scrolls inside it
             // (rows are flex_none, so they never squeeze).
@@ -476,7 +526,7 @@ impl Render for Preview {
             ))
             // Layout slot for the pill (the pill itself is drawn on top, below).
             .child(div().flex_none().h(px(48. + tang_ui::pill::RESERVED_ABOVE + tang_ui::pill::RESERVED_BELOW)).mb(px(PILL_MB)))
-            .when(drawer_open, |d| d.child(self.drawer_sheet(&t, vh)))
+            .when(drawer_open, |d| d.child(self.drawer_sheet(&t, vh, window, cx)))
             .child(div().absolute().left(px(16. - tang_ui::pill::RESERVED_LEFT)).right(px(16. - tang_ui::pill::RESERVED_RIGHT)).top(px(pill_y - tang_ui::pill::RESERVED_ABOVE)).child(tang_ui::animated_search_pill(
                 &t,
                 self.pill,

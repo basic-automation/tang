@@ -82,7 +82,7 @@ final class Recordings {
     static final int REQ_TREE = 0x5201, REQ_PERM = 0x5202, REQ_TRASH = 0x5203;
 
     /** Event kinds for nativeRecordingEvent. */
-    static final int EV_LIST = 0, EV_PLAYBACK = 1, EV_WAVEFORM = 2, EV_TRASH_DONE = 3, EV_TRASH_CANCELLED = 4;
+    static final int EV_LIST = 0, EV_PLAYBACK = 1, EV_WAVEFORM = 2, EV_TRASH_DONE = 3, EV_TRASH_CANCELLED = 4, EV_CHANGED = 5;
     /** Bits of access(). */
     static final int A_TREE = 1, A_AUDIO = 2, A_CONTACTS = 4, A_CALL_LOG = 8;
 
@@ -100,24 +100,30 @@ final class Recordings {
         HandlerThread t = new HandlerThread("launcher-recordings");
         t.start();
         worker = new Handler(t.getLooper());
-        watch();
     }
 
     // ── outside changes ─────────────────────────────────────────────────────
 
     private static final long DEBOUNCE_MS = 750;
-    private static final Runnable relist = () -> event(EV_LIST);
+    private static final Runnable relist = () -> event(EV_CHANGED);
     private static ContentObserver observer;
-    private static Uri watchedTree;
+    private static boolean watching;
 
     /**
-     * Relist (debounced) when MediaStore audio or the granted folder changes
-     * outside Tang (a new call recording, a delete in Files). Registering
-     * needs no permission and reads nothing.
+     * While the recordings screen is up, relist (debounced, EV_CHANGED) when
+     * MediaStore audio or the granted folder changes outside Tang (a new
+     * call recording, a delete in Files). Registering needs no permission
+     * and reads nothing. `on == false` unregisters everything.
      */
-    static synchronized void watch() {
+    static synchronized void watch(boolean on) {
         if (ctx == null) return;
+        watching = on;
         ContentResolver cr = ctx.getContentResolver();
+        if (observer != null) {
+            try { cr.unregisterContentObserver(observer); } catch (Exception e) { Log.w(TAG, "unwatch: " + e); }
+            worker.removeCallbacks(relist);
+        }
+        if (!on) return;
         if (observer == null) {
             observer = new ContentObserver(worker) {
                 @Override public void onChange(boolean self, Uri uri) {
@@ -125,17 +131,21 @@ final class Recordings {
                     worker.postDelayed(relist, DEBOUNCE_MS);
                 }
             };
-            try { cr.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer); }
-            catch (Exception e) { Log.w(TAG, "watch audio: " + e); }
         }
+        try { cr.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer); }
+        catch (Exception e) { Log.w(TAG, "watch audio: " + e); }
         Uri t = tree();
-        if (t != null && !t.equals(watchedTree)) {
+        if (t != null) {
             try {
                 Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(t, DocumentsContract.getTreeDocumentId(t));
                 cr.registerContentObserver(kids, true, observer);
-                watchedTree = t;
             } catch (Exception e) { Log.w(TAG, "watch tree: " + e); }
         }
+    }
+
+    /** The folder grant changed: re-register with the current tree. */
+    private static synchronized void rewatch() {
+        if (watching) watch(true);
     }
 
     private static void event(int kind) {
@@ -194,6 +204,7 @@ final class Recordings {
         if (t == null) return;
         try { ctx.getContentResolver().releasePersistableUriPermission(t, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
         catch (Exception e) { Log.w(TAG, "releaseFolder: " + e); }
+        rewatch();
         event(EV_LIST);
     }
 
@@ -220,7 +231,7 @@ final class Recordings {
                 try {
                     ctx.getContentResolver().takePersistableUriPermission(data.getData(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 } catch (Exception e) { Log.w(TAG, "takePersistableUriPermission: " + e); }
-                watch();
+                rewatch();
             }
             event(EV_LIST);
         } else if (request == REQ_TRASH) {
@@ -332,11 +343,14 @@ final class Recordings {
                 DocumentsContract.Document.COLUMN_LAST_MODIFIED };
         SharedPreferences durs = ctx.getSharedPreferences("rec_durations", Context.MODE_PRIVATE);
         SharedPreferences.Editor ed = null;
+        // Any folder may be granted: outside the known recorder folders, only
+        // names that say "call" (a number or a time stamp) count.
+        boolean known = knownCallTree(tree);
         try (Cursor c = ctx.getContentResolver().query(children, proj, null, null, null)) {
             if (c == null) return;
             while (c.moveToNext()) {
                 String name = c.getString(1);
-                if (!isRecordingName(name) || seen.contains(name)) continue;
+                if (!isRecordingName(name) || seen.contains(name) || (!known && !RecName.isCallName(name))) continue;
                 Row r = new Row();
                 Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0));
                 r.uri = doc.toString();
@@ -372,38 +386,20 @@ final class Recordings {
         }
     }
 
-    private static final java.util.regex.Pattern STAMP =
-            java.util.regex.Pattern.compile("[ _-]*(\\d{8}[_-]\\d{6}|\\d{6}_\\d{6}|\\d{14})$");
-    private static final java.util.regex.Pattern PHONE = java.util.regex.Pattern.compile("[+\\d][\\d +()-]*");
-    private static final java.util.regex.Pattern RUN = java.util.regex.Pattern.compile("\\+?\\d{6,}");
-
-    private static boolean phoneish(String s) {
-        return PHONE.matcher(s).matches() && s.replaceAll("\\D", "").length() >= 3;
+    /** Number from the file name, "" when withheld / unknown (RecName mirrors parse_any). */
+    static String numberOf(String name) {
+        RecName.Guess g = RecName.parse(name);
+        return g == null ? "" : g.number;
     }
 
-    /**
-     * Number from the file name, "" when withheld / unknown. Mirrors
-     * launcher_core::recordings::parse_any (which the list shows).
-     */
-    static String numberOf(String name) {
-        int dot = name.lastIndexOf('.');
-        String stem = dot > 0 ? name.substring(0, dot) : name;
-        // GrapheneOS: CallRecord_yyyyMMdd-HHmmss_<number>
-        if (stem.startsWith("CallRecord_")) return stem.length() > 27 && stem.charAt(26) == '_' ? stem.substring(27) : "";
-        if (stem.startsWith("Call recording ")) stem = stem.substring(15);
-        java.util.regex.Matcher m = STAMP.matcher(stem);
-        boolean stamped = m.find();
-        String rest = (stamped ? stem.substring(0, m.start()) : stem).trim();
-        int open = rest.lastIndexOf('(');
-        if (rest.endsWith(")") && open >= 0 && phoneish(rest.substring(open + 1, rest.length() - 1))) {
-            return rest.substring(open + 1, rest.length() - 1).trim();
-        }
-        int at = rest.lastIndexOf('@');
-        if (at >= 0 && phoneish(rest.substring(at + 1))) return rest.substring(at + 1).trim();
-        if (phoneish(rest)) return rest;
-        if (stamped) return "";
-        java.util.regex.Matcher r = RUN.matcher(rest);
-        return r.find() ? r.group() : "";
+    /** The granted tree is one of the known call-recorder folders. */
+    private static boolean knownCallTree(Uri tree) {
+        String id;
+        try { id = DocumentsContract.getTreeDocumentId(tree); } catch (Exception e) { return false; }
+        int colon = id.indexOf(':');
+        String path = (colon >= 0 ? id.substring(colon + 1) : id) + "/";
+        for (String p : REL_PATHS) if (path.equalsIgnoreCase(p)) return true;
+        return false;
     }
 
     private static void fillContacts(ArrayList<Row> rows) {

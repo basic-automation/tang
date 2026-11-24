@@ -11,7 +11,8 @@ use crate::config::{self, Error};
 use crate::{AppId, Config};
 
 /// Current `layout.toml` schema. A file with a higher number loads read-only.
-pub const SCHEMA: u32 = 1;
+/// 2 = workspaces hold ordered pages (grid / feed / recordings); 1 had one grid.
+pub const SCHEMA: u32 = 2;
 
 pub const MIN_COLUMNS: u32 = 4;
 pub const MIN_DOCK_ICONS: u32 = 3;
@@ -73,8 +74,126 @@ pub struct WorkspaceLayout {
     /// Theme bundle name, or `"default"`.
     #[serde(default = "default_theme")]
     pub theme: String,
-    #[serde(default)]
+    /// Schema 1 kept the one grid's pins here; loading moves them into the
+    /// grid page "home". Never written (schema 2 keeps cells on pages).
+    #[serde(default, skip_serializing)]
     pub cells: Vec<Cell>,
+    /// Ordered pages (swipeable). Ids are unique per workspace; kinds repeat.
+    #[serde(default, rename = "page")]
+    pub pages: Vec<Page>,
+    /// Index into `pages` HOME lands on.
+    #[serde(default)]
+    pub home_page: u32,
+}
+
+/// Page kinds. Stored as text so a kind from a newer Tang round-trips.
+pub const PAGE_GRID: &str = "grid";
+pub const PAGE_FEED: &str = "feed";
+pub const PAGE_RECORDINGS: &str = "recordings";
+
+/// One swipeable page of a workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Page {
+    /// Unique within its workspace ("home", "feed-1", "grid-2"…).
+    pub id: String,
+    /// `grid`, `feed`, `recordings`, or a kind this version doesn't know
+    /// (kept, and skipped by the pager).
+    pub kind: String,
+    /// Pins of a grid page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<Cell>,
+}
+
+impl Page {
+    pub fn grid(id: &str) -> Self {
+        Page { id: id.into(), kind: PAGE_GRID.into(), cells: vec![] }
+    }
+    pub fn is_grid(&self) -> bool {
+        self.kind == PAGE_GRID
+    }
+}
+
+impl WorkspaceLayout {
+    /// A new workspace: [feed, grid], landing on the grid.
+    pub fn new(id: &str, name: &str, order: u32) -> Self {
+        WorkspaceLayout {
+            id: id.into(),
+            name: name.into(),
+            order,
+            default: false,
+            theme: default_theme(),
+            cells: vec![],
+            pages: vec![Page { id: "feed-1".into(), kind: PAGE_FEED.into(), cells: vec![] }, Page::grid("grid-1")],
+            home_page: 1,
+        }
+    }
+
+    /// Schema 1 → 2: the one grid becomes page "home".
+    fn upgrade(&mut self) {
+        if self.pages.is_empty() {
+            self.pages.push(Page { id: "home".into(), kind: PAGE_GRID.into(), cells: std::mem::take(&mut self.cells) });
+            self.home_page = 0;
+        }
+    }
+
+    /// Index of the grid page HOME shows (the home page if it is a grid, else the first grid).
+    pub fn home_grid(&self) -> Option<usize> {
+        let h = self.home_page as usize;
+        if self.pages.get(h).is_some_and(Page::is_grid) {
+            return Some(h);
+        }
+        self.pages.iter().position(Page::is_grid)
+    }
+
+    /// Next grid page index from `from` in direction `dir` (±1), skipping
+    /// other kinds. None at the end.
+    pub fn next_grid(&self, from: usize, dir: i32) -> Option<usize> {
+        let mut i = from as i32 + dir;
+        while i >= 0 && (i as usize) < self.pages.len() {
+            if self.pages[i as usize].is_grid() {
+                return Some(i as usize);
+            }
+            i += dir;
+        }
+        None
+    }
+
+    /// Append an empty grid page after `after`; returns its index.
+    pub fn insert_grid_after(&mut self, after: usize) -> usize {
+        let id = self.new_page_id("grid");
+        let at = (after + 1).min(self.pages.len());
+        self.pages.insert(at, Page::grid(&id));
+        if self.home_page as usize >= at {
+            self.home_page += 1;
+        }
+        at
+    }
+
+    /// Drop the listed grid pages (ones a drag opened) if they ended up
+    /// empty — never the home page, `keep`, or a page holding widgets; pages
+    /// the user added (e.g. in edit mode) are never listed, so never pruned.
+    /// Returns `keep`'s new index.
+    pub fn prune_pages(&mut self, candidates: &[String], keep: usize, has_widgets: impl Fn(&str) -> bool) -> usize {
+        let home_id = self.pages.get(self.home_page as usize).map(|p| p.id.clone());
+        let keep_id = self.pages.get(keep).map(|p| p.id.clone());
+        self.pages.retain(|p| {
+            !(candidates.contains(&p.id)
+                && p.is_grid()
+                && p.cells.is_empty()
+                && Some(&p.id) != home_id.as_ref()
+                && Some(&p.id) != keep_id.as_ref()
+                && !has_widgets(&p.id))
+        });
+        if let Some(h) = home_id.and_then(|h| self.pages.iter().position(|p| p.id == h)) {
+            self.home_page = h as u32;
+        }
+        keep_id.and_then(|k| self.pages.iter().position(|p| p.id == k)).unwrap_or(0)
+    }
+
+    /// A fresh page id with this prefix ("grid-3").
+    pub fn new_page_id(&self, prefix: &str) -> String {
+        (1..).map(|n| format!("{prefix}-{n}")).find(|id| !self.pages.iter().any(|p| &p.id == id)).unwrap()
+    }
 }
 
 fn default_theme() -> String {
@@ -124,6 +243,88 @@ pub struct HostedWidget {
     /// Smallest height the provider asks for, in rows (its minHeight).
     #[serde(default = "one")]
     pub min_rows: u8,
+    /// Placed in the home grid at this cell (data coordinates, like pins);
+    /// `None` = stacked full width in the top region (older layouts).
+    #[serde(default)]
+    pub at: Option<Pos>,
+    /// Column span when placed (0 = all columns).
+    #[serde(default)]
+    pub cols: u8,
+    /// Grid page it lives on (id in the default workspace); "home" for older files.
+    #[serde(default = "home_page_id")]
+    pub page: String,
+}
+
+fn home_page_id() -> String {
+    "home".into()
+}
+
+/// Default folder name: the category every app shares, else "Folder".
+pub fn default_folder_name(categories: &[Option<String>]) -> String {
+    let first = categories.first().cloned().flatten();
+    match first {
+        Some(c) if !c.is_empty() && categories.iter().all(|x| x.as_deref() == Some(c.as_str())) => {
+            let mut ch = c.chars();
+            ch.next().map(|f| f.to_uppercase().collect::<String>() + ch.as_str()).unwrap_or_default()
+        }
+        _ => "Folder".into(),
+    }
+}
+
+/// Marker item for grid cells covered by a placed widget (never saved).
+pub const WIDGET_BLOCK: &str = "\u{0}widget";
+
+impl HostedWidget {
+    /// Cells this widget covers in a `grid_cols`-wide grid (placed only).
+    pub fn covered(&self, grid_cols: u32) -> Vec<Pos> {
+        let Some(at) = self.at else { return vec![] };
+        let w = if self.cols == 0 { grid_cols } else { (self.cols as u32).min(grid_cols) };
+        (at.row..at.row + self.rows as u32)
+            .flat_map(|r| (at.col..(at.col + w).min(grid_cols)).map(move |c| Pos { row: r, col: c }))
+            .collect()
+    }
+
+    pub fn span(&self, grid_cols: u32) -> (u32, u32) {
+        let w = if self.cols == 0 { grid_cols } else { (self.cols as u32).min(grid_cols) };
+        (w, self.rows as u32)
+    }
+}
+
+/// Home cells plus marker cells for placed widgets, for the placement
+/// helpers (`first_free`, `nearest_free`, `drop_item`, `fill_shift`).
+pub fn with_widget_blocks(cells: &[Cell], widgets: &[HostedWidget], cols: u32, skip: Option<i32>) -> Vec<Cell> {
+    let mut v = cells.to_vec();
+    for w in widgets.iter().filter(|w| Some(w.id) != skip) {
+        for p in w.covered(cols) {
+            v.push(Cell { row: p.row, col: p.col, item: Item::Folder(WIDGET_BLOCK.into()) });
+        }
+    }
+    v
+}
+
+/// Drop the widget marker cells again.
+pub fn strip_widget_blocks(cells: &mut Vec<Cell>) {
+    cells.retain(|c| c.item != Item::Folder(WIDGET_BLOCK.into()));
+}
+
+/// Top-left of the first `w`×`h` free area in reading order (data rows < `rows`).
+pub fn find_span(occupied: &[Cell], cols: u32, rows: u32, w: u32, h: u32) -> Option<Pos> {
+    let used: BTreeSet<Pos> = occupied.iter().map(Cell::pos).collect();
+    if w > cols || h > rows {
+        return None;
+    }
+    (0..=rows - h).flat_map(|r| (0..=cols - w).map(move |c| Pos { row: r, col: c })).find(|p| {
+        (p.row..p.row + h).all(|r| (p.col..p.col + w).all(|c| !used.contains(&Pos { row: r, col: c })))
+    })
+}
+
+/// Is a `w`×`h` area at `at` free (bounds included)?
+pub fn span_free(occupied: &[Cell], cols: u32, rows: u32, at: Pos, w: u32, h: u32) -> bool {
+    if at.col + w > cols || at.row + h > rows {
+        return false;
+    }
+    let used: BTreeSet<Pos> = occupied.iter().map(Cell::pos).collect();
+    (at.row..at.row + h).all(|r| (at.col..at.col + w).all(|c| !used.contains(&Pos { row: r, col: c })))
 }
 
 fn one() -> u8 {
@@ -148,13 +349,19 @@ pub struct HomePrefs {
     pub swipe_down_notifications: bool,
     /// Tang wordmark widget height in grid rows at the top of home; 0 = removed.
     pub wordmark_rows: u8,
+    /// Pixel "Allow Home screen rotation" (off = portrait only).
+    pub allow_rotation: bool,
+    /// Pixel "Suggestions on Home screen": empty dock slots show predicted apps.
+    pub suggestions: bool,
+    /// At a Glance under the wordmark (Phase 6); `glance = false` hides it.
+    pub glance: bool,
 }
 
 pub const WORDMARK_ROWS: std::ops::RangeInclusive<u8> = 1..=3;
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2 }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true, glance: true }
     }
 }
 
@@ -173,6 +380,9 @@ pub struct Layout {
     /// Set when the file came from a newer Tang: never written back.
     #[serde(skip)]
     pub read_only: bool,
+    /// Page shown in the default workspace (pager state, not saved).
+    #[serde(skip)]
+    pub current_page: Option<usize>,
     /// Home/dock were filled from usage once; never re-seed after that.
     #[serde(default)]
     pub seeded: bool,
@@ -184,6 +394,13 @@ pub struct Layout {
     /// Android app widgets in the top region, in stack order.
     #[serde(default, rename = "widget")]
     pub widgets: Vec<HostedWidget>,
+    /// Icon style: "original" | "tinted" | "pack:‹id›" (Phase 6). Moves onto
+    /// the theme bundle once Phase 5 bundles land; empty = original.
+    #[serde(default)]
+    pub icon_style: String,
+    /// Glance weather (Phase 6): opt-in, off by default.
+    #[serde(default)]
+    pub weather: crate::weather::WeatherPrefs,
 }
 
 fn default_columns() -> u32 {
@@ -218,15 +435,20 @@ impl Layout {
                 order: 0,
                 default: true,
                 theme: default_theme(),
-                cells,
+                cells: vec![],
+                pages: vec![Page { id: "home".into(), kind: PAGE_GRID.into(), cells }],
+                home_page: 0,
             }],
             dock: Dock { icons_per_row: icons, rows: 1, slots: dock_slots },
             folders: vec![],
             read_only: false,
+            current_page: None,
             seeded: false,
             home: HomePrefs::default(),
             wordmark_text: String::new(),
             widgets: vec![],
+            icon_style: String::new(),
+            weather: Default::default(),
         }
     }
 
@@ -238,6 +460,17 @@ impl Layout {
         }
         let mut l: Layout = config::load(path)?;
         l.read_only = l.schema > SCHEMA;
+        if !l.read_only && l.schema < SCHEMA {
+            for w in &mut l.workspaces {
+                w.upgrade();
+            }
+            for w in &mut l.widgets {
+                if w.page.is_empty() {
+                    w.page = "home".into();
+                }
+            }
+            l.schema = SCHEMA;
+        }
         Ok(l)
     }
 
@@ -257,12 +490,12 @@ impl Layout {
         }
         self.seeded = true;
         let ws = self.default_workspace();
-        if !self.dock.slots.is_empty() || self.workspaces.get(ws).is_none_or(|w| !w.cells.is_empty()) {
+        if !self.dock.slots.is_empty() || self.workspaces.get(ws).is_none() || self.all_cells(ws).next().is_some() {
             return true;
         }
         let n = self.dock.capacity();
         self.dock.slots = ranked.iter().take(n).cloned().map(Item::App).collect();
-        let cells = &mut self.workspaces[ws].cells;
+        let cells = self.cells_mut(ws);
         for id in ranked.iter().skip(n).take((cols * rows.min(2)) as usize) {
             let Some(p) = first_free(cells, cols, rows) else { break };
             cells.push(Cell { row: p.row, col: p.col, item: Item::App(id.clone()) });
@@ -270,9 +503,163 @@ impl Layout {
         true
     }
 
+    /// Pins of the grid page being shown in workspace `ws` (see `current_page`).
+    pub fn cells(&self, ws: usize) -> &Vec<Cell> {
+        static EMPTY: Vec<Cell> = Vec::new();
+        self.workspaces.get(ws).and_then(|w| w.pages.get(self.grid_index(ws)?)).map_or(&EMPTY, |p| &p.cells)
+    }
+
+    pub fn cells_mut(&mut self, ws: usize) -> &mut Vec<Cell> {
+        let i = self.grid_index(ws).unwrap_or(0);
+        let w = &mut self.workspaces[ws];
+        if w.pages.is_empty() {
+            w.pages.push(Page::grid("home"));
+        }
+        let last = w.pages.len() - 1;
+        &mut w.pages[i.min(last)].cells
+    }
+
+    /// Page index shown in `ws`: `current_page` when it is a grid, else the home grid.
+    pub fn grid_index(&self, ws: usize) -> Option<usize> {
+        let w = self.workspaces.get(ws)?;
+        match self.current_page {
+            Some(i) if w.pages.get(i).is_some_and(Page::is_grid) => Some(i),
+            _ => w.home_grid(),
+        }
+    }
+
+    /// Id of the grid page being shown (widgets are matched by it).
+    pub fn grid_page_id(&self, ws: usize) -> String {
+        self.grid_index(ws).and_then(|i| self.workspaces.get(ws)?.pages.get(i)).map_or_else(|| "home".into(), |p| p.id.clone())
+    }
+
+    /// Every pin in a workspace, all grid pages.
+    pub fn all_cells(&self, ws: usize) -> impl Iterator<Item = &Cell> {
+        self.workspaces.get(ws).into_iter().flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter()))
+    }
+
+    /// Placed widgets on the grid page shown in `ws`.
+    pub fn page_widgets(&self, ws: usize) -> Vec<HostedWidget> {
+        let page = self.grid_page_id(ws);
+        self.widgets.iter().filter(|w| w.page == page).cloned().collect()
+    }
+
+    // ── folders (Phase 4.5) ──
+
+    pub fn folder(&self, id: &str) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.id == id)
+    }
+
+    pub fn folder_mut(&mut self, id: &str) -> Option<&mut Folder> {
+        self.folders.iter_mut().find(|f| f.id == id)
+    }
+
+    /// Folder holding `app`, if any.
+    pub fn folder_of(&self, app: &AppId) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.apps.contains(app))
+    }
+
+    /// Create a folder holding `apps`; returns its id ("f1", "f2"…).
+    pub fn make_folder(&mut self, name: &str, apps: Vec<AppId>) -> String {
+        let id = (1..).map(|n| format!("f{n}")).find(|id| self.folder(id).is_none()).unwrap();
+        self.folders.push(Folder { id: id.clone(), name: name.into(), apps });
+        id
+    }
+
+    /// Every pinned app: grid pages of every workspace, the dock and folder
+    /// contents (the invariant density / column changes must keep).
+    pub fn pinned_apps(&self) -> BTreeSet<AppId> {
+        let mut set = BTreeSet::new();
+        let take = |it: &Item, set: &mut BTreeSet<AppId>| match it {
+            Item::App(a) => {
+                set.insert(a.clone());
+            }
+            Item::Folder(f) => {
+                if let Some(f) = self.folder(f) {
+                    set.extend(f.apps.iter().cloned());
+                }
+            }
+            Item::Shortcut(_) => {}
+        };
+        for w in &self.workspaces {
+            for p in &w.pages {
+                for c in &p.cells {
+                    take(&c.item, &mut set);
+                }
+            }
+        }
+        for it in &self.dock.slots {
+            take(it, &mut set);
+        }
+        set
+    }
+
+    /// Replace every reference to folder `id` (cells on all pages, dock).
+    fn replace_folder_item(&mut self, id: &str, with: Option<Item>) {
+        let f = Item::Folder(id.into());
+        for w in &mut self.workspaces {
+            for p in &mut w.pages {
+                match &with {
+                    Some(it) => p.cells.iter_mut().filter(|c| c.item == f).for_each(|c| c.item = it.clone()),
+                    None => p.cells.retain(|c| c.item != f),
+                }
+            }
+        }
+        match &with {
+            Some(it) => self.dock.slots.iter_mut().filter(|s| **s == f).for_each(|s| *s = it.clone()),
+            None => self.dock.slots.retain(|s| *s != f),
+        }
+    }
+
+    /// Folders left with one app dissolve into it; empty ones disappear.
+    pub fn dissolve_small_folders(&mut self) {
+        let small: Vec<(String, Option<AppId>)> = self.folders.iter().filter(|f| f.apps.len() <= 1).map(|f| (f.id.clone(), f.apps.first().cloned())).collect();
+        for (id, last) in small {
+            self.replace_folder_item(&id, last.map(Item::App));
+            self.folders.retain(|f| f.id != id);
+        }
+    }
+
+    /// "Remove folder…": its tile goes, its apps return to the drawer only.
+    pub fn remove_folder(&mut self, id: &str) {
+        self.replace_folder_item(id, None);
+        self.folders.retain(|f| f.id != id);
+    }
+
+    /// Ungroup on the shown grid page: the first app takes the folder's
+    /// cell, the rest go to free cells; false (nothing changed) when they
+    /// don't all fit. Dock folders ungroup into the shown grid page too.
+    pub fn ungroup(&mut self, ws: usize, id: &str, cols: u32, rows: u32) -> bool {
+        let Some(f) = self.folder(id).cloned() else { return false };
+        let page_widgets = self.page_widgets(ws);
+        let mut cells = self.cells(ws).clone();
+        let mut dock = self.dock.slots.clone();
+        let mut apps = f.apps.clone().into_iter();
+        let fi = Item::Folder(id.into());
+        if let Some(c) = cells.iter_mut().find(|c| c.item == fi) {
+            if let Some(a) = apps.next() {
+                c.item = Item::App(a);
+            }
+        } else if let Some(s) = dock.iter_mut().find(|s| **s == fi) {
+            if let Some(a) = apps.next() {
+                *s = Item::App(a);
+            }
+        }
+        for a in apps {
+            let occ = with_widget_blocks(&cells, &page_widgets, cols, None);
+            let Some(p) = first_free(&occ, cols, rows) else { return false };
+            cells.push(Cell { row: p.row, col: p.col, item: Item::App(a) });
+        }
+        *self.cells_mut(ws) = cells;
+        self.dock.slots = dock;
+        self.folders.retain(|x| x.id != id);
+        true
+    }
+
+    /// Pinned on any grid page of the default workspace?
     pub fn on_home(&self, id: &AppId) -> bool {
         let ws = self.default_workspace();
-        self.workspaces.get(ws).is_some_and(|w| w.cells.iter().any(|c| c.item == Item::App(id.clone())))
+        self.all_cells(ws).any(|c| c.item == Item::App(id.clone())) || self.folder_of(id).is_some()
     }
 
     pub fn in_dock(&self, id: &AppId) -> bool {
@@ -280,16 +667,27 @@ impl Layout {
     }
 
     /// Pin to the first free cell of the default workspace.
+    /// Pin to the first free cell of the grid page shown, else of the next
+    /// grid page with room (in page order, wrapping).
     pub fn pin_home(&mut self, id: &AppId, cols: u32, rows: u32) -> bool {
         let ws = self.default_workspace();
-        let Some(w) = self.workspaces.get_mut(ws) else { return false };
-        match first_free(&w.cells, cols, rows) {
-            Some(p) => {
-                w.cells.push(Cell { row: p.row, col: p.col, item: Item::App(id.clone()) });
-                true
+        let Some(w) = self.workspaces.get(ws) else { return false };
+        let start = self.grid_index(ws).unwrap_or(0);
+        let n = w.pages.len();
+        for k in 0..n {
+            let i = (start + k) % n;
+            let page = &self.workspaces[ws].pages[i];
+            if !page.is_grid() {
+                continue;
             }
-            None => false,
+            let widgets: Vec<HostedWidget> = self.widgets.iter().filter(|x| x.page == page.id).cloned().collect();
+            let blocked = with_widget_blocks(&page.cells, &widgets, cols, None);
+            if let Some(p) = first_free(&blocked, cols, rows) {
+                self.workspaces[ws].pages[i].cells.push(Cell { row: p.row, col: p.col, item: Item::App(id.clone()) });
+                return true;
+            }
         }
+        false
     }
 
     pub fn pin_dock(&mut self, id: &AppId) -> bool {
@@ -305,7 +703,9 @@ impl Layout {
         let it = Item::App(id.clone());
         let ws = self.default_workspace();
         if let Some(w) = self.workspaces.get_mut(ws) {
-            w.cells.retain(|c| c.item != it);
+            for p in &mut w.pages {
+                p.cells.retain(|c| c.item != it);
+            }
         }
         self.dock.slots.retain(|s| *s != it);
     }
@@ -481,6 +881,21 @@ pub fn normalize_top(cells: &mut [Cell]) {
     if let Some(min) = cells.iter().map(|c| c.row).min() {
         for c in cells.iter_mut() {
             c.row -= min;
+        }
+    }
+}
+
+/// [`normalize_top`] over pins and placed widgets together.
+pub fn normalize_top_all(cells: &mut [Cell], widgets: &mut [HostedWidget]) {
+    let min = cells.iter().map(|c| c.row).chain(widgets.iter().filter_map(|w| w.at.map(|p| p.row))).min();
+    if let Some(min) = min.filter(|m| *m > 0) {
+        for c in cells.iter_mut() {
+            c.row -= min;
+        }
+        for w in widgets.iter_mut() {
+            if let Some(p) = &mut w.at {
+                p.row -= min;
+            }
         }
     }
 }
@@ -695,7 +1110,8 @@ mod tests {
         assert_eq!(l.workspaces.len(), 1);
         assert_eq!(l.workspaces[0].name, "Home");
         assert!(l.workspaces[0].default);
-        assert_eq!(l.workspaces[0].cells[5], cell(1, 0, "p/5"));
+        assert_eq!(l.workspaces[0].pages[0].cells[5], cell(1, 0, "p/5"));
+        assert_eq!(l.workspaces[0].pages[0].id, "home");
         assert_eq!(l.dock.slots, vec![app("d/a"), app("d/b")]);
         assert_eq!(l.dock.icons_per_row, DEFAULT_DOCK_ICONS);
     }
@@ -709,7 +1125,7 @@ mod tests {
         let l = Layout::load(&p, &cfg).unwrap();
         l.save(&p).unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
-        assert!(text.contains("schema = 1"), "{text}");
+        assert!(text.contains("schema = 2"), "{text}");
         assert!(text.contains("[[workspace]]"), "{text}");
         assert_eq!(Layout::load(&p, &Config::default()).unwrap(), l);
     }
@@ -815,10 +1231,10 @@ mod tests {
         let ranked: Vec<AppId> = (0..20).map(|i| format!("p/{i}").as_str().into()).collect();
         assert!(l.seed(&ranked, 4, 5));
         assert_eq!(l.dock.slots.len(), 5);
-        assert_eq!(l.workspaces[0].cells.len(), 8);
-        assert_eq!(l.workspaces[0].cells[0], cell(0, 0, "p/5"));
+        assert_eq!(l.cells(0).len(), 8);
+        assert_eq!(l.cells(0)[0], cell(0, 0, "p/5"));
         l.unpin(&"p/0".into());
-        l.workspaces[0].cells.clear();
+        l.cells_mut(0).clear();
         l.dock.slots.clear();
         assert!(!l.seed(&ranked, 4, 5));
         assert!(l.dock.slots.is_empty());
@@ -840,10 +1256,10 @@ mod tests {
     fn shortcut_cells_round_trip() {
         let mut l = Layout::migrate(&Config::default());
         let sc = Item::Shortcut(PinnedShortcut { app: "a/A".into(), id: "compose".into(), label: "Compose".into() });
-        l.workspaces[0].cells.push(Cell { row: 0, col: 1, item: sc.clone() });
+        l.cells_mut(0).push(Cell { row: 0, col: 1, item: sc.clone() });
         let text = toml::to_string_pretty(&l).unwrap();
         let back: Layout = toml::from_str(&text).unwrap();
-        assert_eq!(back.workspaces[0].cells[0].item, sc, "{text}");
+        assert_eq!(back.cells(0)[0].item, sc, "{text}");
     }
 
     #[test]
@@ -867,10 +1283,157 @@ mod tests {
     #[test]
     fn widgets_round_trip() {
         let mut l = Layout::migrate(&Config::default());
-        l.widgets.push(HostedWidget { id: 7, provider: "com.a/.Clock".into(), rows: 2, min_rows: 2 });
+        l.widgets.push(HostedWidget { id: 7, provider: "com.a/.Clock".into(), rows: 2, min_rows: 2, at: Some(Pos { row: 1, col: 0 }), cols: 4, page: "home".into() });
         let text = toml::to_string_pretty(&l).unwrap();
         let back: Layout = toml::from_str(&text).unwrap();
         assert_eq!(back.widgets, l.widgets, "{text}");
+    }
+
+    #[test]
+    fn placed_widgets_block_cells() {
+        let w = HostedWidget { id: 1, provider: "p".into(), rows: 2, min_rows: 1, at: Some(Pos { row: 0, col: 1 }), cols: 2, page: "home".into() };
+        assert_eq!(w.covered(4).len(), 4);
+        let mut all = with_widget_blocks(&[cell(0, 0, "a")], std::slice::from_ref(&w), 4, None);
+        assert_eq!(first_free(&all, 4, 3), Some(Pos { row: 0, col: 3 }));
+        assert_eq!(find_span(&all, 4, 3, 2, 1), Some(Pos { row: 2, col: 0 }));
+        assert!(!span_free(&all, 4, 3, Pos { row: 1, col: 0 }, 2, 1));
+        assert!(span_free(&all, 4, 3, Pos { row: 2, col: 2 }, 2, 1));
+        strip_widget_blocks(&mut all);
+        assert_eq!(all, vec![cell(0, 0, "a")]);
+        // Moving the widget itself ignores its own cells.
+        let own = with_widget_blocks(&[], std::slice::from_ref(&w), 4, Some(1));
+        assert!(own.is_empty());
+    }
+
+    #[test]
+    fn schema_1_upgrades_to_one_home_grid_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("layout.toml");
+        std::fs::write(&p, "schema = 1\ncolumns = 5\n\n[[workspace]]\nid = \"home\"\nname = \"Home\"\norder = 0\ndefault = true\ncells = [{ row = 0, col = 1, app = \"a/A\" }]\n\n[[widget]]\nid = 4\nprovider = \"c/.W\"\nrows = 2\n").unwrap();
+        let l = Layout::load(&p, &Config::default()).unwrap();
+        assert_eq!(l.schema, SCHEMA);
+        let w = &l.workspaces[0];
+        assert_eq!(w.pages.len(), 1);
+        assert_eq!((w.pages[0].id.as_str(), w.pages[0].kind.as_str()), ("home", PAGE_GRID));
+        assert_eq!(w.pages[0].cells, vec![cell(0, 1, "a/A")]);
+        assert_eq!(l.widgets[0].page, "home");
+        l.save(&p).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("[[workspace.page]]") && !text.contains("\ncells = [{ row = 0, col = 1, app = \"a/A\" }]\n\n[[workspace.page"), "{text}");
+        assert_eq!(Layout::load(&p, &Config::default()).unwrap().workspaces, l.workspaces);
+    }
+
+    #[test]
+    fn new_workspace_is_feed_then_grid_and_unknown_kinds_round_trip() {
+        let mut w = WorkspaceLayout::new("work", "Work", 1);
+        assert_eq!(w.pages.iter().map(|p| p.kind.as_str()).collect::<Vec<_>>(), [PAGE_FEED, PAGE_GRID]);
+        assert_eq!(w.home_grid(), Some(1));
+        assert_eq!(w.new_page_id("feed"), "feed-2");
+        w.pages.push(Page { id: "x-1".into(), kind: "hologram".into(), cells: vec![] });
+        let mut l = Layout::migrate(&Config::default());
+        l.workspaces.push(w);
+        let text = toml::to_string_pretty(&l).unwrap();
+        let back: Layout = toml::from_str(&text).unwrap();
+        assert_eq!(back.workspaces[1].pages[2].kind, "hologram");
+    }
+
+    #[test]
+    fn pin_home_spills_to_the_next_grid_page() {
+        let mut l = Layout::migrate(&Config::default());
+        l.workspaces[0].pages.push(Page::grid("grid-2"));
+        let a: AppId = "a/A".into();
+        let b: AppId = "b/B".into();
+        assert!(l.pin_home(&a, 1, 1));
+        assert!(l.pin_home(&b, 1, 1));
+        assert_eq!(l.workspaces[0].pages[1].cells.len(), 1);
+        assert!(l.on_home(&b));
+        l.unpin(&b);
+        assert!(!l.on_home(&b));
+        assert!(!l.pin_home(&b, 0, 0));
+    }
+
+    #[test]
+    fn flip_skips_non_grid_and_new_pages_prune() {
+        let mut w = WorkspaceLayout::new("w", "W", 0); // [feed-1, grid-1], home = 1
+        assert_eq!(w.next_grid(1, -1), None);
+        let g2 = w.insert_grid_after(1);
+        assert_eq!((g2, w.pages[2].id.as_str()), (2, "grid-2"));
+        w.pages.insert(2, Page { id: "rec-1".into(), kind: PAGE_RECORDINGS.into(), cells: vec![] });
+        assert_eq!(w.next_grid(1, 1), Some(3));
+        assert_eq!(w.next_grid(3, -1), Some(1));
+        // grid-2 (drag-made, empty): pruned unless kept; others never.
+        let made = vec!["grid-2".to_string()];
+        assert_eq!(w.prune_pages(&made, 3, |_| false), 3);
+        assert_eq!(w.pages.len(), 4);
+        let user_page = w.insert_grid_after(3);
+        assert_eq!(w.prune_pages(&made, 1, |_| false), 1);
+        assert_eq!(w.pages.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["feed-1", "grid-1", "rec-1", "grid-3"]);
+        assert_eq!((user_page, w.home_page), (4, 1));
+    }
+
+    #[test]
+    fn folders_make_dissolve_ungroup_remove() {
+        let mut l = Layout::migrate(&Config::default());
+        let (a, b, c): (AppId, AppId, AppId) = ("a/A".into(), "b/B".into(), "c/C".into());
+        let f = l.make_folder("Folder", vec![a.clone(), b.clone(), c.clone()]);
+        l.cells_mut(0).push(Cell { row: 0, col: 0, item: Item::Folder(f.clone()) });
+        assert!(l.on_home(&b));
+        assert_eq!(l.pinned_apps().len(), 3);
+        assert!(l.ungroup(0, &f, 4, 2));
+        assert_eq!(l.cells(0).len(), 3);
+        assert_eq!(l.cells(0)[0].item, Item::App(a.clone()));
+        assert!(l.folders.is_empty());
+        // Dissolve: one app left → the tile becomes that app.
+        let g = l.make_folder("G", vec![c.clone()]);
+        l.dock.slots.push(Item::Folder(g.clone()));
+        l.dissolve_small_folders();
+        assert_eq!(l.dock.slots.last(), Some(&Item::App(c.clone())));
+        // Remove: apps go to the drawer only.
+        let h = l.make_folder("H", vec![a.clone(), b.clone()]);
+        l.cells_mut(0).push(Cell { row: 3, col: 0, item: Item::Folder(h.clone()) });
+        l.remove_folder(&h);
+        assert!(l.folder(&h).is_none());
+        assert!(!l.cells(0).iter().any(|x| x.item == Item::Folder(h.clone())));
+        // Ungroup refuses when the rest doesn't fit.
+        let k = l.make_folder("K", vec![a, b, c]);
+        l.cells_mut(0).push(Cell { row: 1, col: 1, item: Item::Folder(k.clone()) });
+        assert!(!l.ungroup(0, &k, 2, 2));
+        assert!(l.folder(&k).is_some());
+    }
+
+    #[test]
+    fn folder_names() {
+        assert_eq!(default_folder_name(&[Some("social".into()), Some("social".into())]), "Social");
+        assert_eq!(default_folder_name(&[Some("social".into()), None]), "Folder");
+        assert_eq!(default_folder_name(&[]), "Folder");
+    }
+
+    #[test]
+    fn density_round_trips_keep_every_pinned_app() {
+        // Exit test (4.5): columns 4→12→4 and dock 5→3→5 keep the set of
+        // pinned apps, folder contents included.
+        let mut l = Layout::migrate(&Config::default());
+        let ids: Vec<AppId> = (0..14).map(|i| format!("p/{i}").as_str().into()).collect();
+        for (i, id) in ids.iter().take(10).enumerate() {
+            l.cells_mut(0).push(Cell { row: i as u32 / 4, col: i as u32 % 4, item: Item::App(id.clone()) });
+        }
+        let f = l.make_folder("F", ids[10..12].to_vec());
+        l.cells_mut(0).push(Cell { row: 2, col: 2, item: Item::Folder(f.clone()) });
+        l.dock = Dock { icons_per_row: 5, rows: 1, slots: ids[12..14].iter().cloned().map(Item::App).chain([Item::Folder(l.make_folder("D", vec!["d/1".into(), "d/2".into()]))]).collect() };
+        let before = l.pinned_apps();
+        let rows = 6;
+        for cols in [4u32, 12, 4] {
+            let cells = reflow(l.cells(0), cols, rows).expect("fits");
+            *l.cells_mut(0) = cells;
+        }
+        for ipr in [5u32, 3, 5] {
+            let mut dock = l.dock.clone();
+            let mut cells = l.cells(0).clone();
+            set_dock_density(&mut dock, &mut cells, 4, rows, ipr, 1).expect("room");
+            l.dock = dock;
+            *l.cells_mut(0) = cells;
+        }
+        assert_eq!(l.pinned_apps(), before);
     }
 
     #[test]

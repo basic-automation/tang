@@ -84,6 +84,13 @@ pub fn perm_state_hash() -> Option<i64> {
 
 /// Ask the system to turn a paused / stopped profile back on (it may show its
 /// own confirmation or credential prompt). True if the request was accepted.
+pub fn pause_profile(serial: u64) -> bool {
+    call_bridge("pauseProfile", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("pauseProfile"), jni::jni_sig!("(J)Z"), &[JValue::Long(serial as i64)]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
 pub fn unpause_profile(serial: u64) -> bool {
     call_bridge("unpauseProfile", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("unpauseProfile"), jni::jni_sig!("(J)Z"), &[JValue::Long(serial as i64)])
@@ -360,6 +367,17 @@ pub fn haptic_kind(k: Haptic) {
 }
 
 /// Animator duration scale (0 = reduce motion).
+/// Corner radius of the system adaptive-icon mask as a fraction of the icon
+/// size (0.5 = circle); 0.5 if the bridge is unavailable.
+pub fn system_icon_corner() -> f32 {
+    call_bridge("systemIconCorner", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("systemIconCorner"), jni::jni_sig!("()F"), &[])
+            .and_then(|v| v.f())
+            .map_err(|e| e.to_string())
+    })
+    .unwrap_or(0.5)
+}
+
 /// System font scale (`Configuration.fontScale`); 1.0 if the bridge is unavailable.
 pub fn font_scale() -> f32 {
     call_bridge("fontScale", |env, cls| {
@@ -442,6 +460,110 @@ pub fn set_icon_shape(shape: u8) {
         env.call_static_method(cls, jni::jni_str!("setIconShape"), jni::jni_sig!("(I)V"), &[JValue::Int(shape as i32)])
             .map(|_| ())
             .map_err(|e| e.to_string())
+    });
+}
+
+/// Icon style "original" | "tinted" | "pack:‹pkg›" with the theme's accent
+/// and surface (ARGB) for tinted tiles. Updates the icon cache key.
+pub fn set_icon_style(style: &str, accent: u32, surface: u32) {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let style = if style.is_empty() { "original" } else { style };
+    (style, if style == "original" { (0, 0) } else { (accent, surface) }).hash(&mut h);
+    crate::icons::STYLE.store(h.finish(), std::sync::atomic::Ordering::Relaxed);
+    let _ = call_bridge("setIconStyle", |env, cls| {
+        let s = env.new_string(style).map_err(|e| e.to_string())?;
+        env.call_static_method(
+            cls,
+            jni::jni_str!("setIconStyle"),
+            jni::jni_sig!("(Ljava/lang/String;II)V"),
+            &[JValue::Object(&s), JValue::Int(accent as i32), JValue::Int(surface as i32)],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::error!("setIconStyle: {e}"));
+}
+
+/// Installed icon packs: (package, label).
+pub fn icon_packs() -> Vec<(String, String)> {
+    string_call("iconPacks")
+        .map(|s| s.lines().filter_map(|l| l.split_once('\t')).map(|(a, b)| (a.to_string(), b.to_string())).collect())
+        .unwrap_or_default()
+}
+
+/// A pack's appfilter components, one `ComponentInfo{…}` per line.
+pub fn icon_pack_components(pkg: &str) -> String {
+    call_bridge("iconPackComponents", |env, cls| {
+        let a = env.new_string(pkg).map_err(|e| e.to_string())?;
+        let v = env
+            .call_static_method(cls, jni::jni_str!("iconPackComponents"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"), &[JValue::Object(&a)])
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        Ok(jstring(env, v))
+    })
+    .unwrap_or_default()
+}
+
+/// (apps with a monochrome layer, launchable apps) in the main profile.
+pub fn monochrome_share() -> (usize, usize) {
+    string_call("monochromeShare")
+        .ok()
+        .and_then(|s| s.split_once('\t').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?))))
+        .unwrap_or((0, 0))
+}
+
+pub fn notification_access() -> bool {
+    call_bridge("notificationAccess", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("notificationAccess"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn open_notification_access() {
+    let _ = call_bridge("openNotificationAccess", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("openNotificationAccess"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string())
+    });
+}
+
+pub fn can_pause_app(pkg: &str) -> bool {
+    call_bridge("canPauseApp", |env, cls| {
+        let s = env.new_string(pkg).map_err(|e| e.to_string())?;
+        env.call_static_method(cls, jni::jni_str!("canPauseApp"), jni::jni_sig!("(Ljava/lang/String;)Z"), &[JValue::Object(&s)]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn pause_app(pkg: &str) {
+    let _ = call_bridge("pauseApp", |env, cls| {
+        let s = env.new_string(pkg).map_err(|e| e.to_string())?;
+        env.call_static_method(cls, jni::jni_str!("pauseApp"), jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&s)]).map(|_| ()).map_err(|e| e.to_string())
+    });
+}
+
+pub fn set_allow_rotation(allow: bool) {
+    let _ = call_bridge("setAllowRotation", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("setAllowRotation"), jni::jni_sig!("(Z)V"), &[JValue::Bool(allow)]).map(|_| ()).map_err(|e| e.to_string())
+    });
+}
+
+pub fn pin_accept_shortcut() -> bool {
+    call_bridge("pinAcceptShortcut", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("pinAcceptShortcut"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn pin_accept_widget(id: i32) -> bool {
+    call_bridge("pinAcceptWidget", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("pinAcceptWidget"), jni::jni_sig!("(I)Z"), &[JValue::Int(id)]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn pin_decline() {
+    let _ = call_bridge("pinDecline", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("pinDecline"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string())
     });
 }
 

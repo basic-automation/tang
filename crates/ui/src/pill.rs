@@ -195,28 +195,38 @@ pub fn pill_label(
             if dx == 0.0 || k >= 1.0 { 0.0 } else { moving = true; dx * (1.0 - ease(k)) }
         })
         .collect();
+    // At rest the caret is one solid bar: 2 dp slices land on fractional
+    // physical pixels at most densities (2.625 px/dp on the 10a) and the
+    // rounding leaves hairline gaps between them. Slices only while it moves,
+    // and each overlaps the next by 1 dp so no seam can open.
+    let still = slices.iter().all(|o| *o == 0.0);
     let caret = move || {
         let n = slices.len();
-        div()
-            .relative()
-            .w(px(2.))
-            .h(px(2. * n as f32))
-            .flex_none()
-            .children((0..n).map(|b| {
+        let h = 2. * n as f32;
+        let bar = div().relative().w(px(2.)).h(px(h)).flex_none();
+        let bar = if still {
+            bar.child(div().absolute().top_0().left_0().w(px(2.)).h(px(h)).rounded(px(1.)).bg(c(ink)))
+        } else {
+            bar.children((0..n).map(|b| {
                 // Bridge to the slice above, so a long, fast move stays one
                 // unbroken noodle instead of a dotted diagonal.
                 let off = slices[b];
                 let up = if b + 1 < n { slices[b + 1] } else { off };
+                let top = 2. * (n - 1 - b) as f32;
+                // 1 dp overlap with the slice above (none for the top slice).
+                let (top, hh) = if b + 1 < n { (top - 1., 3.) } else { (top, 2.) };
                 div()
                     .absolute()
-                    .top(px(2. * (n - 1 - b) as f32))
+                    .top(px(top))
                     .left(px(off.min(up)))
                     .w(px((off - up).abs() + 2.))
-                    .h(px(2.))
+                    .h(px(hh))
                     .when(b == 0, |d| d.rounded_b(px(1.)))
                     .when(b == n - 1, |d| d.rounded_t(px(1.)))
                     .bg(c(ink))
             }))
+        };
+        bar
             .with_animation(
                 ("pill-caret", key_seq),
                 Animation::new(Duration::from_millis(CARET_BLINK_MS)).repeat(),

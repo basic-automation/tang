@@ -98,6 +98,8 @@ pub(super) struct Rec {
     reveal: Rc<Cell<(bool, Option<f32>)>>,
     /// Main search has probed access once.
     probed: bool,
+    /// Java's outside-change observer is registered (screen up).
+    watching: bool,
     /// Cached `br::is_grapheneos()` (package lookups; asked once).
     grapheneos: Cell<Option<bool>>,
     /// Rendered as pager page content (Phase 5) rather than the overlay.
@@ -249,6 +251,7 @@ impl LauncherView {
             self.rec.access = br::access();
             self.rec.page = if self.rec.access.any() { Page::List } else { Page::Access };
             self.rec_reload(cx);
+            self.rec_sync_watch();
         }
         let t = self.themes.active().clone();
         div()
@@ -275,6 +278,16 @@ impl LauncherView {
         self.rec_close();
         self.rec.open = open;
         self.rec.hosted = false;
+        self.rec_sync_watch();
+    }
+
+    /// Observe outside file changes only while the screen is up.
+    fn rec_sync_watch(&mut self) {
+        let want = self.rec_active();
+        if want != self.rec.watching {
+            self.rec.watching = want;
+            br::watch(want);
+        }
     }
 
     /// Overlay open or hosted as a page: input / taps belong to the screen.
@@ -294,6 +307,7 @@ impl LauncherView {
         }
         self.hide_keyboard();
         self.rec_reload(cx);
+        self.rec_sync_watch();
     }
 
     /// Opened from the Settings sheet: the final Back reopens it.
@@ -324,6 +338,7 @@ impl LauncherView {
         self.rec.menu = false;
         self.rec.notice = None;
         self.rec.query.clear();
+        self.rec_sync_watch();
     }
 
     /// Back inside the screen: note → menu → selection → sub-page → close.
@@ -406,9 +421,14 @@ impl LauncherView {
                 if self.rec_active() && self.rec.page == Page::Access && !had && self.rec.access.any() {
                     self.rec.page = Page::List;
                 }
-                // Outside MediaStore changes also land here (debounced in
-                // Java): relist only when someone looks at the list.
                 if self.rec_active() || self.rec.loaded {
+                    self.rec_reload(cx);
+                }
+            }
+            Some(Event::Changed) => {
+                // Outside file change (Java observes only while the screen
+                // is up): relist without another access probe.
+                if self.rec_active() {
                     self.rec_reload(cx);
                 }
             }
@@ -1224,6 +1244,14 @@ impl LauncherView {
         let pan = canvas(
             |_, _, _| {},
             move |b, _, window, _| {
+                let down = entity.clone();
+                window.on_mouse_event(move |e: &MouseDownEvent, phase, _w, cx| {
+                    if phase.bubble() && b.contains(&e.position) {
+                        if let Some(v) = down.upgrade() {
+                            v.update(cx, |v, _| v.rec.scrub_done = None);
+                        }
+                    }
+                });
                 let entity = entity.clone();
                 window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _w, cx| {
                     if !phase.bubble() || !b.contains(&e.position) {
@@ -1233,6 +1261,10 @@ impl LauncherView {
                     cx.stop_propagation();
                     entity.update(cx, |v, cx| {
                         let ended = matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                        if e.touch_phase == TouchPhase::Started {
+                            // A new gesture: momentum swallowing is over.
+                            v.rec.scrub_done = None;
+                        }
                         if v.rec.scrub_done == Some(e.position) {
                             if ended {
                                 v.rec.scrub_done = None;

@@ -2,6 +2,11 @@
 import json, math, random, sys
 
 W, H = 412, 892
+# App icon shape is driven by the system: icons use the system adaptive-icon mask
+# (GrapheneOS default: circle), and letter tiles follow it (tang_ui::icon_shape).
+# Home settings → Icon shape can override it (Squircle .36, Rounded .22, Square .06, Teardrop).
+ICON_CORNER = 0.5
+
 DISP = {"fontFamily": "Shrikhand", "fontStyle": "Regular"}
 SUBF = {"fontFamily": "Righteous", "fontStyle": "Regular"}
 BODY = {"fontFamily": "DM Mono", "fontStyle": "Medium"}
@@ -200,6 +205,12 @@ THEMES = {
     "Memphis": dict(mode="light", bg="#FFF7ED", surface="#FFF7ED", text="#441306", dim="#5B4F4B", accent="#C10007", accent2="#F54900", muted="#D8D2D0", hl="#C10007"),
     "Chevron": dict(mode="light", bg="#FFF7ED", surface="#FFF7ED", text="#432004", dim="#894B00", accent="#BB4D00", accent2="#FF8904", muted="#FFD6A7", hl="#BB4D00"),
     "Topo": dict(mode="dark", bg="#1D293D", surface="#053345", text="#F1F3F3", dim="#8EC5FF", accent="#74D4FF", accent2="#0092B8", muted="#104E64", hl="#FFB86A"),
+    # Waves, Ribbon, Band: all seven stripes in equal measure on cream, so there is no single
+    # dominant seed; each gets its own (teal, navy, crimson) to keep the six themes distinct.
+    # Tailwind v4 colours; approved by the user 2026-11-24.
+    "Waves": dict(mode="light", bg="#FFF7ED", surface="#FFF7ED", text="#053345", dim="#007595", accent="#0092B8", accent2="#FF8904", muted="#D0D6D8", hl="#F54900"),
+    "Ribbon": dict(mode="dark", bg="#052F4A", surface="#053345", text="#F1F3F3", dim="#74D4FF", accent="#FF8904", accent2="#FFB86A", muted="#104E64", hl="#FFB86A"),
+    "Band": dict(mode="light", bg="#FFF7ED", surface="#FFF7ED", text="#052F4A", dim="#007595", accent="#C10007", accent2="#0092B8", muted="#FFD6A7", hl="#C10007"),
 }
 
 
@@ -232,9 +243,14 @@ def search_pill(b, f, t, label, empty=True, y=None):
     pill_body(b, f, t, 16 + d, y + d, W - 32, q=(None if empty else label.rstrip("▏")), hint=label)
 
 
-def tile(b, f, x, y, s, letter, t, fill):
+def tile(b, f, x, y, s, letter, t, fill, corner=None, teardrop=False):
     sh = 3 if s >= 32 else 2
-    b.rect(f, x, y, s, s, fill, s * 0.3, shadow=(t["text"], sh, sh))
+    if teardrop:
+        b._add({"type": "rectangle", "parent": f, "x": x, "y": y, "width": s, "height": s,
+                "props": {"fill": fill, "topLeftRadius": s / 2, "topRightRadius": s / 2, "bottomLeftRadius": s / 2, "bottomRightRadius": s * 0.12,
+                          "effects": [{"type": "dropShadow", "color": str(t["text"]) + "FF", "offset": [sh, sh], "radius": 0}]}})
+    else:
+        b.rect(f, x, y, s, s, fill, s * (ICON_CORNER if corner is None else corner), shadow=(t["text"], sh, sh))
     b.text(f, letter, x, y + s * 0.18, BODY, s * 0.45, t["bg"], w=s, align="center")
 
 
@@ -510,7 +526,10 @@ def palette(b, x, y):
 
 
 # ================= Tabbed popup v2: icon tabs + overflow rules =================
-TOP_SAFE, ROWH, LH = 44, 48, 40   # status bar, result row (48), popup row (40)
+# Condensed results: the icon matches the name's text height in rem (H4 16 × line 1.5 =
+# 1.5 rem = 24 dp at font scale 1), the row is 2.5 rem (40 dp); both grow with the font.
+TOP_SAFE, ROWH, LH = 44, 40, 40   # status bar, result row (2.5 rem), popup row (40)
+RICON = 24                         # result icon: 1.5 rem
 
 
 def tt(b, par, s, x, y, w, font, size, col, align=None):
@@ -607,18 +626,294 @@ def results_v2(b, f, t, rows, pressed, top, bottom, offline=()):
     clip = b.frame("results (scrolls)", 14, RY + 2, W - 28, CH - 4, "#00000000", parent=f, clip=True)
     for k, (name, reason) in enumerate(shown):
         y = 2 + k * ROWH; on = (rows.index((name, reason)) == pressed)
-        if on: b.rect(clip, 4, y, W - 36, ROWH - 4, t["muted"], 14)
-        tile(b, clip, 12, y + 6, 32, name[0], t, t["accent"] if on else t["accent2"])
+        if on: b.rect(clip, 4, y + 2, W - 36, ROWH - 4, t["muted"], 12)
+        tile(b, clip, 12, y + (ROWH - RICON) / 2, RICON, name[0], t, t["accent"] if on else t["accent2"])
         right = (W - 28) - 12 - (26 if name in offline else 0)
-        nw = min(len(name) * 8.8 + 4, right - 54)
-        tt(b, clip, name, 54, y + 10, nw, SUBF, 15, t["text"])
-        if reason and right - (54 + nw + 6) > 40:
-            tt(b, clip, "· " + reason, 54 + nw + 6, y + 13, right - (54 + nw + 6), BODY, 12, t["dim"])
-        if name in offline: glyph_wifi_off(b, clip, (W - 28) - 12 - 18, y + 11, t["dim"], k=18 / 24)
+        nw = min(len(name) * 9.6 + 4, right - 48)
+        tt(b, clip, name, 48, y + 10, nw, SUBF, 16, t["text"])
+        if reason and right - (48 + nw + 6) > 40:
+            tt(b, clip, "· " + reason, 48 + nw + 6, y + 13, right - (48 + nw + 6), BODY, 12, t["dim"])
+        if name in offline: glyph_wifi_off(b, clip, (W - 28) - 12 - 16, y + 12, t["dim"], k=16 / 24)
     if len(rows) > len(shown):   # more above: top fade
         for i in range(4): b.rect(clip, 0, i * 5, W - 28, 5, t["surface"], opacity=0.95 - i * 0.22)
     pressed_top = RY + 4 + shown.index(rows[pressed]) * ROWH if (pressed is not None and rows[pressed] in shown) else None
     return pressed_top
+
+
+def result_row(b, par, t, x, y, w, item, pressed=False):
+    """One result row (condensed): 2.5 rem row (40 dp), 1.5 rem icon (24 dp = the name's
+    line height), 12 dp icon gap, name H4 16
+    with matched letters in the highlight colour, then the reason or tag.
+    item = dict(kind="app"|"setting", name, match (prefix length), reason, parent, tag, offline)."""
+    if pressed: b.rect(par, x + 4, y + 2, w - 8, ROWH - 4, t["muted"], 12)
+    iy = y + (ROWH - RICON) / 2
+    if item["kind"] == "app":
+        tile(b, par, x + 12, iy, RICON, item["name"][0], t, t["accent"] if pressed else t["accent2"])
+    else:   # setting: gear on a muted tile, same shape
+        b.rect(par, x + 12, iy, RICON, RICON, t["muted"], RICON * ICON_CORNER, shadow=(t["text"], 2, 2))
+        b.text(par, "⚙", x + 12, iy + 3, BODY, 12, t["text"], w=RICON, align="center")
+    tx = x + 12 + RICON + 12
+    if item.get("parent"):
+        ref = b.text(par, item["parent"] + " ›", tx, y + 13, BODY, 12, t["dim"])
+        tx += len(item["parent"] + " ›") * 7.2 + 8
+    m = item.get("match", 0); name = item["name"]
+    # Whole name, then the matched letters drawn over it in the highlight colour
+    # (same origin, so the two never drift apart).
+    b.text(par, name, tx, y + 10, SUBF, 16, t["text"])
+    if m: b.text(par, name[:m], tx, y + 10, SUBF, 16, t["hl"])
+    rx = tx + len(name) * 9.6 + 8
+    room = x + w - 16 - rx       # keep clear of the card's right edge and rounded corners
+    if item.get("reason") and room > 48: b.text(par, "· " + item["reason"], rx, y + 13, BODY, 12, t["dim"])
+    if item.get("tag"):
+        tw = len(item["tag"]) * 6 + 16
+        if tw <= room:           # the tag drops before anything is cut
+            b.rect(par, rx, y + 12, tw, 16, "none", 8, stroke=t["accent"], sw=1)
+            b.text(par, item["tag"], rx, y + 14, BODY, 10, t["accent"], w=tw, align="center")
+    if item.get("offline"): glyph_wifi_off(b, par, x + w - 28, y + 12, t["dim"], k=16 / 24)
+
+
+def results_card(b, f, t, items, x, bottom, w, max_h, pressed=None):
+    """The results container, as crates/app: a card hugging the pill (bottom-anchored),
+    best hit last (right above the pill); if the rows overflow max_h the card stops
+    there, the rows scroll inside it, and a top fade shows there is more above."""
+    n_fit = int((max_h - 8) // ROWH)
+    shown = items if len(items) <= n_fit else items[-n_fit:]
+    ch = ROWH * len(shown) + 8; ry = bottom - ch
+    b.rect(f, x, ry, w, ch, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
+    # Rows clip to the card's inner rounded rect (radius 20 − 2 dp border), so nothing
+    # (row highlight, scroll thumb) pokes past the corners.
+    clip = b.frame("rows (scroll)", x + 2, ry + 2, w - 4, ch - 4, "#00000000", parent=f, clip=True, radii=(18, 18, 18, 18))
+    for i, it in enumerate(shown):
+        result_row(b, clip, t, 0, 2 + i * ROWH, w - 4, it, pressed=(pressed is not None and items.index(it) == pressed))
+    if len(items) > len(shown):
+        for i in range(4): b.rect(clip, 0, i * 5, w - 4, 5, t["surface"], opacity=0.95 - i * 0.22)
+        # Scroll thumb inset from the right edge and clear of the 18 dp corner curves.
+        b.rect(clip, w - 4 - 8, 18, 3, max(18, (ch - 40) * len(shown) / len(items)), t["dim"], 1.5, opacity=0.7)
+    return ry
+
+
+# ---------------- Results motion storyboard ----------------
+RM_ITEMS = [dict(kind="setting", name="Screen saver", match=1), dict(kind="app", name="Spotify", match=1),
+            dict(kind="setting", name="Sound", match=1), dict(kind="app", name="Settings", match=1),
+            dict(kind="app", name="Signal", match=1, reason="app · 42 opens")]
+
+
+def rm_frame(b, name, x, y, tag):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.25)
+    return t, f
+
+
+def rm_arrow(b, f, t, x0, y0, x1, y1):
+    b.path(f, [(x0, y0), (x1, y1)], t["accent"], 2.5)
+    import math as _m
+    a_ = _m.atan2(y1 - y0, x1 - x0)
+    for s_ in (-0.5, 0.5):
+        b.path(f, [(x1, y1), (x1 - 9 * _m.cos(a_ + s_), y1 - 9 * _m.sin(a_ + s_))], t["accent"], 2.5)
+
+
+def rm_rise(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "rise")
+    bottom = SEARCH_Y4 - 12
+    b.rect(f, 12, bottom - (3 * ROWH + 8) + 8, W - 24, 3 * ROWH + 8, "none", 20, stroke=t["accent"], sw=1.5, opacity=0.6)  # start: 8 dp lower, transparent
+    results_card(b, f, t, RM_ITEMS[-3:], 12, bottom, W - 24, 3 * ROWH + 8)
+    rm_arrow(b, f, t, W - 40, bottom - 40, W - 40, bottom - 3 * ROWH - 16)
+    d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="s")
+    note(b, f, t, 16, 180, W - 32, "First results: the card rises 8 dp out from behind the pill and fades in, on the pill's focus spring (400/28/1). It sinks back the same way when the list empties.", 3)
+    theme_tag(b, f, t, f"{name} · results motion · card rises")
+
+
+def rm_popin(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "pop")
+    bottom = SEARCH_Y4 - 12
+    ry = results_card(b, f, t, RM_ITEMS[-4:], 12, bottom, W - 24, 4 * ROWH + 8)
+    # rows above the best hit are still arriving: veil them, nudged down
+    for i, op in ((0, 0.85), (1, 0.55), (2, 0.2)):
+        b.rect(f, 14, ry + 2 + i * ROWH, W - 28, ROWH, t["surface"], 0, opacity=op)
+    for i, dy in ((0, 6), (1, 4), (2, 1)):
+        rm_arrow(b, f, t, W - 44, ry + 12 + i * ROWH + 14 + dy, W - 44, ry + 12 + i * ROWH + dy)
+    d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="s")
+    note(b, f, t, 16, 180, W - 32, "New rows pop in: each rises 6 dp and fades in on the key spring (600/22/1). The best hit lands first, then each row above it 24 ms later (cap 8). Rows that stay never replay.", 3)
+    theme_tag(b, f, t, f"{name} · results motion · rows pop in")
+
+
+def rm_rerank(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "rerank")
+    bottom = SEARCH_Y4 - 12
+    items = RM_ITEMS[-4:]
+    new = [items[0], items[2], items[1], items[3]]     # "si": Sound and Spotify swap
+    ry = results_card(b, f, t, new, 12, bottom, W - 24, 4 * ROWH + 8)
+    # ghosts at the old places, arrows to the new ones
+    for old_i, new_i in ((1, 2), (2, 1)):
+        b.rect(f, 18, ry + 4 + old_i * ROWH, W - 36, ROWH - 6, "none", 12, stroke=t["accent"], sw=1.5, opacity=0.7)
+        rm_arrow(b, f, t, W - 60 - old_i * 8, ry + ROWH / 2 + old_i * ROWH, W - 60 - old_i * 8, ry + ROWH / 2 + new_i * ROWH + (6 if new_i < old_i else -6))
+    d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="si")
+    note(b, f, t, 16, 180, W - 32, "Re-ranking: rows that stay slide from their old place to the new one (spring 500/28/1) instead of jumping. Skipped when keys come < 100 ms apart or a row moves > 6 rows: then they just appear in place.", 3)
+    theme_tag(b, f, t, f"{name} · results motion · re-rank slide")
+
+
+def rm_settle(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "settle")
+    bottom = SEARCH_Y4 - 12
+    ry = results_card(b, f, t, RM_ITEMS[-3:], 12, bottom, W - 24, 3 * ROWH + 8)
+    by = ry + 2 + 2 * ROWH
+    b.rect(f, 14 + 8, by + 4, ROWH - 10, ROWH - 8, "none", 16, stroke=t["accent"], sw=2)       # the best hit's icon settles
+    rm_arrow(b, f, t, W / 2, ry - 40, W / 2, ry - 8)
+    b.text(f, "launch → card sinks into the pill", 24, ry - 64, BODY, 12, t["text"], w=W - 48, align="center")
+    d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="sig")
+    note(b, f, t, 16, 180, W - 32, "New best hit: its icon settles with a 2 dp bounce (500/18/1). Launch: the icon's launch press, then the card sinks back behind the pill (reverse of the rise). No match: the card sinks; the pill shakes its head.", 3)
+    theme_tag(b, f, t, f"{name} · results motion · settle & sink")
+
+
+
+# ---- Round button motion (spec item O) ----
+import math as _rb_m
+def rb_env(ms):
+    t = ms / 1000.0
+    return _rb_m.exp(-t / 0.11) * max(0.0, 1 - t / 0.36)
+
+def rb_wave(cx, cy, R, ms, n=6, a=0.06, seg=72):
+    e = rb_env(ms); ph = 2 * _rb_m.pi * 3 * ms / 1000.0
+    return [(cx + R * (1 + a * e * _rb_m.sin(n * th + ph)) * _rb_m.cos(th), cy + R * (1 + a * e * _rb_m.sin(n * th + ph)) * _rb_m.sin(th))
+            for th in (2 * _rb_m.pi * i / seg for i in range(seg))]
+
+def rb_ripple(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "ripple")
+    b.text(f, "Release: the edge ripples", 24, 80, SUBF, 18, t["text"])
+    note(b, f, t, 24, 112, W - 48, "r(θ) = R(1 + 0.06·env·sin(6θ + φ)); φ = 3 turns/s; env = e^(−t/110ms)(1 − t/360ms). Drawn at 2× (R 36). The 2 dp shadow follows the same outline.", 3)
+    for k, ms in enumerate((0, 30, 60, 120, 200, 360)):
+        cx = 24 + 64 + (k % 2) * 180; cy = 260 + (k // 2) * 190
+        s = 4 if ms == 0 else 0      # t = 0 is still pressed onto the shadow
+        b.path(f, rb_wave(cx + 4, cy + 4, 36, ms), None, 0, fill=t["text"], closed=True)
+        b.path(f, rb_wave(cx + s, cy + s, 36, ms), t["text"] if False else None, 0, fill=t["accent"] if ms == 0 else t["muted"], closed=True)
+        ICONS["trash"](b, f, cx + s - 12, cy + s - 12, t["bg"] if ms == 0 else t["text"])
+        b.text(f, f"{ms} ms" + (" · released" if ms == 0 else (" · circle" if ms == 360 else "")), cx + 52, cy - 8, BODY, 12, t["text"])
+    theme_tag(b, f, t, f"{name} · round button · ripple")
+
+def rb_glyphs(b, name, x, y):
+    t, f = rm_frame(b, name, x, y, "glyphs")
+    b.text(f, "Glyph moments (240 ms, with the ripple)", 24, 80, SUBF, 18, t["text"])
+    c = t["text"]
+    def btn(cx, cy):
+        b.ell(f, cx + 2, cy + 2, 16, t["text"]); b.ell(f, cx, cy, 16, t["muted"])
+    rows = []
+    def info(x0, y0, k):   # dot hops 3 units at mid
+        hop = [0, 3, 0][k]
+        b.ell(f, x0 + 12, y0 + 12, 10, "none", stroke=c); b.path(f, [(x0 + 12, y0 + 11), (x0 + 12, y0 + 17)], c, 2.2); b.ell(f, x0 + 12, y0 + 7.5 - hop, 1.4, c)
+    def hide(x0, y0, k):   # eye blinks shut while slash draws in
+        o = [1.0, 0.1, 1.0][k]; L = [0.0, 0.5, 1.0][k]
+        pts = [(2, 12), (7, 12 - 5 * o), (12, 12 - 6.5 * o), (17, 12 - 5 * o), (22, 12), (17, 12 + 5 * o), (12, 12 + 6.5 * o), (7, 12 + 5 * o)]
+        b.path(f, [(x0 + px, y0 + py) for px, py in pts], c, 2, closed=True)
+        if o > 0.5: b.ell(f, x0 + 12, y0 + 12, 3.5, "none", stroke=c)
+        if L > 0: b.path(f, [(x0 + 4, y0 + 20), (x0 + 4 + 16 * L, y0 + 20 - 16 * L)], c, 2.2)
+    def trash(x0, y0, k):  # lid tips 18° about its left end, then drops
+        a = _rb_m.radians([0, -18, 0][k]); ox, oy = 4, 7
+        rot = lambda px, py: (x0 + ox + (px - ox) * _rb_m.cos(a) - (py - oy) * _rb_m.sin(a), y0 + oy + (px - ox) * _rb_m.sin(a) + (py - oy) * _rb_m.cos(a))
+        b.path(f, [rot(4, 7), rot(20, 7)], c, 2); b.path(f, [rot(9, 7), rot(10, 3), rot(14, 3), rot(15, 7)], c, 2)
+        b.path(f, [(x0 + 6, y0 + 7), (x0 + 7, y0 + 21), (x0 + 17, y0 + 21), (x0 + 18, y0 + 7)], c, 2)
+    def open_(x0, y0, k):  # arrow nudges out 2 units
+        d = [0, 2, 0][k]
+        b.path(f, [(x0 + 13 + d, y0 + 4 - d), (x0 + 20 + d, y0 + 4 - d), (x0 + 20 + d, y0 + 11 - d)], c, 2); b.path(f, [(x0 + 20 + d, y0 + 4 - d), (x0 + 11 + d, y0 + 13 - d)], c, 2)
+        b.path(f, [(x0 + 17, y0 + 15), (x0 + 17, y0 + 20), (x0 + 4, y0 + 20), (x0 + 4, y0 + 7), (x0 + 9, y0 + 7)], c, 2)
+    def pause(x0, y0, k):  # bars nod 2 units, alternating
+        d = [0, 2, 0][k]
+        b.ell(f, x0 + 12, y0 + 12, 10, "none", stroke=c)
+        b.path(f, [(x0 + 10, y0 + 9 + d), (x0 + 10, y0 + 15 + d)], c, 2); b.path(f, [(x0 + 14, y0 + 9 - d), (x0 + 14, y0 + 15 - d)], c, 2)
+    def widgets(x0, y0, k):  # squares pop from the centre
+        sc = [1.0, 0.0, 1.0][k] if False else [1.0, 0.6, 1.0][k]
+        for qx, qy in ((7.5, 7.5), (16.5, 7.5), (7.5, 16.5), (16.5, 16.5)):
+            cxq = 12 + (qx - 12) * sc; cyq = 12 + (qy - 12) * sc; h = 3.5 * sc
+            b.rect(f, x0 + cxq - h, y0 + cyq - h, 2 * h, 2 * h, "none", 1.5, stroke=c, sw=2)
+    for r, (nm, fn, says) in enumerate((("info", info, "dot hops 3"), ("hide", hide, "blink + slash"), ("uninstall", trash, "lid tips 18°"),
+                                        ("open", open_, "arrow out 2"), ("pause", pause, "bars nod 2"), ("widgets", widgets, "pop from centre"))):
+        yy = 150 + r * 96
+        b.text(f, nm, 24, yy - 6, BODY, 12, t["text"]); b.text(f, says, 24, yy + 10, BODY, 10, t["dim"])
+        for k, ms in enumerate((0, 120, 240)):
+            cx = 190 + k * 76
+            btn(cx, yy); fn(cx - 12, yy - 12, k)
+            if r == 0: b.text(f, f"{ms} ms", cx - 20, 112, BODY, 10, t["text"])
+    note(b, f, t, 24, H - 140, W - 48, "Each moment eases on HOLD (600/22/1), out and back once; glyph points on the 24-unit grid. Reduce motion: none.", 2)
+    theme_tag(b, f, t, f"{name} · round button · glyphs")
+
+
+# ---- Tang widgets: wordmark, workspaces, At a Glance as ordinary (Tang-drawn) widgets ----
+TW_X, TW_Y, TW_CW, TW_CH = 16, 120, 95, 96      # 4-column home grid, 96 dp rows
+
+def tw_slot(b, f, t, col, row, cw, ch, sel=False, name="widget"):
+    x = TW_X + col * TW_CW; y = TW_Y + row * TW_CH; w = cw * TW_CW; h = ch * TW_CH
+    s = b.frame(name, x, y, w, h, "#00000000", parent=f, clip=True)
+    if sel:
+        b.rect(f, x - 2, y - 2, w + 4, h + 4, "none", 16, stroke=t["accent"], sw=2)
+        for hx, hy in ((x + w / 2, y - 2), (x + w / 2, y + h + 2), (x - 2, y + h / 2), (x + w + 2, y + h / 2)):
+            b.ell(f, hx, hy, 6, t["accent"], stroke=t["text"], sw=1.5)
+    return s, w, h
+
+def tw_wordmark(b, s, t, w, h):
+    size = min(84 * h / 96, (w - 24) / 3.0)        # scales with height, shrinks to fit width
+    wordmark(b, s, t, 8, (h - size * 1.25) / 2, size=size)
+
+def tw_chips(b, s, t, w, h, sel=0, ws=None):
+    ws = ws or WS + ["Travel", "Study"]
+    y = (h - 28) / 2
+    b.rect(s, 4, y - 4, w - 8, 36, t["surface"], 18, opacity=0.9)
+    x = 10
+    for i, n in enumerate(ws):
+        cw = len(n) * 9.5 + 28
+        if i == sel: b.rect(s, x, y, cw, 28, t["text"], 14)
+        b.text(s, n, x, y + 5, SUBF, 14, t["bg"] if i == sel else t["text"], w=cw, align="center")
+        x += cw + 8
+    if x > w - 8:   # more chips than fit: scrolls; a fade on the overflowing edge says so
+        for k in range(4): b.rect(s, w - 8 - 6 * (k + 1), y - 4, 6, 36, t["surface"], opacity=0.25 * (k + 1))
+
+def tw_glance(b, s, t, w, h):
+    if w < 3 * TW_CW:     # narrow: weather drops first, date shortens
+        stext(b, s, t, "Fri 23", 8, (h - 28) / 2, SUBF, 22); return
+    weather = "14°" if w >= 3.5 * TW_CW else None
+    yy = 20 if h <= TW_CH else 40
+    glance(b, s, t, yy, [(g_cal, "Fri, Nov 23", None)] + ([(g_alarm, "Standup 09:30 · Room 4", None)] if h > TW_CH else []),
+           x0=8, w=w - 16, weather=weather)
+
+def tw_home(b, name, x, y, layout, tag, note_=None):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    for kind, col, row, cw, ch, sel in layout:
+        s, w, h = tw_slot(b, f, t, col, row, cw, ch, sel, name=f"Tang widget · {kind} {cw}×{ch}")
+        {"wordmark": tw_wordmark, "workspaces": tw_chips, "glance": tw_glance}[kind](b, s, t, w, h)
+    if note_: note(b, f, t, 16, H - 300, W - 32, note_, 3)
+    pill(b, f, t, SEARCH_Y4); gbar(b, f, t); theme_tag(b, f, t, f"{name} · Tang widgets · {tag}")
+
+def tw_picker(b, name, x, y):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5)
+    sy = 96
+    b.rect(f, 8, sy, W - 16, H - sy + 24, t["surface"], 24, stroke=t["text"], sw=1.5)
+    b.rect(f, W / 2 - 16, sy + 10, 32, 4, t["dim"], 2)
+    b.text(f, "Widgets", 24, sy + 28, SUBF, 24, t["text"])
+    gy = sy + 76
+    b.text(f, "Tang", 24, gy, SUBF, 18, t["text"]); b.text(f, "drawn by Tang · live in this theme", 24, gy + 24, BODY, 10, t["dim"])
+    ty = gy + 52
+    for kind, cw, info in (("wordmark", 4, "4×1 · min 2×1 · resize both"), ("workspaces", 4, "4×1 · min 2×1 · resize ↔"), ("glance", 4, "At a Glance · 4×1 · min 2×1 · max 4×2")):
+        tile = b.frame(f"preview · {kind}", 24, ty, W - 48, 84, t["muted"], parent=f, clip=True)
+        s = b.frame("live", 0, 0, W - 48, 84, "#00000000", parent=tile, clip=True)
+        {"wordmark": tw_wordmark, "workspaces": tw_chips, "glance": tw_glance}[kind](b, s, t, W - 48, 84)
+        b.text(f, info, 24, ty + 90, BODY, 10, t["text"])
+        ty += 124
+    b.path(f, [(24, ty), (W - 24, ty)], t["dim"], 1)
+    for i, app in enumerate(("Calendar", "Clock", "Weather")):
+        b.text(f, app, 24, ty + 16 + i * 36, SUBF, 16, t["text"]); b.text(f, "›", W - 40, ty + 16 + i * 36, SUBF, 16, t["dim"])
+    note(b, f, t, 24, H - 96, W - 48, "Tang group first, then other apps' widgets by app. Long-press a preview to drag it onto any page of any workspace.", 2)
+    theme_tag(b, f, t, f"{name} · Tang widgets · picker")
+
+def tw_spec(b, x, y):
+    t = THEMES["Chevron"]; f = b.frame("Tang widgets · spec", x, y, W, H, t["bg"])
+    lines = ["TANG WIDGETS (Phase 5 defaults; the user may correct)",
+             "Wordmark · default 4×1 · min 2×1 · resize both · layered accent/accent2/muted/text; size = min(84·h/96, (w−24)/3)",
+             "Workspaces · default 4×1 · min 2×1 · resize horizontal only · one row of chips, current inverted; scrolls when they don't fit (edge fade), never truncates",
+             "At a Glance · default 4×1 · min 2×1 · max 4×2 · 1 row: date · weather; under 3 cells drop weather, date → 'Fri 23'; 2 rows: + next event/alarm (Details)",
+             "All three: Widgets picker 'Tang' group (first), live previews; place/move/resize/remove like any widget, any page, any workspace; drawn by Tang so the theme cross-fade applies",
+             "Long-press: the standard widget menu (Resize, Remove)"]
+    yy = 40
+    for i, l in enumerate(lines):
+        b.text(f, l, 24, yy, SUBF if i == 0 else BODY, 16 if i == 0 else 12, t["text"], w=W - 48); yy += 56 if i == 0 else 100
 
 
 def search_v2(b, f, t, q, y=None):
@@ -708,7 +1003,7 @@ def app_fill(t, name):
 
 def app_icon(b, f, t, cx, top, name, size=ICON, label=True, lab_col=None, opacity=None, shadow=True):
     fill = app_fill(t, name)
-    r = b.rect(f, cx - size / 2, top, size, size, fill, size * 0.3, shadow=(t["text"], 2, 2) if shadow else None, opacity=opacity)
+    r = b.rect(f, cx - size / 2, top, size, size, fill, size * ICON_CORNER, shadow=(t["text"], 2, 2) if shadow else None, opacity=opacity)
     letter_col = t["text"] if fill == t["muted"] else t["bg"]
     b.text(f, name[0], cx - size / 2, top + size * 0.22, SUBF, size * 0.42, letter_col, w=size, align="center")
     if label:
@@ -728,7 +1023,7 @@ def dock(b, f, t, apps, y=H - 104, dragging_gap=None):
     for i in range(slots):
         cx = 24 + step * (i + 0.5)
         if dragging_gap is not None and i == dragging_gap:
-            b.rect(f, cx - ICON / 2, y + 13, ICON, ICON, "none", ICON * 0.3, stroke=t["accent"], sw=2)
+            b.rect(f, cx - ICON / 2, y + 13, ICON, ICON, "none", ICON * ICON_CORNER, stroke=t["accent"], sw=2)
             continue
         app_icon(b, f, t, cx, y + 13, apps[k], label=False); k += 1
 
@@ -933,7 +1228,7 @@ def label_chip(b, f, t, cx, y, text, opacity=None, avail=None, scale=1.0):
 
 def app_icon2(b, f, t, cx, top, name, size=ICON, label="chip", opacity=None):
     fill = app_fill(t, name)
-    b.rect(f, cx - size / 2, top, size, size, fill, size * 0.3, shadow=(t["text"], 2, 2), opacity=opacity)
+    b.rect(f, cx - size / 2, top, size, size, fill, size * ICON_CORNER, shadow=(t["text"], 2, 2), opacity=opacity)
     b.text(f, name[0], cx - size / 2, top + size * 0.22, SUBF, size * 0.42, t["text"] if fill == t["muted"] else t["bg"], w=size, align="center")
     if label == "chip": label_chip(b, f, t, cx, top + size + 6, name, opacity=opacity)
     elif label == "plain":
@@ -1008,7 +1303,7 @@ def dock2(b, f, t, apps, gap=None, target=None):
     for i in range(slots):
         cx = 24 + step * (i + 0.5); pos[i] = cx
         if gap is not None and i == gap:
-            b.rect(f, cx - ICON / 2, DOCK_Y + 13, ICON, ICON, "none", ICON * 0.3, stroke=t["accent"], sw=2); continue
+            b.rect(f, cx - ICON / 2, DOCK_Y + 13, ICON, ICON, "none", ICON * ICON_CORNER, stroke=t["accent"], sw=2); continue
         a = apps[k]; k += 1
         if target is not None and i == target:
             b.rect(f, cx - ICON / 2 - 5, DOCK_Y + 8, ICON + 10, ICON + 10, "none", 20, stroke=t["accent"], sw=2.5)
@@ -1088,7 +1383,7 @@ def drawer2(b, name, x, y, query=None, scrub=None, tag="drawer", longpress=None)
         if not query and (i == 0 or apps[i - 1][0] != a[0]):
             b.text(clip, a[0], cx - cw / 2 + 4, tp - 15, SUBF, 11, t["accent"])
         fill = app_fill(t, a)
-        b.rect(clip, cx - ICON / 2, tp, ICON, ICON, fill, ICON * 0.3, shadow=(t["text"], 2, 2))
+        b.rect(clip, cx - ICON / 2, tp, ICON, ICON, fill, ICON * ICON_CORNER, shadow=(t["text"], 2, 2))
         b.text(clip, a[0], cx - ICON / 2, tp + ICON * 0.22, SUBF, ICON * 0.42, t["text"] if fill == t["muted"] else t["bg"], w=ICON, align="center")
         lab = fit_label(a, cw - 4)
         if lab: b.text(clip, lab, cx - cw / 2 + 2, tp + ICON + 6, BODY, 11.5, t["text"], w=cw - 4, align="center")
@@ -1119,7 +1414,7 @@ def drawer2(b, name, x, y, query=None, scrub=None, tag="drawer", longpress=None)
 
 def v2_drag_add(b, name, x, y):
     t, f = base_home(b, name, x, y, "drag", skip=(2,))
-    i = 2; b.rect(f, cell_cx(i) - ICON / 2, cell_top(i), ICON, ICON, "none", ICON * 0.3, stroke=t["dim"], sw=1.5, opacity=0.7, name="source cell")
+    i = 2; b.rect(f, cell_cx(i) - ICON / 2, cell_top(i), ICON, ICON, "none", ICON * ICON_CORNER, stroke=t["dim"], sw=1.5, opacity=0.7, name="source cell")
     pill(b, f, t, SEARCH_Y4)
     pos = dock2(b, f, t, ["Phone", "Signal", "Camera", "Music"], gap=2)
     lifted(b, f, t, pos[2], DOCK_Y + 40, "Maps")
@@ -1131,7 +1426,7 @@ def v2_drag_add(b, name, x, y):
 
 def v2_drag_swap(b, name, x, y):
     t, f = base_home(b, name, x, y, "swap", skip=(2,))
-    i = 2; b.rect(f, cell_cx(i) - ICON / 2, cell_top(i), ICON, ICON, "none", ICON * 0.3, stroke=t["accent"], sw=2, name="source cell")
+    i = 2; b.rect(f, cell_cx(i) - ICON / 2, cell_top(i), ICON, ICON, "none", ICON * ICON_CORNER, stroke=t["accent"], sw=2, name="source cell")
     hint(b, f, t, cell_cx(i), cell_top(i) - 30, "Camera lands here")
     pill(b, f, t, SEARCH_Y4)
     pos = dock2(b, f, t, DOCK5, target=3)
@@ -1494,7 +1789,7 @@ GOOGLE = ["Google Play Services for AR", "Drive", "Photos", "Keep Notes", "Calen
 
 
 def folder_tile(b, f, t, cx, top, size, name, apps, label=True, avail=None, ring=False):
-    b.rect(f, cx - size / 2, top, size, size, t["surface"], size * 0.3, stroke=t["text"], sw=1.5 if size >= 36 else 1,
+    b.rect(f, cx - size / 2, top, size, size, t["surface"], size * ICON_CORNER, stroke=t["text"], sw=1.5 if size >= 36 else 1,
            shadow=(t["text"], 2 if size >= 36 else 1.5, 2 if size >= 36 else 1.5), name=f"folder {name}")
     if size >= 40:   # 2×2 preview of the first four apps
         m = size * 0.12; g = size * 0.06; mini = (size - 2 * m - g) / 2
@@ -1701,11 +1996,201 @@ def ws_chips(b, f, t, y, sel, offset=0):
         x += widths[i] + 8
 
 
+# ---------------- Home pages: each workspace is a page set ----------------
+# Pixel-style pages swiped sideways inside the current workspace (workspaces switch only
+# through the workspace bar). Kinds: grid (any number), Feed and Recordings (special,
+# pre-made, any slot, repeatable). Dots sit above the dock; special pages show a glyph dot.
+DOTS_Y = DOCK_Y - 20
+
+
+def page_dot(b, f, t, x, y, kind, cur):
+    """One dot. Grid: 6 dp dot, current = 16 dp pill. Feed: feed glyph. Recordings: waveform.
+    Current special page: glyph in `text` with a 2 dp underline; others in `dim`."""
+    col = t["text"] if cur else t["dim"]
+    if kind == "grid":
+        w = 16 if cur else 6
+        b.rect(f, x, y - 3, w, 6, col, 3)
+        return w
+    if kind == "feed":     # feed glyph: dot + two arcs
+        b.ell(f, x + 2, y + 3, 1.6, col)
+        b.path(f, [(x, y - 1), (x + 2.6, y - 0.6), (x + 4.4, y + 1.2), (x + 4.8, y + 4)], col, 1.4)
+        b.path(f, [(x, y - 4), (x + 4.2, y - 3.4), (x + 7.2, y - 0.4), (x + 8, y + 4)], col, 1.4)
+    else:                  # recordings: three waveform bars
+        for i, hh in enumerate((4, 9, 6)): b.rect(f, x + i * 3, y - hh / 2, 2, hh, col, 1)
+    if cur: b.rect(f, x - 1, y + 7, 10, 2, col, 1)
+    return 8
+
+
+def page_dots(b, f, t, kinds, cur, y=None, backdrop=False):
+    y = DOTS_Y if y is None else y
+    gap = 10
+    widths = [16 if (k == "grid" and i == cur) else (6 if k == "grid" else 8) for i, k in enumerate(kinds)]
+    total = sum(widths) + gap * (len(kinds) - 1)
+    x = W / 2 - total / 2
+    if backdrop: b.rect(f, x - 12, y - 12, total + 24, 26, t["surface"], 13, opacity=0.92)
+    for i, k in enumerate(kinds):
+        page_dot(b, f, t, x, y, k, i == cur); x += widths[i] + gap
+
+
+PAGESET = ["feed", "grid", "grid", "rec"]      # the example Work workspace: Feed | Grid ⌂ | Grid | Recordings
+
+
+def pages_home(b, name, x, y):
+    t, f = base_home(b, name, x, y, "home · page dots")
+    ws_chips(b, f, t, 200, 0)
+    page_dots(b, f, t, PAGESET, 1)
+    pill(b, f, t, SEARCH_Y4); dock2(b, f, t, DOCK5); gbar(b, f, t)
+    note(b, f, t, 16, 380, W - 32, "Dots above the dock: one per page of this workspace. Feed and Recordings pages show a glyph dot; the current page is a pill (grid) or an underline (special).", 3)
+    theme_tag(b, f, t, f"{name} · pages · home")
+
+
+def pages_feed(b, name, x, y):
+    t = THEMES[name] if name in THEMES else OMARCHY[name]
+    f = b.frame(f"Feed page · {name}", x, y, W, H, t["bg"], clip=True)
+    feed_page(b, f, t)
+    page_dots(b, f, t, PAGESET, 0, y=H - 40, backdrop=True)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · pages · Feed in slot 1")
+
+
+def pages_recordings(b, name, x, y):
+    t = THEMES[name] if name in THEMES else OMARCHY[name]
+    f = b.frame(f"Recordings page · {name}", x, y, W, H, t["bg"], clip=True)
+    # Hosted as a page: page title (H1, like the Feed), no back chevron; ⋮ menu stays.
+    stext(b, f, t, "Recordings", 24, 48, DISP, 34)
+    tt(b, f, "143 recordings · 412 MB", 26, 98, W - 100, BODY, 11, t["dim"])
+    b.ell(f, W - 34, 70, 16, t["surface"], stroke=t["text"], sw=1.5)
+    for k_ in range(3): b.ell(f, W - 34, 63 + k_ * 7, 1.6, t["text"])
+    rec_list(b, f, t, 124)
+    page_dots(b, f, t, PAGESET, 3, y=H - 40, backdrop=True)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · pages · Recordings in slot 4")
+
+
+def mini_page(b, f, t, x, y, w, h, kind, home=False, removable=True, lifted=False, dim=False):
+    """A page card in the edit strip: a zoomed-out page (≈ 0.4) with its controls."""
+    lift = -6 if lifted else 0
+    sh = 8 if lifted else 4
+    b.rect(f, x + lift, y + lift, w, h, t["bg"], 16, stroke=t["text"], sw=2, shadow=(t["accent"], sh, sh), opacity=0.45 if dim else None)
+    px_, py_ = x + lift, y + lift
+    if kind == "grid":
+        for i in range(8 if home else 4):
+            cx = px_ + 14 + (i % 4) * ((w - 28) / 3); cy = py_ + h - 56 + (i // 4) * 22
+            b.ell(f, cx, cy, 7, t["accent2"] if i % 2 else t["accent"])
+        if home: b.text(f, "Tang", px_ + 10, py_ + 18, DISP, 18, t["text"])
+    elif kind == "feed":
+        b.text(f, "Feed", px_ + 10, py_ + 12, DISP, 16, t["text"])
+        b.rect(f, px_ + 8, py_ + 40, w - 16, 48, t["accent"], 8)
+        for i in range(4): b.rect(f, px_ + 8, py_ + 96 + i * 20, (w - 16) * (0.9 - 0.15 * (i % 2)), 12, t["muted"], 6)
+    else:
+        b.text(f, "Recordings", px_ + 10, py_ + 14, DISP, 11, t["text"])
+        for i in range(5):
+            b.ell(f, px_ + 18, py_ + 48 + i * 28, 7, t["accent"]); b.rect(f, px_ + 30, py_ + 43 + i * 28, w - 42, 10, t["muted"], 5)
+    # controls: remove (top-right), home mark (bottom-centre)
+    if removable:
+        b.ell(f, px_ + w - 6, py_ + 6, 13, t["surface"], stroke=t["text"], sw=1.5)
+        b.path(f, [(px_ + w - 11, py_ + 1), (px_ + w - 1, py_ + 11)], t["text"], 2); b.path(f, [(px_ + w - 1, py_ + 1), (px_ + w - 11, py_ + 11)], t["text"], 2)
+    hx, hy = px_ + w / 2, py_ + h + 22
+    b.ell(f, hx, hy, 16, t["text"] if home else t["surface"], stroke=t["text"], sw=1.5)
+    c_ = t["bg"] if home else t["text"]
+    b.path(f, [(hx - 7, hy), (hx, hy - 7), (hx + 7, hy)], c_, 2); b.rect(f, hx - 5, hy, 10, 7, "none", 1, stroke=c_, sw=1.8)
+
+
+def pages_edit(b, name, x, y, drag=False, picker=False):
+    t = THEMES[name] if name in THEMES else OMARCHY[name]
+    f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.82)
+    ws_chips(b, f, t, 64, 0)                       # switch workspace while editing
+    b.text(f, "Pages", 24, 112, SUBF, 24, t["text"])
+    tt(b, f, "Work · 4 pages · home is page 2", 24, 146, W - 48, BODY, 12, t["dim"])
+    # Overview grid: 3 columns × 2 rows, so a workspace's pages and the + card all fit.
+    cols_, gap = 3, 16
+    cw = (W - 48 - gap * (cols_ - 1)) / cols_; ch = 196
+    kinds = [("feed", False), ("grid", True), ("grid", False), ("rec", False)]
+    if drag: kinds = [kinds[0], kinds[2], kinds[1], kinds[3]]   # page 3 dragged in front of page 2
+    def slot(i): return 24 + (i % cols_) * (cw + gap), 176 + (i // cols_) * (ch + 56)
+    for i, (kd, home) in enumerate(kinds):
+        cx, cy = slot(i)
+        if drag and i == 1: b.rect(f, cx - 4, cy - 4, cw + 8, ch + 8, "none", 18, stroke=t["accent"], sw=2)   # drop slot
+        mini_page(b, f, t, cx, cy, cw, ch, kd, home=home, removable=not (kd == "grid" and home), lifted=(drag and i == 1), dim=picker)
+    ax, ay = slot(len(kinds))
+    b.rect(f, ax, ay, cw, ch, "none", 16, stroke=t["dim"], sw=2)
+    b.text(f, "+", ax, ay + ch / 2 - 26, SUBF, 40, t["dim"], w=cw, align="center")
+    b.text(f, "Add page", ax, ay + ch / 2 + 22, BODY, 11, t["dim"], w=cw, align="center")
+    b.text(f, "Drag a page to reorder · ✕ removes it (its apps go to the drawer) · ⌂ makes it this workspace's home page", 24, 176 + 2 * (196 + 56) - 8, BODY, 11, t["dim"], w=W - 48)
+    b.rect(f, W / 2 - 56, H - 84, 112, 40, t["text"], 20, shadow=(t["accent"], 3, 3)); b.text(f, "Done", W / 2 - 56, H - 74, SUBF, 16, t["bg"], w=112, align="center")
+    if picker:
+        sy = H - 380
+        b.rect(f, 0, sy, W, 380 + 30, t["surface"], 28, stroke=t["text"], sw=2)
+        b.rect(f, W / 2 - 18, sy + 8, 36, 4, t["dim"], 2)
+        b.text(f, "Add a page", 24, sy + 28, SUBF, 24, t["text"])
+        rows = [("grid", "Icon grid", "An empty grid; drop apps, folders and widgets on it.", True),
+                ("feed", "Feed", "Your RSS and Atom feeds, Discover-style.", True),
+                ("rec", "Recordings", "Unavailable: no call recordings found yet. Turn on call recording in Phone → Settings.", False)]
+        for i, (kd, ttl, sub, ok) in enumerate(rows):
+            ry = sy + 76 + i * 92
+            b.rect(f, 16, ry, W - 32, 80, t["bg"], 16, stroke=t["text"] if ok else t["dim"], sw=1.5, opacity=None if ok else 0.55)
+            mini_page(b, f, t, 28, ry + 10, 36, 60, kd, removable=False, dim=not ok) if False else None
+            page_dot(b, f, t, 40, ry + 40, kd if kd != "grid" else "grid", True)
+            b.text(f, ttl, 76, ry + 14, SUBF, 18, t["text"] if ok else t["dim"])
+            tt(b, f, sub, 76, ry + 40, W - 32 - 76 - 12, BODY, 11, t["dim"])
+    theme_tag(b, f, t, f"{name} · pages · edit" + (" · drag" if drag else "") + (" · add" if picker else ""))
+    return f
+
+
+def pages_remove_confirm(b, name, x, y):
+    """✕ on a page that holds pins → confirm first (empty grid pages and Feed / Recordings
+    pages go at once). Bottom sheet in the Context menu card style; the page being
+    removed stays highlighted above the scrim. Destructive button = Theme::danger
+    (design accent2) with a bg label; Cancel = muted."""
+    t = THEMES[name] if name in THEMES else OMARCHY[name]
+    f = pages_edit(b, name, x, y)
+    # page 3 (a grid page with apps) is the one being removed: keep it bright, ringed
+    cols_, gap = 3, 16
+    cw = (W - 48 - gap * (cols_ - 1)) / cols_; ch = 196
+    cx, cy = 24 + 2 * (cw + gap), 176
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55)                                    # scrim (tap = Cancel)
+    mini_page(b, f, t, cx, cy, cw, ch, "grid", home=False, removable=False)
+    b.rect(f, cx - 4, cy - 4, cw + 8, ch + 8, "none", 18, stroke="#C10007", sw=2)
+    sh_h = 272; sy = H - sh_h
+    b.rect(f, 0, sy, W, sh_h + 32, t["surface"], 24, stroke=t["text"], sw=2, shadow=(t["accent"], 4, 4))
+    b.rect(f, W / 2 - 16, sy + 8, 32, 4, t["dim"], 2)                              # grab handle
+    b.text(f, "Remove this page?", 24, sy + 32, SUBF, 24, t["text"])
+    b.text(f, "6 apps and 1 folder move to the drawer. The clock widget on it is removed.", 24, sy + 72, BODY, 12, t["text"], w=W - 48)
+    b.text(f, "Work · page 3 of 4", 24, sy + 120, BODY, 10, t["dim"])
+    bw = (W - 48 - 16) / 2
+    b.rect(f, 24, sy + 160, bw, 48, t["muted"], 24)
+    b.text(f, "Cancel", 24, sy + 173, SUBF, 16, t["text"], w=bw, align="center")
+    # Theme::danger: the palette red, darkened until its bg label reaches WCAG AA (4.5:1);
+    # in Chevron that lands on red-700. (The raw accent2 orange would be ~2:1.)
+    danger = "#C10007"
+    b.rect(f, 24 + bw + 16, sy + 160, bw, 48, danger, 24, shadow=(t["text"], 2, 2))
+    b.text(f, "Remove", 24 + bw + 16, sy + 173, SUBF, 16, t["bg"], w=bw, align="center")
+    theme_tag(b, f, t, f"{name} · pages · remove (confirm)")
+
+
+def pages_spec(b, x, y):
+    t = THEMES["Chevron"]
+    f = b.frame("Home pages · spec", x, y, W, H, "#FBF6EE", clip=True)
+    lines = [
+        ("PAGE SETS", "Each workspace is an ordered set of pages, swiped sideways like Pixel. Workspaces never swipe: they switch through the workspace bar. A new workspace starts as Feed | Grid and lands on the grid; migrated layouts keep one grid page."),
+        ("KINDS", "Icon grid (any number, own cells and widgets). Feed and Recordings: special pre-made pages, any slot, any number of times, any workspace. Unavailable ones (Recordings before any are found, Feed before Phase 7) are skipped, not removed."),
+        ("DOTS", "Above the dock, one per page. Grid: 6 dp dot, current = 16 dp pill. Feed / Recordings: glyph dot, current = 2 dp underline. On special pages the dots float at the bottom on a surface capsule (no dock or pill there)."),
+        ("SPECIAL PAGES", "Full height to the dots; no dock or pill. Recordings hosted as a page has an H1 title, no back chevron; its ⋮ menu and select bar stay. Opened from search it is still full screen with a chevron."),
+        ("EDIT", "Home edit mode only (long-press empty home → Edit pages). Workspace bar on top switches workspace. Cards: drag to reorder (lifts 6 dp, accent drop slot), ✕ removes (apps go to the drawer; the home grid page can't be removed), ⌂ sets the home page. Trailing + opens Add a page."),
+        ("REMOVE", "✕ on a page with pins (apps, folders, shortcuts, placed widgets) asks first: bottom sheet 'Remove this page?', what moves to the drawer and what is removed, Cancel (muted) / Remove (Theme::danger: palette red stepped darker until its bg label passes AA 4.5:1; red-700 in Chevron), 48 dp buttons; the page stays ringed above a 55 % scrim (tap = Cancel). Empty grid pages and Feed / Recordings pages are removed at once. Same sheet for deleting a workspace."),
+        ("HOME", "HOME goes to the default workspace's home page (⌂)."),
+    ]
+    yy = 32
+    for head, body in lines:
+        b.text(f, head, 24, yy, BODY, 10, t["dim"]); yy += 18
+        b.text(f, body, 24, yy, BODY, 12, t["text"], w=W - 48); yy += 16 * (len(body) // 48 + 1) + 22
+    return f
+
+
 def ws_grid(b, f, t, apps, dx=0, opacity=None):
     for i, a in enumerate(apps):
         cx = 12 + CELL_W * (i % 4 + 0.5) + dx; tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
         fill = app_fill(t, a)
-        b.rect(f, cx - ICON / 2, tp, ICON, ICON, fill, ICON * 0.3, shadow=(t["text"], 2, 2), opacity=opacity)
+        b.rect(f, cx - ICON / 2, tp, ICON, ICON, fill, ICON * ICON_CORNER, shadow=(t["text"], 2, 2), opacity=opacity)
         b.text(f, a[0], cx - ICON / 2, tp + ICON * 0.2, SUBF, ICON * 0.46, t["text"] if fill == t["muted"] else t["bg"], w=ICON, align="center")
         label_chip(b, f, t, cx, tp + ICON + 6, a, opacity=opacity)
 
@@ -1729,7 +2214,7 @@ def p5_workspace_swipe(b, name, x, y):
     def pg(apps, dx, op):
         for i, a in enumerate(apps):
             cx = 12 + CELL_W * (i % 4 + 0.5) + dx; tp = (DOCK_Y - 310) - 14 - 2 * CELL_H + (i // 4) * CELL_H
-            b.rect(clip, cx - ICON / 2, tp, ICON, ICON, app_fill(t, a), ICON * 0.3, shadow=(t["text"], 2, 2), opacity=op)
+            b.rect(clip, cx - ICON / 2, tp, ICON, ICON, app_fill(t, a), ICON * ICON_CORNER, shadow=(t["text"], 2, 2), opacity=op)
             b.text(clip, a[0], cx - ICON / 2, tp + ICON * 0.2, SUBF, ICON * 0.46, t["bg"] if app_fill(t, a) != t["muted"] else t["text"], w=ICON, align="center")
     pg(WS_APPS["Home"], -170, 0.6); pg(WS_APPS["Play"], W - 170, 1)
     b.ell(f, 282, 214, 20, t["text"], opacity=0.25)
@@ -1965,7 +2450,7 @@ def bundle_thumb(b, par, x, y, w, h, bun):
 
 
 def tinted_icon(b, f, th, cx, top, size, name):
-    b.rect(f, cx - size / 2, top, size, size, th["surface"], size * 0.3, stroke=th["accent"], sw=1.5)
+    b.rect(f, cx - size / 2, top, size, size, th["surface"], size * ICON_CORNER, stroke=th["accent"], sw=1.5)
     b.text(f, name[0], cx - size / 2, top + size * 0.2, SUBF, size * 0.46, th["accent"], w=size, align="center")
 
 
@@ -1975,7 +2460,7 @@ def bundle_home(b, f, th, apps, icon_style="letter", dx=0):
         if icon_style == "tinted": tinted_icon(b, f, th, cx, tp, ICON, a)
         else:
             fill = app_fill(th, a)
-            b.rect(f, cx - ICON / 2, tp, ICON, ICON, fill, ICON * 0.3, shadow=(th["text"], 2, 2))
+            b.rect(f, cx - ICON / 2, tp, ICON, ICON, fill, ICON * ICON_CORNER, shadow=(th["text"], 2, 2))
             b.text(f, a[0], cx - ICON / 2, tp + ICON * 0.2, SUBF, ICON * 0.46, th["text"] if fill == th["muted"] else th["bg"], w=ICON, align="center")
         label_chip(b, f, th, cx, tp + ICON + 6, a)
 
@@ -2035,7 +2520,7 @@ def tb_swipe(b, x, y):
     for i, a in enumerate(WS_APPS["Home"][:8]):
         cx = 12 + CELL_W * (i % 4 + 0.5) - (W - split); tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
         if cx + ICON / 2 < split:
-            b.rect(f, cx - ICON / 2, tp, ICON, ICON, app_fill(tA, a), ICON * 0.3, shadow=(tA["text"], 2, 2))
+            b.rect(f, cx - ICON / 2, tp, ICON, ICON, app_fill(tA, a), ICON * ICON_CORNER, shadow=(tA["text"], 2, 2))
             b.text(f, a[0], cx - ICON / 2, tp + ICON * 0.2, SUBF, ICON * 0.46, tA["text"] if app_fill(tA, a) == tA["muted"] else tA["bg"], w=ICON, align="center")
     for i, a in enumerate(WS_APPS["Work"][:8]):
         cx = 12 + CELL_W * (i % 4 + 0.5) + split; tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
@@ -2250,6 +2735,38 @@ def p6_weather_optin(b, x, y):
     b.rect(f, 36, 610, (W - 84) / 2, 40, t["muted"], 20); b.text(f, "Not now", 36, 621, SUBF, 14, t["text"], w=(W - 84) / 2, align="center")
     b.rect(f, 48 + (W - 84) / 2, 610, (W - 84) / 2, 40, t["accent"], 20); b.text(f, "Turn on", 48 + (W - 84) / 2, 621, SUBF, 14, t["bg"], w=(W - 84) / 2, align="center")
     gbar(b, f, t); theme_tag(b, f, t, "Topo · weather opt-in")
+
+
+def p6_weather_sheet(b, x, y):
+    """Tap the glance weather → this sheet (Context menu card style, bottom sheet).
+    Sizes on the size rule; text on the ramp (H1 / H4 / P / Details)."""
+    t, f = p6_home(b, "Chevron", x, y, tag="weather sheet", weather=True)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55)                                  # scrim, tap closes
+    sy = H - 456
+    b.rect(f, 0, sy, W, 456 + 32, t["surface"], 24, stroke=t["text"], sw=2, shadow=(t["accent"], 4, 4))
+    b.rect(f, W / 2 - 16, sy + 8, 32, 4, t["dim"], 2)                             # grab handle
+    # now: icon + temperature (H1) + condition (H4)
+    g_cloud(b, f, 24, sy + 36, t["accent"], k=1.6)
+    b.text(f, "14°", 72, sy + 28, DISP, 34, t["text"])
+    b.text(f, "Partly cloudy", 160, sy + 40, SUBF, 16, t["text"])
+    b.text(f, "Feels 12° · High 16° · Low 8°", 24, sy + 88, BODY, 12, t["dim"])
+    # hourly strip: 6 × 48 dp cells (time, glyph, temp)
+    hy = sy + 120; cw = (W - 48) / 6
+    b.rect(f, 16, hy - 8, W - 32, 112, t["bg"], 16)
+    for i, (hr, tp) in enumerate((("Now", "14°"), ("15", "15°"), ("16", "16°"), ("17", "15°"), ("18", "13°"), ("19", "11°"))):
+        cx = 24 + i * cw
+        if i == 0: b.rect(f, cx + 2, hy - 2, cw - 4, 100, t["muted"], 12)
+        b.text(f, hr, cx, hy + 6, BODY, 10, t["dim"], w=cw, align="center")
+        g_cloud(b, f, cx + cw / 2 - 12, hy + 30, t["text"], k=0.9)
+        b.text(f, tp, cx, hy + 66, SUBF, 16, t["text"], w=cw, align="center")
+    # rows: open the weather app; settings
+    ry = hy + 128
+    for lab, sub in (("Open weather app", "Breezy Weather"), ("Weather settings", "Berlin · Open-Meteo · every 2 h")):
+        b.text(f, lab, 24, ry, SUBF, 16, t["text"]); b.text(f, sub, 24, ry + 22, BODY, 10, t["dim"])
+        b.path(f, [(W - 36, ry + 4), (W - 28, ry + 12), (W - 36, ry + 20)], t["text"], 2)
+        ry += 56
+    b.text(f, "Updated 12 min ago · Open-Meteo", 24, ry + 4, BODY, 10, t["dim"])
+    gbar(b, f, t); theme_tag(b, f, t, "Chevron · weather details sheet")
 
 
 def p6_icon_style(b, x, y, style, name="Topo"):
@@ -3170,6 +3687,41 @@ if __name__ == "__main__":
                    (">theme Topo (wallpaper)", "auto", [THEMES["Topo"][k] for k in ("bg", "accent", "accent2", "text")])], ">theme drill-in")
         p5_live_recolor(b, X0 + 6 * GAP, Y)
         p5_spec(b, X0 + 7 * GAP, Y)
+    elif sec == "resultsmotion":
+        Y = 2600
+        label(b, "Results motion — rise, pop in, re-rank, settle & sink", X0, Y - 60)
+        rm_rise(b, "Chevron", X0, Y)
+        rm_popin(b, "Chevron", X0 + GAP, Y)
+        rm_rerank(b, "Chevron", X0 + 2 * GAP, Y)
+        rm_settle(b, "Chevron", X0 + 3 * GAP, Y)
+    elif sec == "roundbuttonmotion":
+        Y = 4400
+        label(b, "Round button motion — sticker, ripple, glyph moments (spec O)", X0, Y - 60)
+        rb_ripple(b, "Chevron", X0, Y)
+        rb_glyphs(b, "Chevron", X0 + GAP, Y)
+        rb_ripple(b, "Topo", X0 + 2 * GAP, Y)
+    elif sec == "tangwidgets":
+        Y = 16400
+        label(b, "Tang widgets — wordmark, workspaces, At a Glance (picker, default, narrow, tall)", X0, Y - 60)
+        tw_picker(b, "Chevron", X0, Y)
+        tw_home(b, "Chevron", X0 + GAP, Y, [("wordmark", 0, 0, 4, 1, False), ("workspaces", 0, 1, 4, 1, False), ("glance", 0, 2, 4, 1, False)], "defaults (4×1 each)",
+                "Today's home, rebuilt from three ordinary widgets: each can move, resize or go.")
+        tw_home(b, "Chevron", X0 + 2 * GAP, Y, [("wordmark", 0, 0, 2, 1, False), ("glance", 2, 0, 2, 1, True), ("workspaces", 0, 1, 2, 1, False)], "minimum 2×1",
+                "At 2×1 the wordmark shrinks to fit, the glance drops weather and shortens the date, the chips scroll (edge fade). Selected widget shows resize handles.")
+        tw_home(b, "Topo", X0 + 3 * GAP, Y, [("wordmark", 0, 0, 4, 2, False), ("glance", 0, 2, 4, 2, True)], "tall 4×2",
+                "Wordmark scales with height. Glance at 4×2 adds the next event or alarm. Workspaces stays 1 row tall (horizontal resize only).")
+        tw_spec(b, X0 + 4 * GAP, Y)
+    elif sec == "pages":
+        Y = 7200
+        label(b, "Home pages — each workspace is a page set (user decision, Phase 5)", X0, Y - 60)
+        pages_home(b, "Chevron", X0, Y)
+        pages_feed(b, "Topo", X0 + GAP, Y)
+        pages_recordings(b, "Chevron", X0 + 2 * GAP, Y)
+        pages_edit(b, "Chevron", X0 + 3 * GAP, Y)
+        pages_edit(b, "Chevron", X0 + 4 * GAP, Y, drag=True)
+        pages_edit(b, "Chevron", X0 + 5 * GAP, Y, picker=True)
+        pages_remove_confirm(b, "Chevron", X0 + 6 * GAP, Y)
+        pages_spec(b, X0 + 7 * GAP, Y)
     elif sec == "bundles":
         Y = 10260
         label(b, "Theme bundles: colours + wallpaper + icons, per workspace", X0, Y - 60)
@@ -3193,6 +3745,7 @@ if __name__ == "__main__":
         p6_longpress(b, X0 + 7 * GAP, Y)
         p6_edit_menu(b, X0 + 8 * GAP, Y)
         p6_weather_optin(b, X0 + 9 * GAP, Y)
+        p6_weather_sheet(b, X0 + 15 * GAP, Y)
         p6_icon_style(b, X0 + 10 * GAP, Y, "original", "Tokyo Night")
         p6_icon_style(b, X0 + 11 * GAP, Y, "tinted", "Tokyo Night")
         p6_icon_style(b, X0 + 12 * GAP, Y, "pack", "Tokyo Night")
