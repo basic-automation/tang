@@ -1957,6 +1957,7 @@ impl LauncherView {
     /// Home settings (Phase 8 merges this into one searchable screen).
     fn settings_view(&self, vw: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
+        let rec_available = self.recordings_page_available();
         let fit = lay::fit_columns(vw);
         let cols = lay::clamp_columns(self.layout.columns, vw);
         let dock = self.layout.dock.clone();
@@ -2045,13 +2046,16 @@ impl LauncherView {
                 v.shape_picker = true;
                 cx.notify();
             })))
-            .child(header("GRAPHENEOS"))
-            .child(row("set-recordings", "Call recordings".into(), "›".into()).on_click(cx.listener(|v, _, _w, cx| {
-                v.settings_open = false;
-                v.rec_open(cx);
-                v.rec_from_settings();
-                cx.notify();
-            })))
+            // Recordings: GrapheneOS, or a vendor recorder once something was found
+            // (elsewhere the search entry is where access gets set up).
+            .when(rec_available, |d| {
+                d.child(header(if self.rec_is_grapheneos() { "GRAPHENEOS" } else { "RECORDINGS" })).child(row("set-recordings", "Call recordings".into(), "›".into()).on_click(cx.listener(|v, _, _w, cx| {
+                    v.settings_open = false;
+                    v.rec_open(cx);
+                    v.rec_from_settings();
+                    cx.notify();
+                })))
+            })
             .child(header("DEFAULT HOME"))
             .child(
                 row("set-default", "Set Tang as default home".into(), if default_home { "✓ Default".into() } else { "Set…".into() })
@@ -4328,6 +4332,9 @@ impl Render for LauncherView {
                 }
                 _ => {}
             }
+        }
+        if self.settings_open {
+            self.recordings_prepare(cx);
         }
         let rec_overlay = self.rec.open.then(|| self.rec_view(top, bottom, cx));
         let mut menu_els: Vec<AnyElement> = Vec::new();

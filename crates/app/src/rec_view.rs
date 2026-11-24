@@ -98,6 +98,19 @@ pub(super) struct Rec {
     reveal: Rc<Cell<(bool, Option<f32>)>>,
     /// Main search has probed access once.
     probed: bool,
+    /// Cached `br::is_grapheneos()` (package lookups; asked once).
+    grapheneos: Cell<Option<bool>>,
+    /// Rendered as pager page content (Phase 5) rather than the overlay.
+    hosted: bool,
+}
+
+/// Where recordings come from, for the empty / access copy.
+fn source_text(grapheneos: bool) -> String {
+    if grapheneos {
+        format!("The Phone app saves recordings to {}.", rc::FOLDER)
+    } else {
+        "Tang reads call recordings saved by Samsung, OnePlus / Oppo / Realme and Xiaomi phone apps (Recordings/Call, Recordings/Call Recordings, MIUI/sound_recorder/call_rec), or a folder you pick. Google Phone keeps its recordings private to itself: they can't be shown here.".to_string()
+    }
 }
 
 /// Local wall-clock epoch seconds (recording times are local, see core).
@@ -174,6 +187,94 @@ fn caps(s: &str, t: &Theme) -> gpui::Div {
 }
 
 impl LauncherView {
+    // ---------- page API (Phase 5 pager) ----------
+
+    /// GrapheneOS (cached after the first ask).
+    pub(super) fn rec_is_grapheneos(&self) -> bool {
+        if let Some(g) = self.rec.grapheneos.get() {
+            return g;
+        }
+        let g = br::is_grapheneos();
+        self.rec.grapheneos.set(Some(g));
+        g
+    }
+
+    /// Whether the recordings page should exist (pager page, Settings row):
+    /// always on GrapheneOS, elsewhere once a granted source lists something.
+    /// Call [`Self::recordings_prepare`] first so non-GrapheneOS phones have
+    /// probed access and loaded once.
+    pub(super) fn recordings_page_available(&self) -> bool {
+        rc::page_available(self.rec_is_grapheneos(), self.rec.access.any(), if self.rec.loaded { self.rec.recs.len() } else { 0 })
+    }
+
+    /// Probe access and list once (off-thread); cheap after the first call.
+    pub(super) fn recordings_prepare(&mut self, cx: &mut Context<Self>) {
+        if !self.rec.probed && !self.rec.loaded && !self.rec.loading {
+            self.rec.probed = true;
+            self.rec.access = br::access();
+            self.rec_reload(cx);
+        }
+    }
+
+    /// Full-screen overlay (search entry, Settings).
+    #[allow(dead_code)] // Phase 5 pager API
+    pub(super) fn open_recordings(&mut self, cx: &mut Context<Self>) {
+        self.rec_open(cx);
+    }
+
+    #[allow(dead_code)] // Phase 5 pager API
+    pub(super) fn close_recordings(&mut self) {
+        self.rec_close();
+    }
+
+    /// The recordings screen as pager page content: same pages as the
+    /// overlay, minus the overlay chrome (no absolute / occluding layer, no
+    /// back chevron on the list). Fills its parent; `top` / `bottom` are the
+    /// insets the page should keep clear (status bar, keyboard / nav bar).
+    #[allow(dead_code)] // Phase 5 pager API
+    pub(super) fn recordings_page(&mut self, top: f32, bottom: f32, _window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
+        if !self.rec.hosted {
+            self.rec.hosted = true;
+            self.rec.from_settings = false;
+            if self.rec.phone_settings.is_none() {
+                self.rec.phone_settings = Some(br::has_phone_settings());
+            }
+            self.rec.access = br::access();
+            self.rec.page = if self.rec.access.any() { Page::List } else { Page::Access };
+            self.rec_reload(cx);
+        }
+        let t = self.themes.active().clone();
+        div()
+            .id("recordings-page")
+            .size_full()
+            .relative()
+            .pt(px(top))
+            .flex()
+            .flex_col()
+            .text_color(c(t.text()))
+            .child(self.rec_body(&t, bottom, cx))
+            .children(self.rec.menu.then(|| self.rec_menu_view(&t, top, cx)))
+            .into_any_element()
+    }
+
+    /// The pager moved away from the page: stop playback, drop transient
+    /// state (selection, menu, note editing).
+    #[allow(dead_code)] // Phase 5 pager API
+    pub(super) fn recordings_page_leave(&mut self) {
+        if !self.rec.hosted {
+            return;
+        }
+        let open = self.rec.open;
+        self.rec_close();
+        self.rec.open = open;
+        self.rec.hosted = false;
+    }
+
+    /// Overlay open or hosted as a page: input / taps belong to the screen.
+    fn rec_active(&self) -> bool {
+        self.rec.open || self.rec.hosted
+    }
+
     // ---------- state ----------
 
     pub(super) fn rec_open(&mut self, cx: &mut Context<Self>) {
@@ -221,7 +322,7 @@ impl LauncherView {
     /// Back inside the screen: note → menu → selection → sub-page → close.
     /// Returns false when the screen is not open.
     pub(super) fn rec_back(&mut self) -> bool {
-        if !self.rec.open {
+        if !self.rec_active() {
             return false;
         }
         if self.rec.focus != Focus::None {
@@ -232,6 +333,9 @@ impl LauncherView {
         } else if self.rec.select.take().is_some() {
         } else if self.rec.page != Page::List && self.rec.access.any() {
             self.rec.page = Page::List;
+        } else if self.rec.hosted && !self.rec.open {
+            // A page has nothing to close: the pager owns Back from here.
+            return false;
         } else {
             self.rec_close();
             if std::mem::take(&mut self.rec.from_settings) {
@@ -292,12 +396,12 @@ impl LauncherView {
                 let had = self.rec.access.any();
                 self.rec.probed = false;
                 self.rec.access = br::access();
-                if self.rec.open && self.rec.page == Page::Access && !had && self.rec.access.any() {
+                if self.rec_active() && self.rec.page == Page::Access && !had && self.rec.access.any() {
                     self.rec.page = Page::List;
                 }
                 // Outside MediaStore changes also land here (debounced in
                 // Java): relist only when someone looks at the list.
-                if self.rec.open || self.rec.loaded {
+                if self.rec_active() || self.rec.loaded {
                     self.rec_reload(cx);
                 }
             }
@@ -456,7 +560,7 @@ impl LauncherView {
 
     /// Keyboard text for the screen's search field or note. True if consumed.
     pub(super) fn rec_input(&mut self, s: &str, cx: &mut Context<Self>) -> bool {
-        if !self.rec.open {
+        if !self.rec_active() {
             return false;
         }
         match self.rec.focus.clone() {
@@ -585,11 +689,7 @@ impl LauncherView {
 
     pub(super) fn rec_view(&mut self, top: f32, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
-        let body = match self.rec.page {
-            Page::Access => self.rec_access_view(&t, bottom, cx),
-            Page::Storage => self.rec_storage_view(&t, bottom, cx),
-            Page::List => self.rec_list_view(&t, bottom, cx),
-        };
+        let body = self.rec_body(&t, bottom, cx);
         div()
             .id("recordings")
             .absolute()
@@ -605,7 +705,16 @@ impl LauncherView {
             .into_any_element()
     }
 
-    /// Back chevron, title (H2), dim subline, round ⋮.
+    fn rec_body(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
+        match self.rec.page {
+            Page::Access => self.rec_access_view(t, bottom, cx),
+            Page::Storage => self.rec_storage_view(t, bottom, cx),
+            Page::List => self.rec_list_view(t, bottom, cx),
+        }
+    }
+
+    /// Back chevron, title (H2), dim subline, round ⋮. Hosted as a pager
+    /// page, the list has no chevron (nothing to go back to).
     fn rec_header(&self, t: &Theme, title: &str, sub: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         div()
             .id("rec-header")
@@ -615,7 +724,8 @@ impl LauncherView {
             .flex()
             .items_start()
             .flex_none()
-            .child(
+            .when(self.rec.hosted && !self.rec.open && self.rec.page == Page::List, |d| d.pl(px(20.0)))
+            .children((!(self.rec.hosted && !self.rec.open && self.rec.page == Page::List)).then(|| {
                 div()
                     .id("rec-back")
                     .size(px(48.0))
@@ -627,8 +737,8 @@ impl LauncherView {
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.rec_back();
                         cx.notify();
-                    })),
-            )
+                    }))
+            }))
             .child(
                 div()
                     .flex_1()
@@ -876,7 +986,7 @@ impl LauncherView {
         } else if !self.rec.loaded {
             Some(("Loading recordings…".to_string(), false))
         } else if self.rec.recs.is_empty() {
-            Some((format!("No call recordings yet. The Phone app saves them to {}.", rc::FOLDER), false))
+            Some((format!("No call recordings yet. {}", source_text(self.rec_is_grapheneos())), false))
         } else if sel.is_empty() {
             Some(("Nothing matches.".to_string(), false))
         } else {
@@ -1019,7 +1129,7 @@ impl LauncherView {
                     }
                     if let Some(entity) = entity.upgrade() {
                         let took = entity.update(cx, |v, cx| {
-                            if v.rec.open && v.rec.page == Page::List && !v.rec.menu {
+                            if v.rec_active() && v.rec.page == Page::List && !v.rec.menu {
                                 v.rec_long_press(&uri);
                                 cx.notify();
                                 return true;
@@ -1369,7 +1479,7 @@ impl LauncherView {
                             .pb(px(24.0))
                             .text_size(tang_ui::rem(P))
                             .text_color(c(t.text_dim()))
-                            .child(format!("The Phone app saves recordings to {}. Tang can show, play and tidy them up.", rc::FOLDER)),
+                            .child(format!("{} Tang can show, play and tidy them up.", source_text(self.rec_is_grapheneos()))),
                     )
                     .child(
                         option(

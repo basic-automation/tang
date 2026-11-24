@@ -49,6 +49,9 @@ pub enum Format {
     M4a,
     Wav,
     Amr,
+    /// Vendor recorders only (Xiaomi, some OnePlus / Oppo builds).
+    Mp3,
+    Aac,
 }
 
 impl Format {
@@ -57,6 +60,8 @@ impl Format {
             "m4a" => Some(Self::M4a),
             "wav" => Some(Self::Wav),
             "amr" => Some(Self::Amr),
+            "mp3" => Some(Self::Mp3),
+            "aac" => Some(Self::Aac),
             _ => None,
         }
     }
@@ -76,7 +81,7 @@ pub struct Parsed {
 pub fn parse_name(name: &str) -> Option<Parsed> {
     let rest = name.strip_prefix("CallRecord_")?;
     let (stem, ext) = rest.rsplit_once('.')?;
-    let format = Format::from_ext(ext)?;
+    let format = Format::from_ext(ext).filter(|f| matches!(f, Format::M4a | Format::Amr | Format::Wav))?;
     let (stamp, number) = match stem.split_once('_') {
         Some((s, n)) => (s, n),
         None => (stem, ""),
@@ -92,6 +97,141 @@ pub fn parse_name(name: &str) -> Option<Parsed> {
         return None;
     }
     Some(Parsed { time: days_from_civil(y, mo, d) * DAY + h * 3600 + mi * 60 + s, number: number.to_string(), format })
+}
+
+/// Where call recorders write, by vendor. The bridge lists audio files in
+/// these MediaStore relative paths (plus a granted SAF folder, any name).
+/// The Google Phone app keeps its recordings in app-private storage: no
+/// other app can read them, so it is unsupported.
+pub const SOURCES: &[(Vendor, &str)] = &[
+    // [Certain] GrapheneOS Phone app.
+    (Vendor::GrapheneOs, "Recordings/CallRecordings/"),
+    // [Likely] Samsung One UI Phone app (One UI 4+).
+    (Vendor::Samsung, "Recordings/Call/"),
+    // [Likely] OnePlus / Oppo / Realme (ColorOS, OxygenOS 12+ dialer).
+    (Vendor::Oppo, "Recordings/Call Recordings/"),
+    (Vendor::Oppo, "Music/Recordings/Call Recordings/"),
+    // [Guessing] Xiaomi MIUI / HyperOS call recorder.
+    (Vendor::Xiaomi, "MIUI/sound_recorder/call_rec/"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vendor {
+    GrapheneOs,
+    Samsung,
+    Oppo,
+    Xiaomi,
+}
+
+/// What any recorder's file name says. Fields are best effort: the bridge's
+/// file time stands in for a missing `time`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Guess {
+    /// Local epoch seconds.
+    pub time: Option<i64>,
+    pub number: String,
+    /// Contact name some recorders write into the name (Samsung, Oppo, Xiaomi).
+    pub name: Option<String>,
+    pub format: Option<Format>,
+}
+
+fn civil_secs(y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64) -> Option<i64> {
+    ((1..=12).contains(&mo) && (1..=31).contains(&d) && h <= 23 && mi <= 59 && s <= 60)
+        .then(|| days_from_civil(y, mo, d) * DAY + h * 3600 + mi * 60 + s)
+}
+
+/// Trailing time stamp: (time, stem without it and its separator).
+/// Patterns: `yyyyMMddHHmmss` [Likely Oppo / Xiaomi], `yyMMdd_HHmmss`
+/// [Likely Samsung / older Oppo], `yyyyMMdd_HHmmss` / `yyyyMMdd-HHmmss`.
+fn split_stamp(stem: &str) -> Option<(i64, &str)> {
+    let b = stem.as_bytes();
+    let digits = |r: std::ops::Range<usize>| r.clone().all(|i| b[i].is_ascii_digit());
+    let num = |r: std::ops::Range<usize>| stem[r].parse::<i64>().ok();
+    let n = b.len();
+    let lead_ok = |at: usize| at == 0 || !b[at - 1].is_ascii_digit();
+    let (time, at) = if n >= 15 && digits(n - 6..n) && (b[n - 7] == b'_' || b[n - 7] == b'-') && digits(n - 15..n - 7) && lead_ok(n - 15) {
+        let d = n - 15;
+        (civil_secs(num(d..d + 4)?, num(d + 4..d + 6)?, num(d + 6..d + 8)?, num(n - 6..n - 4)?, num(n - 4..n - 2)?, num(n - 2..n)?)?, d)
+    } else if n >= 13 && digits(n - 6..n) && b[n - 7] == b'_' && digits(n - 13..n - 7) && lead_ok(n - 13) {
+        let d = n - 13;
+        (civil_secs(2000 + num(d..d + 2)?, num(d + 2..d + 4)?, num(d + 4..d + 6)?, num(n - 6..n - 4)?, num(n - 4..n - 2)?, num(n - 2..n)?)?, d)
+    } else if n >= 14 && digits(n - 14..n) && lead_ok(n - 14) {
+        let d = n - 14;
+        (civil_secs(num(d..d + 4)?, num(d + 4..d + 6)?, num(d + 6..d + 8)?, num(d + 8..d + 10)?, num(d + 10..d + 12)?, num(d + 12..n)?)?, d)
+    } else {
+        return None;
+    };
+    Some((time, stem[..at].trim_end_matches(['_', '-', ' '])))
+}
+
+/// Only phone-number characters, with at least 3 digits.
+fn phoneish(s: &str) -> bool {
+    s.chars().all(|c| c.is_ascii_digit() || " +-()".contains(c)) && s.chars().filter(char::is_ascii_digit).count() >= 3
+}
+
+/// Parse any supported recorder's file name. None only for non-audio files.
+/// GrapheneOS names go through [`parse_name`]; vendor patterns:
+/// - [Likely] Samsung: `Call recording <name or number>_yyMMdd_HHmmss.m4a`
+/// - [Likely] OnePlus / Oppo / Realme: `<number or name>_yyyyMMddHHmmss.(m4a|amr|aac)`,
+///   `<name>@<number>_yyMMdd_HHmmss.m4a`
+/// - [Guessing] Xiaomi: `<name or number>(<number>)_yyyyMMddHHmmss.mp3`
+/// - generic: a run of 6+ digits is the number; no time (file time used).
+pub fn parse_any(file: &str) -> Option<Guess> {
+    if let Some(p) = parse_name(file) {
+        return Some(Guess { time: Some(p.time), number: p.number, name: None, format: Some(p.format) });
+    }
+    let (stem, ext) = file.rsplit_once('.')?;
+    let format = Format::from_ext(ext);
+    if format.is_none() && !matches!(ext.to_ascii_lowercase().as_str(), "3gp" | "ogg" | "opus") {
+        return None;
+    }
+    let stem = stem.trim();
+    let stem = ["Call recording ", "Call_recording_"].iter().find_map(|p| stem.strip_prefix(p)).unwrap_or(stem);
+    let (time, rest) = match split_stamp(stem) {
+        Some((t, r)) => (Some(t), r),
+        None => (None, stem),
+    };
+    let rest = rest.trim();
+    let name_of = |s: &str| Some(s.trim().trim_matches(['_', '-']).trim().to_string()).filter(|s| !s.is_empty() && !phoneish(s));
+    let (number, name) = if let Some((a, b)) = rest.strip_suffix(')').and_then(|r| r.rsplit_once('(')).filter(|(_, b)| phoneish(b)) {
+        (b.trim().to_string(), name_of(a))
+    } else if let Some((a, b)) = rest.rsplit_once('@').filter(|(_, b)| phoneish(b)) {
+        (b.trim().to_string(), name_of(a))
+    } else if phoneish(rest) {
+        (rest.to_string(), None)
+    } else if time.is_some() {
+        (String::new(), name_of(rest))
+    } else {
+        // Generic: the first run of 6+ digits (with a leading '+') is the number.
+        let b = rest.as_bytes();
+        let mut found = String::new();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i].is_ascii_digit() {
+                let s = i;
+                while i < b.len() && b[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i - s >= 6 {
+                    let s = if s > 0 && b[s - 1] == b'+' { s - 1 } else { s };
+                    found = rest[s..i].to_string();
+                    break;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        (found, None)
+    };
+    Some(Guess { time, number, name, format })
+}
+
+/// Whether the recordings page belongs in the pager / settings: always on
+/// GrapheneOS (its Phone app records natively); elsewhere only once a source
+/// is granted and something was found. The search entry stays available
+/// everywhere so access can be set up.
+pub fn page_available(grapheneos: bool, has_access: bool, count: usize) -> bool {
+    grapheneos || (has_access && count > 0)
 }
 
 /// Days since 1970-01-01 (proleptic Gregorian; Howard Hinnant's algorithm).
@@ -173,20 +313,21 @@ pub fn decode(flat: &str, notes: &BTreeMap<String, String>) -> Vec<Recording> {
     let mut out: Vec<Recording> = f
         .chunks_exact(STRIDE)
         .map(|c| {
-            let parsed = parse_name(c[1]);
+            let parsed = parse_any(c[1]).unwrap_or_default();
             let fallback = c[5].parse::<i64>().unwrap_or(0).div_euclid(1000);
-            let format = parsed.as_ref().map(|p| p.format).or_else(|| c[1].rsplit_once('.').and_then(|(_, e)| Format::from_ext(e)));
+            let format = parsed.format;
             Recording {
                 uri: c[0].into(),
                 display_name: c[1].into(),
                 size: c[2].parse().unwrap_or(0),
                 duration_ms: c[3].parse().unwrap_or(0),
                 mime: c[4].into(),
-                time: parsed.as_ref().map(|p| p.time).unwrap_or(fallback),
-                number: parsed.map(|p| p.number).unwrap_or_default(),
+                time: parsed.time.unwrap_or(fallback),
+                number: parsed.number,
                 format,
                 trashable: c[6] == "1",
-                contact_name: Some(c[7]).filter(|s| !s.is_empty()).map(String::from),
+                // Contacts lookup wins; else the name a vendor recorder wrote.
+                contact_name: Some(c[7]).filter(|s| !s.is_empty()).map(String::from).or(parsed.name),
                 direction: Direction::from_code(c[8]),
                 note: notes.get(c[1]).filter(|s| !s.is_empty()).cloned(),
             }
@@ -600,6 +741,47 @@ mod tests {
         ] {
             assert!(parse_name(bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn page_availability() {
+        assert!(page_available(true, false, 0));
+        assert!(!page_available(false, false, 3));
+        assert!(!page_available(false, true, 0));
+        assert!(page_available(false, true, 1));
+    }
+
+    #[test]
+    fn parses_vendor_names() {
+        let g = |n: &str| parse_any(n).unwrap();
+        // GrapheneOS goes through parse_name.
+        let p = g("CallRecord_20261120-143005_+15551234567.m4a");
+        assert_eq!((p.time, p.number.as_str(), p.name), (Some(t(2026, 11, 20, 14, 30, 5)), "+15551234567", None));
+        // Samsung: name or number, yyMMdd_HHmmss.
+        let p = g("Call recording Ada Lovelace_261120_143005.m4a");
+        assert_eq!((p.time, p.number.as_str(), p.name.as_deref()), (Some(t(2026, 11, 20, 14, 30, 5)), "", Some("Ada Lovelace")));
+        let p = g("Call recording +1 555-010-4477_261120_143005.m4a");
+        assert_eq!((p.number.as_str(), p.name), ("+1 555-010-4477", None));
+        // Oppo / OnePlus: number_yyyyMMddHHmmss, name@number_yyMMdd_HHmmss.
+        let p = g("+15550104477_20261120143005.amr");
+        assert_eq!((p.time, p.number.as_str(), p.format), (Some(t(2026, 11, 20, 14, 30, 5)), "+15550104477", Some(Format::Amr)));
+        let p = g("Ada@+15550104477_261120_143005.m4a");
+        assert_eq!((p.number.as_str(), p.name.as_deref()), ("+15550104477", Some("Ada")));
+        let p = g("Grace Hopper_20261120143005.aac");
+        assert_eq!((p.name.as_deref(), p.format), (Some("Grace Hopper"), Some(Format::Aac)));
+        // Xiaomi: name(number)_yyyyMMddHHmmss.mp3.
+        let p = g("Ada(+15550104477)_20261120143005.mp3");
+        assert_eq!((p.time, p.number.as_str(), p.name.as_deref(), p.format), (Some(t(2026, 11, 20, 14, 30, 5)), "+15550104477", Some("Ada"), Some(Format::Mp3)));
+        let p = g("15550104477(15550104477)_20261120143005.mp3");
+        assert_eq!((p.number.as_str(), p.name), ("15550104477", None));
+        // Generic: digit run of 6+, no time.
+        let p = g("rec call 5550104477 final.m4a");
+        assert_eq!((p.time, p.number.as_str()), (None, "5550104477"));
+        assert_eq!(g("memo 12.ogg").number, "");
+        // Bad dates don't count as stamps; non-audio is rejected.
+        assert_eq!(g("x_20261340143005.m4a").time, None);
+        assert!(parse_any("notes.txt").is_none());
+        assert!(parse_any("CallRecord_20261120-143005_555.mp3").is_some());
     }
 
     #[test]

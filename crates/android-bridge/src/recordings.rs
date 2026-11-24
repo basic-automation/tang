@@ -253,6 +253,12 @@ pub fn trash(uris: &[&str], permanent: bool) -> bool {
     .unwrap_or(false)
 }
 
+/// GrapheneOS: one of its system packages (app.grapheneos.info / .apps /
+/// .setupwizard) is installed with FLAG_SYSTEM.
+pub fn is_grapheneos() -> bool {
+    boolean("recIsGrapheneOS", "()Z", &[])
+}
+
 /// Whether an exported Phone-app recording settings screen was found.
 pub fn has_phone_settings() -> bool {
     boolean("recHasPhoneSettings", "()Z", &[])

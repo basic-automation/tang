@@ -57,6 +57,28 @@ final class Recordings {
     private static final String TAG = "launcher";
     static final String SEP = "\u001f";
     static final String REL_PATH = "Recordings/CallRecordings/";
+    /**
+     * MediaStore relative paths of known call recorders (mirror of
+     * launcher_core::recordings::SOURCES): GrapheneOS [Certain], Samsung
+     * One UI [Likely], OnePlus / Oppo / Realme [Likely], Xiaomi [Guessing].
+     * Google Phone keeps recordings app-private: unsupported.
+     */
+    static final String[] REL_PATHS = { REL_PATH, "Recordings/Call/", "Recordings/Call Recordings/",
+            "Music/Recordings/Call Recordings/", "MIUI/sound_recorder/call_rec/" };
+
+    /**
+     * GrapheneOS: one of its own system packages is installed as a system
+     * app. Needs no permission; the manifest's <queries> makes them visible.
+     */
+    static boolean isGrapheneOS() {
+        PackageManager pm = ctx.getPackageManager();
+        for (String p : new String[] { "app.grapheneos.info", "app.grapheneos.apps", "app.grapheneos.setupwizard" }) {
+            try {
+                if ((pm.getApplicationInfo(p, 0).flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) return true;
+            } catch (Exception e) { }
+        }
+        return false;
+    }
     static final int REQ_TREE = 0x5201, REQ_PERM = 0x5202, REQ_TRASH = 0x5203;
 
     /** Event kinds for nativeRecordingEvent. */
@@ -212,10 +234,14 @@ final class Recordings {
 
     // ── listing ─────────────────────────────────────────────────────────────
 
+    /** Audio file a recorder may have written (the folder already says "calls"). */
     static boolean isRecordingName(String n) {
-        if (n == null || !n.startsWith("CallRecord_")) return false;
+        if (n == null || n.startsWith(".")) return false;
         String l = n.toLowerCase();
-        return l.endsWith(".m4a") || l.endsWith(".amr") || l.endsWith(".wav");
+        for (String e : new String[] { ".m4a", ".amr", ".wav", ".mp3", ".aac", ".3gp", ".ogg", ".opus" }) {
+            if (l.endsWith(e)) return true;
+        }
+        return false;
     }
 
     private static long localMs(long utcMs) {
@@ -271,8 +297,14 @@ final class Recordings {
         String[] proj = { MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
                 MediaStore.MediaColumns.DURATION, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATE_ADDED,
                 MediaStore.MediaColumns.DATE_MODIFIED };
-        String sel = MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ? AND " + MediaStore.MediaColumns.IS_PENDING + " = 0";
-        try (Cursor c = ctx.getContentResolver().query(coll, proj, sel, new String[] { REL_PATH + "%" }, null)) {
+        StringBuilder paths = new StringBuilder();
+        String[] args = new String[REL_PATHS.length];
+        for (int i = 0; i < REL_PATHS.length; i++) {
+            paths.append(i == 0 ? "(" : " OR ").append(MediaStore.MediaColumns.RELATIVE_PATH).append(" LIKE ?");
+            args[i] = REL_PATHS[i] + "%";
+        }
+        String sel = paths + ") AND " + MediaStore.MediaColumns.IS_PENDING + " = 0";
+        try (Cursor c = ctx.getContentResolver().query(coll, proj, sel, args, null)) {
             if (c == null) return;
             while (c.moveToNext()) {
                 String name = c.getString(1);
@@ -340,12 +372,38 @@ final class Recordings {
         }
     }
 
-    /** Number from the file name (after the stamp), "" when withheld. */
+    private static final java.util.regex.Pattern STAMP =
+            java.util.regex.Pattern.compile("[ _-]*(\\d{8}[_-]\\d{6}|\\d{6}_\\d{6}|\\d{14})$");
+    private static final java.util.regex.Pattern PHONE = java.util.regex.Pattern.compile("[+\\d][\\d +()-]*");
+    private static final java.util.regex.Pattern RUN = java.util.regex.Pattern.compile("\\+?\\d{6,}");
+
+    private static boolean phoneish(String s) {
+        return PHONE.matcher(s).matches() && s.replaceAll("\\D", "").length() >= 3;
+    }
+
+    /**
+     * Number from the file name, "" when withheld / unknown. Mirrors
+     * launcher_core::recordings::parse_any (which the list shows).
+     */
     static String numberOf(String name) {
         int dot = name.lastIndexOf('.');
         String stem = dot > 0 ? name.substring(0, dot) : name;
-        // CallRecord_yyyyMMdd-HHmmss_<number>
-        return stem.length() > 27 && stem.charAt(26) == '_' ? stem.substring(27) : "";
+        // GrapheneOS: CallRecord_yyyyMMdd-HHmmss_<number>
+        if (stem.startsWith("CallRecord_")) return stem.length() > 27 && stem.charAt(26) == '_' ? stem.substring(27) : "";
+        if (stem.startsWith("Call recording ")) stem = stem.substring(15);
+        java.util.regex.Matcher m = STAMP.matcher(stem);
+        boolean stamped = m.find();
+        String rest = (stamped ? stem.substring(0, m.start()) : stem).trim();
+        int open = rest.lastIndexOf('(');
+        if (rest.endsWith(")") && open >= 0 && phoneish(rest.substring(open + 1, rest.length() - 1))) {
+            return rest.substring(open + 1, rest.length() - 1).trim();
+        }
+        int at = rest.lastIndexOf('@');
+        if (at >= 0 && phoneish(rest.substring(at + 1))) return rest.substring(at + 1).trim();
+        if (phoneish(rest)) return rest;
+        if (stamped) return "";
+        java.util.regex.Matcher r = RUN.matcher(rest);
+        return r.find() ? r.group() : "";
     }
 
     private static void fillContacts(ArrayList<Row> rows) {

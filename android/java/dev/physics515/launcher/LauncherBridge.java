@@ -1072,6 +1072,7 @@ public final class LauncherBridge {
     public static boolean recOpen(String uri, String mime) { return Recordings.open(uri, mime); }
     /** `uris` joined by U+001F. */
     public static boolean recTrash(String uris, boolean permanent) { return Recordings.trash(uris.split(Recordings.SEP), permanent); }
+    public static boolean recIsGrapheneOS() { return Recordings.isGrapheneOS(); }
     public static boolean recHasPhoneSettings() { return Recordings.hasPhoneSettings(); }
     public static boolean recOpenPhoneSettings() { return Recordings.openPhoneSettings(); }
 
