@@ -235,6 +235,9 @@ struct LauncherView {
     slider_drag: Option<(SliderKey, f32, f32)>,
     /// Last slider pan event; a pending value applies once the finger rests.
     slider_last: Instant,
+    /// Start position of the slider pan in progress / already applied.
+    slider_start: Option<gpui::Point<gpui::Pixels>>,
+    slider_done: Option<gpui::Point<gpui::Pixels>>,
     slider_pending: Option<(SliderKey, u32)>,
     slider_track: std::rc::Rc<std::cell::RefCell<HashMap<SliderKey, (f32, f32)>>>,
     pending_cols: Option<PendingColumns>,
@@ -372,6 +375,8 @@ impl LauncherView {
             shape_picker: false,
             slider_drag: None,
             slider_last: Instant::now(),
+            slider_start: None,
+            slider_done: None,
             slider_pending: None,
             slider_track: Default::default(),
             pending_cols: None,
@@ -1541,6 +1546,7 @@ impl LauncherView {
                 .child(item("hm-settings", "Home settings").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.settings_open = true;
+                    v.settings_scroll.set_offset(gpui::Point::default());
                     cx.notify();
                 })))
                 .into_any_element(),
@@ -1811,10 +1817,19 @@ impl LauncherView {
                                 entity.update(cx, |v, cx| {
                                     let dx: f32 = e.delta.pixel_delta(px(16.0)).x.into();
                                     let x0: f32 = e.position.x.into();
+                                    let ended = matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                                    if v.slider_done == Some(e.position) {
+                                        // Momentum of a pan already applied: swallow it.
+                                        if ended {
+                                            v.slider_done = None;
+                                        }
+                                        return;
+                                    }
                                     v.slider_last = Instant::now();
                                     if v.slider_drag.is_some_and(|(k, sx, _)| k != key || sx != x0) {
                                         v.slider_drag = None;
                                     }
+                                    v.slider_start = Some(e.position);
                                     let (_, sx, acc) = v.slider_drag.get_or_insert((key, x0, 0.0));
                                     *acc += dx;
                                     let x = *sx + *acc;
@@ -1822,6 +1837,12 @@ impl LauncherView {
                                     if v.slider_pending != Some((key, val)) {
                                         v.buzz(actions::Haptic::ClockTick);
                                         v.slider_pending = Some((key, val));
+                                    }
+                                    if ended {
+                                        v.slider_done = Some(e.position);
+                                        v.slider_drag = None;
+                                        v.slider_pending = None;
+                                        v.apply_slider(key, val, cx);
                                     }
                                     cx.notify();
                                 });
@@ -3462,7 +3483,11 @@ impl Render for LauncherView {
         if let Some((key, val)) = self.slider_pending {
             if self.slider_last.elapsed() >= Duration::from_millis(250) {
                 self.slider_pending = None;
-                self.slider_drag = None;
+                if let Some((_, sx, _)) = self.slider_drag.take() {
+                    // Later events of this pan (momentum) must not restart it.
+                    let _ = sx;
+                    self.slider_done = self.slider_start;
+                }
                 self.apply_slider(key, val, cx);
             } else {
                 window.request_animation_frame();
