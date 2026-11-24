@@ -17,6 +17,8 @@ pub(super) struct HPan {
     dy: f32,
     /// The pan already decided (swiped, or turned out vertical).
     done: bool,
+    /// A decided horizontal pan ended here: its momentum (no Started) is swallowed briefly.
+    ended_h: Option<std::time::Instant>,
 }
 
 /// Fraction of the width a pan must travel to flip a page.
@@ -78,25 +80,36 @@ impl LauncherView {
         let d = e.delta.pixel_delta(px(16.0));
         let (dx, dy): (f32, f32) = (d.x.into(), d.y.into());
         let ended = matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
-        let fresh = self.hpan.start != Some(e.position);
-        if fresh {
-            if matches!(e.touch_phase, TouchPhase::Started) || self.hpan.start.is_none() || self.hpan.done {
-                self.hpan = HPan { start: Some(e.position), ..Default::default() };
-            }
+        // On Android the event position is the finger's *current* position,
+        // so a pan is tracked by phase: it starts on Started (or the first
+        // event after the last one ended) and lasts until Ended / Cancelled.
+        let started = matches!(e.touch_phase, TouchPhase::Started);
+        if !started && self.hpan.start.is_none() && self.hpan.ended_h.is_some_and(|t| t.elapsed().as_millis() < 400) {
+            return true;
+        }
+        if started || self.hpan.start.is_none() {
+            self.hpan = HPan { start: Some(e.position), ..Default::default() };
         }
         // Momentum after the pan decided keeps the same start: swallow it.
         let p = &mut self.hpan;
         if p.done {
+            let horizontal = p.dx.abs() > p.dy.abs();
             if ended {
                 p.start = None;
+                if horizontal {
+                    p.ended_h = Some(std::time::Instant::now());
+                }
             }
-            return p.dx.abs() > p.dy.abs();
+            return horizontal;
         }
         p.dx += dx;
         p.dy += dy;
         if p.dy.abs() > p.dx.abs() && p.dy.abs() > 12.0 {
             // Vertical: drawer / shade handle it.
             p.done = true;
+            if ended {
+                p.start = None;
+            }
             return false;
         }
         if p.dx.abs() < vw * FLIP {
@@ -104,6 +117,10 @@ impl LauncherView {
                 p.start = None;
             }
             return p.dx.abs() > 12.0;
+        }
+        if ended {
+            p.start = None;
+            p.ended_h = Some(std::time::Instant::now());
         }
         p.done = true;
         // Finger moving left (dx < 0) reveals the page on the right.

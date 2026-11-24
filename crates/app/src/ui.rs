@@ -7019,14 +7019,6 @@ impl Render for LauncherView {
                         if v.drag.is_some() || v.menu_open() || v.home_menu.is_some() || v.edit_open() {
                             return;
                         }
-                        let vw: f32 = w.viewport_size().width.into();
-                        if v.page_pan(e, vw) {
-                            cx.notify();
-                            return;
-                        }
-                        if !v.layout.home.swipe_drawer {
-                            return;
-                        }
                         // At most 800 ms, in case the pan's end lands elsewhere.
                         if let Some(at) = v.swallow_pan {
                             if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) || at.elapsed() > Duration::from_millis(800) {
@@ -7037,6 +7029,15 @@ impl Render for LauncherView {
                             }
                         }
                         if v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some() {
+                            return;
+                        }
+                        // Page swipes come after the swallow / open-sheet checks (Phase 6).
+                        let vw: f32 = w.viewport_size().width.into();
+                        if v.page_pan(e, vw) {
+                            cx.notify();
+                            return;
+                        }
+                        if !v.layout.home.swipe_drawer {
                             return;
                         }
                         let vh: f32 = w.viewport_size().height.into();
