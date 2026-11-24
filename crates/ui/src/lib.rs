@@ -7,7 +7,9 @@
 //! shadow vanishes when a light theme sits on a dark wallpaper); the search
 //! pill is inverted (`text` fill, `bg` label).
 
+pub mod icon;
 pub mod pill;
+pub use icon::{animated_icon, letter_face, stagger, IconMotion};
 pub mod text;
 pub use text::{font_scale, label_text, rem, rem_size, set_font_scale};
 pub use pill::{animated_search_pill, keyboard_glyph, pill_label, PillMotion};
