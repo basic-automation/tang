@@ -6782,14 +6782,21 @@ impl Render for LauncherView {
                         self.query.is_empty(),
                         SEARCH_H,
                         label,
-                        // Keyboard toggle: text <-> phone keypad (T9); 48 dp tall hit area.
+                        // Keyboard toggle: text <-> phone keypad (T9). Hit box at
+                        // least 48 × 48 dp; its right edge 5 dp inside the body
+                        // (the body's 8 dp padding less 3), so the 18 dp glyph's
+                        // (or "T9"'s) right edge lands 20 dp in (J).
                         div()
                             .id("kb-toggle")
                             .flex_none()
-                            .px_3()
+                            .min_w(px(48.0))
+                            .mr(px(-3.0))
+                            .pl_3()
+                            .pr(px(15.0))
                             .h(px(SEARCH_H))
                             .flex()
                             .items_center()
+                            .justify_end()
                             .text_color(c(t.bg()))
                             .child(mode_key)
                             .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
