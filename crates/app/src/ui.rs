@@ -3387,6 +3387,8 @@ impl LauncherView {
         };
         if let Some(n) = next {
             self.layout.current_page = Some(n);
+            // A hover from the old page means nothing here.
+            self.folder_hover = None;
             self.buzz(actions::Haptic::ClockTick);
         }
     }
@@ -5000,7 +5002,7 @@ impl LauncherView {
                 .child(div().px_3().py_1().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).text_size(tang_ui::rem(12.0)).whitespace_nowrap().child(text))
                 .into_any_element()
         };
-        if let Some((target, _)) = self.folder_hover.clone() {
+        if let Some((target, _)) = self.folder_hover.clone().filter(|(t, _)| self.item_at(t).is_some()) {
             let rect = match target {
                 lay::Target::Home(vp) => Some((g.x0 + vp.col as f32 * g.cell_w, full_top + vp.row as f32 * g.cell_h, g.cell_w, g.cell_h)),
                 lay::Target::Dock(i) => Some(dock_rect(i)),
