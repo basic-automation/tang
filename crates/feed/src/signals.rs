@@ -20,6 +20,7 @@ fn raw_ratio(read_secs: f64, words: u32, wpm: f64) -> f64 { read_secs / (words a
 
 /// Reader visible-time accounting: only foreground, on-screen intervals count, and a
 /// single interval is capped (a phone left on the table isn't reading).
+#[derive(Debug, Clone)]
 pub struct ReadClock { started: Option<f64>, pub total: f64 }
 pub const MAX_INTERVAL_SECS: f64 = 120.0;
 impl ReadClock {

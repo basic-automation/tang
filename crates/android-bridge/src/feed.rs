@@ -26,6 +26,8 @@ mod desktop {
     pub fn open_url(url: &str, _vanadium: bool) -> bool { log::info!("open {url}"); true }
     pub fn share_text(_subject: &str, _text: &str) -> bool { true }
     pub fn unmetered() -> bool { true }
+    pub fn pick_document(_tag: &str) {}
+    pub fn take_document() -> Option<(String, String)> { None }
 }
 #[cfg(not(target_os = "android"))]
 pub use desktop::*;
@@ -58,6 +60,24 @@ mod jni_calls {
             env.call_static_method(cls, jni::jni_str!("feedShare"), jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"), &[JValue::Object(&s), JValue::Object(&t)])
                 .and_then(|v| v.z()).map_err(|e| e.to_string())
         }).unwrap_or(false)
+    }
+
+    /// SAF ACTION_OPEN_DOCUMENT; the text comes back through [`take_document`].
+    pub fn pick_document(tag: &str) {
+        let _ = call_bridge("feedPick", |env, cls| {
+            let t = env.new_string(tag).map_err(|e| e.to_string())?;
+            env.call_static_method(cls, jni::jni_str!("feedPick"), jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&t)]).map(|_| ()).map_err(|e| e.to_string())
+        }).map_err(|e| log::error!("feedPick: {e}"));
+    }
+
+    /// (tag, text) of a finished pick, once.
+    pub fn take_document() -> Option<(String, String)> {
+        let s = call_bridge("feedTakeDocument", |env, cls| {
+            let v = env.call_static_method(cls, jni::jni_str!("feedTakeDocument"), jni::jni_sig!("()Ljava/lang/String;"), &[]).and_then(|v| v.l()).map_err(|e| e.to_string())?;
+            Ok(crate::refs::jstring(env, v))
+        }).ok()?;
+        let (tag, text) = s.split_once('\n')?;
+        Some((tag.to_string(), text.to_string()))
     }
 
     pub fn unmetered() -> bool {

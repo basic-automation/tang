@@ -24,6 +24,9 @@ use crate::popup;
 
 #[path = "rec_view.rs"]
 mod rec_view;
+#[path = "feed_view.rs"]
+#[allow(dead_code)] // page entry points are called by the Phase 5 pager
+mod feed_view;
 
 use crate::persist::{self, Paths};
 
@@ -454,6 +457,8 @@ struct LauncherView {
     theme_gen: u64,
     /// Call recordings screen (rec_view.rs).
     rec: rec_view::Rec,
+    /// −1 feed page (feed_view.rs).
+    feed: feed_view::Feed,
 }
 
 impl LauncherView {
@@ -623,6 +628,7 @@ impl LauncherView {
             profile_facts: ProfileFacts::default(),
             theme_gen: 0,
             rec: Default::default(),
+            feed: Default::default(),
         };
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
         actions::set_allow_rotation(this.layout.home.allow_rotation);
@@ -755,6 +761,7 @@ impl LauncherView {
             BridgeEvent::Back => {
                 if self.close_menu() {
                 } else if self.rec_back() {
+                } else if self.feed_back() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
                 } else if self.folder_rename.is_some() {
@@ -3960,6 +3967,12 @@ impl LauncherView {
                 v.save_layout(cx);
                 cx.notify();
             })))
+            .child(row("set-feed", "Feed page".into(), toggle(prefs.feed)).on_click(cx.listener(|v, _, _w, cx| {
+                let on = !v.layout.home.feed;
+                v.feed_set_enabled(on);
+                v.save_layout(cx);
+                cx.notify();
+            })))
             .child(row("set-weather", "Weather in the glance".into(), toggle(self.layout.weather.enabled)).on_click(cx.listener(|v, _, _w, cx| {
                 v.settings_open = false;
                 v.open_weather_sheet();
@@ -5406,6 +5419,9 @@ impl LauncherView {
                 continue;
             }
             if self.rec_input(&t, cx) {
+                continue;
+            }
+            if self.feed_input(&t, cx) {
                 continue;
             }
             if self.editing_wordmark {

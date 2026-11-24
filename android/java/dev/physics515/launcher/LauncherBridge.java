@@ -1484,4 +1484,32 @@ public final class LauncherBridge {
         android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
         return nc != null && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
     }
+
+    static final int FEED_PICK = 7002;
+    private static String feedPickTag;
+    private static volatile String feedDoc;
+
+    /** OPML / rules file through the system document picker (no storage permission). */
+    public static void feedPick(String tag) {
+        feedPickTag = tag;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        android.app.Activity a = LauncherActivity.live();
+        if (a != null) a.runOnUiThread(() -> a.startActivityForResult(i, FEED_PICK));
+    }
+
+    static boolean feedOnActivityResult(int req, int res, Intent data) {
+        if (req != FEED_PICK) return false;
+        if (res == android.app.Activity.RESULT_OK && data != null && data.getData() != null) {
+            try (java.io.InputStream in = ctx.getContentResolver().openInputStream(data.getData())) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] b = new byte[8192]; int n;
+                while ((n = in.read(b)) > 0) { out.write(b, 0, n); if (out.size() > 5 << 20) break; }
+                feedDoc = feedPickTag + "\n" + out.toString("UTF-8");
+            } catch (Exception e) { Log.w(TAG, "feedPick: " + e); }
+        }
+        return true;
+    }
+
+    /** "tag\ntext" of the last pick, or null; cleared on read. */
+    public static String feedTakeDocument() { String d = feedDoc; feedDoc = null; return d; }
 }

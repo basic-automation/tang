@@ -3144,6 +3144,7 @@ dependencies = [
  "launcher-theme",
  "log",
  "smallvec",
+ "tang-feed",
  "tang-palette",
  "tang-ui",
 ]
