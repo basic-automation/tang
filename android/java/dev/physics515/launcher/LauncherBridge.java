@@ -638,6 +638,134 @@ public final class LauncherBridge {
         return 0.5f;
     }
 
+    // ── icon styles (Phase 6) ──────────────────────────────────────────────
+    /** "original" | "tinted" | "pack:<pkg>"; colours are the active theme's. */
+    static volatile String iconStyle = "original";
+    static volatile int tintAccent = 0xffffffff, tintSurface = 0xff000000;
+    /** "ComponentInfo{pkg/cls}" → drawable name, for the active pack. */
+    static volatile java.util.Map<String, String> packMap = java.util.Collections.emptyMap();
+    static volatile Resources packRes;
+    static volatile String packPkg;
+
+    public static void setIconStyle(String style, int accent, int surface) {
+        tintAccent = accent;
+        tintSurface = surface;
+        if (style.startsWith("pack:")) {
+            String pkg = style.substring(5);
+            if (!pkg.equals(packPkg)) {
+                java.util.Map<String, String> m = loadAppfilter(pkg);
+                try { packRes = pm.getResourcesForApplication(pkg); } catch (Exception e) { packRes = null; }
+                packMap = m;
+                packPkg = pkg;
+            }
+        } else {
+            packMap = java.util.Collections.emptyMap();
+            packRes = null;
+            packPkg = null;
+        }
+        iconStyle = style;
+    }
+
+    /** Installed ADW / Nova icon packs: "pkg\tlabel" lines. */
+    public static String iconPacks() {
+        java.util.LinkedHashMap<String, String> out = new java.util.LinkedHashMap<>();
+        for (String action : new String[] { "org.adw.launcher.THEMES", "com.novalauncher.THEME", "com.teslacoilsw.launcher.THEME" }) {
+            for (ResolveInfo r : pm.queryIntentActivities(new Intent(action), 0)) {
+                String p = r.activityInfo.packageName;
+                if (!out.containsKey(p)) out.put(p, String.valueOf(r.loadLabel(pm)));
+            }
+        }
+        StringBuilder b = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : out.entrySet()) b.append(e.getKey()).append('\t').append(clean(e.getValue())).append('\n');
+        return b.toString();
+    }
+
+    /** The pack's appfilter components ("ComponentInfo{pkg/cls}"), one per line. */
+    public static String iconPackComponents(String pkg) {
+        StringBuilder b = new StringBuilder();
+        for (String k : loadAppfilter(pkg).keySet()) b.append(k).append('\n');
+        return b.toString();
+    }
+
+    private static java.util.Map<String, String> loadAppfilter(String pkg) {
+        java.util.HashMap<String, String> m = new java.util.HashMap<>();
+        try {
+            Resources r = pm.getResourcesForApplication(pkg);
+            org.xmlpull.v1.XmlPullParser x;
+            int id = r.getIdentifier("appfilter", "xml", pkg);
+            if (id != 0) {
+                x = r.getXml(id);
+            } else {
+                x = org.xmlpull.v1.XmlPullParserFactory.newInstance().newPullParser();
+                x.setInput(r.getAssets().open("appfilter.xml"), "UTF-8");
+            }
+            for (int ev = x.getEventType(); ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT; ev = x.next()) {
+                if (ev == org.xmlpull.v1.XmlPullParser.START_TAG && "item".equals(x.getName())) {
+                    String comp = x.getAttributeValue(null, "component"), dr = x.getAttributeValue(null, "drawable");
+                    if (comp != null && dr != null) m.put(comp.trim(), dr.trim());
+                }
+            }
+        } catch (Exception e) { Log.w(TAG, "appfilter " + pkg + ": " + e); }
+        return m;
+    }
+
+    /** "withMonochrome\ttotal" over launchable apps of this profile (API 33 layer). */
+    public static String monochromeShare() {
+        int n = 0, t = 0;
+        int dpi = ctx.getResources().getDisplayMetrics().densityDpi;
+        for (LauncherActivityInfo a : la.getActivityList(null, Process.myUserHandle())) {
+            t++;
+            Drawable d = a.getIcon(dpi);
+            if (d instanceof android.graphics.drawable.AdaptiveIconDrawable && ((android.graphics.drawable.AdaptiveIconDrawable) d).getMonochrome() != null) n++;
+        }
+        return n + "\t" + t;
+    }
+
+    /** Tinted tile: surface fill in the icon mask, monochrome layer (or the
+     *  label's first letter) in accent, 2 dp accent border. */
+    private static void drawTinted(Canvas c, int px, Drawable raw, android.graphics.Path mask, CharSequence label) {
+        android.graphics.Paint fill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        fill.setColor(tintSurface);
+        c.drawPath(mask, fill);
+        Drawable mono = raw instanceof android.graphics.drawable.AdaptiveIconDrawable ? ((android.graphics.drawable.AdaptiveIconDrawable) raw).getMonochrome() : null;
+        c.save();
+        c.clipPath(mask);
+        if (mono != null) {
+            int e = px / 4;
+            mono = mono.mutate();
+            mono.setColorFilter(new android.graphics.PorterDuffColorFilter(tintAccent, android.graphics.PorterDuff.Mode.SRC_IN));
+            mono.setBounds(-e, -e, px + e, px + e);
+            mono.draw(c);
+        } else {
+            android.graphics.Paint t = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            t.setColor(tintAccent);
+            t.setTextSize(px * 0.5f);
+            t.setTextAlign(android.graphics.Paint.Align.CENTER);
+            t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            String s = label == null || label.length() == 0 ? "?" : label.subSequence(0, Character.charCount(Character.codePointAt(label, 0))).toString().toUpperCase();
+            c.drawText(s, px / 2f, px / 2f - (t.descent() + t.ascent()) / 2f, t);
+        }
+        c.restore();
+        android.graphics.Paint stroke = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        stroke.setStyle(android.graphics.Paint.Style.STROKE);
+        float w = 2f * ctx.getResources().getDisplayMetrics().density;
+        stroke.setStrokeWidth(w * 2); // half falls outside the clip
+        stroke.setColor(tintAccent);
+        c.save();
+        c.clipPath(mask);
+        c.drawPath(mask, stroke);
+        c.restore();
+    }
+
+    private static android.graphics.Path maskFor(int shape, int px) {
+        android.graphics.Path p = shapePath(shape, px);
+        if (p != null) return p;
+        android.graphics.drawable.AdaptiveIconDrawable ad = new android.graphics.drawable.AdaptiveIconDrawable(
+            new android.graphics.drawable.ColorDrawable(0xff000000), new android.graphics.drawable.ColorDrawable(0));
+        ad.setBounds(0, 0, px, px);
+        return new android.graphics.Path(ad.getIconMask());
+    }
+
     /** Draw the badged icon into `out` as px*px RGBA (premultiplied). */
     public static boolean iconInto(long serial, String pkg, String cls, int px, ByteBuffer out) {
         try {
@@ -652,7 +780,20 @@ public final class LauncherBridge {
             Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(b);
             android.graphics.Path path = shapePath(shape, px);
-            if (path != null && raw instanceof android.graphics.drawable.AdaptiveIconDrawable) {
+            String style = iconStyle;
+            Drawable fromPack = null;
+            if (style.startsWith("pack:") && packRes != null) {
+                String dr = packMap.get("ComponentInfo{" + pkg + "/" + cls + "}");
+                int rid = dr == null ? 0 : packRes.getIdentifier(dr, "drawable", packPkg);
+                if (rid != 0) fromPack = packRes.getDrawableForDensity(rid, dpi, null);
+            }
+            if (fromPack != null) {
+                fromPack.setBounds(0, 0, px, px);
+                fromPack.draw(c);
+            } else if (!style.equals("original")) {
+                // Tinted, and the pack fallback for apps the pack does not cover.
+                drawTinted(c, px, raw, maskFor(shape, px), a.getLabel());
+            } else if (path != null && raw instanceof android.graphics.drawable.AdaptiveIconDrawable) {
                 // Re-mask the adaptive layers (108 dp canvas, 72 dp visible).
                 android.graphics.drawable.AdaptiveIconDrawable ad = (android.graphics.drawable.AdaptiveIconDrawable) raw;
                 int e = px / 4;

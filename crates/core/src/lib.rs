@@ -6,6 +6,7 @@ pub mod config;
 pub mod drawer;
 pub mod glance;
 pub mod guard;
+pub mod icon_pack;
 pub mod motion;
 pub mod layout;
 pub mod shell;

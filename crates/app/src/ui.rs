@@ -197,6 +197,15 @@ struct Scrub {
     letter: char,
 }
 
+/// Icons picker (Phase 6): Original · Tinted · installed packs with coverage.
+struct IconPicker {
+    /// (package, label, covered, total)
+    packs: Vec<(String, String, usize, usize)>,
+    /// Apps with a monochrome layer / launchable apps.
+    mono: (usize, usize),
+    loading: bool,
+}
+
 /// Weather opt-in sheet (Phase 6): a draft of the prefs until Turn on.
 struct WeatherSheet {
     draft: launcher_core::weather::WeatherPrefs,
@@ -296,6 +305,11 @@ struct LauncherView {
     forecast: Option<launcher_core::weather::Forecast>,
     weather_sheet: Option<WeatherSheet>,
     weather_details: bool,
+    /// (style, accent, surface) last sent to the icon renderer.
+    icon_style_applied: Option<(String, u32, u32)>,
+    /// Components the active icon pack covers (empty unless a pack is on).
+    pack_covers: std::collections::HashSet<(String, String)>,
+    icon_picker: Option<IconPicker>,
     /// Long-pressed widget's menu (anchor point).
     widget_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Which widget the menu is for: None = wordmark, Some(id) = app widget.
@@ -481,6 +495,9 @@ impl LauncherView {
             forecast: None,
             weather_sheet: None,
             weather_details: false,
+            icon_style_applied: None,
+            pack_covers: Default::default(),
+            icon_picker: None,
             widget_menu: None,
             widget_target: None,
             widget_rects: vec![],
@@ -1137,9 +1154,17 @@ impl LauncherView {
         }
         // Notification dot (top-right), Pixel-style.
         let dotted = self.notif_for(id).is_some();
+        // Icon pack in use but this app is not in it (tinted fallback):
+        // 8 dp highlight dot, 2 dp surface ring, bottom-left (top-right is notifications).
+        let uncovered = !self.pack_covers.is_empty() && {
+            let r = &self.raw[i];
+            !self.pack_covers.contains(&(r.pkg.clone(), r.cls.clone()))
+        };
         let img_el = div().relative().child(img_el).when(dotted, |d| {
             let dot = (icon * 0.25).clamp(8.0, 12.0);
             d.child(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+        }).when(uncovered, |d| {
+            d.child(div().absolute().bottom(px(-4.0)).left(px(-4.0)).size(px(12.0)).rounded(px(6.0)).bg(c(t.highlight())).border_2().border_color(c(t.surface())))
         }).into_any_element();
         // ~7 px per character at text_xs; chip padding 8.
         // ~0.6 em per character at the label's (scaled) size; no chip padding now.
@@ -1949,6 +1974,155 @@ impl LauncherView {
                 .bg(ca(t.bg(), 0x8c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.weather_details = false;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            sheet.into_any_element(),
+        ]
+    }
+
+
+    /// Send the icon style (and, for tinted, the theme's colours) to the
+    /// renderer when it changes; icons redraw (the cache key includes it).
+    fn sync_icon_style(&mut self) {
+        let t = self.themes.active();
+        let style = if self.layout.icon_style.is_empty() { "original".to_string() } else { self.layout.icon_style.clone() };
+        let want = (style.clone(), 0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0);
+        if self.icon_style_applied.as_ref() == Some(&want) {
+            return;
+        }
+        let pack_changed = self.icon_style_applied.as_ref().map(|a| &a.0) != Some(&style);
+        actions::set_icon_style(&want.0, want.1, want.2);
+        if pack_changed {
+            self.pack_covers = match launcher_core::icon_pack::pack_id(&style) {
+                Some(p) => launcher_core::icon_pack::components(&actions::icon_pack_components(p)),
+                None => Default::default(),
+            };
+        }
+        self.icon_style_applied = Some(want);
+        self.icons.clear();
+        self.last_icon_query = None;
+        self.drawer_icons_requested = false;
+        self.rebuild(false);
+    }
+
+    fn open_icon_picker(&mut self, cx: &mut Context<Self>) {
+        self.icon_picker = Some(IconPicker { packs: vec![], mono: (0, 0), loading: true });
+        let apps: Vec<(String, String)> = self.raw.iter().filter(|r| r.primary).map(|r| (r.pkg.clone(), r.cls.clone())).collect();
+        let task = cx.background_executor().spawn(async move {
+            let packs = actions::icon_packs()
+                .into_iter()
+                .map(|(p, l)| {
+                    let comps = launcher_core::icon_pack::components(&actions::icon_pack_components(&p));
+                    let (n, t) = launcher_core::icon_pack::coverage(&comps, apps.iter().map(|(a, b)| (a.as_str(), b.as_str())));
+                    (p, l, n, t)
+                })
+                .collect::<Vec<_>>();
+            (packs, actions::monochrome_share())
+        });
+        cx.spawn(async move |this, cx| {
+            let (packs, mono) = task.await;
+            let _ = this.update(cx, |v, cx| {
+                if let Some(p) = v.icon_picker.as_mut() {
+                    *p = IconPicker { packs, mono, loading: false };
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Icons picker (design p6_pack_picker): bottom sheet, one row per style
+    /// with a 3-icon preview and a one-line description; packs show a
+    /// coverage bar; the selected row is outlined in accent. Applies at once.
+    fn icon_picker_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(pk) = &self.icon_picker else { return vec![] };
+        let t = self.themes.active();
+        let cur = if self.layout.icon_style.is_empty() { "original" } else { self.layout.icon_style.as_str() };
+        // Preview: the first three home apps as they look now (selected row),
+        // letter tiles for the others.
+        let home_ids: Vec<AppId> = self
+            .layout
+            .workspaces
+            .get(self.layout.default_workspace())
+            .map(|w| w.cells.iter().filter_map(|c| if let Item::App(id) = &c.item { Some(id.clone()) } else { None }).take(3).collect())
+            .unwrap_or_default();
+        let preview = |selected: bool| {
+            div().flex().gap_2().children(home_ids.iter().map(|id| {
+                let label = self.by_id.get(id).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
+                match self.icons.get(id).filter(|_| selected) {
+                    Some((_, im)) => img(im.clone()).size(px(28.0)).into_any_element(),
+                    None => tang_ui::letter_face(t, 28.0, &label).into_any_element(),
+                }
+            }))
+        };
+        let row = |id: (&'static str, usize), style: String, name: String, desc: String, cov: Option<(usize, usize)>| {
+            let sel = style == cur;
+            let bar_w = (vw - 32.0 - 150.0 - 16.0).max(40.0);
+            div()
+                .id(id)
+                .mx_4()
+                .p_3()
+                .rounded(px(16.0))
+                .bg(c(if sel { popup::muted(t) } else { t.bg() }))
+                .border_2()
+                .border_color(c(if sel { t.accent() } else { popup::muted(t) }))
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(div().w(px(104.0)).flex_none().child(preview(sel)))
+                .child(
+                    div().flex_1().min_w_0().flex().flex_col().gap_1()
+                        .child(div().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(name))
+                        .child(div().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(desc))
+                        .when_some(cov, |d, (n, tot)| {
+                            let f = if tot == 0 { 0.0 } else { n as f32 / tot as f32 };
+                            d.child(div().w(px(bar_w)).h(px(4.0)).rounded(px(2.0)).bg(c(popup::muted(t))).child(div().w(px(bar_w * f)).h_full().rounded(px(2.0)).bg(c(t.accent()))))
+                        }),
+                )
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    v.layout.icon_style = if style == "original" { String::new() } else { style.clone() };
+                    v.save_layout(cx);
+                    cx.notify();
+                }))
+        };
+        let mono = if pk.mono.1 == 0 { "Monochrome layer in the theme accent".to_string() } else { format!("Monochrome layer in the theme accent · {} % have one", pk.mono.0 * 100 / pk.mono.1) };
+        let mut sheet = div()
+            .id("icon-picker")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .occlude()
+            .bg(c(t.surface()))
+            .rounded_t(px(24.0))
+            .border_2()
+            .border_color(c(t.text()))
+            .pb_8()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().pt_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
+            .child(div().px_5().font_family("Righteous").text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("Icons"))
+            .child(row(("ip", 0), "original".into(), "Original".into(), "App icons as shipped".into(), None))
+            .child(row(("ip", 1), "tinted".into(), "Tinted".into(), mono, None));
+        for (i, (p, l, n, tot)) in pk.packs.iter().enumerate() {
+            sheet = sheet.child(row(("ip-pack", i), format!("pack:{p}"), l.clone(), format!("Icon pack · covers {n} / {tot} apps"), Some((*n, *tot))));
+        }
+        if pk.loading {
+            sheet = sheet.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child("Looking for icon packs…"));
+        }
+        sheet = sheet.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim()))
+            .child("Packs = installed apps exposing an ADW/Nova appfilter. Missing icons fall back to Tinted."));
+        vec![
+            div()
+                .id("icon-picker-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ca(t.bg(), 0x73))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    v.icon_picker = None;
                     cx.notify();
                 }))
                 .into_any_element(),
@@ -2938,6 +3112,11 @@ impl LauncherView {
                 .child(item("hm-wallpaper", "Wallpaper & theme").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     actions::open_wallpaper();
+                    cx.notify();
+                })))
+                .child(item("hm-icons", "Icons").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    v.open_icon_picker(cx);
                     cx.notify();
                 })))
                 .child(item("hm-shape", "Icon shape").on_click(cx.listener(|v, _, _w, cx| {
@@ -4959,6 +5138,7 @@ impl Render for LauncherView {
             self.icon_px = (ICON_MAX * scale).round() as u32;
             self.rebuild(false);
         }
+        self.sync_icon_style();
         if launcher_theme::output_gamut() == Gamut::DisplayP3 && gpui_mobile::display_p3_state() == Some(false) {
             // Surface could not be tagged P3: re-encode everything as sRGB.
             log::warn!("display gamut: falling back to srgb");
@@ -5345,6 +5525,7 @@ impl Render for LauncherView {
             .children(self.glance_menu_view(vw, cx))
             .children(self.weather_details_view(vw, cx))
             .children(self.weather_sheet_view(vw, cx))
+            .children(self.icon_picker_view(vw, cx))
             .children(self.widget_picker_view(top, bottom, cx))
             .children(self.pin_sheet_view(cx))
             .children(self.widget_edit_view(cx))

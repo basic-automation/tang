@@ -253,6 +253,10 @@ pub struct Layout {
     /// Android app widgets in the top region, in stack order.
     #[serde(default, rename = "widget")]
     pub widgets: Vec<HostedWidget>,
+    /// Icon style: "original" | "tinted" | "pack:‹id›" (Phase 6). Moves onto
+    /// the theme bundle once Phase 5 bundles land; empty = original.
+    #[serde(default)]
+    pub icon_style: String,
     /// Glance weather (Phase 6): opt-in, off by default.
     #[serde(default)]
     pub weather: crate::weather::WeatherPrefs,
@@ -299,6 +303,7 @@ impl Layout {
             home: HomePrefs::default(),
             wordmark_text: String::new(),
             widgets: vec![],
+            icon_style: String::new(),
             weather: Default::default(),
         }
     }

@@ -83,6 +83,10 @@ pub const METHODS: &[(&str, &str)] = &[
     ("weatherGeocode", "(Ljava/lang/String;)Ljava/lang/String;"),
     ("weatherConfigure", "(ZLjava/lang/String;I)V"),
     ("openWeatherApp", "()V"),
+    ("setIconStyle", "(Ljava/lang/String;II)V"),
+    ("iconPacks", "()Ljava/lang/String;"),
+    ("iconPackComponents", "(Ljava/lang/String;)Ljava/lang/String;"),
+    ("monochromeShare", "()Ljava/lang/String;"),
 ];
 
 pub(crate) fn self_test(env: &mut Env) {
