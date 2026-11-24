@@ -205,6 +205,10 @@ struct LauncherView {
     /// Dense home grid: press-and-hold preview (app under the finger, finger pos).
     preview: Option<(AppId, gpui::Point<gpui::Pixels>)>,
     drop_targets: Vec<DropTarget>,
+    /// Drawer grid offset held fixed while a sheet pan (and its momentum) runs.
+    pinned_grid: Option<gpui::Point<gpui::Pixels>>,
+    /// Momentum of a finished rail scrub (same start position): ignored.
+    rail_ignore: Option<gpui::Point<gpui::Pixels>>,
     /// Rows above the A–Z grid in the drawer (suggestions + divider).
     suggest_rows: usize,
     /// App tiles painted this frame (for the dense preview's hit-test).
@@ -227,6 +231,7 @@ struct LauncherView {
     /// Rail rect (logical) as last laid out: x, top, bottom.
     rail: (f32, f32, f32),
     rail_excluded: bool,
+    rail_rect: [i32; 4],
     drawer_icons_requested: bool,
     last_tick: Instant,
     /// Animator duration scale (0 = reduce motion), refreshed on resume.
@@ -333,6 +338,8 @@ impl LauncherView {
             drag: None,
             preview: None,
             drop_targets: vec![],
+            pinned_grid: None,
+            rail_ignore: None,
             suggest_rows: 0,
             tile_bounds: Default::default(),
             drawer: Spring::new(0.0, 0.0, 0.0),
@@ -349,6 +356,7 @@ impl LauncherView {
             scrub: None,
             rail: (0.0, 0.0, 0.0),
             rail_excluded: false,
+            rail_rect: [0; 4],
             drawer_icons_requested: false,
             last_tick: Instant::now(),
             anim_scale: actions::animator_scale(),
@@ -773,7 +781,7 @@ impl LauncherView {
             // home cell. A burst (profile unlocked, storage mounted) is not an install.
             let fresh: Vec<AppId> = self.apps.iter().map(|a| a.id.clone()).filter(|id| !before.contains(id)).collect();
             if (1..=3).contains(&fresh.len()) {
-                let (cols, rows) = if self.home_dims.0 > 0 { self.home_dims } else { (self.layout.columns, 4) };
+                let (cols, rows) = if self.home_dims.0 > 0 { self.home_dims } else { (self.layout.columns.min(lay::DEFAULT_COLUMNS), 4) };
                 for id in fresh {
                     if !self.layout.on_home(&id) && !self.layout.in_dock(&id) && self.layout.pin_home(&id, cols, rows) {
                         log::info!("new app on home: {}", id.0);
@@ -791,7 +799,7 @@ impl LauncherView {
                 sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
             });
             let ids: Vec<AppId> = ranked.iter().map(|a| a.id.clone()).collect();
-            let (cols, rows) = if self.home_dims.0 > 0 { self.home_dims } else { (self.layout.columns, 4) };
+            let (cols, rows) = if self.home_dims.0 > 0 { self.home_dims } else { (self.layout.columns.min(lay::DEFAULT_COLUMNS), 4) };
             if self.layout.seed(&ids, cols, rows) {
                 log::info!("layout: seeded dock {} + home {}", self.layout.dock.slots.len(), self.layout.workspaces.first().map_or(0, |w| w.cells.len()));
                 self.layout_dirty = true;
@@ -885,6 +893,10 @@ impl LauncherView {
                         if v.menu_open() || v.drag.is_some() || v.preview.is_some() {
                             return false;
                         }
+                        if v.drawer_open() && !matches!(from, lay::Source::External) {
+                            // Home under the drawer: raw listeners ignore occlusion.
+                            return false;
+                        }
                         if dense {
                             // Dense grid: preview bubble instead of the popup.
                             v.buzz(actions::Haptic::LongPress);
@@ -962,7 +974,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() {
+                        if v.menu_open() || v.drag.is_some() || (v.drawer_open() && !matches!(from, lay::Source::External)) {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -1020,7 +1032,7 @@ impl LauncherView {
 
     /// Home: wordmark, the pinned grid of the default workspace, then the
     /// dock (no background or labels, thin divider above its top row).
-    fn home_view(&mut self, vw: f32, avail: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn home_view(&mut self, vw: f32, avail: f32, (left, top): (f32, f32), cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
         let cols = lay::clamp_columns(self.layout.columns, vw);
         let cell_w = lay::cell_width(vw, cols);
@@ -1036,15 +1048,16 @@ impl LauncherView {
         let cells: Vec<Cell> = self.layout.workspaces.get(ws).map(|w| w.cells.clone()).unwrap_or_default();
         self.home_dims = (cols, rows);
         // Offsets from the home area's top-left; render adds the insets.
+        // Window coordinates (insets included) so target_at works mid-build.
         self.geo = Geo {
-            x0: 12.0,
-            grid_y0: WORDMARK_H,
+            x0: 12.0 + left,
+            grid_y0: WORDMARK_H + top,
             cell_w,
             cell_h,
             cols,
             rows,
-            pill_top: avail,
-            dock_top: avail - dock_h,
+            pill_top: avail + top,
+            dock_top: avail - dock_h + top,
             slot_w,
             dock_row_h: dock_icon + DOCK_GAP,
         };
@@ -1795,7 +1808,8 @@ impl LauncherView {
     }
 
     fn close_drawer(&mut self) {
-        self.drawer.target = 0.0;
+        self.drawer = Spring::new(self.drawer.pos, self.drawer.vel, 0.0);
+        self.pinned_grid = None;
         self.drawer_filter.clear();
         self.scrub = None;
         self.sheet = None;
@@ -1810,9 +1824,14 @@ impl LauncherView {
     /// Returns whether the event was consumed.
     fn sheet_pan(&mut self, e: &ScrollWheelEvent, vh: f32, opening: bool) -> bool {
         if self.sheet_ignore == Some(e.position) {
-            // Post-release momentum of the pan that already decided.
-            if e.touch_phase == TouchPhase::Ended {
+            // Post-release momentum of the pan that already decided; the grid
+            // under it must not scroll either.
+            if let Some(o) = self.pinned_grid {
+                self.drawer_scroll.set_offset(o);
+            }
+            if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                 self.sheet_ignore = None;
+                self.pinned_grid = None;
             }
             return true;
         }
@@ -1826,10 +1845,19 @@ impl LauncherView {
                 return false;
             }
             self.sheet = Some(SheetTrack { start: e.position, base: self.drawer.pos, accum: 0.0, samples: Default::default() });
+            self.pinned_grid = Some(if opening { gpui::Point::default() } else { self.drawer_scroll.offset() });
+        }
+        if let Some(o) = self.pinned_grid {
+            // Pan steps landing on the drawer also reach its grid first.
+            self.drawer_scroll.set_offset(o);
         }
         let Some(t) = &mut self.sheet else { return false };
         if t.start != e.position {
+            // A different pan: settle this one where it is closest.
+            let pos = self.drawer.pos;
+            self.drawer = Spring::new(pos, 0.0, if pos > 0.5 { 1.0 } else { 0.0 });
             self.sheet = None;
+            self.pinned_grid = None;
             return false;
         }
         let now = Instant::now();
@@ -1841,7 +1869,7 @@ impl LauncherView {
         // Finger up (dy < 0) opens: the sheet tracks it 1:1.
         let pos = (t.base - t.accum / vh).clamp(0.0, 1.0);
         self.drawer = Spring::new(pos, 0.0, pos);
-        if e.touch_phase == TouchPhase::Ended {
+        if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
             let span = t.samples.front().map(|(at, _)| now.duration_since(*at).as_secs_f32()).unwrap_or(0.0).max(0.016);
             let v_px = -t.samples.iter().map(|(_, d)| d).sum::<f32>() / span;
             let open = motion::should_open(pos, v_px, self.fling.max(50.0));
@@ -2068,7 +2096,17 @@ impl LauncherView {
                                 div().text_color(if on { c(t.text()) } else { ca(t.text(), 0x50) }).child(l.to_string())
                             }))
                             .on_scroll_wheel(cx.listener(move |v, e: &ScrollWheelEvent, _w, cx| {
+                                if v.sheet.is_some() || v.sheet_ignore == Some(e.position) {
+                                    // A sheet pan that slid under the rail: not a scrub.
+                                    return;
+                                }
                                 cx.stop_propagation();
+                                if v.rail_ignore == Some(e.position) {
+                                    if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                                        v.rail_ignore = None;
+                                    }
+                                    return;
+                                }
                                 let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
                                 let y0: f32 = e.position.y.into();
                                 let s = v.scrub.get_or_insert(Scrub { start_y: y0, accum: 0.0, letter: ' ' });
@@ -2076,8 +2114,9 @@ impl LauncherView {
                                 s.accum += dy;
                                 let y = s.start_y + s.accum;
                                 v.rail_scrub(y, &sections_rail, cols_u);
-                                if e.touch_phase == TouchPhase::Ended {
+                                if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                                     v.scrub = None;
+                                    v.rail_ignore = Some(e.position);
                                 }
                                 cx.notify();
                             }))
@@ -2113,7 +2152,7 @@ impl LauncherView {
             self.preview = None;
             return;
         }
-        let under = self.tile_bounds.borrow().iter().find(|(b, _)| b.contains(&p)).map(|(_, id)| id.clone());
+        let under = self.tile_bounds.borrow().iter().rev().find(|(b, _)| b.contains(&p)).map(|(_, id)| id.clone());
         let Some((cur, _)) = self.preview.clone() else { return };
         let now = under.unwrap_or(cur.clone());
         if now != cur {
@@ -2877,7 +2916,8 @@ impl Render for LauncherView {
             log::info!("view config: fling {:.0} dp/s, gesture inset {:.0} dp", self.fling, self.gesture_bottom);
         }
         let now_t = Instant::now();
-        let dt = now_t.duration_since(self.last_tick).as_secs_f32();
+        // Clamped: after idle the first frame must not jump 100 ms of spring.
+        let dt = now_t.duration_since(self.last_tick).as_secs_f32().min(1.0 / 30.0);
         self.last_tick = now_t;
         if self.sheet.is_none() && !self.drawer.settled() {
             self.drawer.step(dt, self.anim_scale);
@@ -2886,11 +2926,16 @@ impl Render for LauncherView {
         if !self.drawer_open() {
             self.drawer_icons_requested = false;
         }
-        let rail_wanted = self.drawer.pos >= 0.999;
-        if rail_wanted != self.rail_excluded {
+        // Android honours at most 200 dp of edge exclusion: centre it on the
+        // scrub (or the rail's middle) and resend when it moves.
+        let rail_wanted = self.drawer.pos >= 0.999 && self.layout.home.rail;
+        let (x, t0, b0) = self.rail;
+        let mid = self.scrub.as_ref().map_or((t0 + b0) / 2.0, |s| s.start_y + s.accum);
+        let band = ((mid - 100.0).max(t0), (mid + 100.0).min(b0));
+        let r = if rail_wanted { [(x * scale) as i32, (band.0 * scale) as i32, ((x + 28.0) * scale) as i32 + 4, (band.1 * scale) as i32] } else { [0; 4] };
+        if rail_wanted != self.rail_excluded || (rail_wanted && r != self.rail_rect) {
             self.rail_excluded = rail_wanted;
-            let (x, t0, b0) = self.rail;
-            let r = if rail_wanted { [(x * scale) as i32, (t0 * scale) as i32, ((x + 28.0) * scale) as i32 + 4, (b0 * scale) as i32] } else { [0; 4] };
+            self.rail_rect = r;
             actions::set_gesture_exclusion(r);
         }
         if self.layout_dirty {
@@ -3034,12 +3079,7 @@ impl Render for LauncherView {
             .child(if self.query.is_empty() && !self.keyboard {
                 // Typing (or the keyboard up) hides home + dock so results
                 // grow straight up from the pill.
-                let el = self.home_view(vw - left - right, avail, cx);
-                let g = &mut self.geo;
-                g.x0 += left;
-                g.grid_y0 += top;
-                g.pill_top += top;
-                g.dock_top += top;
+                let el = self.home_view(vw - left - right, avail, (left, top), cx);
                 // Swipe up on home opens the drawer (1:1, then a spring).
                 div()
                     .id("home")
