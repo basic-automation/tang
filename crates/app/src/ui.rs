@@ -297,6 +297,8 @@ struct LauncherView {
     drag_from_page: Option<usize>,
     /// Lifted icon held at a screen edge: direction (−1 / +1) and since when.
     edge_hold: Option<(i32, Instant)>,
+    /// Grid pages this drag opened (only these may be pruned on drop).
+    drag_new_pages: Vec<String>,
     /// Notification dots: (user serial, package) → summary.
     notifs: HashMap<(u64, String), launcher_android_bridge::events::AppNotifs>,
     /// Keyboard input goes to the wordmark text.
@@ -471,6 +473,7 @@ impl LauncherView {
             widget_edit: None,
             drag_from_page: None,
             edge_hold: None,
+            drag_new_pages: vec![],
             notifs: HashMap::new(),
             editing_wordmark: false,
             safe_mode,
@@ -2215,7 +2218,11 @@ impl LauncherView {
         let Some(cur) = self.layout.grid_index(ws) else { return };
         let next = match self.layout.workspaces[ws].next_grid(cur, dir) {
             Some(n) => Some(n),
-            None if dir > 0 && !self.layout.cells(ws).is_empty() => Some(self.layout.workspaces[ws].insert_grid_after(cur)),
+            None if dir > 0 && !self.layout.cells(ws).is_empty() => {
+                let i = self.layout.workspaces[ws].insert_grid_after(cur);
+                self.drag_new_pages.push(self.layout.workspaces[ws].pages[i].id.clone());
+                Some(i)
+            }
             None => None,
         };
         if let Some(n) = next {
@@ -2300,7 +2307,18 @@ impl LauncherView {
         let Some(d) = self.drag.take() else { return };
         self.edge_hold = None;
         let src_page = self.drag_from_page.take();
-        let Some(p) = p.filter(|_| d.lifted) else { return };
+        let Some(p) = p.filter(|_| d.lifted) else {
+            // Cancelled: forget any page this drag opened.
+            let ws = self.layout.default_workspace();
+            let made = std::mem::take(&mut self.drag_new_pages);
+            // Back to the page the icon came from, then drop unused new pages.
+            if let Some(keep) = src_page.or(self.layout.grid_index(ws)) {
+                let widgets = self.layout.widgets.clone();
+                let k = self.layout.workspaces[ws].prune_pages(&made, keep, |id| widgets.iter().any(|w| w.page == id));
+                self.layout.current_page = Some(k);
+            }
+            return;
+        };
         // Lifted on one grid page, dropped on another (edge flip).
         let ws0 = self.layout.default_workspace();
         let cross = matches!(d.from, lay::Source::Home(_)) && src_page.is_some() && src_page != self.layout.grid_index(ws0);
@@ -2417,7 +2435,8 @@ impl LauncherView {
                 let ws = self.layout.default_workspace();
                 if let Some(cur) = self.layout.grid_index(ws) {
                     let widgets = self.layout.widgets.clone();
-                    let k = self.layout.workspaces[ws].prune_empty_grids(cur, |id| widgets.iter().any(|w| w.page == id));
+                    let made = std::mem::take(&mut self.drag_new_pages);
+                    let k = self.layout.workspaces[ws].prune_pages(&made, cur, |id| widgets.iter().any(|w| w.page == id));
                     self.layout.current_page = Some(k);
                 }
                 self.save_layout(cx);
@@ -2428,9 +2447,11 @@ impl LauncherView {
             lay::Feedback::Reject => {
                 self.buzz(actions::Haptic::Reject);
                 let ws = self.layout.default_workspace();
-                if let Some(cur) = self.layout.grid_index(ws) {
+                // The icon springs back to its page.
+                if let Some(cur) = src_page.or(self.layout.grid_index(ws)) {
                     let widgets = self.layout.widgets.clone();
-                    let k = self.layout.workspaces[ws].prune_empty_grids(cur, |id| widgets.iter().any(|w| w.page == id));
+                    let made = std::mem::take(&mut self.drag_new_pages);
+                    let k = self.layout.workspaces[ws].prune_pages(&made, cur, |id| widgets.iter().any(|w| w.page == id));
                     self.layout.current_page = Some(k);
                 }
                 if let Some(a) = dropped {

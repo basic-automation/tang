@@ -169,13 +169,21 @@ impl WorkspaceLayout {
         at
     }
 
-    /// Drop empty grid pages that aren't the home page (after a drag that
-    /// opened a new page but left nothing on it). `keep` survives regardless.
-    /// Returns how `keep`'s index shifted (new index).
-    pub fn prune_empty_grids(&mut self, keep: usize, has_widgets: impl Fn(&str) -> bool) -> usize {
+    /// Drop the listed grid pages (ones a drag opened) if they ended up
+    /// empty — never the home page, `keep`, or a page holding widgets; pages
+    /// the user added (e.g. in edit mode) are never listed, so never pruned.
+    /// Returns `keep`'s new index.
+    pub fn prune_pages(&mut self, candidates: &[String], keep: usize, has_widgets: impl Fn(&str) -> bool) -> usize {
         let home_id = self.pages.get(self.home_page as usize).map(|p| p.id.clone());
         let keep_id = self.pages.get(keep).map(|p| p.id.clone());
-        self.pages.retain(|p| !(p.is_grid() && p.cells.is_empty() && Some(&p.id) != home_id.as_ref() && Some(&p.id) != keep_id.as_ref() && !has_widgets(&p.id)));
+        self.pages.retain(|p| {
+            !(candidates.contains(&p.id)
+                && p.is_grid()
+                && p.cells.is_empty()
+                && Some(&p.id) != home_id.as_ref()
+                && Some(&p.id) != keep_id.as_ref()
+                && !has_widgets(&p.id))
+        });
         if let Some(h) = home_id.and_then(|h| self.pages.iter().position(|p| p.id == h)) {
             self.home_page = h as u32;
         }
@@ -1218,12 +1226,14 @@ mod tests {
         w.pages.insert(2, Page { id: "rec-1".into(), kind: PAGE_RECORDINGS.into(), cells: vec![] });
         assert_eq!(w.next_grid(1, 1), Some(3));
         assert_eq!(w.next_grid(3, -1), Some(1));
-        // grid-2 empty, not home: pruned unless kept.
-        assert_eq!(w.prune_empty_grids(3, |_| false), 3);
+        // grid-2 (drag-made, empty): pruned unless kept; others never.
+        let made = vec!["grid-2".to_string()];
+        assert_eq!(w.prune_pages(&made, 3, |_| false), 3);
         assert_eq!(w.pages.len(), 4);
-        assert_eq!(w.prune_empty_grids(1, |_| false), 1);
-        assert_eq!(w.pages.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["feed-1", "grid-1", "rec-1"]);
-        assert_eq!(w.home_page, 1);
+        let user_page = w.insert_grid_after(3);
+        assert_eq!(w.prune_pages(&made, 1, |_| false), 1);
+        assert_eq!(w.pages.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["feed-1", "grid-1", "rec-1", "grid-3"]);
+        assert_eq!((user_page, w.home_page), (4, 1));
     }
 
     #[test]
