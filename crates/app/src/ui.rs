@@ -2591,8 +2591,22 @@ impl Render for LauncherView {
             cx.notify();
         }
         if self.fling == 0.0 {
-            let (_slop, fling, _lp) = actions::view_config();
+            let (slop, fling, lp) = actions::view_config();
             self.fling = (fling as f32 / scale).max(50.0);
+            {
+                use gpui_mobile::android::platform::{VIEW_CONFIG_LONG_PRESS_MS, VIEW_CONFIG_MIN_FLING, VIEW_CONFIG_TOUCH_SLOP};
+                use std::sync::atomic::Ordering::Relaxed;
+                // GPUI's recogniser then uses the device's long-press timeout,
+                // touch slop and fling threshold (vendored gpui-mobile patch).
+                if lp > 0 {
+                    VIEW_CONFIG_LONG_PRESS_MS.store(lp as u32, Relaxed);
+                }
+                if slop > 0 {
+                    VIEW_CONFIG_TOUCH_SLOP.store((slop as f32 / scale).to_bits(), Relaxed);
+                }
+                VIEW_CONFIG_MIN_FLING.store(self.fling.to_bits(), Relaxed);
+                log::info!("view config: slop {slop}px, long press {lp} ms");
+            }
             self.gesture_bottom = actions::gesture_insets().0 as f32 / scale;
             log::info!("view config: fling {:.0} dp/s, gesture inset {:.0} dp", self.fling, self.gesture_bottom);
         }

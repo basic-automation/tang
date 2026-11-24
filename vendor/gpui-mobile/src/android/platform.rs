@@ -961,19 +961,31 @@ impl AndroidPlatform {
 /// the platform.
 struct AndroidGestures;
 
+/// `ViewConfiguration` values the host app read over JNI (launcher patch):
+/// long-press timeout (ms), touch slop and minimum fling velocity in logical
+/// px (f32 bits). Zero = not set, keep GPUI's default.
+pub static VIEW_CONFIG_LONG_PRESS_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub static VIEW_CONFIG_TOUCH_SLOP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub static VIEW_CONFIG_MIN_FLING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 impl PlatformGestures for AndroidGestures {
     fn tuning(&self) -> GestureTuning {
+        use std::sync::atomic::Ordering::Relaxed;
+        let d = GestureTuning::default();
+        let lp = VIEW_CONFIG_LONG_PRESS_MS.load(Relaxed);
+        let slop = f32::from_bits(VIEW_CONFIG_TOUCH_SLOP.load(Relaxed));
+        let fling = f32::from_bits(VIEW_CONFIG_MIN_FLING.load(Relaxed));
         GestureTuning {
+            long_press_duration: if lp > 0 { std::time::Duration::from_millis(lp as u64) } else { d.long_press_duration },
+            touch_slop: if slop > 0.0 { gpui::px(slop) } else { d.touch_slop },
+            min_fling_velocity: if fling > 0.0 { fling } else { d.min_fling_velocity },
             // AOSP's `OverScroller` friction spline. GPUI flings in logical
             // pixels, and this window's scale factor is Android's display
             // density, so logical pixels are density-independent pixels and
             // the nominal 160 dpi pairing this constructor documents is the
             // right one.
             scroll_physics: ScrollPhysics::android(),
-            // The rest of `ViewConfiguration` (touch slop, tap timeouts) is
-            // close enough to GPUI's defaults to leave alone; reading the real
-            // values over JNI is a separate change.
-            ..GestureTuning::default()
+            ..d
         }
     }
 }
