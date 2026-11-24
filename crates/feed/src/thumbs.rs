@@ -42,3 +42,15 @@ impl ThumbCache {
 
 /// Thumbnails load only on unmetered networks, or while the −1 page is open.
 pub fn may_fetch_thumbs(unmetered: bool, page_open: bool) -> bool { unmetered || page_open }
+
+/// Largest thumbnail width kept in memory.
+pub const MAX_W: u32 = 640;
+
+/// Decode JPEG / PNG / WebP / GIF bytes, shrink to ≤ 640 px wide, return (w, h, BGRA) for GPUI.
+pub fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let im = image::load_from_memory(bytes).ok()?;
+    let im = if im.width() > MAX_W { im.thumbnail(MAX_W, (MAX_W as u64 * im.height() as u64 / im.width().max(1) as u64) as u32) } else { im };
+    let mut buf = im.to_rgba8();
+    for p in buf.pixels_mut() { p.0.swap(0, 2) }
+    Some((buf.width(), buf.height(), buf.into_raw()))
+}

@@ -5839,6 +5839,7 @@ name = "tang-feed"
 version = "0.1.0"
 dependencies = [
  "feed-rs",
+ "image",
  "quick-xml 0.37.5",
  "rusqlite",
  "serde",

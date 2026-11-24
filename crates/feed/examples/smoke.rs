@@ -31,7 +31,9 @@ fn main() {
     println!("subscribed {added}, refused {http} HTTP-only");
     let t0 = std::time::Instant::now();
     let due = e.due(now(), true).unwrap();
-    let r = e.refresh(&t, &due, now()).unwrap();
+    let fetched = tang_feed::engine::fetch_parallel(&t.0, e.requests(&due), tang_feed::engine::FETCH_WORKERS);
+    let r = e.refresh(&tang_feed::engine::Replay::new(fetched), &due, now()).unwrap();
+    println!("pass 1 (parallel ×{}):", tang_feed::engine::FETCH_WORKERS); print!("       ");
     println!("pass 1: {} fetched, {} new items, {} errors, offline={} in {:?}", r.fetched, r.new_items, r.errors.len(), r.offline, t0.elapsed());
     for (u, err) in r.errors.iter().take(10) { println!("  err {u}: {err}") }
     // Force everything due again to exercise conditional GET.
