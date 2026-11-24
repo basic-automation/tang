@@ -47,12 +47,17 @@ pub mod motion {
     /// 1.5 swings (left, right, back), widest on the first turn, then fading.
     pub const WIGGLE: f32 = 16.0;
     pub const WIGGLE_MS: u64 = 768;
+    /// Beat before the head shake starts, like a person registering the answer
+    /// before shaking their head; the pill holds still meanwhile.
+    pub const SHAKE_DELAY_MS: u64 = 192;
     pub const WIGGLE_SWINGS: f32 = 1.5;
     pub const MODE_MS: u64 = 160;
     /// A new character rises this far as it pops in.
     pub const CHAR_RISE: f32 = 6.0;
     /// Noodle caret: slices, and how long the top slice trails the bottom one.
     pub const CARET_SLICES: usize = 10;
+    /// Where the empty-state caret sits, relative to the text start (in the padding).
+    pub const EMPTY_CARET_X: f32 = -6.0;
     pub const NOODLE_LAG_MS: u64 = 64;
     /// One caret blink cycle (solid half, then off); 1024 ms ≈ the platform blink.
     pub const CARET_BLINK_MS: u64 = 1024;
@@ -159,8 +164,11 @@ pub fn pill_label(
     // starts at the old caret x and springs to the new one; the bottom slice
     // goes first and each slice above starts a little later, so the caret bends
     // like a noodle and straightens.
+    // Caret x relative to the text start: the empty-state caret sits in the
+    // padding at EMPTY_CARET_X; otherwise just after the text (1 dp gap).
+    let mut caret_x = |q: &str| if q.is_empty() { EMPTY_CARET_X } else { text_width(q, window) + 1.0 };
     let dx = match last_edit {
-        Some((_, before)) if !still && !query.is_empty() => text_width(before, window) - text_width(query, window),
+        Some((_, before)) if !still && before != query => caret_x(before) - caret_x(query),
         _ => 0.0,
     };
     let age = last_edit.map(|(at, _)| now.saturating_duration_since(at).as_secs_f32()).unwrap_or(f32::MAX);
@@ -179,12 +187,16 @@ pub fn pill_label(
             .w(px(2.))
             .h(px(2. * n as f32))
             .flex_none()
-            .children(slices.iter().enumerate().map(move |(b, off)| {
+            .children((0..n).map(|b| {
+                // Bridge to the slice above, so a long, fast move stays one
+                // unbroken noodle instead of a dotted diagonal.
+                let off = slices[b];
+                let up = if b + 1 < n { slices[b + 1] } else { off };
                 div()
                     .absolute()
                     .top(px(2. * (n - 1 - b) as f32))
-                    .left(px(*off))
-                    .w(px(2.))
+                    .left(px(off.min(up)))
+                    .w(px((off - up).abs() + 2.))
                     .h(px(2.))
                     .when(b == 0, |d| d.rounded_b(px(1.)))
                     .when(b == n - 1, |d| d.rounded_t(px(1.)))
@@ -200,7 +212,7 @@ pub fn pill_label(
         return div()
             .relative()
             .child(SharedString::from(placeholder.to_string()))
-            .children(focused.then(|| div().absolute().left(px(-6.)).top(px(0.)).bottom(px(0.)).flex().items_center().child(caret())))
+            .children(focused.then(|| div().absolute().left(px(EMPTY_CARET_X)).top(px(0.)).bottom(px(0.)).flex().items_center().child(caret())))
             .into_any_element();
     }
     let chars: Vec<_> = query
@@ -285,6 +297,13 @@ fn focus_ring(t: &Theme, focused: bool) -> impl IntoElement {
                 r.top(edge).left(edge).border_color(ca(accent, (v.clamp(0.0, 1.0) * 255.0) as u8))
             },
         )
+}
+
+/// Maps progress over delay + shake to progress over the shake alone: 0 while
+/// the pill holds still for `SHAKE_DELAY_MS`, then 0..1.
+pub fn shake_progress(v: f32) -> f32 {
+    let total = (SHAKE_DELAY_MS + WIGGLE_MS) as f32;
+    ((v * total - SHAKE_DELAY_MS as f32) / WIGGLE_MS as f32).clamp(0.0, 1.0)
 }
 
 /// Sideways offset of the no-match head shake at progress `v` in 0..1.
@@ -374,9 +393,11 @@ pub fn animated_search_pill(
         sticker.into_any_element()
     } else {
         sticker
-            .with_animation(("pill-miss", m.miss_seq), Animation::new(Duration::from_millis(WIGGLE_MS)), |s, v| {
-                s.left(px(head_shake(v)))
-            })
+            .with_animation(
+                ("pill-miss", m.miss_seq),
+                Animation::new(Duration::from_millis(SHAKE_DELAY_MS + WIGGLE_MS)),
+                |s, v| s.left(px(head_shake(shake_progress(v)))),
+            )
             .into_any_element()
     };
 
@@ -400,6 +421,16 @@ mod tests {
         assert!(peak_i < 80, "widest swing comes early: {peak_i}");
         // No jolt: the first 2 % barely moves.
         assert!(samples[..4].iter().all(|v| v.abs() < 1.0));
+    }
+
+    #[test]
+    fn head_shake_waits_a_beat_first() {
+        let beat = SHAKE_DELAY_MS as f32 / (SHAKE_DELAY_MS + WIGGLE_MS) as f32;
+        assert_eq!(shake_progress(0.0), 0.0);
+        assert_eq!(shake_progress(beat * 0.99), 0.0);
+        assert!(head_shake(shake_progress(beat * 0.99)).abs() < 1e-3);
+        assert!(shake_progress(beat + 0.1) > 0.0);
+        assert_eq!(shake_progress(1.0), 1.0);
     }
 
     #[test]

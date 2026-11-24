@@ -281,7 +281,7 @@ impl Preview {
         let dock = &self.layout.dock;
         let slot_w = (vw - 24.) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
-        let dock_h = dock.rows as f32 * (dock_icon + 8.) + 8.;
+        let dock_h = dock.rows as f32 * (dock_icon + 8.) - 8. + 32.; // rows + 16 above + 16 below
         let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
         let cells: &[Cell] = &self.layout.workspaces[0].cells;
         let mut grid = div().flex().flex_col().px_3();
@@ -295,7 +295,7 @@ impl Preview {
             }
             grid = grid.child(row);
         }
-        let mut dock_el = div().flex().flex_col_reverse().px_3().gap(px(8.)).pt(px(8.));
+        let mut dock_el = div().flex().flex_col_reverse().px_3().gap(px(8.)).pt(px(16.)).pb(px(16.));
         for r in 0..dock.rows {
             let mut row = div().flex();
             for k in 0..dock.icons_per_row {
@@ -386,7 +386,7 @@ impl Render for Preview {
                     .overflow_hidden()
                     .children(hits.iter().take(self.search_cfg.max_results).rev().map(|h| self.row(h))),
             ))
-            .child(div().mx_4().mt_2().mb_6().child(tang_ui::animated_search_pill(
+            .child(div().mx_4().mb_6().child(tang_ui::animated_search_pill(
                 &t,
                 self.pill,
                 self.query.is_empty(),
@@ -411,6 +411,10 @@ fn main() {
             |_, cx| cx.new(Preview::new),
         )
         .unwrap();
+        // PREVIEW_REDUCE_MOTION=1 starts with reduce motion on (Ctrl+R toggles).
+        if std::env::var_os("PREVIEW_REDUCE_MOTION").is_some() {
+            cx.set_reduce_motion(true);
+        }
         cx.activate(true);
     });
 }
