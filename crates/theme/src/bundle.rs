@@ -354,6 +354,24 @@ mod tests {
     }
 
     #[test]
+    fn retro_stripe_and_outrun_pass_aa() {
+        for n in builtin_names().filter(|n| n.starts_with("retro-stripe") || *n == "outrun") {
+            let mut t = builtin(n).unwrap();
+            assert!(enforce_contrast(&mut t).is_empty(), "{n} fails AA: {:?}", enforce_contrast(&mut builtin(n).unwrap()));
+        }
+        assert_eq!(builtin("retro-stripe-topo").unwrap().palette.mode, Mode::Dark);
+    }
+
+    #[test]
+    fn retro_stripe_sorts_before_omarchy() {
+        let (b, _) = list(None);
+        let ids: Vec<_> = b.iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(ids[0], WALLPAPER);
+        assert!(ids[1].starts_with("retro-stripe"));
+        assert_eq!(ids[7], "outrun");
+    }
+
+    #[test]
     fn good_palette_is_untouched() {
         let mut t = builtin("tokyo-night").unwrap();
         let before = t.clone();

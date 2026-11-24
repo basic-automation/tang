@@ -193,6 +193,13 @@ const BUILTIN: &[(&str, &str)] = &[
     ("rose-pine", include_str!("../themes/rose-pine.toml")),
     ("everforest", include_str!("../themes/everforest.toml")),
     ("kanagawa", include_str!("../themes/kanagawa.toml")),
+    ("retro-stripe-memphis", include_str!("../themes/retro-stripe-memphis.toml")),
+    ("retro-stripe-chevron", include_str!("../themes/retro-stripe-chevron.toml")),
+    ("retro-stripe-topo", include_str!("../themes/retro-stripe-topo.toml")),
+    ("retro-stripe-waves", include_str!("../themes/retro-stripe-waves.toml")),
+    ("retro-stripe-ribbon", include_str!("../themes/retro-stripe-ribbon.toml")),
+    ("retro-stripe-band", include_str!("../themes/retro-stripe-band.toml")),
+    ("outrun", include_str!("../themes/outrun.toml")),
 ];
 
 pub const DEFAULT: &str = "tokyo-night";

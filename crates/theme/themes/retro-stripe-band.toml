@@ -1,0 +1,32 @@
+# PLACEHOLDER: not yet in design/tools/build.py THEMES
+mode = "light"
+
+accent = "#C10007"
+selection = "#FFD6A7"
+muted = "#FFD6A7"
+
+background = "#FFF7ED"
+dark_background = "#FFF7ED"
+darker_background = "#FFF7ED"
+lighter_background = "#FFF7ED"
+
+foreground = "#432004"
+dark_foreground = "#894B00"
+light_foreground = "#894B00"
+bright_foreground = "#432004"
+
+red = "#F54900"
+yellow = "#BB4D00"
+orange = "#FF8904"
+green = "#0092B8"
+cyan = "#0092B8"
+blue = "#F54900"
+magenta = "#C10007"
+brown = "#894B00"
+
+bright_red = "#F54900"
+bright_yellow = "#BB4D00"
+bright_green = "#0092B8"
+bright_cyan = "#0092B8"
+bright_blue = "#F54900"
+bright_magenta = "#C10007"
