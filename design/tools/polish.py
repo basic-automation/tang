@@ -199,14 +199,14 @@ def run_page(page, secs, pl):
 
 INK, DIM, PAPER = "#052F4A", "#007595", "#FFF7ED"
 DOCS = {
-    "Search pill": ("The one search field on Home. It sits below the dock and filters apps, contacts and settings as you type. The key on the right switches input: in T9 it shows the keyboard icon (tap for letters); in ABC it shows T9.",
-                    ["Mode (what you type): T9, ABC", "State: Empty, Focused, Filled, Loading, Error, Disabled, Read-only"], ["surface", "text", "dim", "accent (shadow)"], "Shipped · tang-ui::search_pill"),
+    "Search pill": ("The one search field, on Home and in the drawer. It sits below the dock and searches apps, contacts and settings as you type; when the drawer opens, the sheet catches it and carries it to the top, where it filters the drawer (the query carries over both ways). The key on the right switches input: in T9 it shows the keyboard icon (tap for letters); in ABC it shows T9.",
+                    ["Mode (what you type): T9, ABC", "State: Empty, Focused, Filled, Loading, Error, Disabled, Read-only"], ["text (body)", "bg (query, key; 72 % for the hint)", "accent (shadow, focus ring)"], "Shipped: Empty, Focused, Filled and all motion · tang_ui::animated_search_pill + pill_label (crates/ui/src/pill.rs), used by crates/app and the preview (PREVIEW_DEMO=1 cargo run -p preview). Planned: Loading, Error, Disabled, Read-only"),
     "Letter tile": ("Fallback app icon: the app's first letter on an accent tile with a hard offset shadow. Used wherever an icon has not loaded or the app has none.",
                     ["Size: 48 (drawer), 32 (results), 24 (popup shortcuts)"], ["accent", "bg (letter)", "text (shadow)"], "Shipped · tang-ui::letter_tile"),
     "Tinted icon": ("App icon redrawn in the theme's colours, so a workspace theme can recolour every icon on it.",
                     ["Size: 48, 32"], ["surface", "accent", "text"], "Planned · Phase 5 (themed icons)"),
-    "Label chip": ("Small caps label under a pill, naming the kind of result (Calendar, Contact, Setting).",
-                   ["—"], ["dim", "text (1 dp border)"], "Shipped · tang-ui::tag"),
+    "App label": ("Name under an app on Home, in the dock and in the drawer. Plain text with no chip, as in the GrapheneOS launcher; a soft copy 1 dp below-right keeps it legible on any wallpaper. Size is in rems (P, 12), so it follows the system font size, and the label row grows with it. Full name → first word → none, never an ellipsis.",
+                  ["Font scale: 1×, 1.5×, 2× (Android Settings → Font size)"], ["text", "bg (shadow, 70 %)"], "Shipped · tang_ui::label_text (crates/ui/src/text.rs), used by crates/app tiles and the preview (PREVIEW_FONT_SCALE=2)"),
     "Result row": ("One search result: icon, name and a detail line. Pressed shows the long-press highlight; Offline marks an app that is not installed on this profile.",
                    ["State: Default, Pressed, Offline"], ["surface", "muted (pressed)", "dim", "accent"], "Shipped · app ui.rs (ROW_H 48, ICON 32)"),
     "Round button": ("Icon-only action in the long-press menu: app info, hide, uninstall, open in window.",
@@ -233,8 +233,22 @@ DOCS = {
                     ["—"], ["text (70%)"], "Mock only · Android draws it"),
 }
 
+MOTION = {   # mirrors crates/ui/src/pill.rs `motion` constants
+    "Search pill": [
+        "Focus: body lifts 4 dp up-left on a spring (400/28/1), ring fades in with it",
+        "Key: body presses 2 dp into the shadow, bouncy spring (600/22/1)",
+        "Type: new character rises 6 dp and fades in on the key spring",
+        "Caret: noodle of 10 × 2 dp slices, bottom first, top 64 ms behind; solid while typing, blinks 1024 ms cycle when idle",
+        "No match: 192 ms beat, then a head shake: ±16 dp, 1.5 swings, 768 ms",
+        "Launch: 4 dp press, slower release (300/16/1)",
+        "Mode key: slides up 4 dp and fades in, 160 ms",
+        "Drawer: the sheet's pill slot (16 dp below its top) catches the pill and carries it up on the sheet spring; hint becomes Filter apps…; swipe up on the pill opens the drawer",
+        "Reduce motion: end states only",
+    ],
+}
+
 STATE_NOTES = {
-    "Search pill": "Typing on either keyboard filters the drawer as you go; the first result launches on Enter. In T9 you type digits (744 finds Signal). Focus is a 2 dp accent ring with a 2 dp gap plus the caret, so it reads without colour alone and meets 3:1 non-text contrast.",
+    "Search pill": "Typing on either keyboard filters the drawer as you go; the first result launches on Enter. In T9 you type digits (744 finds Signal). Focus reads by shape, not colour alone: the body lifts so the shadow doubles, and a 2 dp accent ring wraps body + shadow (2 dp gap top-left, flush with the shadow bottom-right).",
     "Result row": "A long press on a row opens the app menu; the row stays pressed while the menu is open.",
     "Round button": "Disabled when the action does not apply, for example Uninstall on a system app.",
     "Toggle": "Flips on tap; Disabled when the setting is managed elsewhere (a permission not granted).",
@@ -243,7 +257,7 @@ STATE_NOTES = {
     "Recording row": "A tap plays in place; a long press starts selecting, and every row shows a check box.",
 }
 CAPTIONS = {
-    "Default": "At rest.", "Search pill:Empty": "Placeholder until you type.", "Search pill:Focused": "Keyboard open: accent ring and a caret where the text will go.", "Search pill:Filled": "Still focused; results update with each key.",
+    "Default": "At rest.", "Search pill:Empty": "Placeholder until you type.", "Search pill:Focused": "Keyboard open: body lifts 4 dp (shadow reads 8 dp), ring wraps body + shadow; caret in the padding, hint stays.", "Search pill:Filled": "Still focused; each new character pops in and the caret slides after it like a noodle.",
     "Search pill:Loading": "Progress bar while the app index builds.", "Search pill:Error": "App index failed: ring, icon and a retry message.", "Search pill:Disabled": "Search turned off for this workspace.", "Search pill:Read-only": "Query shown in a preview or screenshot; cannot edit.", "Loading": "Skeleton until the content loads.", "Pressed": "While a finger is down.", "Focused": "Keyboard or switch focus: 2 dp accent ring, 2 dp gap.", "Disabled": "40 % opacity; does nothing.",
     "Offline": "App not installed on this profile.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
     "Playing": "Waveform, scrub handle and actions.", "Selected": "Checked in select mode.", "Selecting": "Select mode, not checked yet.",
@@ -268,33 +282,45 @@ def components(pid):
         for yy_, frac in lines: b.rect(f, 20, 4 + yy_ + (h - 96 if h > 120 else 0), (w - 40) * frac, 10, t["muted"], 4)
         if h > 120: b.rect(f, 6, 6, w - 4, h - 104, t["muted"], 20)
     def spill(mode, st):
-        """mode = the input mode you are typing in; the key names the other one."""
+        """Mirrors tang_ui::animated_search_pill. mode = the input mode you are typing in;
+        the key names the other one. The body rests at y = 8 (8 dp reserved above it for
+        the lift and ring, as in code: RESERVED_ABOVE)."""
+        Y0 = 8
         def fn(b, f):
             focused = st in ("Focused", "Filled")
-            if focused:                  # focus: 2 dp accent ring, 2 dp gap, plus a 2 dp accent caret
-                b.rect(f, 12, -4, W - 24, 60, "none", 30, stroke=t["accent"], sw=2)
-            q = {"Filled": ("744" if mode == "T9" else "sig"), "Focused": ""}.get(st)
+            q = {"Filled": ("744" if mode == "T9" else "sig")}.get(st)
+            key = "ABC" if mode == "T9" else "T9"
             if st == "Disabled": dim(b, f)
-            if st == "Read-only":        # query shown, no caret, no key: dashed outline instead of the shadow
-                b.rect(f, 16, 0, W - 32, 52, t["surface"], 26, stroke=t["text"], sw=1)
-                b.text(f, "sig", 36, 15, K.BODY, 17, t["text"]); return
-            K.pill(b, f, t, 0, kb=("ABC" if mode == "T9" else "T9"), q=q)
-
+            if st == "Read-only":        # query shown, no caret, no key, no shadow
+                b.rect(f, 16, Y0, W - 32, K.PILL_H, t["surface"], K.PILL_R, stroke=t["text"], sw=1)
+                b.text(f, "sig", 16 + K.PILL_INSET, Y0 + 14, K.BODY, K.PILL_TEXT, t["text"]); return
+            if focused:
+                # Focus (code: LIFT 4, RING 2, RING_GAP 2): the body lifts 4 dp up-left, so the
+                # shadow left at rest reads 8 dp; a 2 dp accent ring sits 2 dp outside the lifted
+                # body at the top-left and is flush with the shadow's outer edge at the bottom-right.
+                K.pill_focus(b, f, t, Y0)                                            # shadow at rest + ring
+                K.pill(b, f, t, Y0 - 4, x0=12, kb=key, q=q)
+                if st == "Focused":      # placeholder stays; 20 dp caret in the padding (EMPTY_CARET_X = -6)
+                    b.rect(f, 12 + K.PILL_INSET - 6, Y0 - 4 + 14, 2, 20, t["bg"], 1)
+            else:
+                K.pill(b, f, t, Y0, kb=key, q=q)
             if st == "Error":            # ring + icon + message: never colour alone
-                b.rect(f, 12, -4, W - 24, 60, "none", 30, stroke=t["accent2"], sw=2)
-                b.ell(f, 24, 72, 6, t["accent2"]); b.text(f, "!", 18, 64, K.SUBF, 12, t["bg"], w=12, align="center")
-                b.text(f, "Couldn't load your apps · tap to retry", 36, 64, K.BODY, 12, t["text"])
-            if st == "Loading":          # not colour-only: 4 dp progress bar and its own text
-                b.rect(f, 40, 40, W - 80, 4, t["dim"], 2, opacity=0.5)          # track inside the pill, 24 dp inset
-                b.rect(f, 40, 40, (W - 80) * 0.4, 4, t["accent"], 2)
+                b.rect(f, 12, Y0 - 4, W - 24, 60, "none", 28, stroke=t["accent2"], sw=2)
+                b.ell(f, 24, Y0 + 72, 6, t["accent2"]); b.text(f, "!", 18, Y0 + 64, K.SUBF, 12, t["bg"], w=12, align="center")
+                b.text(f, "Couldn't load your apps · tap to retry", 36, Y0 + 64, K.BODY, 12, t["text"])
+            if st == "Loading":          # not colour-only: 4 dp progress bar inside the pill, 24 dp inset
+                b.rect(f, 40, Y0 + 36, W - 80, 4, t["dim"], 2, opacity=0.5)
+                b.rect(f, 40, Y0 + 36, (W - 80) * 0.4, 4, t["accent"], 2)
         return fn
-    groups.append(("Search pill", [(f"Mode={m}, State={st}", spill(m, st), W, 64)
+    groups.append(("Search pill", [(f"Mode={m}, State={st}", spill(m, st), W, 72)
                                    for m in ("T9", "ABC") for st in ("Empty", "Focused", "Filled")]
-                                  + [("Mode=T9, State=Loading", spill("T9", "Loading"), W, 64), ("Mode=T9, State=Error", spill("T9", "Error"), W, 88),
-                                     ("Mode=T9, State=Disabled", spill("T9", "Disabled"), W, 64), ("Mode=T9, State=Read-only", spill("T9", "Read-only"), W, 64)]))
+                                  + [("Mode=T9, State=Loading", spill("T9", "Loading"), W, 72), ("Mode=T9, State=Error", spill("T9", "Error"), W, 96),
+                                     ("Mode=T9, State=Disabled", spill("T9", "Disabled"), W, 72), ("Mode=T9, State=Read-only", spill("T9", "Read-only"), W, 72)]))
     groups.append(("Letter tile", [(f"Size={s}", (lambda s=s: lambda b, f: K.tile(b, f, 4, 4, s, "S", t, t["accent"]))(), s + 8, s + 8) for s in (48, 32, 24)]))
     groups.append(("Tinted icon", [(f"Size={s}", (lambda s=s: lambda b, f: K.tinted_icon(b, f, t, s / 2 + 4, 4, s, "S"))(), s + 8, s + 8) for s in (48, 32)]))
-    groups.append(("Label chip", [("Default", lambda b, f: K.label_chip(b, f, t, 48, 4, "Calendar"), 96, 26)]))
+    groups.append(("App label", [(f"Font scale={fs_}×", (lambda fs_=fs_: lambda b, f: (b.rect(f, 0, 0, 96, 48, t["accent"], 12),
+                                                                                        K.label_chip(b, f, t, 48, 12, "Calendar", avail=96, scale=fs_)))(), 96, 48)
+                                   for fs_ in (1, 1.5, 2)]))
     groups.append(("Result row", [(f"State={st}", (lambda st=st: lambda b, f: K.results_v2(b, f, t, [("Signal", "app · 42 opens")], 0 if st == "Pressed" else None, 0, 56,
                                                                                          offline=(("Signal",) if st == "Offline" else ())))(), W, 60)
                                   for st in ("Default", "Pressed", "Offline")]))
@@ -380,14 +406,14 @@ def components(pid):
         trows = (4 + per - 1) // per
         tend = ty + 48 + trows * (dh + 32 + 48)
         # left column height estimate
-        lh = PADA + 48 * (2 if len(gname) > 11 else 1) + 24 + (len(desc) // 34 + 1) * 16 + 32 + 24 + len(props) * 32 + 24 + 24 + len(toks) * 16 + 24 + 24 + 48
+        lh = sum(16 * (len(l_) // 34 + 1) + 8 for l_ in MOTION.get(gname, [])) + 40 + PADA + 48 * (2 if len(gname) > 11 else 1) + 24 + (len(desc) // 34 + 1) * 16 + 32 + 24 + len(props) * 32 + 24 + 24 + len(toks) * 16 + 24 + 24 + 48
         AH = max(tend, lh) + PADA
         ab = b.frame(gname, 0, Y, AW, AH, PAPER, clip=False)
         # doc column
         txt(ab, PADA, PADA, gname, K.DISP, 34, INK, w=COL)
         ly = PADA + 48 * (2 if len(gname) > 11 else 1) + 24          # Shrikhand 34 wraps past ~11 chars at 256
         txt(ab, PADA, ly, desc, K.BODY, 12, INK, w=COL); ly += (len(desc) // 34 + 1) * 16 + 32
-        for head, lines in (("PROPERTIES", props), ("TOKENS", toks), ("CODE", [code])):
+        for head, lines in (("PROPERTIES", props), ("TOKENS", toks), ("CODE", [code])) + ((("MOTION", MOTION[gname]),) if gname in MOTION else ()):
             txt(ab, PADA, ly, head, K.BODY, 9, DIM, letterSpacing="20%"); ly += 24
             for ln in lines:
                 txt(ab, PADA, ly, ln, K.BODY, 12, INK, w=COL); ly += 16 * (len(ln) // 34 + 1) + 8

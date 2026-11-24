@@ -144,10 +144,10 @@ def foundations(page_id):
         b._add({"type": "text", "parent": p, "x": 32 + i * 184, "y": 228, "text": f"oklch({L_*100:.1f}% {C_:.3f} {H_:.0f})", "props": dict(K.BODY, fontSize=10, fill="#2F6E99")})
     # type ramp
     ty = 140 + len(names) * 64 + 60 + 320
-    tf = section(b, None, "Type", 0, ty, 1700, 820, "Seven styles. H1 Shrikhand · H2–H4 Righteous · P, Details, Label DM Mono. All OFL, bundled with the app.")
+    tf = section(b, None, "Type", 0, ty, 1700, 820, "Seven styles. H1 Shrikhand · H2–H4 Righteous · P, Details, Label DM Mono. All OFL, bundled with the app. Sizes are rems: 1 rem = 16 dp × the system font size, so every style grows with Android's Font size setting (see Rem sizing).")
     yy = 110
     for name, font, size, track in TYPE:
-        spec = f"{font['fontFamily']} {size:g}" + (f" · caps · +{track}%" if track else "")
+        spec = f"{font['fontFamily']} {size:g} dp = {size / 16:g} rem" + (f" · caps · +{track}%" if track else "")
         b._add({"type": "text", "parent": tf, "x": 32, "y": yy + 4, "text": name, "props": dict(K.SUBF, fontSize=16, fill="#13304A")})
         b._add({"type": "text", "parent": tf, "x": 32, "y": yy + 26, "text": spec, "props": dict(K.BODY, fontSize=10.5, fill="#2F6E99")})
         sample = "THE QUIET RETURN OF THE RSS READER" if track else "The quiet return of the RSS reader"
@@ -158,9 +158,26 @@ def foundations(page_id):
     b._add({"type": "text", "parent": tf, "x": 32, "y": yy + 20, "text": "Wordmark", "props": dict(K.SUBF, fontSize=16, fill="#13304A")})
     b._add({"type": "text", "parent": tf, "x": 32, "y": yy + 42, "text": "widget asset, not a text style", "props": dict(K.BODY, fontSize=10.5, fill="#2F6E99")})
     b._add({"type": "text", "parent": tf, "x": 260, "y": yy, "text": "Tang", "props": dict(K.DISP, fontSize=80, fill="#13304A")})
+    # rem sizing
+    ry = ty + 880
+    rf = section(b, None, "Rem sizing · text follows the system font size", 0, ry, 1700, 520,
+                 "1 rem = 16 dp × Android's font scale (Settings → Display → Font size; Configuration.fontScale), set on the window every frame (tang_ui::rem_size). Every font size is a rem (tang_ui::rem(n) = n / 16 rem), glyph text included, and the boxes that hold a line of text grow with it (app label row, badge and scrub bubbles, the wordmark region; the wordmark is capped to fit the width). Icons, touch targets, radii, shadows, the pill and result row heights stay in dp, as on Android.")
+    for j, fs in enumerate((1.0, 1.3, 1.5, 2.0)):
+        x0 = 32 + j * 410
+        b._add({"type": "text", "parent": rf, "x": x0, "y": 150, "text": f"Font scale {fs:g}× · 1 rem = {16 * fs:g} dp", "props": dict(K.SUBF, fontSize=14, fill="#13304A")})
+        b.rect(rf, x0, 180, 380, 300, "#1E2A3A", 20)
+        b.rect(rf, x0 + 24, 204, 48, 48, "#F28A2E", 14, shadow=("#13304A", 2, 2))
+        lab = K.fit_label("Organic Maps", 96, 12 * fs) or ""
+        b._add({"type": "text", "parent": rf, "x": x0 + 48 - 48 + 1, "y": 258 + 1, "width": 96, "text": lab, "props": dict(K.BODY, fontSize=12 * fs, fill="#0B1220", textAlign="center", textAutoResize="height")})
+        b._add({"type": "text", "parent": rf, "x": x0 + 48 - 48, "y": 258, "width": 96, "text": lab, "props": dict(K.BODY, fontSize=12 * fs, fill="#F4EDE1", textAlign="center", textAutoResize="height")})
+        b._add({"type": "text", "parent": rf, "x": x0 + 140, "y": 204, "text": "App label · P 12 dp", "props": dict(K.BODY, fontSize=10, fill="#9FB4C8")})
+        b._add({"type": "text", "parent": rf, "x": x0 + 140, "y": 222, "text": f"→ {12 * fs:g} dp", "props": dict(K.BODY, fontSize=10, fill="#9FB4C8")})
+        b._add({"type": "text", "parent": rf, "x": x0 + 24, "y": 330, "text": "Signal", "props": dict(K.SUBF, fontSize=16 * fs, fill="#F4EDE1")})
+        b._add({"type": "text", "parent": rf, "x": x0 + 24, "y": 330 + 20 * fs + 6, "text": "Result name · H4 16 dp", "props": dict(K.BODY, fontSize=10, fill="#9FB4C8")})
+        b._add({"type": "text", "parent": rf, "x": x0 + 24, "y": 420, "width": 332, "text": "Body text in P grows the same way.", "props": dict(K.BODY, fontSize=12 * fs, fill="#F4EDE1", textAutoResize="height")})
     # sizes
-    sy = ty + 880
-    sf = section(b, None, "Size tokens · Size collection", 0, sy, 1700, 300, "Every size is a power of two or the sum of two powers of two (2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 32, 34, 36, 40, 48, 64…).")
+    sy = ry + 580
+    sf = section(b, None, "Size tokens · Size collection", 0, sy, 1700, 300, "Every size is a power of two or the sum of two powers of two (2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 32, 34, 36, 40, 48, 64…). These are dp at font scale 1: layout sizes stay put; text sizes and text rows follow the font size (Rem sizing).")
     for i, (n, val) in enumerate(SIZES.items()):
         x0 = 32 + (i % 8) * 206; y0 = 110 + (i // 8) * 90
         b._add({"type": "text", "parent": sf, "x": x0, "y": y0, "text": n, "props": dict(K.BODY, fontSize=12, fill="#2F6E99")})

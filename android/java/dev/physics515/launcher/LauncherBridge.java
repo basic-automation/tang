@@ -814,6 +814,11 @@ public final class LauncherBridge {
     public static void haptic() { LauncherActivity.haptic(); }
     public static void hapticKind(int kind) { LauncherActivity.haptic(kind); }
 
+    /** System font size (Settings → Display → Font size): Configuration.fontScale. */
+    public static float fontScale() {
+        return ctx.getResources().getConfiguration().fontScale;
+    }
+
     /** Settings.Global.ANIMATOR_DURATION_SCALE (0 = "Remove animations"). */
     public static float animatorScale() {
         return android.provider.Settings.Global.getFloat(ctx.getContentResolver(),
