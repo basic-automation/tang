@@ -3138,18 +3138,22 @@ impl LauncherView {
 }
 
 impl LauncherView {
-    /// Icon tab bar: bolt = Actions, shield = Permissions. 48 dp wide hits.
+    /// Icon tab bar (design "tabs2"): a muted pill split into two segments,
+    /// bolt = Actions, shield = Permissions; the selected one is filled with
+    /// the text colour and its glyph drawn in `bg`. 48 dp tall hits.
     fn menu_tabs(&self, perms_tab: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
+        let seg_h = popup::TABS_H - 2.0 * popup::TAB_INSET;
         let tab = |n: usize, glyph: popup::Glyph, selected: bool| {
-            // 48 dp tall hit overlay over the 32 dp visual tab.
+            // 48 dp tall hit overlay over the 24 dp segment.
+            let pad = (48.0 - seg_h) / 2.0;
             let hit = div()
                 .id(("menu-tab-hit", n))
                 .absolute()
                 .left_0()
                 .right_0()
-                .top(px(-8.0))
-                .bottom(px(-8.0))
+                .top(px(-pad))
+                .bottom(px(-pad))
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     if let Some(m) = v.menu.as_mut() {
                         m.perms_tab = n == 1;
@@ -3159,23 +3163,26 @@ impl LauncherView {
             div()
                 .id(("menu-tab", n))
                 .relative()
-                .w(px(popup::TAB_W))
-                .h(px(popup::TABS_H))
-                .rounded(px(popup::TABS_H / 2.0))
+                .flex_1()
+                .h(px(seg_h))
+                .rounded(px(seg_h / 2.0))
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(selected, |d| d.bg(c(popup::muted(t))))
+                .when(selected, |d| d.bg(c(t.text())))
                 .active(|d| d.opacity(0.7))
-                .child(popup::glyph(glyph, c(if selected { t.text() } else { t.text_dim() })))
+                .child(popup::glyph_at(glyph, c(if selected { t.bg() } else { t.text() }), popup::TAB_GLYPH))
                 .child(hit)
         };
         div()
             .flex_none()
+            .mx(px(popup::INSET))
+            .mb(px(popup::TABS_GAP))
             .h(px(popup::TABS_H))
-            .px(px(popup::PAD))
+            .p(px(popup::TAB_INSET))
+            .rounded(px(popup::TABS_H / 2.0))
+            .bg(c(popup::muted(t)))
             .flex()
-            .gap_2()
             .child(tab(0, popup::Glyph::Bolt, !perms_tab))
             .child(tab(1, popup::Glyph::Shield, perms_tab))
     }
@@ -3215,8 +3222,8 @@ impl LauncherView {
                 .flex_col()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .child(div().text_size(px(12.0)).text_color(c(t.text())).child(perm.label()))
-                .children(perm.sublabel(*grant).map(|s| div().text_size(px(10.0)).text_color(c(t.text_dim())).child(s)));
+                .child(div().text_size(px(12.0)).text_color(c(t.text())).text_ellipsis().child(perm.label()))
+                .children(perm.sublabel(*grant).map(|s| div().text_size(px(9.0)).text_color(c(t.text_dim())).text_ellipsis().child(s)));
             list = list.child(
                 div()
                     .id(("perm-row", n))
@@ -3227,9 +3234,10 @@ impl LauncherView {
                     .px(px(8.0))
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap_2()
                     .rounded(px(popup::RADIUS - popup::PAD))
                     .active(|d| d.bg(c(popup::muted(t))))
+                    .child(div().flex_none().size(px(popup::PERM_GLYPH)).child(popup::glyph_at(popup::perm_glyph(*perm), c(t.text()), popup::PERM_GLYPH)))
                     .child(text)
                     .child(popup::switch(t, grant.is_on()))
                     .child(hit),
@@ -3245,12 +3253,15 @@ impl LauncherView {
                 div()
                     .flex_none()
                     .h(px(popup::FOOTER_H))
-                    .px(px(16.0))
+                    .px(px(popup::INSET))
                     .flex()
                     .items_center()
-                    .text_size(px(10.0))
+                    .text_size(px(9.0))
                     .text_color(c(t.text_dim()))
-                    .child("Tap a switch \u{2192} its system page."),
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(popup::FOOTER_TEXT),
             )
     }
 }
