@@ -346,12 +346,6 @@ impl Render for Preview {
         let t = self.themes.active().clone();
         // Home stays clean: results only appear once you start typing.
         let hits = if self.query.is_empty() { vec![] } else { search(&self.apps, &self.query, &self.usage, now(), &self.search_cfg) };
-        // Focused and empty: caret before the hint, so focus also shows as text.
-        let shown = match (self.query.is_empty(), self.pill.focused) {
-            (true, false) => "Search apps…".to_string(),
-            (true, true) => "▏Search apps…".to_string(),
-            _ => format!("{}▏", self.query),
-        };
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
@@ -382,7 +376,7 @@ impl Render for Preview {
                 self.pill,
                 self.query.is_empty(),
                 48.,
-                shown,
+                tang_ui::pill_label(&t, &self.query, "Search apps…", self.pill.focused),
                 // The key names the mode a tap switches to: in T9 it offers letters, in ABC it offers T9.
                 if self.search_cfg.t9 {
                     tang_ui::keyboard_glyph(t.bg()).into_any_element()

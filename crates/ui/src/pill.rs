@@ -19,13 +19,14 @@
 //! Every animation goes through [`AnimationExt`], so it respects
 //! [`gpui::App::reduce_motion`]: one-shots render their end state and springs
 //! jump to their target. Sizes follow the token rule (powers of two or sums of
-//! two); every one-shot is under 400 ms so it never slows typing.
+//! two); one-shots run under 400 ms except the head shake (768 ms), which only moves
+//! the pill sideways and never blocks typing.
 
 use std::time::Duration;
 
 use gpui::{
     div, px, sampled_easing, Animation, AnimationExt, AnyElement, IntoElement, ParentElement,
-    SpringAnimation, SpringConfig, Styled,
+    SharedString, SpringAnimation, SpringConfig, Styled,
 };
 use launcher_theme::{Rgb, Theme};
 
@@ -41,9 +42,11 @@ pub mod motion {
     pub const PRESS: f32 = 2.0;
     /// How far a launch pushes it: all the way onto the shadow.
     pub const LAUNCH: f32 = 4.0;
-    /// Peak sideways travel of the no-match wiggle.
-    pub const WIGGLE: f32 = 6.0;
-    pub const WIGGLE_MS: u64 = 360;
+    /// No match: a head shake. Peak sideways travel, length and swings: about
+    /// 2.5 swings at ~3 per second, widest on the first turn, then fading.
+    pub const WIGGLE: f32 = 16.0;
+    pub const WIGGLE_MS: u64 = 768;
+    pub const WIGGLE_SWINGS: f32 = 2.5;
     pub const MODE_MS: u64 = 160;
     /// Focus lift: a touch of overshoot (damping ratio 0.7).
     pub const FOCUS_SPRING: (f32, f32, f32) = (400.0, 28.0, 1.0);
@@ -108,6 +111,27 @@ pub fn keyboard_glyph(color: Rgb) -> impl IntoElement {
         .child(div().w(px(10.)).h(px(1.5)).bg(c(color)))
 }
 
+/// The pill's text: the query with a trailing caret, or the placeholder. Both
+/// start at the same x. When focused and empty, the caret is a 2 dp bar drawn
+/// in the left padding, so it never pushes the placeholder sideways.
+pub fn pill_label(t: &Theme, query: &str, placeholder: &str, focused: bool) -> impl IntoElement {
+    let text: SharedString = if query.is_empty() { placeholder.to_string().into() } else { format!("{query}▏").into() };
+    div()
+        .relative()
+        .child(text)
+        .children((focused && query.is_empty()).then(|| {
+            div().absolute().left(px(-6.)).top(px(2.)).bottom(px(2.)).w(px(2.)).rounded(px(1.)).bg(c(t.bg()))
+        }))
+}
+
+/// Sideways offset of the no-match head shake at progress `v` in 0..1.
+pub fn head_shake(v: f32) -> f32 {
+    let attack = (v / 0.15).min(1.0);
+    let attack = attack * attack * (3.0 - 2.0 * attack); // smoothstep
+    let decay = (1.0 - v).powf(1.6);
+    WIGGLE * attack * decay * (v * std::f32::consts::TAU * WIGGLE_SWINGS).sin()
+}
+
 /// The animated search pill. `label` is the query or placeholder, `key` the
 /// mode key on the right; `height` is the body height (the shadow adds
 /// `SHADOW` below-right, the lift room `LIFT` above-left).
@@ -134,14 +158,17 @@ pub fn animated_search_pill(
 
     let body = div()
         .size_full()
-        .px_4()
+        .pl(px(8.))
+        .pr_4()
         .flex()
         .items_center()
         .justify_between()
         .rounded(px(RADIUS_PILL))
         .bg(c(t.text()))
         .text_color(if empty { ca(t.bg(), 0xb8) } else { c(t.bg()) })
-        .child(div().flex_1().overflow_hidden().child(label))
+        // 8 dp of the 16 dp inset lives inside the clip, so the empty-state caret
+        // (drawn left of the text) is not clipped.
+        .child(div().flex_1().pl(px(8.)).overflow_hidden().child(label))
         .child(key)
         .into_any_element();
 
@@ -177,17 +204,35 @@ pub fn animated_search_pill(
         )
         .child(lift);
 
-    // No match: the whole sticker wiggles (damped sine, 1.5 cycles).
+    // No match: the whole sticker shakes its head. The envelope eases in over
+    // the first ~15 % (no jolt) and decays after, like a real "no".
     let sticker: AnyElement = if m.miss_seq == 0 {
         sticker.into_any_element()
     } else {
         sticker
             .with_animation(("pill-miss", m.miss_seq), Animation::new(Duration::from_millis(WIGGLE_MS)), |s, v| {
-                s.left(px(WIGGLE * (v * std::f32::consts::TAU * 1.5).sin() * (1.0 - v)))
+                s.left(px(head_shake(v)))
             })
             .into_any_element()
     };
 
     // Room for the lift is always reserved, so focusing never shifts layout.
     div().pt(px(LIFT)).pl(px(LIFT)).child(sticker)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn head_shake_starts_and_ends_at_rest_and_peaks_early() {
+        assert!(head_shake(0.0).abs() < 1e-3);
+        assert!(head_shake(1.0).abs() < 1e-3);
+        let samples: Vec<f32> = (0..=200).map(|i| head_shake(i as f32 / 200.0)).collect();
+        let (peak_i, peak) = samples.iter().enumerate().fold((0, 0f32), |b, (i, v)| if v.abs() > b.1 { (i, v.abs()) } else { b });
+        assert!(peak > WIGGLE * 0.6, "first swing should be wide: {peak}");
+        assert!(peak_i < 80, "widest swing comes early: {peak_i}");
+        // No jolt: the first 2 % barely moves.
+        assert!(samples[..4].iter().all(|v| v.abs() < 1.0));
+    }
 }
