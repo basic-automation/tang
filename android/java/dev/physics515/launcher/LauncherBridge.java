@@ -634,6 +634,7 @@ public final class LauncherBridge {
 
     /** Long-press haptic on the launcher's view. */
     public static void haptic() { LauncherActivity.haptic(); }
+    public static void hapticKind(int kind) { LauncherActivity.haptic(kind); }
 
     public static String filesDir() { return ctx.getFilesDir().getAbsolutePath(); }
     public static String cacheDir() { return ctx.getCacheDir().getAbsolutePath(); }

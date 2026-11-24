@@ -35,6 +35,39 @@ const PANEL_PY: f32 = 4.0;
 const ICON: f32 = 30.0;
 /// Icons are rasterised once at the largest size any surface draws (home grid).
 const ICON_MAX: f32 = 60.0;
+/// Window-wide follower for a long press that may become a drag: moves and
+/// ends arrive here wherever the finger goes.
+fn drag_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let entity = entity.clone();
+            window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                if !phase.bubble() || e.phase == TouchPhase::Started {
+                    return;
+                }
+                let Some(entity) = entity.upgrade() else { return };
+                entity.update(cx, |v, cx| match e.phase {
+                    TouchPhase::Moved => {
+                        if v.drag_move(e.position) {
+                            cx.notify();
+                        }
+                    }
+                    TouchPhase::Ended => {
+                        v.drag_end(Some(e.position), cx);
+                        cx.notify();
+                    }
+                    _ => {
+                        v.drag_end(None, cx);
+                        cx.notify();
+                    }
+                });
+                window.request_animation_frame();
+            });
+        },
+    )
+}
+
 /// Static wordmark region until the Phase 6 widget host.
 const WORDMARK_H: f32 = 112.0;
 const LABEL_H: f32 = 20.0;
@@ -78,6 +111,36 @@ struct Menu {
     closing: Option<Instant>,
 }
 
+/// Where home and dock were laid out in the last frame (logical px), for
+/// hit-testing a drag.
+#[derive(Debug, Clone, Copy, Default)]
+struct Geo {
+    x0: f32,
+    grid_y0: f32,
+    cell_w: f32,
+    cell_h: f32,
+    cols: u32,
+    rows: u32,
+    /// Top of the search pill; dock row 0 sits right above it.
+    pill_top: f32,
+    dock_top: f32,
+    slot_w: f32,
+    dock_row_h: f32,
+}
+
+/// A long-pressed icon that may turn into a drag.
+struct Drag {
+    item: Item,
+    from: lay::Source,
+    start: gpui::Point<gpui::Pixels>,
+    pos: gpui::Point<gpui::Pixels>,
+    /// Past the touch slop: menu closed, icon follows the finger.
+    lifted: bool,
+}
+
+/// Scaled touch slop (ViewConfiguration default 8 dp).
+const TOUCH_SLOP: f32 = 8.0;
+
 struct LauncherView {
     paths: Paths,
     config: Config,
@@ -89,6 +152,8 @@ struct LauncherView {
     layout_dirty: bool,
     /// Home grid (columns, rows) as last laid out, for pinning from menus.
     home_dims: (u32, u32),
+    geo: Geo,
+    drag: Option<Drag>,
     themes: ThemeStore,
     state_writer: persist::Writer,
     cache_writer: persist::Writer,
@@ -163,6 +228,8 @@ impl LauncherView {
             layout_writer: persist::Writer::default(),
             layout_dirty: false,
             home_dims: (0, 0),
+            geo: Geo::default(),
+            drag: None,
             themes,
             state_writer: persist::Writer::default(),
             cache_writer: persist::Writer::default(),
@@ -602,7 +669,7 @@ impl LauncherView {
     }
 
     /// One home / dock icon: tap launches, label per the grid rule.
-    fn tile(&self, key: (&'static str, usize), item: &Item, icon: f32, cell_w: f32, label: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn tile(&self, key: (&'static str, usize), item: &Item, from: lay::Source, icon: f32, cell_w: f32, label: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active();
         let Item::App(id) = item else {
             return div().w(px(cell_w)).into_any_element();
@@ -630,20 +697,22 @@ impl LauncherView {
         // Same touch long-press as result rows: opens the popup on this tile.
         let entity = cx.entity().downgrade();
         let lp_id = id.clone();
+        let dragged = self.drag.as_ref().is_some_and(|d| d.lifted && d.from == from);
         let long_press = canvas(
             |_, _, _| {},
             move |bounds, _, window, _cx| {
                 let visible = bounds.intersect(&window.content_mask().bounds);
-                let (entity, id) = (entity.clone(), lp_id.clone());
+                let (entity, id, from) = (entity.clone(), lp_id.clone(), from.clone());
                 window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
                     if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
                         return;
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let opened = entity.update(cx, |v, cx| {
-                        if v.menu_open() {
+                        if v.menu_open() || v.drag.is_some() {
                             return false;
                         }
+                        v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false });
                         v.open_menu(id.clone(), bounds.center().y.into(), cx);
                         cx.notify();
                         true
@@ -665,13 +734,15 @@ impl LauncherView {
             .flex()
             .flex_col()
             .items_center()
+            .justify_center()
             .gap_1()
-            .child(div().rounded(px(icon * 0.28)).shadow(tang_ui::hard_shadow(t.bg(), 2.0, 2.0)).child(img_el))
+            .when(dragged, |d| d.opacity(0.25))
+            .child(img_el)
             .children(text.map(|s| {
                 div().px_1().rounded(px(6.0)).bg(ca(t.bg(), 200)).text_xs().text_color(c(t.text())).child(s)
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, w, cx| {
-                if v.menu_open() {
+                if v.menu_open() || v.drag.is_some() {
                     return;
                 }
                 let scale = w.scale_factor();
@@ -694,11 +765,24 @@ impl LauncherView {
         let dock = self.layout.dock.clone();
         let slot_w = (vw - 24.0) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
-        let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + 1.0 + DOCK_GAP;
+        let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_GAP;
         let rows = lay::home_rows(WORDMARK_H, avail - dock_h, cell_h);
         let ws = self.layout.default_workspace();
         let cells: Vec<Cell> = self.layout.workspaces.get(ws).map(|w| w.cells.clone()).unwrap_or_default();
         self.home_dims = (cols, rows);
+        // Offsets from the home area's top-left; render adds the insets.
+        self.geo = Geo {
+            x0: 12.0,
+            grid_y0: WORDMARK_H,
+            cell_w,
+            cell_h,
+            cols,
+            rows,
+            pill_top: avail,
+            dock_top: avail - dock_h,
+            slot_w,
+            dock_row_h: dock_icon + DOCK_GAP,
+        };
         let hidden = lay::out_of_bounds(&cells, cols, rows);
         if !hidden.is_empty() {
             log::warn!("home: {} pinned apps outside {cols}x{rows}; reflow needs confirm", hidden.len());
@@ -708,7 +792,7 @@ impl LauncherView {
             let mut row = div().h(px(cell_h)).flex().items_start();
             for col in 0..cols {
                 let el = match cells.iter().find(|c| c.row == r && c.col == col) {
-                    Some(c) => self.tile(("home", (r * cols + col) as usize), &c.item, icon, cell_w, labels, cx),
+                    Some(c) => self.tile(("home", (r * cols + col) as usize), &c.item, lay::Source::Home(lay::Pos { row: r, col }), icon, cell_w, labels, cx),
                     None => div().w(px(cell_w)).into_any_element(),
                 };
                 row = row.child(el);
@@ -722,7 +806,7 @@ impl LauncherView {
             for k in 0..dock.icons_per_row {
                 let idx = (r * dock.icons_per_row + k) as usize;
                 row = row.child(match dock.slots.get(idx) {
-                    Some(item) => self.tile(("dock", idx), item, dock_icon, slot_w, false, cx),
+                    Some(item) => self.tile(("dock", idx), item, lay::Source::Dock(idx), dock_icon, slot_w, false, cx),
                     None => div().w(px(slot_w)).into_any_element(),
                 });
             }
@@ -736,9 +820,99 @@ impl LauncherView {
             .child(wordmark(&t))
             .child(grid)
             .child(div().flex_1())
-            .child(div().mx_4().h(px(1.0)).bg(ca(t.text(), 60)))
             .child(dock_el)
             .into_any_element()
+    }
+
+    /// Drop target under `p` (window logical px).
+    fn target_at(&self, p: gpui::Point<gpui::Pixels>) -> lay::Target {
+        let g = self.geo;
+        let (x, y): (f32, f32) = (p.x.into(), p.y.into());
+        if y >= g.dock_top && y < g.pill_top {
+            let r = (((g.pill_top - y) / g.dock_row_h).floor() as u32).min(self.layout.dock.rows.saturating_sub(1));
+            let k = (((x - g.x0) / g.slot_w).floor().max(0.0) as u32).min(self.layout.dock.icons_per_row - 1);
+            return lay::Target::Dock(((r * self.layout.dock.icons_per_row + k) as usize).min(self.layout.dock.slots.len()));
+        }
+        if y >= g.grid_y0 && y < g.dock_top && g.rows > 0 {
+            let row = (((y - g.grid_y0) / g.cell_h).floor() as u32).min(g.rows - 1);
+            let col = (((x - g.x0) / g.cell_w).floor().max(0.0) as u32).min(g.cols - 1);
+            return lay::Target::Home(lay::Pos { row, col });
+        }
+        lay::Target::Outside
+    }
+
+    fn drag_move(&mut self, p: gpui::Point<gpui::Pixels>) -> bool {
+        let Some(d) = &mut self.drag else { return false };
+        d.pos = p;
+        if !d.lifted {
+            let (dx, dy): (f32, f32) = ((p.x - d.start.x).into(), (p.y - d.start.y).into());
+            if dx * dx + dy * dy < TOUCH_SLOP * TOUCH_SLOP {
+                return false;
+            }
+            // Past the slop: the popup closes and the icon lifts.
+            d.lifted = true;
+            self.menu = None;
+            if !self.query.is_empty() || self.keyboard {
+                // Dragged out of search results: show home to drop onto.
+                self.query.clear();
+                self.hide_keyboard();
+            }
+            actions::haptic_kind(actions::Haptic::LongPress);
+        }
+        true
+    }
+
+    fn drag_end(&mut self, p: Option<gpui::Point<gpui::Pixels>>, cx: &mut Context<Self>) {
+        let Some(d) = self.drag.take() else { return };
+        let Some(p) = p.filter(|_| d.lifted) else { return };
+        let (cols, rows) = (self.geo.cols.max(1), self.geo.rows);
+        let mut from = d.from.clone();
+        // From search: an app already on home moves rather than duplicates.
+        if from == lay::Source::External {
+            let ws = self.layout.default_workspace();
+            if let Some(c) = self.layout.workspaces[ws].cells.iter().find(|c| c.item == d.item) {
+                from = lay::Source::Home(c.pos());
+            } else if let Some(i) = self.layout.dock.slots.iter().position(|s| *s == d.item) {
+                from = lay::Source::Dock(i);
+            }
+        }
+        let to = self.target_at(p);
+        let ws = self.layout.default_workspace();
+        let mut cells = std::mem::take(&mut self.layout.workspaces[ws].cells);
+        let fb = lay::drop_item(&mut cells, &mut self.layout.dock, cols, rows, d.item.clone(), from, to.clone());
+        self.layout.workspaces[ws].cells = cells;
+        log::info!("drop {:?} -> {to:?}: {fb:?}", d.item);
+        match fb {
+            lay::Feedback::Confirm => {
+                actions::haptic_kind(actions::Haptic::Confirm);
+                self.save_layout(cx);
+            }
+            lay::Feedback::Reject => actions::haptic_kind(actions::Haptic::Reject),
+        }
+    }
+
+    /// The lifted icon under the finger.
+    fn drag_overlay(&self) -> Option<AnyElement> {
+        let d = self.drag.as_ref().filter(|d| d.lifted)?;
+        let Item::App(id) = &d.item else { return None };
+        let size = lay::grid_icon(self.geo.cell_w.max(48.0)) * 1.1;
+        let el = match self.icons.get(id) {
+            Some((_, image)) => img(image.clone()).size(px(size)).into_any_element(),
+            None => {
+                let label = self.by_id.get(id).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
+                tang_ui::letter_tile(self.themes.active(), size, &label).into_any_element()
+            }
+        };
+        Some(
+            div()
+                .absolute()
+                .left(d.pos.x - px(size / 2.0))
+                .top(d.pos.y - px(size * 0.9))
+                .size(px(size))
+                .opacity(0.9)
+                .child(el)
+                .into_any_element(),
+        )
     }
 
     fn hits(&self) -> Vec<Hit> {
@@ -995,6 +1169,9 @@ impl LauncherView {
                             return false;
                         }
                         v.press = None;
+                        if v.drag.is_none() {
+                            v.drag = Some(Drag { item: Item::App(id.clone()), from: lay::Source::External, start: e.position, pos: e.position, lifted: false });
+                        }
                         v.open_menu(id.clone(), bounds.center().y.into(), cx);
                         cx.notify();
                         true
@@ -1461,7 +1638,13 @@ impl Render for LauncherView {
             .child(if self.query.is_empty() && !self.keyboard {
                 // Typing (or the keyboard up) hides home + dock so results
                 // grow straight up from the pill.
-                self.home_view(vw - left - right, avail, cx)
+                let el = self.home_view(vw - left - right, avail, cx);
+                let g = &mut self.geo;
+                g.x0 += left;
+                g.grid_y0 += top;
+                g.pill_top += top;
+                g.dock_top += top;
+                el
             } else {
                 results.into_any_element()
             })
@@ -1500,5 +1683,7 @@ impl Render for LauncherView {
                     })),
             )
             .children(menu_els)
+            .children(self.drag_overlay())
+            .child(drag_tracker(cx.entity().downgrade()).absolute().inset_0())
     }
 }

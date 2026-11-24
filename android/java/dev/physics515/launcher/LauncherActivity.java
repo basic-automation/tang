@@ -157,10 +157,22 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         return super.dispatchKeyEvent(e);
     }
 
-    static void haptic() {
+    static void haptic() { haptic(0); }
+
+    /** 0 LONG_PRESS, 1 CLOCK_TICK, 2 CONFIRM, 3 REJECT (API 30+, else
+     *  VIRTUAL_KEY / LONG_PRESS). Follows the system touch-feedback setting. */
+    static void haptic(int kind) {
         LauncherActivity a = current;
         if (a == null) return;
-        a.runOnUiThread(() -> a.root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS));
+        int c;
+        switch (kind) {
+            case 1: c = HapticFeedbackConstants.CLOCK_TICK; break;
+            case 2: c = android.os.Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.VIRTUAL_KEY; break;
+            case 3: c = android.os.Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.REJECT : HapticFeedbackConstants.LONG_PRESS; break;
+            default: c = HapticFeedbackConstants.LONG_PRESS;
+        }
+        final int fc = c;
+        a.runOnUiThread(() -> a.root.performHapticFeedback(fc));
     }
 
     // ── IME bridge (names/signatures looked up by gpui-mobile jni.rs) ──

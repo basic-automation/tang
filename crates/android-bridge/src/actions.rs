@@ -218,6 +218,23 @@ pub fn haptic() {
     });
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum Haptic {
+    LongPress = 0,
+    ClockTick = 1,
+    Confirm = 2,
+    Reject = 3,
+}
+
+/// `performHapticFeedback` of the given kind (CONFIRM / REJECT fall back below API 30).
+pub fn haptic_kind(k: Haptic) {
+    let _ = call_bridge("hapticKind", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("hapticKind"), jni::jni_sig!("(I)V"), &[JValue::Int(k as i32)])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+}
+
 /// Short on-screen message (android.widget.Toast).
 pub fn toast(msg: &str) {
     let _ = call_bridge("toast", |env, cls| {
