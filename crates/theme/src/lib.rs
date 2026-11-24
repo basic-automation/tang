@@ -176,14 +176,54 @@ impl Theme {
     /// Destructive actions (design `accent2`: Delete, Move to trash), drawn
     /// with a `bg` label: whichever palette red reads better against `bg`.
     pub fn danger(&self) -> Rgb {
-        let (bg, r, br) = (self.bg(), self.palette.red.to_rgb_in(output_gamut()), self.palette.bright_red.to_rgb_in(output_gamut()));
-        if contrast_ratio(r, bg) >= contrast_ratio(br, bg) { r } else { br }
+        self.danger_pair().0
     }
-    /// Label on a [`Theme::danger`] fill: `bg` or `text`, whichever contrasts more.
+    /// Label on a [`Theme::danger`] fill: `bg` or `text`.
     pub fn on_danger(&self) -> Rgb {
-        let d = self.danger();
-        if contrast_ratio(self.bg(), d) >= contrast_ratio(self.text(), d) { self.bg() } else { self.text() }
+        self.danger_pair().1
     }
+
+    /// (fill, label) for destructive actions. Starts from the palette's red
+    /// and, if the label wouldn't reach WCAG AA (4.5:1) on it, steps only the
+    /// red's OKLCH lightness away from the label (hue kept, chroma
+    /// gamut-mapped) until it does. Themes whose red already passes are
+    /// untouched.
+    fn danger_pair(&self) -> (Rgb, Rgb) {
+        const AA: f64 = 4.5;
+        let g = output_gamut();
+        let base = self.palette.red;
+        let mut best: Option<(f64, Rgb, Rgb)> = None;
+        for label in [self.bg(), self.text()] {
+            let start = base.to_rgb_in(g);
+            // Move away from the label: darker red under a light label, lighter under a dark one.
+            let lighter_label = contrast_ratio(label, Rgb(0)) > contrast_ratio(label, Rgb(0xffffff));
+            let step = if lighter_label { -0.01 } else { 0.01 };
+            let mut c = base;
+            let mut fill = start;
+            for _ in 0..100 {
+                if contrast_ratio(label, fill) >= AA {
+                    break;
+                }
+                c = launcher_theme_oklch_with_l(c, (c.l + step).clamp(0.0, 1.0));
+                fill = c.to_rgb_in(g);
+            }
+            let r = contrast_ratio(label, fill);
+            // Prefer: label AA, then the button edge visible against bg (3:1,
+            // WCAG non-text), then the smallest change from the palette red.
+            let edge_ok = contrast_ratio(fill, self.bg()) >= 3.0;
+            let moved = (fill.to_oklch().l - start.to_oklch().l).abs();
+            let score = if r >= AA { 10.0 + if edge_ok { 10.0 } else { 0.0 } - moved } else { r };
+            if best.is_none_or(|(b, _, _)| score > b) {
+                best = Some((score, fill, label));
+            }
+        }
+        let (_, fill, label) = best.unwrap();
+        (fill, label)
+    }
+}
+
+fn launcher_theme_oklch_with_l(c: Oklch, l: f64) -> Oklch {
+    Oklch { l, ..c }
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -307,13 +347,13 @@ fn mtime(p: &Path) -> SystemTime {
 mod tests {
     #[test]
     fn danger_contrast() {
-        // Delete / Move to trash: bg label on a danger fill. Report every
-        // builtin; require at least the 3:1 graphic/large-text floor.
+        // Delete / Move to trash: the label on a danger fill must reach AA.
         for n in builtin_names() {
             let t = builtin(n).unwrap();
             let r = contrast_ratio(t.on_danger(), t.danger());
             eprintln!("danger {n}: label {r:.2}, vs bg {:.2}", contrast_ratio(t.bg(), t.danger()));
-            assert!(r >= 3.0, "{n}: label on danger {r:.2}");
+            assert!(r >= 4.5, "{n}: label on danger {r:.2}");
+            assert!(contrast_ratio(t.bg(), t.danger()) >= 3.0, "{n}: danger fill vs bg");
         }
     }
     use super::*;
