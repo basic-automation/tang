@@ -152,6 +152,24 @@ pub enum Glyph {
     Alarm,
     Battery,
     Cloud,
+    Sun,
+    Rain,
+    Snow,
+    Fog,
+    Storm,
+}
+
+/// Glyph for a glance / forecast weather kind.
+pub fn weather_glyph(g: launcher_core::glance::WeatherGlyph) -> Glyph {
+    use launcher_core::glance::WeatherGlyph as W;
+    match g {
+        W::Clear => Glyph::Sun,
+        W::Cloud => Glyph::Cloud,
+        W::Rain => Glyph::Rain,
+        W::Snow => Glyph::Snow,
+        W::Fog => Glyph::Fog,
+        W::Storm => Glyph::Storm,
+    }
 }
 
 /// A Material-style outline icon drawn with strokes (no assets).
@@ -263,14 +281,61 @@ pub fn glyph(g: Glyph, color: Rgba) -> impl gpui::IntoElement {
                     b2.line_to(p(8., 14.));
                     paths.push(b2);
                 }
-                Glyph::Cloud => {
+                Glyph::Cloud | Glyph::Rain | Glyph::Snow | Glyph::Storm => {
+                    // Cloud raised a little when something falls from it.
+                    let lift = if matches!(g, Glyph::Cloud) { 0. } else { 3. };
                     let mut cl = PathBuilder::stroke(w);
-                    cl.move_to(p(6., 18.));
+                    cl.move_to(p(6., 18. - lift));
                     for (x, y) in [(3., 15.), (4., 11.), (8., 10.), (10., 6.), (15., 5.5), (18., 9.), (21., 12.), (20., 17.), (17., 18.)] {
-                        cl.line_to(p(x, y));
+                        cl.line_to(p(x, y - lift));
                     }
                     cl.close();
                     paths.push(cl);
+                    let mut fall = PathBuilder::stroke(w);
+                    match g {
+                        Glyph::Rain => {
+                            for x in [8., 12., 16.] {
+                                fall.move_to(p(x, 18.));
+                                fall.line_to(p(x - 1., 22.));
+                            }
+                        }
+                        Glyph::Snow => {
+                            for x in [8., 12., 16.] {
+                                fall.move_to(p(x, 19.5));
+                                fall.line_to(p(x, 20.5));
+                            }
+                        }
+                        Glyph::Storm => {
+                            fall.move_to(p(13., 16.));
+                            fall.line_to(p(10., 20.));
+                            fall.line_to(p(14., 20.));
+                            fall.line_to(p(11., 23.));
+                        }
+                        _ => {}
+                    }
+                    paths.push(fall);
+                }
+                Glyph::Sun => {
+                    let mut c = PathBuilder::stroke(w);
+                    c.move_to(p(12., 7.5));
+                    c.arc_to(p(4.5, 4.5) - o, px(0.), false, true, p(12., 16.5));
+                    c.arc_to(p(4.5, 4.5) - o, px(0.), false, true, p(12., 7.5));
+                    paths.push(c);
+                    let mut r = PathBuilder::stroke(w);
+                    for (a, b, c2, d) in [(12., 1.5, 12., 4.), (12., 20., 12., 22.5), (1.5, 12., 4., 12.), (20., 12., 22.5, 12.),
+                                          (4.6, 4.6, 6.3, 6.3), (17.7, 17.7, 19.4, 19.4), (4.6, 19.4, 6.3, 17.7), (17.7, 6.3, 19.4, 4.6)] {
+                        r.move_to(p(a, b));
+                        r.line_to(p(c2, d));
+                    }
+                    paths.push(r);
+                }
+                Glyph::Fog => {
+                    let mut f = PathBuilder::stroke(w);
+                    for (y, a, b) in [(7., 4., 20.), (12., 2., 22.), (17., 5., 19.)] {
+                        f.move_to(p(a, y));
+                        f.line_to(p(b, y));
+                    }
+                    paths.push(f);
                 }
                 Glyph::Pause => {
                     // pause_circle: a ring with two bars (hourglass-free).

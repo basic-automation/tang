@@ -310,6 +310,8 @@ struct LauncherView {
     /// Components the active icon pack covers (empty unless a pack is on).
     pack_covers: std::collections::HashSet<(String, String)>,
     icon_picker: Option<IconPicker>,
+    /// Start y of a pointer press on a Phase 6 bottom sheet (swipe down closes).
+    sheet_swipe: Option<f32>,
     /// Long-pressed widget's menu (anchor point).
     widget_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Which widget the menu is for: None = wordmark, Some(id) = app widget.
@@ -498,6 +500,7 @@ impl LauncherView {
             icon_style_applied: None,
             pack_covers: Default::default(),
             icon_picker: None,
+            sheet_swipe: None,
             widget_menu: None,
             widget_target: None,
             widget_rects: vec![],
@@ -1646,7 +1649,7 @@ impl LauncherView {
             G::Calendar => popup::Glyph::Calendar,
             G::Alarm => popup::Glyph::Alarm,
             G::Battery => popup::Glyph::Battery,
-            G::Weather(_) => popup::Glyph::Cloud,
+            G::Weather(w) => popup::weather_glyph(w),
         };
         let shadow = ca(t.bg(), 0xb0);
         let text_el = |id: (&'static str, usize), text: String, size: f32, family: Option<&'static str>| {
@@ -1677,7 +1680,7 @@ impl LauncherView {
                 .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
                 .child(
                     div().id("glance-wx").flex().items_center().gap_2().flex_none()
-                        .child(div().size(px(16.0)).flex_none().child(popup::glyph(popup::Glyph::Cloud, c(t.text()))))
+                        .child(div().size(px(16.0)).flex_none().child(popup::glyph(w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
                         .child(text_el(("glance-weather", 0), w.text.clone(), 24.0, Some("Righteous")).flex_none())
                         .on_click(cx.listener(|v, _, _w, cx| v.glance_tap((9, 0), cx))),
                 );
@@ -1711,6 +1714,25 @@ impl LauncherView {
             .into_any_element()
     }
 
+
+    /// Swipe down on a bottom sheet closes it (weather details, Icons).
+    fn swipe_to_close<E: InteractiveElement + 'static>(&self, el: E, cx: &mut Context<Self>) -> E {
+        el.on_mouse_down(MouseButton::Left, cx.listener(|v, e: &MouseDownEvent, _w, _cx| {
+            v.sheet_swipe = Some(f32::from(e.position.y));
+        }))
+        .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, _w, cx| {
+            let Some(y0) = v.sheet_swipe else { return };
+            if e.pressed_button != Some(MouseButton::Left) {
+                v.sheet_swipe = None;
+            } else if f32::from(e.position.y) - y0 > 64.0 {
+                v.sheet_swipe = None;
+                v.weather_details = false;
+                v.icon_picker = None;
+                cx.notify();
+            }
+        }))
+        .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _w, _cx| v.sheet_swipe = None))
+    }
 
     /// Glance taps: platform targets, or the weather sheets (9).
     fn glance_tap(&mut self, k: (i32, i64), cx: &mut Context<Self>) {
@@ -1922,7 +1944,7 @@ impl LauncherView {
             div().w(px(cell_w)).py_2().flex().flex_col().items_center().gap_1()
                 .when(i == 0, |d| d.rounded(px(12.0)).bg(c(popup::muted(t))))
                 .child(dm(10.0, t.text_dim(), h.label.clone()))
-                .child(div().size(px(16.0)).child(popup::glyph(popup::Glyph::Cloud, c(t.text()))))
+                .child(div().size(px(16.0)).child(popup::glyph(popup::weather_glyph(h.glyph), c(t.text()))))
                 .child(h4(wx::deg(h.temp)))
         }));
         let link = |id: &'static str, title: &'static str, sub: String| {
@@ -1949,7 +1971,7 @@ impl LauncherView {
             .child(div().pt_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
             .child(
                 div().px_5().pt_2().flex().items_center().gap_3()
-                    .child(div().size(px(32.0)).child(popup::glyph(popup::Glyph::Cloud, c(t.text()))))
+                    .child(div().size(px(32.0)).child(popup::glyph(popup::weather_glyph(wx::glyph_for(f.code)), c(t.text()))))
                     .child(div().font_family("Shrikhand").text_size(tang_ui::rem(34.0)).text_color(c(t.text())).child(wx::deg(f.temp)))
                     .child(h4(wx::condition(f.code).into())),
             )
@@ -1977,7 +1999,7 @@ impl LauncherView {
                     cx.notify();
                 }))
                 .into_any_element(),
-            sheet.into_any_element(),
+            self.swipe_to_close(sheet, cx).into_any_element(),
         ]
     }
 
@@ -2126,7 +2148,7 @@ impl LauncherView {
                     cx.notify();
                 }))
                 .into_any_element(),
-            sheet.into_any_element(),
+            self.swipe_to_close(sheet, cx).into_any_element(),
         ]
     }
 

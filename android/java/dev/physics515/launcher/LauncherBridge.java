@@ -787,12 +787,22 @@ public final class LauncherBridge {
                 int rid = dr == null ? 0 : packRes.getIdentifier(dr, "drawable", packPkg);
                 if (rid != 0) fromPack = packRes.getDrawableForDensity(rid, dpi, null);
             }
-            if (fromPack != null) {
-                fromPack.setBounds(0, 0, px, px);
-                fromPack.draw(c);
-            } else if (!style.equals("original")) {
-                // Tinted, and the pack fallback for apps the pack does not cover.
-                drawTinted(c, px, raw, maskFor(shape, px), a.getLabel());
+            if (fromPack != null || !style.equals("original")) {
+                if (fromPack != null) {
+                    fromPack.setBounds(0, 0, px, px);
+                    fromPack.draw(c);
+                } else {
+                    // Tinted, and the pack fallback for apps the pack does not cover.
+                    drawTinted(c, px, raw, maskFor(shape, px), a.getLabel());
+                }
+                if (!u.equals(Process.myUserHandle())) {
+                    // Keep the work / private-space badge on themed icons.
+                    Drawable badged = ctx.getPackageManager().getUserBadgedIcon(
+                        new android.graphics.drawable.BitmapDrawable(ctx.getResources(), b.copy(Bitmap.Config.ARGB_8888, false)), u);
+                    b.eraseColor(0);
+                    badged.setBounds(0, 0, px, px);
+                    badged.draw(c);
+                }
             } else if (path != null && raw instanceof android.graphics.drawable.AdaptiveIconDrawable) {
                 // Re-mask the adaptive layers (108 dp canvas, 72 dp visible).
                 android.graphics.drawable.AdaptiveIconDrawable ad = (android.graphics.drawable.AdaptiveIconDrawable) raw;
