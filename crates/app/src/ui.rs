@@ -14,6 +14,8 @@ use launcher_android_bridge::icons::{IconKey, IconStamp, IconWorker, Handle as I
 use launcher_android_bridge::{actions, apps as bridge_apps, build_apps, AppsCache, RawApp, RawMeta, RawShortcut};
 use launcher_core::menu::{menu_items, MenuFacts, MenuItem};
 use launcher_core::layout::{self as lay, Cell, Item, Label, Layout};
+use launcher_core::drawer as drw;
+use launcher_core::motion::{self, Spring};
 use launcher_core::{search, App as LApp, AppId, Config, Hit, KeyboardMode, Shell, State};
 use launcher_theme::{Gamut, ThemeStore};
 use tang_ui::{c, ca};
@@ -138,6 +140,22 @@ struct Drag {
     lifted: bool,
 }
 
+/// A finger tracking the drawer sheet (open from home, or close from the top).
+struct SheetTrack {
+    start: gpui::Point<gpui::Pixels>,
+    /// Sheet position when the finger went down.
+    base: f32,
+    accum: f32,
+    samples: std::collections::VecDeque<(Instant, f32)>,
+}
+
+/// Rail scrub in progress: pan start (pans report their start position) + travel.
+struct Scrub {
+    start_y: f32,
+    accum: f32,
+    letter: char,
+}
+
 /// Scaled touch slop (ViewConfiguration default 8 dp).
 const TOUCH_SLOP: f32 = 8.0;
 
@@ -154,6 +172,25 @@ struct LauncherView {
     home_dims: (u32, u32),
     geo: Geo,
     drag: Option<Drag>,
+    /// Drawer sheet: 0 closed, 1 open.
+    drawer: Spring,
+    sheet: Option<SheetTrack>,
+    /// Momentum of a released sheet pan still arrives with this start position; ignore it.
+    sheet_ignore: Option<gpui::Point<gpui::Pixels>>,
+    drawer_filter: String,
+    drawer_scroll: ScrollHandle,
+    scrub: Option<Scrub>,
+    /// Rail rect (logical) as last laid out: x, top, bottom.
+    rail: (f32, f32, f32),
+    rail_excluded: bool,
+    drawer_icons_requested: bool,
+    last_tick: Instant,
+    /// Animator duration scale (0 = reduce motion), refreshed on resume.
+    anim_scale: f32,
+    /// ViewConfiguration min fling velocity, logical px/s.
+    fling: f32,
+    /// Mandatory bottom gesture inset, logical px.
+    gesture_bottom: f32,
     themes: ThemeStore,
     state_writer: persist::Writer,
     cache_writer: persist::Writer,
@@ -230,6 +267,19 @@ impl LauncherView {
             home_dims: (0, 0),
             geo: Geo::default(),
             drag: None,
+            drawer: Spring::new(0.0, 0.0, 0.0),
+            sheet: None,
+            sheet_ignore: None,
+            drawer_filter: String::new(),
+            drawer_scroll: ScrollHandle::new(),
+            scrub: None,
+            rail: (0.0, 0.0, 0.0),
+            rail_excluded: false,
+            drawer_icons_requested: false,
+            last_tick: Instant::now(),
+            anim_scale: actions::animator_scale(),
+            fling: 0.0,
+            gesture_bottom: 0.0,
             themes,
             state_writer: persist::Writer::default(),
             cache_writer: persist::Writer::default(),
@@ -347,12 +397,17 @@ impl LauncherView {
                 // default workspace, keyboard — in that order.
                 let mut shell = Shell {
                     popup_open: self.menu.is_some(),
+                    drawer_open: self.drawer_open(),
                     query: std::mem::take(&mut self.query),
                     keyboard_shown: self.keyboard,
                     ..Default::default()
                 };
                 let fx = shell.on_home(self.layout.default_workspace(), self.config.search_on_home);
                 self.menu = None;
+                self.drag = None;
+                if fx.closed_overlays {
+                    self.close_drawer();
+                }
                 self.query = shell.query;
                 match fx.keyboard {
                     Some(true) => self.show_keyboard(),
@@ -361,7 +416,15 @@ impl LauncherView {
                 }
             }
             BridgeEvent::Back => {
-                if !self.close_menu() && !self.query.is_empty() {
+                if self.close_menu() {
+                } else if self.drawer_open() {
+                    if !self.drawer_filter.is_empty() {
+                        self.drawer_filter.clear();
+                    } else {
+                        self.close_drawer();
+                        self.hide_keyboard();
+                    }
+                } else if !self.query.is_empty() {
                     self.query.clear();
                 }
             }
@@ -382,6 +445,7 @@ impl LauncherView {
                 .detach();
             }
             BridgeEvent::Resumed => {
+                self.anim_scale = actions::animator_scale();
                 self.reload_config_if_changed();
                 self.refresh_wallpaper();
                 match self.themes.reload_if_changed() {
@@ -852,6 +916,11 @@ impl LauncherView {
             // Past the slop: the popup closes and the icon lifts.
             d.lifted = true;
             self.menu = None;
+            if self.drawer.pos > 0.0 || self.drawer.target > 0.0 {
+                // Dragged out of the drawer: drop onto home.
+                self.drawer = Spring::new(0.0, 0.0, 0.0);
+                self.drawer_filter.clear();
+            }
             if !self.query.is_empty() || self.keyboard {
                 // Dragged out of search results: show home to drop onto.
                 self.query.clear();
@@ -889,6 +958,300 @@ impl LauncherView {
             }
             lay::Feedback::Reject => actions::haptic_kind(actions::Haptic::Reject),
         }
+    }
+
+    fn drawer_open(&self) -> bool {
+        self.drawer.pos > 0.001 || self.drawer.target > 0.0
+    }
+
+    fn close_drawer(&mut self) {
+        self.drawer.target = 0.0;
+        self.drawer_filter.clear();
+        self.scrub = None;
+        self.sheet = None;
+    }
+
+    fn drawer_entries(&self) -> Vec<usize> {
+        let cfg = &self.config.search;
+        drw::entries(&self.apps, &self.drawer_filter, cfg.t9, |a| cfg.is_hidden(&a.id))
+    }
+
+    /// One pan step on the sheet (opening from home or closing from the top).
+    /// Returns whether the event was consumed.
+    fn sheet_pan(&mut self, e: &ScrollWheelEvent, vh: f32, opening: bool) -> bool {
+        if self.sheet_ignore == Some(e.position) {
+            // Post-release momentum of the pan that already decided.
+            if e.touch_phase == TouchPhase::Ended {
+                self.sheet_ignore = None;
+            }
+            return true;
+        }
+        self.sheet_ignore = None;
+        let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
+        if self.sheet.is_none() {
+            // A new pan: opening needs a start above the gesture inset and a
+            // first move upward; closing a first move downward.
+            let y: f32 = e.position.y.into();
+            if (opening && (dy >= 0.0 || y > vh - self.gesture_bottom)) || (!opening && dy <= 0.0) {
+                return false;
+            }
+            self.sheet = Some(SheetTrack { start: e.position, base: self.drawer.pos, accum: 0.0, samples: Default::default() });
+        }
+        let Some(t) = &mut self.sheet else { return false };
+        if t.start != e.position {
+            self.sheet = None;
+            return false;
+        }
+        let now = Instant::now();
+        t.accum += dy;
+        t.samples.push_back((now, dy));
+        while t.samples.front().is_some_and(|(at, _)| now.duration_since(*at) > Duration::from_millis(100)) {
+            t.samples.pop_front();
+        }
+        // Finger up (dy < 0) opens: the sheet tracks it 1:1.
+        let pos = (t.base - t.accum / vh).clamp(0.0, 1.0);
+        self.drawer = Spring::new(pos, 0.0, pos);
+        if e.touch_phase == TouchPhase::Ended {
+            let span = t.samples.front().map(|(at, _)| now.duration_since(*at).as_secs_f32()).unwrap_or(0.0).max(0.016);
+            let v_px = -t.samples.iter().map(|(_, d)| d).sum::<f32>() / span;
+            let open = motion::should_open(pos, v_px, self.fling.max(50.0));
+            self.drawer = Spring::new(pos, v_px / vh, if open { 1.0 } else { 0.0 });
+            if open {
+                actions::haptic_kind(actions::Haptic::ClockTick);
+            } else {
+                self.drawer_filter.clear();
+            }
+            self.sheet = None;
+            self.sheet_ignore = Some(e.position);
+        }
+        true
+    }
+
+    fn rail_scrub(&mut self, y: f32, sections: &[(char, usize)], cols: usize) {
+        let (_, top, bottom) = self.rail;
+        let c = drw::rail_letter(y - top, (bottom - top).max(1.0));
+        if self.scrub.as_ref().is_some_and(|s| s.letter == c) {
+            return;
+        }
+        if let Some(s) = &mut self.scrub {
+            s.letter = c;
+        }
+        if let Some(k) = drw::scroll_target(sections, c) {
+            self.drawer_scroll.scroll_to_top_of_item(k / cols.max(1));
+        }
+        actions::haptic_kind(actions::Haptic::ClockTick);
+    }
+
+    /// The drawer sheet: filter pill, A–Z grid, rail. `p` = open progress.
+    fn drawer_view(&mut self, vw: f32, vh: f32, top: f32, bottom: f32, left: f32, right: f32, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active().clone();
+        const RAIL_W: f32 = 28.0;
+        let gw = vw - left - right - RAIL_W;
+        let cols = lay::clamp_columns(self.layout.columns, gw + 24.0);
+        let cell_w = (gw - 12.0) / cols as f32;
+        let icon = lay::grid_icon(cell_w);
+        let labels = cell_w >= 40.0;
+        let entries = self.drawer_entries();
+        let sections = drw::sections(&self.apps, &entries);
+        if !self.drawer_icons_requested && self.icon_px > 0 {
+            self.drawer_icons_requested = true;
+            let keys: Vec<IconKey> = entries
+                .iter()
+                .filter(|&&i| !self.icons.contains_key(&self.apps[i].id))
+                .map(|&i| IconKey::new(&self.raw[i], self.icon_px))
+                .collect();
+            self.worker.request(keys, true);
+        }
+        let first_of: std::collections::HashMap<usize, char> = sections.iter().map(|(c, k)| (*k, *c)).collect();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (r, chunk) in entries.chunks(cols as usize).enumerate() {
+            let mut row = div().flex().flex_none().pb_2();
+            for (j, &i) in chunk.iter().enumerate() {
+                let k = r * cols as usize + j;
+                let letter = first_of.get(&k).copied();
+                let item = Item::App(self.apps[i].id.clone());
+                row = row.child(
+                    div()
+                        .w(px(cell_w))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .child(
+                            div().h(px(16.0)).text_xs().font_weight(gpui::FontWeight::BOLD).text_color(c(t.accent()))
+                                .children(letter.map(|l| l.to_string())),
+                        )
+                        .child(self.tile(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, cx)),
+                );
+            }
+            rows.push(row.into_any_element());
+        }
+        let shown = if self.drawer_filter.is_empty() { "Filter apps…".to_string() } else { format!("{}▏", self.drawer_filter) };
+        let pill_h = SEARCH_H + SEARCH_MT + 8.0;
+        let grid_top = top + pill_h;
+        self.rail = (vw - right - RAIL_W, grid_top + 8.0, vh - bottom - 16.0);
+        let present: std::collections::HashSet<char> = sections.iter().map(|(c, _)| *c).collect();
+        let scrub_letter = self.scrub.as_ref().map(|s| s.letter);
+        let fade = |a: u8| ca(t.surface(), a);
+        let empty = entries.is_empty();
+        let filter_q = self.drawer_filter.clone();
+        let sections_rail = sections.clone();
+        let sections_tap = sections.clone();
+        let cols_u = cols as usize;
+        let rail_top = self.rail.1;
+        div()
+            .id("drawer")
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(vh * (1.0 - self.drawer.pos)))
+            .h(px(vh))
+            .bg(c(t.surface()))
+            .rounded_t(px(24.0 * (1.0 - self.drawer.pos)))
+            .occlude()
+            .pt(px(top))
+            .pl(px(left))
+            .pr(px(right))
+            .flex()
+            .flex_col()
+            // Swipe down at the top of the grid (or on the pill) closes.
+            .on_scroll_wheel(cx.listener(move |v, e: &ScrollWheelEvent, w, cx| {
+                let vh: f32 = w.viewport_size().height.into();
+                let at_top = f32::from(v.drawer_scroll.offset().y) >= -0.5;
+                if (v.sheet.is_some() || at_top) && v.scrub.is_none() && v.sheet_pan(e, vh, false) {
+                    cx.stop_propagation();
+                    w.request_animation_frame();
+                    cx.notify();
+                }
+            }))
+            .child(
+                tang_ui::search_pill(&t, self.drawer_filter.is_empty())
+                    .id("drawer-pill")
+                    .flex_none()
+                    .mx_4()
+                    .mt(px(SEARCH_MT))
+                    .mb_2()
+                    .h(px(SEARCH_H))
+                    .child(div().flex_1().overflow_hidden().child(shown))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                        v.show_keyboard();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("drawer-grid")
+                            .size_full()
+                            .pl_3()
+                            .pr(px(RAIL_W))
+                            .flex()
+                            .flex_col()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.drawer_scroll)
+                            .children(rows)
+                            .child(div().h(px(48.0 + bottom)).flex_none()),
+                    )
+                    .when(empty, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(48.0))
+                                .left_0()
+                                .right_0()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_3()
+                                .text_color(c(t.text()))
+                                .child("No apps match")
+                                .child(
+                                    div()
+                                        .id("drawer-web")
+                                        .px_4()
+                                        .py_2()
+                                        .rounded(px(18.0))
+                                        .bg(c(t.accent()))
+                                        .text_color(c(t.bg()))
+                                        .child("Search the web ↗")
+                                        .on_click(cx.listener(move |v, _, _w, cx| {
+                                            actions::web_search(&filter_q);
+                                            v.hide_keyboard();
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                    })
+                    // Smooth bottom fade.
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .flex()
+                            .flex_col()
+                            .children([0x10u8, 0x30, 0x60, 0x90, 0xc0, 0xe8].map(|a| div().h(px(6.0)).bg(fade(a)))),
+                    )
+                    // A–Z rail in its own gutter.
+                    .child(
+                        div()
+                            .id("drawer-rail")
+                            .absolute()
+                            .top_2()
+                            .bottom(px(16.0 + bottom))
+                            .right_0()
+                            .w(px(RAIL_W))
+                            .flex()
+                            .flex_col()
+                            .justify_between()
+                            .items_center()
+                            .text_size(px(10.0))
+                            .children(drw::RAIL.iter().map(|l| {
+                                let on = present.contains(l);
+                                div().text_color(if on { c(t.text()) } else { ca(t.text(), 0x50) }).child(l.to_string())
+                            }))
+                            .on_scroll_wheel(cx.listener(move |v, e: &ScrollWheelEvent, _w, cx| {
+                                cx.stop_propagation();
+                                let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
+                                let y0: f32 = e.position.y.into();
+                                let s = v.scrub.get_or_insert(Scrub { start_y: y0, accum: 0.0, letter: ' ' });
+                                // Pans report their start; a scroll *down* of content is a finger moving down.
+                                s.accum += dy;
+                                let y = s.start_y + s.accum;
+                                v.rail_scrub(y, &sections_rail, cols_u);
+                                if e.touch_phase == TouchPhase::Ended {
+                                    v.scrub = None;
+                                }
+                                cx.notify();
+                            }))
+                            .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, _w, cx| {
+                                v.scrub = Some(Scrub { start_y: 0.0, accum: 0.0, letter: ' ' });
+                                v.rail_scrub(e.position.y.into(), &sections_tap, cols_u);
+                                v.scrub = None;
+                                cx.notify();
+                            })),
+                    )
+                    .children(scrub_letter.map(|l| {
+                        div()
+                            .absolute()
+                            .right(px(RAIL_W + 12.0))
+                            .top(px(((self.scrub.as_ref().map_or(0.0, |s| s.start_y + s.accum)) - rail_top).max(0.0)))
+                            .size(px(56.0))
+                            .rounded(px(28.0))
+                            .bg(c(t.accent()))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(28.0))
+                            .text_color(c(t.bg()))
+                            .child(l.to_string())
+                    })),
+            )
+            .into_any_element()
     }
 
     /// The lifted icon under the finger.
@@ -1072,6 +1435,10 @@ impl LauncherView {
             self.query.clear();
             self.menu = None;
             self.hide_keyboard();
+            if self.drawer_open() {
+                self.drawer = Spring::new(0.0, 0.0, 0.0);
+                self.drawer_filter.clear();
+            }
         } else {
             log::warn!("launch {} failed", id.0);
         }
@@ -1100,6 +1467,23 @@ impl LauncherView {
         let width: f32 = window.viewport_size().width.into();
         let pending: Vec<String> = PENDING.lock().unwrap().drain(..).collect();
         for t in pending {
+            if self.drawer_open() {
+                match t.as_str() {
+                    "\x08" => {
+                        self.drawer_filter.pop();
+                    }
+                    "\n" => {
+                        if let Some(&i) = self.drawer_entries().first() {
+                            let id = self.apps[i].id.clone();
+                            let y = self.first_row_y(window);
+                            self.launch_id(&id, y, scale, width, cx);
+                        }
+                    }
+                    s => self.drawer_filter.push_str(s),
+                }
+                self.drawer_scroll.set_offset(gpui::Point::default());
+                continue;
+            }
             match t.as_str() {
                 "\x08" => {
                     self.query.pop();
@@ -1501,6 +1885,29 @@ impl Render for LauncherView {
             self.last_icon_query = None;
             cx.notify();
         }
+        if self.fling == 0.0 {
+            let (_slop, fling, _lp) = actions::view_config();
+            self.fling = (fling as f32 / scale).max(50.0);
+            self.gesture_bottom = actions::gesture_insets().0 as f32 / scale;
+            log::info!("view config: fling {:.0} dp/s, gesture inset {:.0} dp", self.fling, self.gesture_bottom);
+        }
+        let now_t = Instant::now();
+        let dt = now_t.duration_since(self.last_tick).as_secs_f32();
+        self.last_tick = now_t;
+        if self.sheet.is_none() && !self.drawer.settled() {
+            self.drawer.step(dt, self.anim_scale);
+            window.request_animation_frame();
+        }
+        if !self.drawer_open() {
+            self.drawer_icons_requested = false;
+        }
+        let rail_wanted = self.drawer.pos >= 0.999;
+        if rail_wanted != self.rail_excluded {
+            self.rail_excluded = rail_wanted;
+            let (x, t0, b0) = self.rail;
+            let r = if rail_wanted { [(x * scale) as i32, (t0 * scale) as i32, ((x + 28.0) * scale) as i32 + 4, (b0 * scale) as i32] } else { [0; 4] };
+            actions::set_gesture_exclusion(r);
+        }
         if self.layout_dirty {
             self.layout_dirty = false;
             self.save_layout(cx);
@@ -1644,7 +2051,25 @@ impl Render for LauncherView {
                 g.grid_y0 += top;
                 g.pill_top += top;
                 g.dock_top += top;
-                el
+                // Swipe up on home opens the drawer (1:1, then a spring).
+                div()
+                    .id("home")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(el)
+                    .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
+                        if v.drag.is_some() || v.menu_open() {
+                            return;
+                        }
+                        let vh: f32 = w.viewport_size().height.into();
+                        if v.sheet_pan(e, vh, true) {
+                            w.request_animation_frame();
+                            cx.notify();
+                        }
+                    }))
+                    .into_any_element()
             } else {
                 results.into_any_element()
             })
@@ -1682,6 +2107,7 @@ impl Render for LauncherView {
                         cx.notify();
                     })),
             )
+            .when(self.drawer_open(), |d| d.child(self.drawer_view(vw, vh, top, bottom, left, right, cx)))
             .children(menu_els)
             .children(self.drag_overlay())
             .child(drag_tracker(cx.entity().downgrade()).absolute().inset_0())
