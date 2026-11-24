@@ -72,8 +72,9 @@ keywords = ["sensors", "sensor", "sensor permission", "other sensors", "accelero
 grapheneos = true
 action = "android.intent.action.MANAGE_PERMISSION_APPS"
 extras = { "android.intent.extra.PERMISSION_GROUP_NAME" = "android.permission-group.OTHER_SENSORS" }
+requires_permission = "android.permission.GRANT_RUNTIME_PERMISSIONS"
 fallback = "permission_manager"
-verified = "unresolved: action resolves to permissioncontroller ManagePermissionsActivity; group name guessed; caller may need GRANT_RUNTIME_PERMISSIONS"
+verified = "device 2026-11: MANAGE_PERMISSION_APPS refused; chain ends at Privacy"
 
 [[setting]]
 id = "network_permission"
@@ -82,8 +83,9 @@ keywords = ["network permission", "internet permission", "block internet", "fire
 grapheneos = true
 action = "android.intent.action.MANAGE_PERMISSION_APPS"
 extras = { "android.intent.extra.PERMISSION_GROUP_NAME" = "android.permission-group.NETWORK" }
+requires_permission = "android.permission.GRANT_RUNTIME_PERMISSIONS"
 fallback = "permission_manager"
-verified = "unresolved: group name guessed; same caller-permission caveat"
+verified = "device 2026-11: MANAGE_PERMISSION_APPS refused; chain ends at Privacy"
 
 [[setting]]
 id = "contact_scopes"
@@ -126,7 +128,9 @@ title = "System update"
 keywords = ["update", "system update", "ota", "updater", "upgrade"]
 grapheneos = true
 action = "android.settings.SYSTEM_UPDATE_SETTINGS"
-verified = "resolves: app.seamlessupdate.client/.Settings"
+requires_permission = "app.seamlessupdate.client.OPEN_SETTINGS"
+fallback = "about"
+verified = "device 2026-11: updater Settings refused (OPEN_SETTINGS); falls back to About phone"
 
 [[setting]]
 id = "sandboxed_play"
@@ -134,8 +138,9 @@ title = "Sandboxed Google Play"
 keywords = ["google play", "gms", "sandboxed play", "play services", "gmscompat"]
 grapheneos = true
 component = "app.grapheneos.gmscompat/.MainActivity"
+requires_permission = "not-exported"
 fallback = "apps"
-verified = "unresolved: source manifest shows no exported gmscompat activity; device filter present"
+verified = "device 2026-11: gmscompat MainActivity not startable; falls back to Apps"
 
 [[setting]]
 id = "app_store"
@@ -226,7 +231,9 @@ title = "Access point names"
 keywords = ["apn", "access point"]
 grapheneos = false
 action = "android.settings.APN_SETTINGS"
-verified = "resolves: com.android.settings/.Settings$ApnSettingsActivity"
+hidden_on_device = true
+fallback = "mobile_network"
+verified = "device 2026-11: opens then closes immediately; falls back to Mobile network"
 
 [[setting]]
 id = "data_usage"
@@ -258,7 +265,9 @@ title = "Satellite messaging"
 keywords = ["satellite"]
 grapheneos = false
 action = "android.settings.SATELLITE_SETTING"
-verified = "resolves: com.android.settings/.Settings$SatelliteSettingActivity"
+hidden_on_device = true
+fallback = "network"
+verified = "device 2026-11: opens then closes immediately; falls back to Network & internet"
 
 [[setting]]
 id = "bluetooth"
@@ -266,7 +275,9 @@ title = "Bluetooth"
 keywords = ["bluetooth", "bt", "headphones"]
 grapheneos = false
 action = "android.settings.BLUETOOTH_DASHBOARD_SETTINGS"
-verified = "resolves: com.android.settings/.Settings$BluetoothDashboardActivity"
+requires_permission = "android.permission.BLUETOOTH_CONNECT"
+fallback = "connected_devices"
+verified = "device 2026-11: BLUETOOTH_DASHBOARD_SETTINGS refused (needs BLUETOOTH_CONNECT); falls back to Connected devices"
 
 [[setting]]
 id = "bluetooth_pair"
@@ -274,7 +285,9 @@ title = "Pair new device"
 keywords = ["pair", "pair new device", "bluetooth pairing"]
 grapheneos = false
 action = "android.settings.BLUETOOTH_PAIRING_SETTINGS"
-verified = "resolves: com.android.settings/.Settings$BlueToothPairingActivity"
+requires_permission = "android.permission.BLUETOOTH_CONNECT"
+fallback = "connected_devices"
+verified = "device 2026-11: BLUETOOTH_PAIRING_SETTINGS refused (needs BLUETOOTH_CONNECT); falls back to Connected devices"
 
 [[setting]]
 id = "connected_devices"
@@ -298,7 +311,9 @@ title = "Contactless payments"
 keywords = ["payment", "wallet", "tap to pay", "nfc payment"]
 grapheneos = false
 action = "android.settings.NFC_PAYMENT_SETTINGS"
-verified = "resolves: com.android.settings/.Settings$PaymentSettingsActivity"
+hidden_on_device = true
+fallback = "nfc"
+verified = "device 2026-11: opens then closes immediately; falls back to NFC"
 
 [[setting]]
 id = "cast"
@@ -482,7 +497,9 @@ title = "Face unlock"
 keywords = ["face unlock", "face"]
 grapheneos = false
 action = "android.settings.FACE_SETTINGS"
-verified = "resolves: com.android.settings/.Settings$FaceSettingsActivity"
+hidden_on_device = true
+fallback = "security"
+verified = "device 2026-11: FACE_SETTINGS crashes com.android.settings; never launched, opens Security"
 
 [[setting]]
 id = "privacy"
@@ -651,7 +668,9 @@ title = "Permission manager"
 keywords = ["permissions", "permission manager", "camera permission", "microphone permission", "location permission"]
 grapheneos = false
 action = "android.intent.action.MANAGE_PERMISSIONS"
-verified = "resolves: permissioncontroller ManagePermissionsActivity (3rd-party caller access unverified)"
+requires_permission = "android.permission.GRANT_RUNTIME_PERMISSIONS"
+fallback = "privacy"
+verified = "device 2026-11: MANAGE_PERMISSIONS refused; falls back to Privacy"
 
 [[setting]]
 id = "new_lock"
@@ -675,7 +694,9 @@ title = "Network monitoring certificates"
 keywords = ["certificate", "ca cert"]
 grapheneos = false
 action = "com.android.settings.MONITORING_CERT_INFO"
-verified = "resolves: .MonitoringCertInfoActivity"
+requires_permission = "not-exported"
+fallback = "more_security"
+verified = "device 2026-11: MonitoringCertInfoActivity not exported; falls back to More security & privacy"
 
 [[setting]]
 id = "regulatory"
@@ -707,7 +728,9 @@ title = "Physical keyboard"
 keywords = ["physical keyboard", "hardware keyboard"]
 grapheneos = false
 action = "android.settings.HARD_KEYBOARD_SETTINGS"
-verified = "resolves: device"
+hidden_on_device = true
+fallback = "keyboard"
+verified = "device 2026-11: opens then closes (no hardware keyboard); falls back to On-screen keyboard"
 
 [[setting]]
 id = "dictionary"

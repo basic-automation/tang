@@ -25,46 +25,15 @@ Tang is a working Home app on the Pixel 10a: it lists every launchable app acros
 
 The hard part was lifecycle. gpui-mobile is vendored with a host-driven render thread that survives activity recreation; a surface-handoff race (one shared "released" flag) let the render thread build a Vulkan surface on a destroyed window, panicking with `ERROR_NATIVE_WINDOW_IN_USE_KHR` and leaving a blank Home. It was fixed with counted handoffs, retry-instead-of-panic and a clean surface disconnect (f9732a2); a restart-Home safety net stays as a backstop (445a1d5). Work and paused profiles were finished in 085ffcb/6a93cc1/bc74277: paused, stopped or locked profiles dim their rows and tiles, a tap asks Android to resume work apps instead of launching, and Tang relists when profile state changes. Device-verified on the 10a: 10/10 in-process recreations, a temporary managed profile (tag, launch, real quiet mode via Quick Settings, stopped state, removal), and a 45-minute run with a flat native heap and no restarts or panics. All of it is merged into main (9ff4ce2).
 
-## Phase 3.5 — Wallpaper theme (OKLCH)
-- [x] OKLCH color model everywhere (`oklch()` or hex in theme files), CSS Color 4 gamut mapping, `max_chroma` for vibrance, `Gamut::DisplayP3` seam
-- [x] `tang-palette`: Monet tonal palettes → all 26 Omarchy fields, WCAG 2.1 AA enforced by adjusting L only
-- [x] `tang-palette` CLI: image or `#seed` → colors.toml (desktop wallpaper → shared theme)
-- [x] Read `system_accent1..3` / `system_neutral1..2` via the bridge; regenerate theme "wallpaper" on `WallpaperManager` color change / dark-mode toggle
-- [x] Theme setting `theme = "wallpaper"` (default for new installs), `palette_mode = system|dark|light`
-- [x] Vibrance: `[palette] vibrance = "auto"|0..1` from the real wallpaper seed (`WallpaperColors.getPrimaryColor`), accent keeps seed punch, optional `hue_shift`
-- [ ] Generate the wallpaper palette in Display-P3 when P3 is active (currently sRGB-bounded)
-- [ ] Tune auto vibrance on colourful wallpapers (only tested on a greyscale one)
-- [x] Display-P3 output: wide-color window mode + buffers tagged `DISPLAY_P3` (dataspace, not a wgpu colour space), theme bytes and icons re-encoded P3, `display_gamut = "auto"|"srgb"|"p3"` with sRGB fallback (docs/adr/0002-display-p3.md). Wallpaper palette still generated inside sRGB
+## Phase 3.5 — Wallpaper theme (OKLCH) ✅
+Every colour is OKLCH: theme files take `oklch()` or hex, conversion uses CSS Color 4 gamut mapping (chroma only), and `tang-palette` turns Android's Monet tonal palettes plus the wallpaper's own primary/secondary/tertiary colours into all 26 Omarchy theme fields. Each role takes its own hue (background from the dominant colour, surfaces from the secondary, text from the tertiary, accent from the most colourful), `palette_mode = "wallpaper"` picks dark or light from the wallpaper, and WCAG AA is enforced by moving lightness only: text 4.5:1, accents 3:1, the Delete fill and its label too. Auto vibrance follows the wallpaper (grey 0.35, pastel about 0.5, saturated 1.0, never neon on grey), tested on synthetic wallpapers and 110 Omarchy backgrounds (ccda16b, 26b9029, 606ddc1, 42297e7).
 
-## Phase 3.6 — GrapheneOS integration
-**Goal:** make GrapheneOS's own features faster to reach than through Settings — within what an unprivileged launcher may do.
-- [x] Settings search: matcher, `launchSetting` bridge and result rows merged (60641ef); per-entry device check is the 3.6 exit. Catalog of 100 screens in `crates/core/data/settings_catalog.toml` (16 GrapheneOS-specific, ~85 resolve on device; catalog committed in 65aadd0 — the matcher in `settings.rs`, the `launchSetting` bridge and the result rows are uncommitted, desktop-tested only, not yet run on device)
-  - Direct: system update, App Store, Auditor, GrapheneOS info, memory tagging, and most stock Android pages
-  - Parent + highlighted row: exploit protection, auto reboot, USB-C port, Wi-Fi/BT/NFC auto-off, duress (Safety Center); PIN scrambling (Security); LTE-only (Mobile network); Contact/Storage Scopes (app list) — the GrapheneOS fragments are only reachable via non-exported `SubSettings`
-  - Each entry verified by launching from Tang; `ActivityNotFound`/`SecurityException` → fallback to parent
-- [ ] Sandboxed Google Play awareness: detect apps needing Play (FCM `c2dm.RECEIVE` permission, `com.google.android.gms.version` metadata, Play Store installer); searchable ("play", "google", "gms", "push"); marker in results/menu; flag "needs Play (not installed in this profile)"
-- [ ] **Call recordings** (design: "GrapheneOS call recordings" row). The GrapheneOS Phone app records to MediaStore audio under `Recordings/CallRecordings/` as `CallRecord_yyyyMMdd-HHmmss_‹number›.m4a|.amr` and has no recordings browser or API, so Tang reads the files:
-  - [ ] Access: folder grant via `ACTION_OPEN_DOCUMENT_TREE` (recommended) or `READ_MEDIA_AUDIO`; skip rows still `IS_PENDING`; check how GrapheneOS Storage Scopes interacts on device
-  - [ ] First-run access screen: "Grant this folder only" (recommended) vs "Allow all audio" cards, optional "Show contact names" / "Show call direction" toggles requesting their permission on enable, legal note, "Choose folder…"
-  - [ ] Metadata: time + number parsed from the file name, duration/size from MediaStore; optional contact names (`PhoneLookup`, `READ_CONTACTS`); optional direction by matching `CallLog` (`READ_CALL_LOG`), hidden when not granted
-  - [ ] Screen: grouped by day, filters (All · Contacts · Unknown · Long), search by name / number / note; inline player (waveform scrub, 1× / 1.5× / 2×, Share, Open in…, Note, Delete)
-  - [ ] List header "N recordings · size · folder" with ⋮ (Storage & cleanup, access); rows: play, name or number ("not in contacts"), direction glyph, time, duration and size; `.wav` accepted alongside `.m4a`/`.amr`
-  - [ ] Delete / cleanup only through `MediaStore.createTrashRequest` / `createDeleteRequest` (Android's own confirmation, trash recoverable for 30 days); storage breakdown and review sets (older than 90 days, short unknown calls); never deletes silently or on a schedule
-  - [ ] Multi-select: ✕ + "N selected" + size, checkboxes, bottom bar Share · Move to trash (one trash request). Storage & cleanup: stacked bar Contacts / Unknown / Older than 90 days, review sets incl. "Duplicates (same call, two formats)", optional review reminder shown only while Tang is open (no alarm), link to the Phone app's recording settings
-  - [ ] Results in main search ("call recording · 4:12 · today") and a "Call recordings" entry; link to the Phone app's recording settings if an exported entry point exists (unverified)
-  - [ ] One-line legal reminder (laws differ; GrapheneOS leaves informing the other party to the user)
-- [ ] Profiles & Private Space:
-  - [x] profile filter in search (`work`, `private` match the Profile keyword source; no chip)
-  - [ ] lock / unlock Private Space from search (`UserManager.requestQuietModeEnabled` — allowed for the default launcher [Likely])
-  - [ ] "End session" shortcut for secondary users — [Guessing] may need privileges; fall back to opening the system user switcher
-- [ ] Network / Sensors permission state (design: `design/Tang.figcraft` → "Long-press tabs v2"):
-  - [ ] Bridge: per-app `checkPermission(INTERNET)` and GrapheneOS `OTHER_SENSORS`, plus Camera / Microphone / Location grant state (Location: allowed vs while-in-use)
-  - [ ] Results row: wifi-off marker at the right edge for apps without Network (space reserved before the reason is drawn)
-  - [ ] Long-press popup **Permissions tab** (shield icon): one 40 dp row (48 dp hit area) per permission with a state switch; tapping a switch opens the app's permission page (`ACTION_APPLICATION_DETAILS_SETTINGS` — no public per-permission deep link), footer "Tap a switch → its system page." Tang never flips the toggle itself
-  - [ ] Searchable: `offline` lists apps without Network, `no sensors` apps without Sensors
-  - [ ] Permissions tab rows: optional one-line `text_dim` sublabel ("GrapheneOS", "while in use", "Contact Scopes: N selected"); list also covers Nearby devices, Notifications and Contacts and scrolls under the 3.7 overflow rules
+On the 10a the window and buffers are tagged Display-P3 and the palette is generated inside the P3 gamut with contrast measured on the displayed bytes; `display_gamut = auto|srgb|p3` switches it and regenerates the theme (docs/adr/0002-display-p3.md). The `tang-palette` CLI produces the same theme from a desktop image (`--gamut`, `--vibrance`, `--oklch`). Device-verified: P3 dataspace active, palette regeneration on gamut and wallpaper change.
 
-**Exit (3.6):** every catalog entry launches from Tang on the 10a or falls back to its parent (logged list, 0 crashes); `offline` returns exactly the apps whose Network is off.
+## Phase 3.6 — GrapheneOS integration ✅
+GrapheneOS's own features are reachable from Tang's search. Settings search covers a 100-entry catalog (16 GrapheneOS-specific); every entry opens its page or a known-good parent, and targets that Android blocks for third-party launchers (Bluetooth, permission manager, system update, certificates, the GrapheneOS fragments behind `SubSettings`) are skipped straight to their fallback, so nothing fails or crashes Settings. Exact titles rank first. Sandboxed Google Play awareness tags apps that need Play (push / Play services) only where Play is missing from their profile. Network, Sensors and the other runtime permissions show as an "offline" / "no sensors" search, a wifi-off row marker and a Permissions tab in the long-press popup that opens each app's system page (Tang never flips a toggle). Private Space locks and unlocks from search; "End session" falls back to the user switcher because no unprivileged logout API exists (606ddc1, c6408b0, 36ddfbc).
+
+Call recordings: Tang reads the GrapheneOS Phone app's `Recordings/CallRecordings` files (plus Samsung, OnePlus/Oppo and Xiaomi folders [Likely/Guessing, desktop-tested]; Google's Phone app stores privately and is unsupported) and shows them grouped by day with filters, search, notes, an in-place player with waveform scrub and speed, multi-select share, Move to trash only through Android's own consent dialog, Storage & cleanup review sets, and recordings in main search. On GrapheneOS, "Allow all audio" is the access path because the system picker refuses that folder. The page is available automatically on GrapheneOS and elsewhere only once recordings are found; it is hosted by the Phase 5 pager as a page type (`recordings_page`). Exit verified on the 10a: every catalog entry opens or falls back with 0 crashes, `offline` returns exactly the apps without Network, and the recordings flow passed with synthetic files while real recordings stayed untouched. Merged into main at 3814d87.
 
 ## Phase 3.7 — Retro design system (`tang-ui`)
 **Goal:** one look across every surface, derived from the wallpaper. Source of truth: `design/Tang.figcraft` (FigCraft; the "Retro Stripe" palette, home, drawer, popup, density and folder storyboards). Every colour comes from the active theme roles (`bg`, `surface`, `text`, `text_dim`, `accent`, `highlight`, `muted`), never hard-coded.
@@ -117,34 +86,35 @@ Running it on the phone found and fixed a render-thread panic from `request_anim
 Still to build:
 - [x] Accept `LauncherApps.PinItemRequest` (apps / Chrome "Add to Home screen" asking to pin a shortcut) — confirm sheet, then place like a drop — PinActivity + Tang confirm sheet; shortcuts and widgets (built, device check pending)
 - [x] Notification dots (NotificationListenerService, user grants access) on home, dock and drawer icons; long-press shows the notification in the popup — dot on tiles, newest notification in the popup, access row in Home settings (built, device check pending)
-- [ ] Work profile: Personal / Work tabs in the drawer, "Pause work apps" toggle (`UserManager.requestQuietModeEnabled`); private space section (Android 15) with lock
-- [x] "Pause app" in the long-press popup (Digital Wellbeing intent where available) — app-usage settings intent, button only when something handles it; GrapheneOS ships no Digital Wellbeing (built, device check pending)
+- [ ] Work profile: Personal / Work tabs in the drawer, "Pause work apps" toggle (`UserManager.requestQuietModeEnabled`); private space section (Android 15) with lock — **blocked** on the `phase-3.5-3.6` merge (that branch owns quiet mode / unpause / private-space lock)
+- [x] "Pause app" in the long-press popup (Digital Wellbeing intent where available) — app-usage settings intent, button only when something handles it; on the 10a (GrapheneOS, no Digital Wellbeing) correctly absent
 - [x] Android app widgets: Tang hosts any AppWidget (AppWidgetHost; bind dialog + configure activity), stacked under the wordmark in the top rows, full grid width, 1–4 rows; picker from long-press home → Widgets; long-press a widget → Size · Remove. Decided: Tang hosts Android widgets as well as its own. Device-checked on the 10a: bind dialog, Digital clock placed and live, long-press menu, resize (min height from the provider), remove frees the id, survives a restart
-- [x] Popup "Widgets" entry on apps that provide widgets; widget previews in the picker (built, device check pending)
-- [x] Free placement of app widgets anywhere in the grid with column spans and drag-to-resize handles — widgets sit at a cell with a span (pins treat covered cells as taken); new ones land at the first free area that fits their minimum size; long-press → edit mode: drag to move, right / bottom handles to resize, Remove · Done. Older stacked widgets keep the top-region stack and their Size menu (built, device check pending)
+- [x] Popup "Widgets" entry on apps that provide widgets; widget previews in the picker (device-checked 2026-11-24; edit handles kept off the Back-gesture edge, fff940b)
+- [x] Free placement of app widgets anywhere in the grid with column spans and drag-to-resize handles — widgets sit at a cell with a span (pins treat covered cells as taken); new ones land at the first free area that fits their minimum size; long-press → edit mode: drag to move, right / bottom handles to resize, Remove · Done. Older stacked widgets keep the top-region stack and their Size menu (device-checked 2026-11-24; edit handles kept off the Back-gesture edge, fff940b)
 - [x] Suggestions in the dock / home (Pixel "Suggestions on Home screen"), from Tang's usage model only — empty dock slots, ringed; home suggestions not planned (built, device check pending)
 - [x] Allow Home screen rotation toggle — portrait by default (built, device check pending)
-- [ ] Search beyond apps: contacts, device settings, web suggestions (fold into Phase 8)
-- [ ] Themed (monochrome) icons → Phase 6 icon theming; At a Glance → Phase 6; Discover feed → Phase 7; folders → Phase 4.5
+Elsewhere: Themed (monochrome) icons → Phase 6 icon theming; At a Glance → Phase 6; Discover feed → Phase 7; folders → Phase 4.5; search beyond apps (contacts, web suggestions) → Phase 8
 
-Not possible for a third-party launcher (documented, not planned): recents / overview and the gesture-nav home animation (QuickStep is the system launcher's), and Pixel's multi-page home with dots (Tang keeps one page by design; Phase 5 workspaces replace pages).
+Not possible for a third-party launcher (documented, not planned): recents / overview and the gesture-nav home animation (QuickStep is the system launcher's), and ~~Pixel's multi-page home with dots~~ — reversed by the user: pages are now built (layout schema 2, page dots, edge-flip drag between pages; Phase 5 owns the pager).
 
 **Exit (4.6, carries Phase 4's gate):** 7 consecutive days as default home on the 10a with zero reverts and zero crash-loop-guard fallbacks (logcat `tang`), counted from the first build after `phase-3.5-3.6` merges; every 4.6 item device-checked and noted with its commit.
 
 ## Phase 4.5 — Folders
 **Design:** `design/Tang.figcraft` → "Folders".
-- [ ] On home and dock only; the drawer stays a flat alphabetical list (searchable, filterable). Create by holding a dragged app over another ~300 ms (accent ring, `CLOCK_TICK`); dropping on a folder adds to it
-- [ ] While dragging over an app: source cell keeps a dim outline placeholder and a hint pill "Hold over ‹app› to make a folder" shows until the ring appears
-- [ ] Tile: outlined `surface` tile; ≥ 40 dp shows a 2×2 preview, smaller shows the initial + app-count badge; label rule applies
-- [ ] Open: centred card over a scrim; one-line title with rename pencil; columns follow the grid (max 6); 4 rows visible, then scroll with fade + thumb
-- [ ] Rename in place: pencil (or popup Rename) turns the title into a `muted` field with 2 dp `accent` border and caret, IME opens; Enter / tap outside saves, empty reverts. Folders over 4 rows show "‹N› apps · scroll for more" under the card
-- [ ] Drag apps out of the card onto home/dock; card closes when the finger leaves it
-- [ ] Inside the card: same icon rules and label rule as home, but labels are drawn plain (the card is already a `surface`, no chip); folder tiles take the icon size of their grid or dock
-- [ ] Long-press: Open, Rename, Ungroup (apps return to free home cells), Remove folder… (confirms; apps go to the drawer only)
-  - [ ] Popup header "FOLDER · ‹name› · ‹N› APPS"; each row has its glyph (open, pencil, 2×2 ungroup, trash); Remove folder… drawn in `accent`; folder tile stays above the scrim; `LONG_PRESS` haptic
-- [ ] A folder left with one app dissolves into it
-- [ ] Home search finds apps inside folders with reason "in ‹folder›"; drawer filter ignores folders
-- [ ] Default name from the apps' shared category, else "Folder"
+
+**Status (2026-11-24):** built on `claude/phase-4-implementation-24d110` (folders core with tests incl. the exit's 4→12→4 / 5→3→5 invariant; tile, card, rename, drag in/out, menu, dissolve, search reason); lands on main with schema 2; device checks pending. Simplifications: the folder menu is its own card (not the app popup's tabbed layout); "card closes when the finger leaves it" closes on lift.
+- [x] On home and dock only; the drawer stays a flat alphabetical list (searchable, filterable). Create by holding a dragged app over another ~300 ms (accent ring, `CLOCK_TICK`); dropping on a folder adds to it
+- [x] While dragging over an app: source cell keeps a dim outline placeholder and a hint pill "Hold over ‹app› to make a folder" shows until the ring appears
+- [x] Tile: outlined `surface` tile; ≥ 40 dp shows a 2×2 preview, smaller shows the initial + app-count badge; label rule applies
+- [x] Open: centred card over a scrim; one-line title with rename pencil; columns follow the grid (max 6); 4 rows visible, then scroll with fade + thumb
+- [x] Rename in place: pencil (or popup Rename) turns the title into a `muted` field with 2 dp `accent` border and caret, IME opens; Enter / tap outside saves, empty reverts. Folders over 4 rows show "‹N› apps · scroll for more" under the card
+- [x] Drag apps out of the card onto home/dock; card closes when the finger leaves it
+- [x] Inside the card: same icon rules and label rule as home, but labels are drawn plain (the card is already a `surface`, no chip); folder tiles take the icon size of their grid or dock
+- [x] Long-press: Open, Rename, Ungroup (apps return to free home cells), Remove folder… (confirms; apps go to the drawer only)
+  - [x] Popup header "FOLDER · ‹name› · ‹N› APPS"; each row has its glyph (open, pencil, 2×2 ungroup, trash); Remove folder… drawn in `accent`; folder tile stays above the scrim; `LONG_PRESS` haptic
+- [x] A folder left with one app dissolves into it
+- [x] Home search finds apps inside folders with reason "in ‹folder›"; drawer filter ignores folders
+- [x] Default name from the apps' shared category, else "Folder"
 
 **Exit:** ≥ 3 folders used daily for 7 days; a scripted test changes columns 4→12→4 and dock 5→3→5 and asserts the set of pinned apps (including folder contents) is unchanged.
 
@@ -291,6 +261,9 @@ Not possible for a third-party launcher (documented, not planned): recents / ove
 
 ## Phase 8 — Polish & release
 **Goal:** one coherent, accessible, privacy-clean v1.0. No new features; settings owned by Phases 4–7 stay defined there — Phase 8 only unifies their presentation.
+
+**Search (moved from Phase 4.6; the one feature exception here)**
+- [ ] Search beyond apps: contacts (`READ_CONTACTS`-gated source, its own min query length), web suggestions
 
 **Unified settings**
 - [ ] One searchable settings screen gathering the existing Phase 4–7 settings (home, dock, theme bundles, workspaces, glance, feed); pinned header with search field, scrolling sectioned list of `tang-ui` rows (titles one line with ellipsis)

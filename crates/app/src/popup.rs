@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{canvas, div, point, px, Div, PathBuilder, Pixels, Point, Rgba, Styled};
+use gpui::{canvas, div, point, px, Div, ParentElement, PathBuilder, Pixels, Point, Rgba, Styled};
 use launcher_theme::{Rgb, Theme};
 use tang_ui::{c, ca, hard_shadow};
 
@@ -25,6 +25,25 @@ pub const PAD: f32 = 8.0;
 /// Gap between the pressed row and the card.
 pub const GAP: f32 = 10.0;
 pub const NOTCH: f32 = 8.0;
+/// Icon tab bar (design `popup_v2`, "tabs2"): a `muted` pill the card's
+/// width less 16 dp each side; the selected segment, inset `TAB_INSET`, is
+/// filled with the text colour and its glyph drawn in `bg`. Hits are 48 dp tall.
+pub const TABS_H: f32 = 32.0;
+pub const TAB_INSET: f32 = 4.0;
+pub const TAB_GLYPH: f32 = 18.0;
+/// Gap between the tab bar and the list (design TABS 34 = bar + gap; 32 + 4 here).
+pub const TABS_GAP: f32 = 4.0;
+/// Card-edge inset of the tab bar, row content and footer text (design 14 → 16).
+pub const INSET: f32 = 16.0;
+/// Permission row glyph (design 20/24 scale).
+pub const PERM_GLYPH: f32 = 20.0;
+/// Permissions tab footer ("Tap a switch → its system page.").
+pub const FOOTER_H: f32 = 24.0;
+pub const FOOTER_TEXT: &str = "Tap a switch \u{2192} its system page.";
+/// Permission state switch (design `toggle`: 36×20 track; knob 14 → 16 per size rule, 2 dp inset).
+pub const SWITCH_W: f32 = 36.0;
+pub const SWITCH_H: f32 = 20.0;
+pub const KNOB: f32 = 16.0;
 pub const MAX_W: f32 = 256.0;
 /// Scrim alpha at full open.
 pub const SCRIM: f32 = 0.40;
@@ -33,6 +52,54 @@ pub const SCRIM: f32 = 0.40;
 pub fn height(rows: usize) -> f32 {
     // header, rows, divider (+ its PAD margins), the button row's PAD/2 top padding, buttons, bottom PAD, border.
     PAD + HEADER_H + rows as f32 * ROW_H + 1.0 + PAD + PAD / 2.0 + BUTTON + PAD + 2.0 * BORDER
+}
+
+/// Card height of the Permissions tab with `rows` permission rows.
+pub fn perms_height(rows: usize) -> f32 {
+    PAD + HEADER_H + TABS_H + TABS_GAP + rows.max(1) as f32 * ROW_H + FOOTER_H + PAD + 2.0 * BORDER
+}
+
+/// Card height for either tab: the taller one, so switching tabs never moves the card.
+pub fn tabbed_height(action_rows: usize, perm_rows: usize) -> f32 {
+    (height(action_rows) + TABS_H + TABS_GAP).max(perms_height(perm_rows))
+}
+
+/// Read-only state switch: `accent` track with the knob right when on,
+/// `muted` track with a `text_dim` knob left when off.
+/// Network / Sensors use the slashed variant only when not granted.
+pub fn perm_glyph(p: launcher_core::Perm, granted: bool) -> Glyph {
+    use launcher_core::Perm;
+    match p {
+        Perm::Network if granted => Glyph::Wifi,
+        Perm::Network => Glyph::WifiOff,
+        Perm::Sensors if granted => Glyph::Sensors,
+        Perm::Sensors => Glyph::SensorsOff,
+        Perm::Camera => Glyph::Camera,
+        Perm::Microphone => Glyph::Mic,
+        Perm::Location => Glyph::Pin,
+        Perm::Nearby => Glyph::Nearby,
+        Perm::Notifications => Glyph::Bell,
+        Perm::Contacts => Glyph::Person,
+    }
+}
+
+pub fn switch(t: &Theme, on: bool) -> Div {
+    let inset = (SWITCH_H - KNOB) / 2.0;
+    let knob = div()
+        .absolute()
+        .top(px(inset))
+        .left(px(if on { SWITCH_W - KNOB - inset } else { inset }))
+        .size(px(KNOB))
+        .rounded(px(KNOB))
+        .bg(c(if on { t.surface() } else { t.text_dim() }));
+    div()
+        .relative()
+        .flex_none()
+        .w(px(SWITCH_W))
+        .h(px(SWITCH_H))
+        .rounded(px(SWITCH_H))
+        .bg(c(if on { t.accent() } else { muted(t) }))
+        .child(knob)
 }
 
 pub fn muted(t: &Theme) -> Rgb {
@@ -157,7 +224,30 @@ pub enum Glyph {
     Snow,
     Fog,
     Storm,
+    /// Actions tab.
+    Bolt,
+    /// Permissions tab.
+    Shield,
+    /// Network permission granted.
+    Wifi,
+    /// No Network permission.
+    WifiOff,
+    /// Sensors permission granted.
+    Sensors,
+    /// Sensors permission (sensors_off).
+    SensorsOff,
+    Camera,
+    Mic,
+    /// Location.
+    Pin,
+    /// Nearby devices (bluetooth rune).
+    Nearby,
+    /// Notifications.
+    Bell,
+    /// Contacts.
+    Person,
 }
+
 
 /// Glyph for a glance / forecast weather kind.
 pub fn weather_glyph(g: launcher_core::glance::WeatherGlyph) -> Glyph {
@@ -174,6 +264,11 @@ pub fn weather_glyph(g: launcher_core::glance::WeatherGlyph) -> Glyph {
 
 /// A Material-style outline icon drawn with strokes (no assets).
 pub fn glyph(g: Glyph, color: Rgba) -> impl gpui::IntoElement {
+    glyph_at(g, color, GLYPH)
+}
+
+/// [`glyph`] at `size` px.
+pub fn glyph_at(g: Glyph, color: Rgba, size: f32) -> impl gpui::IntoElement {
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
@@ -181,6 +276,12 @@ pub fn glyph(g: Glyph, color: Rgba) -> impl gpui::IntoElement {
             let o = b.origin;
             let p = |x: f32, y: f32| -> Point<Pixels> { point(o.x + s * x, o.y + s * y) };
             let w = s * 2.0;
+            // Full circle centred (x, y), radius r, in 24-unit glyph space.
+            let ring = |pb: &mut PathBuilder, x: f32, y: f32, r: f32| {
+                pb.move_to(p(x, y - r));
+                pb.arc_to(p(r, r) - o, px(0.), false, true, p(x, y + r));
+                pb.arc_to(p(r, r) - o, px(0.), false, true, p(x, y - r));
+            };
             let mut paths: Vec<PathBuilder> = Vec::new();
             match g {
                 Glyph::Open => {
@@ -392,6 +493,132 @@ pub fn glyph(g: Glyph, color: Rgba) -> impl gpui::IntoElement {
                     keys.line_to(p(16., 16.));
                     paths.push(keys);
                 }
+                Glyph::Bolt => {
+                    let mut b = PathBuilder::stroke(w);
+                    b.move_to(p(13., 2.));
+                    b.line_to(p(5., 14.));
+                    b.line_to(p(12., 14.));
+                    b.line_to(p(11., 22.));
+                    b.line_to(p(19., 10.));
+                    b.line_to(p(12., 10.));
+                    b.close();
+                    paths.push(b);
+                }
+                Glyph::Shield => {
+                    let mut sh = PathBuilder::stroke(w);
+                    sh.move_to(p(12., 2.));
+                    sh.line_to(p(20., 5.));
+                    sh.line_to(p(20., 11.));
+                    sh.curve_to(p(12., 22.), p(20., 18.));
+                    sh.curve_to(p(4., 11.), p(4., 18.));
+                    sh.line_to(p(4., 5.));
+                    sh.close();
+                    paths.push(sh);
+                }
+                Glyph::WifiOff | Glyph::Wifi => {
+                    // wifi_off: three arcs, a dot, and a slash.
+                    let mut arcs = PathBuilder::stroke(w);
+                    arcs.move_to(p(2., 9.));
+                    arcs.curve_to(p(22., 9.), p(12., 0.));
+                    arcs.move_to(p(5., 13.));
+                    arcs.curve_to(p(19., 13.), p(12., 6.));
+                    arcs.move_to(p(8.5, 16.5));
+                    arcs.curve_to(p(15.5, 16.5), p(12., 13.));
+                    paths.push(arcs);
+                    let mut dot = PathBuilder::stroke(w * 1.4);
+                    dot.move_to(p(12., 19.6));
+                    dot.line_to(p(12., 20.4));
+                    paths.push(dot);
+                    if matches!(g, Glyph::WifiOff) {
+                        let mut slash = PathBuilder::stroke(w);
+                        slash.move_to(p(3., 3.));
+                        slash.line_to(p(21., 21.));
+                        paths.push(slash);
+                    }
+                }
+                Glyph::SensorsOff | Glyph::Sensors => {
+                    let mut a = PathBuilder::stroke(w);
+                    ring(&mut a, 12., 12., 2.5);
+                    a.move_to(p(7., 7.));
+                    a.line_to(p(5., 9.5));
+                    a.line_to(p(5., 14.5));
+                    a.line_to(p(7., 17.));
+                    a.move_to(p(17., 7.));
+                    a.line_to(p(19., 9.5));
+                    a.line_to(p(19., 14.5));
+                    a.line_to(p(17., 17.));
+                    if matches!(g, Glyph::SensorsOff) {
+                        a.move_to(p(3., 3.));
+                        a.line_to(p(21., 21.));
+                    }
+                    paths.push(a);
+                }
+                Glyph::Camera => {
+                    let mut a = PathBuilder::stroke(w);
+                    a.move_to(p(3., 7.));
+                    a.line_to(p(8., 7.));
+                    a.line_to(p(9.5, 4.5));
+                    a.line_to(p(14.5, 4.5));
+                    a.line_to(p(16., 7.));
+                    a.line_to(p(21., 7.));
+                    a.line_to(p(21., 19.));
+                    a.line_to(p(3., 19.));
+                    a.close();
+                    ring(&mut a, 12., 12.5, 3.6);
+                    paths.push(a);
+                }
+                Glyph::Mic => {
+                    let mut a = PathBuilder::stroke(w);
+                    a.move_to(p(9., 6.));
+                    a.curve_to(p(15., 6.), p(12., 1.5));
+                    a.line_to(p(15., 11.));
+                    a.curve_to(p(9., 11.), p(12., 15.5));
+                    a.close();
+                    a.move_to(p(6., 11.));
+                    a.curve_to(p(18., 11.), p(12., 21.));
+                    a.move_to(p(12., 17.5));
+                    a.line_to(p(12., 21.));
+                    paths.push(a);
+                }
+                Glyph::Pin => {
+                    let mut a = PathBuilder::stroke(w);
+                    a.move_to(p(12., 21.));
+                    a.line_to(p(6.5, 13.5));
+                    a.curve_to(p(17.5, 13.5), p(12., 0.));
+                    a.close();
+                    ring(&mut a, 12., 9.5, 2.4);
+                    paths.push(a);
+                }
+                Glyph::Nearby => {
+                    let mut a = PathBuilder::stroke(w);
+                    a.move_to(p(6.5, 7.5));
+                    a.line_to(p(17., 16.5));
+                    a.line_to(p(12., 21.));
+                    a.line_to(p(12., 3.));
+                    a.line_to(p(17., 7.5));
+                    a.line_to(p(6.5, 16.5));
+                    paths.push(a);
+                }
+                Glyph::Bell => {
+                    let mut a = PathBuilder::stroke(w);
+                    a.move_to(p(4., 18.));
+                    a.line_to(p(6., 16.));
+                    a.line_to(p(6., 11.));
+                    a.curve_to(p(18., 11.), p(12., 1.));
+                    a.line_to(p(18., 16.));
+                    a.line_to(p(20., 18.));
+                    a.close();
+                    a.move_to(p(10., 21.));
+                    a.line_to(p(14., 21.));
+                    paths.push(a);
+                }
+                Glyph::Person => {
+                    let mut a = PathBuilder::stroke(w);
+                    ring(&mut a, 12., 8., 4.);
+                    a.move_to(p(4., 21.));
+                    a.curve_to(p(20., 21.), p(12., 9.));
+                    paths.push(a);
+                }
             }
             for pb in paths {
                 if let Ok(path) = pb.build() {
@@ -400,7 +627,7 @@ pub fn glyph(g: Glyph, color: Rgba) -> impl gpui::IntoElement {
             }
         },
     )
-    .size(px(GLYPH))
+    .size(px(size))
 }
 
 /// Shift a start time so elapsed time runs `1/k` as fast (duration scale k).

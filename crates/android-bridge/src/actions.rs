@@ -70,6 +70,18 @@ pub fn profile_state_hash() -> Option<i64> {
     .ok()
 }
 
+/// Hash of the launcher profile's tracked permission states, compared on
+/// resume: permission changes send no broadcast to a launcher.
+pub fn perm_state_hash() -> Option<i64> {
+    call_bridge("permStateHash", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("permStateHash"), jni::jni_sig!("()J"), &[])
+            .and_then(|v| v.j())
+            .map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::warn!("permStateHash: {e}"))
+    .ok()
+}
+
 /// Ask the system to turn a paused / stopped profile back on (it may show its
 /// own confirmation or credential prompt). True if the request was accepted.
 pub fn unpause_profile(serial: u64) -> bool {
@@ -160,6 +172,10 @@ pub fn launch_setting(id: &str) -> Option<String> {
     for e in cat.chain(id) {
         if e.action.is_none() && e.component.is_none() {
             log::info!("setting {}: no intent, trying fallback", e.id);
+            continue;
+        }
+        if e.blocked() {
+            log::info!("setting {}: known blocked ({:?}), trying fallback", e.id, e.requires_permission);
             continue;
         }
         let extras: Vec<(&str, &str)> = e.extras.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -362,6 +378,22 @@ pub fn font_scale() -> f32 {
             .map_err(|e| e.to_string())
     })
     .unwrap_or(1.0)
+}
+
+/// Whether the previous launcher process crashed (crash, native crash,
+/// ANR). `Some(false)` for force-stop / update / LMK kills; `None` unknown.
+pub fn last_exit_was_crash() -> Option<bool> {
+    call_bridge("lastExitWasCrash", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("lastExitWasCrash"), jni::jni_sig!("()I"), &[])
+            .and_then(|v| v.i())
+            .map_err(|e| e.to_string())
+    })
+    .ok()
+    .and_then(|v| match v {
+        1 => Some(true),
+        0 => Some(false),
+        _ => None,
+    })
 }
 
 pub fn animator_scale() -> f32 {
@@ -586,4 +618,43 @@ pub fn kill_process() {
             .map(|_| ())
             .map_err(|e| e.to_string())
     });
+}
+
+/// Private Space: `None` when there is none, `Some(locked)` otherwise.
+pub fn private_space_state() -> Option<bool> {
+    call_bridge("privateSpaceState", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("privateSpaceState"), jni::jni_sig!("()I"), &[])
+            .and_then(|v| v.i())
+            .map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::warn!("privateSpaceState: {e}"))
+    .ok()
+    .and_then(|s| match s {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    })
+}
+
+/// Lock (`true`) or unlock Private Space via quiet mode. False if refused.
+pub fn set_private_locked(lock: bool) -> bool {
+    call_bridge("setPrivateLocked", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("setPrivateLocked"), jni::jni_sig!("(Z)Z"), &[JValue::Bool(lock)])
+            .and_then(|v| v.z())
+            .map_err(|e| e.to_string())
+    })
+    .unwrap_or_else(|e| {
+        log::warn!("setPrivateLocked: {e}");
+        false
+    })
+}
+
+/// The launcher runs as a secondary (non-system) user.
+pub fn is_secondary_user() -> bool {
+    call_bridge("isSecondaryUser", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("isSecondaryUser"), jni::jni_sig!("()Z"), &[])
+            .and_then(|v| v.z())
+            .map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
 }

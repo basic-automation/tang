@@ -110,13 +110,30 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     @Override protected void onStart() { super.onStart(); WidgetHost.start(); }
     @Override protected void onStop() { WidgetHost.stop(); super.onStop(); }
     @Override protected void onActivityResult(int req, int res, Intent data) {
-        if (!WidgetHost.onActivityResult(req, res, data)) super.onActivityResult(req, res, data);
+        if (!WidgetHost.onActivityResult(req, res, data) && !Recordings.onActivityResult(req, res, data)) super.onActivityResult(req, res, data);
     }
     @Override protected void onResume() { super.onResume(); nativeResumed(); }
     @Override protected void onPause() { nativePaused(); super.onPause(); }
     @Override protected void onDestroy() {
+        if (!isChangingConfigurations()) Recordings.stop();
         nativeDestroyed(this);
         super.onDestroy();
+    }
+
+    /** The live instance, for flows that need an Activity (pickers, system
+     *  confirmation dialogs, runtime permission requests). May be null. */
+    static Activity live() { return current; }
+
+    @Override public void onRequestPermissionsResult(int request, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(request, perms, results);
+        if (request == 61) {
+            // Glance calendar (requestCalendar): re-arm the observer and redraw.
+            LauncherBridge.glanceWatch(false);
+            LauncherBridge.glanceWatch(true);
+            LauncherBridge.nativeGlanceChanged();
+            return;
+        }
+        Recordings.onPermissionsResult(request);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -222,15 +239,6 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
             p.edit().putBoolean("asked_calendar", true).apply();
             a.requestPermissions(new String[] { android.Manifest.permission.READ_CALENDAR }, 61);
         });
-    }
-
-    @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
-        super.onRequestPermissionsResult(code, perms, res);
-        if (code == 61) {
-            LauncherBridge.glanceWatch(false);
-            LauncherBridge.glanceWatch(true);
-            LauncherBridge.nativeGlanceChanged();
-        }
     }
 
     static void haptic() { haptic(0); }
