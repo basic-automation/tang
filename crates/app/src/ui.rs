@@ -6378,8 +6378,10 @@ impl LauncherView {
 pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
     // 80 at two rows; scales with the widget and shrinks so the text fits
     // the width (Shrikhand runs ≈ 0.62 em per glyph), snapped to the size rule.
-    let fit_w = (width - 48.0).max(64.0) / (text.chars().count().max(1) as f32 * 0.62);
-    let size = lay::snap_size((h * 0.62).min(fit_w).clamp(24.0, 128.0));
+    // Design (Tang widgets): size = min(84·h/96, (w − 24)/3) dp for "Tang";
+    // the width term scales with the text length (3 = 4 glyphs × 0.75 em).
+    let fit_w = (width - 24.0).max(48.0) / (text.chars().count().max(1) as f32 * 0.75);
+    let size = lay::snap_size((84.0 * h / 96.0).min(fit_w).clamp(16.0, 128.0));
     let step = if size >= 64.0 { 4.0 } else { 2.0 };
     // Bottom → top: accent, second accent, muted, text (Phase 6 spec).
     let muted = popup::muted(t);
