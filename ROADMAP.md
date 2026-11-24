@@ -99,9 +99,9 @@ Folders live on home and the dock; the drawer stays flat (device-checked on the 
 - [x] Tapping a chip plays a slide animation (outgoing page slides out, incoming slides in from the chip's side, ~250 ms, honours reduce-motion); `CLOCK_TICK` on switch; HOME returns to the default workspace; `>ws` switches with the same animation — device-checked (slide + cross-fade, HOME → default)
 - [x] Workspace bar → **"Workspaces" Tang widget** (user decision): placed anywhere like any widget; name chips on one centred `surface` capsule (~90 % opacity), scroll with edge fade; current chip inverted (`text` fill, `bg` label), others plain `text`; chips follow the 3.7 label rule
 - [ ] Dock, wordmark and search shared; home cells and folders per workspace (schema from Phase 4); an app may be pinned in several workspaces
-- [ ] Drag across workspaces: hold a dragged icon over a workspace chip ~400 ms to switch to it (chip highlights, `CLOCK_TICK`), then drop on that page
+- [x] Drag across workspaces: hold a dragged icon over a workspace chip ~400 ms to switch to it (chip highlights, `CLOCK_TICK`), then drop on that page — device-checked (hold over the Workspaces widget's chip; moved, not duplicated)
 - [ ] Edit mode (long-press empty home → Edit workspaces): add, rename, reorder by drag, set default, delete (its apps return to the drawer, after confirm)
-- [ ] Edit-mode cards: mini preview of the workspace's home icons, name + 'default' tag, 'Theme ▾' pill with bg/accent/accent2 swatches and 'Icons: tinted/original' under it; the default workspace has no trash until another is default; '+ New workspace' at the end
+- [x] Edit-mode cards: mini preview of the workspace's home icons, name + 'default' tag, 'Theme ▾' pill with bg/accent/accent2 swatches and 'Icons: tinted/original' under it; the default workspace has no trash until another is default; '+ New workspace' at the end — device-checked (mini home preview, theme pill, default/trash rules)
 
 **Theme bundles** (Omarchy-style: a theme sets colours, wallpaper and icons) — design: "Theme bundles" row
 - [x] Bundle = theme dir: `colors.toml` + `backgrounds/` (one or more images) + icon style (`original` · `tinted` · `pack:‹id›`); bundled: Retro Stripe set, Outrun, Omarchy themes (Tokyo Night, Catppuccin, Gruvbox, Everforest, Nord, Rosé Pine Dawn); user bundles in the themes dir — device-checked (Retro Stripe SVG, Outrun ridges)
@@ -127,13 +127,15 @@ Folders live on home and the dock; the drawer stays flat (device-checked on the 
 
 **Command palette**
 - [x] `>` (ABC) or a leading `#` (T9 pad) in the **home** pill switches to commands; the drawer pill never runs commands — device-checked (ABC)
-- [ ] Commands: `>theme ‹name›`, `>settings ‹page›` (reuses the Phase 3.6 Settings catalog), `>ws ‹n | name›`, `>dock ‹n›`, `>cols ‹n›`; rows show command, description and theme swatches
+- [x] Commands: `>theme ‹name›`, `>settings ‹page›` (reuses the Phase 3.6 Settings catalog), `>ws ‹n | name›`, `>dock ‹n›`, `>cols ‹n›`; rows show command, description and theme swatches — device-checked (`>theme`, `>ws`, `>dock`, `>cols`, `>settings`)
 - [x] Palette rows: '>' alone lists all commands with descriptions; arguments filter live candidates (`>theme to` → matching bundles with swatches); first row highlighted (`muted` fill) and Enter runs it — device-checked
 - [ ] Unknown command → "No command" row + "Search for it instead"
 
 **Tang-drawn widgets (user decision, 2026-11-24):** the Tang wordmark, the Workspaces switcher and At a Glance are widgets like any other (Widgets picker "Tang" group, placed / moved / resized / removed, any page of any workspace) but drawn by Tang (negative ids, `tang:` providers in `layout.toml`), so they keep the exact look and the theme cross-fade. The built-in wordmark row, the bar under it and the fixed glance slot migrate into widgets once. Device-checked on the 10a.
 
-**Status (2026-11-24, branch `p5-ui-wip`):** everything above is built; unticked items are built but not yet device-checked (drag across workspaces, edit-mode drag-reorder, Import… via SAF, set as system wallpaper, `>settings` / `>ws` / `>dock` / `>cols`, `#` on T9). Open: the Exit gate measurements below.
+**Status (2026-11-24, branch `p5-ui-wip`):** built and almost all device-checked on the 10a. Not yet device-checked: edit-mode drag-reorder, Import… via SAF, "Also set as system wallpaper" (changes the real wallpaper: ask first), `#` on the T9 pad.
+
+**Exit gate so far:** workspaces (names, order, pages, cells, themes, Tang widgets) survive `adb reboot`: PASS (layout.toml byte-identical, 7b9ffa1). Themed workspace switch frames: GPUI draws on its own Vulkan surface, so `dumpsys gfxinfo` can't see it; Tang logs "ws switch frames" itself. The 10a ran at 60 Hz (peak refresh 60, Smooth Display off): steady 16.7 ms frames, worst 24 ms, ≈0 dropped. The 120 Hz figure needs Smooth Display on (the user's setting). One-frame theme switch with overlays open: by construction (one ThemeStore read per render); Perfetto capture still to do.
 
 **Exit:** switch theme with home, drawer, popup and a folder card open → colours, wallpaper and icons change in one frame (no mixed frame in a Perfetto capture), no restart; a themed workspace switch drops ≤ 2 frames at 120 Hz (`dumpsys gfxinfo`); workspaces (names, order, cells, folders, themes) survive `adb reboot`.
 

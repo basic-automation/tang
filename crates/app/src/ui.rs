@@ -6655,8 +6655,12 @@ impl Render for LauncherView {
             self.slide_frames.push(raw_dt);
         } else if !self.slide_frames.is_empty() {
             let f = std::mem::take(&mut self.slide_frames);
-            // The 10a's panel runs at 120 Hz (the exit gate's rate).
-            let budget = 1.0 / 120.0;
+            // Refresh rate in use, from the median interval snapped to the
+            // panel's modes (the 10a runs 60 or 120 Hz; Smooth Display decides).
+            let mut sorted = f.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            let median = sorted.get(sorted.len() / 2).copied().unwrap_or(1.0 / 60.0);
+            let budget = [1.0 / 120.0, 1.0 / 90.0, 1.0 / 60.0].into_iter().min_by(|a: &f32, b: &f32| (a - median).abs().total_cmp(&(b - median).abs())).unwrap_or(1.0 / 60.0);
             // The first interval spans the tap (idle before it): skip it.
             let body = &f[1.min(f.len())..];
             let dropped: u32 = body.iter().map(|d| ((d / budget).round() as u32).saturating_sub(1)).sum();

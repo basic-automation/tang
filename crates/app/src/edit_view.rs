@@ -620,7 +620,7 @@ impl LauncherView {
         };
         let rows = vec![
             row(PageKind::Grid, "Icon grid", "Another page of apps, folders and widgets", None),
-            row(PageKind::Feed, "Feed", "Your RSS feed (arrives with the feed reader)", None),
+            row(PageKind::Feed, "Feed", "Your RSS feed, newest stories first", None),
             row(
                 PageKind::Recordings,
                 "Recordings",
