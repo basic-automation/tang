@@ -212,7 +212,7 @@ Folders live on home and the dock; the drawer stays flat (device-checked on the 
 - [x] Manage screen: header "N feeds · M lists"; per-feed ⋮ (remove, rename, re-tag); muted feeds in `text_dim`, errored feeds in `accent2`; list rows "N feeds from this list" / "in sync · N feeds"
 - [x] Remove, rename, re-tag; per-feed: mute, refresh interval floor, open-in default
 - [x] Removable like the glance: `feed = false` disables the −1 page entirely (no swipe target, no scheduled work, store untouched); toggle in Home settings and Feed settings
-  - [ ] Also from the long-press home edit menu (Phase 6 owns that menu)
+  - [x] Long-press home menu shows "Add: Feed page" while it is off (same pattern as the glance / wordmark Add rows)
 
 **Exit:**
 - [ ] A week of reading news from the −1 page instead of another app (≥ 20 feeds subscribed)
