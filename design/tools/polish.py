@@ -201,18 +201,20 @@ INK, DIM, PAPER = "#052F4A", "#007595", "#FFF7ED"
 DOCS = {
     "Search pill": ("The one search field, on Home and in the drawer. It sits below the dock and searches apps, contacts and settings as you type; when the drawer opens, the sheet catches it and carries it to the top, where it filters the drawer (the query carries over both ways). The key on the right switches input: in T9 it shows the keyboard icon (tap for letters); in ABC it shows T9.",
                     ["Mode (what you type): T9, ABC", "State: Empty, Focused, Filled, Loading, Error, Disabled, Read-only"], ["text (body)", "bg (query, key; 72 % for the hint)", "accent (shadow, focus ring)"], "Shipped: Empty, Focused, Filled and all motion · tang_ui::animated_search_pill + pill_label (crates/ui/src/pill.rs), used by crates/app and the preview (PREVIEW_DEMO=1 cargo run -p preview). Planned: Loading, Error, Disabled, Read-only"),
-    "Letter tile": ("Fallback app icon: the app's first letter on an accent tile with a hard offset shadow. Used wherever an icon has not loaded or the app has none.",
-                    ["Size: 48 (drawer), 32 (results), 24 (popup shortcuts)"], ["accent", "bg (letter)", "text (shadow)"], "Shipped · tang-ui::letter_tile"),
-    "Tinted icon": ("App icon redrawn in the theme's colours, so a workspace theme can recolour every icon on it.",
-                    ["Size: 48, 32"], ["surface", "accent", "text"], "Planned · Phase 5 (themed icons)"),
-    "App label": ("Name under an app on Home, in the dock and in the drawer. Plain text with no chip, as in the GrapheneOS launcher; a soft copy 1 dp below-right keeps it legible on any wallpaper. Size is in rems (P, 12), so it follows the system font size, and the label row grows with it. Full name → first word → none, never an ellipsis.",
-                  ["Font scale: 1×, 1.5×, 2× (Android Settings → Font size)"], ["text", "bg (shadow, 70 %)"], "Shipped · tang_ui::label_text (crates/ui/src/text.rs), used by crates/app tiles and the preview (PREVIEW_FONT_SCALE=2)"),
+    "App icon": ("How an app is drawn, everywhere (home, dock, drawer, results, popup shortcuts). Its shape is driven by the system: real icons use the system adaptive-icon mask (GrapheneOS default: circle) and Letter tiles follow it; Home settings → Icon shape can override it. Letter: the fallback when the icon has not loaded or the app has none. Tinted: the icon redrawn in the theme's colours. On home, dock and drawer the name sits under it as plain text (no chip or backdrop), in rems so it follows the system font size: full name → first word → none.",
+                 ["Style: Letter (fallback), Tinted (themed)", "Size: 48 (home, dock, drawer), 32 (results), 24 (popup shortcuts; Letter only)", "Label: none, or the name under it (font 1×, 1.5×, 2×)", "Shape: System (default) · Squircle · Rounded · Square · Teardrop"],
+                 ["accent (letter tile, tinted strokes)", "bg (letter; label shadow 70 %)", "surface (tinted fill)", "text (tile shadow, label)"],
+                 "Letter + shape: shipped · tang_ui::letter_tile / icon_shape (system corner from LauncherBridge.systemIconCorner). Label: shipped · tang_ui::label_text. Tinted: planned · Phase 5 (themed icons)"),
     "Result row": ("One search result: icon, name and a detail line. Pressed shows the long-press highlight; Offline marks an app that is not installed on this profile.",
                    ["State: Default, Pressed, Offline"], ["surface", "muted (pressed)", "dim", "accent"], "Shipped · app ui.rs (ROW_H 48, ICON 32)"),
     "Round button": ("Icon-only action in the long-press menu: app info, hide, uninstall, open in window.",
                      ["Icon: info, hide, trash, open", "State: Default, Pressed, Focused, Disabled"], ["muted", "accent (pressed)", "text"], "Shipped · app popup.rs"),
     "Toggle": ("On/off switch for quick toggles in the long-press menu and in Settings.",
                ["Value: On, Off", "State: Default, Focused, Disabled"], ["accent (on)", "muted (off)", "text"], "Shipped · app popup.rs quick toggles"),
+    "Context menu": ("The long-press menu on an app (home, dock, drawer, results): header with the app name, icon tabs (bolt = Actions, shield = Permissions), a scrolling list (Open, up to 4 shortcuts with drag handles; or GrapheneOS permissions with toggles) and a pinned footer (App info, Hide, Uninstall round buttons; or a hint). Anchored to the pressed icon or row by a notch.",
+                     ["Tab: Actions, Permissions", "Side: Above, Below (notch points at the anchor)", "Overflow: list scrolls with a bottom fade and thumb"],
+                     ["surface (card)", "text (2 dp outline, labels)", "accent (4 dp shadow)", "muted (tabs, buttons)", "dim (header, hint)"],
+                     "Shipped in app · crates/app/src/popup.rs; moves into tang-ui after the Phase 3 branch (Permissions tab) merges"),
     "Chip": ("Filter chip in a horizontal row (feed topics, recording filters). One chip in a row is selected.",
              ["Selected: True, False", "State: Default, Pressed, Focused, Disabled"], ["text (selected fill)", "surface", "bg (selected label)"], "Planned · Phase 7 (feed)"),
     "Hint pill": ("Short one-line message that floats above the dock while you drag, then fades.",
@@ -233,7 +235,24 @@ DOCS = {
                     ["—"], ["text (70%)"], "Mock only · Android draws it"),
 }
 
-MOTION = {   # mirrors crates/ui/src/pill.rs `motion` constants
+MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.rs constants
+    "App icon": [
+        "Shape is the system's: the outline never morphs; the icon moves over a static hard shadow in that shape",
+        "Finger down: presses 2 dp onto its shadow (spring 600/22/1)",
+        "Release / launch: springs back with a little overshoot; launch lands on the shadow (300/16/1)",
+        "Long-press (menu, drag): lifts 4 dp up-left, shadow reads 6 dp (400/28/1)",
+        "Drop refused: 192 ms beat, then the pill's head shake at half travel",
+        "Drop accepted: settles with a small bounce (500/18/1)",
+        "Appear (home, drawer, results): rises 6 dp and fades in, 24 ms stagger",
+        "One-shots are timed from when they happened, so they never replay when home comes back",
+        "Reduce motion: end states only",
+    ],
+    "Context menu": [
+        "Opens with the long-press: the anchor icon lifts while the card grows from the notch, 180 ms decelerate",
+        "Closes in 100 ms (accelerate); a 40 % scrim fades with it, the anchor stays bright",
+        "Planned: open on the icon's lift spring so card and icon move as one",
+        "Reduce motion: appears and disappears at once",
+    ],
     "Search pill": [
         "Focus: body lifts 4 dp up-left on a spring (400/28/1), ring fades in with it",
         "Key: body presses 2 dp into the shadow, bouncy spring (600/22/1)",
@@ -248,6 +267,8 @@ MOTION = {   # mirrors crates/ui/src/pill.rs `motion` constants
 }
 
 STATE_NOTES = {
+    "Context menu": "Opens above its anchor when it fits, else below, else capped on the larger side with the list scrolling; header, tabs and footer stay pinned. Both tabs keep the same height, so switching never moves it.",
+    "App icon": "A real icon image replaces Letter as soon as it loads; with a workspace theme that recolours icons, Tinted replaces both.",
     "Search pill": "Typing on either keyboard filters the drawer as you go; the first result launches on Enter. In T9 you type digits (744 finds Signal). Focus reads by shape, not colour alone: the body lifts so the shadow doubles, and a 2 dp accent ring wraps body + shadow (2 dp gap top-left, flush with the shadow bottom-right).",
     "Result row": "A long press on a row opens the app menu; the row stays pressed while the menu is open.",
     "Round button": "Disabled when the action does not apply, for example Uninstall on a system app.",
@@ -259,7 +280,7 @@ STATE_NOTES = {
 CAPTIONS = {
     "Default": "At rest.", "Search pill:Empty": "Placeholder until you type.", "Search pill:Focused": "Keyboard open: body lifts 4 dp (shadow reads 8 dp), ring wraps body + shadow; caret in the padding, hint stays.", "Search pill:Filled": "Still focused; each new character pops in and the caret slides after it like a noodle.",
     "Search pill:Loading": "Progress bar while the app index builds.", "Search pill:Error": "App index failed: ring, icon and a retry message.", "Search pill:Disabled": "Search turned off for this workspace.", "Search pill:Read-only": "Query shown in a preview or screenshot; cannot edit.", "Loading": "Skeleton until the content loads.", "Pressed": "While a finger is down.", "Focused": "Keyboard or switch focus: 2 dp accent ring, 2 dp gap.", "Disabled": "40 % opacity; does nothing.",
-    "Offline": "App not installed on this profile.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
+    "Offline": "App not installed on this profile.", "Letter": "Fallback: no icon image.", "Tinted": "Recoloured by the theme.", "Font 1×": "Name as plain text.", "Font 1.5×": "Grows with the font size.", "Font 2×": "Too long: first word, else none.", "Squircle": "Settings override.", "Rounded": "Settings override.", "Square": "Settings override.", "Teardrop": "Settings override.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
     "Playing": "Waveform, scrub handle and actions.", "Selected": "Checked in select mode.", "Selecting": "Select mode, not checked yet.",
 }
 
@@ -316,11 +337,16 @@ def components(pid):
                                    for m in ("T9", "ABC") for st in ("Empty", "Focused", "Filled")]
                                   + [("Mode=T9, State=Loading", spill("T9", "Loading"), W, 72), ("Mode=T9, State=Error", spill("T9", "Error"), W, 96),
                                      ("Mode=T9, State=Disabled", spill("T9", "Disabled"), W, 72), ("Mode=T9, State=Read-only", spill("T9", "Read-only"), W, 72)]))
-    groups.append(("Letter tile", [(f"Size={s}", (lambda s=s: lambda b, f: K.tile(b, f, 4, 4, s, "S", t, t["accent"]))(), s + 8, s + 8) for s in (48, 32, 24)]))
-    groups.append(("Tinted icon", [(f"Size={s}", (lambda s=s: lambda b, f: K.tinted_icon(b, f, t, s / 2 + 4, 4, s, "S"))(), s + 8, s + 8) for s in (48, 32)]))
-    groups.append(("App label", [(f"Font scale={fs_}×", (lambda fs_=fs_: lambda b, f: (b.rect(f, 0, 0, 96, 48, t["accent"], 12),
-                                                                                        K.label_chip(b, f, t, 48, 12, "Calendar", avail=96, scale=fs_)))(), 96, 48)
-                                   for fs_ in (1, 1.5, 2)]))
+    # One component for every way an app's icon is drawn: Letter is the fallback (no icon
+    # image yet, or none), Tinted is the icon recoloured by the workspace theme.
+    groups.append(("App icon", [(f"Style=Letter, Size={s}", (lambda s=s: lambda b, f: K.tile(b, f, 4, 4, s, "S", t, t["accent"]))(), s + 8, s + 8) for s in (48, 32, 24)]
+                               + [(f"Style=Tinted, Size={s}", (lambda s=s: lambda b, f: K.tinted_icon(b, f, t, s / 2 + 4, 4, s, "S"))(), s + 8, s + 8) for s in (48, 32)]
+                               # With its label: plain text, no chip or backdrop, in rems (font scale)
+                               + [(f"Style=Letter, Size=48, Label=Font {fs_}×", (lambda fs_=fs_: lambda b, f: (K.tile(b, f, 24, 4, 48, "C", t, t["accent"]),
+                                   K.label_chip(b, f, t, 48, 60, "Calendar", avail=96, scale=fs_)))(), 96, 64 + int(24 * fs_)) for fs_ in (1, 1.5, 2)]
+                               # Shape: the system mask by default (circle); Home settings can override it
+                               + [(f"Style=Letter, Size=48, Shape={nm}", (lambda c_=c_, td=td: lambda b, f: K.tile(b, f, 4, 4, 48, "S", t, t["accent"], corner=c_, teardrop=td))(), 56, 56)
+                                  for nm, c_, td in (("Squircle", 0.36, False), ("Rounded", 0.22, False), ("Square", 0.06, False), ("Teardrop", 0.5, True))]))
     groups.append(("Result row", [(f"State={st}", (lambda st=st: lambda b, f: K.results_v2(b, f, t, [("Signal", "app · 42 opens")], 0 if st == "Pressed" else None, 0, 56,
                                                                                          offline=(("Signal",) if st == "Offline" else ())))(), W, 60)
                                   for st in ("Default", "Pressed", "Offline")]))
@@ -342,6 +368,29 @@ def components(pid):
             b.rect(f, 0, 0, 96, 32, fill, 16, stroke=t["text"], sw=1)
             b.text(f, "Tech", 0, 8, K.BODY, 12, t["bg"] if sel else t["text"], w=96, align="center")
         return fn
+    # Context menu: the long-press popup (popup_v2), on its own.
+    def menu(tab, side, overflow=False):
+        sc = ["History", "Scientific", "Converter"] + (["Unit prices", "Tip split", "Currency", "Dates"] if overflow else [])
+        perms = K.PERMS_LONG if overflow else K.PERMS
+        PW, PAD, HEAD, TABS = min(256, K.W - 32), 8, 24, 34
+        nat = PAD + HEAD + TABS + PAD + max((1 + len(sc)) * K.LH + K.ACT_FOOT, len(perms) * K.LH + K.PERM_FOOT)
+        ph = min(nat, 300) if overflow else nat
+        anchor_h = K.ROWH
+        def fn(b, f):
+            if side == "Above":   # anchor below the menu: notch points down at it
+                top = ph + 14
+                K.popup_v2(b, f, t, top, tab.lower(), "Calculator", sc, perms, 4, top + anchor_h + 10, PX=4)
+            else:                 # anchor above: notch points up
+                K.popup_v2(b, f, t, 4, tab.lower(), "Calculator", sc, perms, 0, 4 + anchor_h + 10 + ph, PX=4)
+        return fn, PW + 12, ph + anchor_h + 28
+    variants = []
+    for tab in ("Actions", "Permissions"):
+        for side in ("Above", "Below"):
+            fn, w_, h_ = menu(tab, side)
+            variants.append((f"Tab={tab}, Side={side}", fn, w_, h_))
+    fn, w_, h_ = menu("Actions", "Above", overflow=True)
+    variants.append(("Tab=Actions, Side=Above, Overflow=Scrolls", fn, w_, h_))
+    groups.append(("Context menu", variants))
     groups.append(("Chip", [("Selected=True, State=Default", chip(True, "Default"), 96, 32), ("Selected=False, State=Default", chip(False, "Default"), 96, 32),
                             ("Selected=False, State=Pressed", chip(False, "Pressed"), 96, 32), ("Selected=False, State=Focused", chip(False, "Focused"), 96, 32), ("Selected=False, State=Disabled", chip(False, "Disabled"), 96, 32)]))
     groups.append(("Hint pill", [("Default", lambda b, f: _orig_hint(b, f, t, 120, 0, "Dock full · swap with Camera"), 240, 26)]))

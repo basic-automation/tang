@@ -2,6 +2,11 @@
 import json, math, random, sys
 
 W, H = 412, 892
+# App icon shape is driven by the system: icons use the system adaptive-icon mask
+# (GrapheneOS default: circle), and letter tiles follow it (tang_ui::icon_shape).
+# Home settings → Icon shape can override it (Squircle .36, Rounded .22, Square .06, Teardrop).
+ICON_CORNER = 0.5
+
 DISP = {"fontFamily": "Shrikhand", "fontStyle": "Regular"}
 SUBF = {"fontFamily": "Righteous", "fontStyle": "Regular"}
 BODY = {"fontFamily": "DM Mono", "fontStyle": "Medium"}
@@ -232,9 +237,14 @@ def search_pill(b, f, t, label, empty=True, y=None):
     pill_body(b, f, t, 16 + d, y + d, W - 32, q=(None if empty else label.rstrip("▏")), hint=label)
 
 
-def tile(b, f, x, y, s, letter, t, fill):
+def tile(b, f, x, y, s, letter, t, fill, corner=None, teardrop=False):
     sh = 3 if s >= 32 else 2
-    b.rect(f, x, y, s, s, fill, s * 0.3, shadow=(t["text"], sh, sh))
+    if teardrop:
+        b._add({"type": "rectangle", "parent": f, "x": x, "y": y, "width": s, "height": s,
+                "props": {"fill": fill, "topLeftRadius": s / 2, "topRightRadius": s / 2, "bottomLeftRadius": s / 2, "bottomRightRadius": s * 0.12,
+                          "effects": [{"type": "dropShadow", "color": str(t["text"]) + "FF", "offset": [sh, sh], "radius": 0}]}})
+    else:
+        b.rect(f, x, y, s, s, fill, s * (ICON_CORNER if corner is None else corner), shadow=(t["text"], sh, sh))
     b.text(f, letter, x, y + s * 0.18, BODY, s * 0.45, t["bg"], w=s, align="center")
 
 
@@ -708,7 +718,7 @@ def app_fill(t, name):
 
 def app_icon(b, f, t, cx, top, name, size=ICON, label=True, lab_col=None, opacity=None, shadow=True):
     fill = app_fill(t, name)
-    r = b.rect(f, cx - size / 2, top, size, size, fill, size * 0.3, shadow=(t["text"], 2, 2) if shadow else None, opacity=opacity)
+    r = b.rect(f, cx - size / 2, top, size, size, fill, size * ICON_CORNER, shadow=(t["text"], 2, 2) if shadow else None, opacity=opacity)
     letter_col = t["text"] if fill == t["muted"] else t["bg"]
     b.text(f, name[0], cx - size / 2, top + size * 0.22, SUBF, size * 0.42, letter_col, w=size, align="center")
     if label:
@@ -728,7 +738,7 @@ def dock(b, f, t, apps, y=H - 104, dragging_gap=None):
     for i in range(slots):
         cx = 24 + step * (i + 0.5)
         if dragging_gap is not None and i == dragging_gap:
-            b.rect(f, cx - ICON / 2, y + 13, ICON, ICON, "none", ICON * 0.3, stroke=t["accent"], sw=2)
+            b.rect(f, cx - ICON / 2, y + 13, ICON, ICON, "none", ICON * ICON_CORNER, stroke=t["accent"], sw=2)
             continue
         app_icon(b, f, t, cx, y + 13, apps[k], label=False); k += 1
 
@@ -933,7 +943,7 @@ def label_chip(b, f, t, cx, y, text, opacity=None, avail=None, scale=1.0):
 
 def app_icon2(b, f, t, cx, top, name, size=ICON, label="chip", opacity=None):
     fill = app_fill(t, name)
-    b.rect(f, cx - size / 2, top, size, size, fill, size * 0.3, shadow=(t["text"], 2, 2), opacity=opacity)
+    b.rect(f, cx - size / 2, top, size, size, fill, size * ICON_CORNER, shadow=(t["text"], 2, 2), opacity=opacity)
     b.text(f, name[0], cx - size / 2, top + size * 0.22, SUBF, size * 0.42, t["text"] if fill == t["muted"] else t["bg"], w=size, align="center")
     if label == "chip": label_chip(b, f, t, cx, top + size + 6, name, opacity=opacity)
     elif label == "plain":
@@ -1008,7 +1018,7 @@ def dock2(b, f, t, apps, gap=None, target=None):
     for i in range(slots):
         cx = 24 + step * (i + 0.5); pos[i] = cx
         if gap is not None and i == gap:
-            b.rect(f, cx - ICON / 2, DOCK_Y + 13, ICON, ICON, "none", ICON * 0.3, stroke=t["accent"], sw=2); continue
+            b.rect(f, cx - ICON / 2, DOCK_Y + 13, ICON, ICON, "none", ICON * ICON_CORNER, stroke=t["accent"], sw=2); continue
         a = apps[k]; k += 1
         if target is not None and i == target:
             b.rect(f, cx - ICON / 2 - 5, DOCK_Y + 8, ICON + 10, ICON + 10, "none", 20, stroke=t["accent"], sw=2.5)
@@ -1088,7 +1098,7 @@ def drawer2(b, name, x, y, query=None, scrub=None, tag="drawer", longpress=None)
         if not query and (i == 0 or apps[i - 1][0] != a[0]):
             b.text(clip, a[0], cx - cw / 2 + 4, tp - 15, SUBF, 11, t["accent"])
         fill = app_fill(t, a)
-        b.rect(clip, cx - ICON / 2, tp, ICON, ICON, fill, ICON * 0.3, shadow=(t["text"], 2, 2))
+        b.rect(clip, cx - ICON / 2, tp, ICON, ICON, fill, ICON * ICON_CORNER, shadow=(t["text"], 2, 2))
         b.text(clip, a[0], cx - ICON / 2, tp + ICON * 0.22, SUBF, ICON * 0.42, t["text"] if fill == t["muted"] else t["bg"], w=ICON, align="center")
         lab = fit_label(a, cw - 4)
         if lab: b.text(clip, lab, cx - cw / 2 + 2, tp + ICON + 6, BODY, 11.5, t["text"], w=cw - 4, align="center")
@@ -1119,7 +1129,7 @@ def drawer2(b, name, x, y, query=None, scrub=None, tag="drawer", longpress=None)
 
 def v2_drag_add(b, name, x, y):
     t, f = base_home(b, name, x, y, "drag", skip=(2,))
-    i = 2; b.rect(f, cell_cx(i) - ICON / 2, cell_top(i), ICON, ICON, "none", ICON * 0.3, stroke=t["dim"], sw=1.5, opacity=0.7, name="source cell")
+    i = 2; b.rect(f, cell_cx(i) - ICON / 2, cell_top(i), ICON, ICON, "none", ICON * ICON_CORNER, stroke=t["dim"], sw=1.5, opacity=0.7, name="source cell")
     pill(b, f, t, SEARCH_Y4)
     pos = dock2(b, f, t, ["Phone", "Signal", "Camera", "Music"], gap=2)
     lifted(b, f, t, pos[2], DOCK_Y + 40, "Maps")
@@ -1131,7 +1141,7 @@ def v2_drag_add(b, name, x, y):
 
 def v2_drag_swap(b, name, x, y):
     t, f = base_home(b, name, x, y, "swap", skip=(2,))
-    i = 2; b.rect(f, cell_cx(i) - ICON / 2, cell_top(i), ICON, ICON, "none", ICON * 0.3, stroke=t["accent"], sw=2, name="source cell")
+    i = 2; b.rect(f, cell_cx(i) - ICON / 2, cell_top(i), ICON, ICON, "none", ICON * ICON_CORNER, stroke=t["accent"], sw=2, name="source cell")
     hint(b, f, t, cell_cx(i), cell_top(i) - 30, "Camera lands here")
     pill(b, f, t, SEARCH_Y4)
     pos = dock2(b, f, t, DOCK5, target=3)
@@ -1494,7 +1504,7 @@ GOOGLE = ["Google Play Services for AR", "Drive", "Photos", "Keep Notes", "Calen
 
 
 def folder_tile(b, f, t, cx, top, size, name, apps, label=True, avail=None, ring=False):
-    b.rect(f, cx - size / 2, top, size, size, t["surface"], size * 0.3, stroke=t["text"], sw=1.5 if size >= 36 else 1,
+    b.rect(f, cx - size / 2, top, size, size, t["surface"], size * ICON_CORNER, stroke=t["text"], sw=1.5 if size >= 36 else 1,
            shadow=(t["text"], 2 if size >= 36 else 1.5, 2 if size >= 36 else 1.5), name=f"folder {name}")
     if size >= 40:   # 2×2 preview of the first four apps
         m = size * 0.12; g = size * 0.06; mini = (size - 2 * m - g) / 2
@@ -1705,7 +1715,7 @@ def ws_grid(b, f, t, apps, dx=0, opacity=None):
     for i, a in enumerate(apps):
         cx = 12 + CELL_W * (i % 4 + 0.5) + dx; tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
         fill = app_fill(t, a)
-        b.rect(f, cx - ICON / 2, tp, ICON, ICON, fill, ICON * 0.3, shadow=(t["text"], 2, 2), opacity=opacity)
+        b.rect(f, cx - ICON / 2, tp, ICON, ICON, fill, ICON * ICON_CORNER, shadow=(t["text"], 2, 2), opacity=opacity)
         b.text(f, a[0], cx - ICON / 2, tp + ICON * 0.2, SUBF, ICON * 0.46, t["text"] if fill == t["muted"] else t["bg"], w=ICON, align="center")
         label_chip(b, f, t, cx, tp + ICON + 6, a, opacity=opacity)
 
@@ -1729,7 +1739,7 @@ def p5_workspace_swipe(b, name, x, y):
     def pg(apps, dx, op):
         for i, a in enumerate(apps):
             cx = 12 + CELL_W * (i % 4 + 0.5) + dx; tp = (DOCK_Y - 310) - 14 - 2 * CELL_H + (i // 4) * CELL_H
-            b.rect(clip, cx - ICON / 2, tp, ICON, ICON, app_fill(t, a), ICON * 0.3, shadow=(t["text"], 2, 2), opacity=op)
+            b.rect(clip, cx - ICON / 2, tp, ICON, ICON, app_fill(t, a), ICON * ICON_CORNER, shadow=(t["text"], 2, 2), opacity=op)
             b.text(clip, a[0], cx - ICON / 2, tp + ICON * 0.2, SUBF, ICON * 0.46, t["bg"] if app_fill(t, a) != t["muted"] else t["text"], w=ICON, align="center")
     pg(WS_APPS["Home"], -170, 0.6); pg(WS_APPS["Play"], W - 170, 1)
     b.ell(f, 282, 214, 20, t["text"], opacity=0.25)
@@ -1965,7 +1975,7 @@ def bundle_thumb(b, par, x, y, w, h, bun):
 
 
 def tinted_icon(b, f, th, cx, top, size, name):
-    b.rect(f, cx - size / 2, top, size, size, th["surface"], size * 0.3, stroke=th["accent"], sw=1.5)
+    b.rect(f, cx - size / 2, top, size, size, th["surface"], size * ICON_CORNER, stroke=th["accent"], sw=1.5)
     b.text(f, name[0], cx - size / 2, top + size * 0.2, SUBF, size * 0.46, th["accent"], w=size, align="center")
 
 
@@ -1975,7 +1985,7 @@ def bundle_home(b, f, th, apps, icon_style="letter", dx=0):
         if icon_style == "tinted": tinted_icon(b, f, th, cx, tp, ICON, a)
         else:
             fill = app_fill(th, a)
-            b.rect(f, cx - ICON / 2, tp, ICON, ICON, fill, ICON * 0.3, shadow=(th["text"], 2, 2))
+            b.rect(f, cx - ICON / 2, tp, ICON, ICON, fill, ICON * ICON_CORNER, shadow=(th["text"], 2, 2))
             b.text(f, a[0], cx - ICON / 2, tp + ICON * 0.2, SUBF, ICON * 0.46, th["text"] if fill == th["muted"] else th["bg"], w=ICON, align="center")
         label_chip(b, f, th, cx, tp + ICON + 6, a)
 
@@ -2035,7 +2045,7 @@ def tb_swipe(b, x, y):
     for i, a in enumerate(WS_APPS["Home"][:8]):
         cx = 12 + CELL_W * (i % 4 + 0.5) - (W - split); tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
         if cx + ICON / 2 < split:
-            b.rect(f, cx - ICON / 2, tp, ICON, ICON, app_fill(tA, a), ICON * 0.3, shadow=(tA["text"], 2, 2))
+            b.rect(f, cx - ICON / 2, tp, ICON, ICON, app_fill(tA, a), ICON * ICON_CORNER, shadow=(tA["text"], 2, 2))
             b.text(f, a[0], cx - ICON / 2, tp + ICON * 0.2, SUBF, ICON * 0.46, tA["text"] if app_fill(tA, a) == tA["muted"] else tA["bg"], w=ICON, align="center")
     for i, a in enumerate(WS_APPS["Work"][:8]):
         cx = 12 + CELL_W * (i % 4 + 0.5) + split; tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
