@@ -1773,6 +1773,43 @@ impl LauncherView {
         )
     }
 
+    /// Outline of where the lifted icon would land (cell or dock slot).
+    fn drop_hint(&self) -> Option<AnyElement> {
+        let d = self.drag.as_ref().filter(|d| d.lifted)?;
+        let t = self.themes.active();
+        let g = self.geo;
+        let (x, y, w, h) = match self.target_at(d.pos) {
+            lay::Target::Home(p) => {
+                let ws = self.layout.default_workspace();
+                let mut cells = self.layout.workspaces[ws].cells.clone();
+                if let lay::Source::Home(from) = &d.from {
+                    cells.retain(|c| c.pos() != *from);
+                }
+                let free = lay::nearest_free(&cells, g.cols, g.rows, p)?;
+                (g.x0 + free.col as f32 * g.cell_w, g.grid_y0 + free.row as f32 * g.cell_h, g.cell_w, g.cell_h)
+            }
+            lay::Target::Dock(i) => {
+                let ipr = self.layout.dock.icons_per_row as usize;
+                let (r, k) = (i / ipr, i % ipr);
+                (g.x0 + k as f32 * g.slot_w, g.pill_top - (r as f32 + 1.0) * g.dock_row_h, g.slot_w, g.dock_row_h)
+            }
+            lay::Target::Outside => return None,
+        };
+        Some(
+            div()
+                .absolute()
+                .left(px(x + 2.0))
+                .top(px(y + 2.0))
+                .w(px(w - 4.0))
+                .h(px(h - 4.0))
+                .rounded(px(16.0))
+                .border_2()
+                .border_color(ca(t.accent(), 0xc0))
+                .bg(ca(t.accent(), 0x30))
+                .into_any_element(),
+        )
+    }
+
     /// The lifted icon under the finger.
     fn drag_overlay(&self) -> Option<AnyElement> {
         let d = self.drag.as_ref().filter(|d| d.lifted)?;
@@ -2634,6 +2671,7 @@ impl Render for LauncherView {
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
             .children(self.confirm_columns_view(cx))
             .children(menu_els)
+            .children(self.drop_hint())
             .children(self.drag_overlay())
             .children(self.preview_view())
             .child(drag_tracker(cx.entity().downgrade()).absolute().inset_0())
