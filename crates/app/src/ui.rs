@@ -474,6 +474,9 @@ struct LauncherView {
     /// and whether any icon is mid-moment (render then keeps frames coming).
     tile_down: Option<AppId>,
     icon_moments: HashMap<AppId, IconMoments>,
+    /// Results motion (3.7 N) and the last non-empty hits, drawn while the card sinks.
+    results_motion: tang_ui::results_motion::ResultsMotion,
+    results_kept: Vec<AnyHit>,
     drawer_opened_at: Option<Instant>,
     drawer_was_open: bool,
     icons_moving: std::cell::Cell<bool>,
@@ -651,6 +654,8 @@ impl LauncherView {
             press: None,
             tile_down: None,
             icon_moments: HashMap::new(),
+            results_motion: Default::default(),
+            results_kept: Vec::new(),
             drawer_opened_at: None,
             drawer_was_open: false,
             icons_moving: std::cell::Cell::new(false),
@@ -5320,6 +5325,8 @@ impl LauncherView {
             self.state.usage.record(id, now());
             self.save_state(cx);
             self.icon_moments.entry(id.clone()).or_default().launch = Some(Instant::now());
+            // The results card sinks once the icon's launch press has landed.
+            self.results_motion.launched(Instant::now());
             self.query.clear();
             self.pill.launch_seq += 1;
             self.menu = None;
@@ -5519,6 +5526,15 @@ impl LauncherView {
         }
     }
 
+    /// A result row's stable key for results motion (app id / setting id / action).
+    fn hit_key(&self, h: &AnyHit) -> String {
+        match h {
+            AnyHit::App(h) => self.apps.get(h.index).map_or_else(String::new, |a| a.id.0.clone()),
+            AnyHit::Setting(h) => format!("setting:{}", settings_catalog().entries.get(h.index).map_or("", |e| e.id.as_str())),
+            AnyHit::Action(h) => format!("action:{:?}", h.action),
+        }
+    }
+
     /// `row_w`: the card's inner width (rows fill it).
     fn row(&self, hit: &Hit, row_w: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
@@ -5558,10 +5574,24 @@ impl LauncherView {
             .collect::<Vec<_>>();
         // Icon: rem(24), the name's line box (M).
         let ri = tang_ui::results::icon_size();
-        let icon = match self.icons.get(&app.id) {
-            Some((_, image)) => div().size(px(ri)).child(img(image.clone()).size(px(ri))).into_any_element(),
-            None => tang_ui::letter_tile(t, ri, &app.label).into_any_element(),
+        // An App icon sticker, as home tiles (N): pressed while a finger is
+        // down, lifted while its menu is open, launch / best-hit settle moments.
+        let face = match self.icons.get(&app.id) {
+            Some((_, image)) => img(image.clone()).size(px(ri)).into_any_element(),
+            None => tang_ui::letter_face(t, ri, &app.label).into_any_element(),
         };
+        let lifted = self.menu.as_ref().is_some_and(|m| m.id == app.id && m.closing.is_none());
+        let motion = tang_ui::IconMotion {
+            pressed: !lifted && self.press.as_ref().is_some_and(|(pid, _, _)| pid == &app.id),
+            lifted,
+            launch_at: self.icon_moments.get(&app.id).and_then(|m| m.launch),
+            settle_at: self.results_motion.row(&app.id.0, Instant::now()).settle_at,
+            ..Default::default()
+        };
+        let (icon, moving) = tang_ui::animated_icon_ex(t, SharedString::from(format!("result-{}", app.id.0)), motion, ri, face, cx.reduce_motion());
+        if moving {
+            self.icons_moving.set(true);
+        }
         // Touch long press is a GPUI gesture (LongPressEvent), not a timed
         // mouse press: listen for it over this row's visible bounds and claim it.
         let entity = cx.entity().downgrade();
@@ -6571,15 +6601,51 @@ impl Render for LauncherView {
         // Card inner width: viewport less safe insets, mx_3 each side, border each side.
         let vw_now: f32 = window.viewport_size().width.into();
         let row_w = vw_now - left - right - 24.0 - 2.0 * tang_ui::tokens::BORDER;
-        let hit_rows: Vec<AnyElement> = hits
+        // Results motion (N): keys as drawn (best hit last); while the card
+        // sinks after the list empties, the last rows stay drawn.
+        let rm_now = Instant::now();
+        let rm_scale = if cx.reduce_motion() { 0.0 } else { self.anim_scale };
+        let rm_keys: Vec<String> = hits.iter().rev().map(|h| self.hit_key(h)).collect();
+        self.results_motion.update(&rm_keys, row_h(), rm_now, rm_scale);
+        if !hits.is_empty() {
+            self.results_kept = hits.clone();
+        }
+        let shown: Vec<AnyHit> = if hits.is_empty() && !self.results_motion.drawn_keys(rm_now).is_empty() {
+            let cat = settings_catalog();
+            self.results_kept
+                .iter()
+                .filter(|h| match h {
+                    AnyHit::App(h) => h.index < self.apps.len(),
+                    AnyHit::Setting(h) => h.index < cat.entries.len(),
+                    AnyHit::Action(_) => true,
+                })
+                .cloned()
+                .collect()
+        } else {
+            hits.clone()
+        };
+        if self.results_motion.moving(rm_now) {
+            window.request_animation_frame();
+        }
+        let (card_dy, card_op) = self.results_motion.card(rm_now);
+        // Row icon stickers flag their own moments while the rows build.
+        let hit_rows: Vec<AnyElement> = shown
             .iter()
             .rev()
-            .map(|h| match h {
-                AnyHit::App(h) => self.row(h, row_w, window, cx).into_any_element(),
-                AnyHit::Setting(h) => self.setting_row(h, row_w, window, cx).into_any_element(),
-                AnyHit::Action(h) => self.action_row(h, row_w, window, cx).into_any_element(),
+            .map(|h| {
+                let m = self.results_motion.row(&self.hit_key(h), rm_now);
+                let el = match h {
+                    AnyHit::App(h) => self.row(h, row_w, window, cx).into_any_element(),
+                    AnyHit::Setting(h) => self.setting_row(h, row_w, window, cx).into_any_element(),
+                    AnyHit::Action(h) => self.action_row(h, row_w, window, cx).into_any_element(),
+                };
+                // Pop-in rise + re-rank slide; rows clip to the card.
+                div().flex_none().relative().top(px(m.rise + m.dy)).opacity(m.opacity).child(el).into_any_element()
             })
             .collect();
+        if self.icons_moving.get() {
+            window.request_animation_frame();
+        }
         // Scroll state from the last layout: top fade when rows sit above,
         // and a thumb inset from the right edge, clear of the corner curves.
         let (off, max, view_h) = (-f32::from(self.scroll.offset().y), f32::from(self.scroll.max_offset().y), f32::from(self.scroll.bounds().size.height));
@@ -6609,12 +6675,15 @@ impl Render for LauncherView {
             .flex()
             .flex_col()
             .justify_end()
-            .when(!hits.is_empty() || !rec_rows.is_empty(), |d| {
+            .when(!shown.is_empty() || !rec_rows.is_empty(), |d| {
                 d.child(
                     tang_ui::card(&t)
                         // Opaque: the match highlight's AA check is against solid surface (F).
                         .bg(c(t.surface()))
                         .relative()
+                        // Rise / sink from behind the pill (it is drawn above the card).
+                        .top(px(if rec_rows.is_empty() { card_dy } else { 0.0 }))
+                        .opacity(if rec_rows.is_empty() { card_op } else { 1.0 })
                         .min_h_0()
                         .mx_3()
                         .mb_1()
