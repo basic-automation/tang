@@ -1575,7 +1575,7 @@ impl LauncherView {
         let mut yours = div().px_5().flex().flex_wrap().gap_1();
         for (k, tg) in e.user_tags.iter().enumerate() {
             let tg2 = tg.clone();
-            yours = yours.child(pill(("ft-yours", k), format!("{tg} ✕"), true).on_click(cx.listener(move |v, _, _w, cx| {
+            yours = yours.child(pill(("ft-yours", k), tg.clone(), true).child(rec_glyph(RecGlyph::Close, c(t.bg()), 12.0)).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let u: Vec<String> = x.user_tags.into_iter().filter(|t| *t != tg2).collect(); v.feed_save_tags(i, u, x.rejected_tags, cx); }
                 cx.notify();
             })));
