@@ -78,30 +78,15 @@ Call recordings: Tang reads the GrapheneOS Phone app's `Recordings/CallRecording
 ## Phase 4 — Pixel shell ✅
 Tang is a full home screen in the Tang style (fcd278f … 42f5b8a, device-checked on the 10a). The grid runs from the status bar to the dock and fills upward from it; its top rows hold widgets: the Tang wordmark (editable Shrikhand text in the theme's colours, 1–3 rows, removable and re-addable from the home menu) and any Android app widget, hosted through `AppWidgetHost` as real Views laid over the GPUI surface (bind dialog, configure activity, size options, long-press → Size · Remove). Pinned apps and the dock come from `layout.toml` (schema 1, atomic, migrated from the old pins, seeded from usage once, read-only for future schemas). Grid columns run 4 … Fit with labels full → first word → none; dense grids get a press-and-hold preview bubble. The dock has its own density, and changes that no longer fit move pins into free cells or ask first. Swipe up opens a spring-driven drawer that shares the search pill: name/T9 filter, suggested apps, A–Z grid with a scrubbable rail and gesture exclusion. One long-press state machine on home, dock, drawer and results opens the popup or lifts the icon into a drag, with Pixel-style Remove / App info / Uninstall targets, target rings, a dock gap and an outcome hint. Shortcuts pin by dragging them out of the popup. Long-press on empty home gives Widgets, Wallpaper & style, Icon shape and Home settings (sliders with a live mini-home, toggles, Hidden apps, default home). HOME follows a tested four-step contract; haptics, reduce motion and ViewConfiguration timings follow the system (the last via a vendored gpui-mobile patch); a crash-loop guard falls back to a plain app list.
 
-Running it on the phone found and fixed a render-thread panic from `request_animation_frame` in event handlers (the crash-loop guard caught it), drawer flings scrolling the grid, popups anchored to the left edge on tiles, rows shrinking under the keyboard, slider pans lost to hover routing and post-release momentum, and app widget Views never placed or laid out at 4×1 px. Two items moved on: the popup's icon tabs ship with Phase 3.7 ("Popup icon tabs", built on `phase-3.5-3.6`), and the 7-day daily-driver run is now the Phase 4.9 soak gate.
+Running it on the phone found and fixed a render-thread panic from `request_animation_frame` in event handlers (the crash-loop guard caught it), drawer flings scrolling the grid, popups anchored to the left edge on tiles, rows shrinking under the keyboard, slider pans lost to hover routing and post-release momentum, and app widget Views never placed or laid out at 4×1 px. Two items moved on: the popup's icon tabs ship with Phase 3.7 ("Popup icon tabs", built on `phase-3.5-3.6`), and the 7-day daily-driver run is now part of the Phase 8 daily-driver soak.
 
 ## Phase 4.6 — Pixel Launcher parity ✅
 Tang matches Pixel Launcher wherever a third-party launcher can (device-checked on the 10a, 2026-11-24). Apps and Chrome can pin shortcuts and widgets via `PinItemRequest` (Tang's own confirm sheet). Notification dots show on home, dock and drawer, with the newest notification in the popup. The drawer has Personal / Work / Private tabs with Pause / Turn on work apps and a private-space lock (the Private tab is untested: there is no private space on the 10a). "Pause app" appears where an app-usage handler exists. Tang hosts any Android widget, placed freely with column spans and an edit mode for moving and resizing (the handles stay clear of the Back-gesture edge). The popup has a Widgets entry with previews. Empty dock slots offer suggestions, and Home rotation is a toggle. User decision: pages are built after all (layout schema 2, page dots, edge-flip drag between pages; Phase 5 owns the pager).
 
-Elsewhere: themed icons and At a Glance → Phase 6; Discover feed → Phase 7; search beyond apps → Phase 8. Not possible for a third-party launcher: recents / overview and the gesture-nav home animation. The 7-day exit gate moved to Phase 4.9.
+Elsewhere: themed icons and At a Glance → Phase 6; Discover feed → Phase 7; search beyond apps → Phase 8. Not possible for a third-party launcher: recents / overview and the gesture-nav home animation. The 7-day exit gate moved to Phase 8 (daily-driver soak).
 
 ## Phase 4.5 — Folders ✅
-Folders live on home and the dock; the drawer stays flat (device-checked on the 10a, 2026-11-24). To make a folder, hold a dragged app over another for about 300 ms (a hint pill and an accent ring show). The tile shows a 2×2 preview, or the initial plus a count badge when small. It opens as a centred card that scrolls past 4 rows, with in-place rename. Apps drag out onto home or the dock. Long-press gives Open / Rename / Ungroup / Remove folder… (with a confirm). A folder left with one app dissolves. Home search shows "in ‹folder›", and default names come from the apps' shared category. The core is tested, including the 4→12→4 column and 5→3→5 dock invariant. Simplifications: the folder menu is its own card, and the card closes on lift rather than when the finger leaves it. The "used daily for 7 days" gate moved to Phase 4.9.
-
-## Phase 4.9 — Daily-driver soak
-**Goal:** prove Tang can be the only home screen. These are time-based gates, so they run on the user's phone while other phases continue.
-
-Evidence is recorded automatically: Tang writes `files/soak.toml`, one record per local day, and logs each event to logcat as `tang soak: …`. Each record holds:
-- process starts and crash-loop-guard fallbacks;
-- default-home checks (one per resume) and how many found Tang was not the default;
-- the distinct folders used (opened, or an app launched from one);
-- the number of app launches.
-
-To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (read-only) and judges it with `launcher_core::soak`, the same code the app records with. It prints a per-day table, the best streak for each gate and recent breaks. A day with no record breaks a streak.
-
-- [x] Soak logger (`crates/core/src/soak.rs`, tested) and report (`scripts/soak-report.sh`)
-- [ ] **Daily driver:** 7 consecutive days on the 10a. On each day Tang is the default home at every check, with zero crash-loop-guard fallbacks. Counting since 2026-11-24, the first build with the logger (installed build 69c20b7 = main + Phases 5–6 + soak).
-- [ ] **Folders:** ≥ 3 distinct folders used on each of 7 consecutive days.
+Folders live on home and the dock; the drawer stays flat (device-checked on the 10a, 2026-11-24). To make a folder, hold a dragged app over another for about 300 ms (a hint pill and an accent ring show). The tile shows a 2×2 preview, or the initial plus a count badge when small. It opens as a centred card that scrolls past 4 rows, with in-place rename. Apps drag out onto home or the dock. Long-press gives Open / Rename / Ungroup / Remove folder… (with a confirm). A folder left with one app dissolves. Home search shows "in ‹folder›", and default names come from the apps' shared category. The core is tested, including the 4→12→4 column and 5→3→5 dock invariant. Simplifications: the folder menu is its own card, and the card closes on lift rather than when the finger leaves it. The "used daily for 7 days" gate moved to Phase 8 (daily-driver soak).
 
 ## Phase 5 — Omarchy layer
 **Goal:** what makes it this launcher and not a Pixel clone. Design: `design/Tang.figcraft` → "Phase 5 — Omarchy layer".
@@ -277,8 +262,23 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 
 **Exit:**
 - [ ] All boxes above checked; accessibility audit at font scale 2.0 has zero clipped/overlapping labels
-- [ ] 7-day daily-driver run on GrapheneOS with no crash or render-thread restart
+- [ ] Daily-driver soak passed (both gates below)
 - [ ] v1.0 tag, signed APK published to F-Droid/Accrescent submission
+
+### Daily-driver soak (moved from Phases 4.5 / 4.6)
+Goal: prove Tang can be the only home screen. These are time-based gates, so they run on the user's phone while other phases continue; started early (2026-11-24) so it is done by release.
+
+Evidence is recorded automatically: Tang writes `files/soak.toml`, one record per local day, and logs each event to logcat as `tang soak: …`. Each record holds:
+- process starts and crash-loop-guard fallbacks;
+- default-home checks (one per resume) and how many found Tang was not the default;
+- the distinct folders used (opened, or an app launched from one);
+- the number of app launches.
+
+To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (read-only) and judges it with `launcher_core::soak`, the same code the app records with. It prints a per-day table, the best streak for each gate and recent breaks. A day with no record breaks a streak.
+
+- [x] Soak logger (`crates/core/src/soak.rs`, tested) and report (`scripts/soak-report.sh`)
+- [ ] **Daily driver:** 7 consecutive days on the 10a. On each day Tang is the default home at every check, with zero crash-loop-guard fallbacks. Counting since 2026-11-24, the first build with the logger (installed build 69c20b7 = main + Phases 5–6 + soak).
+- [ ] **Folders:** ≥ 3 distinct folders used on each of 7 consecutive days.
 
 ## Later
 - Android AppWidgets (`AppWidgetHost` via native views over the Rust surface); Tang's own widgets are Phase 6
