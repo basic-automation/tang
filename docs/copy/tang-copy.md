@@ -27,6 +27,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 |---|---|---|---|
 | Rename | Rename | button | crates/app/src/ui.rs:1607 |
 | FOLDER · {} · {} THE GANG | FOLDER · {} · {} APPS | heading | crates/app/src/ui.rs:1659 |
+| SWIPE FOR THE REST OF THE GANG | (new: radial folder with more than one page) | hint | crates/app/src/ui.rs RING_PAGES_HINT |
 | Open | Open | button | crates/app/src/ui.rs:1660 |
 | Rename | Rename | button | crates/app/src/ui.rs:1666 |
 | Break dat gang | Ungroup | button | crates/app/src/ui.rs:1675 |

@@ -119,6 +119,13 @@
   "where": "crates/app/src/ui.rs:1659"
  },
  {
+  "new": "SWIPE FOR THE REST OF THE GANG",
+  "current": "(new: radial folder with more than one page)",
+  "kind": "hint",
+  "screen": "Folders",
+  "where": "crates/app/src/ui.rs RING_PAGES_HINT"
+ },
+ {
   "new": "Open",
   "current": "Open",
   "kind": "button",

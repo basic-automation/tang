@@ -21,6 +21,7 @@ pub mod usage;
 pub mod workspace;
 pub mod command;
 pub mod pager;
+pub mod radial;
 pub mod weather;
 
 pub use app::{package_tokens, App, AppId, Grant, Keyword, NeedsPlay, Perm, Role, Source};

@@ -343,7 +343,23 @@ struct FolderMotion {
     closing: bool,
     /// The catch bounce fired (first frame p ≤ 0 on close).
     caught: bool,
+    /// Where the opening tap landed (window dp); None = the face centre.
+    press: Option<(f32, f32)>,
+    /// Ring page shown, when it last changed, and the swipe's side.
+    page: usize,
+    page_at: Option<Instant>,
+    page_dir: f32,
+    /// Scrim touch-down (swipe vs tap).
+    down: Option<(f32, f32)>,
+    /// Page count of the last layout (read by the swipe handler).
+    pages: std::cell::Cell<usize>,
 }
+
+/// Ring page change slide/fade, ms; centre burst, ms.
+const RING_PAGE_MS: f32 = 180.0;
+const RING_BURST_MS: f32 = 360.0;
+/// Approved copy (docs/copy/tang-copy.md).
+const RING_PAGES_HINT: &str = "SWIPE FOR THE REST OF THE GANG";
 
 /// Where the welcome-back wiggle lands (resolved when it arms).
 #[derive(Clone, Debug, PartialEq)]
@@ -587,7 +603,6 @@ struct LauncherView {
     /// Live folder face bounds by folder id (grid and dock tiles).
     folder_faces: std::rc::Rc<std::cell::RefCell<HashMap<String, gpui::Bounds<gpui::Pixels>>>>,
     drawer_tab: DrawerTab,
-    folder_scroll: ScrollHandle,
     /// Folder whose name is being edited (old name kept to revert an empty one).
     folder_rename: Option<(String, String)>,
     /// Long-pressed folder's menu (id, anchor).
@@ -700,9 +715,6 @@ struct LauncherView {
     match_last: std::cell::Cell<usize>,
     frequent_epoch: std::cell::Cell<u32>,
     frequent_at: std::cell::Cell<Instant>,
-    /// C24: the open folder's app grid, and which folder it tracks.
-    folder_flip: tang_ui::flip::Flip<AppId>,
-    folder_flip_id: std::cell::RefCell<String>,
     /// Small in-place toggles (dots, tags, fields, dims): (site, key) -> level.
     toggles: tang_ui::flip::Toggles<(u16, u64)>,
     /// C21: Tang widget rects (add / remove / resize).
@@ -911,7 +923,6 @@ impl LauncherView {
             widget_edit: None,
             folder_open: None,
             drawer_tab: DrawerTab::default(),
-            folder_scroll: ScrollHandle::new(),
             folder_motion: None,
             folder_faces: Default::default(),
             folder_rename: None,
@@ -986,8 +997,6 @@ impl LauncherView {
             match_last: Default::default(),
             frequent_epoch: Default::default(),
             frequent_at: std::cell::Cell::new(Instant::now()),
-            folder_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, true),
-            folder_flip_id: Default::default(),
             tang_rects: Default::default(),
             icon_px: 0,
             worker,
@@ -2195,11 +2204,11 @@ impl LauncherView {
                     )
             })
             .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
-            .on_mouse_up(MouseButton::Left, cx.listener(move |v, _: &MouseUpEvent, _w, cx| {
+            .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, _w, cx| {
                 if v.menu_open() || v.drag.is_some() || v.folder_menu.is_some() {
                     return;
                 }
-                v.open_folder(&open_id);
+                v.open_folder(&open_id, Some(e.position));
                 let f = open_id.clone();
                 v.soak_note("folder-open", move |s, d| s.folder_used(d, &f), cx);
                 cx.notify();
@@ -2207,22 +2216,21 @@ impl LauncherView {
             .into_any_element()
     }
 
-    /// Open folder `id` from its face: the card grows out of it on PAGE.
-    /// A re-tap mid-close reverses with the velocity kept.
-    fn open_folder(&mut self, id: &str) {
-        use tang_ui::icon::motion::{FADE_SPRING, PAGE_SPRING};
+    /// Open folder `id`: rings bloom around `at` (the tap's up position;
+    /// None = the face centre). A re-tap mid-close reverses with the velocity kept.
+    fn open_folder(&mut self, id: &str, at: Option<gpui::Point<gpui::Pixels>>) {
+        use tang_ui::icon::motion::{FADE_SPRING, LAUNCH_SPRING};
         self.folder_open = Some(id.to_string());
         match &mut self.folder_motion {
             Some(m) if m.id == id => {
-                m.p.cfg = PAGE_SPRING;
+                m.p.cfg = LAUNCH_SPRING;
                 m.p.retarget(1.0);
                 m.scrim.retarget(1.0);
                 m.closing = false;
                 m.caught = false;
             }
             _ => {
-                self.folder_scroll.set_offset(gpui::Point::default());
-                let mut p = Spring::with(PAGE_SPRING, 0.0, 0.0, 0.0);
+                let mut p = Spring::with(LAUNCH_SPRING, 0.0, 0.0, 0.0);
                 p.release(0.0, 1.0);
                 self.folder_motion = Some(FolderMotion {
                     id: id.to_string(),
@@ -2231,14 +2239,20 @@ impl LauncherView {
                     opened_at: Instant::now(),
                     closing: false,
                     caught: false,
+                    press: at.map(|p| (f32::from(p.x), f32::from(p.y))),
+                    page: 0,
+                    page_at: None,
+                    page_dir: 1.0,
+                    down: None,
+                    pages: std::cell::Cell::new(1),
                 });
                 self.buzz(actions::Haptic::ClockTick);
             }
         }
     }
 
-    /// Close the folder card: no longer interactive at once; the visual
-    /// shrinks back into the icon on CLOSE, keeping its velocity.
+    /// Close the folder ring: no longer interactive at once; the apps fly
+    /// home to the face on CLOSE, keeping their velocity.
     fn close_folder(&mut self) {
         self.folder_open = None;
         if let Some(m) = &mut self.folder_motion {
@@ -2263,7 +2277,7 @@ impl LauncherView {
         m.p.step(dt, k);
         m.scrim.step(dt, k);
         if m.closing && !m.caught && m.p.pos <= 0.0 {
-            // The rect reached the icon: it catches its apps (a commit, like the page snap).
+            // The apps reached the face: it catches them (a commit, like the page snap).
             m.caught = true;
             let id = m.id.clone();
             if k > 0.0 {
@@ -2276,14 +2290,30 @@ impl LauncherView {
             self.folder_motion = None;
             return false;
         }
-        let puffing = m.opened_at.elapsed().as_secs_f32() * 1000.0 < tang_ui::folder_motion::PUFF_MS * k.max(0.0);
-        !(m.p.settled() && m.scrim.settled()) || puffing
+        let since = m.opened_at.elapsed().as_secs_f32() * 1000.0;
+        let puffing = since < tang_ui::folder_motion::PUFF_MS.max(RING_BURST_MS) * k.max(0.0);
+        let paging = m.page_at.is_some_and(|at| at.elapsed().as_secs_f32() * 1000.0 < RING_PAGE_MS * k.max(0.0));
+        !(m.p.settled() && m.scrim.settled()) || puffing || paging
     }
 
-    /// The open folder: centred card over a scrim; title with a rename
-    /// pencil; columns follow the grid (max 6), 4 rows then scroll.
-    fn folder_card_view(&self, vw: f32, vh: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use tang_ui::folder_motion::{self as fm, Rect};
+    /// Page through a multi-page ring (sideways swipe on the scrim).
+    fn folder_page(&mut self, dir: i32) {
+        let Some(m) = &mut self.folder_motion else { return };
+        let pages = m.pages.get().max(1);
+        let next = (m.page as i32 + dir).clamp(0, pages as i32 - 1) as usize;
+        if next != m.page {
+            m.page = next;
+            m.page_at = Some(Instant::now());
+            m.page_dir = dir.signum() as f32;
+            self.buzz(actions::Haptic::ClockTick);
+        }
+    }
+
+    /// The open folder (motion-polish 3R): rings of apps around the press
+    /// point, a centre puck, a name pill with Rename, pager dots and caption.
+    fn folder_ring_view(&self, vw: f32, vh: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use launcher_core::radial::{radial_layout, Point as RP, RadialSpec, SafeRect};
+        use tang_ui::folder_motion as fm;
         let Some(m) = self.folder_motion.as_ref() else { return vec![] };
         let fid = m.id.clone();
         let Some(f) = self.layout.folder(&fid).cloned() else { return vec![] };
@@ -2291,126 +2321,145 @@ impl LauncherView {
         let p = m.p.pos;
         let scrim = m.scrim.pos.clamp(0.0, 1.0);
         let t = self.themes.active();
-        let cols = self.geo.cols.clamp(1, 6) as usize;
-        let card_w = (vw - 48.0).min(360.0);
-        let cell_w = (card_w - 24.0) / cols as f32;
-        let icon = lay::grid_icon_for(cell_w, cols as u32).min(48.0);
-        let cell_h = icon + label_h() + 12.0;
-        let rows = f.apps.len().div_ceil(cols);
-        let visible_rows = rows.min(4);
-        // Card target, explicit (was flex-centred): same height estimate the
-        // old layout centred on (measure against the device).
-        let card_h = visible_rows as f32 * cell_h + 96.0;
-        let card = Rect { x: (vw - card_w) / 2.0, y: (vh - card_h) / 2.0, w: card_w, h: card_h };
-        // From: the live face bounds (grid or dock tile), else the card itself.
+        let k_motion = self.welcome_k.get();
         let face = self.folder_faces.borrow().get(&fid).copied();
-        let face_icon = face.map_or(icon, |b| f32::from(b.size.width));
-        let from = face.map_or(card, |b| Rect { x: b.origin.x.into(), y: b.origin.y.into(), w: b.size.width.into(), h: b.size.height.into() });
-        let rect = fm::lerp_rect(from, card, p);
-        let radius = fm::lerp_radius(face_icon, p);
-        let drop = fm::shadow_drop(p);
-        // Children: open by p_k; close by q (arrive before the rect lands).
-        let child = |k: usize| if m.closing { fm::close_q(p) } else { fm::child_p(p, k) };
+        let face_icon = face.map_or(48.0, |b| f32::from(b.size.width));
+        let icon = face_icon.clamp(40.0, 64.0);
+        let face_c = face.map_or((vw / 2.0, vh / 2.0), |b| (f32::from(b.origin.x) + face_icon / 2.0, f32::from(b.origin.y) + f32::from(b.size.height) / 2.0));
+        let in_dock = face.is_some_and(|b| f32::from(b.origin.y) >= self.geo.dock_top - 1.0);
+        // Real insets; grid folders keep out of the dock band, dock folders may use it.
+        // `bottom` already includes the IME while renaming.
+        let floor = vh - bottom;
+        let safe = SafeRect { l: 16.0, t: top, r: vw - 16.0, b: if in_dock || self.geo.dock_top <= top { floor } else { self.geo.dock_top.min(floor) } };
+        let press = m.press.unwrap_or(face_c);
+        let spec = RadialSpec::new(icon);
+        let lay_r = radial_layout(RP::new(press.0, press.1), f.apps.len(), m.page, safe, &spec, in_dock, false);
+        m.pages.set(lay_r.pages);
+        let page = m.page.min(lay_r.pages - 1);
+        let rings = spec.rings();
+        let centre = (lay_r.centre.x, lay_r.centre.y);
         let mini = fm::preview_mini(face_icon);
-        let scrolled = f32::from(self.folder_scroll.offset().y) != 0.0;
-        let renaming = self.folder_rename.as_ref().is_some_and(|(id, _)| *id == fid);
-        // C10 (P9 field <-> label, P8 ring): the field's fill and ring fade in
-        // and out around the same text, so nothing swaps at once.
-        let fl = self.tog(98, tkey(&fid), renaming).clamp(0.0, 1.0);
-        let title: AnyElement = div()
-            .px(px(12.0 * fl)).py(px(4.0 * fl)).rounded(px(12.0))
-            .bg(tang_ui::enter::fade(c(popup::muted(t)), fl)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), fl))
-            .text_color(c(t.text())).overflow_hidden().whitespace_nowrap()
-            .child(if renaming { format!("{}▏", f.name) } else { f.name.clone() })
-            .into_any_element();
-        let mut flying: Vec<AnyElement> = Vec::new();
         let dragged = self.drag.as_ref().and_then(|d| match &d.item {
             Item::App(a) if d.lifted => Some(a.clone()),
             _ => None,
         });
-        // Cell centres in window coordinates (card padding 12, title row 40, gap 8).
-        let grid_top = rect.y + 12.0 + 40.0 + 8.0;
-        let mut grid = div().id("folder-grid").flex().flex_col().max_h(px(visible_rows as f32 * cell_h)).overflow_y_scroll().track_scroll(&self.folder_scroll);
-        // C24 (P4 grid): an app leaving the folder scales out in its cell and
-        // the rest FLIP to their new cells (slots are fixed: no measuring).
-        if *self.folder_flip_id.borrow() != fid {
-            *self.folder_flip_id.borrow_mut() = fid.clone();
-            self.folder_flip.reset();
-        }
-        // Slots from the folder grid geometry; idle (same apps, nothing moving) skips the FLIP.
-        self.folder_flip.set_grid(cols, cell_w, cell_h);
-        let frows: Vec<(AppId, tang_ui::flip::RowFx)> = if self.folder_flip.quiet(tkey(&f.apps)) {
-            f.apps.iter().map(|a| (a.clone(), tang_ui::flip::RowFx::REST)).collect()
-        } else {
-            let (frows, fmov) = self.folder_flip.frame(&f.apps, Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
-            if fmov {
+        // Page cross-fade: slots slide in 24 dp from the swipe side.
+        let page_q = m.page_at.map_or(1.0, |at| {
+            if k_motion <= 0.0 {
+                return 1.0;
+            }
+            let x = (at.elapsed().as_secs_f32() * 1000.0 / k_motion / RING_PAGE_MS).clamp(0.0, 1.0);
+            if x < 1.0 {
                 self.icons_moving.set(true);
             }
-            frows
-        };
-        for (r, chunk) in frows.chunks(cols).enumerate() {
-            let mut row = div().flex().flex_none().h(px(cell_h));
-            for (j, (a, ffx)) in chunk.iter().enumerate() {
-                let k = r * cols + j;
-                let pk = child(k);
-                // A closing card takes no input: static faces, no tile handlers.
-                let el = if live {
-                    self.tile(("folder-app", k), &Item::App(a.clone()), lay::Source::External, icon, cell_w, self.layout.home.drawer_labels, cx)
-                } else {
-                    let face_el = match self.icons.get(a) {
-                        Some((_, im)) => img(im.clone()).size(px(icon)).into_any_element(),
-                        None => {
-                            let l = self.by_id.get(a).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
-                            tang_ui::letter_face(t, icon, &l).into_any_element()
-                        }
-                    };
-                    div().w(px(cell_w)).pt(px(4.0)).flex().justify_center().child(face_el).into_any_element()
-                };
-                let preview = k < 4 && mini > 0.0 && !scrolled && face.is_some() && dragged.as_ref() != Some(a);
-                let el = if preview && pk < 1.0 {
-                    // In flight in its own layer above the card: the cell waits.
-                    let cell = (rect.x + 12.0 + j as f32 * cell_w + cell_w / 2.0, grid_top + r as f32 * cell_h + 4.0 + icon / 2.0);
-                    let slot = fm::preview_slot(from.centre(), k, face_icon);
-                    let fx = fm::fly(pk, slot, cell, mini, icon);
-                    let size = icon * fx.face_scale;
-                    let face_el = match self.icons.get(a) {
-                        Some((_, im)) => img(im.clone()).size(px(size)).into_any_element(),
-                        None => {
-                            let l = self.by_id.get(a).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
-                            tang_ui::letter_face(t, size, &l).into_any_element()
-                        }
-                    };
-                    flying.push(div().absolute().left(px(cell.0 + fx.dx - size / 2.0)).top(px(cell.1 + fx.dy - size / 2.0)).child(face_el).into_any_element());
-                    div().opacity(0.0).child(el).into_any_element()
-                } else if !preview || mini <= 0.0 {
-                    let fx = fm::rise(pk);
-                    if fx.is_identity() { el } else { div().relative().top(px(fx.dy)).opacity(fx.alpha).child(el).into_any_element() }
-                } else {
-                    el
-                };
-                let el = if ffx.is_rest() { el } else {
-                    div().relative().left(px(ffx.dx)).top(px(ffx.dy + icon * (1.0 - ffx.scale) / 2.0)).opacity(ffx.alpha).child(el).into_any_element()
-                };
-                row = row.child(el);
+            1.0 - (1.0 - x) * (1.0 - x)
+        });
+        let face_of = |a: &AppId, size: f32| match self.icons.get(a) {
+            Some((_, im)) => img(im.clone()).size(px(size)).into_any_element(),
+            None => {
+                let l = self.by_id.get(a).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
+                tang_ui::letter_face(t, size, &l).into_any_element()
             }
-            grid = grid.child(row);
+        };
+        let mut els: Vec<AnyElement> = Vec::new();
+        let mut labels: Vec<AnyElement> = Vec::new();
+        let mut idx_in_ring = [0usize; 2];
+        for (i, slot) in lay_r.slots.iter().enumerate() {
+            let k = page * lay_r.page_cap + i;
+            let Some(a) = f.apps.get(k) else { break };
+            if dragged.as_ref() == Some(a) {
+                continue;
+            }
+            let ring = slot.ring as usize;
+            // Per-ring stagger: inner k·24 ms, outer from 96 ms (4 steps), 24 ms each.
+            let order = idx_in_ring[ring] + if ring == 1 { 4 } else { 0 };
+            idx_in_ring[ring] += 1;
+            let pk = if m.closing { fm::close_q(p) } else { fm::child_p(p, order) };
+            // From: preview slot k (< 4, first page) at mini scale; others the face centre, alpha 0.
+            let preview = page == 0 && k < 4 && mini > 0.0 && face.is_some();
+            let from = if preview { fm::preview_slot(face_c, k, face_icon) } else { face_c };
+            let to = (slot.pos.x + m.page_dir * 24.0 * (1.0 - page_q), slot.pos.y);
+            let pos = (from.0 + (to.0 - from.0) * pk, from.1 + (to.1 - from.1) * pk);
+            let small = if mini > 0.0 { mini / icon } else { 0.3 };
+            let mut scale = small + (1.0 - small) * pk.clamp(0.0, 1.0);
+            let mut alpha = if preview { 1.0 } else { pk.clamp(0.0, 1.0) };
+            if m.closing && pk < 0.3 {
+                // Last 30 % home: fade and shrink so 8+ icons don't pile up.
+                let q = pk.max(0.0) / 0.3;
+                alpha *= q;
+                scale = small + (scale - small) * q;
+            }
+            alpha *= page_q;
+            if live && pk >= 0.98 && page_q >= 1.0 {
+                els.push(
+                    div().absolute().left(px(pos.0 - 32.0)).top(px(pos.1 - icon / 2.0)).w(px(64.0))
+                        .child(self.tile(("folder-app", k), &Item::App(a.clone()), lay::Source::External, icon, 64.0, false, cx))
+                        .into_any_element(),
+                );
+            } else {
+                let size = icon * scale;
+                els.push(div().absolute().left(px(pos.0 - size / 2.0)).top(px(pos.1 - size / 2.0)).opacity(alpha).child(face_of(a, size)).into_any_element());
+            }
+            if ring == 0 && pk > 0.0 {
+                // Inner ring: a small label radially outward, ~9 characters.
+                let name = self.by_id.get(a).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
+                let short: String = if name.chars().count() > 9 { name.chars().take(8).collect::<String>() + "…" } else { name };
+                let d = icon / 2.0 + 10.0;
+                let (lx, ly) = (pos.0 + d * slot.theta.sin(), pos.1 - d * slot.theta.cos());
+                labels.push(
+                    div().absolute().left(px(lx - 40.0)).top(px(ly - 8.0)).w(px(80.0)).flex().justify_center()
+                        .opacity(alpha * pk.clamp(0.0, 1.0))
+                        .child(tang_ui::label_text(SharedString::from(short), 11.0, t.text(), t.bg()))
+                        .into_any_element(),
+                );
+            }
         }
+        // Centre puck: the folder face's 2×2, grows with p.
+        let puck = 48.0 * p.clamp(0.0, 1.2);
+        let puck_el = (puck > 1.0).then(|| {
+            let mut grid = div().flex().flex_wrap().w(px(40.0)).gap(px(2.0)).justify_center();
+            for a in f.apps.iter().take(4) {
+                grid = grid.child(face_of(a, 18.0));
+            }
+            div().absolute().left(px(centre.0 - puck / 2.0)).top(px(centre.1 - puck / 2.0)).size(px(puck)).rounded(px(puck / 2.0))
+                .bg(c(t.surface())).border_2().border_color(c(t.text())).flex().items_center().justify_center().overflow_hidden()
+                .opacity(scrim).when(puck >= 44.0, |d| d.child(grid)).into_any_element()
+        });
+        // Pager dots under the puck.
+        let dots = (lay_r.pages > 1).then(|| {
+            let mut row = div().absolute().left(px(centre.0 - 40.0)).top(px(centre.1 + 30.0)).w(px(80.0)).flex().justify_center().gap(px(6.0)).opacity(scrim);
+            for i in 0..lay_r.pages {
+                row = row.child(div().size(px(6.0)).rounded(px(3.0)).bg(if i == page { c(t.accent()) } else { ca(t.text(), 0x66) }));
+            }
+            row.into_any_element()
+        });
+        // Name pill + Rename above the outermost ring used (flips below at the top).
+        let used_r = if lay_r.slots.iter().any(|s| s.ring == 1) { rings[1].0 } else { rings[0].0 };
+        let pill_h = 48.0;
+        let cap_h = if lay_r.pages > 1 { 20.0 } else { 0.0 };
+        let above = centre.1 - used_r - icon / 2.0 - 12.0 - pill_h - cap_h;
+        let pill_y = if above >= top + 8.0 { above } else { (centre.1 + used_r + icon / 2.0 + 12.0).min(vh - bottom - pill_h - cap_h) };
+        let pill_w = 280.0f32.min(vw - 32.0);
+        let pill_x = (centre.0 - pill_w / 2.0).clamp(16.0, vw - 16.0 - pill_w);
+        let renaming = self.folder_rename.as_ref().is_some_and(|(id, _)| *id == fid);
+        // C10 (P9 field <-> label, P8 ring): the field's fill and ring fade in
+        // and out around the same text, so nothing swaps at once.
+        let fl = self.tog(98, tkey(&fid), renaming).clamp(0.0, 1.0);
+        let name: AnyElement = div()
+            .px_3().py(px(4.0 * fl)).rounded(px(12.0))
+            .bg(tang_ui::enter::fade(c(popup::muted(t)), fl)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), fl))
+            .text_color(c(t.text())).overflow_hidden().whitespace_nowrap()
+            .child(if renaming { format!("{}▏", f.name) } else { f.name.clone() })
+            .into_any_element();
         let rename_id = fid.clone();
         let old = f.name.clone();
-        let content = div()
-            .absolute()
-            .left_0()
-            .top_0()
-            .w(px(card_w))
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_2()
+        let pill = div().absolute().left(px(pill_x)).top(px(pill_y)).w(px(pill_w)).flex().flex_col().items_center().opacity(scrim)
             .child(
-                div().flex().items_center().gap_2().px_1().h(px(40.0)).opacity(scrim)
-                    .child(div().flex_1().overflow_hidden().child(title))
+                div().h(px(pill_h)).pl_2().flex().items_center().gap_2().rounded(px(pill_h / 2.0)).bg(ca(t.surface(), tang_ui::tokens::CARD_ALPHA))
+                    .border(px(tang_ui::tokens::BORDER)).border_color(c(t.text())).when(live, |d| d.occlude())
+                    .child(div().max_w(px(pill_w - 120.0)).overflow_hidden().child(name))
                     .child(
-                        div().id("folder-rename").h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(12.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
+                        div().id("folder-rename").h(px(48.0)).px_3().flex().items_center().justify_center().rounded(px(24.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
                             .when(live, |d| d.on_click(cx.listener(move |v, _, _w, cx| {
                                 v.folder_rename = Some((rename_id.clone(), old.clone()));
                                 v.show_keyboard();
@@ -2418,43 +2467,63 @@ impl LauncherView {
                             }))),
                     ),
             )
-            .child(grid)
-            .when(self.tog(96, tkey(&f.id), rows > 4) > 0.0, |d| {
-                // C24: the footer comes and goes with the row count (P8) and its count rolls (P5).
-                let lv = self.tog(96, tkey(&f.id), rows > 4).clamp(0.0, 1.0);
-                d.child(div().px_1().ty(Type::Details).text_color(c(t.text_dim())).opacity(scrim * lv).child(self.rolled(97, tkey(&f.id), format!("{} apps · scroll for more", f.apps.len()))))
-            });
+            .when(lay_r.pages > 1, |d| d.child(div().pt_1().ty(Type::Label).text_color(c(t.text_dim())).child(RING_PAGES_HINT)));
+        // Tether: only when the centre slid ≥ 32 dp; accent dots, gently waved.
+        let mut tether: Vec<AnyElement> = Vec::new();
+        if lay_r.shift >= 32.0 {
+            let (dx, dy) = (centre.0 - press.0, centre.1 - press.1);
+            let len = dx.hypot(dy).max(1.0);
+            let (nx, ny) = (-dy / len, dx / len);
+            let n = (len / 6.0) as usize;
+            for i in 0..=n {
+                let s = i as f32 / n.max(1) as f32;
+                let w = if k_motion > 0.0 { 2.0 * (s * 3.0 * std::f32::consts::TAU).sin() } else { 0.0 };
+                let (x, y) = (press.0 + dx * s + nx * w, press.1 + dy * s + ny * w);
+                tether.push(div().absolute().left(px(x - 1.0)).top(px(y - 1.0)).size(px(2.0)).rounded(px(1.0)).bg(ca(t.accent(), (0xff as f32 * scrim).round() as u8)).into_any_element());
+            }
+        }
+        // Centre burst at the press point (decorative one-shot).
+        let bt = m.opened_at.elapsed().as_secs_f32();
+        let burst = (live && k_motion > 0.0 && bt / k_motion < RING_BURST_MS / 1000.0).then(|| {
+            self.icons_moving.set(true);
+            let bt = bt / k_motion;
+            let r = rings[0].0 * (bt / (RING_BURST_MS / 1000.0)).clamp(0.2, 1.0);
+            let env = tang_ui::menu::ripple_env(bt);
+            tang_ui::menu::wave_burst(ca(t.accent(), (0x55 as f32 * env).round() as u8), bt)
+                .absolute().left(px(press.0 - r)).top(px(press.1 - r)).size(px(2.0 * r))
+                .into_any_element()
+        });
         let scrim_el = div().id("folder-scrim").absolute().inset_0().bg(ca(t.bg(), (0x8c as f32 * scrim).round() as u8));
         let scrim_el = if live {
             scrim_el
                 .occlude()
-                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
-                    v.finish_folder_rename();
-                    v.close_folder();
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, e: &MouseDownEvent, _w, _cx| {
+                    if let Some(m) = &mut v.folder_motion {
+                        m.down = Some((f32::from(e.position.x), f32::from(e.position.y)));
+                    }
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(|v, e: &MouseUpEvent, _w, cx| {
+                    let Some(down) = v.folder_motion.as_mut().and_then(|m| m.down.take()) else { return };
+                    let (dx, dy) = (f32::from(e.position.x) - down.0, f32::from(e.position.y) - down.1);
+                    if dx.abs() > 48.0 && dx.abs() > dy.abs() && v.folder_motion.as_ref().is_some_and(|m| m.pages.get() > 1) {
+                        v.folder_page(if dx < 0.0 { 1 } else { -1 });
+                    } else {
+                        v.finish_folder_rename();
+                        v.close_folder();
+                    }
                     cx.notify();
                 }))
         } else {
             scrim_el
         };
-        let card_el = div()
-            .id("folder-card")
-            .absolute()
-            .left(px(rect.x))
-            .top(px(rect.y))
-            .w(px(rect.w))
-            .h(px(rect.h))
-            .rounded(px(radius))
-            .bg(ca(t.surface(), tang_ui::tokens::CARD_ALPHA))
-            .border(px(tang_ui::tokens::BORDER))
-            .border_color(c(t.text()))
-            .overflow_hidden()
-            .when(drop > 0.0, |d| d.shadow(tang_ui::hard_shadow(t.accent(), drop, drop)))
-            .when(live, |d| d.occlude())
-            .child(content);
-        let mut out = vec![scrim_el.into_any_element(), card_el.into_any_element()];
-        if !flying.is_empty() {
-            out.push(div().absolute().inset_0().children(flying).into_any_element());
-        }
+        let mut out = vec![scrim_el.into_any_element()];
+        out.extend(burst);
+        out.extend(tether);
+        out.extend(puck_el);
+        out.extend(dots);
+        out.extend(labels);
+        out.extend(els);
+        out.push(pill.into_any_element());
         out
     }
 
@@ -2501,14 +2570,14 @@ impl LauncherView {
                 .child(row("fm-open", "Open", false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
-                    v.open_folder(&a);
+                    v.open_folder(&a, None);
                     cx.notify();
                 })))
                 .child(row("fm-rename", "Rename", false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
                     let old = v.layout.folder(&b).map(|f| f.name.clone()).unwrap_or_default();
-                    v.open_folder(&b);
+                    v.open_folder(&b, None);
                     v.folder_rename = Some((b.clone(), old));
                     v.show_keyboard();
                     cx.notify();
@@ -9273,7 +9342,7 @@ impl Render for LauncherView {
             .children(ov_icon_picker)
             .children(ov_widget_picker)
             .children(ov_pin)
-            .children(self.folder_card_view(vw, vh, cx))
+            .children(self.folder_ring_view(vw, vh, top, bottom, cx))
             .children(ov_folder_menu)
             .children(ov_folder_remove)
             .children(ov_widget_edit)
