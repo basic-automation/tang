@@ -1044,6 +1044,11 @@ impl AndroidWindow {
         }
     }
 
+    /// Whether the surface composites with pre-multiplied alpha (see-through).
+    pub fn is_transparent(&self) -> bool {
+        self.state.lock().transparent
+    }
+
     // ── geometry / scale ──────────────────────────────────────────────────────
 
     /// Physical size of the window in device pixels.
@@ -1463,7 +1468,15 @@ impl PlatformWindow for AndroidPlatformWindow {
     }
 
     fn background_appearance(&self) -> WindowBackgroundAppearance {
-        WindowBackgroundAppearance::Opaque
+        // Launcher patch: report the real surface mode. GPUI only picks subpixel
+        // glyphs for Opaque windows, and gpui_wgpu's subpixel pipeline writes colour
+        // only (no alpha), so on a see-through surface glyphs over dst alpha 0 were
+        // added onto whatever is behind the window (text went pale / white).
+        if self.window.is_transparent() {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        }
     }
 
     fn set_title(&mut self, title: &str) {
@@ -1472,8 +1485,9 @@ impl PlatformWindow for AndroidPlatformWindow {
         log::debug!("AndroidPlatformWindow::set_title({title})");
     }
 
-    fn set_background_appearance(&self, _background: WindowBackgroundAppearance) {
-        // Could toggle transparency on the renderer, but for now no-op.
+    fn set_background_appearance(&self, background: WindowBackgroundAppearance) {
+        self.window
+            .set_transparent(background != WindowBackgroundAppearance::Opaque);
     }
 
     fn minimize(&self) {
