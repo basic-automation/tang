@@ -1859,6 +1859,9 @@ impl LauncherView {
         }
         let rename_id = fid.clone();
         let old = f.name.clone();
+        use launcher_core::a11y::{self as ax, flag as axf, Role as AxRole};
+        let ax_title = self.a11y.mark("folder-title", AxRole::View, f.name.clone(), axf::HEADING);
+        let ax_rename = self.a11y.mark("folder-rename", AxRole::Button, ax::folder_action(ax::FolderAction::Rename, &f.name), axf::CLICKABLE);
         vec![
             div()
                 .id("folder-scrim")
@@ -1885,9 +1888,9 @@ impl LauncherView {
                 .gap_2()
                 .child(
                     div().flex().items_center().gap_2().px_1()
-                        .child(div().flex_1().min_w_0().overflow_hidden().child(title))
+                        .child(div().relative().flex_1().min_w_0().overflow_hidden().child(title).children(ax_title))
                         .child(
-                            div().id("folder-rename").flex_none().h(px(48.0)).px_3().flex().items_center().justify_center().rounded(px(12.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
+                            div().id("folder-rename").relative().children(ax_rename).flex_none().h(px(48.0)).px_3().flex().items_center().justify_center().rounded(px(12.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     v.folder_rename = Some((rename_id.clone(), old.clone()));
                                     v.show_keyboard();

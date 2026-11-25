@@ -935,7 +935,7 @@ impl LauncherView {
                 .collect();
             let k = if cx.reduce_motion() { 0.0 } else { self.anim_scale };
             let scroll = self.rec.chip_scroll.clone();
-            div().pt(px(16.0)).pb(px(8.0)).flex_none().child(tang_ui::chip_row(t, "rec-chip", &mut self.rec.chips, &labels, &widths, sel, &[], &scroll, 16.0, k, taps))
+            div().pt(px(16.0)).pb(px(8.0)).flex_none().child(tang_ui::chip_row(t, "rec-chip", &mut self.rec.chips, &labels, &widths, sel, &[], &scroll, 16.0, k, taps, vec![]))
         };
 
         let mut list = div()

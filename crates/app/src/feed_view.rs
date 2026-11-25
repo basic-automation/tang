@@ -840,7 +840,9 @@ impl LauncherView {
         }
         let k = if cx.reduce_motion() { 0.0 } else { self.anim_scale };
         let chip_scroll = self.feed.chip_scroll.clone();
-        let chips = tang_ui::chip_row(t, "feed-chip", &mut self.feed.chips, &labels, &widths, sel, &[], &chip_scroll, SIDE, k, taps);
+        let marks = labels.iter().enumerate().map(|(i, l)| self.a11y.mark(format!("feed-chip/{i}"), launcher_core::a11y::Role::Button, l.to_string(),
+            launcher_core::a11y::flag::CLICKABLE | if i == sel { launcher_core::a11y::flag::SELECTED } else { 0 })).collect();
+        let chips = tang_ui::chip_row(t, "feed-chip", &mut self.feed.chips, &labels, &widths, sel, &[], &chip_scroll, SIDE, k, taps, marks);
         div().id("feed-header").min_h(px(header_h(tang_ui::font_scale()))).flex_none().flex().flex_col()
             .child(
                 div().px(px(SIDE)).flex().items_center()
@@ -988,16 +990,33 @@ impl LauncherView {
         self.feed.seen_past = self.feed.seen_past.max(past);
     }
 
+    fn feed_source(r: &Ranked, subs: &[Subscription]) -> String {
+        subs.iter().find(|s| s.url == r.entry.item.feed_url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(&r.entry.item.feed_url))
+    }
+
+    /// Card node (title + source; tap opens, long-press menu), laid first so
+    /// the ⋮ node painted inside the card stays on top of it.
+    fn feed_card_mark(&self, key: String, r: &Ranked, subs: &[Subscription]) -> Option<AnyElement> {
+        use launcher_core::a11y as ax;
+        self.a11y.mark(key, ax::Role::Button, ax::feed_card(&r.entry.item.title, &Self::feed_source(r, subs)), ax::flag::CLICKABLE | ax::flag::LONG_CLICKABLE)
+    }
+
     fn feed_meta(&self, t: &Theme, r: &Ranked, subs: &[Subscription]) -> gpui::Div {
-        let name = subs.iter().find(|s| s.url == r.entry.item.feed_url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(&r.entry.item.feed_url));
+        let name = Self::feed_source(r, subs);
         div().flex().items_center().gap(px(6.0)).min_w_0()
             .child(div().size(px(8.0)).rounded(px(4.0)).flex_none().when(!r.entry.read, |d| d.bg(c(t.accent()))))
             .child(dm(Type::Details, c(t.text_dim()), format!("{name} · {}", age_label(now_s(), r.entry.when()))).overflow_hidden().whitespace_nowrap().text_ellipsis())
     }
 
     fn feed_more_btn(&self, t: &Theme, i: usize, cx: &mut Context<Self>) -> AnyElement {
-        div().id(("feed-more", i)).size(px(28.0)).flex_none().flex().items_center().justify_center().rounded(px(14.0)).active(|d| d.bg(c(popup::muted(t))))
-            .child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
+        use launcher_core::a11y as ax;
+        let title = self.feed.ranked.get(i).map(|r| r.entry.item.title.clone()).unwrap_or_default();
+        // 48 dp hit (and node) around the 28 dp ring; negative margins keep the card's layout.
+        let slop = (popup::ROW_HIT - 28.0) / 2.0;
+        div().id(("feed-more", i)).relative().size(px(popup::ROW_HIT)).m(px(-slop)).flex_none().flex().items_center().justify_center().group("feed-more")
+            .child(div().id("ring").size(px(28.0)).flex().items_center().justify_center().rounded(px(14.0)).group_active("feed-more", |d| d.bg(c(popup::muted(t))))
+                .child(rec_glyph(RecGlyph::More, c(t.text()), 18.0)))
+            .children(self.a11y.mark(format!("feed-more/{i}"), ax::Role::Button, ax::feed_more(&title), ax::flag::CLICKABLE))
             .on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = Some(i); v.buzz(actions::Haptic::LongPress); cx.notify(); }))
             .into_any_element()
     }
@@ -1053,7 +1072,8 @@ impl LauncherView {
         let r = self.feed.ranked[i].clone();
         let image = r.entry.item.thumbnail.clone().filter(|_| self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
         let title_col = if r.entry.read { t.text_dim() } else { t.text() };
-        let mut card = div().id(("feed-hero", i)).relative().h(px(hero_h(r.entry.item.thumbnail.is_some() && self.feed.thumbs.get(r.entry.item.thumbnail.as_deref().unwrap_or("")).is_some_and(|x| x.is_some())))).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+        let ax_card = self.feed_card_mark(format!("feed-card/{i}"), &r, subs);
+        let mut card = div().id(("feed-hero", i)).relative().children(ax_card).h(px(hero_h(r.entry.item.thumbnail.is_some() && self.feed.thumbs.get(r.entry.item.thumbnail.as_deref().unwrap_or("")).is_some_and(|x| x.is_some())))).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 4.0, 4.0)).overflow_hidden().flex().flex_col();
         if let Some(im) = image {
             card = card.child(div().h(px(HERO_IMG_H)).flex_none().overflow_hidden().rounded_t(px(20.0)).child(img(im).w_full().h(px(HERO_IMG_H)).object_fit(gpui::ObjectFit::Cover)))
@@ -1072,7 +1092,8 @@ impl LauncherView {
         let r = self.feed.ranked[i].clone();
         let image = r.entry.item.thumbnail.clone().filter(|_| self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
         let title_col = if r.entry.read { t.text_dim() } else { t.text() };
-        div().id(("feed-item", i)).relative().h(px(compact_h())).flex_none().rounded(px(18.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+        let ax_card = self.feed_card_mark(format!("feed-card/{i}"), &r, subs);
+        div().id(("feed-item", i)).relative().children(ax_card).h(px(compact_h())).flex_none().rounded(px(18.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 3.0, 3.0)).flex().gap(px(10.0)).pl(px(14.0)).pr(px(14.0)).pt(px(12.0))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(6.0))
                 .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).when(image.is_none(), |d| d.child(self.feed_more_btn(t, i, cx))))

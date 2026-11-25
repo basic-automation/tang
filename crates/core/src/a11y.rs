@@ -38,6 +38,8 @@ pub mod flag {
     pub const SCROLLABLE: u16 = 1 << 8;
     /// Offers ACTION_DISMISS (mapped to Back).
     pub const DISMISSABLE: u16 = 1 << 9;
+    /// A section or card title (TalkBack heading navigation; API 28+).
+    pub const HEADING: u16 = 1 << 10;
 }
 
 /// One virtual view.
@@ -162,6 +164,15 @@ pub const FEED_SORT: &str = "Sort feed";
 pub const FEED_REFRESH: &str = "Refresh feed";
 pub const FEED_ADD: &str = "Add feed";
 
+/// A feed card: its title, then where it came from.
+pub fn feed_card(title: &str, source: &str) -> String {
+    if source.is_empty() { title.to_string() } else { format!("{title}, {source}") }
+}
+/// A feed card's overflow (⋮) button.
+pub fn feed_more(title: &str) -> String {
+    format!("More options for {title}")
+}
+
 /// Home long-press menu: pane title and rows (plain; the visible rows
 /// carry Tang voice).
 pub const HOME_MENU: &str = "Home options";
@@ -284,6 +295,13 @@ pub fn pill(query: &str, drawer: bool, loading: bool, error: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feed_card_labels() {
+        assert_eq!(feed_card("Rust 2.0", "blog.rust-lang.org"), "Rust 2.0, blog.rust-lang.org");
+        assert_eq!(feed_card("Rust 2.0", ""), "Rust 2.0");
+        assert_eq!(feed_more("Rust 2.0"), "More options for Rust 2.0");
+    }
 
     #[test]
     fn editor_and_menu_labels_are_plain() {
