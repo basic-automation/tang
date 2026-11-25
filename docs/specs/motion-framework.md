@@ -1,6 +1,8 @@
 # Motion Framework (Tang): spec
 
-> Status: draft, design only. Nothing here was built or run on the phone. The phone was not used; checks are host and `cargo ndk` only.
+> Status: framework built (`crates/motion`, crate `tang-motion`) and wired into the app for motion-polish items 0–3, the toggle and the chip row. Not run on the phone; checks are host tests and `cargo ndk` only. §13 is the migration guide for the rollout session.
+>
+> **Override from the user (supersedes §0 bullet 5, §5 "raises the refresh rate", §8.3 and §11 step 5):** Tang never forces a refresh rate. No `ANativeWindow_setFrameRate*`, no `preferredDisplayModeId`, no `preferredRefreshRate`. Android's adaptive refresh decides; the framework measures whatever rate it picks and must hold up to 120 Hz (8.3 ms) with ~no dropped frames.
 > Branch inputs: `claude/motion-polish-350e40` (spec items 0–3) and `motion-entrances` (presets and Presence). Phase 3.7 items A–R are re-expressed here as presets.
 
 ## 0. Where this spec departs from the request
@@ -9,7 +11,7 @@
 - **"Clamped dt" must not slow animations down after a hitch.** [Certain] The branch's `raw_dt.min(1/30)` makes animations fall behind wall time after a dropped frame. A closed-form spring can jump any distance exactly. dt is clamped only to a **stall cap of 250 ms**, which covers resume-from-background and debugger pauses. Below that cap the animation catches up.
 - **"Closed form evaluated at t" and "retarget preserving velocity" conflict if t is measured from the start.** [Certain] Resolution: each Spring keeps state `(x, v, target)` and advances it with the closed-form *propagator* over `dt`. That is exact for any dt and frame-rate independent, and a retarget simply keeps `(x, v)`. A Spring does not keep a start time.
 - **A per-view registry alone cannot give "one frame request per window".** Each view gets an `Animator`, and each window gets a `FrameClock` that the Animators register with. The clock issues the single `request_animation_frame`.
-- **`Surface.setFrameRate` is Java.** [Certain] The NDK equivalent is already in use (`ANativeWindow_setFrameRateWithChangeStrategy`). The fix is the strategy argument plus the activity's `preferredDisplayModeId`. A second Java path is not needed.
+- ~~`Surface.setFrameRate` / `preferredDisplayModeId`~~ Superseded: all refresh-rate votes were removed (see status note).
 
 ## 1. Rules (non-negotiable)
 
@@ -267,7 +269,7 @@ impl<T: Animatable> PanValue<T> {
 pub struct Rubber { pub min: f32, pub max: f32, pub k: f32 /*0.55*/ }
 ```
 
-`down` also sets `FrameClock.touching = true`, which raises the refresh rate (§8) before the first move arrives.
+`FrameClock::set_touching(true)` keeps frames coming while a finger is down (it does not vote for a refresh rate).
 
 ## 6. Presence and Transitions
 
@@ -350,11 +352,7 @@ During flight the source and destination elements are hidden with alpha 0, and a
 
 1. **Pass the time through.** In `frame_source.rs`, `on_vsync` stores `frame_time_nanos` in an `AtomicI64` next to `FRAME_DUE`. On API ≥ 33, `AChoreographer_postVsyncCallback` is used instead, and `AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos(data, preferred_index)` is stored as well. The host loop builds a `FrameStamp` and hands it to `FrameClock::begin_frame` through a window-level hook (`Window::set_frame_stamp`, a small vendored patch).
 2. **Measure the interval.** `REFRESH_INTERVAL` becomes runtime state: the median of the last 8 vsync deltas, seeded from `AChoreographer_registerRefreshRateCallback` (API 30+). The pacer's "behind, draw now" threshold becomes `interval`, not 16.7 ms. The fallback clock uses the same value. [Certain] This fixes the double-vsync penalty (map risk 2).
-3. **Ask for high refresh only while it helps.**
-   - `FrameClock` notifies the platform with `set_high_refresh(bool)` on each edge of `wants_frame()`, with a **hysteresis of 300 ms of idle** before dropping back.
-   - Rust side: `ANativeWindow_setFrameRateWithChangeStrategy(win, 120.0 or 0.0, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT, ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS)`. A value of 0 clears the vote, so the panel can return to 60 Hz or its idle LTPO rate.
-   - Java side (`LauncherBridge.setAnimating`): it is generalised from "workspace slide" to this signal, and it sets `preferredDisplayModeId` to the 120 Hz mode at the current resolution. Setting `preferredRefreshRate` alone is not enough. [Likely] On Pixel panels the display-mode vote wins over the surface vote while the launcher is in front.
-   - `touching` asserts the vote on `ACTION_DOWN`, before any frame is needed. [Guessing] A mode switch takes 1–2 frames, which is why the vote goes out on touch-down.
+3. **No refresh-rate vote (built).** The window's `ANativeWindow_setFrameRate*(120)` on create and Java `setAnimating` (`preferredRefreshRate`) were removed. The adaptive-refresh policy picks the rate for battery; the clock and pacer follow the measured interval, so motion is exact at 60/90/120/144 Hz and the pacer serves an overrunning frame at once at whatever rate is active.
 4. **Present mode:** keep `Mailbox` with latency 2 for now. [Guessing] `Fifo` with latency 1 may cut a frame of latency at 120 Hz, but that is left as a measured experiment (§9), not part of the spec.
 
 ## 9. Frame budget and measurement
@@ -403,3 +401,75 @@ During flight the source and destination elements are hidden with alpha 0, and a
 - [Guessing] Does gpui-pre expose `SpringConfig::propagator` publicly? If not, port it (~40 lines) under test.
 - [Likely] When the 10a is idle and drops below 60 Hz with LTPO, the first touch frame may arrive late. Hysteresis plus the touch-down vote should cover it; this needs measuring.
 - Should `collapse_height` be replaced with a clip and a translate of the rows below? That avoids relayout but needs AnimatedList to own every row offset. Default for now: yes inside AnimatedList, relayout everywhere else.
+## 13. As built, and the rollout migration guide
+
+### 13.1 What landed (branch `motion-framework`)
+
+| Piece | Where |
+|---|---|
+| Crate `tang-motion` (no gpui by default; `features = ["gpui"]` adds `Animatable` for `Point/Size/Bounds/Corners<Pixels>`) | `crates/motion` |
+| Vsync passthrough: `gpui_mobile::android::frame_stamp() -> Option<FrameStamp { vsync_ns, interval_ns, frame_index }>`; interval = median of the last 8 back-to-back vsync deltas; `FramePacer` interval follows it (seeded at 8.33 ms) | `vendor/gpui-mobile/src/android/frame_source.rs`, `frame_pacer.rs` |
+| Refresh-rate pinning removed (window create, Java `setAnimating`, bridge, callers) | `window.rs`, `LauncherBridge.java`, `android-bridge`, `bundle_view.rs`, `ui.rs` |
+| `LauncherView.clock: FrameClock` fed by `frame_stamp()` (host fallback: monotonic ns) | `crates/app/src/ui.rs` `render` |
+| `motion_k()` = `MotionEnv::time_scale()` (never 0); `motion_reduced()` gates optional flourishes | `ui.rs` |
+| launcher-core `Spring` = closed-form propagator, no dt clamp, scale 0 → 0.25 floor | `crates/core/src/motion.rs` |
+| Tokens, `sampled_easing` shim (settle cached), `spring_since` on tang-motion, `motion_ext::apply_look` | `crates/ui/src/{icon,pill,menu,motion_ext}.rs` |
+| Toggle: `toggle_ex(.., k: f32)` (time scale, not a reduce cut); chip row: widths on the stack | `menu.rs`, `chip_row.rs` |
+| `scripts/frame-check.sh` (gfxinfo framestats, SurfaceFlinger fallback, `tag=motion` lines) | `scripts/` |
+
+Deviations from §3–§9, all deliberate:
+- `present_ns` is always `None`: the API 33 `postVsyncCallback` path is not wired yet; animation time = `vsync + interval`.
+- Rest thresholds are per `Unit` in value units (`Dp` 0.1 dp / 4 dp/s, `Progress` 1e-3 / 1e-2/s, `Alpha`, `Colour`, `Angle`), not multiplied by the scale factor. The rest speed is divided by the time scale, so a 2× faster spring rests in half the time.
+- `Timeline` is a generic cue list `Timeline<C, N>` (`advance(dt, |cue| …)`), not slot-typed tracks. `Keyframes<T, N>` samples piecewise with per-segment easing.
+- `Presence::apply` is `Presence::look(..) -> Look`; gpui application is `tang_ui::motion_ext::apply_look` (alpha + offset; clip and leaf scale stay with the caller).
+- `AnimatedList::after_layout` corrects one frame late (no bounds prediction yet).
+- Toggle press still uses gpui `with_spring` (now on HOLD scaled by `k`); gpui cuts it when `cx.reduce_motion()` is set. Move it to an `Animator` slot in the rollout.
+- `spring_since` keeps its legacy "k ≤ 0 → at the end" branch for callers not yet on `motion_k`; the app no longer passes 0.
+- The `tag=motion` burst log only sees what reports to `LauncherView.clock` (drawer, pager, folder, welcome). The other 18 `request_animation_frame` sites still request frames themselves.
+
+### 13.2 Public API (tang-motion)
+
+```text
+SpringCfg { k, c, m }  new · from_tuple · tuple · scaled(time_k) · zeta · omega · propagator(dt) · response(t) · settle_time(eps)
+Spring<T>              new(at, cfg, Unit) · get/velocity/target · set_target · with(cfg) · to(t, cfg) · jump · set_state · impulse
+                       hold(at, t_ns) · release(target, t_ns) · release_with(target, v) · is_moving · tick(&Propagator) · step(dt, k)
+Tween<T>, Easing       to(v, ms, ease) (from current value) · tick(scaled dt) · Easing::{Linear, Standard, Emphasized, Decel, Accel, Bezier, spring(cfg)}
+sampled                sampled_easing(cfg, eps) · cached(cfg) · since(cfg, elapsed, k) · Sampled::new(cfg) (static, one settle computation)
+Animator               spring/tween → SpringRef<T>/TweenRef<T> · get/velocity/target/is_moving · set_target/to/with/jump/set_state/impulse
+                       hold/release/release_with · tween_get/tween_to/tween_jump · free · tick(&FrameClock, &MotionEnv) -> moving count
+FrameClock, FrameStamp begin_frame(stamp) · begin_frame_at(mono_ns) · dt · now_ns · refresh_hz · report(n) · set_touching · end_frame() -> want frame
+MotionEnv              new(reduce, animator_scale) · time_scale() ∈ [0.25, 10] · distance_scale() · reduced()
+Presence               new(a, Transition, initially) · show/hide/set · state/mounted/progress · look(a, distance_scale) -> Look
+Transition, Look       Fade · Slide(Dir, dp) · Rise(dp) · GrowFrom { anchor, to } · Scale(from) · CollapseHeight · Scrim(max) · crossfade(p)
+AnimatedList<K>        new(enter, Stagger) · sync(a, keys, initial) · advance(a, dt) · after_layout(a, key, Rect) · look(a, key, ds) · rows()
+SharedElement          new · fly(a, from, to, radius, cfg) · retarget · in_flight · rect · corner
+PanValue, Rubber       down(a, t_ns) · moved(a, delta, t_ns) · up(a, t_ns, snap(x, v)) · Rubber::new(min, max, limit).apply(x)
+Stagger, Timeline, Keyframes   Stagger::default() = 24 ms, cap 8 · Timeline::new([(t, cue); N]).advance(dt, f) · Keyframes::sample(t)
+VelocityTracker        push(t_ns, lanes) · estimate(now_ns)   (≤ 3 samples within 50 ms; 0 if the finger stopped > 40 ms)
+FrameStats, trace      frame(gap, interval) · burst_end -> BurstReport (frames, dropped, p50/p95/p99/worst, janky_pct) · trace::section(c"tang:…") · trace::counter
+tokens                 HOLD LIFT LAUNCH SETTLE SLIDE PAGE FADE CLOSE DRAWER · FADE_MS CROSSFADE_MS · ALL
+```
+
+Counters and markers compile only in debug builds or with `--features tang-motion/motion-stats`.
+
+### 13.3 Migration guide (rollout session)
+
+Order: one surface per commit, `cargo test --workspace` + `cargo ndk … check -p launcher --tests` after each.
+
+1. **Driver.** Views other than `LauncherView` (feed, recordings, bundle, edit, pager) either share the window clock or own an `Animator` and report to it. Pattern at the top of `render`:
+   ```rust
+   let env = MotionEnv::new(cx.reduce_motion(), self.anim_scale);
+   let moving = self.anim.tick(&clock, &env);   // clock: the window's FrameClock (begin_frame already called this frame)
+   clock.report(moving);
+   // … build elements reading self.anim.get(ref) …
+   if clock.end_frame() { window.request_animation_frame(); }   // exactly once per window
+   ```
+   Move `LauncherView.clock` to a window-level owner (a `Global` keyed by window, or pass `&mut FrameClock` down) when a second view needs it; then delete every other `request_animation_frame` in `crates/{app,ui,core}` (18 in ui.rs, `hint.rs:181` empty-canvas pump, chip_row `window.refresh()`).
+2. **Stored-instant one-shots → slots.** `x_at: Option<Instant>` + `spring_since(at, now, CFG, k)` becomes `r: SpringRef<f32>` created once, `a.to(r, 1.0, tokens::X)` on the event, `a.get(r)` in render. This makes them interruptible with velocity. Where the start must stay an `Instant` (persisted, scheduled), use `tang_motion::sampled::since(cfg, elapsed, k)` (cached settle).
+3. **Reduce motion.** Pass `motion_k(anim_scale, reduce)` (never 0) everywhere a `k` is taken; then delete the `if k <= 0.0 { return end }` branches in `menu.rs`, `chip_row.rs`, `results_motion.rs`, `icon.rs`, `pager_view.rs` (`follow_dx`, `edge_wobble_dx`) and `spring_since`. Use `MotionEnv::reduced()` only to skip optional flourishes. Never call `cx.reduce_motion()` to cut.
+4. **gpui `with_animation` / `with_spring`** (pill.rs, icon.rs, menu.rs, toggle press): replace with Animator slots or `Presence` + `apply_look`; gpui cuts these under reduce motion (`animation.rs:300, 407`).
+5. **Enter/exit (motion-entrances spec).** Every mount/unmount: `Presence::new(a, Transition::…, false)`, `set(a, visible)`, render while `mounted(a)`, style with `look(a, env.distance_scale())`. Sheets: `Rise` + a second `Presence`/`Scrim` reading the same `p`. Popovers/folder: `GrowFrom { anchor, to }` (clip + child translate; never scale a subtree). Lists: `AnimatedList` (`sync` each render, `after_layout` from a canvas prepaint, `advance` after `tick`).
+6. **Gestures.** Pager, drawer and sheet drags: `PanValue` over a `SpringRef<f32>` with `Rubber` at the edges; feed it motion-event times (ns), not frame times. `up(..)` hands the tracker velocity to the spring.
+7. **Shared elements.** Icon → folder slot, folder preview apps: `SharedElement::fly`, hide both ends while `in_flight`, draw the proxy leaf in the overlay.
+8. **Lint.** Add `scripts/check-motion.sh`: fail on `request_animation_frame`, `Instant::now()` used for animation, or `reduce_motion()` in `crates/{app,ui,core}` outside the driver.
+9. **Measure** (phone, when free): `scripts/frame-check.sh pages`, `… drawer`, `… tap X Y` on a folder. Target: janky % ≈ 0 at whatever rate the panel reports, debug `tag=motion` p95 < 7 ms, p99 < 8.3 ms at 120 Hz. If SurfaceFlinger shows 120 Hz only intermittently, that is the adaptive policy, not a bug: do not add a vote.
