@@ -316,12 +316,12 @@ impl LauncherView {
         true
     }
 
-    /// Commit a staged switch once its icons are in (or after 400 ms, keeping
+    /// Commit a staged switch once its icons are in (or after 1 s, keeping
     /// old icons for any still missing). `poll`: called from render; returns
     /// whether a stage is still pending (keep frames coming).
     pub(super) fn commit_theme_stage(&mut self, poll: bool) -> bool {
         let Some(st) = self.theme_stage.as_ref() else { return false };
-        let late = st.at.elapsed() > std::time::Duration::from_millis(400);
+        let late = st.at.elapsed() > std::time::Duration::from_millis(1000);
         if !st.wait.is_empty() && !late {
             return poll;
         }
