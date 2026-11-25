@@ -835,11 +835,11 @@ impl LauncherView {
                 // repaints without it (a notify per event cost ~10 fps on the 10a).
                 let before = (v.feed_window(v.feed.ranked.len()), v.feed.pull > 8.0, v.feed.seen_past);
                 match e.touch_phase {
-                    TouchPhase::Started => { v.feed.scroll_t0 = Some((None, Instant::now(), 0)); v.feed.paints.set((None, None, 0)); }
+                    TouchPhase::Started => { v.feed.scroll_t0 = Some((None, Instant::now(), 0)); v.feed.paints.set((None, None, 0)); let _ = flog::frame_summary(); }
                     // fps over the frames actually painted during the gesture: (frames − 1) / (last − first).
                     TouchPhase::Ended | TouchPhase::Cancelled => if let (Some(_), (Some(first), Some(last), n)) = (v.feed.scroll_t0.take(), v.feed.paints.get()) {
                         let ms = (last - first).as_secs_f64() * 1000.0;
-                        if n >= 5 && ms > 0.0 { flog::event(&["frames", &n.to_string(), &format!("{ms:.0}"), &format!("{:.0}", (n - 1) as f64 * 1000.0 / ms)]); }
+                        if n >= 5 && ms > 0.0 { flog::event(&["frames", &n.to_string(), &format!("{ms:.0}"), &format!("{:.0}", (n - 1) as f64 * 1000.0 / ms), &flog::frame_summary().unwrap_or_default()]); }
                     },
                     _ => {}
                 }
@@ -861,6 +861,7 @@ impl LauncherView {
             let (f, _, n) = paints.get();
             let now = Instant::now();
             paints.set((f.or(Some(now)), Some(now), n + 1));
+            flog::painted();
         }).absolute().size_0());
         let _ = counting;
         if self.feed.pull > 8.0 || self.feed.refreshing {

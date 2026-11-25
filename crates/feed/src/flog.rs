@@ -59,3 +59,35 @@ impl Kind {
         match self { Kind::Feed => "feed", Kind::Article => "article", Kind::Thumb => "thumb", Kind::List => "list", Kind::Discover => "discover" }
     }
 }
+
+/// Per-frame timings collected during a scroll gesture (render start → render end → list paint), ns.
+pub static FRAME_T: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+static RENDER_START: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+static RENDER_NS: Mutex<u64> = Mutex::new(0);
+
+/// Call at the top of the root render; the returned guard records render time when dropped.
+pub fn render_begin() -> RenderGuard { *RENDER_START.lock().unwrap() = Some(std::time::Instant::now()); RenderGuard }
+pub struct RenderGuard;
+impl Drop for RenderGuard {
+    fn drop(&mut self) {
+        if let Some(t) = *RENDER_START.lock().unwrap() { *RENDER_NS.lock().unwrap() = t.elapsed().as_nanos() as u64 }
+    }
+}
+/// Called from the list's paint hook: (render ns, render-start → paint ns) for this frame.
+pub fn painted() {
+    let start = *RENDER_START.lock().unwrap();
+    if let Some(t) = start {
+        let r = *RENDER_NS.lock().unwrap();
+        let mut v = FRAME_T.lock().unwrap();
+        if v.len() < 4096 { v.push((r, t.elapsed().as_nanos() as u64)) }
+    }
+}
+/// Summarise and clear: "render p50/p90 ms, to-paint p50/p90 ms".
+pub fn frame_summary() -> Option<String> {
+    let mut v = std::mem::take(&mut *FRAME_T.lock().unwrap());
+    if v.is_empty() { return None }
+    let pct = |xs: &mut Vec<u64>, p: f64| { xs.sort(); xs[((xs.len() - 1) as f64 * p) as usize] as f64 / 1e6 };
+    let mut r: Vec<u64> = v.iter().map(|x| x.0).collect();
+    let mut t: Vec<u64> = v.drain(..).map(|x| x.1).collect();
+    Some(format!("{:.1};{:.1};{:.1};{:.1}", pct(&mut r, 0.5), pct(&mut r, 0.9), pct(&mut t, 0.5), pct(&mut t, 0.9)))
+}

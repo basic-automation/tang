@@ -6899,6 +6899,7 @@ fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _trace = actions::trace("tang render");
+        let _render_t = tang_feed::flog::render_begin();
         // Icon motion: drawer icons pop in when it opens; keep frames coming while
         // any icon is mid-moment (set by the previous frame's tiles).
         let drawer_open = self.drawer.target >= 1.0;
