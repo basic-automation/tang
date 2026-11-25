@@ -833,6 +833,20 @@
   "where": "crates/app/src/ui.rs:3980"
  },
  {
+  "new": "Name tags on the home gang",
+  "current": "Icon labels",
+  "kind": "settings-row",
+  "screen": "Home long-press and Home settings",
+  "where": "crates/app/src/ui.rs (set-labels)"
+ },
+ {
+  "new": "Name tags in the drawer & folder gang",
+  "current": "Labels in drawer & folders",
+  "kind": "settings-row",
+  "screen": "Home long-press and Home settings",
+  "where": "crates/app/src/ui.rs (set-drawer-labels)"
+ },
+ {
   "new": "A–Z rail in drawer",
   "current": "A–Z rail in drawer",
   "kind": "settings-row",
