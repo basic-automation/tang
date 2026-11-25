@@ -1031,3 +1031,35 @@ Owner: Phase 5, on top of `tang_ui::menu` once item A lands with the Phase 3.7 m
 - **Tab pill:** one LIFT_SPRING curve, as A decided, plus item P's stretch (p_travel relative to the starting tab). No HOLD → SETTLE chain.
 - **Shield nod:** pivot (12, 22), the shield's bottom point on the 24 grid. Rotate the points about the pivot before building the path (PathBuilder rotates about the origin).
 - **Drag lift:** a static 4 dp `Theme::text()` hard shadow in the pressed-band shape (inset 4/2, radius 12, as item M). The row body lifts −4 dp up-left on LIFT_SPRING, so the shadow reads as 8 dp, the same as an icon lift.
+
+## R. Chip motion (filter slide, hint morph)
+
+Owner: Phase 5 (with O/P/Q, on `tang_ui`). Filter chips ship with Phase 7 (Feed); hints exist today (drag hints, `ui.rs` drag/drop). Design: Components → Chip (Kind Filter / Hint; only the selected filter chip has a shadow) and Search & popup → "Chip motion" (filter slide on Chevron + Topo, hint morph).
+
+**Size (already decided):** 2 rem tall (1 rem line + 0.5 rem top and bottom), 1 rem side padding, P label (DM Mono 12), both kinds; follows the system font scale.
+
+### Filter chips — `tang_ui::chip_row`
+
+- **Sticker on the selected chip only:** a static 2 dp `Theme::accent()` hard shadow under the selected chip, travelling with the selection fill. Unselected chips are flat (`surface` fill, 1 dp `text` outline).
+- **Press (held):** HOLD_SPRING (600/22/1), the pressed chip moves +2 dp; an unselected chip's fill goes `surface` → `muted` while held.
+- **Selection slide (one-shot from `selected_at`, `from` = old chip's box):** one row-level fill rect (`text` colour, radius h/2) whose left edge and width ease from the old chip's box to the new one on `sampled_easing(LIFT_SPRING 400/28/1)` (≈ 5 % overshoot, as item P's knob). Stretch: width × (1 + 0.4·sin(π·p_travel)), p_travel as in P's corrections, centred on the travelling box. The fill is drawn under the labels; each label is `bg` while its centre lies inside the fill's span, else `text`. The selected-chip shadow is drawn under the fill and moves with it.
+- **Scroll into view:** if the tapped chip is clipped, the row's scroll offset eases on SLIDE_SPRING (500/28/1) to bring it fully into view with 16 dp margin. Overscroll: `8·tanh(o/8)` dp, back on SETTLE_SPRING.
+- **Row pop-in:** each chip rises 6 dp and fades in on HOLD_SPRING at `stagger(appeared_at, i.min(STAGGER_CAP))`.
+- **Add / remove (tags):** an added chip scales its box 0 → 1 (width clipped, label at final size, as Q's no-subtree-scaling rule) on SETTLE_SPRING (500/18/1, the overshoot reads as a pop); neighbours slide on SLIDE_SPRING. A removed chip's box shrinks 1 → 0 over 120 ms (accelerate) while neighbours close the gap.
+- **Disabled tap:** `head_shake` at half travel.
+- **State:** `ChipRowMotion { selected: usize, selected_at: Option<Instant>, from: Option<(f32 /*x*/, f32 /*w*/)>, pressed: Option<usize>, appeared_at: Option<Instant>, added: Option<(usize, Instant)>, removed: Option<(f32, f32, Instant)>, reject_at: Option<Instant> }`, timed from caller instants like `IconMotion`.
+
+### Hints — `tang_ui::hint`
+
+- **Appear:** rise 6 dp and fade in on LIFT_SPRING (no overshoot visible at ζ 0.7 over 6 dp, and that's intended: hints sit by the finger mid-drag).
+- **Text change:** the capsule's width eases to the new text's width on LIFT_SPRING; the old label fades out and the new one fades in over 120 ms (cross-fade, both centred). Height never changes.
+- **Accepted drop:** fade out over 100 ms.
+- **Refused drop:** one `head_shake` at half travel (960 ms with `SHAKE_DELAY_MS`), then fade out 100 ms.
+- **Toast (no drag in progress):** hold 2 s, then sink 6 dp and fade over 160 ms.
+- **State:** `HintMotion { text: SharedString, shown_at, text_changed_at: Option<Instant>, prev_width: f32, dismissed_at: Option<Instant>, refused_at: Option<Instant> }`.
+
+**Reduce motion:** chips and hints change state at once; no slide, stretch, pop, shake, cross-fade or scroll easing (scroll jumps).
+
+**Frames:** request animation frames only while something above runs.
+
+**Tests (tang_ui):** fill box at p = 0 equals the old chip and at p = 1 the new chip; stretch 1.0 at the ends; a label's colour flips exactly when its centre crosses the fill edge; stagger capped at 8; hint width at the end equals the new text width; refused → shake then fade, total 1060 ms; reduce motion → `moving` false.
