@@ -97,6 +97,14 @@ impl<K: Hash + Eq + Clone> Flip<K> {
         self
     }
 
+    /// Forget everything: the next frame is a first sight (at rest).
+    pub fn reset(&self) {
+        self.rows.borrow_mut().clear();
+        self.order.borrow_mut().clear();
+        self.slots.borrow_mut().clear();
+        *self.started.borrow_mut() = false;
+    }
+
     /// Last recorded height of `key` (a leaving row's closing slot).
     pub fn height(&self, key: &K) -> f32 {
         self.rows.borrow().get(key).and_then(|r| r.b).map_or(0.0, |b| b[3])
@@ -589,6 +597,13 @@ impl<K: Hash + Eq + Clone> Toggles<K> {
         (t.from + (target - t.from) * e, moving)
     }
 
+    /// Like [`level`](Self::level) with `on = true`, but a key seen for the
+    /// first time enters from 0 (inserted dots, badges).
+    pub fn appear(&self, key: &K, now: Instant, k: f32, rm: bool) -> (f32, bool) {
+        self.m.borrow_mut().entry(key.clone()).or_insert(Tog { on: true, from: 0.0, at: now });
+        self.level(key, true, now, k, rm)
+    }
+
     /// Level of `key` with its state `on` this frame, and whether it moves.
     pub fn level(&self, key: &K, on: bool, now: Instant, k: f32, rm: bool) -> (f32, bool) {
         let k = k.max(tang_motion::env::MIN_TIME_SCALE);
@@ -635,5 +650,114 @@ mod toggle_tests {
         let (v, _) = t.level(&3, true, t0 + Duration::from_millis(10), 1.0, true);
         let (v2, mv) = t.level(&3, true, t0 + Duration::from_millis(70), 1.0, true);
         assert!(v < 0.01 && v2 > 0.4 && v2 < 0.6 && mv);
+    }
+}
+
+/// P5 value change for text, keyed, closed form (`&self`): the old text
+/// leaves (α → 0, ty −8, CLOSE x0.5) and only then the new one enters
+/// (α 0 → 1, ty +8 → 0, FADE) — never two texts drawn at once (corollary 7).
+/// Numbers going down roll the other way. First sight is at rest.
+pub struct Texts<K: Hash + Eq + Clone> {
+    m: RefCell<HashMap<K, Roll>>,
+}
+
+struct Roll {
+    cur: String,
+    old: Option<String>,
+    at: Instant,
+    down: bool,
+}
+
+/// What to draw for one rolling text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rolled {
+    pub text: String,
+    pub alpha: f32,
+    pub dy: f32,
+    pub moving: bool,
+}
+
+impl<K: Hash + Eq + Clone> Default for Texts<K> {
+    fn default() -> Self {
+        Texts { m: RefCell::default() }
+    }
+}
+
+fn number_of(s: &str) -> Option<f64> {
+    let d: String = s.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    d.parse().ok()
+}
+
+impl<K: Hash + Eq + Clone> Texts<K> {
+    pub fn roll(&self, key: &K, text: &str, now: Instant, k: f32, rm: bool) -> Rolled {
+        let k = k.max(tang_motion::env::MIN_TIME_SCALE);
+        let mut m = self.m.borrow_mut();
+        let r = m.entry(key.clone()).or_insert_with(|| Roll { cur: text.to_string(), old: None, at: now - std::time::Duration::from_secs(5), down: false });
+        if r.cur != text {
+            // A third value retargets the newest; the oldest is dropped.
+            let shown_old = r.old.is_some() && Flip::<u8>::elapsed(r.at, now) / k < Self::out_secs(rm);
+            if !shown_old {
+                r.old = Some(std::mem::replace(&mut r.cur, text.to_string()));
+                r.at = now;
+            } else {
+                r.cur = text.to_string();
+            }
+            r.down = matches!((r.old.as_deref().and_then(number_of), number_of(text)), (Some(a), Some(b)) if b < a);
+        }
+        let el = Flip::<u8>::elapsed(r.at, now) / k;
+        let out = Self::out_secs(rm);
+        let dir = if r.down { -1.0 } else { 1.0 };
+        if let Some(old) = r.old.as_ref().filter(|_| el < out) {
+            let e = if rm { (el / out).clamp(0.0, 1.0) } else { let c = sampled::cached(faster(tokens::CLOSE, 0.5)); c.ease((el / c.settle).clamp(0.0, 1.0)) };
+            return Rolled { text: old.clone(), alpha: 1.0 - e, dy: if rm { 0.0 } else { -8.0 * dir * e }, moving: true };
+        }
+        let t = el - out;
+        let (e, moving) = if rm { let x = t / (tokens::RM_IN_MS as f32 / 1000.0); (x.clamp(0.0, 1.0), x < 1.0) } else { sampled::since(tokens::FADE, t, 1.0) };
+        if !moving {
+            r.old = None;
+        }
+        Rolled { text: r.cur.clone(), alpha: e.clamp(0.0, 1.0), dy: if rm { 0.0 } else { 8.0 * dir * (1.0 - e) }, moving: moving && r.old.is_some() }
+    }
+
+    /// How long the outgoing text is drawn: until its α < 0.05 (corollary 7).
+    fn out_secs(rm: bool) -> f32 {
+        if rm {
+            return tokens::RM_OUT_MS as f32 / 1000.0;
+        }
+        static T95: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+        *T95.get_or_init(|| {
+            let s = sampled::cached(faster(tokens::CLOSE, 0.5));
+            let (mut lo, mut hi) = (0.0f32, 1.0f32);
+            for _ in 0..30 {
+                let mid = (lo + hi) / 2.0;
+                if s.ease(mid) < 0.95 { lo = mid } else { hi = mid }
+            }
+            hi * s.settle
+        })
+    }
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn sequenced_roll() {
+        let t: Texts<u8> = Texts::default();
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let r = t.roll(&1, "5", t0, 1.0, false);
+        assert_eq!((r.text.as_str(), r.alpha, r.moving), ("5", 1.0, false));
+        let r = t.roll(&1, "6", ms(10), 1.0, false);
+        assert!(r.text == "5" && r.alpha > 0.9 && r.moving);
+        let r = t.roll(&1, "6", ms(150), 1.0, false);
+        assert!(r.text == "6" && r.alpha < 0.6 && r.dy > 0.0, "{r:?}");
+        let r = t.roll(&1, "6", ms(2000), 1.0, false);
+        assert_eq!((r.text.as_str(), r.alpha, r.dy, r.moving), ("6", 1.0, 0.0, false));
+        // Down rolls the other way.
+        t.roll(&1, "3", ms(2010), 1.0, false);
+        let r = t.roll(&1, "3", ms(2200), 1.0, false);
+        assert!(r.text == "3" && r.dy < 0.0, "{r:?}");
     }
 }

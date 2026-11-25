@@ -61,7 +61,7 @@ END {
     ok = 0
     for (j = i - 3; j <= i; j++) {
       if (j < 1) continue
-      if (line[j] ~ /motion: static|Fx|Presence|Swap|\.look\(|fx\.|child_look|enter::/) ok = 1
+      if (line[j] ~ /motion: static|Fx|Presence|Swap|\.look\(|fx\.|child_look|enter::|tog\(|lv_?[a-z0-9_]*|roll(ed)?\(|flip/) ok = 1
     }
     # Style-only toggles (no child mounted on the line) are not mounts.
     if (l !~ /child|children/) ok = 1

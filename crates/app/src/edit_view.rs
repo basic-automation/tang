@@ -45,6 +45,10 @@ pub(super) struct EditState {
     pub flip_rec: super::FlipRec<u64>,
 }
 
+fn renaming_of(v: &LauncherView, id: &str) -> bool {
+    v.edit.renaming.as_deref() == Some(id)
+}
+
 fn edit_key(s: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -333,8 +337,17 @@ impl LauncherView {
                                 cx.notify();
                             }))),
                     )
-                    .children(matches!(screen, Edit::Pages).then(|| self.workspace_bar(cx)).flatten())
-                    .child(div().id("edit-body").flex_1().min_h_0().when(self.edit.drag.is_none(), |d| d.overflow_y_scroll()).px_3().child(body))
+                    .children({
+                        // A7: the workspace bar drops in from the top on Pages (P8 rise).
+                        let lv = self.tog(54, 0, matches!(screen, Edit::Pages));
+                        (lv > 0.0).then(|| self.workspace_bar(cx)).flatten().map(|b| div().relative().top(px(-24.0 * (1.0 - lv))).opacity(lv.clamp(0.0, 1.0)).child(b))
+                    })
+                    .child({
+                        // A7: Workspaces <-> Pages body swap, lateral ±32 by tab order (P1).
+                        let lv = self.tog(55, 0, matches!(screen, Edit::Pages)).clamp(0.0, 1.0);
+                        let (dx, a) = if matches!(screen, Edit::Pages) { (32.0 * (1.0 - lv), lv) } else { (-32.0 * lv, 1.0 - lv) };
+                        div().id("edit-body").flex_1().min_h_0().when(self.edit.drag.is_none(), |d| d.overflow_y_scroll()).px_3().relative().left(px(dx)).opacity(a).child(body)
+                    })
                     .child(card_tracker(cx.entity().downgrade()).absolute().inset_0())
                     .into_any_element(),
             );
@@ -364,6 +377,9 @@ impl LauncherView {
         let cards = order.into_iter().enumerate().map(|(pos, i)| {
             let w = &self.layout.workspaces[i];
             let id = w.id.clone();
+            // A11 (P8 / P10): tags, move buttons and the rename ring come and go in place.
+            let tk = super::tkey(&id);
+            let (lv_ren, lv_def, lv_l, lv_r, lv_sd) = (self.tog(40, tk, renaming_of(self, &id)), self.tog(41, tk, i == def), self.tog(42, tk, pos > 0), self.tog(43, tk, pos + 1 < n), self.tog(44, tk, i != def));
             let renaming = self.edit.renaming.as_deref() == Some(id.as_str());
             let name: SharedString = if renaming { format!("{}▏", self.edit.rename_text).into() } else { w.name.clone().into() };
             let theme_id = self.layout.workspace_theme(i, "default").to_string();
@@ -394,7 +410,7 @@ impl LauncherView {
                                 .rounded(px(8.0))
                                 .text_size(tang_ui::rem(17.0))
                                 .text_color(c(t.text()))
-                                .when(renaming, |d| d.bg(c(popup::muted(&t))).border_2().border_color(c(t.accent())))
+                                .when(lv_ren > 0.0, |d| d.bg(tang_ui::enter::fade(c(popup::muted(&t)), lv_ren)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), lv_ren)))
                                 .child(name)
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     v.edit.rename_text = v.layout.workspaces.iter().find(|w| w.id == id_r).map(|w| w.name.clone()).unwrap_or_default();
@@ -403,7 +419,7 @@ impl LauncherView {
                                     cx.notify();
                                 })),
                         )
-                        .when(i == def, |d| d.child(tang_ui::tag(&t, "default"))),
+                        .when(lv_def > 0.0, |d| d.child(div().opacity(lv_def.clamp(0.0, 1.0)).top(px(4.0 * (1.0 - lv_def))).relative().child(tang_ui::tag(&t, "default")))),
                 )
                 .child(
                     div()
@@ -424,22 +440,22 @@ impl LauncherView {
                     div()
                         .flex()
                         .gap_2()
-                        .when(pos > 0, |d| {
-                            d.child(self.edit_item(SharedString::from(format!("ws-left-{i}")), "◀").on_click(cx.listener(move |v, _, _w, cx| {
+                        .when(lv_l > 0.0, |d| {
+                            d.child(self.edit_item(SharedString::from(format!("ws-left-{i}")), "◀").opacity(lv_l.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
                                 let _ = v.layout.move_workspace(&id_l, pos - 1);
                                 v.layout_dirty = true;
                                 cx.notify();
                             })))
                         })
-                        .when(pos + 1 < n, |d| {
-                            d.child(self.edit_item(SharedString::from(format!("ws-right-{i}")), "▶").on_click(cx.listener(move |v, _, _w, cx| {
+                        .when(lv_r > 0.0, |d| {
+                            d.child(self.edit_item(SharedString::from(format!("ws-right-{i}")), "▶").opacity(lv_r.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
                                 let _ = v.layout.move_workspace(&id_rgt, pos + 1);
                                 v.layout_dirty = true;
                                 cx.notify();
                             })))
                         })
-                        .when(i != def, |d| {
-                            d.child(self.edit_item(SharedString::from(format!("ws-def-{i}")), "Set default").on_click(cx.listener(move |v, _, _w, cx| {
+                        .when(lv_sd > 0.0, |d| {
+                            d.child(self.edit_item(SharedString::from(format!("ws-def-{i}")), "Set default").opacity(lv_sd.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
                                 let _ = v.layout.set_default_workspace(&id_def);
                                 v.layout_dirty = true;
                                 cx.notify();
@@ -485,6 +501,7 @@ impl LauncherView {
         let (pfx, pleaving) = self.edit_flip(&self.edit.pg_flip, &pkeys);
         let cards = w.pages.iter().enumerate().map(|(i, p)| {
             let key = edit_key(&p.id);
+            let (lv_dim, lv_nh, lv_pl, lv_pr, lv_home) = (self.tog(45, key, !av.shows(&PageKind::parse(&p.kind))), self.tog(46, key, i != home), self.tog(47, key, i > 0), self.tog(48, key, i + 1 < n), self.tog(49, key, i == home));
             let kind = PageKind::parse(&p.kind);
             let is_home = i == home;
             let label = match kind {
@@ -508,15 +525,16 @@ impl LauncherView {
                         .h(px(CARD_H))
                         .rounded(px(14.0))
                         .bg(c(t.surface()))
-                        .when(!av.shows(&kind), |d| d.opacity(0.55))
+                        .opacity(1.0 - 0.45 * lv_dim.clamp(0.0, 1.0))
                         .p_2()
                         .flex()
                         .flex_col()
                         .justify_end()
                         .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child(label))
-                        .when(!is_home, |d| {
+                        .when(lv_nh > 0.0, |d| {
                             d.child(
                                 div()
+                                    .opacity(lv_nh.clamp(0.0, 1.0))
                                     .id(("page-x", i))
                                     .absolute()
                                     .top(px(4.0))
@@ -544,8 +562,8 @@ impl LauncherView {
                     div()
                         .flex()
                         .gap_1()
-                        .when(i > 0, |d| {
-                            d.child(self.edit_item(SharedString::from(format!("pg-l-{i}")), "◀").on_click(cx.listener(move |v, _, _w, cx| {
+                        .when(lv_pl > 0.0, |d| {
+                            d.child(self.edit_item(SharedString::from(format!("pg-l-{i}")), "◀").opacity(lv_pl.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
                                 let ws = v.current_ws();
                                 let _ = v.layout.move_page(ws, &pid_l, i - 1);
                                 v.layout_dirty = true;
@@ -554,7 +572,8 @@ impl LauncherView {
                         })
                         .child(
                             self.edit_item(SharedString::from(format!("pg-h-{i}")), if is_home { "⌂ home" } else { "⌂" })
-                                .when(is_home, |d| d.bg(c(t.accent())).text_color(c(t.bg())))
+                                .when(lv_home > 0.0, |d| d.bg(tang_ui::enter::fade(c(t.accent()), lv_home)))
+                                .when(lv_home > 0.5, |d| d.text_color(c(t.bg())))
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     let ws = v.current_ws();
                                     let _ = v.layout.set_home_page(ws, &pid_h);
@@ -562,8 +581,8 @@ impl LauncherView {
                                     cx.notify();
                                 })),
                         )
-                        .when(i + 1 < n, |d| {
-                            d.child(self.edit_item(SharedString::from(format!("pg-r-{i}")), "▶").on_click(cx.listener(move |v, _, _w, cx| {
+                        .when(lv_pr > 0.0, |d| {
+                            d.child(self.edit_item(SharedString::from(format!("pg-r-{i}")), "▶").opacity(lv_pr.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
                                 let ws = v.current_ws();
                                 let _ = v.layout.move_page(ws, &pid_r, i + 1);
                                 v.layout_dirty = true;
@@ -661,7 +680,7 @@ impl LauncherView {
                 .p_3()
                 .rounded(px(12.0))
                 .bg(c(popup::muted(&t)))
-                .when(!enabled, |d| d.opacity(0.55))
+                .opacity(1.0 - 0.45 * self.tog(50, super::tkey(k.as_str()), !enabled).clamp(0.0, 1.0))
                 .flex()
                 .flex_col()
                 .child(div().text_color(c(t.text())).child(label))
@@ -723,7 +742,7 @@ impl LauncherView {
             let tg = target.clone();
             rows.push(
                 self.edit_item("pick-same", "Same as default")
-                    .when(current == "default", |d| d.border_2().border_color(c(t.accent())))
+                    .border_2().border_color(tang_ui::enter::fade(c(t.accent()), self.tog(51, 0, current == "default").clamp(0.0, 1.0)))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.pick_bundle(tg.clone(), "default");
                         cx.notify();
@@ -741,7 +760,7 @@ impl LauncherView {
                     .p_2()
                     .rounded(px(14.0))
                     .bg(c(popup::muted(&t)))
-                    .when(on, |d| d.border_2().border_color(c(t.accent())))
+                    .border_2().border_color(tang_ui::enter::fade(c(t.accent()), self.tog(52, super::tkey(&b.id), on).clamp(0.0, 1.0)))
                     .flex()
                     .items_center()
                     .gap_3()
@@ -757,9 +776,10 @@ impl LauncherView {
                             .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(b.subtitle()))
                             .child(div().flex().gap_2().items_center().child(swatches(b, self.state.bundle_bg.get(&b.id).copied().unwrap_or(0) as usize, &t)).child(tang_ui::tag(&t, b.icons.label().to_string()))),
                     )
-                    .when(b.can_cycle() && on, |d| {
-                        // Next background of this bundle (like Omarchy's cycling).
-                        d.child(self.edit_item(SharedString::from(format!("pick-next-{k}")), "Next background").on_click(cx.listener(move |v, _, _w, cx| {
+                    .when(self.tog(53, super::tkey(&b.id), b.can_cycle() && on) > 0.0, |d| {
+                        // Next background of this bundle (like Omarchy's cycling). A3: P8 in / out.
+                        let lv = self.tog(53, super::tkey(&b.id), b.can_cycle() && on).clamp(0.0, 1.0);
+                        d.child(self.edit_item(SharedString::from(format!("pick-next-{k}")), "Next background").opacity(lv).on_click(cx.listener(move |v, _, _w, cx| {
                             cx.stop_propagation();
                             if v.active_bundle().id == id2 {
                                 v.theme_next();
