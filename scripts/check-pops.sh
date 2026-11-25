@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# "Nothing pops" lint (docs/specs/motion-entrances.md §6).
+#
+#   scripts/check-pops.sh            report every finding (exit 0)
+#   scripts/check-pops.sh --enforce  exit 1 on any finding in an enforced rule
+#
+# Rules (rule id: what it flags):
+#   when     `.when(` / `.when_some(` / `.then(` in crates/app view code that
+#            mounts a child with no presence: not on a line or in the 3 lines
+#            above that mention Fx/Presence/Swap/look/fx., and not annotated
+#            `// motion: static <reason>` (same line or the line above).
+#   take     `.take()` of overlay state (the overlay fields below) outside an
+#            Fx gone path: clearing state is fine, but say how it exits with
+#            `// motion: exits via <fx>` on the line or the one above.
+#   raf      `request_animation_frame` inside a click / mouse listener (4fe1c51).
+#   rmcut    `k <= 0.0` end-state returns in crates/ui (the reduce-motion cut).
+#   gpuirm   `cx.reduce_motion()` in crates/{app,ui,core} (gpui's flag cuts;
+#            read tang_ui::pill::reduce_motion()).
+# a11y::mark / mark_slop lines are whitelisted (invisible semantic nodes).
+set -u
+cd "$(dirname "$0")/.."
+ENFORCE=0
+[ "${1:-}" = "--enforce" ] && ENFORCE=1
+# Rules that fail under --enforce (step 8 turns them all on).
+ENFORCED="${POPS_ENFORCED:-raf rmcut gpuirm take when}"
+
+OVERLAYS='home_menu|glance_menu|weather_sheet|icon_picker|widget_menu|widget_picker|pin_request|widget_edit|folder_open|folder_menu|folder_confirm_remove|pending_cols|menu|preview|sheet_swipe|drag'
+declare -A COUNT
+total_fail=0
+report() { # rule file:line text
+    local rule=$1 loc=$2 text=$3
+    COUNT[$rule]=$(( ${COUNT[$rule]:-0} + 1 ))
+    printf '%-7s %s  %s\n' "$rule" "$loc" "$(echo "$text" | sed 's/^[[:space:]]*//' | cut -c1-110)"
+}
+
+awk_when='
+{
+  line[NR]=$0
+}
+END {
+  for (i = 1; i <= NR; i++) {
+    l = line[i]
+    if (l !~ /\.(when|when_some|then)\(/) continue
+    if (l ~ /^[[:space:]]*\/\//) continue
+    if (l ~ /a11y\.mark/) continue
+    ok = 0
+    for (j = i - 3; j <= i; j++) {
+      if (j < 1) continue
+      if (line[j] ~ /motion: static|Fx|Presence|Swap|\.look\(|fx\.|child_look|enter::/) ok = 1
+    }
+    # Style-only toggles (no child mounted on the line) are not mounts.
+    if (l !~ /child|children/) ok = 1
+    if (!ok) printf "%s:%d\t%s\n", FILENAME, i, l
+  }
+}'
+while IFS=$'\t' read -r loc text; do report when "$loc" "$text"; done < <(
+    for f in crates/app/src/*.rs; do awk "$awk_when" "$f"; done)
+
+while IFS=: read -r f n text; do
+    prev=$(sed -n "$((n-1))p" "$f")
+    case "$text$prev" in *"motion: exits via"*|*"motion: static"*) continue ;; esac
+    report take "$f:$n" "$text"
+done < <(grep -nE "\b($OVERLAYS)\.take\(\)" crates/app/src/*.rs)
+
+awk_raf='
+/on_click|on_mouse_down|on_mouse_up|on_any_mouse_down|listener\(/ { depth_at = NR }
+/request_animation_frame/ { if (depth_at && NR - depth_at <= 6) printf "%s:%d\t%s\n", FILENAME, NR, $0 }'
+while IFS=$'\t' read -r loc text; do report raf "$loc" "$text"; done < <(
+    for f in crates/app/src/*.rs crates/ui/src/*.rs; do awk "$awk_raf" "$f"; done)
+
+while IFS=: read -r f n text; do
+    case "$text" in *"ease(k)"*|*"else if k <= 0.0 {"*) continue ;; esac  # normalised-x guards, not RM cuts
+    report rmcut "$f:$n" "$text"
+done < <(grep -nE "k <= 0\.0" crates/ui/src/*.rs | grep -v "^crates/ui/src/menu.rs:.*fn shorten")
+
+while IFS=: read -r f n text; do report gpuirm "$f:$n" "$text"; done < <(
+    grep -nE "cx\.reduce_motion\(\)" crates/app/src/*.rs crates/ui/src/*.rs crates/core/src/*.rs | grep -v '^\S*:[0-9]*:\s*//')
+
+echo
+echo "summary:"
+for r in when take raf rmcut gpuirm; do
+    n=${COUNT[$r]:-0}
+    mark=""
+    if [ $ENFORCE = 1 ] && [[ " $ENFORCED " == *" $r "* ]] && [ "$n" -gt 0 ]; then mark=" (FAIL)"; total_fail=1; fi
+    printf '  %-7s %4d%s\n' "$r" "$n" "$mark"
+done
+exit $total_fail

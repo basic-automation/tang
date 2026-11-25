@@ -310,12 +310,12 @@ pub fn pill_label(
     key_seq: u32,
     last_edit: Option<(Instant, &str)>,
     window: &mut Window,
-    cx: &App,
+    _cx: &App,
 ) -> impl IntoElement {
     let ink = t.bg();
     let (dur, ease) = sampled_easing(spring(PRESS_SPRING), 0.001);
     let now = Instant::now();
-    let reduced = cx.reduce_motion() || reduce_motion();
+    let reduced = reduce_motion();
     let mut moving = false;
 
     // Noodle caret: CARET_SLICES stacked 2 dp slices. After an edit each slice

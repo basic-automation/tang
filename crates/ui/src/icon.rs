@@ -155,9 +155,9 @@ pub fn animated_icon(
     size: f32,
     face: impl IntoElement,
     window: &mut Window,
-    cx: &App,
+    _cx: &App,
 ) -> AnyElement {
-    let (el, moving) = animated_icon_ex(t, id, m, size, face, cx.reduce_motion());
+    let (el, moving) = animated_icon_ex(t, id, m, size, face, crate::pill::reduce_motion());
     if moving {
         window.request_animation_frame();
     }
