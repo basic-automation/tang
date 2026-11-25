@@ -4330,15 +4330,25 @@ impl LauncherView {
                             .id(("hm-ws", i))
                             .relative()
                             .children(self.a11y.mark(format!("hm-ws/{i}"), AxRole::Button, ax::workspace(&self.layout.workspaces[i].name, n + 1, of), axf::CLICKABLE | if on { axf::SELECTED } else { 0 }))
-                            .px_3()
-                            .h(px(32.0))
-                            .rounded(px(16.0))
+                            // 48 dp hit (and node) around the 32 dp chip.
+                            .h(px(popup::ROW_HIT))
+                            .min_w(px(popup::ROW_HIT))
                             .flex()
                             .items_center()
-                            .ty(Type::P)
-                            .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
-                            .when(!on, |d| d.bg(c(popup::muted(t))).text_color(c(t.text())))
-                            .child(self.layout.workspaces[i].name.clone())
+                            .child(
+                                div()
+                                    .px_3()
+                                    .h(px(32.0))
+                                    .w_full()
+                                    .rounded(px(16.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .ty(Type::P)
+                                    .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
+                                    .when(!on, |d| d.bg(c(popup::muted(t))).text_color(c(t.text())))
+                                    .child(self.layout.workspaces[i].name.clone()),
+                            )
                             .on_click(cx.listener(move |v, _, _w, cx| {
                                 v.home_menu = None;
                                 v.switch_workspace(i);
@@ -4346,7 +4356,7 @@ impl LauncherView {
                             }))
                     });
                     d.child(div().px_4().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child("WORKSPACES"))
-                        .child(div().px_3().py_2().flex().flex_wrap().gap_2().children(chips))
+                        .child(div().px_3().flex().flex_wrap().gap_x_2().children(chips))
                 })
                 .child(item("hm-themes", popup::Glyph::Sun, "Themes", ax::HM_THEMES).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
@@ -6795,7 +6805,9 @@ impl LauncherView {
             let l = lift.unwrap_or(0.0);
             // The 48 dp hit: the 40 dp band plus slop, pulled back to the band's
             // pitch by negative margins; where rows overlap the later one takes the touch.
-            list = list.child(div().id(("menu-row-hit", n)).relative().flex_none().top(px(rr)).my(px(-action_slop)).py(px(action_slop)).block_mouse_except_scroll().opacity(ro).children(shadow).children(sc_press).child(
+            // Half a dp extra so pixel snapping never rounds the hit under 48 dp.
+            let hit_slop = if action_slop > 0.0 { action_slop + 0.5 } else { 0.0 };
+            list = list.child(div().id(("menu-row-hit", n)).relative().flex_none().top(px(rr)).my(px(-hit_slop)).py(px(hit_slop)).block_mouse_except_scroll().opacity(ro).children(shadow).children(sc_press).child(
                 popup::row_band(action_h)
                     .id(("menu-row", n))
                     .relative()
@@ -6804,7 +6816,7 @@ impl LauncherView {
                         launcher_core::a11y::Role::Button,
                         if matches!(item, MenuItem::Open) { format!("Open {app_label}") } else { label.to_string() },
                         launcher_core::a11y::flag::CLICKABLE | if matches!(item, MenuItem::Shortcut(_)) { launcher_core::a11y::flag::LONG_CLICKABLE } else { 0 },
-                        action_slop,
+                        hit_slop,
                     ))
                     .top(px(-l))
                     .left(px(-l))
@@ -7212,7 +7224,13 @@ impl LauncherView {
     /// profile. Tang never flips a permission itself. Footer pinned.
     fn perm_list(&self, m: &Menu, perms: &[(launcher_core::Perm, launcher_core::Grant)], cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
-        let mut list = div().id("menu-perms").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&m.scroll);
+        let fs = tang_ui::font_scale();
+        // Pad top and bottom by the first/last row's slop (like the actions
+        // list) so their whole 48 dp hit and node sit inside the scroll clip.
+        let edge = |p: Option<&(launcher_core::Perm, launcher_core::Grant)>| {
+            p.map_or(0.0, |(perm, g)| ((popup::ROW_HIT - popup::perm_row_height(fs, perm.sublabel(*g).is_some())) / 2.0).max(0.0) + 0.5)
+        };
+        let mut list = div().id("menu-perms").size_full().flex().flex_col().pt(px(edge(perms.first()))).pb(px(edge(perms.last()))).overflow_y_scroll().track_scroll(&m.scroll);
         if perms.is_empty() {
             let primary = self.by_id.get(&m.id).is_some_and(|&i| self.raw[i].primary);
             let msg = if primary { "This app ain't askin' for a dang thang." } else { "Tang can't peek into this profile." };
@@ -7225,7 +7243,7 @@ impl LauncherView {
             // Grows with the text: max(40 dp, content), so a sub-line never
             // draws over the next row (font scale 2.0).
             let row_h = popup::perm_row_height(fs, sub.is_some());
-            let slop = ((popup::ROW_HIT - row_h) / 2.0).max(0.0);
+            let slop = ((popup::ROW_HIT - row_h) / 2.0).max(0.0) + 0.5;
             // ≥ 48 dp hit area over the visual row.
             let hit = div()
                 .id(("perm-hit", n))

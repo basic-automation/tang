@@ -214,6 +214,28 @@ impl LauncherView {
             .child(label.into())
     }
 
+    /// A small pill control (◀ ▶ ⌂) whose 48 dp hit and a11y node wrap the
+    /// 32 dp pill: the hit is 48 tall (pulled back to 32 by negative margins)
+    /// and at least 48 wide. `fill`/`ink` colour the pill.
+    fn edit_btn_ax(&self, id: impl Into<SharedString>, label: impl Into<SharedString>, spoken: impl Into<String>, fill: gpui::Rgba, ink: gpui::Rgba) -> gpui::Stateful<gpui::Div> {
+        let id: SharedString = id.into();
+        let slop = (popup::ROW_HIT - 32.0) / 2.0;
+        div()
+            .id(id.clone())
+            .relative()
+            .h(px(popup::ROW_HIT))
+            .my(px(-slop))
+            .min_w(px(popup::ROW_HIT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .children(self.a11y.mark(id.to_string(), ax::Role::Button, spoken, ax::flag::CLICKABLE))
+            .child(
+                div().h(px(32.0)).w_full().px_3().rounded(px(16.0)).flex().items_center().justify_center()
+                    .ty(Type::P).text_color(ink).bg(fill).child(label.into()),
+            )
+    }
+
     /// Apply a finished card drag in the open editor.
     fn drop_card(&mut self, from: usize, to: usize) {
         if from == to {
@@ -404,6 +426,9 @@ impl LauncherView {
                                     self.a11y.mark(format!("ws-name/{i}"), ax::Role::Button, ax::ws_action(ax::WsAction::Rename, &w.name, ""), ax::flag::CLICKABLE)
                                 })
                                 .flex_1()
+                                .min_h(px(popup::ROW_HIT))
+                                .flex()
+                                .items_center()
                                 .px_2()
                                 .py_1()
                                 .rounded(px(8.0))
@@ -453,14 +478,14 @@ impl LauncherView {
                         .flex()
                         .gap_2()
                         .when(pos > 0, |d| {
-                            d.child(self.edit_item_ax(SharedString::from(format!("ws-left-{i}")), "◀", ax::ws_action(ax::WsAction::Left, &w.name, "")).on_click(cx.listener(move |v, _, _w, cx| {
+                            d.child(self.edit_btn_ax(SharedString::from(format!("ws-left-{i}")), "◀", ax::ws_action(ax::WsAction::Left, &w.name, ""), c(popup::muted(&t)), c(t.text())).on_click(cx.listener(move |v, _, _w, cx| {
                                 let _ = v.layout.move_workspace(&id_l, pos - 1);
                                 v.layout_dirty = true;
                                 cx.notify();
                             })))
                         })
                         .when(pos + 1 < n, |d| {
-                            d.child(self.edit_item_ax(SharedString::from(format!("ws-right-{i}")), "▶", ax::ws_action(ax::WsAction::Right, &w.name, "")).on_click(cx.listener(move |v, _, _w, cx| {
+                            d.child(self.edit_btn_ax(SharedString::from(format!("ws-right-{i}")), "▶", ax::ws_action(ax::WsAction::Right, &w.name, ""), c(popup::muted(&t)), c(t.text())).on_click(cx.listener(move |v, _, _w, cx| {
                                 let _ = v.layout.move_workspace(&id_rgt, pos + 1);
                                 v.layout_dirty = true;
                                 cx.notify();
@@ -543,17 +568,18 @@ impl LauncherView {
                                 div()
                                     .id(("page-x", i))
                                     .children(self.a11y.mark(format!("page-x/{i}"), ax::Role::Button, ax::page_action(ax::PageAction::Remove, i + 1), ax::flag::CLICKABLE))
+                                    // 48 dp hit centred on the 28 dp disc (same centre as before).
                                     .absolute()
-                                    .top(px(4.0))
-                                    .right(px(4.0))
-                                    .size(px(28.0))
-                                    .rounded(px(14.0))
-                                    .bg(c(popup::muted(&t)))
+                                    .top(px(18.0 - popup::ROW_HIT / 2.0))
+                                    .right(px(18.0 - popup::ROW_HIT / 2.0))
+                                    .size(px(popup::ROW_HIT))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_color(c(t.text()))
-                                    .child("×")
+                                    .child(
+                                        div().size(px(28.0)).rounded(px(14.0)).bg(c(popup::muted(&t))).flex().items_center().justify_center()
+                                            .text_color(c(t.text())).child("×"),
+                                    )
                                     .on_click(cx.listener(move |v, _, _w, cx| {
                                         let ws = v.current_ws();
                                         match v.layout.remove_page_needs_confirm(ws, &pid_x) {
@@ -570,7 +596,7 @@ impl LauncherView {
                         .flex()
                         .gap_1()
                         .when(i > 0, |d| {
-                            d.child(self.edit_item_ax(SharedString::from(format!("pg-l-{i}")), "◀", ax::page_action(ax::PageAction::Left, i + 1)).on_click(cx.listener(move |v, _, _w, cx| {
+                            d.child(self.edit_btn_ax(SharedString::from(format!("pg-l-{i}")), "◀", ax::page_action(ax::PageAction::Left, i + 1), c(popup::muted(&t)), c(t.text())).on_click(cx.listener(move |v, _, _w, cx| {
                                 let ws = v.current_ws();
                                 let _ = v.layout.move_page(ws, &pid_l, i - 1);
                                 v.layout_dirty = true;
@@ -578,8 +604,13 @@ impl LauncherView {
                             })))
                         })
                         .child(
-                            self.edit_item_ax(SharedString::from(format!("pg-h-{i}")), if is_home { "⌂ home" } else { "⌂" }, if is_home { ax::page_card(i + 1, n, &label, true) } else { ax::page_action(ax::PageAction::Home, i + 1) })
-                                .when(is_home, |d| d.bg(c(t.accent())).text_color(c(t.bg())))
+                            self.edit_btn_ax(
+                                SharedString::from(format!("pg-h-{i}")),
+                                if is_home { "⌂ home" } else { "⌂" },
+                                if is_home { ax::page_card(i + 1, n, &label, true) } else { ax::page_action(ax::PageAction::Home, i + 1) },
+                                if is_home { c(t.accent()) } else { c(popup::muted(&t)) },
+                                if is_home { c(t.bg()) } else { c(t.text()) },
+                            )
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     let ws = v.current_ws();
                                     let _ = v.layout.set_home_page(ws, &pid_h);
@@ -588,7 +619,7 @@ impl LauncherView {
                                 })),
                         )
                         .when(i + 1 < n, |d| {
-                            d.child(self.edit_item_ax(SharedString::from(format!("pg-r-{i}")), "▶", ax::page_action(ax::PageAction::Right, i + 1)).on_click(cx.listener(move |v, _, _w, cx| {
+                            d.child(self.edit_btn_ax(SharedString::from(format!("pg-r-{i}")), "▶", ax::page_action(ax::PageAction::Right, i + 1), c(popup::muted(&t)), c(t.text())).on_click(cx.listener(move |v, _, _w, cx| {
                                 let ws = v.current_ws();
                                 let _ = v.layout.move_page(ws, &pid_r, i + 1);
                                 v.layout_dirty = true;

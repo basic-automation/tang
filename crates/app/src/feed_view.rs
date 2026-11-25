@@ -802,8 +802,12 @@ impl LauncherView {
         let ax_btn = |key: &str, text: &str| self.a11y.mark(key.to_string(), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE);
         let (ax_sort, ax_refresh, ax_add) = (ax_btn("feed-sort", launcher_core::a11y::FEED_SORT), ax_btn("feed-refresh", launcher_core::a11y::FEED_REFRESH), ax_btn("feed-add", launcher_core::a11y::FEED_ADD));
         let btn = |id: &'static str, g: RecGlyph| {
-            div().id(id).relative().size(px(BTN)).rounded(px(BTN)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
-                .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(g, c(t.text()), 20.0))
+            // 48 dp hit (and a11y node) around the 32 dp ring, pulled back to
+            // the ring's height by negative margins so the header keeps its size.
+            let slop = (popup::ROW_HIT - BTN) / 2.0;
+            div().id(id).relative().size(px(popup::ROW_HIT)).my(px(-slop)).flex().items_center().justify_center().group(id)
+                .child(div().id("ring").size(px(BTN)).rounded(px(BTN)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
+                    .group_active(id, |d| d.bg(c(popup::muted(t)))).child(rec_glyph(g, c(t.text()), 20.0)))
         };
         // Tags: never wait on the engine mid-animation (a refresh may hold it);
         // reuse the last list and rebuild labels only when the tags change.
@@ -841,7 +845,7 @@ impl LauncherView {
             .child(
                 div().px(px(SIDE)).flex().items_center()
                     .child(div().flex_1().ty(Type::H1).text_color(c(t.text())).child("Feed"))
-                    .child(div().flex().gap(px(4.0))
+                    .child(div().flex().mr(px(-(popup::ROW_HIT - BTN) / 2.0))
                         .child(btn("feed-sort", RecGlyph::Sort).children(ax_sort).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Sort; cx.notify(); })))
                         .child(btn("feed-refresh", RecGlyph::Refresh).children(ax_refresh).on_click(cx.listener(|v, _, _w, cx| { v.feed_refresh(false, cx); })))
                         .child(btn("feed-add", RecGlyph::Plus).children(ax_add).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })))),
