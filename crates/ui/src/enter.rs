@@ -183,3 +183,20 @@ mod tests {
         assert_eq!(fade(c, 2.0).a, 0.8);
     }
 }
+
+/// motion-entrances §6 lint, enforcing: no new unwrapped mounts, overlay
+/// clears without an exit, frame requests in listeners, reduce-motion cuts
+/// or gpui reduce-flag reads (scripts/check-pops.sh, allowlist beside it).
+#[cfg(test)]
+#[test]
+fn no_new_pops() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = std::process::Command::new("bash")
+        .arg("scripts/check-pops.sh")
+        .arg("--enforce")
+        .env("QUIET_ALLOWED", "1")
+        .current_dir(&root)
+        .output()
+        .expect("run scripts/check-pops.sh");
+    assert!(out.status.success(), "new pops:\n{}", String::from_utf8_lossy(&out.stdout));
+}

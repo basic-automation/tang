@@ -17,6 +17,9 @@
 #   gpuirm   `cx.reduce_motion()` in crates/{app,ui,core} (gpui's flag cuts;
 #            read tang_ui::pill::reduce_motion()).
 # a11y::mark / mark_slop lines are whitelisted (invisible semantic nodes).
+# scripts/check-pops.allow lists known sites by `rule|file|text fragment|reason`:
+# static content (no runtime toggle) and the deferred rollout sites. Allowed
+# findings are reported but never fail; anything new fails --enforce.
 set -u
 cd "$(dirname "$0")/.."
 ENFORCE=0
@@ -27,8 +30,20 @@ ENFORCED="${POPS_ENFORCED:-raf rmcut gpuirm take when}"
 OVERLAYS='home_menu|glance_menu|weather_sheet|icon_picker|widget_menu|widget_picker|pin_request|widget_edit|folder_open|folder_menu|folder_confirm_remove|pending_cols|menu|preview|sheet_swipe|drag'
 declare -A COUNT
 total_fail=0
+ALLOW=scripts/check-pops.allow
+declare -A ALLOWED
 report() { # rule file:line text
-    local rule=$1 loc=$2 text=$3
+    local rule=$1 loc=$2 text=$3 file=${2%%:*}
+    if [ -f "$ALLOW" ]; then
+        while IFS='|' read -r ar af at _; do
+            case "$ar" in ''|'#'*) continue ;; esac
+            if [ "$ar" = "$rule" ] && [ "$af" = "$file" ] && [[ "$text" == *"$at"* ]]; then
+                ALLOWED[$rule]=$(( ${ALLOWED[$rule]:-0} + 1 ))
+                [ "${QUIET_ALLOWED:-0}" = 1 ] || printf '%-7s %s  (allowed) %s\n' "$rule" "$loc" "$(echo "$text" | sed 's/^[[:space:]]*//' | cut -c1-90)"
+                return
+            fi
+        done < "$ALLOW"
+    fi
     COUNT[$rule]=$(( ${COUNT[$rule]:-0} + 1 ))
     printf '%-7s %s  %s\n' "$rule" "$loc" "$(echo "$text" | sed 's/^[[:space:]]*//' | cut -c1-110)"
 }
@@ -56,15 +71,19 @@ END {
 while IFS=$'\t' read -r loc text; do report when "$loc" "$text"; done < <(
     for f in crates/app/src/*.rs; do awk "$awk_when" "$f"; done)
 
+# Fields synced into an Fx in fx_view.rs exit through it by construction.
+FXFIELDS=$(grep -oE 'sync(_flag)?\(a, self\.[a-z_.]+' crates/app/src/fx_view.rs | sed -E 's/.*self\.//; s/\.as_ref$//' | sort -u | tr '\n' ' ')
 while IFS=: read -r f n text; do
+    fld=$(echo "$text" | grep -oE '[a-z_]+(\.[a-z_]+)?\.take\(\)' | head -1 | sed -E 's/\.take\(\)$//; s/^(v|self)\.//')
+    for x in $FXFIELDS; do [ "$fld" = "$x" ] && continue 2; done
     prev=$(sed -n "$((n-1))p" "$f")
     case "$text$prev" in *"motion: exits via"*|*"motion: static"*) continue ;; esac
     report take "$f:$n" "$text"
-done < <(grep -nE "\b($OVERLAYS)\.take\(\)" crates/app/src/*.rs)
+done < <(grep -nE "\b($OVERLAYS|feed\.menu|edit\.drag|widget_edit|pin_request|pending_cols|folder_confirm_remove|icon_picker|weather_sheet|widget_picker)\.take\(\)" crates/app/src/*.rs)
 
 awk_raf='
 /on_click|on_mouse_down|on_mouse_up|on_any_mouse_down|listener\(/ { depth_at = NR }
-/request_animation_frame/ { if (depth_at && NR - depth_at <= 6) printf "%s:%d\t%s\n", FILENAME, NR, $0 }'
+/request_animation_frame/ { if ($0 ~ /canvas\(/) next; if (depth_at && NR - depth_at <= 6) printf "%s:%d\t%s\n", FILENAME, NR, $0 }'
 while IFS=$'\t' read -r loc text; do report raf "$loc" "$text"; done < <(
     for f in crates/app/src/*.rs crates/ui/src/*.rs; do awk "$awk_raf" "$f"; done)
 
@@ -82,6 +101,6 @@ for r in when take raf rmcut gpuirm; do
     n=${COUNT[$r]:-0}
     mark=""
     if [ $ENFORCE = 1 ] && [[ " $ENFORCED " == *" $r "* ]] && [ "$n" -gt 0 ]; then mark=" (FAIL)"; total_fail=1; fi
-    printf '  %-7s %4d%s\n' "$r" "$n" "$mark"
+    printf '  %-7s %4d new, %4d allowed%s\n' "$r" "$n" "${ALLOWED[$r]:-0}" "$mark"
 done
 exit $total_fail
