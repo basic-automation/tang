@@ -2809,7 +2809,12 @@ impl LauncherView {
             .h(px(h))
             .flex_none()
             .when((self.widget_menu.is_some() && self.widget_target.is_none()) || self.editing_wordmark, |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent())))
-            .child(wordmark(t, h, &self.wordmark_label(), self.geo_width()))
+            .child({
+                // C20: a new wordmark text rolls in (P5, sequenced: never two texts at once).
+                let (label, l) = self.fx.wordmark.sequenced(&self.fx.a, self.fx.ds());
+                let label = if label.is_empty() { self.wordmark_label() } else { label.clone() };
+                tang_ui::enter::wrap(div().relative(), &l).child(wordmark(t, h, &label, self.geo_width()))
+            })
             .child(press)
             .into_any_element()
     }
@@ -5165,7 +5170,13 @@ impl LauncherView {
             .child(
                 div().flex().items_center()
                     .child(div().flex_1().text_color(c(t.text())).child(title))
-                    .child(div().text_color(c(t.accent())).child(if shown == max { format!("{shown} (Fit)") } else { shown.to_string() })),
+                    // C33: the readout rolls (P5) in a fixed box; the thumb stays 1:1.
+                    .child({
+                        let (n, l) = self.fx.slider[key as usize].sequenced(&self.fx.a, self.fx.ds());
+                        let n = if *n == 0 { shown } else { *n };
+                        let text = if n == max { format!("{n} (Fit)") } else { n.to_string() };
+                        div().overflow_hidden().child(tang_ui::enter::wrap(div().relative(), &l).text_color(c(t.accent())).child(text))
+                    }),
             )
             .child(
                 div()

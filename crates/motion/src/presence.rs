@@ -147,15 +147,22 @@ impl Presence {
 
 /// Value crossfade (P5 / P9): at most 2 values drawn; a third retargets the
 /// newest and drops the oldest.
-#[derive(Clone, Copy, Debug)]
-pub struct Swap<T: Copy + PartialEq> {
+#[derive(Clone, Debug)]
+pub struct Swap<T: Clone + PartialEq> {
     cur: (T, Presence),
     old: Option<(T, Presence)>,
+    /// Text: the incoming value starts only once the outgoing α < 0.05
+    /// (corollary 7: text never overlaps text).
+    seq: bool,
 }
 
-impl<T: Copy + PartialEq> Swap<T> {
+impl<T: Clone + PartialEq> Swap<T> {
     pub fn new(a: &mut Animator, value: T) -> Self {
-        Swap { cur: (value, Presence::new(a, Pattern::Swap, true)), old: None }
+        Swap { cur: (value, Presence::new(a, Pattern::Swap, true)), old: None, seq: false }
+    }
+    /// A sequenced swap for text (see [`sequenced`](Self::sequenced)).
+    pub fn text(a: &mut Animator, value: T) -> Self {
+        Swap { seq: true, ..Self::new(a, value) }
     }
     /// Call each render with the current value.
     pub fn set(&mut self, a: &mut Animator, value: T, rm: bool) {
@@ -163,23 +170,48 @@ impl<T: Copy + PartialEq> Swap<T> {
             if let Some((_, p)) = self.old.take() {
                 a.free(p.p);
             }
-            let mut out = self.cur;
+            let mut p = Presence::new(a, Pattern::Swap, false);
+            if !self.seq {
+                p.set(a, true, rm);
+            }
+            let mut out = std::mem::replace(&mut self.cur, (value, p));
             out.1.set(a, false, rm);
             self.old = Some(out);
-            let mut p = Presence::new(a, Pattern::Swap, false);
-            p.set(a, true, rm);
-            self.cur = (value, p);
         }
-        if let Some((_, p)) = self.old {
+        if let Some((_, p)) = self.old.as_ref().map(|(v, p)| (v, *p)) {
+            if self.seq && !self.cur.1.is_shown() && a.get(p.p) < 0.05 {
+                self.cur.1.set(a, true, rm);
+            }
             if !p.mounted(a) {
                 a.free(p.p);
                 self.old = None;
+                if !self.cur.1.is_shown() {
+                    self.cur.1.set(a, true, rm);
+                }
             }
         }
     }
     /// (value, look) for each drawn value, oldest first.
     pub fn items<'s>(&'s self, a: &'s Animator, distance_scale: f32) -> impl Iterator<Item = (T, Look)> + 's {
         let ds = distance_scale;
-        self.old.iter().chain(core::iter::once(&self.cur)).map(move |(v, p)| (*v, p.look(a, ds)))
+        self.old.iter().chain(core::iter::once(&self.cur)).map(move |(v, p)| (v.clone(), p.look(a, ds)))
+    }
+
+    /// Corollary 7 (text never overlaps text): the one value to draw now —
+    /// the outgoing until its α reaches 0, then the incoming — with its look.
+    pub fn sequenced(&self, a: &Animator, distance_scale: f32) -> (&T, Look) {
+        if let Some((v, p)) = &self.old {
+            let l = p.look(a, distance_scale);
+            if l.alpha > 0.02 {
+                return (v, l);
+            }
+        }
+        (&self.cur.0, self.cur.1.look(a, distance_scale))
+    }
+    pub fn moving(&self, a: &Animator) -> bool {
+        self.old.is_some() || !self.cur.1.settled(a)
+    }
+    pub fn value(&self) -> &T {
+        &self.cur.0
     }
 }

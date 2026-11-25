@@ -623,3 +623,30 @@ fn list_exit_stagger() {
     }
     assert_eq!(l.rows().len(), 1);
 }
+
+#[test]
+fn text_swap_is_sequenced() {
+    let env = MotionEnv::default();
+    let mut a = Animator::new();
+    let mut s = Swap::text(&mut a, "a");
+    s.set(&mut a, "b", false);
+    let mut f = 0;
+    let mut saw_b = false;
+    for _ in 0..120 {
+        f += 1;
+        a.tick_dt(f, 1.0 / 120.0, &env);
+        s.set(&mut a, "b", false);
+        let (v, l) = s.sequenced(&a, 1.0);
+        if *v == "b" {
+            // The incoming text starts from (near) α 0: no pop.
+            if !saw_b {
+                assert!(l.alpha < 0.2, "incoming starts at {}", l.alpha);
+            }
+            saw_b = true;
+        } else {
+            assert!(!saw_b, "never back to the old text");
+        }
+    }
+    assert!(saw_b);
+    assert!(!s.moving(&a));
+}

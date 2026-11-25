@@ -91,6 +91,10 @@ pub(crate) struct Motion {
     // A16 / A17 feed: reader push / list pop, sub-screen sheets (P2)
     pub feed_screen: OnChange<bool>,
     pub feed_sheet: Fx<super::feed_view::Screen>,
+    // C33 slider readouts (P5 roll; thumb stays 1:1): [Cols, DockIcons]
+    pub slider: [tang_ui::enter::Swap<u32>; 2],
+    // C20 wordmark text (P5, sequenced)
+    pub wordmark: tang_ui::enter::Swap<String>,
     // D6 rec notice banner (P4 slot + P8)
     pub rec_notice: Fx<String>,
     // A14 rec sub-pages (P1)
@@ -102,6 +106,8 @@ impl Motion {
         let pop = Pattern::Popover { anchor: Corner::TopLeft };
         let mut a = Animator::with_capacity(64, 8);
         let jump = a.spring(1.0f32, tang_motion::tokens::PAGE, tang_motion::Unit::Progress);
+        let slider = [tang_ui::enter::Swap::text(&mut a, 0), tang_ui::enter::Swap::text(&mut a, 0)];
+        let wordmark = tang_ui::enter::Swap::text(&mut a, String::new());
         Motion {
             jump,
             jump_dir: 1.0,
@@ -110,7 +116,8 @@ impl Motion {
             feed_sheet: Fx::new(Pattern::Sheet),
             rec_page: OnChange::new(Pattern::Push { dir: 1 }),
             rec_notice: Fx::new(Pattern::Item),
-
+            slider,
+            wordmark,
             a,
             env: MotionEnv::default(),
             home_menu: Fx::staggered(pop),
@@ -297,6 +304,7 @@ impl LauncherView {
     fn sync_fx(&mut self) -> bool {
         let rm = self.fx.rm();
         let home = self.home_drawn();
+        let wm = self.wordmark_label();
         let m = &mut self.fx;
         let a = &mut m.a;
         let mut busy = false;
@@ -328,6 +336,13 @@ impl LauncherView {
         busy |= m.home.sync_flag(a, home, rm);
         let sheet = (!matches!(self.feed.screen, super::feed_view::Screen::List | super::feed_view::Screen::Reader)).then_some(&self.feed.screen);
         busy |= m.feed_sheet.sync(a, sheet, rm);
+        // C33 / C20: values roll (P5, sequenced text).
+        let cols = match self.slider_pending { Some((super::SliderKey::Cols, v)) => v, _ => self.layout.columns };
+        let dock = match self.slider_pending { Some((super::SliderKey::DockIcons, v)) => v, _ => self.layout.dock.icons_per_row };
+        m.slider[0].set(a, cols, rm);
+        m.slider[1].set(a, dock, rm);
+        m.wordmark.set(a, wm, rm);
+        busy |= m.slider.iter().any(|s| s.moving(a)) || m.wordmark.moving(a);
         busy |= m.feed_screen.moving() || m.rec_page.moving();
         busy
     }
