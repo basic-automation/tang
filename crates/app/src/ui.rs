@@ -382,6 +382,7 @@ struct Scrub {
 }
 
 /// Icons picker (Phase 6): Original · Tinted · installed packs with coverage.
+#[derive(Clone)]
 struct IconPicker {
     /// (package, label, covered, total)
     packs: Vec<(String, String, usize, usize)>,
@@ -391,6 +392,7 @@ struct IconPicker {
 }
 
 /// Weather opt-in sheet (Phase 6): a draft of the prefs until Turn on.
+#[derive(Clone)]
 struct WeatherSheet {
     draft: launcher_core::weather::WeatherPrefs,
     /// Typed city while the Location row is being edited.
@@ -403,6 +405,7 @@ struct WeatherSheet {
 
 /// Long-press on empty home: Add: At a Glance / Add: Tang wordmark (only
 /// when removed) · Widgets · Wallpaper & theme · Icon shape · Home settings.
+#[derive(Clone)]
 struct HomeMenu {
     at: gpui::Point<gpui::Pixels>,
 }
@@ -414,6 +417,7 @@ enum SliderKey {
 }
 
 /// Columns change waiting on "Unpin N apps?".
+#[derive(Clone)]
 struct PendingColumns {
     cols: u32,
     overflow: lay::Overflow,
@@ -2227,7 +2231,8 @@ impl LauncherView {
     /// Folder long-press menu: Open · Rename · Ungroup · Remove folder…
     fn folder_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some((fid, at)) = self.folder_menu.clone() else { return vec![] };
-        if self.drag.as_ref().is_some_and(|d| d.lifted) {
+        // B4: a drag lift exits the menu (fx), drawn fading under the drag.
+        if self.drag.as_ref().is_some_and(|d| d.lifted) && !self.fx.folder_menu.mounted() {
             return vec![];
         }
         let Some(f) = self.layout.folder(&fid) else { return vec![] };
@@ -4380,13 +4385,11 @@ impl LauncherView {
     }
 
     fn drop_bar_view(&self, vw: f32) -> Option<AnyElement> {
-        let d = self.drag.as_ref().filter(|d| d.lifted)?;
-        if self.drop_targets.is_empty() {
-            return None;
-        }
+        // B13: the bar's targets come from its presence (kept through the exit).
+        let targets = self.fx.drop_bar.drawn()?;
         let t = self.themes.active();
         let (top, bottom) = self.bar_span();
-        let hover = self.bar_target_at(d.pos, vw);
+        let hover = self.drag.as_ref().filter(|d| d.lifted).and_then(|d| self.bar_target_at(d.pos, vw));
         Some(
             div()
                 .absolute()
@@ -4395,7 +4398,7 @@ impl LauncherView {
                 .top(px(top))
                 .h(px(bottom - top))
                 .flex()
-                .children(self.drop_targets.iter().map(|k| {
+                .children(targets.iter().map(|k| {
                     let on = hover == Some(*k);
                     let label = match k {
                         DropTarget::Remove => "Remove",
@@ -8391,6 +8394,23 @@ impl Render for LauncherView {
                 }
             }
         }
+        // Overlays (motion-entrances step 3): each drawn through its presence,
+        // so it enters and exits (HOME / Back clear state; the Fx plays the exit).
+        use fx_view::{drawn, drawn_flag, Layers};
+        let ov_home_menu = { let e = drawn!(self, home_menu, home_menu, self.home_menu_view(vw, cx)); self.fx.layer(&self.fx.home_menu, e, Layers::ScrimFirst) };
+        let ov_widget_menu = { let e = drawn!(self, widget_menu, widget_menu, self.widget_menu_view(vw, cx)); self.fx.layer(&self.fx.widget_menu, e, Layers::ScrimFirst) };
+        let ov_glance_menu = { let e = drawn!(self, glance_menu, glance_menu, self.glance_menu_view(vw, cx)); self.fx.layer(&self.fx.glance_menu, e, Layers::ScrimFirst) };
+        let ov_weather_details = { let e = drawn_flag!(self, weather_details, weather_details, self.weather_details_view(vw, cx)); self.fx.layer(&self.fx.weather_details, e, Layers::ScrimFirst) };
+        let ov_weather_sheet = { let e = drawn!(self, weather_sheet, weather_sheet, self.weather_sheet_view(vw, cx)); self.fx.layer(&self.fx.weather_sheet, e, Layers::ScrimFirst) };
+        let ov_icon_picker = { let e = drawn!(self, icon_picker, icon_picker, self.icon_picker_view(vw, cx)); self.fx.layer(&self.fx.icon_picker, e, Layers::ScrimFirst) };
+        let ov_widget_picker = { let e = drawn!(self, widget_picker, widget_picker, self.widget_picker_view(top, bottom, cx)); self.fx.layer_one(&self.fx.widget_picker, e) };
+        let ov_pin = { let e = drawn!(self, pin_request, pin, self.pin_sheet_view(cx)); self.fx.layer_one(&self.fx.pin, e) };
+        let ov_folder_menu = { let e = drawn!(self, folder_menu, folder_menu, self.folder_menu_view(vw, cx)); self.fx.layer(&self.fx.folder_menu, e, Layers::ScrimFirst) };
+        let ov_folder_remove = { let e = drawn!(self, folder_confirm_remove, folder_remove, self.folder_remove_view(cx)); self.fx.layer_one(&self.fx.folder_remove, e) };
+        let ov_shape = { let e = drawn_flag!(self, shape_picker, shape_picker, self.shape_picker_view(cx)); self.fx.layer_one(&self.fx.shape_picker, e) };
+        let ov_columns = { let e = drawn!(self, pending_cols, columns, self.confirm_columns_view(cx)); self.fx.layer_one(&self.fx.columns, e) };
+        let ov_drop_bar = self.fx.layer(&self.fx.drop_bar, self.drop_bar_view(vw).into_iter().collect(), Layers::All);
+        let ov_preview = { let e = drawn!(self, preview, preview, self.preview_view(vw)); self.fx.layer(&self.fx.preview, e, Layers::All) };
         div()
             .id("root")
             .relative()
@@ -8604,28 +8624,28 @@ impl Render for LauncherView {
                     }))
             ))
             .when(!self.special_page_shown() && self.drawer.pos <= 0.001 && self.drawer.target <= 0.0 && self.sheet.is_none() && self.query.is_empty() && (!self.keyboard || self.editing_wordmark), |d| d.children(self.tang_widget_views(cx)))
-            .children(self.home_menu_view(vw, cx))
-            .children(self.widget_menu_view(vw, cx))
-            .children(self.glance_menu_view(vw, cx))
-            .children(self.weather_details_view(vw, cx))
-            .children(self.weather_sheet_view(vw, cx))
-            .children(self.icon_picker_view(vw, cx))
-            .children(self.widget_picker_view(top, bottom, cx))
-            .children(self.pin_sheet_view(cx))
+            .children(ov_home_menu)
+            .children(ov_widget_menu)
+            .children(ov_glance_menu)
+            .children(ov_weather_details)
+            .children(ov_weather_sheet)
+            .children(ov_icon_picker)
+            .children(ov_widget_picker)
+            .children(ov_pin)
             .children(self.folder_card_view(vw, vh, cx))
-            .children(self.folder_menu_view(vw, cx))
-            .children(self.folder_remove_view(cx))
+            .children(ov_folder_menu)
+            .children(ov_folder_remove)
             .children(self.widget_edit_view(cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
             .children(rec_overlay)
             .children(self.edit_view(vw, top, bottom, cx))
-            .children(self.shape_picker_view(cx))
-            .children(self.confirm_columns_view(cx))
+            .children(ov_shape)
+            .children(ov_columns)
             .children(menu_els)
-            .children(self.drop_bar_view(vw))
+            .children(ov_drop_bar)
             .children(self.drop_hint(cx))
             .children(self.drag_overlay())
-            .children(self.preview_view(vw))
+            .children(ov_preview)
             .child(drag_tracker(cx.entity().downgrade()).absolute().inset_0())
     }
 }

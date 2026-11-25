@@ -129,7 +129,7 @@ pub(super) struct Feed {
     tag: Option<String>,
     scroll: ScrollHandle,
     sheet_scroll: ScrollHandle,
-    menu: Option<usize>,
+    pub(super) menu: Option<usize>,
     thumbs: HashMap<String, Option<Arc<RenderImage>>>,
     cache: Option<Arc<ThumbCache>>,
     focus: Option<Field>,
@@ -774,8 +774,10 @@ impl LauncherView {
         } else {
             root = root.child(self.feed_header(&t, cx)).child(self.feed_list(&t, bottom, cx));
         }
-        if let Some(i) = self.feed.menu {
-            root = root.children(self.feed_item_menu(&t, i, cx));
+        // B12: the item menu enters / exits through its presence.
+        if let Some(&i) = self.fx.feed_menu.drawn() {
+            let els = self.feed_item_menu(&t, i, cx);
+            root = root.children(self.fx.layer(&self.fx.feed_menu, els, super::fx_view::Layers::ScrimFirst));
         }
         if !matches!(self.feed.screen, Screen::List | Screen::Reader) {
             root = root.children(self.feed_sheet(&t, bottom, cx));

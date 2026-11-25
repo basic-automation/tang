@@ -2,20 +2,107 @@
 //! (docs/specs/motion-entrances.md). One `Animator` for the view, ticked by
 //! the window `FrameClock`; every `Fx` is synced from state at the top of
 //! render, before the tick, so a handler's change starts on this frame.
+//!
+//! Overlays keep their `Option` / flag semantics: handlers still `take()` or
+//! clear them (HOME and Back included, B17 / B18), and the `Fx` keeps a
+//! snapshot so the overlay is drawn through its exit. While exiting, the
+//! snapshot is swapped back into the field for the duration of the view call
+//! only (render-time), and an occluding cover keeps the fading overlay's own
+//! handlers from firing (its state is already gone).
 
-use tang_ui::enter::{Animator, Fx, MotionEnv};
+use gpui::{div, prelude::*, AnyElement};
+use launcher_android_bridge::{events::PinRequest, widget_providers::Provider};
+use tang_ui::enter::{wrap, Animator, Corner, Flag, Fx, Look, MotionEnv, Pattern};
+use tang_motion::{Dir, Transition};
 
-use super::LauncherView;
+use super::edit_view::Confirm;
+use super::{AppId, DropTarget, HomeMenu, IconPicker, LauncherView, PendingColumns, WeatherSheet};
 
-/// Per-view motion state.
+type Pt = gpui::Point<gpui::Pixels>;
+
+/// Single-element sheets carry their scrim inside the element: they rise a
+/// quarter of P2's travel (24 dp in, 16 dp out) so the scrim's top edge never
+/// shows a band (gpui can't move the card without its scrim there).
+pub(crate) const SHEET_IN_ONE: f32 = 0.25;
+
+/// How an overlay's elements are styled while it moves.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Layers {
+    /// Element 0 is a full-screen scrim (α only, P7); the rest take the pattern.
+    ScrimFirst,
+    /// One element with its scrim inside (see [`SHEET_IN_ONE`]).
+    One,
+    /// Every element takes the pattern.
+    All,
+}
+
+/// Per-view motion state: the animator and every overlay presence.
 pub(crate) struct Motion {
     pub a: Animator,
     pub env: MotionEnv,
+    // B1 home long-press menu (P3 + P7)
+    pub home_menu: Fx<HomeMenu>,
+    // B2 widget menu (P3)
+    pub widget_menu: Fx<Pt>,
+    // B3 glance menu (P3)
+    pub glance_menu: Fx<Pt>,
+    // B6 weather details (P3)
+    pub weather_details: Flag,
+    // B7 weather sheet (P2)
+    pub weather_sheet: Fx<WeatherSheet>,
+    // B8 icon picker (P2)
+    pub icon_picker: Fx<IconPicker>,
+    // A12 widget picker (P2 full height)
+    pub widget_picker: Fx<Vec<Provider>>,
+    // B9 pin sheet (P2)
+    pub pin: Fx<PinRequest>,
+    // B4 folder menu (P3)
+    pub folder_menu: Fx<(String, Pt)>,
+    // B5 folder remove confirm (P2 + P7)
+    pub folder_remove: Fx<String>,
+    // A4 shape picker (P2)
+    pub shape_picker: Flag,
+    // A5 column confirm (P2)
+    pub columns: Fx<PendingColumns>,
+    // B13 drop bar (P8 rise from the top)
+    pub drop_bar: Fx<Vec<DropTarget>>,
+    // B15 app preview (P3 + P7)
+    pub preview: Fx<(AppId, Pt)>,
+    // A8 add-page sheet, A9 theme picker, A10 edit confirm (P2 over edit)
+    pub edit_add: Flag,
+    pub edit_picker: Fx<Option<String>>,
+    pub edit_confirm: Fx<Confirm>,
+    // B11 recordings overflow menu (P3), B12 feed item menu (P3 + P7)
+    pub rec_menu: Flag,
+    pub feed_menu: Fx<usize>,
 }
 
 impl Motion {
     pub fn new() -> Self {
-        Motion { a: Animator::with_capacity(64, 8), env: MotionEnv::default() }
+        let pop = Pattern::Popover { anchor: Corner::TopLeft };
+        Motion {
+            a: Animator::with_capacity(64, 8),
+            env: MotionEnv::default(),
+            home_menu: Fx::staggered(pop),
+            widget_menu: Fx::new(pop),
+            glance_menu: Fx::new(pop),
+            weather_details: Fx::new(pop),
+            weather_sheet: Fx::staggered(Pattern::Sheet),
+            icon_picker: Fx::staggered(Pattern::Sheet),
+            widget_picker: Fx::new(Pattern::Sheet),
+            pin: Fx::new(Pattern::Sheet),
+            folder_menu: Fx::new(pop),
+            folder_remove: Fx::new(Pattern::Sheet),
+            shape_picker: Fx::new(Pattern::Sheet),
+            columns: Fx::new(Pattern::Sheet),
+            drop_bar: Fx::new(Pattern::Custom(Transition::Slide(Dir::Down, 24.0))),
+            preview: Fx::new(pop),
+            edit_add: Fx::new(Pattern::Sheet),
+            edit_picker: Fx::new(Pattern::Sheet),
+            edit_confirm: Fx::new(Pattern::Sheet),
+            rec_menu: Fx::new(Pattern::Popover { anchor: Corner::TopRight }),
+            feed_menu: Fx::new(pop),
+        }
     }
     /// Reduce-motion path (α only, 120 / 80 ms).
     pub fn rm(&self) -> bool {
@@ -24,7 +111,71 @@ impl Motion {
     pub fn ds(&self) -> f32 {
         self.env.distance_scale()
     }
+
+    /// Style an overlay's elements by its presence. Settled: untouched (no
+    /// wrapper, no cost). Exiting: an occluding cover on top.
+    pub fn layer<T: Clone>(&self, fx: &Fx<T>, els: Vec<AnyElement>, layers: Layers) -> Vec<AnyElement> {
+        let Some(p) = fx.p else { return els };
+        if p.settled(&self.a) {
+            return els;
+        }
+        let ds = self.ds();
+        let full = fx.look(&self.a, ds);
+        let one = fx.look(&self.a, ds * SHEET_IN_ONE);
+        let scrim = Look { alpha: full.alpha.clamp(0.0, 1.0), ..Look::default() };
+        let mut out: Vec<AnyElement> = els
+            .into_iter()
+            .enumerate()
+            .map(|(i, el)| {
+                let l = match layers {
+                    Layers::ScrimFirst if i == 0 => scrim,
+                    Layers::One => one,
+                    _ => full,
+                };
+                wrap(div().absolute().top_0().left_0().size_full(), &l).child(el).into_any_element()
+            })
+            .collect();
+        if fx.exiting() && !out.is_empty() {
+            out.push(div().id("fx-exit-cover").absolute().inset_0().occlude().into_any_element());
+        }
+        out
+    }
+
+    /// [`layer`](Self::layer) for an `Option` view.
+    pub fn layer_one<T: Clone>(&self, fx: &Fx<T>, el: Option<AnyElement>) -> Vec<AnyElement> {
+        self.layer(fx, el.into_iter().collect(), Layers::One)
+    }
 }
+
+/// Draw `$view` with `$field` holding the exiting snapshot when the live
+/// value is gone (render-time only; restored right after).
+macro_rules! drawn {
+    ($self:ident, $field:ident, $fx:ident, $view:expr) => {{
+        let restore = $self.$field.is_none() && $self.fx.$fx.mounted();
+        if restore {
+            $self.$field = $self.fx.$fx.drawn().cloned();
+        }
+        let els = $view;
+        if restore {
+            $self.$field = None;
+        }
+        els
+    }};
+}
+macro_rules! drawn_flag {
+    ($self:ident, $field:ident, $fx:ident, $view:expr) => {{
+        let restore = !$self.$field && $self.fx.$fx.mounted();
+        if restore {
+            $self.$field = true;
+        }
+        let els = $view;
+        if restore {
+            $self.$field = false;
+        }
+        els
+    }};
+}
+pub(crate) use {drawn, drawn_flag};
 
 impl LauncherView {
     /// Sync every presence from state, then tick. Returns values still moving.
@@ -35,9 +186,33 @@ impl LauncherView {
         moving + busy as u32
     }
 
-    /// State -> presence targets. Grows one line per migrated site.
+    /// State -> presence targets (motion-entrances §4 rows noted per line).
     fn sync_fx(&mut self) -> bool {
-        let _ = Fx::<()>::new;
-        false
+        let rm = self.fx.rm();
+        let m = &mut self.fx;
+        let a = &mut m.a;
+        let mut busy = false;
+        busy |= m.home_menu.sync(a, self.home_menu.as_ref(), rm);
+        busy |= m.widget_menu.sync(a, self.widget_menu.as_ref(), rm);
+        busy |= m.glance_menu.sync(a, self.glance_menu.as_ref(), rm);
+        busy |= m.weather_details.sync_flag(a, self.weather_details && self.forecast.is_some(), rm);
+        busy |= m.weather_sheet.sync(a, self.weather_sheet.as_ref(), rm);
+        busy |= m.icon_picker.sync(a, self.icon_picker.as_ref(), rm);
+        busy |= m.widget_picker.sync(a, self.widget_picker.as_ref(), rm);
+        busy |= m.pin.sync(a, self.pin_request.as_ref(), rm);
+        // B4: a drag lift closes the folder menu; the drag stays 1:1 above it.
+        busy |= m.folder_menu.sync(a, self.folder_menu.as_ref().filter(|_| self.drag.as_ref().map_or(true, |d| !d.lifted)), rm);
+        busy |= m.folder_remove.sync(a, self.folder_confirm_remove.as_ref(), rm);
+        busy |= m.shape_picker.sync_flag(a, self.shape_picker, rm);
+        busy |= m.columns.sync(a, self.pending_cols.as_ref(), rm);
+        let bar = (self.drag.as_ref().is_some_and(|d| d.lifted) && !self.drop_targets.is_empty()).then_some(&self.drop_targets);
+        busy |= m.drop_bar.sync(a, bar, rm);
+        busy |= m.preview.sync(a, self.preview.as_ref(), rm);
+        busy |= m.edit_add.sync_flag(a, self.edit.add_page, rm);
+        busy |= m.edit_picker.sync(a, self.edit.picker.as_ref(), rm);
+        busy |= m.edit_confirm.sync(a, self.edit.confirm.as_ref(), rm);
+        busy |= m.rec_menu.sync_flag(a, self.rec.menu, rm);
+        busy |= m.feed_menu.sync(a, self.feed.menu.as_ref(), rm);
+        busy
     }
 }

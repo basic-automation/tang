@@ -68,7 +68,7 @@ pub(super) struct Rec {
     waves: HashMap<String, Vec<u8>>,
     /// Select mode: chosen uris.
     select: Option<BTreeSet<String>>,
-    menu: bool,
+    pub(super) menu: bool,
     /// A long press just started select mode on this row: swallow its click.
     swallow: Option<String>,
     notice: Option<String>,
@@ -248,7 +248,7 @@ impl LauncherView {
             .flex_col()
             .text_color(c(t.text()))
             .child(self.rec_body(&t, bottom, cx))
-            .children(self.rec.menu.then(|| self.rec_menu_view(&t, top, cx)))
+            .children(self.fx.layer_one(&self.fx.rec_menu, self.fx.rec_menu.mounted().then(|| self.rec_menu_view(&t, top, cx))))
             .into_any_element()
     }
 
@@ -715,7 +715,7 @@ impl LauncherView {
             .flex_col()
             .text_color(c(t.text()))
             .child(body)
-            .children(self.rec.menu.then(|| self.rec_menu_view(&t, top, cx)))
+            .children(self.fx.layer_one(&self.fx.rec_menu, self.fx.rec_menu.mounted().then(|| self.rec_menu_view(&t, top, cx))))
             .into_any_element()
     }
 

@@ -301,14 +301,16 @@ impl LauncherView {
                     .into_any_element(),
             );
         }
-        if self.edit.add_page {
-            out.push(self.add_page_sheet(cx));
+        // A8 / A9 / A10: sheets over edit enter and exit through their
+        // presences (the snapshot is drawn while one exits).
+        if self.fx.edit_add.mounted() {
+            out.extend(self.fx.layer_one(&self.fx.edit_add, Some(self.add_page_sheet(cx))));
         }
-        if let Some(target) = &self.edit.picker {
-            out.push(self.theme_picker(target.clone(), cx));
+        if let Some(target) = self.fx.edit_picker.drawn() {
+            out.extend(self.fx.layer_one(&self.fx.edit_picker, Some(self.theme_picker(target.clone(), cx))));
         }
-        if let Some(cf) = &self.edit.confirm {
-            out.push(self.confirm_sheet(cf.clone(), cx));
+        if let Some(cf) = self.fx.edit_confirm.drawn() {
+            out.extend(self.fx.layer_one(&self.fx.edit_confirm, Some(self.confirm_sheet(cf.clone(), cx))));
         }
         out
     }
