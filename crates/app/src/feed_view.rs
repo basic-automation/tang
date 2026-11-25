@@ -1667,7 +1667,7 @@ impl LauncherView {
         let mut names: Vec<String> = counts.keys().cloned().collect();
         for k in self.feed.prefs.tag_weights.0.keys() { if !names.contains(k) { names.push(k.clone()) } }
         names.sort_by(|a, b| self.feed.prefs.tag_weights.get(b).abs().cmp(&self.feed.prefs.tag_weights.get(a).abs()).then(counts.get(b).cmp(&counts.get(a))));
-        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Your tags", "How hard each one hangs in For you, rules and scripts"));
+        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Your tags", "How hard each hangs in For you, rules and scripts"));
         for (k, tg) in names.into_iter().take(60).enumerate() {
             let w = self.feed.prefs.tag_weights.get(&tg);
             let col = if w > 0 { t.accent() } else if w < 0 { t.danger() } else { t.text_dim() };
