@@ -109,6 +109,14 @@ struct GitPick {
     status: Option<String>,
 }
 
+/// D1: a cheap per-entry key for the list FLIP (no string clones per frame).
+fn feed_key(s: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
 pub(super) struct Feed {
     eng: Option<Arc<Mutex<Engine>>>,
     /// Tag chip row motion (spec R) and its scroll.
@@ -120,6 +128,8 @@ pub(super) struct Feed {
     prefs: Prefs,
     entries: Vec<Entry>,
     ranked: Vec<Ranked>,
+    /// D1: card FLIP / insert / remove.
+    pub(super) flip: tang_ui::flip::Flip<u64>,
     digest: Option<(i64, Vec<rank::DigestGroup>)>,
     hosted: bool,
     pub screen: Screen,
@@ -165,7 +175,7 @@ pub(super) struct Feed {
 impl Default for Feed {
     fn default() -> Self {
         Self {
-            eng: None, prefs: Prefs::default(), entries: vec![], ranked: vec![], digest: None, hosted: false, screen: Screen::List,
+            eng: None, prefs: Prefs::default(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
@@ -913,12 +923,36 @@ impl LauncherView {
         let (lo, hi) = self.feed_window(n);
         let hero = hero_h(self.feed.ranked.first().and_then(|r| r.entry.item.thumbnail.as_deref()).and_then(|u| self.feed.thumbs.get(u)).is_some_and(|x| x.is_some()));
         let y_of = |i: usize| if i == 0 { 0.0 } else { hero + GAP + (i - 1) as f32 * (COMPACT_H + GAP) };
-        if lo > 0 { col = col.child(div().flex_none().h(px(y_of(lo) - GAP))) }
-        for i in lo..hi {
-            let el = if i == 0 { self.feed_hero(t, i, &subs, cx) } else { self.feed_compact(t, i, &subs, cx) };
-            col = col.child(el);
+        // D1 (P4): refresh / re-rank FLIPs cards from their old slot (fixed
+        // heights: positions are known, no measuring), new items grow in from
+        // the top with a stagger, dropped ones close their slot.
+        let keys: Vec<u64> = self.feed.ranked.iter().map(|r| feed_key(&r.entry.item.key)).collect();
+        let (rows, moving) = self.feed.flip.frame(&keys, Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
+        if moving {
+            self.icons_moving.set(true);
         }
-        if hi < n { col = col.child(div().flex_none().h(px(y_of(n) - y_of(hi) - GAP))) }
+        let index: std::collections::HashMap<u64, usize> = keys.iter().enumerate().map(|(i, k)| (*k, i)).collect();
+        for (d, (k, _)) in rows.iter().enumerate() {
+            self.feed.flip.record(k, [0.0, y_of(d), 0.0, if d == 0 { hero } else { COMPACT_H }]);
+        }
+        let m = rows.len();
+        let (lo, hi) = (lo.min(m), hi.min(m).max(lo.min(m)));
+        if lo > 0 { col = col.child(div().flex_none().h(px(y_of(lo) - GAP))) }
+        for (d, (k, fx)) in rows[lo..hi].iter().enumerate() {
+            let d = lo + d;
+            let h = if d == 0 { hero } else { COMPACT_H };
+            let Some(&i) = index.get(k).filter(|_| !fx.leaving) else {
+                // Dropped: its slot closes (GROW) — the entry is gone from the ranking.
+                col = col.child(div().flex_none().h(px((h * fx.grow).max(0.0) - GAP * (1.0 - fx.grow))));
+                continue;
+            };
+            let el = if i == 0 { self.feed_hero(t, i, &subs, cx) } else { self.feed_compact(t, i, &subs, cx) };
+            col = col.child(if fx.is_rest() { el } else {
+                div().flex_none().max_h(px(h * fx.grow)).overflow_hidden()
+                    .child(div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(el)).into_any_element()
+            });
+        }
+        if hi < m { col = col.child(div().flex_none().h(px(y_of(m) - y_of(hi) - GAP))) }
         col.into_any_element()
     }
 

@@ -38,6 +38,42 @@ pub(super) struct EditState {
     pub drag: Option<CardDrag>,
     /// Cards as last painted (window px) → index, for drag hit tests.
     pub cards: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, usize)>>>,
+    /// A11 (P4): workspace / page card FLIP + insert / remove, and the
+    /// bounds their prepaint recorded (a dropped card lands from the finger).
+    pub ws_flip: tang_ui::flip::Flip<u64>,
+    pub pg_flip: tang_ui::flip::Flip<u64>,
+    pub flip_rec: super::FlipRec<u64>,
+}
+
+fn edit_key(s: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
+impl LauncherView {
+    /// A11: run a card list's FLIP; returns key -> look and the leaving keys.
+    fn edit_flip(&self, flip: &tang_ui::flip::Flip<u64>, keys: &[u64]) -> (std::collections::HashMap<u64, tang_ui::flip::RowFx>, Vec<(u64, tang_ui::flip::RowFx)>) {
+        for (k, b) in self.edit.flip_rec.borrow_mut().drain(..) {
+            flip.record(&k, b);
+        }
+        let (rows, moving) = flip.frame(keys, std::time::Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
+        if moving {
+            self.icons_moving.set(true);
+        }
+        let leaving = rows.iter().filter(|(_, f)| f.leaving).copied().collect();
+        (rows.into_iter().collect(), leaving)
+    }
+
+    fn edit_card_fx(&self, key: u64, fx: tang_ui::flip::RowFx, card: impl IntoElement) -> AnyElement {
+        let probe = super::flip_probe((self.edit.flip_rec.clone(), key), fx);
+        let card = div().relative().child(card).child(probe);
+        if fx.is_rest() {
+            return card.into_any_element();
+        }
+        div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(card).into_any_element()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -323,6 +359,8 @@ impl LauncherView {
         let order = self.layout.workspace_order();
         let n = order.len();
         let def = self.layout.default_workspace();
+        let wkeys: Vec<u64> = order.iter().map(|&i| edit_key(&self.layout.workspaces[i].id)).collect();
+        let (wfx, wleaving) = self.edit_flip(&self.edit.ws_flip, &wkeys);
         let cards = order.into_iter().enumerate().map(|(pos, i)| {
             let w = &self.layout.workspaces[i];
             let id = w.id.clone();
@@ -413,13 +451,16 @@ impl LauncherView {
                             })))
                         }),
                 );
-            self.card_drag_style(pos, card)
+            let key = edit_key(&self.layout.workspaces[i].id);
+            self.edit_card_fx(key, wfx.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST), self.card_drag_style(pos, card))
         });
         div()
             .flex()
             .flex_col()
             .gap_3()
             .children(cards)
+            // Deleted workspaces close their slot (their data is gone).
+            .children(wleaving.iter().map(|(k, f)| div().flex_none().h(px(self.edit.ws_flip.height(k) * f.grow)).mt(px(-12.0 * (1.0 - f.grow)))))
             .child(self.edit_item("ws-new", "+ New workspace").h(px(48.0)).justify_center().on_click(cx.listener(|v, _, _w, cx| {
                 let n = v.layout.workspaces.len() + 1;
                 if let Ok(id) = v.layout.add_workspace(&format!("Workspace {n}")) {
@@ -440,7 +481,10 @@ impl LauncherView {
         let home = w.home_page as usize;
         let n = w.pages.len();
         let av = self.availability();
+        let pkeys: Vec<u64> = w.pages.iter().map(|p| edit_key(&p.id)).collect();
+        let (pfx, pleaving) = self.edit_flip(&self.edit.pg_flip, &pkeys);
         let cards = w.pages.iter().enumerate().map(|(i, p)| {
+            let key = edit_key(&p.id);
             let kind = PageKind::parse(&p.kind);
             let is_home = i == home;
             let label = match kind {
@@ -450,7 +494,7 @@ impl LauncherView {
                 PageKind::Unknown(ref k) => format!("{k} (newer Tang)"),
             };
             let (pid_x, pid_h, pid_l, pid_r) = (p.id.clone(), p.id.clone(), p.id.clone(), p.id.clone());
-            div()
+            (key, div()
                 .flex()
                 .flex_col()
                 .items_center()
@@ -527,8 +571,10 @@ impl LauncherView {
                             })))
                         }),
                 )
-                .into_any_element()
-        });
+                .into_any_element())
+        })
+        .map(|(key, el)| self.edit_card_fx(key, pfx.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST), el))
+        .collect::<Vec<_>>();
         let plus = div()
             .id("page-add")
             .w(px(CARD_W))
@@ -548,7 +594,9 @@ impl LauncherView {
                 cx.notify();
             }))
             .into_any_element();
-        div().flex().flex_wrap().gap_3().justify_center().children(cards).child(plus).into_any_element()
+        // Removed pages close their slot (their data is gone).
+        let closing = pleaving.iter().map(|(_, f)| div().flex_none().w(px(CARD_W * f.grow)).h(px(CARD_H)));
+        div().flex().flex_wrap().gap_3().justify_center().children(cards).children(closing).child(plus).into_any_element()
     }
 
     pub(super) fn remove_page_now(&mut self, ws: usize, page: &str) {

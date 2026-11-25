@@ -73,10 +73,31 @@ impl LauncherView {
     /// Palette rows for the results card, best (first) row nearest the pill.
     pub(super) fn palette_view(&self, rows: &[Row], cx: &mut Context<Self>) -> Vec<AnyElement> {
         let t = self.themes.active().clone();
-        rows.iter()
-            .enumerate()
+        // C26 (P4): as T9 narrows the commands, rows FLIP to their new slot
+        // (fixed height: slot = index), new rows grow in, dropped rows close.
+        let key = |r: &Row| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            r.title.hash(&mut h);
+            h.finish()
+        };
+        let keys: Vec<u64> = rows.iter().map(key).collect();
+        let (shown, moving) = self.palette_flip.frame(&keys, std::time::Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
+        if moving {
+            self.icons_moving.set(true);
+        }
+        for (d, (k, _)) in shown.iter().enumerate() {
+            // Best row nearest the pill: slot d sits d rows above it.
+            self.palette_flip.record(k, [0.0, -(d as f32) * row_h(), 0.0, row_h()]);
+        }
+        let by_key: std::collections::HashMap<u64, usize> = keys.iter().enumerate().map(|(i, k)| (*k, i)).collect();
+        shown.iter()
             .rev()
-            .map(|(k, r)| {
+            .map(|(hk, fx)| {
+                let Some(&k) = by_key.get(hk).filter(|_| !fx.leaving) else {
+                    return div().flex_none().h(px(row_h() * fx.grow)).into_any_element();
+                };
+                let r = &rows[k];
                 let swatches = r.swatches.as_ref().and_then(|id| self.bundles.list.iter().find(|b| &b.id == id)).and_then(|b| b.theme_at(0).cloned());
                 let action = r.action.clone();
                 div()
@@ -111,6 +132,7 @@ impl LauncherView {
                             cx.notify();
                         }
                     }))
+                    .when(!fx.is_rest(), |d| d.relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).max_h(px(row_h() * fx.grow)))
                     .into_any_element()
             })
             .collect()

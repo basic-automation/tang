@@ -43,9 +43,20 @@ pub(super) enum Focus {
     Note(String),
 }
 
+/// D10: a cheap per-recording key (no string clones per frame).
+fn rec_key(uri: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    uri.hash(&mut h);
+    h.finish()
+}
+
 #[derive(Default)]
 pub(super) struct Rec {
     pub open: bool,
+    /// D10: row FLIP and the bounds its prepaint recorded.
+    flip: tang_ui::flip::Flip<u64>,
+    flip_rec: super::FlipRec<u64>,
     /// Filter chip row motion (spec R) and its scroll.
     chips: tang_ui::ChipRowMotion,
     chip_scroll: ScrollHandle,
@@ -1051,10 +1062,50 @@ impl LauncherView {
             );
         }
 
+        // D10 (P4): filter / search / delete / new recordings: rows FLIP from
+        // their old place (bounds from prepaint), new ones grow in (search
+        // hits stagger), removed ones close their slot.
+        for (k, b) in self.rec.flip_rec.borrow_mut().drain(..) {
+            self.rec.flip.record(&k, b);
+        }
+        let keys: Vec<u64> = groups.iter().flat_map(|(_, idx)| idx.iter().map(|&i| rec_key(&self.rec.recs[i].uri))).collect();
+        let (rows, moving) = self.rec.flip.frame(&keys, std::time::Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
+        if moving {
+            self.icons_moving.set(true);
+        }
+        let fxs: std::collections::HashMap<u64, tang_ui::flip::RowFx> = rows.iter().map(|(k, f)| (*k, *f)).collect();
+        // Leaving rows draw (as closing slots) right after the row they followed.
+        let mut after: std::collections::HashMap<Option<u64>, Vec<(u64, tang_ui::flip::RowFx)>> = Default::default();
+        let mut prev = None;
+        for (k, f) in &rows {
+            if f.leaving {
+                after.entry(prev).or_default().push((*k, *f));
+            } else {
+                prev = Some(*k);
+            }
+        }
+        let closing = |list: gpui::Stateful<gpui::Div>, key: Option<u64>, flip: &tang_ui::flip::Flip<u64>| -> gpui::Stateful<gpui::Div> {
+            let mut list = list;
+            for (k, f) in after.get(&key).into_iter().flatten() {
+                list = list.child(div().flex_none().h(px(flip.height(k) * f.grow)));
+            }
+            list
+        };
+        list = closing(list, None, &self.rec.flip);
         for (day, idx) in groups {
             list = list.child(caps(&day, t));
             for i in idx {
-                list = list.child(self.rec_row_view(t, i, cx));
+                let key = rec_key(&self.rec.recs[i].uri);
+                let fx = fxs.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST);
+                let row = self.rec_row_view(t, i, cx);
+                let probe = super::flip_probe((self.rec.flip_rec.clone(), key), fx);
+                list = list.child(if fx.is_rest() {
+                    div().relative().child(row).child(probe)
+                } else {
+                    div().relative().max_h(px(400.0 * fx.grow)).overflow_hidden()
+                        .child(div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(row)).child(probe)
+                });
+                list = closing(list, Some(key), &self.rec.flip);
             }
             list = list.child(div().h(px(8.0)).flex_none());
         }

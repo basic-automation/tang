@@ -90,6 +90,24 @@ pub(crate) fn motion_k(anim_scale: f32, reduce: bool) -> f32 {
 }
 
 /// The frame's vsync stamp from gpui-mobile, or a monotonic fallback (host).
+/// Bounds a [`tang_ui::flip::Flip`] list recorded in prepaint (layout
+/// position: the row's own FLIP offset is taken back out).
+type FlipRec<K> = std::rc::Rc<std::cell::RefCell<Vec<(K, [f32; 4])>>>;
+
+/// Prepaint probe for one FLIP row: absolutely fills the row and records
+/// its laid-out bounds (minus the offset it is drawn with this frame).
+fn flip_probe<K: Clone + 'static>(rec: (FlipRec<K>, K), fx: tang_ui::flip::RowFx) -> gpui::Canvas<()> {
+    canvas(
+        move |b, _, _| {
+            let (x, y): (f32, f32) = (b.origin.x.into(), b.origin.y.into());
+            rec.0.borrow_mut().push((rec.1.clone(), [x - fx.dx, y - fx.dy, b.size.width.into(), b.size.height.into()]));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 fn frame_stamp() -> tang_motion::FrameStamp {
     #[cfg(target_os = "android")]
     if let Some(s) = gpui_mobile::android::frame_stamp() {
@@ -642,6 +660,15 @@ struct LauncherView {
     icons: HashMap<AppId, (IconStamp, Arc<RenderImage>)>,
     /// C14 (P6): when each real icon arrived, so it fades in over its letter face.
     icon_arrived: HashMap<AppId, Instant>,
+    /// C8: drawer grid FLIP, and the cell bounds its prepaint recorded.
+    drawer_flip: tang_ui::flip::Flip<AppId>,
+    /// C15: home grid cells (install / remove / move).
+    home_cells: tang_ui::flip::Cells<Item>,
+    /// C26: command palette rows.
+    palette_flip: tang_ui::flip::Flip<u64>,
+    /// C21: Tang widget rects (add / remove / resize).
+    tang_rects: std::cell::RefCell<tang_widgets::TangRects>,
+    drawer_flip_rec: FlipRec<AppId>,
     icon_px: u32,
     worker: IconHandle,
 
@@ -899,6 +926,11 @@ impl LauncherView {
             by_id: HashMap::new(),
             icons: HashMap::new(),
             icon_arrived: HashMap::new(),
+            drawer_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, true).with_stagger(tang_motion::Stagger::new(24, 2)),
+            drawer_flip_rec: Default::default(),
+            home_cells: Default::default(),
+            palette_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false),
+            tang_rects: Default::default(),
             icon_px: 0,
             worker,
             query: String::new(),
@@ -2584,13 +2616,39 @@ impl LauncherView {
             }
         }
         let k = self.motion_k(cx);
+        // C15 (P4 grid): installs pop in (LAUNCH scale + FADE), removals scale
+        // out in their old cell, moved pins FLIP from their old cell. Paging,
+        // workspaces and column changes reset without motion (scope).
+        let now_c = Instant::now();
+        let (kc, rmc) = (self.motion_k_raw(), tang_ui::pill::reduce_motion());
+        let scope = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (ws, &page_id, cols, rows).hash(&mut h);
+            h.finish()
+        };
+        let placed: Vec<(Item, (u32, u32))> = cells.iter().map(|c| (c.item.clone(), (c.row, c.col))).collect();
+        if self.home_cells.frame(scope, &placed, (cell_w, cell_h), now_c, kc, rmc) {
+            self.icons_moving.set(true);
+        }
         let mut grid = div().flex().flex_col().px_3();
         for r in 0..used {
             let mut row = div().h(px(cell_h)).flex().items_start();
             for col in 0..cols {
                 let el = match cells.iter().find(|c| c.row == r && c.col == col) {
-                    Some(c) => self.tile(("home", (r * cols + col) as usize), &c.item, lay::Source::Home(lay::Pos { row: r, col }), icon, cell_w, labels, cx),
-                    None => div().w(px(cell_w)).into_any_element(),
+                    Some(c) => {
+                        let fx = self.home_cells.look(&c.item, now_c, kc, rmc);
+                        let el = self.tile(("home", (r * cols + col) as usize), &c.item, lay::Source::Home(lay::Pos { row: r, col }), icon * fx.scale, cell_w, labels, cx);
+                        if fx.is_rest() { el } else { div().relative().left(px(fx.dx)).top(px(fx.dy + icon * (1.0 - fx.scale) / 2.0)).opacity(fx.alpha).child(el).into_any_element() }
+                    }
+                    None => match self.home_cells.leaving_at((r, col), now_c, kc, rmc) {
+                        // Removed: drawn fading and shrinking in its old cell (no input).
+                        Some((item, fx)) => div().w(px(cell_w)).relative().top(px(icon * (1.0 - fx.scale) / 2.0)).opacity(fx.alpha)
+                            .child(self.tile(("home-out", (r * cols + col) as usize), &item, lay::Source::Home(lay::Pos { row: r, col }), icon * fx.scale, cell_w, labels, cx))
+                            .child(div().absolute().inset_0().occlude())
+                            .into_any_element(),
+                        None => div().w(px(cell_w)).into_any_element(),
+                    },
                 };
                 // Follow-through after a committed page release (grid icons only).
                 let (fdx, moving) = self.follow_dx(col as usize, cols as usize, vw, k);
@@ -4524,6 +4582,8 @@ impl LauncherView {
 
     fn drag_end(&mut self, p: Option<gpui::Point<gpui::Pixels>>, cx: &mut Context<Self>) {
         let Some(d) = self.drag.take() else { return };
+        // C15: the dropped item lands where the finger left it (no FLIP from its old cell).
+        self.home_cells.mute(d.item.clone());
         self.edge_hold = None;
         let src_page = self.drag_from_page.take();
         let src_ws = self.drag_from_ws.take();
@@ -5748,6 +5808,9 @@ impl LauncherView {
         let icon = lay::grid_icon(cell_w);
         let labels = self.layout.home.drawer_labels && cell_w >= 40.0;
         let entries = self.drawer_entries();
+        for (id, b) in self.drawer_flip_rec.borrow_mut().drain(..) {
+            self.drawer_flip.record(&id, b);
+        }
         let sections = drw::sections(&self.apps, &entries);
         if !self.drawer_icons_requested && self.icon_px > 0 {
             self.drawer_icons_requested = true;
@@ -5785,10 +5848,21 @@ impl LauncherView {
             }
         }
         self.suggest_rows = rows.len();
-        for (r, chunk) in entries.chunks(cols as usize).enumerate() {
+        // C8 (P4 grid): filtering / re-ranking FLIPs cells to their new slots,
+        // new cells fade in (at most 2 deep), dropped ones fade out in place.
+        // Typing stays immediate: only the cells animate.
+        let keys: Vec<AppId> = entries.iter().map(|&i| self.apps[i].id.clone()).collect();
+        let (flip_rows, flip_moving) = self.drawer_flip.frame(&keys, Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
+        if flip_moving {
+            self.icons_moving.set(true);
+        }
+        let drawn: Vec<(usize, tang_ui::flip::RowFx, AppId)> = flip_rows.into_iter().filter_map(|(id, fx)| self.by_id.get(&id).map(|&i| (i, fx, id))).collect();
+        for (r, chunk) in drawn.chunks(cols as usize).enumerate() {
             let mut row = div().flex().flex_none().pb_2();
-            for (j, &i) in chunk.iter().enumerate() {
+            for (j, (i, fx, id)) in chunk.iter().enumerate() {
+                let (i, fx) = (*i, *fx);
                 let k = r * cols as usize + j;
+                let rec = (self.drawer_flip_rec.clone(), id.clone());
                 // Section letters hide while a filter is active.
                 let letter = if filtering { None } else { first_of.get(&k).copied() };
                 let item = Item::App(self.apps[i].id.clone());
@@ -5802,7 +5876,12 @@ impl LauncherView {
                             div().h(px(if filtering { 0.0 } else { 16.0f32.max(16.0 * tang_ui::font_scale()) })).ty(Type::Label).text_color(c(t.accent()))
                                 .children(letter.map(|l| l.to_string())),
                         )
-                        .child(self.tile(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, cx)),
+                        .child(self.tile(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, cx))
+                        .relative()
+                        .left(px(fx.dx))
+                        .top(px(fx.dy))
+                        .opacity(fx.alpha)
+                        .child(flip_probe(rec, fx)),
                 );
             }
             rows.push(row.into_any_element());
@@ -8784,10 +8863,12 @@ impl Render for LauncherView {
                         }
                     }))
             ))
-            .when(chrome_a > 0.0 && self.drawer.pos <= 0.001 && self.drawer.target <= 0.0 && self.sheet.is_none() && self.query.is_empty() && (!self.keyboard || self.editing_wordmark), |d| {
-                // C1: Tang widgets ride page_x with the pill's α.
+            .when(chrome_a > 0.0 && self.drawer.pos <= 0.001 && self.drawer.target <= 0.0 && self.sheet.is_none() && self.fx.home.mounted(), |d| {
+                // C1: Tang widgets ride page_x with the pill's α; C21 gate: they
+                // leave and return with home in the search swap (§5.2).
                 let w = self.tang_widget_views(cx);
-                if chrome_a >= 1.0 { d.children(w) } else { d.children(w.into_iter().map(|e| div().absolute().top_0().left_0().size_full().opacity(chrome_a).child(e))) }
+                let a = chrome_a * home_look.alpha;
+                if a >= 1.0 && home_look.dy == 0.0 { d.children(w) } else { d.children(w.into_iter().map(|e| div().absolute().top(px(home_look.dy)).left_0().size_full().opacity(a).child(e))) }
             })
             .children(ov_home_menu)
             .children(ov_widget_menu)
