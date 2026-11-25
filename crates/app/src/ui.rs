@@ -18,7 +18,7 @@ use launcher_core::drawer as drw;
 use launcher_core::motion::{self, Spring};
 use launcher_core::{search_all_with, settings_catalog, ActionHit, AnyHit, ProfileAction, ProfileFacts, App as LApp, AppId, Config, Hit, KeyboardMode, SettingHit, Shell, State};
 use launcher_theme::{Gamut, ThemeStore};
-use tang_ui::{c, ca};
+use tang_ui::{c, ca, Type, TypeExt};
 
 use crate::popup;
 
@@ -48,21 +48,15 @@ fn name_el(fits: bool, color: gpui::Rgba) -> gpui::Div {
     div().whitespace_nowrap().text_color(color).map(|d| if fits { d.flex_none() } else { d.min_w_0().overflow_hidden().text_ellipsis() })
 }
 
-/// Advance width of `text` at `size`, shaped by GPUI's text system in the
-/// window's font (not a character count).
-fn text_w(window: &mut Window, text: &str, size: gpui::Rems) -> f32 {
-    if text.is_empty() {
-        return 0.0;
-    }
-    let style = window.text_style();
-    let size = size.to_pixels(window.rem_size());
-    let run = style.to_run(text.len());
-    window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None).width.into()
+/// Advance width of `text` as ramp style `ty` draws it (shaped, not counted).
+/// Callers pass the same `Type` the element renders with.
+fn text_w(window: &mut Window, text: &str, ty: Type) -> f32 {
+    tang_ui::measure(window, text, ty)
 }
 
 /// Width of a `tang_ui::tag`: px_2 each side, 1 dp border each side, rem(10) text.
 fn tag_w(window: &mut Window, text: &str) -> f32 {
-    text_w(window, text, tang_ui::rem(10.0)) + 16.0 + 2.0
+    text_w(window, text, Type::Details) + 16.0 + 2.0
 }
 
 /// Icons are rasterised once at the largest size any surface draws (home grid).
@@ -1445,7 +1439,7 @@ impl LauncherView {
                 .child(name.chars().next().unwrap_or('F').to_string())
                 .child(
                     div().absolute().top(px(-4.0)).right(px(-4.0)).px_1().rounded(px(8.0)).bg(c(t.accent())).text_color(c(t.bg()))
-                        .text_size(tang_ui::rem(9.0)).child(f.apps.len().to_string()),
+                        .ty(Type::Label).child(f.apps.len().to_string()),
                 )
                 .into_any_element()
         };
@@ -1573,7 +1567,7 @@ impl LauncherView {
                     div().flex().items_center().gap_2().px_1()
                         .child(div().flex_1().overflow_hidden().child(title))
                         .child(
-                            div().id("folder-rename").h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(12.0)).bg(c(popup::muted(t))).text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child("Rename")
+                            div().id("folder-rename").h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(12.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     v.folder_rename = Some((rename_id.clone(), old.clone()));
                                     v.show_keyboard();
@@ -1582,7 +1576,7 @@ impl LauncherView {
                         ),
                 )
                 .child(grid)
-                .when(rows > 4, |d| d.child(div().px_1().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(format!("{} apps · scroll for more", f.apps.len()))))
+                .when(rows > 4, |d| d.child(div().px_1().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{} apps · scroll for more", f.apps.len()))))
                 .into_any_element(),
         ]
     }
@@ -1625,7 +1619,7 @@ impl LauncherView {
                 .into_any_element(),
             tang_ui::card(t)
                 .absolute().left(px(x)).top(px(y)).w(px(w)).py_1().occlude().flex().flex_col()
-                .child(div().px_4().pt_2().text_size(tang_ui::rem(9.0)).text_color(c(t.text_dim())).child(format!("FOLDER · {} · {} APPS", f.name.to_uppercase(), f.apps.len())))
+                .child(div().px_4().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child(format!("FOLDER · {} · {} APPS", f.name.to_uppercase(), f.apps.len())))
                 .child(row("fm-open", "Open", false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
@@ -1672,8 +1666,8 @@ impl LauncherView {
             div().id("folder-remove").absolute().inset_0().occlude().bg(ca(launcher_theme::Rgb(0), 0x80)).flex().flex_col().justify_end()
                 .child(
                     tang_ui::card(t).m_3().p_4().flex().flex_col().gap_3()
-                        .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(format!("Remove “{}”?", f.name)))
-                        .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("Its {n} apps stay in the drawer.")))
+                        .child(div().ty(Type::H3).text_color(c(t.text())).child(format!("Remove “{}”?", f.name)))
+                        .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("Its {n} apps stay in the drawer.")))
                         .child(
                             div().flex().justify_end().gap_2()
                                 .child(div().id("fr-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
@@ -2630,7 +2624,7 @@ impl LauncherView {
                 .occlude()
                 .flex()
                 .flex_col()
-                .child(div().px(px(14.0)).pb_1().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child("AT A GLANCE"))
+                .child(div().px(px(14.0)).pb_1().ty(Type::Label).text_color(c(t.text_dim())).child("AT A GLANCE"))
                 .child(row("gm-settings", popup::Glyph::Calendar, "Glance settings", false).on_click(cx.listener(|v, _, _w, cx| {
                     v.glance_menu = None;
                     v.settings_open = true;
@@ -2710,7 +2704,7 @@ impl LauncherView {
         for (n, p) in list.iter().enumerate() {
             if p.package != last_pkg {
                 last_pkg = p.package.clone();
-                body = body.child(div().px_4().pt_4().pb_1().text_size(tang_ui::rem(10.0)).text_color(c(t.accent())).child(self.package_label(&p.package).to_uppercase()));
+                body = body.child(div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child(self.package_label(&p.package).to_uppercase()));
             }
             let rows = ((p.min_h_dp as f32 / cell_h).ceil() as u8).clamp(*lay::WIDGET_ROWS.start(), *lay::WIDGET_ROWS.end());
             let span = ((p.min_w_dp as f32 / self.geo.cell_w.max(1.0)).ceil() as u8).clamp(1, self.geo.cols.max(1) as u8);
@@ -2725,7 +2719,7 @@ impl LauncherView {
                     .child(
                         div().flex_1().overflow_hidden().flex().flex_col()
                             .child(div().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(p.label.clone()))
-                            .child(div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(format!("{}×{} dp", p.min_w_dp, p.min_h_dp))),
+                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{}×{} dp", p.min_w_dp, p.min_h_dp))),
                     )
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.widget_picker = None;
@@ -2738,7 +2732,7 @@ impl LauncherView {
             );
         }
         if list.is_empty() {
-            body = body.child(div().px_4().py_3().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("No widgets installed."));
+            body = body.child(div().px_4().py_3().ty(Type::P).text_color(c(t.text_dim())).child("No widgets installed."));
         }
         body = body.child(div().h(px(24.0 + bottom)).flex_none());
         Some(
@@ -2760,7 +2754,7 @@ impl LauncherView {
                                     cx.notify();
                                 })),
                         )
-                        .child(div().text_size(tang_ui::rem(20.0)).text_color(c(t.text())).child("Widgets")),
+                        .child(div().ty(Type::H2).text_color(c(t.text())).child("Widgets")),
                 )
                 .child(body)
                 .into_any_element(),
@@ -2937,7 +2931,7 @@ impl LauncherView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(tang_ui::rem(12.0))
+                .ty(Type::P)
                 .text_color(c(t.text()))
                 .child(match preview {
                     Some(im) => img(im).w(px((rect[2] - 16.0).max(16.0))).h(px((rect[3] - 16.0).max(16.0))).into_any_element(),
@@ -3068,8 +3062,8 @@ impl LauncherView {
                             div().flex().items_center().gap_3()
                                 .children(icon)
                                 .child(div().flex().flex_col()
-                                    .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(format!("Add “{}” to Home?", r.label)))
-                                    .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("{app_label} · {what}")))),
+                                    .child(div().ty(Type::H3).text_color(c(t.text())).child(format!("Add “{}” to Home?", r.label)))
+                                    .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("{app_label} · {what}")))),
                         )
                         .child(
                             div().flex().justify_end().gap_2()
@@ -3166,7 +3160,7 @@ impl LauncherView {
                 .occlude()
                 .flex()
                 .flex_col()
-                .child(div().px_4().pt_2().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(title))
+                .child(div().px_4().pt_2().ty(Type::Details).text_color(c(t.text_dim())).child(title))
                 .child(
                     div().h(px(48.0)).px_4().flex().items_center().gap_3()
                         .child(div().flex_1().text_color(c(t.text())).child("Size"))
@@ -3857,7 +3851,7 @@ impl LauncherView {
         let dock = self.layout.dock.clone();
         let prefs = self.layout.home;
         let default_home = actions::is_default_home();
-        let header = |s: &'static str| div().px_4().pt_4().pb_1().text_size(tang_ui::rem(10.0)).text_color(c(t.accent())).child(s);
+        let header = |s: &'static str| div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child(Type::Label.text(s));
         let row = |id: &'static str, title: String, value: String| {
             div()
                 .id(id)
@@ -3999,7 +3993,7 @@ impl LauncherView {
             )
             .child(header("HIDDEN APPS"));
         if hidden.is_empty() {
-            list = list.child(div().px_4().py_3().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("No hidden apps. Long-press an app → Hide."));
+            list = list.child(div().px_4().py_3().ty(Type::P).text_color(c(t.text_dim())).child("No hidden apps. Long-press an app → Hide."));
         }
         for (n, h) in hidden.iter().enumerate() {
             let entry = h.clone();
@@ -4034,7 +4028,7 @@ impl LauncherView {
                                 cx.notify();
                             })),
                     )
-                    .child(div().text_size(tang_ui::rem(20.0)).text_color(c(t.text())).child("Home settings")),
+                    .child(div().ty(Type::H2).text_color(c(t.text())).child("Home settings")),
             )
             .child(list)
             .into_any_element()
@@ -4208,11 +4202,11 @@ impl LauncherView {
                     }))
             )
             .child(
-                div().flex().mx_2().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim()))
+                div().flex().mx_2().ty(Type::Details).text_color(c(t.text_dim()))
                     .child(div().flex_1().child(min.to_string()))
                     .child(format!("Fit ({max})")),
             )
-            .child(div().mx_2().pt_1().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(hint))
+            .child(div().mx_2().pt_1().ty(Type::Details).text_color(c(t.text_dim())).child(hint))
             .into_any_element()
     }
 
@@ -4247,8 +4241,8 @@ impl LauncherView {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(format!("Unpin {n} app{}?", if n == 1 { "" } else { "s" })))
-                        .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("They stay in the drawer. {}", names.join(", "))))
+                        .child(div().ty(Type::H3).text_color(c(t.text())).child(format!("Unpin {n} app{}?", if n == 1 { "" } else { "s" })))
+                        .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("They stay in the drawer. {}", names.join(", "))))
                         .child(
                             div().flex().justify_end().gap_2()
                                 .child(div().id("cols-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
@@ -4371,7 +4365,7 @@ impl LauncherView {
                     .rounded(px(12.0))
                     .when(on, |d| d.bg(c(popup::muted(t))))
                     .child(swatch)
-                    .child(div().text_size(tang_ui::rem(10.0)).text_color(c(t.text())).child(*name))
+                    .child(div().ty(Type::Details).text_color(c(t.text())).child(*name))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.apply_icon_shape(n as u8, cx);
                         v.shape_picker = false;
@@ -4478,7 +4472,7 @@ impl LauncherView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(tang_ui::rem(12.0))
+                .ty(Type::P)
                 .when(on, |d| d.bg(c(t.accent())))
                 .text_color(c(if on { t.bg() } else { t.text() }))
                 .child(label)
@@ -4494,7 +4488,7 @@ impl LauncherView {
             DrawerTab::Work => work_serial.map(|serial| {
                 let label = if work_paused { "Turn on work apps" } else { "Pause work apps" };
                 div().id("work-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(16.0))
-                    .bg(c(popup::muted(t))).text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child(label)
+                    .bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child(label)
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         let ok = if work_paused { actions::unpause_profile(serial) } else { actions::pause_profile(serial) };
                         if !ok {
@@ -4509,7 +4503,7 @@ impl LauncherView {
             }),
             DrawerTab::Private => Some(
                 div().id("private-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(16.0))
-                    .bg(c(popup::muted(t))).text_size(tang_ui::rem(12.0)).text_color(c(t.text()))
+                    .bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text()))
                     .child(if private_locked { "Unlock private space" } else { "Lock private space" })
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         if !actions::set_private_locked(!private_locked) {
@@ -4665,7 +4659,7 @@ impl LauncherView {
                         .flex_col()
                         .items_center()
                         .child(
-                            div().h(px(if filtering { 0.0 } else { 16.0 })).text_size(tang_ui::rem(10.0)).font_weight(gpui::FontWeight::BOLD).text_color(c(t.accent()))
+                            div().h(px(if filtering { 0.0 } else { 16.0f32.max(16.0 * tang_ui::font_scale()) })).ty(Type::Label).text_color(c(t.accent()))
                                 .children(letter.map(|l| l.to_string())),
                         )
                         .child(self.tile(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, cx)),
@@ -4755,7 +4749,7 @@ impl LauncherView {
                                 .gap_3()
                                 .text_color(c(t.text()))
                                 .child("No apps match")
-                                .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Check T9 mode, or search the web for it."))
+                                .child(div().ty(Type::P).text_color(c(t.text_dim())).child("Check T9 mode, or search the web for it."))
                                 .child(
                                     div()
                                         .id("drawer-web")
@@ -4797,7 +4791,7 @@ impl LauncherView {
                             .flex_col()
                             .justify_between()
                             .items_center()
-                            .text_size(tang_ui::rem(10.0))
+                            .ty(Type::Details)
                             .children(drw::RAIL.iter().map(|l| {
                                 let on = present.contains(l);
                                 div().text_color(if on { c(t.text()) } else { ca(t.text(), 0x50) }).child(l.to_string())
@@ -4853,7 +4847,7 @@ impl LauncherView {
             .when(filtering && match_count > 0, |d| {
                 d.child(
                     div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center()
-                        .child(div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).whitespace_nowrap()
+                        .child(div().ty(Type::Details).text_color(c(t.text_dim())).whitespace_nowrap()
                             .child(format!("Filtering {match_count} apps by name · Enter opens the first"))),
                 )
             });
@@ -4955,7 +4949,7 @@ impl LauncherView {
                 .items_center()
                 .gap_2()
                 .child(icon)
-                .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.bg())).child(self.apps[i].label.clone()))
+                .child(div().ty(Type::P).text_color(c(t.bg())).child(self.apps[i].label.clone()))
                 .into_any_element(),
         );
         out.push(
@@ -5010,7 +5004,7 @@ impl LauncherView {
         let mut out = vec![];
         let pill = |text: String| {
             div().absolute().left_0().right_0().top(px(g.dock_top - 40.0)).flex().justify_center()
-                .child(div().px_3().py_1().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).text_size(tang_ui::rem(12.0)).whitespace_nowrap().child(text))
+                .child(div().px_3().py_1().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).ty(Type::P).whitespace_nowrap().child(text))
                 .into_any_element()
         };
         if let Some((target, _)) = self.folder_hover.clone() {
@@ -5097,7 +5091,7 @@ impl LauncherView {
                     .flex()
                     .justify_center()
                     .child(
-                        div().px_3().py_1().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).text_size(tang_ui::rem(12.0)).whitespace_nowrap().child(text),
+                        div().px_3().py_1().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).ty(Type::P).whitespace_nowrap().child(text),
                     )
                     .into_any_element(),
             );
@@ -5556,9 +5550,9 @@ impl LauncherView {
             // Apps inside a folder say so when nothing else explains the hit.
             .or_else(|| hit.reason.is_none().then(|| self.layout.folder_of(&app.id)).flatten().map(|f| format!("· in {}", f.name)));
         let avail = tang_ui::results::name_room(row_w, tang_ui::results::icon_size(), app.offline());
-        let name_w = text_w(window, &app.label, tang_ui::rem(16.0));
+        let name_w = text_w(window, &app.label, Type::H4);
         let tag_ws: Vec<f32> = tags.iter().map(|s| tag_w(window, s)).collect();
-        let reason_w = reason.as_deref().map_or(0.0, |r| text_w(window, r, tang_ui::rem(12.0)));
+        let reason_w = reason.as_deref().map_or(0.0, |r| text_w(window, r, Type::P));
         // Reason drops whole first, then tags (rightmost first), then the name ellipsizes.
         let fit = tang_ui::results::fit(avail, name_w, 0.0, &tag_ws, reason_w);
         let (show_reason, kept) = (fit.reason, fit.tags);
@@ -5654,7 +5648,7 @@ impl LauncherView {
             .flex()
             .items_center()
             .gap_3()
-            .text_size(tang_ui::rem(16.0))
+            .ty(Type::H4)
             .child(icon)
             .child(name_el(fit.name_whole, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .when(app.paused, |d| d.opacity(0.5))
@@ -5662,7 +5656,7 @@ impl LauncherView {
             .children(tags.into_iter().take(kept).map(|s| tang_ui::tag(t, s).flex_none()))
             .children(reason.filter(|_| show_reason).map(|r| {
                 // Shown only when it fits whole: never ellipsized.
-                div().flex_none().whitespace_nowrap().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(r)
+                div().flex_none().whitespace_nowrap().ty(Type::P).text_color(c(t.text_dim())).child(r)
             }))
             // No Network: wifi-off at the right edge; its space is kept, the reason shrinks first.
             .children(app.offline().then(|| div().flex_none().ml_auto().size(px(16.0)).child(popup::glyph_at(popup::Glyph::WifiOff, c(t.text_dim()), 16.0))))
@@ -5747,8 +5741,8 @@ impl LauncherView {
         // The breadcrumb is the secondary text: it drops before the title ellipsizes.
         let crumb = (action == ProfileAction::EndSession).then_some("Users ›");
         let avail = tang_ui::results::name_room(row_w, tang_ui::results::icon_size(), false);
-        let name_w = text_w(window, &label, tang_ui::rem(16.0));
-        let crumb_w = crumb.map_or(0.0, |s| text_w(window, s, tang_ui::rem(12.0)));
+        let name_w = text_w(window, &label, Type::H4);
+        let crumb_w = crumb.map_or(0.0, |s| text_w(window, s, Type::P));
         let fit = tang_ui::results::fit(avail, name_w, crumb_w, &[], 0.0);
         let show_crumb = fit.lead;
         let highlights = label
@@ -5766,7 +5760,7 @@ impl LauncherView {
             .flex()
             .items_center()
             .justify_center()
-            .text_size(tang_ui::rem(16.0))
+            .ty(Type::H4)
             .text_color(c(t.text()))
             .child(if action == ProfileAction::EndSession { "⏻" } else { "P" });
         let key = format!("action:{action:?}");
@@ -5778,9 +5772,9 @@ impl LauncherView {
             .flex()
             .items_center()
             .gap_3()
-            .text_size(tang_ui::rem(16.0))
+            .ty(Type::H4)
             .child(tile)
-            .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(s)))
+            .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().ty(Type::P).text_color(c(t.text_dim())).child(s)))
             .child(name_el(fit.name_whole, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let key = key.clone();
@@ -5808,9 +5802,9 @@ impl LauncherView {
         // the leading breadcrumb whole, then the title ellipsizes.
         let crumb = cat.parent_label(e).map(|p| format!("{p} ›"));
         let avail = tang_ui::results::name_room(row_w, tang_ui::results::icon_size(), false);
-        let name_w = text_w(window, &label, tang_ui::rem(16.0));
+        let name_w = text_w(window, &label, Type::H4);
         let tag_ws: Vec<f32> = if e.grapheneos { vec![tag_w(window, "GrapheneOS")] } else { vec![] };
-        let crumb_w = crumb.as_deref().map_or(0.0, |s| text_w(window, s, tang_ui::rem(12.0)));
+        let crumb_w = crumb.as_deref().map_or(0.0, |s| text_w(window, s, Type::P));
         let fit = tang_ui::results::fit(avail, name_w, crumb_w, &tag_ws, 0.0);
         let (show_crumb, kept) = (fit.lead, fit.tags);
         let highlights = label
@@ -5839,9 +5833,9 @@ impl LauncherView {
             .flex()
             .items_center()
             .gap_3()
-            .text_size(tang_ui::rem(16.0))
+            .ty(Type::H4)
             .child(tile)
-            .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(s)))
+            .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().ty(Type::P).text_color(c(t.text_dim())).child(s)))
             .child(name_el(fit.name_whole, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .children((kept > 0).then(|| tang_ui::tag(t, "GrapheneOS").flex_none()))
             .on_mouse_down(MouseButton::Left, cx.listener({
@@ -5915,9 +5909,9 @@ impl LauncherView {
             // Long-press shows the newest notification, as on Pixel.
             list = list.child(
                 div().mx(px(popup::PAD)).px(px(8.0)).py_1().flex().flex_col().flex_none()
-                    .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text())).overflow_hidden().whitespace_nowrap()
+                    .child(div().ty(Type::P).text_color(c(t.text())).overflow_hidden().whitespace_nowrap()
                         .child(if n.count > 1 { format!("{} · {}", n.title, n.count) } else { n.title.clone() }))
-                    .when(!n.text.is_empty(), |d| d.child(div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().child(n.text.clone()))),
+                    .when(!n.text.is_empty(), |d| d.child(div().ty(Type::Details).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().child(n.text.clone()))),
             );
         }
         for (n, item) in rows.iter().enumerate() {
@@ -6004,7 +5998,7 @@ impl LauncherView {
                     .flex_none()
                     .items_center()
                     .gap_3()
-                    .text_size(tang_ui::rem(12.0))
+                    .ty(Type::P)
                     .rounded(px(popup::RADIUS - popup::PAD))
                     .active(|d| d.bg(c(popup::muted(t))))
                     .child(icon)
@@ -6259,7 +6253,7 @@ impl LauncherView {
         if perms.is_empty() {
             let primary = self.by_id.get(&m.id).is_some_and(|&i| self.raw[i].primary);
             let msg = if primary { "No tracked permissions requested." } else { "Not readable for this profile." };
-            list = list.child(div().flex_none().h(px(popup::ROW_H)).px(px(16.0)).flex().items_center().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(msg));
+            list = list.child(div().flex_none().h(px(popup::ROW_H)).px(px(16.0)).flex().items_center().ty(Type::P).text_color(c(t.text_dim())).child(msg));
         }
         for (n, (perm, grant)) in perms.iter().enumerate() {
             let id = m.id.clone();
@@ -6285,8 +6279,8 @@ impl LauncherView {
                 .flex_col()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text())).text_ellipsis().child(perm.label()))
-                .children(perm.sublabel(*grant).map(|s| div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).text_ellipsis().child(s)));
+                .child(div().ty(Type::P).text_color(c(t.text())).text_ellipsis().child(perm.label()))
+                .children(perm.sublabel(*grant).map(|s| div().ty(Type::Details).text_color(c(t.text_dim())).text_ellipsis().child(s)));
             list = list.child(
                 div()
                     .id(("perm-row", n))
@@ -6319,7 +6313,7 @@ impl LauncherView {
                     .px(px(popup::INSET))
                     .flex()
                     .items_center()
-                    .text_size(tang_ui::rem(10.0))
+                    .ty(Type::Details)
                     .text_color(c(t.text_dim()))
                     .overflow_hidden()
                     .whitespace_nowrap()

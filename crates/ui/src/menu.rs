@@ -16,7 +16,7 @@ use launcher_theme::{Rgb, Theme};
 
 pub use crate::glyph::{glyph, glyph_at, glyph_moment, Glyph, GLYPH};
 use crate::icon::motion::LIFT_SPRING;
-use crate::{c, ca, hard_shadow};
+use crate::{c, ca, hard_shadow, Type, TypeExt};
 
 /// Close: emphasized accelerate from wherever the open had got to.
 pub const CLOSE: Duration = Duration::from_millis(100);
@@ -220,7 +220,7 @@ pub fn header(t: &Theme, label: &str) -> Div {
         .px(px(INSET))
         .flex()
         .items_center()
-        .text_size(crate::rem(10.0))
+        .ty(Type::Details)
         .text_color(c(t.text_dim()))
         .overflow_hidden()
         .whitespace_nowrap()

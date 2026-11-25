@@ -32,7 +32,7 @@ use gpui::{
 use launcher_theme::{Rgb, Theme};
 
 use crate::tokens::{RADIUS_PILL, SHADOW};
-use crate::{c, ca};
+use crate::{c, ca, TypeExt};
 
 /// Motion constants. Distances in dp, springs as (stiffness, damping, mass).
 pub mod motion {
@@ -239,8 +239,7 @@ pub fn pill_error_message(t: &Theme, text: impl Into<SharedString>) -> impl Into
             div()
                 .flex_1()
                 .min_w_0()
-                .font_family("DM Mono")
-                .text_size(crate::rem(12.0))
+                .ty(crate::Type::P)
                 .line_height(crate::rem(1.0))
                 .text_color(c(t.text()))
                 .child(text.into()),
@@ -405,16 +404,12 @@ pub fn pill_label(
     div().flex().items_center().children(chars).child(div().ml(px(1.)).child(caret())).into_any_element()
 }
 
-/// Width of `text` in the window's current text style.
+/// Width of `text` as the pill draws it (H4).
 fn text_width(text: &str, window: &mut Window) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
-    let style = window.text_style();
-    let size = style.font_size.to_pixels(window.rem_size());
-    let run = style.to_run(text.len());
-    let line = window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None);
-    line.width.into()
+    crate::measure(window, text, crate::Type::H4)
 }
 
 /// Caret opacity over one blink cycle: solid for the first half (so it is
@@ -510,7 +505,7 @@ fn read_only_pill(t: &Theme, height: f32, label: impl IntoElement) -> AnyElement
                     .bg(c(t.surface()))
                     .border(px(1.))
                     .border_color(c(t.text()))
-                    .text_size(crate::rem(TEXT))
+                    .ty(crate::Type::H4)
                     .text_color(c(t.text()))
                     .child(label),
             ),
@@ -568,7 +563,7 @@ pub fn animated_search_pill(
         .size_full()
         .pl(px(8.))
         .pr(px(8.))
-        .text_size(crate::rem(TEXT))
+        .ty(crate::Type::H4)
         .flex()
         .items_center()
         .justify_between()

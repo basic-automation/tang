@@ -547,6 +547,17 @@ impl Render for Preview {
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
+        // The app's bundled ramp faces, so screenshots match the device.
+        let fonts: Vec<std::borrow::Cow<'static, [u8]>> = [
+            &include_bytes!("../../app/assets/fonts/Shrikhand-Regular.ttf")[..],
+            &include_bytes!("../../app/assets/fonts/Righteous-Regular.ttf")[..],
+            &include_bytes!("../../app/assets/fonts/DMMono-Regular.ttf")[..],
+        ]
+        .map(std::borrow::Cow::Borrowed)
+        .to_vec();
+        if let Err(e) = cx.text_system().add_fonts(fonts) {
+            eprintln!("load fonts: {e:#}");
+        }
         let bounds = Bounds::centered(None, size(px(412.), px(915.)), cx);
         cx.open_window(
             WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
