@@ -7097,7 +7097,7 @@ impl LauncherView {
                     launcher_core::a11y::tab(if n == 0 { "Actions" } else { "Permissions" }, n + 1, 2),
                     launcher_core::a11y::flag::CLICKABLE | if selected { launcher_core::a11y::flag::SELECTED } else { 0 },
                 ))
-                .on_click(cx.listener(move |v, _, _w, cx| {
+                .on_click(cx.listener(move |v, _, w, cx| {
                     let k = v.menu_k(cx);
                     if let Some(m) = v.menu.as_mut().filter(|m| m.perms_tab != (n == 1)) {
                         // Start from the pill's current position, so a re-tap
@@ -7110,6 +7110,7 @@ impl LauncherView {
                         m.perms_tab = n == 1;
                         m.overscroll = 0.0;
                         m.over_release = None;
+                        w.request_animation_frame();
                     }
                     cx.notify();
                 }));
@@ -7836,6 +7837,12 @@ impl Render for LauncherView {
                 }
                 let m = self.menu.as_ref().unwrap();
                 menu_els.extend(self.menu_view(m, p, vw, vh, top, bottom, left, cx));
+                // menu_view flags motion (tab pill/list slide, shake, overscroll
+                // return) after the top-of-render check, so request the next
+                // frame here or the motion only advances on unrelated events.
+                if self.icons_moving.get() {
+                    window.request_animation_frame();
+                }
             }
         }
         div()
