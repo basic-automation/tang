@@ -1153,7 +1153,11 @@ public final class LauncherBridge {
         if (root == null) return null;
         int[] at = new int[2];
         root.getLocationOnScreen(at);
-        return android.app.ActivityOptions.makeScaleUpAnimation(root, src.left - at[0], src.top - at[1], src.width(), src.height()).toBundle();
+        // makeScaleUpAnimation adds root's screen location back, so the
+        // window starts at `src` in screen px whatever the window offset.
+        android.os.Bundle b = android.app.ActivityOptions.makeScaleUpAnimation(root, src.left - at[0], src.top - at[1], src.width(), src.height()).toBundle();
+        Log.d(TAG, "launch anim scale-up src=" + src.toShortString() + " root@" + at[0] + "," + at[1] + " opts=" + b);
+        return b;
     }
 
     public static boolean launch(long serial, String pkg, String cls, int l, int t, int r, int b) {
@@ -1161,7 +1165,9 @@ public final class LauncherBridge {
             UserHandle u = user(serial);
             if (u == null) return false;
             Rect src = new Rect(l, t, r, b);
-            la.startMainActivity(new ComponentName(pkg, cls), u, src, launchOptions(src));
+            android.os.Bundle opts = launchOptions(src);
+            if (opts == null) Log.d(TAG, "launch " + pkg + " src=" + src.toShortString() + " opts=null (system default)");
+            la.startMainActivity(new ComponentName(pkg, cls), u, src, opts);
             return true;
         } catch (SecurityException | ActivityNotFoundException | IllegalStateException e) {
             Log.w(TAG, "launch " + pkg + ": " + e);
