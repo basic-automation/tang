@@ -46,6 +46,9 @@ pub(super) enum Focus {
 #[derive(Default)]
 pub(super) struct Rec {
     pub open: bool,
+    /// Filter chip row motion (spec R) and its scroll.
+    chips: tang_ui::ChipRowMotion,
+    chip_scroll: ScrollHandle,
     page: Page,
     access: Access,
     recs: Vec<Recording>,
@@ -915,28 +918,24 @@ impl LauncherView {
                 }))
         });
 
-        let chips = div().px(px(16.0)).pt(px(16.0)).pb(px(8.0)).flex().gap(px(8.0)).flex_none().children(Filter::ALL.iter().map(|&f| {
-            let on = f == self.rec.filter;
-            div()
-                .relative()
-                .h(px(32.0))
-                .px(px(12.0))
-                .rounded(px(16.0))
-                .border(px(1.2))
-                .border_color(c(t.text()))
-                .bg(c(if on { t.text() } else { t.surface() }))
-                .text_color(c(if on { t.bg() } else { t.text() }))
-                .ty(Type::P)
-                .flex()
-                .items_center()
-                .whitespace_nowrap()
-                .child(f.label())
-                .child(hit(4.0, 8.0).id(("rec-chip", f as usize)).on_click(cx.listener(move |v, _, _w, cx| {
-                    v.rec.filter = f;
-                    v.rec.scroll.set_offset(gpui::Point::default());
-                    cx.notify();
-                })))
-        }));
+        let chips = {
+            let labels: Vec<gpui::SharedString> = Filter::ALL.iter().map(|f| f.label().into()).collect();
+            let widths: Vec<f32> = labels.iter().map(|l| tang_ui::measure_cx(cx.text_system(), l, Type::P)).collect();
+            let sel = Filter::ALL.iter().position(|&f| f == self.rec.filter).unwrap_or(0);
+            let taps = Filter::ALL
+                .iter()
+                .map(|&f| {
+                    Box::new(cx.listener(move |v, _: &gpui::ClickEvent, _w, cx| {
+                        v.rec.filter = f;
+                        v.rec.scroll.set_offset(gpui::Point::default());
+                        cx.notify();
+                    })) as Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)>
+                })
+                .collect();
+            let k = if cx.reduce_motion() { 0.0 } else { self.anim_scale };
+            let scroll = self.rec.chip_scroll.clone();
+            div().pt(px(16.0)).pb(px(8.0)).flex_none().child(tang_ui::chip_row(t, "rec-chip", &mut self.rec.chips, &labels, &widths, sel, &scroll, 16.0, k, taps))
+        };
 
         let mut list = div()
             .id("rec-list")

@@ -7,6 +7,7 @@
 //! shadow vanishes when a light theme sits on a dark wallpaper); the search
 //! pill is inverted (`text` fill, `bg` label).
 
+pub mod chip_row;
 pub mod glyph;
 pub mod icon;
 pub mod menu;
@@ -15,6 +16,7 @@ pub mod rec_row;
 pub mod results;
 pub mod results_motion;
 pub use rec_row::{rec_glyph, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRowData, RecRowState};
+pub use chip_row::{chip_row, ChipRowMotion};
 pub use glyph::{glyph, glyph_at, glyph_moment, Glyph};
 pub use icon::{animated_icon, animated_icon_ex, letter_face, stagger, IconMotion};
 pub mod text;
