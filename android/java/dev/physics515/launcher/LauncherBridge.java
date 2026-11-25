@@ -1006,11 +1006,26 @@ public final class LauncherBridge {
 
     // ── actions ─────────────────────────────────────────────────────────────
 
+    /**
+     * Clip-reveal from the icon square `src` (screen px), so the app opens out of
+     * the sticker. Null (system default) when animations are off, the rect is
+     * empty or the root view is gone.
+     */
+    private static android.os.Bundle launchOptions(Rect src) {
+        if (src.isEmpty() || !android.animation.ValueAnimator.areAnimatorsEnabled()) return null;
+        android.view.View root = LauncherActivity.rootView();
+        if (root == null) return null;
+        int[] at = new int[2];
+        root.getLocationOnScreen(at);
+        return android.app.ActivityOptions.makeClipRevealAnimation(root, src.left - at[0], src.top - at[1], src.width(), src.height()).toBundle();
+    }
+
     public static boolean launch(long serial, String pkg, String cls, int l, int t, int r, int b) {
         try {
             UserHandle u = user(serial);
             if (u == null) return false;
-            la.startMainActivity(new ComponentName(pkg, cls), u, new Rect(l, t, r, b), null);
+            Rect src = new Rect(l, t, r, b);
+            la.startMainActivity(new ComponentName(pkg, cls), u, src, launchOptions(src));
             return true;
         } catch (SecurityException | ActivityNotFoundException | IllegalStateException e) {
             Log.w(TAG, "launch " + pkg + ": " + e);

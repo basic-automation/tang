@@ -183,6 +183,12 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         return super.dispatchKeyEvent(e);
     }
 
+    /** The content root (launch-animation origin view); null when not running. */
+    static android.view.View rootView() {
+        LauncherActivity a = current;
+        return a == null ? null : a.root;
+    }
+
     static int[] gestureInsets() {
         LauncherActivity a = current;
         if (a == null || android.os.Build.VERSION.SDK_INT < 29) return new int[] {0, 0, 0};

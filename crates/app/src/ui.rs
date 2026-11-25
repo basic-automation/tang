@@ -338,6 +338,10 @@ struct LauncherView {
     icon_anchor: Vec<(gpui::Bounds<gpui::Pixels>, AppId)>,
     /// TalkBack virtual nodes (3.7 K).
     a11y: crate::a11y::A11y,
+    /// Result-row icons painted this frame (visible part): launch-animation sources (I).
+    row_icons: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId)>>>,
+    /// `row_icons` from the previous frame.
+    row_icon_anchor: Vec<(gpui::Bounds<gpui::Pixels>, AppId)>,
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
@@ -565,6 +569,8 @@ impl LauncherView {
             icon_bounds: Default::default(),
             icon_anchor: Vec::new(),
             a11y: Default::default(),
+            row_icons: Default::default(),
+            row_icon_anchor: Vec::new(),
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
             glance: None,
@@ -5335,8 +5341,12 @@ impl LauncherView {
             cx.notify();
             return;
         }
-        let top = ((y_logical - row_h() / 2.0) * scale) as i32;
-        let bounds = [0, top, (width * scale) as i32, top + (row_h() * scale) as i32];
+        // The icon square where the launch press lands, else the row (I).
+        let icons: Vec<[f32; 4]> = self.icon_anchor.iter().chain(&self.row_icon_anchor)
+            .filter(|(_, a)| a == id)
+            .map(|(b, _)| [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()])
+            .collect();
+        let bounds = lay::launch_bounds(&icons, y_logical, row_h(), width, scale);
         if actions::launch(&raw, bounds) {
             log::info!("launch {}", id.0);
             self.state.usage.record(id, now());
@@ -5605,6 +5615,13 @@ impl LauncherView {
             Some((_, image)) => img(image.clone()).size(px(ri)).into_any_element(),
             None => tang_ui::letter_face(t, ri, &app.label).into_any_element(),
         };
+        // Painted position (pressed while the finger is down): the launch source (I).
+        let painted = (self.row_icons.clone(), app.id.clone());
+        let face = div().relative().size(px(ri)).child(face)
+            .child(canvas(|_, _, _| {}, move |b, _, window, _| {
+                painted.0.borrow_mut().push((b.intersect(&window.content_mask().bounds), painted.1.clone()))
+            }).absolute().inset_0())
+            .into_any_element();
         let lifted = self.menu.as_ref().is_some_and(|m| m.id == app.id && m.closing.is_none());
         let motion = tang_ui::IconMotion {
             pressed: !lifted && self.press.as_ref().is_some_and(|(pid, _, _)| pid == &app.id),
@@ -6603,6 +6620,7 @@ impl Render for LauncherView {
         if self.a11y.flush(under, window.scale_factor()) {
             window.request_animation_frame();
         }
+        self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_input(window, cx);
         let hits = self.hits();
         self.request_visible_icons(&hits);
