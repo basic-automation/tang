@@ -53,10 +53,17 @@ pub fn label_text(text: impl Into<SharedString>, size: f32, color: Rgb, shadow: 
         .child(div().relative().text_color(c(color)).child(text))
 }
 
+/// Face for glyph-text (arrows, monogram letters, scrub bubble): the system
+/// face, so the DM Mono window default does not change their metrics.
+pub const GLYPH_FAMILY: &str = "Roboto";
+
 /// The 7-style type ramp (design/tools/lib.py TYPE): H1 Shrikhand 34, H2–H4
 /// Righteous 24/18/16, P/Details/Label DM Mono 12/10/9. Label is drawn in
-/// capitals; its +20% tracking waits for letter spacing in the GPUI fork
-/// (none today), so it is caps only.
+/// capitals. Decision (Phase 3.7): its +20% tracking is not drawn. The
+/// gpui-mobile fork has no letter spacing in `TextStyle`, and emulating it by
+/// laying out each glyph in its own box would break wrapping, ellipsis and
+/// [`measure`]; Label is caps only until the fork gains letter spacing.
+/// DM Mono ships Regular (400) only: decision recorded in the Phase 3.7 spec.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
     H1,

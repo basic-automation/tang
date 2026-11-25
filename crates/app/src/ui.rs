@@ -1743,7 +1743,7 @@ impl LauncherView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(tang_ui::rem(icon * 0.4 / tang_ui::font_scale().max(0.1)))
+                .font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(icon * 0.4 / tang_ui::font_scale().max(0.1)))
                 .text_color(c(t.text()))
                 .child(name.chars().next().unwrap_or('F').to_string())
                 .child(
@@ -2064,7 +2064,7 @@ impl LauncherView {
                 div().relative().size(px(icon)).child(img_el).child(
                     div().absolute().right(px(-2.0)).bottom(px(-2.0)).size(tang_ui::rem(badge)).rounded(tang_ui::rem(badge)).bg(c(t.accent()))
                         .border_2().border_color(c(t.surface())).flex().items_center().justify_center()
-                        .text_size(tang_ui::rem(badge * 0.6)).text_color(c(t.bg())).child("↗"),
+                        .font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(badge * 0.6)).text_color(c(t.bg())).child("↗"),
                 ),
             )
             .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
@@ -2407,16 +2407,15 @@ impl LauncherView {
             G::Weather(w) => popup::weather_glyph(w),
         };
         let shadow = ca(t.bg(), 0xb0);
-        let text_el = |id: (&'static str, usize), text: String, size: f32, family: Option<&'static str>| {
+        let text_el = |id: (&'static str, usize), text: String, ty: Type| {
             div()
                 .id(id)
                 .relative()
                 .min_w_0()
                 .overflow_hidden()
-                .text_size(tang_ui::rem(size))
+                .ty(ty)
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .when_some(family, |d, f| d.font_family(f))
                 .child(div().absolute().top(px(1.0)).left(px(1.0)).text_color(shadow).child(text.clone()))
                 .child(div().relative().text_color(c(t.text())).child(text))
         };
@@ -2425,7 +2424,7 @@ impl LauncherView {
         };
         let mut line1 = div().flex().items_center().gap_2().min_w_0();
         let h = g.headline.clone();
-        let mut head = text_el(("glance-head", 0), h.text.clone(), 24.0, Some("Righteous")).flex_shrink(1.0);
+        let mut head = text_el(("glance-head", 0), h.text.clone(), Type::H2).flex_shrink(1.0);
         if let Some(k) = tap(&h.tap) {
             head = head.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
         }
@@ -2436,7 +2435,7 @@ impl LauncherView {
                 .child(
                     div().id("glance-wx").flex().items_center().gap_2().flex_none()
                         .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
-                        .child(text_el(("glance-weather", 0), w.text.clone(), 24.0, Some("Righteous")).flex_none())
+                        .child(text_el(("glance-weather", 0), w.text.clone(), Type::H2).flex_none())
                         .on_click(cx.listener(|v, _, _w, cx| v.glance_tap((9, 0), cx))),
                 );
         }
@@ -2444,7 +2443,7 @@ impl LauncherView {
         for (i, sp) in g.details.iter().enumerate() {
             let mut item = div().id(("glance-d", i)).flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
                 .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, glyph_of(gl), c(t.text())))))
-                .child(text_el(("glance-dt", i), sp.text.clone(), 12.0, Some("DM Mono")));
+                .child(text_el(("glance-dt", i), sp.text.clone(), Type::P));
             if let Some(k) = tap(&sp.tap) {
                 item = item.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
             }
@@ -2558,14 +2557,14 @@ impl LauncherView {
             div().id(id).px_5().py_2().flex().flex_col().gap_1().active(|d| d.bg(c(popup::muted(t))))
                 .child(
                     div().flex().items_center().gap_3()
-                        .child(div().flex_1().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(label))
+                        .child(div().flex_1().ty(Type::H4).text_color(c(t.text())).child(label))
                         .child(
                             div().max_w(px(180.0)).h(px(32.0)).px_3().rounded(px(16.0)).bg(c(popup::muted(t))).flex().items_center()
                                 .overflow_hidden().whitespace_nowrap().text_ellipsis()
-                                .font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child(value),
+                                .ty(Type::P).text_color(c(t.text())).child(value),
                         ),
                 )
-                .when(!sub.is_empty(), |d| d.child(div().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(sub)))
+                .when(!sub.is_empty(), |d| d.child(div().ty(Type::Details).text_color(c(t.text_dim())).child(sub)))
         };
         let loc_value = if ws.editing { format!("{}▏", ws.query) } else if ws.draft.has_place() { ws.draft.place.clone() } else { "Where ya at?".into() };
         let ready = ws.draft.has_place();
@@ -2584,9 +2583,9 @@ impl LauncherView {
             .child(
                 div().px_5().flex().items_center().gap_3()
                     .child(div().size(px(32.0)).flex().items_center().justify_center().child(glyph_px(32.0, popup::Glyph::Cloud, c(t.accent()))))
-                    .child(div().font_family("Righteous").text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child("Weather in the lowdown")),
+                    .child(div().ty(Type::H3).text_color(c(t.text())).child("Weather in the lowdown")),
             )
-            .child(div().px_5().pb_2().font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Off till you say so. No GPS, no account, no tracking."))
+            .child(div().px_5().pb_2().ty(Type::P).text_color(c(t.text_dim())).child("Off till you say so. No GPS, no account, no tracking."))
             .child(row("ws-loc", "Location", loc_value, "Your city stays on this phone. Only its coordinates go out.").on_click(cx.listener(|v, _, _w, cx| {
                 if let Some(ws) = v.weather_sheet.as_mut() {
                     ws.editing = true;
@@ -2599,7 +2598,7 @@ impl LauncherView {
                 cx.notify();
             })));
         if let Some(st) = ws.status {
-            card = card.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.accent())).child(st));
+            card = card.child(div().px_5().ty(Type::Details).text_color(c(t.accent())).child(st));
         }
         if ws.places.len() > 1 && !ws.editing {
             for (i, p) in ws.places.iter().enumerate() {
@@ -2607,7 +2606,7 @@ impl LauncherView {
                 let p2 = p.clone();
                 card = card.child(
                     div().id(("ws-place", i)).px_5().h(px(32.0)).flex().items_center().active(|d| d.bg(c(popup::muted(t))))
-                        .font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(if on { t.accent() } else { t.text_dim() }))
+                        .ty(Type::P).text_color(c(if on { t.accent() } else { t.text_dim() }))
                         .overflow_hidden().whitespace_nowrap().text_ellipsis()
                         .child(p.name.clone())
                         .on_click(cx.listener(move |v, _, _w, cx| {
@@ -2640,7 +2639,7 @@ impl LauncherView {
                 div().px_5().pt_3().flex().gap_3()
                     .child(
                         div().id("ws-cancel").flex_1().h(px(40.0)).rounded(px(20.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
-                            .font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text()))
+                            .ty(Type::H4).text_color(c(t.text()))
                             .child(if was_on { "Stop that thang" } else { "Not now" })
                             .on_click(cx.listener(move |v, _, _w, cx| {
                                 v.weather_sheet = None;
@@ -2655,7 +2654,7 @@ impl LauncherView {
                     )
                     .child(
                         div().id("ws-on").flex_1().h(px(40.0)).rounded(px(20.0)).bg(c(if ready { t.accent() } else { popup::muted(t) })).flex().items_center().justify_center()
-                            .font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(if ready { t.bg() } else { t.text_dim() }))
+                            .ty(Type::H4).text_color(c(if ready { t.bg() } else { t.text_dim() }))
                             .child(if was_on { "Lock in" } else { "Turn on" })
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 let Some(ws) = v.weather_sheet.as_ref() else { return };
@@ -2697,19 +2696,19 @@ impl LauncherView {
         }
         let Some(f) = &self.forecast else { return vec![] };
         let t = self.themes.active();
-        let dm = |n: f32, col: launcher_theme::Rgb, s: String| div().font_family("DM Mono").text_size(tang_ui::rem(n)).text_color(c(col)).child(s);
-        let h4 = |s: String| div().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(s);
+        let dm = |ty: Type, col: launcher_theme::Rgb, s: String| div().ty(ty).text_color(c(col)).child(s);
+        let h4 = |s: String| div().ty(Type::H4).text_color(c(t.text())).child(s);
         let cell_w = ((vw - 48.0) / 6.0).floor();
         let strip = div().px_4().flex().children(f.hours.iter().enumerate().map(|(i, h)| {
             div().w(px(cell_w)).py_2().flex().flex_col().items_center().gap_1()
                 .when(i == 0, |d| d.rounded(px(12.0)).bg(c(popup::muted(t))))
-                .child(dm(10.0, t.text_dim(), h.label.clone()))
+                .child(dm(Type::Details, t.text_dim(), h.label.clone()))
                 .child(div().size(px(16.0)).flex().items_center().justify_center().child(glyph_px(16.0, popup::weather_glyph(h.glyph), c(t.text()))))
                 .child(h4(wx::deg(h.temp)))
         }));
         let link = |id: &'static str, title: &'static str, sub: String| {
             div().id(id).px_5().h(px(56.0)).flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
-                .child(div().flex_1().flex().flex_col().child(h4(title.into())).child(dm(10.0, t.text_dim(), sub)))
+                .child(div().flex_1().flex().flex_col().child(h4(title.into())).child(dm(Type::Details, t.text_dim(), sub)))
                 .child(div().text_color(c(t.text_dim())).child("›"))
         };
         let p = &self.layout.weather;
@@ -2732,10 +2731,10 @@ impl LauncherView {
             .child(
                 div().px_5().pt_2().flex().items_center().gap_3()
                     .child(div().size(px(32.0)).flex().items_center().justify_center().child(glyph_px(32.0, popup::weather_glyph(wx::glyph_for(f.code)), c(t.text()))))
-                    .child(div().font_family("Shrikhand").text_size(tang_ui::rem(34.0)).text_color(c(t.text())).child(wx::deg(f.temp)))
+                    .child(div().ty(Type::H1).text_color(c(t.text())).child(wx::deg(f.temp)))
                     .child(h4(wx::condition(f.code).into())),
             )
-            .child(div().px_5().child(dm(12.0, t.text_dim(), format!("Feels like {} · High {} · Low {}", wx::deg(f.feels), wx::deg(f.high), wx::deg(f.low)))))
+            .child(div().px_5().child(dm(Type::P, t.text_dim(), format!("Feels like {} · High {} · Low {}", wx::deg(f.feels), wx::deg(f.high), wx::deg(f.low)))))
             .child(strip)
             .child(link("wd-app", "Open weather app", "Your weather thang".into()).on_click(cx.listener(|v, _, _w, cx| {
                 v.weather_details = false;
@@ -2746,7 +2745,7 @@ impl LauncherView {
                 v.open_weather_sheet();
                 cx.notify();
             })))
-            .child(div().px_5().child(dm(10.0, t.text_dim(), format!("{} · Open-Meteo", wx::updated(f, now() as i64)))));
+            .child(div().px_5().child(dm(Type::Details, t.text_dim(), format!("{} · Open-Meteo", wx::updated(f, now() as i64)))));
         vec![
             div()
                 .id("weather-details-scrim")
@@ -2867,8 +2866,8 @@ impl LauncherView {
                 .child(div().w(px(104.0)).flex_none().child(preview(sel)))
                 .child(
                     div().flex_1().min_w_0().flex().flex_col().gap_1()
-                        .child(div().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(name))
-                        .child(div().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(desc))
+                        .child(div().ty(Type::H4).text_color(c(t.text())).child(name))
+                        .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(desc))
                         .when_some(cov, |d, (n, tot)| {
                             let f = if tot == 0 { 0.0 } else { n as f32 / tot as f32 };
                             d.child(div().w(px(bar_w)).h(px(4.0)).rounded(px(2.0)).bg(c(popup::muted(t))).child(div().w(px(bar_w * f)).h_full().rounded(px(2.0)).bg(c(t.accent()))))
@@ -2898,16 +2897,16 @@ impl LauncherView {
             .flex_col()
             .gap_2()
             .child(div().pt_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
-            .child(div().px_5().font_family("Righteous").text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("Icon Gang"))
+            .child(div().px_5().ty(Type::H2).text_color(c(t.text())).child("Icon Gang"))
             .child(row(("ip", 0), "original".into(), "Original".into(), "Icons as they came".into(), None))
             .child(row(("ip", 1), "tinted".into(), "Tinted".into(), mono, None));
         for (i, (p, l, n, tot)) in pk.packs.iter().enumerate() {
             sheet = sheet.child(row(("ip-pack", i), format!("pack:{p}"), l.clone(), format!("Icon pack · dresses {n} / {tot} apps"), Some((*n, *tot))));
         }
         if pk.loading {
-            sheet = sheet.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child("Looking for icon packs…"));
+            sheet = sheet.child(div().px_5().ty(Type::Details).text_color(c(t.text_dim())).child("Looking for icon packs…"));
         }
-        sheet = sheet.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim()))
+        sheet = sheet.child(div().px_5().ty(Type::Details).text_color(c(t.text_dim()))
             .child("Packs = installed apps with an ADW/Nova appfilter. Any app a pack skips gets Tinted."));
         vec![
             div()
@@ -3035,7 +3034,7 @@ impl LauncherView {
         let cell_h = self.geo.cell_h.max(48.0);
         let mut body = div().id("widget-list").flex_1().min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&self.widget_picker_scroll);
         // Tang's own widgets first: drawn by Tang, placed like any widget.
-        body = body.child(div().px_4().pt_4().pb_1().text_size(tang_ui::rem(10.0)).text_color(c(t.accent())).child("TANG"));
+        body = body.child(div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child("TANG"));
         for (k, &(provider, label, cols, rows, _, _)) in lay::TANG_WIDGETS.iter().enumerate() {
             if self.widget_picker_pkg.is_some() {
                 break;
@@ -3043,7 +3042,7 @@ impl LauncherView {
             let preview: AnyElement = match provider {
                 lay::TANG_WORDMARK => wordmark(&t, 64.0, &self.wordmark_label(), 120.0),
                 lay::TANG_WORKSPACES => self.workspace_chips(96.0, cx),
-                _ => div().text_size(tang_ui::rem(11.0)).text_color(c(t.text())).child("Tue, Nov 24 · 18°").into_any_element(),
+                _ => div().ty(Type::Details).text_color(c(t.text())).child("Tue, Nov 24 · 18°").into_any_element(),
             };
             body = body.child(
                 div().id(("tang-widget", k)).min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
@@ -3052,7 +3051,7 @@ impl LauncherView {
                     .child(
                         div().flex_1().overflow_hidden().flex().flex_col()
                             .child(div().text_color(c(t.text())).child(label))
-                            .child(div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(format!("{cols}×{rows}"))),
+                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{cols}×{rows}"))),
                     )
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.widget_picker = None;
@@ -3109,7 +3108,7 @@ impl LauncherView {
                 .child(
                     div().h(px(48.0)).px_2().flex().items_center().gap_2().flex_none()
                         .child(
-                            div().id("widgets-back").size(px(48.0)).flex().items_center().justify_center().text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
+                            div().id("widgets-back").size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
                                 .on_click(cx.listener(|v, _, _w, cx| {
                                     v.widget_picker = None;
                                     cx.notify();
@@ -4262,7 +4261,7 @@ impl LauncherView {
         // Phase 6: 'Add: …' rows (accent + glyph) only for removed widgets.
         let _add = |id: &'static str, label: &'static str| {
             div().id(id).h(px(48.0)).px_4().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
-                .child(div().w(px(16.0)).text_size(tang_ui::rem(18.0)).font_family("Righteous").text_color(c(t.accent())).child("+"))
+                .child(div().w(px(16.0)).ty(Type::H3).text_color(c(t.accent())).child("+"))
                 .child(div().text_color(c(t.text())).child(label))
         };
         vec![
@@ -4297,7 +4296,7 @@ impl LauncherView {
                             .rounded(px(16.0))
                             .flex()
                             .items_center()
-                            .text_size(tang_ui::rem(14.0))
+                            .ty(Type::P)
                             .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
                             .when(!on, |d| d.bg(c(popup::muted(t))).text_color(c(t.text())))
                             .child(self.layout.workspaces[i].name.clone())
@@ -4307,7 +4306,7 @@ impl LauncherView {
                                 cx.notify();
                             }))
                     });
-                    d.child(div().px_4().pt_2().text_size(tang_ui::rem(11.0)).text_color(c(t.text_dim())).child("WORKSPACES"))
+                    d.child(div().px_4().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child("WORKSPACES"))
                         .child(div().px_3().py_2().flex().flex_wrap().gap_2().children(chips))
                 })
                 .child(item("hm-themes", popup::Glyph::Sun, "Themes").on_click(cx.listener(|v, _, _w, cx| {
@@ -4558,7 +4557,7 @@ impl LauncherView {
             .child(
                 div().h(px(48.0)).px_2().flex().items_center().gap_2().flex_none()
                     .child(
-                        div().id("settings-back").size(px(48.0)).flex().items_center().justify_center().text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
+                        div().id("settings-back").size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 v.settings_open = false;
                                 cx.notify();
@@ -5375,6 +5374,7 @@ impl LauncherView {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .font_family(tang_ui::GLYPH_FAMILY)
                             .text_size(tang_ui::rem(24.0))
                             .text_color(c(t.bg()))
                             .child(l.to_string())
@@ -6180,7 +6180,7 @@ impl LauncherView {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().px_1().text_size(tang_ui::rem(11.0)).text_color(c(t.text_dim())).child("FREQUENT"))
+            .child(div().px_1().ty(Type::Label).text_color(c(t.text_dim())).child("FREQUENT"))
             .child(div().flex().justify_around().children(icons))
             .into_any_element()
     }
@@ -7878,6 +7878,9 @@ impl Render for LauncherView {
             .id("root")
             .relative()
             .size_full()
+            // Window default face: unstyled text is DM Mono (P family), not Roboto.
+            .font_family(Type::P.family())
+            .font_weight(Type::P.weight())
             .flex()
             .flex_col()
             .pt(px(top))

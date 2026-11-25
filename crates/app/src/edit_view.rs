@@ -6,7 +6,7 @@
 use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, SharedString, TouchPhase};
 use launcher_core::pager::PageKind;
 use launcher_theme::bundle::{Backdrop, Bundle};
-use tang_ui::{c, ca};
+use tang_ui::{c, ca, Type, TypeExt};
 
 use super::{popup, LauncherView};
 
@@ -165,7 +165,7 @@ impl LauncherView {
             .rounded(px(16.0))
             .flex()
             .items_center()
-            .text_size(tang_ui::rem(13.0))
+            .ty(Type::P)
             .text_color(c(t.text()))
             .bg(c(popup::muted(t)))
             .child(label.into())
@@ -287,7 +287,7 @@ impl LauncherView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(div().text_size(tang_ui::rem(20.0)).text_color(c(t.text())).child(title))
+                            .child(div().ty(Type::H2).text_color(c(t.text())).child(title))
                             .child(self.edit_item("edit-done", "Done").on_click(cx.listener(|v, _, _w, cx| {
                                 v.edit.screen = None;
                                 v.edit.renaming = None;
@@ -349,7 +349,7 @@ impl LauncherView {
                                 .px_2()
                                 .py_1()
                                 .rounded(px(8.0))
-                                .text_size(tang_ui::rem(17.0))
+                                .ty(Type::H4)
                                 .text_color(c(t.text()))
                                 .when(renaming, |d| d.bg(c(popup::muted(&t))).border_2().border_color(c(t.accent())))
                                 .child(name)
@@ -375,7 +375,7 @@ impl LauncherView {
                                     cx.notify();
                                 })),
                         )
-                        .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("Icons: {}", bundle.icons.label()))),
+                        .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("Icons: {}", bundle.icons.label()))),
                 )
                 .child(
                     div()
@@ -464,7 +464,7 @@ impl LauncherView {
                         .flex()
                         .flex_col()
                         .justify_end()
-                        .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child(label))
+                        .child(div().ty(Type::P).text_color(c(t.text())).child(label))
                         .when(!is_home, |d| {
                             d.child(
                                 div()
@@ -535,7 +535,7 @@ impl LauncherView {
             .flex()
             .items_center()
             .justify_center()
-            .text_size(tang_ui::rem(28.0))
+            .ty(Type::H2)
             .text_color(c(t.text_dim()))
             .child("+")
             .on_click(cx.listener(|v, _, _w, cx| {
@@ -590,7 +590,7 @@ impl LauncherView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(title.to_string()))
+                    .child(div().ty(Type::H3).text_color(c(t.text())).child(title.to_string()))
                     .children(rows),
             )
             .into_any_element()
@@ -612,7 +612,7 @@ impl LauncherView {
                 .flex()
                 .flex_col()
                 .child(div().text_color(c(t.text())).child(label))
-                .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(if enabled { desc } else { why.unwrap_or(desc) }))
+                .child(div().ty(Type::P).text_color(c(t.text_dim())).child(if enabled { desc } else { why.unwrap_or(desc) }))
                 .when(enabled, |d| {
                     d.on_click(cx.listener(move |v, _, _w, cx| {
                         let ws = v.current_ws();
@@ -645,7 +645,7 @@ impl LauncherView {
             None => self.config.theme.clone(),
             Some(ws) => self.layout.workspaces.iter().find(|w| &w.id == ws).map(|w| w.theme.clone()).unwrap_or_default(),
         };
-        let mut rows: Vec<AnyElement> = vec![div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Colours, wallpaper and icons together").into_any_element()];
+        let mut rows: Vec<AnyElement> = vec![div().ty(Type::P).text_color(c(t.text_dim())).child("Colours, wallpaper and icons together").into_any_element()];
         if target.is_none() {
             // System wallpaper: home screen, lock screen or both
             // (WallpaperManager FLAG_SYSTEM = 1, FLAG_LOCK = 2).
@@ -701,7 +701,7 @@ impl LauncherView {
                             .flex_col()
                             .gap_1()
                             .child(div().text_color(c(t.text())).child(b.name.clone()))
-                            .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(b.subtitle()))
+                            .child(div().ty(Type::P).text_color(c(t.text_dim())).child(b.subtitle()))
                             .child(div().flex().gap_2().items_center().child(swatches(b, self.state.bundle_bg.get(&b.id).copied().unwrap_or(0) as usize, &t)).child(tang_ui::tag(&t, b.icons.label().to_string()))),
                     )
                     .when(b.can_cycle() && on, |d| {
@@ -793,7 +793,7 @@ impl LauncherView {
 fn swatches(b: &Bundle, bg: usize, t: &launcher_theme::Theme) -> AnyElement {
     let Some(th) = b.theme_at(bg) else {
         // Wallpaper (auto): colours come from the system wallpaper.
-        return div().text_size(tang_ui::rem(11.0)).text_color(c(t.text_dim())).child(if b.backdrop == Backdrop::System { "auto" } else { "" }).into_any_element();
+        return div().ty(Type::Details).text_color(c(t.text_dim())).child(if b.backdrop == Backdrop::System { "auto" } else { "" }).into_any_element();
     };
     let g = launcher_theme::output_gamut();
     div()

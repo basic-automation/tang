@@ -80,6 +80,7 @@ pub fn letter_face(t: &Theme, size: f32, label: &str) -> Div {
         .flex()
         .items_center()
         .justify_center()
+        .font_family(crate::text::GLYPH_FAMILY)
         .text_color(c(t.bg()))
         .child(letter)
 }

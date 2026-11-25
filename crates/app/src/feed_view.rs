@@ -18,6 +18,7 @@ use launcher_android_bridge::{actions, feed as br};
 use launcher_theme::Theme;
 use tang_feed::discover::{self, Found};
 use tang_feed::engine::{age_label, Engine, Report};
+use tang_ui::{Type, TypeExt};
 use tang_feed::fetch::{HttpTransport, Outcome, Request, Transport};
 use tang_feed::flog::{self, Kind};
 use tang_feed::lists::{self, Host};
@@ -174,11 +175,13 @@ impl Default for Feed {
     }
 }
 
-fn dm(size: f32, col: gpui::Rgba, s: impl Into<gpui::SharedString>) -> gpui::Div {
-    div().font_family("DM Mono").text_size(tang_ui::rem(size)).text_color(col).child(s.into())
+/// DM Mono ramp text (P, Details or Label).
+fn dm(ty: Type, col: gpui::Rgba, s: impl Into<gpui::SharedString>) -> gpui::Div {
+    div().ty(ty).text_color(col).child(s.into())
 }
-fn rt(size: f32, col: gpui::Rgba, s: impl Into<gpui::SharedString>) -> gpui::Div {
-    div().font_family("Righteous").text_size(tang_ui::rem(size)).text_color(col).child(s.into())
+/// Righteous ramp text (H2-H4).
+fn rt(ty: Type, col: gpui::Rgba, s: impl Into<gpui::SharedString>) -> gpui::Div {
+    div().ty(ty).text_color(col).child(s.into())
 }
 
 fn host_of(url: &str) -> String {
@@ -832,15 +835,15 @@ impl LauncherView {
         div().id("feed-header").h(px(HEADER_H)).flex_none().flex().flex_col()
             .child(
                 div().px(px(SIDE)).flex().items_center()
-                    .child(div().flex_1().font_family("Shrikhand").text_size(tang_ui::rem(34.0)).text_color(c(t.text())).child("Feed"))
+                    .child(div().flex_1().ty(Type::H1).text_color(c(t.text())).child("Feed"))
                     .child(div().flex().gap(px(4.0))
                         .child(btn("feed-sort", RecGlyph::Sort).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Sort; cx.notify(); })))
                         .child(btn("feed-refresh", RecGlyph::Refresh).on_click(cx.listener(|v, _, _w, cx| { v.feed_refresh(false, cx); })))
                         .child(btn("feed-add", RecGlyph::Plus).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })))),
             )
             .child(div().px(px(SIDE)).flex().gap_2()
-                .child(dm(10.0, c(t.text_dim()), updated))
-                .child(dm(10.0, c(t.text_dim()), format!("· {}", self.feed.prefs.algorithm.label()))))
+                .child(dm(Type::Details, c(t.text_dim()), updated))
+                .child(dm(Type::Details, c(t.text_dim()), format!("· {}", self.feed.prefs.algorithm.label()))))
             .child(div().pt(px(10.0)).child(chips))
             .into_any_element()
     }
@@ -884,7 +887,7 @@ impl LauncherView {
         }).absolute().size_0());
         let _ = counting;
         if self.feed.pull > 8.0 || self.feed.refreshing {
-            col = col.child(div().flex().justify_center().child(dm(10.0, c(t.text_dim()), if self.feed.refreshing { "Refreshing…" } else if self.feed.pull > PULL_TRIGGER { "Release to refresh" } else { "Pull to refresh" })));
+            col = col.child(div().flex().justify_center().child(dm(Type::Details, c(t.text_dim()), if self.feed.refreshing { "Refreshing…" } else if self.feed.pull > PULL_TRIGGER { "Release to refresh" } else { "Pull to refresh" })));
         }
         // State cards (no toasts).
         for card in self.feed_state_cards(t, &subs, cx) {
@@ -912,20 +915,20 @@ impl LauncherView {
     fn feed_state_cards(&mut self, t: &Theme, subs: &[Subscription], cx: &mut Context<Self>) -> Vec<AnyElement> {
         let card = |id: &'static str| tang_ui::card(t).id(id).p_4().flex().flex_col().gap_2();
         let action = |id: &'static str, label: &'static str| div().id(id).mt_1().h(px(36.0)).px_4().self_start().rounded(px(18.0)).bg(c(t.text())).flex().items_center()
-            .child(dm(12.0, c(t.bg()), label));
+            .child(dm(Type::P, c(t.bg()), label));
         let mut out = vec![];
         if let Some(s) = self.feed.status.clone() {
-            out.push(card("feed-status").child(dm(12.0, c(t.text()), s)).on_click(cx.listener(|v, _, _w, cx| { v.feed.status = None; cx.notify(); })).into_any_element());
+            out.push(card("feed-status").child(dm(Type::P, c(t.text()), s)).on_click(cx.listener(|v, _, _w, cx| { v.feed.status = None; cx.notify(); })).into_any_element());
         }
         if subs.is_empty() {
-            out.push(card("feed-empty").child(rt(18.0, c(t.text()), "Not a dang feed yet")).child(dm(12.0, c(t.text_dim()), "Add one by URL, pick from a curated list, or brang your own list from Git."))
+            out.push(card("feed-empty").child(rt(Type::H3, c(t.text()), "Not a dang feed yet")).child(dm(Type::P, c(t.text_dim()), "Add one by URL, pick from a curated list, or brang your own list from Git."))
                 .child(action("feed-empty-add", "Feed the feed").on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; cx.notify(); }))).into_any_element());
             return out;
         }
         if let Some(r) = &self.feed.report {
             if r.offline {
                 let ago = self.feed.last_refreshed.map_or("never".into(), |x| format!("{} ago", age_label(now_s(), x)));
-                out.push(card("feed-offline").child(rt(16.0, c(t.text()), "Offline · showin' the stash")).child(dm(12.0, c(t.text_dim()), format!("Last rang in {ago}. Pull to retry when you're back online."))).into_any_element());
+                out.push(card("feed-offline").child(rt(Type::H4, c(t.text()), "Offline · showin' the stash")).child(dm(Type::P, c(t.text_dim()), format!("Last rang in {ago}. Pull to retry when you're back online."))).into_any_element());
             } else {
                 // Only the (≤ 3) feeds shown: status() of every feed per frame cost hundreds of queries.
                 let shown: Vec<(String, Option<i64>)> = r.errors.iter().take(3).map(|(u, _)| (u.clone(),
@@ -939,18 +942,18 @@ impl LauncherView {
                     let u2 = u.clone();
                     out.push(tang_ui::card(t).id(("feed-err", i)).relative().p_4().flex().flex_col().gap_2()
                         .child(div().flex().items_center()
-                            .child(div().flex_1().min_w_0().child(rt(16.0, c(t.danger()), format!("{name} ain't answerin'. Dang!"))))
+                            .child(div().flex_1().min_w_0().child(rt(Type::H4, c(t.danger()), format!("{name} ain't answerin'. Dang!"))))
                             .child(div().id(("feed-err-more", i)).size(px(28.0)).flex_none().flex().items_center().justify_center().rounded(px(14.0))
                                 .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
                                 .on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))))
-                        .child(dm(12.0, c(t.text_dim()), format!("{err} · last worked {last} · tryin' again, slower each time")))
+                        .child(dm(Type::P, c(t.text_dim()), format!("{err} · last worked {last} · tryin' again, slower each time")))
                         .child(self.feed_err_long_press(u2, cx))
                         .into_any_element());
                 }
             }
         }
         if self.feed.ranked.is_empty() && self.feed.digest.is_none() && !self.feed.refreshing {
-            out.push(card("feed-nothing").child(dm(12.0, c(t.text_dim()), if self.feed.tag.is_some() { "Nothing under this tag yet." } else { "Nothing yet. Pull to refresh." })).into_any_element());
+            out.push(card("feed-nothing").child(dm(Type::P, c(t.text_dim()), if self.feed.tag.is_some() { "Nothing under this tag yet." } else { "Nothing yet. Pull to refresh." })).into_any_element());
         }
         out
     }
@@ -979,7 +982,7 @@ impl LauncherView {
         let name = subs.iter().find(|s| s.url == r.entry.item.feed_url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(&r.entry.item.feed_url));
         div().flex().items_center().gap(px(6.0)).min_w_0()
             .child(div().size(px(8.0)).rounded(px(4.0)).flex_none().when(!r.entry.read, |d| d.bg(c(t.accent()))))
-            .child(dm(10.0, c(t.text_dim()), format!("{name} · {}", age_label(now_s(), r.entry.when()))).overflow_hidden().whitespace_nowrap().text_ellipsis())
+            .child(dm(Type::Details, c(t.text_dim()), format!("{name} · {}", age_label(now_s(), r.entry.when()))).overflow_hidden().whitespace_nowrap().text_ellipsis())
     }
 
     fn feed_more_btn(&self, t: &Theme, i: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1049,7 +1052,7 @@ impl LauncherView {
         card = card
             .child(div().p(px(14.0)).flex().flex_col().gap(px(8.0))
                 .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).child(self.feed_more_btn(t, i, cx)))
-                .child(rt(18.0, c(title_col), r.entry.item.title.clone()).line_clamp(3)))
+                .child(rt(Type::H3, c(title_col), r.entry.item.title.clone()).line_clamp(3)))
             .child(self.feed_long_press(i, cx))
             .on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_item(i, cx); cx.notify(); }));
         card.into_any_element()
@@ -1063,7 +1066,7 @@ impl LauncherView {
             .shadow(hard_shadow(t.accent(), 3.0, 3.0)).flex().gap(px(10.0)).pl(px(14.0)).pr(px(14.0)).pt(px(12.0))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(6.0))
                 .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).when(image.is_none(), |d| d.child(self.feed_more_btn(t, i, cx))))
-                .child(rt(16.0, c(title_col), r.entry.item.title.clone()).line_clamp(3)))
+                .child(rt(Type::H4, c(title_col), r.entry.item.title.clone()).line_clamp(3)))
             .children(image.map(|im| div().flex().flex_col().items_end().gap(px(2.0))
                 .child(self.feed_more_btn(t, i, cx))
                 .child(div().w(px(THUMB_W)).h(px(THUMB_H)).flex_none().rounded(px(10.0)).overflow_hidden().child(img(im).w(px(THUMB_W)).h(px(THUMB_H)).object_fit(gpui::ObjectFit::Cover)))))
@@ -1074,17 +1077,17 @@ impl LauncherView {
 
     fn feed_digest_card(&mut self, t: &Theme, slot: i64, groups: &[rank::DigestGroup], cx: &mut Context<Self>) -> AnyElement {
         let mut card = tang_ui::card(t).id("feed-digest").p_4().flex().flex_col().gap_3()
-            .child(rt(18.0, c(t.text()), "Digest"))
-            .child(dm(10.0, c(t.text_dim()), format!("Top 5 per tag · since {}", age_label(now_s(), slot - 12 * 3600))));
+            .child(rt(Type::H3, c(t.text()), "Digest"))
+            .child(dm(Type::Details, c(t.text_dim()), format!("Top 5 per tag · since {}", age_label(now_s(), slot - 12 * 3600))));
         if groups.is_empty() {
-            card = card.child(dm(12.0, c(t.text_dim()), "Nothing new in the last day."));
+            card = card.child(dm(Type::P, c(t.text_dim()), "Nothing new in the last day."));
         }
         for (gi, g) in groups.iter().enumerate() {
-            card = card.child(dm(10.0, c(t.accent()), popup::small_caps(&g.tag)));
+            card = card.child(dm(Type::Details, c(t.accent()), popup::small_caps(&g.tag)));
             for (ii, e) in g.items.iter().enumerate() {
                 let link = e.item.link.clone();
                 let col = if e.read { t.text_dim() } else { t.text() };
-                card = card.child(div().id(("feed-dg", gi * 10 + ii)).active(|d| d.bg(c(popup::muted(t)))).child(rt(14.0, c(col), e.item.title.clone()).line_clamp(2))
+                card = card.child(div().id(("feed-dg", gi * 10 + ii)).active(|d| d.bg(c(popup::muted(t)))).child(rt(Type::H4, c(col), e.item.title.clone()).line_clamp(2))
                     .on_click(cx.listener(move |_v, _, _w, _cx| { if let Some(l) = &link { br::open_url(l, true); } })));
             }
         }
@@ -1096,12 +1099,12 @@ impl LauncherView {
     fn feed_item_menu(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(r) = self.feed.ranked.get(i).cloned() else { self.feed.menu = None; return vec![] };
         let row = |id: &'static str, label: &'static str, accent: bool| div().id(id).h(px(44.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
-            .child(rt(16.0, c(if accent { t.accent() } else { t.text() }), label));
+            .child(rt(Type::H4, c(if accent { t.accent() } else { t.text() }), label));
         let link = r.entry.item.link.clone().unwrap_or_default();
         let (l2, l3, title, feed_url) = (link.clone(), link.clone(), r.entry.item.title.clone(), r.entry.item.feed_url.clone());
         let read_label = if r.entry.read { "Mark unread" } else { "Mark read" };
         let card = popup::card(t).id("feed-menu").absolute().left(px(SIDE)).right(px(SIDE)).top(px(HEADER_H + 40.0)).occlude().flex().flex_col().py_2()
-            .child(div().px_4().pb_1().child(dm(10.0, c(t.text_dim()), popup::small_caps(&format!("article · {}", host_of(&link))))))
+            .child(div().px_4().pb_1().child(dm(Type::Details, c(t.text_dim()), popup::small_caps(&format!("article · {}", host_of(&link))))))
             .child(row("fm-read", read_label, false).on_click(cx.listener(move |v, _, _w, cx| {
                 let now_read = !v.feed.ranked.get(i).map_or(false, |r| r.entry.read);
                 if let Some(x) = v.feed.ranked.get_mut(i) { x.entry.read = now_read }
@@ -1139,23 +1142,23 @@ impl LauncherView {
         let chrome = div().px(px(4.0)).pr(px(SIDE)).h(px(56.0)).flex().items_center().gap_1().flex_none()
             .child(div().id("feed-reader-back").size(px(48.0)).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Back, c(t.text()), 24.0))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_close_article(); v.feed.screen = Screen::List; cx.notify(); })))
-            .child(div().flex_1().min_w_0().child(dm(12.0, c(t.text()), name.clone()).overflow_hidden().whitespace_nowrap().text_ellipsis()))
+            .child(div().flex_1().min_w_0().child(dm(Type::P, c(t.text()), name.clone()).overflow_hidden().whitespace_nowrap().text_ellipsis()))
             .child(div().id("feed-reader-vanadium").h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(t.text())).flex().items_center()
-                .child(dm(12.0, c(t.text()), "Open in Vanadium")).on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&link, true); })));
+                .child(dm(Type::P, c(t.text()), "Open in Vanadium")).on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&link, true); })));
         let mut body = div().id("feed-reader").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll).px(px(SIDE + 4.0)).pb(px(bottom + 24.0)).flex().flex_col().gap(px(12.0));
         match &art {
-            None => body = body.child(dm(12.0, c(t.text_dim()), "Loading…")),
-            Some(Err(err)) => body = body.child(tang_ui::card(t).p_4().child(dm(12.0, c(t.text()), format!("Couldn't load the article: {err}")))),
+            None => body = body.child(dm(Type::P, c(t.text_dim()), "Loading…")),
+            Some(Err(err)) => body = body.child(tang_ui::card(t).p_4().child(dm(Type::P, c(t.text()), format!("Couldn't load the article: {err}")))),
             Some(Ok(a)) => {
                 if let Some(h) = a.hero.clone().or(e.item.thumbnail.clone()) {
                     body = body.child(self.feed_reader_image(t, "feed-hero-img", h, cx));
                 }
-                body = body.child(rt(24.0, c(t.text()), e.item.title.clone()))
-                    .child(dm(10.0, c(t.text_dim()), format!("{name} · {} · {} min read", age_label(now_s(), e.when()), a.minutes(wpm))));
+                body = body.child(rt(Type::H2, c(t.text()), e.item.title.clone()))
+                    .child(dm(Type::Details, c(t.text_dim()), format!("{name} · {} · {} min read", age_label(now_s(), e.when()), a.minutes(wpm))));
                 let mut links = 0usize;
                 for (bi, b) in a.blocks.iter().enumerate() {
                     body = match b {
-                        Block::Heading(l, s) => { let l = *l; body.child(rt(if l <= 2 { 20.0 } else { 16.0 }, c(t.text()), s.clone())) }
+                        Block::Heading(l, s) => { let l = *l; body.child(rt(if l <= 2 { Type::H2 } else { Type::H4 }, c(t.text()), s.clone())) }
                         Block::Para(v) | Block::Bullet(v) | Block::Quote(v) => {
                             // Links are tappable in place (accent + underline); they open in Vanadium.
                             let mut txt = String::from(if matches!(b, Block::Bullet(_)) { "• " } else { "" });
@@ -1180,10 +1183,10 @@ impl LauncherView {
                             links += 1;
                             let text = gpui::InteractiveText::new(("feed-para", links), styled)
                                 .on_click(ranges, move |ix, _w, _cx| { if let Some(h) = hrefs.get(ix) { br::open_url(h, true); } });
-                            body.child(div().font_family("DM Mono").text_size(tang_ui::rem(13.0)).text_color(c(t.text())).line_height(px(21.0)).child(text)
+                            body.child(div().ty(Type::P).text_color(c(t.text())).line_height(px(21.0)).child(text)
                                 .when(matches!(b, Block::Quote(_)), |d| d.pl_3().border_l_2().border_color(c(t.accent()))))
                         }
-                        Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(popup::muted(t))).child(dm(11.0, c(t.text()), s.clone()))),
+                        Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), s.clone()))),
                         Block::Image { src, .. } => body.child(self.feed_reader_image(t, "feed-img", src.clone(), cx).id(("feed-img", bi))),
                     };
                 }
@@ -1200,7 +1203,7 @@ impl LauncherView {
             }
         }
         div().id(id).h(px(48.0)).rounded(px(12.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
-            .child(dm(10.0, c(t.text_dim()), "Tap to load image"))
+            .child(dm(Type::Details, c(t.text_dim()), "Tap to load image"))
             .on_click(cx.listener(move |v, _, _w, cx| { v.feed.show_images = true; let _ = v.feed_thumb(&src, cx); cx.notify(); }))
     }
 
@@ -1241,7 +1244,7 @@ impl LauncherView {
     }
 
     fn sheet_title(&self, t: &Theme, title: &str, sub: &str) -> gpui::Div {
-        div().px_5().pb_2().flex().flex_col().gap_1().child(rt(20.0, c(t.text()), title.to_string())).when(!sub.is_empty(), |d| d.child(dm(11.0, c(t.text_dim()), sub.to_string())))
+        div().px_5().pb_2().flex().flex_col().gap_1().child(rt(Type::H2, c(t.text()), title.to_string())).when(!sub.is_empty(), |d| d.child(dm(Type::Details, c(t.text_dim()), sub.to_string())))
     }
 
     /// A leading "\u{1} " / "\u{2} " in `title` draws a checked / empty box (DM Mono has no ☑).
@@ -1252,19 +1255,19 @@ impl LauncherView {
             .children(boxed.map(|b| div().size(px(22.0)).flex_none().rounded(px(6.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
                 .when(b, |d| d.bg(c(t.accent())).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0)))))
             .child(div().flex_1().min_w_0().flex().flex_col()
-                .child(rt(16.0, c(if on { t.accent() } else { t.text() }), title))
-                .when(!sub.is_empty(), |d| d.child(dm(10.0, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis())))
+                .child(rt(Type::H4, c(if on { t.accent() } else { t.text() }), title))
+                .when(!sub.is_empty(), |d| d.child(dm(Type::Details, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis())))
     }
 
     fn sheet_button(&self, t: &Theme, id: &'static str, label: String) -> gpui::Stateful<gpui::Div> {
-        div().id(id).mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(t.text())).flex().items_center().justify_center().child(dm(12.0, c(t.bg()), label))
+        div().id(id).mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(t.text())).flex().items_center().justify_center().child(dm(Type::P, c(t.bg()), label))
     }
 
     fn field(&self, t: &Theme, id: &'static str, f: Field, placeholder: &str, value: String) -> gpui::Stateful<gpui::Div> {
         let focused = self.feed.focus == Some(f);
         let shown = if focused { format!("{}▏", self.feed.input) } else if value.is_empty() { placeholder.to_string() } else { value.clone() };
         div().id(id).mx_5().min_h(px(44.0)).px_3().py_2().rounded(px(12.0)).bg(c(popup::muted(t))).border_2().border_color(c(if focused { t.accent() } else { t.text_dim() }))
-            .child(dm(12.0, c(if value.is_empty() && !focused { t.text_dim() } else { t.text() }), shown))
+            .child(dm(Type::P, c(if value.is_empty() && !focused { t.text_dim() } else { t.text() }), shown))
     }
 
     fn feed_sheet_add(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -1287,7 +1290,7 @@ impl LauncherView {
 
     fn feed_tag_field(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let tag = self.feed.add_tag.clone();
-        div().flex().flex_col().gap_1().child(div().px_5().child(dm(10.0, c(t.text_dim()), "TAG")))
+        div().flex().flex_col().gap_1().child(div().px_5().child(dm(Type::Details, c(t.text_dim()), "TAG")))
             .child(self.field(t, "fa-tag", Field::Tag, "Pick a tag (optional)", if self.feed.focus == Some(Field::Tag) { String::new() } else { tag.clone() })
                 .on_click(cx.listener(move |v, _, _w, cx| { let cur = v.feed.add_tag.clone(); v.feed_focus(Field::Tag, cur); cx.notify(); })))
             .into_any_element()
@@ -1299,7 +1302,7 @@ impl LauncherView {
             .child(self.sheet_title(t, "Add a feed by URL", "Site or feed address. HTTPS only. No sketchy shit."))
             .child(self.field(t, "fu-field", Field::Url, "example.com or https://…/feed.xml", typed)
                 .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Url, cur); cx.notify(); })));
-        if let Some(s) = &self.feed.status { d = d.child(div().px_5().child(dm(11.0, c(t.accent()), s.clone()))) }
+        if let Some(s) = &self.feed.status { d = d.child(div().px_5().child(dm(Type::Details, c(t.accent()), s.clone()))) }
         for (i, cand) in self.feed.candidates.clone().into_iter().enumerate() {
             let on = self.feed.picked.contains(&cand.found.url);
             let sub = match &cand.error { Some(e) => e.clone(), None => cand.preview.iter().take(2).cloned().collect::<Vec<_>>().join(" · ") };
@@ -1326,7 +1329,7 @@ impl LauncherView {
                 Some(Ok(f)) => (format!("{} feeds{}", f.len(), if l.source.keep_in_sync { " · in sync" } else { "" }), lists::categories(f).into_iter().take(4).collect()),
             };
             let mut card = tang_ui::card(t).id(("fb-list", i)).mx_5().p_3().flex().flex_col().gap_2().when(mine, |d| d.border_color(c(t.accent())))
-                .child(rt(16.0, c(t.text()), l.source.name.clone())).child(dm(10.0, c(t.text_dim()), sub));
+                .child(rt(Type::H4, c(t.text()), l.source.name.clone())).child(dm(Type::Details, c(t.text_dim()), sub));
             let mut row = div().flex().flex_wrap().gap_1();
             for (cat, n) in chips { row = row.child(tang_ui::tag(t, format!("{cat} · {n}"))) }
             card = card.child(row);
@@ -1351,7 +1354,7 @@ impl LauncherView {
         let mut last_tag = String::new();
         for (fi, f) in feeds.into_iter().enumerate() {
             let tg = f.tags.first().cloned().unwrap_or_default();
-            if tg != last_tag { d = d.child(div().px_5().pt_2().child(dm(10.0, c(t.text_dim()), popup::small_caps(&tg)))); last_tag = tg; }
+            if tg != last_tag { d = d.child(div().px_5().pt_2().child(dm(Type::Details, c(t.text_dim()), popup::small_caps(&tg)))); last_tag = tg; }
             let subd = subscribed.contains(&f.url);
             let http = !f.url.starts_with("https://");
             let on = subd || self.feed.picked.contains(&f.url);
@@ -1390,7 +1393,7 @@ impl LauncherView {
             .child(self.sheet_title(t, "Add a list from Git", "Any HTTPS Git host or a direct .opml URL. Read only when you browse lists."))
             .child(self.field(t, "fg-field", Field::Git, "https://codeberg.org/you/feeds", typed)
                 .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Git, cur); cx.notify(); })));
-        if let Some(s) = &self.feed.git.status { d = d.child(div().px_5().child(dm(11.0, c(t.accent()), s.clone()))) }
+        if let Some(s) = &self.feed.git.status { d = d.child(div().px_5().child(dm(Type::Details, c(t.accent()), s.clone()))) }
         for (i, (path, subs, on)) in self.feed.git.files.clone().into_iter().enumerate() {
             let sub = subs.as_ref().map_or("couldn't read".to_string(), |s| lists::summarize(s));
             d = d.child(self.sheet_row(t, ("fg-file", i), format!("{} {}", if on { "\u{1}" } else { "\u{2}" }, path.rsplit('/').next().unwrap_or(&path)), sub, false)
@@ -1416,7 +1419,7 @@ impl LauncherView {
         let now = now_s();
         let mut n = 0usize;
         for tg in tags_ {
-            d = d.child(div().px_5().pt_2().child(dm(10.0, c(t.text_dim()), popup::small_caps(&tg))));
+            d = d.child(div().px_5().pt_2().child(dm(Type::Details, c(t.text_dim()), popup::small_caps(&tg))));
             for s in subs.iter().filter(|s| s.tags.first().map_or("Untagged", |x| x.as_str()) == tg) {
                 let st = status.iter().find(|x| x.url == s.url);
                 let age = st.and_then(|x| x.last_success).map_or("never".into(), |x| age_label(now, x));
@@ -1430,14 +1433,14 @@ impl LauncherView {
                 n += 1;
                 d = d.child(div().id(("fm-feed", n)).px_5().min_h(px(52.0)).flex().items_center().gap_3()
                     .child(div().flex_1().min_w_0().flex().flex_col()
-                        .child(rt(16.0, c(col), if s.title.is_empty() { host_of(&s.url) } else { s.title.clone() }).overflow_hidden().whitespace_nowrap().text_ellipsis())
-                        .child(dm(10.0, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis()))
+                        .child(rt(Type::H4, c(col), if s.title.is_empty() { host_of(&s.url) } else { s.title.clone() }).overflow_hidden().whitespace_nowrap().text_ellipsis())
+                        .child(dm(Type::Details, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis()))
                     .child(div().id(("fm-more", n)).size(px(36.0)).flex().items_center().justify_center().child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
                         .on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))));
             }
         }
         if !lists_.is_empty() {
-            d = d.child(div().px_5().pt_3().child(dm(10.0, c(t.text_dim()), "LISTS")));
+            d = d.child(div().px_5().pt_3().child(dm(Type::Details, c(t.text_dim()), "LISTS")));
             for (i, l) in lists_.iter().enumerate() {
                 let count = subs.iter().filter(|s| s.list.as_deref() == Some(&l.id)).count();
                 let sub = if l.keep_in_sync { format!("in sync · {count} feeds") } else { format!("{count} feeds from this list") };
@@ -1480,7 +1483,7 @@ impl LauncherView {
                 cx.notify();
             })))
             .child(div().id("ff-remove").px_5().min_h(px(52.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
-                .child(rt(16.0, c(t.danger()), "Remove feed")).child(dm(10.0, c(t.text_dim()), "Its stored articles are deleted")).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(rt(Type::H4, c(t.danger()), "Remove feed")).child(dm(Type::Details, c(t.text_dim()), "Its stored articles are deleted")).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().remove(&u6); }
                 v.feed.screen = Screen::Manage; v.feed_reload(cx); cx.notify();
             })))
@@ -1500,7 +1503,7 @@ impl LauncherView {
             }));
             if a.editable() {
                 let a3 = a.clone();
-                row = row.child(div().id(("fs-edit", i)).px_3().h(px(30.0)).rounded(px(15.0)).border_2().border_color(c(t.text())).flex().items_center().child(dm(11.0, c(t.text()), "Edit"))
+                row = row.child(div().id(("fs-edit", i)).px_3().h(px(30.0)).rounded(px(15.0)).border_2().border_color(c(t.text())).flex().items_center().child(dm(Type::Details, c(t.text()), "Edit"))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         cx.stop_propagation();
                         match &a3 {
@@ -1552,7 +1555,7 @@ impl LauncherView {
             let label = if name == "Wildcard" { format!("{:.0} %", val * 100.0) } else { format!("{val:.1}") };
             let steps = 10.0;
             d = d.child(div().px_5().flex().flex_col().gap_1()
-                .child(div().flex().child(rt(14.0, c(t.text()), name).flex_1()).child(dm(11.0, c(t.accent()), label)))
+                .child(div().flex().child(rt(Type::H4, c(t.text()), name).flex_1()).child(dm(Type::Details, c(t.accent()), label)))
                 .child(div().id(("fw-track", i)).h(px(28.0)).relative().flex().items_center()
                     .child(div().h(px(4.0)).w_full().rounded(px(2.0)).bg(c(popup::muted(t))))
                     .child(div().absolute().left(gpui::relative(frac)).ml(px(-10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).border_2().border_color(c(t.text())))
@@ -1570,16 +1573,16 @@ impl LauncherView {
                         v.feed_rerank(); cx.notify();
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &gpui::MouseUpEvent, _w, _cx| v.feed_save_prefs())))
-                .child(div().flex().child(dm(9.0, c(t.text_dim()), lo).flex_1()).child(dm(9.0, c(t.text_dim()), hi))));
+                .child(div().flex().child(dm(Type::Label, c(t.text_dim()), lo).flex_1()).child(dm(Type::Label, c(t.text_dim()), hi))));
         }
-        d = d.child(div().px_5().pt_2().child(dm(10.0, c(t.text_dim()), "SNEAK PEEK · top of your feed")));
+        d = d.child(div().px_5().pt_2().child(dm(Type::Details, c(t.text_dim()), "SNEAK PEEK · top of your feed")));
         let prev = if self.feed.prefs.algorithm == Algorithm::ForYou { self.feed.ranked.clone() } else {
             let subs = self.feed_subs(); let p = &self.feed.prefs;
             let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: (now_s() / 3600) as u64, tag_filter: None };
             match rank::rank(&self.feed.entries, &Algorithm::ForYou, &ctx, None) { Output::List(v) => v, _ => vec![] }
         };
         for (i, r) in prev.iter().take(3).enumerate() {
-            d = d.child(div().px_5().flex().gap_2().child(dm(11.0, c(t.accent()), format!("{}", i + 1))).child(rt(13.0, c(t.text()), r.entry.item.title.clone()).line_clamp(1)));
+            d = d.child(div().px_5().flex().gap_2().child(dm(Type::Details, c(t.accent()), format!("{}", i + 1))).child(rt(Type::H4, c(t.text()), r.entry.item.title.clone()).line_clamp(1)));
         }
         d.child(self.sheet_button(t, "fw-reset", "Reset to defaults".into()).on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.weights = Weights::default(); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); })))
             .into_any_element()
@@ -1592,16 +1595,16 @@ impl LauncherView {
         let n_lines = src.lines().count().max(1);
         for (i, l) in src.split('\n').enumerate() {
             let caret = self.feed.focus == Some(Field::Rules) && i + 1 == src.split('\n').count();
-            lines = lines.child(div().flex().gap_2().child(dm(11.0, c(t.text_dim()), format!("{:>2}", i + 1))).child(dm(11.0, c(t.text()), if caret { format!("{l}▏") } else { l.to_string() })));
+            lines = lines.child(div().flex().gap_2().child(dm(Type::Details, c(t.text_dim()), format!("{:>2}", i + 1))).child(dm(Type::Details, c(t.text()), if caret { format!("{l}▏") } else { l.to_string() })));
         }
         let ok = self.feed.rules_status.starts_with('✓');
         let n2 = name.clone();
         div().flex().flex_col().gap_2()
             .child(self.sheet_title(t, &name, "TOML, applied top to bottom. if = { tag | source | age_lt | read_ratio_feed_gt } → add | mul | hide"))
             .child(lines.id("fr-editor").on_click(cx.listener(move |v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
-            .child(div().px_5().child(dm(11.0, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
-            .children(self.feed.rules_test.clone().map(|s| div().px_5().child(dm(11.0, c(t.text()), s))))
-            .child(div().px_5().child(dm(9.0, c(t.text_dim()), format!("{n_lines} lines"))))
+            .child(div().px_5().child(dm(Type::Details, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
+            .children(self.feed.rules_test.clone().map(|s| div().px_5().child(dm(Type::Details, c(t.text()), s))))
+            .child(div().px_5().child(dm(Type::Label, c(t.text_dim()), format!("{n_lines} lines"))))
             .child(div().flex().child(self.sheet_button(t, "fr-test", "Take that thang for a spin".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
                 match RuleSet::parse(&v.feed.input) {
                     Ok(rs) => {
@@ -1640,14 +1643,14 @@ impl LauncherView {
         let max = why.terms.iter().map(|x| x.value.abs()).fold(0.01, f64::max);
         let mut d = div().flex().flex_col().gap_2()
             .child(self.sheet_title(t, "Why this thang's here", &format!("#{} · score {:.2} · {}", why.rank, why.total, self.feed.prefs.algorithm.label())))
-            .child(div().px_5().child(rt(14.0, c(t.text()), r.entry.item.title.clone()).line_clamp(2)));
+            .child(div().px_5().child(rt(Type::H4, c(t.text()), r.entry.item.title.clone()).line_clamp(2)));
         for (k, term) in why.terms.iter().enumerate() {
             let neg = term.value < 0.0;
             let frac = (term.value.abs() / max) as f32;
             d = d.child(div().id(("fy-term", k)).px_5().flex().flex_col().gap_1()
-                .child(div().flex().child(rt(13.0, c(t.text()), term.name).flex_1()).child(dm(11.0, c(if neg { t.danger() } else { t.accent() }), format!("{:+.2}", if term.value.abs() < 0.005 { 0.0 } else { term.value }))))
+                .child(div().flex().child(rt(Type::H4, c(t.text()), term.name).flex_1()).child(dm(Type::Details, c(if neg { t.danger() } else { t.accent() }), format!("{:+.2}", if term.value.abs() < 0.005 { 0.0 } else { term.value }))))
                 .child(div().h(px(6.0)).w_full().rounded(px(3.0)).bg(c(popup::muted(t))).child(div().h_full().w(gpui::relative(frac)).rounded(px(3.0)).bg(c(if neg { t.danger() } else { t.accent() }))))
-                .child(dm(10.0, c(t.text_dim()), term.reason.clone())));
+                .child(dm(Type::Details, c(t.text_dim()), term.reason.clone())));
         }
         d.child(self.sheet_row(t, "fy-less", "Less of that thang".into(), "Lowers the matching tags by one".into(), false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_less_like(i, cx); cx.notify(); })))
             .child(self.sheet_row(t, "fy-tags", "Edit tags".into(), String::new(), false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_tag_suggestions(i); v.feed.screen = Screen::Tags(i); cx.notify(); })))
@@ -1664,7 +1667,7 @@ impl LauncherView {
             None => "too short for a read ratio".into(),
         };
         let pill = |id: (&'static str, usize), label: String, filled: bool| div().id(id).h(px(30.0)).px_3().rounded(px(15.0)).border_2().border_color(c(if filled { t.accent() } else { t.text() }))
-            .when(filled, |d| d.bg(c(t.accent()))).flex().items_center().gap_1().child(dm(11.0, c(if filled { t.bg() } else { t.text() }), label));
+            .when(filled, |d| d.bg(c(t.accent()))).flex().items_center().gap_1().child(dm(Type::Details, c(if filled { t.bg() } else { t.text() }), label));
         let mut yours = div().px_5().flex().flex_wrap().gap_1();
         for (k, tg) in e.user_tags.iter().enumerate() {
             let tg2 = tg.clone();
@@ -1678,7 +1681,7 @@ impl LauncherView {
         let mut sugg = div().px_5().flex().flex_wrap().gap_2();
         for (k, tg) in self.feed.suggestions.clone().into_iter().enumerate() {
             let (a, b) = (tg.clone(), tg.clone());
-            sugg = sugg.child(div().flex().items_center().gap_1().child(dm(11.0, c(t.text()), tg.clone()))
+            sugg = sugg.child(div().flex().items_center().gap_1().child(dm(Type::Details, c(t.text()), tg.clone()))
                 .child(div().id(("ft-keep", k)).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Check, c(t.text()), 16.0))
                     .on_click(cx.listener(move |v, _, _w, cx| { if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let mut u = x.user_tags; u.push(a.clone()); v.feed_save_tags(i, u, x.rejected_tags, cx); } cx.notify(); })))
                 .child(div().id(("ft-drop", k)).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Close, c(t.text()), 16.0))
@@ -1686,11 +1689,11 @@ impl LauncherView {
         }
         div().flex().flex_col().gap_2()
             .child(self.sheet_title(t, "Tags", &e.item.title))
-            .child(div().px_5().child(dm(10.0, c(t.text_dim()), "YOURS"))).child(yours)
-            .child(div().px_5().child(dm(10.0, c(t.text_dim()), "FROM THE FEED"))).child(feed)
-            .child(div().px_5().child(dm(10.0, c(t.text_dim()), "SUGGESTED"))).child(sugg)
+            .child(div().px_5().child(dm(Type::Details, c(t.text_dim()), "YOURS"))).child(yours)
+            .child(div().px_5().child(dm(Type::Details, c(t.text_dim()), "FROM THE FEED"))).child(feed)
+            .child(div().px_5().child(dm(Type::Details, c(t.text_dim()), "SUGGESTED"))).child(sugg)
             .child(self.field(t, "ft-add", Field::NewTag, "+ add a tag…", String::new()).on_click(cx.listener(|v, _, _w, cx| { v.feed_focus(Field::NewTag, String::new()); cx.notify(); })))
-            .child(div().px_5().child(dm(10.0, c(t.text_dim()), progress)))
+            .child(div().px_5().child(dm(Type::Details, c(t.text_dim()), progress)))
             .child(self.sheet_row(t, "ft-your", "Your tags".into(), "Weights −3 … +3".into(), false).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::YourTags; cx.notify(); })))
             .into_any_element()
     }
@@ -1706,11 +1709,11 @@ impl LauncherView {
             let w = self.feed.prefs.tag_weights.get(&tg);
             let col = if w > 0 { t.accent() } else if w < 0 { t.danger() } else { t.text_dim() };
             let (a, b) = (tg.clone(), tg.clone());
-            let step = |id: (&'static str, usize), g: &'static str| div().id(id).size(px(32.0)).rounded(px(16.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(dm(14.0, c(t.text()), g));
+            let step = |id: (&'static str, usize), g: &'static str| div().id(id).size(px(32.0)).rounded(px(16.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(dm(Type::P, c(t.text()), g));
             d = d.child(div().px_5().h(px(48.0)).flex().items_center().gap_2()
-                .child(div().flex_1().min_w_0().flex().flex_col().child(rt(15.0, c(t.text()), tg.clone())).child(dm(10.0, c(t.text_dim()), format!("{} articles", counts.get(&tg).copied().unwrap_or(0)))))
+                .child(div().flex_1().min_w_0().flex().flex_col().child(rt(Type::H4, c(t.text()), tg.clone())).child(dm(Type::Details, c(t.text_dim()), format!("{} articles", counts.get(&tg).copied().unwrap_or(0)))))
                 .child(step(("fyt-minus", k), "−").on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.tag_weights.step(&a, -1); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); })))
-                .child(div().w(px(28.0)).flex().justify_center().child(dm(13.0, c(col), format!("{w:+}"))))
+                .child(div().w(px(28.0)).flex().justify_center().child(dm(Type::P, c(col), format!("{w:+}"))))
                 .child(step(("fyt-plus", k), "+").on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.tag_weights.step(&b, 1); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); }))));
         }
         d.into_any_element()

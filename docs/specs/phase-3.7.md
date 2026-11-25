@@ -550,6 +550,12 @@ A palette test that, for every fixture wallpaper in both modes, asserts contrast
 
 **Component:** tang_ui::text (new ramp API + font registration), crates/app/src/ui.rs launch(), crates/ui/src/pill.rs, crates/ui/src/lib.rs, crates/app/src/popup.rs
 
+> **Status (Phase 3.7 close):** all three faces are bundled: `crates/app/assets/fonts/` holds Shrikhand-Regular, Righteous-Regular and DMMono-Regular plus one OFL licence each, registered by `launch()` (and the preview) with `add_fonts`. The "What exists today" notes below describe the state before that work. Decisions taken at close:
+> - **DM Mono weight: Regular (400) only.** That is the face that is bundled and that `Type::weight()` returns; Medium (500, per build.py) is not shipped. Revisit only if device renders read too light next to the mocks.
+> - **Label +20% tracking: not drawn.** The gpui-mobile fork (5fd54f4) has no letter spacing in `TextStyle`; emulating it with one box per glyph would break wrapping, ellipsis and `measure()`. Label is caps at 9 dp until the fork gains letter spacing.
+> - **Window default face is DM Mono** (set on the root element in `LauncherView::render`), so unstyled text is P family. Glyph-text (back arrows, badge arrow, folder and letter-face monograms, scrub bubble) pins `tang_ui::GLYPH_FAMILY` ("Roboto") to keep its metrics.
+> - **No raw `font_family`/`text_size` left in crates/app** except glyph-text and the wordmark; off-ramp sizes snapped: 11 -> Details 10, 13/14 -> P 12, 15/17 -> H4 16, 20/28 -> H2 24.
+
 #### What exists today
 - [Certain] Only Shrikhand is bundled: `crates/app/assets/fonts/Shrikhand-Regular.ttf`, `include_bytes!` at crates/app/src/ui.rs:107, registered in `launch()` with `cx.text_system().add_fonts(vec![Cow::Borrowed(SHRIKHAND)])` (ui.rs:110). It is used only by the wordmark (`.font_family("Shrikhand")`, ui.rs:4363).
 - [Certain] gpui-mobile on Android (`~/.cargo/git/checkouts/gpui-mobile-*/5fd54f4/src/android/platform.rs:278-320`) builds `CosmicTextSystem::new("Roboto")` and explicitly loads a fixed list of `/system/fonts/*` files (Roboto, RobotoMono, Noto Sans/CJK/Arabic/..., emoji flags). So every UI text today renders in Roboto; there is no asset-dir font scan. Bundled faces must go through `add_fonts` with in-memory bytes, exactly like Shrikhand.

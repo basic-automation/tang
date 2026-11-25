@@ -5,7 +5,7 @@
 
 use gpui::{div, prelude::*, px, AnyElement, Context, ScrollWheelEvent, SharedString, TouchPhase};
 use launcher_core::pager::{self, Availability, PageKind, Swipe};
-use tang_ui::{c, ca};
+use tang_ui::{c, ca, Type, TypeExt};
 
 use super::LauncherView;
 
@@ -194,7 +194,7 @@ impl LauncherView {
                 .rounded(px(14.0))
                 .flex()
                 .items_center()
-                .text_size(tang_ui::rem(13.0))
+                .ty(Type::P)
                 .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
                 .when(!on, |d| d.text_color(c(t.text())))
                 .whitespace_nowrap()
