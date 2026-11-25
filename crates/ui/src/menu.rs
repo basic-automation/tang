@@ -56,11 +56,12 @@ pub const PERM_GLYPH: f32 = 20.0;
 pub const ACT_FOOTER: f32 = 48.0;
 /// Permissions footer: the hint line.
 pub const PERM_FOOTER: f32 = 24.0;
-/// Short enough for one line at font scale 1 on the narrowest card; it
-/// wraps to a second line from [`FOOTER_WRAP_SCALE`] up.
-pub const FOOTER_TEXT: &str = "Tap a switch \u{2192} straight to that thang.";
-/// Font scale from which the hint gets a two-line footer.
-pub const FOOTER_WRAP_SCALE: f32 = 1.25;
+/// Short enough for one line at font scale 1 on a [`MAX_W`] card; larger
+/// scales wrap it at word breaks and the footer reserves every line
+/// ([`perm_footer_lines`]), so it never ellipsizes.
+pub const FOOTER_TEXT: &str = "Tap a switch, go there. Bang!";
+/// DM Mono advance per em, padded a touch so the estimate never undershoots.
+pub const MONO_ADVANCE: f32 = 0.62;
 /// State switch: 36×20 track, 16 dp knob (2 dp inset).
 pub const SWITCH_W: f32 = 36.0;
 pub const SWITCH_H: f32 = 20.0;
@@ -134,7 +135,32 @@ pub fn perm_footer_height(scale: f32) -> f32 {
 /// Lines the Permissions hint may use: the footer reserves exactly this many,
 /// so the hint never wraps into room the footer did not reserve.
 pub fn perm_footer_lines(scale: f32) -> usize {
-    if scale >= FOOTER_WRAP_SCALE { 2 } else { 1 }
+    mono_wrap_lines(FOOTER_TEXT, MAX_W - 2.0 * INSET, PERM_SUB * scale)
+}
+
+/// Greedy word-wrap line count of `text` in DM Mono at `size` dp across
+/// `width` dp (fixed advance, so the estimate matches the renderer).
+pub fn mono_wrap_lines(text: &str, width: f32, size: f32) -> usize {
+    let per_line = ((width / (size * MONO_ADVANCE)).floor() as usize).max(1);
+    let mut lines = 1;
+    let mut used = 0usize;
+    for word in text.split_whitespace() {
+        let n = word.chars().count();
+        let need = if used == 0 { n } else { used + 1 + n };
+        if used > 0 && need > per_line {
+            lines += 1;
+            used = 0;
+        }
+        // A word longer than a line breaks across ceil(n / per_line) lines.
+        if used == 0 && n > per_line {
+            lines += (n - 1) / per_line;
+            used = n % per_line;
+            if used == 0 { used = per_line; }
+        } else {
+            used = if used == 0 { n } else { used + 1 + n };
+        }
+    }
+    lines
 }
 
 /// Natural card height: pinned chrome plus the taller tab (list + footer),
@@ -1358,7 +1384,12 @@ mod tests {
         assert_eq!(action_row_height(1.0), ROW_H);
         assert_eq!(perm_footer_height(1.0), PERM_FOOTER);
         assert_eq!(perm_footer_lines(1.0), 1);
-        assert_eq!(perm_footer_lines(FOOTER_WRAP_SCALE), 2);
+        assert_eq!(perm_footer_lines(2.0), 2);
+        // The footer reserves every wrapped line at any scale.
+        for k in 5..=30 {
+            let s = k as f32 / 10.0;
+            assert!(perm_footer_height(s) >= perm_footer_lines(s) as f32 * PERM_SUB * s * LINE);
+        }
         // Font scale 2: label + sub-line (2·12 + 2·10)·1.25 + 8 = 63 dp,
         // so the sub-line never draws over the next row.
         let h = perm_row_height(2.0, true);
