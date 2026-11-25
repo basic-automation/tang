@@ -109,9 +109,9 @@ pub(super) struct Rec {
 /// Where recordings come from, for the empty / access copy.
 fn source_text(grapheneos: bool) -> String {
     if grapheneos {
-        format!("The Phone app saves recordings to {}.", rc::FOLDER)
+        format!("The Phone app stashes recordings in {}.", rc::FOLDER)
     } else {
-        "Tang reads call recordings saved by Samsung, OnePlus / Oppo / Realme and Xiaomi phone apps (Recordings/Call, Recordings/Call Recordings, MIUI/sound_recorder/call_rec), or a folder you pick. Google Phone keeps its recordings private to itself: they can't be shown here.".to_string()
+        "Tang reads call recordings from Samsung, OnePlus / Oppo / Realme and Xiaomi phone apps (Recordings/Call, Recordings/Call Recordings, MIUI/sound_recorder/call_rec), or a folder you pick. Google Phone hoards its recordings, so Tang can't show 'em.".to_string()
     }
 }
 
@@ -514,7 +514,7 @@ impl LauncherView {
             self.rec.pos.playing = true;
             self.rec_poll(cx);
         } else {
-            self.rec.notice = Some("Couldn't play this recording.".into());
+            self.rec.notice = Some("Dang, that thang won't play.".into());
         }
         if !self.rec.waves.contains_key(uri) {
             if let Some(w) = br::waveform(&r, rc::WAVE_BARS as u32) {
@@ -561,14 +561,14 @@ impl LauncherView {
         let ok: Vec<&str> =
             uris.iter().filter(|u| self.rec.recs.iter().any(|r| &&r.uri == u && r.trashable)).map(String::as_str).collect();
         if ok.is_empty() {
-            self.rec.notice = Some("Moving to trash needs “Allow all audio” (⋮ → Access).".into());
+            self.rec.notice = Some("Trashin' needs “Allow all audio” (⋮ → Access).".into());
             return;
         }
         if ok.len() < uris.len() {
             self.rec.notice = Some(format!("{} not in MediaStore: Share or Open only.", rc::count_label(uris.len() - ok.len())));
         }
         if !br::trash(&ok, false) {
-            self.rec.notice = Some("Android refused the trash request.".into());
+            self.rec.notice = Some("Android said hell no to the trash.".into());
         }
     }
 
@@ -908,7 +908,7 @@ impl LauncherView {
                 .flex_none()
                 .text_size(tang_ui::rem(P))
                 .child(if empty && !editing {
-                    "Search name, number or note…".to_string()
+                    "Find a name, number or note…".to_string()
                 } else {
                     format!("{}{}", self.rec.query, if editing { "▏" } else { "" })
                 })
@@ -918,10 +918,11 @@ impl LauncherView {
                 }))
         });
 
-        let chips = div().px(px(16.0)).pt(px(16.0)).pb(px(8.0)).flex().gap(px(8.0)).flex_none().children(Filter::ALL.iter().map(|&f| {
+        let chips = div().id("rec-chips").overflow_x_scroll().px(px(16.0)).pt(px(16.0)).pb(px(8.0)).flex().gap(px(8.0)).flex_none().children(Filter::ALL.iter().map(|&f| {
             let on = f == self.rec.filter;
             div()
                 .relative()
+                .flex_none()
                 .h(px(32.0))
                 .px(px(12.0))
                 .rounded(px(16.0))
@@ -1000,9 +1001,9 @@ impl LauncherView {
         } else if !self.rec.loaded {
             Some(("Loading recordings…".to_string(), false))
         } else if self.rec.recs.is_empty() {
-            Some((format!("No call recordings yet. {}", source_text(self.rec_is_grapheneos())), false))
+            Some((format!("Not a dang call on tape. {}", source_text(self.rec_is_grapheneos())), false))
         } else if sel.is_empty() {
-            Some(("Nothing matches.".to_string(), false))
+            Some(("Nothang matches.".to_string(), false))
         } else {
             None
         };
@@ -1087,7 +1088,7 @@ impl LauncherView {
                         br::share(&u, &mime);
                     }
                 })))
-                .child(btn("rec-trash", "Move to trash", c(t.danger()), c(t.on_danger())).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(btn("rec-trash", "Trash that thang", c(t.danger()), c(t.on_danger())).on_click(cx.listener(move |v, _, _w, cx| {
                     if !uris.is_empty() {
                         v.rec_trash(uris.clone());
                         cx.notify();
@@ -1388,7 +1389,7 @@ impl LauncherView {
                     .rounded(px(12.0))
                     .bg(if editing { muted(t) } else { ca(t.text(), 0x10) })
                     .text_size(tang_ui::rem(P))
-                    .child(if editing && n == "▏" { "Type a note, Enter to save▏".to_string() } else { n })
+                    .child(if editing && n == "▏" { "Jot sumthang, Enter saves it▏".to_string() } else { n })
             }))
     }
 
@@ -1464,7 +1465,7 @@ impl LauncherView {
         };
         let names_on = self.state.rec_names && a.contacts;
         let dir_on = self.state.rec_direction && a.call_log;
-        let cta = if all { if a.all_audio { "Done" } else { "Allow all audio…" } } else if a.folder { "Choose another folder…" } else { "Choose folder…" };
+        let cta = if all { if a.all_audio { "That's that thang" } else { "Allow all audio…" } } else if a.folder { "Pick another folder…" } else { "Pick a folder…" };
         div()
             .id("rec-access")
             .flex_1()
@@ -1510,7 +1511,7 @@ impl LauncherView {
                         option(
                             "rec-opt-all",
                             "Allow all audio",
-                            "Recommended. Read-only access to audio files (music included); Tang only lists the call recordings folder and never uploads anything.",
+                            "Recommended. Read-only access to audio files (music too). Tang only looks in the call recordings folder and never uploads a thang.",
                             all,
                             a.all_audio,
                         )
@@ -1532,7 +1533,7 @@ impl LauncherView {
                             cx.notify();
                         })),
                     )
-                    .child(div().pt(px(12.0)).child(caps("Optional", t)))
+                    .child(div().pt(px(12.0)).child(caps("Extra twang", t)))
                     .child(toggle_row("rec-t-names", "Show contact names", "Contacts permission · names instead of numbers", names_on).on_click(
                         cx.listener(|v, _, _w, cx| {
                             v.state.rec_names = !(v.state.rec_names && v.rec.access.contacts);
@@ -1544,7 +1545,7 @@ impl LauncherView {
                             cx.notify();
                         }),
                     ))
-                    .child(toggle_row("rec-t-dir", "Show call direction", "Call log permission · matched by time and number", dir_on).on_click(
+                    .child(toggle_row("rec-t-dir", "Show who rang who", "Call log permission · matched by time and number", dir_on).on_click(
                         cx.listener(|v, _, _w, cx| {
                             v.state.rec_direction = !(v.state.rec_direction && v.rec.access.call_log);
                             if v.state.rec_direction && !v.rec.access.call_log {
@@ -1564,7 +1565,7 @@ impl LauncherView {
                             .rounded(px(16.0))
                             .bg(muted(t))
                             .text_size(tang_ui::rem(P))
-                            .child("Recording laws differ by place. GrapheneOS leaves informing the other party to you."),
+                            .child("Recording laws differ by place. GrapheneOS leaves tellin' the other party to you."),
                     ),
             )
             .child(
@@ -1603,7 +1604,7 @@ impl LauncherView {
         let now = now_local();
         let s = rc::storage(&self.rec.recs, now);
         let total = (s.contacts + s.unknown + s.old).max(1) as f32;
-        let segs = [("Contacts", s.contacts, c(t.accent())), ("Unknown numbers", s.unknown, c(t.danger())), ("Older than 90 days", s.old, c(t.text_dim()))];
+        let segs = [("Contacts", s.contacts, c(t.accent())), ("Strangers", s.unknown, c(t.danger())), ("Older than 90 days", s.old, c(t.text_dim()))];
         let bar = div().mx(px(16.0)).mt(px(24.0)).h(px(24.0)).flex().gap(px(4.0)).children(
             segs.iter().filter(|x| x.1 > 0).map(|&(_, v, col)| div().flex_grow(v as f32 / total).flex_basis(px(0.0)).min_w(px(8.0)).h_full().rounded(px(6.0)).bg(col)),
         );
@@ -1627,7 +1628,7 @@ impl LauncherView {
             .child(div().h(px(16.0)));
         for (k, set) in ReviewSet::ALL.iter().enumerate() {
             let idx = rc::review(&self.rec.recs, *set, now);
-            let d = if idx.is_empty() { "none found".to_string() } else { format!("{} · {}", rc::count_label(idx.len()), rc::fmt_size(rc::total_size(&self.rec.recs, &idx))) };
+            let d = if idx.is_empty() { "nothang here".to_string() } else { format!("{} · {}", rc::count_label(idx.len()), rc::fmt_size(rc::total_size(&self.rec.recs, &idx))) };
             let set = *set;
             body = body.child(
                 div()
@@ -1682,7 +1683,7 @@ impl LauncherView {
                     .flex()
                     .items_center()
                     .gap(px(12.0))
-                    .child(div().flex_1().text_size(tang_ui::rem(P)).font_weight(gpui::FontWeight::SEMIBOLD).child("Remind me to review old recordings"))
+                    .child(div().flex_1().text_size(tang_ui::rem(P)).font_weight(gpui::FontWeight::SEMIBOLD).child("Holler about old recordings"))
                     .child(self.toggle_view("rec-remind", remind))
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.state.rec_remind = !v.state.rec_remind;
@@ -1696,7 +1697,7 @@ impl LauncherView {
                     .pt(px(8.0))
                     .text_size(tang_ui::rem(DETAILS))
                     .text_color(c(t.text_dim()))
-                    .child("Tang never deletes on its own: every cleanup ends in Android's trash confirmation (recoverable for 30 days)."),
+                    .child("Tang never deletes a thang on its own. Every cleanup ends at Android's trash prompt, and you got 30 days to get it back."),
             );
         if self.rec.phone_settings == Some(true) {
             body = body.child(

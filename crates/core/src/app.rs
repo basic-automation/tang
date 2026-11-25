@@ -305,7 +305,7 @@ impl Perm {
     pub fn sublabel(self, grant: Grant) -> Option<&'static str> {
         match (self, grant) {
             (Perm::Network | Perm::Sensors, _) => Some("GrapheneOS"),
-            (Perm::Location, Grant::WhileInUse) => Some("while in use"),
+            (Perm::Location, Grant::WhileInUse) => Some("only while it's in use"),
             _ => None,
         }
     }
@@ -513,7 +513,7 @@ mod tests {
         assert!(a.offline());
         assert_eq!(a.perms.iter().map(|(p, _)| *p).collect::<Vec<_>>(), vec![Perm::Network, Perm::Sensors, Perm::Location]);
         assert_eq!(a.keywords_from(Source::Access).collect::<Vec<_>>(), vec!["offline", "no network", "no internet", "no sensors"]);
-        assert_eq!(Perm::Location.sublabel(Grant::WhileInUse), Some("while in use"));
+        assert_eq!(Perm::Location.sublabel(Grant::WhileInUse), Some("only while it's in use"));
         assert_eq!(Perm::Location.sublabel(Grant::Granted), None);
         assert_eq!(Perm::Contacts.sublabel(Grant::Granted), None);
         assert_eq!(Grant::from_wire("fg"), Some(Grant::WhileInUse));

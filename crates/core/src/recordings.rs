@@ -270,7 +270,7 @@ impl Recording {
         match (&self.contact_name, self.number.is_empty()) {
             (Some(n), _) => n,
             (None, false) => &self.number,
-            (None, true) => "Unknown",
+            (None, true) => "Stranger",
         }
     }
     pub fn day(&self) -> i64 {
@@ -337,9 +337,9 @@ impl Filter {
     pub const ALL: [Filter; 4] = [Filter::All, Filter::Contacts, Filter::Unknown, Filter::Long];
     pub fn label(self) -> &'static str {
         match self {
-            Filter::All => "All",
+            Filter::All => "The whole gang",
             Filter::Contacts => "Contacts",
-            Filter::Unknown => "Unknown",
+            Filter::Unknown => "Strangers",
             Filter::Long => "Long > 10 min",
         }
     }
@@ -487,8 +487,8 @@ impl ReviewSet {
     pub fn label(self) -> &'static str {
         match self {
             ReviewSet::Old => "Older than 90 days",
-            ReviewSet::ShortUnknown => "Unknown numbers, under 1 min",
-            ReviewSet::Duplicates => "Duplicates (same call, two formats)",
+            ReviewSet::ShortUnknown => "Strangers, under 1 min",
+            ReviewSet::Duplicates => "Doubles (same call, two formats)",
         }
     }
 }
@@ -585,7 +585,7 @@ pub fn rel_day(day: i64, today: i64) -> String {
 
 /// Second line of a main-search result: "call recording · 4:12 · today".
 pub fn search_subtitle(r: &Recording, now: i64) -> String {
-    format!("call recording · {} · {}", fmt_duration(r.duration_ms), rel_day(r.day(), now.div_euclid(DAY)))
+    format!("call on tape · {} · {}", fmt_duration(r.duration_ms), rel_day(r.day(), now.div_euclid(DAY)))
 }
 
 /// Row detail line: "+33 6 12 34 56 78 · 14:25", or "not in contacts · 11:02"
@@ -594,9 +594,9 @@ pub fn row_detail(r: &Recording) -> String {
     let who = if r.is_contact() {
         r.number.clone()
     } else if r.number.is_empty() {
-        "withheld number".into()
+        "number's hidin'".into()
     } else {
-        "not in contacts".into()
+        "not in the gang".into()
     };
     format!("{who} · {}", fmt_clock(r.time))
 }
@@ -828,7 +828,7 @@ mod tests {
         assert_eq!(r[2].time, 1_700_000_000);
         assert_eq!(r[2].number, "");
         assert_eq!(r[2].format, Some(Format::M4a));
-        assert_eq!(r[2].title(), "Unknown");
+        assert_eq!(r[2].title(), "Stranger");
         assert!(decode("", &notes).is_empty());
     }
 
@@ -956,9 +956,9 @@ mod tests {
         let now = t(2026, 11, 24, 18, 0, 0);
         let a = rec("CallRecord_20261124-142500_+33612345678.m4a", Some("Alice Moreau"), 252, 1_000_000);
         let b = rec("CallRecord_20261124-110200_+15550104477.m4a", None, 48, 190_000);
-        assert_eq!(search_subtitle(&a, now), "call recording · 4:12 · today");
+        assert_eq!(search_subtitle(&a, now), "call on tape · 4:12 · today");
         assert_eq!(row_detail(&a), "+33612345678 · 14:25");
-        assert_eq!(row_detail(&b), "not in contacts · 11:02");
+        assert_eq!(row_detail(&b), "not in the gang · 11:02");
         let recs = vec![a, b];
         assert_eq!(search_hits(&recs, "alice", 5), vec![0]);
         assert_eq!(search_hits(&recs, "a", 5), Vec::<usize>::new());

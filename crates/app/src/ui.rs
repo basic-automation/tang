@@ -1822,7 +1822,7 @@ impl LauncherView {
                 .into_any_element(),
             tang_ui::card(t)
                 .absolute().left(px(x)).top(px(y)).w(px(w)).py_1().occlude().flex().flex_col()
-                .child(div().px_4().pt_2().text_size(tang_ui::rem(9.0)).text_color(c(t.text_dim())).child(format!("FOLDER · {} · {} APPS", f.name.to_uppercase(), f.apps.len())))
+                .child(div().px_4().pt_2().text_size(tang_ui::rem(9.0)).text_color(c(t.text_dim())).child(format!("FOLDER · {} · {} IN THE GANG", f.name.to_uppercase(), f.apps.len())))
                 .child(row("fm-open", "Open", false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
@@ -1838,7 +1838,7 @@ impl LauncherView {
                     v.show_keyboard();
                     cx.notify();
                 })))
-                .child(row("fm-ungroup", "Ungroup", false).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(row("fm-ungroup", "Break dat gang", false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
                     let ws = v.current_ws();
@@ -1846,11 +1846,11 @@ impl LauncherView {
                     if v.layout.ungroup(ws, &cc, cols, rows) {
                         v.save_layout(cx);
                     } else {
-                        actions::toast("Not enough room on this page to ungroup");
+                        actions::toast("No room on this thang to break that gang.");
                     }
                     cx.notify();
                 })))
-                .child(row("fm-remove", "Remove folder…", true).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(row("fm-remove", "Ditch that thang…", true).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
                     v.folder_confirm_remove = Some(d.clone());
@@ -1869,15 +1869,15 @@ impl LauncherView {
             div().id("folder-remove").absolute().inset_0().occlude().bg(ca(launcher_theme::Rgb(0), 0x80)).flex().flex_col().justify_end()
                 .child(
                     tang_ui::card(t).m_3().p_4().flex().flex_col().gap_3()
-                        .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(format!("Remove “{}”?", f.name)))
-                        .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("Its {n} apps stay in the drawer.")))
+                        .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(format!("Ditch “{}”?", f.name)))
+                        .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("Its {n} apps hang back.")))
                         .child(
                             div().flex().justify_end().gap_2()
-                                .child(div().id("fr-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
+                                .child(div().id("fr-cancel").px_4().py_2().text_color(c(t.text())).child("Nah, hang on").on_click(cx.listener(|v, _, _w, cx| {
                                     v.folder_confirm_remove = None;
                                     cx.notify();
                                 })))
-                                .child(div().id("fr-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Remove").on_click(cx.listener(move |v, _, _w, cx| {
+                                .child(div().id("fr-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Ditch that thang").on_click(cx.listener(move |v, _, _w, cx| {
                                     v.layout.remove_folder(&fid);
                                     v.folder_confirm_remove = None;
                                     v.save_layout(cx);
@@ -2419,7 +2419,7 @@ impl LauncherView {
                             ws.query = p.name.clone();
                             ws.status = None;
                         }
-                        None => ws.status = Some("No match. Check the spelling, or try a nearby city."),
+                        None => ws.status = Some("Who the what? Check the spelling, or try a town next door."),
                     }
                     ws.places = places.into_iter().take(4).collect();
                 }
@@ -2456,7 +2456,7 @@ impl LauncherView {
                 )
                 .when(!sub.is_empty(), |d| d.child(div().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(sub)))
         };
-        let loc_value = if ws.editing { format!("{}▏", ws.query) } else if ws.draft.has_place() { ws.draft.place.clone() } else { "Type a city".into() };
+        let loc_value = if ws.editing { format!("{}▏", ws.query) } else if ws.draft.has_place() { ws.draft.place.clone() } else { "Where ya at?".into() };
         let ready = ws.draft.has_place();
         let w = (vw - 32.0).min(480.0);
         let mut card = tang_ui::card(t)
@@ -2473,10 +2473,10 @@ impl LauncherView {
             .child(
                 div().px_5().flex().items_center().gap_3()
                     .child(div().size(px(32.0)).flex().items_center().justify_center().child(glyph_px(32.0, popup::Glyph::Cloud, c(t.accent()))))
-                    .child(div().font_family("Righteous").text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child("Weather in the glance")),
+                    .child(div().font_family("Righteous").text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child("Weather in the lowdown")),
             )
-            .child(div().px_5().pb_2().font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Off by default. No GPS, no account, no tracking."))
-            .child(row("ws-loc", "Location", loc_value, "Typed city, stored on device. Only its coordinates are sent.").on_click(cx.listener(|v, _, _w, cx| {
+            .child(div().px_5().pb_2().font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Off till you say so. No GPS, no account, no tracking."))
+            .child(row("ws-loc", "Location", loc_value, "Your city stays on this phone. Only its coordinates go out.").on_click(cx.listener(|v, _, _w, cx| {
                 if let Some(ws) = v.weather_sheet.as_mut() {
                     ws.editing = true;
                     ws.query.clear();
@@ -2511,8 +2511,8 @@ impl LauncherView {
             }
         }
         card = card
-            .child(row("ws-provider", "Provider", "Open-Meteo".into(), "Keyless open API. Request: lat, lon, units. No identifiers."))
-            .child(row("ws-refresh", "Refresh", format!("Every {} h, unmetered", ws.draft.refresh_h), "Charging and unmetered only; never wakes the device.").on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("ws-provider", "Provider", "Open-Meteo".into(), "Keyless open API. Sends lat, lon, units. Nothang that's you."))
+            .child(row("ws-refresh", "Refresh", format!("Every {} h, unmetered", ws.draft.refresh_h), "Only while chargin' on unmetered. Never wakes your phone.").on_click(cx.listener(|v, _, _w, cx| {
                 if let Some(ws) = v.weather_sheet.as_mut() {
                     let i = REFRESH_CHOICES.iter().position(|h| *h == ws.draft.refresh_h).map_or(0, |i| (i + 1) % REFRESH_CHOICES.len());
                     ws.draft.refresh_h = REFRESH_CHOICES[i];
@@ -2530,7 +2530,7 @@ impl LauncherView {
                     .child(
                         div().id("ws-cancel").flex_1().h(px(40.0)).rounded(px(20.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
                             .font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text()))
-                            .child(if was_on { "Turn off" } else { "Not now" })
+                            .child(if was_on { "Stop that thang" } else { "Not now" })
                             .on_click(cx.listener(move |v, _, _w, cx| {
                                 v.weather_sheet = None;
                                 v.hide_keyboard();
@@ -2545,7 +2545,7 @@ impl LauncherView {
                     .child(
                         div().id("ws-on").flex_1().h(px(40.0)).rounded(px(20.0)).bg(c(if ready { t.accent() } else { popup::muted(t) })).flex().items_center().justify_center()
                             .font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(if ready { t.bg() } else { t.text_dim() }))
-                            .child(if was_on { "Save" } else { "Turn on" })
+                            .child(if was_on { "Lock in" } else { "Turn on" })
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 let Some(ws) = v.weather_sheet.as_ref() else { return };
                                 if !ws.draft.has_place() {
@@ -2624,14 +2624,14 @@ impl LauncherView {
                     .child(div().font_family("Shrikhand").text_size(tang_ui::rem(34.0)).text_color(c(t.text())).child(wx::deg(f.temp)))
                     .child(h4(wx::condition(f.code).into())),
             )
-            .child(div().px_5().child(dm(12.0, t.text_dim(), format!("Feels {} · High {} · Low {}", wx::deg(f.feels), wx::deg(f.high), wx::deg(f.low)))))
+            .child(div().px_5().child(dm(12.0, t.text_dim(), format!("Feels like {} · High {} · Low {}", wx::deg(f.feels), wx::deg(f.high), wx::deg(f.low)))))
             .child(strip)
-            .child(link("wd-app", "Open weather app", "Your weather app".into()).on_click(cx.listener(|v, _, _w, cx| {
+            .child(link("wd-app", "Open weather app", "Your weather thang".into()).on_click(cx.listener(|v, _, _w, cx| {
                 v.weather_details = false;
                 launcher_android_bridge::glance::open_weather_app();
                 cx.notify();
             })))
-            .child(link("wd-settings", "Weather settings", format!("{} · Open-Meteo · every {} h", p.place, p.refresh_h)).on_click(cx.listener(|v, _, _w, cx| {
+            .child(link("wd-settings", "Tweak that thang", format!("{} · Open-Meteo · every {} h", p.place, p.refresh_h)).on_click(cx.listener(|v, _, _w, cx| {
                 v.open_weather_sheet();
                 cx.notify();
             })))
@@ -2770,7 +2770,7 @@ impl LauncherView {
                     cx.notify();
                 }))
         };
-        let mono = if pk.mono.1 == 0 { "Monochrome layer in the theme accent".to_string() } else { format!("Monochrome layer in the theme accent · {} % have one", pk.mono.0 * 100 / pk.mono.1) };
+        let mono = if pk.mono.1 == 0 { "Monochrome layer in the theme accent".to_string() } else { format!("One-color layer in your theme's twang · {} % have one", pk.mono.0 * 100 / pk.mono.1) };
         let mut sheet = div()
             .id("icon-picker")
             .absolute()
@@ -2787,17 +2787,17 @@ impl LauncherView {
             .flex_col()
             .gap_2()
             .child(div().pt_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
-            .child(div().px_5().font_family("Righteous").text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("Icons"))
-            .child(row(("ip", 0), "original".into(), "Original".into(), "App icons as shipped".into(), None))
+            .child(div().px_5().font_family("Righteous").text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("Icon Gang"))
+            .child(row(("ip", 0), "original".into(), "Original".into(), "Icons as they came".into(), None))
             .child(row(("ip", 1), "tinted".into(), "Tinted".into(), mono, None));
         for (i, (p, l, n, tot)) in pk.packs.iter().enumerate() {
-            sheet = sheet.child(row(("ip-pack", i), format!("pack:{p}"), l.clone(), format!("Icon pack · covers {n} / {tot} apps"), Some((*n, *tot))));
+            sheet = sheet.child(row(("ip-pack", i), format!("pack:{p}"), l.clone(), format!("Icon pack · dresses {n} / {tot} apps"), Some((*n, *tot))));
         }
         if pk.loading {
             sheet = sheet.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child("Looking for icon packs…"));
         }
         sheet = sheet.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim()))
-            .child("Packs = installed apps exposing an ADW/Nova appfilter. Missing icons fall back to Tinted."));
+            .child("Packs = installed apps with an ADW/Nova appfilter. Any app a pack skips gets Tinted."));
         vec![
             div()
                 .id("icon-picker-scrim")
@@ -2847,8 +2847,8 @@ impl LauncherView {
                 .occlude()
                 .flex()
                 .flex_col()
-                .child(div().px(px(14.0)).pb_1().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child("AT A GLANCE"))
-                .child(row("gm-settings", popup::Glyph::Calendar, "Glance settings", false).on_click(cx.listener(|v, _, _w, cx| {
+                .child(div().px(px(14.0)).pb_1().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child("The Lowdown"))
+                .child(row("gm-settings", popup::Glyph::Calendar, "Tweak that thang", false).on_click(cx.listener(|v, _, _w, cx| {
                     v.glance_menu = None;
                     v.settings_open = true;
                     cx.notify();
@@ -2858,7 +2858,7 @@ impl LauncherView {
                     v.open_weather_sheet();
                     cx.notify();
                 })))
-                .child(row("gm-remove", popup::Glyph::Uninstall, "Remove glance", true).on_click(cx.listener(|v, _, _w, cx| {
+                .child(row("gm-remove", popup::Glyph::Uninstall, "Yank that thang", true).on_click(cx.listener(|v, _, _w, cx| {
                     v.glance_menu = None;
                     v.layout.home.glance = false;
                     v.glance = None;
@@ -2975,14 +2975,14 @@ impl LauncherView {
                         v.widget_picker = None;
                         match launcher_android_bridge::widgets::add(&provider, serial) {
                             Some(id) => v.pending_widget = Some((id, provider.clone(), rows, span)),
-                            None => actions::toast("Couldn't add that widget"),
+                            None => actions::toast("Dang, that widget wouldn't."),
                         }
                         cx.notify();
                     })),
             );
         }
         if list.is_empty() && self.widget_picker_pkg.is_some() {
-            body = body.child(div().px_4().py_3().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("No widgets installed."));
+            body = body.child(div().px_4().py_3().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Not a dang widget that dang would."));
         }
         body = body.child(div().h(px(24.0 + bottom)).flex_none());
         Some(
@@ -3004,7 +3004,7 @@ impl LauncherView {
                                     cx.notify();
                                 })),
                         )
-                        .child(div().text_size(tang_ui::rem(20.0)).text_color(c(t.text())).child("Widgets")),
+                        .child(div().text_size(tang_ui::rem(20.0)).text_color(c(t.text())).child("Widget Gang")),
                 )
                 .child(body)
                 .into_any_element(),
@@ -3236,7 +3236,7 @@ impl LauncherView {
                         })),
                 )
                 .child(
-                    div().id("wedit-done").px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Done")
+                    div().id("wedit-done").px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("That's that thang")
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_edit = None;
                             cx.notify();
@@ -3296,10 +3296,10 @@ impl LauncherView {
             let app = self.raw.iter().find(|a| a.pkg == r.package && (a.serial == r.serial || r.serial == 0 && a.serial == my)).map(|a| a.id());
             let Some(app) = app else {
                 actions::pin_decline();
-                return actions::toast("That app isn't in the launcher's list");
+                return actions::toast("Tang says who did?");
             };
             if !actions::pin_accept_shortcut() {
-                return actions::toast("The app withdrew the shortcut");
+                return actions::toast("The app snatched its shortcut back. Rude.");
             }
             let item = Item::Shortcut(lay::PinnedShortcut { app, id: r.key.clone(), label: r.label.clone() });
             let ws = self.current_ws();
@@ -3309,7 +3309,7 @@ impl LauncherView {
                     self.buzz(actions::Haptic::Confirm);
                     self.save_layout(cx);
                 }
-                None => actions::toast("Home is full"),
+                None => actions::toast("Home's packed... Dang!"),
             }
         } else {
             let Some(id) = launcher_android_bridge::widgets::allocate() else { return };
@@ -3319,7 +3319,7 @@ impl LauncherView {
                 self.save_layout(cx);
             } else {
                 launcher_android_bridge::widgets::free(id);
-                actions::toast("The app withdrew the widget");
+                actions::toast("The app snatched its widget back. Rude as hell.");
             }
         }
     }
@@ -3357,7 +3357,7 @@ impl LauncherView {
                             div().flex().items_center().gap_3()
                                 .children(icon)
                                 .child(div().flex().flex_col()
-                                    .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(format!("Add “{}” to Home?", r.label)))
+                                    .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(format!("Put “{}”'s thang on Home?", r.label)))
                                     .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("{app_label} · {what}")))),
                         )
                         .child(
@@ -3432,7 +3432,7 @@ impl LauncherView {
         let is_wordmark = target.is_none() || prov == lay::TANG_WORDMARK;
         let is_glance = prov == lay::TANG_GLANCE;
         let (cur, range, title) = match target {
-            None => (self.layout.home.wordmark_rows, *lay::WORDMARK_ROWS.start()..=*lay::WORDMARK_ROWS.end(), "TANG WORDMARK".to_string()),
+            None => (self.layout.home.wordmark_rows, *lay::WORDMARK_ROWS.start()..=*lay::WORDMARK_ROWS.end(), "TANG BANG".to_string()),
             Some(id) => {
                 let w = self.layout.widgets.iter().find(|w| w.id == id);
                 (
@@ -3476,7 +3476,7 @@ impl LauncherView {
                 .child(div().px_4().pt_2().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(title))
                 .child(
                     div().h(px(48.0)).px_4().flex().items_center().gap_3()
-                        .child(div().flex_1().text_color(c(t.text())).child("Size"))
+                        .child(div().flex_1().text_color(c(t.text())).child("How big a bang"))
                         .child(div().flex().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
                             range.map(|n| {
                                 let on = cur == n;
@@ -3503,7 +3503,7 @@ impl LauncherView {
                 .when(is_glance, |d| d
                     .child(div().id("gl-settings").h(px(48.0)).px_4().flex().items_center().gap_3().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
                         .child(popup::glyph_at(popup::Glyph::Calendar, c(t.text()), 20.0))
-                        .child("Glance settings")
+                        .child("Tweak that thang")
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_menu = None;
                             v.settings_open = true;
@@ -3519,7 +3519,7 @@ impl LauncherView {
                         }))))
                 .when(is_wordmark, |d| d.child(
                     div().id("wm-edit").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
-                        .child("Edit text")
+                        .child("Change that slang")
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_menu = None;
                             if v.layout.wordmark_text.is_empty() {
@@ -4115,26 +4115,26 @@ impl LauncherView {
                 *self.layout.cells_mut(ws) = cells;
                 self.save_layout(cx);
             }
-            Err(lay::DensityError::HomeFull) => actions::toast("Home is full: make room before shrinking the dock"),
+            Err(lay::DensityError::HomeFull) => actions::toast("Home's packed... Dang! Make room before you shrink the dock."),
         }
     }
 
     fn unhide(&mut self, entry: &str) {
         let path = self.paths.config.clone();
-        let Ok(text) = std::fs::read_to_string(&path) else { return actions::toast("Couldn't read config.toml") };
+        let Ok(text) = std::fs::read_to_string(&path) else { return actions::toast("Well, hell. Couldn't read config.toml.") };
         match launcher_core::menu::remove_hidden(&text, entry) {
             Ok(Some(new)) => {
                 let tmp = launcher_core::config_tmp(&path);
                 if std::fs::write(&tmp, new).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
                     let _ = std::fs::remove_file(&tmp);
-                    return actions::toast("Couldn't write config.toml");
+                    return actions::toast("Well, hell. Couldn't write config.toml.");
                 }
                 log::info!("unhidden: {entry}");
                 self.reload_config_if_changed();
                 self.rebuild(false);
             }
             Ok(None) => {}
-            Err(_) => actions::toast("Couldn't unhide: edit search.hidden in config.toml by hand"),
+            Err(_) => actions::toast("Couldn't unhide that thang. Edit search.hidden in config.toml by hand."),
         }
     }
 
@@ -4221,7 +4221,7 @@ impl LauncherView {
                         cx.notify();
                     })))
                 })
-                .child(item("hm-widgets", "Widgets").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-widgets", "Widget Gang").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.open_widget_picker(None, cx);
                     cx.notify();
@@ -4241,7 +4241,7 @@ impl LauncherView {
                     v.shape_picker = true;
                     cx.notify();
                 })))
-                .child(item("hm-settings", "Home settings").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-settings", "Home Shebang").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.settings_open = true;
                     v.settings_scroll.set_offset(gpui::Point::default());
@@ -4289,7 +4289,7 @@ impl LauncherView {
             .child(header("PREVIEW"))
             .child(self.mini_home(vw))
             .child(header("GRID"))
-            .child(self.slider(SliderKey::Cols, lay::MIN_COLUMNS, fit, cols, "Grid columns", "Home and drawer · labels hide below 40 dp cells", cx))
+            .child(self.slider(SliderKey::Cols, lay::MIN_COLUMNS, fit, cols, "Grid columns", "Home and drawer · labels hide under 40 dp cells", cx))
             .child(header("DOCK"))
             .child(self.slider(SliderKey::DockIcons, lay::MIN_DOCK_ICONS, lay::fit_dock_icons(vw), dock.icons_per_row, "Icons per row", "Lowering moves the rightmost dock apps to home", cx))
             .child(
@@ -4319,7 +4319,7 @@ impl LauncherView {
                 v.save_layout(cx);
                 cx.notify();
             })))
-            .child(row("set-swipe", "Swipe up for app drawer".into(), toggle(prefs.swipe_drawer)).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-swipe", "Swipe up, the app gang sprangs out".into(), toggle(prefs.swipe_drawer)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.swipe_drawer = !v.layout.home.swipe_drawer;
                 v.save_layout(cx);
                 cx.notify();
@@ -4357,7 +4357,7 @@ impl LauncherView {
                 v.config_mtime = persist::mtime(&v.paths.config);
                 cx.notify();
             })))
-            .child(row("set-suggest", "Suggestions in the dock".into(), toggle(prefs.suggestions)).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-suggest", "Dock suggests a thang".into(), toggle(prefs.suggestions)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.suggestions = !v.layout.home.suggestions;
                 v.save_layout(cx);
                 cx.notify();
@@ -4368,7 +4368,7 @@ impl LauncherView {
                 v.save_layout(cx);
                 cx.notify();
             })))
-            .child(row("set-weather", "Weather in the glance".into(), toggle(self.layout.weather.enabled)).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-weather", "Weather in the lowdown".into(), toggle(self.layout.weather.enabled)).on_click(cx.listener(|v, _, _w, cx| {
                 v.settings_open = false;
                 v.open_weather_sheet();
                 cx.notify();
@@ -4382,13 +4382,13 @@ impl LauncherView {
                 v.open_icon_picker(cx);
                 cx.notify();
             })))
-            .child(row("set-rotate", "Allow Home screen rotation".into(), toggle(prefs.allow_rotation)).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-rotate", "Let Home spin sideways".into(), toggle(prefs.allow_rotation)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.allow_rotation = !v.layout.home.allow_rotation;
                 actions::set_allow_rotation(v.layout.home.allow_rotation);
                 v.save_layout(cx);
                 cx.notify();
             })))
-            .child(row("set-newapps", "Add new apps to Home screen".into(), toggle(prefs.add_new_apps)).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-newapps", "Brang new apps home".into(), toggle(prefs.add_new_apps)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.add_new_apps = !v.layout.home.add_new_apps;
                 v.save_layout(cx);
                 cx.notify();
@@ -4407,17 +4407,17 @@ impl LauncherView {
                     cx.notify();
                 })))
             })
-            .child(header("DEFAULT HOME"))
+            .child(header("WHO RUNS THIS THANG"))
             .child(
-                row("set-default", "Set Tang as default home".into(), if default_home { "✓ Default".into() } else { "Set…".into() })
+                row("set-default", "Set Tang as default home".into(), if default_home { "✓ Default".into() } else { "Crown Tang…".into() })
                     .on_click(cx.listener(|_v, _, _w, cx| {
                         actions::request_default_home();
                         cx.notify();
                     })),
             )
-            .child(header("HIDDEN APPS"));
+            .child(header("HIDIN' OUT"));
         if hidden.is_empty() {
-            list = list.child(div().px_4().py_3().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("No hidden apps. Long-press an app → Hide."));
+            list = list.child(div().px_4().py_3().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Nobody's hidin'. Long-press an app → Hide."));
         }
         for (n, h) in hidden.iter().enumerate() {
             let entry = h.clone();
@@ -4452,7 +4452,7 @@ impl LauncherView {
                                 cx.notify();
                             })),
                     )
-                    .child(div().text_size(tang_ui::rem(20.0)).text_color(c(t.text())).child("Home settings")),
+                    .child(div().text_size(tang_ui::rem(20.0)).text_color(c(t.text())).child("Home Shebang")),
             )
             .child(list)
             .into_any_element()
@@ -4628,7 +4628,7 @@ impl LauncherView {
             .child(
                 div().flex().mx_2().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim()))
                     .child(div().flex_1().child(min.to_string()))
-                    .child(format!("Fit ({max})")),
+                    .child(format!("Cram 'em ({max})")),
             )
             .child(div().mx_2().pt_1().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(hint))
             .into_any_element()
@@ -4665,8 +4665,8 @@ impl LauncherView {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(format!("Unpin {n} app{}?", if n == 1 { "" } else { "s" })))
-                        .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("They stay in the drawer. {}", names.join(", "))))
+                        .child(div().text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child(format!("Yank {n} app{} off home?", if n == 1 { "" } else { "s" })))
+                        .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("{} be hangin", names.join(", "))))
                         .child(
                             div().flex().justify_end().gap_2()
                                 .child(div().id("cols-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
@@ -4676,7 +4676,7 @@ impl LauncherView {
                                     cx.notify();
                                 })))
                                 .child(
-                                    div().id("cols-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Unpin")
+                                    div().id("cols-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Yank 'em")
                                         .on_click(cx.listener(|v, _, _w, cx| {
                                             if let Some(p) = v.pending_cols.take() {
                                                 let ws = v.layout.default_workspace();
@@ -4729,9 +4729,9 @@ impl LauncherView {
             .flex_col()
             .child(
                 div().p_4().flex().flex_col().gap_2().text_color(c(t.text()))
-                    .child("Tang hit a crash loop, so this is the plain app list.")
+                    .child("Tang crashed a few times, so here's the plain list. We'll fix our shit.")
                     .child(
-                        div().id("safe-retry").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Try the normal home")
+                        div().id("safe-retry").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Give Tang another go")
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 v.safe_mode = false;
                                 let _ = launcher_core::config::save(&v.paths.guard, &launcher_core::guard::Guard::default());
@@ -4910,13 +4910,13 @@ impl LauncherView {
         }));
         let control: Option<AnyElement> = match self.drawer_tab {
             DrawerTab::Work => work_serial.map(|serial| {
-                let label = if work_paused { "Turn on work apps" } else { "Pause work apps" };
+                let label = if work_paused { "Clock back in" } else { "Clock out work apps" };
                 div().id("work-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(16.0))
                     .bg(c(popup::muted(t))).text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child(label)
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         let ok = if work_paused { actions::unpause_profile(serial) } else { actions::pause_profile(serial) };
                         if !ok {
-                            actions::toast("Couldn't change work apps (Tang must be the default home)");
+                            actions::toast("Work apps won't budge. Make Tang your home first.");
                         }
                         // The profile-state change relists on its own (Phase 3 hash check); ask now too.
                         v.apps_dirty = true;
@@ -4928,10 +4928,10 @@ impl LauncherView {
             DrawerTab::Private => Some(
                 div().id("private-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(16.0))
                     .bg(c(popup::muted(t))).text_size(tang_ui::rem(12.0)).text_color(c(t.text()))
-                    .child(if private_locked { "Unlock private space" } else { "Lock private space" })
+                    .child(if private_locked { "Unlock the stash" } else { "Lock private space" })
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         if !actions::set_private_locked(!private_locked) {
-                            actions::toast("Couldn't change private space");
+                            actions::toast("Stash won't budge. Dang!");
                         }
                         v.apps_dirty = true;
                         v.relist(cx);
@@ -5172,8 +5172,8 @@ impl LauncherView {
                                 .items_center()
                                 .gap_3()
                                 .text_color(c(t.text()))
-                                .child("No apps match")
-                                .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Check T9 mode, or search the web for it."))
+                                .child("Nothang matches. Not a damn app.")
+                                .child(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Check T9 mode, or ask the web."))
                                 .child(
                                     div()
                                         .id("drawer-web")
@@ -5272,7 +5272,7 @@ impl LauncherView {
                 d.child(
                     div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center()
                         .child(div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).whitespace_nowrap()
-                            .child(format!("Filtering {match_count} apps by name · Enter opens the first"))),
+                            .child(format!("{match_count} apps left in the gang · Enter opens the first"))),
                 )
             });
         div()
@@ -5441,13 +5441,13 @@ impl LauncherView {
             match (self.folder_drop(), rect) {
                 (Some((_, Item::Folder(_))), Some((x, y, w, h))) => {
                     out.push(ring(x, y, w, h, c(t.accent())));
-                    out.push(pill(format!("Add to {target_name}")));
+                    out.push(pill(format!("Pop that thang into {target_name}")));
                 }
                 (Some(_), Some((x, y, w, h))) => {
                     out.push(ring(x, y, w, h, c(t.accent())));
-                    out.push(pill(format!("Make a folder with {target_name}")));
+                    out.push(pill(format!("Gang up with {target_name}'s thang.")));
                 }
-                _ => out.push(pill(format!("Hold over {target_name} to make a folder"))),
+                _ => out.push(pill(format!("Hang out over {target_name}'s thang to start a gang"))),
             }
             // Source keeps its dim placeholder.
             if let lay::Source::Home(p) = &d.from {
@@ -5474,7 +5474,7 @@ impl LauncherView {
                         out.push(ring(g.x0 + cc as f32 * g.cell_w, full_top + r as f32 * g.cell_h, g.cell_w, g.cell_h, c(t.accent())));
                         Some(format!("{name} lands here"))
                     }
-                    None => Some("Home is full".into()),
+                    None => Some("Home's packed... Dang!".into()),
                 }
             }
             lay::Target::Dock(i) => {
@@ -5484,13 +5484,13 @@ impl LauncherView {
                     // The gap itself opens in home_view; outline it.
                     let (x, y, w, h) = dock_rect(i.min(dock.capacity() - 1));
                     out.push(ring(x, y, w, h, c(t.accent())));
-                    Some(format!("Drop to add {name} to the dock"))
+                    Some(format!("Drop that thang, and {name} joins the gang"))
                 } else {
                     let k = i.min(dock.slots.len().saturating_sub(1));
                     let (x, y, w, h) = dock_rect(k);
                     out.push(ring(x, y, w, h, c(t.accent())));
                     swap_to_source = true;
-                    Some(format!("Dock full · swap with {}", self.app_label(&dock.slots[k])))
+                    Some(format!("Dock's full · swap with the {} thang", self.app_label(&dock.slots[k])))
                 }
             }
             lay::Target::Outside => None,
@@ -5662,7 +5662,7 @@ impl LauncherView {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => {
                 log::error!("hide {}: read config.toml: {e}", id.0);
-                return actions::toast("Couldn't hide: config.toml can't be read");
+                return actions::toast("Couldn't hide that thang. config.toml won't open.");
             }
         };
         match launcher_core::menu::add_hidden(&text, &id.0) {
@@ -5672,7 +5672,7 @@ impl LauncherView {
                 if let Err(e) = r {
                     let _ = std::fs::remove_file(&tmp);
                     log::error!("hide {}: write config.toml: {e}", id.0);
-                    return actions::toast("Couldn't hide: config.toml can't be written");
+                    return actions::toast("Couldn't hide that thang. config.toml won't save. Dang!");
                 }
                 log::info!("hidden from search: {}", id.0);
                 self.reload_config_if_changed();
@@ -5682,7 +5682,7 @@ impl LauncherView {
                 log::error!("hide {}: {e}", id.0);
                 actions::toast(match e {
                     launcher_core::menu::HideError::Parse(_) => "Couldn't hide: fix the error in config.toml first",
-                    launcher_core::menu::HideError::Unsafe => "Couldn't hide: add it to search.hidden in config.toml by hand",
+                    launcher_core::menu::HideError::Unsafe => "Couldn't hide that thang. Add it to search.hidden in config.toml by hand.",
                 });
             }
         }
@@ -6398,9 +6398,9 @@ impl LauncherView {
                     div().size(px(popup::SHORTCUT_ICON)).flex().items_center().justify_center().text_color(c(t.text()))
                         .child(if matches!(item, MenuItem::Unpin) { "−" } else { "+" }).into_any_element(),
                     match item {
-                        MenuItem::AddHome => "Add to home",
-                        MenuItem::AddDock => "Add to dock",
-                        _ => "Remove from home",
+                        MenuItem::AddHome => "Brang it home",
+                        MenuItem::AddDock => "Brang it to the dock",
+                        _ => "Go on, git!",
                     }
                     .into(),
                 ),
@@ -6527,7 +6527,7 @@ impl LauncherView {
                 MenuItem::AppInfo => (popup::Glyph::Info, "App info"),
                 MenuItem::Uninstall => (popup::Glyph::Uninstall, "Uninstall"),
                 MenuItem::UninstallUpdates => (popup::Glyph::Uninstall, "Uninstall updates"),
-                MenuItem::Pause => (popup::Glyph::Pause, "Pause app"),
+                MenuItem::Pause => (popup::Glyph::Pause, "Pause"),
                 _ => (popup::Glyph::Hide, "Hide"),
             };
             let (id, item) = (m.id.clone(), item.clone());
@@ -6758,7 +6758,7 @@ impl LauncherView {
         let mut list = div().id("menu-perms").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&m.scroll);
         if perms.is_empty() {
             let primary = self.by_id.get(&m.id).is_some_and(|&i| self.raw[i].primary);
-            let msg = if primary { "No tracked permissions requested." } else { "Not readable for this profile." };
+            let msg = if primary { "This app ain't askin' for a dang thang." } else { "Tang can't peek into this profile." };
             list = list.child(div().flex_none().h(px(popup::ROW_H)).px(px(16.0)).flex().items_center().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(msg));
         }
         for (n, (perm, grant)) in perms.iter().enumerate() {
@@ -7273,7 +7273,7 @@ impl Render for LauncherView {
             &t,
             &self.query,
             &self.typed_at,
-            if filtering { "Filter apps…" } else { "Search apps…" },
+            if filtering { "Filter apps…" } else { "Find a thang…" },
             self.pill.focused,
             self.pill.key_seq,
             self.last_edit.as_ref().map(|(at, q)| (*at, q.as_str())),
