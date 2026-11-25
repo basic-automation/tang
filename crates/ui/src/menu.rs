@@ -20,6 +20,8 @@ use crate::{c, ca, hard_shadow};
 
 /// Close: emphasized accelerate from wherever the open had got to.
 pub const CLOSE: Duration = Duration::from_millis(100);
+/// Close after tapping a row or button (spec Q): 120 ms accelerate, then the action.
+pub const CLOSE_TAP: Duration = Duration::from_millis(120);
 pub const RADIUS: f32 = 20.0;
 pub const BORDER: f32 = 2.0;
 pub const SHADOW: f32 = 4.0;
@@ -147,6 +149,11 @@ fn open_at(elapsed: f32) -> f32 {
 /// durations stretch by `k`, and `k` = 0 (reduce motion) jumps to the end.
 /// A close starts from wherever the open had got to.
 pub fn open_progress(opened: Instant, closing: Option<Instant>, k: f32) -> (f32, bool) {
+    open_progress_dur(opened, closing, k, CLOSE)
+}
+
+/// [`open_progress`] with the close's duration ([`CLOSE`] or [`CLOSE_TAP`]).
+pub fn open_progress_dur(opened: Instant, closing: Option<Instant>, k: f32, close: Duration) -> (f32, bool) {
     if k <= 0.0 {
         return (if closing.is_some() { 0.0 } else { 1.0 }, false);
     }
@@ -156,7 +163,7 @@ pub fn open_progress(opened: Instant, closing: Option<Instant>, k: f32) -> (f32,
     match closing {
         Some(at) => {
             let from = open_at(secs(opened, at)).min(1.0);
-            let t = (secs(at, now) / CLOSE.as_secs_f32()).min(1.0);
+            let t = (secs(at, now) / close.as_secs_f32()).min(1.0);
             (from * (1.0 - t * t), t < 1.0)
         }
         None => {

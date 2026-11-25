@@ -204,6 +204,8 @@ struct Menu {
     /// last release (ripple + glyph moment play from it).
     btn_down: Option<usize>,
     btn_released: Option<(usize, Instant)>,
+    /// Closed by tapping an item (spec Q: 120 ms close) rather than dismissed.
+    close_tap: bool,
 }
 
 /// Where home and dock were laid out in the last frame (logical px), for
@@ -5622,7 +5624,7 @@ impl LauncherView {
             pins.push(MenuItem::Widgets);
         }
         items.splice(at..at, pins);
-        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None });
+        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false });
     }
 
     /// Add the app to `search.hidden`, editing config.toml in place.
@@ -6530,6 +6532,9 @@ impl LauncherView {
                     cx.notify();
                 }))
                 .on_click(cx.listener(move |v, _, _w, cx| {
+                    if let Some(m) = v.menu.as_mut() {
+                        m.close_tap = true;
+                    }
                     v.close_menu();
                     let raw = v.by_id.get(&id).map(|&i| v.raw[i].clone());
                     match (&item, raw) {
@@ -7293,7 +7298,7 @@ impl Render for LauncherView {
         });
         let mut menu_els: Vec<AnyElement> = Vec::new();
         if let Some(m) = &self.menu {
-            let (p, moving) = popup::progress(m.opened, m.closing);
+            let (p, moving) = if m.close_tap { popup::progress_tap(m.opened, m.closing) } else { popup::progress(m.opened, m.closing) };
             if moving {
                 window.request_animation_frame();
             }
