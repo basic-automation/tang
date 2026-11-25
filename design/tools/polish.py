@@ -97,7 +97,7 @@ PAGES = {
     "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion", "togglemotion", "menumotion", "chipmotion"],
     "Home, dock & drawer": ["phase4v2", "setup"],
     "Density": ["density", "desktop"],
-    "Folders": ["folders"],
+    "Folders": ["folders", "radialfolder"],
     "Workspaces & themes": ["phase5", "bundles", "pages", "tangwidgets"],
     "Glance & icons": ["phase6"],
     "Feed": ["phase7", "ranking"],

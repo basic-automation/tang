@@ -2275,6 +2275,147 @@ def folder_spec(b, x, y):
         b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
         yy += 15 + 16 * (1 + len(d) // 50) + 14
 
+# ================= Radial folder (motion-polish 3R) =================
+import math as _rf_m
+RF_STATUS, RF_SIDE, RF_GAP = 32, 16, 16
+RF_SHIFT, RF_SHIFT_DOCK, RF_GRID = 64, 96, 8
+_RF_TAU = 2 * _rf_m.pi
+def _rf_snap(x):
+    s = {1 << a for a in range(12)}; s = sorted(s | {a + c for a in s for c in s if a != c})
+    return next(v for v in s if v >= x)
+class RFSpec:
+    def __init__(s, icon=48):
+        s.icon = icon; s.half = icon / 2; s.chord = icon + RF_GAP; s.excl = icon / 2 + 24
+        r1 = _rf_snap(s.chord / (2 * _rf_m.sin(_rf_m.pi / 8)))
+        r2 = _rf_snap(max(s.chord / (2 * _rf_m.sin(_rf_m.pi / 14)), r1 + s.chord))
+        s.rings = [(r, s.cap(r)) for r in (r1, r2)]
+    def dmin(s, r): return 2 * _rf_m.asin(min(1, s.chord / (2 * r)))
+    def cap(s, r): return int(_RF_TAU // s.dmin(r)) - 1
+def _rf_pos(c, r, t): return (c[0] + r * _rf_m.sin(t), c[1] - r * _rf_m.cos(t))
+def _rf_ok(p, S, sp, press):
+    return S[0] + sp.half <= p[0] <= S[2] - sp.half and S[1] + sp.half <= p[1] <= S[3] - sp.half and _rf_m.dist(p, press) >= sp.excl
+def _rf_free(c, r, S, sp, press, step=_rf_m.radians(1)):
+    n = int(round(_RF_TAU / step)); ok = [_rf_ok(_rf_pos(c, r, i * step), S, sp, press) for i in range(n)]
+    if all(ok): return (0.0, _RF_TAU)
+    if not any(ok): return None
+    k = ok.index(False); best = (0, 0); run = 0; st = 0
+    for j in range(1, n + 1):
+        i = (k + j) % n
+        if ok[i]:
+            if run == 0: st = i
+            run += 1
+            if run > best[1]: best = (st, run)
+        else: run = 0
+    return (best[0] * step, (best[1] - 1) * step)
+def _rf_full(k, ring):
+    if ring == 0 and k == 2: return [1.5 * _rf_m.pi, 0.5 * _rf_m.pi]
+    if ring == 0 and k == 3: return [1.5 * _rf_m.pi, 0.0, 0.5 * _rf_m.pi]
+    d = _RF_TAU / k; off = -_rf_m.pi / 4 if ring == 0 else d / 2
+    return [(off + i * d) % _RF_TAU for i in range(k)]
+def _rf_ring(c, ri, n, S, sp, press, arc):
+    r, cap = sp.rings[ri]; a = _rf_free(c, r, S, sp, press)
+    if a is None: return [], None
+    st, span = a; k = min(n, cap)
+    if span >= _RF_TAU - 1e-9: return _rf_full(k, ri), "full"
+    if not arc: return [], None
+    k = min(k, int(span // sp.dmin(r)) + 1)
+    used = min(span, (k - 1) * _RF_TAU / cap) if k > 1 else 0
+    s0 = st + (span - used) / 2; d = used / (k - 1) if k > 1 else 0
+    return [(s0 + i * d) % _RF_TAU for i in range(k)], "arc"
+def _rf_place(c, n, S, sp, press, arc):
+    slots = []; modes = []; left = n
+    for ri in range(len(sp.rings)):
+        if left == 0: break
+        ang, m = _rf_ring(c, ri, left, S, sp, press, arc)
+        if m is None and not arc: return None
+        modes.append(m); r = sp.rings[ri][0]
+        slots += [(ri, t, _rf_pos(c, r, t)) for t in ang]; left -= len(ang)
+    return (slots, modes) if left == 0 else None
+def rf_layout(press, n, over_dock=False, icon=48, page=0):
+    sp = RFSpec(icon); S = (RF_SIDE, RF_STATUS, W - RF_SIDE, (H - 48) if over_dock else (DOCK_Y - 8))
+    cap = RF_SHIFT_DOCK if over_dock else RF_SHIFT
+    c0 = (min(max(press[0], S[0] + sp.half), S[2] - sp.half), min(max(press[1], S[1] + sp.half), S[3] - sp.half))
+    R = int(cap // RF_GRID); cands = []
+    for i in range(-R, R + 1):
+        for j in range(-R, R + 1):
+            p = (c0[0] + i * RF_GRID, c0[1] + j * RF_GRID)
+            if _rf_m.dist(p, c0) <= cap and S[0] + sp.half <= p[0] <= S[2] - sp.half and S[1] + sp.half <= p[1] <= S[3] - sp.half: cands.append(p)
+    cands.sort(key=lambda p: _rf_m.dist(p, c0))
+    full = sum(c for _, c in sp.rings)
+    for k in range(min(n, full), 0, -1):
+        for arc in (False, True):
+            for c in cands:
+                res = _rf_place(c, k, S, sp, press, arc)
+                if res:
+                    m = min(k, n - page * k)
+                    slots, modes = _rf_place(c, m, S, sp, press, arc) if m != k else res
+                    return dict(c=c, shift=_rf_m.dist(c, c0), slots=slots, modes=modes, cap=k, pages=-(-n // k), sp=sp)
+    raise RuntimeError("radial: nothing fits")
+
+RF_APPS = SOCIAL + ["Maps", "Photos", "Camera", "Clock", "Weather", "Files", "Drive", "Keep Notes", "Calendar", "Spotify", "Firefox",
+                    "Claude", "Contacts", "Phone", "Gallery", "Music"]
+
+def rf_icon(b, f, t, cx, cy, name, size=48, alpha=None, label=True):
+    fill = app_fill(t, name)
+    b.rect(f, cx - size / 2, cy - size / 2, size, size, fill, size * 0.3, shadow=(t["text"], 2, 2), opacity=alpha)
+    b.text(f, name[0], cx - size / 2, cy - size / 2 + size * 0.2, SUBF, size * 0.46, t["text"] if fill == t["muted"] else t["bg"], w=size, align="center")
+    if label and (alpha is None or alpha > 0.6):
+        lab = fit_label(name, 60)
+        if lab: b.text(f, lab, cx - 32, cy + size / 2 + 4, BODY, 10, t["text"], w=64, align="center")
+
+def rf_scene(b, name, x, y, press, apps, fname, tag, over_dock=False, p=1.0, page=0, tether=True, note_=None):
+    """Home + scrim + radial folder at open progress p (1 = settled)."""
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    wordmark(b, f, t, 24, 70)
+    home_with_folders(b, f, t); dock_with_folder(b, f, t); pill(b, f, t, SEARCH_Y4)
+    L = rf_layout(press, len(apps), over_dock=over_dock, page=page)
+    c = L["c"]
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55 * min(1, p * 1.6), name="scrim")
+    if tether and L["shift"] >= 32 and p > 0.3:
+        b.path(f, [press, c], t["accent"], 2, opacity=0.7)
+    b.rect(f, press[0] - 5, press[1] - 5, 10, 10, t["accent"], 5, name="press point")
+    # centre: the folder face puffs and the name chip sits on it
+    face = 56
+    b.path(f, rb_wave(c[0] + 3, c[1] + 3, face / 2 + 4, 360 * p), None, 0, fill=t["text"], closed=True)
+    b.path(f, rb_wave(c[0], c[1], face / 2 + 4, 360 * p), None, 0, fill=t["surface"], closed=True)
+    tt(b, f, fname.upper(), c[0] - 48, c[1] - 7, 96, SUBF, 11, t["text"])
+    base = page * L["cap"]
+    for i, (ri, th, pt) in enumerate(L["slots"]):
+        # stagger by angular order within each ring (24 ms, cap 8); LAUNCH overshoot ~14%
+        delay = min(i if ri == 0 else i - sum(1 for s in L["slots"] if s[0] == 0), 8) * 0.07 + 0.08 * ri
+        q = max(0.0, min(1.0, (p - delay) / max(0.01, 1 - delay)))
+        ov = 1 + 0.14 * _rf_m.sin(_rf_m.pi * q) if 0 < q < 1 else 1
+        px_ = c[0] + (pt[0] - c[0]) * q * ov; py_ = c[1] + (pt[1] - c[1]) * q * ov
+        if q <= 0: continue
+        rf_icon(b, f, t, px_, py_, apps[base + i], size=48 * (0.5 + 0.5 * q), alpha=None if q >= 1 else 0.3 + 0.7 * q, label=q >= 1)
+    if L["pages"] > 1 and p >= 1:
+        for k in range(L["pages"]):
+            b.rect(f, W / 2 - L["pages"] * 8 + k * 16 + 4, DOCK_Y - 2, 8, 8, t["text"] if k == page else t["dim"], 4)
+        hint(b, f, t, W / 2, DOCK_Y - 36, "Swipe for the rest of the gang")
+    if note_: note(b, f, t, 16, 120, W - 32, note_, 2)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · {tag}")
+    return L
+
+def rf_spec(b, x, y):
+    f = b.frame("Radial folder spec", x, y, 412, 892, P["paper"])
+    b.text(f, "Radial folder (3R)", 24, 26, SUBF, 22, P["navy"], w=364)
+    rules = [
+        ("Centre", "The press point, not the icon centre. The folder face puffs there and wears the folder name chip."),
+        ("Rings", "Inner ring r 96 (≤ 8 apps), outer r 160 (≤ 13) for 48 dp icons; 128/256 at 64 dp. Slots ≥ 64 dp apart (icon + 16). Reading order: inner ring clockwise from 10:30, then outer."),
+        ("1–3 apps", "2 = side by side, 3 = left / top / right. Never a slot under the finger: nothing within icon/2 + 24 dp of the press."),
+        ("Edges", "Safe area = side insets 16, status bar, and the dock band (unless the folder is in the dock). First slide the centre up to 64 dp (96 from the dock) to keep full circles; if that isn't enough, rings become arcs facing away from the edge. A tether shows when the centre moved ≥ 32 dp."),
+        ("Pages", "Page capacity = what fits here. More apps → pages with dots and a swipe; the hint says 'Swipe for the rest of the gang'."),
+        ("Open", "Scrim FADE. Apps bloom from the face along their radius on LAUNCH (≈14% overshoot), staggered 24 ms by angle within each ring (cap 8), outer ring after inner. The face ripples (wavy edge)."),
+        ("Close", "Reverse on CLOSE back into the folder icon; icons fade + shrink over the last 30%; the folder icon catches them with one SETTLE bounce + CLOCK_TICK. Back, scrim tap, HOME, launch, drag-out and Paused all use the same path."),
+        ("Inside", "Tap launches. Drag an app out past the ring to place it on home/dock. Rename from the name chip; the layout re-runs above the keyboard."),
+        ("A11y", "TalkBack order = reading order. Reduce motion: rings fade in place (FADE), no flight — shortened, never cut. RTL mirrors the angles."),
+    ]
+    yy = 74
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
+        yy += 15 + 16 * (1 + len(d) // 50) + 14
+
 # ================= Phase 5: Omarchy layer =================
 OMARCHY = {
     "Tokyo Night": dict(mode="dark", bg="#161B1D", surface="#1E2939", text="#C6D2FF", dim="#90A1B9", accent="#51A2FF", accent2="#A3B3FF", muted="#364153", hl="#FFB86A"),
@@ -3970,7 +4111,7 @@ if __name__ == "__main__":
         desktop_full_note(b, X0 + 8 * GAP, Y)
     elif sec == "folders":
         Y = 8300
-        label(b, "Folders", X0, Y - 60)
+        label(b, "Folders (open card superseded by the radial folder below)", X0, Y - 60)
         folders_home(b, "Chevron", X0, Y)
         folders_create(b, "Topo", X0 + GAP, Y)
         folder_open(b, "Chevron", X0 + 2 * GAP, Y, "Social", SOCIAL)
@@ -3980,6 +4121,21 @@ if __name__ == "__main__":
         folder_dense(b, "Chevron", X0 + 6 * GAP, Y)
         folder_search(b, "Topo", X0 + 7 * GAP, Y)
         folder_spec(b, X0 + 8 * GAP, Y)
+    elif sec == "radialfolder":
+        Y = 9500
+        label(b, "Radial folder — opens around your press, edge aware (motion-polish 3R)", X0, Y - 60)
+        rf_scene(b, "Chevron", X0, Y, (W / 2, 420), RF_APPS[:8], "Social", "centre · 8 apps")
+        rf_scene(b, "Topo", X0 + GAP, Y, (60, 300), RF_APPS[:8], "Social", "top-left corner · 8 (centre slides, then arcs)")
+        rf_scene(b, "Chevron", X0 + 2 * GAP, Y, (W - 40, 460), RF_APPS[:12], "Social", "right edge · 12 (arc faces away)")
+        rf_scene(b, "Topo", X0 + 3 * GAP, Y, (W * 0.3, DOCK_Y + 30), ["Spotify", "YouTube Music", "Music", "Photos", "Gallery", "Camera"], "Media", "dock folder · 6", over_dock=True)
+        rf_scene(b, "Chevron", X0 + 4 * GAP, Y, (W / 2, 400), RF_APPS[:22], "Everything", "22 apps · page 1 of 2")
+        rf_scene(b, "Chevron", X0 + 5 * GAP, Y, (W / 2, 420), RF_APPS[:3], "Trio", "3 apps · left / top / right")
+        rf_spec(b, X0 + 6 * GAP, Y)
+        Y2 = Y + H + 160
+        label(b, "Radial folder — bloom (LAUNCH, 24 ms stagger by angle) and close", X0, Y2 - 60)
+        for k, (pp, lab) in enumerate([(0.0, "0 ms · press: scrim starts, face puffs"), (0.3, "~90 ms · inner ring leaves the face"), (0.6, "~180 ms · overshoot, outer ring follows"), (1.0, "settled · labels fade in")]):
+            rf_scene(b, "Chevron", X0 + k * GAP, Y2, (W / 2, 420), RF_APPS[:12], "Social", lab, p=max(pp, 0.001))
+        rf_scene(b, "Chevron", X0 + 4 * GAP, Y2, (W / 2, 420), RF_APPS[:12], "Social", "close · CLOSE back into the icon, catch bounce", p=0.35)
     elif sec == "phase5":
         Y = 9280
         label(b, "Phase 5 — Omarchy layer", X0, Y - 60)
