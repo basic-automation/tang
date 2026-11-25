@@ -207,14 +207,12 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 - [x] Removable like the glance: `feed = false` disables the −1 page entirely (no swipe target, no scheduled work, store untouched); toggle in Home settings and Feed settings
   - [x] Long-press home menu shows "Add: Feed page" while it is off (same pattern as the glance / wordmark Add rows)
 
-**Exit measurement:** `files/feed-log.csv` on the phone (`crates/feed/src/flog.rs`: every HTTP request with host + kind + ui/job, page-open latency with item/feed counts, scroll fps per gesture, reads, OPML imports, Browse-lists window, job runs with screen/charging/unmetered at start). `scripts/feed-report.sh start` marks the start; `scripts/feed-report.sh report` evaluates all five exit tests (also reading `feeds.toml`, `dumpsys batterystats --charged` and logcat crash-loop fallbacks) and prints PASS / ---- per test.
+**Exit measurement:** `files/feed-log.csv` on the phone (`crates/feed/src/flog.rs`: every HTTP request with host + kind + ui/job, page-open latency with item/feed counts, scroll fps per gesture, reads, OPML imports, Browse-lists window, job runs with screen/charging/unmetered at start). `scripts/feed-report.sh start` marks the start; `scripts/feed-report.sh report` evaluates the Phase 7 exit tests and the Phase 8 feed gates (also reading `feeds.toml`, `dumpsys batterystats --charged` and logcat crash-loop fallbacks) and prints PASS / ---- per test.
 
 **Exit:**
-- [ ] A week of reading news from the −1 page instead of another app (≥ 20 feeds subscribed)
-- [ ] Battery stats over 24 h show zero Tang wake-ups/alarms and background work only while charging + unmetered
 - [ ] −1 page opens in < 150 ms [proposed] from cached store with 500 items; scrolling holds 60 fps on the 10a [proposed]
-- [ ] Network capture during the week shows requests only to subscribed feed/article hosts, plus list hosts (`raw.githubusercontent.com` / your Git host) only at moments the Browse lists sheet was open
-- [ ] OPML import of a 100-feed file completes and all valid feeds fetch without crash
+- [x] OPML import of a 100-feed file completes and all valid feeds fetch without crash (2026-11-24 on the 10a: 420-feed file, 349 added, 71 HTTP-only refused, full refresh, no crash-loop fallback)
+- Week-long feed gates (reading, battery, network) moved to Phase 8 → Daily-driver soak (user decision 2026-11-24)
 
 ## Phase 7.5 — Smarter feed (optional)
 **Design:** "Feed ranking" row → script editor, smart topics.
@@ -279,6 +277,10 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 - [ ] **Folders:** ≥ 3 distinct folders used on each of 7 consecutive days.
 - [ ] **Glance battery (moved from Phase 6):** over a day of normal use with the glance on, Tang's glance log (`files/glance-log.csv`, screen state per event) shows no glance work with the screen off, `dumpsys batterystats --charged` shows 0 Tang wakeup alarms and 0 Tang wake locks, and the weather job runs only while charging + unmetered. Judge with `scripts/glance-battery.sh report` (logging started 2026-11-24 15:28 with `start`).
 - [ ] **Glance taps (moved from Phase 6):** on the device, the battery line opens battery settings and the alarm line opens the clock app (date, event and weather taps are already checked).
+- [ ] **Feed (moved from Phase 7):** evidence is `files/feed-log.csv`, judged by `scripts/feed-report.sh report` (start the clock with `scripts/feed-report.sh start`).
+  - [ ] A week of reading news from the −1 page instead of another app (≥ 20 feeds subscribed; ≥ 7 distinct days with an article read)
+  - [ ] Battery stats over 24 h show zero Tang wake-ups/alarms and background work only while charging (plugged in) + unmetered
+  - [ ] Network capture during the week shows requests only to subscribed feed/article hosts, plus list hosts (`raw.githubusercontent.com` / your Git host) only at moments the Browse lists sheet was open
 
 ## Later
 - Android AppWidgets (`AppWidgetHost` via native views over the Rust surface); Tang's own widgets are Phase 6
