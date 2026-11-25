@@ -95,7 +95,7 @@ for nm, fn in (("hint", hint), ("haptic", haptic), ("note", note), ("theme_tag",
 # ---------- page builds ----------
 PAGES = {
     "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion", "togglemotion", "menumotion"],
-    "Home, dock & drawer": ["phase4v2"],
+    "Home, dock & drawer": ["phase4v2", "setup"],
     "Density": ["density", "desktop"],
     "Folders": ["folders"],
     "Workspaces & themes": ["phase5", "bundles", "pages", "tangwidgets"],

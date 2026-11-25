@@ -1051,6 +1051,104 @@ def cm_close(b, name, x, y):
         ("disabled action · head shake", cm_cell(dx=-4)),
     ], "Row press, card shrinks (120 ms, accelerate) into the notch, then the icon's launch press. Dismiss: 100 ms shrink + fade, icon settles.")
 
+
+# ---- First-open setup flow (sketch) ----
+def su_frame(b, name, x, y, step, total=6):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.78)
+    for i in range(total):   # progress dots
+        w = 16 if i == step else 6
+        b.rect(f, W / 2 - (total * 6 + (total - 1) * 8 + 10) / 2 + sum(16 if k == step else 6 for k in range(i)) + 8 * i, H - 140, w, 6, t["text"] if i <= step else t["dim"], 3)
+    gbar(b, f, t)
+    return t, f
+
+def su_card(b, f, t, y, h):
+    b.rect(f, 16, y, W - 32, h, t["surface"], 24, stroke=t["text"], shadow=(t["accent"], 4, 4))
+
+def su_welcome(b, x, y):
+    t, f = su_frame(b, "Chevron", x, y, 0)
+    wordmark(b, f, t, 24, 200, size=96)
+    b.text(f, "A home screen with a sticker for a soul.", 28, 360, SUBF, 20, t["text"], w=W - 56)
+    b.text(f, "Private by default: no account, no tracking, nothing leaves the phone unless you turn it on.", 28, 430, BODY, 12, t["dim"], w=W - 56)
+    btn(b, f, t, 24, H - 104, W - 48, "Let's set up")
+    theme_tag(b, f, t, "setup · 1 welcome")
+
+def su_default(b, x, y):
+    t, f = su_frame(b, "Chevron", x, y, 1)
+    b.text(f, "Make Tang your home", 28, 120, SUBF, 24, t["text"], w=W - 56)
+    b.text(f, "Android asks once. You can switch back any time in Settings → Apps → Default apps.", 28, 166, BODY, 12, t["dim"], w=W - 56)
+    su_card(b, f, t, 250, 220)
+    b.text(f, "Default home app", 40, 270, SUBF, 16, t["text"])
+    for i, (n, sel) in enumerate((("Tang", True), ("Pixel Launcher", False))):
+        yy = 316 + i * 56
+        b.ell(f, 52, yy + 10, 9, "none", stroke=t["text"], sw=2)
+        if sel: b.ell(f, 52, yy + 10, 5, t["accent"])
+        b.text(f, n, 76, yy, SUBF, 16, t["text"])
+    b.text(f, "system dialog", 40, 438, BODY, 10, t["dim"])
+    btn(b, f, t, 24, H - 104, W - 48, "Set as home")
+    theme_tag(b, f, t, "setup · 2 default home")
+
+def su_theme(b, x, y):
+    t, f = su_frame(b, "Chevron", x, y, 2)
+    b.text(f, "Pick a look", 28, 120, SUBF, 24, t["text"])
+    b.text(f, "Colours come from the wallpaper. Change it later per workspace.", 28, 160, BODY, 12, t["dim"], w=W - 56)
+    for i, n in enumerate(("Chevron", "Topo", "Waves", "Ribbon")):
+        tx = 24 + (i % 2) * 186; ty = 204 + (i // 2) * 262
+        th = THEMES[n]; bg, fn = next((bg, fn) for nn, bg, fn in WALL if nn == n)
+        fr = b.frame(f"bundle {n}", tx, ty, 176, 240, bg, parent=f, clip=True, radii=(18, 18, 18, 18)); fn(b, fr)
+        if i == 0: b.rect(f, tx - 4, ty - 4, 184, 248, "none", 22, stroke=t["accent"], sw=3)
+        b.rect(f, tx + 10, ty + 198, 156, 32, th["surface"], 16); b.text(f, n, tx + 10, ty + 205, SUBF, 14, th["text"], w=156, align="center")
+    btn(b, f, t, 24, H - 104, W - 48, "Use Chevron")
+    theme_tag(b, f, t, "setup · 3 look")
+
+def su_extras(b, x, y):
+    t, f = su_frame(b, "Chevron", x, y, 3)
+    b.text(f, "Extras (all optional)", 28, 120, SUBF, 24, t["text"], w=W - 56)
+    b.text(f, "Each asks its own permission when you turn it on. Skip them all if you like.", 28, 160, BODY, 12, t["dim"], w=W - 56)
+    su_card(b, f, t, 220, 330)
+    rows = [("Calendar in the glance", "next event under the date", False), ("Weather", "typed city, no GPS", False),
+            ("Notification dots", "notification access", True), ("Feed (−1 page)", "RSS you choose", False)]
+    for i, (a, s_, on) in enumerate(rows):
+        yy = 244 + i * 76
+        b.text(f, a, 40, yy, SUBF, 16, t["text"]); b.text(f, s_, 40, yy + 24, BODY, 10.5, t["dim"])
+        b.rect(f, W - 86 + 2, yy + 6, 36, 20, t["text"], 10); toggle(b, f, t, W - 86, yy + 4, on)
+    btn(b, f, t, 24, H - 104, W - 48, "Continue")
+    theme_tag(b, f, t, "setup · 4 extras")
+
+def su_spaces(b, x, y):
+    t, f = su_frame(b, "Chevron", x, y, 4)
+    b.text(f, "Workspaces", 28, 120, SUBF, 24, t["text"])
+    b.text(f, "Separate homes for parts of your day. Start with one; add more any time.", 28, 160, BODY, 12, t["dim"], w=W - 56)
+    su_card(b, f, t, 220, 250)
+    for i, (n, sel) in enumerate((("Home", True), ("Work", False), ("Play", False))):
+        yy = 244 + i * 70
+        b.rect(f, 36, yy, W - 72, 52, t["text"] if sel else t["muted"], 26)
+        b.text(f, n, 36, yy + 14, SUBF, 17, t["bg"] if sel else t["text"], w=W - 72, align="center")
+    b.text(f, "+ name your own", 40, 450, BODY, 11, t["dim"])
+    btn(b, f, t, 24, H - 104, W - 48, "Continue")
+    theme_tag(b, f, t, "setup · 5 workspaces")
+
+def su_reveal(b, x, y):
+    t, f = su_frame(b, "Chevron", x, y, 5)
+    lines = [("Dang,", DISP, 44), ("don't be a Wang.", SUBF, 28), ("This is", SUBF, 28), ("Tang!", DISP, 72), ("Slap an app", SUBF, 28), ("on this Thang!", SUBF, 28)]
+    yy = 150
+    for s_, font, sz in lines:
+        if s_ == "Tang!":
+            wordmark(b, f, t, 24, yy - 6, size=sz); b.text(f, "!", 24 + sz * 3.05, yy - 6, DISP, sz, t["text"]); yy += sz * 1.35
+        else:
+            stext(b, f, t, s_, 28, yy, font, sz); yy += sz * 1.4
+    btn(b, f, t, 24, H - 104, W - 48, "Show me home")
+    theme_tag(b, f, t, "setup · 6 reveal")
+
+def su_home(b, x, y):
+    t = THEMES["Chevron"]; f = wallpaper(b, "Chevron", x, y)
+    wordmark(b, f, t, 24, 70)
+    for i in range(4):
+        b.rect(f, 40 + i * 88, DOCK_Y, 56, 56, "none", 16, stroke=t["text"], sw=1.5, opacity=0.5)
+    hint(b, f, t, W / 2, DOCK_Y - 56, "Drop to add · long-press an app in the drawer")
+    pill(b, f, t, SEARCH_Y4); gbar(b, f, t)
+    theme_tag(b, f, t, "setup · revealed home (empty)")
+
 def search_v2(b, f, t, q, y=None):
     y = y if y is not None else H - 92
     d = pill_focus(b, f, t, y)       # typing = keyboard up = focused
@@ -3860,6 +3958,11 @@ if __name__ == "__main__":
         cm_inside(b, "Chevron", X0 + GAP, Y)
         cm_close(b, "Chevron", X0 + 2 * GAP, Y)
         cm_open(b, "Topo", X0 + 3 * GAP, Y)
+    elif sec == "setup":
+        Y = 7400
+        label(b, "First-open setup flow (sketch)", X0, Y - 60)
+        for i, fn in enumerate((su_welcome, su_default, su_theme, su_extras, su_spaces, su_reveal, su_home)):
+            fn(b, X0 + i * GAP, Y)
     elif sec == "pages":
         Y = 7200
         label(b, "Home pages — each workspace is a page set (user decision, Phase 5)", X0, Y - 60)
