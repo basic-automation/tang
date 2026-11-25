@@ -210,7 +210,8 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 **Exit measurement:** `files/feed-log.csv` on the phone (`crates/feed/src/flog.rs`: every HTTP request with host + kind + ui/job, page-open latency with item/feed counts, scroll fps per gesture, reads, OPML imports, Browse-lists window, job runs with screen/charging/unmetered at start). `scripts/feed-report.sh start` marks the start; `scripts/feed-report.sh report` evaluates the Phase 7 exit tests and the Phase 8 feed gates (also reading `feeds.toml`, `dumpsys batterystats --charged` and logcat crash-loop fallbacks) and prints PASS / ---- per test.
 
 **Exit:**
-- [ ] −1 page opens in < 150 ms [proposed] from cached store with 500 items; scrolling holds 60 fps on the 10a [proposed]
+- [x] −1 page opens in < 150 ms [proposed] from cached store with 500 items (2026-11-24, 10a: 118–132 ms with 631–662 items)
+- [ ] Scrolling holds 60 fps on the 10a [proposed] — paint-counted median ~54 fps at 60 Hz (49–60 per gesture). Ruled out: card count (12 vs 24 built), per-frame SQLite / subscription clones, per-event notify. Next: Perfetto trace of a feed scroll
 - [x] OPML import of a 100-feed file completes and all valid feeds fetch without crash (2026-11-24 on the 10a: 420-feed file, 349 added, 71 HTTP-only refused, full refresh, no crash-loop fallback)
 - Week-long feed gates (reading, battery, network) moved to Phase 8 → Daily-driver soak (user decision 2026-11-24)
 
