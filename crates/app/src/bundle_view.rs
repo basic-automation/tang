@@ -261,9 +261,16 @@ impl LauncherView {
 
     /// `>theme ‹id›` / picker: make `id` the default bundle (config.toml).
     pub(super) fn set_default_bundle(&mut self, id: &str) {
-        if self.config.theme == id {
+        if self.config.theme == id || self.theme_stage.as_ref().is_some_and(|s| s.bundle == id) {
             return;
         }
+        if self.stage_bundle(id) {
+            return;
+        }
+        self.commit_default_bundle(id);
+    }
+
+    fn commit_default_bundle(&mut self, id: &str) {
         self.config.theme = id.to_string();
         if let Err(e) = self.config.save(&self.paths.config) {
             log::error!("config.toml: {e}");
@@ -271,6 +278,73 @@ impl LauncherView {
         self.config_mtime = crate::persist::mtime(&self.paths.config);
         self.apply_bundle();
         self.rebuild(false);
+    }
+
+    /// One-frame theme switch: when `id` changes the icon look, render its
+    /// icons first (old set stays up), then switch everything in one frame
+    /// (`commit_theme_stage`). False = nothing to wait for; apply now.
+    fn stage_bundle(&mut self, id: &str) -> bool {
+        if self.icon_px == 0 || self.icons.is_empty() || self.current_ws_has_own_theme() {
+            return false;
+        }
+        let b = bundle::resolve(&self.bundles.list, id, id);
+        if bundle::uses_palette_mode(b) {
+            return false;
+        }
+        let style = self.state.bundle_icons.get(&b.id).and_then(|s| launcher_theme::bundle::IconStyle::parse(s)).unwrap_or_else(|| b.icons.clone()).as_config();
+        let Some(t) = b.theme_at(self.bundle_bg(&b.id)) else { return false };
+        let (acc, sur, bg) = if style != "original" { (0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0, 0xff00_0000 | t.bg().0) } else { (0, 0, 0) };
+        let want = (style.clone(), acc, sur, bg);
+        if self.icon_style_applied.as_ref() == Some(&want) {
+            return false;
+        }
+        let pack_changed = self.icon_style_applied.as_ref().map(|a| &a.0) != Some(&style);
+        launcher_android_bridge::actions::set_icon_style(&want.0, want.1, want.2, want.3);
+        if pack_changed {
+            self.pack_covers = match launcher_core::icon_pack::pack_id(&style) {
+                Some(p) => launcher_core::icon_pack::components(&launcher_android_bridge::actions::icon_pack_components(p)),
+                None => Default::default(),
+            };
+        }
+        self.icon_style_applied = Some(want);
+        // Re-render exactly the icons on screen now; the rest load lazily.
+        let ids: Vec<_> = self.icons.keys().cloned().collect();
+        let keys: Vec<_> = ids.iter().filter_map(|id| self.by_id.get(id).map(|&i| launcher_android_bridge::icons::IconKey::new(&self.raw[i], self.icon_px))).collect();
+        self.theme_stage = Some(super::ThemeStage { bundle: b.id.clone(), at: Instant::now(), wait: ids.into_iter().collect(), icons: Default::default() });
+        self.worker.request(keys, true);
+        log::info!("theme {} staged: waiting for icons", b.id);
+        true
+    }
+
+    /// Commit a staged switch once its icons are in (or after 1 s, keeping
+    /// old icons for any still missing). `poll`: called from render; returns
+    /// whether a stage is still pending (keep frames coming).
+    pub(super) fn commit_theme_stage(&mut self, poll: bool) -> bool {
+        let Some(st) = self.theme_stage.as_ref() else { return false };
+        let late = st.at.elapsed() > std::time::Duration::from_millis(1000);
+        if !st.wait.is_empty() && !late {
+            return poll;
+        }
+        let st = self.theme_stage.take().unwrap();
+        log::info!("theme {} committed after {:?} ({} icons, {} late)", st.bundle, st.at.elapsed(), st.icons.len(), st.wait.len());
+        let mut icons = st.icons;
+        if !st.wait.is_empty() {
+            for (id, v) in self.icons.drain() {
+                icons.entry(id).or_insert(v);
+            }
+        }
+        self.icons = icons;
+        self.commit_default_bundle(&st.bundle);
+        self.last_icon_query = None;
+        self.drawer_icons_requested = false;
+        false
+    }
+
+    /// The shown workspace overrides the default theme (switching the
+    /// default changes nothing on screen).
+    fn current_ws_has_own_theme(&self) -> bool {
+        let ws = self.current_ws();
+        self.layout.workspaces.get(ws).is_some_and(|w| !w.theme.is_empty() && w.theme != "default")
     }
 
     /// `>theme next` / long-press a picker card: next background of the
