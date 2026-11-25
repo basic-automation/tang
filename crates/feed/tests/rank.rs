@@ -65,7 +65,7 @@ fn digest_groups() {
 fn rules_parse_apply_test() {
     let src = "base = \"for_you\"\n\n[[rule]]\nif = { tag = \"news\" }\nhide = true\n\n[[rule]]\nif = { source = \"a/\", age_lt = \"2h\" }\nmul = 0.5\n";
     let rs = RuleSet::parse(src).unwrap();
-    assert_eq!(status_line(src), "✓ valid · 2 rules");
+    assert_eq!(status_line(src), "✓ legit · 2 rules");
     let (v, s) = fixture(); let (tw, w) = (TagWeights::default(), Weights { exploration: 0.0, ..Default::default() }); let c = ctx(&s, &tw, &w);
     let k = keys(rank(&v, &Algorithm::Rules("mine".into()), &c, Some(&rs)));
     assert!(!k.iter().any(|x| x.starts_with('b')));
