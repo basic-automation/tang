@@ -56,7 +56,8 @@ fn text_w(window: &mut Window, text: &str, ty: Type) -> f32 {
 
 /// Width of a `tang_ui::tag`: px_2 each side, 1 dp border each side, rem(10) text.
 fn tag_w(window: &mut Window, text: &str) -> f32 {
-    text_w(window, text, Type::Details) + 16.0 + 2.0
+    // px_2 is rems(0.5) per side, so it grows with the font scale.
+    text_w(window, text, Type::Details) + 2.0 * 0.5 * f32::from(tang_ui::rem_size()) + 2.0
 }
 
 /// Icons are rasterised once at the largest size any surface draws (home grid).
@@ -764,6 +765,8 @@ impl LauncherView {
         match e {
             BridgeEvent::AppsChanged => {
                 self.apps_dirty = true;
+                // Kept result rows hold app indices; a relist would point them at other apps.
+                self.results_kept.clear();
                 // Rows may move; the menu is anchored to a row's y.
                 self.menu = None;
                 self.relist(cx);
@@ -5994,9 +5997,14 @@ impl LauncherView {
                 canvas(
                     |_, _, _| {},
                     move |bounds, _, window, _| {
+                        // Clip to the scrolled list: a row under the pinned chrome must not claim presses there.
+                        let visible = bounds.intersect(&window.content_mask().bounds);
+                        if visible.size.width <= px(0.0) || visible.size.height <= px(0.0) {
+                            return;
+                        }
                         let (entity, sc) = (entity.clone(), sc.clone());
                         window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
-                            if !phase.bubble() || e.phase != TouchPhase::Started || !bounds.contains(&e.start_position) {
+                            if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
                                 return;
                             }
                             let Some(entity) = entity.upgrade() else { return };
@@ -6838,13 +6846,13 @@ impl Render for LauncherView {
                 let m = self.menu.as_ref().unwrap();
                 if let Some(icon) = self.menu_icon(m) {
                     // Tiles: scrim everything, then redraw the lifted icon above it.
-                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-all").top_0().bottom_0()).children(self.a11y.mark(crate::a11y::SCRIM, launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::CLICKABLE)).into_any_element());
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-all").top_0().bottom_0()).children(self.a11y.mark(crate::a11y::SCRIM, launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::DISMISSABLE)).into_any_element());
                     menu_els.extend(self.menu_anchor_icon(m, icon, cx));
                 } else {
                     // Result rows: the pressed row's 40 dp band stays clear
                     // (full width), keeping its pressed highlight.
                     let (band_top, band_bottom) = popup::clear_band(m.y, vh);
-                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-top")).top_0().h(px(band_top)).children(self.a11y.mark(crate::a11y::SCRIM, launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::CLICKABLE)).into_any_element());
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-top")).top_0().h(px(band_top)).children(self.a11y.mark(crate::a11y::SCRIM, launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::DISMISSABLE)).into_any_element());
                     menu_els.push(dismiss(div().id("scrim-row").absolute().left_0().right_0()).top(px(band_top)).h(px(band_bottom - band_top)).into_any_element());
                     menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-bottom")).top(px(band_bottom)).bottom_0().into_any_element());
                 }
