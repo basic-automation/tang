@@ -7,7 +7,7 @@ use crate::presence::Presence;
 use crate::spring::Unit;
 use crate::stagger::Stagger;
 use crate::tokens;
-use crate::transition::{Look, Transition};
+use crate::transition::{Look, Pattern};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Row<K> {
@@ -25,13 +25,13 @@ pub struct Row<K> {
 #[derive(Debug)]
 pub struct AnimatedList<K: Copy + PartialEq> {
     rows: Vec<Row<K>>,
-    pub enter: Transition,
+    pub enter: Pattern,
     pub stagger: Stagger,
 }
 
 impl<K: Copy + PartialEq> AnimatedList<K> {
-    pub fn new(enter: Transition, stagger: Stagger) -> Self {
-        AnimatedList { rows: Vec::with_capacity(16), enter, stagger }
+    pub fn new(enter: impl Into<Pattern>, stagger: Stagger) -> Self {
+        AnimatedList { rows: Vec::with_capacity(16), enter: enter.into(), stagger }
     }
 
     pub fn rows(&self) -> &[Row<K>] {
@@ -115,14 +115,13 @@ impl<K: Copy + PartialEq> AnimatedList<K> {
     /// Look of the row: presence (entrance or collapse) plus FLIP offset.
     pub fn look(&self, a: &Animator, key: K, distance_scale: f32) -> Option<Look> {
         let r = self.rows.iter().find(|r| r.key == key)?;
-        let mut l = if r.leaving {
-            Transition::CollapseHeight.look(r.presence.progress(a), distance_scale)
-        } else {
-            r.presence.look(a, distance_scale)
-        };
+        let mut l = r.presence.look(a, distance_scale);
         let o = a.get(r.offset);
         l.dx += o[0];
         l.dy += o[1];
         Some(l)
     }
 }
+
+/// motion-entrances name.
+pub type PresenceList<K> = AnimatedList<K>;

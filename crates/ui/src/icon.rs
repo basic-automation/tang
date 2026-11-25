@@ -54,7 +54,7 @@ pub mod motion {
     /// Alpha, scrim, colour: critically damped, never overshoots (~200 ms).
     pub const FADE_SPRING: (f32, f32, f32) = tang_motion::tokens::FADE.tuple();
     /// Exits and folder close: ≈ PAGE scaled 1.36× (< 210 ms to 2%).
-    pub const CLOSE_SPRING: (f32, f32, f32) = tang_motion::tokens::CLOSE.tuple();
+    pub const CLOSE_SPRING: (f32, f32, f32) = tang_motion::tokens::FOLDER_CLOSE.tuple();
     /// Re-rank / scroll slide spring (ζ ≈ 0.63, ~250 ms, a little overshoot).
     pub const SLIDE_SPRING: (f32, f32, f32) = tang_motion::tokens::SLIDE.tuple();
     /// Staggers are capped at this many steps.

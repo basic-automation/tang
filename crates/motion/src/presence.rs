@@ -1,68 +1,141 @@
 //! Mount-until-exit: an element stays mounted while its exit plays.
+//! Names follow docs/specs/motion-entrances.md (Phase, Pattern, interactive).
 
 use crate::animator::{Animator, SpringRef};
-use crate::spring::Unit;
-use crate::transition::{Look, Transition};
+use crate::spring::{SpringCfg, Unit};
+use crate::tokens;
+use crate::transition::{Look, Pattern};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PresenceState {
+pub enum Phase {
     Entering,
-    Present,
+    Shown,
     Exiting,
     Gone,
+}
+/// Older name of [`Phase`].
+pub type PresenceState = Phase;
+
+/// FADE stretched so a 0 → 1 step settles in `ms` (the reduce-motion tween).
+pub fn rm_spring(ms: u32) -> SpringCfg {
+    let settle = crate::sampled::cached(tokens::FADE).settle;
+    tokens::FADE.faster((ms as f32 / 1000.0) / settle)
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Presence {
     pub p: SpringRef<f32>,
     shown: bool,
-    pub transition: Transition,
+    rm: bool,
+    pub pattern: Pattern,
 }
 
 impl Presence {
     /// `initially` true = mounted at rest (no entrance).
-    pub fn new(a: &mut Animator, t: Transition, initially: bool) -> Self {
+    pub fn new(a: &mut Animator, pattern: impl Into<Pattern>, initially: bool) -> Self {
+        let pattern = pattern.into();
         let v = if initially { 1.0 } else { 0.0 };
-        Presence { p: a.spring(v, t.spring(), Unit::Progress), shown: initially, transition: t }
+        Presence { p: a.spring(v, pattern.enter_spring(), Unit::Progress), shown: initially, rm: false, pattern }
     }
 
     /// Enter (from Exiting it reverses with its velocity, no remount).
     pub fn show(&mut self, a: &mut Animator) {
-        self.shown = true;
-        a.to(self.p, 1.0, self.transition.spring());
+        self.set(a, true, self.rm);
     }
     pub fn hide(&mut self, a: &mut Animator) {
-        self.shown = false;
-        a.to(self.p, 0.0, self.transition.exit_spring());
+        self.set(a, false, self.rm);
     }
-    pub fn set(&mut self, a: &mut Animator, on: bool) {
-        if on != self.shown {
-            if on { self.show(a) } else { self.hide(a) }
+    /// Target visibility; `rm` = reduce-motion path (`MotionEnv::reduced()`):
+    /// α only, FADE curve, 120 ms in / 80 ms out. Never a cut.
+    pub fn set(&mut self, a: &mut Animator, visible: bool, rm: bool) {
+        let changed = visible != self.shown || rm != self.rm;
+        self.rm = rm;
+        self.shown = visible;
+        if !changed && a.target(self.p) == if visible { 1.0 } else { 0.0 } {
+            return;
         }
+        let cfg = match (rm, visible) {
+            (true, true) => rm_spring(tokens::RM_IN_MS),
+            (true, false) => rm_spring(tokens::RM_OUT_MS),
+            (false, true) => self.pattern.enter_spring(),
+            (false, false) => self.pattern.exit_spring(),
+        };
+        a.to(self.p, if visible { 1.0 } else { 0.0 }, cfg);
     }
     pub fn is_shown(&self) -> bool {
         self.shown
     }
 
-    pub fn state(&self, a: &Animator) -> PresenceState {
+    pub fn phase(&self, a: &Animator) -> Phase {
         let moving = a.is_moving(self.p);
         match (self.shown, moving) {
-            (true, true) => PresenceState::Entering,
-            (true, false) => PresenceState::Present,
-            (false, true) => PresenceState::Exiting,
+            (true, true) => Phase::Entering,
+            (true, false) => Phase::Shown,
+            (false, true) => Phase::Exiting,
             (false, false) => {
-                if a.get(self.p) > 0.0 { PresenceState::Exiting } else { PresenceState::Gone }
+                if a.get(self.p) > 0.0 { Phase::Exiting } else { Phase::Gone }
             }
         }
     }
+    /// Older name of [`phase`](Self::phase).
+    pub fn state(&self, a: &Animator) -> Phase {
+        self.phase(a)
+    }
     /// False only once the exit has settled at 0.
     pub fn mounted(&self, a: &Animator) -> bool {
-        self.state(a) != PresenceState::Gone
+        self.phase(a) != Phase::Gone
+    }
+    /// Shown and at rest: callers may skip styling entirely.
+    pub fn settled(&self, a: &Animator) -> bool {
+        self.phase(a) == Phase::Shown
+    }
+    /// False from the first exit frame (taps reach what is below).
+    pub fn interactive(&self, a: &Animator) -> bool {
+        self.shown && self.mounted(a)
     }
     pub fn progress(&self, a: &Animator) -> f32 {
         a.get(self.p)
     }
     pub fn look(&self, a: &Animator, distance_scale: f32) -> Look {
-        self.transition.look(a.get(self.p), distance_scale)
+        self.pattern.look(a.get(self.p), !self.shown, self.rm, distance_scale)
+    }
+}
+
+/// Value crossfade (P5 / P9): at most 2 values drawn; a third retargets the
+/// newest and drops the oldest.
+#[derive(Clone, Copy, Debug)]
+pub struct Swap<T: Copy + PartialEq> {
+    cur: (T, Presence),
+    old: Option<(T, Presence)>,
+}
+
+impl<T: Copy + PartialEq> Swap<T> {
+    pub fn new(a: &mut Animator, value: T) -> Self {
+        Swap { cur: (value, Presence::new(a, Pattern::Swap, true)), old: None }
+    }
+    /// Call each render with the current value.
+    pub fn set(&mut self, a: &mut Animator, value: T, rm: bool) {
+        if value != self.cur.0 {
+            if let Some((_, p)) = self.old.take() {
+                a.free(p.p);
+            }
+            let mut out = self.cur;
+            out.1.set(a, false, rm);
+            self.old = Some(out);
+            let mut p = Presence::new(a, Pattern::Swap, false);
+            p.set(a, true, rm);
+            self.cur = (value, p);
+        }
+        if let Some((_, p)) = self.old {
+            if !p.mounted(a) {
+                a.free(p.p);
+                self.old = None;
+            }
+        }
+    }
+    /// (value, look) for each drawn value, oldest first.
+    pub fn items<'s>(&'s self, a: &'s Animator, distance_scale: f32) -> impl Iterator<Item = (T, Look)> + 's {
+        let ds = distance_scale;
+        self.old.iter().chain(core::iter::once(&self.cur)).map(move |(v, p)| (*v, p.look(a, ds)))
     }
 }

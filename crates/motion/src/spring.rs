@@ -39,6 +39,12 @@ impl SpringCfg {
         SpringCfg { k: self.k / (t * t), c: self.c / t, m: self.m }
     }
 
+    /// motion-entrances §2.2: `k/s²`, `c/s`, same ζ, settle time × `s`
+    /// (`s` < 1 = faster: `CLOSE.faster(0.6)` ≈ 120 ms). Same maths as [`scaled`](Self::scaled).
+    pub fn faster(self, s: f32) -> Self {
+        self.scaled(s)
+    }
+
     /// Damping ratio ζ = c / (2√(km)).
     pub fn zeta(self) -> f32 {
         self.c / (2.0 * (self.k * self.m).sqrt())

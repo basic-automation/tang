@@ -427,6 +427,18 @@ Deviations from §3–§9, all deliberate:
 - `spring_since` keeps its legacy "k ≤ 0 → at the end" branch for callers not yet on `motion_k`; the app no longer passes 0.
 - The `tag=motion` burst log only sees what reports to `LauncherView.clock` (drawer, pager, folder, welcome). The other 18 `request_animation_frame` sites still request frames themselves.
 
+### 13.1a Aligned with motion-entrances (branch `motion-entrances` 214ba81)
+
+- **Tokens:** `CLOSE` = (700, 53, 1), critically damped. `GROW` = (600, 50, 1) is for heights and widths. The old CLOSE (700, 42) lives on as `FOLDER_CLOSE`, used only by the folder close and its catch bounce (motion polish 3), so that close is unchanged.
+- **`SpringCfg::faster(s)`:** k/s², c/s.
+- **`Stagger`:** `ENTER` is 24 ms with a cap of 8. `EXIT` is 12 ms with a cap of 4, used only for list removal.
+- **`Pattern`:** the P1–P10 names (`Push{dir}`, `Sheet`, `Popover{anchor: Corner}`, `Item`, `Swap`, `Toast`, `Dot`, `Ring`, `Scrim(max)`, `Image`, `Custom(Transition)`). Each pattern carries the entrance spec's in and out springs and its in and out geometry; exits travel less.
+- **`Presence`:** `Presence::new(a, pattern, initially)` · `set(a, visible, rm)` · `phase()` → `Phase::{Entering, Shown, Exiting, Gone}` · `settled()` · `interactive()` (false from the first exit frame) · `look()`. `PresenceState` remains as an alias.
+- **Reduce-motion path:** `rm = MotionEnv::reduced()`. It animates α only on the FADE curve, 120 ms in and 80 ms out (`tokens::RM_IN_MS/RM_OUT_MS`). Heights and wrapper sizes still follow `p`, so layout never jumps. At animator scale 0.5× or 2×, motion stays full and runs through `MotionEnv::time_scale()`.
+- **`PresenceList<K>`:** an alias of `AnimatedList<K>`. The default enter pattern is `Pattern::Item`.
+- **`Swap<T>`:** keeps at most 2 values; a third retargets the newest and drops the oldest.
+- **Not yet built:** `Look::size(from, to)` exists for P3/P4 wrapper sizes, but `Shown::child(idx)` closed-form stagger and the exit stagger are not wired into `AnimatedList`. The entrance spec's host-only `tang_ui::enter` (Instant-based `frame(now, visible, rm)`) maps onto these types: one `Animator` per view, with `Presence::set` called from render.
+
 ### 13.2 Public API (tang-motion)
 
 ```text
@@ -439,7 +451,9 @@ Animator               spring/tween → SpringRef<T>/TweenRef<T> · get/velocity
                        hold/release/release_with · tween_get/tween_to/tween_jump · free · tick(&FrameClock, &MotionEnv) -> moving count
 FrameClock, FrameStamp begin_frame(stamp) · begin_frame_at(mono_ns) · dt · now_ns · refresh_hz · report(n) · set_touching · end_frame() -> want frame
 MotionEnv              new(reduce, animator_scale) · time_scale() ∈ [0.25, 10] · distance_scale() · reduced()
-Presence               new(a, Transition, initially) · show/hide/set · state/mounted/progress · look(a, distance_scale) -> Look
+Presence, Phase        new(a, Pattern|Transition, initially) · show/hide · set(a, visible, rm) · phase/mounted/settled/interactive/progress · look(a, ds) -> Look
+Swap<T>                new(a, v) · set(a, v, rm) · items(a, ds) -> (T, Look)…
+Pattern                Push{dir} Sheet Popover{anchor} Item Swap Toast Dot Ring Scrim(max) Image Custom · enter_spring/exit_spring · look(p, exiting, rm, ds)
 Transition, Look       Fade · Slide(Dir, dp) · Rise(dp) · GrowFrom { anchor, to } · Scale(from) · CollapseHeight · Scrim(max) · crossfade(p)
 AnimatedList<K>        new(enter, Stagger) · sync(a, keys, initial) · advance(a, dt) · after_layout(a, key, Rect) · look(a, key, ds) · rows()
 SharedElement          new · fly(a, from, to, radius, cfg) · retarget · in_flight · rect · corner
@@ -447,7 +461,8 @@ PanValue, Rubber       down(a, t_ns) · moved(a, delta, t_ns) · up(a, t_ns, sna
 Stagger, Timeline, Keyframes   Stagger::default() = 24 ms, cap 8 · Timeline::new([(t, cue); N]).advance(dt, f) · Keyframes::sample(t)
 VelocityTracker        push(t_ns, lanes) · estimate(now_ns)   (≤ 3 samples within 50 ms; 0 if the finger stopped > 40 ms)
 FrameStats, trace      frame(gap, interval) · burst_end -> BurstReport (frames, dropped, p50/p95/p99/worst, janky_pct) · trace::section(c"tang:…") · trace::counter
-tokens                 HOLD LIFT LAUNCH SETTLE SLIDE PAGE FADE CLOSE DRAWER · FADE_MS CROSSFADE_MS · ALL
+tokens                 HOLD LIFT LAUNCH SETTLE SLIDE PAGE FADE CLOSE GROW FOLDER_CLOSE DRAWER · FADE_MS CROSSFADE_MS RM_IN_MS RM_OUT_MS · ALL
+SpringCfg::faster(s)   k/s², c/s (motion-entrances §2.2)
 ```
 
 Counters and markers compile only in debug builds or with `--features tang-motion/motion-stats`.
@@ -468,7 +483,7 @@ Order: one surface per commit, `cargo test --workspace` + `cargo ndk … check -
 2. **Stored-instant one-shots → slots.** `x_at: Option<Instant>` + `spring_since(at, now, CFG, k)` becomes `r: SpringRef<f32>` created once, `a.to(r, 1.0, tokens::X)` on the event, `a.get(r)` in render. This makes them interruptible with velocity. Where the start must stay an `Instant` (persisted, scheduled), use `tang_motion::sampled::since(cfg, elapsed, k)` (cached settle).
 3. **Reduce motion.** Pass `motion_k(anim_scale, reduce)` (never 0) everywhere a `k` is taken; then delete the `if k <= 0.0 { return end }` branches in `menu.rs`, `chip_row.rs`, `results_motion.rs`, `icon.rs`, `pager_view.rs` (`follow_dx`, `edge_wobble_dx`) and `spring_since`. Use `MotionEnv::reduced()` only to skip optional flourishes. Never call `cx.reduce_motion()` to cut.
 4. **gpui `with_animation` / `with_spring`** (pill.rs, icon.rs, menu.rs, toggle press): replace with Animator slots or `Presence` + `apply_look`; gpui cuts these under reduce motion (`animation.rs:300, 407`).
-5. **Enter/exit (motion-entrances spec).** Every mount/unmount: `Presence::new(a, Transition::…, false)`, `set(a, visible)`, render while `mounted(a)`, style with `look(a, env.distance_scale())`. Sheets: `Rise` + a second `Presence`/`Scrim` reading the same `p`. Popovers/folder: `GrowFrom { anchor, to }` (clip + child translate; never scale a subtree). Lists: `AnimatedList` (`sync` each render, `after_layout` from a canvas prepaint, `advance` after `tick`).
+5. **Enter/exit (motion-entrances spec).** Map each site in its §4 table to its `Pattern` (P1 `Push`, P2 `Sheet`, P3 `Popover`, P4 `Item` via `PresenceList`, P5/P9 `Swap`, P6 `Image`, P7 `Scrim`, P8 `Toast`/`Dot`/`Ring`; for P10, use a `Tween` on the cached palette). For each mount/unmount: `Presence::new(a, Pattern::…, false)`, then call `set(a, visible, env.reduced())` from render, render while `mounted(a)`, style with `look(a, env.distance_scale())`, and gate taps on `interactive(a)`. Sheets: `Rise` + a second `Presence`/`Scrim` reading the same `p`. Popovers/folder: `GrowFrom { anchor, to }` (clip + child translate; never scale a subtree). Lists: `AnimatedList` (`sync` each render, `after_layout` from a canvas prepaint, `advance` after `tick`).
 6. **Gestures.** Pager, drawer and sheet drags: `PanValue` over a `SpringRef<f32>` with `Rubber` at the edges; feed it motion-event times (ns), not frame times. `up(..)` hands the tracker velocity to the spring.
 7. **Shared elements.** Icon → folder slot, folder preview apps: `SharedElement::fly`, hide both ends while `in_flight`, draw the proxy leaf in the overlay.
 8. **Lint.** Add `scripts/check-motion.sh`: fail on `request_animation_frame`, `Instant::now()` used for animation, or `reduce_motion()` in `crates/{app,ui,core}` outside the driver.

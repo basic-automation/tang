@@ -18,6 +18,11 @@ impl Default for Stagger {
 }
 
 impl Stagger {
+    /// Entrances: 24 ms per item, cap 8 (only on Gone → Entering; reversals don't wait).
+    pub const ENTER: Stagger = Stagger { step_ms: 24, cap: 8 };
+    /// List removal, the only staggered exit: 12 ms, cap 4.
+    pub const EXIT: Stagger = Stagger { step_ms: 12, cap: 4 };
+
     pub const fn new(step_ms: u16, cap: u8) -> Self {
         Stagger { step_ms, cap }
     }

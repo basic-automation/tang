@@ -249,7 +249,7 @@ fn presence_lifecycle() {
         f += 1;
         a.tick_dt(f, 1.0 / 120.0, &env);
     }
-    assert_eq!(p.state(&a), PresenceState::Present);
+    assert_eq!(p.state(&a), PresenceState::Shown);
 }
 
 #[test]
@@ -461,4 +461,88 @@ fn frame_stats_counts_drops() {
     assert_eq!(r.dropped, 4);
     assert!(r.p99_ms > 16.0 && r.p50_ms < 8.4);
     assert_eq!(st.dropped(), 0);
+}
+
+#[test]
+fn entrances_tokens_and_faster() {
+    assert_eq!(tokens::CLOSE, SpringCfg::new(700.0, 53.0, 1.0));
+    assert_eq!(tokens::GROW, SpringCfg::new(600.0, 50.0, 1.0));
+    let f = tokens::CLOSE.faster(0.6);
+    assert!((f.zeta() - tokens::CLOSE.zeta()).abs() < 1e-5);
+    let (a, b) = (tokens::CLOSE.settle_time(0.001), f.settle_time(0.001));
+    assert!((b / a - 0.6).abs() < 1e-3, "{a} {b}");
+    // CLOSE and GROW never overshoot (heights, exits).
+    for cfg in [tokens::CLOSE, tokens::GROW, tokens::FADE] {
+        for i in 0..400 {
+            assert!(cfg.response(i as f32 / 1000.0).0 <= 1.0 + 1e-5, "{cfg:?}");
+        }
+    }
+}
+
+fn run_presence(pat: Pattern, rm: bool) -> (u64, u64) {
+    let env = MotionEnv::default();
+    let mut a = Animator::new();
+    let mut p = Presence::new(&mut a, pat, false);
+    p.set(&mut a, true, rm);
+    let mut f = 0u64;
+    while a.tick_dt(f + 1, 1.0 / 120.0, &env) > 0 {
+        f += 1;
+        assert!(f < 500);
+    }
+    let inn = f + 1;
+    p.set(&mut a, false, rm);
+    assert!(!p.interactive(&a), "not interactive from the first exit frame");
+    let start = f;
+    while a.tick_dt(f + 2, 1.0 / 120.0, &env) > 0 {
+        f += 1;
+        assert!(p.mounted(&a));
+    }
+    assert!(!p.mounted(&a));
+    (inn, f + 1 - start)
+}
+
+#[test]
+fn patterns_exit_shorter_and_rm_path() {
+    let pats = [
+        Pattern::Push { dir: 1 },
+        Pattern::Sheet,
+        Pattern::Popover { anchor: Corner::TopRight },
+        Pattern::Item,
+        Pattern::Swap,
+        Pattern::Toast,
+        Pattern::Dot,
+        Pattern::Ring,
+        Pattern::Scrim(0.55),
+        Pattern::Image,
+    ];
+    for pat in pats {
+        let (i, o) = run_presence(pat, false);
+        assert!(o <= i + 1, "{pat:?}: exit {o} frames vs enter {i}");
+        // Budget to full rest (1e-3): LAUNCH's bouncy tail (Toast/Dot) runs ~0.95 s,
+        // the rest stay under ~0.6 s. motion-entrances quotes looser 2 % settles.
+        let cap = if matches!(pat, Pattern::Toast | Pattern::Dot) { 1.0 } else { 0.6 };
+        assert!(i as f32 / 120.0 <= cap, "{pat:?} {i}");
+        let (ri, ro) = run_presence(pat, true);
+        // RM: α-only FADE ~120 ms in / ~80 ms out (± a few frames), never a cut.
+        assert!((10..=19).contains(&ri), "{pat:?} rm in {ri}");
+        assert!((6..=13).contains(&ro), "{pat:?} rm out {ro}");
+        let l = pat.look(0.5, false, true, 1.0);
+        assert_eq!((l.dx, l.dy, l.scale), (0.0, 0.0, 1.0), "{pat:?} rm is α only");
+    }
+}
+
+#[test]
+fn swap_keeps_two_values() {
+    let env = MotionEnv::default();
+    let mut a = Animator::new();
+    let mut s = Swap::new(&mut a, 1u32);
+    s.set(&mut a, 2, false);
+    assert_eq!(s.items(&a, 1.0).map(|(v, _)| v).collect::<Vec<_>>(), vec![1, 2]);
+    s.set(&mut a, 3, false);
+    assert_eq!(s.items(&a, 1.0).map(|(v, _)| v).collect::<Vec<_>>(), vec![2, 3]);
+    for f in 1..200 {
+        a.tick_dt(f, 1.0 / 120.0, &env);
+        s.set(&mut a, 3, false);
+    }
+    assert_eq!(s.items(&a, 1.0).map(|(v, _)| v).collect::<Vec<_>>(), vec![3]);
 }
