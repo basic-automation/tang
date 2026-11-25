@@ -363,6 +363,8 @@ struct Drag {
     pos: gpui::Point<gpui::Pixels>,
     /// Past the touch slop: menu closed, icon follows the finger.
     lifted: bool,
+    /// C32: when it lifted (the ghost left in the cell dims from here).
+    lifted_at: Option<Instant>,
 }
 
 /// A finger tracking the drawer sheet (open from home, or close from the top).
@@ -587,6 +589,8 @@ struct LauncherView {
     chip_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, usize)>>>,
     /// Notification dots: (user serial, package) → summary.
     notifs: HashMap<(u64, String), launcher_android_bridge::events::AppNotifs>,
+    /// C16 (P8 dot): when each package's notification dot appeared.
+    notif_at: HashMap<(u64, String), Instant>,
     /// Keyboard input goes to the wordmark text.
     editing_wordmark: bool,
     /// Crash-loop guard tripped: plain app list only.
@@ -636,6 +640,8 @@ struct LauncherView {
     apps: Vec<LApp>,
     by_id: HashMap<AppId, usize>,
     icons: HashMap<AppId, (IconStamp, Arc<RenderImage>)>,
+    /// C14 (P6): when each real icon arrived, so it fades in over its letter face.
+    icon_arrived: HashMap<AppId, Instant>,
     icon_px: u32,
     worker: IconHandle,
 
@@ -856,6 +862,7 @@ impl LauncherView {
             hint_w: Default::default(),
             chip_bounds: Default::default(),
             notifs: HashMap::new(),
+            notif_at: HashMap::new(),
             editing_wordmark: false,
             safe_mode,
             settings_open: false,
@@ -891,6 +898,7 @@ impl LauncherView {
             apps: vec![],
             by_id: HashMap::new(),
             icons: HashMap::new(),
+            icon_arrived: HashMap::new(),
             icon_px: 0,
             worker,
             query: String::new(),
@@ -1020,6 +1028,11 @@ impl LauncherView {
                                     st.icons.insert(id, (stamp, img));
                                 }
                                 None => {
+                                    // C14: a first arrival fades in over the letter face;
+                                    // a refresh of an icon already drawn swaps in place.
+                                    if !v.icons.contains_key(&id) {
+                                        v.icon_arrived.insert(id.clone(), Instant::now());
+                                    }
                                     v.icons.insert(id, (stamp, img));
                                 }
                             }
@@ -1179,6 +1192,12 @@ impl LauncherView {
             BridgeEvent::NotificationsChanged => {
                 let list = launcher_android_bridge::events::NOTIFICATIONS.lock().unwrap().clone();
                 self.notifs = list.into_iter().map(|n| ((n.serial, n.package.clone()), n)).collect();
+                // C16: a new dot pops in (LAUNCH); keep only live keys.
+                let now = Instant::now();
+                self.notif_at.retain(|k, _| self.notifs.contains_key(k));
+                for k in self.notifs.keys() {
+                    self.notif_at.entry(k.clone()).or_insert(now);
+                }
             }
             BridgeEvent::PinRequested => {
                 if let Some(r) = launcher_android_bridge::events::PIN_REQUEST.lock().unwrap().take() {
@@ -1665,11 +1684,8 @@ impl LauncherView {
         let fx = self.tile_fx(&from);
         let box_icon = icon;
         let icon = icon * fx.face_scale;
-        let face = match self.icons.get(id) {
-            // Real icons arrive already masked to the system shape (LauncherBridge.iconInto).
-            Some((_, image)) => img(image.clone()).size(px(icon)).into_any_element(),
-            None => tang_ui::letter_face(t, icon, &app.label).into_any_element(),
-        };
+        // Real icons arrive already masked to the system shape (LauncherBridge.iconInto).
+        let face = self.icon_face(id, icon, &app.label);
         // Icon as a sticker with motion: press / lift / launch / settle / refuse / appear.
         let moments = self.icon_moments.get(id).copied().unwrap_or_default();
         let lifted = self.menu.as_ref().is_some_and(|m| &m.id == id && m.closing.is_none())
@@ -1712,8 +1728,12 @@ impl LauncherView {
         let img_el = div().relative().children(burst).child(div().pl(px(pad)).pt(px(pad)).w(px(box_icon + tang_ui::icon::motion::SHADOW)).h(px(box_icon + tang_ui::icon::motion::SHADOW)).child(img_el))
             .child(canvas(|_, _, _| {}, move |b, _, _, _| icon_painted.0.borrow_mut().push((b, icon_painted.1.clone()))).absolute().inset_0())
             .when(dotted, |d| {
+            // C16 (P8 dot): scale 0 → 1 on LAUNCH from its arrival, centred on its spot.
+            let s = self.dot_scale(id);
             let dot = (icon * 0.25).clamp(8.0, 12.0);
-            d.child(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+            let ds = dot * s;
+            let o = -1.0 + (dot - ds) / 2.0;
+            d.child(div().absolute().top(px(o)).right(px(o)).size(px(ds)).rounded(px(ds)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
         }).when(uncovered, |d| {
             d.child(div().absolute().bottom(px(-4.0)).left(px(-4.0)).size(px(12.0)).rounded(px(6.0)).bg(c(t.highlight())).border_2().border_color(c(t.surface())))
         }).into_any_element();
@@ -1762,7 +1782,7 @@ impl LauncherView {
                             cx.notify();
                             return true;
                         }
-                        v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false });
+                        v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false, lifted_at: None });
                         v.open_menu(id.clone(), bounds.center().y.into(), cx);
                         if let Some(m) = &mut v.menu {
                             // Point at this tile, not the left edge of a result row.
@@ -1816,6 +1836,67 @@ impl LauncherView {
             .into_any_element()
     }
 
+    /// C14 (P6): the icon face; a real icon that just arrived fades in
+    /// (FADE x0.5, 120 ms under reduce) over its letter face, which is
+    /// released once the image is opaque. Never an empty slot.
+    fn icon_face(&self, id: &AppId, size: f32, label: &str) -> AnyElement {
+        let t = self.themes.active();
+        let Some((_, image)) = self.icons.get(id) else {
+            return tang_ui::letter_face(t, size, label).into_any_element();
+        };
+        let image = img(image.clone()).size(px(size));
+        let Some(&at) = self.icon_arrived.get(id) else { return image.into_any_element() };
+        let el = at.elapsed().as_secs_f32();
+        let a = if tang_ui::pill::reduce_motion() {
+            (el / (tang_motion::tokens::RM_IN_MS as f32 / 1000.0)).min(1.0)
+        } else {
+            static S: tang_motion::sampled::Sampled = tang_motion::sampled::Sampled::new(tang_motion::SpringCfg::new(3200.0, 114.0, 1.0));
+            S.get().since(el, self.motion_k_raw()).0
+        };
+        if a >= 1.0 {
+            return image.into_any_element();
+        }
+        self.icons_moving.set(true);
+        div()
+            .relative()
+            .size(px(size))
+            .child(tang_ui::letter_face(t, size, label))
+            .child(div().absolute().top_0().left_0().opacity(a.clamp(0.0, 1.0)).child(image))
+            .into_any_element()
+    }
+
+    fn dot_scale(&self, id: &AppId) -> f32 {
+        // Fast path (no lookup, no allocation) once every dot has landed.
+        let newest = self.notif_at.values().max();
+        if newest.map_or(true, |t| t.elapsed() > Duration::from_secs(2)) {
+            return 1.0;
+        }
+        let Some(&i) = self.by_id.get(id) else { return 1.0 };
+        let r = &self.raw[i];
+        let Some(at) = self.notif_at.get(&(r.serial, r.pkg.clone())) else { return 1.0 };
+        let (e, moving) = if tang_ui::pill::reduce_motion() {
+            let x = at.elapsed().as_secs_f32() / (tang_motion::tokens::RM_IN_MS as f32 / 1000.0);
+            (x.min(1.0), x < 1.0)
+        } else {
+            static S: tang_motion::sampled::Sampled = tang_motion::sampled::Sampled::new(tang_motion::tokens::LAUNCH);
+            S.get().since(at.elapsed().as_secs_f32(), self.motion_k_raw())
+        };
+        if moving {
+            self.icons_moving.set(true);
+        }
+        e.max(0.0)
+    }
+
+    fn ghost_alpha(&self) -> f32 {
+        let Some(at) = self.drag.as_ref().and_then(|d| d.lifted_at) else { return 0.35 };
+        static S: tang_motion::sampled::Sampled = tang_motion::sampled::Sampled::new(tang_motion::SpringCfg::new(3200.0, 114.0, 1.0));
+        let (e, moving) = S.get().since(at.elapsed().as_secs_f32(), self.motion_k_raw());
+        if moving {
+            self.icons_moving.set(true);
+        }
+        1.0 - 0.65 * e.clamp(0.0, 1.0)
+    }
+
     fn ghost_tile(&self, key: (&'static str, usize), id: &AppId, from: lay::Source, icon: f32, cell_w: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active();
         let name = id.package().rsplit('.').next().unwrap_or("?").to_string();
@@ -1836,7 +1917,7 @@ impl LauncherView {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
-                        v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false });
+                        v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false, lifted_at: None });
                         cx.notify();
                         true
                     });
@@ -1858,7 +1939,8 @@ impl LauncherView {
             .flex_col()
             .items_center()
             .justify_center()
-            .opacity(0.35)
+            // C32 (P10): the ghost dims 1 → 0.35 over FADE x0.5 from the lift.
+            .opacity(self.ghost_alpha())
             .child(tang_ui::letter_tile(t, icon, &name))
             .into_any_element()
     }
@@ -1925,7 +2007,7 @@ impl LauncherView {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
-                        v.drag = Some(Drag { item: Item::Folder(fid.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false });
+                        v.drag = Some(Drag { item: Item::Folder(fid.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false, lifted_at: None });
                         v.folder_menu = Some((fid.clone(), e.position));
                         cx.notify();
                         true
@@ -2356,7 +2438,7 @@ impl LauncherView {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
-                        v.drag = Some(Drag { item: item.clone(), from: from.clone(), start: e.position, pos: e.position, lifted: false });
+                        v.drag = Some(Drag { item: item.clone(), from: from.clone(), start: e.position, pos: e.position, lifted: false, lifted_at: None });
                         cx.notify();
                         true
                     });
@@ -2804,11 +2886,19 @@ impl LauncherView {
         )
         .absolute()
         .inset_0();
+        // C22 (P8 ring): the selection border fades with the widget menu's presence.
+        let wm_ring = if self.editing_wordmark {
+            1.0
+        } else if self.widget_target.is_none() && self.fx.widget_menu.mounted() {
+            self.fx.widget_menu.progress(&self.fx.a).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         div()
             .relative()
             .h(px(h))
             .flex_none()
-            .when((self.widget_menu.is_some() && self.widget_target.is_none()) || self.editing_wordmark, |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent())))
+            .when(wm_ring > 0.0, |d| d.rounded(px(20.0)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), wm_ring)))
             .child({
                 // C20: a new wordmark text rolls in (P5, sequenced: never two texts at once).
                 let (label, l) = self.fx.wordmark.sequenced(&self.fx.a, self.fx.ds());
@@ -4189,6 +4279,7 @@ impl LauncherView {
             }
             // Past the slop: the popup closes and the icon lifts.
             d.lifted = true;
+            d.lifted_at = Some(Instant::now());
             let (lift_item, lift_from) = (d.item.clone(), d.from.clone());
             let ws = self.current_ws();
             self.drag_from_page = if matches!(lift_from, lay::Source::Home(_)) { self.layout.grid_index(ws) } else { None };
@@ -6277,6 +6368,11 @@ impl LauncherView {
 
     /// Motion scale for every spring and one-shot (motion-polish item 0):
     /// Android's animator duration scale, 0 under reduce motion.
+    /// [`motion_k`](Self::motion_k) without a context.
+    fn motion_k_raw(&self) -> f32 {
+        motion_k(self.anim_scale, tang_ui::pill::reduce_motion())
+    }
+
     fn motion_k(&self, _cx: &App) -> f32 {
         motion_k(self.anim_scale, tang_ui::pill::reduce_motion())
     }
@@ -6783,10 +6879,7 @@ impl LauncherView {
         let ri = tang_ui::results::icon_size();
         // An App icon sticker, as home tiles (N): pressed while a finger is
         // down, lifted while its menu is open, launch / best-hit settle moments.
-        let face = match self.icons.get(&app.id) {
-            Some((_, image)) => img(image.clone()).size(px(ri)).into_any_element(),
-            None => tang_ui::letter_face(t, ri, &app.label).into_any_element(),
-        };
+        let face = self.icon_face(&app.id, ri, &app.label);
         // Painted position (pressed while the finger is down): the launch source (I).
         let painted = (self.row_icons.clone(), app.id.clone());
         let face = div().relative().size(px(ri)).child(face)
@@ -6842,7 +6935,7 @@ impl LauncherView {
                         }
                         v.press = None;
                         if v.drag.is_none() {
-                            v.drag = Some(Drag { item: Item::App(id.clone()), from: lay::Source::External, start: e.position, pos: e.position, lifted: false });
+                            v.drag = Some(Drag { item: Item::App(id.clone()), from: lay::Source::External, start: e.position, pos: e.position, lifted: false, lifted_at: None });
                         }
                         v.open_menu(id.clone(), bounds.center().y.into(), cx);
                         cx.notify();
@@ -7232,7 +7325,7 @@ impl LauncherView {
                                 if let Some(m) = v.menu.as_mut() {
                                     m.held = Some((row_n, Instant::now()));
                                 }
-                                v.drag = Some(Drag { item: Item::Shortcut(sc.clone()), from: lay::Source::External, start: e.position, pos: e.position, lifted: false });
+                                v.drag = Some(Drag { item: Item::Shortcut(sc.clone()), from: lay::Source::External, start: e.position, pos: e.position, lifted: false, lifted_at: None });
                                 cx.notify();
                             });
                             window.prevent_default();
