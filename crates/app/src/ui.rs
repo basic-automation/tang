@@ -1492,23 +1492,13 @@ impl LauncherView {
             self.worker.request(keys, false);
             // Everything on home and in the dock is visible without typing.
             let pinned: Vec<IconKey> = self
-                .pinned()
+                .layout
+                .home_icon_apps(self.layout.default_workspace())
+                .iter()
                 .filter_map(|id| self.by_id.get(id).map(|&i| IconKey::new(&self.raw[i], self.icon_px)))
                 .collect();
             self.worker.request(pinned, true);
         }
-    }
-
-    fn pinned(&self) -> impl Iterator<Item = &AppId> {
-        let ws = self.layout.workspaces.get(self.layout.default_workspace());
-        ws.into_iter()
-            .flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter()).map(|c| &c.item))
-            .chain(self.layout.dock.slots.iter())
-            .filter_map(|i| match i {
-                Item::App(id) => Some(id),
-                Item::Shortcut(sc) => Some(&sc.app),
-                Item::Folder(_) => None,
-            })
     }
 
     fn save_layout(&mut self, cx: &mut Context<Self>) {

@@ -647,6 +647,31 @@ impl Layout {
         set
     }
 
+    /// Apps whose icons show without typing on workspace `ws`: its grid
+    /// pages, the dock, shortcut owners and folder members (previews and the
+    /// open sheet). Order follows the layout, duplicates dropped.
+    pub fn home_icon_apps(&self, ws: usize) -> Vec<AppId> {
+        let mut out: Vec<AppId> = Vec::new();
+        let push = |a: &AppId, out: &mut Vec<AppId>| {
+            if !out.contains(a) {
+                out.push(a.clone());
+            }
+        };
+        let items = self.workspaces.get(ws).into_iter().flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter()).map(|c| &c.item)).chain(self.dock.slots.iter());
+        for it in items {
+            match it {
+                Item::App(a) => push(a, &mut out),
+                Item::Shortcut(sc) => push(&sc.app, &mut out),
+                Item::Folder(f) => {
+                    for a in self.folder(f).map(|f| f.apps.as_slice()).unwrap_or(&[]) {
+                        push(a, &mut out);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Replace every reference to folder `id` (cells on all pages, dock).
     fn replace_folder_item(&mut self, id: &str, with: Option<Item>) {
         let f = Item::Folder(id.into());
@@ -1524,6 +1549,19 @@ mod tests {
         l.cells_mut(0).push(Cell { row: 1, col: 1, item: Item::Folder(k.clone()) });
         assert!(!l.ungroup(0, &k, 2, 2));
         assert!(l.folder(&k).is_some());
+    }
+
+    #[test]
+    fn home_icon_apps_include_folder_members() {
+        let mut l = Layout::migrate(&Config::default());
+        let (a, t, o): (AppId, AppId, AppId) = ("a/A".into(), "com.microsoft.teams/T".into(), "o/O".into());
+        let f = l.make_folder("Work", vec![t.clone(), o.clone()]);
+        l.cells_mut(0).push(Cell { row: 0, col: 0, item: Item::App(a.clone()) });
+        l.cells_mut(0).push(Cell { row: 0, col: 1, item: Item::Folder(f.clone()) });
+        l.dock.slots.push(Item::Folder(f));
+        let got = l.home_icon_apps(l.default_workspace());
+        assert!(got.contains(&a) && got.contains(&t) && got.contains(&o));
+        assert_eq!(got.iter().filter(|x| **x == t).count(), 1);
     }
 
     #[test]
