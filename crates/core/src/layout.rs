@@ -391,13 +391,15 @@ pub struct HomePrefs {
     /// App names under home-grid icons (and home folders/shortcuts). Off by
     /// default; the drawer and folder interiors always label, the dock never.
     pub labels: bool,
+    /// App names in the drawer and inside open folders. On by default (Pixel).
+    pub drawer_labels: bool,
 }
 
 pub const WORDMARK_ROWS: std::ops::RangeInclusive<u8> = 1..=3;
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true, glance: true, feed: true, labels: false }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true, glance: true, feed: true, labels: false, drawer_labels: true }
     }
 }
 
@@ -1110,6 +1112,7 @@ mod tests {
         // A file written before the setting existed loads with labels hidden.
         let old: Layout = toml::from_str("schema = 2\n[home]\nhaptics = false\n").unwrap();
         assert!(!old.home.labels);
+        assert!(old.home.drawer_labels);
         assert!(!old.home.haptics);
         let mut l = old.clone();
         l.home.labels = true;
