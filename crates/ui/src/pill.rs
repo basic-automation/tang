@@ -369,12 +369,17 @@ pub fn pill_label(
                     .bg(c(ink))
             }))
         };
-        bar
-            .with_animation(
-                ("pill-caret", key_seq),
-                Animation::new(Duration::from_millis(CARET_BLINK_MS)).repeat(),
-                |d, p| d.opacity(caret_blink(p)),
-            )
+        // Under reduce motion the caret is a solid, static bar in every state
+        // (empty placeholder included), whatever gpui's own flag says.
+        if !caret_blinks(reduced) {
+            return bar.into_any_element();
+        }
+        bar.with_animation(
+            ("pill-caret", key_seq),
+            Animation::new(Duration::from_millis(CARET_BLINK_MS)).repeat(),
+            |d, p| d.opacity(caret_blink(p)),
+        )
+        .into_any_element()
     };
     if query.is_empty() {
         return div()
@@ -437,6 +442,16 @@ fn caret_slice_offset(dx: f32, t: f32, dur: f32, ease: &dyn Fn(f32) -> f32, redu
 /// or not a number) turns every animation into its end state.
 pub fn reduce_motion_for(anim_scale: f32) -> bool {
     !(anim_scale > 0.0)
+}
+
+/// Whether the caret blinks: never under reduce motion (pill's own flag or gpui's).
+pub fn caret_blinks(reduced: bool) -> bool {
+    !reduced
+}
+
+/// Caret opacity at blink phase `p`: solid at all times under reduce motion.
+pub fn caret_opacity(p: f32, reduced: bool) -> f32 {
+    if caret_blinks(reduced) { caret_blink(p) } else { 1.0 }
 }
 
 /// Caret opacity over one blink cycle: solid for the first half (so it is
@@ -689,6 +704,16 @@ pub fn animated_search_pill(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caret_static_when_motion_reduced() {
+        assert!(!caret_blinks(true));
+        assert!(caret_blinks(false));
+        for p in [0.0, 0.5, 0.75, 0.99] {
+            assert_eq!(caret_opacity(p, true), 1.0, "p={p}");
+        }
+        assert!(caret_opacity(0.75, false) < 0.01);
+    }
 
     #[test]
     fn head_shake_starts_and_ends_at_rest_and_peaks_early() {

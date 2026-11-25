@@ -7564,6 +7564,14 @@ impl Render for LauncherView {
         if self.query != self.shown_query {
             self.last_edit = Some((Instant::now(), std::mem::replace(&mut self.shown_query, self.query.clone())));
         }
+        // Re-read the animator scale each time the pill gains focus: scales
+        // changed while Tang stays in the foreground otherwise go unseen until
+        // the next resume, and the caret would keep blinking under reduce motion.
+        if self.keyboard && !self.pill.focused {
+            self.anim_scale = actions::animator_scale();
+            popup::ANIM_SCALE.store(self.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            sync_reduce_motion(self.anim_scale, cx);
+        }
         self.pill.focused = self.keyboard;
 
         // Results live strictly in [top inset, search box): min_h_0 lets the
