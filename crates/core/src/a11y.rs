@@ -173,18 +173,27 @@ pub fn feed_more(title: &str) -> String {
     format!("More options for {title}")
 }
 
-/// Home long-press menu: pane title and rows (plain; the visible rows
-/// carry Tang voice).
+/// Home long-press menu: pane title and rows. Each row's visible text IS its
+/// spoken label (the UI renders these constants), so TalkBack says what is shown.
 pub const HOME_MENU: &str = "Home options";
 pub const HM_THEMES: &str = "Themes";
 pub const HM_WORKSPACES: &str = "Edit workspaces";
 pub const HM_PAGES: &str = "Edit pages";
-pub const HM_FEED: &str = "Add Feed page";
-pub const HM_WIDGETS: &str = "Widgets";
-pub const HM_WALLPAPER: &str = "Wallpaper and theme";
+pub const HM_FEED: &str = "Add: Feed page";
+pub const HM_WIDGETS: &str = "Widget Gang";
+pub const HM_WALLPAPER: &str = "Wallpaper & theme";
 pub const HM_ICONS: &str = "Icons";
 pub const HM_SHAPE: &str = "Icon shape";
-pub const HM_SETTINGS: &str = "Home settings";
+pub const HM_SETTINGS: &str = "Home Shebang";
+
+/// Search pill hints, shown with a trailing "…" (`pill_hint`) and spoken bare.
+pub const PILL_SEARCH: &str = "Find a thang";
+pub const PILL_FILTER: &str = "Filter apps";
+
+/// The pill's visible placeholder: the spoken hint plus "…".
+pub fn pill_hint(drawer: bool) -> &'static str {
+    if drawer { "Filter apps…" } else { "Find a thang…" }
+}
 
 /// Folder long-press menu.
 pub fn folder_menu(name: &str) -> String {
@@ -286,9 +295,9 @@ pub fn pill(query: &str, drawer: bool, loading: bool, error: bool) -> String {
     } else if !query.is_empty() {
         query.into()
     } else if drawer {
-        "Filter apps".into()
+        PILL_FILTER.into()
     } else {
-        "Search apps".into()
+        PILL_SEARCH.into()
     }
 }
 
@@ -342,6 +351,17 @@ mod tests {
         assert_eq!(lines[0], format!("{}\t0\t0\t10\t10\t0\t1\tTab here now", id("c")));
         assert_eq!(lines[1], format!("{}\t0\t0\t8\t8\t2\t0\tMaps on top", id("a")));
         assert_eq!(encode(&[Node::new("x", [0.0, 0.0, 1.0, 1.0], Role::View, "  ", 0)], 1.0), "");
+    }
+
+    #[test]
+    fn visible_text_labels_match_what_is_shown() {
+        assert_eq!(pill("", false, false, false), "Find a thang");
+        for d in [false, true] {
+            assert_eq!(pill_hint(d).trim_end_matches('…'), pill("", d, false, false));
+        }
+        assert_eq!(HM_WIDGETS, "Widget Gang");
+        assert_eq!(HM_SETTINGS, "Home Shebang");
+        assert_eq!(HM_FEED, "Add: Feed page");
     }
 
     #[test]

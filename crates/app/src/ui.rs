@@ -3140,7 +3140,7 @@ impl LauncherView {
                                     cx.notify();
                                 })),
                         )
-                        .child(div().ty(Type::H2).text_color(c(t.text())).child("Widget Gang")),
+                        .child(div().ty(Type::H2).text_color(c(t.text())).child(launcher_core::a11y::HM_WIDGETS)),
                 )
                 .child(body)
                 .into_any_element(),
@@ -4297,8 +4297,9 @@ impl LauncherView {
         let x = (f32::from(m.at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
         let y = (f32::from(m.at.y) - 128.0).max(40.0);
         use launcher_core::a11y::{self as ax, flag as axf, Role as AxRole};
-        let item = |id: &'static str, g: popup::Glyph, label: &'static str, spoken: &'static str| {
-            popup::row(t, id, popup::Row::new(g, label)).relative().children(self.a11y.mark(id, AxRole::Button, spoken, axf::CLICKABLE))
+        // The row's spoken label is its visible text (one constant for both).
+        let item = |id: &'static str, g: popup::Glyph, label: &'static str| {
+            popup::row(t, id, popup::Row::new(g, label)).relative().children(self.a11y.mark(id, AxRole::Button, label, axf::CLICKABLE))
         };
         // Phase 6: 'Add: …' rows (accent + glyph) only for removed widgets.
         let _add = |id: &'static str, label: &'static str| {
@@ -4367,50 +4368,50 @@ impl LauncherView {
                     d.child(div().px_4().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child("WORKSPACES"))
                         .child(div().px_3().flex().flex_wrap().gap_x_2().children(chips))
                 })
-                .child(item("hm-themes", popup::Glyph::Sun, "Themes", ax::HM_THEMES).on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-themes", popup::Glyph::Sun, ax::HM_THEMES).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.edit.picker = Some(None);
                     cx.notify();
                 })))
-                .child(item("hm-workspaces", popup::Glyph::Pin, "Edit workspaces", ax::HM_WORKSPACES).on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-workspaces", popup::Glyph::Pin, ax::HM_WORKSPACES).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.edit.screen = Some(edit_view::Edit::Workspaces);
                     cx.notify();
                 })))
-                .child(item("hm-pages", popup::Glyph::Calendar, "Edit pages", ax::HM_PAGES).on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-pages", popup::Glyph::Calendar, ax::HM_PAGES).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.edit.screen = Some(edit_view::Edit::Pages);
                     cx.notify();
                 })))
                 .when(!self.layout.home.feed, |d| {
-                    d.child(item("hm-feed", popup::Glyph::Bell, "Add: Feed page", ax::HM_FEED).on_click(cx.listener(|v, _, _w, cx| {
+                    d.child(item("hm-feed", popup::Glyph::Bell, ax::HM_FEED).on_click(cx.listener(|v, _, _w, cx| {
                         v.home_menu = None;
                         v.feed_set_enabled(true);
                         v.save_layout(cx);
                         cx.notify();
                     })))
                 })
-                .child(item("hm-widgets", popup::Glyph::Widgets, "Widget Gang", ax::HM_WIDGETS).on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-widgets", popup::Glyph::Widgets, ax::HM_WIDGETS).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.open_widget_picker(None, cx);
                     cx.notify();
                 })))
-                .child(item("hm-wallpaper", popup::Glyph::Camera, "Wallpaper & theme", ax::HM_WALLPAPER).on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-wallpaper", popup::Glyph::Camera, ax::HM_WALLPAPER).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     actions::open_wallpaper();
                     cx.notify();
                 })))
-                .child(item("hm-icons", popup::Glyph::Person, "Icons", ax::HM_ICONS).on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-icons", popup::Glyph::Person, ax::HM_ICONS).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.open_icon_picker(cx);
                     cx.notify();
                 })))
-                .child(item("hm-shape", popup::Glyph::Shield, "Icon shape", ax::HM_SHAPE).on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-shape", popup::Glyph::Shield, ax::HM_SHAPE).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.shape_picker = true;
                     cx.notify();
                 })))
-                .child(item("hm-settings", popup::Glyph::Bolt, "Home Shebang", ax::HM_SETTINGS).on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-settings", popup::Glyph::Bolt, ax::HM_SETTINGS).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.settings_open = true;
                     v.settings_scroll.set_offset(gpui::Point::default());
@@ -4621,7 +4622,7 @@ impl LauncherView {
                                 cx.notify();
                             })),
                     )
-                    .child(div().ty(Type::H2).text_color(c(t.text())).child("Home Shebang")),
+                    .child(div().ty(Type::H2).text_color(c(t.text())).child(launcher_core::a11y::HM_SETTINGS)),
             )
             .child(list)
             .into_any_element()
@@ -7850,7 +7851,7 @@ impl Render for LauncherView {
             &t,
             &self.query,
             &self.typed_at,
-            if filtering { "Filter apps…" } else { "Find a thang…" },
+            launcher_core::a11y::pill_hint(filtering),
             self.pill.focused && pill_state.accepts_input(),
             self.pill.key_seq,
             self.last_edit.as_ref().map(|(at, q)| (*at, q.as_str())),
