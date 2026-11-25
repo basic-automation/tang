@@ -741,6 +741,7 @@ impl LauncherView {
 
     /// The feed as pager page content. `top` / `bottom` are the insets to keep clear.
     pub(super) fn feed_page(&mut self, top: f32, bottom: f32, window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
+        let _trace = actions::trace("tang feed_page");
         if !self.feed.hosted {
             self.feed_page_enter(cx);
         }

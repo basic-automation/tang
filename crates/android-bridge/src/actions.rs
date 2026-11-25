@@ -675,3 +675,12 @@ pub fn is_secondary_user() -> bool {
     })
     .unwrap_or(false)
 }
+
+/// A systrace / Perfetto section (`atrace_apps: dev.physics515.launcher`); ends when dropped.
+/// Near-free when tracing is off.
+#[cfg(target_os = "android")]
+pub fn trace(name: &str) -> Option<ndk::trace::Section> {
+    if ndk::trace::is_trace_enabled() { ndk::trace::Section::new(name).ok() } else { None }
+}
+#[cfg(not(target_os = "android"))]
+pub fn trace(_name: &str) -> Option<()> { None }
