@@ -314,7 +314,7 @@ pub fn pill_label(
     let ink = t.bg();
     let (dur, ease) = sampled_easing(spring(PRESS_SPRING), 0.001);
     let now = Instant::now();
-    let still = cx.reduce_motion();
+    let reduced = cx.reduce_motion() || reduce_motion();
     let mut moving = false;
 
     // Noodle caret: CARET_SLICES stacked 2 dp slices. After an edit each slice
@@ -325,7 +325,7 @@ pub fn pill_label(
     // padding at EMPTY_CARET_X; otherwise just after the text (1 dp gap).
     let mut caret_x = |q: &str| if q.is_empty() { EMPTY_CARET_X } else { text_width(q, window) + 1.0 };
     let dx = match last_edit {
-        Some((_, before)) if !still && before != query => caret_x(before) - caret_x(query),
+        Some((_, before)) if !reduced && before != query => caret_x(before) - caret_x(query),
         _ => 0.0,
     };
     let age = last_edit.map(|(at, _)| now.saturating_duration_since(at).as_secs_f32()).unwrap_or(f32::MAX);
@@ -333,8 +333,9 @@ pub fn pill_label(
     let slices: Vec<f32> = (0..CARET_SLICES)
         .map(|b| {
             let delay = lag * b as f32 / (CARET_SLICES - 1) as f32; // b = 0 is the bottom slice
-            let k = ((age - delay) / dur.as_secs_f32()).max(0.0);
-            if dx == 0.0 || k >= 1.0 { 0.0 } else { moving = true; dx * (1.0 - ease(k)) }
+            let off = caret_slice_offset(dx, age - delay, dur.as_secs_f32(), &ease, reduced);
+            if off != 0.0 { moving = true; }
+            off
         })
         .collect();
     // At rest the caret is one solid bar: 2 dp slices land on fractional
@@ -387,7 +388,7 @@ pub fn pill_label(
         .enumerate()
         .map(|(i, ch)| {
             let v = match typed_at.get(i) {
-                Some(at) if !still => {
+                Some(at) if !reduced => {
                     let k = now.saturating_duration_since(*at).as_secs_f32() / dur.as_secs_f32();
                     if k < 1.0 { moving = true; ease(k) } else { 1.0 }
                 }
@@ -410,6 +411,26 @@ fn text_width(text: &str, window: &mut Window) -> f32 {
         return 0.0;
     }
     crate::measure(window, text, crate::Type::H4)
+}
+
+static REDUCE_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Process-wide reduce motion (animator scale 0), set by the host alongside
+/// `cx.set_reduce_motion`; the pill honours either, so the caret never noodles
+/// when animations are off even if the GPUI flag is not seen by this render.
+pub fn set_reduce_motion(on: bool) {
+    REDUCE_MOTION.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn reduce_motion() -> bool {
+    REDUCE_MOTION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Horizontal offset of one noodle slice `t` seconds into its move: springs
+/// from `dx` to 0; always 0 (the end state, a straight bar) when motion is reduced.
+fn caret_slice_offset(dx: f32, t: f32, dur: f32, ease: &dyn Fn(f32) -> f32, reduced: bool) -> f32 {
+    let k = (t / dur).max(0.0);
+    if reduced || dx == 0.0 || k >= 1.0 { 0.0 } else { dx * (1.0 - ease(k)) }
 }
 
 /// Whether motion is reduced for an animator duration scale: 0 (or less,
@@ -722,6 +743,18 @@ mod tests {
         assert!(reduce_motion_for(f32::NAN));
         assert!(!reduce_motion_for(0.5));
         assert!(!reduce_motion_for(1.0));
+    }
+
+    #[test]
+    fn caret_is_straight_bar_when_motion_reduced() {
+        let ease = |k: f32| k;
+        assert!(caret_slice_offset(-20.0, 0.0, 0.3, &ease, false) != 0.0);
+        for t in [0.0, 0.05, 0.1, 0.29] {
+            assert_eq!(caret_slice_offset(-20.0, t, 0.3, &ease, true), 0.0);
+        }
+        set_reduce_motion(true);
+        assert!(reduce_motion());
+        set_reduce_motion(false);
     }
 
     #[test]
