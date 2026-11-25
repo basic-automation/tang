@@ -392,6 +392,10 @@ struct LauncherView {
     weather_details: bool,
     /// (style, accent, surface) last sent to the icon renderer.
     icon_style_applied: Option<(String, u32, u32, u32)>,
+    /// A default-theme switch waiting for its icons (one-frame switch):
+    /// the new style's icons fill here while the old set stays on screen,
+    /// then colours, wallpaper and icons commit together.
+    theme_stage: Option<ThemeStage>,
     /// Components the active icon pack covers (empty unless a pack is on).
     pack_covers: std::collections::HashSet<(String, String)>,
     icon_picker: Option<IconPicker>,
@@ -654,6 +658,7 @@ impl LauncherView {
             weather_sheet: None,
             weather_details: false,
             icon_style_applied: None,
+            theme_stage: None,
             pack_covers: Default::default(),
             icon_picker: None,
             sheet_swipe: None,
@@ -830,9 +835,18 @@ impl LauncherView {
                             continue;
                         }
                         if let Some(img) = to_render_image(icon) {
-                            v.icons.insert(id, (stamp, img));
+                            match v.theme_stage.as_mut() {
+                                Some(st) => {
+                                    st.wait.remove(&id);
+                                    st.icons.insert(id, (stamp, img));
+                                }
+                                None => {
+                                    v.icons.insert(id, (stamp, img));
+                                }
+                            }
                         }
                     }
+                    v.commit_theme_stage(false);
                     cx.notify();
                 });
                 if ok.is_err() {
@@ -2642,6 +2656,9 @@ impl LauncherView {
     /// Send the icon style (and, for tinted, the theme's colours) to the
     /// renderer when it changes; icons redraw (the cache key includes it).
     fn sync_icon_style(&mut self) {
+        if self.theme_stage.is_some() {
+            return;
+        }
         let t = self.themes.active();
         let style = self.icon_style_str();
         // Colours matter for tinted and for packs (tile + tinted fallback);
@@ -6898,6 +6915,9 @@ impl Render for LauncherView {
             self.icon_px = (ICON_MAX * scale).round() as u32;
             self.rebuild(false);
         }
+        if self.commit_theme_stage(true) {
+            window.request_animation_frame();
+        }
         self.sync_icon_style();
         if launcher_theme::output_gamut() == Gamut::DisplayP3 && gpui_mobile::display_p3_state() == Some(false) {
             // Surface could not be tagged P3: re-encode everything as sRGB.
@@ -7625,4 +7645,13 @@ mod fit_row_tests {
         assert_eq!(fit_row(120.0, 100.0, &[40.0, 40.0], 0.0, 40.0), (false, 0));
         assert_eq!(fit_row(50.0, 100.0, &[40.0], 60.0, 40.0), (false, 0));
     }
+}
+
+/// See `LauncherView::theme_stage`.
+pub(crate) struct ThemeStage {
+    /// Bundle id that becomes config.theme at commit.
+    pub bundle: String,
+    pub at: Instant,
+    pub wait: std::collections::HashSet<AppId>,
+    pub icons: HashMap<AppId, (IconStamp, Arc<RenderImage>)>,
 }
