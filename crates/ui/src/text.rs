@@ -53,6 +53,39 @@ pub fn label_text(text: impl Into<SharedString>, size: f32, color: Rgb, shadow: 
         .child(div().relative().text_color(c(color)).child(text))
 }
 
+/// Text drawn straight on the wallpaper (wordmark, glance): Tang cannot see
+/// the pixels behind it, and the system's dark/light hint describes the whole
+/// wallpaper, not the strip under the text (a cream sky over dark stripes
+/// reports "dark"). So the text carries its own backdrop: a halo of
+/// [`HALO_OFFSETS`] copies in a colour that contrasts with the fill, making
+/// every glyph edge legible on any wallpaper region.
+///
+/// Returns `(fill, halo)`: the theme's `text` on its `bg` when that pair meets
+/// 4.5:1 (generated palettes always do), else `text` on whichever of black /
+/// white contrasts more.
+pub fn wall_text_pair(text: Rgb, bg: Rgb) -> (Rgb, Rgb) {
+    use launcher_theme::contrast_ratio;
+    if contrast_ratio(text, bg) >= 4.5 {
+        return (text, bg);
+    }
+    let (black, white) = (Rgb(0x000000), Rgb(0xffffff));
+    let halo = if contrast_ratio(text, black) >= contrast_ratio(text, white) { black } else { white };
+    (text, halo)
+}
+
+/// Halo radius in dp: 2 dp at the eight compass points.
+pub const HALO_DP: f32 = 2.0;
+pub const HALO_OFFSETS: [(f32, f32); 8] = [
+    (-HALO_DP, -HALO_DP),
+    (0.0, -HALO_DP),
+    (HALO_DP, -HALO_DP),
+    (-HALO_DP, 0.0),
+    (HALO_DP, 0.0),
+    (-HALO_DP, HALO_DP),
+    (0.0, HALO_DP),
+    (HALO_DP, HALO_DP),
+];
+
 /// Face for glyph-text (arrows, monogram letters, scrub bubble): the system
 /// face, so the DM Mono window default does not change their metrics.
 pub const GLYPH_FAMILY: &str = "Roboto";
@@ -192,6 +225,30 @@ pub fn label_fits(width: f32, cell_w: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wall_text_halo_contrasts_on_any_wallpaper() {
+        use launcher_theme::contrast_ratio;
+        // Retro-stripe wallpaper, dark wallpaper palette: cream text on the
+        // cream sky is illegible alone (exit 3.7 evidence) ...
+        let (wall, text, bg) = (Rgb(0xefe2cc), Rgb(0xfdede4), Rgb(0x2a1410));
+        assert!(contrast_ratio(text, wall) < 3.0);
+        // ... the halo gives every glyph edge >= 4.5:1.
+        let (fill, halo) = wall_text_pair(text, bg);
+        assert_eq!((fill, halo), (text, bg));
+        assert!(contrast_ratio(fill, halo) >= 4.5);
+        // Light palette on the dark stripes: same guarantee.
+        let (fill, halo) = wall_text_pair(Rgb(0x231813), Rgb(0xfde9e4));
+        assert!(contrast_ratio(fill, halo) >= 4.5);
+        // A user theme whose text/bg pair is weak falls back to black/white.
+        for text in [Rgb(0x808080), Rgb(0xfdede4), Rgb(0x231813), Rgb(0x7f7f7f)] {
+            let (fill, halo) = wall_text_pair(text, Rgb(0x888888));
+            assert_eq!(fill, text);
+            assert!(contrast_ratio(fill, halo) >= 4.5, "{text:?} on {halo:?}");
+        }
+        assert_eq!(HALO_OFFSETS.len(), 8);
+        assert!(HALO_OFFSETS.iter().all(|&(x, y)| (x, y) != (0.0, 0.0)));
+    }
 
     #[test]
     fn ramp_matches_design() {

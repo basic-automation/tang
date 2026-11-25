@@ -2437,18 +2437,15 @@ impl LauncherView {
             G::Battery => popup::Glyph::Battery,
             G::Weather(w) => popup::weather_glyph(w),
         };
-        let shadow = ca(t.bg(), 0xb0);
+        // Legibility on any wallpaper region: a 2 dp halo in the theme's
+        // `bg` around the `text` fill (tang_ui::wall_text_pair).
+        let (fill, halo) = tang_ui::wall_text_pair(t.text(), t.bg());
         let text_el = |id: (&'static str, usize), text: String, ty: Type| {
-            div()
-                .id(id)
-                .relative()
-                .min_w_0()
-                .overflow_hidden()
-                .ty(ty)
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(div().absolute().top(px(1.0)).left(px(1.0)).text_color(shadow).child(text.clone()))
-                .child(div().relative().text_color(c(t.text())).child(text))
+            let mut el = div().id(id).relative().min_w_0().overflow_hidden().ty(ty).whitespace_nowrap().text_ellipsis();
+            for (dx, dy) in tang_ui::HALO_OFFSETS {
+                el = el.child(div().absolute().w_full().top(px(dy)).left(px(dx)).whitespace_nowrap().text_ellipsis().text_color(c(halo)).child(text.clone()));
+            }
+            el.child(div().relative().text_color(c(fill)).child(text))
         };
         let Some(g) = self.glance.as_ref().map(|g| launcher_core::glance::fit(g, cols, rows)) else {
             return div().w(px(slot_w)).h(px(slot_h)).flex_none().into_any_element();
@@ -7382,21 +7379,30 @@ pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32
     let step = if size >= 64.0 { 4.0 } else { 2.0 };
     // Bottom → top: accent, second accent, muted, text (Phase 6 spec).
     let muted = popup::muted(t);
-    let layers = [(3.0 * step, t.accent()), (2.0 * step, t.highlight()), (step, muted), (0.0, t.text())];
+    let (fill, halo) = tang_ui::wall_text_pair(t.text(), t.bg());
+    let layers = [(3.0 * step, t.accent()), (2.0 * step, t.highlight()), (step, muted), (0.0, fill)];
     let mut stack = div().relative().h(px(h)).w_full().overflow_hidden();
+    let layer = |off: f32, dx: f32, dy: f32, col: launcher_theme::Rgb| {
+        div()
+            .absolute()
+            .left(px(24.0 + off + dx))
+            .top(px(((h - size * 1.2) / 2.0).max(0.0) + off + dy))
+            .font_family("Shrikhand")
+            .text_size(tang_ui::rem(size / tang_ui::font_scale()))
+            .line_height(px(size * 1.2))
+            .text_color(c(col))
+            .whitespace_nowrap()
+            .child(text.to_string())
+    };
+    // Legibility on any wallpaper region: one halo (theme `bg`) behind the
+    // whole layered stack, so the outline of the wordmark always meets 4.5:1.
+    for (off, _) in layers {
+        for (dx, dy) in tang_ui::HALO_OFFSETS {
+            stack = stack.child(layer(off, dx, dy, halo));
+        }
+    }
     for (off, col) in layers {
-        stack = stack.child(
-            div()
-                .absolute()
-                .left(px(24.0 + off))
-                .top(px(((h - size * 1.2) / 2.0).max(0.0) + off))
-                .font_family("Shrikhand")
-                .text_size(tang_ui::rem(size / tang_ui::font_scale()))
-                .line_height(px(size * 1.2))
-                .text_color(c(col))
-                .whitespace_nowrap()
-                .child(text.to_string()),
-        );
+        stack = stack.child(layer(off, 0.0, 0.0, col));
     }
     stack.into_any_element()
 }
