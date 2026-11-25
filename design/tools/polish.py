@@ -23,7 +23,7 @@ ANN = {}        # top frame ref -> list of notes
 TITLE = {}      # top frame ref -> caption title
 MODE = {}       # top frame ref -> theme mode name
 CUR = {"b": None}
-REAL_HINTS = ("Drop to add", "Dock full", "lands here", "Home is full", "Hold over", "scroll for more", "Drawer slides away", "FREQUENT")
+REAL_HINTS = ("Drop it in", "Drop that thang", "Dock's full", "lands here", "Home's packed", "Hang out over", "Lookin' bare", "scroll for more", "Drawer slides away", "THE REGULARS")
 _orig_hint = K.hint
 
 
@@ -474,7 +474,7 @@ def components(pid):
     groups.append(("Context menu", variants))
     groups.append(("Chip", [(f"Kind=Filter, Selected={'True' if s_ else 'False'}, State={st}", chip(s_, st), 96, 32)
                             for s_, st in ((True, "Default"), (False, "Default"), (False, "Pressed"), (False, "Focused"), (False, "Disabled"))]
-                           + [("Kind=Hint, Selected=True, State=Default", lambda b, f: (b.rect(f, 0, 0, 240, 32, t["text"], 16), b.text(f, "Dock full · swap with Camera", 0, 8, K.BODY, 12, t["bg"], w=240, align="center")), 240, 32)]))
+                           + [("Kind=Hint, Selected=True, State=Default", lambda b, f: (b.rect(f, 0, 0, 240, 32, t["text"], 16), b.text(f, "Dock's full · swap with the Camera thang", 0, 8, K.BODY, 12, t["bg"], w=240, align="center")), 240, 32)]))
     groups.append(("Status bar", [("Default", lambda b, f: status_bar(b, f, t), W, 40)]))
     groups.append(("Workspace bar", [(f"Current={w}", (lambda i=i: lambda b, f: K.ws_chips(b, f, t, 8, i))(), W, 44) for i, w in enumerate(K.WS)]))
     groups.append(("Glance", [("Kind=Date", lambda b, f: K.glance(b, f, t, 10, K.GL_FULL, weather="14°"), W, 76),
