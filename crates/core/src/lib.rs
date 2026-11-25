@@ -18,6 +18,9 @@ pub mod recordings;
 pub mod search;
 pub mod settings;
 pub mod usage;
+pub mod workspace;
+pub mod command;
+pub mod pager;
 pub mod weather;
 
 pub use app::{package_tokens, App, AppId, Grant, Keyword, NeedsPlay, Perm, Role, Source};

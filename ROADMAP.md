@@ -54,6 +54,7 @@ Call recordings: Tang reads the GrapheneOS Phone app's `Recordings/CallRecording
 - [ ] Context menu as a `tang-ui` component (design: Components → Context menu), moved out of `crates/app/src/popup.rs` after the phase-3.5-3.6 branch (Permissions tab) merges; open on the anchor icon's lift spring so card and icon move as one
 - [ ] App launch: tune the window animation from the icon's bounds (ActivityOptions) to start where the icon's launch press ends
 - [x] App labels as the GrapheneOS launcher: plain text, no chip, P (12) in rems, with a soft `bg` copy 1 dp below-right for legibility (`tang_ui::label_text`); the label row height and the label fit test (full name → first word → none) scale with the font size
+- [x] Home settings → "Name tags on the home gang" (`HomePrefs.labels`, off by default; old layout.toml files load with it off): hides names under home-grid icons, folders and shortcuts, and the rows tighten to icon height. A separate "Name tags in the drawer & folder gang" (`HomePrefs.drawer_labels`, on by default, as Pixel) covers the drawer and open folders; the dock never labels. Compiles and core-tested; not yet run on the phone
 - [ ] Type ramp (7 styles): H1 Shrikhand 34 · H2 Righteous 24 · H3 Righteous 18 · H4 Righteous 16 · P DM Mono 12 · Details DM Mono 10 · Label DM Mono 9 (caps, +20 %); the wordmark is a widget asset (80), not a text style
 - [x] Light/dark from the wallpaper's luminance (a near-black wallpaper currently yields a light theme; outlines vanish) — implemented on branch `wallpaper-derived` (eb6b4bc, 26b9029: `palette_mode = "wallpaper"`, per-role hues from WallpaperColors), merged into main (9ff4ce2)
 - [ ] Match highlight colour readable on `surface` in both modes
@@ -88,47 +89,10 @@ Elsewhere: themed icons and At a Glance → Phase 6; Discover feed → Phase 7; 
 ## Phase 4.5 — Folders ✅
 Folders live on home and the dock; the drawer stays flat (device-checked on the 10a, 2026-11-24). To make a folder, hold a dragged app over another for about 300 ms (a hint pill and an accent ring show). The tile shows a 2×2 preview, or the initial plus a count badge when small. It opens as a centred card that scrolls past 4 rows, with in-place rename. Apps drag out onto home or the dock. Long-press gives Open / Rename / Ungroup / Remove folder… (with a confirm). A folder left with one app dissolves. Home search shows "in ‹folder›", and default names come from the apps' shared category. The core is tested, including the 4→12→4 column and 5→3→5 dock invariant. Simplifications: the folder menu is its own card, and the card closes on lift rather than when the finger leaves it. The "used daily for 7 days" gate moved to Phase 8 (daily-driver soak).
 
-## Phase 5 — Omarchy layer
-**Goal:** what makes it this launcher and not a Pixel clone. Design: `design/Tang.figcraft` → "Phase 5 — Omarchy layer".
+## Phase 5 — Omarchy layer ✅
+Tang has workspaces, theme bundles and a command palette (p5-ui-wip → main 7598cd4 … 79ae2f4, device-checked on the 10a, 2026-11-24). A workspace is a Pixel-style page set: any number of grid pages plus Feed and Recordings pages in any slot, page dots, one swipe = one page. New workspaces start as Feed | Grid. Layout schema 2 keeps pages, cells, widgets and per-workspace themes, and survives `adb reboot`. Workspaces switch only by chip: the Workspaces widget, the home long-press menu, `>ws`, or holding a dragged icon over a chip. Each page's wallpaper slides with it while the shared chrome cross-fades. Home edit mode edits workspaces and pages: mini previews, theme pill, add / remove / set home / set default / delete with confirm, and drag-reorder. A theme bundle is colours + wallpaper + icon style. Built in: Wallpaper (auto) (the default, derived from the system wallpaper), Retro Stripe with six cycling backgrounds, Outrun, and the Omarchy themes, which get generated ridge wallpapers. Omarchy theme folders import via SAF, WCAG-adjusted, with tinted icons. The picker can also hang a bundle's wallpaper on the system home screen, lock screen or both. Search-first mode opens the keyboard with a Frequent row on HOME. `>` (ABC) or `#` (T9) turns the home pill into a command palette: theme, settings, ws, dock, cols. The wordmark, the Workspaces switcher and At a Glance became Tang-drawn widgets (user decision).
 
-**Workspaces**
-- [ ] Named home grids (Work / Home / Play…), switched only through the **workspace bar** (name chips under the wordmark) — no sideways swipe between workspaces; horizontal swipes stay free for the −1 feed (Phase 7, reachable from any workspace)
-- [ ] Tapping a chip plays a slide animation (outgoing page slides out, incoming slides in from the chip's side, ~250 ms, honours reduce-motion); `CLOCK_TICK` on switch; HOME returns to the default workspace; `>ws` switches with the same animation
-- [ ] Workspace bar look: name chips on one centred `surface` capsule (~90 % opacity) under the wordmark; current chip inverted (`text` fill, `bg` label), others plain `text`; chips follow the 3.7 label rule
-- [ ] Dock, wordmark and search shared; home cells and folders per workspace (schema from Phase 4); an app may be pinned in several workspaces
-- [ ] Drag across workspaces: hold a dragged icon over a workspace chip ~400 ms to switch to it (chip highlights, `CLOCK_TICK`), then drop on that page
-- [ ] Edit mode (long-press empty home → Edit workspaces): add, rename, reorder by drag, set default, delete (its apps return to the drawer, after confirm)
-- [ ] Edit-mode cards: mini preview of the workspace's home icons, name + 'default' tag, 'Theme ▾' pill with bg/accent/accent2 swatches and 'Icons: tinted/original' under it; the default workspace has no trash until another is default; '+ New workspace' at the end
-
-**Theme bundles** (Omarchy-style: a theme sets colours, wallpaper and icons) — design: "Theme bundles" row
-- [ ] Bundle = theme dir: `colors.toml` + `backgrounds/` (one or more images) + icon style (`original` · `tinted` · `pack:‹id›`); bundled: Retro Stripe set, Outrun, Omarchy themes (Tokyo Night, Catppuccin, Gruvbox, Everforest, Nord, Rosé Pine Dawn); user bundles in the themes dir
-- [ ] "Wallpaper (auto)" stays the default: no image, colours derived from the system wallpaper (3.5)
-- [ ] Retro Stripe bundle from `design/Tang.figcraft`: six backgrounds (Memphis, Chevron, Topo, Waves, Ribbon, Band) rendered at screen size and cycled with `>theme next`; one `colors.toml` per background built from the nine-colour palette (cream, paper, navy, steel, teal, peach, orange, red, crimson), dark only for Topo, each passing the WCAG AA check
-- [ ] Config: `theme = "‹bundle id›"` names the default bundle (`"wallpaper"` = Wallpaper (auto)); per-workspace overrides live in `layout.toml`. `palette_mode` and luminance-based light/dark apply only to Wallpaper (auto); a fixed bundle uses its `colors.toml` mode. Old configs keep working (test)
-- [ ] Tang draws the bundle's wallpaper itself behind its surface (decode once, cached at screen size); the system wallpaper is untouched, so switching is instant and other apps' Material You colours don't churn
-- [ ] Bundles without `backgrounds/` (stock Omarchy palettes) get a generated wallpaper from their palette (layered ridges in surface/muted/accent2/accent + `highlight` sun), so every bundle has a thumbnail
-- [ ] Optional "Also set as system wallpaper" for the default workspace's background (`WallpaperManager`, home and/or lock, on demand) — never on workspace switches
-- [ ] Cycle a bundle's backgrounds (`>theme next`, or long-press that bundle's card in the picker; only bundles with more than one background), like Omarchy's background cycling
-- [ ] Picker: bottom sheet of live preview cards (wallpaper thumbnail, swatches, icon-style chip) in order Wallpaper (auto, default) · Retro Stripe · Outrun · Omarchy themes · user themes · Import…; selection applies instantly
-- [ ] Picker card = thumbnail, 4 swatches (accent, accent2, muted, highlight), icon-style chip, name and one-line subtitle (wallpaper kind · icon style); current bundle outlined in `accent`; sheet subtitle "Colours, wallpaper and icons together"
-- [ ] Import an Omarchy theme folder via SAF: `colors.toml` validated and WCAG-adjusted, backgrounds copied, icon style defaults to tinted
-
-**Per-workspace themes**
-- [ ] Each workspace picks a bundle or "Same as default" (edit mode shows thumbnail + "Theme ▾")
-- [ ] Switching: during the slide animation each page's wallpaper moves with its page; shared chrome (chips, dock, search) cross-fades between the two themes; popups/drawer use the current workspace's theme
-- [ ] Shared chrome (workspace bar, dock icons, search pill) renders in the current workspace's bundle including its icon style (a `tinted` Work workspace shows tinted dock icons)
-
-**Search-first mode**
-- [ ] Toggle: on HOME / resume the keyboard opens, the dock hides and a Frequent row sits above the pill; HOME does not dismiss it while the toggle is on; Back hides it for the rest of the visit
-- [ ] Frequent row = one `tang-ui` card with the top 5 apps by frecency (icons only, 'FREQUENT' caption), tap launches; the Search-first toggle lives in Home settings
-
-**Command palette**
-- [ ] `>` (ABC) or a leading `#` (T9 pad) in the **home** pill switches to commands; the drawer pill never runs commands
-- [ ] Commands: `>theme ‹name›`, `>settings ‹page›` (reuses the Phase 3.6 Settings catalog), `>ws ‹n | name›`, `>dock ‹n›`, `>cols ‹n›`; rows show command, description and theme swatches
-- [ ] Palette rows: '>' alone lists all commands with descriptions; arguments filter live candidates (`>theme to` → matching bundles with swatches); first row highlighted (`muted` fill) and Enter runs it
-- [ ] Unknown command → "No command" row + "Search for it instead"
-
-**Exit:** switch theme with home, drawer, popup and a folder card open → colours, wallpaper and icons change in one frame (no mixed frame in a Perfetto capture), no restart; a themed workspace switch drops ≤ 2 frames at 120 Hz (`dumpsys gfxinfo`); workspaces (names, order, cells, folders, themes) survive `adb reboot`.
+Exit gate: **PASS**. Reboot keeps everything. Themed workspace switches drop ≤ 2 frames at 120 Hz (10 runs: 0 0 1 2 0 0 0 0 0 0, worst 14.7 ms) after two fixes: a fixed 120 Hz refresh vote while a slide runs (Perfetto blamed SurfaceFlinger mode switches) and generated ridges rasterised once and pre-warmed instead of drawn as paths every frame. A default-theme switch changes colours, wallpaper and icons in one frame, verified frame by frame in a screen recording. The new icon style renders while the old set stays up, then everything commits together (1 s cap). Running it on the phone also found and fixed: IME Back never reaching Tang, a double page flip from fling momentum, the shade pulled after closing sheets, edit-mode card drags that never moved (the long press must be claimed with `prevent_default`), and a pink, drifting menu close. Moved on: spec Q/R motion → Phase 3 (`q-motion`).
 
 ## Phase 6 — At a Glance + icon theming ✅
 Home has a Google-style At a Glance and themed icons (67621a1 … 49d2e2c, device-checked on the 10a). The glance is a Tang-drawn widget (`tang:glance`, Phase 5's widget host, added from Widgets → TANG): plain text on the wallpaper, a headline that is the date or an event within the hour ("Standup in 24 min") with weather after a divider, and at 2 rows a quiet line with the event's time and place, the next alarm within 12 h, and battery only when low or charging. Sizes trim it (no weather under 4 cells, short date at 2). Its data comes only while home is visible: time tick, a calendar `ContentObserver` (`READ_CALENDAR` asked once), next-alarm and battery broadcasts, all unregistered on pause. Taps open the calendar, the event, battery settings, the clock or the weather sheet; long-press gives the widget menu (Size · Glance settings · Weather… · Remove) with caret, glyphs and the glance bright above a scrim. Weather is opt-in: typed city resolved once via Open-Meteo geocoding, then only coordinates + units are sent; a JobScheduler job (instead of WorkManager: no AndroidX here) refreshes every 2/4/6 h only while charging + unmetered; a details sheet shows current, feels/high/low, a 6-hour strip and the update age. Icons: Original, Tinted (API 33 monochrome layer in `accent` on a `surface` tile, letter fallback) and ADW/Nova icon packs with coverage, drawn on whichever of `surface`/`bg` contrasts with the pack's ink, uncovered apps falling back to Tinted with a dot; an Icons picker sheet applies a style instantly to the current bundle. Righteous and DM Mono are bundled (OFL).
@@ -139,67 +103,71 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 **Goal:** a right swipe from any workspace (where Pixel shows Google Discover) opens your own RSS/Atom feed. Workspaces themselves never swipe; the −1 page is the only horizontal target. No Google, no accounts, no tracking.
 **Design:** `design/Tang.figcraft` → "Phase 7 — Feed (−1 page)" (13 frames: Discover-style page, swipe-in, long-press, reader, add menu, add by URL, curated lists, list detail, add list from Git, manage, states, spec). Reuse `tang-ui` cards, rows and popup glyphs, no new primitives
 
+**Status (2026-11-24): COMPLETE.** Exit passed (60 fps accepted at ~57, engine-bound); week-long feed gates live in Phase 8.  built on `claude/phase-7-implementation-334e35`, **partly device-checked 2026-11-24** on the 10a (p5-ui-wip + Phase 7): Feed page added via Edit pages and moved to the −1 slot, swipe in, empty-state card, Add sheet, Add by URL (typing, discovery + preview, subscribe), hero/compact cards with unread dots and ages, reader view, Back, long-press menu, Why-this sheet, curated lists (both built-ins load: 582 / 420 feeds with category chips) and list detail (checkboxes, HTTP-only rows refused), FeedJob ran on charging + Wi-Fi; second pass (new theme): reader inline links open Vanadium, Manage (rename, typed re-tag → header tag chip), Sort sheet, For-you weights with live preview, pull-to-refresh, mark read on scroll past, colours follow the theme. Fixed after the checks: solid `bg` page (user decision; text over the wallpaper was unreadable), text-only hero without image, feed titles from the feed, drawn checkboxes, read ratio counts only from 3 opened articles. Third pass (feed-log build): OPML import through the system picker (420-feed file → 349 added, 71 HTTP-only refused, 6 ms) then a full refresh of 349 feeds on the phone (635 new, 88 per-feed errors shown as error cards, no crash), tags sheet (feed tags, suggestions ✓/✕, read progress), rules editor (validation, Test on feed), Add a list from Git (GitHub repo → its .opml, keep in sync, outlined in Browse). `tang-feed` crate: parse/dedupe/store/OPML/fetch policy/discovery/thumbnail LRU/ranking/rules/reader/lists, 31 tests incl. 21 real-world fixture feeds; open + rank 500 items in 3 ms on desktop; live smoke (`cargo run -p tang-feed --example smoke -- <opml>`): a 420-feed OPML (349 HTTPS, 71 HTTP-only refused) imports and fetches with no crash, second pass 181 × 304; with parallel fetching (6 workers, page + job) the 349-feed first pass takes 38 s vs 250 s sequential, second pass 0 new (no churn). Thumbnail decode (PNG/JPEG/WebP, ≤ 640 px, BGRA) is desktop-tested. Fourth pass (feed log, 350 feeds, 662 items, 60 Hz): page-open refresh of 348 feeds in ~47 s (was ~4 min); −1 page open 118–132 ms with 662 items after building only cards near the viewport and refreshing after the stored list loads (was 188 ms; scroll was 8 fps with all 665 cards built); scroll now 45–60 fps, median ~50 — **below the 60 fps exit target**; the cost isn't the card count any more (12 vs 24 cards built made no difference), so it needs a frame profile of the root view. Redrawing only when the card window / read marks / pull state change lifted it slightly (46–60, median 53). Thumbnails render on the device (hero/compact images from a feed with media). Android: `FeedJob` (JobScheduler, charging + unmetered, 2 h, Rust refresh), TLS roots from the system CA store, links open in Vanadium. UI in `crates/app/src/feed_view.rs`. Simplifications: errors/penalties use `danger()` (the theme's design-`accent2` role); thumbnails also load on metered while the page is open (the page-open rule).
+
 **Core (`feed` crate, desktop-testable)**
-- [ ] Subscriptions, parse RSS/Atom/JSON Feed with `feed-rs`; dedupe by GUID, then link, then title+date hash
-- [ ] Store: SQLite (`rusqlite`, bundled) for items + read/unread state; subscriptions/tags mirrored in TOML so config export (Phase 8) carries them; retention cap (default 500 items/feed or 30 days, read items pruned first)
-- [ ] OPML import/export (OPML outline groups ↔ tags); round-trip test: import → export is byte-equivalent outline structure
-- [ ] Unit tests on a fixture set of ≥ 20 real-world feeds (malformed dates, relative links, missing GUIDs, HTML in titles)
+- [x] Subscriptions, parse RSS/Atom/JSON Feed with `feed-rs`; dedupe by GUID, then link, then title+date hash
+- [x] Store: SQLite (`rusqlite`, bundled) for items + read/unread state; subscriptions/tags mirrored in TOML so config export (Phase 8) carries them; retention cap (default 500 items/feed or 30 days, read items pruned first)
+- [x] OPML import/export (OPML outline groups ↔ tags); round-trip test: import → export is byte-equivalent outline structure
+- [x] Unit tests on a fixture set of ≥ 20 real-world feeds (malformed dates, relative links, missing GUIDs, HTML in titles)
 
 **Network & battery** (same rules as the glance)
-- [ ] HTTPS only (`ureq` + rustls, system CA store); HTTP feeds refused with a visible reason; fixed generic User-Agent, no cookies, no referrer, no analytics, no third-party proxies or favicon services
-- [ ] Conditional GET (ETag/Last-Modified); per-feed exponential backoff (honour `Retry-After`/`ttl`, cap 24 h); 5 MB response cap; per-fetch timeout 15 s
-- [ ] Refresh on −1 open (only feeds older than 15 min) + periodic WorkManager job (via Java shell) constrained to charging AND unmetered, ≥ 2 h interval; no alarms, no wake locks, no foreground service; never wakes the device otherwise
-- [ ] Images: thumbnails fetched only on unmetered (or when the −1 page is open), cached on disk with a size cap (default 50 MB, LRU)
+- [x] HTTPS only (`ureq` + rustls, system CA store); HTTP feeds refused with a visible reason; fixed generic User-Agent, no cookies, no referrer, no analytics, no third-party proxies or favicon services
+- [x] Conditional GET (ETag/Last-Modified); per-feed exponential backoff (honour `Retry-After`/`ttl`, cap 24 h); 5 MB response cap; per-fetch timeout 15 s
+- [x] Refresh on −1 open (only feeds older than 15 min) + periodic WorkManager job (via Java shell) constrained to charging AND unmetered, ≥ 2 h interval; no alarms, no wake locks, no foreground service; never wakes the device otherwise
+- [x] Images: thumbnails fetched only on unmetered (or when the −1 page is open), cached on disk with a size cap (default 50 MB, LRU)
 
 **−1 page UI** (Tang design system)
-- [ ] Global page (one feed, outside workspaces), opened by a right swipe on empty home or the top region (wordmark, glance, workspace bar) — swipes that start on an icon belong to the drag / dense-preview state machine; left swipe / Back returns to the workspace you came from, HOME follows the HOME contract; respects reduce-motion
-- [ ] Pinned header (wordmark-style title in Shrikhand, tag filter, refresh glyph, last-updated age in DM Mono) over a scrolling list
-- [ ] Layout modelled on Pixel's Discover page: one large hero card (image on top, source · age, title) followed by compact cards (title left, thumbnail right, ⋮ menu); titles up to 3 lines in cards
-- [ ] Item = `tang-ui` card: theme `surface` fill, 2 dp `text` outline, blur-free `accent` offset shadow; title in Righteous up to 3 lines in cards (ellipsis on the 3rd), one line elsewhere, source · age in DM Mono `text_dim`, optional thumbnail (fixed aspect, cropped); unread marked by an `accent` dot and `text` titles, read items in `text_dim`
-- [ ] Colours follow the active workspace's theme bundle (`bg/surface/text/text_dim/accent/muted`); no hard-coded colours
-- [ ] Pull-to-refresh; mark read on scroll past (toggleable) and on open; long-press item → popup (Mark unread · Open in browser · Share · Mute feed) using the existing popup overflow rules
-- [ ] Empty / offline / error states as cards (no toasts): "No feeds — add one", "Offline · showing cached", per-feed error with last success age
-- [ ] State cards have one action each: empty → "Add feeds", per-feed error → "Open feed settings" ("retrying with backoff"), offline → "Last refreshed N ago. Pull to retry"
+- [x] Global page (one feed, outside workspaces), opened by a right swipe on empty home or the top region (wordmark, glance, workspace bar) — swipes that start on an icon belong to the drag / dense-preview state machine; left swipe / Back returns to the workspace you came from, HOME follows the HOME contract; respects reduce-motion
+- [x] Pinned header (wordmark-style title in Shrikhand, tag filter, refresh glyph, last-updated age in DM Mono) over a scrolling list
+- [x] Layout modelled on Pixel's Discover page: one large hero card (image on top, source · age, title) followed by compact cards (title left, thumbnail right, ⋮ menu); titles up to 3 lines in cards
+- [x] Item = `tang-ui` card: theme `surface` fill, 2 dp `text` outline, blur-free `accent` offset shadow; title in Righteous up to 3 lines in cards (ellipsis on the 3rd), one line elsewhere, source · age in DM Mono `text_dim`, optional thumbnail (fixed aspect, cropped); unread marked by an `accent` dot and `text` titles, read items in `text_dim`
+- [x] Colours follow the active workspace's theme bundle (`bg/surface/text/text_dim/accent/muted`); no hard-coded colours
+- [x] Pull-to-refresh; mark read on scroll past (toggleable) and on open; long-press item → popup (Mark unread · Open in browser · Share · Mute feed) using the existing popup overflow rules
+- [x] Empty / offline / error states as cards (no toasts): "No feeds — add one", "Offline · showing cached", per-feed error with last success age
+- [x] State cards have one action each: empty → "Add feeds", per-feed error → feed settings from its ⋮ overflow or long-press, no button on the card (user decision 2026-11-24; "retrying with backoff"), offline → "Last refreshed N ago. Pull to retry"
 
 **Ranking** — design: "Feed ranking: algorithms, tags, bring your own" row
-- [ ] Algorithm picker in the feed header: **Latest** · **Unread first** · **Balanced** (max 3 in a row per feed) · **For you** · **Digest** (top 5 per tag, twice a day, shown as a card) · user rules files; choice stored per device, applies live
-- [ ] Picker sheet "Sort your feed": row per algorithm with description, selected highlighted, "Edit" on For you and user rules/scripts, "+ New rules file · Import…" at the bottom, subtitle that scoring stays on the phone; feed header shows the entry point
-- [ ] Signals, stored only in the local SQLite store: read ratio = visible reader time ÷ (words / 230 wpm), capped at 1; opened vs scrolled past; scroll depth; share; mute; "Show less like this"
-- [ ] Personal reading speed: start from 230 wpm (a common average, not measured for you) and learn your own from articles you clearly finish (scrolled to the end, read ratio 0.6–1.5 at the current estimate); a running median, clamped 120–500 wpm, shown and resettable in feed settings; read ratio then uses your speed
-- [ ] Tags: yours (weights −3 … +3, managed in "Your tags"), from the feed (`<category>`), and suggested by keyword extraction (YAKE / TF-IDF over your own library, no server); suggestions become yours only when you keep them (✓ / ✕ on the article's tag sheet)
-- [ ] Article tag sheet: Yours (filled `accent`), From the feed (outlined), Suggested (✓ / ✕), "+ add a tag…" field and read progress ("read 3:40 of ~4:10 · read ratio 0.88"); "Your tags" screen: row per tag with article count and − / + stepper (−3…+3, positive `accent`, negative `accent2`, 0 dim)
-- [ ] **For you**: score = w_r·recency + w_t·Σ tag weights + w_f·feed read ratio + w_p·feed priority, then diversity and an exploration slice (default 10 % random unread)
-- [ ] Bring your own, level 1 — **weights**: sliders for every term with a live preview of the top items
-- [ ] Weights sliders: Recency, Read ratio, Tag affinity, Feed priority, Diversity, Exploration (default 10 %), each with end labels; "PREVIEW · top of your feed" shows top 3 live
-- [ ] Bring your own, level 2 — **rules**: a TOML file (`base = "for_you"` + `[[rule]] if = {tag | source | age_lt | read_ratio_feed_gt} → add | mul | hide`), validated on save, "Test on feed" reports how many items change; import / share as a file
-- [ ] Rules editor: line-numbered TOML applied top to bottom; status "✓ valid · N rules" or the parse error; "Test on feed" → "Changes X of Y items: n hidden, n boosted, n halved"; Save
-- [ ] **Why you're seeing this** on every item: per-term score bars, total score and rank; "Show less like this" lowers the matching tags; "Edit tags"
-- [ ] Each Why-this term shows a plain-language reason (matched tags + weights, your finish rate for the feed, age, diversity penalty, exploration) and a signed value; penalties in `accent2`
-- [ ] Tests: deterministic ranking fixtures per algorithm; rules parser round-trip; read-ratio maths (pauses, backgrounding, very short articles)
+- [x] Algorithm picker in the feed header: **Latest** · **Unread first** · **Balanced** (max 3 in a row per feed) · **For you** · **Digest** (top 5 per tag, twice a day, shown as a card) · user rules files; choice stored per device, applies live
+- [x] Picker sheet "Sort your feed": row per algorithm with description, selected highlighted, "Edit" on For you and user rules/scripts, "+ New rules file · Import…" at the bottom, subtitle that scoring stays on the phone; feed header shows the entry point
+- [x] Signals, stored only in the local SQLite store: read ratio = visible reader time ÷ (words / 230 wpm), capped at 1; opened vs scrolled past; scroll depth; share; mute; "Show less like this"
+- [x] Personal reading speed: start from 230 wpm (a common average, not measured for you) and learn your own from articles you clearly finish (scrolled to the end, read ratio 0.6–1.5 at the current estimate); a running median, clamped 120–500 wpm, shown and resettable in feed settings; read ratio then uses your speed
+- [x] Tags: yours (weights −3 … +3, managed in "Your tags"), from the feed (`<category>`), and suggested by keyword extraction (YAKE / TF-IDF over your own library, no server); suggestions become yours only when you keep them (✓ / ✕ on the article's tag sheet)
+- [x] Article tag sheet: Yours (filled `accent`), From the feed (outlined), Suggested (✓ / ✕), "+ add a tag…" field and read progress ("read 3:40 of ~4:10 · read ratio 0.88"); "Your tags" screen: row per tag with article count and − / + stepper (−3…+3, positive `accent`, negative `accent2`, 0 dim)
+- [x] **For you**: score = w_r·recency + w_t·Σ tag weights + w_f·feed read ratio + w_p·feed priority, then diversity and an exploration slice (default 10 % random unread)
+- [x] Bring your own, level 1 — **weights**: sliders for every term with a live preview of the top items
+- [x] Weights sliders: Recency, Read ratio, Tag affinity, Feed priority, Diversity, Exploration (default 10 %), each with end labels; "PREVIEW · top of your feed" shows top 3 live
+- [x] Bring your own, level 2 — **rules**: a TOML file (`base = "for_you"` + `[[rule]] if = {tag | source | age_lt | read_ratio_feed_gt} → add | mul | hide`), validated on save, "Test on feed" reports how many items change; import / share as a file
+- [x] Rules editor: line-numbered TOML applied top to bottom; status "✓ valid · N rules" or the parse error; "Test on feed" → "Changes X of Y items: n hidden, n boosted, n halved"; Save
+- [x] **Why you're seeing this** on every item: per-term score bars, total score and rank; "Show less like this" lowers the matching tags; "Edit tags"
+- [x] Each Why-this term shows a plain-language reason (matched tags + weights, your finish rate for the feed, age, diversity penalty, exploration) and a signed value; penalties in `accent2`
+- [x] Tests: deterministic ranking fixtures per algorithm; rules parser round-trip; read-ratio maths (pauses, backgrounding, very short articles)
 
 **Reading**
-- [ ] Open article: in-app reader view (readability extraction, themed with Tang fonts/roles, no remote JS, images lazy and optional) or hand off to Vanadium (per-feed default, Custom Tabs not used)
-- [ ] Links inside reader open in Vanadium; nothing is prefetched
-- [ ] Reader chrome: back chevron + source name, "Open in Vanadium" button top-right, hero image, title, and "source · age · N min read" under it
+- [x] Open article: in-app reader view (readability extraction, themed with Tang fonts/roles, no remote JS, images lazy and optional) or hand off to Vanadium (per-feed default, Custom Tabs not used)
+- [x] Links inside reader open in Vanadium; nothing is prefetched
+- [x] Reader chrome: back chevron + source name, "Open in Vanadium" button top-right, hero image, title, and "source · age · N min read" under it
 
 **Manage feeds**
-- [ ] "+" in the header opens **Add to your feed**: Add a feed by URL · Browse curated lists · Add a list from Git · Import OPML
-- [ ] Add by URL with auto-discovery (`<link rel="alternate">` + common paths) from a site URL; lists the feeds found, previews their first items, pick a tag, Subscribe; HTTP-only feeds refused with a reason
-- [ ] **Curated lists**: built-in sources are GitHub repos of OPML files (e.g. `plenaryapp/awesome-rss-feeds` by category, `kilimchoi/engineering-blogs`) — verify each repo and file path before shipping; browse categories → select feeds (already-subscribed shown checked + disabled) → "Add N feeds · tag X"; fetched from `raw.githubusercontent.com` only while the Browse sheet is open
-- [ ] List detail: "Select all" row with live "N selected", feed rows (name + host, checkbox), already-subscribed rows labelled "subscribed"; button "Add N feeds · tag X"
-- [ ] **Your own lists from Git**: any HTTPS Git host (GitHub / GitLab / Codeberg…) or a direct OPML URL; Tang lists the repo's `.opml` files to pick from; optional "Keep in sync" re-reads the list only when Browse lists is opened (never in the background) and offers new feeds, never auto-adds them
-- [ ] Browse lists sheet: one card per list (built-ins, then your Git lists outlined in `accent`) with category chips and feed counts ("Tech · 34"), "+ Add a list from Git…" at the bottom; Add-from-Git lists each `.opml` found ("2 groups · 15 feeds") as checkboxes, "Keep in sync" toggle, "Add list" button
-- [ ] Manage feeds: feeds grouped by tag with status (age · muted · error + last success); lists with their source and sync state
-- [ ] Manage screen: header "N feeds · M lists"; per-feed ⋮ (remove, rename, re-tag); muted feeds in `text_dim`, errored feeds in `accent2`; list rows "N feeds from this list" / "in sync · N feeds"
-- [ ] Remove, rename, re-tag; per-feed: mute, refresh interval floor, open-in default
-- [ ] Removable like the glance: `feed = false` disables the −1 page entirely (no swipe target, no scheduled work, store untouched); also from long-press home edit menu
+- [x] "+" in the header opens **Add to your feed**: Add a feed by URL · Browse curated lists · Add a list from Git · Import OPML
+- [x] Add by URL with auto-discovery (`<link rel="alternate">` + common paths) from a site URL; lists the feeds found, previews their first items, pick a tag, Subscribe; HTTP-only feeds refused with a reason
+- [x] **Curated lists**: built-in sources are GitHub repos of OPML files (e.g. `plenaryapp/awesome-rss-feeds` by category, `kilimchoi/engineering-blogs`) — verify each repo and file path before shipping; browse categories → select feeds (already-subscribed shown checked + disabled) → "Add N feeds · tag X"; fetched from `raw.githubusercontent.com` only while the Browse sheet is open
+- [x] List detail: "Select all" row with live "N selected", feed rows (name + host, checkbox), already-subscribed rows labelled "subscribed"; button "Add N feeds · tag X"
+- [x] **Your own lists from Git**: any HTTPS Git host (GitHub / GitLab / Codeberg…) or a direct OPML URL; Tang lists the repo's `.opml` files to pick from; optional "Keep in sync" re-reads the list only when Browse lists is opened (never in the background) and offers new feeds, never auto-adds them
+- [x] Browse lists sheet: one card per list (built-ins, then your Git lists outlined in `accent`) with category chips and feed counts ("Tech · 34"), "+ Add a list from Git…" at the bottom; Add-from-Git lists each `.opml` found ("2 groups · 15 feeds") as checkboxes, "Keep in sync" toggle, "Add list" button
+- [x] Manage feeds: feeds grouped by tag with status (age · muted · error + last success); lists with their source and sync state
+- [x] Manage screen: header "N feeds · M lists"; per-feed ⋮ (remove, rename, re-tag); muted feeds in `text_dim`, errored feeds in `accent2`; list rows "N feeds from this list" / "in sync · N feeds"
+- [x] Remove, rename, re-tag; per-feed: mute, refresh interval floor, open-in default
+- [x] Removable like the glance: `feed = false` disables the −1 page entirely (no swipe target, no scheduled work, store untouched); toggle in Home settings and Feed settings
+  - [x] Long-press home menu shows "Add: Feed page" while it is off (same pattern as the glance / wordmark Add rows)
+
+**Exit measurement:** `files/feed-log.csv` on the phone (`crates/feed/src/flog.rs`: every HTTP request with host + kind + ui/job, page-open latency with item/feed counts, scroll fps per gesture, reads, OPML imports, Browse-lists window, job runs with screen/charging/unmetered at start). `scripts/feed-report.sh start` marks the start; `scripts/feed-report.sh report` evaluates the Phase 7 exit tests and the Phase 8 feed gates (also reading `feeds.toml`, `dumpsys batterystats --charged` and logcat crash-loop fallbacks) and prints PASS / ---- per test.
 
 **Exit:**
-- [ ] A week of reading news from the −1 page instead of another app (≥ 20 feeds subscribed)
-- [ ] Battery stats over 24 h show zero Tang wake-ups/alarms and background work only while charging + unmetered
-- [ ] −1 page opens in < 150 ms [proposed] from cached store with 500 items; scrolling holds 60 fps on the 10a [proposed]
-- [ ] Network capture during the week shows requests only to subscribed feed/article hosts, plus list hosts (`raw.githubusercontent.com` / your Git host) only at moments the Browse lists sheet was open
-- [ ] OPML import of a 100-feed file completes and all valid feeds fetch without crash
+- [x] −1 page opens in < 150 ms [proposed] from cached store with 500 items (2026-11-24, 10a: 118–132 ms with 631–662 items)
+- [x] Scrolling holds 60 fps on the 10a [proposed] — accepted at ~57 fps by the user (2026-11-24); remaining drops are engine pacing. Detail: — 2026-11-24 trace: SurfaceFlinger composited ~57 fps, all on time (632/670 intervals at one vsync, 36 one late); paint-counted 52–61 fps per swipe, median ~57. Tang's own per-frame CPU is small: root render p50 1.0 ms, render→list paint p50 5–6 ms / p90 ≤ 7.4 ms (budget 16.7 ms). So the remaining drops are in gpui-mobile's frame pacing / present, not feed code — an engine issue for the user to decide on (accept ~57 for Phase 7, or open engine work). Perfetto app sections don't reach the trace on GrapheneOS; timings come from feed-log `frames` events.
+- [x] OPML import of a 100-feed file completes and all valid feeds fetch without crash (2026-11-24 on the 10a: 420-feed file, 349 added, 71 HTTP-only refused, full refresh, no crash-loop fallback)
+- Week-long feed gates (reading, battery, network) moved to Phase 8 → Daily-driver soak (user decision 2026-11-24)
 
 ## Phase 7.5 — Smarter feed (optional)
 **Design:** "Feed ranking" row → script editor, smart topics.
@@ -264,6 +232,10 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 - [ ] **Folders:** ≥ 3 distinct folders used on each of 7 consecutive days.
 - [ ] **Glance battery (moved from Phase 6):** over a day of normal use with the glance on, Tang's glance log (`files/glance-log.csv`, screen state per event) shows no glance work with the screen off, `dumpsys batterystats --charged` shows 0 Tang wakeup alarms and 0 Tang wake locks, and the weather job runs only while charging + unmetered. Judge with `scripts/glance-battery.sh report` (logging started 2026-11-24 15:28 with `start`).
 - [ ] **Glance taps (moved from Phase 6):** on the device, the battery line opens battery settings and the alarm line opens the clock app (date, event and weather taps are already checked).
+- [ ] **Feed (moved from Phase 7):** evidence is `files/feed-log.csv`, judged by `scripts/feed-report.sh report` (start the clock with `scripts/feed-report.sh start`).
+  - [ ] A week of reading news from the −1 page instead of another app (≥ 20 feeds subscribed; ≥ 7 distinct days with an article read)
+  - [ ] Battery stats over 24 h show zero Tang wake-ups/alarms and background work only while charging (plugged in) + unmetered
+  - [ ] Network capture during the week shows requests only to subscribed feed/article hosts, plus list hosts (`raw.githubusercontent.com` / your Git host) only at moments the Browse lists sheet was open
 
 ## Later
 - Android AppWidgets (`AppWidgetHost` via native views over the Rust surface); Tang's own widgets are Phase 6

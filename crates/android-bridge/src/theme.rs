@@ -86,3 +86,89 @@ pub fn wallpaper_seeds() -> Result<[Option<u32>; 3]> {
         Ok(buf.map(|v| (v >= 0).then_some((v & 0x00ff_ffff) as u32)))
     })
 }
+
+/// Bytes of an APK asset (`android/assets/…`), e.g. a bundle wallpaper.
+pub fn asset_bytes(path: &str) -> Result<Vec<u8>> {
+    call_bridge("assetBytes", |env, cls| {
+        let p = env.new_string(path).map_err(|e| e.to_string())?;
+        let obj = env
+            .call_static_method(cls, jni::jni_str!("assetBytes"), jni::jni_sig!("(Ljava/lang/String;)[B"), &[jni::objects::JValue::Object(&p)])
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        if obj.is_null() {
+            return Err(format!("asset {path}: missing"));
+        }
+        let arr = env.cast_local::<jni::objects::JByteArray>(obj).map_err(|e| e.to_string())?;
+        let len = arr.len(env).map_err(|e| e.to_string())?;
+        let mut b = vec![0i8; len];
+        arr.get_region(env, 0, &mut b).map_err(|e| e.to_string())?;
+        Ok(b.into_iter().map(|v| v as u8).collect())
+    })
+}
+
+/// Decode a raster image (PNG / WebP / JPEG / AVIF) with Android's
+/// ImageDecoder: (width, height, ARGB pixels).
+pub fn decode_argb(data: &[u8]) -> Result<(u32, u32, Vec<i32>)> {
+    call_bridge("decodeArgb", |env, cls| {
+        let arr = env.byte_array_from_slice(data).map_err(|e| e.to_string())?;
+        let obj = env
+            .call_static_method(cls, jni::jni_str!("decodeArgb"), jni::jni_sig!("([B)[I"), &[jni::objects::JValue::Object(&arr)])
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        if obj.is_null() {
+            return Err("decodeArgb: could not decode".into());
+        }
+        let ints = env.cast_local::<JIntArray>(obj).map_err(|e| e.to_string())?;
+        let len = ints.len(env).map_err(|e| e.to_string())?;
+        let mut buf = vec![0i32; len];
+        ints.get_region(env, 0, &mut buf).map_err(|e| e.to_string())?;
+        if buf.len() < 2 {
+            return Err("decodeArgb: short".into());
+        }
+        let (w, h) = (buf[0] as u32, buf[1] as u32);
+        buf.drain(..2);
+        Ok((w, h, buf))
+    })
+}
+
+/// Set the system wallpaper (which: 1 home, 2 lock, 3 both) from ARGB pixels.
+pub fn set_system_wallpaper(argb: &[i32], w: u32, h: u32, which: i32) -> Result<bool> {
+    call_bridge("setSystemWallpaper", |env, cls| {
+        let arr = env.new_int_array(argb.len()).map_err(|e| e.to_string())?;
+        arr.set_region(env, 0, argb).map_err(|e| e.to_string())?;
+        env.call_static_method(
+            cls,
+            jni::jni_str!("setSystemWallpaper"),
+            jni::jni_sig!("([IIII)Z"),
+            &[jni::objects::JValue::Object(&arr), jni::objects::JValue::Int(w as i32), jni::objects::JValue::Int(h as i32), jni::objects::JValue::Int(which)],
+        )
+        .and_then(|v| v.z())
+        .map_err(|e| e.to_string())
+    })
+}
+
+/// Theme picker "Import…": SAF folder picker; the copy lands in
+/// `cache/theme-import/‹name›/` (with `.ready`) before the next resume.
+pub fn theme_import_pick() -> bool {
+    call_bridge("themeImportPick", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("themeImportPick"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::error!("themeImportPick: {e}"))
+    .unwrap_or(false)
+}
+
+/// Dark system-bar icons for a light theme.
+pub fn set_light_bars(light: bool) {
+    let _ = call_bridge("setLightBars", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("setLightBars"), jni::jni_sig!("(Z)V"), &[jni::objects::JValue::Bool(light)]).map(|_| ()).map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::error!("setLightBars: {e}"));
+}
+
+/// Hold the display's top refresh rate while an animation runs (`false` releases it).
+pub fn set_animating(on: bool) {
+    let _ = call_bridge("setAnimating", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("setAnimating"), jni::jni_sig!("(Z)V"), &[jni::objects::JValue::Bool(on)]).map(|_| ()).map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::error!("setAnimating: {e}"));
+}

@@ -73,6 +73,7 @@ public final class LauncherBridge {
         um = ctx.getSystemService(UserManager.class);
         pm = ctx.getPackageManager();
         Recordings.attach(ctx);
+        ThemeImport.attach(ctx);
         HandlerThread t = new HandlerThread("launcher-bridge");
         t.start();
         handler = new Handler(t.getLooper());
@@ -108,6 +109,96 @@ public final class LauncherBridge {
     }
 
     // ── theme ───────────────────────────────────────────────────────────────
+
+    /**
+     * Decode a raster image (PNG / WebP / JPEG / AVIF via ImageDecoder) to
+     * {w, h, argb…}, or null.
+     */
+    public static int[] decodeArgb(byte[] data) {
+        try {
+            android.graphics.ImageDecoder.Source src = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(data));
+            Bitmap bm = android.graphics.ImageDecoder.decodeBitmap(src, (d, info, s) -> d.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE));
+            int w = bm.getWidth(), h = bm.getHeight();
+            int[] out = new int[2 + w * h];
+            out[0] = w;
+            out[1] = h;
+            bm.getPixels(out, 2, w, 0, 0, w, h);
+            bm.recycle();
+            return out;
+        } catch (Exception e) {
+            Log.w(TAG, "decode: " + e);
+            return null;
+        }
+    }
+
+    /**
+     * Set the system wallpaper from ARGB pixels. which: 1 home, 2 lock, 3 both.
+     * Needs SET_WALLPAPER (normal permission). Only on explicit user request.
+     */
+    public static boolean setSystemWallpaper(int[] argb, int w, int h, int which) {
+        try {
+            Bitmap bm = Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888);
+            int flags = ((which & 1) != 0 ? WallpaperManager.FLAG_SYSTEM : 0) | ((which & 2) != 0 ? WallpaperManager.FLAG_LOCK : 0);
+            WallpaperManager.getInstance(ctx).setBitmap(bm, null, true, flags);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "setSystemWallpaper: " + e);
+            return false;
+        }
+    }
+
+    /**
+     * Phase 5: while a workspace slide runs, ask for the display's highest
+     * refresh rate so it doesn't switch modes mid-animation (Perfetto showed
+     * SurfaceFlinger jank exactly there); 0 = no preference. The user's
+     * peak-refresh setting (Smooth Display) still caps it.
+     */
+    public static void setAnimating(boolean on) {
+        android.app.Activity a = LauncherActivity.live();
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            try {
+                android.view.Window w = a.getWindow();
+                android.view.WindowManager.LayoutParams lp = w.getAttributes();
+                float want = 0f;
+                if (on) {
+                    for (android.view.Display.Mode m : a.getDisplay().getSupportedModes()) want = Math.max(want, m.getRefreshRate());
+                }
+                if (lp.preferredRefreshRate != want) {
+                    lp.preferredRefreshRate = want;
+                    w.setAttributes(lp);
+                }
+            } catch (Exception e) { Log.w(TAG, "setAnimating: " + e); }
+        });
+    }
+
+    /** Dark status/nav bar icons on a light theme (Phase 5 bundles). */
+    public static void setLightBars(boolean light) {
+        android.app.Activity a = LauncherActivity.live();
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            try {
+                android.view.WindowInsetsController c = a.getWindow().getInsetsController();
+                if (c == null) return;
+                int m = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                c.setSystemBarsAppearance(light ? m : 0, m);
+            } catch (Exception e) { Log.w(TAG, "setLightBars: " + e); }
+        });
+    }
+
+    /** Theme picker "Import…" (SAF folder picker). */
+    public static boolean themeImportPick() { return ThemeImport.pick(); }
+    static void themeImportReady() { nativeThemeChanged(); }
+
+    /** Bytes of an APK asset (theme bundle wallpapers), or null. */
+    public static byte[] assetBytes(String path) {
+        try (java.io.InputStream in = ctx.getAssets().open(path)) {
+            return in.readAllBytes();
+        } catch (Exception e) {
+            Log.w(TAG, "asset " + path + ": " + e);
+            return null;
+        }
+    }
 
     static boolean isNight(Configuration c) {
         return (c.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
@@ -1540,4 +1631,60 @@ public final class LauncherBridge {
         }
         Log.i(TAG, "no weather app installed");
     }
+
+    // ---------- −1 feed (Phase 7) ----------
+
+    public static void feedConfigure(boolean on) { FeedJob.configure(ctx, on); }
+
+    /** Open a link: Vanadium when asked and installed, else the default browser. Never Custom Tabs. */
+    public static boolean feedOpenUrl(String url, boolean vanadium) {
+        if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return false;
+        Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (vanadium) {
+            Intent v = new Intent(i).setPackage("app.vanadium.browser");
+            if (v.resolveActivity(ctx.getPackageManager()) != null) i = v;
+        }
+        try { ctx.startActivity(i); return true; } catch (Exception e) { Log.w(TAG, "feedOpenUrl: " + e); return false; }
+    }
+
+    public static boolean feedShare(String subject, String text) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text);
+        try { ctx.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true; }
+        catch (Exception e) { return false; }
+    }
+
+    public static boolean feedUnmetered() {
+        android.net.ConnectivityManager cm = ctx.getSystemService(android.net.ConnectivityManager.class);
+        android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        return nc != null && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+    }
+
+    static final int FEED_PICK = 7002;
+    private static String feedPickTag;
+    private static volatile String feedDoc;
+
+    /** OPML / rules file through the system document picker (no storage permission). */
+    public static void feedPick(String tag) {
+        feedPickTag = tag;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        android.app.Activity a = LauncherActivity.live();
+        if (a != null) a.runOnUiThread(() -> a.startActivityForResult(i, FEED_PICK));
+    }
+
+    static boolean feedOnActivityResult(int req, int res, Intent data) {
+        if (req != FEED_PICK) return false;
+        if (res == android.app.Activity.RESULT_OK && data != null && data.getData() != null) {
+            try (java.io.InputStream in = ctx.getContentResolver().openInputStream(data.getData())) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] b = new byte[8192]; int n;
+                while ((n = in.read(b)) > 0) { out.write(b, 0, n); if (out.size() > 5 << 20) break; }
+                feedDoc = feedPickTag + "\n" + out.toString("UTF-8");
+            } catch (Exception e) { Log.w(TAG, "feedPick: " + e); }
+        }
+        return true;
+    }
+
+    /** "tag\ntext" of the last pick, or null; cleared on read. */
+    public static String feedTakeDocument() { String d = feedDoc; feedDoc = null; return d; }
 }

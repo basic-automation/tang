@@ -1,0 +1,19 @@
+//! Feed core: parsing, dedupe keys, SQLite item store, OPML. No network here.
+pub mod model;
+pub mod opml;
+pub mod discover;
+pub mod engine;
+pub mod fetch;
+pub mod flog;
+pub mod thumbs;
+pub mod parse;
+pub mod prefs;
+pub mod lists;
+pub mod rank;
+pub mod reader;
+pub mod rules;
+pub mod signals;
+pub mod tags;
+pub mod store;
+
+pub use model::{Item, Subscription};

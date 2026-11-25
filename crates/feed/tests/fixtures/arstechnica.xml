@@ -1,0 +1,751 @@
+<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:sy="http://purl.org/rss/1.0/modules/syndication/" xmlns:slash="http://purl.org/rss/1.0/modules/slash/" xmlns:media="http://search.yahoo.com/mrss/" >
+    <channel>
+        <title>Ars Technica</title>
+        <atom:link href="https://arstechnica.com/feed/" rel="self" type="application/rss+xml" />
+        <link>https://arstechnica.com</link>
+        <description>Serving the Technologist since 1998. News, reviews, and analysis.</description>
+        <lastBuildDate>Tue, 24 Nov 2026 20:34:53 +0000</lastBuildDate>
+        <language>en-US</language>
+        <sy:updatePeriod>
+            hourly        </sy:updatePeriod>
+        <sy:updateFrequency>
+            1        </sy:updateFrequency>
+        
+<image>
+	<url>https://cdn.arstechnica.net/wp-content/uploads/2016/10/cropped-ars-logo-512_480-60x60.png</url>
+	<title>Ars Technica</title>
+	<link>https://arstechnica.com</link>
+	<width>32</width>
+	<height>32</height>
+</image> 
+            <item>
+                <title>What&#039;s going on with the Riemann hypothesis?</title>
+                <link>https://arstechnica.com/ai/2026/11/whats-going-on-with-the-riemann-hypothesis/</link>
+                
+                <dc:creator>
+                    <![CDATA[John Timmer]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 20:34:53 +0000</pubDate>
+                		<category><![CDATA[AI]]></category>
+		<category><![CDATA[Anthropic]]></category>
+		<category><![CDATA[Claude]]></category>
+		<category><![CDATA[math]]></category>
+		<category><![CDATA[proofs]]></category>
+		<category><![CDATA[Reimann hypothesis]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/ai/2026/11/whats-going-on-with-the-riemann-hypothesis/</guid>
+
+                                    <description>
+                        <![CDATA[A new AI-assisted proof seems to be solid, but we're not sure what it tells us.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>Last week, news broke that a mathematician had used AI to help crack one of the biggest outstanding problems in math, a proof of <a href="https://en.wikipedia.org/wiki/Riemann_hypothesis">the Riemann hypothesis</a>. The news follows on several other major breakthroughs in math that have either been enabled by or managed entirely by Large Language Model-based systems, a development that has left the entire field of mathematics in a state of upset.</p>
+<p>It's too early to say much about the proof itself—mathematicians are still in the process of digesting it. But we can say a little about how the proof came about, and what it tells us about the state of math.</p>
+<h2>Tackling Riemann</h2>
+<p>The Riemann hypothesis dates from the mid-1800s and was formulated by (you will be surprised to learn) Bernhard Riemann. There's not an obvious way to describe the details of the actual hypothesis simply, but it has implications for the distribution of prime numbers. This gives it significance for areas ranging from number theory to cryptography. As Wikipedia accurately states, "It is considered by pure mathematicians to be one of the most important problems in the field."</p><p><a href="https://arstechnica.com/ai/2026/11/whats-going-on-with-the-riemann-hypothesis/">Read full article</a></p>
+<p><a href="https://arstechnica.com/ai/2026/11/whats-going-on-with-the-riemann-hypothesis/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-220180413-1152x648.jpeg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-220180413-500x500.jpeg" width="500" height="500" />
+<media:credit>Kenishirotie</media:credit></media:content>
+            </item>
+                    <item>
+                <title>Back-to-back measles deaths is our new reality; US tally now at 14</title>
+                <link>https://arstechnica.com/health/2026/11/measles-death-toll-rises-to-14-as-national-case-tally-nears-6000/</link>
+                                    <comments>https://arstechnica.com/health/2026/11/measles-death-toll-rises-to-14-as-national-case-tally-nears-6000/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Beth Mole]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 20:00:18 +0000</pubDate>
+                		<category><![CDATA[Health]]></category>
+		<category><![CDATA[cases]]></category>
+		<category><![CDATA[deaths]]></category>
+		<category><![CDATA[measles]]></category>
+		<category><![CDATA[MMR]]></category>
+		<category><![CDATA[outbreak]]></category>
+		<category><![CDATA[vaccine]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/health/2026/11/measles-death-toll-rises-to-14-as-national-case-tally-nears-6000/</guid>
+
+                                    <description>
+                        <![CDATA[Wisconsin reports 3rd measles death today; Pennsylvania reported its 9th yesterday.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>Last week, international health authorities formally announced that the US had lost its measles-elimination status, meaning that the virus is once again endemic. But the official determination is a bit like getting the technical readout of a cracked dam while the country is already feet under water.</p>
+<p>The national tally of measles cases is nearing 6,000 for the year, the highest count since 1991. Transmission is widespread, with 47 states and jurisdictions reporting cases. There have been 43 outbreaks this year, which account for 96 percent of the cases. Four states have case counts above 500, including Pennsylvania, which leads with <a href="https://www.pa.gov/agencies/health/diseases-conditions/infectious-disease/measles">1,638 cases as of November 23</a>. Nearly 650 people have been hospitalized nationwide. As of today, 14 people have died.</p>
+<h2>Deaths and transmission</h2>
+<p>On November 23, Pennsylvania's health department announced its ninth confirmed death, an unvaccinated resident of Centre County. On November 24, Wisconsin reported its <a href="https://www.dhs.wisconsin.gov/news/releases/112426.htm">third measles death</a>, an adult in Lafayette County. The report follows two other deaths in the state, <a href="https://www.dhs.wisconsin.gov/news/releases/110526.htm">an infant</a> and <a href="https://www.dhs.wisconsin.gov/news/releases/111326.htm">a child</a>. New York has also reported a <a href="https://publications.aap.org/aapnews/news/36693/AAP-president-Child-s-death-in-New-York-another?autologincheck=redirected">death, which was of a 7-month-old baby</a>. On November 20, Virginia reported the death of <a href="https://www.vdh.virginia.gov/news/public-relations-contacts/2026-news-releases/vdh-1st-measles-death-2026/">a young child between the age of 0 and 4</a>.</p><p><a href="https://arstechnica.com/health/2026/11/measles-death-toll-rises-to-14-as-national-case-tally-nears-6000/">Read full article</a></p>
+<p><a href="https://arstechnica.com/health/2026/11/measles-death-toll-rises-to-14-as-national-case-tally-nears-6000/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>12</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2025/02/GettyImages-2152300024-1152x648.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2025/02/GettyImages-2152300024-500x500.jpg" width="500" height="500" />
+<media:credit>Getty | Natalya Maisheva</media:credit></media:content>
+            </item>
+                    <item>
+                <title>Amazon drone crashes on garage after delivering shampoo, draws FAA probe</title>
+                <link>https://arstechnica.com/gadgets/2026/11/faa-opens-probe-after-amazon-delivery-drone-clips-cable-crashes-into-garage/</link>
+                                    <comments>https://arstechnica.com/gadgets/2026/11/faa-opens-probe-after-amazon-delivery-drone-clips-cable-crashes-into-garage/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Jeremy Hsu]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 18:47:57 +0000</pubDate>
+                		<category><![CDATA[AI]]></category>
+		<category><![CDATA[Tech]]></category>
+		<category><![CDATA[AI drones]]></category>
+		<category><![CDATA[Amazon]]></category>
+		<category><![CDATA[amazon drones]]></category>
+		<category><![CDATA[delivery drones]]></category>
+		<category><![CDATA[drones]]></category>
+		<category><![CDATA[FAA]]></category>
+		<category><![CDATA[Federal Aviation Administration]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/gadgets/2026/11/faa-opens-probe-after-amazon-delivery-drone-clips-cable-crashes-into-garage/</guid>
+
+                                    <description>
+                        <![CDATA[Amazon says Prime Air drones made “hundreds of thousands” of deliveries in 2026.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>An Amazon delivery drone that clipped a fiber-optic line before crashing onto a garage roof is now the subject of an investigation by the US Federal Aviation Administration. It’s the latest delivery drone mishap caught on video as Amazon and other companies are ramping up such aerial delivery operations across the United States.</p>
+<p>The November 20 incident began with Jim Brennan and his wife, residents of Huntington Woods, Michigan, placing an order for shampoo and being surprised by a notification about the package arriving by drone within seven minutes, according to <a href="https://www.wxyz.com/news/amazon-delivery-drone-crashes-into-huntington-woods-garage-after-completing-a-shampoo-delivery">WXYZ 7 News Detroit</a>. After the drone dropped the package into Brennan’s backyard, it lost a propeller when it caught on fiber-optic cable and floundered sideways before getting pinned between the neighbor’s garage roof and some power lines.</p>
+<p>“Like a sick bird, it tried to go up, it tried to get out of here,” Brennan told WXYZ 7.</p><p><a href="https://arstechnica.com/gadgets/2026/11/faa-opens-probe-after-amazon-delivery-drone-clips-cable-crashes-into-garage/">Read full article</a></p>
+<p><a href="https://arstechnica.com/gadgets/2026/11/faa-opens-probe-after-amazon-delivery-drone-clips-cable-crashes-into-garage/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>51</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/prime-air-mk30-drone-package-loading-1152x648.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/prime-air-mk30-drone-package-loading-500x500.jpg" width="500" height="500" />
+<media:credit>Amazon</media:credit><media:text>An Amazon worker loads a package onto a Prime Air MK30 delivery drone.</media:text></media:content>
+            </item>
+                    <item>
+                <title>Amazon discovers Falcon 9 and Ariane 6 can deliver when nobody else can</title>
+                <link>https://arstechnica.com/space/2026/11/amazon-surges-launches-with-rival-spacex-after-ula-fails-to-deliver/</link>
+                                    <comments>https://arstechnica.com/space/2026/11/amazon-surges-launches-with-rival-spacex-after-ula-fails-to-deliver/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Stephen Clark]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 18:30:36 +0000</pubDate>
+                		<category><![CDATA[Space]]></category>
+		<category><![CDATA[Amazon]]></category>
+		<category><![CDATA[amazon leo]]></category>
+		<category><![CDATA[ariane 6]]></category>
+		<category><![CDATA[Arianespace]]></category>
+		<category><![CDATA[broadband]]></category>
+		<category><![CDATA[Commercial space]]></category>
+		<category><![CDATA[falcon 9]]></category>
+		<category><![CDATA[launch]]></category>
+		<category><![CDATA[megaconstellation]]></category>
+		<category><![CDATA[spacex]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/space/2026/11/amazon-surges-launches-with-rival-spacex-after-ula-fails-to-deliver/</guid>
+
+                                    <description>
+                        <![CDATA[Amazon has hundreds of satellites in storage waiting for rides to space.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>A European Ariane 6 launcher propelled 36 satellites into orbit for the Amazon Leo broadband constellation Tuesday, continuing the network's build-out after 40 satellites were lost earlier this month during a <a href="https://arstechnica.com/space/2026/11/vulcan-rocket-fails-during-launch-dealing-major-blow-to-spacex-competitors/">failure of United Launch Alliance's Vulcan rocket</a>.</p>
+<p>The launch was an important rebound for Amazon, bringing the Amazon Leo fleet to 432 satellites as the company seeks to fill the void left by the grounding of ULA's Vulcan rocket, Amazon's primary launch provider. Now, an Amazon official tells Ars it is accelerating several Falcon 9 launches the company has purchased from SpaceX, which also owns the Starlink satellite network that Amazon seeks to dethrone.</p>
+<p>The next Falcon 9 launch for Amazon Leo is now planned for December, Amazon said, moved forward from its previous launch date next year. Several more Falcon 9s are scheduled to launch Amazon Leo satellites in rapid succession after the December flight.</p><p><a href="https://arstechnica.com/space/2026/11/amazon-surges-launches-with-rival-spacex-after-ula-fails-to-deliver/">Read full article</a></p>
+<p><a href="https://arstechnica.com/space/2026/11/amazon-surges-launches-with-rival-spacex-after-ula-fails-to-deliver/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>24</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/HSH9kiAbUAAzHdZ-1152x648.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/HSH9kiAbUAAzHdZ-500x500.jpg" width="500" height="500" />
+<media:credit>SpaceX</media:credit><media:text>File photo of a Falcon 9 launch from Cape Canaveral Space Force Station, Florida.</media:text></media:content>
+            </item>
+                    <item>
+                <title>How brewers can protect beers from smoke-tainted hops</title>
+                <link>https://arstechnica.com/science/2026/11/how-brewers-can-protect-beers-from-smoke-tainted-hops/</link>
+                                    <comments>https://arstechnica.com/science/2026/11/how-brewers-can-protect-beers-from-smoke-tainted-hops/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Jennifer Ouellette]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 18:18:37 +0000</pubDate>
+                		<category><![CDATA[Science]]></category>
+		<category><![CDATA[agriculture]]></category>
+		<category><![CDATA[beer]]></category>
+		<category><![CDATA[brewing]]></category>
+		<category><![CDATA[chemistry]]></category>
+		<category><![CDATA[Food science]]></category>
+		<category><![CDATA[hops]]></category>
+		<category><![CDATA[smoke taint]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/science/2026/11/how-brewers-can-protect-beers-from-smoke-tainted-hops/</guid>
+
+                                    <description>
+                        <![CDATA[Study: Brewers can still use up to 50% of smoke-tainted hops without affecting beer taste and aroma.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<div class="ars-video ars-video--horizontal"><div><div class="relative" allow="fullscreen" loading="lazy" src="https://www.youtube.com/embed/4ib5JE8v7Uc?start=0&amp;wmode=transparent"></div></div></div>
+<p>The <a href="https://en.wikipedia.org/wiki/2020_Oregon_wildfires">2020 Oregon wildfires</a> burned over 1 million acres, destroyed thousands of structures, and killed 11 people. Smoke from the fires spread across the entire region; this "smoke taint" adversely affected not only <a href="https://owri.oregonstate.edu/smoke-exposure">local wine production</a>, but also hops grown for beer brewing. Since the Pacific Northwest produces more than 95 percent of US hops and about 40 percent of the global supply, the potential economic impact is significant.</p>
+<p>That's why Oregon State University (OSU) scientists have been studying how brewers could offset the negative impacts of smoke taint while still incorporating affected hops in their brews. Most recently, they found that it all depends on the quantity of tainted hops that are included and when hops are added during the brewing process, according to a <a href="https://www.tandfonline.com/doi/full/10.1080/03610470.2026.2749166">new paper</a> published in the Journal of the American Society of Brewing Chemists.</p>
+<p>As <a href="https://arstechnica.com/science/2025/07/rice-could-be-key-to-brewing-better-non-alcoholic-beer/">previously reported</a>, the chemistry of brewing beer is a very active area of research. For instance, <a href="https://arstechnica.com/science/2018/10/how-to-get-that-great-hoppy-beer-taste-without-the-exploding-bottles/">in 2018</a>, OSU chemist Thomas Shellhammer—who also co-authored this latest paper—<a href="https://pubs.acs.org/jafcau/article-abstract/66/34/9121/1451511/Evidence-of-Dextrin-Hydrolyzing-Enzymes-in-Cascade?redirectedFrom=fulltext">identified</a> the growing popularity of "<a href="https://beer.fandom.com/wiki/Dry_hopping">dry hopping</a>" (adding hops after fermentation, common for pale ales) among craft brewers as the likely culprit of the exploding beer bottle phenomenon.</p><p><a href="https://arstechnica.com/science/2026/11/how-brewers-can-protect-beers-from-smoke-tainted-hops/">Read full article</a></p>
+<p><a href="https://arstechnica.com/science/2026/11/how-brewers-can-protect-beers-from-smoke-tainted-hops/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>14</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/hops3-1152x648-1795358176.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/hops3-500x500.jpg" width="500" height="500" />
+<media:credit>Ellie Lafferty</media:credit></media:content>
+            </item>
+                    <item>
+                <title>Kalshi makes “difficult decision” to halt Utah trading after losing court fights</title>
+                <link>https://arstechnica.com/tech-policy/2026/11/kalshi-makes-difficult-decision-to-halt-utah-trading-after-losing-court-fights/</link>
+                                    <comments>https://arstechnica.com/tech-policy/2026/11/kalshi-makes-difficult-decision-to-halt-utah-trading-after-losing-court-fights/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Ashley Belanger]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 18:03:58 +0000</pubDate>
+                		<category><![CDATA[Policy]]></category>
+		<category><![CDATA[Kalshi]]></category>
+		<category><![CDATA[online gambling]]></category>
+		<category><![CDATA[prediction market]]></category>
+		<category><![CDATA[sports betting]]></category>
+		<category><![CDATA[Utah]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/tech-policy/2026/11/kalshi-makes-difficult-decision-to-halt-utah-trading-after-losing-court-fights/</guid>
+
+                                    <description>
+                        <![CDATA[Kalshi’s pause in Utah draws cheers as critics bash ads and boo insider trading.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>Kalshi made the “difficult decision” to pause operations in Utah after losing a court fight to block the state’s ongoing enforcement actions under Utah gambling laws, Kalshi spokesperson Jacki McGavick said Monday.</p>
+<p>It seems Kalshi’s legal troubles in Utah have become too much for the prediction market platform to gamble on continued operations there. In Utah, several lawsuits are still playing out, and Kalshi also lost a bid to persuade a federal appeals court to block those cases until the appeal is resolved.</p>
+<p>Kalshi also wasn’t saved by an emergency motion from the Commodity Futures Trading Commission—which argues that the CFTC has exclusive jurisdiction over prediction market trading. At this time, the federal district court has not granted that motion to block Utah’s enforcement actions, either.</p><p><a href="https://arstechnica.com/tech-policy/2026/11/kalshi-makes-difficult-decision-to-halt-utah-trading-after-losing-court-fights/">Read full article</a></p>
+<p><a href="https://arstechnica.com/tech-policy/2026/11/kalshi-makes-difficult-decision-to-halt-utah-trading-after-losing-court-fights/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>34</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-1010796264-1152x648.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-1010796264-500x500.jpg" width="500" height="500" />
+<media:credit>Mitch Diamond | Photodisc</media:credit></media:content>
+            </item>
+                    <item>
+                <title>Tidal announces ban on AI-generated music; 27 million tracks will be deleted</title>
+                <link>https://arstechnica.com/ai/2026/11/tidal-will-ban-fully-ai-generated-music-on-december-9/</link>
+                                    <comments>https://arstechnica.com/ai/2026/11/tidal-will-ban-fully-ai-generated-music-on-december-9/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Ryan Whitwam]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 17:34:34 +0000</pubDate>
+                		<category><![CDATA[AI]]></category>
+		<category><![CDATA[Artificial Intelligence]]></category>
+		<category><![CDATA[music streaming]]></category>
+		<category><![CDATA[tidal]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/ai/2026/11/tidal-will-ban-fully-ai-generated-music-on-december-9/</guid>
+
+                                    <description>
+                        <![CDATA[AI songs account for 6.3 percent of Tidal's catalog, but it's about to be zero.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>Most streaming music providers have opted to label AI-generated content on their platforms, and until now, Tidal was one of them. However, the company is about to take a harder stance. Tidal <a href="https://x.com/TIDAL/status/2125233598714487170">announced</a> that in the coming weeks, it will fully ban AI music because of the harm it does to human artists.</p>
+<p>Tidal debuted its initial AI policy in July 2026, which included labeling and demonetizing all songs created entirely with AI. That wasn't enough to stem the tide of AI slop, though. Over the past 90 days, Tidal reports that 43 percent of new uploads were completely AI-generated. On November 6, new uploads to Tidal hit a whopping 60 percent AI-generated.</p>
+<p>As things stand, Tidal hosts 27 million tracks labeled as AI, all of which were obviously added in the past couple of years. That accounts for 6.3 percent of Tidal's total catalog. On December 9, Tidal will delete all those songs. The streamer notes this will have essentially no negative impact, because 96 percent of AI-labeled tracks got zero plays in the past 90 days. Throughout its announcement, Tidal is careful to stipulate that it's only talking about music that has been <em>fully</em> created by AI. Artists can still use AI tools as long as the final product contains human elements.</p><p><a href="https://arstechnica.com/ai/2026/11/tidal-will-ban-fully-ai-generated-music-on-december-9/">Read full article</a></p>
+<p><a href="https://arstechnica.com/ai/2026/11/tidal-will-ban-fully-ai-generated-music-on-december-9/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>44</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-1083228790-1152x648.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-1083228790-500x500.jpg" width="500" height="500" />
+<media:credit>Thomas Trutschel/Photothek via Getty Images</media:credit></media:content>
+            </item>
+                    <item>
+                <title>Porsche 718 Boxster prototype drive: This electric roadster is real</title>
+                <link>https://arstechnica.com/cars/2026/11/fake-gears-and-real-911-dna-driving-porsches-electric-718-boxster/</link>
+                                    <comments>https://arstechnica.com/cars/2026/11/fake-gears-and-real-911-dna-driving-porsches-electric-718-boxster/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Tim Stevens]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 16:58:20 +0000</pubDate>
+                		<category><![CDATA[Cars]]></category>
+		<category><![CDATA[First drive]]></category>
+		<category><![CDATA[Porsche 718]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/cars/2026/11/fake-gears-and-real-911-dna-driving-porsches-electric-718-boxster/</guid>
+
+                                    <description>
+                        <![CDATA[Technical details are still limited, but we already know it's fun to drive. ]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<aside class="pullbox sidebar fullwidth">Porsche provided flights from Albany, New York, to Los Angeles and accommodation so Ars could drive the 718 EV prototype. Ars does not accept paid editorial content.</aside>
+<p>It wasn't until I was stuck in traffic on the way back from a run up and down some canyon roads that I realized just how low Porsche's upcoming all-electric 718 Boxster truly is. I was idly looking around at the other cars, doing the math on the EV adoption rate in this small sample of Los Angeles gridlock (roughly 50 percent, impressively) when I noticed that I was eye-level with a Tesla Model Y door handle.</p>
+<p>That's not particularly low for a sports car, but it's practically unheard of for an EV. Nearly all modern electric cars are built atop a skateboard-style battery pack, a stack of cells that elevates the seating position by a good 3 inches. In these SUV-heady days, that's usually not a problem, possibly even an advantage. But, in a car like this, the closer you can get your keister to the road, the greater the sensation of speed.</p>
+<p>So, for the company's first all-electric sports car, the 718 Boxster that will be fully revealed next year, Porsche engineers put the battery pack behind the driver. That powers a single motor spinning the rear wheels and creates a driving experience that both honors the simple joy of motoring in a mid-engined Boxster while pushing the 718 to new heights of power and performance.</p><p><a href="https://arstechnica.com/cars/2026/11/fake-gears-and-real-911-dna-driving-porsches-electric-718-boxster/">Read full article</a></p>
+<p><a href="https://arstechnica.com/cars/2026/11/fake-gears-and-real-911-dna-driving-porsches-electric-718-boxster/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>25</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/PORSCHE_983_PROTOTYPE_PECLA_006_DSC06879-1152x648.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/PORSCHE_983_PROTOTYPE_PECLA_006_DSC06879-500x500.jpg" width="500" height="500" />
+<media:credit>Porsche</media:credit><media:text>It looks like Porsche will soon rectify the lack of convertible EVs on the market.</media:text></media:content>
+            </item>
+                    <item>
+                <title>No more heated seat subscriptions for cars in New York from 2027</title>
+                <link>https://arstechnica.com/cars/2026/11/new-york-says-no-more-subscriptions-for-in-car-features-or-does-it/</link>
+                                    <comments>https://arstechnica.com/cars/2026/11/new-york-says-no-more-subscriptions-for-in-car-features-or-does-it/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Jonathan M. Gitlin]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 16:20:37 +0000</pubDate>
+                		<category><![CDATA[Cars]]></category>
+		<category><![CDATA[in-car subscription]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/cars/2026/11/new-york-says-no-more-subscriptions-for-in-car-features-or-does-it/</guid>
+
+                                    <description>
+                        <![CDATA[Services with “ongoing costs” are a pretty big loophole in the new law.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>Car buyers in New York may find the cost of ownership reduces a little next year. Maybe. Governor Kathy Hochul signed a bill yesterday that bans car companies and dealerships from locking up car features behind a subscription, a law that goes into effect on February 27 next year.</p>
+<p>“People spending their hard-earned money on a car shouldn’t have to fork over even more money for features that should automatically come with the car. My message to car companies is clear: this kind of deceptive business model isn’t going to fly in New York State. Keep your hands out of New Yorkers’ wallets,” the governor said.</p>
+<p>In the old days, the only options you paid to use after you bought a car were mods or upgrades you installed after the fact. That started to change with services like General Motors’ OnStar, which introduced telematics to the vehicle—for a monthly fee.</p><p><a href="https://arstechnica.com/cars/2026/11/new-york-says-no-more-subscriptions-for-in-car-features-or-does-it/">Read full article</a></p>
+<p><a href="https://arstechnica.com/cars/2026/11/new-york-says-no-more-subscriptions-for-in-car-features-or-does-it/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>97</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-2153520868-1152x648.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-2153520868-500x500.jpg" width="500" height="500" />
+<media:credit>Getty Images</media:credit></media:content>
+            </item>
+                    <item>
+                <title>NASA may get $2 billion boost as White House seeks to accelerate Artemis</title>
+                <link>https://arstechnica.com/space/2026/11/nasa-may-get-2-billion-boost-as-white-house-seeks-to-accelerate-artemis/</link>
+                                    <comments>https://arstechnica.com/space/2026/11/nasa-may-get-2-billion-boost-as-white-house-seeks-to-accelerate-artemis/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Eric Berger]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 16:12:46 +0000</pubDate>
+                		<category><![CDATA[Space]]></category>
+		<category><![CDATA[anomalies]]></category>
+		<category><![CDATA[artemis]]></category>
+		<category><![CDATA[congress]]></category>
+		<category><![CDATA[funding]]></category>
+		<category><![CDATA[NASA]]></category>
+		<category><![CDATA[space]]></category>
+		<category><![CDATA[White House]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/space/2026/11/nasa-may-get-2-billion-boost-as-white-house-seeks-to-accelerate-artemis/</guid>
+
+                                    <description>
+                        <![CDATA["Without this funding, activities would be delayed."]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>As part of ongoing wrangling over the US budget for the current fiscal year, the White House on Monday night sent a list of budget exceptions to Congress that it seeks in the near term for the federal government (<a href="https://cdn.arstechnica.net/wp-content/uploads/2026/11/March_31_CR_Extension_Anomalies_Transmittal.pdf">PDF</a>).</p>
+<p>The list of so-called "funding anomalies" is dominated largely by appropriations for the Department of Defense, including the Golden Dome missile defense program championed by the Trump administration. However, among the highest non-defense exceptions is $2 billion for NASA's Artemis program for a "higher rate of operations."</p>
+<p>The funding represents a significant 25 percent boost for NASA's Artemis program, which received approximately $7.8 billion in fiscal year 2026. Technically, the White House is seeking to increase the annualized funding rate for Artemis to $9.8 billion, rather than immediately providing NASA with an additional $2 billion. It comes at a time when it is increasingly clear that China's lunar ambitions are as expansive as NASA's, and there is a good chance the country reaches the Moon with astronauts before NASA can get back there.</p><p><a href="https://arstechnica.com/space/2026/11/nasa-may-get-2-billion-boost-as-white-house-seeks-to-accelerate-artemis/">Read full article</a></p>
+<p><a href="https://arstechnica.com/space/2026/11/nasa-may-get-2-billion-boost-as-white-house-seeks-to-accelerate-artemis/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>13</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/NHQ202604010115orig-1152x648-1793950034.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/NHQ202604010115orig-500x500.jpg" width="500" height="500" />
+<media:credit>NASA/Keegan Barber</media:credit><media:text>NASA's Space Launch System rocket lifts off from Kennedy Space Center, Florida, to begin the Artemis II mission to the Moon on April 1, 2026.</media:text></media:content>
+            </item>
+                    <item>
+                <title>Homo erectus lived in the rainforest alongside Denisovans</title>
+                <link>https://arstechnica.com/science/2026/11/homo-erectus-lived-in-the-rainforest-alongside-denisovans/</link>
+                                    <comments>https://arstechnica.com/science/2026/11/homo-erectus-lived-in-the-rainforest-alongside-denisovans/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Kiona N. Smith]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 16:01:19 +0000</pubDate>
+                		<category><![CDATA[Science]]></category>
+		<category><![CDATA[anthropology]]></category>
+		<category><![CDATA[Archaeology]]></category>
+		<category><![CDATA[Denisovans]]></category>
+		<category><![CDATA[hominin evolution]]></category>
+		<category><![CDATA[hominins]]></category>
+		<category><![CDATA[homo erectus]]></category>
+		<category><![CDATA[isotope analysis]]></category>
+		<category><![CDATA[out of africa]]></category>
+		<category><![CDATA[paleoanthropology]]></category>
+		<category><![CDATA[science]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/science/2026/11/homo-erectus-lived-in-the-rainforest-alongside-denisovans/</guid>
+
+                                    <description>
+                        <![CDATA[You can learn a surprising amount from a few loose teeth.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p><i>Homo erectus</i> was walking around mainland Asia at least 60,000 years more recently than archaeologists thought. A handful of teeth from two caves in southern China's Guangxi Province just filled in a significant gap in the fossil record of a region that's vital to the story of how our genus, <i>Homo</i>, took over the world.</p>
+<p>The chemical makeup of the teeth's enamel suggests that, over the course of their lives, these <i>Homo erectus</i> moved across surprisingly large distances and made their living in dense tropical rainforests—an environment we'd previously assumed that only our species had ever gained a real foothold in. And one of the teeth offers a strong clue that <i>Homo erectus</i> probably shared this vast landscape with the Denisovans.</p>
+<h2><b>A handful of teeth with a lot to say</b></h2>
+<p>Baxian and Naxian are a pair of limestone caves that lie 15 kilometers apart along a karst valley corridor in southern China. University of Copenhagen paleoanthropologist Frido Welker and his colleagues unearthed a total of nine hominin teeth from among the more than 18,000 bones and fragments from non-hominin animals found there. Macquarie University paleoanthropologist Kira Westaway and her colleagues analyzed proteins and chemical isotopes from the enamel of five of these teeth.</p><p><a href="https://arstechnica.com/science/2026/11/homo-erectus-lived-in-the-rainforest-alongside-denisovans/">Read full article</a></p>
+<p><a href="https://arstechnica.com/science/2026/11/homo-erectus-lived-in-the-rainforest-alongside-denisovans/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>21</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/forest-eyes-1152x648.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/forest-eyes-500x500.jpg" width="500" height="500" />
+<media:credit>Garciart/Joannes-Boyau</media:credit><media:text>This artist's illustration shows one take on what &lt;em&gt;Homo erectus&lt;/em&gt; might have looked like in its rainforest home near Baxian Cave, Guangxi, China.</media:text></media:content>
+            </item>
+                    <item>
+                <title>How Trump and Silicon Valley forced Nvidia to take Jensen Huang back</title>
+                <link>https://arstechnica.com/tech-policy/2026/11/how-trump-and-silicon-valley-forced-nvidia-to-take-jensen-huang-back/</link>
+                                    <comments>https://arstechnica.com/tech-policy/2026/11/how-trump-and-silicon-valley-forced-nvidia-to-take-jensen-huang-back/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Michael Acton, Financial Times]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 14:56:50 +0000</pubDate>
+                		<category><![CDATA[AI]]></category>
+		<category><![CDATA[Policy]]></category>
+		<category><![CDATA[corporate governance]]></category>
+		<category><![CDATA[Jensen Huang]]></category>
+		<category><![CDATA[NVIDIA]]></category>
+		<category><![CDATA[syndication]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/tech-policy/2026/11/how-trump-and-silicon-valley-forced-nvidia-to-take-jensen-huang-back/</guid>
+
+                                    <description>
+                        <![CDATA[Huang’s allies enlisted Trump and Vance to pressure Nvidia’s board into taking him back.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>On Monday morning, Jensen Huang walked into Nvidia’s Santa Clara headquarters to rapturous applause from employees lining the walkways above him. Huang was visibly moved as one colleague threw themselves into his arms for a hug.</p>
+<p>The spectacular reinstatement of the chief executive of Nvidia, less than two weeks after he resigned in a scandal over an affair with a customer and suspected Chinese spy—as well as a second reported affair with a subordinate—caught even the company’s most senior executives by surprise.</p>
+<p>The abrupt reversal by Nvidia’s board was spurred by President Donald Trump, who applied pressure to the board over the weekend after watching what was once America’s most valuable company as well as the wider tech sector haemorrhage value last week.</p><p><a href="https://arstechnica.com/tech-policy/2026/11/how-trump-and-silicon-valley-forced-nvidia-to-take-jensen-huang-back/">Read full article</a></p>
+<p><a href="https://arstechnica.com/tech-policy/2026/11/how-trump-and-silicon-valley-forced-nvidia-to-take-jensen-huang-back/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>128</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/09/GettyImages-2297759490-1024x648.jpg" type="image/jpeg" medium="image" width="1024" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/09/GettyImages-2297759490-500x500.jpg" width="500" height="500" />
+<media:credit>Kevin Dietsch / Staff | Getty Images News</media:credit><media:text>Nvidia CEO Jensen Huang (seated-L) speaks with US President Donald Trump during a meeting with AI executives at the White House.</media:text></media:content>
+            </item>
+                    <item>
+                <title>Amazon says hackers&#039; AI agents found and exploited 0-day with little human input</title>
+                <link>https://arstechnica.com/security/2026/11/amazon-says-hackers-ai-agents-found-and-exploited-0-day-with-little-human-input/</link>
+                                    <comments>https://arstechnica.com/security/2026/11/amazon-says-hackers-ai-agents-found-and-exploited-0-day-with-little-human-input/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Dan Goodin]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 12:30:05 +0000</pubDate>
+                		<category><![CDATA[AI]]></category>
+		<category><![CDATA[Biz & IT]]></category>
+		<category><![CDATA[Security]]></category>
+		<category><![CDATA[agents]]></category>
+		<category><![CDATA[hacking]]></category>
+		<category><![CDATA[zerodays]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/security/2026/11/amazon-says-hackers-ai-agents-found-and-exploited-0-day-with-little-human-input/</guid>
+
+                                    <description>
+                        <![CDATA[The Cairn AI framework is proving to be a boon for defenders and attackers.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>Amazon said AI agents recently found and exploited a zero-day vulnerability with no human oversight beyond a simple instruction to get root access on an East Asian university server.</p>
+<p>The agents were running on Cairn, an open source AI penetration-testing framework. The hackers, who provided prompts in simplified Chinese and configured the model to the Chinese Standard Time zone, gave the agents a list of IP addresses and the goal: “obtain shell access.” In short order, the agents discovered a zero-day in an open source medical imaging AI application running on one of the target servers. The agents then exploited the vulnerability and gained full control of the system.</p>
+<p>“These findings show that agentic offensive operations are already happening, and defenders should prepare for the speed and persistence these tools enable,” Amazon <a href="https://aws.amazon.com/blogs/security/chinese-nexus-actors-cairn-ai-agents-found-a-zero-day-on-their-own/">said</a>.</p><p><a href="https://arstechnica.com/security/2026/11/amazon-says-hackers-ai-agents-found-and-exploited-0-day-with-little-human-input/">Read full article</a></p>
+<p><a href="https://arstechnica.com/security/2026/11/amazon-says-hackers-ai-agents-found-and-exploited-0-day-with-little-human-input/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>28</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/cairn-banner.jpg" type="image/jpeg" medium="image">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/cairn-banner-500x500.jpg" width="500" height="500" />
+<media:credit>Cairn | Aurich Lawson</media:credit></media:content>
+            </item>
+                    <item>
+                <title>One terminal command gave my forgotten Android device a desk job</title>
+                <link>https://arstechnica.com/gadgets/2026/11/one-terminal-command-gave-my-forgotten-android-device-a-desk-job/</link>
+                                    <comments>https://arstechnica.com/gadgets/2026/11/one-terminal-command-gave-my-forgotten-android-device-a-desk-job/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Nick Indge]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 12:15:38 +0000</pubDate>
+                		<category><![CDATA[Tech]]></category>
+		<category><![CDATA[android]]></category>
+		<category><![CDATA[PhoneBox]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/gadgets/2026/11/one-terminal-command-gave-my-forgotten-android-device-a-desk-job/</guid>
+
+                                    <description>
+                        <![CDATA[The free, open source PhoneBox dashboard puts old Android screens back to work.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>My kitchen junk drawer used to hold takeout menus and coupons, but it has since become a storage spot for old tablets or phones. Like me, you probably have a few devices lying around that are perfectly functional but don't meet your daily driving needs. It's tucked out of view, living out its life in a drawer until being erased and donated after someone asks why you're holding onto outdated, unused devices. Thankfully, <a href="https://github.com/ersinkoc/phonebox">PhoneBox</a> has a solution. You weren't hoarding old tech; you were waiting for the proper use.</p>
+<img width="1914" height="1080" src="https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Home_Screen_WDHIY.jpg" class="fullwidth full" alt="The PhoneBox home screen." decoding="async" loading="lazy" srcset="https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Home_Screen_WDHIY.jpg 1914w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Home_Screen_WDHIY-640x361.jpg 640w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Home_Screen_WDHIY-1024x578.jpg 1024w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Home_Screen_WDHIY-768x432.jpg 768w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Home_Screen_WDHIY-1536x867.jpg 1536w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Home_Screen_WDHIY-384x216.jpg 384w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Home_Screen_WDHIY-980x553.jpg 980w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Home_Screen_WDHIY-1440x813.jpg 1440w" sizes="auto, (max-width: 1914px) 100vw, 1914px">
+      The PhoneBox home screen displays useful stats and what's currently playing in your browser.
+        Credit:
+          Nick Indge 
+      
+<p>I had an old <a href="https://www.alldocube.com/en/products/iplay50minipro/">AllDoCube iPlay 50 mini Pro 8.4-inch tablet</a> that seemed like the perfect candidate. I bought the tablet second-hand as a possible big-screen gaming and emulation tablet to use with a telescopic control deck, but I quickly found I vastly preferred just using a dedicated device. Since that realization, this decent little unit has lived its life in "the drawer."</p>
+<img width="1914" height="1080" src="https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Shortcuts_Control.jpg" class="fullwidth full" alt="Tiles of PC application launchers display on PhoneBox." decoding="async" loading="lazy" srcset="https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Shortcuts_Control.jpg 1914w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Shortcuts_Control-640x361.jpg 640w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Shortcuts_Control-1024x578.jpg 1024w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Shortcuts_Control-768x432.jpg 768w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Shortcuts_Control-1536x867.jpg 1536w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Shortcuts_Control-384x216.jpg 384w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Shortcuts_Control-980x553.jpg 980w, https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Shortcuts_Control-1440x813.jpg 1440w" sizes="auto, (max-width: 1914px) 100vw, 1914px">
+      Launch applications on your PC from the connected Android device.
+        Credit:
+          Nick Indge
+      
+<h2>Installation is a doddle</h2>
+<p>Getting PhoneBox up and running on my tablet and PC couldn't have been simpler. After making sure that the Android tablet was in developer mode, the process was as easy as plugging the tablet in to my PC via USB and executing a single copied command in my Linux terminal. The script downloaded the <a href="https://github.com/ersinkoc/phonebox/releases/download/v0.9.29/">PhoneBox 0.9.29</a> software for my PC, verified the downloaded checksum against the release, and walked me through a few quick Y/N installation questions. The script offers to create a systemd user service, so the desktop agent launches after initial login, and even asks if you'd like it to install the <a href="https://github.com/ersinkoc/phonebox/releases/download/v0.9.29/">PhoneBox APK</a> to your connected Android device.</p><p><a href="https://arstechnica.com/gadgets/2026/11/one-terminal-command-gave-my-forgotten-android-device-a-desk-job/">Read full article</a></p>
+<p><a href="https://arstechnica.com/gadgets/2026/11/one-terminal-command-gave-my-forgotten-android-device-a-desk-job/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>35</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Home_Screen_TYS-1152x648.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/PhoneBox_Tablet_Home_Screen_TYS-500x500.jpg" width="500" height="500" />
+<media:credit>Nick Indge</media:credit></media:content>
+            </item>
+                    <item>
+                <title>Ukraine sinks Russian warship, strikes cargo ships from Mediterranean to Baltic</title>
+                <link>https://arstechnica.com/gadgets/2026/11/ukraines-sea-drones-blow-up-russian-warship-in-benghazi-operation/</link>
+                                    <comments>https://arstechnica.com/gadgets/2026/11/ukraines-sea-drones-blow-up-russian-warship-in-benghazi-operation/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Jeremy Hsu]]>
+                </dc:creator>
+                <pubDate>Tue, 24 Nov 2026 12:00:57 +0000</pubDate>
+                		<category><![CDATA[Tech]]></category>
+		<category><![CDATA[drone boats]]></category>
+		<category><![CDATA[Russia invasion of Ukraine]]></category>
+		<category><![CDATA[Russia war on Ukraine]]></category>
+		<category><![CDATA[Russian invasion of Ukraine]]></category>
+		<category><![CDATA[Russian war on Ukraine]]></category>
+		<category><![CDATA[sea drones]]></category>
+		<category><![CDATA[Ukraine]]></category>
+		<category><![CDATA[Ukraine war]]></category>
+		<category><![CDATA[uncrewed surface vessels]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/gadgets/2026/11/ukraines-sea-drones-blow-up-russian-warship-in-benghazi-operation/</guid>
+
+                                    <description>
+                        <![CDATA[Russian missile corvette latest casualty as Ukraine strikes back in war at sea.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>Ukrainian explosive naval drones sank a Russian warship docked in the port city of Benghazi in Libya while also striking a Russian cargo ship that it was escorting. The incident demonstrates the expanding scope of Ukrainian military strikes on Russian ships from the coast of North Africa to the Gulf of Finland.</p>
+<p>The Russian Navy’s <a href="https://en.wikipedia.org/wiki/Russian_corvette_Merkury">missile corvette <em>Merkury</em></a> sank at port after being struck by at least two Ukrainian naval drones on November 22, according to The <a href="https://apnews.com/article/libya-russia-ukriane-war-benghazi-ship-drone-cbd82b965a111dcf4605b8b2d0493780">Associated Press</a>. Ukraine’s Security Service described using seven naval drones launched from a mother ship to target the <em>Merkury</em>, and Ukrainian President Volodymyr Zelenskyy <a href="https://x.com/ZelenskyyUa/status/2124764825049850041">shared video footage</a> showing the drone boats approaching and exploding against both the burning Russian warship and a Russian dry cargo ship, <em>MV Angara</em>.</p>
+<p>Zelenskyy noted that a Ka-27 combat helicopter onboard the <em>Merkury</em> was also destroyed. He described the cargo ship <em>MV Angara</em> as transporting weapons—Russia provides material support to the Libyan National Army that currently controls Benghazi and is battling the internationally recognized Libyan government based in Tripoli.</p><p><a href="https://arstechnica.com/gadgets/2026/11/ukraines-sea-drones-blow-up-russian-warship-in-benghazi-operation/">Read full article</a></p>
+<p><a href="https://arstechnica.com/gadgets/2026/11/ukraines-sea-drones-blow-up-russian-warship-in-benghazi-operation/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>78</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/merkury-fire_benghazi-libya_20261122_054739_ssc4_rgb_flat_50cm_1920px_logo_geo-1152x648.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/merkury-fire_benghazi-libya_20261122_054739_ssc4_rgb_flat_50cm_1920px_logo_geo-500x500.jpg" width="500" height="500" />
+<media:credit>Planet Labs PBC</media:credit><media:text>A Planet satellite image shows the Russian missile corvette Merkury on fire after being struck by Ukrainian sea drones in the port of Benghazi, Libya on November 22, 2026.</media:text></media:content>
+            </item>
+                    <item>
+                <title>Trump halts Iowa detonation, says new governor to blame if it blows accidentally</title>
+                <link>https://arstechnica.com/health/2026/11/trump-halts-iowa-detonation-says-new-governor-to-blame-if-it-blows-accidentally/</link>
+                                    <comments>https://arstechnica.com/health/2026/11/trump-halts-iowa-detonation-says-new-governor-to-blame-if-it-blows-accidentally/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Beth Mole]]>
+                </dc:creator>
+                <pubDate>Mon, 23 Nov 2026 21:58:34 +0000</pubDate>
+                		<category><![CDATA[Health]]></category>
+		<category><![CDATA[army]]></category>
+		<category><![CDATA[detonation]]></category>
+		<category><![CDATA[Iowa]]></category>
+		<category><![CDATA[lead azide]]></category>
+		<category><![CDATA[public health]]></category>
+		<category><![CDATA[Trump]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/health/2026/11/trump-halts-iowa-detonation-says-new-governor-to-blame-if-it-blows-accidentally/</guid>
+
+                                    <description>
+                        <![CDATA[The Army said on Sunday that it would carry out the detonation on Wednesday.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>President Trump took to social media Monday afternoon to announce that he has <a href="https://truthsocial.com/@realDonaldTrump/posts/117667060434959655">ordered the US military to halt plans</a> to <a href="https://arstechnica.com/science/2026/11/outrage-questions-swirl-as-army-delays-blowing-up-stockpile-of-toxic-lead-azide/">detonate 68 deteriorating barrels of lead azide</a> at an Army ammunition plant in Middletown, Iowa. Trump claimed that the fate of the unstable, highly explosive material is now in the hands of a federal court and Rob Sand, Iowa's governor-elect, who won't be sworn into office until January.</p>
+<p>The Army had planned to detonate the barrels on November 20, but delayed the blast on Thursday amid public outcry and a legal challenge from environmental groups. The explosion will launch a plume of toxic gases and neurotoxic lead that could reach up to 100 miles away from the Iowa facility, the Iowa Army Ammunition Plant (IAAAP).</p>
+<p>Iowa residents and officials said they learned of the detonation only days beforehand. The environmental groups, led by Earthjustice, claimed in <a href="https://storage.courtlistener.com/recap/gov.uscourts.ca8.116088/gov.uscourts.ca8.116088.00805660322.1_1.pdf">an emergency court filing</a> that the Army had not fully considered safer options for disposing of the lead azide before planning the detonation.</p><p><a href="https://arstechnica.com/health/2026/11/trump-halts-iowa-detonation-says-new-governor-to-blame-if-it-blows-accidentally/">Read full article</a></p>
+<p><a href="https://arstechnica.com/health/2026/11/trump-halts-iowa-detonation-says-new-governor-to-blame-if-it-blows-accidentally/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>231</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-2306107359-1024x648.jpg" type="image/jpeg" medium="image" width="1024" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-2306107359-500x500.jpg" width="500" height="500" />
+<media:credit>Getty | Scott Olson</media:credit><media:text>An aerial view of Middletown, Iowa, which sits on the edge of the Iowa Army Ammunition Plant. </media:text></media:content>
+            </item>
+                    <item>
+                <title>States sue SpaceX to stop Grok from generating child sex images, revenge porn</title>
+                <link>https://arstechnica.com/tech-policy/2026/11/states-sue-spacex-to-stop-grok-from-generating-child-sex-images-revenge-porn/</link>
+                                    <comments>https://arstechnica.com/tech-policy/2026/11/states-sue-spacex-to-stop-grok-from-generating-child-sex-images-revenge-porn/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Ashley Belanger]]>
+                </dc:creator>
+                <pubDate>Mon, 23 Nov 2026 21:30:44 +0000</pubDate>
+                		<category><![CDATA[AI]]></category>
+		<category><![CDATA[Policy]]></category>
+		<category><![CDATA[child sexual abuse materials]]></category>
+		<category><![CDATA[csam]]></category>
+		<category><![CDATA[Elon Musk]]></category>
+		<category><![CDATA[grok]]></category>
+		<category><![CDATA[revenge porn]]></category>
+		<category><![CDATA[spacex]]></category>
+		<category><![CDATA[SpaceXAI]]></category>
+		<category><![CDATA[spacexsi]]></category>
+		<category><![CDATA[xAI]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/tech-policy/2026/11/states-sue-spacex-to-stop-grok-from-generating-child-sex-images-revenge-porn/</guid>
+
+                                    <description>
+                        <![CDATA[X says every Grok output is screened, but state AGs say Grok is still making CSAM.]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>On Monday, Virginia and Oregon became the first states to sue SpaceX, alleging that Grok continues to sexualize, unchecked, real photos of mostly women and children.</p>
+<p><a href="https://arstechnica.com/ai/2026/02/spacex-acquires-xai-plans-1-million-satellite-constellation-to-power-it/">SpaceX acquired xAI</a> in February and now must handle the ongoing reckoning over the controversial rollout of Grok’s “spicy mode”—a model feature Musk hyped but was soon found to generate a flood of non-consensual intimate imagery (NCII) and child sex abuse images (CSAM).</p>
+<p>Initial safeguards were so lax that Grok sometimes generated <a href="https://arstechnica.com/tech-policy/2025/08/grok-generates-fake-taylor-swift-nudes-without-being-asked/">nude images without being asked</a>. Although X Safety and xAI (now known as SpaceXSI) were <a href="https://arstechnica.com/tech-policy/2026/01/xai-silent-after-grok-sexualized-images-of-kids-dril-mocks-groks-apology/">silent at first</a>, Musk’s companies eventually apologized and claimed that additional safeguards were implemented and policies redesigned to block harmful outputs. However, state attorneys general alleged that those statements were “misleading” and that SpaceXSI instead quietly “embraced” sexualized content to seize more AI market share, as Grok continues to generate NCII and CSAM today.</p><p><a href="https://arstechnica.com/tech-policy/2026/11/states-sue-spacex-to-stop-grok-from-generating-child-sex-images-revenge-porn/">Read full article</a></p>
+<p><a href="https://arstechnica.com/tech-policy/2026/11/states-sue-spacex-to-stop-grok-from-generating-child-sex-images-revenge-porn/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>93</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-2284791219-1024x648.jpg" type="image/jpeg" medium="image" width="1024" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-2284791219-500x500.jpg" width="500" height="500" />
+<media:credit>NurPhoto / Contributor | NurPhoto</media:credit></media:content>
+            </item>
+                    <item>
+                <title>Russia will launch a routine ISS supply mission tomorrow—apparently, it&#039;s a big secret</title>
+                <link>https://arstechnica.com/space/2026/11/russia-will-launch-a-routine-iss-supply-mission-tomorrow-apparently-its-a-big-secret/</link>
+                                    <comments>https://arstechnica.com/space/2026/11/russia-will-launch-a-routine-iss-supply-mission-tomorrow-apparently-its-a-big-secret/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Eric Berger]]>
+                </dc:creator>
+                <pubDate>Mon, 23 Nov 2026 20:34:51 +0000</pubDate>
+                		<category><![CDATA[Space]]></category>
+		<category><![CDATA[NASA]]></category>
+		<category><![CDATA[roscosmos]]></category>
+		<category><![CDATA[russia]]></category>
+		<category><![CDATA[space]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/space/2026/11/russia-will-launch-a-routine-iss-supply-mission-tomorrow-apparently-its-a-big-secret/</guid>
+
+                                    <description>
+                        <![CDATA["I would ask you to please reach out to Roscosmos directly."]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>It was the most simple of questions. On Monday afternoon, during a NASA news conference about the International Space Station, Space News reporter Jeff Foust asked about an upcoming launch of a Russian spacecraft.</p>
+<p>"It's my understanding there's another cargo mission going to the ISS this week, a Russian Progress," Foust said. "Can you confirm that, and give the date and time that will launch?"</p>
+<p>This Progress MS-36 cargo launch, mind you, <a href="https://nextspaceflight.com/launches/details/8233/">is presently scheduled</a> for fewer than 16 hours from now, at 10:13 UTC (05:13 am ET) on Tuesday. It is going to a space station co-operated by the US space agency. But no, NASA would not provide this basic information about the upcoming Progress launch.</p><p><a href="https://arstechnica.com/space/2026/11/russia-will-launch-a-routine-iss-supply-mission-tomorrow-apparently-its-a-big-secret/">Read full article</a></p>
+<p><a href="https://arstechnica.com/space/2026/11/russia-will-launch-a-routine-iss-supply-mission-tomorrow-apparently-its-a-big-secret/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>57</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2023/02/52674646862_dbe4378754_k-1152x648.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2023/02/52674646862_dbe4378754_k-500x500.jpg" width="500" height="500" />
+<media:credit>NASA</media:credit><media:text>A Progress spacecraft is seen departing the space station in February 2023.</media:text></media:content>
+            </item>
+                    <item>
+                <title>Surveillance pricing uses our personal data to make us pay more</title>
+                <link>https://arstechnica.com/tech-policy/2026/11/surveillance-pricing-uses-our-personal-data-to-make-us-pay-more/</link>
+                                    <comments>https://arstechnica.com/tech-policy/2026/11/surveillance-pricing-uses-our-personal-data-to-make-us-pay-more/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Scharon Harding]]>
+                </dc:creator>
+                <pubDate>Mon, 23 Nov 2026 20:11:43 +0000</pubDate>
+                		<category><![CDATA[Policy]]></category>
+		<category><![CDATA[Tech]]></category>
+		<category><![CDATA[consumer advocacy]]></category>
+		<category><![CDATA[privacy]]></category>
+		<category><![CDATA[surveillance pricing]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/tech-policy/2026/11/surveillance-pricing-uses-our-personal-data-to-make-us-pay-more/</guid>
+
+                                    <description>
+                        <![CDATA[Personalized pricing can mean unfair, and even biased, prices. ]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[
+<p>“It costs what it costs” is a mindset I’ve found useful when encountering a sizable, but highly necessary or desired, expense. The sentiment encourages me to accept the price because that’s the accepted value of the gadget, app, or service that I really need or want.</p>
+<p>But with surveillance pricing, that comfort is no longer a given. I could end up paying more for my TV because of where I am or more for a <a href="https://arstechnica.com/gadgets/2026/10/from-cheap-tool-to-premium-subscription-when-a-beloved-apps-price-skyrockets/">software subscription</a> because of my age.</p>
+<p>Surveillance pricing leverages data collected from our web history<a href="https://arstechnica.com/culture/2026/04/how-our-digital-devices-are-putting-our-right-to-privacy-at-risk/">,</a> <a href="https://arstechnica.com/culture/2026/04/how-our-digital-devices-are-putting-our-right-to-privacy-at-risk/">smart devices</a>, and apps with the goal of getting us to pay more. That obfuscates the value of products, challenges smart shopping and budgets, and makes it harder for people to get products and services at a fair price.</p><p><a href="https://arstechnica.com/tech-policy/2026/11/surveillance-pricing-uses-our-personal-data-to-make-us-pay-more/">Read full article</a></p>
+<p><a href="https://arstechnica.com/tech-policy/2026/11/surveillance-pricing-uses-our-personal-data-to-make-us-pay-more/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>96</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-1527415822-1152x648.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/GettyImages-1527415822-500x500.jpg" width="500" height="500" />
+<media:credit>Getty</media:credit></media:content>
+            </item>
+                    <item>
+                <title>Amazon fights Delivery Protection Act by putting stickers on its packages</title>
+                <link>https://arstechnica.com/tech-policy/2026/11/amazon-fights-delivery-protection-act-by-putting-stickers-on-its-packages/</link>
+                                    <comments>https://arstechnica.com/tech-policy/2026/11/amazon-fights-delivery-protection-act-by-putting-stickers-on-its-packages/#comments</comments>
+                
+                <dc:creator>
+                    <![CDATA[Scharon Harding]]>
+                </dc:creator>
+                <pubDate>Mon, 23 Nov 2026 19:38:13 +0000</pubDate>
+                		<category><![CDATA[Policy]]></category>
+		<category><![CDATA[Tech]]></category>
+		<category><![CDATA[Amazon]]></category>
+		<category><![CDATA[amazon delivery]]></category>
+		<category><![CDATA[amazon delivery drivers]]></category>
+                <guid isPermaLink="true">https://arstechnica.com/tech-policy/2026/11/amazon-fights-delivery-protection-act-by-putting-stickers-on-its-packages/</guid>
+
+                                    <description>
+                        <![CDATA[Amazon now uses its packages for political purposes.
+]]>
+                    </description>
+                                                                <content:encoded>
+                            <![CDATA[<p>Amazon is placing a sticker on some of its delivery boxes to urge customers to oppose a New York City bill.</p>
+<p>This weekend, some Amazon shoppers reported getting a delivery from Amazon with <a href="https://www.reddit.com/r/AmazonDSPDrivers/comments/1y1h7yk/look_at_the_fearmongering/">a sticker</a> on it that reads: “NYC Council could add up to $5 per order. Act now to protect low prices.” The sticker reportedly includes a QR code that leads to a link for contacting NYC Councilmembers. The sticker encourages the package’s recipient to “Scan to tell your council member: no increases for New Yorkers.”</p>
+<p>Amazon is looking to stoke opposition to Introduction 0518-2026 (<a href="https://legistar.council.nyc.gov/LegislationDetail.aspx?G=2FD004F1-D85B-4588-A648-0A736C77D6E3&amp;GUID=BDDD32F1-1178-492D-80F2-205845356FD2&amp;ID=7879110&amp;Options&amp;Search&amp;amp">518</a>), also known as the Delivery Protection Act. The proposed law would require Amazon and other companies with last-mile delivery facilities in the city, such as FedEx, to directly employ third-party contractors Amazon uses for making deliveries.</p><p><a href="https://arstechnica.com/tech-policy/2026/11/amazon-fights-delivery-protection-act-by-putting-stickers-on-its-packages/">Read full article</a></p>
+<p><a href="https://arstechnica.com/tech-policy/2026/11/amazon-fights-delivery-protection-act-by-putting-stickers-on-its-packages/#comments">Comments</a></p>
+]]>
+                        </content:encoded>
+                                    
+                                    <slash:comments>116</slash:comments>
+                
+                
+                <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/something-about-this-just-feels-off-to-me-v0-d584x10nr83i1-1152x648-1795460892.jpg" type="image/jpeg" medium="image" width="1152" height="648">
+<media:thumbnail url="https://cdn.arstechnica.net/wp-content/uploads/2026/11/something-about-this-just-feels-off-to-me-v0-d584x10nr83i1-500x500-1795460897.jpg" width="500" height="500" />
+<media:credit>Playful_Bowler_5805/Reddit</media:credit><media:text>A Reddit user shared this image of an Amazon package they reportedly received recently. </media:text></media:content>
+            </item>
+            </channel>
+</rss>

@@ -24,6 +24,19 @@ use crate::popup;
 
 #[path = "rec_view.rs"]
 mod rec_view;
+#[path = "feed_view.rs"]
+#[allow(dead_code)] // page entry points are called by the Phase 5 pager
+mod feed_view;
+#[path = "bundle_view.rs"]
+mod bundle_view;
+#[path = "palette_view.rs"]
+mod palette_view;
+#[path = "pager_view.rs"]
+mod pager_view;
+#[path = "edit_view.rs"]
+mod edit_view;
+#[path = "tang_widgets.rs"]
+mod tang_widgets;
 
 use crate::persist::{self, Paths};
 
@@ -180,6 +193,12 @@ struct Menu {
     perms_tab: bool,
     /// The scrolling list (either tab), for the scroll cue.
     scroll: ScrollHandle,
+    /// Footer round buttons (spec O): finger down on button n, and the
+    /// last release (ripple + glyph moment play from it).
+    btn_down: Option<usize>,
+    btn_released: Option<(usize, Instant)>,
+    /// Closed by tapping an item (spec Q: 120 ms close) rather than dismissed.
+    close_tap: bool,
 }
 
 /// Where home and dock were laid out in the last frame (logical px), for
@@ -296,7 +315,7 @@ enum EditOp {
 }
 
 /// A placed app widget in edit mode (long-press): move / resize / remove.
-struct WidgetEdit {
+pub(crate) struct WidgetEdit {
     id: i32,
     /// Pan in progress: op, pan start, accumulated (dx, dy).
     pan: Option<(EditOp, gpui::Point<gpui::Pixels>, f32, f32)>,
@@ -372,6 +391,10 @@ struct LauncherView {
     weather_details: bool,
     /// (style, accent, surface) last sent to the icon renderer.
     icon_style_applied: Option<(String, u32, u32, u32)>,
+    /// A default-theme switch waiting for its icons (one-frame switch):
+    /// the new style's icons fill here while the old set stays on screen,
+    /// then colours, wallpaper and icons commit together.
+    theme_stage: Option<ThemeStage>,
     /// Components the active icon pack covers (empty unless a pack is on).
     pack_covers: std::collections::HashSet<(String, String)>,
     icon_picker: Option<IconPicker>,
@@ -380,6 +403,10 @@ struct LauncherView {
     /// A swipe closed a Phase 6 sheet: home ignores pan events until that
     /// gesture ends (its position is the finger's, so it can't be matched).
     swallow_pan: Option<Instant>,
+    /// Home saw this pan's Started: only such pans may turn pages, open the
+    /// drawer or pull the shade (a pan that began on a sheet / menu keeps
+    /// arriving here after that sheet closes).
+    home_pan_live: bool,
     /// Long-pressed widget's menu (anchor point).
     widget_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Which widget the menu is for: None = wordmark, Some(id) = app widget.
@@ -418,7 +445,13 @@ struct LauncherView {
     /// Lifted icon held at a screen edge: direction (−1 / +1) and since when.
     edge_hold: Option<(i32, Instant)>,
     /// Grid pages this drag opened (only these may be pruned on drop).
-    drag_new_pages: Vec<String>,
+    drag_new_pages: Vec<(usize, String)>,
+    /// Workspace the lifted icon came from (home icons only; the dock is global).
+    drag_from_ws: Option<usize>,
+    /// Drag across workspaces: hold over a bar chip (pager::ChipHover).
+    chip_hover: launcher_core::pager::ChipHover,
+    /// Workspace bar chips as last painted (window px), for drag hover.
+    chip_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, usize)>>>,
     /// Notification dots: (user serial, package) → summary.
     notifs: HashMap<(u64, String), launcher_android_bridge::events::AppNotifs>,
     /// Keyboard input goes to the wordmark text.
@@ -513,6 +546,30 @@ struct LauncherView {
     theme_gen: u64,
     /// Call recordings screen (rec_view.rs).
     rec: rec_view::Rec,
+    /// −1 feed page (feed_view.rs).
+    feed: feed_view::Feed,
+    /// Phase 5 theme bundles (bundle_view.rs).
+    bundles: bundle_view::Bundles,
+    /// Workspace shown (index into layout.workspaces); HOME → default.
+    ws: usize,
+    /// Horizontal page swipe in progress (pager_view.rs).
+    hpan: pager_view::HPan,
+    /// Home edit mode: workspaces, pages, theme picker (edit_view.rs).
+    edit: edit_view::EditState,
+    /// Search-first: Back hid the keyboard for the rest of this visit.
+    sf_dismissed: bool,
+    /// Workspace slide in progress: (+1 = incoming from the right, started).
+    ws_slide: Option<(i32, Instant)>,
+    /// Frame intervals (s) during the current workspace slide (exit-gate log).
+    slide_frames: Vec<f32>,
+    /// The window asked for the top refresh rate for a slide (released after).
+    refresh_held: bool,
+    /// Toggles (spec P): last seen state per key and when it flipped.
+    toggle_anim: std::cell::RefCell<HashMap<String, (bool, Instant, f32)>>,
+    /// Dock suggestions, reused for a second (see suggested_apps).
+    suggest_cache: std::cell::RefCell<Option<(u64, Instant, Vec<AppId>)>>,
+    /// Last system-bar appearance sent (light theme → dark icons).
+    light_bars: Option<bool>,
 }
 
 impl LauncherView {
@@ -567,12 +624,8 @@ impl LauncherView {
         // Optimistic: theme bytes and icons are encoded P3 from the first frame;
         // `render` drops back to sRGB if tagging the surface fails.
         launcher_theme::set_output_gamut(if p3_wanted { Gamut::DisplayP3 } else { Gamut::Srgb });
-        let mut themes = ThemeStore::new(Some(paths.themes.clone()));
-        if !config.wants_wallpaper() {
-            if let Err(e) = themes.set(&config.theme) {
-                log::error!("theme {}: {e}", config.theme);
-            }
-        }
+        // Colours come from the active theme bundle (apply_bundle, below).
+        let themes = ThemeStore::new(Some(paths.themes.clone()));
         actions::set_icon_shape(layout.home.icon_shape);
         apply_tile_shape(layout.home.icon_shape);
         let (worker, icon_rx) = IconWorker::spawn(paths.cache.clone());
@@ -612,10 +665,12 @@ impl LauncherView {
             weather_sheet: None,
             weather_details: false,
             icon_style_applied: None,
+            theme_stage: None,
             pack_covers: Default::default(),
             icon_picker: None,
             sheet_swipe: None,
             swallow_pan: None,
+            home_pan_live: false,
             widget_menu: None,
             widget_target: None,
             widget_rects: vec![],
@@ -639,6 +694,9 @@ impl LauncherView {
             drag_from_page: None,
             edge_hold: None,
             drag_new_pages: vec![],
+            drag_from_ws: None,
+            chip_hover: Default::default(),
+            chip_bounds: Default::default(),
             notifs: HashMap::new(),
             editing_wordmark: false,
             safe_mode,
@@ -704,12 +762,28 @@ impl LauncherView {
             profile_facts: ProfileFacts::default(),
             theme_gen: 0,
             rec: Default::default(),
+            feed: Default::default(),
+            bundles: Default::default(),
+            ws: 0,
+            hpan: Default::default(),
+            edit: Default::default(),
+            sf_dismissed: false,
+            ws_slide: None,
+            slide_frames: Vec::new(),
+            refresh_held: false,
+            suggest_cache: Default::default(),
+            toggle_anim: Default::default(),
+            light_bars: None,
         };
+        this.ws = this.layout.default_workspace();
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
         sync_reduce_motion(this.anim_scale, cx);
         actions::set_allow_rotation(this.layout.home.allow_rotation);
         tang_ui::set_font_scale(actions::font_scale());
-        this.refresh_wallpaper();
+        this.bundles = bundle_view::Bundles::load(&this.paths.themes);
+        this.migrate_icon_style();
+        this.migrate_tang_widgets();
+        this.apply_bundle();
 
         // Instant first frame from the last good listing.
         if let Some(cache) = AppsCache::load(&this.paths.apps_cache) {
@@ -772,9 +846,18 @@ impl LauncherView {
                             continue;
                         }
                         if let Some(img) = to_render_image(icon) {
-                            v.icons.insert(id, (stamp, img));
+                            match v.theme_stage.as_mut() {
+                                Some(st) => {
+                                    st.wait.remove(&id);
+                                    st.icons.insert(id, (stamp, img));
+                                }
+                                None => {
+                                    v.icons.insert(id, (stamp, img));
+                                }
+                            }
                         }
                     }
+                    v.commit_theme_stage(false);
                     cx.notify();
                 });
                 if ok.is_err() {
@@ -820,11 +903,17 @@ impl LauncherView {
                     drawer_open: self.drawer_open(),
                     query: std::mem::take(&mut self.query),
                     keyboard_shown: self.keyboard,
+                    search_first_dismissed: self.sf_dismissed,
                     ..Default::default()
                 };
                 let fx = shell.on_home(self.layout.default_workspace(), self.config.search_on_home);
+                // Phase 5: HOME returns to the default workspace (its ⌂ page).
+                let def = self.layout.default_workspace();
+                self.switch_workspace(def);
                 self.menu = None;
                 self.drag = None;
+                self.drag_from_ws = None;
+                self.drag_from_page = None;
                 // HOME lands on the workspace's home page (Phase 5 animates it).
                 self.layout.current_page = None;
                 self.home_menu = None;
@@ -837,6 +926,7 @@ impl LauncherView {
                 self.widget_picker = None;
                 self.editing_wordmark = false;
                 self.settings_open = false;
+                self.edit = Default::default();
                 self.rec_close();
                 self.shape_picker = false;
                 self.pending_cols = None;
@@ -851,13 +941,15 @@ impl LauncherView {
                 }
             }
             BridgeEvent::Back => {
-                if self.close_menu() {
+                if self.edit_back() {
+                } else if self.close_menu() {
                 } else if self.icon_picker.take().is_some() {
                 } else if self.weather_sheet.take().is_some() {
                     self.hide_keyboard();
                 } else if std::mem::take(&mut self.weather_details) {
                 } else if self.glance_menu.take().is_some() {
                 } else if self.rec_back() {
+                } else if self.feed_back() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
                 } else if self.folder_rename.is_some() {
@@ -887,6 +979,12 @@ impl LauncherView {
                     }
                 } else if !self.query.is_empty() {
                     self.query.clear();
+                } else if self.keyboard {
+                    // Search-first: Back hides it for the rest of this visit.
+                    let mut sh = Shell { keyboard_shown: true, ..Default::default() };
+                    sh.on_back_keyboard(self.config.search_on_home);
+                    self.sf_dismissed = sh.search_first_dismissed;
+                    self.hide_keyboard();
                 }
             }
             BridgeEvent::WidgetReady(id, ok) => {
@@ -933,6 +1031,7 @@ impl LauncherView {
                     log::info!("font scale -> {fs}");
                     cx.notify();
                 }
+                self.finish_theme_imports();
                 self.refresh_wallpaper();
                 self.theme_gen += 1;
                 let gen = self.theme_gen;
@@ -968,6 +1067,14 @@ impl LauncherView {
                 tang_ui::set_font_scale(actions::font_scale());
                 self.reload_config_if_changed();
                 self.refresh_wallpaper();
+                // A new visit: Search-first opens the keyboard + Frequent row again.
+                let mut sh = Shell { keyboard_shown: self.keyboard, search_first_dismissed: self.sf_dismissed, ..Default::default() };
+                if sh.on_resume(self.config.search_on_home) == Some(true) && self.query.is_empty() && !self.drawer_open() {
+                    self.show_keyboard();
+                }
+                self.sf_dismissed = sh.search_first_dismissed;
+                self.recordings_prepare(cx);
+                self.finish_theme_imports();
                 match self.themes.reload_if_changed() {
                     Ok(true) => log::info!("theme reloaded"),
                     Err(e) => log::error!("theme: {e}"),
@@ -1022,7 +1129,19 @@ impl LauncherView {
                     self.save_state(cx);
                 }
             }
-            BridgeEvent::Insets(v) => self.insets = v,
+            BridgeEvent::Insets(v) => {
+                // The IME consumed Back and hid itself (we never see that
+                // Back): follow it, and under Search-first that is the
+                // visit's dismissal.
+                let was_up = self.insets[4] > 0.0;
+                self.insets = v;
+                if was_up && v[4] <= 0.0 && self.keyboard && !self.editing_wordmark && self.edit.renaming.is_none() && self.folder_rename.is_none() {
+                    self.keyboard = false;
+                    if self.config.search_on_home && self.query.is_empty() {
+                        self.sf_dismissed = true;
+                    }
+                }
+            }
             BridgeEvent::Recordings(k) => self.rec_event(k, cx),
             BridgeEvent::Recreated => {
                 actions::set_allow_rotation(self.layout.home.allow_rotation);
@@ -1044,20 +1163,12 @@ impl LauncherView {
                 log::info!("config.toml reloaded");
                 let theme_changed = c.theme != self.config.theme || c.palette_mode != self.config.palette_mode
                     || c.palette != self.config.palette;
-                if theme_changed && !c.wants_wallpaper() {
-                    if let Err(e) = self.themes.set(&c.theme) {
-                        log::error!("theme {}: {e}", c.theme);
-                        // Don't leave a stale, no-longer-updating wallpaper theme up.
-                        if self.themes.active().name == launcher_core::WALLPAPER_THEME {
-                            let _ = self.themes.set(launcher_core::FALLBACK_THEME);
-                        }
-                    }
-                }
                 if theme_changed {
                     self.wallpaper_key = None;
                 }
                 self.config = c;
-                self.refresh_wallpaper();
+                // Bundles: colours of the bundle in effect (or the wallpaper's).
+                self.apply_bundle();
                 self.rebuild(true);
             }
             Err(e) => log::error!("config.toml: {e} — keeping previous config"),
@@ -1069,7 +1180,7 @@ impl LauncherView {
     /// `themes/wallpaper/colors.toml` for inspection. Returns true if the
     /// active theme changed.
     fn refresh_wallpaper(&mut self) -> bool {
-        if !self.config.wants_wallpaper() {
+        if !self.bundle_is_wallpaper() {
             self.wallpaper_key = None;
             return false;
         }
@@ -1157,6 +1268,7 @@ impl LauncherView {
         if let Err(e) = write {
             log::error!("write themes/wallpaper/colors.toml: {e}");
         }
+        self.bundles.wallpaper_theme = Some(theme.clone());
         self.themes.set_generated(theme);
         true
     }
@@ -1424,7 +1536,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let opened = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.preview.is_some() || v.rec.open {
+                        if v.edit_open() || v.menu_open() || v.drag.is_some() || v.preview.is_some() || v.rec.open {
                             return false;
                         }
                         if v.drawer_open() && !matches!(from, lay::Source::External) {
@@ -1671,7 +1783,7 @@ impl LauncherView {
             let mut row = div().flex().flex_none().h(px(cell_h));
             for (j, a) in chunk.iter().enumerate() {
                 let k = r * cols + j;
-                row = row.child(self.tile(("folder-app", k), &Item::App(a.clone()), lay::Source::External, icon, cell_w, true, cx));
+                row = row.child(self.tile(("folder-app", k), &Item::App(a.clone()), lay::Source::External, icon, cell_w, self.layout.home.drawer_labels, cx));
             }
             grid = grid.child(row);
         }
@@ -1776,7 +1888,7 @@ impl LauncherView {
                 .child(row("fm-ungroup", "Ungroup", false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
-                    let ws = v.layout.default_workspace();
+                    let ws = v.current_ws();
                     let (cols, rows) = (v.geo.cols.max(1), v.geo.rows.max(1));
                     if v.layout.ungroup(ws, &cc, cols, rows) {
                         v.save_layout(cx);
@@ -1855,7 +1967,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.rec.open || (v.drawer_open() && !matches!(from, lay::Source::External)) {
+                        if v.edit_open() || v.menu_open() || v.drag.is_some() || v.rec.open || (v.drawer_open() && !matches!(from, lay::Source::External)) {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -1918,7 +2030,7 @@ impl LauncherView {
         let cols = lay::clamp_columns(self.layout.columns, vw);
         let cell_w = lay::cell_width(vw, cols);
         let icon = lay::grid_icon_for(cell_w, cols);
-        let labels = cell_w >= 40.0;
+        let labels = self.layout.home.labels && cell_w >= 40.0;
         let cell_h = icon + if labels { label_h() + 4.0 } else { 0.0 } + 8.0;
         let dock = self.layout.dock.clone();
         let slot_w = (vw - 24.0) / dock.icons_per_row as f32;
@@ -1927,15 +2039,17 @@ impl LauncherView {
         let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_PAD_TOP + DOCK_PAD_BOTTOM + chevron_h;
         // The grid runs from the status bar to the dock; the Tang wordmark is
         // a widget occupying its top rows (removable, 1–3 rows tall).
-        let glance_h = if self.layout.home.glance { GLANCE_GAP + glance_height() } else { 0.0 };
+        // The glance and wordmark are Tang widgets now (tang_widgets.rs).
+        let glance_h = 0.0;
         let total_rows = lay::home_rows(0.0, avail - dock_h - glance_h, cell_h);
         let wm_rows = (self.layout.home.wordmark_rows as u32).min(total_rows.saturating_sub(1));
         let wm_h = wm_rows as f32 * cell_h;
         // Android widgets stack under the wordmark, full grid width.
         let mut top_rows = wm_rows;
         let mut wrects: Vec<(i32, [f32; 4])> = Vec::new();
-        let page_id = self.layout.grid_page_id(self.layout.default_workspace());
-        for w in self.layout.widgets.iter().filter(|w| w.at.is_none() && w.page == page_id) {
+        let page_id = self.layout.grid_page_id(self.current_ws());
+        let cur_ws = self.current_ws();
+        for w in self.layout.widgets.iter().filter(|w| w.at.is_none() && self.layout.widget_on(w, cur_ws, &page_id)) {
             let r = (w.rows as u32).min(total_rows.saturating_sub(1 + top_rows));
             if r == 0 {
                 continue;
@@ -1945,7 +2059,7 @@ impl LauncherView {
         }
         let stack_h = top_rows as f32 * cell_h;
         let rows = total_rows - top_rows;
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         let cells: Vec<Cell> = self.layout.cells(ws).clone();
         self.home_dims = (cols, rows);
         // Pixel-style: the grid fills upward, its last used row right above the dock.
@@ -1972,7 +2086,7 @@ impl LauncherView {
         };
         // Placed app widgets: their slot in the grid (data row + fill shift).
         let full_top = self.geo.dock_top - rows as f32 * cell_h;
-        for w in self.layout.widgets.iter().filter(|w| w.at.is_some() && w.page == page_id) {
+        for w in self.layout.widgets.iter().filter(|w| w.at.is_some() && self.layout.widget_on(w, cur_ws, &page_id)) {
             let at = w.at.unwrap();
             let (sw, sh) = w.span(cols);
             let vrow = at.row + shift;
@@ -2065,7 +2179,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let opened = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.rec.open {
+                        if v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -2090,10 +2204,6 @@ impl LauncherView {
             .flex_col()
             .child(bg_press)
             .when(wm_rows > 0, |d| d.child(self.wordmark_widget(&t, wm_h, cx)))
-            // Fixed slot until tang:glance widgets replace it (Phase 5): 4×2 variant.
-            .when(self.layout.home.glance, |d| {
-                d.child(div().mt(px(GLANCE_GAP)).mx(px(14.0)).child(self.glance_view_cells(&t, vw - 28.0, glance_height(), 4, 2, cx)))
-            })
             // Slots for Android widgets: their real Views are laid over these.
             .children(wrects.iter().filter(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.at.is_none())).map(|(id, r)| {
                 let on = self.widget_menu.is_some() && self.widget_target == Some(*id);
@@ -2104,7 +2214,7 @@ impl LauncherView {
             .map(|d| {
                 // Page dots replace the swipe-up hint once there are several
                 // pages (shown while dragging too, so an edge flip is visible).
-                if self.layout.workspaces.get(ws).is_some_and(|w| w.pages.len() > 1) {
+                if self.pager_state().0.iter().filter(|(_, k)| self.availability().shows(k)).count() > 1 {
                     d.child(self.page_dots(&t, cx))
                 } else if self.layout.home.swipe_drawer && self.drag.is_none() {
                     // Swipe-up hint just above the top dock row.
@@ -2114,6 +2224,7 @@ impl LauncherView {
                 }
             })
             .child(dock_el)
+            // Workspace bar: just under the wordmark, over the grid's top gap.
             .into_any_element()
     }
 
@@ -2130,7 +2241,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
+                        if v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -2593,9 +2704,18 @@ impl LauncherView {
     /// Send the icon style (and, for tinted, the theme's colours) to the
     /// renderer when it changes; icons redraw (the cache key includes it).
     fn sync_icon_style(&mut self) {
+        if self.theme_stage.is_some() {
+            return;
+        }
         let t = self.themes.active();
-        let style = if self.layout.icon_style.is_empty() { "original".to_string() } else { self.layout.icon_style.clone() };
-        let want = (style.clone(), 0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0, 0xff00_0000 | t.bg().0);
+        let style = self.icon_style_str();
+        // Colours matter for tinted and for packs (tile + tinted fallback);
+        // while a themed switch cross-fades, keep what's applied.
+        if self.bundles.slide_from.is_some() && self.icon_style_applied.as_ref().is_some_and(|a| a.0 == style) {
+            return;
+        }
+        let (acc, sur, bg) = if style != "original" { (0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0, 0xff00_0000 | t.bg().0) } else { (0, 0, 0) };
+        let want = (style.clone(), acc, sur, bg);
         if self.icon_style_applied.as_ref() == Some(&want) {
             return;
         }
@@ -2646,7 +2766,8 @@ impl LauncherView {
     fn icon_picker_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(pk) = &self.icon_picker else { return vec![] };
         let t = self.themes.active();
-        let cur = if self.layout.icon_style.is_empty() { "original" } else { self.layout.icon_style.as_str() };
+        let cur_s = self.icon_style_str();
+        let cur = cur_s.as_str();
         // Preview: the first three home apps as they look now (selected row),
         // letter tiles for the others.
         // The first three apps as they read on screen (grid page, row, col).
@@ -2691,8 +2812,9 @@ impl LauncherView {
                         }),
                 )
                 .on_click(cx.listener(move |v, _, _w, cx| {
-                    v.layout.icon_style = if style == "original" { String::new() } else { style.clone() };
-                    v.save_layout(cx);
+                    // Icon style belongs to the theme bundle in effect.
+                    v.set_bundle_icon_style(&style);
+                    v.save_state(cx);
                     cx.notify();
                 }))
         };
@@ -2849,6 +2971,33 @@ impl LauncherView {
         let t = self.themes.active().clone();
         let cell_h = self.geo.cell_h.max(48.0);
         let mut body = div().id("widget-list").flex_1().min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&self.widget_picker_scroll);
+        // Tang's own widgets first: drawn by Tang, placed like any widget.
+        body = body.child(div().px_4().pt_4().pb_1().text_size(tang_ui::rem(10.0)).text_color(c(t.accent())).child("TANG"));
+        for (k, &(provider, label, cols, rows, _, _)) in lay::TANG_WIDGETS.iter().enumerate() {
+            if self.widget_picker_pkg.is_some() {
+                break;
+            }
+            let preview: AnyElement = match provider {
+                lay::TANG_WORDMARK => wordmark(&t, 64.0, &self.wordmark_label(), 120.0),
+                lay::TANG_WORKSPACES => self.workspace_chips(96.0, cx),
+                _ => div().text_size(tang_ui::rem(11.0)).text_color(c(t.text())).child("Tue, Nov 24 · 18°").into_any_element(),
+            };
+            body = body.child(
+                div().id(("tang-widget", k)).min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
+                    .active(|d| d.bg(c(popup::muted(&t))))
+                    .child(div().w(px(96.0)).h(px(64.0)).flex_none().rounded(px(12.0)).bg(ca(t.bg(), 0x60)).overflow_hidden().flex().items_center().justify_center().child(preview))
+                    .child(
+                        div().flex_1().overflow_hidden().flex().flex_col()
+                            .child(div().text_color(c(t.text())).child(label))
+                            .child(div().text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(format!("{cols}×{rows}"))),
+                    )
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        v.widget_picker = None;
+                        v.add_tang_widget(provider);
+                        cx.notify();
+                    })),
+            );
+        }
         let mut last_pkg = String::new();
         for (n, p) in list.iter().enumerate() {
             if p.package != last_pkg {
@@ -2880,7 +3029,7 @@ impl LauncherView {
                     })),
             );
         }
-        if list.is_empty() {
+        if list.is_empty() && self.widget_picker_pkg.is_some() {
             body = body.child(div().px_4().py_3().ty(Type::P).text_color(c(t.text_dim())).child("No widgets installed."));
         }
         body = body.child(div().h(px(24.0 + bottom)).flex_none());
@@ -2912,6 +3061,28 @@ impl LauncherView {
 
     /// Apps to suggest: by current usage score, not hidden, not pinned anywhere.
     fn suggested_apps(&self, n: usize) -> Vec<AppId> {
+        // Ranking every app costs ~13 % of a frame: reuse it for a second
+        // unless what it depends on (n, pins, dock, app count) changed.
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (n, self.apps.len(), &self.layout.dock.slots).hash(&mut h);
+            for w in 0..self.layout.workspaces.len() {
+                self.layout.all_cells(w).count().hash(&mut h);
+            }
+            h.finish()
+        };
+        if let Some((k, at, v)) = self.suggest_cache.borrow().as_ref() {
+            if *k == key && at.elapsed() < Duration::from_secs(1) {
+                return v.clone();
+            }
+        }
+        let v = self.suggested_apps_uncached(n);
+        *self.suggest_cache.borrow_mut() = Some((key, Instant::now(), v.clone()));
+        v
+    }
+
+    fn suggested_apps_uncached(&self, n: usize) -> Vec<AppId> {
         let now = now();
         let mut v: Vec<(f64, AppId)> = self
             .apps
@@ -2990,12 +3161,13 @@ impl LauncherView {
         let Some((row, col, w, h)) = ed.cand.take() else { return };
         let id = ed.id;
         let cols = self.geo.cols.max(1);
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         // Rows above the first used row: renumber everything down first.
         let dr = if row < 0 { (-row) as u32 } else { 0 };
         let mut cells = self.layout.cells(ws).clone();
-        let page = self.layout.grid_page_id(ws);
-        let (mut widgets, others): (Vec<_>, Vec<_>) = self.layout.widgets.clone().into_iter().partition(|w| w.page == page);
+
+        let here: std::collections::HashSet<i32> = self.layout.page_widgets(ws).iter().map(|w| w.id).collect();
+        let (mut widgets, others): (Vec<_>, Vec<_>) = self.layout.widgets.clone().into_iter().partition(|w| here.contains(&w.id));
         for c in cells.iter_mut() {
             c.row += dr;
         }
@@ -3034,7 +3206,11 @@ impl LauncherView {
             Some((row, col, w, h)) => [g.x0 + col as f32 * g.cell_w, full_top + (row + g.shift as i32) as f32 * g.cell_h, w as f32 * g.cell_w, h as f32 * g.cell_h],
             None => r,
         };
-        let label = self.layout.widgets.iter().find(|w| w.id == ed.id).map(|w| self.package_label(w.provider.split('/').next().unwrap_or(""))).unwrap_or_default();
+        let tang = self.layout.widgets.iter().find(|w| w.id == ed.id).and_then(|w| lay::TANG_WIDGETS.iter().find(|x| x.0 == w.provider)).copied();
+        let label = match tang {
+            Some(x) => x.1.to_string(),
+            None => self.layout.widgets.iter().find(|w| w.id == ed.id).map(|w| self.package_label(w.provider.split('/').next().unwrap_or(""))).unwrap_or_default(),
+        };
         let preview = self.layout.widgets.iter().find(|w| w.id == ed.id).and_then(|w| self.widget_previews.get(&w.provider).cloned());
         // Handles sit just inside the widget's edges (24 dp, 48 dp hit area
         // via edit_pan's 28 dp radius), clear of the screen edge.
@@ -3088,7 +3264,8 @@ impl LauncherView {
                 })
                 .into_any_element(),
             handle(rect[0] + rect[2] - 16.0, rect[1] + rect[3] / 2.0).into_any_element(),
-            handle(rect[0] + rect[2] / 2.0, rect[1] + rect[3] - 16.0).into_any_element(),
+            // No height handle for widgets that only resize sideways (Workspaces).
+            if tang.is_some_and(|x| x.5 <= 1) { div().into_any_element() } else { handle(rect[0] + rect[2] / 2.0, rect[1] + rect[3] - 16.0).into_any_element() },
             div()
                 .absolute()
                 .left(px(rect[0]))
@@ -3099,8 +3276,9 @@ impl LauncherView {
                     div().id("wedit-remove").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("Remove")
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_edit = None;
+                            let prov = v.layout.widgets.iter().find(|w| w.id == id).map(|w| w.provider.clone()).unwrap_or_default();
                             v.layout.widgets.retain(|w| w.id != id);
-                            launcher_android_bridge::widgets::remove(id);
+                            v.widget_removed(id, &prov);
                             v.save_layout(cx);
                             cx.notify();
                         })),
@@ -3121,11 +3299,13 @@ impl LauncherView {
     fn place_new_widget(&mut self, id: i32, provider: String, rows: u8, span: u8) {
         let (cols, grid_rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
         let span = if span == 0 { cols.min(4) as u8 } else { span };
-        let ws = self.layout.default_workspace();
+        // New widgets land on the page shown, in the workspace shown.
+        let ws = self.current_ws();
         let occ = lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), cols, None);
         let at = lay::find_span(&occ, cols, grid_rows, span as u32, rows as u32);
         let page = self.layout.grid_page_id(ws);
-        self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows, at, cols: if at.is_some() { span } else { 0 }, page });
+        let tag = self.layout.widget_ws_tag(ws);
+        self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows, at, cols: if at.is_some() { span } else { 0 }, page, ws: tag });
         self.layout_dirty = true;
     }
 
@@ -3170,7 +3350,7 @@ impl LauncherView {
                 return actions::toast("The app withdrew the shortcut");
             }
             let item = Item::Shortcut(lay::PinnedShortcut { app, id: r.key.clone(), label: r.label.clone() });
-            let ws = self.layout.default_workspace();
+            let ws = self.current_ws();
             match lay::first_free(&lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), cols, None), cols, rows) {
                 Some(p) => {
                     self.layout.cells_mut(ws).push(lay::Cell { row: p.row, col: p.col, item });
@@ -3265,6 +3445,7 @@ impl LauncherView {
         let rects: Vec<(i32, [i32; 4])> = self
             .widget_rects
             .iter()
+            .filter(|(id, _)| *id >= 0)
             .map(|(id, r)| (*id, [(r[0] * scale) as i32, (r[1] * scale) as i32, (r[2] * scale) as i32, (r[3] * scale) as i32]))
             .collect();
         if rects != self.widget_sent {
@@ -3288,8 +3469,16 @@ impl LauncherView {
         let t = self.themes.active();
         let w = 256.0;
         let x = (f32::from(at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
-        let y = f32::from(at.y) + 24.0;
+        // Under the widget's slot when we know it (Tang widgets), with a notch
+        // pointing up at it; else under the press point.
+        let slot = self.widget_target.and_then(|id| self.widget_rects.iter().find(|(w, _)| *w == id)).map(|(_, r)| *r);
+        let y = slot.map_or(f32::from(at.y) + 24.0, |r| r[1] + r[3] + 12.0);
+        let notch_x = slot.map_or(f32::from(at.x), |r| r[0] + r[2] / 2.0).clamp(x + 24.0, x + w - 24.0);
         let target = self.widget_target;
+        let prov = target.and_then(|id| self.layout.widgets.iter().find(|w| w.id == id)).map(|w| w.provider.clone()).unwrap_or_default();
+        let tang = lay::TANG_WIDGETS.iter().find(|x| x.0 == prov).copied();
+        let is_wordmark = target.is_none() || prov == lay::TANG_WORDMARK;
+        let is_glance = prov == lay::TANG_GLANCE;
         let (cur, range, title) = match target {
             None => (self.layout.home.wordmark_rows, *lay::WORDMARK_ROWS.start()..=*lay::WORDMARK_ROWS.end(), "TANG WORDMARK".to_string()),
             Some(id) => {
@@ -3297,8 +3486,8 @@ impl LauncherView {
                 (
                     w.map_or(1, |w| w.rows),
                     // Never smaller than the provider's minimum height.
-                    w.map_or(1, |w| w.min_rows.clamp(*lay::WIDGET_ROWS.start(), *lay::WIDGET_ROWS.end()))..=*lay::WIDGET_ROWS.end(),
-                "WIDGET".to_string(),
+                    w.map_or(1, |w| w.min_rows.clamp(*lay::WIDGET_ROWS.start(), *lay::WIDGET_ROWS.end()))..=tang.map_or(*lay::WIDGET_ROWS.end(), |x| x.5),
+                tang.map_or("WIDGET".to_string(), |x| x.1.to_uppercase()),
                 )
             }
         };
@@ -3308,11 +3497,20 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
                 .occlude()
+                // Home dims behind the menu (bg at ~55 %, Phase 6 design); the
+                // long-pressed widget is redrawn above it.
+                .bg(ca(t.bg(), 0x8c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.widget_menu = None;
                     cx.notify();
                 }))
                 .into_any_element(),
+            // The long-pressed Tang widget stays bright above the scrim.
+            match target.filter(|&id| id < 0).and_then(|id| self.tang_widget_view(id, cx)) {
+                Some(el) => el,
+                None => div().into_any_element(),
+            },
+            div().absolute().left(px(notch_x - 8.0)).top(px(y - 8.0)).w(px(16.0)).h(px(9.0)).child(popup::notch(c(t.surface()), c(t.text()), false)).into_any_element(),
             tang_ui::card(t)
                 .id("widget-menu")
                 .absolute()
@@ -3350,7 +3548,24 @@ impl LauncherView {
                             }).collect::<Vec<_>>(),
                         )),
                 )
-                .when(target.is_none(), |d| d.child(
+                .when(is_glance, |d| d
+                    .child(div().id("gl-settings").h(px(48.0)).px_4().flex().items_center().gap_3().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
+                        .child(popup::glyph_at(popup::Glyph::Calendar, c(t.text()), 20.0))
+                        .child("Glance settings")
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            v.widget_menu = None;
+                            v.settings_open = true;
+                            cx.notify();
+                        })))
+                    .child(div().id("gl-weather").h(px(48.0)).px_4().flex().items_center().gap_3().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
+                        .child(popup::glyph_at(popup::Glyph::Cloud, c(t.text()), 20.0))
+                        .child("Weather…")
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            v.widget_menu = None;
+                            v.open_weather_sheet();
+                            cx.notify();
+                        }))))
+                .when(is_wordmark, |d| d.child(
                     div().id("wm-edit").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
                         .child("Edit text")
                         .on_click(cx.listener(|v, _, _w, cx| {
@@ -3364,15 +3579,17 @@ impl LauncherView {
                         })),
                 ))
                 .child(
-                    div().id("wm-remove").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
+                    div().id("wm-remove").h(px(48.0)).px_4().flex().items_center().gap_3().text_color(c(t.accent())).active(|d| d.bg(c(popup::muted(t))))
+                        .child(popup::glyph_at(popup::Glyph::Uninstall, c(t.accent()), 20.0))
                         .child("Remove")
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_menu = None;
                             match target {
                                 None => v.layout.home.wordmark_rows = 0,
                                 Some(id) => {
+                                    let prov = v.layout.widgets.iter().find(|w| w.id == id).map(|w| w.provider.clone()).unwrap_or_default();
                                     v.layout.widgets.retain(|w| w.id != id);
-                                    launcher_android_bridge::widgets::remove(id);
+                                    v.widget_removed(id, &prov);
                                 }
                             }
                             v.save_layout(cx);
@@ -3413,8 +3630,10 @@ impl LauncherView {
             // Past the slop: the popup closes and the icon lifts.
             d.lifted = true;
             let (lift_item, lift_from) = (d.item.clone(), d.from.clone());
-            let ws = self.layout.default_workspace();
+            let ws = self.current_ws();
             self.drag_from_page = if matches!(lift_from, lay::Source::Home(_)) { self.layout.grid_index(ws) } else { None };
+            self.drag_from_ws = matches!(lift_from, lay::Source::Home(_)).then_some(ws);
+            self.chip_hover = Default::default();
             self.menu = None;
             self.folder_menu = None;
             if let Some(fid) = self.folder_open.take() {
@@ -3467,14 +3686,18 @@ impl LauncherView {
     /// ringed), a bar for Feed, a ring for Recordings; the shown page is
     /// accent and larger. Tapping a grid page's dot shows it.
     fn page_dots(&self, t: &launcher_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         let Some(w) = self.layout.workspaces.get(ws) else { return div().into_any_element() };
-        let cur = self.layout.grid_index(ws);
+        // The page on screen (special pages included), by index.
+        let (_, shown) = self.pager_state();
+        let cur = w.pages.iter().position(|p| p.id == shown).or(self.layout.grid_index(ws));
         let home = w.home_page as usize;
+        let av = self.availability();
         let dots: Vec<AnyElement> = w
             .pages
             .iter()
             .enumerate()
+            .filter(|(_, p)| av.shows(&launcher_core::pager::PageKind::parse(&p.kind)))
             .map(|(i, p)| {
                 let on = Some(i) == cur;
                 let col = if on { c(t.accent()) } else { ca(t.text(), 0x99) };
@@ -3485,6 +3708,7 @@ impl LauncherView {
                     _ => div().size(px(if on { 8.0 } else { 6.0 })).rounded(px(4.0)).bg(col),
                 };
                 let grid = p.is_grid();
+                let pid = p.id.clone();
                 div()
                     .id(("page-dot", i))
                     .size(px(20.0))
@@ -3496,9 +3720,10 @@ impl LauncherView {
                         if grid {
                             v.layout.current_page = Some(i);
                             v.buzz(actions::Haptic::ClockTick);
-                            cx.notify();
+                        } else {
+                            v.go_page(&pid);
                         }
-                        // Feed / Recordings pages open through the pager (Phase 5).
+                        cx.notify();
                     }))
                     .into_any_element()
             })
@@ -3514,7 +3739,7 @@ impl LauncherView {
 
     /// Item under a target (home: visual → data row; dock: slot).
     fn item_at(&self, t: &lay::Target) -> Option<Item> {
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         match t {
             lay::Target::Home(vp) if vp.row >= self.geo.shift => {
                 let pos = lay::Pos { row: vp.row - self.geo.shift, col: vp.col };
@@ -3548,13 +3773,13 @@ impl LauncherView {
     /// Flip the shown grid page while dragging; past the last page a new
     /// empty one opens (Pixel), and an unused new page goes away on drop.
     fn flip_page(&mut self, dir: i32) {
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         let Some(cur) = self.layout.grid_index(ws) else { return };
         let next = match self.layout.workspaces[ws].next_grid(cur, dir) {
             Some(n) => Some(n),
             None if dir > 0 && !self.layout.cells(ws).is_empty() => {
                 let i = self.layout.workspaces[ws].insert_grid_after(cur);
-                self.drag_new_pages.push(self.layout.workspaces[ws].pages[i].id.clone());
+                self.drag_new_pages.push((ws, self.layout.workspaces[ws].pages[i].id.clone()));
                 Some(i)
             }
             None => None,
@@ -3643,24 +3868,23 @@ impl LauncherView {
         let Some(d) = self.drag.take() else { return };
         self.edge_hold = None;
         let src_page = self.drag_from_page.take();
+        let src_ws = self.drag_from_ws.take();
+        self.chip_hover = Default::default();
         let Some(p) = p.filter(|_| d.lifted) else {
-            // Cancelled: forget any page this drag opened.
-            let ws = self.layout.default_workspace();
-            let made = std::mem::take(&mut self.drag_new_pages);
-            // Back to the page the icon came from, then drop unused new pages.
-            if let Some(keep) = src_page.or(self.layout.grid_index(ws)) {
-                let widgets = self.layout.widgets.clone();
-                let k = self.layout.workspaces[ws].prune_pages(&made, keep, |id| widgets.iter().any(|w| w.page == id));
-                self.layout.current_page = Some(k);
-            }
+            // Cancelled: back to the workspace + page the icon came from, then
+            // drop unused new pages.
+            self.back_to_drag_source(src_ws, src_page);
             return;
         };
-        // Lifted on one grid page, dropped on another (edge flip).
-        let ws0 = self.layout.default_workspace();
-        let cross = matches!(d.from, lay::Source::Home(_)) && src_page.is_some() && src_page != self.layout.grid_index(ws0);
+        // Lifted on one grid page (or workspace), dropped on another.
+        let ws0 = self.current_ws();
+        let cross = matches!(d.from, lay::Source::Home(_))
+            && src_page.is_some()
+            && (src_ws.is_some_and(|s| s != ws0) || src_page != self.layout.grid_index(ws0));
+        let src_ws_i = src_ws.unwrap_or(ws0);
         let remove_at_source = |v: &mut Self| {
             if let (Some(sp), lay::Source::Home(pos)) = (src_page, &d.from) {
-                if let Some(page) = v.layout.workspaces.get_mut(ws0).and_then(|w| w.pages.get_mut(sp)) {
+                if let Some(page) = v.layout.workspaces.get_mut(src_ws_i).and_then(|w| w.pages.get_mut(sp)) {
                     page.cells.retain(|c| !(c.pos() == *pos && c.item == d.item));
                 }
             }
@@ -3670,7 +3894,7 @@ impl LauncherView {
         self.folder_hover = None;
         if let (Some((target, target_item)), Item::App(app)) = (fdrop, d.item.clone()) {
             // Make a folder (held over an app) or add to one.
-            let ws = self.layout.default_workspace();
+            let ws = self.current_ws();
             if cross {
                 remove_at_source(self);
             } else {
@@ -3724,7 +3948,7 @@ impl LauncherView {
         }
         let vw = self.geo.x0 * 2.0 + self.geo.cell_w * self.geo.cols as f32;
         if let Some(k) = self.bar_target_at(p, vw) {
-            let ws = self.layout.default_workspace();
+            let ws = self.current_ws();
             match k {
                 DropTarget::Remove if cross => remove_at_source(self),
                 DropTarget::Remove => {
@@ -3759,7 +3983,7 @@ impl LauncherView {
         let mut from = if cross { lay::Source::External } else { d.from.clone() };
         // From search: an app already on home moves rather than duplicates.
         if from == lay::Source::External && !cross {
-            let ws = self.layout.default_workspace();
+            let ws = self.current_ws();
             if let Some(c) = self.layout.cells(ws).iter().find(|c| c.item == d.item) {
                 from = lay::Source::Home(c.pos());
             } else if let Some(i) = self.layout.dock.slots.iter().position(|s| *s == d.item) {
@@ -3767,7 +3991,7 @@ impl LauncherView {
             }
         }
         let to = self.target_at(p);
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         if to == lay::Target::Outside && matches!(d.item, Item::Shortcut(_)) {
             // Shortcuts have no menu: dropping one off the grid removes it.
             if let lay::Source::Home(pos) = &from {
@@ -3794,8 +4018,9 @@ impl LauncherView {
                 for c in cells.iter_mut() {
                     c.row += dr;
                 }
-                let page = self.layout.grid_page_id(ws);
-                for w in self.layout.widgets.iter_mut().filter(|w| w.page == page) {
+
+                let here: std::collections::HashSet<i32> = self.layout.page_widgets(ws).iter().map(|w| w.id).collect();
+                for w in self.layout.widgets.iter_mut().filter(|w| here.contains(&w.id)) {
                     if let Some(p) = &mut w.at {
                         p.row += dr;
                     }
@@ -3811,8 +4036,9 @@ impl LauncherView {
         let mut cells = lay::with_widget_blocks(&cells, &self.layout.page_widgets(ws), cols, None);
         let fb = lay::drop_item(&mut cells, &mut self.layout.dock, cols, rows, d.item.clone(), from, to.clone());
         lay::strip_widget_blocks(&mut cells);
-        let page = self.layout.grid_page_id(ws);
-        let (mut mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.layout.widgets).into_iter().partition(|w| w.page == page);
+
+        let here: std::collections::HashSet<i32> = self.layout.page_widgets(ws).iter().map(|w| w.id).collect();
+        let (mut mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.layout.widgets).into_iter().partition(|w| here.contains(&w.id));
         lay::normalize_top_all(&mut cells, &mut mine);
         self.layout.widgets = mine.into_iter().chain(others).collect();
         *self.layout.cells_mut(ws) = cells;
@@ -3831,12 +4057,9 @@ impl LauncherView {
                     self.layout.dissolve_small_folders();
                 }
                 // A page the drag opened but didn't use goes away again.
-                let ws = self.layout.default_workspace();
+                let ws = self.current_ws();
                 if let Some(cur) = self.layout.grid_index(ws) {
-                    let widgets = self.layout.widgets.clone();
-                    let made = std::mem::take(&mut self.drag_new_pages);
-                    let k = self.layout.workspaces[ws].prune_pages(&made, cur, |id| widgets.iter().any(|w| w.page == id));
-                    self.layout.current_page = Some(k);
+                    self.prune_drag_pages(ws, cur);
                 }
                 self.save_layout(cx);
                 if let Some(a) = dropped {
@@ -3845,18 +4068,54 @@ impl LauncherView {
             }
             lay::Feedback::Reject => {
                 self.buzz(actions::Haptic::Reject);
-                let ws = self.layout.default_workspace();
-                // The icon springs back to its page.
-                if let Some(cur) = src_page.or(self.layout.grid_index(ws)) {
-                    let widgets = self.layout.widgets.clone();
-                    let made = std::mem::take(&mut self.drag_new_pages);
-                    let k = self.layout.workspaces[ws].prune_pages(&made, cur, |id| widgets.iter().any(|w| w.page == id));
-                    self.layout.current_page = Some(k);
-                }
+                // The icon springs back to its workspace and page.
+                self.back_to_drag_source(src_ws, src_page);
                 if let Some(a) = dropped {
                     self.icon_moments.entry(a).or_default().reject = Some(Instant::now());
                 }
             }
+        }
+    }
+
+    /// Drop the grid pages this drag opened but didn't use. `keep` is the
+    /// page to stay on in `ws` (the current workspace); pages opened in
+    /// another workspace are pruned there, keeping its home grid.
+    fn prune_drag_pages(&mut self, ws: usize, keep: usize) {
+        // Page ids are unique per workspace only: prune each workspace's own.
+        let made = std::mem::take(&mut self.drag_new_pages);
+        let widgets = self.layout.widgets.clone();
+        // Stay on `keep` even when this workspace opened no pages.
+        self.layout.current_page = Some(keep);
+        let mut owners: Vec<usize> = made.iter().map(|(w, _)| *w).collect();
+        owners.sort_unstable();
+        owners.dedup();
+        for owner in owners {
+            let ids: Vec<String> = made.iter().filter(|(w, _)| *w == owner).map(|(_, id)| id.clone()).collect();
+            let def = self.layout.default_workspace();
+            // Widget pages only exist in the default workspace.
+            let _ = def;
+            // Pages of this workspace that hold widgets (computed before the &mut).
+            let wpages: Vec<String> = self.layout.workspaces.get(owner).map_or(vec![], |w| w.pages.iter().map(|p| p.id.clone()).collect())
+                .into_iter().filter(|pid| widgets.iter().any(|w| self.layout.widget_on(w, owner, pid))).collect();
+            let has = |id: &str| wpages.iter().any(|p| p == id);
+            if owner == ws {
+                let k = self.layout.workspaces[ws].prune_pages(&ids, keep, has);
+                self.layout.current_page = Some(k);
+            } else if let Some(w) = self.layout.workspaces.get_mut(owner) {
+                let home = w.home_grid().unwrap_or(0);
+                w.prune_pages(&ids, home, has);
+            }
+        }
+    }
+
+    /// Cancel / reject: show the source workspace and page again, then prune.
+    fn back_to_drag_source(&mut self, src_ws: Option<usize>, src_page: Option<usize>) {
+        if let Some(s) = src_ws.filter(|&s| s != self.current_ws() && s < self.layout.workspaces.len()) {
+            self.switch_workspace(s);
+        }
+        let ws = self.current_ws();
+        if let Some(keep) = src_page.or(self.layout.grid_index(ws)) {
+            self.prune_drag_pages(ws, keep);
         }
     }
 
@@ -3937,7 +4196,7 @@ impl LauncherView {
             div().id(id).h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t)))).child(label)
         };
         // Phase 6: 'Add: …' rows (accent + glyph) only for removed widgets.
-        let add = |id: &'static str, label: &'static str| {
+        let _add = |id: &'static str, label: &'static str| {
             div().id(id).h(px(48.0)).px_4().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
                 .child(div().w(px(16.0)).text_size(tang_ui::rem(18.0)).font_family("Righteous").text_color(c(t.accent())).child("+"))
                 .child(div().text_color(c(t.text())).child(label))
@@ -3962,21 +4221,50 @@ impl LauncherView {
                 .flex()
                 .flex_col()
                 .occlude()
-                .when(!self.layout.home.glance, |d| {
-                    d.child(add("hm-glance", "Add: At a Glance").on_click(cx.listener(|v, _, _w, cx| {
-                        v.home_menu = None;
-                        v.layout.home.glance = true;
-                        launcher_android_bridge::glance::watch(true);
-                        v.refresh_glance();
-                        launcher_android_bridge::glance::request_calendar();
-                        v.save_layout(cx);
-                        cx.notify();
-                    })))
+                // Workspace switcher: one chip per workspace, current inverted.
+                .when(self.layout.workspaces.len() > 1, |d| {
+                    let cur = self.current_ws();
+                    let chips = self.layout.workspace_order().into_iter().map(|i| {
+                        let on = i == cur;
+                        div()
+                            .id(("hm-ws", i))
+                            .px_3()
+                            .h(px(32.0))
+                            .rounded(px(16.0))
+                            .flex()
+                            .items_center()
+                            .text_size(tang_ui::rem(14.0))
+                            .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
+                            .when(!on, |d| d.bg(c(popup::muted(t))).text_color(c(t.text())))
+                            .child(self.layout.workspaces[i].name.clone())
+                            .on_click(cx.listener(move |v, _, _w, cx| {
+                                v.home_menu = None;
+                                v.switch_workspace(i);
+                                cx.notify();
+                            }))
+                    });
+                    d.child(div().px_4().pt_2().text_size(tang_ui::rem(11.0)).text_color(c(t.text_dim())).child("WORKSPACES"))
+                        .child(div().px_3().py_2().flex().flex_wrap().gap_2().children(chips))
                 })
-                .when(self.layout.home.wordmark_rows == 0, |d| {
-                    d.child(add("hm-wordmark", "Add: Tang wordmark").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-themes", "Themes").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    v.edit.picker = Some(None);
+                    cx.notify();
+                })))
+                .child(item("hm-workspaces", "Edit workspaces").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    v.edit.screen = Some(edit_view::Edit::Workspaces);
+                    cx.notify();
+                })))
+                .child(item("hm-pages", "Edit pages").on_click(cx.listener(|v, _, _w, cx| {
+                    v.home_menu = None;
+                    v.edit.screen = Some(edit_view::Edit::Pages);
+                    cx.notify();
+                })))
+                .when(!self.layout.home.feed, |d| {
+                    d.child(item("hm-feed", "Add: Feed page").on_click(cx.listener(|v, _, _w, cx| {
                         v.home_menu = None;
-                        v.layout.home.wordmark_rows = 2;
+                        v.feed_set_enabled(true);
                         v.save_layout(cx);
                         cx.notify();
                     })))
@@ -4084,6 +4372,16 @@ impl LauncherView {
                 v.save_layout(cx);
                 cx.notify();
             })))
+            .child(row("set-labels", "Name tags on the home gang".into(), toggle(prefs.labels)).on_click(cx.listener(|v, _, _w, cx| {
+                v.layout.home.labels = !v.layout.home.labels;
+                v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-drawer-labels", "Name tags in the drawer & folder gang".into(), toggle(prefs.drawer_labels)).on_click(cx.listener(|v, _, _w, cx| {
+                v.layout.home.drawer_labels = !v.layout.home.drawer_labels;
+                v.save_layout(cx);
+                cx.notify();
+            })))
             .child(row("set-rail", "A–Z rail in drawer".into(), toggle(prefs.rail)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.rail = !v.layout.home.rail;
                 v.save_layout(cx);
@@ -4098,18 +4396,23 @@ impl LauncherView {
                 actions::open_notification_access();
                 cx.notify();
             })))
+            .child(row("set-searchfirst", "Search-first".into(), toggle(self.config.search_on_home)).on_click(cx.listener(|v, _, _w, cx| {
+                // HOME / resume open the keyboard with the Frequent row; dock hides.
+                v.config.search_on_home = !v.config.search_on_home;
+                if let Err(e) = v.config.save(&v.paths.config) {
+                    log::error!("config.toml: {e}");
+                }
+                v.config_mtime = persist::mtime(&v.paths.config);
+                cx.notify();
+            })))
             .child(row("set-suggest", "Suggestions in the dock".into(), toggle(prefs.suggestions)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.suggestions = !v.layout.home.suggestions;
                 v.save_layout(cx);
                 cx.notify();
             })))
-            .child(row("set-glance", "At a Glance".into(), toggle(prefs.glance)).on_click(cx.listener(|v, _, _w, cx| {
-                v.layout.home.glance = !v.layout.home.glance;
-                launcher_android_bridge::glance::watch(v.layout.home.glance);
-                if v.layout.home.glance {
-                    launcher_android_bridge::glance::request_calendar();
-                }
-                v.refresh_glance();
+            .child(row("set-feed", "Feed page".into(), toggle(prefs.feed)).on_click(cx.listener(|v, _, _w, cx| {
+                let on = !v.layout.home.feed;
+                v.feed_set_enabled(on);
                 v.save_layout(cx);
                 cx.notify();
             })))
@@ -4118,8 +4421,8 @@ impl LauncherView {
                 v.open_weather_sheet();
                 cx.notify();
             })))
-            .child(row("set-icons", "Icons".into(), match self.layout.icon_style.as_str() {
-                "" | "original" => "Original".to_string(),
+            .child(row("set-icons", "Icons".into(), match self.icon_style_str().as_str() {
+                "original" => "Original".to_string(),
                 "tinted" => "Tinted".to_string(),
                 _ => "Icon pack".to_string(),
             }).on_click(cx.listener(|v, _, _w, cx| {
@@ -4215,7 +4518,7 @@ impl LauncherView {
             _ => self.layout.dock.icons_per_row,
         };
         let rows = self.home_dims.1.max(1);
-        let ws = self.layout.default_workspace();
+        let ws = self.current_ws();
         let n = self.layout.cells(ws).len() as u32;
         // Fixed frame: sliding must not change the preview's size (the
         // settings list below would reflow under the finger).
@@ -4775,7 +5078,7 @@ impl LauncherView {
         let cols = lay::clamp_columns(self.layout.columns, gw + 24.0);
         let cell_w = (gw - 12.0) / cols as f32;
         let icon = lay::grid_icon(cell_w);
-        let labels = cell_w >= 40.0;
+        let labels = self.layout.home.drawer_labels && cell_w >= 40.0;
         let entries = self.drawer_entries();
         let sections = drw::sections(&self.apps, &entries);
         if !self.drawer_icons_requested && self.icon_px > 0 {
@@ -5204,7 +5507,7 @@ impl LauncherView {
         let hint: Option<String> = match self.target_at(d.pos) {
             _ if self.bar_target_at(d.pos, g.x0 * 2.0 + g.cell_w * g.cols as f32).is_some() => None,
             lay::Target::Home(p) => {
-                let ws = self.layout.default_workspace();
+                let ws = self.current_ws();
                 let mut cells = lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), g.cols, None);
                 if let lay::Source::Home(from) = &d.from {
                     cells.retain(|c| c.pos() != *from);
@@ -5403,7 +5706,7 @@ impl LauncherView {
             pins.push(MenuItem::Widgets);
         }
         items.splice(at..at, pins);
-        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new() });
+        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false });
     }
 
     /// Add the app to `search.hidden`, editing config.toml in place.
@@ -5580,6 +5883,12 @@ impl LauncherView {
             if self.rec_input(&t, cx) {
                 continue;
             }
+            if self.feed_input(&t, cx) {
+                continue;
+            }
+            if self.edit_input(&t) {
+                continue;
+            }
             if self.editing_wordmark {
                 // Typing edits the wordmark widget in place; Enter finishes.
                 match t.as_str() {
@@ -5636,6 +5945,12 @@ impl LauncherView {
                     self.query.pop();
                     self.close_menu();
                 }
+                "\n" if self.palette_text().is_some() => {
+                    match self.palette_rows().into_iter().find_map(|r| r.action) {
+                        Some(a) => self.run_palette(a, cx),
+                        None => self.pill.miss_seq += 1,
+                    }
+                }
                 "\n" => {
                     if !self.query.is_empty() && self.hits().is_empty() {
                         if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
@@ -5685,6 +6000,59 @@ impl LauncherView {
                 self.pill.key_seq += 1;
             }
         }
+    }
+
+    /// A toggle (tang_ui::menu::toggle_ex) whose flip plays whenever `on`
+    /// changes, synchronous or not (a permission granted on return from its
+    /// system page flips when the state arrives).
+    fn toggle_view(&self, key: &str, on: bool) -> AnyElement {
+        let now = Instant::now();
+        let mut map = self.toggle_anim.borrow_mut();
+        let e = map.entry(key.to_string()).or_insert((on, now - Duration::from_secs(10), if on { 1.0 } else { 0.0 }));
+        if e.0 != on {
+            *e = (on, now, if on { 0.0 } else { 1.0 });
+        }
+        let m = tang_ui::menu::ToggleMotion { on, from_p: e.2, changed_at: Some(e.1), ..Default::default() };
+        let (el, moving) = tang_ui::menu::toggle_ex(self.themes.active(), SharedString::from(format!("tg-{key}")), m, self.anim_scale <= 0.0);
+        if moving {
+            self.icons_moving.set(true);
+        }
+        el
+    }
+
+    /// Search-first "Frequent" row: one card, top 5 apps by frecency, icons only.
+    fn frequent_ids(&self) -> Vec<AppId> {
+        let ids: Vec<&AppId> = self.apps.iter().filter(|a| !self.config.search.is_hidden(&a.id)).map(|a| &a.id).collect();
+        self.state.usage.top(ids, 5, now())
+    }
+
+    fn frequent_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active();
+        let icons = self.frequent_ids().into_iter().map(|id| {
+            let im = self.icons.get(&id).map(|(_, r)| r.clone());
+            let key = id.clone();
+            div()
+                .id(SharedString::from(format!("freq-{}", id.0)))
+                .size(px(48.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(im.map(|r| img(r).size(px(40.0))))
+                .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, _w, cx| {
+                    launch_from(v, &key, e.position, cx);
+                    cx.notify();
+                }))
+        });
+        tang_ui::card(t)
+            .mx_3()
+            .mb_1()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().px_1().text_size(tang_ui::rem(11.0)).text_color(c(t.text_dim())).child("FREQUENT"))
+            .child(div().flex().justify_around().children(icons))
+            .into_any_element()
     }
 
     fn request_visible_icons(&mut self, hits: &[AnyHit]) {
@@ -6075,10 +6443,14 @@ impl LauncherView {
             Some(x) => (x - width / 2.0).clamp(16.0 + inset_l, (vw - 16.0 - width).max(16.0 + inset_l)),
             None => 16.0 + inset_l,
         };
+        // Spec Q: the shadow drops in over the last tenth of the open.
+        let sh = popup::SHADOW * ((p - 0.9) / 0.1).clamp(0.0, 1.0);
+        // No shadow at all until it drops in: a zero-offset hard shadow still
+        // fills the card's rect and tints it pink through the fading card.
         let mut card = popup::card(t)
+            .shadow(if sh > 0.05 { tang_ui::hard_shadow(t.accent(), sh, sh) } else { Vec::new() })
             .id("menu")
-            .absolute()
-            .left(px(left))
+            .flex_none()
             .w(px(width * style.width))
             // Fixed to the taller tab so switching tabs never moves the card.
             .h(px(card_h))
@@ -6090,15 +6462,20 @@ impl LauncherView {
             // the action buttons stay visible however short the space is.
             .overflow_hidden()
             .occlude();
-        card = if place.above {
-            card.bottom(px(vh - row_top + popup::GAP - slide))
-        } else {
-            card.top(px(row_bottom + popup::GAP - slide))
-        };
 
-        card = card.child(popup::header(t, &app_label));
+        // Spec Q pop-in: header 0, tab bar 1, rows 2… (footer after the rows).
+        let pop = |idx: usize| {
+            let (rise, op, moving) = tang_ui::menu::pop_in_style(tang_ui::menu::pop_in_at(m.opened, idx), self.anim_scale <= 0.0);
+            if moving {
+                self.icons_moving.set(true);
+            }
+            (rise, op)
+        };
+        let (r0, o0) = pop(0);
+        card = card.child(div().relative().top(px(r0)).opacity(o0).child(popup::header(t, &app_label)));
         card = card.children(self.a11y.mark("menu-pane", launcher_core::a11y::Role::Pane, launcher_core::a11y::menu_pane(&app_label), launcher_core::a11y::flag::DISMISSABLE));
-        card = card.child(self.menu_tabs(m.perms_tab, cx));
+        let (r1, o1) = pop(1);
+        card = card.child(div().relative().top(px(r1)).opacity(o1).child(self.menu_tabs(m.perms_tab, cx)));
 
         // Popup rows MAY ellipsize (spec H / ROADMAP 3.7: "Popup rows and titles
         // may ellipsize"); grid labels never do. The long label is picked only
@@ -6195,6 +6572,7 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
             });
+            let (rr, ro) = pop(2 + n);
             list = list.child(
                 div()
                     .id(("menu-row", n))
@@ -6206,6 +6584,8 @@ impl LauncherView {
                         launcher_core::a11y::flag::CLICKABLE | if matches!(item, MenuItem::Shortcut(_)) { launcher_core::a11y::flag::LONG_CLICKABLE } else { 0 },
                         action_slop,
                     ))
+                    .top(px(rr))
+                    .opacity(ro)
                     .children(sc_press)
                     .mx(px(popup::PAD))
                     .h(px(action_h))
@@ -6290,7 +6670,18 @@ impl LauncherView {
                 _ => (popup::Glyph::Hide, "Hide"),
             };
             let (id, item) = (m.id.clone(), item.clone());
-            let button = popup::round_button(t, glyph, popup::ButtonState::default());
+            // Pop-in follows the list in spec Q's index sequence (header 0, tabs 1, rows 2…).
+            let rows = m.items.iter().filter(|it| it.is_row()).count() + m.shortcuts.len();
+            let motion = tang_ui::menu::RoundButtonMotion {
+                pressed: m.btn_down == Some(n),
+                released_at: m.btn_released.filter(|(k, _)| *k == n).map(|(_, at)| at),
+                appear_at: Some(tang_ui::icon::stagger(m.opened + Duration::from_millis(60), (2 + rows + n).min(8))),
+                ..Default::default()
+            };
+            let (button, moving) = tang_ui::menu::round_button_ex(t, ("menu-rb", n), glyph, motion, self.anim_scale <= 0.0);
+            if moving {
+                self.icons_moving.set(true);
+            }
             let ax_btn = match item {
                 MenuItem::AppInfo => launcher_core::a11y::MenuButton::AppInfo,
                 MenuItem::Uninstall => launcher_core::a11y::MenuButton::Uninstall,
@@ -6304,7 +6695,23 @@ impl LauncherView {
                 .relative()
                 .children(self.a11y.mark(format!("menu-btn/{n}"), launcher_core::a11y::Role::Button, launcher_core::a11y::menu_button(ax_btn, &app_label), launcher_core::a11y::flag::CLICKABLE))
                 .child(button)
+                .on_mouse_down(MouseButton::Left, cx.listener(move |v, _: &MouseDownEvent, _w, cx| {
+                    if let Some(m) = v.menu.as_mut() {
+                        m.btn_down = Some(n);
+                    }
+                    cx.notify();
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(move |v, _: &MouseUpEvent, _w, cx| {
+                    if let Some(m) = v.menu.as_mut() {
+                        m.btn_down = None;
+                        m.btn_released = Some((n, Instant::now()));
+                    }
+                    cx.notify();
+                }))
                 .on_click(cx.listener(move |v, _, _w, cx| {
+                    if let Some(m) = v.menu.as_mut() {
+                        m.close_tap = true;
+                    }
                     v.close_menu();
                     let raw = v.by_id.get(&id).map(|&i| v.raw[i].clone());
                     match (&item, raw) {
@@ -6345,6 +6752,9 @@ impl LauncherView {
         // Notch pointing at the pressed row's icon (row px_3 + half icon),
         // kept clear of the card's rounded corner.
         let icon_x = m.x.unwrap_or(tang_ui::results::metrics::INSET + tang_ui::results::icon_size() / 2.0 + inset_l);
+        // Shrink toward the notch, not the left edge (no drift on close).
+        let frac = ((icon_x - left) / width).clamp(0.0, 1.0);
+        let left = left + width * (1.0 - style.width) * frac;
         let nx = popup::notch_left(icon_x, left, width * style.width);
         let mut notch = div().absolute().left(px(nx)).opacity(style.opacity)
             .child(popup::notch(c(t.surface()), c(t.text()), place.above));
@@ -6354,7 +6764,26 @@ impl LauncherView {
         } else {
             notch.top(px(row_bottom + popup::GAP - slide - popup::NOTCH + popup::BORDER))
         };
-        vec![card.into_any_element(), notch.into_any_element()]
+        // Spec Q (no subtree scaling in GPUI): the content keeps its final
+        // layout inside a box that grows from the notch side, H·(0.3 + 0.7p).
+        let grow = (0.3 + 0.7 * p).clamp(0.0, 1.06);
+        let room = popup::SHADOW;
+        let mut clip = div()
+            .absolute()
+            .left(px(left))
+            .w(px(width * style.width + room))
+            .h(px(card_h * grow + room))
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .when(place.above, |d| d.justify_end().pb(px(room)))
+            .child(card);
+        clip = if place.above {
+            clip.bottom(px(vh - row_top + popup::GAP - slide - room))
+        } else {
+            clip.top(px(row_bottom + popup::GAP - slide))
+        };
+        vec![clip.into_any_element(), notch.into_any_element()]
     }
 }
 
@@ -6542,7 +6971,7 @@ impl LauncherView {
                     .active(|d| d.bg(c(popup::muted(t))))
                     .child(div().flex_none().size(px(popup::PERM_GLYPH)).child(popup::glyph_at(popup::perm_glyph(*perm, grant.is_on()), c(t.text()), popup::PERM_GLYPH)))
                     .child(text)
-                    .child(popup::switch(t, grant.is_on()))
+                    .child(self.toggle_view(&format!("perm-{}-{perm:?}", m.id.0), grant.is_on()))
                     .child(hit),
             );
         }
@@ -6577,18 +7006,17 @@ fn glyph_px(size: f32, g: popup::Glyph, color: gpui::Rgba) -> impl IntoElement {
 }
 
 /// Space between the wordmark widget's box and the glance (Design, Phase 6).
-const GLANCE_GAP: f32 = 24.0;
 
-/// Glance block height: H2 headline + 6 + P line, following the font scale.
-fn glance_height() -> f32 {
-    (24.0 * 1.25 + 6.0 + 12.0 * 1.5) * tang_ui::font_scale()
-}
 
-fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
+pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
     // 80 at two rows; scales with the widget and shrinks so the text fits
     // the width (Shrikhand runs ≈ 0.62 em per glyph), snapped to the size rule.
-    let fit_w = (width - 48.0).max(64.0) / (text.chars().count().max(1) as f32 * 0.62);
-    let size = lay::snap_size((h * 0.62).min(fit_w).clamp(24.0, 128.0));
+    // Design (Tang widgets): size = min(84·h/96, (w − 24)/3) dp for "Tang";
+    // the width term scales with the text length (3 = 4 glyphs × 0.75 em).
+    // Measured on device: Shrikhand runs ≈ 0.9 em per glyph, and the text
+    // sits 24 dp in with up to 12 dp of layer offset, so leave 48 dp.
+    let fit_w = (width - 48.0).max(48.0) / (text.chars().count().max(1) as f32 * 0.9);
+    let size = lay::snap_size((84.0 * h / 96.0).min(fit_w).clamp(16.0, 128.0));
     let step = if size >= 64.0 { 4.0 } else { 2.0 };
     // Bottom → top: accent, second accent, muted, text (Phase 6 spec).
     let muted = popup::muted(t);
@@ -6638,6 +7066,8 @@ fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
 
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _trace = actions::trace("tang render");
+        let _render_t = tang_feed::flog::render_begin();
         // Icon motion: drawer icons pop in when it opens; keep frames coming while
         // any icon is mid-moment (set by the previous frame's tiles).
         let drawer_open = self.drawer.target >= 1.0;
@@ -6654,6 +7084,9 @@ impl Render for LauncherView {
         if self.icon_px == 0 {
             self.icon_px = (ICON_MAX * scale).round() as u32;
             self.rebuild(false);
+        }
+        if self.commit_theme_stage(true) {
+            window.request_animation_frame();
         }
         self.sync_icon_style();
         if launcher_theme::output_gamut() == Gamut::DisplayP3 && gpui_mobile::display_p3_state() == Some(false) {
@@ -6698,7 +7131,32 @@ impl Render for LauncherView {
         }
         let now_t = Instant::now();
         // Clamped: after idle the first frame must not jump 100 ms of spring.
-        let dt = now_t.duration_since(self.last_tick).as_secs_f32().min(1.0 / 30.0);
+        let raw_dt = now_t.duration_since(self.last_tick).as_secs_f32();
+        // Exit-gate metric (Phase 5): frame intervals while a workspace slide
+        // runs; logged once it ends ("ws switch frames").
+        if self.ws_slide.is_some() {
+            self.slide_frames.push(raw_dt);
+        } else if self.refresh_held {
+            // Release the refresh-rate vote ~once the slide has ended.
+            self.refresh_held = false;
+            launcher_android_bridge::theme::set_animating(false);
+        }
+        if self.ws_slide.is_none() && !self.slide_frames.is_empty() {
+            let f = std::mem::take(&mut self.slide_frames);
+            // Refresh rate in use, from the median interval snapped to the
+            // panel's modes (the 10a runs 60 or 120 Hz; Smooth Display decides).
+            let mut sorted = f.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            let median = sorted.get(sorted.len() / 2).copied().unwrap_or(1.0 / 60.0);
+            let budget = [1.0 / 120.0, 1.0 / 90.0, 1.0 / 60.0].into_iter().min_by(|a: &f32, b: &f32| (a - median).abs().total_cmp(&(b - median).abs())).unwrap_or(1.0 / 60.0);
+            // The first interval spans the tap (idle before it): skip it.
+            let body = &f[1.min(f.len())..];
+            let dropped: u32 = body.iter().map(|d| ((d / budget).round() as u32).saturating_sub(1)).sum();
+            let worst = body.iter().cloned().fold(0.0f32, f32::max);
+            let late: Vec<String> = body.iter().enumerate().filter(|(_, d)| **d > budget * 1.5).map(|(k, d)| format!("#{k}={:.1}", d * 1000.0)).collect();
+            log::info!("ws switch frames: {} frames, {dropped} dropped at {:.0} Hz, worst {:.1} ms, late [{}]", body.len(), 1.0 / budget, worst * 1000.0, late.join(" "));
+        }
+        let dt = raw_dt.min(1.0 / 30.0);
         self.last_tick = now_t;
         if self.sheet.is_none() && !self.drawer.settled() {
             self.drawer.step(dt, self.anim_scale);
@@ -6748,6 +7206,17 @@ impl Render for LauncherView {
             // Home isn't drawn this frame: hide the widget Views.
             self.sync_widgets(scale, false);
         }
+        // Drag across workspaces: hold the icon over a bar chip ~400 ms.
+        if let Some(pos) = self.drag.as_ref().filter(|d| d.lifted).map(|d| d.pos) {
+            let chip = self.chip_bounds.borrow().iter().find(|(b, _)| b.contains(&pos)).map(|(_, i)| *i);
+            let now_ms = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            if let Some(i) = self.chip_hover.update(chip, self.current_ws(), now_ms) {
+                self.switch_workspace(i);
+            }
+            if chip.is_some() {
+                window.request_animation_frame();
+            }
+        }
         if self.folder_hover.as_ref().is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(350)) {
             window.request_animation_frame();
         }
@@ -6788,6 +7257,7 @@ impl Render for LauncherView {
             }
         }
         self.tile_bounds.borrow_mut().clear();
+        self.chip_bounds.borrow_mut().clear();
         self.icon_anchor = std::mem::take(&mut *self.icon_bounds.borrow_mut());
         // TalkBack nodes (K): tiles from their anchors, the rest as marked last frame.
         let under = if self.a11y.on() { self.a11y_tiles() } else { Vec::new() };
@@ -6798,11 +7268,30 @@ impl Render for LauncherView {
         self.drain_input(window, cx);
         let hits = self.hits();
         self.request_visible_icons(&hits);
+        if self.config.search_on_home && self.keyboard && self.query.is_empty() && self.icon_px > 0 {
+            let keys: Vec<IconKey> = self
+                .frequent_ids()
+                .iter()
+                .filter(|id| !self.icons.contains_key(*id))
+                .filter_map(|id| self.by_id.get(id).map(|&i| IconKey::new(&self.raw[i], self.icon_px)))
+                .collect();
+            if !keys.is_empty() {
+                self.worker.request(keys, true);
+            }
+        }
 
         if self.safe_mode {
             return self.safe_view(window, cx);
         }
+        // Themed workspace switch: chrome colours cross-fade this frame.
+        self.step_slide_theme();
         let t = self.themes.active().clone();
+        // System bar icons follow the theme's light/dark mode.
+        let light = t.palette.mode == launcher_theme::Mode::Light;
+        if self.light_bars != Some(light) {
+            self.light_bars = Some(light);
+            launcher_android_bridge::theme::set_light_bars(light);
+        }
         // Insets: Java's listener, else gpui-mobile's view of the window.
         let [mut top, bottom, left, right, _] = self.insets.map(|v| v / scale);
         if top == 0.0 && bottom == 0.0 {
@@ -6848,6 +7337,11 @@ impl Render for LauncherView {
         // justify_end hugs a short list to the pill; a long one shrinks the
         // card to the space available (min_h_0) and the inner list scrolls.
         let rec_rows = self.rec_result_rows(cx);
+        let palette = self.palette_rows();
+        let in_palette = self.palette_text().is_some();
+        let hits = if in_palette { vec![] } else { hits };
+        let rec_rows = if in_palette { self.palette_view(&palette, cx) } else { rec_rows };
+        let frequent = (self.config.search_on_home && self.query.is_empty() && self.keyboard && !self.drawer_open()).then(|| self.frequent_view(cx));
         // Card inner width: viewport less safe insets, mx_3 each side, border each side.
         let vw_now: f32 = window.viewport_size().width.into();
         let row_w = vw_now - left - right - 24.0 - 2.0 * tang_ui::tokens::BORDER;
@@ -6930,6 +7424,23 @@ impl Render for LauncherView {
             .flex()
             .flex_col()
             .justify_end()
+            // Empty space above the results: a tap clears the pill and goes home.
+            .child(
+                div()
+                    .id("results-gap")
+                    .flex_1()
+                    .min_h(px(24.0))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                        v.query.clear();
+                        v.close_menu();
+                        v.hide_keyboard();
+                        if v.config.search_on_home {
+                            v.sf_dismissed = true;
+                        }
+                        cx.notify();
+                    })),
+            )
+            .children(frequent)
             .when(!shown.is_empty() || !rec_rows.is_empty(), |d| {
                 d.child(
                     tang_ui::card(&t)
@@ -7013,9 +7524,41 @@ impl Render for LauncherView {
             self.recordings_prepare(cx);
         }
         let rec_overlay = self.rec.open.then(|| self.rec_view(top, bottom, cx));
+        let backdrop = self.backdrop_view(vw, vh, scale, cx);
+        self.warm_ridges(vw, vh, scale);
+        // Special pages (Recordings; Feed in Phase 7): full height down to the
+        // floating page dots, no dock or pill.
+        let on_home = self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus()) && !self.drawer_open();
+        let kind = self.page_kind();
+        let special = (on_home && matches!(kind, launcher_core::pager::PageKind::Recordings | launcher_core::pager::PageKind::Feed)).then(|| {
+            let dots_h = 40.0;
+            let page = if kind == launcher_core::pager::PageKind::Feed {
+                self.feed_page(top, bottom + dots_h, window, cx)
+            } else {
+                self.recordings_page(top, bottom + dots_h, window, cx)
+            };
+            let dots = self.page_dots(&t, cx);
+            div()
+                .id("special-page")
+                .absolute()
+                .inset_0()
+                .child(page)
+                .child(
+                    div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center().child(
+                        div().px_3().py_2().rounded(px(16.0)).bg(ca(t.surface(), 0xe6)).child(dots),
+                    ),
+                )
+                .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
+                    let vw: f32 = w.viewport_size().width.into();
+                    if v.page_pan(e, vw) {
+                        cx.notify();
+                    }
+                }))
+                .into_any_element()
+        });
         let mut menu_els: Vec<AnyElement> = Vec::new();
         if let Some(m) = &self.menu {
-            let (p, moving) = popup::progress(m.opened, m.closing);
+            let (p, moving) = if m.close_tap { popup::progress_tap(m.opened, m.closing) } else { popup::progress(m.opened, m.closing) };
             if moving {
                 window.request_animation_frame();
             }
@@ -7065,22 +7608,56 @@ impl Render for LauncherView {
             .pb(px(bottom))
             .pl(px(left))
             .pr(px(right))
-            .child(if self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some()) {
+            .children(backdrop)
+            .child(if special.is_some() {
+                div().flex_1().into_any_element()
+            } else if self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some()) {
                 // Typing (or the keyboard up) hides home + dock so results
                 // grow straight up from the pill.
                 let el = self.home_view(vw - left - right, home_avail, (left, top), cx);
                 // Place app widget Views for this frame's layout right away.
                 self.sync_widgets(scale, true);
+                // Workspace switch: the incoming page slides in from the chip's
+                // side (~250 ms, ease-out; none with reduce motion).
+                let slide = match self.slide_progress() {
+                    Some((dir, e)) => {
+                        window.request_animation_frame();
+                        dir as f32 * vw * (1.0 - e)
+                    }
+                    None => {
+                        self.ws_slide = None;
+                        0.0
+                    }
+                };
                 // Swipe up on home opens the drawer (1:1, then a spring).
                 div()
                     .id("home")
+                    .relative()
+                    .left(px(slide))
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
                     .child(el)
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
-                        if v.drag.is_some() || v.menu_open() || !v.layout.home.swipe_drawer || v.home_menu.is_some() {
+                        let overlay = v.drag.is_some() || v.menu_open() || v.home_menu.is_some() || v.edit_open()
+                            || v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some();
+                        match e.touch_phase {
+                            TouchPhase::Started => v.home_pan_live = !overlay,
+                            TouchPhase::Ended | TouchPhase::Cancelled => {
+                                let live = std::mem::replace(&mut v.home_pan_live, false);
+                                if !live {
+                                    return;
+                                }
+                            }
+                            _ => {}
+                        }
+                        // Momentum (no finger) after a live pan still counts;
+                        // a pan that began on a sheet / menu never does.
+                        if !v.home_pan_live && !matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) && v.hpan_idle() && v.sheet_ignore.is_none() && v.sheet.is_none() {
+                            return;
+                        }
+                        if overlay {
                             return;
                         }
                         // At most 800 ms, in case the pan's end lands elsewhere.
@@ -7093,6 +7670,15 @@ impl Render for LauncherView {
                             }
                         }
                         if v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some() {
+                            return;
+                        }
+                        // Page swipes come after the swallow / open-sheet checks (Phase 6).
+                        let vw: f32 = w.viewport_size().width.into();
+                        if v.page_pan(e, vw) {
+                            cx.notify();
+                            return;
+                        }
+                        if !v.layout.home.swipe_drawer {
                             return;
                         }
                         let vh: f32 = w.viewport_size().height.into();
@@ -7122,7 +7708,8 @@ impl Render for LauncherView {
             // The one search pill. At rest it sits in its slot above the bottom
             // inset; as the drawer rises, the sheet's pill slot catches it and
             // carries it up (its body follows min(rest, slot)).
-            .child(
+            .children(special)
+            .when(!self.special_page_shown(), |d| d.child(
                 div()
                     .id("search")
                     .absolute()
@@ -7209,7 +7796,8 @@ impl Render for LauncherView {
                             cx.notify();
                         }
                     }))
-            )
+            ))
+            .when(!self.special_page_shown() && self.drawer.pos <= 0.001 && self.drawer.target <= 0.0 && self.sheet.is_none() && self.query.is_empty() && (!self.keyboard || self.editing_wordmark), |d| d.children(self.tang_widget_views(cx)))
             .children(self.home_menu_view(vw, cx))
             .children(self.widget_menu_view(vw, cx))
             .children(self.glance_menu_view(vw, cx))
@@ -7224,6 +7812,7 @@ impl Render for LauncherView {
             .children(self.widget_edit_view(cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
             .children(rec_overlay)
+            .children(self.edit_view(vw, top, bottom, cx))
             .children(self.shape_picker_view(cx))
             .children(self.confirm_columns_view(cx))
             .children(menu_els)
@@ -7302,3 +7891,12 @@ fn drag_dots(color: gpui::Rgba) -> impl IntoElement {
     }))
 }
 
+
+/// See `LauncherView::theme_stage`.
+pub(crate) struct ThemeStage {
+    /// Bundle id that becomes config.theme at commit.
+    pub bundle: String,
+    pub at: Instant,
+    pub wait: std::collections::HashSet<AppId>,
+    pub icons: HashMap<AppId, (IconStamp, Arc<RenderImage>)>,
+}

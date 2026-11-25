@@ -1,0 +1,405 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:nyt="http://www.nytimes.com/namespaces/rss/2.0" version="2.0">
+  <channel>
+    <title>NYT &gt; Top Stories</title>
+    <link>https://www.nytimes.com</link>
+    <atom:link href="https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml" rel="self" type="application/rss+xml"></atom:link>
+    <description></description>
+    <language>en-us</language>
+    <copyright>Copyright 2026 The New York Times Company</copyright>
+    <lastBuildDate>Tue, 24 Nov 2026 21:09:48 +0000</lastBuildDate>
+    <pubDate>Tue, 24 Nov 2026 21:08:03 +0000</pubDate>
+    <image>
+      <title>NYT &gt; Top Stories</title>
+      <url>https://static01.nyt.com/images/misc/NYT_logo_rss_250x40.png</url>
+      <link>https://www.nytimes.com</link>
+    </image>
+    <item>
+      <title>Trump’s Nvidia Push Shows Companies’ Importance in Global Economic War</title>
+      <link>https://www.nytimes.com/2026/11/24/business/economy/trump-nvidia-national-security-us-economics.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/business/economy/trump-nvidia-national-security-us-economics.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/business/economy/trump-nvidia-national-security-us-economics.html" rel="standout"></atom:link>
+      <description>Presidents before him have bailed out companies in times of national crisis. Mr. Trump went further: He staked the fortunes of the United States on those of a favored chief executive.</description>
+      <dc:creator>Patricia Cohen</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 19:54:59 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">NVIDIA Corporation</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Trump, Donald J</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Huang, Jen-Hsun</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">China</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">United States</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Regulation and Deregulation of Industry</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">International Trade and World Market</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Artificial Intelligence</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">United States Economy</category>
+      <media:content height="1800" medium="image" url="https://static01.nyt.com/images/2026/11/24/multimedia/24Biz-nvidia-Trump-01-vqpj/24Biz-nvidia-Trump-01-vqpj-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Mikayla Whitmore for The New York Times</media:credit>
+      <media:description>Jensen Huang in Las Vegas in January. He was reinstalled as chief executive of Nvidia, less than two weeks after resigning.</media:description>
+    </item>
+    <item>
+      <title>Jensen Huang Apologizes to Nvidia Employees, Says He Is in Therapy</title>
+      <link>https://www.nytimes.com/2026/11/24/technology/jensen-huang-apology-nvidia-ceo.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/technology/jensen-huang-apology-nvidia-ceo.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/technology/jensen-huang-apology-nvidia-ceo.html" rel="standout"></atom:link>
+      <description>A day after returning to his company, Mr. Huang acknowledged that he had violated Nvidia’s code of conduct and “made some terrible mistakes.”</description>
+      <dc:creator>Tripp Mickle and Kalley Huang</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 20:34:13 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Boards of Directors</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Apologies</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Artificial Intelligence</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Computer Chips</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Adultery</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">NVIDIA Corporation</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Huang, Jen-Hsun</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Trump, Donald J</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Huang, Lori</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Kress, Colette</category>
+      <media:content height="1536" medium="image" url="https://static01.nyt.com/images/2026/11/24/multimedia/NVIDIA-MEETING-1-ltjp/NVIDIA-MEETING-1-ltjp-mediumSquareAt3X.jpg" width="1536"></media:content>
+      <media:credit>Agence France-Presse — Getty Images</media:credit>
+      <media:description>A photo posted to an Nvidia social media account on Monday showed Jensen Huang returning to the company’s headquarters in Santa Clara, Calif.</media:description>
+    </item>
+    <item>
+      <title>Stock Markets Slip as Nvidia and A.I. Stocks Erase Some of Monday’s Rally</title>
+      <link>https://www.nytimes.com/2026/11/24/business/stocks-sp500-huang-nvidia.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/business/stocks-sp500-huang-nvidia.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/business/stocks-sp500-huang-nvidia.html" rel="standout"></atom:link>
+      <description>Shares have veered wildly for days, pushed and pulled by the drama at Nvidia and the rise and fall of Anthropic’s stock after its blockbuster public offering.</description>
+      <dc:creator>Aruni Soni and Jason Karaian</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 19:03:24 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Stocks and Bonds</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">NVIDIA Corporation</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Standard &amp; Poor&#39;s 500-Stock Index</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">United States</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Artificial Intelligence</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Nasdaq Composite Index</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Company Reports</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Anthropic AI LLC</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Huang, Jen-Hsun</category>
+      <media:content height="1800" medium="image" url="https://static01.nyt.com/images/2026/11/24/multimedia/24biz-markets-zjwk/24biz-markets-zjwk-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Evelyn Hockstein/Reuters</media:credit>
+      <media:description>Shares of Nvidia dropped a day after they surged on the reinstatement of Jensen Huang as the company’s chief executive.</media:description>
+    </item>
+    <item>
+      <title>Army’s Iowa Ammunition Plant Explosion on Schedule for Wednesday Morning</title>
+      <link>https://www.nytimes.com/2026/11/24/climate/iowa-army-ammunition-plant-explostion.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/climate/iowa-army-ammunition-plant-explostion.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/climate/iowa-army-ammunition-plant-explostion.html" rel="standout"></atom:link>
+      <description>Freezing temperatures threaten to make the degrading explosives even more unstable, while winds could carry a toxic lead plume up to 100 miles away.</description>
+      <dc:creator>Quinn Glabicki and Hiroko Tabuchi</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 19:37:20 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Iowa Army Ammunition Plant (Middletown, Iowa)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">United States Defense and Military Forces</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Agriculture and Farming</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Bombs and Explosives</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Environmental Protection Agency</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Iowa</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Lead</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Evacuations and Evacuees</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Air Pollution</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Hazardous and Toxic Substances</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Middletown (Iowa)</category>
+      <media:content height="1801" medium="image" url="https://static01.nyt.com/images/2026/11/24/multimedia/24CLI-IOWA-BLAST-PRESS1-hwmf/24CLI-IOWA-BLAST-PRESS1-hwmf-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Rachel Mummey for The New York Times</media:credit>
+      <media:description>Homes in Augusta, Iowa, south of the Iowa Army Ammunition Plant, where a controlled detonation of aging explosives is planned for Wednesday morning.</media:description>
+    </item>
+    <item>
+      <title>What to Know About the Planned Explosion in Middletown, Iowa</title>
+      <link>https://www.nytimes.com/2026/11/21/climate/what-to-know-about-the-planned-explosion-in-iowa.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/21/climate/what-to-know-about-the-planned-explosion-in-iowa.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/21/climate/what-to-know-about-the-planned-explosion-in-iowa.html" rel="standout"></atom:link>
+      <description>The Army plans to blow up a stockpile of dangerously degrading explosives at a facility in southeastern Iowa on Wednesday morning, Army officials said Tuesday.</description>
+      <dc:creator>Quinn Glabicki</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 18:08:00 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">United States Defense and Military Forces</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">United States Army</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Bombs and Explosives</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Lead</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Hazardous and Toxic Substances</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Military Bases and Installations</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Iowa</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Environment</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Environmental Protection Agency</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Iowa Army Ammunition Plant (Middletown, Iowa)</category>
+      <media:content height="1800" medium="image" url="https://static01.nyt.com/images/2026/11/21/multimedia/21CLI-IOWA-FAQ-tpqc/21CLI-IOWA-FAQ-tpqc-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Scott Olson/Getty Images</media:credit>
+      <media:description>A sign identifying the facility sits inside a fence surrounding the Iowa Army Ammunition Plant in Middletown, Iowa, where a detonation of lead azide explosives is planned for Monday.</media:description>
+    </item>
+    <item>
+      <title>Broderick Wins Tennessee House Race, Giving Democrats Largest Majority in 30 Years</title>
+      <link>https://www.nytimes.com/2026/11/24/us/politics/tennessee-house-election-results-broderick-wins.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/us/politics/tennessee-house-election-results-broderick-wins.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/us/politics/tennessee-house-election-results-broderick-wins.html" rel="standout"></atom:link>
+      <description>Democrats’ midterm rout kept expanding in the House after a tech support worker ousted an eight-term Republican without having aired a single TV ad.</description>
+      <dc:creator>John Yoon and Emily Cochrane</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 19:26:32 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Lincoln County (Tenn)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Tennessee</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Broderick, Victoria I</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">DesJarlais, Scott E</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Democratic Party</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">House of Representatives</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">United States Politics and Government</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Midterm Elections (2026)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Redistricting and Reapportionment</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Elections, House of Representatives</category>
+      <media:content height="1800" medium="image" url="https://static01.nyt.com/images/2026/11/23/multimedia/00pol-tennessee-upset-lqmv/00pol-tennessee-upset-lqmv-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Anna Moneymaker/Getty Images</media:credit>
+      <media:description>Representative-elect Victoria Broderick of Tennessee posing for a portrait after new lawmakers in the 120th Congress posed for a group photograph on the steps of the House of Representatives this month in Washington.</media:description>
+    </item>
+    <item>
+      <title>The Mississippi Senate Race Wasn’t Even This Year’s Biggest Upset</title>
+      <link>https://www.nytimes.com/2026/11/24/upshot/midterm-elections-upsets-predictions.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/upshot/midterm-elections-upsets-predictions.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/upshot/midterm-elections-upsets-predictions.html" rel="standout"></atom:link>
+      <description>We found the most unlikely winners of the 2026 midterms.</description>
+      <dc:creator>C.J. Robinson</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 20:19:49 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Midterm Elections (2026)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Prediction Markets</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">United States Politics and Government</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Tennessee</category>
+      <media:content height="1000" medium="image" url="https://static01.nyt.com/images/2026/11/17/multimedia/2026-11-12-senate-cook-index/2026-11-12-senate-cook-index-mediumSquareAt3X-v19.jpg" width="1000"></media:content>
+      <media:credit>The New York Times</media:credit>
+    </item>
+    <item>
+      <title>Sane Was a Prolific Graffiti Tagger in NYC. Now, a Couple is Working to Keep His Legacy Alive.</title>
+      <link>https://www.nytimes.com/2026/11/24/nyregion/graffiti-sane-nyc-david-smith-art.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/nyregion/graffiti-sane-nyc-david-smith-art.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/nyregion/graffiti-sane-nyc-david-smith-art.html" rel="standout"></atom:link>
+      <description>A Queens couple is on a quest to keep the legacy of David Smith, better known as “Sane,” alive. In the 1980s, he was one of New York City’s most-wanted vandals.</description>
+      <dc:creator>Ed Shanahan</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 17:29:28 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Graffiti</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Art</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">New York City</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Brooklyn Bridge (NYC)</category>
+      <media:content height="1800" medium="image" url="https://static01.nyt.com/images/2026/11/29/nyregion/29met-graffiti-sane-top/00met-graffiti-sane-top-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Sean Sirota for The New York Times</media:credit>
+      <media:description>After seeing the art on the bedroom walls, Will Weaver, a graffiti fan and associate of the broker who listed the apartment, contacted a man who calls himself the Graffiti Wanderer on social media.</media:description>
+    </item>
+    <item>
+      <title>100 Notable Books of 2026</title>
+      <link>https://www.nytimes.com/2026/11/23/books/review/notable-books.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/23/books/review/notable-books.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/23/books/review/notable-books.html" rel="standout"></atom:link>
+      <description>Here is the standout fiction and nonfiction of the year, chosen by the staff of The New York Times Book Review.</description>
+      <pubDate>Tue, 24 Nov 2026 14:41:03 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Books and Literature</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Two Thousand Twenty Six</category>
+      <media:content height="1800" medium="image" url="https://static01.nyt.com/images/2026/11/24/books/24TBR-100Notables-MAIN/24TBR-100Notables-MAIN-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Derek Brahney</media:credit>
+    </item>
+    <item>
+      <title>Trump Ballroom and Other Projects Got $300 Million Donation Boost</title>
+      <link>https://www.nytimes.com/2026/11/24/us/politics/account-park-service-trump-ballroom-donation.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/us/politics/account-park-service-trump-ballroom-donation.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/us/politics/account-park-service-trump-ballroom-donation.html" rel="standout"></atom:link>
+      <description>The Trump administration declined to say who donated those funds to an account funding presidential projects like the White House ballroom and the triumphal arch.</description>
+      <dc:creator>David A. Fahrenthold, Zachary Small and Luke Broadwater</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 18:28:48 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">White House East Wing and Ballroom (Washington, DC)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Gifts to Public Officials</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Interior Department</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">National Park Service</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Trump, Donald J</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Washington (DC)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">United States Politics and Government</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Conflicts of Interest</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Ethics and Official Misconduct</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">National Parks, Monuments and Seashores</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Lincoln Memorial (Washington, DC)</category>
+      <media:content height="1800" medium="image" url="https://static01.nyt.com/images/2026/11/24/multimedia/24DC-DONATION-fwlk/24DC-DONATION-fwlk-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Doug Mills/The New York Times</media:credit>
+      <media:description>President Trump inside the White House ballroom under construction in November.</media:description>
+    </item>
+    <item>
+      <title>Smithsonian Boss Defends Autonomy After Report of Trump Overhaul Plan</title>
+      <link>https://www.nytimes.com/2026/11/24/arts/design/smithsonian-letter-lonnie-bunch-white-house.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/arts/design/smithsonian-letter-lonnie-bunch-white-house.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/arts/design/smithsonian-letter-lonnie-bunch-white-house.html" rel="standout"></atom:link>
+      <description>Lonnie Bunch wrote a letter intended to calm his staff after an outline of major personnel and programming changes was seen on a White House aide’s computer.</description>
+      <dc:creator>Robin Pogrebin</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 19:25:21 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">United States Politics and Government</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Museums</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Presidential Power (US)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">National Museum of American History</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Smithsonian Institution</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Bunch, Lonnie G III</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Trump, Donald J</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Washington (DC)</category>
+      <media:content height="1800" medium="image" url="https://static01.nyt.com/images/2026/11/24/multimedia/24cul-bunch-letter-vmzl/24cul-bunch-letter-vmzl-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Caroline Gutman for The New York Times</media:credit>
+      <media:description>“The Smithsonian will continue to be driven by scholarship, research and reflection, free from outside influence and in service to the American people,” Lonnie G. Bunch III, the secretary of the Smithsonian, wrote in a letter to his staff. </media:description>
+    </item>
+    <item>
+      <title>Why So Many of Us Have Chronic Back Pain, and Why It Won’t Go Away</title>
+      <link>https://www.nytimes.com/2026/11/24/magazine/back-pain-chronic-treatment.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/magazine/back-pain-chronic-treatment.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/magazine/back-pain-chronic-treatment.html" rel="standout"></atom:link>
+      <description>More than half a billion people globally suffer from some form of back pain. And the numbers are only growing, with no reliable solution in sight.</description>
+      <dc:creator>Matthew Shaer</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 10:01:58 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Back (Human Body Part)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Pain</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Therapy and Rehabilitation</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Medicine and Health</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Chronic Condition (Health)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Spine (Body Part)</category>
+      <media:content height="1800" medium="image" url="https://static01.nyt.com/images/2026/12/06/magazine/06mag-pain-01/06mag-pain-01-mediumSquareAt3X-v4.jpg" width="1800"></media:content>
+      <media:credit>Stephan Dybus</media:credit>
+    </item>
+    <item>
+      <title>Black Friday Deals Starting Earlier This Year? It’s Not Just in Your Head.</title>
+      <link>https://www.nytimes.com/2026/11/24/style/black-friday-sales-2026-earlier.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/style/black-friday-sales-2026-earlier.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/style/black-friday-sales-2026-earlier.html" rel="standout"></atom:link>
+      <description>Some shoppers have “Black Friday fatigue” from sales that began as early as the first week in November.</description>
+      <dc:creator>Yola Mzizi</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 16:07:27 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Shopping and Retail</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Prices (Fares, Fees and Rates)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Black Friday and Cyber Monday (Shopping)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Discount Selling</category>
+      <media:content height="1279" medium="image" url="https://static01.nyt.com/images/2026/11/26/multimedia/24BLACK-FRIDAY-FOREVER-01-gjwz/24BLACK-FRIDAY-FOREVER-01-gjwz-mediumSquareAt3X.jpg" width="1279"></media:content>
+      <media:credit>Edward Keating/The New York Times</media:credit>
+      <media:description>Sales-seeking holiday shoppers in 1999, back when Black Friday was just one day.</media:description>
+    </item>
+    <item>
+      <title>An Adored Manhattan Grocery, and Seinfeld Favorite, May Close Its Doors</title>
+      <link>https://www.nytimes.com/2026/11/24/nyregion/zingones-market-upper-west-wise-manhattan.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/nyregion/zingones-market-upper-west-wise-manhattan.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/nyregion/zingones-market-upper-west-wise-manhattan.html" rel="standout"></atom:link>
+      <description>Zingone Bros. is beloved on the Upper West Side. That might not be enough to keep it open.</description>
+      <dc:creator>Katherine Rosman</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 20:56:32 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Family Business</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Supermarkets and Grocery Stores</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Manhattan (NYC)</category>
+      <media:content height="1800" medium="image" url="https://static01.nyt.com/images/2026/11/24/multimedia/24met-zingones-01-thpf/24met-zingones-01-thpf-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Anna Connors for The New York Times</media:credit>
+      <media:description>After some 50 years of six-days-a-week, 12-hours-on-your-feet days, Dominick Zingone is ready to retire.</media:description>
+    </item>
+    <item>
+      <title>Pope Francis Diary Excerpts Published in New Book</title>
+      <link>https://www.nytimes.com/2026/11/24/world/europe/pope-francis-diary.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/world/europe/pope-francis-diary.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/world/europe/pope-francis-diary.html" rel="standout"></atom:link>
+      <description>Over decades, before and after he became leader of the Roman Catholic Church, Francis recorded occasional entries about his fears and doubts.</description>
+      <dc:creator>Elisabetta Povoledo</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 06:00:06 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Francis</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Diaries</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Fernandez, Victor Manuel (1962- )</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Books and Literature</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Roman Catholic Church</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_ttl">The Private Diary of Pope Francis (Book)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Popes</category>
+      <media:content height="1800" medium="image" url="https://static01.nyt.com/images/2026/11/24/multimedia/24int-pope-diary01-photo-vhtj/24int-pope-diary01-photo-vhtj-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Buda Mendes/Getty Images</media:credit>
+      <media:description>Pope Francis in Rio de Janeiro in 2013.</media:description>
+    </item>
+    <item>
+      <title>Pressure Builds at American Airlines as It Lags Delta and United</title>
+      <link>https://www.nytimes.com/2026/11/24/business/american-airlines-delta-united.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/business/american-airlines-delta-united.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/business/american-airlines-delta-united.html" rel="standout"></atom:link>
+      <description>American flies more travelers than any other U.S. carrier, but debt, fuel costs and mistakes have left it losing money while other big airlines report billions in profits.</description>
+      <dc:creator>Niraj Chokshi</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 18:06:24 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Airlines and Airplanes</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Travel and Vacations</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Prices (Fares, Fees and Rates)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Business Travel</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Mergers, Acquisitions and Divestitures</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Pilots</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Organized Labor</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">American Airlines</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Allied Pilots Assn</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Delta Air Lines Inc</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">United Airlines</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">US Airways Group Inc</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Isom, Robert (1967- )</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">New York City</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Fort Worth (Tex)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Coronavirus (2019-nCoV)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Oil (Petroleum) and Gasoline</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Credit and Debt</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">US and Israeli Attack on Iran (2026)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">United States Politics and Government</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Credit Cards</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Travel Agencies and Agents</category>
+      <media:content height="1800" medium="image" url="https://static01.nyt.com/images/2026/11/24/multimedia/24biz-american-airlines-01-kcqz/24biz-american-airlines-01-kcqz-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Al Drago for The New York Times</media:credit>
+      <media:description>American Airlines executives say they have a turnaround plan. Analysts largely say it is making the right moves but is years behind.</media:description>
+    </item>
+    <item>
+      <title>I Was Disabled in Middle Age. It Opened Up the World.</title>
+      <link>https://www.nytimes.com/2026/11/24/opinion/disability-politics-trump-sharpie-line.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/opinion/disability-politics-trump-sharpie-line.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/opinion/disability-politics-trump-sharpie-line.html" rel="standout"></atom:link>
+      <description>Life on the wrong side of the Sharpie line is tough but instructive.</description>
+      <dc:creator>Aaron Retica and Joey Solomon</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 18:43:23 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Disabilities</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">United States Politics and Government</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Diversity Initiatives</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Empathy</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">One Big Beautiful Bill Act (2025)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Railroads</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Transit Systems</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Midterm Elections (2026)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Air Traffic Control</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Books and Literature</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Aviation Accidents, Safety and Disasters</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Buses</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Great Depression (1930&#39;s)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Metropolitan Transportation Authority</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Amtrak</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Republican Party</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Democratic Party</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Bourne, Randolph</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Buck, Carrie (1906-83)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Calvino, Italo</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Roosevelt, Franklin Delano</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Trump, Donald J</category>
+      <media:content height="1799" medium="image" url="https://static01.nyt.com/images/2026/11/24/multimedia/24retica-promo-zftk/24retica-promo-zftk-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Joey Solomon for The New York Times</media:credit>
+    </item>
+    <item>
+      <title>‘A Wolf in the Suburbs’: An Olympian’s War Against the Suburban Lawn</title>
+      <link>https://www.nytimes.com/2026/11/24/opinion/wild-yards-lawns-nature-wolf-ruck-canada.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/opinion/wild-yards-lawns-nature-wolf-ruck-canada.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/opinion/wild-yards-lawns-nature-wolf-ruck-canada.html" rel="standout"></atom:link>
+      <description>This is the story of an Olympic canoeist and one very controversial lawn.</description>
+      <dc:creator>Amélie Hardy</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 10:00:29 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Documentary Films and Programs</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Lawns</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Mississauga (Ontario)</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Suburbs</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Canoes and Canoeing</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_geo">Canada</category>
+    </item>
+    <item>
+      <title>U.S. Spy Agencies Suffer Breach of Some Unclassified Information</title>
+      <link>https://www.nytimes.com/2026/11/24/us/politics/spy-agencies-computer-network-breaches.html</link>
+      <guid isPermaLink="true">https://www.nytimes.com/2026/11/24/us/politics/spy-agencies-computer-network-breaches.html</guid>
+      <atom:link href="https://www.nytimes.com/2026/11/24/us/politics/spy-agencies-computer-network-breaches.html" rel="standout"></atom:link>
+      <description>The intrusion affecting the C.I.A. and the Office of the Director of National Intelligence comes amid heightened concerns about cybersecurity.</description>
+      <dc:creator>Dustin Volz, Tyler Pager and Julian E. Barnes</dc:creator>
+      <pubDate>Tue, 24 Nov 2026 20:43:53 +0000</pubDate>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Espionage and Intelligence Services</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Classified Information and State Secrets</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Computer Security</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/des">Cyberattacks and Hackers</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Central Intelligence Agency</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">Office of the Director of National Intelligence</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_org">National Security Agency</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Trump, Donald J</category>
+      <category domain="http://www.nytimes.com/namespaces/keywords/nyt_per">Clayton, Walter J</category>
+      <media:content height="1799" medium="image" url="https://static01.nyt.com/images/2026/11/24/multimedia/24dc-breaches-pvwg/24dc-breaches-pvwg-mediumSquareAt3X.jpg" width="1800"></media:content>
+      <media:credit>Tom Brenner for The New York Times</media:credit>
+      <media:description>The George Bush Center for Intelligence, headquarters for the C.I.A., in Langley, Va.</media:description>
+    </item>
+  </channel>
+</rss>

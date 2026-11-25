@@ -20,6 +20,11 @@ pub fn progress(opened: Instant, closing: Option<Instant>) -> (f32, bool) {
     open_progress(opened, closing, anim_scale())
 }
 
+/// [`progress`] for a menu closed by tapping one of its items (120 ms).
+pub fn progress_tap(opened: Instant, closing: Option<Instant>) -> (f32, bool) {
+    tang_ui::menu::open_progress_dur(opened, closing, anim_scale(), tang_ui::menu::CLOSE_TAP)
+}
+
 /// Network / Sensors use the slashed variant only when not granted.
 pub fn perm_glyph(p: launcher_core::Perm, granted: bool) -> Glyph {
     use launcher_core::Perm;

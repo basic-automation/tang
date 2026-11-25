@@ -42,6 +42,14 @@ impl Usage {
     }
 
     /// Drop apps that are no longer installed.
+    /// Search-first "Frequent" row: the top `n` apps by frecency among
+    /// `candidates` (installed, not hidden), never-used apps excluded.
+    pub fn top<'a>(&self, candidates: impl IntoIterator<Item = &'a AppId>, n: usize, now: u64) -> Vec<AppId> {
+        let mut v: Vec<(f64, &AppId)> = candidates.into_iter().map(|id| (self.score(id, now), id)).filter(|(s, _)| *s > 0.0).collect();
+        v.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+        v.into_iter().take(n).map(|(_, id)| id.clone()).collect()
+    }
+
     pub fn retain(&mut self, keep: impl Fn(&AppId) -> bool) {
         self.entries.retain(|id, _| keep(id));
     }
@@ -52,6 +60,20 @@ mod tests {
     use super::*;
 
     const DAY: u64 = 24 * 3600;
+
+    #[test]
+    fn top_five_by_frecency_skips_unused() {
+        let ids: Vec<AppId> = (0..8).map(|i| AppId::from(format!("p{i}/A").as_str())).collect();
+        let mut u = Usage::default();
+        for (i, id) in ids.iter().enumerate().take(6) {
+            for _ in 0..=i {
+                u.record(id, 0);
+            }
+        }
+        let top = u.top(&ids, 5, 0);
+        assert_eq!(top, ids[1..6].iter().rev().cloned().collect::<Vec<_>>());
+        assert_eq!(u.top(&ids[6..], 5, 0), Vec::<AppId>::new());
+    }
 
     #[test]
     fn more_launches_score_higher() {

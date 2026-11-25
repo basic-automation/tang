@@ -1,0 +1,1793 @@
+//! −1 feed page (ROADMAP Phase 7; design build.py "phase7" + "ranking":
+//! feed_header, hero_card, compact_card, feed_page, p7_*).
+//!
+//! Hosted by the Phase 5 pager like Recordings: `feed_page` draws the page,
+//! `feed_page_enter` / `feed_page_leave` bracket a visit. All parsing,
+//! storage, ranking and network policy live in `tang-feed`; this file is
+//! state + drawing. Network and SQLite work runs on the background executor
+//! behind one `Mutex<Engine>`.
+
+use std::collections::{BTreeSet, HashMap};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, RenderImage, ScrollHandle, ScrollWheelEvent, TouchPhase};
+use launcher_android_bridge::{actions, feed as br};
+use launcher_theme::Theme;
+use tang_feed::discover::{self, Found};
+use tang_feed::engine::{age_label, Engine, Report};
+use tang_feed::fetch::{HttpTransport, Outcome, Request, Transport};
+use tang_feed::flog::{self, Kind};
+use tang_feed::lists::{self, Host};
+use tang_feed::model::{ListSource, OpenIn, Subscription};
+use tang_feed::prefs::Prefs;
+use tang_feed::rank::{self, Algorithm, Ctx, Output, Ranked, Weights};
+use tang_feed::reader::{self, Article, Block, Inline};
+use tang_feed::rules::{self, RuleSet};
+use tang_feed::signals::ReadClock;
+use tang_feed::store::{Entry, Flag};
+use tang_feed::thumbs::{self, ThumbCache};
+use tang_feed::{opml, tags};
+use tang_ui::{c, ca, hard_shadow, rec_glyph, RecGlyph};
+
+use super::LauncherView;
+use crate::popup;
+
+// Design numbers (build.py feed_header / hero_card / compact_card).
+const SIDE: f32 = 16.0;
+const HEADER_H: f32 = 118.0;
+const HERO_H: f32 = 286.0;
+const HERO_IMG_H: f32 = 166.0;
+const COMPACT_H: f32 = 128.0;
+const THUMB_W: f32 = 76.0;
+const THUMB_H: f32 = 72.0;
+const GAP: f32 = 14.0;
+const BTN: f32 = 32.0;
+const PULL_TRIGGER: f32 = 72.0;
+/// Items drawn from the store per visit (exit target: < 150 ms with 500).
+const LOAD_LIMIT: usize = 2000;
+
+fn now_s() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) enum Screen {
+    #[default]
+    List,
+    Reader,
+    Add,
+    AddUrl,
+    Browse,
+    ListDetail(usize),
+    AddGit,
+    Manage,
+    Sort,
+    Weights,
+    Rules(String),
+    Why(usize),
+    Tags(usize),
+    YourTags,
+    /// Per-feed ⋮ in Manage.
+    FeedMenu(String),
+    Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Field {
+    Url,
+    Git,
+    Tag,
+    Rules,
+    Rename,
+    NewTag,
+    Retag,
+}
+
+/// A feed found by "Add by URL", with a preview of its first items.
+#[derive(Clone)]
+struct Candidate {
+    found: Found,
+    preview: Vec<String>,
+    error: Option<String>,
+}
+
+#[derive(Clone)]
+struct ListView {
+    source: ListSource,
+    /// Feeds per OPML file once fetched.
+    feeds: Option<Result<Vec<Subscription>, String>>,
+}
+
+#[derive(Clone, Default)]
+struct GitPick {
+    host: Option<Host>,
+    files: Vec<(String, Option<Vec<Subscription>>, bool)>,
+    keep_sync: bool,
+    status: Option<String>,
+}
+
+pub(super) struct Feed {
+    eng: Option<Arc<Mutex<Engine>>>,
+    prefs: Prefs,
+    entries: Vec<Entry>,
+    ranked: Vec<Ranked>,
+    digest: Option<(i64, Vec<rank::DigestGroup>)>,
+    hosted: bool,
+    pub screen: Screen,
+    refreshing: bool,
+    report: Option<Report>,
+    last_refreshed: Option<i64>,
+    tag: Option<String>,
+    scroll: ScrollHandle,
+    sheet_scroll: ScrollHandle,
+    menu: Option<usize>,
+    thumbs: HashMap<String, Option<Arc<RenderImage>>>,
+    cache: Option<Arc<ThumbCache>>,
+    focus: Option<Field>,
+    input: String,
+    status: Option<String>,
+    candidates: Vec<Candidate>,
+    picked: BTreeSet<String>,
+    add_tag: String,
+    lists: Vec<ListView>,
+    git: GitPick,
+    article: Option<(Entry, Option<Result<Article, String>>, ReadClock)>,
+    show_images: bool,
+    pull: f32,
+    seen_past: usize,
+    rename_target: Option<String>,
+    rules_status: String,
+    rules_test: Option<String>,
+    suggestions: Vec<String>,
+    gen: u64,
+    picking: bool,
+    kb: f32,
+    /// Exit-test log state: page-enter time, scroll gesture (start, frames), Browse window open.
+    open_t0: Option<Instant>,
+    refresh_after_reload: bool,
+    subs_cache: std::cell::RefCell<Option<(u64, Arc<Vec<Subscription>>)>>,
+    /// Paints of the list during a scroll gesture: (first, last, count). Counted in a paint hook,
+    /// not in render — render no longer runs every frame while scrolling.
+    paints: Rc<Cell<(Option<Instant>, Option<Instant>, u32)>>,
+    scroll_t0: Option<(Option<Instant>, Instant, u32)>,
+    browse_logged: bool,
+}
+
+impl Default for Feed {
+    fn default() -> Self {
+        Self {
+            eng: None, prefs: Prefs::default(), entries: vec![], ranked: vec![], digest: None, hosted: false, screen: Screen::List,
+            refreshing: false, report: None, last_refreshed: None, tag: None, scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
+            menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
+            picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
+            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false,
+        }
+    }
+}
+
+fn dm(size: f32, col: gpui::Rgba, s: impl Into<gpui::SharedString>) -> gpui::Div {
+    div().font_family("DM Mono").text_size(tang_ui::rem(size)).text_color(col).child(s.into())
+}
+fn rt(size: f32, col: gpui::Rgba, s: impl Into<gpui::SharedString>) -> gpui::Div {
+    div().font_family("Righteous").text_size(tang_ui::rem(size)).text_color(col).child(s.into())
+}
+
+fn host_of(url: &str) -> String {
+    url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or("").trim_start_matches("www.").to_string()
+}
+
+impl LauncherView {
+    // ---------- pager contract ----------
+
+    /// A feed text field has the keyboard (keeps the page up while the IME is open).
+    pub(super) fn feed_has_focus(&self) -> bool {
+        self.feed.focus.is_some()
+    }
+
+    /// Feed slots exist unless `feed = false` in Home settings.
+    pub(super) fn feed_page_available(&self) -> bool {
+        self.layout.home.feed
+    }
+
+    /// The pager arrived on a Feed page: load from the store, refresh feeds older
+    /// than 15 min, schedule the charging + unmetered job.
+    pub(super) fn feed_page_enter(&mut self, cx: &mut Context<Self>) {
+        if !self.feed_page_available() {
+            return;
+        }
+        self.feed.hosted = true;
+        self.feed.seen_past = 0;
+        self.feed.open_t0 = Some(Instant::now());
+        if self.feed_engine().is_none() {
+            return;
+        }
+        br::configure_job(true);
+        // Refresh only once the stored list is up, so the open isn't stuck behind the engine lock.
+        self.feed.refresh_after_reload = true;
+        self.feed_reload(cx);
+    }
+
+    /// Left the page: close transient UI, stop the reader clock.
+    pub(super) fn feed_page_leave(&mut self) {
+        if !self.feed.hosted {
+            return;
+        }
+        self.feed_close_article();
+        self.feed.hosted = false;
+        self.feed.menu = None;
+        self.feed.screen = Screen::List;
+        if self.feed.focus.take().is_some() {
+            self.hide_keyboard();
+        }
+    }
+
+    /// `feed = false`: cancel the job; the store is left untouched.
+    pub(super) fn feed_set_enabled(&mut self, on: bool) {
+        self.layout.home.feed = on;
+        self.layout_dirty = true;
+        if !on {
+            self.feed_page_leave();
+            br::configure_job(false);
+        }
+    }
+
+    /// Back: sheet → reader → list. False when the page has nothing to close.
+    pub(super) fn feed_back(&mut self) -> bool {
+        if !self.feed.hosted {
+            return false;
+        }
+        if self.feed.focus.take().is_some() {
+            self.hide_keyboard();
+            return true;
+        }
+        if self.feed.menu.take().is_some() {
+            return true;
+        }
+        let back = match &self.feed.screen {
+            Screen::List => return false,
+            Screen::Reader => { self.feed_close_article(); Screen::List }
+            Screen::AddUrl | Screen::Browse | Screen::AddGit => Screen::Add,
+            Screen::ListDetail(_) => Screen::Browse,
+            Screen::Weights | Screen::Rules(_) => Screen::Sort,
+            Screen::Why(_) | Screen::Tags(_) if self.feed.article.is_some() => Screen::Reader,
+            Screen::FeedMenu(_) => Screen::Manage,
+            Screen::YourTags => Screen::Settings,
+            _ => Screen::List,
+        };
+        self.feed.screen = back;
+        true
+    }
+
+    fn feed_engine(&mut self) -> Option<Arc<Mutex<Engine>>> {
+        if self.feed.eng.is_none() {
+            let files = actions::files_dir();
+            flog::init(files.join("feed-log.csv"), "ui");
+            match Engine::open(&br::dir(&files)) {
+                Ok(e) => {
+                    self.feed.prefs = Prefs::load(&e.store);
+                    self.feed.eng = Some(Arc::new(Mutex::new(e)));
+                    let cache_dir = files.parent().map(|p| p.join("cache")).unwrap_or(files.clone()).join("feed-thumbs");
+                    self.feed.cache = ThumbCache::new(cache_dir, thumbs::DEFAULT_CAP_BYTES).ok().map(Arc::new);
+                }
+                Err(e) => {
+                    log::error!("feed: open store: {e}");
+                    self.feed.status = Some(format!("Feed store: {e}"));
+                }
+            }
+        }
+        self.feed.eng.clone()
+    }
+
+    fn feed_save_prefs(&self) {
+        if let Some(e) = &self.feed.eng {
+            let _ = self.feed.prefs.save(&e.lock().unwrap().store);
+        }
+    }
+
+    // ---------- data ----------
+
+    /// Re-read items from the store (background) and re-rank.
+    fn feed_reload(&mut self, cx: &mut Context<Self>) {
+        let Some(eng) = self.feed.eng.clone() else { return };
+        self.feed.gen += 1;
+        let gen = self.feed.gen;
+        let task = cx.background_executor().spawn(async move {
+            let e = eng.lock().unwrap();
+            (e.store.all(LOAD_LIMIT).unwrap_or_default(), e.last_refreshed().ok().flatten())
+        });
+        cx.spawn(async move |this, cx| {
+            let (entries, last) = task.await;
+            let _ = this.update(cx, |v, cx| {
+                if v.feed.gen != gen {
+                    return;
+                }
+                v.feed.entries = entries;
+                v.feed.last_refreshed = last;
+                v.feed_rerank();
+                if std::mem::take(&mut v.feed.refresh_after_reload) {
+                    v.feed_refresh(true, cx);
+                }
+                if let Some(t0) = v.feed.open_t0.take() {
+                    let feeds = v.feed_subs().len();
+                    flog::event(&["open", &t0.elapsed().as_millis().to_string(), &v.feed.entries.len().to_string(), &feeds.to_string()]);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Subscriptions, cached until the engine saves a change (was cloned under the lock several times per frame).
+    fn feed_subs(&self) -> Arc<Vec<Subscription>> {
+        let Some(eng) = &self.feed.eng else { return Arc::new(vec![]) };
+        let e = eng.lock().unwrap();
+        let mut c = self.feed.subs_cache.borrow_mut();
+        if c.as_ref().map_or(true, |(g, _)| *g != e.gen) { *c = Some((e.gen, Arc::new(e.subs.feeds.clone()))) }
+        c.as_ref().unwrap().1.clone()
+    }
+
+    fn feed_rerank(&mut self) {
+        let subs = self.feed_subs();
+        let p = &self.feed.prefs;
+        let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: (now_s() / 3600) as u64, tag_filter: self.feed.tag.as_deref() };
+        let rules = match &p.algorithm { Algorithm::Rules(n) => p.rules.get(n).and_then(|s| RuleSet::parse(s).ok()), _ => None };
+        match rank::rank(&self.feed.entries, &p.algorithm, &ctx, rules.as_ref()) {
+            Output::List(v) => { self.feed.ranked = v; self.feed.digest = None }
+            Output::Digest { slot_start, groups } => { self.feed.ranked = vec![]; self.feed.digest = Some((slot_start, groups)) }
+        }
+    }
+
+    /// `open_page`: only feeds older than 15 min (the page-open rule); else all due.
+    fn feed_refresh(&mut self, open_page: bool, cx: &mut Context<Self>) {
+        let Some(eng) = self.feed.eng.clone() else { return };
+        if self.feed.refreshing {
+            return;
+        }
+        self.feed.refreshing = true;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            let now = now_s();
+            let due = {
+                let e = eng.lock().unwrap();
+                if open_page { e.due(now, true) } else { Ok(e.subs.feeds.iter().filter(|f| !f.muted).map(|f| f.url.clone()).collect()) }
+            };
+            let due = match due { Ok(d) => d, Err(e) => return Err(e.to_string()) };
+            // Fetch without holding the lock across the network (the UI can still read), 6 at a time.
+            let reqs = eng.lock().unwrap().requests(&due);
+            let fetched = tang_feed::engine::fetch_parallel(&HttpTransport::default(), reqs, tang_feed::engine::FETCH_WORKERS);
+            let mut e = eng.lock().unwrap();
+            let replay = tang_feed::engine::Replay::new(fetched);
+            e.refresh(&replay, &due, now).map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |v, cx| {
+                v.feed.refreshing = false;
+                match r {
+                    Ok(rep) => {
+                        flog::event(&["refresh", &rep.fetched.to_string(), &rep.new_items.to_string(), &rep.errors.len().to_string()]);
+                        v.feed.report = Some(rep)
+                    }
+                    Err(e) => log::error!("feed refresh: {e}"),
+                }
+                v.feed_reload(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn feed_mark(&mut self, i: usize, f: impl FnOnce(&tang_feed::store::Store, &str, &str) + Send + 'static, cx: &mut Context<Self>) {
+        let Some(eng) = self.feed.eng.clone() else { return };
+        let Some(r) = self.feed.ranked.get(i) else { return };
+        let (feed, key) = (r.entry.item.feed_url.clone(), r.entry.item.key.clone());
+        cx.background_executor().spawn(async move { f(&eng.lock().unwrap().store, &feed, &key) }).detach();
+    }
+
+    // ---------- thumbnails ----------
+
+    /// Card index range to build: one screen above to about two below the viewport.
+    fn feed_window(&self, n: usize) -> (usize, usize) {
+        let off = -f32::from(self.feed.scroll.offset().y);
+        let first = ((off - HERO_H) / (COMPACT_H + GAP)).max(0.0) as usize;
+        (first.saturating_sub(2), (first + 10).min(n))
+    }
+
+    /// Only cards within about two screens of the viewport may load thumbnails
+    /// (the list draws every card; 500 items must not mean 500 image requests).
+    fn feed_near_view(&self, i: usize) -> bool {
+        let off = -f32::from(self.feed.scroll.offset().y);
+        let first = ((off - HERO_H) / (COMPACT_H + GAP)).max(0.0) as usize;
+        i <= first + 14
+    }
+
+    fn feed_thumb(&mut self, url: &str, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        if let Some(t) = self.feed.thumbs.get(url) {
+            return t.clone();
+        }
+        // The page is open, so thumbnails may load on any network (roadmap rule).
+        if !thumbs::may_fetch_thumbs(br::unmetered(), self.feed.hosted) || !url.starts_with("https://") {
+            return None;
+        }
+        self.feed.thumbs.insert(url.to_string(), None);
+        let (u, cache) = (url.to_string(), self.feed.cache.clone());
+        let task = cx.background_executor().spawn(async move {
+            let bytes = match cache.as_ref().and_then(|c| c.get(&u)) {
+                Some(b) => b,
+                None => {
+                    let req = Request::plain(u.clone(), Kind::Thumb);
+                    match HttpTransport::default().get(&req) {
+                        Outcome::Fresh { body, .. } => {
+                            if let Some(c) = &cache { let _ = c.put(&u, &body); }
+                            body
+                        }
+                        _ => return None,
+                    }
+                }
+            };
+            decode_thumb(&bytes)
+        });
+        let key = url.to_string();
+        cx.spawn(async move |this, cx| {
+            let im = task.await;
+            let _ = this.update(cx, |v, cx| {
+                v.feed.thumbs.insert(key, im);
+                cx.notify();
+            });
+        })
+        .detach();
+        None
+    }
+
+    // ---------- input ----------
+
+    /// Keyboard text for the feed's fields; false when the feed has no focus.
+    pub(super) fn feed_input(&mut self, s: &str, cx: &mut Context<Self>) -> bool {
+        let Some(f) = self.feed.focus else { return false };
+        match s {
+            "\x08" => { self.feed.input.pop(); }
+            "\n" if f != Field::Rules => {
+                self.feed.focus = None;
+                self.hide_keyboard();
+                self.feed_submit(f, cx);
+            }
+            s => {
+                if self.feed.input.chars().count() < if f == Field::Rules { 8000 } else { 300 } {
+                    self.feed.input.push_str(s);
+                }
+            }
+        }
+        if f == Field::Rules {
+            self.feed.rules_status = rules::status_line(&self.feed.input);
+        }
+        cx.notify();
+        true
+    }
+
+    fn feed_focus(&mut self, f: Field, initial: String) {
+        self.feed.focus = Some(f);
+        self.feed.input = initial;
+        self.keyboard = true;
+        gpui_mobile::set_text_input_callback(Some(Box::new(|t: &str| super::PENDING.lock().unwrap().push(t.to_string()))));
+        gpui_mobile::show_keyboard_with_type(gpui_mobile::KeyboardType::Default);
+    }
+
+    fn feed_submit(&mut self, f: Field, cx: &mut Context<Self>) {
+        let text = self.feed.input.trim().to_string();
+        match f {
+            Field::Url if !text.is_empty() => self.feed_discover(text, cx),
+            Field::Git if !text.is_empty() => self.feed_git_list(text, cx),
+            Field::Tag => self.feed.add_tag = text,
+            Field::NewTag if !text.is_empty() => {
+                if let Screen::Tags(i) = self.feed.screen {
+                    let mut e = self.feed.ranked.get(i).map(|r| r.entry.clone());
+                    if let Some(e) = e.as_mut() {
+                        if !e.user_tags.contains(&text) { e.user_tags.push(text.to_lowercase()) }
+                        self.feed_save_tags(i, e.user_tags.clone(), e.rejected_tags.clone(), cx);
+                    }
+                }
+            }
+            Field::Retag => {
+                if let (Some(url), Some(eng)) = (self.feed.rename_target.take(), self.feed.eng.clone()) {
+                    let tags: Vec<String> = text.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+                    let _ = eng.lock().unwrap().edit(&url, |s| s.tags = tags);
+                    self.feed_rerank();
+                }
+            }
+            Field::Rename => {
+                if let (Some(url), Some(eng)) = (self.feed.rename_target.take(), self.feed.eng.clone()) {
+                    if !text.is_empty() { let _ = eng.lock().unwrap().edit(&url, |s| s.title = text); }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ---------- add / discover ----------
+
+    fn feed_discover(&mut self, typed: String, cx: &mut Context<Self>) {
+        let url = discover::normalise_input(&typed);
+        self.feed.candidates.clear();
+        if tang_feed::fetch::check_url(&url).is_err() {
+            self.feed.status = Some("Not HTTPS — Tang only fetches feeds over HTTPS".into());
+            return;
+        }
+        self.feed.status = Some("Looking for feeds…".into());
+        let task = cx.background_executor().spawn(async move { discover_feeds(&url) });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |v, cx| {
+                v.feed.status = match &r { Ok(c) if c.is_empty() => Some("No feeds found on that page".into()), Ok(_) => None, Err(e) => Some(e.clone()) };
+                v.feed.candidates = r.unwrap_or_default();
+                v.feed.picked = v.feed.candidates.iter().filter(|c| c.error.is_none()).take(1).map(|c| c.found.url.clone()).collect();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn feed_subscribe_picked(&mut self, list: Option<String>, cx: &mut Context<Self>) {
+        let Some(eng) = self.feed.eng.clone() else { return };
+        let tag = self.feed.add_tag.trim().to_string();
+        let mut subs = vec![];
+        let titles: HashMap<String, String> = self.feed.candidates.iter().map(|c| (c.found.url.clone(), c.found.title.clone().unwrap_or_default()))
+            .chain(self.feed.lists.iter().filter_map(|l| l.feeds.as_ref()?.as_ref().ok()).flatten().map(|s| (s.url.clone(), s.title.clone())))
+            .chain(self.feed.git.files.iter().filter_map(|f| f.1.as_ref()).flatten().map(|s| (s.url.clone(), s.title.clone())))
+            .collect();
+        for u in &self.feed.picked {
+            let mut s = Subscription::new(u.clone(), titles.get(u).cloned().unwrap_or_default());
+            if !tag.is_empty() { s.tags = vec![tag.clone()] }
+            s.list = list.clone();
+            subs.push(s);
+        }
+        let n = { let mut e = eng.lock().unwrap(); e.subscribe_all(subs).map(|x| x.0).unwrap_or(0) };
+        self.feed.status = Some(format!("Added {n} feed{}", if n == 1 { "" } else { "s" }));
+        self.feed.picked.clear();
+        self.feed.screen = Screen::List;
+        br::configure_job(true);
+        self.feed.refreshing = false;
+        self.feed_refresh(true, cx);
+    }
+
+    fn feed_import_opml(&mut self, cx: &mut Context<Self>) {
+        // SAF picker lives in Java; the result comes back as text through the pending channel.
+        let _ = cx;
+        self.feed.status = Some("Pick an .opml file…".into());
+        self.feed.picking = true;
+        br::pick_document("feed-opml");
+    }
+
+    /// The picked OPML text (from the document picker callback).
+    pub(super) fn feed_opml_picked(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(eng) = self.feed_engine() else { return };
+        let t0 = Instant::now();
+        match opml::import(text) {
+            Ok(subs) => {
+                let n = subs.len();
+                let r = eng.lock().unwrap().subscribe_all(subs);
+                match &r {
+                    Ok((a, _)) => flog::event(&["import", &n.to_string(), &a.to_string(), &t0.elapsed().as_millis().to_string()]),
+                    Err(e) => flog::event(&["import-error", &e.to_string()]),
+                }
+                self.feed.status = Some(match r { Ok((a, h)) => format!("Imported {a} feeds{}", if h > 0 { format!(" · {h} HTTP-only refused") } else { String::new() }), Err(e) => e.to_string() });
+                self.feed_refresh(true, cx);
+            }
+            Err(e) => { flog::event(&["import-error", &e.to_string()]); self.feed.status = Some(e.to_string()) }
+        }
+        cx.notify();
+    }
+
+    fn feed_open_lists(&mut self, cx: &mut Context<Self>) {
+        self.feed.screen = Screen::Browse;
+        let mine: Vec<ListSource> = self.feed.eng.as_ref().map(|e| e.lock().unwrap().subs.lists.clone()).unwrap_or_default();
+        self.feed.lists = lists::builtins().into_iter().chain(mine).map(|source| ListView { source, feeds: None }).collect();
+        // Fetched only now, while the Browse sheet is open.
+        for i in 0..self.feed.lists.len() {
+            let urls = self.feed.lists[i].source.opml_urls.clone();
+            let task = cx.background_executor().spawn(async move { fetch_opml_all(&urls) });
+            cx.spawn(async move |this, cx| {
+                let r = task.await;
+                let _ = this.update(cx, |v, cx| {
+                    if let Some(l) = v.feed.lists.get_mut(i) { l.feeds = Some(r) }
+                    v.feed_sync_offer(i);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Keep in sync: note feeds new in the list (offered as unchecked rows, never added).
+    fn feed_sync_offer(&mut self, i: usize) {
+        let Some(l) = self.feed.lists.get(i) else { return };
+        if !l.source.keep_in_sync { return }
+        let Some(Ok(cur)) = &l.feeds else { return };
+        let Some(eng) = self.feed.eng.clone() else { return };
+        let mut e = eng.lock().unwrap();
+        let new: Vec<String> = lists::new_in_list(&l.source, cur, &e.subs.feeds).iter().map(|s| s.url.clone()).collect();
+        if let Some(src) = e.subs.lists.iter_mut().find(|x| x.id == l.source.id) {
+            src.seen.extend(new);
+            let _ = e.save();
+        }
+    }
+
+    fn feed_git_list(&mut self, url: String, cx: &mut Context<Self>) {
+        let Some(host) = lists::classify(&url) else {
+            self.feed.git.status = Some("Use an HTTPS Git repo or .opml URL".into());
+            return;
+        };
+        self.feed.git = GitPick { host: Some(host.clone()), keep_sync: true, status: Some("Reading the repository…".into()), ..Default::default() };
+        let task = cx.background_executor().spawn(async move {
+            let paths = match lists::tree_url(&host) {
+                None => vec![String::new()],
+                Some(t) => match get_text(&t, Kind::List) { Ok(j) => lists::opml_paths(&j), Err(e) => return Err(e) },
+            };
+            Ok(paths.into_iter().map(|p| { let u = lists::raw_url(&host, &p); let subs = get_text(&u, Kind::List).ok().and_then(|x| opml::import(&x).ok()); (if p.is_empty() { u } else { p }, subs) }).collect::<Vec<_>>())
+        });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |v, cx| {
+                match r {
+                    Ok(files) if files.is_empty() => v.feed.git.status = Some("No .opml files in that repository".into()),
+                    Ok(files) => { v.feed.git.status = None; v.feed.git.files = files.into_iter().map(|(p, s)| (p, s, true)).collect() }
+                    Err(e) => v.feed.git.status = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn feed_add_git_list(&mut self, cx: &mut Context<Self>) {
+        let Some(eng) = self.feed.eng.clone() else { return };
+        let Some(host) = self.feed.git.host.clone() else { return };
+        let urls: Vec<String> = self.feed.git.files.iter().filter(|f| f.2).map(|f| lists::raw_url(&host, &f.0).replace(&lists::raw_url(&host, ""), "").to_string())
+            .map(|p| if p.starts_with("https://") { p } else { lists::raw_url(&host, &p) }).collect();
+        let name = match &host { Host::GitHub { owner, repo } | Host::Gitea { owner, repo, .. } => format!("{owner}/{repo}"), Host::GitLab { path, .. } => path.clone(), Host::DirectOpml(u) => host_of(u) };
+        let feeds: Vec<String> = self.feed.git.files.iter().filter(|f| f.2).filter_map(|f| f.1.as_ref()).flatten().map(|s| s.url.clone()).collect();
+        {
+            let mut e = eng.lock().unwrap();
+            let id = format!("git:{name}");
+            e.subs.lists.retain(|l| l.id != id);
+            e.subs.lists.push(ListSource { id, name, opml_urls: urls, keep_in_sync: self.feed.git.keep_sync, seen: feeds });
+            let _ = e.save();
+        }
+        self.feed_open_lists(cx);
+    }
+
+    // ---------- tags / why ----------
+
+    fn feed_save_tags(&mut self, i: usize, user: Vec<String>, rejected: Vec<String>, cx: &mut Context<Self>) {
+        if let Some(r) = self.feed.ranked.get_mut(i) {
+            r.entry.user_tags = user.clone();
+            r.entry.rejected_tags = rejected.clone();
+        }
+        self.feed_mark(i, move |s, f, k| { let _ = s.set_tags(f, k, &user, &rejected); }, cx);
+        self.feed_tag_suggestions(i);
+    }
+
+    fn feed_tag_suggestions(&mut self, i: usize) {
+        if let Some(r) = self.feed.ranked.get(i) {
+            self.feed.suggestions = tags::suggest(&r.entry, &self.feed.entries, 3);
+        }
+    }
+
+    fn feed_less_like(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(r) = self.feed.ranked.get(i).cloned() else { return };
+        let ft = self.feed_subs().iter().find(|s| s.url == r.entry.item.feed_url).map(|s| s.tags.clone()).unwrap_or_default();
+        let t = tags::effective(&r.entry, &ft);
+        self.feed.prefs.tag_weights.less_like(&t);
+        self.feed_save_prefs();
+        self.feed_mark(i, |s, f, k| { let _ = s.flag(f, k, Flag::LessLike); }, cx);
+        if let Some(e) = self.feed.entries.iter_mut().find(|e| e.item.key == r.entry.item.key && e.item.feed_url == r.entry.item.feed_url) { e.less_like = true }
+        self.feed.screen = Screen::List;
+        self.feed.menu = None;
+        self.feed_rerank();
+    }
+
+    // ---------- reader ----------
+
+    fn feed_open_item(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(r) = self.feed.ranked.get(i).cloned() else { return };
+        self.feed_mark(i, |s, f, k| { let _ = s.opened(f, k); }, cx);
+        if let Some(e) = self.feed.entries.iter_mut().find(|e| e.item.key == r.entry.item.key && e.item.feed_url == r.entry.item.feed_url) { e.read = true; e.opened = true }
+        if let Some(x) = self.feed.ranked.get_mut(i) { x.entry.read = true; x.entry.opened = true }
+        let open_in = self.feed_subs().iter().find(|s| s.url == r.entry.item.feed_url).map_or(OpenIn::Reader, |s| s.open_in);
+        let Some(link) = r.entry.item.link.clone() else { return };
+        if open_in == OpenIn::Browser {
+            br::open_url(&link, true);
+            return;
+        }
+        let mut clock = ReadClock::new();
+        clock.visible(Instant::now().elapsed().as_secs_f64() + mono());
+        self.feed.show_images = br::unmetered();
+        let content = r.entry.item.content.clone().filter(|_| r.entry.item.words >= 150);
+        self.feed.article = Some((r.entry.clone(), None, clock));
+        self.feed.screen = Screen::Reader;
+        self.feed.sheet_scroll = ScrollHandle::new();
+        let task = cx.background_executor().spawn(async move {
+            let html = match content { Some(c) => c, None => get_text(&link, Kind::Article)? };
+            Ok::<_, String>(reader::extract(&link, &html))
+        });
+        cx.spawn(async move |this, cx| {
+            let a = task.await;
+            let _ = this.update(cx, |v, cx| {
+                if let Some(x) = v.feed.article.as_mut() { x.1 = Some(a) }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Stop the reader clock and store read time, depth and the speed sample.
+    fn feed_close_article(&mut self) {
+        let Some((e, art, mut clock)) = self.feed.article.take() else { return };
+        clock.hidden(mono());
+        let depth = scroll_depth(&self.feed.sheet_scroll);
+        let words = match &art { Some(Ok(a)) if a.words > 0 => a.words, _ => e.item.words };
+        let secs = clock.total;
+        flog::event(&["read", &host_of(&e.item.feed_url), &format!("{secs:.0}")]);
+        if self.feed.prefs.speed.observe(e.read_secs + secs, words, depth) {
+            self.feed_save_prefs();
+        }
+        if let Some(eng) = self.feed.eng.clone() {
+            std::thread::spawn(move || { let _ = eng.lock().unwrap().store.reading(&e.item.feed_url, &e.item.key, secs, depth); });
+        }
+    }
+
+    // ---------- drawing ----------
+
+    /// The feed as pager page content. `top` / `bottom` are the insets to keep clear.
+    pub(super) fn feed_page(&mut self, top: f32, bottom: f32, window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
+        let _trace = actions::trace("tang feed_page");
+        if !self.feed.hosted {
+            self.feed_page_enter(cx);
+        }
+        self.feed.kb = self.bottom_inset(window.scale_factor());
+        let browsing = matches!(self.feed.screen, Screen::Browse | Screen::ListDetail(_) | Screen::AddGit);
+        if browsing != self.feed.browse_logged {
+            self.feed.browse_logged = browsing;
+            flog::event(&["browse", if browsing { "open" } else { "close" }]);
+        }
+        if self.feed.picking {
+            if let Some((tag, text)) = br::take_document() {
+                self.feed.picking = false;
+                match tag.as_str() {
+                    "feed-opml" => self.feed_opml_picked(&text, cx),
+                    "feed-rules" => self.feed_rules_picked(&text, cx),
+                    _ => {}
+                }
+            }
+        }
+        let t = self.themes.active().clone();
+        let mut root = div().id("feed-page").size_full().relative().bg(c(t.bg())).pt(px(top)).flex().flex_col().text_color(c(t.text()));
+        if self.feed.screen == Screen::Reader {
+            root = root.child(self.feed_reader_view(&t, bottom, cx));
+        } else {
+            root = root.child(self.feed_header(&t, cx)).child(self.feed_list(&t, bottom, cx));
+        }
+        if let Some(i) = self.feed.menu {
+            root = root.children(self.feed_item_menu(&t, i, cx));
+        }
+        if !matches!(self.feed.screen, Screen::List | Screen::Reader) {
+            root = root.children(self.feed_sheet(&t, bottom, cx));
+        }
+        if let Some(article) = &mut self.feed.article {
+            // Scrolling the reader counts as activity (splits long visible intervals).
+            article.2.activity(mono());
+        }
+        root.into_any_element()
+    }
+
+    fn feed_header(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let updated = match (self.feed.refreshing, self.feed.last_refreshed) {
+            (true, _) => "updating…".to_string(),
+            (_, Some(ts)) => format!("rang in {} ago", age_label(now_s(), ts)).replace("rang in now ago", "rang in just now"),
+            (_, None) => "not updated yet".into(),
+        };
+        let btn = |id: &'static str, g: RecGlyph| {
+            div().id(id).size(px(BTN)).rounded(px(BTN)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
+                .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(g, c(t.text()), 20.0))
+        };
+        let tags = self.feed.eng.as_ref().map(|e| e.lock().unwrap().tags()).unwrap_or_default();
+        let chip = |id: usize, label: String, on: bool| {
+            // Spec R (phase-3.7.md): 2 rem tall, 1 rem side padding, 2 dp accent shadow on the selected chip only.
+            // Static until tang_ui::chip_row (sliding selection) lands from Phase 3 (spec R).
+            div().id(("feed-chip", id)).h(tang_ui::rem(32.0)).px(tang_ui::rem(16.0)).flex_none().rounded(tang_ui::rem(16.0)).border_2().border_color(c(t.text())).flex().items_center()
+                .when(on, |d| d.bg(c(t.text())).shadow(hard_shadow(t.accent(), 2.0, 2.0))).child(dm(12.0, c(if on { t.bg() } else { t.text() }), label))
+        };
+        let mut chips = div().id("feed-chips").flex().gap(px(8.0)).px(px(SIDE)).overflow_x_scroll()
+            .child(chip(0, "All".into(), self.feed.tag.is_none()).on_click(cx.listener(|v, _, _w, cx| { v.feed.tag = None; v.feed_rerank(); cx.notify(); })));
+        for (i, tg) in tags.into_iter().enumerate() {
+            let on = self.feed.tag.as_deref() == Some(tg.as_str());
+            let t2 = tg.clone();
+            chips = chips.child(chip(i + 1, tg, on).on_click(cx.listener(move |v, _, _w, cx| {
+                v.feed.tag = if v.feed.tag.as_deref() == Some(t2.as_str()) { None } else { Some(t2.clone()) };
+                v.feed.scroll = ScrollHandle::new();
+                v.feed_rerank();
+                cx.notify();
+            })));
+        }
+        div().id("feed-header").h(px(HEADER_H)).flex_none().flex().flex_col()
+            .child(
+                div().px(px(SIDE)).flex().items_center()
+                    .child(div().flex_1().font_family("Shrikhand").text_size(tang_ui::rem(34.0)).text_color(c(t.text())).child("Feed"))
+                    .child(div().flex().gap(px(4.0))
+                        .child(btn("feed-sort", RecGlyph::Sort).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Sort; cx.notify(); })))
+                        .child(btn("feed-refresh", RecGlyph::Refresh).on_click(cx.listener(|v, _, _w, cx| { v.feed_refresh(false, cx); })))
+                        .child(btn("feed-add", RecGlyph::Plus).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })))),
+            )
+            .child(div().px(px(SIDE)).flex().gap_2()
+                .child(dm(10.0, c(t.text_dim()), updated))
+                .child(dm(10.0, c(t.text_dim()), format!("· {}", self.feed.prefs.algorithm.label()))))
+            .child(div().pt(px(10.0)).child(chips))
+            .into_any_element()
+    }
+
+    fn feed_list(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
+        let subs = self.feed_subs();
+        let mut col = div().id("feed-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.scroll)
+            .px(px(SIDE)).pt(px(8.0)).pb(px(bottom + 16.0)).flex().flex_col().gap(px(GAP))
+            .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
+                // Redraw the launcher only when something visible changes: the scroll itself
+                // repaints without it (a notify per event cost ~10 fps on the 10a).
+                let before = (v.feed_window(v.feed.ranked.len()), v.feed.pull > 8.0, v.feed.seen_past);
+                match e.touch_phase {
+                    TouchPhase::Started => { v.feed.scroll_t0 = Some((None, Instant::now(), 0)); v.feed.paints.set((None, None, 0)); let _ = flog::frame_summary(); }
+                    // fps over the frames actually painted during the gesture: (frames − 1) / (last − first).
+                    TouchPhase::Ended | TouchPhase::Cancelled => if let (Some(_), (Some(first), Some(last), n)) = (v.feed.scroll_t0.take(), v.feed.paints.get()) {
+                        let ms = (last - first).as_secs_f64() * 1000.0;
+                        if n >= 5 && ms > 0.0 { flog::event(&["frames", &n.to_string(), &format!("{ms:.0}"), &format!("{:.0}", (n - 1) as f64 * 1000.0 / ms), &flog::frame_summary().unwrap_or_default()]); }
+                    },
+                    _ => {}
+                }
+                let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
+                let at_top = f32::from(v.feed.scroll.offset().y) >= -0.5;
+                if at_top && dy > 0.0 { v.feed.pull += dy } else if dy < 0.0 { v.feed.pull = 0.0 }
+                if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    if v.feed.pull > PULL_TRIGGER { v.feed_refresh(false, cx) }
+                    v.feed.pull = 0.0;
+                }
+                v.feed_scrolled_past(cx);
+                if (v.feed_window(v.feed.ranked.len()), v.feed.pull > 8.0, v.feed.seen_past) != before || v.feed.pull > PULL_TRIGGER {
+                    cx.notify();
+                }
+            }));
+        let paints = self.feed.paints.clone();
+        let counting = self.feed.scroll_t0.is_some();
+        col = col.child(canvas(|_, _, _| {}, move |_, _, _, _| {
+            let (f, _, n) = paints.get();
+            let now = Instant::now();
+            paints.set((f.or(Some(now)), Some(now), n + 1));
+            flog::painted();
+        }).absolute().size_0());
+        let _ = counting;
+        if self.feed.pull > 8.0 || self.feed.refreshing {
+            col = col.child(div().flex().justify_center().child(dm(10.0, c(t.text_dim()), if self.feed.refreshing { "Refreshing…" } else if self.feed.pull > PULL_TRIGGER { "Release to refresh" } else { "Pull to refresh" })));
+        }
+        // State cards (no toasts).
+        for card in self.feed_state_cards(t, &subs, cx) {
+            col = col.child(card);
+        }
+        if let Some((slot, groups)) = self.feed.digest.clone() {
+            col = col.child(self.feed_digest_card(t, slot, &groups, cx));
+            return col.into_any_element();
+        }
+        // Cards have fixed heights, so only those near the viewport are built; spacers keep
+        // the scroll extent (665 cards per frame dropped a scroll gesture to 8 fps on the 10a).
+        let n = self.feed.ranked.len();
+        let (lo, hi) = self.feed_window(n);
+        let hero = hero_h(self.feed.ranked.first().and_then(|r| r.entry.item.thumbnail.as_deref()).and_then(|u| self.feed.thumbs.get(u)).is_some_and(|x| x.is_some()));
+        let y_of = |i: usize| if i == 0 { 0.0 } else { hero + GAP + (i - 1) as f32 * (COMPACT_H + GAP) };
+        if lo > 0 { col = col.child(div().flex_none().h(px(y_of(lo) - GAP))) }
+        for i in lo..hi {
+            let el = if i == 0 { self.feed_hero(t, i, &subs, cx) } else { self.feed_compact(t, i, &subs, cx) };
+            col = col.child(el);
+        }
+        if hi < n { col = col.child(div().flex_none().h(px(y_of(n) - y_of(hi) - GAP))) }
+        col.into_any_element()
+    }
+
+    fn feed_state_cards(&mut self, t: &Theme, subs: &[Subscription], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let card = |id: &'static str| tang_ui::card(t).id(id).p_4().flex().flex_col().gap_2();
+        let action = |id: &'static str, label: &'static str| div().id(id).mt_1().h(px(36.0)).px_4().self_start().rounded(px(18.0)).bg(c(t.text())).flex().items_center()
+            .child(dm(12.0, c(t.bg()), label));
+        let mut out = vec![];
+        if let Some(s) = self.feed.status.clone() {
+            out.push(card("feed-status").child(dm(12.0, c(t.text()), s)).on_click(cx.listener(|v, _, _w, cx| { v.feed.status = None; cx.notify(); })).into_any_element());
+        }
+        if subs.is_empty() {
+            out.push(card("feed-empty").child(rt(18.0, c(t.text()), "Not a dang feed yet")).child(dm(12.0, c(t.text_dim()), "Add one by URL, pick from a curated list, or brang your own list from Git."))
+                .child(action("feed-empty-add", "Feed the feed").on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; cx.notify(); }))).into_any_element());
+            return out;
+        }
+        if let Some(r) = &self.feed.report {
+            if r.offline {
+                let ago = self.feed.last_refreshed.map_or("never".into(), |x| format!("{} ago", age_label(now_s(), x)));
+                out.push(card("feed-offline").child(rt(16.0, c(t.text()), "Offline · showin' the stash")).child(dm(12.0, c(t.text_dim()), format!("Last rang in {ago}. Pull to retry when you're back online."))).into_any_element());
+            } else {
+                // Only the (≤ 3) feeds shown: status() of every feed per frame cost hundreds of queries.
+                let shown: Vec<(String, Option<i64>)> = r.errors.iter().take(3).map(|(u, _)| (u.clone(),
+                    self.feed.eng.as_ref().and_then(|e| e.lock().unwrap().store.fetch_state(u).ok()).and_then(|s| s.last_success))).collect();
+                let subs_now = self.feed_subs();
+                for (i, (url, err)) in r.errors.iter().take(3).enumerate() {
+                    let name = subs_now.iter().find(|s| &s.url == url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(url));
+                    let last = shown.get(i).and_then(|x| x.1).map_or("never".into(), |x| format!("{} ago", age_label(now_s(), x)));
+                    let u = url.clone();
+                    // Feed settings live behind ⋮ / long-press (user decision), not a button on the card.
+                    let u2 = u.clone();
+                    out.push(tang_ui::card(t).id(("feed-err", i)).relative().p_4().flex().flex_col().gap_2()
+                        .child(div().flex().items_center()
+                            .child(div().flex_1().min_w_0().child(rt(16.0, c(t.danger()), format!("{name} ain't answerin'. Dang!"))))
+                            .child(div().id(("feed-err-more", i)).size(px(28.0)).flex_none().flex().items_center().justify_center().rounded(px(14.0))
+                                .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
+                                .on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))))
+                        .child(dm(12.0, c(t.text_dim()), format!("{err} · last worked {last} · tryin' again, slower each time")))
+                        .child(self.feed_err_long_press(u2, cx))
+                        .into_any_element());
+                }
+            }
+        }
+        if self.feed.ranked.is_empty() && self.feed.digest.is_none() && !self.feed.refreshing {
+            out.push(card("feed-nothing").child(dm(12.0, c(t.text_dim()), if self.feed.tag.is_some() { "Nothing under this tag yet." } else { "Nothing yet. Pull to refresh." })).into_any_element());
+        }
+        out
+    }
+
+    /// Mark read on scroll past (cards have fixed heights, so positions are known).
+    fn feed_scrolled_past(&mut self, cx: &mut Context<Self>) {
+        if !self.feed.prefs.mark_read_on_scroll || self.feed.digest.is_some() {
+            return;
+        }
+        let off = -f32::from(self.feed.scroll.offset().y);
+        let mut y = 8.0;
+        let mut past = 0;
+        for i in 0..self.feed.ranked.len() {
+            y += if i == 0 { hero_h(self.feed.ranked[0].entry.item.thumbnail.as_deref().and_then(|u| self.feed.thumbs.get(u)).is_some_and(|x| x.is_some())) } else { COMPACT_H } + GAP;
+            if y <= off { past = i + 1 } else { break }
+        }
+        for i in self.feed.seen_past..past {
+            if self.feed.ranked[i].entry.read { continue }
+            self.feed.ranked[i].entry.read = true;
+            self.feed_mark(i, |s, f, k| { let _ = s.scrolled_past(f, k, true); }, cx);
+        }
+        self.feed.seen_past = self.feed.seen_past.max(past);
+    }
+
+    fn feed_meta(&self, t: &Theme, r: &Ranked, subs: &[Subscription]) -> gpui::Div {
+        let name = subs.iter().find(|s| s.url == r.entry.item.feed_url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(&r.entry.item.feed_url));
+        div().flex().items_center().gap(px(6.0)).min_w_0()
+            .child(div().size(px(8.0)).rounded(px(4.0)).flex_none().when(!r.entry.read, |d| d.bg(c(t.accent()))))
+            .child(dm(10.0, c(t.text_dim()), format!("{name} · {}", age_label(now_s(), r.entry.when()))).overflow_hidden().whitespace_nowrap().text_ellipsis())
+    }
+
+    fn feed_more_btn(&self, t: &Theme, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        div().id(("feed-more", i)).size(px(28.0)).flex_none().flex().items_center().justify_center().rounded(px(14.0)).active(|d| d.bg(c(popup::muted(t))))
+            .child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
+            .on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = Some(i); v.buzz(actions::Haptic::LongPress); cx.notify(); }))
+            .into_any_element()
+    }
+
+    fn feed_long_press(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity().downgrade();
+        canvas(|_, _, _| {}, move |bounds, _, window, _| {
+            let visible = bounds.intersect(&window.content_mask().bounds);
+            let entity = entity.clone();
+            window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) { return }
+                if let Some(entity) = entity.upgrade() {
+                    let took = entity.update(cx, |v, cx| {
+                        if v.feed.hosted && v.feed.screen == Screen::List && v.feed.menu.is_none() {
+                            v.feed.menu = Some(i);
+                            v.buzz(actions::Haptic::LongPress);
+                            cx.notify();
+                            return true;
+                        }
+                        false
+                    });
+                    if took { window.prevent_default(); cx.stop_propagation(); }
+                }
+            });
+        }).absolute().inset_0()
+    }
+
+    /// Long-press on a per-feed error card → that feed's settings.
+    fn feed_err_long_press(&self, url: String, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity().downgrade();
+        canvas(|_, _, _| {}, move |bounds, _, window, _| {
+            let visible = bounds.intersect(&window.content_mask().bounds);
+            let (entity, url) = (entity.clone(), url.clone());
+            window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) { return }
+                if let Some(entity) = entity.upgrade() {
+                    let took = entity.update(cx, |v, cx| {
+                        if v.feed.hosted && v.feed.screen == Screen::List && v.feed.menu.is_none() {
+                            v.feed.screen = Screen::FeedMenu(url.clone());
+                            v.buzz(actions::Haptic::LongPress);
+                            cx.notify();
+                            return true;
+                        }
+                        false
+                    });
+                    if took { window.prevent_default(); cx.stop_propagation(); }
+                }
+            });
+        }).absolute().inset_0()
+    }
+
+    fn feed_hero(&mut self, t: &Theme, i: usize, subs: &[Subscription], cx: &mut Context<Self>) -> AnyElement {
+        let r = self.feed.ranked[i].clone();
+        let image = r.entry.item.thumbnail.clone().filter(|_| self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
+        let title_col = if r.entry.read { t.text_dim() } else { t.text() };
+        let mut card = div().id(("feed-hero", i)).relative().h(px(hero_h(r.entry.item.thumbnail.is_some() && self.feed.thumbs.get(r.entry.item.thumbnail.as_deref().unwrap_or("")).is_some_and(|x| x.is_some())))).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+            .shadow(hard_shadow(t.accent(), 4.0, 4.0)).overflow_hidden().flex().flex_col();
+        if let Some(im) = image {
+            card = card.child(div().h(px(HERO_IMG_H)).flex_none().overflow_hidden().rounded_t(px(20.0)).child(img(im).w_full().h(px(HERO_IMG_H)).object_fit(gpui::ObjectFit::Cover)))
+                .child(div().h(px(2.0)).bg(c(t.text())));
+        }
+        card = card
+            .child(div().p(px(14.0)).flex().flex_col().gap(px(8.0))
+                .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).child(self.feed_more_btn(t, i, cx)))
+                .child(rt(18.0, c(title_col), r.entry.item.title.clone()).line_clamp(3)))
+            .child(self.feed_long_press(i, cx))
+            .on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_item(i, cx); cx.notify(); }));
+        card.into_any_element()
+    }
+
+    fn feed_compact(&mut self, t: &Theme, i: usize, subs: &[Subscription], cx: &mut Context<Self>) -> AnyElement {
+        let r = self.feed.ranked[i].clone();
+        let image = r.entry.item.thumbnail.clone().filter(|_| self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
+        let title_col = if r.entry.read { t.text_dim() } else { t.text() };
+        div().id(("feed-item", i)).relative().h(px(COMPACT_H)).flex_none().rounded(px(18.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+            .shadow(hard_shadow(t.accent(), 3.0, 3.0)).flex().gap(px(10.0)).pl(px(14.0)).pr(px(14.0)).pt(px(12.0))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(6.0))
+                .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).when(image.is_none(), |d| d.child(self.feed_more_btn(t, i, cx))))
+                .child(rt(16.0, c(title_col), r.entry.item.title.clone()).line_clamp(3)))
+            .children(image.map(|im| div().flex().flex_col().items_end().gap(px(2.0))
+                .child(self.feed_more_btn(t, i, cx))
+                .child(div().w(px(THUMB_W)).h(px(THUMB_H)).flex_none().rounded(px(10.0)).overflow_hidden().child(img(im).w(px(THUMB_W)).h(px(THUMB_H)).object_fit(gpui::ObjectFit::Cover)))))
+            .child(self.feed_long_press(i, cx))
+            .on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_item(i, cx); cx.notify(); }))
+            .into_any_element()
+    }
+
+    fn feed_digest_card(&mut self, t: &Theme, slot: i64, groups: &[rank::DigestGroup], cx: &mut Context<Self>) -> AnyElement {
+        let mut card = tang_ui::card(t).id("feed-digest").p_4().flex().flex_col().gap_3()
+            .child(rt(18.0, c(t.text()), "Digest"))
+            .child(dm(10.0, c(t.text_dim()), format!("Top 5 per tag · since {}", age_label(now_s(), slot - 12 * 3600))));
+        if groups.is_empty() {
+            card = card.child(dm(12.0, c(t.text_dim()), "Nothing new in the last day."));
+        }
+        for (gi, g) in groups.iter().enumerate() {
+            card = card.child(dm(10.0, c(t.accent()), popup::small_caps(&g.tag)));
+            for (ii, e) in g.items.iter().enumerate() {
+                let link = e.item.link.clone();
+                let col = if e.read { t.text_dim() } else { t.text() };
+                card = card.child(div().id(("feed-dg", gi * 10 + ii)).active(|d| d.bg(c(popup::muted(t)))).child(rt(14.0, c(col), e.item.title.clone()).line_clamp(2))
+                    .on_click(cx.listener(move |_v, _, _w, _cx| { if let Some(l) = &link { br::open_url(l, true); } })));
+            }
+        }
+        card.into_any_element()
+    }
+
+    // ---------- long-press popup ----------
+
+    fn feed_item_menu(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(r) = self.feed.ranked.get(i).cloned() else { self.feed.menu = None; return vec![] };
+        let row = |id: &'static str, label: &'static str, accent: bool| div().id(id).h(px(44.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
+            .child(rt(16.0, c(if accent { t.accent() } else { t.text() }), label));
+        let link = r.entry.item.link.clone().unwrap_or_default();
+        let (l2, l3, title, feed_url) = (link.clone(), link.clone(), r.entry.item.title.clone(), r.entry.item.feed_url.clone());
+        let read_label = if r.entry.read { "Mark unread" } else { "Mark read" };
+        let card = popup::card(t).id("feed-menu").absolute().left(px(SIDE)).right(px(SIDE)).top(px(HEADER_H + 40.0)).occlude().flex().flex_col().py_2()
+            .child(div().px_4().pb_1().child(dm(10.0, c(t.text_dim()), popup::small_caps(&format!("article · {}", host_of(&link))))))
+            .child(row("fm-read", read_label, false).on_click(cx.listener(move |v, _, _w, cx| {
+                let now_read = !v.feed.ranked.get(i).map_or(false, |r| r.entry.read);
+                if let Some(x) = v.feed.ranked.get_mut(i) { x.entry.read = now_read }
+                v.feed_mark(i, move |s, f, k| { let _ = s.set_read(f, k, now_read); }, cx);
+                v.feed.menu = None; cx.notify();
+            })))
+            .child(row("fm-browser", "Open in browser", false).on_click(cx.listener(move |v, _, _w, cx| { br::open_url(&l2, true); v.feed.menu = None; cx.notify(); })))
+            .child(row("fm-share", "Share", false).on_click(cx.listener(move |v, _, _w, cx| {
+                br::share_text(&title, &l3);
+                v.feed_mark(i, |s, f, k| { let _ = s.flag(f, k, Flag::Shared); }, cx);
+                v.feed.menu = None; cx.notify();
+            })))
+            .child(row("fm-why", "Why this thang's here", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = None; v.feed.screen = Screen::Why(i); cx.notify(); })))
+            .child(row("fm-tags", "Edit tags", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = None; v.feed_tag_suggestions(i); v.feed.screen = Screen::Tags(i); cx.notify(); })))
+            .child(row("fm-less", "Less of that thang", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_less_like(i, cx); cx.notify(); })))
+            .child(row("fm-mute", "Shush that thang", true).on_click(cx.listener(move |v, _, _w, cx| {
+                if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&feed_url, |s| s.muted = true); }
+                v.feed.menu = None; v.feed_rerank(); cx.notify();
+            })));
+        vec![
+            div().id("feed-menu-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| { v.feed.menu = None; cx.notify(); })).into_any_element(),
+            card.into_any_element(),
+        ]
+    }
+
+    // ---------- reader ----------
+
+    fn feed_reader_view(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
+        let Some((e, art)) = self.feed.article.as_ref().map(|a| (a.0.clone(), a.1.clone())) else { return div().into_any_element() };
+        let subs = self.feed_subs();
+        let name = subs.iter().find(|s| s.url == e.item.feed_url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(&e.item.feed_url));
+        let link = e.item.link.clone().unwrap_or_default();
+        let wpm = self.feed.prefs.speed.wpm();
+        let chrome = div().px(px(4.0)).pr(px(SIDE)).h(px(56.0)).flex().items_center().gap_1().flex_none()
+            .child(div().id("feed-reader-back").size(px(48.0)).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Back, c(t.text()), 24.0))
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed_close_article(); v.feed.screen = Screen::List; cx.notify(); })))
+            .child(div().flex_1().min_w_0().child(dm(12.0, c(t.text()), name.clone()).overflow_hidden().whitespace_nowrap().text_ellipsis()))
+            .child(div().id("feed-reader-vanadium").h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(t.text())).flex().items_center()
+                .child(dm(12.0, c(t.text()), "Open in Vanadium")).on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&link, true); })));
+        let mut body = div().id("feed-reader").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll).px(px(SIDE + 4.0)).pb(px(bottom + 24.0)).flex().flex_col().gap(px(12.0));
+        match &art {
+            None => body = body.child(dm(12.0, c(t.text_dim()), "Loading…")),
+            Some(Err(err)) => body = body.child(tang_ui::card(t).p_4().child(dm(12.0, c(t.text()), format!("Couldn't load the article: {err}")))),
+            Some(Ok(a)) => {
+                if let Some(h) = a.hero.clone().or(e.item.thumbnail.clone()) {
+                    body = body.child(self.feed_reader_image(t, "feed-hero-img", h, cx));
+                }
+                body = body.child(rt(24.0, c(t.text()), e.item.title.clone()))
+                    .child(dm(10.0, c(t.text_dim()), format!("{name} · {} · {} min read", age_label(now_s(), e.when()), a.minutes(wpm))));
+                let mut links = 0usize;
+                for (bi, b) in a.blocks.iter().enumerate() {
+                    body = match b {
+                        Block::Heading(l, s) => { let l = *l; body.child(rt(if l <= 2 { 20.0 } else { 16.0 }, c(t.text()), s.clone())) }
+                        Block::Para(v) | Block::Bullet(v) | Block::Quote(v) => {
+                            // Links are tappable in place (accent + underline); they open in Vanadium.
+                            let mut txt = String::from(if matches!(b, Block::Bullet(_)) { "• " } else { "" });
+                            let (mut ranges, mut hrefs) = (vec![], vec![]);
+                            for i in v {
+                                match i {
+                                    Inline::Text(s) => txt.push_str(s),
+                                    Inline::Link { text, href } => {
+                                        let a = txt.len();
+                                        txt.push_str(text);
+                                        ranges.push(a..txt.len());
+                                        hrefs.push(href.clone());
+                                    }
+                                }
+                            }
+                            let style = gpui::HighlightStyle {
+                                color: Some(c(t.accent()).into()),
+                                underline: Some(gpui::UnderlineStyle { thickness: px(1.0), color: Some(c(t.accent()).into()), wavy: false }),
+                                ..Default::default()
+                            };
+                            let styled = gpui::StyledText::new(txt).with_highlights(ranges.iter().cloned().map(|r| (r, style)));
+                            links += 1;
+                            let text = gpui::InteractiveText::new(("feed-para", links), styled)
+                                .on_click(ranges, move |ix, _w, _cx| { if let Some(h) = hrefs.get(ix) { br::open_url(h, true); } });
+                            body.child(div().font_family("DM Mono").text_size(tang_ui::rem(13.0)).text_color(c(t.text())).line_height(px(21.0)).child(text)
+                                .when(matches!(b, Block::Quote(_)), |d| d.pl_3().border_l_2().border_color(c(t.accent()))))
+                        }
+                        Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(popup::muted(t))).child(dm(11.0, c(t.text()), s.clone()))),
+                        Block::Image { src, .. } => body.child(self.feed_reader_image(t, "feed-img", src.clone(), cx).id(("feed-img", bi))),
+                    };
+                }
+            }
+        }
+        div().size_full().flex().flex_col().child(chrome).child(body).into_any_element()
+    }
+
+    /// Images in the reader are optional: loaded automatically only on unmetered, else tap to load.
+    fn feed_reader_image(&mut self, t: &Theme, id: &'static str, src: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        if self.feed.show_images || self.feed.thumbs.contains_key(&src) {
+            if let Some(im) = self.feed_thumb(&src, cx) {
+                return div().id(id).w_full().rounded(px(12.0)).overflow_hidden().child(img(im).w_full().h(px(200.0)).object_fit(gpui::ObjectFit::Cover));
+            }
+        }
+        div().id(id).h(px(48.0)).rounded(px(12.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
+            .child(dm(10.0, c(t.text_dim()), "Tap to load image"))
+            .on_click(cx.listener(move |v, _, _w, cx| { v.feed.show_images = true; let _ = v.feed_thumb(&src, cx); cx.notify(); }))
+    }
+
+    // ---------- sheets ----------
+
+    fn feed_sheet(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let content = match self.feed.screen.clone() {
+            Screen::Add => self.feed_sheet_add(t, cx),
+            Screen::AddUrl => self.feed_sheet_url(t, cx),
+            Screen::Browse => self.feed_sheet_browse(t, cx),
+            Screen::ListDetail(i) => self.feed_sheet_list(t, i, cx),
+            Screen::AddGit => self.feed_sheet_git(t, cx),
+            Screen::Manage => self.feed_sheet_manage(t, cx),
+            Screen::FeedMenu(u) => self.feed_sheet_feed(t, u, cx),
+            Screen::Sort => self.feed_sheet_sort(t, cx),
+            Screen::Weights => self.feed_sheet_weights(t, cx),
+            Screen::Rules(n) => self.feed_sheet_rules(t, n, cx),
+            Screen::Why(i) => self.feed_sheet_why(t, i, cx),
+            Screen::Tags(i) => self.feed_sheet_tags(t, i, cx),
+            Screen::YourTags => self.feed_sheet_your_tags(t, cx),
+            Screen::Settings => self.feed_sheet_settings(t, cx),
+            Screen::List | Screen::Reader => return vec![],
+        };
+        let kb = if self.feed.focus.is_some() { self.feed.kb } else { 0.0 };
+        let sheet = div().id("feed-sheet").absolute().left_0().right_0().bottom_0().max_h(gpui::relative(0.88)).occlude().bg(c(t.surface()))
+            .rounded_t(px(24.0)).border_2().border_color(c(t.text())).pb(px(bottom.max(kb) + 16.0)).flex().flex_col()
+            .child(div().pt_2().pb_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
+            .child(div().id("feed-sheet-body").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_1().child(content));
+        vec![
+            div().id("feed-sheet-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                    if v.feed.focus.take().is_some() { v.hide_keyboard(); }
+                    v.feed.screen = if v.feed.article.is_some() { Screen::Reader } else { Screen::List };
+                    cx.notify();
+                })).into_any_element(),
+            sheet.into_any_element(),
+        ]
+    }
+
+    fn sheet_title(&self, t: &Theme, title: &str, sub: &str) -> gpui::Div {
+        div().px_5().pb_2().flex().flex_col().gap_1().child(rt(20.0, c(t.text()), title.to_string())).when(!sub.is_empty(), |d| d.child(dm(11.0, c(t.text_dim()), sub.to_string())))
+    }
+
+    /// A leading "\u{1} " / "\u{2} " in `title` draws a checked / empty box (DM Mono has no ☑).
+    fn sheet_row(&self, t: &Theme, id: impl Into<gpui::ElementId>, title: String, sub: String, on: bool) -> gpui::Stateful<gpui::Div> {
+        let check = title.strip_prefix("\u{1} ").map(|x| (true, x.to_string())).or_else(|| title.strip_prefix("\u{2} ").map(|x| (false, x.to_string())));
+        let (boxed, title) = match check { Some((b, x)) => (Some(b), x), None => (None, title) };
+        div().id(id).px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| d.bg(c(popup::muted(t))))
+            .children(boxed.map(|b| div().size(px(22.0)).flex_none().rounded(px(6.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
+                .when(b, |d| d.bg(c(t.accent())).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0)))))
+            .child(div().flex_1().min_w_0().flex().flex_col()
+                .child(rt(16.0, c(if on { t.accent() } else { t.text() }), title))
+                .when(!sub.is_empty(), |d| d.child(dm(10.0, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis())))
+    }
+
+    fn sheet_button(&self, t: &Theme, id: &'static str, label: String) -> gpui::Stateful<gpui::Div> {
+        div().id(id).mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(t.text())).flex().items_center().justify_center().child(dm(12.0, c(t.bg()), label))
+    }
+
+    fn field(&self, t: &Theme, id: &'static str, f: Field, placeholder: &str, value: String) -> gpui::Stateful<gpui::Div> {
+        let focused = self.feed.focus == Some(f);
+        let shown = if focused { format!("{}▏", self.feed.input) } else if value.is_empty() { placeholder.to_string() } else { value.clone() };
+        div().id(id).mx_5().min_h(px(44.0)).px_3().py_2().rounded(px(12.0)).bg(c(popup::muted(t))).border_2().border_color(c(if focused { t.accent() } else { t.text_dim() }))
+            .child(dm(12.0, c(if value.is_empty() && !focused { t.text_dim() } else { t.text() }), shown))
+    }
+
+    fn feed_sheet_add(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        div().flex().flex_col()
+            .child(self.sheet_title(t, "Feed the feed", "Everything stays on the phone. No accounts."))
+            .child(self.sheet_row(t, "fa-url", "Add a feed by URL".into(), "Paste a site or feed address; Tang sniffs out the feed".into(), false)
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::AddUrl; v.feed.candidates.clear(); v.feed.status = None; v.feed_focus(Field::Url, String::new()); cx.notify(); })))
+            .child(self.sheet_row(t, "fa-lists", "Browse curated lists".into(), "Community lists on GitHub, fetched only when you ask".into(), false)
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed_open_lists(cx); cx.notify(); })))
+            .child(self.sheet_row(t, "fa-git", "Add a list from Git".into(), "Any GitHub / GitLab / Codeberg repo or OPML URL".into(), false)
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::AddGit; v.feed.git = GitPick::default(); v.feed_focus(Field::Git, String::new()); cx.notify(); })))
+            .child(self.sheet_row(t, "fa-opml", "Import OPML file".into(), "Brang it from another reader".into(), false)
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed_import_opml(cx); v.feed.screen = Screen::List; cx.notify(); })))
+            .child(self.sheet_row(t, "fa-manage", "Manage feeds".into(), "Remove, rename, re-tag, mute".into(), false)
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Manage; cx.notify(); })))
+            .child(self.sheet_row(t, "fa-settings", "Feed settings".into(), "Reading speed, mark read on scroll, export".into(), false)
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Settings; cx.notify(); })))
+            .into_any_element()
+    }
+
+    fn feed_tag_field(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let tag = self.feed.add_tag.clone();
+        div().flex().flex_col().gap_1().child(div().px_5().child(dm(10.0, c(t.text_dim()), "TAG")))
+            .child(self.field(t, "fa-tag", Field::Tag, "Pick a tag (optional)", if self.feed.focus == Some(Field::Tag) { String::new() } else { tag.clone() })
+                .on_click(cx.listener(move |v, _, _w, cx| { let cur = v.feed.add_tag.clone(); v.feed_focus(Field::Tag, cur); cx.notify(); })))
+            .into_any_element()
+    }
+
+    fn feed_sheet_url(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let typed = if self.feed.focus == Some(Field::Url) { String::new() } else { self.feed.input.clone() };
+        let mut d = div().flex().flex_col().gap_1()
+            .child(self.sheet_title(t, "Add a feed by URL", "Site or feed address. HTTPS only. No sketchy shit."))
+            .child(self.field(t, "fu-field", Field::Url, "example.com or https://…/feed.xml", typed)
+                .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Url, cur); cx.notify(); })));
+        if let Some(s) = &self.feed.status { d = d.child(div().px_5().child(dm(11.0, c(t.accent()), s.clone()))) }
+        for (i, cand) in self.feed.candidates.clone().into_iter().enumerate() {
+            let on = self.feed.picked.contains(&cand.found.url);
+            let sub = match &cand.error { Some(e) => e.clone(), None => cand.preview.iter().take(2).cloned().collect::<Vec<_>>().join(" · ") };
+            let u = cand.found.url.clone();
+            d = d.child(self.sheet_row(t, ("fu-cand", i), format!("{} {}", if on { "\u{1}" } else { "\u{2}" }, cand.found.title.clone().unwrap_or_else(|| host_of(&cand.found.url))), sub, on)
+                .when(cand.error.is_none(), |r| r.on_click(cx.listener(move |v, _, _w, cx| { if !v.feed.picked.remove(&u) { v.feed.picked.insert(u.clone()); } cx.notify(); }))));
+        }
+        if !self.feed.candidates.is_empty() {
+            let n = self.feed.picked.len();
+            d = d.child(self.feed_tag_field(t, cx))
+                .child(self.sheet_button(t, "fu-sub", if n == 1 { "Subscribe".into() } else { format!("Subscribe to {n}") })
+                    .on_click(cx.listener(|v, _, _w, cx| { v.feed_subscribe_picked(None, cx); cx.notify(); })));
+        }
+        d.into_any_element()
+    }
+
+    fn feed_sheet_browse(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let mut d = div().flex().flex_col().gap_2().child(self.sheet_title(t, "Browse lists", "Fetched from raw.githubusercontent.com / your Git host only while this sheet's open. Nothang else goes out."));
+        for (i, l) in self.feed.lists.clone().into_iter().enumerate() {
+            let mine = l.source.id.starts_with("git:");
+            let (sub, chips) = match &l.feeds {
+                None => ("Loading…".to_string(), vec![]),
+                Some(Err(e)) => (e.clone(), vec![]),
+                Some(Ok(f)) => (format!("{} feeds{}", f.len(), if l.source.keep_in_sync { " · in sync" } else { "" }), lists::categories(f).into_iter().take(4).collect()),
+            };
+            let mut card = tang_ui::card(t).id(("fb-list", i)).mx_5().p_3().flex().flex_col().gap_2().when(mine, |d| d.border_color(c(t.accent())))
+                .child(rt(16.0, c(t.text()), l.source.name.clone())).child(dm(10.0, c(t.text_dim()), sub));
+            let mut row = div().flex().flex_wrap().gap_1();
+            for (cat, n) in chips { row = row.child(tang_ui::tag(t, format!("{cat} · {n}"))) }
+            card = card.child(row);
+            d = d.child(card.on_click(cx.listener(move |v, _, _w, cx| { v.feed.picked.clear(); v.feed.screen = Screen::ListDetail(i); cx.notify(); })));
+        }
+        d.child(self.sheet_row(t, "fb-git", "+  Brang a list from Git…".into(), String::new(), false)
+            .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::AddGit; v.feed.git = GitPick::default(); v.feed_focus(Field::Git, String::new()); cx.notify(); })))
+            .into_any_element()
+    }
+
+    fn feed_sheet_list(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(l) = self.feed.lists.get(i).cloned() else { return div().into_any_element() };
+        let subscribed: BTreeSet<String> = self.feed_subs().iter().map(|s| s.url.clone()).collect();
+        let feeds = match &l.feeds { Some(Ok(f)) => f.clone(), _ => vec![] };
+        let new_ids: BTreeSet<String> = feeds.iter().filter(|f| !l.source.seen.contains(&f.url)).map(|f| f.url.clone()).collect();
+        let selectable: Vec<String> = feeds.iter().filter(|f| !subscribed.contains(&f.url) && f.url.starts_with("https://")).map(|f| f.url.clone()).collect();
+        let n = self.feed.picked.len();
+        let all_on = !selectable.is_empty() && selectable.iter().all(|u| self.feed.picked.contains(u));
+        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, &l.source.name, &format!("{} picked", n)))
+            .child(self.sheet_row(t, "fl-all", format!("{} Grab the whole gang", if all_on { "\u{1}" } else { "\u{2}" }), format!("{n} picked"), false)
+                .on_click(cx.listener(move |v, _, _w, cx| { if all_on { v.feed.picked.clear() } else { v.feed.picked.extend(selectable.clone()) } cx.notify(); })));
+        let mut last_tag = String::new();
+        for (fi, f) in feeds.into_iter().enumerate() {
+            let tg = f.tags.first().cloned().unwrap_or_default();
+            if tg != last_tag { d = d.child(div().px_5().pt_2().child(dm(10.0, c(t.text_dim()), popup::small_caps(&tg)))); last_tag = tg; }
+            let subd = subscribed.contains(&f.url);
+            let http = !f.url.starts_with("https://");
+            let on = subd || self.feed.picked.contains(&f.url);
+            let sub = if subd { "hangin' on".into() } else if http { "HTTP only — refused".into() } else if l.source.keep_in_sync && new_ids.contains(&f.url) { format!("new · {}", host_of(&f.url)) } else { host_of(&f.url) };
+            let u = f.url.clone();
+            d = d.child(self.sheet_row(t, ("fl-feed", fi), format!("{} {}", if on { "\u{1}" } else { "\u{2}" }, f.title), sub, false)
+                .when(subd || http, |r| r.opacity(0.5))
+                .when(!subd && !http, |r| r.on_click(cx.listener(move |v, _, _w, cx| { if !v.feed.picked.remove(&u) { v.feed.picked.insert(u.clone()); } cx.notify(); }))));
+        }
+        let tag = if self.feed.add_tag.is_empty() { l.source.name.clone() } else { self.feed.add_tag.clone() };
+        let id = l.source.id.clone();
+        d.child(self.feed_tag_field(t, cx))
+            .child(self.sheet_button(t, "fl-add", format!("Brang in {n} · tag {tag}")).on_click(cx.listener(move |v, _, _w, cx| {
+                // No tag picked → each feed keeps its OPML group as the tag.
+                if v.feed.add_tag.trim().is_empty() {
+                    let Some(eng) = v.feed.eng.clone() else { return };
+                    let feeds: Vec<Subscription> = v.feed.lists.get(i).and_then(|l| l.feeds.clone()).and_then(|r| r.ok()).unwrap_or_default()
+                        .into_iter().filter(|f| v.feed.picked.contains(&f.url)).map(|mut f| { f.list = Some(id.clone()); f }).collect();
+                    let n = eng.lock().unwrap().subscribe_all(feeds).map(|x| x.0).unwrap_or(0);
+                    v.feed.status = Some(format!("Added {n} feeds"));
+                    v.feed.picked.clear();
+                    v.feed.screen = Screen::List;
+                    br::configure_job(true);
+                    v.feed_refresh(true, cx);
+                } else {
+                    v.feed_subscribe_picked(Some(id.clone()), cx);
+                }
+                cx.notify();
+            })))
+            .into_any_element()
+    }
+
+    fn feed_sheet_git(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let typed = if self.feed.focus == Some(Field::Git) { String::new() } else { self.feed.input.clone() };
+        let mut d = div().flex().flex_col().gap_1()
+            .child(self.sheet_title(t, "Add a list from Git", "Any HTTPS Git host or a direct .opml URL. Read only when you browse lists."))
+            .child(self.field(t, "fg-field", Field::Git, "https://codeberg.org/you/feeds", typed)
+                .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Git, cur); cx.notify(); })));
+        if let Some(s) = &self.feed.git.status { d = d.child(div().px_5().child(dm(11.0, c(t.accent()), s.clone()))) }
+        for (i, (path, subs, on)) in self.feed.git.files.clone().into_iter().enumerate() {
+            let sub = subs.as_ref().map_or("couldn't read".to_string(), |s| lists::summarize(s));
+            d = d.child(self.sheet_row(t, ("fg-file", i), format!("{} {}", if on { "\u{1}" } else { "\u{2}" }, path.rsplit('/').next().unwrap_or(&path)), sub, false)
+                .on_click(cx.listener(move |v, _, _w, cx| { if let Some(f) = v.feed.git.files.get_mut(i) { f.2 = !f.2 } cx.notify(); })));
+        }
+        if !self.feed.git.files.is_empty() {
+            let ks = self.feed.git.keep_sync;
+            d = d.child(self.sheet_row(t, "fg-sync", "Keep in sync".into(), "Re-reads the list when you open Browse lists, never behind your back. New feeds get offered, never slipped in.".into(), false)
+                    .child(self.toggle_view("feed-keep-sync", ks)).on_click(cx.listener(|v, _, _w, cx| { v.feed.git.keep_sync = !v.feed.git.keep_sync; cx.notify(); })))
+                .child(self.sheet_button(t, "fg-add", "Add list".into()).on_click(cx.listener(|v, _, _w, cx| { v.feed_add_git_list(cx); cx.notify(); })));
+        }
+        d.into_any_element()
+    }
+
+    fn feed_sheet_manage(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (status, subs, lists_) = match &self.feed.eng {
+            Some(e) => { let e = e.lock().unwrap(); (e.status().unwrap_or_default(), e.subs.feeds.clone(), e.subs.lists.clone()) }
+            None => (vec![], vec![], vec![]),
+        };
+        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Your feed gang", &format!("{} feed{} · {} list{}", subs.len(), if subs.len() == 1 { "" } else { "s" }, lists_.len(), if lists_.len() == 1 { "" } else { "s" })));
+        let mut tags_: Vec<String> = vec![];
+        for s in &subs { let k = s.tags.first().cloned().unwrap_or_else(|| "Untagged".into()); if !tags_.contains(&k) { tags_.push(k) } }
+        let now = now_s();
+        let mut n = 0usize;
+        for tg in tags_ {
+            d = d.child(div().px_5().pt_2().child(dm(10.0, c(t.text_dim()), popup::small_caps(&tg))));
+            for s in subs.iter().filter(|s| s.tags.first().map_or("Untagged", |x| x.as_str()) == tg) {
+                let st = status.iter().find(|x| x.url == s.url);
+                let age = st.and_then(|x| x.last_success).map_or("never".into(), |x| age_label(now, x));
+                let sub = match st.and_then(|x| x.error.clone()) {
+                    Some(e) => format!("busted: {e} · last ok {age}"),
+                    None if s.muted => format!("shushed · {age}"),
+                    None => format!("{} · {age}", host_of(&s.url)),
+                };
+                let col = if st.and_then(|x| x.error.as_ref()).is_some() { t.danger() } else if s.muted { t.text_dim() } else { t.text() };
+                let u = s.url.clone();
+                n += 1;
+                d = d.child(div().id(("fm-feed", n)).px_5().min_h(px(52.0)).flex().items_center().gap_3()
+                    .child(div().flex_1().min_w_0().flex().flex_col()
+                        .child(rt(16.0, c(col), if s.title.is_empty() { host_of(&s.url) } else { s.title.clone() }).overflow_hidden().whitespace_nowrap().text_ellipsis())
+                        .child(dm(10.0, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis()))
+                    .child(div().id(("fm-more", n)).size(px(36.0)).flex().items_center().justify_center().child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
+                        .on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))));
+            }
+        }
+        if !lists_.is_empty() {
+            d = d.child(div().px_5().pt_3().child(dm(10.0, c(t.text_dim()), "LISTS")));
+            for (i, l) in lists_.iter().enumerate() {
+                let count = subs.iter().filter(|s| s.list.as_deref() == Some(&l.id)).count();
+                let sub = if l.keep_in_sync { format!("in sync · {count} feeds") } else { format!("{count} feeds from this list") };
+                d = d.child(self.sheet_row(t, ("fm-list", i), l.name.clone(), sub, false));
+            }
+        }
+        d.child(self.sheet_row(t, "fm-export", "Export OPML".into(), "Share your subscriptions as a file".into(), false).on_click(cx.listener(|v, _, _w, _cx| {
+            let x = opml::export(&v.feed_subs());
+            br::share_text("Tang feeds.opml", &x);
+        }))).into_any_element()
+    }
+
+    fn feed_sheet_feed(&mut self, t: &Theme, url: String, cx: &mut Context<Self>) -> AnyElement {
+        let Some(s) = self.feed_subs().iter().find(|s| s.url == url).cloned() else { return div().into_any_element() };
+        let edit = |id: &'static str, title: String, sub: String, on: bool| self.sheet_row(t, id, title, sub, on);
+        let (u1, u2, u3, u4, u5, u6) = (url.clone(), url.clone(), url.clone(), url.clone(), url.clone(), url.clone());
+        let floor_h = s.refresh_floor_secs / 3600;
+        div().flex().flex_col().gap_1()
+            .child(self.sheet_title(t, if s.title.is_empty() { &url } else { &s.title }, &url))
+            .child(edit("ff-rename", "Rename".into(), s.title.clone(), false).on_click(cx.listener(move |v, _, _w, cx| {
+                let cur = v.feed_subs().iter().find(|s| s.url == u1).map(|s| s.title.clone()).unwrap_or_default();
+                v.feed.rename_target = Some(u1.clone()); v.feed_focus(Field::Rename, cur); cx.notify();
+            })))
+            .children((self.feed.focus == Some(Field::Rename)).then(|| self.field(t, "ff-rename-field", Field::Rename, "Name", String::new())))
+            .child(edit("ff-tag", "Re-tag".into(), if s.tags.is_empty() { "untagged · comma-separated".into() } else { s.tags.join(", ") }, false).on_click(cx.listener(move |v, _, _w, cx| {
+                let cur = v.feed_subs().iter().find(|s| s.url == u2).map(|s| s.tags.join(", ")).unwrap_or_default();
+                v.feed.rename_target = Some(u2.clone()); v.feed_focus(Field::Retag, cur); cx.notify();
+            })))
+            .children((self.feed.focus == Some(Field::Retag)).then(|| self.field(t, "ff-tag-field", Field::Retag, "tech, news", String::new())))
+            .child(edit("ff-mute", if s.muted { "Unmute".into() } else { "Shush".into() }, "Shushed feeds don't refresh or show".into(), false).on_click(cx.listener(move |v, _, _w, cx| {
+                if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u3, |s| s.muted = !s.muted); }
+                v.feed_rerank(); cx.notify();
+            })))
+            .child(edit("ff-floor", "Refresh interval floor".into(), if floor_h == 0 { "default (2 h, charging + unmetered)".into() } else { format!("at most every {floor_h} h") }, false).on_click(cx.listener(move |v, _, _w, cx| {
+                if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u4, |s| s.refresh_floor_secs = match s.refresh_floor_secs / 3600 { 0 => 6 * 3600, 6 => 12 * 3600, 12 => 24 * 3600, _ => 0 }); }
+                cx.notify();
+            })))
+            .child(edit("ff-open", "Open articles in".into(), match s.open_in { OpenIn::Reader => "Reader view".into(), OpenIn::Browser => "Vanadium".into() }, false).on_click(cx.listener(move |v, _, _w, cx| {
+                if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u5, |s| s.open_in = if s.open_in == OpenIn::Reader { OpenIn::Browser } else { OpenIn::Reader }); }
+                cx.notify();
+            })))
+            .child(div().id("ff-remove").px_5().min_h(px(52.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
+                .child(rt(16.0, c(t.danger()), "Remove feed")).child(dm(10.0, c(t.text_dim()), "Its stored articles are deleted")).on_click(cx.listener(move |v, _, _w, cx| {
+                if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().remove(&u6); }
+                v.feed.screen = Screen::Manage; v.feed_reload(cx); cx.notify();
+            })))
+            .into_any_element()
+    }
+
+    fn feed_sheet_sort(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let cur = self.feed.prefs.algorithm.clone();
+        let mut algos: Vec<Algorithm> = Algorithm::builtins().to_vec();
+        algos.extend(self.feed.prefs.rules.keys().map(|k| Algorithm::Rules(k.clone())));
+        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Sort your feed", "Everythang gets scored on this phone. Nothang about your reading leaves it."));
+        for (i, a) in algos.into_iter().enumerate() {
+            let on = a == cur;
+            let a2 = a.clone();
+            let mut row = self.sheet_row(t, ("fs-algo", i), a.label(), a.description().into(), on).on_click(cx.listener(move |v, _, _w, cx| {
+                v.feed.prefs.algorithm = a2.clone(); v.feed_save_prefs(); v.feed_rerank(); v.feed.screen = Screen::List; cx.notify();
+            }));
+            if a.editable() {
+                let a3 = a.clone();
+                row = row.child(div().id(("fs-edit", i)).px_3().h(px(30.0)).rounded(px(15.0)).border_2().border_color(c(t.text())).flex().items_center().child(dm(11.0, c(t.text()), "Edit"))
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        cx.stop_propagation();
+                        match &a3 {
+                            Algorithm::Rules(n) => { let src = v.feed.prefs.rules.get(n).cloned().unwrap_or_default(); v.feed.rules_status = rules::status_line(&src); v.feed.rules_test = None; v.feed.input = src; v.feed.screen = Screen::Rules(n.clone()); }
+                            _ => v.feed.screen = Screen::Weights,
+                        }
+                        cx.notify();
+                    })));
+            }
+            d = d.child(row);
+        }
+        d.child(self.sheet_row(t, "fs-new", "+ New rules file".into(), "Start from For you".into(), false).on_click(cx.listener(|v, _, _w, cx| {
+            let n = (1..).map(|i| format!("Rules {i}")).find(|n| !v.feed.prefs.rules.contains_key(n)).unwrap();
+            let src = "base = \"for_you\"\n\n[[rule]]\nif = { tag = \"example\" }\nadd = 0.5\n".to_string();
+            v.feed.rules_status = rules::status_line(&src); v.feed.rules_test = None; v.feed.input = src; v.feed.screen = Screen::Rules(n); cx.notify();
+        })))
+        .child(self.sheet_row(t, "fs-import", "Brang one in…".into(), "A rules .toml file".into(), false).on_click(cx.listener(|_v, _, _w, _cx| {
+            _v.feed.picking = true;
+            br::pick_document("feed-rules");
+        })))
+        .into_any_element()
+    }
+
+    /// A rules file picked through the document picker.
+    pub(super) fn feed_rules_picked(&mut self, text: &str, cx: &mut Context<Self>) {
+        let n = (1..).map(|i| format!("Imported {i}")).find(|n| !self.feed.prefs.rules.contains_key(n)).unwrap();
+        self.feed.input = text.to_string();
+        self.feed.rules_status = rules::status_line(text);
+        self.feed.screen = Screen::Rules(n);
+        cx.notify();
+    }
+
+    fn feed_sheet_weights(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let w = self.feed.prefs.weights.clone();
+        type Get = fn(&Weights) -> f64;
+        type Set = fn(&mut Weights, f64);
+        let sliders: [(&str, &str, &str, Get, Set, f64); 6] = [
+            ("Recency", "old's fine", "fresh only", |w| w.recency, |w, x| w.recency = x, 2.0),
+            ("Read ratio", "ignore", "what I finish", |w| w.read_ratio, |w, x| w.read_ratio = x, 2.0),
+            ("Tag affinity", "ignore", "my tags rule", |w| w.tags, |w, x| w.tags = x, 2.0),
+            ("Feed priority", "ignore", "priority feeds", |w| w.priority, |w, x| w.priority = x, 2.0),
+            ("Mix it up", "allow runs", "max 3 in a row", |w| w.diversity, |w, x| w.diversity = x, 2.0),
+            ("Wildcard", "0 %", "30 %", |w| w.exploration, |w, x| w.exploration = x, 0.3),
+        ];
+        let mut d = div().flex().flex_col().gap_2().child(self.sheet_title(t, "For you", "Weights · changes hit live"));
+        for (i, (name, lo, hi, get, set, max)) in sliders.into_iter().enumerate() {
+            let val = get(&w);
+            let frac = (val / max).clamp(0.0, 1.0) as f32;
+            let label = if name == "Wildcard" { format!("{:.0} %", val * 100.0) } else { format!("{val:.1}") };
+            let steps = 10.0;
+            d = d.child(div().px_5().flex().flex_col().gap_1()
+                .child(div().flex().child(rt(14.0, c(t.text()), name).flex_1()).child(dm(11.0, c(t.accent()), label)))
+                .child(div().id(("fw-track", i)).h(px(28.0)).relative().flex().items_center()
+                    .child(div().h(px(4.0)).w_full().rounded(px(2.0)).bg(c(popup::muted(t))))
+                    .child(div().absolute().left(gpui::relative(frac)).ml(px(-10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).border_2().border_color(c(t.text())))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |v, e: &MouseDownEvent, w, cx| {
+                        let width: f32 = w.viewport_size().width.into();
+                        let x = ((f32::from(e.position.x) - 20.0) / (width - 40.0)).clamp(0.0, 1.0);
+                        set(&mut v.feed.prefs.weights, ((x * steps).round() / steps) as f64 * max);
+                        v.feed_save_prefs(); v.feed_rerank(); cx.notify();
+                    }))
+                    .on_mouse_move(cx.listener(move |v, e: &gpui::MouseMoveEvent, w, cx| {
+                        if e.pressed_button != Some(MouseButton::Left) { return }
+                        let width: f32 = w.viewport_size().width.into();
+                        let x = ((f32::from(e.position.x) - 20.0) / (width - 40.0)).clamp(0.0, 1.0);
+                        set(&mut v.feed.prefs.weights, ((x * steps).round() / steps) as f64 * max);
+                        v.feed_rerank(); cx.notify();
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &gpui::MouseUpEvent, _w, _cx| v.feed_save_prefs())))
+                .child(div().flex().child(dm(9.0, c(t.text_dim()), lo).flex_1()).child(dm(9.0, c(t.text_dim()), hi))));
+        }
+        d = d.child(div().px_5().pt_2().child(dm(10.0, c(t.text_dim()), "SNEAK PEEK · top of your feed")));
+        let prev = if self.feed.prefs.algorithm == Algorithm::ForYou { self.feed.ranked.clone() } else {
+            let subs = self.feed_subs(); let p = &self.feed.prefs;
+            let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: (now_s() / 3600) as u64, tag_filter: None };
+            match rank::rank(&self.feed.entries, &Algorithm::ForYou, &ctx, None) { Output::List(v) => v, _ => vec![] }
+        };
+        for (i, r) in prev.iter().take(3).enumerate() {
+            d = d.child(div().px_5().flex().gap_2().child(dm(11.0, c(t.accent()), format!("{}", i + 1))).child(rt(13.0, c(t.text()), r.entry.item.title.clone()).line_clamp(1)));
+        }
+        d.child(self.sheet_button(t, "fw-reset", "Reset to defaults".into()).on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.weights = Weights::default(); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); })))
+            .into_any_element()
+    }
+
+    fn feed_sheet_rules(&mut self, t: &Theme, name: String, cx: &mut Context<Self>) -> AnyElement {
+        let src = self.feed.input.clone();
+        let mut lines = div().mx_5().p_3().rounded(px(12.0)).bg(c(popup::muted(t))).border_2()
+            .border_color(c(if self.feed.focus == Some(Field::Rules) { t.accent() } else { t.text_dim() })).flex().flex_col();
+        let n_lines = src.lines().count().max(1);
+        for (i, l) in src.split('\n').enumerate() {
+            let caret = self.feed.focus == Some(Field::Rules) && i + 1 == src.split('\n').count();
+            lines = lines.child(div().flex().gap_2().child(dm(11.0, c(t.text_dim()), format!("{:>2}", i + 1))).child(dm(11.0, c(t.text()), if caret { format!("{l}▏") } else { l.to_string() })));
+        }
+        let ok = self.feed.rules_status.starts_with('✓');
+        let n2 = name.clone();
+        div().flex().flex_col().gap_2()
+            .child(self.sheet_title(t, &name, "TOML, applied top to bottom. if = { tag | source | age_lt | read_ratio_feed_gt } → add | mul | hide"))
+            .child(lines.id("fr-editor").on_click(cx.listener(move |v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
+            .child(div().px_5().child(dm(11.0, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
+            .children(self.feed.rules_test.clone().map(|s| div().px_5().child(dm(11.0, c(t.text()), s))))
+            .child(div().px_5().child(dm(9.0, c(t.text_dim()), format!("{n_lines} lines"))))
+            .child(div().flex().child(self.sheet_button(t, "fr-test", "Take that thang for a spin".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
+                match RuleSet::parse(&v.feed.input) {
+                    Ok(rs) => {
+                        let subs = v.feed_subs(); let p = &v.feed.prefs;
+                        let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: 0, tag_filter: None };
+                        v.feed.rules_test = Some(rs.test(&v.feed.entries, &ctx).summary());
+                    }
+                    Err(e) => v.feed.rules_test = Some(e.to_string()),
+                }
+                cx.notify();
+            })))
+            .child(self.sheet_button(t, "fr-save", "Save".into()).flex_1().on_click(cx.listener(move |v, _, _w, cx| {
+                if RuleSet::parse(&v.feed.input).is_ok() {
+                    v.feed.prefs.rules.insert(n2.clone(), v.feed.input.clone());
+                    v.feed.prefs.algorithm = Algorithm::Rules(n2.clone());
+                    v.feed_save_prefs(); v.feed_rerank();
+                    if v.feed.focus.take().is_some() { v.hide_keyboard(); }
+                    v.feed.screen = Screen::List;
+                }
+                cx.notify();
+            }))))
+            .child(self.sheet_row(t, "fr-share", "Share as a file".into(), String::new(), false).on_click(cx.listener(move |v, _, _w, _cx| { br::share_text(&format!("{name}.toml"), &v.feed.input); })))
+            .into_any_element()
+    }
+
+    fn feed_sheet_why(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(r) = self.feed.ranked.get(i).cloned() else { return div().into_any_element() };
+        // Lists without scores (Latest…) still explain with the For-you terms.
+        let why = r.why.clone().unwrap_or_else(|| {
+            let subs = self.feed_subs(); let p = &self.feed.prefs;
+            let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: 0, tag_filter: None };
+            let terms = rank::terms(&r.entry, &ctx, &rank::feed_read_ratios(&self.feed.entries, p.speed.wpm()));
+            let total = terms.iter().map(|x| x.value).sum();
+            rank::Why { terms, total, rank: i + 1 }
+        });
+        let max = why.terms.iter().map(|x| x.value.abs()).fold(0.01, f64::max);
+        let mut d = div().flex().flex_col().gap_2()
+            .child(self.sheet_title(t, "Why this thang's here", &format!("#{} · score {:.2} · {}", why.rank, why.total, self.feed.prefs.algorithm.label())))
+            .child(div().px_5().child(rt(14.0, c(t.text()), r.entry.item.title.clone()).line_clamp(2)));
+        for (k, term) in why.terms.iter().enumerate() {
+            let neg = term.value < 0.0;
+            let frac = (term.value.abs() / max) as f32;
+            d = d.child(div().id(("fy-term", k)).px_5().flex().flex_col().gap_1()
+                .child(div().flex().child(rt(13.0, c(t.text()), term.name).flex_1()).child(dm(11.0, c(if neg { t.danger() } else { t.accent() }), format!("{:+.2}", if term.value.abs() < 0.005 { 0.0 } else { term.value }))))
+                .child(div().h(px(6.0)).w_full().rounded(px(3.0)).bg(c(popup::muted(t))).child(div().h_full().w(gpui::relative(frac)).rounded(px(3.0)).bg(c(if neg { t.danger() } else { t.accent() }))))
+                .child(dm(10.0, c(t.text_dim()), term.reason.clone())));
+        }
+        d.child(self.sheet_row(t, "fy-less", "Less of that thang".into(), "Lowers the matching tags by one".into(), false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_less_like(i, cx); cx.notify(); })))
+            .child(self.sheet_row(t, "fy-tags", "Edit tags".into(), String::new(), false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_tag_suggestions(i); v.feed.screen = Screen::Tags(i); cx.notify(); })))
+            .into_any_element()
+    }
+
+    fn feed_sheet_tags(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(r) = self.feed.ranked.get(i).cloned() else { return div().into_any_element() };
+        let e = r.entry.clone();
+        let wpm = self.feed.prefs.speed.wpm();
+        let expected = e.item.words as f64 / wpm * 60.0;
+        let progress = match tang_feed::signals::read_ratio(e.read_secs, e.item.words, wpm) {
+            Some(rr) => format!("read {} of ~{} · read ratio {rr:.2}", mmss(e.read_secs), mmss(expected)),
+            None => "too short for a read ratio".into(),
+        };
+        let pill = |id: (&'static str, usize), label: String, filled: bool| div().id(id).h(px(30.0)).px_3().rounded(px(15.0)).border_2().border_color(c(if filled { t.accent() } else { t.text() }))
+            .when(filled, |d| d.bg(c(t.accent()))).flex().items_center().gap_1().child(dm(11.0, c(if filled { t.bg() } else { t.text() }), label));
+        let mut yours = div().px_5().flex().flex_wrap().gap_1();
+        for (k, tg) in e.user_tags.iter().enumerate() {
+            let tg2 = tg.clone();
+            yours = yours.child(pill(("ft-yours", k), tg.clone(), true).child(rec_glyph(RecGlyph::Close, c(t.bg()), 12.0)).on_click(cx.listener(move |v, _, _w, cx| {
+                if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let u: Vec<String> = x.user_tags.into_iter().filter(|t| *t != tg2).collect(); v.feed_save_tags(i, u, x.rejected_tags, cx); }
+                cx.notify();
+            })));
+        }
+        let mut feed = div().px_5().flex().flex_wrap().gap_1();
+        for (k, tg) in e.item.categories.iter().enumerate() { feed = feed.child(pill(("ft-feed", k), tg.clone(), false)) }
+        let mut sugg = div().px_5().flex().flex_wrap().gap_2();
+        for (k, tg) in self.feed.suggestions.clone().into_iter().enumerate() {
+            let (a, b) = (tg.clone(), tg.clone());
+            sugg = sugg.child(div().flex().items_center().gap_1().child(dm(11.0, c(t.text()), tg.clone()))
+                .child(div().id(("ft-keep", k)).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Check, c(t.text()), 16.0))
+                    .on_click(cx.listener(move |v, _, _w, cx| { if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let mut u = x.user_tags; u.push(a.clone()); v.feed_save_tags(i, u, x.rejected_tags, cx); } cx.notify(); })))
+                .child(div().id(("ft-drop", k)).size(px(28.0)).rounded(px(14.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Close, c(t.text()), 16.0))
+                    .on_click(cx.listener(move |v, _, _w, cx| { if let Some(x) = v.feed.ranked.get(i).map(|r| r.entry.clone()) { let mut rj = x.rejected_tags; rj.push(b.clone()); v.feed_save_tags(i, x.user_tags, rj, cx); } cx.notify(); }))));
+        }
+        div().flex().flex_col().gap_2()
+            .child(self.sheet_title(t, "Tags", &e.item.title))
+            .child(div().px_5().child(dm(10.0, c(t.text_dim()), "YOURS"))).child(yours)
+            .child(div().px_5().child(dm(10.0, c(t.text_dim()), "FROM THE FEED"))).child(feed)
+            .child(div().px_5().child(dm(10.0, c(t.text_dim()), "SUGGESTED"))).child(sugg)
+            .child(self.field(t, "ft-add", Field::NewTag, "+ add a tag…", String::new()).on_click(cx.listener(|v, _, _w, cx| { v.feed_focus(Field::NewTag, String::new()); cx.notify(); })))
+            .child(div().px_5().child(dm(10.0, c(t.text_dim()), progress)))
+            .child(self.sheet_row(t, "ft-your", "Your tags".into(), "Weights −3 … +3".into(), false).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::YourTags; cx.notify(); })))
+            .into_any_element()
+    }
+
+    fn feed_sheet_your_tags(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let subs = self.feed_subs();
+        let counts = tags::counts(&self.feed.entries, |u| subs.iter().find(|s| s.url == u).map(|s| s.tags.clone()).unwrap_or_default());
+        let mut names: Vec<String> = counts.keys().cloned().collect();
+        for k in self.feed.prefs.tag_weights.0.keys() { if !names.contains(k) { names.push(k.clone()) } }
+        names.sort_by(|a, b| self.feed.prefs.tag_weights.get(b).abs().cmp(&self.feed.prefs.tag_weights.get(a).abs()).then(counts.get(b).cmp(&counts.get(a))));
+        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Your tags", "How hard each hangs in For you, rules and scripts"));
+        for (k, tg) in names.into_iter().take(60).enumerate() {
+            let w = self.feed.prefs.tag_weights.get(&tg);
+            let col = if w > 0 { t.accent() } else if w < 0 { t.danger() } else { t.text_dim() };
+            let (a, b) = (tg.clone(), tg.clone());
+            let step = |id: (&'static str, usize), g: &'static str| div().id(id).size(px(32.0)).rounded(px(16.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(dm(14.0, c(t.text()), g));
+            d = d.child(div().px_5().h(px(48.0)).flex().items_center().gap_2()
+                .child(div().flex_1().min_w_0().flex().flex_col().child(rt(15.0, c(t.text()), tg.clone())).child(dm(10.0, c(t.text_dim()), format!("{} articles", counts.get(&tg).copied().unwrap_or(0)))))
+                .child(step(("fyt-minus", k), "−").on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.tag_weights.step(&a, -1); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); })))
+                .child(div().w(px(28.0)).flex().justify_center().child(dm(13.0, c(col), format!("{w:+}"))))
+                .child(step(("fyt-plus", k), "+").on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.tag_weights.step(&b, 1); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); }))));
+        }
+        d.into_any_element()
+    }
+
+    fn feed_sheet_settings(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let sp = &self.feed.prefs.speed;
+        let speed = if sp.learned() { format!("{:.0} wpm · learned from {} articles", sp.wpm(), sp.samples.len()) } else { format!("{:.0} wpm · a common average, not measured for you yet", sp.wpm()) };
+        let mr = self.feed.prefs.mark_read_on_scroll;
+        div().flex().flex_col().gap_1()
+            .child(self.sheet_title(t, "Feed settings", "Stored on this phone only."))
+            .child(self.sheet_row(t, "fst-scroll", "Mark read on scroll past".into(), String::new(), false).child(self.toggle_view("feed-mark-read", mr))
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.mark_read_on_scroll = !v.feed.prefs.mark_read_on_scroll; v.feed_save_prefs(); cx.notify(); })))
+            .child(self.sheet_row(t, "fst-speed", "Reading speed".into(), speed, false))
+            .child(self.sheet_row(t, "fst-reset", "Reset reading speed".into(), "Back to 230 wpm".into(), false)
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.speed.reset(); v.feed_save_prefs(); cx.notify(); })))
+            .child(self.sheet_row(t, "fst-tags", "Your tags".into(), "Weights −3 … +3".into(), false).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::YourTags; cx.notify(); })))
+            .child(self.sheet_row(t, "fst-off", "Turn the feed page off".into(), "Feed slots are skipped; nothing runs in the background".into(), false)
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed_set_enabled(false); cx.notify(); })))
+            .into_any_element()
+    }
+}
+
+/// Hero height: 286 with its image, text-only otherwise (no empty image block).
+fn hero_h(has_image: bool) -> f32 { if has_image { HERO_H } else { HERO_H - HERO_IMG_H - 2.0 } }
+
+fn mono() -> f64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
+fn mmss(s: f64) -> String { format!("{}:{:02}", (s / 60.0) as u64, (s % 60.0) as u64) }
+
+fn scroll_depth(h: &ScrollHandle) -> f64 {
+    let max: f32 = h.max_offset().y.into();
+    let off: f32 = (-f32::from(h.offset().y)).max(0.0);
+    if max <= 1.0 { 1.0 } else { (off / max).clamp(0.0, 1.0) as f64 }
+}
+
+fn get_text(url: &str, kind: Kind) -> Result<String, String> {
+    let req = Request::plain(url, kind);
+    match HttpTransport::default().get(&req) {
+        Outcome::Fresh { body, .. } => Ok(String::from_utf8_lossy(&body).into_owned()),
+        Outcome::Status { code, .. } => Err(format!("HTTP {code}")),
+        Outcome::Failed(e) => Err(e),
+        Outcome::NotModified => Err("not modified".into()),
+    }
+}
+
+fn fetch_opml_all(urls: &[String]) -> Result<Vec<Subscription>, String> {
+    let mut all: Vec<Subscription> = vec![];
+    let mut err = None;
+    for u in urls {
+        match get_text(u, Kind::List).and_then(|x| opml::import(&x).map_err(|e| e.to_string())) {
+            Ok(mut subs) => {
+                // A per-category file without groups: the file name is the tag.
+                let name = u.rsplit('/').next().unwrap_or("").trim_end_matches(".opml").replace("%20", " ").replace("%26", "&");
+                for s in &mut subs { if s.tags.is_empty() && !name.is_empty() { s.tags.push(name.clone()) } }
+                for s in subs { if !all.iter().any(|x| x.url == s.url) { all.push(s) } }
+            }
+            Err(e) => err = Some(e),
+        }
+    }
+    if all.is_empty() { Err(err.unwrap_or_else(|| "empty list".into())) } else { Ok(all) }
+}
+
+/// Feed URL or site URL → candidate feeds with their first items.
+fn discover_feeds(url: &str) -> Result<Vec<Candidate>, String> {
+    let preview = |u: &str| -> Result<(String, Vec<String>), String> {
+        let body = get_text(u, Kind::Discover)?;
+        let p = tang_feed::parse::parse(u, body.as_bytes()).map_err(|e| e.to_string())?;
+        Ok((p.title, p.items.iter().take(3).map(|i| i.title.clone()).collect()))
+    };
+    let body = get_text(url, Kind::Discover)?;
+    // The URL itself is a feed.
+    if let Ok(p) = tang_feed::parse::parse(url, body.as_bytes()) {
+        return Ok(vec![Candidate { found: Found { url: url.to_string(), title: Some(p.title) }, preview: p.items.iter().take(3).map(|i| i.title.clone()).collect(), error: None }]);
+    }
+    let mut found = discover::links_in_html(url, &body);
+    if found.is_empty() {
+        for u in discover::common_candidates(url) {
+            if let Ok((title, pv)) = preview(&u) { return Ok(vec![Candidate { found: Found { url: u, title: Some(title).filter(|t| !t.is_empty()) }, preview: pv, error: None }]) }
+        }
+    }
+    found.truncate(6);
+    Ok(found.into_iter().map(|f| {
+        if tang_feed::fetch::check_url(&f.url).is_err() {
+            return Candidate { found: f, preview: vec![], error: Some("HTTP only — refused (Tang only fetches over HTTPS)".into()) };
+        }
+        match preview(&f.url) { Ok((title, p)) => { let mut f = f; if !title.is_empty() { f.title = Some(title) } Candidate { found: f, preview: p, error: None } } Err(e) => Candidate { found: f, preview: vec![], error: Some(e) } }
+    }).collect())
+}
+
+/// Decoded and shrunk in `tang_feed::thumbs::decode` (desktop-tested); wrapped for GPUI here.
+fn decode_thumb(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let (w, h, bgra) = thumbs::decode(bytes)?;
+    let buf = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(w, h, bgra)?;
+    Some(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)])))
+}

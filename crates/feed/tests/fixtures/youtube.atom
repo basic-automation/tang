@@ -1,0 +1,463 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?channel_id=UCsBjURrPoezykLs9EqgamOA"/>
+ <id>yt:channel:sBjURrPoezykLs9EqgamOA</id>
+ <yt:channelId>sBjURrPoezykLs9EqgamOA</yt:channelId>
+ <title>Fireship</title>
+ <link rel="alternate" href="https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA"/>
+ <author>
+  <name>Fireship</name>
+  <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+ </author>
+ <published>2017-04-07T18:17:23+00:00</published>
+ <entry>
+  <id>yt:video:jP9yjEDlc4k</id>
+  <yt:videoId>jP9yjEDlc4k</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>Opus just lost to the last company you'd expect...</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=jP9yjEDlc4k"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-11-23T19:14:30+00:00</published>
+  <updated>2026-11-24T08:25:46+00:00</updated>
+  <media:group>
+   <media:title>Opus just lost to the last company you'd expect...</media:title>
+   <media:content url="https://www.youtube.com/v/jP9yjEDlc4k?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i3.ytimg.com/vi/jP9yjEDlc4k/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Railway is the smoothest way to deploy software: https://railway.com/?referralCode=fireship
+
+Google just dropped Gemini 4 Neon, a mid tier model that somehow outscores its own three week old flagship. Let's break it down.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="19678" average="5.00" min="1" max="5"/>
+    <media:statistics views="1261395"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:rMaMe32qQkA</id>
+  <yt:videoId>rMaMe32qQkA</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>If you’ve deployed anything since 2015, I have bad news...</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=rMaMe32qQkA"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-11-20T19:49:02+00:00</published>
+  <updated>2026-11-21T08:10:53+00:00</updated>
+  <media:group>
+   <media:title>If you’ve deployed anything since 2015, I have bad news...</media:title>
+   <media:content url="https://www.youtube.com/v/rMaMe32qQkA?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i3.ytimg.com/vi/rMaMe32qQkA/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Paper gives your coding agent a design canvas built on real HTML and CSS. Try it: https://paper.design/?utm_source=youtube&amp;utm_medium=sponsor&amp;utm_campaign=fireship&amp;utm_content=fireship-1
+
+Hackers hijacked 178 major websites through Optimizely, a single Base64 string took over Java servers, and a 10-year-old Nginx bug put 225 million websites at risk, all in three days. Let's dive in.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="16669" average="5.00" min="1" max="5"/>
+    <media:statistics views="1156897"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:Qxor6jpfSiU</id>
+  <yt:videoId>Qxor6jpfSiU</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>The only software that didn’t break this week...</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=Qxor6jpfSiU"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-11-19T17:40:33+00:00</published>
+  <updated>2026-11-23T12:38:26+00:00</updated>
+  <media:group>
+   <media:title>The only software that didn’t break this week...</media:title>
+   <media:content url="https://www.youtube.com/v/Qxor6jpfSiU?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i2.ytimg.com/vi/Qxor6jpfSiU/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Use all your coding agents side by side in one IDE with JetBrains Air: https://jb.gg/JetBrainsAir-in-IDEs
+
+Solid 2.0 is the framework's first major release in over five years. Why should you care? Let's dive in.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="14857" average="5.00" min="1" max="5"/>
+    <media:statistics views="1071129"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:ytmawkPTP24</id>
+  <yt:videoId>ytmawkPTP24</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>Why Microsoft couldn’t fix its own servers for 36 hours...</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=ytmawkPTP24"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-11-16T20:18:59+00:00</published>
+  <updated>2026-11-23T21:12:40+00:00</updated>
+  <media:group>
+   <media:title>Why Microsoft couldn’t fix its own servers for 36 hours...</media:title>
+   <media:content url="https://www.youtube.com/v/ytmawkPTP24?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i2.ytimg.com/vi/ytmawkPTP24/hqdefault.jpg" width="480" height="360"/>
+   <media:description>OpenRouter gives you one API for every AI model that routes and governs every request, so your AI is better, faster, and cheaper. Try it free: https://openrouter.ai/?utm_source=fireship&amp;utm_medium=video&amp;utm_campaign=2026-11_dev-sponsorships&amp;utm_content=description
+
+Microsoft took down Exchange Online for roughly 36 hours with a routine network capacity upgrade, so let’s break down what actually failed, why turning it off and on again didn’t work, and whether it had anything to do with the FAA grounding every flight in America.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="32212" average="5.00" min="1" max="5"/>
+    <media:statistics views="2433301"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:SOwUWPtXQ9I</id>
+  <yt:videoId>SOwUWPtXQ9I</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>Jensen Huang just pulled out of Nvidia...</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=SOwUWPtXQ9I"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-11-12T21:17:10+00:00</published>
+  <updated>2026-11-19T22:03:30+00:00</updated>
+  <media:group>
+   <media:title>Jensen Huang just pulled out of Nvidia...</media:title>
+   <media:content url="https://www.youtube.com/v/SOwUWPtXQ9I?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i4.ytimg.com/vi/SOwUWPtXQ9I/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Manufact is the easiest way to build and deploy your MCP. Get $100 in free credits: https://manufact.com/fireship
+
+Jensen Huang just resigned as Nvidia’s CEO four days after admitting to an affair with a suspected Chinese spy whose tiny Singapore company bought $4.8 billion of Nvidia GPUs. Let's dive in.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="28395" average="5.00" min="1" max="5"/>
+    <media:statistics views="2419482"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:1FurWDiK9A4</id>
+  <yt:videoId>1FurWDiK9A4</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>Did Anthropic just save its $1 trillion IPO?</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=1FurWDiK9A4"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-11-10T18:19:55+00:00</published>
+  <updated>2026-11-18T16:09:36+00:00</updated>
+  <media:group>
+   <media:title>Did Anthropic just save its $1 trillion IPO?</media:title>
+   <media:content url="https://www.youtube.com/v/1FurWDiK9A4?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i2.ytimg.com/vi/1FurWDiK9A4/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Mux is the video API that translates audio and answers questions about your video. Get $50 in free credits: https://mux.com/fireship
+
+Anthropic just dropped Fable and Mythos 5.2 in the middle of a rocky IPO roadshow. Let's dive into what they can do 🐎.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="28941" average="5.00" min="1" max="5"/>
+    <media:statistics views="1739664"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:pf5tXJZM1Rw</id>
+  <yt:videoId>pf5tXJZM1Rw</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>OpenAI spent $1.2 million hacking Linux... and it was a bargain</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=pf5tXJZM1Rw"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-11-09T21:04:16+00:00</published>
+  <updated>2026-11-16T21:43:57+00:00</updated>
+  <media:group>
+   <media:title>OpenAI spent $1.2 million hacking Linux... and it was a bargain</media:title>
+   <media:content url="https://www.youtube.com/v/pf5tXJZM1Rw?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i1.ytimg.com/vi/pf5tXJZM1Rw/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Greptile is the only AI code reviewer that actually runs your code. Try it for free: https://greptile.com/go/fireship
+
+A model you're not allowed to use just tore through the Linux kernel and came back with 948 root exploits... let's break it down.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="26755" average="5.00" min="1" max="5"/>
+    <media:statistics views="1945347"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:iw9SZgyahqg</id>
+  <yt:videoId>iw9SZgyahqg</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>The one thing holding theoretical CS together just broke... kinda</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=iw9SZgyahqg"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-11-06T16:42:38+00:00</published>
+  <updated>2026-11-13T18:08:32+00:00</updated>
+  <media:group>
+   <media:title>The one thing holding theoretical CS together just broke... kinda</media:title>
+   <media:content url="https://www.youtube.com/v/iw9SZgyahqg?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i2.ytimg.com/vi/iw9SZgyahqg/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Warp Factories is open infrastructure to build self-improving software factories. Get early access: https://warp.dev/fireship
+
+An unnamed OpenAI model just wrote an algorithm that solves 3-SAT faster than exponential time, breaking a 27-year-old hypothesis that over 800 published papers depend on. Let's break it down.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="24363" average="5.00" min="1" max="5"/>
+    <media:statistics views="2151650"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:k2ruCf_z75I</id>
+  <yt:videoId>k2ruCf_z75I</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>The worst week in cybersecurity history... so far</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=k2ruCf_z75I"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-11-03T19:47:10+00:00</published>
+  <updated>2026-11-10T20:50:41+00:00</updated>
+  <media:group>
+   <media:title>The worst week in cybersecurity history... so far</media:title>
+   <media:content url="https://www.youtube.com/v/k2ruCf_z75I?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i4.ytimg.com/vi/k2ruCf_z75I/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Start a free 14-day CodeRabbit Secure trial, no credit card required: https://coderabbit.link/fireship-011
+
+Cursor shipped a backdoor, Polymarket got drained, North Korea pulled off the largest theft in human history, and Anthropic showed an unreleased Claude model can get root on any unpatched Linux server. Let's break it all down.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="29799" average="5.00" min="1" max="5"/>
+    <media:statistics views="2171805"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:nEaJMdM1djM</id>
+  <yt:videoId>nEaJMdM1djM</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>Did the AI bubble just pop?</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=nEaJMdM1djM"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-10-28T13:31:29+00:00</published>
+  <updated>2026-11-06T20:40:02+00:00</updated>
+  <media:group>
+   <media:title>Did the AI bubble just pop?</media:title>
+   <media:content url="https://www.youtube.com/v/nEaJMdM1djM?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i3.ytimg.com/vi/nEaJMdM1djM/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Try Hyperagent for free, or sign in with ChatGPT to get more usage from your existing plan: https://www.hyperagent.com/login?utm_source=youtube&amp;utm_medium=influencer&amp;utm_campaign=FIRESHIP
+
+Are we cooked chat?
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="43800" average="5.00" min="1" max="5"/>
+    <media:statistics views="2720355"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:G_em1hHPnXY</id>
+  <yt:videoId>G_em1hHPnXY</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>China just dropped a new frontier model... and nobody can explain how</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=G_em1hHPnXY"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-10-26T18:55:29+00:00</published>
+  <updated>2026-11-02T19:42:54+00:00</updated>
+  <media:group>
+   <media:title>China just dropped a new frontier model... and nobody can explain how</media:title>
+   <media:content url="https://www.youtube.com/v/G_em1hHPnXY?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i4.ytimg.com/vi/G_em1hHPnXY/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Get 20% off Mobbin Pro to help your agent design UIs that actually convert - https://mobbin.com/fireship
+
+Kimi K3.1 just dropped as a free 3-trillion-parameter open-weight model that comes within one point of Opus on Terminal Bench. But is it *actually* good? Let's find out.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="35325" average="5.00" min="1" max="5"/>
+    <media:statistics views="2528670"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:SMGg7iisHmc</id>
+  <yt:videoId>SMGg7iisHmc</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>The most vulnerable week in internet history...</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=SMGg7iisHmc"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-10-23T18:19:58+00:00</published>
+  <updated>2026-10-30T19:01:43+00:00</updated>
+  <media:group>
+   <media:title>The most vulnerable week in internet history...</media:title>
+   <media:content url="https://www.youtube.com/v/SMGg7iisHmc?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i4.ytimg.com/vi/SMGg7iisHmc/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Semgrep Guardian catches the risky code and packages your agent introduces. Try it free for 60 days: https://semgrep.dev/onboarding/guardian?offer=fireship_202610&amp;utm_source=fireship&amp;utm_medium=referral&amp;utm_campaign=2026-10_fireship_guardian_campaign
+
+PHP2Shell, a backdoored Python package with 23 million weekly downloads, a GitLab bug dating back to 2014, rogue AI agents inside bank accounts, and a certificate authority generating HTTPS keys from numbers under 256 — let's break down the craziest week in the history of the internet.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="27605" average="5.00" min="1" max="5"/>
+    <media:statistics views="1887684"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:zv6B6PQOuHE</id>
+  <yt:videoId>zv6B6PQOuHE</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>The last real programmers are dying out...</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=zv6B6PQOuHE"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-10-22T15:09:31+00:00</published>
+  <updated>2026-10-29T15:58:55+00:00</updated>
+  <media:group>
+   <media:title>The last real programmers are dying out...</media:title>
+   <media:content url="https://www.youtube.com/v/zv6B6PQOuHE?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i3.ytimg.com/vi/zv6B6PQOuHE/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Get real-time search data from a single API. Fireship viewers get 1,000 free searches: https://serpapi.com/fireship
+
+Yes the very foundations of the internet are currently crumbling to pieces, but before we look at that, let's distract ourselves with the 7 common programmer stereotypes that still exist.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="27316" average="5.00" min="1" max="5"/>
+    <media:statistics views="1837497"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:b2tjnxX8IHU</id>
+  <yt:videoId>b2tjnxX8IHU</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>Did Google just dethrone OpenAI and Anthropic?</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=b2tjnxX8IHU"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-10-20T16:21:03+00:00</published>
+  <updated>2026-10-27T17:32:04+00:00</updated>
+  <media:group>
+   <media:title>Did Google just dethrone OpenAI and Anthropic?</media:title>
+   <media:content url="https://www.youtube.com/v/b2tjnxX8IHU?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i3.ytimg.com/vi/b2tjnxX8IHU/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Macroscope can auto-approve your team's PRs safely. Try it here: https://macroscope.com/?utm_source=fireship
+
+Google’s new model claims to beat GPT-6 and Opus 5.5, so I took them all for a test drive. Let's dive in.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="35457" average="5.00" min="1" max="5"/>
+    <media:statistics views="2036891"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:l3L_lETiSzc</id>
+  <yt:videoId>l3L_lETiSzc</yt:videoId>
+  <yt:channelId>UCsBjURrPoezykLs9EqgamOA</yt:channelId>
+  <title>The runtime wars are over... and Node won</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=l3L_lETiSzc"/>
+  <author>
+   <name>Fireship</name>
+   <uri>https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA</uri>
+  </author>
+  <published>2026-10-15T17:35:15+00:00</published>
+  <updated>2026-10-22T18:52:35+00:00</updated>
+  <media:group>
+   <media:title>The runtime wars are over... and Node won</media:title>
+   <media:content url="https://www.youtube.com/v/l3L_lETiSzc?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i1.ytimg.com/vi/l3L_lETiSzc/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Every JetBrains account now comes with a free coding model called Junie Lite. Try it: https://jb.gg/JunieLite
+
+Cloudflare just acquired Deno and the creator of Node.js is finally admitting that reimplementing it was a mistake. Let's dive in.
+
+Want more Fireship?
+
+🗞️ Newsletter: https://bytes.dev
+🧠 Courses: https://fireship.dev</media:description>
+   <media:community>
+    <media:starRating count="13693" average="5.00" min="1" max="5"/>
+    <media:statistics views="1231146"/>
+   </media:community>
+  </media:group>
+ </entry>
+</feed>

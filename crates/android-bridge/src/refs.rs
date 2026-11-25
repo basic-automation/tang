@@ -106,6 +106,12 @@ pub const METHODS: &[(&str, &str)] = &[
     ("recHasPhoneSettings", "()Z"),
     ("recOpenPhoneSettings", "()Z"),
     ("a11yUpdate", "(Ljava/lang/String;)V"),
+    ("assetBytes", "(Ljava/lang/String;)[B"),
+    ("decodeArgb", "([B)[I"),
+    ("setSystemWallpaper", "([IIII)Z"),
+    ("themeImportPick", "()Z"),
+    ("setLightBars", "(Z)V"),
+    ("setAnimating", "(Z)V"),
 ];
 
 pub(crate) fn self_test(env: &mut Env) {

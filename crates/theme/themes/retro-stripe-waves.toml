@@ -1,0 +1,32 @@
+# From design/tools/build.py THEMES
+mode = "light"
+
+accent = "#0092B8"
+selection = "#D0D6D8"
+muted = "#D0D6D8"
+
+background = "#FFF7ED"
+dark_background = "#FFF7ED"
+darker_background = "#FFF7ED"
+lighter_background = "#FFF7ED"
+
+foreground = "#053345"
+dark_foreground = "#007595"
+light_foreground = "#007595"
+bright_foreground = "#053345"
+
+red = "#F54900"
+yellow = "#F54900"
+orange = "#FF8904"
+green = "#0092B8"
+cyan = "#0092B8"
+blue = "#FF8904"
+magenta = "#C10007"
+brown = "#007595"
+
+bright_red = "#F54900"
+bright_yellow = "#F54900"
+bright_green = "#0092B8"
+bright_cyan = "#0092B8"
+bright_blue = "#FF8904"
+bright_magenta = "#C10007"

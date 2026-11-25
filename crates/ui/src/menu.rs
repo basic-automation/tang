@@ -20,6 +20,8 @@ use crate::{c, ca, hard_shadow, Type, TypeExt};
 
 /// Close: emphasized accelerate from wherever the open had got to.
 pub const CLOSE: Duration = Duration::from_millis(100);
+/// Close after tapping a row or button (spec Q): 120 ms accelerate, then the action.
+pub const CLOSE_TAP: Duration = Duration::from_millis(120);
 pub const RADIUS: f32 = 20.0;
 pub const BORDER: f32 = 2.0;
 pub const SHADOW: f32 = 4.0;
@@ -181,6 +183,11 @@ fn open_at(elapsed: f32) -> f32 {
 /// durations stretch by `k`, and `k` = 0 (reduce motion) jumps to the end.
 /// A close starts from wherever the open had got to.
 pub fn open_progress(opened: Instant, closing: Option<Instant>, k: f32) -> (f32, bool) {
+    open_progress_dur(opened, closing, k, CLOSE)
+}
+
+/// [`open_progress`] with the close's duration ([`CLOSE`] or [`CLOSE_TAP`]).
+pub fn open_progress_dur(opened: Instant, closing: Option<Instant>, k: f32, close: Duration) -> (f32, bool) {
     if k <= 0.0 {
         return (if closing.is_some() { 0.0 } else { 1.0 }, false);
     }
@@ -190,7 +197,7 @@ pub fn open_progress(opened: Instant, closing: Option<Instant>, k: f32) -> (f32,
     match closing {
         Some(at) => {
             let from = open_at(secs(opened, at)).min(1.0);
-            let t = (secs(at, now) / CLOSE.as_secs_f32()).min(1.0);
+            let t = (secs(at, now) / close.as_secs_f32()).min(1.0);
             (from * (1.0 - t * t), t < 1.0)
         }
         None => {
@@ -422,9 +429,487 @@ pub fn round_button(t: &Theme, glyph: Glyph, s: ButtonState) -> AnyElement {
     el.into_any_element()
 }
 
+// ------------------------------------------------- round button motion (spec O)
+
+/// What a round button is doing (spec O). Held states are booleans; one-shot
+/// moments are timed from instants the caller keeps (GPUI forgets element
+/// state when the menu closes, so counters would replay).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RoundButtonMotion {
+    pub pressed: bool,
+    pub focused: bool,
+    pub disabled: bool,
+    /// Released after a tap: ripple + glyph moment play once from here.
+    pub released_at: Option<Instant>,
+    /// Pop-in time (menu open stagger, spec Q index sequence).
+    pub appear_at: Option<Instant>,
+    /// Disabled tap: head shake at half travel.
+    pub reject_at: Option<Instant>,
+}
+
+/// Ripple length and the glyph moment's fixed duration.
+pub const RIPPLE: Duration = Duration::from_millis(360);
+pub const GLYPH_MOMENT: Duration = Duration::from_millis(240);
+const WAVE_N: f32 = 6.0;
+const WAVE_A: f32 = 0.06;
+const WAVE_SEGMENTS: usize = 72;
+
+/// Ripple envelope: `exp(−t/0.110) · max(0, 1 − t/0.360)`, t in seconds.
+pub fn ripple_env(t: f32) -> f32 {
+    (-t / 0.110).exp() * (1.0 - t / 0.360).max(0.0)
+}
+
+/// Wave radius at angle θ, `t` seconds into the ripple: R·(1 + a·env·sin(nθ + φ)).
+pub fn ripple_radius(r: f32, theta: f32, t: f32) -> f32 {
+    let phi = std::f32::consts::TAU * 3.0 * t;
+    r * (1.0 + WAVE_A * ripple_env(t) * (WAVE_N * theta + phi).sin())
+}
+
+/// Glyph moment: `bump = sin(π·p)` over a fixed 240 ms, and p itself.
+pub fn glyph_bump(elapsed: Duration) -> (f32, f32) {
+    let p = (elapsed.as_secs_f32() / GLYPH_MOMENT.as_secs_f32()).clamp(0.0, 1.0);
+    ((std::f32::consts::PI * p).sin(), p)
+}
+
+/// A disc of radius `r` centred in its bounds, its outline waving `t` s into
+/// the ripple (`None` = plain circle).
+fn wave_disc(color: Rgba, t: Option<f32>) -> gpui::Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let r = f32::from(b.size.width.min(b.size.height)) / 2.0;
+            let (cx, cy) = (b.origin.x + px(r), b.origin.y + px(r));
+            let mut pb = PathBuilder::fill();
+            for k in 0..=WAVE_SEGMENTS {
+                let th = std::f32::consts::TAU * k as f32 / WAVE_SEGMENTS as f32;
+                let rr = t.map_or(r, |t| ripple_radius(r, th, t));
+                let pt = point(cx + px(rr * th.cos()), cy + px(rr * th.sin()));
+                if k == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
+            }
+            pb.close();
+            if let Ok(path) = pb.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+}
+
+/// The round button with motion (spec O + review corrections). Returns the
+/// element and whether a timed moment is still running (request a frame).
+pub fn round_button_ex(t: &Theme, id: impl Into<gpui::ElementId>, glyph: Glyph, m: RoundButtonMotion, reduce: bool) -> (AnyElement, bool) {
+    use gpui::{AnimationExt, SharedString, SpringAnimation};
+    let id: gpui::ElementId = id.into();
+    let mut moving = false;
+    let now = Instant::now();
+    let since = |at: Option<Instant>| at.map(|a| now.saturating_duration_since(a));
+    let pressed = m.pressed && !m.disabled;
+    // Ripple and glyph moment, from the release.
+    let rip_t = since(m.released_at).filter(|d| !reduce && !m.disabled && *d < RIPPLE).map(|d| d.as_secs_f32());
+    let (bump, prog) = match since(m.released_at) {
+        Some(d) if !reduce && !m.disabled && d < GLYPH_MOMENT => glyph_bump(d),
+        _ => (0.0, 1.0),
+    };
+    if rip_t.is_some() || bump > 0.0 {
+        moving = true;
+    }
+    let ink = if m.disabled { t.text_dim() } else if pressed { t.bg() } else { t.text() };
+    let g = (BUTTON - GLYPH) / 2.0;
+    let (fill_off, fill_on) = (muted(t), t.accent());
+    let face_fill = if reduce { if pressed { fill_on } else { fill_off } } else { fill_off };
+    let face = div()
+        .absolute()
+        .size(px(BUTTON))
+        .child(wave_disc(c(face_fill), rip_t).absolute().inset_0())
+        .child(div().absolute().top(px(g)).left(px(g)).child(glyph_moment(glyph, c(ink), GLYPH, bump, prog)));
+    // Press: body onto its shadow and muted → accent, on HOLD_SPRING (reduce: jump).
+    let face = if reduce {
+        let d = px(if pressed { BUTTON_SHADOW } else { 0.0 });
+        face.top(d).left(d).into_any_element()
+    } else {
+        let accent = div().absolute().inset_0().child(wave_disc(c(fill_on), rip_t).absolute().inset_0());
+        div()
+            .absolute()
+            .size(px(BUTTON))
+            .child(face)
+            .with_spring(
+                (SharedString::from(format!("rb-press-{id:?}")), 0usize),
+                SpringAnimation::new(SpringConfig::new(600.0, 22.0, 1.0)).to(if pressed { 1.0f32 } else { 0.0 }),
+                |w, v: f32| {
+                    let d = px(BUTTON_SHADOW * v.clamp(0.0, 1.2));
+                    w.top(d).left(d)
+                },
+            )
+            .child(accent.opacity(if pressed { 1.0 } else { 0.0 }))
+            .into_any_element()
+    };
+    let shadow = div().absolute().top(px(BUTTON_SHADOW)).left(px(BUTTON_SHADOW)).size(px(BUTTON)).child(wave_disc(c(t.text()), rip_t).absolute().inset_0());
+    let inset = (BUTTON_HIT - BUTTON) / 2.0;
+    // Disabled tap: the pill's head shake at half travel.
+    let shake_dur = Duration::from_millis(crate::pill::motion::SHAKE_DELAY_MS + crate::pill::motion::WIGGLE_MS);
+    let shake = match since(m.reject_at) {
+        Some(d) if !reduce && d < shake_dur => {
+            moving = true;
+            crate::pill::head_shake(crate::pill::shake_progress(d.as_secs_f32() / shake_dur.as_secs_f32())) * 0.5
+        }
+        _ => 0.0,
+    };
+    let sticker = div().absolute().top(px(inset)).left(px(inset + shake)).size(px(BUTTON + BUTTON_SHADOW)).child(shadow).child(face);
+    let ring_at = BUTTON_HIT / 2.0 - FOCUS_R;
+    let mut el = div().relative().flex_none().size(px(BUTTON_HIT)).child(sticker);
+    // Focus ring fades in on the focus spring.
+    let ring = div()
+        .absolute()
+        .top(px(ring_at))
+        .left(px(ring_at))
+        .size(px(2.0 * FOCUS_R))
+        .rounded(px(2.0 * FOCUS_R))
+        .border(px(2.0))
+        .border_color(c(t.accent()));
+    el = if reduce {
+        if m.focused { el.child(ring) } else { el }
+    } else {
+        el.child(ring.with_spring(
+            (SharedString::from(format!("rb-focus-{id:?}")), 0usize),
+            SpringAnimation::new(SpringConfig::new(400.0, 28.0, 1.0)).to(if m.focused { 1.0f32 } else { 0.0 }),
+            |w, v: f32| w.opacity(v.clamp(0.0, 1.0)),
+        ))
+    };
+    // Pop-in: rise 6 dp and fade in on HOLD_SPRING from appear_at.
+    let (dur, ease) = sampled_easing(SpringConfig::new(600.0, 22.0, 1.0), 0.001);
+    let v = match m.appear_at {
+        Some(at) if !reduce => {
+            let k = now.saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
+            if now < at {
+                moving = true;
+                0.0
+            } else if k < 1.0 {
+                moving = true;
+                ease(k)
+            } else {
+                1.0
+            }
+        }
+        _ => 1.0,
+    };
+    let el = div().relative().top(px(crate::icon::motion::RISE * (1.0 - v))).opacity(v.clamp(0.0, 1.0)).child(el).into_any_element();
+    (el, moving)
+}
+
+/// Spec Q pop-in: the element rises 6 dp and fades in on HOLD_SPRING from
+/// `at` (from [`crate::icon::stagger`]). Returns the wrapper and whether it moves.
+pub fn pop_in(el: impl IntoElement, at: Instant, reduce: bool) -> (Div, bool) {
+    if reduce {
+        return (div().child(el), false);
+    }
+    let now = Instant::now();
+    let (dur, ease) = sampled_easing(SpringConfig::new(600.0, 22.0, 1.0), 0.001);
+    let (v, moving) = if now < at {
+        (0.0, true)
+    } else {
+        let k = now.saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
+        if k < 1.0 { (ease(k), true) } else { (1.0, false) }
+    };
+    (div().relative().top(px(crate::icon::motion::RISE * (1.0 - v))).opacity(v.clamp(0.0, 1.0)).child(el), moving)
+}
+
+/// [`pop_in`] as values for an element that is already `relative`:
+/// (rise dp, opacity, moving).
+pub fn pop_in_style(at: Instant, reduce: bool) -> (f32, f32, bool) {
+    if reduce {
+        return (0.0, 1.0, false);
+    }
+    let now = Instant::now();
+    let (dur, ease) = sampled_easing(SpringConfig::new(600.0, 22.0, 1.0), 0.001);
+    if now < at {
+        return (crate::icon::motion::RISE, 0.0, true);
+    }
+    let k = now.saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
+    if k >= 1.0 {
+        return (0.0, 1.0, false);
+    }
+    let v = ease(k);
+    (crate::icon::motion::RISE * (1.0 - v), v.clamp(0.0, 1.0), true)
+}
+
+/// Spec Q's one index sequence: header 0, tab bar 1, list rows 2…, footer buttons after.
+pub fn pop_in_at(opened: Instant, idx: usize) -> Instant {
+    crate::icon::stagger(opened + Duration::from_millis(60), idx.min(8))
+}
+
+// ------------------------------------------------------- toggle motion (spec P)
+
+/// A toggle's state (spec P + review corrections), timed from instants the caller keeps.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ToggleMotion {
+    pub on: bool,
+    pub pressed: bool,
+    pub focused: bool,
+    pub disabled: bool,
+    /// Knob position when the current flip began (0 / 1, the drag position, or 0.7 from Pending).
+    pub from_p: f32,
+    pub changed_at: Option<Instant>,
+    /// Tapped, answer asynchronous (permission dialog …): Pending after 150 ms.
+    pub pending_since: Option<Instant>,
+    pub refused_at: Option<Instant>,
+    pub disabled_tap_at: Option<Instant>,
+    /// Finger travel in dp while dragging the knob.
+    pub drag_x: Option<f32>,
+}
+
+const TRAVEL: f32 = SWITCH_W - KNOB - 2.0 * ((SWITCH_H - KNOB) / 2.0);
+pub const PENDING_AFTER: Duration = Duration::from_millis(150);
+pub const PENDING_P: f32 = 0.7;
+const RUBBER: f32 = 2.0;
+
+/// Knob width (dp) during a flip: widest mid-travel, exactly 16 outside it.
+pub fn toggle_stretch(p: f32, from_p: f32, target: f32) -> f32 {
+    if (target - from_p).abs() < 1e-6 {
+        return KNOB;
+    }
+    let pt = ((p - from_p) / (target - from_p)).clamp(0.0, 1.0);
+    KNOB * (1.0 + 0.4 * (std::f32::consts::PI * pt).sin())
+}
+
+/// Accent ink width (dp from the track's left edge) and alpha at knob position p.
+pub fn toggle_ink(p: f32) -> (f32, f32) {
+    let inset = (SWITCH_H - KNOB) / 2.0;
+    let centre = inset + KNOB / 2.0 + p.clamp(0.0, 1.0) * TRAVEL;
+    // Knob's trailing edge, plus the inset as it arrives, so p = 1 fills the track.
+    ((centre + KNOB / 2.0 + inset * p.clamp(0.0, 1.0)).min(SWITCH_W), (p / 0.15).clamp(0.0, 1.0))
+}
+
+/// Drag: knob position from finger travel, rubber-banding ≤ 2 dp past the ends.
+pub fn toggle_drag_p(from_p: f32, dx: f32) -> f32 {
+    let raw = from_p * TRAVEL + dx;
+    let x = if raw < 0.0 {
+        -RUBBER * (-raw / RUBBER).tanh()
+    } else if raw > TRAVEL {
+        TRAVEL + RUBBER * ((raw - TRAVEL) / RUBBER).tanh()
+    } else {
+        raw
+    };
+    x / TRAVEL
+}
+
+/// Released drag → on?
+pub fn toggle_drag_release(p: f32) -> bool {
+    p >= 0.5
+}
+
+/// Toggle ripple envelope (on only): `exp(−t/0.09) · max(0, 1 − t/0.28)`.
+pub fn toggle_ripple_env(t: f32) -> f32 {
+    (-t / 0.09).exp() * (1.0 - t / 0.28).max(0.0)
+}
+
+/// The toggle with motion. Returns the element and whether it is moving.
+pub fn toggle_ex(t: &Theme, id: impl Into<gpui::ElementId>, m: ToggleMotion, reduce: bool) -> (AnyElement, bool) {
+    use gpui::{AnimationExt, SharedString, SpringAnimation, prelude::FluentBuilder};
+    let id: gpui::ElementId = id.into();
+    let now = Instant::now();
+    let mut moving = false;
+    let target = if m.on { 1.0 } else { 0.0 };
+    let (dur, ease) = sampled_easing(SpringConfig::new(400.0, 28.0, 1.0), 0.001);
+    let ease_from = |from: f32, to: f32, at: Instant, moving: &mut bool| -> f32 {
+        let k = now.saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
+        if k >= 1.0 {
+            to
+        } else {
+            *moving = true;
+            from + (to - from) * ease(k.max(0.0))
+        }
+    };
+    let mut breathe = 0.0;
+    let mut flip_from = m.from_p;
+    let (p, ripple_t) = if let Some(dx) = m.drag_x {
+        (toggle_drag_p(m.from_p, dx), None)
+    } else if reduce {
+        let pending = m.pending_since.is_some_and(|s| now.saturating_duration_since(s) >= PENDING_AFTER) && m.refused_at.is_none();
+        (if pending { PENDING_P } else { target }, None)
+    } else if let Some(r) = m.refused_at {
+        flip_from = PENDING_P;
+        (ease_from(PENDING_P, 0.0, r, &mut moving), None)
+    } else if let (Some(s), None) = (m.pending_since, m.changed_at) {
+        let el = now.saturating_duration_since(s);
+        if el >= PENDING_AFTER {
+            moving = true;
+            breathe = (std::f32::consts::TAU * el.as_secs_f32() / 1.2).sin();
+            (PENDING_P, None)
+        } else {
+            (m.from_p, None)
+        }
+    } else if let Some(at) = m.changed_at {
+        let p = ease_from(m.from_p, target, at, &mut moving);
+        // Ripple once the knob reaches the on end of an off → on flip.
+        let rip = if m.on && m.from_p < 1.0 {
+            let k_reach = dur.as_secs_f32() * 0.45; // ease crosses ~1 about here (LIFT ζ≈0.7)
+            let tt = now.saturating_duration_since(at).as_secs_f32() - k_reach;
+            (0.0..0.28).contains(&tt).then(|| {
+                moving = true;
+                tt
+            })
+        } else {
+            None
+        };
+        (p, rip)
+    } else {
+        (target, None)
+    };
+    // Shake: refused (after its flip back) or a disabled tap.
+    let shake_dur = Duration::from_millis(crate::pill::motion::SHAKE_DELAY_MS + crate::pill::motion::WIGGLE_MS);
+    let shake_at = m.disabled_tap_at.or(m.refused_at.map(|r| r + dur));
+    let shake = match shake_at.map(|a| now.checked_duration_since(a)) {
+        Some(Some(d)) if !reduce && d < shake_dur => {
+            moving = true;
+            crate::pill::head_shake(crate::pill::shake_progress(d.as_secs_f32() / shake_dur.as_secs_f32())) * 0.5
+        }
+        Some(None) if !reduce => {
+            moving = true;
+            0.0
+        }
+        _ => 0.0,
+    };
+    let inset = (SWITCH_H - KNOB) / 2.0;
+    let knob_w = if reduce || m.drag_x.is_some() { KNOB } else { toggle_stretch(p, flip_from, if m.refused_at.is_some() { 0.0 } else { target }) };
+    let centre = inset + KNOB / 2.0 + p * TRAVEL + breathe;
+    let (ink_w, ink_a) = toggle_ink(p);
+    let knob_fill = if p >= 0.5 { t.surface() } else { t.text_dim() };
+    let knob = div()
+        .absolute()
+        .top(px(inset))
+        .left(px(centre - knob_w / 2.0))
+        .w(px(knob_w))
+        .h(px(KNOB))
+        .rounded(px(KNOB))
+        .bg(c(knob_fill));
+    let knob = match ripple_t {
+        Some(tt) => {
+            let env = toggle_ripple_env(tt);
+            let phi = std::f32::consts::TAU * 3.0 * tt;
+            let col = c(knob_fill);
+            knob.bg(gpui::transparent_black()).child(
+                canvas(|_, _, _| {}, move |b, _, window, _| {
+                    let r = f32::from(b.size.height) / 2.0;
+                    let (cx, cy) = (b.origin.x + b.size.width / 2.0, b.origin.y + px(r));
+                    let mut pb = PathBuilder::fill();
+                    for k in 0..=48 {
+                        let th = std::f32::consts::TAU * k as f32 / 48.0;
+                        let rr = r * (1.0 + 0.08 * env * (5.0 * th + phi).sin());
+                        let pt = point(cx + px(rr * th.cos()), cy + px(rr * th.sin()));
+                        if k == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
+                    }
+                    pb.close();
+                    if let Ok(path) = pb.build() {
+                        window.paint_path(path, col);
+                    }
+                })
+                .absolute()
+                .inset_0(),
+            )
+        }
+        None => knob,
+    };
+    let track = div()
+        .absolute()
+        .size_full()
+        .rounded(px(SWITCH_H))
+        .bg(c(muted(t)))
+        .overflow_hidden()
+        .when(ink_a > 0.0, |d| d.child(div().absolute().top_0().left_0().h_full().w(px(ink_w)).rounded(px(SWITCH_H)).bg(ca(t.accent(), (ink_a * 255.0) as u8))))
+        .child(knob);
+    let body = div().absolute().w(px(SWITCH_W)).h(px(SWITCH_H)).child(track);
+    let body = if reduce {
+        let d = px(if m.pressed { 2.0 } else { 0.0 });
+        body.top(d).left(d).into_any_element()
+    } else {
+        body.with_spring(
+            (SharedString::from(format!("tg-press-{id:?}")), 0usize),
+            SpringAnimation::new(SpringConfig::new(600.0, 22.0, 1.0)).to(if m.pressed { 1.0f32 } else { 0.0 }),
+            |w, v: f32| {
+                let d = px(2.0 * v);
+                w.top(d).left(d)
+            },
+        )
+        .into_any_element()
+    };
+    let shadow = div().absolute().top(px(2.0)).left(px(2.0)).w(px(SWITCH_W)).h(px(SWITCH_H)).rounded(px(SWITCH_H)).bg(c(t.text()));
+    let mut el = div().relative().flex_none().w(px(SWITCH_W + 2.0)).h(px(SWITCH_H + 2.0)).left(px(shake)).child(shadow).child(body);
+    if m.focused {
+        el = el.child(div().absolute().top(px(-4.0)).left(px(-4.0)).w(px(SWITCH_W + 8.0)).h(px(SWITCH_H + 8.0)).rounded(px(SWITCH_H)).border(px(2.0)).border_color(c(t.accent())));
+    }
+    if m.disabled {
+        el = el.opacity(0.55);
+    }
+    (el.into_any_element(), moving)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toggle_maths() {
+        assert!((toggle_stretch(0.0, 0.0, 1.0) - KNOB).abs() < 1e-4);
+        assert!((toggle_stretch(1.0, 0.0, 1.0) - KNOB).abs() < 1e-4);
+        assert!((toggle_stretch(0.5, 0.0, 1.0) - KNOB * 1.4).abs() < 1e-4);
+        let mut last = 0.0;
+        for k in 0..=20 {
+            let (w, _) = toggle_ink(k as f32 / 20.0);
+            assert!(w >= last);
+            last = w;
+        }
+        assert_eq!(toggle_ink(0.0).1, 0.0);
+        assert_eq!(toggle_ink(1.0).0, SWITCH_W);
+        assert!((toggle_ripple_env(0.0) - 1.0).abs() < 1e-6 && toggle_ripple_env(0.28) == 0.0);
+        for dx in [-50.0, -5.0, 0.0, 30.0, 80.0] {
+            let p = toggle_drag_p(0.0, dx);
+            assert!(p * TRAVEL >= -RUBBER - 1e-4 && p * TRAVEL <= TRAVEL + RUBBER + 1e-4, "{dx} {p}");
+        }
+        assert!(!toggle_drag_release(0.49) && toggle_drag_release(0.51));
+    }
+
+    #[test]
+    fn toggle_pending_and_reduce() {
+        let t = launcher_theme::builtin("nord").unwrap();
+        let fresh = ToggleMotion { pending_since: Some(Instant::now()), ..Default::default() };
+        assert!(!toggle_ex(&t, "a", fresh, false).1, "no Pending before 150 ms");
+        let old = ToggleMotion { pending_since: Some(Instant::now() - Duration::from_millis(300)), ..Default::default() };
+        assert!(toggle_ex(&t, "b", old, false).1);
+        let flip = ToggleMotion { on: true, from_p: 0.0, changed_at: Some(Instant::now()), ..Default::default() };
+        assert!(toggle_ex(&t, "c", flip, false).1);
+        assert!(!toggle_ex(&t, "d", flip, true).1);
+    }
+
+    #[test]
+    fn ripple_envelope_and_bounds() {
+        assert!((ripple_env(0.0) - 1.0).abs() < 1e-6);
+        assert_eq!(ripple_env(0.36), 0.0);
+        for k in 0..100 {
+            let t = k as f32 * 0.004;
+            for j in 0..72 {
+                let r = ripple_radius(18.0, j as f32 * 0.087, t);
+                assert!(r <= 18.0 * 1.06 + 1e-4 && r >= 18.0 * 0.94 - 1e-4, "{r}");
+            }
+        }
+    }
+
+    #[test]
+    fn glyph_moment_timing() {
+        assert_eq!(glyph_bump(Duration::ZERO).0, 0.0);
+        assert!((glyph_bump(Duration::from_millis(120)).0 - 1.0).abs() < 1e-3);
+        assert!(glyph_bump(Duration::from_millis(240)).0.abs() < 1e-3);
+        assert_eq!(glyph_bump(Duration::from_millis(500)).1, 1.0);
+    }
+
+    #[test]
+    fn moving_ends_and_reduce_motion() {
+        let t = launcher_theme::builtin("nord").unwrap();
+        let old = Instant::now() - Duration::from_secs(2);
+        let m = RoundButtonMotion { released_at: Some(old), appear_at: Some(old), reject_at: Some(old), ..Default::default() };
+        assert!(!round_button_ex(&t, "a", Glyph::Info, m, false).1);
+        let now = RoundButtonMotion { released_at: Some(Instant::now()), ..Default::default() };
+        assert!(round_button_ex(&t, "b", Glyph::Info, now, false).1);
+        assert!(!round_button_ex(&t, "c", Glyph::Info, now, true).1);
+    }
 
     fn pow2_sum(x: f32) -> bool {
         let n = x as u32;

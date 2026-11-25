@@ -12,6 +12,8 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub mod bundle;
+pub mod ridges;
 pub mod color;
 pub use color::{contrast_ratio, srgb8_to_p3_in_place, ACHROMATIC, max_chroma, relative_luminance, Gamut, Oklab, Oklch};
 
@@ -121,6 +123,20 @@ impl Palette {
             ("bright_green", self.bright_green), ("bright_cyan", self.bright_cyan),
             ("bright_blue", self.bright_blue), ("bright_magenta", self.bright_magenta),
         ]
+    }
+
+    /// Blend towards `o` by `k` (0 = self, 1 = `o`) in Oklab: the theme
+    /// cross-fade while a workspace switch slides. Mode snaps at the midpoint.
+    pub fn mix(&self, o: &Palette, k: f64) -> Palette {
+        let k = k.clamp(0.0, 1.0);
+        let m = |a: Oklch, b: Oklch| {
+            let (x, y) = (a.to_oklab(), b.to_oklab());
+            Oklab { l: x.l + (y.l - x.l) * k, a: x.a + (y.a - x.a) * k, b: x.b + (y.b - x.b) * k }.to_oklch()
+        };
+        macro_rules! mix_fields { ($($f:ident),*) => { Palette { mode: if k < 0.5 { self.mode } else { o.mode }, $($f: m(self.$f, o.$f)),* } } }
+        mix_fields!(accent, selection, muted, background, dark_background, darker_background, lighter_background, foreground,
+            dark_foreground, light_foreground, bright_foreground, red, yellow, orange, green, cyan, blue, magenta, brown,
+            bright_red, bright_yellow, bright_green, bright_cyan, bright_blue, bright_magenta)
     }
 
     /// colors.toml text with `oklch()` values (and the sRGB hex each renders
@@ -267,6 +283,13 @@ const BUILTIN: &[(&str, &str)] = &[
     ("rose-pine", include_str!("../themes/rose-pine.toml")),
     ("everforest", include_str!("../themes/everforest.toml")),
     ("kanagawa", include_str!("../themes/kanagawa.toml")),
+    ("retro-stripe-memphis", include_str!("../themes/retro-stripe-memphis.toml")),
+    ("retro-stripe-chevron", include_str!("../themes/retro-stripe-chevron.toml")),
+    ("retro-stripe-topo", include_str!("../themes/retro-stripe-topo.toml")),
+    ("retro-stripe-waves", include_str!("../themes/retro-stripe-waves.toml")),
+    ("retro-stripe-ribbon", include_str!("../themes/retro-stripe-ribbon.toml")),
+    ("retro-stripe-band", include_str!("../themes/retro-stripe-band.toml")),
+    ("outrun", include_str!("../themes/outrun.toml")),
 ];
 
 pub const DEFAULT: &str = "tokyo-night";
@@ -381,6 +404,16 @@ mod tests {
         }
     }
     use super::*;
+
+    #[test]
+    fn mix_ends_and_middle() {
+        let (a, b) = (builtin("nord").unwrap().palette, builtin("catppuccin-latte").unwrap().palette);
+        assert_eq!(a.mix(&b, 0.0).accent.to_rgb(), a.accent.to_rgb());
+        assert_eq!(a.mix(&b, 1.0).accent.to_rgb(), b.accent.to_rgb());
+        let mid = a.mix(&b, 0.5);
+        assert_eq!(mid.mode, b.mode);
+        assert!(mid.background.l > a.background.l && mid.background.l < b.background.l);
+    }
 
     #[test]
     fn highlight_contrast_on_surface() {

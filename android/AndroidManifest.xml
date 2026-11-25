@@ -11,6 +11,8 @@
          core function of the app, which is what QUERY_ALL_PACKAGES is for.
          Network is used only by opt-in glance weather (see below). -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Theme bundles: "Also set as system wallpaper" (on demand only). -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- Swipe down on home pulls down the notification shade (normal permission). -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
@@ -72,6 +74,10 @@
             </intent-filter>
         </activity>
         <!-- Notification dots (the user grants notification access in Settings). -->
+        <service
+            android:name=".FeedJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service
             android:name=".WeatherJob"
             android:exported="false"

@@ -13,6 +13,9 @@ pub struct Shell {
     pub query: String,
     pub workspace: usize,
     pub keyboard_shown: bool,
+    /// Search-first (Phase 5): Back hid the keyboard; stays hidden until the
+    /// next visit (resume), HOME presses don't bring it back.
+    pub search_first_dismissed: bool,
 }
 
 /// What a HOME press changed, for animation / logging. Empty = no-op.
@@ -49,11 +52,36 @@ impl Shell {
             fx.switched_from = Some(self.workspace);
             self.workspace = default_workspace;
         }
-        if self.keyboard_shown != search_first {
-            self.keyboard_shown = search_first;
-            fx.keyboard = Some(search_first);
+        let want = search_first && !self.search_first_dismissed;
+        if self.keyboard_shown != want {
+            self.keyboard_shown = want;
+            fx.keyboard = Some(want);
         }
         fx
+    }
+
+    /// A new visit (Activity resumed from another app / screen on): with
+    /// Search-first on, open the keyboard and Frequent row again.
+    pub fn on_resume(&mut self, search_first: bool) -> Option<bool> {
+        self.search_first_dismissed = false;
+        (search_first && !self.keyboard_shown).then(|| {
+            self.keyboard_shown = true;
+            true
+        })
+    }
+
+    /// Back with the keyboard up and nothing else open: hide it. Under
+    /// Search-first this lasts for the rest of the visit.
+    pub fn on_back_keyboard(&mut self, search_first: bool) {
+        self.keyboard_shown = false;
+        if search_first {
+            self.search_first_dismissed = true;
+        }
+    }
+
+    /// Search-first hides the dock while its keyboard + Frequent row show.
+    pub fn dock_hidden(&self, search_first: bool) -> bool {
+        search_first && self.keyboard_shown && self.query.is_empty()
     }
 }
 
@@ -88,6 +116,21 @@ mod tests {
         assert_eq!(s.on_home(0, false).keyboard, Some(false));
         assert_eq!(s.on_home(0, true).keyboard, Some(true));
         assert!(s.keyboard_shown);
+    }
+
+    #[test]
+    fn search_first_back_lasts_for_the_visit() {
+        let mut s = Shell::default();
+        assert_eq!(s.on_resume(true), Some(true));
+        assert!(s.dock_hidden(true));
+        s.on_back_keyboard(true);
+        assert!(!s.keyboard_shown && !s.dock_hidden(true));
+        // HOME during the same visit does not reopen it.
+        assert_eq!(s.on_home(0, true).keyboard, None);
+        assert!(!s.keyboard_shown);
+        // Next visit does.
+        assert_eq!(s.on_resume(true), Some(true));
+        assert_eq!(s.on_resume(false), None);
     }
 
     #[test]

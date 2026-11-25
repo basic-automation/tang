@@ -1,0 +1,118 @@
+//! Phase 5 command palette in the home pill: `>` (ABC) or a leading `#`
+//! (T9 pad) turns the pill into commands (launcher_core::command). The first
+//! row is highlighted (`muted` fill) and Enter runs it. The drawer pill never
+//! runs commands.
+
+use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, MouseUpEvent, SharedString};
+use launcher_core::command::{self, Action, Row};
+use launcher_core::layout as lay;
+use launcher_core::KeyboardMode;
+use tang_ui::c;
+
+use super::{popup, row_h, LauncherView};
+
+impl LauncherView {
+    /// Command text when the home pill is in palette mode.
+    pub(super) fn palette_text(&self) -> Option<&str> {
+        if self.drawer_open() {
+            return None;
+        }
+        command::command_text(&self.query, self.kb_mode == KeyboardMode::T9)
+    }
+
+    pub(super) fn palette_rows(&self) -> Vec<Row> {
+        let Some(text) = self.palette_text() else { return vec![] };
+        let themes: Vec<String> = self.bundles.list.iter().map(|b| b.id.clone()).collect();
+        let ws: Vec<(usize, String)> = self.layout.workspace_order().into_iter().map(|i| (i, self.layout.workspaces[i].name.clone())).collect();
+        let w = self.geo_width();
+        let ctx = command::Ctx {
+            themes: &themes,
+            workspaces: &ws,
+            max_cols: lay::fit_columns(w),
+            max_dock: lay::fit_dock_icons(w),
+            search: &self.config.search,
+        };
+        command::rows(text, self.kb_mode == KeyboardMode::T9, &ctx)
+    }
+
+    /// Run a palette row. Returns whether the pill should close.
+    pub(super) fn run_palette(&mut self, a: Action, cx: &mut Context<Self>) {
+        let lead = if self.kb_mode == KeyboardMode::T9 { '#' } else { '>' };
+        match a {
+            Action::Complete(name) => {
+                self.query = format!("{lead}{name} ");
+                return;
+            }
+            Action::Search(text) => {
+                self.query = text;
+                return;
+            }
+            Action::Theme(id) => self.set_default_bundle(&id),
+            Action::ThemeNext => {
+                if !self.theme_next() {
+                    self.pill.miss_seq += 1;
+                    return;
+                }
+            }
+            Action::Settings(i) => {
+                let id = launcher_core::settings_catalog().entries[i].id.clone();
+                self.launch_setting(&id);
+            }
+            Action::Ws(i) => self.switch_workspace(i),
+            Action::Dock(n) => {
+                let rows = self.layout.dock.rows;
+                self.set_dock(n, rows, cx);
+            }
+            Action::Cols(n) => self.set_columns(n, cx),
+        }
+        log::info!("palette: ran {:?}", self.query);
+        self.query.clear();
+        self.hide_keyboard();
+    }
+
+    /// Palette rows for the results card, best (first) row nearest the pill.
+    pub(super) fn palette_view(&self, rows: &[Row], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let t = self.themes.active().clone();
+        rows.iter()
+            .enumerate()
+            .rev()
+            .map(|(k, r)| {
+                let swatches = r.swatches.as_ref().and_then(|id| self.bundles.list.iter().find(|b| &b.id == id)).and_then(|b| b.theme_at(0).cloned());
+                let action = r.action.clone();
+                div()
+                    .id(SharedString::from(format!("cmd-{k}")))
+                    .flex_none()
+                    .h(px(row_h()))
+                    .px_3()
+                    .mx_1()
+                    .rounded(px(tang_ui::tokens::RADIUS_TILE))
+                    .when(k == 0 && r.action.is_some(), |d| d.bg(c(popup::muted(&t))))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(tang_ui::rem(15.0))
+                            .text_color(c(if r.action.is_some() { t.text() } else { t.text_dim() }))
+                            .child(r.title.clone()),
+                    )
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(r.desc.clone()))
+                    .children(swatches.map(|th| {
+                        let g = launcher_theme::output_gamut();
+                        div().flex_none().flex().gap_1().children(
+                            [th.accent(), th.palette.blue.to_rgb_in(g), th.palette.muted.to_rgb_in(g), th.highlight()]
+                                .map(|col| div().size(px(12.0)).rounded(px(6.0)).bg(c(col)).border_1().border_color(c(t.text_dim()))),
+                        )
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(move |v, _: &MouseUpEvent, _w, cx| {
+                        if let Some(a) = action.clone() {
+                            v.run_palette(a, cx);
+                            cx.notify();
+                        }
+                    }))
+                    .into_any_element()
+            })
+            .collect()
+    }
+}

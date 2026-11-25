@@ -60,7 +60,9 @@ cp "$CARGO_TARGET_DIR/aarch64-linux-android/$PROFILE/lib$CRATE.so" "$OUT/lib/arm
 # Dev builds get android:debuggable="true" injected by aapt2 (run-as keeps
 # working); the manifest file itself never carries it.
 dbg=(--debug-mode); [[ $RELEASE_APK == 1 ]] && dbg=()
-"$BT/aapt2" link "${dbg[@]}" -o "$OUT/unaligned.apk" --manifest "$MANIFEST" -I "$PLATFORM"
+# Bundled assets (theme bundle wallpapers…) → AssetManager.open("bundles/…").
+assets=(); [ -d android/assets ] && assets=(-A android/assets)
+"$BT/aapt2" link "${dbg[@]}" "${assets[@]}" -o "$OUT/unaligned.apk" --manifest "$MANIFEST" -I "$PLATFORM"
 # Java shell (IME bridge etc.) -> classes.dex
 mkdir -p "$OUT/classes" "$OUT/dex"
 javac --release 11 -nowarn -cp "$PLATFORM" -d "$OUT/classes" $(find "$JAVA_DIR" -name '*.java')

@@ -23,7 +23,7 @@ ANN = {}        # top frame ref -> list of notes
 TITLE = {}      # top frame ref -> caption title
 MODE = {}       # top frame ref -> theme mode name
 CUR = {"b": None}
-REAL_HINTS = ("Drop to add", "Dock full", "lands here", "Home is full", "Hold over", "scroll for more", "Drawer slides away", "FREQUENT")
+REAL_HINTS = ("Drop it in", "Drop that thang", "Dock's full", "lands here", "Home's packed", "Hang out over", "Lookin' bare", "scroll for more", "Drawer slides away", "THE REGULARS")
 _orig_hint = K.hint
 
 
@@ -94,7 +94,7 @@ for nm, fn in (("hint", hint), ("haptic", haptic), ("note", note), ("theme_tag",
 
 # ---------- page builds ----------
 PAGES = {
-    "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion", "togglemotion", "menumotion"],
+    "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion", "togglemotion", "menumotion", "chipmotion"],
     "Home, dock & drawer": ["phase4v2", "setup"],
     "Density": ["density", "desktop"],
     "Folders": ["folders"],
@@ -247,6 +247,16 @@ MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.r
         "Appear (home, drawer, results): rises 6 dp and fades in, 24 ms stagger",
         "One-shots are timed from when they happened, so they never replay when home comes back",
         "Reduce motion: end states only",
+    ],
+    "Chip": [
+        "Filter: only the selected chip is a sticker (2 dp accent hard shadow); the others stay flat so a row never reads busy",
+        "Press: the chip presses 2 dp (600/22/1); unselected chips darken to muted while held",
+        "Selection slides: the dark fill travels from the old chip to the new one, stretching mid-trip and resizing to the new label (the toggle knob's motion, spec P); labels flip colour as the ink passes; the shadow rides with it",
+        "Scroll: a tapped chip near an edge springs into view; overscroll stretches ≤ 8 dp and springs back",
+        "Row pop-in: chips rise 6 dp and fade, 24 ms apart (cap 8)",
+        "Tags: a new chip pops in with a small overshoot while neighbours slide over; a removed chip shrinks to nothing and the gap closes",
+        "Hint: rises 6 dp and fades in, no bounce; text changes cross-fade while the capsule eases to the new width; accepted drop fades it out; refused drop shakes once, then fades; a toast holds 2 s, then sinks 6 dp and fades",
+        "Disabled tap: head shake at half travel; reduce motion: state changes only",
     ],
     "Toggle": [
         "A sticker: 36×20 track over a 2 dp hard text shadow; finger down presses it 2 dp onto the shadow (600/22/1)",
@@ -434,8 +444,10 @@ def components(pid):
             if st == "Disabled": dim(b, f)
             if st == "Focused": b.rect(f, -4, -4, 104, 40, "none", 20, stroke=t["accent"], sw=2)
             fill = t["text"] if sel else (t["muted"] if st == "Pressed" else t["surface"])
-            b.rect(f, 0, 0, 96, 32, fill, 16, stroke=t["text"], sw=1)
-            b.text(f, "Tech", 0, 8, K.BODY, 12, t["bg"] if sel else t["text"], w=96, align="center")
+            d = 2 if st == "Pressed" else 0
+            if sel: b.rect(f, 2, 2, 96, 32, t["accent"], 16)            # only the selected chip is a sticker
+            b.rect(f, d, d, 96, 32, fill, 16, stroke=t["text"], sw=1)
+            b.text(f, "Tech", d, 8 + d, K.BODY, 12, t["bg"] if sel else t["text"], w=96, align="center")
         return fn
     # Context menu: the long-press popup (popup_v2), on its own.
     def menu(tab, side, overflow=False):
@@ -462,7 +474,7 @@ def components(pid):
     groups.append(("Context menu", variants))
     groups.append(("Chip", [(f"Kind=Filter, Selected={'True' if s_ else 'False'}, State={st}", chip(s_, st), 96, 32)
                             for s_, st in ((True, "Default"), (False, "Default"), (False, "Pressed"), (False, "Focused"), (False, "Disabled"))]
-                           + [("Kind=Hint, Selected=True, State=Default", lambda b, f: (b.rect(f, 0, 0, 240, 32, t["text"], 16), b.text(f, "Dock full · swap with Camera", 0, 8, K.BODY, 12, t["bg"], w=240, align="center")), 240, 32)]))
+                           + [("Kind=Hint, Selected=True, State=Default", lambda b, f: (b.rect(f, 0, 0, 240, 32, t["text"], 16), b.text(f, "Dock's full · swap with the Camera thang", 0, 8, K.BODY, 12, t["bg"], w=240, align="center")), 240, 32)]))
     groups.append(("Status bar", [("Default", lambda b, f: status_bar(b, f, t), W, 40)]))
     groups.append(("Workspace bar", [(f"Current={w}", (lambda i=i: lambda b, f: K.ws_chips(b, f, t, 8, i))(), W, 44) for i, w in enumerate(K.WS)]))
     groups.append(("Glance", [("Kind=Date", lambda b, f: K.glance(b, f, t, 10, K.GL_FULL, weather="14°"), W, 76),

@@ -202,6 +202,14 @@ pub enum RecGlyph {
     /// Back chevron.
     Back,
     Close,
+    /// Feed header: sort (three bars, shortening).
+    Sort,
+    /// Feed header: refresh (open circle + arrow head).
+    Refresh,
+    /// Feed header: add.
+    Plus,
+    /// Item overflow ⋮.
+    More,
 }
 
 pub fn rec_glyph(g: RecGlyph, color: Rgba, size: f32) -> impl IntoElement {
@@ -272,6 +280,43 @@ pub fn rec_glyph(g: RecGlyph, color: Rgba, size: f32) -> impl IntoElement {
                     a.move_to(p(18., 6.));
                     a.line_to(p(6., 18.));
                     paths.push(a);
+                }
+                RecGlyph::Sort => {
+                    let mut a = stroke(2.2);
+                    for (y, x1) in [(7., 19.), (12., 15.), (17., 11.)] { a.move_to(p(5., y)); a.line_to(p(x1, y)); }
+                    paths.push(a);
+                }
+                RecGlyph::Refresh => {
+                    let mut a = stroke(2.2);
+                    let (cx_, cy_, r) = (12., 12.5, 7.);
+                    let steps = 18;
+                    for i in 0..=steps {
+                        let t = (0.35 + 1.6 * (i as f32) / steps as f32) * std::f32::consts::PI;
+                        let (x, y) = (cx_ + r * t.cos(), cy_ - r * t.sin());
+                        if i == 0 { a.move_to(p(x, y)) } else { a.line_to(p(x, y)) }
+                    }
+                    paths.push(a);
+                    let t = 0.35 * std::f32::consts::PI;
+                    let (x, y) = (cx_ + r * t.cos(), cy_ - r * t.sin());
+                    let mut h = PathBuilder::fill();
+                    h.move_to(p(x + 3.5, y - 1.0));
+                    h.line_to(p(x - 2.5, y - 3.0));
+                    h.line_to(p(x - 0.5, y + 3.0));
+                    h.close();
+                    paths.push(h);
+                }
+                RecGlyph::Plus => {
+                    let mut a = stroke(2.4);
+                    a.move_to(p(12., 5.)); a.line_to(p(12., 19.));
+                    a.move_to(p(5., 12.)); a.line_to(p(19., 12.));
+                    paths.push(a);
+                }
+                RecGlyph::More => {
+                    for y in [6., 12., 18.] {
+                        let mut f = PathBuilder::fill();
+                        f.move_to(p(10.8, y - 1.2)); f.line_to(p(13.2, y - 1.2)); f.line_to(p(13.2, y + 1.2)); f.line_to(p(10.8, y + 1.2)); f.close();
+                        paths.push(f);
+                    }
                 }
             }
             for pb in paths {
