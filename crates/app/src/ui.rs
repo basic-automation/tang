@@ -6941,11 +6941,17 @@ impl LauncherView {
         // The incoming tab slides in from 16 dp on the far side and fades in; the
         // outgoing one slides 16 dp away and fades out. The card height is fixed.
         let mut content = div().relative().flex_1().min_h_0().flex().flex_col().overflow_hidden();
-        if let Some((dx, op)) = tm.out {
+        // Device check: on the mobile renderer a parent's opacity does not
+        // reliably fade the rows' text, so the two lists are never drawn
+        // together. The outgoing one is drawn only while it is still visible
+        // (first half of the slide), the incoming one only once it has started
+        // fading in. Their slides still apply, and the card height is fixed.
+        if let Some((dx, op)) = tm.out.filter(|o| o.1 > 0.0) {
             let out = tab_content(!m.perms_tab);
             content = content.child(div().absolute().top_0().bottom_0().left(px(dx)).w_full().flex().flex_col().opacity(op).child(out));
         }
-        let inc = tab_content(m.perms_tab);
+        let inc_shown = tm.out.map_or(true, |o| o.1 <= 0.0) && tm.inc.1 > 0.0;
+        let inc = if inc_shown { tab_content(m.perms_tab) } else { div().into_any_element() };
         card = card.child(content.child(div().relative().flex_1().min_h_0().left(px(tm.inc.0)).flex().flex_col().opacity(tm.inc.1).child(inc)));
         // Spec Q: record where the card sits so a held shortcut knows when it leaves.
         let card_cell = m.card.clone();
