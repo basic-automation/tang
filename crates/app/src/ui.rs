@@ -316,6 +316,10 @@ struct SheetTrack {
     samples: std::collections::VecDeque<(Instant, f32)>,
 }
 
+/// Drawer A–Z rail column width (dp): a full 48 dp touch column that the
+/// grid reserves, so no icon or label ever sits under it.
+const RAIL_W: f32 = 48.0;
+
 /// Rail scrub in progress: pan start (pans report their start position) + travel.
 struct Scrub {
     start_y: f32,
@@ -5195,7 +5199,6 @@ impl LauncherView {
     /// The drawer sheet: filter pill, A–Z grid, rail. `p` = open progress.
     fn drawer_view(&mut self, vw: f32, vh: f32, top: f32, bottom: f32, left: f32, right: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
-        const RAIL_W: f32 = 32.0;
         let gw = vw - left - right - RAIL_W;
         let cols = lay::clamp_columns(self.layout.columns, gw + 24.0);
         let cell_w = (gw - 12.0) / cols as f32;
@@ -5381,11 +5384,14 @@ impl LauncherView {
                             .bottom(px(16.0 + bottom))
                             .right_0()
                             .w(px(RAIL_W))
+                            // The rail owns its 48 dp column: touches never reach
+                            // the icons (the grid reserves this width, see `pr`).
+                            .occlude()
                             .flex()
                             .flex_col()
                             .ty(Type::Details)
                             // Equal cells (as `rail_letter` divides the rail), each a
-                            // TalkBack button widened to 48 dp toward the grid: its
+                            // TalkBack button spanning the full 48 dp column: its
                             // synthesized tap lands on the cell centre, i.e. that letter.
                             .children(drw::RAIL.iter().map(|l| {
                                 let on = present.contains(l);
@@ -5404,7 +5410,7 @@ impl LauncherView {
                                         launcher_core::a11y::Role::Button,
                                         launcher_core::a11y::rail_jump(*l),
                                         launcher_core::a11y::flag::CLICKABLE,
-                                        48.0 - RAIL_W,
+                                        0.0,
                                         0.0,
                                     ))
                             }))
@@ -7532,7 +7538,7 @@ impl Render for LauncherView {
         let edit_rect = self.widget_edit.as_ref().and_then(|ed| self.widget_rects.iter().find(|(id, _)| *id == ed.id)).map(|(_, r)| *r);
         let vw_now: f32 = window.viewport_size().width.into();
         let r = if rail_wanted {
-            [(x * scale) as i32, (band.0 * scale) as i32, ((x + 32.0) * scale) as i32 + 4, (band.1 * scale) as i32]
+            [(x * scale) as i32, (band.0 * scale) as i32, ((x + RAIL_W) * scale) as i32 + 4, (band.1 * scale) as i32]
         } else if let Some(er) = edit_rect {
             // Whole widget height (≤ 200 dp) along both edges it may touch.
             let (cy, half) = (er[1] + er[3] / 2.0, (er[3] / 2.0 + 24.0).min(100.0));
