@@ -380,7 +380,7 @@ impl LauncherView {
     fn feed_window(&self, n: usize) -> (usize, usize) {
         let off = -f32::from(self.feed.scroll.offset().y);
         let first = ((off - HERO_H) / (COMPACT_H + GAP)).max(0.0) as usize;
-        (first.saturating_sub(6), (first + 18).min(n))
+        (first.saturating_sub(2), (first + 10).min(n))
     }
 
     /// Only cards within about two screens of the viewport may load thumbnails
