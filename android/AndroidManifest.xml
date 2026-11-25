@@ -48,7 +48,7 @@
          (aapt2 link debug-mode flag); release APK builds never carry it.
          See docs/release.md. -->
     <application
-        android:label="Launcher"
+        android:label="Tang"
         android:hasCode="true"
         android:extractNativeLibs="false"
         android:enableOnBackInvokedCallback="true">
