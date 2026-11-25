@@ -818,6 +818,9 @@ impl LauncherView {
         let mut col = div().id("feed-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.scroll)
             .px(px(SIDE)).pt(px(8.0)).pb(px(bottom + 16.0)).flex().flex_col().gap(px(GAP))
             .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
+                // Redraw the launcher only when something visible changes: the scroll itself
+                // repaints without it (a notify per event cost ~10 fps on the 10a).
+                let before = (v.feed_window(v.feed.ranked.len()), v.feed.pull > 8.0, v.feed.seen_past);
                 match e.touch_phase {
                     TouchPhase::Started => v.feed.scroll_t0 = Some((None, Instant::now(), 0)),
                     // fps over the frames actually drawn during the gesture: (frames − 1) / (last − first).
@@ -835,7 +838,9 @@ impl LauncherView {
                     v.feed.pull = 0.0;
                 }
                 v.feed_scrolled_past(cx);
-                cx.notify();
+                if (v.feed_window(v.feed.ranked.len()), v.feed.pull > 8.0, v.feed.seen_past) != before || v.feed.pull > PULL_TRIGGER {
+                    cx.notify();
+                }
             }));
         if self.feed.pull > 8.0 || self.feed.refreshing {
             col = col.child(div().flex().justify_center().child(dm(10.0, c(t.text_dim()), if self.feed.refreshing { "Refreshing…" } else if self.feed.pull > PULL_TRIGGER { "Release to refresh" } else { "Pull to refresh" })));
