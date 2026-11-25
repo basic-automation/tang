@@ -5,7 +5,7 @@
 //! set (off the UI thread, deduped) when the bundle in effect changes it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::Context;
@@ -377,7 +377,9 @@ impl LauncherView {
             }
             Backdrop::Images(_) => WallSource::Image(b.background(i)?.image.clone()),
         };
-        Some((key, src))
+        // Content fingerprint: a re-imported / edited theme under the same id
+        // and index still re-hangs.
+        Some((format!("{key}~{:016x}", src.fingerprint()), src))
     }
 
     /// Each settled frame: keep the system (home) wallpaper on the active
@@ -392,7 +394,8 @@ impl LauncherView {
         let (w, h) = (w.min(h), w.max(h));
         let Some((key, src)) = self.wallpaper_wanted(w, h) else { return };
         let Some(gen) = self.bundles.wall.request(&key) else { return };
-        self.spawn_wallpaper_set(src, key, gen, w, h, 1, cx);
+        let cur = self.bundles.wall.home_gen.clone();
+        self.spawn_wallpaper_set(src, key, cur, gen, w, h, 1, cx);
     }
 
     /// Picker "lock screen" row: the active bundle's background on the lock
@@ -403,15 +406,18 @@ impl LauncherView {
             log::info!("lock wallpaper: {} has no background of its own", self.active_bundle().id);
             return;
         };
-        let gen = self.bundles.wall.bump();
-        self.spawn_wallpaper_set(src, key, gen, w, h, 2, cx);
+        // Own generation: a lock set never cancels an in-flight home set.
+        let cur = self.bundles.wall.lock_gen.clone();
+        let gen = WallSync::bump(&cur);
+        self.spawn_wallpaper_set(src, key, cur, gen, w, h, 2, cx);
     }
 
     /// Rasterise + WallpaperManager.setBitmap off the UI thread. A newer
     /// request supersedes this one (checked before each slow step).
     #[allow(clippy::too_many_arguments)]
-    fn spawn_wallpaper_set(&mut self, src: WallSource, key: String, gen: u64, w: u32, h: u32, which: i32, cx: &mut Context<Self>) {
-        let cur = self.bundles.wall.gen_handle();
+    fn spawn_wallpaper_set(&mut self, src: WallSource, key: String, cur: Arc<AtomicU64>, gen: u64, w: u32, h: u32, which: i32, cx: &mut Context<Self>) {
+        let serial = self.bundles.wall.serial.clone();
+        let log_key = key.clone();
         let stale = move || cur.load(Ordering::SeqCst) != gen;
         let task = cx.background_executor().spawn(async move {
             if stale() {
@@ -426,8 +432,15 @@ impl LauncherView {
                 return Err(SUPERSEDED.to_string());
             }
             let argb: Vec<i32> = img.pixels().map(|p| (u32::from(p.0[3]) << 24 | u32::from(p.0[0]) << 16 | u32::from(p.0[1]) << 8 | u32::from(p.0[2])) as i32).collect();
+            drop(img);
+            // Serialise setBitmap and re-check under the lock: an older set
+            // that finishes converting late can't land over a newer one.
+            let _guard = serial.lock().unwrap_or_else(|e| e.into_inner());
+            if stale() {
+                return Err(SUPERSEDED.to_string());
+            }
             let ok = launcher_android_bridge::theme::set_system_wallpaper(&argb, w, h, which)?;
-            log::info!("system wallpaper {key} (flags {which}) → {ok} in {:?}", t0.elapsed());
+            log::info!("system wallpaper {log_key} (flags {which}) → {ok} in {:?}", t0.elapsed());
             Ok(ok)
         });
         cx.spawn(async move |this, cx| {
@@ -435,12 +448,19 @@ impl LauncherView {
             let _ = this.update(cx, |v, _| match r {
                 Ok(true) => {
                     if which == 1 {
-                        v.bundles.wall.save(&v.paths.cache);
+                        v.bundles.wall.succeeded(&key, &v.paths.cache);
                     }
                 }
-                Ok(false) => log::error!("system wallpaper: setBitmap refused"),
                 Err(e) if e == SUPERSEDED => {}
-                Err(e) => log::error!("system wallpaper: {e}"),
+                r => {
+                    match r {
+                        Ok(_) => log::error!("system wallpaper {key}: setBitmap refused"),
+                        Err(e) => log::error!("system wallpaper {key}: {e}"),
+                    }
+                    if which == 1 {
+                        v.bundles.wall.failed(&key);
+                    }
+                }
             });
         })
         .detach();
@@ -456,64 +476,109 @@ enum WallSource {
     Ridges(Theme),
 }
 
+impl WallSource {
+    /// Stable content fingerprint (SipHash with fixed keys): file size +
+    /// mtime for user images, asset path for built-ins, palette for ridges.
+    fn fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        match self {
+            WallSource::Image(Image::File(p)) => {
+                p.hash(&mut h);
+                if let Ok(m) = std::fs::metadata(p) {
+                    m.len().hash(&mut h);
+                    if let Ok(t) = m.modified().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).map_err(std::io::Error::other)) {
+                        t.as_nanos().hash(&mut h);
+                    }
+                }
+            }
+            WallSource::Image(Image::Asset(a)) => a.hash(&mut h),
+            WallSource::Ridges(t) => format!("{t:?}").hash(&mut h),
+        }
+        h.finish()
+    }
+}
+
 /// Dedupe key for the system wallpaper: bundle, background, portrait size.
 /// None = the bundle has nothing to hang (Wallpaper (auto)).
 pub(super) fn wallpaper_key(id: &str, backdrop: &Backdrop, bg: usize, w: u32, h: u32) -> Option<String> {
     match backdrop {
         Backdrop::System => None,
-        Backdrop::Generated => Some(format!("{id}#ridges@{w}x{h}")),
+        Backdrop::Generated => Some(format!("{id}#ridges{bg}@{w}x{h}")),
         Backdrop::Images(v) if v.is_empty() => None,
         Backdrop::Images(v) => Some(format!("{id}#{}@{w}x{h}", bg.min(v.len() - 1))),
     }
 }
 
-/// Latest-wins dedupe for system wallpaper sets. `want` is the last key
+/// Latest-wins dedupe for system wallpaper sets. `want` is the last home key
 /// requested (persisted once set, so a restart doesn't re-hang the same
-/// image); `gen` lets an in-flight set notice it was superseded.
+/// image; cleared on failure so it retries, at most [`WALL_RETRIES`] times
+/// per key). `home_gen` / `lock_gen` let an in-flight set notice it was
+/// superseded by a newer one for the same screen; `serial` keeps setBitmap
+/// calls one at a time.
 #[derive(Default)]
 pub(super) struct WallSync {
     want: Option<String>,
-    gen: Arc<AtomicU64>,
+    fails: Option<(String, u32)>,
+    home_gen: Arc<AtomicU64>,
+    lock_gen: Arc<AtomicU64>,
+    serial: Arc<Mutex<()>>,
 }
+
+const WALL_RETRIES: u32 = 3;
 
 const WALL_KEY_FILE: &str = "system-wallpaper.key";
 
 impl WallSync {
     pub fn load(cache: &std::path::Path) -> Self {
         let want = std::fs::read_to_string(cache.join(WALL_KEY_FILE)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-        WallSync { want, gen: Default::default() }
+        WallSync { want, ..Default::default() }
     }
 
-    /// New generation if `key` differs from the last request; None = skip.
+    /// New home generation if `key` differs from the last request (and
+    /// hasn't failed too often); None = skip.
     pub fn request(&mut self, key: &str) -> Option<u64> {
         if self.want.as_deref() == Some(key) {
             return None;
         }
+        if matches!(&self.fails, Some((k, n)) if k == key && *n >= WALL_RETRIES) {
+            return None;
+        }
         self.want = Some(key.to_string());
-        Some(self.bump())
+        Some(Self::bump(&self.home_gen))
     }
 
-    /// Supersede anything in flight.
-    pub fn bump(&mut self) -> u64 {
-        self.gen.fetch_add(1, Ordering::SeqCst) + 1
+    /// Supersede anything in flight on that counter.
+    pub fn bump(gen: &AtomicU64) -> u64 {
+        gen.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    fn gen_handle(&self) -> Arc<AtomicU64> {
-        self.gen.clone()
+    /// A home set for `key` failed: forget it so a later frame retries.
+    fn failed(&mut self, key: &str) {
+        if self.want.as_deref() == Some(key) {
+            self.want = None;
+        }
+        match &mut self.fails {
+            Some((k, n)) if k == key => *n += 1,
+            f => *f = Some((key.to_string(), 1)),
+        }
     }
 
-    fn save(&self, cache: &std::path::Path) {
-        if let Some(k) = &self.want {
-            let _ = std::fs::create_dir_all(cache);
-            if let Err(e) = std::fs::write(cache.join(WALL_KEY_FILE), k) {
-                log::error!("{WALL_KEY_FILE}: {e}");
-            }
+    /// A home set for `key` landed: persist it (only if still the latest).
+    fn succeeded(&mut self, key: &str, cache: &std::path::Path) {
+        self.fails = None;
+        if self.want.as_deref() != Some(key) {
+            return;
+        }
+        let _ = std::fs::create_dir_all(cache);
+        if let Err(e) = std::fs::write(cache.join(WALL_KEY_FILE), key) {
+            log::error!("{WALL_KEY_FILE}: {e}");
         }
     }
 }
 
-/// The ridges rasterised with tiny-skia at physical size (same geometry as
-/// [`ridges_view`], scaled from dp).
+/// The ridges rasterised with tiny-skia at physical size (geometry from
+/// `launcher_theme::ridges::ridges`).
 fn ridges_raster(t: &Theme, w: u32, h: u32) -> Option<image::RgbaImage> {
     use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
     let r = launcher_theme::ridges::ridges(t, w as f32, h as f32);
@@ -565,7 +630,8 @@ mod tests {
         assert_eq!(wallpaper_key("x", &imgs(2), 1, 1080, 2400), wallpaper_key("x", &imgs(2), 1, 1080, 2400));
         assert_ne!(wallpaper_key("x", &imgs(2), 0, 1080, 2400), wallpaper_key("x", &imgs(2), 1, 1080, 2400));
         assert_ne!(wallpaper_key("x", &imgs(2), 0, 1080, 2400), wallpaper_key("y", &imgs(2), 0, 1080, 2400));
-        assert_eq!(wallpaper_key("ridge", &Backdrop::Generated, 3, 1080, 2400).as_deref(), Some("ridge#ridges@1080x2400"));
+        assert_eq!(wallpaper_key("ridge", &Backdrop::Generated, 3, 1080, 2400).as_deref(), Some("ridge#ridges3@1080x2400"));
+        assert_ne!(wallpaper_key("ridge", &Backdrop::Generated, 0, 1, 2), wallpaper_key("ridge", &Backdrop::Generated, 1, 1, 2));
     }
 
     #[test]
@@ -573,16 +639,36 @@ mod tests {
         let mut s = WallSync::default();
         let g1 = s.request("a#0@1x2").unwrap();
         assert_eq!(s.request("a#0@1x2"), None, "same image again: skip");
-        let h = s.gen_handle();
+        let h = s.home_gen.clone();
         let g2 = s.request("b#0@1x2").unwrap();
         assert!(g2 > g1);
         assert_ne!(h.load(Ordering::SeqCst), g1, "first set is now stale");
         assert_eq!(h.load(Ordering::SeqCst), g2);
         // Back to the first: a real change again.
         assert!(s.request("a#0@1x2").is_some());
-        // A lock-screen set supersedes in-flight work but keeps the home dedupe.
-        s.bump();
+        // A lock-screen set never supersedes an in-flight home set.
+        let home = s.home_gen.load(Ordering::SeqCst);
+        WallSync::bump(&s.lock_gen.clone());
+        assert_eq!(s.home_gen.load(Ordering::SeqCst), home);
         assert_eq!(s.request("a#0@1x2"), None);
+    }
+
+    #[test]
+    fn failure_retries_then_gives_up() {
+        let dir = std::env::temp_dir().join(format!("tang-wall-f-{}", std::process::id()));
+        let mut s = WallSync::default();
+        for _ in 0..WALL_RETRIES {
+            assert!(s.request("a#0@1x2").is_some());
+            s.failed("a#0@1x2");
+        }
+        assert_eq!(s.request("a#0@1x2"), None, "gave up after retries");
+        assert!(s.request("b#0@1x2").is_some(), "other keys still go");
+        s.succeeded("b#0@1x2", &dir);
+        assert!(s.request("a#0@1x2").is_some(), "success resets the budget");
+        // A stale success (older key) doesn't persist over the newer want.
+        s.succeeded("b#0@1x2", &dir);
+        assert_eq!(WallSync::load(&dir).want.as_deref(), Some("b#0@1x2"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -590,7 +676,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tang-wall-{}", std::process::id()));
         let mut s = WallSync::load(&dir);
         assert!(s.request("a#0@1x2").is_some());
-        s.save(&dir);
+        s.succeeded("a#0@1x2", &dir);
         let mut t = WallSync::load(&dir);
         assert_eq!(t.request("a#0@1x2"), None, "restart: already hung");
         assert!(t.request("b#0@1x2").is_some());

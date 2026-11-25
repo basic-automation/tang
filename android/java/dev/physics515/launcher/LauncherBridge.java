@@ -137,14 +137,17 @@ public final class LauncherBridge {
      * theme in effect (called off the UI thread, deduped); lock only on request.
      */
     public static boolean setSystemWallpaper(int[] argb, int w, int h, int which) {
+        Bitmap bm = null;
         try {
-            Bitmap bm = Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888);
+            bm = Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888);
             int flags = ((which & 1) != 0 ? WallpaperManager.FLAG_SYSTEM : 0) | ((which & 2) != 0 ? WallpaperManager.FLAG_LOCK : 0);
             WallpaperManager.getInstance(ctx).setBitmap(bm, null, true, flags);
             return true;
-        } catch (Exception e) {
+        } catch (Exception | OutOfMemoryError e) {
             Log.w(TAG, "setSystemWallpaper: " + e);
             return false;
+        } finally {
+            if (bm != null) bm.recycle();
         }
     }
 
