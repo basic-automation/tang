@@ -1331,7 +1331,7 @@ impl LauncherView {
         if !self.feed.git.files.is_empty() {
             let ks = self.feed.git.keep_sync;
             d = d.child(self.sheet_row(t, "fg-sync", "Keep in sync".into(), "Re-read when you browse lists; new feeds are offered, never added".into(), false)
-                    .child(popup::switch(t, ks)).on_click(cx.listener(|v, _, _w, cx| { v.feed.git.keep_sync = !v.feed.git.keep_sync; cx.notify(); })))
+                    .child(self.toggle_view("feed-keep-sync", ks)).on_click(cx.listener(|v, _, _w, cx| { v.feed.git.keep_sync = !v.feed.git.keep_sync; cx.notify(); })))
                 .child(self.sheet_button(t, "fg-add", "Add list".into()).on_click(cx.listener(|v, _, _w, cx| { v.feed_add_git_list(cx); cx.notify(); })));
         }
         d.into_any_element()
@@ -1654,7 +1654,7 @@ impl LauncherView {
         let mr = self.feed.prefs.mark_read_on_scroll;
         div().flex().flex_col().gap_1()
             .child(self.sheet_title(t, "Feed settings", "Stored on this phone only."))
-            .child(self.sheet_row(t, "fst-scroll", "Mark read on scroll past".into(), String::new(), false).child(popup::switch(t, mr))
+            .child(self.sheet_row(t, "fst-scroll", "Mark read on scroll past".into(), String::new(), false).child(self.toggle_view("feed-mark-read", mr))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.mark_read_on_scroll = !v.feed.prefs.mark_read_on_scroll; v.feed_save_prefs(); cx.notify(); })))
             .child(self.sheet_row(t, "fst-speed", "Reading speed".into(), speed, false))
             .child(self.sheet_row(t, "fst-reset", "Reset reading speed".into(), "Back to 230 wpm".into(), false)
