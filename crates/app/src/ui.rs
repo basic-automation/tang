@@ -554,6 +554,8 @@ struct LauncherView {
     slide_frames: Vec<f32>,
     /// The window asked for the top refresh rate for a slide (released after).
     refresh_held: bool,
+    /// Toggles (spec P): last seen state per key and when it flipped.
+    toggle_anim: std::cell::RefCell<HashMap<String, (bool, Instant, f32)>>,
     /// Dock suggestions, reused for a second (see suggested_apps).
     suggest_cache: std::cell::RefCell<Option<(u64, Instant, Vec<AppId>)>>,
     /// Last system-bar appearance sent (light theme → dark icons).
@@ -753,6 +755,7 @@ impl LauncherView {
             slide_frames: Vec::new(),
             refresh_held: false,
             suggest_cache: Default::default(),
+            toggle_anim: Default::default(),
             light_bars: None,
         };
         this.ws = this.layout.default_workspace();
@@ -5901,6 +5904,24 @@ impl LauncherView {
         }
     }
 
+    /// A toggle (tang_ui::menu::toggle_ex) whose flip plays whenever `on`
+    /// changes, synchronous or not (a permission granted on return from its
+    /// system page flips when the state arrives).
+    fn toggle_view(&self, key: &str, on: bool) -> AnyElement {
+        let now = Instant::now();
+        let mut map = self.toggle_anim.borrow_mut();
+        let e = map.entry(key.to_string()).or_insert((on, now - Duration::from_secs(10), if on { 1.0 } else { 0.0 }));
+        if e.0 != on {
+            *e = (on, now, if on { 0.0 } else { 1.0 });
+        }
+        let m = tang_ui::menu::ToggleMotion { on, from_p: e.2, changed_at: Some(e.1), ..Default::default() };
+        let (el, moving) = tang_ui::menu::toggle_ex(self.themes.active(), SharedString::from(format!("tg-{key}")), m, self.anim_scale <= 0.0);
+        if moving {
+            self.icons_moving.set(true);
+        }
+        el
+    }
+
     /// Search-first "Frequent" row: one card, top 5 apps by frecency, icons only.
     fn frequent_ids(&self) -> Vec<AppId> {
         let ids: Vec<&AppId> = self.apps.iter().filter(|a| !self.config.search.is_hidden(&a.id)).map(|a| &a.id).collect();
@@ -6715,7 +6736,7 @@ impl LauncherView {
                     .active(|d| d.bg(c(popup::muted(t))))
                     .child(div().flex_none().size(px(popup::PERM_GLYPH)).child(popup::glyph_at(popup::perm_glyph(*perm, grant.is_on()), c(t.text()), popup::PERM_GLYPH)))
                     .child(text)
-                    .child(popup::switch(t, grant.is_on()))
+                    .child(self.toggle_view(&format!("perm-{}-{perm:?}", m.id.0), grant.is_on()))
                     .child(hit),
             );
         }

@@ -554,9 +554,248 @@ pub fn round_button_ex(t: &Theme, id: impl Into<gpui::ElementId>, glyph: Glyph, 
     (el, moving)
 }
 
+// ------------------------------------------------------- toggle motion (spec P)
+
+/// A toggle's state (spec P + review corrections), timed from instants the caller keeps.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ToggleMotion {
+    pub on: bool,
+    pub pressed: bool,
+    pub focused: bool,
+    pub disabled: bool,
+    /// Knob position when the current flip began (0 / 1, the drag position, or 0.7 from Pending).
+    pub from_p: f32,
+    pub changed_at: Option<Instant>,
+    /// Tapped, answer asynchronous (permission dialog …): Pending after 150 ms.
+    pub pending_since: Option<Instant>,
+    pub refused_at: Option<Instant>,
+    pub disabled_tap_at: Option<Instant>,
+    /// Finger travel in dp while dragging the knob.
+    pub drag_x: Option<f32>,
+}
+
+const TRAVEL: f32 = SWITCH_W - KNOB - 2.0 * ((SWITCH_H - KNOB) / 2.0);
+pub const PENDING_AFTER: Duration = Duration::from_millis(150);
+pub const PENDING_P: f32 = 0.7;
+const RUBBER: f32 = 2.0;
+
+/// Knob width (dp) during a flip: widest mid-travel, exactly 16 outside it.
+pub fn toggle_stretch(p: f32, from_p: f32, target: f32) -> f32 {
+    if (target - from_p).abs() < 1e-6 {
+        return KNOB;
+    }
+    let pt = ((p - from_p) / (target - from_p)).clamp(0.0, 1.0);
+    KNOB * (1.0 + 0.4 * (std::f32::consts::PI * pt).sin())
+}
+
+/// Accent ink width (dp from the track's left edge) and alpha at knob position p.
+pub fn toggle_ink(p: f32) -> (f32, f32) {
+    let inset = (SWITCH_H - KNOB) / 2.0;
+    let centre = inset + KNOB / 2.0 + p.clamp(0.0, 1.0) * TRAVEL;
+    // Knob's trailing edge, plus the inset as it arrives, so p = 1 fills the track.
+    ((centre + KNOB / 2.0 + inset * p.clamp(0.0, 1.0)).min(SWITCH_W), (p / 0.15).clamp(0.0, 1.0))
+}
+
+/// Drag: knob position from finger travel, rubber-banding ≤ 2 dp past the ends.
+pub fn toggle_drag_p(from_p: f32, dx: f32) -> f32 {
+    let raw = from_p * TRAVEL + dx;
+    let x = if raw < 0.0 {
+        -RUBBER * (-raw / RUBBER).tanh()
+    } else if raw > TRAVEL {
+        TRAVEL + RUBBER * ((raw - TRAVEL) / RUBBER).tanh()
+    } else {
+        raw
+    };
+    x / TRAVEL
+}
+
+/// Released drag → on?
+pub fn toggle_drag_release(p: f32) -> bool {
+    p >= 0.5
+}
+
+/// Toggle ripple envelope (on only): `exp(−t/0.09) · max(0, 1 − t/0.28)`.
+pub fn toggle_ripple_env(t: f32) -> f32 {
+    (-t / 0.09).exp() * (1.0 - t / 0.28).max(0.0)
+}
+
+/// The toggle with motion. Returns the element and whether it is moving.
+pub fn toggle_ex(t: &Theme, id: impl Into<gpui::ElementId>, m: ToggleMotion, reduce: bool) -> (AnyElement, bool) {
+    use gpui::{AnimationExt, SharedString, SpringAnimation, prelude::FluentBuilder};
+    let id: gpui::ElementId = id.into();
+    let now = Instant::now();
+    let mut moving = false;
+    let target = if m.on { 1.0 } else { 0.0 };
+    let (dur, ease) = sampled_easing(SpringConfig::new(400.0, 28.0, 1.0), 0.001);
+    let ease_from = |from: f32, to: f32, at: Instant, moving: &mut bool| -> f32 {
+        let k = now.saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
+        if k >= 1.0 {
+            to
+        } else {
+            *moving = true;
+            from + (to - from) * ease(k.max(0.0))
+        }
+    };
+    let mut breathe = 0.0;
+    let mut flip_from = m.from_p;
+    let (p, ripple_t) = if let Some(dx) = m.drag_x {
+        (toggle_drag_p(m.from_p, dx), None)
+    } else if reduce {
+        let pending = m.pending_since.is_some_and(|s| now.saturating_duration_since(s) >= PENDING_AFTER) && m.refused_at.is_none();
+        (if pending { PENDING_P } else { target }, None)
+    } else if let Some(r) = m.refused_at {
+        flip_from = PENDING_P;
+        (ease_from(PENDING_P, 0.0, r, &mut moving), None)
+    } else if let (Some(s), None) = (m.pending_since, m.changed_at) {
+        let el = now.saturating_duration_since(s);
+        if el >= PENDING_AFTER {
+            moving = true;
+            breathe = (std::f32::consts::TAU * el.as_secs_f32() / 1.2).sin();
+            (PENDING_P, None)
+        } else {
+            (m.from_p, None)
+        }
+    } else if let Some(at) = m.changed_at {
+        let p = ease_from(m.from_p, target, at, &mut moving);
+        // Ripple once the knob reaches the on end of an off → on flip.
+        let rip = if m.on && m.from_p < 1.0 {
+            let k_reach = dur.as_secs_f32() * 0.45; // ease crosses ~1 about here (LIFT ζ≈0.7)
+            let tt = now.saturating_duration_since(at).as_secs_f32() - k_reach;
+            (0.0..0.28).contains(&tt).then(|| {
+                moving = true;
+                tt
+            })
+        } else {
+            None
+        };
+        (p, rip)
+    } else {
+        (target, None)
+    };
+    // Shake: refused (after its flip back) or a disabled tap.
+    let shake_dur = Duration::from_millis(crate::pill::motion::SHAKE_DELAY_MS + crate::pill::motion::WIGGLE_MS);
+    let shake_at = m.disabled_tap_at.or(m.refused_at.map(|r| r + dur));
+    let shake = match shake_at.map(|a| now.checked_duration_since(a)) {
+        Some(Some(d)) if !reduce && d < shake_dur => {
+            moving = true;
+            crate::pill::head_shake(crate::pill::shake_progress(d.as_secs_f32() / shake_dur.as_secs_f32())) * 0.5
+        }
+        Some(None) if !reduce => {
+            moving = true;
+            0.0
+        }
+        _ => 0.0,
+    };
+    let inset = (SWITCH_H - KNOB) / 2.0;
+    let knob_w = if reduce || m.drag_x.is_some() { KNOB } else { toggle_stretch(p, flip_from, if m.refused_at.is_some() { 0.0 } else { target }) };
+    let centre = inset + KNOB / 2.0 + p * TRAVEL + breathe;
+    let (ink_w, ink_a) = toggle_ink(p);
+    let knob_fill = if p >= 0.5 { t.surface() } else { t.text_dim() };
+    let knob = div()
+        .absolute()
+        .top(px(inset))
+        .left(px(centre - knob_w / 2.0))
+        .w(px(knob_w))
+        .h(px(KNOB))
+        .rounded(px(KNOB))
+        .bg(c(knob_fill));
+    let knob = match ripple_t {
+        Some(tt) => {
+            let env = toggle_ripple_env(tt);
+            let phi = std::f32::consts::TAU * 3.0 * tt;
+            let col = c(knob_fill);
+            knob.bg(gpui::transparent_black()).child(
+                canvas(|_, _, _| {}, move |b, _, window, _| {
+                    let r = f32::from(b.size.height) / 2.0;
+                    let (cx, cy) = (b.origin.x + b.size.width / 2.0, b.origin.y + px(r));
+                    let mut pb = PathBuilder::fill();
+                    for k in 0..=48 {
+                        let th = std::f32::consts::TAU * k as f32 / 48.0;
+                        let rr = r * (1.0 + 0.08 * env * (5.0 * th + phi).sin());
+                        let pt = point(cx + px(rr * th.cos()), cy + px(rr * th.sin()));
+                        if k == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
+                    }
+                    pb.close();
+                    if let Ok(path) = pb.build() {
+                        window.paint_path(path, col);
+                    }
+                })
+                .absolute()
+                .inset_0(),
+            )
+        }
+        None => knob,
+    };
+    let track = div()
+        .absolute()
+        .size_full()
+        .rounded(px(SWITCH_H))
+        .bg(c(muted(t)))
+        .overflow_hidden()
+        .when(ink_a > 0.0, |d| d.child(div().absolute().top_0().left_0().h_full().w(px(ink_w)).rounded(px(SWITCH_H)).bg(ca(t.accent(), (ink_a * 255.0) as u8))))
+        .child(knob);
+    let body = div().absolute().w(px(SWITCH_W)).h(px(SWITCH_H)).child(track);
+    let body = if reduce {
+        let d = px(if m.pressed { 2.0 } else { 0.0 });
+        body.top(d).left(d).into_any_element()
+    } else {
+        body.with_spring(
+            (SharedString::from(format!("tg-press-{id:?}")), 0usize),
+            SpringAnimation::new(SpringConfig::new(600.0, 22.0, 1.0)).to(if m.pressed { 1.0f32 } else { 0.0 }),
+            |w, v: f32| {
+                let d = px(2.0 * v);
+                w.top(d).left(d)
+            },
+        )
+        .into_any_element()
+    };
+    let shadow = div().absolute().top(px(2.0)).left(px(2.0)).w(px(SWITCH_W)).h(px(SWITCH_H)).rounded(px(SWITCH_H)).bg(c(t.text()));
+    let mut el = div().relative().flex_none().w(px(SWITCH_W + 2.0)).h(px(SWITCH_H + 2.0)).left(px(shake)).child(shadow).child(body);
+    if m.focused {
+        el = el.child(div().absolute().top(px(-4.0)).left(px(-4.0)).w(px(SWITCH_W + 8.0)).h(px(SWITCH_H + 8.0)).rounded(px(SWITCH_H)).border(px(2.0)).border_color(c(t.accent())));
+    }
+    if m.disabled {
+        el = el.opacity(0.55);
+    }
+    (el.into_any_element(), moving)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toggle_maths() {
+        assert!((toggle_stretch(0.0, 0.0, 1.0) - KNOB).abs() < 1e-4);
+        assert!((toggle_stretch(1.0, 0.0, 1.0) - KNOB).abs() < 1e-4);
+        assert!((toggle_stretch(0.5, 0.0, 1.0) - KNOB * 1.4).abs() < 1e-4);
+        let mut last = 0.0;
+        for k in 0..=20 {
+            let (w, _) = toggle_ink(k as f32 / 20.0);
+            assert!(w >= last);
+            last = w;
+        }
+        assert_eq!(toggle_ink(0.0).1, 0.0);
+        assert_eq!(toggle_ink(1.0).0, SWITCH_W);
+        assert!((toggle_ripple_env(0.0) - 1.0).abs() < 1e-6 && toggle_ripple_env(0.28) == 0.0);
+        for dx in [-50.0, -5.0, 0.0, 30.0, 80.0] {
+            let p = toggle_drag_p(0.0, dx);
+            assert!(p * TRAVEL >= -RUBBER - 1e-4 && p * TRAVEL <= TRAVEL + RUBBER + 1e-4, "{dx} {p}");
+        }
+        assert!(!toggle_drag_release(0.49) && toggle_drag_release(0.51));
+    }
+
+    #[test]
+    fn toggle_pending_and_reduce() {
+        let t = launcher_theme::builtin("nord").unwrap();
+        let fresh = ToggleMotion { pending_since: Some(Instant::now()), ..Default::default() };
+        assert!(!toggle_ex(&t, "a", fresh, false).1, "no Pending before 150 ms");
+        let old = ToggleMotion { pending_since: Some(Instant::now() - Duration::from_millis(300)), ..Default::default() };
+        assert!(toggle_ex(&t, "b", old, false).1);
+        let flip = ToggleMotion { on: true, from_p: 0.0, changed_at: Some(Instant::now()), ..Default::default() };
+        assert!(toggle_ex(&t, "c", flip, false).1);
+        assert!(!toggle_ex(&t, "d", flip, true).1);
+    }
 
     #[test]
     fn ripple_envelope_and_bounds() {

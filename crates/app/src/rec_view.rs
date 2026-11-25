@@ -171,19 +171,6 @@ fn muted(t: &Theme) -> gpui::Rgba {
 
 /// 36×20 switch as in the Permissions tab: accent track + surface knob when
 /// on, muted track + text_dim knob when off.
-fn switch(t: &Theme, on: bool) -> gpui::Div {
-    div()
-        .w(px(36.0))
-        .h(px(20.0))
-        .flex_none()
-        .rounded(px(10.0))
-        .bg(if on { c(t.accent()) } else { muted(t) })
-        .p(px(2.0))
-        .flex()
-        .when(on, |d| d.justify_end())
-        .child(div().size(px(16.0)).rounded(px(8.0)).bg(c(if on { t.surface() } else { t.text_dim() })))
-}
-
 /// Invisible touch target over a smaller visual: extends the parent's box by
 /// `dx` / `dy` on each side (parent must be `relative`, not clipping), so a
 /// 32 dp control still takes a 48 dp press without moving the layout.
@@ -1473,7 +1460,7 @@ impl LauncherView {
                         .child(div().text_size(tang_ui::rem(H4)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
                         .child(div().text_size(tang_ui::rem(DETAILS)).text_color(c(t.text_dim())).child(desc)),
                 )
-                .child(switch(t, on))
+                .child(self.toggle_view(id, on))
         };
         let names_on = self.state.rec_names && a.contacts;
         let dir_on = self.state.rec_direction && a.call_log;
@@ -1696,7 +1683,7 @@ impl LauncherView {
                     .items_center()
                     .gap(px(12.0))
                     .child(div().flex_1().text_size(tang_ui::rem(P)).font_weight(gpui::FontWeight::SEMIBOLD).child("Remind me to review old recordings"))
-                    .child(switch(t, remind))
+                    .child(self.toggle_view("rec-remind", remind))
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.state.rec_remind = !v.state.rec_remind;
                         v.save_state(cx);
