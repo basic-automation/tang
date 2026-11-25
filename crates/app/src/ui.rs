@@ -950,16 +950,26 @@ impl LauncherView {
 
     /// App tiles (home, dock, drawer) as TalkBack nodes: label plus profile
     /// suffix, never the letter of a letter tile.
-    fn a11y_tiles(&self) -> Vec<launcher_core::a11y::Node> {
+    /// Tile nodes as (under, over): under sit beneath every marked control;
+    /// while a folder is open (no popup over it) its own tiles, painted
+    /// last, go over its cover and the home tiles behind it are dropped.
+    fn a11y_tiles(&self) -> (Vec<launcher_core::a11y::Node>, Vec<launcher_core::a11y::Node>) {
         use launcher_core::a11y::{self as ax, flag, Node, Role};
-        self.icon_anchor
-            .iter()
-            .filter_map(|(b, id)| {
-                let a = &self.apps[*self.by_id.get(id)?];
-                let rect = [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()];
-                Some(Node::new(format!("tile/{}", id.0), rect, Role::Image, ax::app(&a.label, a.work, a.private, a.paused), flag::CLICKABLE | flag::LONG_CLICKABLE))
-            })
-            .collect()
+        let node = |(b, id): &(gpui::Bounds<gpui::Pixels>, AppId)| {
+            let a = &self.apps[*self.by_id.get(id)?];
+            let rect = [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()];
+            Some(Node::new(format!("tile/{}", id.0), rect, Role::Image, ax::app(&a.label, a.work, a.private, a.paused), flag::CLICKABLE | flag::LONG_CLICKABLE))
+        };
+        let folder = self.folder_open.as_ref().and_then(|f| self.layout.folder(f));
+        match folder {
+            Some(f) if self.menu.is_none() && self.folder_menu.is_none() && self.folder_confirm_remove.is_none() => {
+                // Folder tiles are painted after the home ones: take the trailing run.
+                let n = self.icon_anchor.iter().rev().take_while(|(_, id)| f.apps.contains(id)).count();
+                let start = self.icon_anchor.len() - n;
+                (Vec::new(), self.icon_anchor[start..].iter().filter_map(node).collect())
+            }
+            _ => (self.icon_anchor.iter().filter_map(node).collect(), Vec::new()),
+        }
     }
 
     fn on_event(&mut self, e: BridgeEvent, cx: &mut Context<Self>) {
@@ -1873,6 +1883,7 @@ impl LauncherView {
                 .inset_0()
                 .occlude()
                 .bg(ca(t.bg(), 0x8c))
+                .children(self.a11y.mark(format!("{}folder", crate::a11y::COVER), AxRole::Button, ax::CLOSE_MENU, axf::DISMISSABLE))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.finish_folder_rename();
                     v.folder_open = None;
@@ -1932,13 +1943,12 @@ impl LauncherView {
         let w = 256.0;
         let x = (f32::from(at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
         let y = (f32::from(at.y) - 260.0).max(40.0);
-        use launcher_core::a11y::{self as ax, flag as axf, FolderAction as Fa, Role as AxRole};
-        let fname = f.name.clone();
-        let row = |id: &'static str, g: popup::Glyph, label: &'static str, danger: bool, a: Fa| {
+        use launcher_core::a11y::{self as ax, flag as axf, Role as AxRole};
+        let row = |id: &'static str, g: popup::Glyph, label: &'static str, danger: bool| {
             let r = popup::Row::new(g, label);
             popup::row(t, id, if danger { r.danger() } else { r })
                 .relative()
-                .children(self.a11y.mark(id, AxRole::Button, ax::folder_action(a, &fname), axf::CLICKABLE))
+                .children(self.a11y.mark(id, AxRole::Button, label, axf::CLICKABLE))
         };
         let (a, b, cc, d) = (fid.clone(), fid.clone(), fid.clone(), fid.clone());
         vec![
@@ -1954,13 +1964,13 @@ impl LauncherView {
                 .absolute().left(px(x)).top(px(y)).w(px(w)).py_1().occlude().flex().flex_col()
                 .children(self.a11y.mark("folder-menu-pane", AxRole::Pane, ax::folder_menu(&f.name), 0))
                 .child(div().px_4().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child(format!("FOLDER · {} · {} IN THE GANG", f.name.to_uppercase(), f.apps.len())))
-                .child(row("fm-open", popup::Glyph::Open, "Open", false, Fa::Open).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(row("fm-open", popup::Glyph::Open, ax::FM_OPEN, false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
                     v.folder_open = Some(a.clone());
                     cx.notify();
                 })))
-                .child(row("fm-rename", popup::Glyph::Keyboard, "Rename", false, Fa::Rename).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(row("fm-rename", popup::Glyph::Keyboard, ax::FM_RENAME, false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
                     let old = v.layout.folder(&b).map(|f| f.name.clone()).unwrap_or_default();
@@ -1969,7 +1979,7 @@ impl LauncherView {
                     v.show_keyboard();
                     cx.notify();
                 })))
-                .child(row("fm-ungroup", popup::Glyph::Widgets, "Break dat gang", false, Fa::Ungroup).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(row("fm-ungroup", popup::Glyph::Widgets, ax::FM_UNGROUP, false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
                     let ws = v.current_ws();
@@ -1981,7 +1991,7 @@ impl LauncherView {
                     }
                     cx.notify();
                 })))
-                .child(row("fm-remove", popup::Glyph::Uninstall, "Ditch that thang…", true, Fa::Remove).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(row("fm-remove", popup::Glyph::Uninstall, ax::FM_REMOVE, true).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
                     v.folder_confirm_remove = Some(d.clone());
@@ -6696,7 +6706,7 @@ impl LauncherView {
             (rise, op)
         };
         let (r0, o0) = pop(0);
-        card = card.child(div().relative().top(px(r0)).opacity(o0).child(popup::header(t, &app_label)));
+        card = card.child(div().relative().top(px(r0)).opacity(o0).child(popup::header(t, &app_label, fs)));
         card = card.children(self.a11y.mark("menu-pane", launcher_core::a11y::Role::Pane, launcher_core::a11y::menu_pane(&app_label), launcher_core::a11y::flag::DISMISSABLE));
         let (r1, o1) = pop(1);
         // Spec Q tab switch: pill slide + stretch, list slide, glyph moment.
@@ -7616,8 +7626,8 @@ impl Render for LauncherView {
         self.chip_bounds.borrow_mut().clear();
         self.icon_anchor = std::mem::take(&mut *self.icon_bounds.borrow_mut());
         // TalkBack nodes (K): tiles from their anchors, the rest as marked last frame.
-        let under = if self.a11y.on() { self.a11y_tiles() } else { Vec::new() };
-        if self.a11y.flush(under, window.scale_factor()) {
+        let (under, over) = if self.a11y.on() { self.a11y_tiles() } else { Default::default() };
+        if self.a11y.flush(under, over, window.scale_factor()) {
             window.request_animation_frame();
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
@@ -7760,7 +7770,7 @@ impl Render for LauncherView {
                     AnyHit::App(h) => { let a = &self.apps[h.index]; launcher_core::a11y::app(&a.label, a.work, a.private, a.paused) }
                     AnyHit::Setting(h) => settings_catalog().entries[h.index].title.clone(),
                     AnyHit::Action(h) => h.action.title().to_string(),
-                }).and_then(|text| self.a11y.mark_slop(format!("row/{}", self.hit_key(h)), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE, row_slop()));
+                }).and_then(|text| self.a11y.mark_box(format!("row/{}", self.hit_key(h)), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE, 0.0, ends));
                 let el = match h {
                     AnyHit::App(h) => self.row(h, row_w, ends, window, cx).into_any_element(),
                     AnyHit::Setting(h) => self.setting_row(h, row_w, ends, window, cx).into_any_element(),

@@ -51,6 +51,12 @@ impl A11y {
     /// parent's left edge (a narrow edge control, e.g. the A–Z rail, whose
     /// node is widened to 48 dp toward the content).
     pub fn mark_reach(&self, key: impl Into<String>, role: Role, text: impl Into<String>, flags: u16, lead: f32, slop: f32) -> Option<AnyElement> {
+        self.mark_box(key, role, text, flags, lead, (slop, slop))
+    }
+
+    /// Like [`A11y::mark_reach`] with separate (top, bottom) slop: a list
+    /// row whose touch area only extends at the list's ends.
+    pub fn mark_box(&self, key: impl Into<String>, role: Role, text: impl Into<String>, flags: u16, lead: f32, (top, bottom): (f32, f32)) -> Option<AnyElement> {
         if !self.on() {
             return None;
         }
@@ -64,8 +70,8 @@ impl A11y {
             .absolute()
             .left(gpui::px(-lead))
             .right_0()
-            .top(gpui::px(-slop))
-            .bottom(gpui::px(-slop))
+            .top(gpui::px(-top))
+            .bottom(gpui::px(-bottom))
             .into_any_element(),
         )
     }
@@ -75,7 +81,9 @@ impl A11y {
     /// this frame. Call once per frame before the tree is built. True when
     /// something was sent: draw one more frame so this frame's marks (which
     /// may differ again) are flushed too, until the list settles.
-    pub fn flush(&mut self, under: Vec<Node>, scale: f32) -> bool {
+    /// `over` nodes (tiles drawn inside a cover, e.g. an open folder's
+    /// apps) are appended after the painted ones so a cover keeps them.
+    pub fn flush(&mut self, under: Vec<Node>, over: Vec<Node>, scale: f32) -> bool {
         let painted = std::mem::take(&mut *self.painted.borrow_mut());
         if !self.on() {
             self.primed = false;
@@ -92,6 +100,7 @@ impl A11y {
         if let Some(i) = nodes.iter().rposition(|n| n.key == SCRIM || n.key.starts_with(COVER)) {
             nodes.drain(..i);
         }
+        nodes.extend(over);
         let s = encode(&nodes, scale);
         let fresh = !std::mem::replace(&mut self.primed, true);
         if self.sent.as_ref() != Some(&s) {

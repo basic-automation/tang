@@ -87,8 +87,18 @@ fn spring((k, d, m): (f32, f32, f32)) -> SpringConfig {
 
 // ---------------------------------------------------------------- layout
 
-fn chrome(tabs: bool) -> f32 {
-    2.0 * PAD + HEADER_H + if tabs { TABS } else { 0.0 } + 2.0 * BORDER
+/// Details (rem 10) header line size at font scale 1.
+pub const HEADER_TEXT: f32 = 10.0;
+
+/// Header band height at font scale `scale`: [`HEADER_H`], growing with its
+/// Details line (plus [`ROW_PAD`] each side) so large text keeps a gap above
+/// the tab pill.
+pub fn header_height(scale: f32) -> f32 {
+    HEADER_H.max(HEADER_TEXT * scale * LINE + 2.0 * ROW_PAD)
+}
+
+fn chrome(tabs: bool, scale: f32) -> f32 {
+    2.0 * PAD + header_height(scale) + if tabs { TABS } else { 0.0 } + 2.0 * BORDER
 }
 
 /// Line height of popup text, relative to its font size (rows set it
@@ -173,12 +183,12 @@ pub fn mono_wrap_lines(text: &str, width: f32, size: f32) -> usize {
 pub fn natural_height(action_rows: usize, perm_rows_h: f32, tabs: bool, scale: f32, card_w: f32) -> f32 {
     let actions = action_rows as f32 * action_row_height(scale) + 2.0 * action_slop(scale) + ACT_FOOTER + DIVIDER;
     let perms = if tabs { perm_rows_h.max(ROW_H) + perm_footer_height(scale, card_w) } else { 0.0 };
-    chrome(tabs) + actions.max(perms)
+    chrome(tabs, scale) + actions.max(perms)
 }
 
 /// Smallest card: chrome, one list row and the larger footer.
 pub fn min_height(tabs: bool, scale: f32, card_w: f32) -> f32 {
-    chrome(tabs) + action_row_height(scale) + 2.0 * action_slop(scale) + (ACT_FOOTER + DIVIDER).max(if tabs { perm_footer_height(scale, card_w) } else { 0.0 })
+    chrome(tabs, scale) + action_row_height(scale) + 2.0 * action_slop(scale) + (ACT_FOOTER + DIVIDER).max(if tabs { perm_footer_height(scale, card_w) } else { 0.0 })
 }
 
 /// Left edge of the notch whose tip points at `anchor_x`, kept
@@ -457,10 +467,10 @@ pub fn small_caps(s: &str) -> String {
 }
 
 /// Header band: the app name in caps, Details (rem 10) `text_dim`, ellipsized.
-pub fn header(t: &Theme, label: &str) -> Div {
+pub fn header(t: &Theme, label: &str, scale: f32) -> Div {
     div()
         .flex_none()
-        .h(px(HEADER_H))
+        .h(px(header_height(scale)))
         .px(px(INSET))
         .flex()
         .items_center()
@@ -1372,6 +1382,9 @@ mod tests {
         // 8 perms: the permissions tab sets the height for both.
         assert_eq!(natural_height(1, 8.0 * ROW_H, true, 1.0, MAX_W), 2.0 * PAD + HEADER_H + TABS + 8.0 * ROW_H + PERM_FOOTER + 2.0 * BORDER);
         assert_eq!(min_height(true, 1.0, MAX_W), 2.0 * PAD + HEADER_H + TABS + ROW_H + 2.0 * ROW_SLOP + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
+        // Header grows with the text so it never touches the tab pill.
+        assert_eq!(header_height(1.0), HEADER_H);
+        assert!(header_height(2.0) >= 2.0 * HEADER_TEXT * LINE + 2.0 * ROW_PAD);
         assert!(min_height(false, 1.0, MAX_W) < min_height(true, 1.0, MAX_W));
         assert!(natural_height(1, 0.0, false, 1.0, MAX_W) >= min_height(false, 1.0, MAX_W));
         // Edge rows keep a whole 48 dp hit: 4 dp slop at scale 1, none once rows reach 48.

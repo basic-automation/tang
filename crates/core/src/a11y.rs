@@ -85,7 +85,9 @@ pub fn encode(nodes: &[Node], scale: f32) -> String {
         if !(w > 0.0 && h > 0.0) || n.text.trim().is_empty() || !seen.insert(n.key.as_str()) {
             continue;
         }
-        let (l, t, r, b) = ((x * scale).floor() as i32, (y * scale).floor() as i32, ((x + w) * scale).ceil() as i32, ((y + h) * scale).ceil() as i32);
+        // Every edge rounds the same way, so neighbours that touch in dp
+        // share a pixel edge instead of overlapping by one (floor/ceil did).
+        let (l, t, r, b) = ((x * scale).round() as i32, (y * scale).round() as i32, ((x + w) * scale).round() as i32, ((y + h) * scale).round() as i32);
         let text: String = n.text.chars().map(|c| if c == '\t' || c == '\n' || c == '\r' { ' ' } else { c }).collect();
         // Reversed while deduplicating; prepend keeps paint order (topmost last).
         out.insert_str(0, &format!("{}\t{l}\t{t}\t{r}\t{b}\t{}\t{}\t{text}\n", id(&n.key), n.role as u8, n.flags));
@@ -231,6 +233,12 @@ pub fn folder_action(a: FolderAction, name: &str) -> String {
 }
 
 /// Edit workspaces / Edit pages controls.
+/// Folder long-press menu rows: node label == visible text.
+pub const FM_OPEN: &str = "Open";
+pub const FM_RENAME: &str = "Rename";
+pub const FM_UNGROUP: &str = "Break dat gang";
+pub const FM_REMOVE: &str = "Ditch that thang\u{2026}";
+
 pub const EDIT_DONE: &str = "Done";
 pub const NEW_WORKSPACE: &str = "New workspace";
 pub const ADD_PAGE: &str = "Add page";
@@ -325,6 +333,17 @@ mod tests {
         assert_eq!(feed_card("Rust 2.0", "blog.rust-lang.org"), "Rust 2.0, blog.rust-lang.org");
         assert_eq!(feed_card("Rust 2.0", ""), "Rust 2.0");
         assert_eq!(feed_more("Rust 2.0"), "More options for Rust 2.0");
+    }
+
+    #[test]
+    fn adjacent_hits_share_an_edge() {
+        // Two touching 48 dp hits at a fractional dp offset, density 2.625.
+        let a = Node::new("a", [10.3, 0.0, 48.0, 48.0], Role::Button, "A", 0);
+        let b = Node::new("b", [58.3, 0.0, 48.0, 48.0], Role::Button, "B", 0);
+        let s = encode(&[a, b], 2.625);
+        let f: Vec<Vec<&str>> = s.lines().map(|l| l.split('\t').collect()).collect();
+        assert_eq!(f[0][3], f[1][1]);
+        assert_eq!(f[0][3].parse::<i32>().unwrap() - f[0][1].parse::<i32>().unwrap(), 126);
     }
 
     #[test]
