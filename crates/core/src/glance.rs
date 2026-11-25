@@ -133,7 +133,7 @@ pub fn compose(f: &Facts) -> Glance {
     }
     if let Some(b) = f.battery {
         if b.charging {
-            let mut text = format!("Charging · {} %", b.percent);
+            let mut text = format!("Chargin' · {} %", b.percent);
             if let (Some(m), true) = (b.full_in_min, b.percent < 100) {
                 let full = Instant { secs: f.now.secs + m as i64 * 60 };
                 text.push_str(&format!(" · full by {}", hhmm(full)));
@@ -221,7 +221,7 @@ mod tests {
         let b = |p, c| Some(Battery { percent: p, charging: c, full_in_min: Some(155) });
         assert!(compose(&Facts { battery: b(64, false), ..base() }).details.is_empty());
         assert_eq!(compose(&Facts { battery: b(15, false), ..base() }).details[0].text, "15 %");
-        assert_eq!(compose(&Facts { battery: b(64, true), ..base() }).details[0].text, "Charging · 64 % · full by 15:10");
+        assert_eq!(compose(&Facts { battery: b(64, true), ..base() }).details[0].text, "Chargin' · 64 % · full by 15:10");
     }
 
     #[test]

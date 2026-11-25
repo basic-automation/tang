@@ -114,17 +114,17 @@ pub fn glyph_for(code: u16) -> WeatherGlyph {
 
 pub fn condition(code: u16) -> &'static str {
     match code {
-        0 => "Clear",
-        1 => "Mostly clear",
-        2 => "Partly cloudy",
-        3 => "Cloudy",
-        45 | 48 => "Fog",
-        51..=57 => "Drizzle",
-        61..=67 => "Rain",
-        71..=77 => "Snow",
-        80..=82 => "Showers",
-        85 | 86 => "Snow showers",
-        95..=99 => "Thunderstorm",
+        0 => "Got Clear Skies",
+        1 => "'Bout Pretty",
+        2 => "A few thangs up there",
+        3 => "Obscured",
+        45 | 48 => "Cain't See Shit",
+        51..=57 => "Drizzlin'",
+        61..=67 => "Pourin'",
+        71..=77 => "Duh Hell?!?",
+        80..=82 => "Showerin'",
+        85 | 86 => "Who dis is?",
+        95..=99 => "Got damn",
         _ => "—",
     }
 }
@@ -150,7 +150,7 @@ pub fn parse_forecast(json: &str) -> Option<Forecast> {
     let start = h.time.iter().position(|t| t.starts_with(hour)).unwrap_or(0);
     let hours = (start..h.time.len().min(start + 6))
         .filter_map(|i| {
-            let label = if i == start { "Now".to_string() } else { h.time[i].get(11..16)?.to_string() };
+            let label = if i == start { "Right now".to_string() } else { h.time[i].get(11..16)?.to_string() };
             Some(Hour { label, temp: *h.temperature_2m.get(i)?, glyph: glyph_for(*h.weather_code.get(i)?) })
         })
         .collect();
@@ -177,7 +177,7 @@ pub fn glance_weather(f: &Forecast, now_utc: i64) -> Weather {
 /// "Updated 12 min ago".
 pub fn updated(f: &Forecast, now_utc: i64) -> String {
     let m = (now_utc - f.fetched_at).max(0) / 60;
-    if m < 1 { "Updated just now".into() } else if m < 60 { format!("Updated {m} min ago") } else if m < 48 * 60 { format!("Updated {} h ago", m / 60) } else { format!("Updated {} d ago", m / 1440) }
+    if m < 1 { "Fresh as hell".into() } else if m < 60 { format!("Rang in {m} min ago") } else if m < 48 * 60 { format!("Rang in {} h ago", m / 60) } else { format!("Rang in {} d ago", m / 1440) }
 }
 
 /// Open-Meteo forecast URL: only coordinates and units leave the device.
@@ -207,13 +207,13 @@ mod tests {
         assert_eq!(deg(f.temp), "14°");
         assert_eq!((deg(f.high), deg(f.low)), ("15°".into(), "8°".into()));
         assert_eq!(f.hours.len(), 6);
-        assert_eq!(f.hours[0].label, "Now");
+        assert_eq!(f.hours[0].label, "Right now");
         assert_eq!(f.hours[1].label, "15:00");
         assert_eq!(f.hours[1].glyph, WeatherGlyph::Rain);
-        assert_eq!(condition(f.code), "Cloudy");
+        assert_eq!(condition(f.code), "Obscured");
         let w = glance_weather(&f, 1000 + 4 * 3600);
         assert_eq!((w.temp.as_str(), w.age_min), ("14°", 240));
-        assert_eq!(updated(&f, 1000 + 12 * 60), "Updated 12 min ago");
+        assert_eq!(updated(&f, 1000 + 12 * 60), "Rang in 12 min ago");
     }
 
     #[test]

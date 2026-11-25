@@ -24,7 +24,7 @@ pub enum ProfileAction {
 impl ProfileAction {
     pub fn title(self) -> &'static str {
         match self {
-            ProfileAction::LockPrivate => "Lock private space",
+            ProfileAction::LockPrivate => "Lock the stash",
             ProfileAction::UnlockPrivate => "Unlock private space",
             ProfileAction::EndSession => "End session",
         }

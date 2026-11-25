@@ -268,7 +268,7 @@ pub const TANG_GLANCE: &str = "tang:glance";
 pub const TANG_WIDGETS: [(&str, &str, u8, u8, u8, u8); 3] = [
     (TANG_WORDMARK, "Tang wordmark", 4, 1, 2, 3),
     (TANG_WORKSPACES, "Workspaces", 4, 1, 2, 1),
-    (TANG_GLANCE, "At a Glance", 4, 1, 2, 2),
+    (TANG_GLANCE, "The Lowdown", 4, 1, 2, 2),
 ];
 
 impl HostedWidget {
@@ -289,7 +289,7 @@ fn home_page_id() -> String {
     "home".into()
 }
 
-/// Default folder name: the category every app shares, else "Folder".
+/// Default folder name: the category every app shares, else "The Gang".
 pub fn default_folder_name(categories: &[Option<String>]) -> String {
     let first = categories.first().cloned().flatten();
     match first {
@@ -297,7 +297,7 @@ pub fn default_folder_name(categories: &[Option<String>]) -> String {
             let mut ch = c.chars();
             ch.next().map(|f| f.to_uppercase().collect::<String>() + ch.as_str()).unwrap_or_default()
         }
-        _ => "Folder".into(),
+        _ => "The Gang".into(),
     }
 }
 
@@ -1529,8 +1529,8 @@ mod tests {
     #[test]
     fn folder_names() {
         assert_eq!(default_folder_name(&[Some("social".into()), Some("social".into())]), "Social");
-        assert_eq!(default_folder_name(&[Some("social".into()), None]), "Folder");
-        assert_eq!(default_folder_name(&[]), "Folder");
+        assert_eq!(default_folder_name(&[Some("social".into()), None]), "The Gang");
+        assert_eq!(default_folder_name(&[]), "The Gang");
     }
 
     #[test]

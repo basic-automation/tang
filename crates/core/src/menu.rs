@@ -109,7 +109,7 @@ impl Placement {
 pub enum HideError {
     #[error("config.toml does not parse: {0}")]
     Parse(String),
-    #[error("could not place the entry safely; add it to search.hidden by hand")]
+    #[error("couldn't slot that thang in safe; add it to search.hidden by hand")]
     Unsafe,
 }
 
