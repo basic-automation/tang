@@ -46,11 +46,14 @@ const THUMB_W: f32 = 76.0;
 const THUMB_H: f32 = 72.0;
 const GAP: f32 = 14.0;
 const BTN: f32 = 32.0;
-/// Design gap between the header rings.
-const RING_GAP: f32 = 4.0;
 /// Line height used to size text bands (a touch over the 1.25 ramp, so a
 /// clamped title never clips at the card bottom).
 const TEXT_LINE: f32 = 1.3;
+/// Title lines the hero and compact cards clamp to (with an ellipsis).
+const HERO_LINES: usize = 2;
+const COMPACT_LINES: usize = 3;
+/// The card meta row: the 28 dp ⋮ ring or a Details line, whichever is taller.
+fn meta_row(s: f32) -> f32 { 28f32.max(10.0 * s * TEXT_LINE) }
 const PULL_TRIGGER: f32 = 72.0;
 /// Items drawn from the store per visit (exit target: < 150 ms with 500).
 const LOAD_LIMIT: usize = 2000;
@@ -803,12 +806,12 @@ impl LauncherView {
         };
         let ax_btn = |key: &str, text: &str| self.a11y.mark(key.to_string(), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE);
         let (ax_sort, ax_refresh, ax_add) = (ax_btn("feed-sort", launcher_core::a11y::FEED_SORT), ax_btn("feed-refresh", launcher_core::a11y::FEED_REFRESH), ax_btn("feed-add", launcher_core::a11y::FEED_ADD));
+        let slop = (popup::ROW_HIT - BTN) / 2.0;
         let btn = |id: &'static str, g: RecGlyph| {
-            // 48 dp hit (and a11y node) around the 32 dp ring, pulled back by
-            // negative margins: to the ring's height, and sideways to a 36 dp
-            // stride so the rings keep their 4 dp design gap.
-            let slop = (popup::ROW_HIT - BTN) / 2.0;
-            div().id(id).relative().size(px(popup::ROW_HIT)).my(px(-slop)).mx(px(-(slop - RING_GAP / 2.0))).flex().items_center().justify_center().group(id)
+            // 48 dp hit (and a11y node) around the 32 dp ring, pulled back
+            // vertically to the ring's height; side by side at a 48 dp stride so
+            // neighbouring hits never overlap (rings sit 16 dp apart).
+            div().id(id).relative().size(px(popup::ROW_HIT)).my(px(-slop)).flex().items_center().justify_center().group(id)
                 .child(div().id("ring").size(px(BTN)).rounded(px(BTN)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
                     .group_active(id, |d| d.bg(c(popup::muted(t)))).child(rec_glyph(g, c(t.text()), 20.0)))
         };
@@ -850,7 +853,7 @@ impl LauncherView {
             .child(
                 div().px(px(SIDE)).flex().items_center()
                     .child(div().flex_1().ty(Type::H1).text_color(c(t.text())).child("Feed"))
-                    .child(div().flex().mr(px(-RING_GAP / 2.0))
+                    .child(div().flex().mr(px(-slop))
                         .child(btn("feed-sort", RecGlyph::Sort).children(ax_sort).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Sort; cx.notify(); })))
                         .child(btn("feed-refresh", RecGlyph::Refresh).children(ax_refresh).on_click(cx.listener(|v, _, _w, cx| { v.feed_refresh(false, cx); })))
                         .child(btn("feed-add", RecGlyph::Plus).children(ax_add).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })))),
@@ -865,7 +868,7 @@ impl LauncherView {
     fn feed_list(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
         let subs = self.feed_subs();
         let mut col = div().id("feed-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.scroll)
-            .px(px(SIDE)).pt(px(8.0)).pb(px(bottom + 16.0)).flex().flex_col().gap(px(GAP))
+            .mb(px(bottom)).px(px(SIDE)).pt(px(8.0)).pb(px(16.0)).flex().flex_col().gap(px(GAP))
             .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
                 // Redraw the launcher only when something visible changes: the scroll itself
                 // repaints without it (a notify per event cost ~10 fps on the 10a).
@@ -1008,7 +1011,7 @@ impl LauncherView {
         let name = Self::feed_source(r, subs);
         div().flex().items_center().gap(px(6.0)).min_w_0()
             .child(div().size(px(8.0)).rounded(px(4.0)).flex_none().when(!r.entry.read, |d| d.bg(c(t.accent()))))
-            .child(dm(Type::Details, c(t.text_dim()), format!("{name} · {}", age_label(now_s(), r.entry.when()))).overflow_hidden().whitespace_nowrap().text_ellipsis())
+            .child(dm(Type::Details, c(t.text_dim()), format!("{name} · {}", age_label(now_s(), r.entry.when()))).line_height(gpui::relative(TEXT_LINE)).overflow_hidden().whitespace_nowrap().text_ellipsis())
     }
 
     fn feed_more_btn(&self, t: &Theme, i: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1085,7 +1088,7 @@ impl LauncherView {
         card = card
             .child(div().p(px(14.0)).flex().flex_col().gap(px(8.0))
                 .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).child(self.feed_more_btn(t, i, cx)))
-                .child(rt(Type::H3, c(title_col), r.entry.item.title.clone()).line_clamp(3)))
+                .child(rt(Type::H3, c(title_col), r.entry.item.title.clone()).line_height(gpui::relative(TEXT_LINE)).line_clamp(HERO_LINES).text_ellipsis()))
             .child(self.feed_long_press(i, cx))
             .on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_item(i, cx); cx.notify(); }));
         card.into_any_element()
@@ -1100,7 +1103,7 @@ impl LauncherView {
             .shadow(hard_shadow(t.accent(), 3.0, 3.0)).flex().gap(px(10.0)).pl(px(14.0)).pr(px(14.0)).pt(px(12.0))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(6.0))
                 .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).when(image.is_none(), |d| d.child(self.feed_more_btn(t, i, cx))))
-                .child(rt(Type::H4, c(title_col), r.entry.item.title.clone()).line_clamp(3)))
+                .child(rt(Type::H4, c(title_col), r.entry.item.title.clone()).line_height(gpui::relative(TEXT_LINE)).line_clamp(COMPACT_LINES).text_ellipsis()))
             .children(image.map(|im| div().flex().flex_col().items_end().gap(px(2.0))
                 .child(self.feed_more_btn(t, i, cx))
                 .child(div().w(px(THUMB_W)).h(px(THUMB_H)).flex_none().rounded(px(10.0)).overflow_hidden().child(img(im).w(px(THUMB_W)).h(px(THUMB_H)).object_fit(gpui::ObjectFit::Cover)))))
@@ -1121,7 +1124,7 @@ impl LauncherView {
             for (ii, e) in g.items.iter().enumerate() {
                 let link = e.item.link.clone();
                 let col = if e.read { t.text_dim() } else { t.text() };
-                card = card.child(div().id(("feed-dg", gi * 10 + ii)).active(|d| d.bg(c(popup::muted(t)))).child(rt(Type::H4, c(col), e.item.title.clone()).line_clamp(2))
+                card = card.child(div().id(("feed-dg", gi * 10 + ii)).active(|d| d.bg(c(popup::muted(t)))).child(rt(Type::H4, c(col), e.item.title.clone()).line_height(gpui::relative(TEXT_LINE)).line_clamp(2).text_ellipsis())
                     .on_click(cx.listener(move |_v, _, _w, _cx| { if let Some(l) = &link { br::open_url(l, true); } })));
             }
         }
@@ -1775,9 +1778,9 @@ impl LauncherView {
 fn hero_h(has_image: bool) -> f32 { hero_h_at(has_image, tang_ui::font_scale()) }
 
 /// Hero card height at font scale `s`: the image band stays fixed, the text
-/// band (meta line + three H3 title lines) grows with rem.
+/// band (meta row + HERO_LINES H3 title lines) grows with rem.
 fn hero_h_at(has_image: bool, s: f32) -> f32 {
-    let text = |s: f32| (BTN.max(10.0 * s * TEXT_LINE)) + 3.0 * 18.0 * s * TEXT_LINE;
+    let text = |s: f32| meta_row(s) + HERO_LINES as f32 * 18.0 * s * TEXT_LINE;
     let h = HERO_H + (text(s) - text(1.0)).max(0.0);
     if has_image { h } else { h - HERO_IMG_H - 2.0 }
 }
@@ -1787,7 +1790,7 @@ fn hero_h_at(has_image: bool, s: f32) -> f32 {
 fn compact_h() -> f32 { compact_h_at(tang_ui::font_scale()) }
 
 fn compact_h_at(s: f32) -> f32 {
-    let text = |s: f32| 10.0 * s * TEXT_LINE + 3.0 * 16.0 * s * TEXT_LINE;
+    let text = |s: f32| meta_row(s) + COMPACT_LINES as f32 * 16.0 * s * TEXT_LINE;
     COMPACT_H + (text(s) - text(1.0)).max(0.0)
 }
 
@@ -1888,5 +1891,17 @@ mod rem_tests {
         assert!(compact_h_at(2.0) >= 12.0 + 10.0 * 2.0 * 1.25 + 6.0 + 3.0 * 32.0 * 1.25);
         assert!(hero_h_at(false, 2.0) > hero_h_at(false, 1.0));
         assert!(header_h(2.0) > HEADER_H);
+    }
+
+    #[test]
+    fn clamped_titles_fit_inside_cards() {
+        for s in [1.0, 1.3, 2.0] {
+            // Hero: image band + 14 dp padding top/bottom + meta row + 8 dp gap + title lines.
+            let hero_need = HERO_IMG_H + 2.0 + 28.0 + meta_row(s) + 8.0 + HERO_LINES as f32 * 18.0 * s * TEXT_LINE;
+            assert!(hero_h_at(true, s) >= hero_need, "hero at {s}: {} < {hero_need}", hero_h_at(true, s));
+            // Compact: 12 dp top + meta row + 6 dp gap + title lines + 12 dp bottom.
+            let compact_need = 12.0 + meta_row(s) + 6.0 + COMPACT_LINES as f32 * 16.0 * s * TEXT_LINE + 12.0;
+            assert!(compact_h_at(s) >= compact_need, "compact at {s}: {} < {compact_need}", compact_h_at(s));
+        }
     }
 }
