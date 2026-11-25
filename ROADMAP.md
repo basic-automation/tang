@@ -165,7 +165,7 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 
 **Exit:**
 - [x] −1 page opens in < 150 ms [proposed] from cached store with 500 items (2026-11-24, 10a: 118–132 ms with 631–662 items)
-- [ ] Scrolling holds 60 fps on the 10a [proposed] — paint-counted median ~54 fps at 60 Hz (49–60 per gesture). Ruled out: card count (12 vs 24 built), per-frame SQLite / subscription clones, per-event notify. Next: Perfetto trace of a feed scroll
+- [ ] Scrolling holds 60 fps on the 10a [proposed] — 2026-11-24 trace: SurfaceFlinger composited ~57 fps, all on time (632/670 intervals at one vsync, 36 one late); paint-counted 52–61 fps per swipe, median ~57. Tang's own per-frame CPU is small: root render p50 1.0 ms, render→list paint p50 5–6 ms / p90 ≤ 7.4 ms (budget 16.7 ms). So the remaining drops are in gpui-mobile's frame pacing / present, not feed code — an engine issue for the user to decide on (accept ~57 for Phase 7, or open engine work). Perfetto app sections don't reach the trace on GrapheneOS; timings come from feed-log `frames` events.
 - [x] OPML import of a 100-feed file completes and all valid feeds fetch without crash (2026-11-24 on the 10a: 420-feed file, 349 added, 71 HTTP-only refused, full refresh, no crash-loop fallback)
 - Week-long feed gates (reading, battery, network) moved to Phase 8 → Daily-driver soak (user decision 2026-11-24)
 
