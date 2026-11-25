@@ -44,8 +44,10 @@ const SEARCH_MT: f32 = 8.0;
 const PANEL_PY: f32 = 4.0;
 const ICON: f32 = 32.0;
 /// A result row's name: kept whole while it fits, else it is the one that ellipsizes.
-fn name_el(fits: bool, color: gpui::Rgba) -> gpui::Div {
-    div().whitespace_nowrap().text_color(color).map(|d| if fits { d.flex_none() } else { d.min_w_0().overflow_hidden().text_ellipsis() })
+/// It is always able to ellipsize (min_w_0 + text_ellipsis) so a measuring
+/// miss can never hard-clip it; companions are `flex_none`, so only the name gives.
+fn name_el(_fits: bool, color: gpui::Rgba) -> gpui::Div {
+    div().whitespace_nowrap().text_color(color).flex_shrink(1.0).min_w_0().overflow_hidden().text_ellipsis()
 }
 
 /// Advance width of `text` as ramp style `ty` draws it (shaped, not counted).
@@ -5812,10 +5814,10 @@ impl LauncherView {
             .flex_none()
             .h(px(row_h()))
             .child(long_press)
-            .px_3()
+            .pl(px(tang_ui::results::metrics::INSET)).pr(px(tang_ui::results::metrics::INSET))
             .flex()
             .items_center()
-            .gap_3()
+            .gap(px(tang_ui::results::metrics::GAP))
             .ty(Type::H4)
             .child(icon)
             .child(name_el(fit.name_whole, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
@@ -5936,10 +5938,10 @@ impl LauncherView {
             .id(SharedString::from(key.clone()))
             .relative()
             .h(px(row_h()))
-            .px_3()
+            .pl(px(tang_ui::results::metrics::INSET)).pr(px(tang_ui::results::metrics::INSET))
             .flex()
             .items_center()
-            .gap_3()
+            .gap(px(tang_ui::results::metrics::GAP))
             .ty(Type::H4)
             .child(tile)
             .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().ty(Type::P).text_color(c(t.text_dim())).child(s)))
@@ -5997,10 +5999,10 @@ impl LauncherView {
             .relative()
             .flex_none()
             .h(px(row_h()))
-            .px_3()
+            .pl(px(tang_ui::results::metrics::INSET)).pr(px(tang_ui::results::metrics::INSET))
             .flex()
             .items_center()
-            .gap_3()
+            .gap(px(tang_ui::results::metrics::GAP))
             .ty(Type::H4)
             .child(tile)
             .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().ty(Type::P).text_color(c(t.text_dim())).child(s)))
@@ -6079,9 +6081,9 @@ impl LauncherView {
             // Long-press shows the newest notification, as on Pixel.
             list = list.child(
                 div().mx(px(popup::PAD)).px(px(8.0)).py_1().flex().flex_col().flex_none()
-                    .child(div().ty(Type::P).text_color(c(t.text())).overflow_hidden().whitespace_nowrap()
+                    .child(div().ty(Type::P).text_color(c(t.text())).min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis()
                         .child(if n.count > 1 { format!("{} · {}", n.title, n.count) } else { n.title.clone() }))
-                    .when(!n.text.is_empty(), |d| d.child(div().ty(Type::Details).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().child(n.text.clone()))),
+                    .when(!n.text.is_empty(), |d| d.child(div().ty(Type::Details).text_color(c(t.text_dim())).min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(n.text.clone()))),
             );
         }
         for (n, item) in rows.iter().enumerate() {
@@ -6511,10 +6513,9 @@ impl LauncherView {
                     .items_center()
                     .ty(Type::Details)
                     .text_color(c(t.text_dim()))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(popup::FOOTER_TEXT),
+                    // The hint ellipsizes (never a hard clip): the text sits in
+                    // a shrinkable block so text_ellipsis has a bounded width.
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(popup::FOOTER_TEXT)),
             )
     }
 }
