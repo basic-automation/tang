@@ -54,12 +54,12 @@ fn card_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
         |_, _, _| {},
         move |_, _, window, _| {
             let entity = entity.clone();
-            window.on_mouse_event(move |e: &LongPressEvent, phase, _w, cx| {
+            window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
                 if !phase.bubble() {
                     return;
                 }
                 let Some(entity) = entity.upgrade() else { return };
-                entity.update(cx, |v, cx| {
+                let claimed = entity.update(cx, |v, cx| {
                     let hit = v.edit.cards.borrow().iter().find(|(b, _)| b.contains(&e.position)).map(|(_, i)| *i);
                     match e.phase {
                         TouchPhase::Started => {
@@ -68,6 +68,7 @@ fn card_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                                 v.edit.drag = Some(CardDrag { from: i, over: i, pos: e.position, start: e.position });
                             }
                         }
+                        _ if v.edit.drag.is_none() => {}
                         TouchPhase::Moved => {
                             if let Some(d) = v.edit.drag.as_mut() {
                                 d.pos = e.position;
@@ -87,7 +88,14 @@ fn card_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                         _ => v.edit.drag = None,
                     }
                     cx.notify();
+                    e.phase == TouchPhase::Started && v.edit.drag.is_some()
                 });
+                // Claim the long press: otherwise the recognizer drops it and
+                // its moves / end never arrive (the card stayed lifted).
+                if claimed {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
             });
         },
     )
