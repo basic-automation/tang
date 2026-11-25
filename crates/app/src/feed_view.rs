@@ -8,6 +8,8 @@
 //! behind one `Mutex<Engine>`.
 
 use std::collections::{BTreeSet, HashMap};
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -147,6 +149,9 @@ pub(super) struct Feed {
     open_t0: Option<Instant>,
     refresh_after_reload: bool,
     subs_cache: std::cell::RefCell<Option<(u64, Arc<Vec<Subscription>>)>>,
+    /// Paints of the list during a scroll gesture: (first, last, count). Counted in a paint hook,
+    /// not in render — render no longer runs every frame while scrolling.
+    paints: Rc<Cell<(Option<Instant>, Option<Instant>, u32)>>,
     scroll_t0: Option<(Option<Instant>, Instant, u32)>,
     browse_logged: bool,
 }
@@ -158,7 +163,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, subs_cache: Default::default(), scroll_t0: None, browse_logged: false,
+            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false,
         }
     }
 }
@@ -736,11 +741,11 @@ impl LauncherView {
 
     /// The feed as pager page content. `top` / `bottom` are the insets to keep clear.
     pub(super) fn feed_page(&mut self, top: f32, bottom: f32, window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
+        let _trace = actions::trace("tang feed_page");
         if !self.feed.hosted {
             self.feed_page_enter(cx);
         }
         self.feed.kb = self.bottom_inset(window.scale_factor());
-        if let Some((first, last, n)) = self.feed.scroll_t0.as_mut() { let now = Instant::now(); first.get_or_insert(now); *last = now; *n += 1 }
         let browsing = matches!(self.feed.screen, Screen::Browse | Screen::ListDetail(_) | Screen::AddGit);
         if browsing != self.feed.browse_logged {
             self.feed.browse_logged = browsing;
@@ -830,11 +835,11 @@ impl LauncherView {
                 // repaints without it (a notify per event cost ~10 fps on the 10a).
                 let before = (v.feed_window(v.feed.ranked.len()), v.feed.pull > 8.0, v.feed.seen_past);
                 match e.touch_phase {
-                    TouchPhase::Started => v.feed.scroll_t0 = Some((None, Instant::now(), 0)),
-                    // fps over the frames actually drawn during the gesture: (frames − 1) / (last − first).
-                    TouchPhase::Ended | TouchPhase::Cancelled => if let Some((Some(first), last, n)) = v.feed.scroll_t0.take() {
+                    TouchPhase::Started => { v.feed.scroll_t0 = Some((None, Instant::now(), 0)); v.feed.paints.set((None, None, 0)); let _ = flog::frame_summary(); }
+                    // fps over the frames actually painted during the gesture: (frames − 1) / (last − first).
+                    TouchPhase::Ended | TouchPhase::Cancelled => if let (Some(_), (Some(first), Some(last), n)) = (v.feed.scroll_t0.take(), v.feed.paints.get()) {
                         let ms = (last - first).as_secs_f64() * 1000.0;
-                        if n >= 5 && ms > 0.0 { flog::event(&["frames", &n.to_string(), &format!("{ms:.0}"), &format!("{:.0}", (n - 1) as f64 * 1000.0 / ms)]); }
+                        if n >= 5 && ms > 0.0 { flog::event(&["frames", &n.to_string(), &format!("{ms:.0}"), &format!("{:.0}", (n - 1) as f64 * 1000.0 / ms), &flog::frame_summary().unwrap_or_default()]); }
                     },
                     _ => {}
                 }
@@ -850,6 +855,15 @@ impl LauncherView {
                     cx.notify();
                 }
             }));
+        let paints = self.feed.paints.clone();
+        let counting = self.feed.scroll_t0.is_some();
+        col = col.child(canvas(|_, _, _| {}, move |_, _, _, _| {
+            let (f, _, n) = paints.get();
+            let now = Instant::now();
+            paints.set((f.or(Some(now)), Some(now), n + 1));
+            flog::painted();
+        }).absolute().size_0());
+        let _ = counting;
         if self.feed.pull > 8.0 || self.feed.refreshing {
             col = col.child(div().flex().justify_center().child(dm(10.0, c(t.text_dim()), if self.feed.refreshing { "Refreshing…" } else if self.feed.pull > PULL_TRIGGER { "Release to refresh" } else { "Pull to refresh" })));
         }
