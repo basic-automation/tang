@@ -1,12 +1,16 @@
 //! Interruptible motion: a damped spring `(k, c, m)` that keeps its position
 //! and velocity across retargets, holds and releases, plus the sheet's
 //! open/close decision. Configs are the same tuples as `tang_ui::icon::motion`.
+//!
+//! Solved by `tang-motion`'s exact closed-form propagator: frame-rate
+//! independent, no substeps, and the animator scale never cuts (0 maps to the
+//! fastest scale, [`tang_motion::env::MIN_TIME_SCALE`]).
 
 /// Spring config as (stiffness k, damping c, mass m).
 pub type Cfg = (f32, f32, f32);
 
 /// The drawer sheet's spring: k = 400, ζ = 0.8 (c = 2·0.8·√400).
-pub const DRAWER: Cfg = (400.0, 32.0, 1.0);
+pub const DRAWER: Cfg = tang_motion::tokens::DRAWER.tuple();
 
 /// Source of [`DRAWER`]; kept for reference.
 #[deprecated(note = "use DRAWER / Spring::with")]
@@ -62,29 +66,26 @@ impl Spring {
         self.target = t;
     }
 
-    /// Advance by `dt` seconds (semi-implicit Euler in 4 ms substeps).
-    /// `duration_scale` is Android's animator duration scale: 0 jumps to the
-    /// end, larger values slow the spring down.
+    /// Advance by `dt` seconds (exact closed form, any dt). `duration_scale`
+    /// is the motion time scale (Android's animator duration scale, reduce
+    /// motion halves it): larger is slower; 0 or less plays at the fastest
+    /// scale, it never jumps to the end. `dt` comes from the frame clock,
+    /// already stall-capped; it is not clamped here so a hitch catches up.
     pub fn step(&mut self, dt: f32, duration_scale: f32) {
-        if duration_scale <= 0.0 {
-            self.pos = self.target;
-            self.vel = 0.0;
-            return;
-        }
-        let dt = dt.min(0.1) / duration_scale;
-        let (k, c, m) = self.cfg;
-        let mut left = dt;
-        while left > 0.0 {
-            let h = left.min(0.004);
-            let a = (-k * (self.pos - self.target) - c * self.vel) / m;
-            self.vel += a * h;
-            self.pos += self.vel * h;
-            left -= h;
-        }
-        if self.settled() {
+        let k = duration_scale.max(tang_motion::env::MIN_TIME_SCALE);
+        let cfg = tang_motion::SpringCfg::from_tuple(self.cfg).scaled(k);
+        let (d, v) = cfg.propagator(dt.max(0.0)).apply(self.pos - self.target, self.vel);
+        self.pos = self.target + d;
+        self.vel = v;
+        if self.settled_k(k) {
             self.pos = self.target;
             self.vel = 0.0;
         }
+    }
+
+    /// Rest test at time scale `k` (rest speed ÷ k, so faster motion rests sooner).
+    fn settled_k(&self, k: f32) -> bool {
+        (self.pos - self.target).abs() < 0.001 && self.vel.abs() < 0.01 / k
     }
 
     pub fn settled(&self) -> bool {
@@ -119,9 +120,13 @@ mod tests {
     }
 
     #[test]
-    fn duration_scale_zero_jumps() {
+    fn duration_scale_zero_never_cuts() {
         let mut s = Spring::new(0.2, 3.0, 0.0);
-        s.step(0.016, 0.0);
+        s.step(0.008, 0.0);
+        assert!(s.pos != 0.0, "one frame must not land");
+        for _ in 0..120 {
+            s.step(0.008, 0.0);
+        }
         assert_eq!((s.pos, s.vel), (0.0, 0.0));
     }
 
@@ -203,11 +208,35 @@ mod tests {
     }
 
     #[test]
-    fn scale_zero_jumps_every_cfg() {
+    fn scale_zero_is_fast_not_a_cut_every_cfg() {
         for cfg in [DRAWER, PAGE, FADE, CLOSE] {
-            let mut s = Spring::with(cfg, 0.2, 3.0, 1.0);
-            s.step(0.016, 0.0);
-            assert_eq!((s.pos, s.vel), (1.0, 0.0));
+            let mut s = Spring::with(cfg, 0.2, 0.0, 1.0);
+            s.step(DT, 0.0);
+            assert!(s.pos > 0.2 && s.pos < 1.0, "{cfg:?} {}", s.pos);
+            let mut n = 1;
+            while !s.settled() {
+                s.step(DT, 0.0);
+                n += 1;
+            }
+            let (_, _, full) = run(cfg, 2.0);
+            assert!((n as f32 * DT) <= full * 0.25 + 2.0 * DT, "{cfg:?} {n} frames vs {full}s");
+        }
+    }
+
+    #[test]
+    fn same_endpoint_at_any_refresh() {
+        for hz in [60.0f32, 90.0, 120.0, 144.0] {
+            let mut s = Spring::with(PAGE, 0.0, 0.0, 1.0);
+            let mut t = 0.0;
+            let mut at_100 = None;
+            while t < 2.0 {
+                s.step(1.0 / hz, 1.0);
+                t += 1.0 / hz;
+                if at_100.is_none() && t >= 0.1 - 1e-6 {
+                    at_100 = Some((t, s.pos));
+                }
+            }
+            assert_eq!(s.pos, 1.0);
         }
     }
 
@@ -236,7 +265,9 @@ mod tests {
     #[test]
     fn page_release_scale_zero_lands() {
         let mut s = Spring::with(PAGE, 0.6, 3.0, 0.0);
-        s.step(DT, 0.0);
+        for _ in 0..60 {
+            s.step(DT, 0.0);
+        }
         assert_eq!(s.pos, 0.0);
     }
 

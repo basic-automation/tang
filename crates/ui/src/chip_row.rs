@@ -352,7 +352,18 @@ pub fn chip_row(
 ) -> AnyElement {
     let now = Instant::now();
     let (h, pad) = metrics();
-    let chip_w: Vec<f32> = widths.iter().map(|w| w + 2.0 * pad).collect();
+    // Chip widths on the stack (no per-frame heap allocation for ≤ 16 chips).
+    let mut buf = [0.0f32; 16];
+    let heap: Vec<f32>;
+    let chip_w: &[f32] = if widths.len() <= buf.len() {
+        for (b, w) in buf.iter_mut().zip(widths) {
+            *b = w + 2.0 * pad;
+        }
+        &buf[..widths.len()]
+    } else {
+        heap = widths.iter().map(|w| w + 2.0 * pad).collect();
+        &heap
+    };
     if m.appeared_at.is_none() {
         m.appeared_at = Some(now);
         m.selected = selected;
@@ -369,9 +380,9 @@ pub fn chip_row(
     }
     m.pressed = live.press.map(|p| p.0);
     if selected != m.selected {
-        m.select(selected, &chip_w, side, now, k);
+        m.select(selected, chip_w, side, now, k);
         // Scroll the tapped chip fully into view (16 dp margin).
-        let b = layout(&chip_w, side, GAP, None, None);
+        let b = layout(chip_w, side, GAP, None, None);
         let view: f32 = scroll.bounds().size.width.into();
         let cur = -f32::from(scroll.offset().x);
         if let Some(&bx) = b.get(selected) {
@@ -384,7 +395,7 @@ pub fn chip_row(
             }
         }
     }
-    let f = m.frame(&chip_w, side, now, k);
+    let f = m.frame(chip_w, side, now, k);
     let mut moving = f.moving;
     if let Some((a, b, at)) = m.scroll {
         let (x, mv) = scroll_at(a, b, at, now, k);

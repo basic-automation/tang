@@ -6,10 +6,11 @@
 //! Sizes are dp and follow the size rule (powers of two or sums of two;
 //! 1 dp lines exempt). Every colour is a theme role.
 
+use crate::motion_ext::sampled_easing;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, point, px, sampled_easing, AnyElement, Div, 
+    canvas, div, linear_color_stop, linear_gradient, point, px, AnyElement, Div, 
     Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, SpringConfig, Styled,
 };
 use launcher_theme::{Rgb, Theme};
@@ -226,19 +227,18 @@ pub fn open_style(p: f32) -> OpenStyle {
 }
 
 /// Progress 0..1 (spring, may overshoot) of a one-shot started at `at` on
-/// `cfg`, with the animator scale `k` (0 = reduce motion: at the end) and
+/// `cfg`, with the motion time scale `k` (from `MotionEnv::time_scale`, never 0;
+/// legacy k ≤ 0 still means "at the end") and
 /// whether it is still moving.
 pub fn spring_since(at: Instant, now: Instant, cfg: (f32, f32, f32), k: f32) -> (f32, bool) {
+    // Legacy contract kept for callers not yet on MotionEnv (rollout removes it):
+    // the app now passes `MotionEnv::time_scale()`, which is never 0.
     if k <= 0.0 {
         return (1.0, false);
     }
-    let (dur, ease) = sampled_easing(spring(cfg), 0.001);
-    let x = now.saturating_duration_since(at).as_secs_f32() / k / dur.as_secs_f32();
-    if x >= 1.0 {
-        (1.0, false)
-    } else {
-        (ease(x.max(0.0)), true)
-    }
+    // tang-motion: exact spring response, settle time cached per config
+    // (was searched on every call). `k` is never 0 (reduce shortens, never cuts).
+    tang_motion::sampled::since(tang_motion::SpringCfg::from_tuple(cfg), now.saturating_duration_since(at).as_secs_f32(), k)
 }
 
 // ------------------------------------------------------------ tab switch (Q)
@@ -693,7 +693,7 @@ pub fn round_button_ex(t: &Theme, id: impl Into<gpui::ElementId>, glyph: Glyph, 
             .child(face)
             .with_spring(
                 (SharedString::from(format!("rb-press-{id:?}")), 0usize),
-                SpringAnimation::new(SpringConfig::new(600.0, 22.0, 1.0)).to(if pressed { 1.0f32 } else { 0.0 }),
+                SpringAnimation::new(spring(crate::icon::motion::HOLD_SPRING)).to(if pressed { 1.0f32 } else { 0.0 }),
                 |w, v: f32| {
                     let d = px(BUTTON_SHADOW * v.clamp(0.0, 1.2));
                     w.top(d).left(d)
@@ -730,12 +730,12 @@ pub fn round_button_ex(t: &Theme, id: impl Into<gpui::ElementId>, glyph: Glyph, 
     } else {
         el.child(ring.with_spring(
             (SharedString::from(format!("rb-focus-{id:?}")), 0usize),
-            SpringAnimation::new(SpringConfig::new(400.0, 28.0, 1.0)).to(if m.focused { 1.0f32 } else { 0.0 }),
+            SpringAnimation::new(spring(crate::icon::motion::LIFT_SPRING)).to(if m.focused { 1.0f32 } else { 0.0 }),
             |w, v: f32| w.opacity(v.clamp(0.0, 1.0)),
         ))
     };
     // Pop-in: rise 6 dp and fade in on HOLD_SPRING from appear_at.
-    let (dur, ease) = sampled_easing(SpringConfig::new(600.0, 22.0, 1.0), 0.001);
+    let (dur, ease) = sampled_easing(spring(crate::icon::motion::HOLD_SPRING), 0.001);
     let v = match m.appear_at {
         Some(at) if !reduce => {
             let k = now.saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
@@ -762,7 +762,7 @@ pub fn pop_in(el: impl IntoElement, at: Instant, reduce: bool) -> (Div, bool) {
         return (div().child(el), false);
     }
     let now = Instant::now();
-    let (dur, ease) = sampled_easing(SpringConfig::new(600.0, 22.0, 1.0), 0.001);
+    let (dur, ease) = sampled_easing(spring(crate::icon::motion::HOLD_SPRING), 0.001);
     let (v, moving) = if now < at {
         (0.0, true)
     } else {
@@ -779,7 +779,7 @@ pub fn pop_in_style(at: Instant, reduce: bool) -> (f32, f32, bool) {
         return (0.0, 1.0, false);
     }
     let now = Instant::now();
-    let (dur, ease) = sampled_easing(SpringConfig::new(600.0, 22.0, 1.0), 0.001);
+    let (dur, ease) = sampled_easing(spring(crate::icon::motion::HOLD_SPRING), 0.001);
     if now < at {
         return (crate::icon::motion::RISE, 0.0, true);
     }
@@ -862,29 +862,28 @@ pub fn toggle_ripple_env(t: f32) -> f32 {
 }
 
 /// The toggle with motion. Returns the element and whether it is moving.
-pub fn toggle_ex(t: &Theme, id: impl Into<gpui::ElementId>, m: ToggleMotion, reduce: bool) -> (AnyElement, bool) {
+///
+/// `k` is the motion time scale ([`tang_motion::MotionEnv::time_scale`], never
+/// 0): reduce motion plays every part of the toggle faster, it never cuts.
+pub fn toggle_ex(t: &Theme, id: impl Into<gpui::ElementId>, m: ToggleMotion, k: f32) -> (AnyElement, bool) {
     use gpui::{AnimationExt, SharedString, SpringAnimation, prelude::FluentBuilder};
     let id: gpui::ElementId = id.into();
     let now = Instant::now();
     let mut moving = false;
+    let k = k.max(tang_motion::env::MIN_TIME_SCALE);
     let target = if m.on { 1.0 } else { 0.0 };
-    let (dur, ease) = sampled_easing(SpringConfig::new(400.0, 28.0, 1.0), 0.001);
+    // LIFT flip, settle time cached once per process (was searched per render).
+    let flip = tang_motion::sampled::cached(tang_motion::tokens::LIFT);
+    let dur = Duration::from_secs_f32(flip.settle * k);
     let ease_from = |from: f32, to: f32, at: Instant, moving: &mut bool| -> f32 {
-        let k = now.saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
-        if k >= 1.0 {
-            to
-        } else {
-            *moving = true;
-            from + (to - from) * ease(k.max(0.0))
-        }
+        let (e, m) = flip.since(now.saturating_duration_since(at).as_secs_f32(), k);
+        *moving |= m;
+        if m { from + (to - from) * e } else { to }
     };
     let mut breathe = 0.0;
     let mut flip_from = m.from_p;
     let (p, ripple_t) = if let Some(dx) = m.drag_x {
         (toggle_drag_p(m.from_p, dx), None)
-    } else if reduce {
-        let pending = m.pending_since.is_some_and(|s| now.saturating_duration_since(s) >= PENDING_AFTER) && m.refused_at.is_none();
-        (if pending { PENDING_P } else { target }, None)
     } else if let Some(r) = m.refused_at {
         flip_from = PENDING_P;
         (ease_from(PENDING_P, 0.0, r, &mut moving), None)
@@ -902,7 +901,7 @@ pub fn toggle_ex(t: &Theme, id: impl Into<gpui::ElementId>, m: ToggleMotion, red
         // Ripple once the knob reaches the on end of an off → on flip.
         let rip = if m.on && m.from_p < 1.0 {
             let k_reach = dur.as_secs_f32() * 0.45; // ease crosses ~1 about here (LIFT ζ≈0.7)
-            let tt = now.saturating_duration_since(at).as_secs_f32() - k_reach;
+            let tt = (now.saturating_duration_since(at).as_secs_f32() - k_reach) / k;
             (0.0..0.28).contains(&tt).then(|| {
                 moving = true;
                 tt
@@ -915,21 +914,21 @@ pub fn toggle_ex(t: &Theme, id: impl Into<gpui::ElementId>, m: ToggleMotion, red
         (target, None)
     };
     // Shake: refused (after its flip back) or a disabled tap.
-    let shake_dur = Duration::from_millis(crate::pill::motion::SHAKE_DELAY_MS + crate::pill::motion::WIGGLE_MS);
+    let shake_dur = Duration::from_millis(crate::pill::motion::SHAKE_DELAY_MS + crate::pill::motion::WIGGLE_MS).mul_f32(k);
     let shake_at = m.disabled_tap_at.or(m.refused_at.map(|r| r + dur));
     let shake = match shake_at.map(|a| now.checked_duration_since(a)) {
-        Some(Some(d)) if !reduce && d < shake_dur => {
+        Some(Some(d)) if d < shake_dur => {
             moving = true;
             crate::pill::head_shake(crate::pill::shake_progress(d.as_secs_f32() / shake_dur.as_secs_f32())) * 0.5
         }
-        Some(None) if !reduce => {
+        Some(None) => {
             moving = true;
             0.0
         }
         _ => 0.0,
     };
     let inset = (SWITCH_H - KNOB) / 2.0;
-    let knob_w = if reduce || m.drag_x.is_some() { KNOB } else { toggle_stretch(p, flip_from, if m.refused_at.is_some() { 0.0 } else { target }) };
+    let knob_w = if m.drag_x.is_some() { KNOB } else { toggle_stretch(p, flip_from, if m.refused_at.is_some() { 0.0 } else { target }) };
     let centre = inset + KNOB / 2.0 + p * TRAVEL + breathe;
     let (ink_w, ink_a) = toggle_ink(p);
     let knob_fill = if p >= 0.5 { t.surface() } else { t.text_dim() };
@@ -977,20 +976,16 @@ pub fn toggle_ex(t: &Theme, id: impl Into<gpui::ElementId>, m: ToggleMotion, red
         .when(ink_a > 0.0, |d| d.child(div().absolute().top_0().left_0().h_full().w(px(ink_w)).rounded(px(SWITCH_H)).bg(ca(t.accent(), (ink_a * 255.0) as u8))))
         .child(knob);
     let body = div().absolute().w(px(SWITCH_W)).h(px(SWITCH_H)).child(track);
-    let body = if reduce {
-        let d = px(if m.pressed { 2.0 } else { 0.0 });
-        body.top(d).left(d).into_any_element()
-    } else {
-        body.with_spring(
+    let body = body
+        .with_spring(
             (SharedString::from(format!("tg-press-{id:?}")), 0usize),
-            SpringAnimation::new(SpringConfig::new(600.0, 22.0, 1.0)).to(if m.pressed { 1.0f32 } else { 0.0 }),
+            SpringAnimation::new(spring(tang_motion::tokens::HOLD.scaled(k).tuple())).to(if m.pressed { 1.0f32 } else { 0.0 }),
             |w, v: f32| {
                 let d = px(2.0 * v);
                 w.top(d).left(d)
             },
         )
-        .into_any_element()
-    };
+        .into_any_element();
     let shadow = div().absolute().top(px(2.0)).left(px(2.0)).w(px(SWITCH_W)).h(px(SWITCH_H)).rounded(px(SWITCH_H)).bg(c(t.text()));
     let mut el = div().relative().flex_none().w(px(SWITCH_W + 2.0)).h(px(SWITCH_H + 2.0)).left(px(shake)).child(shadow).child(body);
     if m.focused {
@@ -1039,12 +1034,14 @@ mod tests {
     fn toggle_pending_and_reduce() {
         let t = launcher_theme::builtin("nord").unwrap();
         let fresh = ToggleMotion { pending_since: Some(Instant::now()), ..Default::default() };
-        assert!(!toggle_ex(&t, "a", fresh, false).1, "no Pending before 150 ms");
+        assert!(!toggle_ex(&t, "a", fresh, 1.0).1, "no Pending before 150 ms");
         let old = ToggleMotion { pending_since: Some(Instant::now() - Duration::from_millis(300)), ..Default::default() };
-        assert!(toggle_ex(&t, "b", old, false).1);
+        assert!(toggle_ex(&t, "b", old, 1.0).1);
         let flip = ToggleMotion { on: true, from_p: 0.0, changed_at: Some(Instant::now()), ..Default::default() };
-        assert!(toggle_ex(&t, "c", flip, false).1);
-        assert!(!toggle_ex(&t, "d", flip, true).1);
+        assert!(toggle_ex(&t, "c", flip, 1.0).1);
+        // Reduce motion shortens the flip, never cuts it.
+        assert!(toggle_ex(&t, "d", flip, 0.25).1);
+        assert!(!toggle_ex(&t, "f", ToggleMotion { changed_at: Some(Instant::now() - Duration::from_secs(2)), ..flip }, 0.25).1);
     }
 
     #[test]

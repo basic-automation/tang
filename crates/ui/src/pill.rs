@@ -23,10 +23,11 @@
 //! two); one-shots run under 400 ms except the head shake (768 ms), which only moves
 //! the pill sideways and never blocks typing.
 
+use crate::motion_ext::sampled_easing;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, px, sampled_easing, Animation, AnimationExt, AnyElement, App, IntoElement, ParentElement, Window,
+    div, px, Animation, AnimationExt, AnyElement, App, IntoElement, ParentElement, Window,
     prelude::FluentBuilder as _, SharedString, SpringAnimation, SpringConfig, Styled,
 };
 use launcher_theme::{Rgb, Theme};
@@ -67,11 +68,11 @@ pub mod motion {
     pub const RING: f32 = 2.0;
     pub const RING_GAP: f32 = 2.0;
     /// Focus lift and ring: a touch of overshoot (damping ratio 0.7).
-    pub const FOCUS_SPRING: (f32, f32, f32) = (400.0, 28.0, 1.0);
+    pub const FOCUS_SPRING: (f32, f32, f32) = tang_motion::tokens::LIFT.tuple();
     /// Key press: bouncy (damping ratio 0.45), the "happy" part.
-    pub const PRESS_SPRING: (f32, f32, f32) = (600.0, 22.0, 1.0);
+    pub const PRESS_SPRING: (f32, f32, f32) = tang_motion::tokens::HOLD.tuple();
     /// Launch: deeper and a little slower to release.
-    pub const LAUNCH_SPRING: (f32, f32, f32) = (300.0, 16.0, 1.0);
+    pub const LAUNCH_SPRING: (f32, f32, f32) = tang_motion::tokens::LAUNCH.tuple();
 }
 use motion::*;
 

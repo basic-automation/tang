@@ -13,6 +13,7 @@ pub mod glyph;
 pub mod hint;
 pub mod icon;
 pub mod menu;
+pub mod motion_ext;
 pub mod pill;
 pub mod rec_row;
 pub mod results;

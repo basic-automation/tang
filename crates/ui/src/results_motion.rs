@@ -11,7 +11,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gpui::{sampled_easing, SpringConfig};
+use gpui::SpringConfig;
+use crate::motion_ext::sampled_easing;
 
 use crate::icon::motion::{HOLD_SPRING, RISE, SLIDE_SPRING, STAGGER_CAP, STAGGER_MS};
 use crate::pill::motion::FOCUS_SPRING;

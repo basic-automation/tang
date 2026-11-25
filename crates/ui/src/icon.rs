@@ -21,10 +21,11 @@
 //! reappears (after search, after the drawer). Everything respects
 //! [`gpui::App::reduce_motion`].
 
+use crate::motion_ext::sampled_easing;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, px, sampled_easing, AnimationExt, AnyElement, App, Div, ElementId, IntoElement, ParentElement, SharedString,
+    div, px, AnimationExt, AnyElement, App, Div, ElementId, IntoElement, ParentElement, SharedString,
     SpringAnimation, SpringConfig, Styled, Window,
 };
 use launcher_theme::Theme;
@@ -43,19 +44,19 @@ pub mod motion {
     pub const LIFT: f32 = 4.0;
     pub const RISE: f32 = 6.0;
     /// Appear stagger between neighbouring icons.
-    pub const STAGGER_MS: u64 = 24;
-    pub const HOLD_SPRING: (f32, f32, f32) = (600.0, 22.0, 1.0);
-    pub const LIFT_SPRING: (f32, f32, f32) = (400.0, 28.0, 1.0);
-    pub const LAUNCH_SPRING: (f32, f32, f32) = (300.0, 16.0, 1.0);
-    pub const SETTLE_SPRING: (f32, f32, f32) = (500.0, 18.0, 1.0);
+    pub const STAGGER_MS: u64 = tang_motion::Stagger::new(24, 8).step_ms as u64;
+    pub const HOLD_SPRING: (f32, f32, f32) = tang_motion::tokens::HOLD.tuple();
+    pub const LIFT_SPRING: (f32, f32, f32) = tang_motion::tokens::LIFT.tuple();
+    pub const LAUNCH_SPRING: (f32, f32, f32) = tang_motion::tokens::LAUNCH.tuple();
+    pub const SETTLE_SPRING: (f32, f32, f32) = tang_motion::tokens::SETTLE.tuple();
     /// Page settle, page edge release, folder open (ζ ≈ 0.795, < 280 ms to 2%).
-    pub const PAGE_SPRING: (f32, f32, f32) = (380.0, 31.0, 1.0);
+    pub const PAGE_SPRING: (f32, f32, f32) = tang_motion::tokens::PAGE.tuple();
     /// Alpha, scrim, colour: critically damped, never overshoots (~200 ms).
-    pub const FADE_SPRING: (f32, f32, f32) = (800.0, 57.0, 1.0);
+    pub const FADE_SPRING: (f32, f32, f32) = tang_motion::tokens::FADE.tuple();
     /// Exits and folder close: ≈ PAGE scaled 1.36× (< 210 ms to 2%).
-    pub const CLOSE_SPRING: (f32, f32, f32) = (700.0, 42.0, 1.0);
+    pub const CLOSE_SPRING: (f32, f32, f32) = tang_motion::tokens::CLOSE.tuple();
     /// Re-rank / scroll slide spring (ζ ≈ 0.63, ~250 ms, a little overshoot).
-    pub const SLIDE_SPRING: (f32, f32, f32) = (500.0, 28.0, 1.0);
+    pub const SLIDE_SPRING: (f32, f32, f32) = tang_motion::tokens::SLIDE.tuple();
     /// Staggers are capped at this many steps.
     pub const STAGGER_CAP: usize = 8;
 
