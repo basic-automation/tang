@@ -6299,8 +6299,10 @@ impl LauncherView {
         };
         // Spec Q: the shadow drops in over the last tenth of the open.
         let sh = popup::SHADOW * ((p - 0.9) / 0.1).clamp(0.0, 1.0);
+        // No shadow at all until it drops in: a zero-offset hard shadow still
+        // fills the card's rect and tints it pink through the fading card.
         let mut card = popup::card(t)
-            .shadow(tang_ui::hard_shadow(t.accent(), sh, sh))
+            .shadow(if sh > 0.05 { tang_ui::hard_shadow(t.accent(), sh, sh) } else { Vec::new() })
             .id("menu")
             .flex_none()
             .w(px(width * style.width))
@@ -6573,6 +6575,9 @@ impl LauncherView {
         // Notch pointing at the pressed row's icon (row px_3 + half icon),
         // kept clear of the card's rounded corner.
         let icon_x = m.x.unwrap_or(12.0 + ICON / 2.0 + inset_l);
+        // Shrink toward the notch, not the left edge (no drift on close).
+        let frac = ((icon_x - left) / width).clamp(0.0, 1.0);
+        let left = left + width * (1.0 - style.width) * frac;
         let nx = popup::notch_left(icon_x, left, width * style.width);
         let mut notch = div().absolute().left(px(nx)).opacity(style.opacity)
             .child(popup::notch(c(t.surface()), c(t.text()), place.above));
