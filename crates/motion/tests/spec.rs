@@ -1,0 +1,464 @@
+//! docs/specs/motion-framework.md §10.
+use tang_motion::*;
+
+fn rk4(cfg: SpringCfg, mut x: f64, mut v: f64, target: f64, t: f64, h: f64) -> (f64, f64) {
+    let (k, c, m) = (cfg.k as f64, cfg.c as f64, cfg.m as f64);
+    let acc = |x: f64, v: f64| (-k * (x - target) - c * v) / m;
+    let n = (t / h).round() as usize;
+    for _ in 0..n {
+        let (k1x, k1v) = (v, acc(x, v));
+        let (k2x, k2v) = (v + 0.5 * h * k1v, acc(x + 0.5 * h * k1x, v + 0.5 * h * k1v));
+        let (k3x, k3v) = (v + 0.5 * h * k2v, acc(x + 0.5 * h * k2x, v + 0.5 * h * k2v));
+        let (k4x, k4v) = (v + h * k3v, acc(x + h * k3x, v + h * k3v));
+        x += h / 6.0 * (k1x + 2.0 * k2x + 2.0 * k3x + k4x);
+        v += h / 6.0 * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
+    }
+    (x, v)
+}
+
+fn cfgs() -> Vec<SpringCfg> {
+    let mut v: Vec<SpringCfg> = [0.3f32, 0.7, 1.0, 1.5].iter().map(|z| SpringCfg::new(400.0, 2.0 * z * 20.0, 1.0)).collect();
+    v.extend(tokens::ALL.iter().map(|t| t.1));
+    v
+}
+
+#[test]
+fn closed_form_vs_rk4() {
+    for cfg in cfgs() {
+        for ms in [5, 20, 50, 100, 200, 400] {
+            let t = ms as f32 / 1000.0;
+            let p = cfg.propagator(t);
+            let (x, v) = p.apply(-100.0, 300.0);
+            let (rx, rv) = rk4(cfg, -100.0, 300.0, 0.0, t as f64, 1e-5);
+            let tol = |r: f64| 1e-4 * r.abs().max(1.0) + 2e-3;
+            assert!(((x as f64) - rx).abs() < tol(rx), "{cfg:?} {ms}ms x {x} vs {rx}");
+            assert!(((v as f64) - rv).abs() < tol(rv) * 10.0, "{cfg:?} {ms}ms v {v} vs {rv}");
+        }
+    }
+}
+
+/// Spring 0 → 100 dp stepped with dt from `dts`; x at sample times (ms) and settle time.
+fn run(cfg: SpringCfg, mut dt_at: impl FnMut(usize) -> f32, samples: &[u32]) -> (Vec<f32>, f32) {
+    let mut s = Spring::new(0.0f32, cfg, Unit::Dp);
+    s.set_target(100.0);
+    let (mut t, mut out, mut i, mut settle) = (0.0f32, vec![], 0usize, None);
+    let mut si = 0;
+    while t < 3.0 {
+        let mut dt = dt_at(i);
+        // Land exactly on sample times so we compare the same instant.
+        if si < samples.len() {
+            let st = samples[si] as f32 / 1000.0;
+            if t + dt >= st {
+                dt = st - t;
+            }
+        }
+        s.step(dt, 1.0);
+        t += dt;
+        i += 1;
+        if si < samples.len() && (t - samples[si] as f32 / 1000.0).abs() < 1e-6 {
+            out.push(s.get());
+            si += 1;
+        }
+        if !s.is_moving() && settle.is_none() {
+            settle = Some(t);
+        }
+    }
+    (out, settle.unwrap())
+}
+
+#[test]
+fn framerate_independent() {
+    let samples = [50, 100, 200, 400];
+    for (_, cfg) in tokens::ALL {
+        let (base, base_settle) = run(cfg, |_| 1.0 / 60.0, &samples);
+        for hz in [90.0f32, 120.0, 144.0] {
+            let (x, settle) = run(cfg, |_| 1.0 / hz, &samples);
+            for (a, b) in base.iter().zip(&x) {
+                assert!((a - b).abs() < 1e-3 * 100.0_f32.max(1.0) / 100.0 + 1e-3, "{cfg:?} {hz}: {a} vs {b}");
+            }
+            assert!((settle - base_settle).abs() <= 1.0 / 60.0 + 1e-4, "{cfg:?} settle {settle} vs {base_settle}");
+        }
+        // ±30 % jitter around 120 Hz.
+        let mut seed = 7u32;
+        let (x, _) = run(cfg, |_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (1.0 / 120.0) * (0.7 + 0.6 * (seed >> 8) as f32 / (1u32 << 24) as f32)
+        }, &samples);
+        for (a, b) in base.iter().zip(&x) {
+            assert!((a - b).abs() < 2e-3, "{cfg:?} jitter: {a} vs {b}");
+        }
+    }
+}
+
+#[test]
+fn identical_endpoints_all_rates() {
+    for (_, cfg) in tokens::ALL {
+        for hz in [60.0f32, 90.0, 120.0, 144.0] {
+            let mut s = Spring::new(0.0f32, cfg, Unit::Dp);
+            s.set_target(37.5);
+            for _ in 0..(hz as usize * 3) {
+                s.step(1.0 / hz, 1.0);
+            }
+            assert_eq!(s.get(), 37.5);
+            assert!(!s.is_moving());
+        }
+    }
+}
+
+#[test]
+fn retarget_velocity_continuous() {
+    let mut s = Spring::new(0.0f32, tokens::PAGE, Unit::Progress);
+    s.set_target(1.0);
+    s.step(0.05, 1.0);
+    let (x, v) = (s.get(), s.velocity());
+    s.set_target(-1.0);
+    assert_eq!((s.get(), s.velocity()), (x, v));
+    s.with(tokens::CLOSE);
+    assert_eq!((s.get(), s.velocity()), (x, v));
+    // Next tiny step continues the same direction.
+    s.step(1e-4, 1.0);
+    assert!(s.get() > x);
+}
+
+#[test]
+fn hold_release_handoff() {
+    let mut s = Spring::new(0.0f32, tokens::PAGE, Unit::Dp);
+    let mut t = 0i64;
+    let step = 1_000_000_000 / 240;
+    for i in 0..48 {
+        t = i * step;
+        s.hold(i as f32 * 1000.0 / 240.0, t);
+    }
+    let x = s.get();
+    s.release(500.0, t + 2_000_000);
+    assert_eq!(s.get(), x, "x continuous");
+    let v = s.velocity();
+    assert!((v - 1000.0).abs() < 30.0, "v {v}");
+
+    // Finger paused > 40 ms before lift: no fling.
+    let mut s = Spring::new(0.0f32, tokens::PAGE, Unit::Dp);
+    for i in 0..10 {
+        s.hold(i as f32 * 4.0, i * step);
+    }
+    s.release(0.0, 9 * step + 60_000_000);
+    assert_eq!(s.velocity(), 0.0);
+}
+
+#[test]
+fn pan_value_tracks_finger_exactly() {
+    let mut a = Animator::new();
+    let r = a.spring(0.0f32, tokens::PAGE, Unit::Dp);
+    let mut pan = PanValue::new(r);
+    pan.down(&mut a, 0);
+    let step = 1_000_000_000 / 240;
+    for i in 1..20 {
+        pan.moved(&mut a, i as f32 * 5.0, i * step);
+        a.tick_dt(i as u64, 1.0 / 120.0, &MotionEnv::default());
+        assert_eq!(a.get(r), i as f32 * 5.0, "no lag under the finger");
+    }
+    let mut seen_v = 0.0;
+    pan.up(&mut a, 19 * step + 1_000_000, |_, v| {
+        seen_v = v;
+        0.0
+    });
+    assert!(seen_v > 1000.0, "{seen_v}");
+    assert!(a.velocity(r) > 1000.0);
+}
+
+#[test]
+fn stall_cap() {
+    let mut c = FrameClock::new();
+    let iv = 8_333_333;
+    let st = |i: u64| FrameStamp { vsync_ns: i as i64 * iv, present_ns: None, interval_ns: iv, frame_index: i };
+    c.begin_frame(st(1));
+    c.report(1);
+    assert!(c.end_frame());
+    c.begin_frame(FrameStamp { vsync_ns: 2_000_000_000, frame_index: 2, ..st(2) });
+    assert_eq!(c.dt(), STALL_CAP);
+    c.report(1);
+    c.end_frame();
+    c.begin_frame(FrameStamp { vsync_ns: 2_000_000_000 + iv, frame_index: 3, ..st(3) });
+    assert!((c.dt() - 1.0 / 120.0).abs() < 1e-5);
+}
+
+#[test]
+fn first_frame_after_idle_is_one_interval() {
+    let mut c = FrameClock::new();
+    let iv = 11_111_111; // 90 Hz
+    c.begin_frame(FrameStamp { vsync_ns: 0, present_ns: None, interval_ns: iv, frame_index: 1 });
+    assert!(!c.end_frame());
+    c.begin_frame(FrameStamp { vsync_ns: 5_000_000_000, present_ns: None, interval_ns: iv, frame_index: 2 });
+    assert!((c.dt() - 1.0 / 90.0).abs() < 1e-5);
+    assert!((c.refresh_hz() - 90.0).abs() < 0.1);
+}
+
+#[test]
+fn settle_energy() {
+    for scale_eps in [1.0f32, 2.625] {
+        let _ = scale_eps;
+        for (_, cfg) in tokens::ALL {
+            for unit in [Unit::Dp, Unit::Progress, Unit::Alpha] {
+                let mut s = Spring::new(0.0f32, cfg, unit);
+                s.set_target(if unit == Unit::Dp { 300.0 } else { 1.0 });
+                let mut t = 0.0;
+                while s.is_moving() {
+                    s.step(1.0 / 120.0, 1.0);
+                    t += 1.0 / 120.0;
+                    assert!(t < 3.0, "{cfg:?} {unit:?} never rests");
+                }
+                assert_eq!(s.get(), s.target());
+                assert_eq!(s.velocity(), 0.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn presence_lifecycle() {
+    let mut a = Animator::new();
+    let env = MotionEnv::default();
+    let mut p = Presence::new(&mut a, Transition::Rise(16.0), false);
+    assert_eq!(p.state(&a), PresenceState::Gone);
+    assert!(!p.mounted(&a));
+    p.show(&mut a);
+    assert_eq!(p.state(&a), PresenceState::Entering);
+    let mut f = 0;
+    for _ in 0..6 {
+        f += 1;
+        a.tick_dt(f, 1.0 / 120.0, &env);
+    }
+    let v_before = a.velocity(p.p);
+    p.hide(&mut a);
+    assert_eq!(p.state(&a), PresenceState::Exiting);
+    assert_eq!(a.velocity(p.p), v_before, "velocity preserved on reversal");
+    while a.is_moving(p.p) {
+        assert!(p.mounted(&a));
+        f += 1;
+        a.tick_dt(f, 1.0 / 120.0, &env);
+        // Show during exit: reverse without remount.
+        if f == 12 {
+            p.show(&mut a);
+            assert!(p.mounted(&a));
+            p.hide(&mut a);
+        }
+    }
+    assert_eq!(p.state(&a), PresenceState::Gone);
+    assert!(!p.mounted(&a));
+    p.show(&mut a);
+    while a.is_moving(p.p) {
+        f += 1;
+        a.tick_dt(f, 1.0 / 120.0, &env);
+    }
+    assert_eq!(p.state(&a), PresenceState::Present);
+}
+
+#[test]
+fn reduce_motion_never_cuts() {
+    let presets = [
+        Transition::Fade,
+        Transition::Slide(Dir::Left, 24.0),
+        Transition::Rise(16.0),
+        Transition::GrowFrom { anchor: Rect::new(10.0, 10.0, 48.0, 48.0), to: Rect::new(0.0, 0.0, 300.0, 400.0) },
+        Transition::Scale(0.6),
+        Transition::CollapseHeight,
+        Transition::Scrim(0.55),
+    ];
+    let full = MotionEnv::default();
+    for env in [MotionEnv::new(true, 0.0), MotionEnv::new(true, 1.0), MotionEnv::new(false, 0.0)] {
+        for t in presets {
+            let dur = |env: &MotionEnv| {
+                let mut a = Animator::new();
+                let mut p = Presence::new(&mut a, t, false);
+                p.show(&mut a);
+                let mut n = 0u64;
+                let mut first = None;
+                while a.tick_dt(n + 1, 1.0 / 120.0, env) > 0 {
+                    n += 1;
+                    first.get_or_insert(a.get(p.p));
+                    assert!(n < 1000);
+                }
+                (n + 1, first.unwrap_or(1.0))
+            };
+            let (base, _) = dur(&full);
+            let (n, first) = dur(&env);
+            assert!(n >= 2, "{t:?} {env:?} cut: {n} frames");
+            assert!(first > 0.0 && first < 1.0, "{t:?} first frame {first} is an endpoint");
+            assert!(n as f32 <= base as f32 * 0.5 + 2.0, "{t:?} {env:?}: {n} vs base {base}");
+        }
+    }
+    assert_eq!(MotionEnv::new(true, 1.0).distance_scale(), 0.5);
+}
+
+#[test]
+fn no_idle_frames() {
+    let mut c = FrameClock::new();
+    let mut a = Animator::new();
+    let env = MotionEnv::default();
+    let r = a.spring(0.0f32, tokens::FADE, Unit::Alpha);
+    a.set_target(r, 1.0);
+    let iv = 8_333_333;
+    let mut i = 0u64;
+    loop {
+        i += 1;
+        c.begin_frame(FrameStamp { vsync_ns: i as i64 * iv, present_ns: None, interval_ns: iv, frame_index: i });
+        let m = a.tick(&c, &env);
+        c.report(m);
+        if !c.end_frame() {
+            break;
+        }
+        assert!(i < 200);
+    }
+    assert_eq!(a.get(r), 1.0);
+    assert!(!c.wants_frame());
+    // Ticking again changes nothing and asks for nothing.
+    i += 1;
+    c.begin_frame(FrameStamp { vsync_ns: i as i64 * iv, present_ns: None, interval_ns: iv, frame_index: i });
+    assert_eq!(a.tick(&c, &env), 0);
+    assert!(!c.end_frame());
+}
+
+#[test]
+fn tick_idempotent_per_frame() {
+    let mut a = Animator::new();
+    let env = MotionEnv::default();
+    let r = a.spring(0.0f32, tokens::PAGE, Unit::Progress);
+    a.set_target(r, 1.0);
+    a.tick_dt(1, 0.01, &env);
+    let x = a.get(r);
+    a.tick_dt(1, 0.01, &env);
+    assert_eq!(a.get(r), x);
+}
+
+#[test]
+fn stagger_cap() {
+    let s = Stagger::default();
+    assert_eq!(s.delay(20), s.delay(8));
+    assert!((s.delay(8) - 0.192).abs() < 1e-6);
+}
+
+#[test]
+fn sampled_easing_shim_matches_gpui() {
+    for (_, cfg) in tokens::ALL {
+        let ours = sampled_easing(cfg, 0.001);
+        let (dur, ease) = gpui::sampled_easing(gpui::SpringConfig::new(cfg.k, cfg.c, cfg.m), 0.001);
+        assert!((ours.settle - dur.as_secs_f32()).abs() < 2e-3, "{cfg:?} settle {} vs {:?}", ours.settle, dur);
+        for i in 0..=50 {
+            let x = i as f32 / 50.0;
+            // Same instant in seconds (durations may differ by < 2 ms at the tail).
+            let t = x * dur.as_secs_f32();
+            let a = ours.since(t, 1.0).0;
+            let b = ease(x);
+            assert!((a - b).abs() < 2e-3, "{cfg:?} x={x}: {a} vs {b}");
+        }
+    }
+}
+
+#[test]
+fn sampled_cached_computes_once() {
+    let cfg = SpringCfg::new(123.0, 17.0, 1.0);
+    let a = tang_motion::sampled::cached(cfg);
+    for _ in 0..1000 {
+        assert_eq!(tang_motion::sampled::cached(cfg), a);
+    }
+    static S: Sampled = Sampled::new(SpringCfg::new(321.0, 30.0, 1.0));
+    let p = S.get() as *const _;
+    assert_eq!(S.get() as *const _, p);
+}
+
+#[test]
+fn tween_interrupt_starts_from_current() {
+    let mut t = Tween::new(0.0f32);
+    t.to(1.0, 100, Easing::Linear);
+    t.tick(0.05);
+    let mid = t.get();
+    t.to(0.0, 100, Easing::Linear);
+    assert_eq!(t.get(), mid);
+    t.tick(0.001);
+    assert!(t.get() < mid && t.get() > 0.0);
+}
+
+#[test]
+fn timeline_fires_once_in_order() {
+    let mut tl = Timeline::new([(0.0, 'a'), (0.05, 'b'), (0.1, 'c')]);
+    let mut got = String::new();
+    tl.advance(0.06, |c| got.push(c));
+    tl.advance(0.5, |c| got.push(c));
+    tl.advance(0.5, |c| got.push(c));
+    assert_eq!(got, "abc");
+    assert!(!tl.is_running());
+}
+
+#[test]
+fn animated_list_flip_and_exit() {
+    let mut a = Animator::new();
+    let env = MotionEnv::default();
+    let mut l = AnimatedList::new(Transition::Rise(8.0), Stagger::default());
+    l.sync(&mut a, &[1, 2, 3], true);
+    for (i, k) in [1, 2, 3].iter().enumerate() {
+        l.after_layout(&mut a, *k, Rect::new(0.0, i as f32 * 50.0, 100.0, 50.0));
+    }
+    // Reorder: 3 jumps to the top; its offset starts at old − new and springs to 0.
+    l.after_layout(&mut a, 3, Rect::new(0.0, 0.0, 100.0, 50.0));
+    let look = l.look(&a, 3, 1.0).unwrap();
+    assert_eq!(look.dy, 100.0);
+    // Remove 2: exits, stays mounted, then is dropped.
+    l.sync(&mut a, &[3, 1], false);
+    assert_eq!(l.rows().len(), 3);
+    let mut f = 0;
+    while l.rows().len() == 3 {
+        f += 1;
+        a.tick_dt(f, 1.0 / 120.0, &env);
+        l.advance(&mut a, 1.0 / 120.0);
+        assert!(f < 500);
+    }
+    assert!(l.rows().iter().all(|r| r.key != 2));
+    // Insert staggers.
+    l.sync(&mut a, &[3, 1, 7, 8], false);
+    let d: Vec<f32> = l.rows().iter().filter(|r| r.key >= 7).map(|r| r.delay).collect();
+    assert_eq!(d, vec![0.0, 0.024]);
+}
+
+#[test]
+fn shared_element_flies_and_retargets() {
+    let mut a = Animator::new();
+    let env = MotionEnv::default();
+    let from = Rect::new(10.0, 600.0, 56.0, 56.0);
+    let mut s = SharedElement::new(&mut a, from, 28.0, tokens::PAGE);
+    s.fly(&mut a, Some(from), Rect::new(40.0, 200.0, 320.0, 360.0), 24.0, tokens::PAGE);
+    assert!(s.in_flight(&a));
+    for f in 1..10 {
+        a.tick_dt(f, 1.0 / 120.0, &env);
+    }
+    let v = a.velocity(s.rect);
+    s.retarget(&mut a, Rect::new(50.0, 220.0, 320.0, 360.0));
+    assert_eq!(a.velocity(s.rect), v);
+    let mut f = 10;
+    while s.in_flight(&a) {
+        f += 1;
+        a.tick_dt(f, 1.0 / 120.0, &env);
+    }
+    assert_eq!(s.rect(&a), Rect::new(50.0, 220.0, 320.0, 360.0));
+}
+
+#[test]
+fn rubber_band_asymptote() {
+    let r = Rubber::new(0.0, 100.0, 48.0);
+    assert_eq!(r.apply(50.0), 50.0);
+    assert!(r.apply(1e6) < 148.0 && r.apply(1e6) > 147.0);
+    assert!(r.apply(-1e6) > -48.0);
+    assert!(r.apply(120.0) < r.apply(130.0));
+}
+
+#[test]
+fn frame_stats_counts_drops() {
+    let mut st = FrameStats::default();
+    let iv = 8_333_333;
+    for i in 0..100 {
+        st.frame(if i % 25 == 0 { 2 * iv } else { iv }, iv);
+    }
+    let r = st.burst_end(iv).unwrap();
+    assert_eq!(r.frames, 100);
+    assert_eq!(r.dropped, 4);
+    assert!(r.p99_ms > 16.0 && r.p50_ms < 8.4);
+    assert_eq!(st.dropped(), 0);
+}
