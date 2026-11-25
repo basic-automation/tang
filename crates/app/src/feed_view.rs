@@ -27,6 +27,7 @@ use tang_feed::prefs::Prefs;
 use tang_feed::rank::{self, Algorithm, Ctx, Output, Ranked, Weights};
 use tang_feed::reader::{self, Article, Block, Inline};
 use tang_feed::rules::{self, RuleSet};
+use tang_feed::script::{self, Script};
 use tang_feed::signals::ReadClock;
 use tang_feed::store::{Entry, Flag};
 use tang_feed::thumbs::{self, ThumbCache};
@@ -58,6 +59,9 @@ const PULL_TRIGGER: f32 = 72.0;
 /// Items drawn from the store per visit (exit target: < 150 ms with 500).
 const LOAD_LIMIT: usize = 2000;
 
+/// Local hour 0–23: the only clock a feed script sees.
+fn local_hour() -> i64 { super::rec_view::now_local().rem_euclid(86_400) / 3600 }
+
 fn now_s() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
@@ -76,6 +80,8 @@ pub(super) enum Screen {
     Sort,
     Weights,
     Rules(String),
+    /// Rhai script editor (Phase 7.5).
+    Script(String),
     Why(usize),
     Tags(usize),
     YourTags,
@@ -156,6 +162,8 @@ pub(super) struct Feed {
     rename_target: Option<String>,
     rules_status: String,
     rules_test: Option<String>,
+    /// Why the chosen script fell back to For you, shown as a state card.
+    script_fallback: Option<String>,
     suggestions: Vec<String>,
     gen: u64,
     picking: bool,
@@ -178,7 +186,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false,
+            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false,
         }
     }
 }
@@ -268,7 +276,7 @@ impl LauncherView {
             Screen::Reader => { self.feed_close_article(); Screen::List }
             Screen::AddUrl | Screen::Browse | Screen::AddGit => Screen::Add,
             Screen::ListDetail(_) => Screen::Browse,
-            Screen::Weights | Screen::Rules(_) => Screen::Sort,
+            Screen::Weights | Screen::Rules(_) | Screen::Script(_) => Screen::Sort,
             Screen::Why(_) | Screen::Tags(_) if self.feed.article.is_some() => Screen::Reader,
             Screen::FeedMenu(_) => Screen::Manage,
             Screen::YourTags => Screen::Settings,
@@ -350,6 +358,15 @@ impl LauncherView {
         let subs = self.feed_subs();
         let p = &self.feed.prefs;
         let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: (now_s() / 3600) as u64, tag_filter: self.feed.tag.as_deref() };
+        self.feed.script_fallback = None;
+        if let Algorithm::Script(n) = &p.algorithm {
+            let run = match Script::compile(p.scripts.get(n).map_or("", |s| s.as_str()), local_hour()) {
+                Ok(sc) => { let r = sc.rank(&self.feed.entries, &ctx); (r.ranked, r.fallback.map(|e| e.to_string())) }
+                Err(e) => (match rank::rank(&self.feed.entries, &Algorithm::ForYou, &ctx, None) { Output::List(v) => v, _ => vec![] }, Some(e.to_string())),
+            };
+            self.feed.ranked = run.0; self.feed.digest = None; self.feed.script_fallback = run.1;
+            return;
+        }
         let rules = match &p.algorithm { Algorithm::Rules(n) => p.rules.get(n).and_then(|s| RuleSet::parse(s).ok()), _ => None };
         match rank::rank(&self.feed.entries, &p.algorithm, &ctx, rules.as_ref()) {
             Output::List(v) => { self.feed.ranked = v; self.feed.digest = None }
@@ -476,7 +493,7 @@ impl LauncherView {
             }
         }
         if f == Field::Rules {
-            self.feed.rules_status = rules::status_line(&self.feed.input);
+            self.feed.rules_status = if matches!(self.feed.screen, Screen::Script(_)) { script::status_line(&self.feed.input) } else { rules::status_line(&self.feed.input) };
         }
         cx.notify();
         true
@@ -946,6 +963,14 @@ impl LauncherView {
         if let Some(s) = self.feed.status.clone() {
             out.push(card("feed-status").child(dm(Type::P, c(t.text()), s)).on_click(cx.listener(|v, _, _w, cx| { v.feed.status = None; cx.notify(); })).into_any_element());
         }
+        if let Some(why) = self.feed.script_fallback.clone() {
+            out.push(card("feed-script-fallback").child(rt(Type::H4, c(t.danger()), "Your script went bang · showin' For you"))
+                .child(dm(Type::P, c(t.text_dim()), why))
+                .child(action("feed-script-fix", "Fix that thang").on_click(cx.listener(|v, _, _w, cx| {
+                    if let Algorithm::Script(n) = v.feed.prefs.algorithm.clone() { v.feed_open_script(n); }
+                    cx.notify();
+                }))).into_any_element());
+        }
         if subs.is_empty() {
             out.push(card("feed-empty").child(rt(Type::H3, c(t.text()), "Not a dang feed yet")).child(dm(Type::P, c(t.text_dim()), "Add one by URL, pick from a curated list, or brang your own list from Git."))
                 .child(action("feed-empty-add", "Feed the feed").on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; cx.notify(); }))).into_any_element());
@@ -1283,6 +1308,7 @@ impl LauncherView {
             Screen::Sort => self.feed_sheet_sort(t, cx),
             Screen::Weights => self.feed_sheet_weights(t, cx),
             Screen::Rules(n) => self.feed_sheet_rules(t, n, cx),
+            Screen::Script(n) => self.feed_sheet_script(t, n, cx),
             Screen::Why(i) => self.feed_sheet_why(t, i, cx),
             Screen::Tags(i) => self.feed_sheet_tags(t, i, cx),
             Screen::YourTags => self.feed_sheet_your_tags(t, cx),
@@ -1556,6 +1582,7 @@ impl LauncherView {
         let cur = self.feed.prefs.algorithm.clone();
         let mut algos: Vec<Algorithm> = Algorithm::builtins().to_vec();
         algos.extend(self.feed.prefs.rules.keys().map(|k| Algorithm::Rules(k.clone())));
+        algos.extend(self.feed.prefs.scripts.keys().map(|k| Algorithm::Script(k.clone())));
         let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Sort your feed", "Everythang gets scored on this phone. Nothang about your reading leaves it."));
         for (i, a) in algos.into_iter().enumerate() {
             let on = a == cur;
@@ -1569,6 +1596,7 @@ impl LauncherView {
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         cx.stop_propagation();
                         match &a3 {
+                            Algorithm::Script(n) => v.feed_open_script(n.clone()),
                             Algorithm::Rules(n) => { let src = v.feed.prefs.rules.get(n).cloned().unwrap_or_default(); v.feed.rules_status = rules::status_line(&src); v.feed.rules_test = None; v.feed.input = src; v.feed.screen = Screen::Rules(n.clone()); }
                             _ => v.feed.screen = Screen::Weights,
                         }
@@ -1582,15 +1610,33 @@ impl LauncherView {
             let src = "base = \"for_you\"\n\n[[rule]]\nif = { tag = \"example\" }\nadd = 0.5\n".to_string();
             v.feed.rules_status = rules::status_line(&src); v.feed.rules_test = None; v.feed.input = src; v.feed.screen = Screen::Rules(n); cx.notify();
         })))
-        .child(self.sheet_row(t, "fs-import", "Brang one in…".into(), "A rules .toml file".into(), false).on_click(cx.listener(|_v, _, _w, _cx| {
+        .child(self.sheet_row(t, "fs-new-script", "+ New script".into(), "Rhai · fn score(a, me) · your code, your rang".into(), false).on_click(cx.listener(|v, _, _w, cx| {
+            let n = (1..).map(|i| format!("Script {i}")).find(|n| !v.feed.prefs.scripts.contains_key(n)).unwrap();
+            v.feed.input = script::TEMPLATE.to_string();
+            v.feed.rules_status = script::status_line(&v.feed.input); v.feed.rules_test = None; v.feed.screen = Screen::Script(n); cx.notify();
+        })))
+        .child(self.sheet_row(t, "fs-import", "Brang one in…".into(), "A rules .toml or script .rhai file".into(), false).on_click(cx.listener(|_v, _, _w, _cx| {
             _v.feed.picking = true;
             br::pick_document("feed-rules");
         })))
         .into_any_element()
     }
 
-    /// A rules file picked through the document picker.
+    fn feed_open_script(&mut self, n: String) {
+        let src = self.feed.prefs.scripts.get(&n).cloned().unwrap_or_default();
+        self.feed.rules_status = script::status_line(&src); self.feed.rules_test = None; self.feed.input = src; self.feed.screen = Screen::Script(n);
+    }
+
+    /// A rules file (or a Rhai script, told apart by `fn score`) picked through the document picker.
     pub(super) fn feed_rules_picked(&mut self, text: &str, cx: &mut Context<Self>) {
+        if text.contains("fn score") {
+            let n = (1..).map(|i| format!("Imported script {i}")).find(|n| !self.feed.prefs.scripts.contains_key(n)).unwrap();
+            self.feed.input = text.to_string();
+            self.feed.rules_status = script::status_line(text); self.feed.rules_test = None;
+            self.feed.screen = Screen::Script(n);
+            cx.notify();
+            return;
+        }
         let n = (1..).map(|i| format!("Imported {i}")).find(|n| !self.feed.prefs.rules.contains_key(n)).unwrap();
         self.feed.input = text.to_string();
         self.feed.rules_status = rules::status_line(text);
@@ -1647,6 +1693,74 @@ impl LauncherView {
             d = d.child(div().px_5().flex().gap_2().child(dm(Type::Details, c(t.accent()), format!("{}", i + 1))).child(rt(Type::H4, c(t.text()), r.entry.item.title.clone()).line_clamp(1)));
         }
         d.child(self.sheet_button(t, "fw-reset", "Reset to defaults".into()).on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.weights = Weights::default(); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); })))
+            .into_any_element()
+    }
+
+    /// Line-numbered editor shared by rules and scripts; the status line's error line is marked.
+    fn feed_code_view(&self, t: &Theme) -> gpui::Div {
+        let src = &self.feed.input;
+        let bad = self.feed.rules_status.strip_prefix("line ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok());
+        let mut lines = div().mx_5().p_3().rounded(px(12.0)).bg(c(popup::muted(t))).border_2()
+            .border_color(c(if self.feed.focus == Some(Field::Rules) { t.accent() } else { t.text_dim() })).flex().flex_col();
+        let total = src.split('\n').count();
+        for (i, l) in src.split('\n').enumerate() {
+            let caret = self.feed.focus == Some(Field::Rules) && i + 1 == total;
+            let num = if bad == Some(i + 1) { t.danger() } else { t.text_dim() };
+            lines = lines.child(div().flex().gap_2().child(dm(Type::Details, c(num), format!("{:>2}", i + 1))).child(dm(Type::Details, c(t.text()), if caret { format!("{l}▏") } else { l.to_string() })));
+        }
+        lines
+    }
+
+    fn feed_sheet_script(&mut self, t: &Theme, name: String, cx: &mut Context<Self>) -> AnyElement {
+        let ok = self.feed.rules_status.starts_with('✓');
+        let (n2, n3) = (name.clone(), name.clone());
+        div().flex().flex_col().gap_2()
+            .child(self.sheet_title(t, &name, "Rhai · fn score(a, me) → number, or () to hide. No network, no files, no clock but hour(). 50,000 ops per article."))
+            .child(self.feed_code_view(t).id("fsc-editor").on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
+            .child(div().px_5().child(dm(Type::Details, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
+            .children(self.feed.rules_test.clone().map(|s| tang_ui::card(t).mx_5().p_3().child(dm(Type::Details, c(t.text()), s))))
+            .child(div().flex()
+                .child(self.sheet_button(t, "fsc-test", "Test on top article".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
+                    let target = v.feed.ranked.first().map(|r| r.entry.clone()).or_else(|| v.feed.entries.first().cloned());
+                    v.feed.rules_test = Some(match target {
+                        None => "No articles to test on yet.".into(),
+                        Some(e) => {
+                            let subs = v.feed_subs(); let p = &v.feed.prefs;
+                            let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: 0, tag_filter: None };
+                            match Script::compile(&v.feed.input, local_hour()).and_then(|sc| sc.trial(&e, &v.feed.entries, &ctx)) {
+                                Ok(tr) => format!("“{}”\nscore {} · {:.2} ms · {} / {} ops", e.item.title,
+                                    tr.score.map_or("() → hidden".into(), |s| format!("{s:.3}")), tr.time.as_secs_f64() * 1000.0, tr.ops, script::MAX_OPS),
+                                Err(err) => err.to_string(),
+                            }
+                        }
+                    });
+                    cx.notify();
+                })))
+                .child(self.sheet_button(t, "fsc-run", "Run on feed".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
+                    let subs = v.feed_subs(); let p = &v.feed.prefs;
+                    let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: 0, tag_filter: None };
+                    v.feed.rules_test = Some(match Script::compile(&v.feed.input, local_hour()) {
+                        Err(e) => e.to_string(),
+                        Ok(sc) => { let r = sc.rank(&v.feed.entries, &ctx);
+                            match r.fallback {
+                                Some(e) => format!("Went bang: {e}\nThe feed would fall back to For you."),
+                                None => format!("Whole feed: {} articles in {:.0} ms · max {} / {} ops\nTop: {}", r.ranked.len(), r.time.as_secs_f64() * 1000.0, r.max_ops, script::MAX_OPS,
+                                    r.ranked.first().map_or("—".into(), |x| x.entry.item.title.clone())),
+                            } }
+                    });
+                    cx.notify();
+                }))))
+            .child(self.sheet_button(t, "fsc-use", "Use script".into()).on_click(cx.listener(move |v, _, _w, cx| {
+                if Script::compile(&v.feed.input, local_hour()).is_ok() {
+                    v.feed.prefs.scripts.insert(n2.clone(), v.feed.input.clone());
+                    v.feed.prefs.algorithm = Algorithm::Script(n2.clone());
+                    v.feed_save_prefs(); v.feed_rerank();
+                    if v.feed.focus.take().is_some() { v.hide_keyboard(); }
+                    v.feed.screen = Screen::List;
+                }
+                cx.notify();
+            })))
+            .child(self.sheet_row(t, "fsc-share", "Share as a file".into(), String::new(), false).on_click(cx.listener(move |v, _, _w, _cx| { br::share_text(&format!("{n3}.rhai"), &v.feed.input); })))
             .into_any_element()
     }
 

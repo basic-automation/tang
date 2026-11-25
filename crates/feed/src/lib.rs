@@ -12,6 +12,7 @@ pub mod lists;
 pub mod rank;
 pub mod reader;
 pub mod rules;
+pub mod script;
 pub mod signals;
 pub mod tags;
 pub mod store;

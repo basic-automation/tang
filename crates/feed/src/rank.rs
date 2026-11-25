@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind", content = "name")]
-pub enum Algorithm { Latest, UnreadFirst, Balanced, ForYou, Digest, Rules(String) }
+pub enum Algorithm { Latest, UnreadFirst, Balanced, ForYou, Digest, Rules(String), Script(String) }
 
 impl Default for Algorithm { fn default() -> Self { Algorithm::Latest } }
 
@@ -17,7 +17,7 @@ impl Algorithm {
     pub fn builtins() -> [Algorithm; 5] { [Self::Latest, Self::UnreadFirst, Self::Balanced, Self::ForYou, Self::Digest] }
     pub fn label(&self) -> String {
         match self { Self::Latest => "Latest".into(), Self::UnreadFirst => "Unread first".into(), Self::Balanced => "Balanced".into(),
-                     Self::ForYou => "For you".into(), Self::Digest => "Digest".into(), Self::Rules(n) => n.clone() }
+                     Self::ForYou => "For you".into(), Self::Digest => "Digest".into(), Self::Rules(n) | Self::Script(n) => n.clone() }
     }
     pub fn description(&self) -> &'static str {
         match self {
@@ -27,9 +27,10 @@ impl Algorithm {
             Self::ForYou => "Read time + your tags, fading with age",
             Self::Digest => "Top 5 per tag, twice a day",
             Self::Rules(_) => "Your rules file",
+            Self::Script(_) => "Your Rhai script",
         }
     }
-    pub fn editable(&self) -> bool { matches!(self, Self::ForYou | Self::Rules(_)) }
+    pub fn editable(&self) -> bool { matches!(self, Self::ForYou | Self::Rules(_) | Self::Script(_)) }
 }
 
 /// For-you weights; each slider in the weights sheet maps to one field.
@@ -83,7 +84,7 @@ pub fn feed_read_ratios(entries: &[Entry], wpm: f64) -> HashMap<String, f64> {
     acc.into_iter().filter(|(_, (_, n))| *n >= MIN_OPENED).map(|(k, (s, n))| (k, s / n as f64)).collect()
 }
 
-fn visible<'e>(entries: &'e [Entry], c: &Ctx) -> Vec<&'e Entry> {
+pub(crate) fn visible<'e>(entries: &'e [Entry], c: &Ctx) -> Vec<&'e Entry> {
     entries.iter()
         .filter(|e| !e.less_like && c.sub(&e.item.feed_url).map_or(true, |s| !s.muted))
         .filter(|e| c.tag_filter.map_or(true, |t| tags::effective(e, &c.feed_tags(&e.item.feed_url)).iter().any(|x| x.eq_ignore_ascii_case(t))))
@@ -173,6 +174,8 @@ pub fn rank(entries: &[Entry], algo: &Algorithm, c: &Ctx, rules: Option<&RuleSet
         Algorithm::Balanced => { latest_order(&mut v); plain(balance(v, 3)) }
         Algorithm::ForYou => Output::List(for_you_order(scored(&v, c, &ratios), c)),
         Algorithm::Digest => digest(&v, c, &ratios),
+        // Scripts run through script::Script::rank (the caller compiles once); without one, For you.
+        Algorithm::Script(_) => Output::List(for_you_order(scored(&v, c, &ratios), c)),
         Algorithm::Rules(_) => {
             let rs = match rules { Some(r) => r, None => return Output::List(for_you_order(scored(&v, c, &ratios), c)) };
             let base = scored(&v, c, &ratios);

@@ -16,11 +16,13 @@ pub struct Prefs {
     pub mark_read_on_scroll: bool,
     /// Rules files by name → TOML source.
     pub rules: std::collections::BTreeMap<String, String>,
+    /// Rhai scripts by name → source.
+    pub scripts: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { algorithm: Algorithm::Latest, weights: Weights::default(), tag_weights: TagWeights::default(), speed: Speed::default(), mark_read_on_scroll: true, rules: Default::default() }
+        Self { algorithm: Algorithm::Latest, weights: Weights::default(), tag_weights: TagWeights::default(), speed: Speed::default(), mark_read_on_scroll: true, rules: Default::default(), scripts: Default::default() }
     }
 }
 
