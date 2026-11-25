@@ -1149,6 +1149,78 @@ def su_home(b, x, y):
     pill(b, f, t, SEARCH_Y4); gbar(b, f, t)
     theme_tag(b, f, t, "setup · revealed home (empty)")
 
+
+# ---- Chip motion (spec item R) ----
+def ch_row(b, f, t, x, y, labels, sel_x=None, sel_w=None, sel_i=None, ink=None, d=0, op=None, gap_at=None, shrink=None, pop=None):
+    """A row of filter chips at 1x. sel_x/sel_w draw the travelling fill; ink = (x0, x1) range where labels read inverted."""
+    cx = x; boxes = []
+    for i, lab in enumerate(labels):
+        w = len(lab) * 7.2 + 28
+        if gap_at is not None and i == gap_at: cx += 12
+        sc = 1.0
+        if shrink is not None and i == shrink: sc = 0.4
+        if pop is not None and i == pop: sc = 1.12
+        ww = w * sc; hh = 32 * sc; oy = (32 - hh) / 2
+        o = op if op is not None and i >= 0 else None
+        b.rect(f, cx + (w - ww) / 2, y + oy, ww, hh, t["surface"], hh / 2, stroke=t["text"], sw=1, opacity=(o[i] if o else None))
+        boxes.append((cx, w, lab, sc, (o[i] if o else None), oy))
+        cx += w + 8
+    if sel_i is not None and sel_x is None:
+        sel_x, sel_w = boxes[sel_i][0], boxes[sel_i][1]
+    if sel_x is not None:
+        b.rect(f, sel_x + 2, y + 2, sel_w, 32, t["accent"], 16)
+        b.rect(f, sel_x, y, sel_w, 32, t["text"], 16)
+    for bx, w, lab, sc, o, oy in boxes:
+        inv = sel_x is not None and sel_x <= bx + w / 2 <= sel_x + sel_w
+        if sc > 0.6: b.text(f, lab, bx, y + 8, BODY, 12, t["bg"] if inv else t["text"], w=w, align="center")
+    return boxes
+
+def ch_board(b, name, x, y, title, cells, foot):
+    t, f = rm_frame(b, name, x, y, "chip")
+    b.rect(f, 12, 64, W - 24, 760, t["bg"], 24, opacity=0.88)
+    b.text(f, title, 24, 80, SUBF, 18, t["text"], w=W - 48)
+    yy = 132
+    for lab, fn in cells:
+        b.text(f, lab, 24, yy, BODY, 10, t["text"], w=W - 48)
+        fn(b, f, t, 24, yy + 18)
+        yy += 86
+    b.text(f, foot, 24, 780, BODY, 10, t["dim"], w=W - 48)
+    theme_tag(b, f, t, f"{name} · chip · {title.split(':')[0].lower()}")
+
+TAGS = ["All", "Tech", "News", "Design"]
+def ch_filter(b, name, x, y):
+    bx = lambda i: 24 + sum(len(l) * 7.2 + 36 for l in TAGS[:i])
+    wid = lambda i: len(TAGS[i]) * 7.2 + 28
+    a, c = bx(1), bx(2)
+    ch_board(b, name, x, y, "Filter: selection slides", [
+        ("0 ms · Tech selected, finger on News (press 2 dp)", lambda b, f, t, X, Y: ch_row(b, f, t, X, Y, TAGS, sel_i=1)),
+        ("80 ms · fill stretches toward News, ink flips labels", lambda b, f, t, X, Y: ch_row(b, f, t, X, Y, TAGS, sel_x=a + 20, sel_w=(c + wid(2)) - (a + 20) - 10)),
+        ("160 ms · lands with a small overshoot (+1 dp)", lambda b, f, t, X, Y: ch_row(b, f, t, X, Y, TAGS, sel_x=c + 1, sel_w=wid(2))),
+        ("280 ms · at rest on News, shadow under it", lambda b, f, t, X, Y: ch_row(b, f, t, X, Y, TAGS, sel_i=2)),
+        ("row pop-in · rise 6 dp + fade, 24 ms apart", lambda b, f, t, X, Y: ch_row(b, f, t, X, Y, TAGS, sel_i=0, op=[1, 0.8, 0.45, 0.15])),
+        ("new tag pops in (1.12×), neighbours slide", lambda b, f, t, X, Y: ch_row(b, f, t, X, Y, TAGS[:2] + ["Rust"] + TAGS[2:3], sel_i=0, pop=2)),
+        ("removed tag shrinks, gap closes", lambda b, f, t, X, Y: ch_row(b, f, t, X, Y, TAGS, sel_i=0, shrink=2)),
+    ], "Fill = toggle knob motion (spec P): one LIFT spring, stretch × (1 + 0.4·sin πp), width eases to the new label. Only the selected chip carries the 2 dp accent shadow.")
+
+def ch_hint_draw(b, f, t, cx, y, text, op=1.0, dx=0, dy=0, w=None):
+    w = w or len(text) * 7.2 + 32
+    b.rect(f, cx - w / 2 + dx, y + dy, w, 32, t["text"], 16, opacity=op)
+    tw = len(text) * 7.2 + 32
+    if tw <= w + 1: b.text(f, text, cx - w / 2 + dx, y + 8 + dy, BODY, 12, t["bg"], w=w, align="center")
+
+def ch_hint(b, name, x, y):
+    s1, s2 = "Pop that thang into Files", "Dock's full · swap with the Camera thang"
+    w1, w2 = len(s1) * 7.2 + 32, len(s2) * 7.2 + 32
+    C = W / 2 - 24
+    ch_board(b, name, x, y, "Hint: appear, morph, refuse, fade", [
+        ("appear · rises 6 dp and fades in, no bounce", lambda b, f, t, X, Y: ch_hint_draw(b, f, t, C + X, Y, s1, op=0.5, dy=4)),
+        ("at rest over the drop target", lambda b, f, t, X, Y: ch_hint_draw(b, f, t, C + X, Y, s1)),
+        ("text changes · capsule eases wider, text cross-fades", lambda b, f, t, X, Y: ch_hint_draw(b, f, t, C + X, Y, s2, w=(w1 + w2) / 2)),
+        ("new text at rest", lambda b, f, t, X, Y: ch_hint_draw(b, f, t, C + X, Y, s2)),
+        ("refused drop · one head shake, then fades", lambda b, f, t, X, Y: ch_hint_draw(b, f, t, C + X, Y, "Home's packed... Dang!", dx=-5)),
+        ("toast · holds 2 s, sinks 6 dp and fades", lambda b, f, t, X, Y: ch_hint_draw(b, f, t, C + X, Y, "Tang says who did?", op=0.4, dy=6)),
+    ], "Hints sit near the finger mid-drag, so no overshoot. Width eases on LIFT (400/28/1); text cross-fades over 120 ms; accepted drop fades 100 ms.")
+
 def search_v2(b, f, t, q, y=None):
     y = y if y is not None else H - 92
     d = pill_focus(b, f, t, y)       # typing = keyboard up = focused
@@ -3963,6 +4035,12 @@ if __name__ == "__main__":
         label(b, "First-open setup flow (sketch)", X0, Y - 60)
         for i, fn in enumerate((su_welcome, su_default, su_theme, su_extras, su_spaces, su_reveal, su_home)):
             fn(b, X0 + i * GAP, Y)
+    elif sec == "chipmotion":
+        Y = 7700
+        label(b, "Chip motion — filter slide, hint morph (spec R)", X0, Y - 60)
+        ch_filter(b, "Chevron", X0, Y)
+        ch_hint(b, "Chevron", X0 + GAP, Y)
+        ch_filter(b, "Topo", X0 + 2 * GAP, Y)
     elif sec == "pages":
         Y = 7200
         label(b, "Home pages — each workspace is a page set (user decision, Phase 5)", X0, Y - 60)
