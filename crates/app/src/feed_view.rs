@@ -145,7 +145,8 @@ pub(super) struct Feed {
     kb: f32,
     /// Exit-test log state: page-enter time, scroll gesture (start, frames), Browse window open.
     open_t0: Option<Instant>,
-    scroll_t0: Option<(Instant, u32)>,
+    refresh_after_reload: bool,
+    scroll_t0: Option<(Option<Instant>, Instant, u32)>,
     browse_logged: bool,
 }
 
@@ -156,7 +157,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, scroll_t0: None, browse_logged: false,
+            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, scroll_t0: None, browse_logged: false,
         }
     }
 }
@@ -198,8 +199,9 @@ impl LauncherView {
             return;
         }
         br::configure_job(true);
+        // Refresh only once the stored list is up, so the open isn't stuck behind the engine lock.
+        self.feed.refresh_after_reload = true;
         self.feed_reload(cx);
-        self.feed_refresh(true, cx);
     }
 
     /// Left the page: close transient UI, stop the reader clock.
@@ -299,6 +301,9 @@ impl LauncherView {
                 v.feed.entries = entries;
                 v.feed.last_refreshed = last;
                 v.feed_rerank();
+                if std::mem::take(&mut v.feed.refresh_after_reload) {
+                    v.feed_refresh(true, cx);
+                }
                 if let Some(t0) = v.feed.open_t0.take() {
                     let feeds = v.feed_subs().len();
                     flog::event(&["open", &t0.elapsed().as_millis().to_string(), &v.feed.entries.len().to_string(), &feeds.to_string()]);
@@ -371,6 +376,13 @@ impl LauncherView {
     }
 
     // ---------- thumbnails ----------
+
+    /// Card index range to build: one screen above to about two below the viewport.
+    fn feed_window(&self, n: usize) -> (usize, usize) {
+        let off = -f32::from(self.feed.scroll.offset().y);
+        let first = ((off - HERO_H) / (COMPACT_H + GAP)).max(0.0) as usize;
+        (first.saturating_sub(2), (first + 10).min(n))
+    }
 
     /// Only cards within about two screens of the viewport may load thumbnails
     /// (the list draws every card; 500 items must not mean 500 image requests).
@@ -722,7 +734,7 @@ impl LauncherView {
             self.feed_page_enter(cx);
         }
         self.feed.kb = self.bottom_inset(window.scale_factor());
-        if let Some((_, n)) = self.feed.scroll_t0.as_mut() { *n += 1 }
+        if let Some((first, last, n)) = self.feed.scroll_t0.as_mut() { let now = Instant::now(); first.get_or_insert(now); *last = now; *n += 1 }
         let browsing = matches!(self.feed.screen, Screen::Browse | Screen::ListDetail(_) | Screen::AddGit);
         if browsing != self.feed.browse_logged {
             self.feed.browse_logged = browsing;
@@ -807,10 +819,11 @@ impl LauncherView {
             .px(px(SIDE)).pt(px(8.0)).pb(px(bottom + 16.0)).flex().flex_col().gap(px(GAP))
             .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
                 match e.touch_phase {
-                    TouchPhase::Started => v.feed.scroll_t0 = Some((Instant::now(), 0)),
-                    TouchPhase::Ended | TouchPhase::Cancelled => if let Some((t0, n)) = v.feed.scroll_t0.take() {
-                        let ms = t0.elapsed().as_millis().max(1);
-                        if n >= 5 { flog::event(&["frames", &n.to_string(), &ms.to_string(), &format!("{:.0}", n as f64 * 1000.0 / ms as f64)]); }
+                    TouchPhase::Started => v.feed.scroll_t0 = Some((None, Instant::now(), 0)),
+                    // fps over the frames actually drawn during the gesture: (frames − 1) / (last − first).
+                    TouchPhase::Ended | TouchPhase::Cancelled => if let Some((Some(first), last, n)) = v.feed.scroll_t0.take() {
+                        let ms = (last - first).as_secs_f64() * 1000.0;
+                        if n >= 5 && ms > 0.0 { flog::event(&["frames", &n.to_string(), &format!("{ms:.0}"), &format!("{:.0}", (n - 1) as f64 * 1000.0 / ms)]); }
                     },
                     _ => {}
                 }
@@ -835,11 +848,18 @@ impl LauncherView {
             col = col.child(self.feed_digest_card(t, slot, &groups, cx));
             return col.into_any_element();
         }
+        // Cards have fixed heights, so only those near the viewport are built; spacers keep
+        // the scroll extent (665 cards per frame dropped a scroll gesture to 8 fps on the 10a).
         let n = self.feed.ranked.len();
-        for i in 0..n {
+        let (lo, hi) = self.feed_window(n);
+        let hero = hero_h(self.feed.ranked.first().and_then(|r| r.entry.item.thumbnail.as_deref()).and_then(|u| self.feed.thumbs.get(u)).is_some_and(|x| x.is_some()));
+        let y_of = |i: usize| if i == 0 { 0.0 } else { hero + GAP + (i - 1) as f32 * (COMPACT_H + GAP) };
+        if lo > 0 { col = col.child(div().flex_none().h(px(y_of(lo) - GAP))) }
+        for i in lo..hi {
             let el = if i == 0 { self.feed_hero(t, i, &subs, cx) } else { self.feed_compact(t, i, &subs, cx) };
             col = col.child(el);
         }
+        if hi < n { col = col.child(div().flex_none().h(px(y_of(n) - y_of(hi) - GAP))) }
         col.into_any_element()
     }
 
