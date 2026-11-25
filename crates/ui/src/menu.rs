@@ -82,19 +82,53 @@ fn chrome(tabs: bool) -> f32 {
     2.0 * PAD + HEADER_H + if tabs { TABS } else { 0.0 } + 2.0 * BORDER
 }
 
+/// Line height of popup text, relative to its font size (rows set it
+/// explicitly so [`text_row_height`] matches what is drawn).
+pub const LINE: f32 = 1.25;
+/// Vertical padding inside a row that has grown past [`ROW_H`].
+pub const ROW_PAD: f32 = 4.0;
+/// The Actions footer's 1 dp top divider sits outside its 48 dp targets.
+pub const DIVIDER: f32 = 1.0;
+/// Design sizes (dp at font scale 1) of a permission row's lines.
+pub const PERM_LABEL: f32 = 12.0;
+pub const PERM_SUB: f32 = 10.0;
+
+/// Height of a row of text lines (design sizes at font scale 1) at font
+/// scale `scale`: `max(ROW_H, content)`, so rows grow with the text and a
+/// line never draws over the next row.
+pub fn text_row_height(scale: f32, lines: &[f32]) -> f32 {
+    let content: f32 = lines.iter().map(|s| s * scale * LINE).sum::<f32>() + 2.0 * ROW_PAD;
+    ROW_H.max(content)
+}
+
+/// A Permissions-tab row: the label, plus the sub-line when there is one.
+pub fn perm_row_height(scale: f32, sub: bool) -> f32 {
+    if sub { text_row_height(scale, &[PERM_LABEL, PERM_SUB]) } else { text_row_height(scale, &[PERM_LABEL]) }
+}
+
+/// Actions-tab row (one P line).
+pub fn action_row_height(scale: f32) -> f32 {
+    text_row_height(scale, &[PERM_LABEL])
+}
+
+/// The Permissions hint footer: [`PERM_FOOTER`], growing with its Details line.
+pub fn perm_footer_height(scale: f32) -> f32 {
+    PERM_FOOTER.max(PERM_SUB * scale * LINE + ROW_PAD)
+}
+
 /// Natural card height: pinned chrome plus the taller tab (list + footer),
 /// so switching tabs never moves or resizes the card. The 2·BORDER term is
 /// a code-side addition (build.py leaves it out): the border is drawn inside
-/// the card's box here.
-pub fn natural_height(action_rows: usize, perm_rows: usize, tabs: bool) -> f32 {
-    let actions = action_rows as f32 * ROW_H + ACT_FOOTER;
-    let perms = if tabs { perm_rows.max(1) as f32 * ROW_H + PERM_FOOTER } else { 0.0 };
+/// the card's box here. `perm_rows_h` is the summed [`perm_row_height`]s.
+pub fn natural_height(action_rows: usize, perm_rows_h: f32, tabs: bool, scale: f32) -> f32 {
+    let actions = action_rows as f32 * action_row_height(scale) + ACT_FOOTER + DIVIDER;
+    let perms = if tabs { perm_rows_h.max(ROW_H) + perm_footer_height(scale) } else { 0.0 };
     chrome(tabs) + actions.max(perms)
 }
 
 /// Smallest card: chrome, one list row and the larger footer.
-pub fn min_height(tabs: bool) -> f32 {
-    chrome(tabs) + ROW_H + ACT_FOOTER.max(if tabs { PERM_FOOTER } else { 0.0 })
+pub fn min_height(tabs: bool, scale: f32) -> f32 {
+    chrome(tabs) + action_row_height(scale) + (ACT_FOOTER + DIVIDER).max(if tabs { perm_footer_height(scale) } else { 0.0 })
 }
 
 /// Left edge of the notch whose tip points at `anchor_x`, kept
@@ -407,13 +441,40 @@ mod tests {
     #[test]
     fn heights() {
         // Open + 2 shortcuts, 3 perms: actions tab is taller.
-        let h = natural_height(3, 3, true);
-        assert_eq!(h, 2.0 * PAD + HEADER_H + TABS + 3.0 * ROW_H + ACT_FOOTER + 2.0 * BORDER);
+        let h = natural_height(3, 3.0 * ROW_H, true, 1.0);
+        assert_eq!(h, 2.0 * PAD + HEADER_H + TABS + 3.0 * ROW_H + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
         // 8 perms: the permissions tab sets the height for both.
-        assert_eq!(natural_height(1, 8, true), 2.0 * PAD + HEADER_H + TABS + 8.0 * ROW_H + PERM_FOOTER + 2.0 * BORDER);
-        assert_eq!(min_height(true), 2.0 * PAD + HEADER_H + TABS + ROW_H + ACT_FOOTER + 2.0 * BORDER);
-        assert!(min_height(false) < min_height(true));
-        assert!(natural_height(1, 0, false) >= min_height(false));
+        assert_eq!(natural_height(1, 8.0 * ROW_H, true, 1.0), 2.0 * PAD + HEADER_H + TABS + 8.0 * ROW_H + PERM_FOOTER + 2.0 * BORDER);
+        assert_eq!(min_height(true, 1.0), 2.0 * PAD + HEADER_H + TABS + ROW_H + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
+        assert!(min_height(false, 1.0) < min_height(true, 1.0));
+        assert!(natural_height(1, 0.0, false, 1.0) >= min_height(false, 1.0));
+    }
+
+    #[test]
+    fn rows_grow_with_the_font_scale() {
+        // Font scale 1: every row is the 40 dp design row.
+        assert_eq!(perm_row_height(1.0, true), ROW_H);
+        assert_eq!(perm_row_height(1.0, false), ROW_H);
+        assert_eq!(action_row_height(1.0), ROW_H);
+        assert_eq!(perm_footer_height(1.0), PERM_FOOTER);
+        // Font scale 2: label + sub-line (2·12 + 2·10)·1.25 + 8 = 63 dp,
+        // so the sub-line never draws over the next row.
+        let h = perm_row_height(2.0, true);
+        assert_eq!(h, (24.0 + 20.0) * LINE + 2.0 * ROW_PAD);
+        assert!(h >= 2.0 * (PERM_LABEL + PERM_SUB) * LINE);
+        assert!(perm_row_height(2.0, false) < h);
+        // Monotonic, never below the 40 dp floor.
+        let mut last = 0.0;
+        for k in 5..=30 {
+            let s = k as f32 / 10.0;
+            let h = perm_row_height(s, true);
+            assert!(h >= ROW_H && h >= last);
+            last = h;
+        }
+        // The card holds the grown rows: 6 rows at 2.0 outgrow 6 at 1.0.
+        assert!(natural_height(1, 6.0 * perm_row_height(2.0, true), true, 2.0) > natural_height(1, 6.0 * ROW_H, true, 1.0));
+        // The hint footer grows with its line.
+        assert!(perm_footer_height(2.0) >= 2.0 * PERM_SUB * LINE);
     }
 
     #[test]

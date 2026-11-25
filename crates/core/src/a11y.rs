@@ -152,6 +152,12 @@ pub fn menu_pane(label: &str) -> String {
 
 pub const CLOSE_MENU: &str = "Close menu";
 
+/// A Permissions-tab row: "<Permission>: on|off, opens system page" (the
+/// switch is read-only; a tap opens the app's system details page).
+pub fn perm(label: &str, on: bool) -> String {
+    format!("{label}: {}, opens system page", if on { "on" } else { "off" })
+}
+
 /// "<tab name>, tab, N of M" (selection is a flag, not text).
 pub fn tab(name: &str, n: usize, of: usize) -> String {
     format!("{name}, tab, {n} of {of}")
@@ -175,6 +181,12 @@ pub fn pill(query: &str, drawer: bool, loading: bool, error: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn perm_rows_say_state_and_destination() {
+        assert_eq!(perm("Camera", true), "Camera: on, opens system page");
+        assert_eq!(perm("Network", false), "Network: off, opens system page");
+    }
 
     #[test]
     fn ids_are_stable_positive_and_distinct() {

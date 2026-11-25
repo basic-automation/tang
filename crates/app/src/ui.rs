@@ -6047,10 +6047,13 @@ impl LauncherView {
         let (row_top, row_bottom) = self.menu_anchor(m);
         // Safe area: below the status bar, above the keyboard/nav bar.
         let perms = self.apps[ai].perms.clone();
-        let natural = popup::natural_height(rows.len(), perms.len(), true);
+        let fs = tang_ui::font_scale();
+        // Rows grow with the font (max(40 dp, content)); the card holds them.
+        let perm_rows_h: f32 = perms.iter().map(|(p, g)| popup::perm_row_height(fs, p.sublabel(*g).is_some())).sum();
+        let natural = popup::natural_height(rows.len(), perm_rows_h, true, fs);
         let place = launcher_core::menu::place(row_top, row_bottom, top, vh - bottom, popup::GAP, natural);
         // Natural when it fits, else the side's space, never below min_h.
-        let card_h = place.height(natural, popup::min_height(true));
+        let card_h = place.height(natural, popup::min_height(true, fs));
 
         // Scale + fade from the anchor on the open spring: GPUI divs have no
         // transform, so the card grows from the row's side (offset + width).
@@ -6086,7 +6089,13 @@ impl LauncherView {
         card = card.children(self.a11y.mark("menu-pane", launcher_core::a11y::Role::Pane, launcher_core::a11y::menu_pane(&app_label), launcher_core::a11y::flag::DISMISSABLE));
         card = card.child(self.menu_tabs(m.perms_tab, cx));
 
+        // Popup rows MAY ellipsize (spec H / ROADMAP 3.7: "Popup rows and titles
+        // may ellipsize"); grid labels never do. The long label is picked only
+        // when it measures whole in the same dp geometry the row is drawn with
+        // (px 8 + 12 dp gap, not rem-based spacing).
         let label_avail = width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0;
+        let action_h = popup::action_row_height(fs);
+        let action_slop = ((popup::ROW_HIT - action_h) / 2.0).max(0.0);
         let ts = cx.text_system().clone();
         let mut list = div().id("menu-rows").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&m.scroll);
         if let Some(n) = self.notif_for(&m.id) {
@@ -6179,20 +6188,21 @@ impl LauncherView {
                 div()
                     .id(("menu-row", n))
                     .relative()
-                    .children(self.a11y.mark(
+                    .children(self.a11y.mark_slop(
                         format!("menu-row/{n}"),
                         launcher_core::a11y::Role::Button,
                         if matches!(item, MenuItem::Open) { format!("Open {app_label}") } else { label.to_string() },
                         launcher_core::a11y::flag::CLICKABLE | if matches!(item, MenuItem::Shortcut(_)) { launcher_core::a11y::flag::LONG_CLICKABLE } else { 0 },
+                        action_slop,
                     ))
                     .children(sc_press)
                     .mx(px(popup::PAD))
-                    .h(px(popup::ROW_H))
+                    .h(px(action_h))
                     .px(px(8.0))
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap_3()
+                    .gap(px(12.0))
                     .ty(Type::P)
                     .rounded(px(popup::RADIUS - popup::PAD))
                     .active(|d| d.bg(c(popup::muted(t))))
@@ -6307,7 +6317,9 @@ impl LauncherView {
                 div()
                     .id("menu-footer")
                     .flex_none()
-                    .h(px(popup::ACT_FOOTER))
+                    // 48 dp targets below the 1 dp divider: the divider must not
+                    // clip the buttons to 47 dp (J).
+                    .h(px(popup::ACT_FOOTER + popup::DIVIDER))
                     // Narrow cards never shrink a target: the row scrolls.
                     .overflow_x_scroll()
                     .mx(px(12.0))
@@ -6415,6 +6427,13 @@ impl LauncherView {
                 .right_0()
                 .top(px(-pad))
                 .bottom(px(-pad))
+                // The node reports the 48 dp hit, not the 20 dp segment (J).
+                .children(self.a11y.mark(
+                    format!("menu-tab/{n}"),
+                    launcher_core::a11y::Role::Button,
+                    launcher_core::a11y::tab(if n == 0 { "Actions" } else { "Permissions" }, n + 1, 2),
+                    launcher_core::a11y::flag::CLICKABLE | if selected { launcher_core::a11y::flag::SELECTED } else { 0 },
+                ))
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     if let Some(m) = v.menu.as_mut() {
                         m.perms_tab = n == 1;
@@ -6432,12 +6451,6 @@ impl LauncherView {
                 .justify_center()
                 .when(selected, |d| d.bg(c(t.text())))
                 .active(|d| d.opacity(0.7))
-                .children(self.a11y.mark(
-                    format!("menu-tab/{n}"),
-                    launcher_core::a11y::Role::Button,
-                    launcher_core::a11y::tab(if n == 0 { "Actions" } else { "Permissions" }, n + 1, 2),
-                    launcher_core::a11y::flag::CLICKABLE | if selected { launcher_core::a11y::flag::SELECTED } else { 0 },
-                ))
                 .child(popup::glyph_at(glyph, c(if selected { t.bg() } else { t.text() }), popup::TAB_GLYPH))
                 .child(hit)
         };
@@ -6465,16 +6478,28 @@ impl LauncherView {
             let msg = if primary { "No tracked permissions requested." } else { "Not readable for this profile." };
             list = list.child(div().flex_none().h(px(popup::ROW_H)).px(px(16.0)).flex().items_center().ty(Type::P).text_color(c(t.text_dim())).child(msg));
         }
+        let fs = tang_ui::font_scale();
         for (n, (perm, grant)) in perms.iter().enumerate() {
             let id = m.id.clone();
-            // 48 dp hit area over the 40 dp visual row.
+            let sub = perm.sublabel(*grant);
+            // Grows with the text: max(40 dp, content), so a sub-line never
+            // draws over the next row (font scale 2.0).
+            let row_h = popup::perm_row_height(fs, sub.is_some());
+            let slop = ((popup::ROW_HIT - row_h) / 2.0).max(0.0);
+            // ≥ 48 dp hit area over the visual row.
             let hit = div()
                 .id(("perm-hit", n))
                 .absolute()
                 .left_0()
                 .right_0()
-                .top(px(-4.0))
-                .bottom(px(-4.0))
+                .top(px(-slop))
+                .bottom(px(-slop))
+                .children(self.a11y.mark(
+                    format!("menu-perm/{n}"),
+                    launcher_core::a11y::Role::Toggle,
+                    launcher_core::a11y::perm(perm.label(), grant.is_on()),
+                    launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::CHECKABLE | if grant.is_on() { launcher_core::a11y::flag::CHECKED } else { 0 },
+                ))
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     v.close_menu();
                     if let Some(r) = v.by_id.get(&id).map(|&i| v.raw[i].clone()) {
@@ -6489,15 +6514,15 @@ impl LauncherView {
                 .flex_col()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .child(div().ty(Type::P).text_color(c(t.text())).text_ellipsis().child(perm.label()))
-                .children(perm.sublabel(*grant).map(|s| div().ty(Type::Details).text_color(c(t.text_dim())).text_ellipsis().child(s)));
+                .child(div().ty(Type::P).line_height(gpui::relative(popup::LINE)).text_color(c(t.text())).min_w_0().overflow_hidden().text_ellipsis().child(perm.label()))
+                .children(sub.map(|s| div().ty(Type::Details).line_height(gpui::relative(popup::LINE)).text_color(c(t.text_dim())).min_w_0().overflow_hidden().text_ellipsis().child(s)));
             list = list.child(
                 div()
                     .id(("perm-row", n))
                     .relative()
                     .flex_none()
                     .mx(px(popup::PAD))
-                    .h(px(popup::ROW_H))
+                    .h(px(row_h))
                     .px(px(8.0))
                     .flex()
                     .items_center()
@@ -6519,7 +6544,7 @@ impl LauncherView {
             .child(
                 div()
                     .flex_none()
-                    .h(px(popup::PERM_FOOTER))
+                    .h(px(popup::perm_footer_height(fs)))
                     .px(px(popup::INSET))
                     .flex()
                     .items_center()
@@ -6852,7 +6877,7 @@ impl Render for LauncherView {
                     AnyHit::App(h) => { let a = &self.apps[h.index]; launcher_core::a11y::app(&a.label, a.work, a.private, a.paused) }
                     AnyHit::Setting(h) => settings_catalog().entries[h.index].title.clone(),
                     AnyHit::Action(h) => h.action.title().to_string(),
-                }).and_then(|text| self.a11y.mark(format!("row/{}", self.hit_key(h)), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE));
+                }).and_then(|text| self.a11y.mark_slop(format!("row/{}", self.hit_key(h)), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE, ((popup::ROW_HIT - row_h()) / 2.0).max(0.0)));
                 let el = match h {
                     AnyHit::App(h) => self.row(h, row_w, window, cx).into_any_element(),
                     AnyHit::Setting(h) => self.setting_row(h, row_w, window, cx).into_any_element(),
@@ -6904,7 +6929,7 @@ impl Render for LauncherView {
                         .top(px(if rec_rows.is_empty() { card_dy } else { 0.0 }))
                         .opacity(if rec_rows.is_empty() { card_op } else { 1.0 })
                         .min_h_0()
-                        .mx_3()
+                        .mx(px(12.0))
                         .mb_1()
                         .flex()
                         .flex_col()

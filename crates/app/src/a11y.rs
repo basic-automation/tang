@@ -29,6 +29,13 @@ impl A11y {
     /// An absolute, full-size child that records its parent's painted
     /// (clipped) bounds as a node. `None` while accessibility is off.
     pub fn mark(&self, key: impl Into<String>, role: Role, text: impl Into<String>, flags: u16) -> Option<AnyElement> {
+        self.mark_slop(key, role, text, flags, 0.0)
+    }
+
+    /// Like [`A11y::mark`] but the node reaches `slop` dp past the parent's
+    /// top and bottom edges: a 40 dp row with 4 dp slop reports its 48 dp
+    /// hit area (spec J), still clipped to what is visible.
+    pub fn mark_slop(&self, key: impl Into<String>, role: Role, text: impl Into<String>, flags: u16, slop: f32) -> Option<AnyElement> {
         if !self.on() {
             return None;
         }
@@ -40,7 +47,10 @@ impl A11y {
                 sink.borrow_mut().push(Node::new(key.clone(), rect, role, text.clone(), flags));
             })
             .absolute()
-            .inset_0()
+            .left_0()
+            .right_0()
+            .top(gpui::px(-slop))
+            .bottom(gpui::px(-slop))
             .into_any_element(),
         )
     }
