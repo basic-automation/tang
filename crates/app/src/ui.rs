@@ -68,7 +68,9 @@ fn tag_w(window: &mut Window, text: &str) -> f32 {
 /// The desktop preview drives `set_reduce_motion` itself, so it is left alone there.
 fn sync_reduce_motion(anim_scale: f32, cx: &mut App) {
     if cfg!(target_os = "android") {
-        cx.set_reduce_motion(tang_ui::pill::reduce_motion_for(anim_scale));
+        let on = tang_ui::pill::reduce_motion_for(anim_scale);
+        cx.set_reduce_motion(on);
+        tang_ui::pill::set_reduce_motion(on);
     }
 }
 
@@ -922,6 +924,15 @@ impl LauncherView {
                 }
             }
             BridgeEvent::ThemeChanged => {
+                // Every configuration change lands here (fontScale is in the
+                // manifest's configChanges, so the activity is not recreated):
+                // re-read the system font size; rem follows it on the next frame.
+                let fs = actions::font_scale();
+                if (fs - tang_ui::font_scale()).abs() > f32::EPSILON {
+                    tang_ui::set_font_scale(fs);
+                    log::info!("font scale -> {fs}");
+                    cx.notify();
+                }
                 self.refresh_wallpaper();
                 self.theme_gen += 1;
                 let gen = self.theme_gen;
