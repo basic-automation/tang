@@ -863,6 +863,7 @@ All sizes obey the size rule (12, 18, 36, 48).
 - **Card:** unchanged (radius 20, 2 dp `text` border, `accent` 4 dp shadow, inner clip radius 18, top fade + thumb as in E).
 - **Popup anchoring:** the pressed-row band and the menu's anchor use the new row height (`first_row_y`, `menu.y` centre).
 - **Touch target:** rows sit edge to edge, so the target is the row height, 40 dp at 1×. The user accepted this below Android's 48 dp guideline for result rows; it reaches 48+ dp from font scale 1.2.
+- **Touch target exception (J, user decision):** condensed 40 dp rows are a user-decided exception to J's 48 dp rule. Touch area = the row pitch, split exactly at the visual divider, so a tap always goes to the row under the finger (a 48 dp hit on every row overlapped neighbours by 8 dp and the later row won: a tap 1-3 px above a divider opened the next app). Only the first and last rows extend by the slop to 48 dp, into the list padding. The a11y node still reports 48 dp. The same rule applies to the long-press popup's action rows.
 - **Design:** Components → Results; search screens on "Search & popup" (`build.py` `ROWH = 40`, `RICON = 24`, `result_row`, `results_v2`).
 
 ## 7 · Results motion (user decision, 2026-11-24)

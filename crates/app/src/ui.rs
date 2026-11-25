@@ -54,6 +54,12 @@ fn row_h() -> f32 {
 fn row_slop() -> f32 {
     ((popup::ROW_HIT - row_h()) / 2.0).max(0.0)
 }
+/// Hit slop (top, bottom) for a 40 dp row: rows touch at the visual divider,
+/// so a tap always goes to the row under the finger; only the list's ends
+/// extend by the slop, toward padding (spec J/M condensed-row exception).
+fn ends_slop(top_end: bool, bottom_end: bool, slop: f32) -> (f32, f32) {
+    (if top_end { slop } else { 0.0 }, if bottom_end { slop } else { 0.0 })
+}
 /// Search box: fixed height so a row's position is known without measuring.
 const SEARCH_H: f32 = 48.0;
 /// Space under the search box (mb_4), above it (mt_2), and the results panel's py_1.
@@ -6264,7 +6270,7 @@ impl LauncherView {
     }
 
     /// `row_w`: the card's inner width (rows fill it).
-    fn row(&self, hit: &Hit, row_w: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn row(&self, hit: &Hit, row_w: f32, (st, sb): (f32, f32), window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
         let i = hit.index;
         let app = &self.apps[i];
@@ -6343,10 +6349,9 @@ impl LauncherView {
                 if let Some(bg) = press_bg {
                     use tang_ui::results::metrics::{PRESS_RADIUS, PRESS_X, PRESS_Y};
                     let band = gpui::Bounds::from_corners(
-                        // The row's hitbox carries row_slop() each side; the
-                        // band stays on the visual row.
-                        bounds.origin + gpui::point(px(PRESS_X), px(row_slop() + PRESS_Y)),
-                        bounds.bottom_right() - gpui::point(px(PRESS_X), px(row_slop() + PRESS_Y)),
+                        // The row's hitbox carries end slop; the band stays on the visual row.
+                        bounds.origin + gpui::point(px(PRESS_X), px(st + PRESS_Y)),
+                        bounds.bottom_right() - gpui::point(px(PRESS_X), px(sb + PRESS_Y)),
                     )
                     .intersect(&window.content_mask().bounds);
                     if band.size.height > px(0.0) {
@@ -6385,9 +6390,9 @@ impl LauncherView {
             .relative()
             // Never shrink: a long list scrolls (result-rows) instead of squeezing rows.
             .flex_none()
-            // 48 dp hit over the 40 dp pitch; where rows overlap the later one takes the touch.
-            .h(px(row_h() + 2.0 * row_slop()))
-            .my(px(-row_slop()))
+            // Hit = the 40 dp pitch, split at the divider; list ends add slop.
+            .h(px(row_h() + st + sb))
+            .mt(px(-st)).mb(px(-sb))
             .block_mouse_except_scroll()
             .child(long_press)
             .pl(px(tang_ui::results::metrics::INSET)).pr(px(tang_ui::results::metrics::INSET))
@@ -6480,7 +6485,7 @@ impl LauncherView {
 
     /// A profile action result: lock glyph-free tile with the action's
     /// initial, title, and a "Settings ›" breadcrumb for End session.
-    fn action_row(&self, hit: &ActionHit, row_w: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn action_row(&self, hit: &ActionHit, row_w: f32, (st, sb): (f32, f32), window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
         let action = hit.action;
         let label: SharedString = action.title().into();
@@ -6513,8 +6518,8 @@ impl LauncherView {
         div()
             .id(SharedString::from(key.clone()))
             .relative()
-            .h(px(row_h() + 2.0 * row_slop()))
-            .my(px(-row_slop()))
+            .h(px(row_h() + st + sb))
+            .mt(px(-st)).mb(px(-sb))
             .block_mouse_except_scroll()
             .pl(px(tang_ui::results::metrics::INSET)).pr(px(tang_ui::results::metrics::INSET))
             .flex()
@@ -6541,7 +6546,7 @@ impl LauncherView {
     /// A Settings-screen result: gear tile, title, dim "Parent ›" breadcrumb
     /// when it opens a parent screen, and a GrapheneOS tag. Tap opens it; no
     /// long-press menu.
-    fn setting_row(&self, hit: &SettingHit, row_w: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn setting_row(&self, hit: &SettingHit, row_w: f32, (st, sb): (f32, f32), window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
         let cat = settings_catalog();
         let e = &cat.entries[hit.index];
@@ -6576,8 +6581,8 @@ impl LauncherView {
             .id(SharedString::from(format!("setting-{}", e.id)))
             .relative()
             .flex_none()
-            .h(px(row_h() + 2.0 * row_slop()))
-            .my(px(-row_slop()))
+            .h(px(row_h() + st + sb))
+            .mt(px(-st)).mb(px(-sb))
             .block_mouse_except_scroll()
             .pl(px(tang_ui::results::metrics::INSET)).pr(px(tang_ui::results::metrics::INSET))
             .flex()
@@ -6799,15 +6804,16 @@ impl LauncherView {
                 }),
             };
             let band = |d: gpui::Div| d.absolute().top(px(2.0)).bottom(px(2.0)).left(px(4.0)).right(px(4.0)).rounded(px(popup::RADIUS - popup::PAD));
+            let hit_slop = if action_slop > 0.0 { action_slop + 0.5 } else { 0.0 };
+            let (st, sb) = ends_slop(n == 0, n + 1 == rows.len(), hit_slop);
             let shadow = lift.map(|_| {
-                band(div()).top(px(action_slop + 2.0 + popup::SHADOW)).bottom(px(action_slop + 2.0 - popup::SHADOW)).left(px(popup::PAD + 4.0 + popup::SHADOW)).right(px(popup::PAD + 4.0 - popup::SHADOW)).bg(c(t.text()))
+                band(div()).top(px(st + 2.0 + popup::SHADOW)).bottom(px(sb + 2.0 - popup::SHADOW)).left(px(popup::PAD + 4.0 + popup::SHADOW)).right(px(popup::PAD + 4.0 - popup::SHADOW)).bg(c(t.text()))
             });
             let l = lift.unwrap_or(0.0);
-            // The 48 dp hit: the 40 dp band plus slop, pulled back to the band's
-            // pitch by negative margins; where rows overlap the later one takes the touch.
-            // Half a dp extra so pixel snapping never rounds the hit under 48 dp.
-            let hit_slop = if action_slop > 0.0 { action_slop + 0.5 } else { 0.0 };
-            list = list.child(div().id(("menu-row-hit", n)).relative().flex_none().top(px(rr)).my(px(-hit_slop)).py(px(hit_slop)).block_mouse_except_scroll().opacity(ro).children(shadow).children(sc_press).child(
+            // Hit = the band's pitch, split at the divider so the row under the
+            // finger wins; the first / last rows extend by the slop into the
+            // list padding (J/M). Half a dp extra so snapping never rounds under.
+            list = list.child(div().id(("menu-row-hit", n)).relative().flex_none().top(px(rr)).mt(px(-st)).mb(px(-sb)).pt(px(st)).pb(px(sb)).block_mouse_except_scroll().opacity(ro).children(shadow).children(sc_press).child(
                 popup::row_band(action_h)
                     .id(("menu-row", n))
                     .relative()
@@ -7713,10 +7719,14 @@ impl Render for LauncherView {
         }
         let (card_dy, card_op) = self.results_motion.card(rm_now);
         // Row icon stickers flag their own moments while the rows build.
+        let (n_shown, rec_above) = (shown.len(), !rec_rows.is_empty());
         let hit_rows: Vec<AnyElement> = shown
             .iter()
             .rev()
-            .map(|h| {
+            .enumerate()
+            .map(|(vi, h)| {
+                // vi 0 is the top row; only the list's ends extend past the pitch.
+                let ends = ends_slop(vi == 0 && !rec_above, vi + 1 == n_shown, row_slop());
                 let m = self.results_motion.row(&self.hit_key(h), rm_now);
                 let a11y = self.a11y.on().then(|| match h {
                     AnyHit::App(h) => { let a = &self.apps[h.index]; launcher_core::a11y::app(&a.label, a.work, a.private, a.paused) }
@@ -7724,9 +7734,9 @@ impl Render for LauncherView {
                     AnyHit::Action(h) => h.action.title().to_string(),
                 }).and_then(|text| self.a11y.mark_slop(format!("row/{}", self.hit_key(h)), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE, row_slop()));
                 let el = match h {
-                    AnyHit::App(h) => self.row(h, row_w, window, cx).into_any_element(),
-                    AnyHit::Setting(h) => self.setting_row(h, row_w, window, cx).into_any_element(),
-                    AnyHit::Action(h) => self.action_row(h, row_w, window, cx).into_any_element(),
+                    AnyHit::App(h) => self.row(h, row_w, ends, window, cx).into_any_element(),
+                    AnyHit::Setting(h) => self.setting_row(h, row_w, ends, window, cx).into_any_element(),
+                    AnyHit::Action(h) => self.action_row(h, row_w, ends, window, cx).into_any_element(),
                 };
                 // Pop-in rise + re-rank slide; rows clip to the card.
                 div().flex_none().relative().top(px(m.rise + m.dy)).opacity(m.opacity).child(el).children(a11y).into_any_element()
