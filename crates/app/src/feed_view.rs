@@ -408,8 +408,7 @@ impl LauncherView {
     /// Card index range to build: one screen above to about two below the viewport.
     fn feed_window(&self, n: usize) -> (usize, usize) {
         let off = -f32::from(self.feed.scroll.offset().y);
-        let first = ((off - hero_h(true)) / (compact_h() + GAP)).max(0.0) as usize;
-        (first.saturating_sub(2), (first + 10).min(n))
+        window_range(off, n, hero_h(true), compact_h())
     }
 
     /// Only cards within about two screens of the viewport may load thumbnails
@@ -1023,7 +1022,9 @@ impl LauncherView {
             .child(div().id("ring").size(px(28.0)).flex().items_center().justify_center().rounded(px(14.0)).group_active("feed-more", |d| d.bg(c(popup::muted(t))))
                 .child(rec_glyph(RecGlyph::More, c(t.text()), 18.0)))
             .children(self.a11y.mark(format!("feed-more/{i}"), ax::Role::Button, ax::feed_more(&title), ax::flag::CLICKABLE))
-            .on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = Some(i); v.buzz(actions::Haptic::LongPress); cx.notify(); }))
+            // The ⋮ owns its tap: the card's own click (open + mark read) must not also fire.
+            .on_mouse_down(MouseButton::Left, |_, _w, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |v, _, _w, cx| { cx.stop_propagation(); v.feed.menu = Some(i); v.buzz(actions::Haptic::LongPress); cx.notify(); }))
             .into_any_element()
     }
 
@@ -1135,12 +1136,14 @@ impl LauncherView {
 
     fn feed_item_menu(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(r) = self.feed.ranked.get(i).cloned() else { self.feed.menu = None; return vec![] };
-        let row = |id: &'static str, label: &'static str, accent: bool| div().id(id).h(px(44.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
+        use launcher_core::a11y as ax;
+        let row = |id: &'static str, label: &'static str, accent: bool| div().id(id).relative().children(self.a11y.mark_slop(id, ax::Role::Button, label, ax::flag::CLICKABLE, 2.0)).h(px(44.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
             .child(rt(Type::H4, c(if accent { t.accent() } else { t.text() }), label));
         let link = r.entry.item.link.clone().unwrap_or_default();
         let (l2, l3, title, feed_url) = (link.clone(), link.clone(), r.entry.item.title.clone(), r.entry.item.feed_url.clone());
         let read_label = if r.entry.read { "Mark unread" } else { "Mark read" };
         let card = popup::card(t).id("feed-menu").absolute().left(px(SIDE)).right(px(SIDE)).top(px(header_h(tang_ui::font_scale()) + 40.0)).occlude().flex().flex_col().py_2()
+            .children(self.a11y.mark("feed-menu", ax::Role::Pane, ax::feed_menu_pane(&r.entry.item.title), 0))
             .child(div().px_4().pb_1().child(dm(Type::Details, c(t.text_dim()), popup::small_caps(&format!("article · {}", host_of(&link))))))
             .child(row("fm-read", read_label, false).on_click(cx.listener(move |v, _, _w, cx| {
                 let now_read = !v.feed.ranked.get(i).map_or(false, |r| r.entry.read);
@@ -1163,6 +1166,7 @@ impl LauncherView {
             })));
         vec![
             div().id("feed-menu-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
+                .children(self.a11y.mark("feed-menu-scrim", ax::Role::Button, ax::CLOSE_MENU, ax::flag::CLICKABLE | ax::flag::DISMISSABLE))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| { v.feed.menu = None; cx.notify(); })).into_any_element(),
             card.into_any_element(),
         ]
@@ -1176,26 +1180,31 @@ impl LauncherView {
         let name = subs.iter().find(|s| s.url == e.item.feed_url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(&e.item.feed_url));
         let link = e.item.link.clone().unwrap_or_default();
         let wpm = self.feed.prefs.speed.wpm();
+        use launcher_core::a11y as ax;
         let chrome = div().px(px(4.0)).pr(px(SIDE)).h(px(56.0)).flex().items_center().gap_1().flex_none()
-            .child(div().id("feed-reader-back").size(px(48.0)).flex().items_center().justify_center().child(rec_glyph(RecGlyph::Back, c(t.text()), 24.0))
+            .child(div().id("feed-reader-back").size(px(48.0)).flex().items_center().justify_center().relative().child(rec_glyph(RecGlyph::Back, c(t.text()), 24.0))
+                .children(self.a11y.mark("feed-reader-back", ax::Role::Button, ax::FEED_READER_BACK, ax::flag::CLICKABLE))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_close_article(); v.feed.screen = Screen::List; cx.notify(); })))
             .child(div().flex_1().min_w_0().child(dm(Type::P, c(t.text()), name.clone()).overflow_hidden().whitespace_nowrap().text_ellipsis()))
-            .child(div().id("feed-reader-vanadium").h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(t.text())).flex().items_center()
+            .child(div().id("feed-reader-vanadium").h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(t.text())).flex().items_center().relative()
+                .children(self.a11y.mark("feed-reader-open", ax::Role::Button, ax::FEED_READER_OPEN, ax::flag::CLICKABLE))
                 .child(dm(Type::P, c(t.text()), "Open in Vanadium")).on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&link, true); })));
-        let mut body = div().id("feed-reader").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll).px(px(SIDE + 4.0)).pb(px(bottom + 24.0)).flex().flex_col().gap(px(12.0));
+        let mut body = div().id("feed-reader").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll).mb(px(bottom)).px(px(SIDE + 4.0)).pb(px(24.0)).flex().flex_col().gap(px(12.0));
         match &art {
-            None => body = body.child(dm(Type::P, c(t.text_dim()), "Loading…")),
+            None => body = body.child(dm(Type::P, c(t.text_dim()), "Loading…").relative().children(self.a11y.mark("feed-reader-loading", ax::Role::View, "Loading…", 0))),
             Some(Err(err)) => body = body.child(tang_ui::card(t).p_4().child(dm(Type::P, c(t.text()), format!("Couldn't load the article: {err}")))),
             Some(Ok(a)) => {
                 if let Some(h) = a.hero.clone().or(e.item.thumbnail.clone()) {
                     body = body.child(self.feed_reader_image(t, "feed-hero-img", h, cx));
                 }
-                body = body.child(rt(Type::H2, c(t.text()), e.item.title.clone()))
+                body = body.child(rt(Type::H2, c(t.text()), e.item.title.clone()).relative()
+                        .children(self.a11y.mark("feed-reader-title", ax::Role::View, e.item.title.clone(), ax::flag::HEADING)))
                     .child(dm(Type::Details, c(t.text_dim()), format!("{name} · {} · {} min read", age_label(now_s(), e.when()), a.minutes(wpm))));
                 let mut links = 0usize;
                 for (bi, b) in a.blocks.iter().enumerate() {
                     body = match b {
-                        Block::Heading(l, s) => { let l = *l; body.child(rt(if l <= 2 { Type::H2 } else { Type::H4 }, c(t.text()), s.clone())) }
+                        Block::Heading(l, s) => { let l = *l; body.child(rt(if l <= 2 { Type::H2 } else { Type::H4 }, c(t.text()), s.clone()).relative()
+                            .children(self.a11y.mark(format!("feed-reader-h/{bi}"), ax::Role::View, s.clone(), ax::flag::HEADING))) }
                         Block::Para(v) | Block::Bullet(v) | Block::Quote(v) => {
                             // Links are tappable in place (accent + underline); they open in Vanadium.
                             let mut txt = String::from(if matches!(b, Block::Bullet(_)) { "• " } else { "" });
@@ -1216,11 +1225,12 @@ impl LauncherView {
                                 underline: Some(gpui::UnderlineStyle { thickness: px(1.0), color: Some(c(t.accent()).into()), wavy: false }),
                                 ..Default::default()
                             };
+                            let ax_txt = self.a11y.mark(format!("feed-reader-p/{bi}"), ax::Role::View, txt.clone(), 0);
                             let styled = gpui::StyledText::new(txt).with_highlights(ranges.iter().cloned().map(|r| (r, style)));
                             links += 1;
                             let text = gpui::InteractiveText::new(("feed-para", links), styled)
                                 .on_click(ranges, move |ix, _w, _cx| { if let Some(h) = hrefs.get(ix) { br::open_url(h, true); } });
-                            body.child(div().ty(Type::P).text_color(c(t.text())).line_height(px(21.0)).child(text)
+                            body.child(div().relative().ty(Type::P).text_color(c(t.text())).line_height(px(21.0)).child(text).children(ax_txt)
                                 .when(matches!(b, Block::Quote(_)), |d| d.pl_3().border_l_2().border_color(c(t.accent()))))
                         }
                         Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), s.clone()))),
@@ -1774,6 +1784,14 @@ impl LauncherView {
     }
 }
 
+/// Cards `lo..hi` to build at scroll offset `off`. `lo` never passes `hi`
+/// (a top spacer past the last card grew the extent: blank screens below).
+fn window_range(off: f32, n: usize, hero: f32, ch: f32) -> (usize, usize) {
+    let first = ((off - hero) / (ch + GAP)).max(0.0) as usize;
+    let hi = (first + 10).min(n);
+    (first.saturating_sub(2).min(hi.saturating_sub(10)), hi)
+}
+
 /// Hero height: 286 with its image, text-only otherwise (no empty image block).
 fn hero_h(has_image: bool) -> f32 { hero_h_at(has_image, tang_ui::font_scale()) }
 
@@ -1891,6 +1909,19 @@ mod rem_tests {
         assert!(compact_h_at(2.0) >= 12.0 + 10.0 * 2.0 * 1.25 + 6.0 + 3.0 * 32.0 * 1.25);
         assert!(hero_h_at(false, 2.0) > hero_h_at(false, 1.0));
         assert!(header_h(2.0) > HEADER_H);
+    }
+
+    #[test]
+    fn window_never_starts_past_its_end() {
+        let (hero, ch) = (286.0, 120.0);
+        for n in [0usize, 1, 5, 30] {
+            for off in [0.0, 500.0, 5_000.0, 50_000.0] {
+                let (lo, hi) = window_range(off, n, hero, ch);
+                assert!(lo <= hi && hi <= n, "n={n} off={off} → {lo}..{hi}");
+            }
+        }
+        // Scrolled far past the end: the last cards are still built.
+        assert_eq!(window_range(50_000.0, 30, hero, ch), (20, 30));
     }
 
     #[test]

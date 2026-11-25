@@ -169,6 +169,14 @@ pub const FEED_SORT: &str = "Sort feed";
 pub const FEED_REFRESH: &str = "Refresh feed";
 pub const FEED_ADD: &str = "Add feed";
 
+/// Feed reader chrome.
+pub const FEED_READER_BACK: &str = "Back to feed";
+pub const FEED_READER_OPEN: &str = "Open in Vanadium";
+/// A feed card's ⋮ menu pane title.
+pub fn feed_menu_pane(title: &str) -> String {
+    format!("Options for {title}")
+}
+
 /// A feed card: its title, then where it came from.
 pub fn feed_card(title: &str, source: &str) -> String {
     if source.is_empty() { title.to_string() } else { format!("{title}, {source}") }
