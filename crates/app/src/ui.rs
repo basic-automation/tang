@@ -62,6 +62,16 @@ fn tag_w(window: &mut Window, text: &str) -> f32 {
     text_w(window, text, Type::Details) + 2.0 * 0.5 * f32::from(tang_ui::rem_size()) + 2.0
 }
 
+/// Reduce motion follows the animator duration scale on the device: scale 0
+/// ("Remove animations" / developer option) means every component renders
+/// end states only (`cx.reduce_motion()`), e.g. the pill caret's noodle (3.7 D).
+/// The desktop preview drives `set_reduce_motion` itself, so it is left alone there.
+fn sync_reduce_motion(anim_scale: f32, cx: &mut App) {
+    if cfg!(target_os = "android") {
+        cx.set_reduce_motion(tang_ui::pill::reduce_motion_for(anim_scale));
+    }
+}
+
 /// Icons are rasterised once at the largest size any surface draws (home grid).
 const ICON_MAX: f32 = 48.0;
 fn launch_from(v: &mut LauncherView, id: &AppId, p: gpui::Point<gpui::Pixels>, cx: &mut Context<LauncherView>) {
@@ -694,6 +704,7 @@ impl LauncherView {
             rec: Default::default(),
         };
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        sync_reduce_motion(this.anim_scale, cx);
         actions::set_allow_rotation(this.layout.home.allow_rotation);
         tang_ui::set_font_scale(actions::font_scale());
         this.refresh_wallpaper();
@@ -941,6 +952,7 @@ impl LauncherView {
                 self.refresh_glance();
                 self.anim_scale = actions::animator_scale();
                 popup::ANIM_SCALE.store(self.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+                sync_reduce_motion(self.anim_scale, cx);
                 // Font size may have changed in Settings while we were away.
                 tang_ui::set_font_scale(actions::font_scale());
                 self.reload_config_if_changed();

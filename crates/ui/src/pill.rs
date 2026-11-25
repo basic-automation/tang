@@ -412,6 +412,12 @@ fn text_width(text: &str, window: &mut Window) -> f32 {
     crate::measure(window, text, crate::Type::H4)
 }
 
+/// Whether motion is reduced for an animator duration scale: 0 (or less,
+/// or not a number) turns every animation into its end state.
+pub fn reduce_motion_for(anim_scale: f32) -> bool {
+    !(anim_scale > 0.0)
+}
+
 /// Caret opacity over one blink cycle: solid for the first half (so it is
 /// steady while typing), a short fade out, off, a short fade in.
 pub fn caret_blink(p: f32) -> f32 {
@@ -708,6 +714,14 @@ mod tests {
             let (a, w) = sweep_segment(i as f32 / 100.0);
             assert!(a >= 0.0 && a + w <= 1.0 + 1e-5 && w <= BAR_SEGMENT + 1e-5);
         }
+    }
+
+    #[test]
+    fn animator_scale_zero_reduces_motion() {
+        assert!(reduce_motion_for(0.0));
+        assert!(reduce_motion_for(f32::NAN));
+        assert!(!reduce_motion_for(0.5));
+        assert!(!reduce_motion_for(1.0));
     }
 
     #[test]
