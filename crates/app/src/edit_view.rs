@@ -580,15 +580,18 @@ impl LauncherView {
                                     .id(("page-x", i))
                                     .children(self.a11y.mark(format!("page-x/{i}"), ax::Role::Button, ax::page_action(ax::PageAction::Remove, i + 1), ax::flag::CLICKABLE))
                                     // 48 dp hit in the card's corner, wholly inside the card so
-                                    // the scroll area's clip can't shave it; the 28 dp disc is
-                                    // centred in it.
+                                    // the scroll area's clip can't shave it; the 28 dp disc sits
+                                    // 4 dp in from the corner, where it always was.
                                     .absolute()
                                     .top_0()
                                     .right_0()
                                     .size(px(popup::ROW_HIT))
                                     .flex()
-                                    .items_center()
-                                    .justify_center()
+                                    .items_start()
+                                    .justify_end()
+                                    // Disc keeps its design spot (centre 18 dp from the corner).
+                                    .pt_1()
+                                    .pr_1()
                                     .child(
                                         div().size(px(28.0)).rounded(px(14.0)).bg(c(popup::muted(&t))).flex().items_center().justify_center()
                                             .text_color(c(t.text())).child("×"),
@@ -850,7 +853,7 @@ impl LauncherView {
         }
         if target.is_none() {
             rows.push(
-                self.edit_item_ax("pick-import", "Import…  (Omarchy theme folder)", ax::IMPORT_THEME)
+                self.edit_item_ax("pick-import", ax::IMPORT_THEME, ax::IMPORT_THEME)
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.edit.picker = None;
                         launcher_android_bridge::theme::theme_import_pick();

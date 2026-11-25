@@ -192,12 +192,14 @@ pub const HM_SHAPE: &str = "Icon shape";
 pub const HM_SETTINGS: &str = "Home Shebang";
 
 /// Search pill hints, shown with a trailing "…" (`pill_hint`) and spoken bare.
-pub const PILL_SEARCH: &str = "Find a thang";
-pub const PILL_FILTER: &str = "Filter apps";
+macro_rules! pill_search { () => { "Find a thang" } }
+macro_rules! pill_filter { () => { "Filter apps" } }
+pub const PILL_SEARCH: &str = pill_search!();
+pub const PILL_FILTER: &str = pill_filter!();
 
 /// The pill's visible placeholder: the spoken hint plus "…".
 pub fn pill_hint(drawer: bool) -> &'static str {
-    if drawer { "Filter apps…" } else { "Find a thang…" }
+    if drawer { concat!(pill_filter!(), "…") } else { concat!(pill_search!(), "…") }
 }
 
 /// Folder long-press menu.
@@ -224,7 +226,7 @@ pub fn folder_action(a: FolderAction, name: &str) -> String {
 pub const EDIT_DONE: &str = "Done";
 pub const NEW_WORKSPACE: &str = "New workspace";
 pub const ADD_PAGE: &str = "Add page";
-pub const IMPORT_THEME: &str = "Import theme folder";
+pub const IMPORT_THEME: &str = "Import…  (Omarchy theme folder)";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WsAction {
     Rename,
@@ -241,8 +243,8 @@ pub fn ws_action(a: WsAction, name: &str, extra: &str) -> String {
         WsAction::Theme => format!("Theme for {name}, {extra}"),
         WsAction::Left => format!("Move {name} left"),
         WsAction::Right => format!("Move {name} right"),
-        WsAction::Default => format!("Make {name} the default workspace"),
-        WsAction::Delete => format!("Delete {name}"),
+        WsAction::Default => format!("Set default, {name}"),
+        WsAction::Delete => format!("Delete…, {name}"),
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
