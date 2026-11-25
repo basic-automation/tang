@@ -5711,9 +5711,14 @@ impl LauncherView {
 
     /// Search pill state (spec 3.7 D). Loading/Error only matter while there
     /// is nothing to search yet (a cached listing keeps search live).
+    /// Disabled: search is configured off (`search.max_results = 0` returns
+    /// nothing, so the pill is inert). Read-only is never used on the live
+    /// home: no app surface draws a non-interactive pill (the preview crate
+    /// shows it).
     fn pill_state(&self) -> tang_ui::PillState {
         let empty = self.raw.is_empty();
-        tang_ui::PillState::resolve(false, false, self.list_error && empty, self.listing && empty)
+        let disabled = self.config.search.max_results == 0;
+        tang_ui::PillState::resolve(false, disabled, self.list_error && empty, self.listing && empty)
     }
 
     fn show_keyboard(&mut self) {

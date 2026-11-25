@@ -339,7 +339,9 @@ All states keep the same geometry. Source: pill.rs, lib.rs tokens and build.py:1
 - Error message row height: proposal ERROR_LINE = 24 dp (power of two) plus wrap growth at a large font scale. The design gap above the message (64 - 56 = 8 dp) is kept.
 - Error dot glyph: the design uses Righteous 12, which is off the type ramp (H4 is 16). Proposal: draw '!' as a vector (an 8 dp tall, 2 dp stroke) and keep text out of the dot.
 - Disabled trigger: no workspace setting exists. Proposal: a `search_enabled: bool` per workspace in the layout/home settings, default true.
+  **Decided (p37-close):** no new setting. Disabled = `search.max_results == 0` (search configured to return nothing, so the pill is inert); `PillState::resolve` gets it in `pill_state()` (crates/app/src/ui.rs). A per-workspace `search_enabled` stays a later option. Crash-loop fallback and edit modes were rejected: the fallback draws `safe_view` with no pill, and edit modes hide the pill rather than dim it.
 - Read-only consumers: confirm which surfaces use it. Proposal: the design-system preview, the edit-mode page thumbnails and share/screenshot renders only.
+  **Decided (p37-close):** no app surface draws a non-interactive pill today (edit-pages thumbnails and the Home-settings mini preview draw none; the Recordings pill is live), so the app always passes read_only = false. The preview crate's PREVIEW_DEMO loop now steps through Disabled and Read-only (with a typed query) before returning to Live.
 - Typing during Loading: proposal allow it (the query is kept); the alternative is to block the keyboard until ready.
 - Retry policy: proposal manual tap only, plus one automatic retry on the next PACKAGE_ADDED/CHANGED broadcast.
 
