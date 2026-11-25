@@ -2425,6 +2425,9 @@ impl LauncherView {
         }
         // Centre puck: the folder face's 2×2, grows with p.
         let puck = 48.0 * p.clamp(0.0, 1.2);
+        // The puck's 2×2 fades in as the puck reaches size (no pop at a threshold).
+        let grid_lv = ((puck - 40.0) / 8.0).clamp(0.0, 1.0);
+        // motion: static (the puck grows with the folder spring p)
         let puck_el = (puck > 1.0).then(|| {
             let mut grid = div().flex().flex_wrap().w(px(40.0)).gap(px(2.0)).justify_center();
             for a in f.apps.iter().take(4) {
@@ -2432,13 +2435,18 @@ impl LauncherView {
             }
             div().absolute().left(px(centre.0 - puck / 2.0)).top(px(centre.1 - puck / 2.0)).size(px(puck)).rounded(px(puck / 2.0))
                 .bg(c(t.surface())).border_2().border_color(c(t.text())).flex().items_center().justify_center().overflow_hidden()
-                .opacity(scrim).when(puck >= 44.0, |d| d.child(grid)).into_any_element()
+                .opacity(scrim).when(grid_lv > 0.0, |d| d.child(div().opacity(grid_lv).child(grid))).into_any_element()
         });
         // Pager dots under the puck.
+        // motion: static (page count is fixed while open; dots fade with the scrim)
         let dots = (lay_r.pages > 1).then(|| {
             let mut row = div().absolute().left(px(centre.0 - 40.0)).top(px(centre.1 + 30.0)).w(px(80.0)).flex().justify_center().gap(px(6.0)).opacity(scrim);
             for i in 0..lay_r.pages {
-                row = row.child(div().size(px(6.0)).rounded(px(3.0)).bg(if i == page { c(t.accent()) } else { ca(t.text(), 0x66) }));
+                // P10: the current page's dot tweens its colour.
+                let on = self.tog(226, tkey((&fid, i)), i == page).clamp(0.0, 1.0);
+                let (a, b) = (gpui::Rgba::from(ca(t.text(), 0x66)), gpui::Rgba::from(c(t.accent())));
+                let col = gpui::Rgba { r: a.r + (b.r - a.r) * on, g: a.g + (b.g - a.g) * on, b: a.b + (b.b - a.b) * on, a: a.a + (b.a - a.a) * on };
+                row = row.child(div().size(px(6.0)).rounded(px(3.0)).bg(col));
             }
             row.into_any_element()
         });
@@ -2476,6 +2484,7 @@ impl LauncherView {
                             }))),
                     ),
             )
+            // motion: static (fixed while open; the pill fades with the scrim)
             .when(lay_r.pages > 1, |d| d.child(div().pt_1().ty(Type::Label).text_color(c(t.text_dim())).child(RING_PAGES_HINT)));
         // Tether: only when the centre slid ≥ 32 dp; accent dots, gently waved.
         let mut tether: Vec<AnyElement> = Vec::new();
@@ -2493,6 +2502,7 @@ impl LauncherView {
         }
         // Centre burst at the press point (decorative one-shot).
         let bt = m.opened_at.elapsed().as_secs_f32();
+        // motion: static (a one-shot ripple driven by its own envelope)
         let burst = (live && k_motion > 0.0 && bt / k_motion < RING_BURST_MS / 1000.0).then(|| {
             self.icons_moving.set(true);
             let bt = bt / k_motion;

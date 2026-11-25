@@ -1,6 +1,6 @@
 # Tonight: device checklist (tonight-integration)
 
-Build: branch `tonight-integration` = main 8786111 + motion-rollout + system-wallpaper 3b51ec9. One install: `scripts/run.sh` on that branch.
+Build: branch `tonight-integration` = main 8786111 + motion-rollout + system-wallpaper 3b51ec9 + radial folder 3R (66f4121, f8536c9). One install: `scripts/run.sh` on that branch.
 
 **About 20 minutes.** Walk the screens in order. Each line names its spec rows (docs/specs/motion-entrances.md §4).
 
@@ -55,11 +55,13 @@ The rule for every line: **nothing appears or disappears in one frame.** Text fa
 - [ ] Widget menu and its ring (B2, C22). Glance menu and its ring (B3).
 - [ ] Weather details (B6), then the weather sheet: hourly values roll (B7, C28).
 - [ ] Icon picker: coverage bars fade in (B8). Widget picker: previews fade in (A12, C29). Pin sheet via an external "Add to home" (B9).
-- [ ] Folder:
-  - open, close and the folder menu (B4);
-  - rename: the field and label crossfade (C10);
-  - the footer count rolls, and dragging an app out FLIPs the rest (C24);
-  - the remove-folder confirm (B5).
+- [ ] Folder (radial, spec 3R):
+  - it opens as rings at the press point with a per-ring stagger and closes home (fade + shrink) (B4);
+  - the centre puck grows and its 2×2 fades in;
+  - with a full folder, swipe pages: slots slide in and the pager dot colour tweens;
+  - the tether shows when the centre had to slide;
+  - rename: the field and label crossfade on the name pill (C10);
+  - the folder menu (B4) and the remove-folder confirm (B5).
 - [ ] Widget resize: the overlay fades in, the candidate rect springs, and on exit the ring fades in place (B10).
 - [ ] Spam HOME and Back during entrances: no stuck half-α overlays.
 
