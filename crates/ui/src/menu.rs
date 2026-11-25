@@ -269,7 +269,11 @@ pub fn tab_pill(from: usize, to: usize, e: f32) -> (f32, f32) {
 pub fn tab_slide(from: usize, to: usize, q: f32) -> ((f32, f32), (f32, f32)) {
     let q = q.clamp(0.0, 1.0);
     let dir = if to > from { 1.0 } else if to < from { -1.0 } else { 0.0 };
-    ((-dir * TAB_SLIDE * q, 1.0 - q), (dir * TAB_SLIDE * (1.0 - q), q))
+    // The outgoing list is gone by mid-slide and the incoming one only fades
+    // in after it, so the two never overlap illegibly (3.7 Q).
+    let out_a = (1.0 - 2.0 * q).max(0.0);
+    let in_a = (2.0 * q - 0.5).clamp(0.0, 1.0);
+    ((-dir * TAB_SLIDE * q, out_a), (dir * TAB_SLIDE * (1.0 - q), in_a))
 }
 
 /// Everything a tab switch draws at `now`, from `changed_at` (scale `k`).
@@ -1094,8 +1098,14 @@ mod tests {
         assert_eq!(out, (-TAB_SLIDE, 0.0));
         assert_eq!(inc, (0.0, 1.0));
         let (out, inc) = tab_slide(1, 0, 0.5);
-        assert_eq!(out, (TAB_SLIDE * 0.5, 0.5));
+        assert_eq!(out, (TAB_SLIDE * 0.5, 0.0));
         assert_eq!(inc, (-TAB_SLIDE * 0.5, 0.5));
+        // Never both lists substantially visible at once.
+        for i in 0..=20 {
+            let q = i as f32 / 20.0;
+            let (o, n) = tab_slide(0, 1, q);
+            assert!(o.1.min(n.1) <= 0.25, "q={q} out={} in={}", o.1, n.1);
+        }
     }
 
     #[test]

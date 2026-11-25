@@ -542,6 +542,8 @@ struct LauncherView {
     last_tick: Instant,
     /// Animator duration scale (0 = reduce motion), refreshed on resume.
     anim_scale: f32,
+    /// Last time render re-read the animator scale while the pill was focused.
+    anim_checked: Option<Instant>,
     /// ViewConfiguration min fling velocity, logical px/s.
     fling: f32,
     /// Mandatory bottom gesture inset, logical px.
@@ -780,6 +782,7 @@ impl LauncherView {
             drawer_icons_requested: false,
             last_tick: Instant::now(),
             anim_scale: actions::animator_scale(),
+            anim_checked: None,
             fling: 0.0,
             gesture_bottom: 0.0,
             themes,
@@ -7564,13 +7567,23 @@ impl Render for LauncherView {
         if self.query != self.shown_query {
             self.last_edit = Some((Instant::now(), std::mem::replace(&mut self.shown_query, self.query.clone())));
         }
-        // Re-read the animator scale each time the pill gains focus: scales
-        // changed while Tang stays in the foreground otherwise go unseen until
-        // the next resume, and the caret would keep blinking under reduce motion.
-        if self.keyboard && !self.pill.focused {
-            self.anim_scale = actions::animator_scale();
-            popup::ANIM_SCALE.store(self.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
-            sync_reduce_motion(self.anim_scale, cx);
+        // Re-read the animator scale when the pill gains focus and then at most
+        // once a second while it stays focused: scales changed while Tang is in
+        // the foreground otherwise go unseen until the next resume. A blinking
+        // caret keeps frames coming, so it settles within a second of the
+        // change. A failed bridge call keeps the last known value.
+        let now = Instant::now();
+        let due = !self.pill.focused || self.anim_checked.map_or(true, |t| now.duration_since(t) >= Duration::from_secs(1));
+        if self.keyboard && due {
+            self.anim_checked = Some(now);
+            if let Some(s) = actions::animator_scale_checked() {
+                if s.to_bits() != self.anim_scale.to_bits() || !self.pill.focused {
+                    self.anim_scale = s;
+                    popup::ANIM_SCALE.store(s.to_bits(), std::sync::atomic::Ordering::Relaxed);
+                    sync_reduce_motion(s, cx);
+                    cx.notify();
+                }
+            }
         }
         self.pill.focused = self.keyboard;
 

@@ -405,12 +405,18 @@ pub fn last_exit_was_crash() -> Option<bool> {
 }
 
 pub fn animator_scale() -> f32 {
+    animator_scale_checked().unwrap_or(1.0)
+}
+
+/// The animator duration scale, or None when the bridge call failed (so a
+/// caller can keep its last known value instead of assuming 1.0).
+pub fn animator_scale_checked() -> Option<f32> {
     call_bridge("animatorScale", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("animatorScale"), jni::jni_sig!("()F"), &[])
             .and_then(|v| v.f())
             .map_err(|e| e.to_string())
     })
-    .unwrap_or(1.0)
+    .ok()
 }
 
 fn ints(env: &mut Env, obj: jni::objects::JObject, n: usize) -> std::result::Result<Vec<i32>, String> {
