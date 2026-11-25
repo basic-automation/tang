@@ -16,6 +16,8 @@ pub struct Engine {
     pub store: Store,
     /// Background job: never write feeds.toml (the UI may have changed it meanwhile).
     pub read_only_subs: bool,
+    /// Bumped on every subscription change (lets the UI cache its copy).
+    pub gen: u64,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -55,12 +57,13 @@ impl Engine {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Subscriptions::default(),
             Err(e) => return Err(e.into()),
         };
-        Ok(Self { dir: Some(dir.into()), subs, store: Store::open(&dir.join(DB_FILE))?, read_only_subs: false })
+        Ok(Self { dir: Some(dir.into()), subs, store: Store::open(&dir.join(DB_FILE))?, read_only_subs: false, gen: 0 })
     }
 
-    pub fn in_memory() -> Self { Self { dir: None, subs: Subscriptions::default(), store: Store::in_memory().unwrap(), read_only_subs: false } }
+    pub fn in_memory() -> Self { Self { dir: None, subs: Subscriptions::default(), store: Store::in_memory().unwrap(), read_only_subs: false, gen: 0 } }
 
-    pub fn save(&self) -> Result<(), Error> {
+    pub fn save(&mut self) -> Result<(), Error> {
+        self.gen += 1;
         if self.read_only_subs { return Ok(()) }
         if let Some(d) = &self.dir {
             let tmp = d.join(format!("{SUBS_FILE}.tmp"));

@@ -146,6 +146,7 @@ pub(super) struct Feed {
     /// Exit-test log state: page-enter time, scroll gesture (start, frames), Browse window open.
     open_t0: Option<Instant>,
     refresh_after_reload: bool,
+    subs_cache: std::cell::RefCell<Option<(u64, Arc<Vec<Subscription>>)>>,
     scroll_t0: Option<(Option<Instant>, Instant, u32)>,
     browse_logged: bool,
 }
@@ -157,7 +158,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, scroll_t0: None, browse_logged: false,
+            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, subs_cache: Default::default(), scroll_t0: None, browse_logged: false,
         }
     }
 }
@@ -314,8 +315,13 @@ impl LauncherView {
         .detach();
     }
 
-    fn feed_subs(&self) -> Vec<Subscription> {
-        self.feed.eng.as_ref().map(|e| e.lock().unwrap().subs.feeds.clone()).unwrap_or_default()
+    /// Subscriptions, cached until the engine saves a change (was cloned under the lock several times per frame).
+    fn feed_subs(&self) -> Arc<Vec<Subscription>> {
+        let Some(eng) = &self.feed.eng else { return Arc::new(vec![]) };
+        let e = eng.lock().unwrap();
+        let mut c = self.feed.subs_cache.borrow_mut();
+        if c.as_ref().map_or(true, |(g, _)| *g != e.gen) { *c = Some((e.gen, Arc::new(e.subs.feeds.clone()))) }
+        c.as_ref().unwrap().1.clone()
     }
 
     fn feed_rerank(&mut self) {
@@ -665,7 +671,7 @@ impl LauncherView {
 
     fn feed_less_like(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(r) = self.feed.ranked.get(i).cloned() else { return };
-        let ft = self.feed_subs().into_iter().find(|s| s.url == r.entry.item.feed_url).map(|s| s.tags).unwrap_or_default();
+        let ft = self.feed_subs().iter().find(|s| s.url == r.entry.item.feed_url).map(|s| s.tags.clone()).unwrap_or_default();
         let t = tags::effective(&r.entry, &ft);
         self.feed.prefs.tag_weights.less_like(&t);
         self.feed_save_prefs();
@@ -888,11 +894,13 @@ impl LauncherView {
                 let ago = self.feed.last_refreshed.map_or("never".into(), |x| format!("{} ago", age_label(now_s(), x)));
                 out.push(card("feed-offline").child(rt(16.0, c(t.text()), "Offline · showin' the stash")).child(dm(12.0, c(t.text_dim()), format!("Last rang in {ago}. Pull to retry when you're back online."))).into_any_element());
             } else {
-                let status = self.feed.eng.as_ref().and_then(|e| e.lock().unwrap().status().ok()).unwrap_or_default();
+                // Only the (≤ 3) feeds shown: status() of every feed per frame cost hundreds of queries.
+                let shown: Vec<(String, Option<i64>)> = r.errors.iter().take(3).map(|(u, _)| (u.clone(),
+                    self.feed.eng.as_ref().and_then(|e| e.lock().unwrap().store.fetch_state(u).ok()).and_then(|s| s.last_success))).collect();
+                let subs_now = self.feed_subs();
                 for (i, (url, err)) in r.errors.iter().take(3).enumerate() {
-                    let st = status.iter().find(|s| &s.url == url);
-                    let name = st.map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(url));
-                    let last = st.and_then(|s| s.last_success).map_or("never".into(), |x| format!("{} ago", age_label(now_s(), x)));
+                    let name = subs_now.iter().find(|s| &s.url == url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(url));
+                    let last = shown.get(i).and_then(|x| x.1).map_or("never".into(), |x| format!("{} ago", age_label(now_s(), x)));
                     let u = url.clone();
                     // Feed settings live behind ⋮ / long-press (user decision), not a button on the card.
                     let u2 = u.clone();
@@ -1298,7 +1306,7 @@ impl LauncherView {
 
     fn feed_sheet_list(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(l) = self.feed.lists.get(i).cloned() else { return div().into_any_element() };
-        let subscribed: BTreeSet<String> = self.feed_subs().into_iter().map(|s| s.url).collect();
+        let subscribed: BTreeSet<String> = self.feed_subs().iter().map(|s| s.url.clone()).collect();
         let feeds = match &l.feeds { Some(Ok(f)) => f.clone(), _ => vec![] };
         let new_ids: BTreeSet<String> = feeds.iter().filter(|f| !l.source.seen.contains(&f.url)).map(|f| f.url.clone()).collect();
         let selectable: Vec<String> = feeds.iter().filter(|f| !subscribed.contains(&f.url) && f.url.starts_with("https://")).map(|f| f.url.clone()).collect();
@@ -1410,19 +1418,19 @@ impl LauncherView {
     }
 
     fn feed_sheet_feed(&mut self, t: &Theme, url: String, cx: &mut Context<Self>) -> AnyElement {
-        let Some(s) = self.feed_subs().into_iter().find(|s| s.url == url) else { return div().into_any_element() };
+        let Some(s) = self.feed_subs().iter().find(|s| s.url == url).cloned() else { return div().into_any_element() };
         let edit = |id: &'static str, title: String, sub: String, on: bool| self.sheet_row(t, id, title, sub, on);
         let (u1, u2, u3, u4, u5, u6) = (url.clone(), url.clone(), url.clone(), url.clone(), url.clone(), url.clone());
         let floor_h = s.refresh_floor_secs / 3600;
         div().flex().flex_col().gap_1()
             .child(self.sheet_title(t, if s.title.is_empty() { &url } else { &s.title }, &url))
             .child(edit("ff-rename", "Rename".into(), s.title.clone(), false).on_click(cx.listener(move |v, _, _w, cx| {
-                let cur = v.feed_subs().into_iter().find(|s| s.url == u1).map(|s| s.title).unwrap_or_default();
+                let cur = v.feed_subs().iter().find(|s| s.url == u1).map(|s| s.title.clone()).unwrap_or_default();
                 v.feed.rename_target = Some(u1.clone()); v.feed_focus(Field::Rename, cur); cx.notify();
             })))
             .children((self.feed.focus == Some(Field::Rename)).then(|| self.field(t, "ff-rename-field", Field::Rename, "Name", String::new())))
             .child(edit("ff-tag", "Re-tag".into(), if s.tags.is_empty() { "untagged · comma-separated".into() } else { s.tags.join(", ") }, false).on_click(cx.listener(move |v, _, _w, cx| {
-                let cur = v.feed_subs().into_iter().find(|s| s.url == u2).map(|s| s.tags.join(", ")).unwrap_or_default();
+                let cur = v.feed_subs().iter().find(|s| s.url == u2).map(|s| s.tags.join(", ")).unwrap_or_default();
                 v.feed.rename_target = Some(u2.clone()); v.feed_focus(Field::Retag, cur); cx.notify();
             })))
             .children((self.feed.focus == Some(Field::Retag)).then(|| self.field(t, "ff-tag-field", Field::Retag, "tech, news", String::new())))
