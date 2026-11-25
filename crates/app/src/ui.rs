@@ -6295,10 +6295,12 @@ impl LauncherView {
             Some(x) => (x - width / 2.0).clamp(16.0 + inset_l, (vw - 16.0 - width).max(16.0 + inset_l)),
             None => 16.0 + inset_l,
         };
+        // Spec Q: the shadow drops in over the last tenth of the open.
+        let sh = popup::SHADOW * ((p - 0.9) / 0.1).clamp(0.0, 1.0);
         let mut card = popup::card(t)
+            .shadow(tang_ui::hard_shadow(t.accent(), sh, sh))
             .id("menu")
-            .absolute()
-            .left(px(left))
+            .flex_none()
             .w(px(width * style.width))
             // Fixed to the taller tab so switching tabs never moves the card.
             .h(px(card_h))
@@ -6310,11 +6312,6 @@ impl LauncherView {
             // the action buttons stay visible however short the space is.
             .overflow_hidden()
             .occlude();
-        card = if place.above {
-            card.bottom(px(vh - row_top + popup::GAP - slide))
-        } else {
-            card.top(px(row_bottom + popup::GAP - slide))
-        };
 
         card = card.child(popup::header(t, &app_label));
         card = card.child(self.menu_tabs(m.perms_tab, cx));
@@ -6567,7 +6564,26 @@ impl LauncherView {
         } else {
             notch.top(px(row_bottom + popup::GAP - slide - popup::NOTCH + popup::BORDER))
         };
-        vec![card.into_any_element(), notch.into_any_element()]
+        // Spec Q (no subtree scaling in GPUI): the content keeps its final
+        // layout inside a box that grows from the notch side, H·(0.3 + 0.7p).
+        let grow = (0.3 + 0.7 * p).clamp(0.0, 1.06);
+        let room = popup::SHADOW;
+        let mut clip = div()
+            .absolute()
+            .left(px(left))
+            .w(px(width * style.width + room))
+            .h(px(card_h * grow + room))
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .when(place.above, |d| d.justify_end().pb(px(room)))
+            .child(card);
+        clip = if place.above {
+            clip.bottom(px(vh - row_top + popup::GAP - slide - room))
+        } else {
+            clip.top(px(row_bottom + popup::GAP - slide))
+        };
+        vec![clip.into_any_element(), notch.into_any_element()]
     }
 }
 
