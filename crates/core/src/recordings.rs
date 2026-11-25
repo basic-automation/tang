@@ -610,6 +610,14 @@ pub fn search_hits(recs: &[Recording], query: &str, max: usize) -> Vec<usize> {
     (0..recs.len()).filter(|&i| matches_query(&recs[i], q)).take(max).collect()
 }
 
+/// Whether Enter on a main-search query opens the "Call recordings" entry:
+/// it is offered and either nothing else matched (`other_hits` false) or the
+/// query names it outright ("call recordings", "recordings", ...).
+pub fn entry_on_enter(query: &str, other_hits: bool) -> bool {
+    let q = query.trim().to_lowercase();
+    entry_matches(&q) && (!other_hits || ["call recordings", "recordings", "call recorder", "recorder"].contains(&q.as_str()))
+}
+
 /// Whether a main-search query should offer the "Call recordings" entry.
 pub fn entry_matches(query: &str) -> bool {
     let q = query.trim().to_lowercase();
@@ -671,6 +679,14 @@ pub fn should_remind(enabled: bool, old_count: usize, last: i64, now: i64) -> bo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn enter_opens_the_entry() {
+        assert!(super::entry_on_enter("Call recordings", true));
+        assert!(super::entry_on_enter("call rec", false));
+        assert!(!super::entry_on_enter("call rec", true));
+        assert!(!super::entry_on_enter("maps", false));
+    }
+
     use super::*;
 
     fn t(y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64) -> i64 {

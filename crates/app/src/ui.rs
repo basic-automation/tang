@@ -5462,7 +5462,15 @@ impl LauncherView {
                     if !self.query.is_empty() && self.hits().is_empty() {
                         if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
                     }
-                    match self.hits().first() {
+                    let first = self.hits().first().cloned();
+                    // The Tang "Call recordings" entry opens like a tap (rec_view.rs).
+                    if !self.drawer_open() && launcher_core::recordings::entry_on_enter(&self.query, first.is_some()) {
+                        self.query.clear();
+                        self.rec_open(cx);
+                        cx.notify();
+                        continue;
+                    }
+                    match first.as_ref() {
                         Some(AnyHit::App(h)) => {
                             let id = self.apps[h.index].id.clone();
                             let y = self.first_row_y(window);
