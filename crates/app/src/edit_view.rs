@@ -332,8 +332,11 @@ impl LauncherView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(div().ty(Type::H2).text_color(c(t.text())).child(title))
-                            .child(self.edit_item("edit-done", "Done").on_click(cx.listener(|v, _, _w, cx| {
+                            .gap_2()
+                            // The title gives way (ellipsizes) so Done keeps its
+                            // whole 48 dp target on screen at any font scale.
+                            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::H2).text_color(c(t.text())).child(title))
+                            .child(self.edit_item("edit-done", "Done").flex_none().on_click(cx.listener(|v, _, _w, cx| {
                                 v.edit.screen = None;
                                 v.edit.renaming = None;
                                 v.layout_dirty = true;
@@ -425,8 +428,18 @@ impl LauncherView {
                         .flex_wrap()
                         .gap_2()
                         .child(
-                            self.edit_item_ax(SharedString::from(format!("ws-theme-{i}")), format!("Theme ›  {theme_label}"), ax::ws_action(ax::WsAction::Theme, &w.name, &theme_label))
-                                .gap_2()
+                            // Label and swatches wrap inside the pill (it grows
+                            // taller) so nothing passes the card edge at large scales.
+                            self.edit_item_ax(SharedString::from(format!("ws-theme-{i}")), "", ax::ws_action(ax::WsAction::Theme, &w.name, &theme_label))
+                                .h_auto()
+                                .min_h(px(32.0))
+                                .py_1()
+                                .max_w_full()
+                                .min_w_0()
+                                .flex_wrap()
+                                .gap_x_2()
+                                .gap_y_1()
+                                .child(div().min_w_0().child(format!("Theme ›  {theme_label}")))
                                 .child(swatches(&bundle, self.state.bundle_bg.get(&bundle.id).copied().unwrap_or(0) as usize, &t))
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     v.edit.picker = Some(Some(id_t.clone()));
