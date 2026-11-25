@@ -206,6 +206,52 @@ struct Menu {
     btn_released: Option<(usize, Instant)>,
     /// Closed by tapping an item (spec Q: 120 ms close) rather than dismissed.
     close_tap: bool,
+    /// Spec Q tab switch: the tab it came from (0 actions, 1 permissions) and when.
+    tab_from: usize,
+    tab_changed_at: Option<Instant>,
+    /// Spec Q drag lift: shortcut row n long-pressed (held for a drag) at.
+    held: Option<(usize, Instant)>,
+    /// Spec Q overscroll: finger travel past either end (dp, signed; + = pulled down),
+    /// the last such event, and the spring back (from offset, released at).
+    overscroll: f32,
+    over_last: Option<Instant>,
+    over_release: Option<(f32, Instant)>,
+    /// Spec Q: a disabled action was tapped; the card shakes from here.
+    reject_at: Option<Instant>,
+    /// Hide can't edit config.toml (unreadable or unsafe): its button is disabled.
+    hide_blocked: bool,
+}
+
+impl Menu {
+    /// Spec Q overscroll: accumulate finger travel past either end of the
+    /// list; release on the touch's end.
+    fn overscroll_event(&mut self, e: &ScrollWheelEvent) {
+        if e.touch_phase == TouchPhase::Ended {
+            if self.overscroll != 0.0 {
+                self.over_release = Some((popup::overscroll_offset(self.overscroll), Instant::now()));
+                self.overscroll = 0.0;
+            }
+            return;
+        }
+        let dy = f32::from(e.delta.pixel_delta(px(16.0)).y);
+        let off = -f32::from(self.scroll.offset().y);
+        let max = f32::from(self.scroll.max_offset().y);
+        let o = self.overscroll;
+        let next = if o != 0.0 {
+            // Already past an end: travel back toward it first, never across.
+            let n = o + dy;
+            if n.signum() != o.signum() { 0.0 } else { n }
+        } else if (off <= 0.5 && dy > 0.0) || (off >= max - 0.5 && dy < 0.0) {
+            dy
+        } else {
+            0.0
+        };
+        if next != 0.0 {
+            self.over_release = None;
+            self.over_last = Some(Instant::now());
+        }
+        self.overscroll = next;
+    }
 }
 
 /// Where home and dock were laid out in the last frame (logical px), for
@@ -5567,6 +5613,22 @@ impl LauncherView {
         }
     }
 
+    /// Releases a held overscroll once no scroll event has come for a while
+    /// (touch lifted without an Ended phase). Called each frame.
+    fn menu_overscroll_tick(&mut self) {
+        if let Some(m) = self.menu.as_mut() {
+            if m.overscroll != 0.0 && m.over_last.is_some_and(|t| t.elapsed() > Duration::from_millis(120)) {
+                m.over_release = Some((popup::overscroll_offset(m.overscroll), Instant::now()));
+                m.overscroll = 0.0;
+            }
+        }
+    }
+
+    /// Animator scale for the menu's motion: 0 under reduce motion (spec Q).
+    fn menu_k(&self, cx: &App) -> f32 {
+        if cx.reduce_motion() { 0.0 } else { self.anim_scale }
+    }
+
     fn menu_open(&self) -> bool {
         self.menu.as_ref().is_some_and(|m| m.closing.is_none())
     }
@@ -5624,7 +5686,19 @@ impl LauncherView {
             pins.push(MenuItem::Widgets);
         }
         items.splice(at..at, pins);
-        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false });
+        let hide_blocked = self.hide_blocked(&id);
+        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false, tab_from: 0, tab_changed_at: None, held: None, overscroll: 0.0, over_last: None, over_release: None, reject_at: None, hide_blocked });
+    }
+
+    /// Hide would fail (config.toml unreadable, unparsable or unsafe to edit):
+    /// the menu shows it disabled and shakes on a tap (spec Q).
+    fn hide_blocked(&self, id: &AppId) -> bool {
+        let text = match std::fs::read_to_string(&self.paths.config) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => return true,
+        };
+        launcher_core::menu::add_hidden(&text, &id.0).is_err()
     }
 
     /// Add the app to `search.hidden`, editing config.toml in place.
@@ -6276,6 +6350,8 @@ impl LauncherView {
     /// Returns the card and the notch.
     fn menu_view(&self, m: &Menu, p: f32, vw: f32, vh: f32, top: f32, bottom: f32, inset_l: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let t = self.themes.active();
+        // Spec Q reduce motion: every menu motion collapses to its end state.
+        let k = self.menu_k(cx);
         let Some(&ai) = self.by_id.get(&m.id) else { return vec![] };
         let app_label = self.apps[ai].label.clone();
         let rows: Vec<&MenuItem> = m.items.iter().filter(|it| it.is_row()).collect();
@@ -6319,7 +6395,7 @@ impl LauncherView {
 
         // Spec Q pop-in: header 0, tab bar 1, rows 2… (footer after the rows).
         let pop = |idx: usize| {
-            let (rise, op, moving) = tang_ui::menu::pop_in_style(tang_ui::menu::pop_in_at(m.opened, idx), self.anim_scale <= 0.0);
+            let (rise, op, moving) = tang_ui::menu::pop_in_style(tang_ui::menu::pop_in_at(m.opened, idx), k <= 0.0);
             if moving {
                 self.icons_moving.set(true);
             }
@@ -6328,7 +6404,13 @@ impl LauncherView {
         let (r0, o0) = pop(0);
         card = card.child(div().relative().top(px(r0)).opacity(o0).child(popup::header(t, &app_label)));
         let (r1, o1) = pop(1);
-        card = card.child(div().relative().top(px(r1)).opacity(o1).child(self.menu_tabs(m.perms_tab, cx)));
+        // Spec Q tab switch: pill slide + stretch, list slide, glyph moment.
+        let tm = popup::tab_motion(m.tab_from, m.perms_tab as usize, m.tab_changed_at, Instant::now(), k);
+        if tm.moving {
+            self.icons_moving.set(true);
+        }
+        let tabs_w = width * style.width - 2.0 * (popup::BORDER + popup::INSET + popup::TAB_INSET);
+        card = card.child(div().relative().top(px(r1)).opacity(o1).child(self.menu_tabs(m.perms_tab, tm, tabs_w, cx)));
 
         let max_chars = ((width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0) / 7.5) as usize;
         let mut list = div().id("menu-rows").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&m.scroll);
@@ -6390,6 +6472,7 @@ impl LauncherView {
                 _ => None,
             };
             let entity = cx.entity().downgrade();
+            let row_n = n;
             let sc_press = sc_drag.map(|sc| {
                 canvas(
                     |_, _, _| {},
@@ -6402,6 +6485,9 @@ impl LauncherView {
                             let Some(entity) = entity.upgrade() else { return };
                             entity.update(cx, |v, cx| {
                                 v.buzz(actions::Haptic::LongPress);
+                                if let Some(m) = v.menu.as_mut() {
+                                    m.held = Some((row_n, Instant::now()));
+                                }
                                 v.drag = Some(Drag { item: Item::Shortcut(sc.clone()), from: lay::Source::External, start: e.position, pos: e.position, lifted: false });
                                 cx.notify();
                             });
@@ -6414,12 +6500,28 @@ impl LauncherView {
                 .inset_0()
             });
             let (rr, ro) = pop(2 + n);
-            list = list.child(
+            // Spec Q drag lift: the held shortcut row's band rises 4 dp up-left on
+            // LIFT_SPRING over a static 4 dp text shadow (reads as 8, like an icon lift).
+            let held = m.held.filter(|(k, _)| *k == n && self.drag.as_ref().is_some_and(|d| matches!(d.item, Item::Shortcut(_))));
+            let lift = held.map(|(_, at)| {
+                let (l, moving) = popup::drag_lift(at, Instant::now(), k);
+                if moving {
+                    self.icons_moving.set(true);
+                }
+                l
+            });
+            let band = |d: gpui::Div| d.absolute().top(px(2.0)).bottom(px(2.0)).left(px(4.0)).right(px(4.0)).rounded(px(popup::RADIUS - popup::PAD));
+            let shadow = lift.map(|_| {
+                band(div()).top(px(2.0 + popup::SHADOW)).bottom(px(2.0 - popup::SHADOW)).left(px(popup::PAD + 4.0 + popup::SHADOW)).right(px(popup::PAD + 4.0 - popup::SHADOW)).bg(c(t.text()))
+            });
+            let l = lift.unwrap_or(0.0);
+            list = list.child(div().relative().flex_none().top(px(rr)).opacity(ro).children(shadow).child(
                 div()
                     .id(("menu-row", n))
                     .relative()
-                    .top(px(rr))
-                    .opacity(ro)
+                    .top(px(-l))
+                    .left(px(-l))
+                    .when(lift.is_some(), |d| d.child(band(div()).bg(c(popup::muted(t)))))
                     .children(sc_press)
                     .mx(px(popup::PAD))
                     .h(px(popup::ROW_H))
@@ -6486,14 +6588,10 @@ impl LauncherView {
                         }
                         cx.notify();
                     })),
-            );
+            ));
         }
 
-        if m.perms_tab {
-            card = card.child(self.perm_list(m, &perms, cx));
-        } else {
-            card = card.child(self.menu_scroll(m, list, cx));
-        }
+        let mut list = Some(list);
 
         let buttons = m.items.iter().filter(|it| !it.is_row()).enumerate().map(|(n, item)| {
             let (glyph, _label) = match item {
@@ -6506,13 +6604,15 @@ impl LauncherView {
             let (id, item) = (m.id.clone(), item.clone());
             // Pop-in follows the list in spec Q's index sequence (header 0, tabs 1, rows 2…).
             let rows = m.items.iter().filter(|it| it.is_row()).count() + m.shortcuts.len();
+            let disabled = matches!(item, MenuItem::Hide) && m.hide_blocked;
             let motion = tang_ui::menu::RoundButtonMotion {
                 pressed: m.btn_down == Some(n),
+                disabled,
                 released_at: m.btn_released.filter(|(k, _)| *k == n).map(|(_, at)| at),
                 appear_at: Some(tang_ui::icon::stagger(m.opened + Duration::from_millis(60), (2 + rows + n).min(8))),
                 ..Default::default()
             };
-            let (button, moving) = tang_ui::menu::round_button_ex(t, ("menu-rb", n), glyph, motion, self.anim_scale <= 0.0);
+            let (button, moving) = tang_ui::menu::round_button_ex(t, ("menu-rb", n), glyph, motion, k <= 0.0);
             if moving {
                 self.icons_moving.set(true);
             }
@@ -6534,6 +6634,15 @@ impl LauncherView {
                     cx.notify();
                 }))
                 .on_click(cx.listener(move |v, _, _w, cx| {
+                    if disabled {
+                        // Spec Q: a disabled action shakes the card; it stays open.
+                        if let Some(m) = v.menu.as_mut() {
+                            m.reject_at = Some(Instant::now());
+                        }
+                        actions::toast("Couldn't hide: fix config.toml first");
+                        cx.notify();
+                        return;
+                    }
                     if let Some(m) = v.menu.as_mut() {
                         m.close_tap = true;
                     }
@@ -6553,10 +6662,17 @@ impl LauncherView {
                 }))
         });
         let buttons = buttons.collect::<Vec<_>>();
-        if !m.perms_tab {
-            // Footer: 48 dp button row (36 dp stickers in touching 48 dp
-            // targets from the 12 dp inset), the divider on its top edge.
-            card = card.child(
+        let mut buttons = Some(buttons);
+        // Each tab's content: the actions list + button footer, or the permissions list.
+        let mut tab_content = |perms_tab: bool| -> AnyElement {
+            if perms_tab {
+                return self.perm_list(m, &perms, cx).into_any_element();
+            }
+            let list = list.take().unwrap_or_else(|| div().id("menu-rows"));
+            let buttons = buttons.take().unwrap_or_default();
+            div().flex_1().min_h_0().flex().flex_col().child(self.menu_scroll(m, list, cx)).child(
+                // Footer: 48 dp button row (36 dp stickers in touching 48 dp
+                // targets from the 12 dp inset), the divider on its top edge.
                 div()
                     .id("menu-footer")
                     .flex_none()
@@ -6569,8 +6685,18 @@ impl LauncherView {
                     .flex()
                     .items_center()
                     .children(buttons),
-            );
+            )
+            .into_any_element()
+        };
+        // The incoming tab slides in from 16 dp on the far side and fades in; the
+        // outgoing one slides 16 dp away and fades out. The card height is fixed.
+        let mut content = div().relative().flex_1().min_h_0().flex().flex_col().overflow_hidden();
+        if let Some((dx, op)) = tm.out {
+            let out = tab_content(!m.perms_tab);
+            content = content.child(div().absolute().top_0().bottom_0().left(px(dx)).w_full().flex().flex_col().opacity(op).child(out));
         }
+        let inc = tab_content(m.perms_tab);
+        card = card.child(content.child(div().relative().flex_1().min_h_0().left(px(tm.inc.0)).flex().flex_col().opacity(tm.inc.1).child(inc)));
 
         // Notch pointing at the pressed row's icon (row px_3 + half icon),
         // kept clear of the card's rounded corner.
@@ -6579,7 +6705,12 @@ impl LauncherView {
         let frac = ((icon_x - left) / width).clamp(0.0, 1.0);
         let left = left + width * (1.0 - style.width) * frac;
         let nx = popup::notch_left(icon_x, left, width * style.width);
-        let mut notch = div().absolute().left(px(nx)).opacity(style.opacity)
+        // Spec Q: a tapped disabled action shakes the whole card at half travel.
+        let (shake, shaking) = m.reject_at.map_or((0.0, false), |at| popup::card_shake(at, Instant::now(), k));
+        if shaking {
+            self.icons_moving.set(true);
+        }
+        let mut notch = div().absolute().left(px(nx + shake)).opacity(style.opacity)
             .child(popup::notch(c(t.surface()), c(t.text()), place.above));
         // Overlap the card's 2px border so the triangle reads as part of it.
         notch = if place.above {
@@ -6593,7 +6724,7 @@ impl LauncherView {
         let room = popup::SHADOW;
         let mut clip = div()
             .absolute()
-            .left(px(left))
+            .left(px(left + shake))
             .w(px(width * style.width + room))
             .h(px(card_h * grow + room))
             .overflow_hidden()
@@ -6623,7 +6754,7 @@ impl LauncherView {
             None => tang_ui::letter_face(t, size, &self.apps[i].label).into_any_element(),
         };
         let motion = tang_ui::IconMotion { lifted: m.closing.is_none(), ..Default::default() };
-        let (el, moving) = tang_ui::animated_icon_ex(t, SharedString::from(format!("menu-anchor-{}", m.id.0)), motion, size, face, cx.reduce_motion());
+        let (el, moving) = tang_ui::animated_icon_ex(t, SharedString::from(format!("menu-anchor-{}", m.id.0)), motion, size, face, self.menu_k(cx) <= 0.0);
         if moving {
             self.icons_moving.set(true);
         }
@@ -6664,22 +6795,57 @@ impl LauncherView {
         let view_h = f32::from(m.scroll.bounds().size.height);
         let max = f32::from(m.scroll.max_offset().y);
         let scroll = -f32::from(m.scroll.offset().y);
+        // Spec Q overscroll: past either end the content offsets 8·tanh(o/8) dp,
+        // springing back on SETTLE_SPRING on release. Reduce motion: none.
+        let k = self.menu_k(cx);
+        let off = if k <= 0.0 {
+            0.0
+        } else if let Some((from, at)) = m.over_release {
+            let (o, moving) = popup::overscroll_return(from, at, Instant::now(), k);
+            if moving {
+                self.icons_moving.set(true);
+            }
+            o
+        } else {
+            if m.overscroll != 0.0 {
+                // Keep frames coming so the release (no more events) is seen.
+                self.icons_moving.set(true);
+            }
+            popup::overscroll_offset(m.overscroll)
+        };
         div()
             .relative()
             .flex_1()
             .min_h_0()
             .overflow_hidden()
             // Redraw the cue as the list moves.
-            .child(list.on_scroll_wheel(cx.listener(|_, _: &ScrollWheelEvent, _w, cx| cx.notify())))
+            .child(list.relative().top(px(off)).on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
+                if let Some(m) = v.menu.as_mut() {
+                    m.overscroll_event(e);
+                }
+                cx.notify();
+            })))
             .children(popup::scroll_cue(t, view_h, view_h + max, scroll))
     }
 
     /// Icon tab bar (design "tabs2"): a muted pill split into two segments,
     /// bolt = Actions, shield = Permissions; the selected one is filled with
     /// the text colour and its glyph drawn in `bg`. 48 dp tall hits.
-    fn menu_tabs(&self, perms_tab: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn menu_tabs(&self, perms_tab: bool, tm: popup::TabMotion, inner_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
         let seg_h = popup::TABS_H - 2.0 * popup::TAB_INSET;
+        // Spec Q: one selected pill slides between the segments (LIFT_SPRING),
+        // stretching × (1 + 0.4·sin(π·p)) mid-travel about its centre.
+        let seg_w = inner_w.max(0.0) / 2.0;
+        let (pos, wf) = tm.pill;
+        let pill = div()
+            .absolute()
+            .top(px(popup::TAB_INSET))
+            .left(px(popup::TAB_INSET + pos * seg_w + seg_w * (1.0 - wf) / 2.0))
+            .w(px(seg_w * wf))
+            .h(px(seg_h))
+            .rounded(px(seg_h / 2.0))
+            .bg(c(t.text()));
         let tab = |n: usize, glyph: popup::Glyph, selected: bool| {
             // 48 dp tall hit overlay over the 24 dp segment.
             let pad = (48.0 - seg_h) / 2.0;
@@ -6691,8 +6857,12 @@ impl LauncherView {
                 .top(px(-pad))
                 .bottom(px(-pad))
                 .on_click(cx.listener(move |v, _, _w, cx| {
-                    if let Some(m) = v.menu.as_mut() {
+                    if let Some(m) = v.menu.as_mut().filter(|m| m.perms_tab != (n == 1)) {
+                        m.tab_from = m.perms_tab as usize;
+                        m.tab_changed_at = Some(Instant::now());
                         m.perms_tab = n == 1;
+                        m.overscroll = 0.0;
+                        m.over_release = None;
                     }
                     cx.notify();
                 }));
@@ -6705,9 +6875,12 @@ impl LauncherView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(selected, |d| d.bg(c(t.text())))
                 .active(|d| d.opacity(0.7))
-                .child(popup::glyph_at(glyph, c(if selected { t.bg() } else { t.text() }), popup::TAB_GLYPH))
+                // The new tab's glyph plays its moment (bolt zaps, shield nods).
+                .child({
+                    let (bump, prog) = if selected { tm.glyph } else { (0.0, 1.0) };
+                    div().size(px(popup::TAB_GLYPH)).child(popup::glyph_moment(glyph, c(if selected { t.bg() } else { t.text() }), popup::TAB_GLYPH, bump, prog))
+                })
                 .child(hit)
         };
         div()
@@ -6718,7 +6891,9 @@ impl LauncherView {
             .p(px(popup::TAB_INSET))
             .rounded(px(popup::TABS_H / 2.0))
             .bg(c(popup::muted(t)))
+            .relative()
             .flex()
+            .child(pill)
             .child(tab(0, popup::Glyph::Bolt, !perms_tab))
             .child(tab(1, popup::Glyph::Shield, perms_tab))
     }
@@ -7302,8 +7477,10 @@ impl Render for LauncherView {
                 .into_any_element()
         });
         let mut menu_els: Vec<AnyElement> = Vec::new();
+        self.menu_overscroll_tick();
         if let Some(m) = &self.menu {
-            let (p, moving) = if m.close_tap { popup::progress_tap(m.opened, m.closing) } else { popup::progress(m.opened, m.closing) };
+            let k = self.menu_k(cx);
+            let (p, moving) = popup::open_progress_dur(m.opened, m.closing, k, if m.close_tap { popup::CLOSE_TAP } else { popup::CLOSE });
             if moving {
                 window.request_animation_frame();
             }

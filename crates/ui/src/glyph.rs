@@ -51,6 +51,19 @@ pub enum Glyph {
     Widgets,
 }
 
+/// Bolt tab glyph moment: translation (grid units) at `bump`.
+pub fn bolt_zap(bump: f32) -> (f32, f32) {
+    (1.5 * bump, -1.5 * bump)
+}
+
+/// Shield tab glyph moment: (x, y) rotated 8°·bump about the shield's
+/// bottom point (12, 22) on the 24 grid.
+pub fn shield_nod(x: f32, y: f32, bump: f32) -> (f32, f32) {
+    let (sn, cs) = (8f32.to_radians() * bump).sin_cos();
+    let (dx, dy) = (x - 12.0, y - 22.0);
+    (12.0 + dx * cs - dy * sn, 22.0 + dx * sn + dy * cs)
+}
+
 /// A Material-style outline icon drawn with strokes (no assets).
 pub fn glyph(g: Glyph, color: Rgba) -> impl gpui::IntoElement {
     glyph_at(g, color, GLYPH)
@@ -323,6 +336,9 @@ pub fn glyph_moment(g: Glyph, color: Rgba, size: f32, bump: f32, prog: f32) -> i
                     paths.push(keys);
                 }
                 Glyph::Bolt => {
+                    // Moment (tab switch): a zap, (+1.5, −1.5)·bump and back.
+                    let (zx, zy) = bolt_zap(bump);
+                    let p = |x: f32, y: f32| p(x + zx, y + zy);
                     let mut b = PathBuilder::stroke(w);
                     b.move_to(p(13., 2.));
                     b.line_to(p(5., 14.));
@@ -334,6 +350,12 @@ pub fn glyph_moment(g: Glyph, color: Rgba, size: f32, bump: f32, prog: f32) -> i
                     paths.push(b);
                 }
                 Glyph::Shield => {
+                    // Moment (tab switch): a nod, 8°·bump about the bottom
+                    // point (12, 22); points rotate before the path is built.
+                    let p = |x: f32, y: f32| {
+                        let (rx, ry) = shield_nod(x, y, bump);
+                        p(rx, ry)
+                    };
                     let mut sh = PathBuilder::stroke(w);
                     sh.move_to(p(12., 2.));
                     sh.line_to(p(20., 5.));

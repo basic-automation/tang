@@ -191,6 +191,134 @@ pub fn open_style(p: f32) -> OpenStyle {
     OpenStyle { opacity: q, width: 0.92 + 0.08 * p, slide: 12.0 * (1.0 - p), scrim: SCRIM * q }
 }
 
+/// Progress 0..1 (spring, may overshoot) of a one-shot started at `at` on
+/// `cfg`, with the animator scale `k` (0 = reduce motion: at the end) and
+/// whether it is still moving.
+pub fn spring_since(at: Instant, now: Instant, cfg: (f32, f32, f32), k: f32) -> (f32, bool) {
+    if k <= 0.0 {
+        return (1.0, false);
+    }
+    let (dur, ease) = sampled_easing(spring(cfg), 0.001);
+    let x = now.saturating_duration_since(at).as_secs_f32() / k / dur.as_secs_f32();
+    if x >= 1.0 {
+        (1.0, false)
+    } else {
+        (ease(x.max(0.0)), true)
+    }
+}
+
+// ------------------------------------------------------------ tab switch (Q)
+
+/// List slide distance on a tab switch (dp).
+pub const TAB_SLIDE: f32 = 16.0;
+
+/// Selected-segment pill on a tab switch from `from` to `to` (0 / 1) at
+/// spring progress `e` (LIFT_SPRING, may overshoot): (position in tab slots,
+/// width factor). The width stretches × (1 + 0.4·sin(π·p_travel)), p_travel
+/// being the travel relative to the starting tab, so it is exactly 1 at rest.
+pub fn tab_pill(from: usize, to: usize, e: f32) -> (f32, f32) {
+    let (a, b) = (from as f32, to as f32);
+    let pos = a + (b - a) * e;
+    if from == to {
+        return (pos, 1.0);
+    }
+    if e <= 0.0 || e >= 1.0 {
+        return (pos, 1.0);
+    }
+    (pos, 1.0 + 0.4 * (std::f32::consts::PI * e).sin())
+}
+
+/// Tab-switch list slide at progress `q` (0..1, HOLD_SPRING duration),
+/// moving toward tab `to` from `from`: ((outgoing dx, opacity), (incoming dx,
+/// opacity)). The outgoing list slides 16 dp away from the new tab; the
+/// incoming one arrives from 16 dp on the other side.
+pub fn tab_slide(from: usize, to: usize, q: f32) -> ((f32, f32), (f32, f32)) {
+    let q = q.clamp(0.0, 1.0);
+    let dir = if to > from { 1.0 } else if to < from { -1.0 } else { 0.0 };
+    ((-dir * TAB_SLIDE * q, 1.0 - q), (dir * TAB_SLIDE * (1.0 - q), q))
+}
+
+/// Everything a tab switch draws at `now`, from `changed_at` (scale `k`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabMotion {
+    /// Pill position (tab slots) and width factor.
+    pub pill: (f32, f32),
+    /// Outgoing (dx, opacity), None once it has gone.
+    pub out: Option<(f32, f32)>,
+    /// Incoming (dx, opacity).
+    pub inc: (f32, f32),
+    /// Glyph moment on the new tab's glyph: (bump, progress).
+    pub glyph: (f32, f32),
+    pub moving: bool,
+}
+
+/// Tab-switch motion: pill on LIFT_SPRING, list slide over the HOLD_SPRING
+/// duration (linear progress), glyph moment 240 ms. Reduce motion (`k` 0)
+/// or no switch yet: the end state.
+pub fn tab_motion(from: usize, to: usize, changed_at: Option<Instant>, now: Instant, k: f32) -> TabMotion {
+    let rest = TabMotion { pill: (to as f32, 1.0), out: None, inc: (0.0, 1.0), glyph: (0.0, 1.0), moving: false };
+    let Some(at) = changed_at else { return rest };
+    if k <= 0.0 || from == to {
+        return rest;
+    }
+    let (e, m1) = spring_since(at, now, LIFT_SPRING, k);
+    let el = now.saturating_duration_since(at).as_secs_f32() / k;
+    let hold = sampled_easing(spring(crate::icon::motion::HOLD_SPRING), 0.001).0.as_secs_f32();
+    let q = (el / hold).clamp(0.0, 1.0);
+    let (out, inc) = tab_slide(from, to, q);
+    let (bump, gp) = glyph_bump(Duration::from_secs_f32(el));
+    TabMotion { pill: tab_pill(from, to, e), out: (q < 1.0).then_some(out), inc, glyph: (bump, gp), moving: m1 || q < 1.0 || gp < 1.0 }
+}
+
+// ------------------------------------------------------------ drag lift (Q)
+
+/// Held shortcut row lift (dp, up-left) on LIFT_SPRING from `held_at`: the
+/// row body rises 4 dp over a static 4 dp text shadow. Reduce motion: no
+/// lift spring (the row is lifted at once).
+pub fn drag_lift(held_at: Instant, now: Instant, k: f32) -> (f32, bool) {
+    let (v, moving) = spring_since(held_at, now, LIFT_SPRING, k);
+    (crate::icon::motion::LIFT * v, moving)
+}
+
+// ------------------------------------------------------------- overscroll (Q)
+
+/// Overscroll rubber band: the list content offsets `8·tanh(o/8)` dp for a
+/// finger `o` dp past either end (signed), never more than 8.
+pub const OVERSCROLL: f32 = 8.0;
+
+pub fn overscroll_offset(o: f32) -> f32 {
+    OVERSCROLL * (o / OVERSCROLL).tanh()
+}
+
+/// After release: the offset springs from `from` back to 0 on SETTLE_SPRING.
+pub fn overscroll_return(from: f32, released_at: Instant, now: Instant, k: f32) -> (f32, bool) {
+    let (v, moving) = spring_since(released_at, now, crate::icon::motion::SETTLE_SPRING, k);
+    if !moving {
+        return (0.0, false);
+    }
+    (from * (1.0 - v), true)
+}
+
+// ------------------------------------------------------------ card shake (Q)
+
+pub fn shake_dur() -> Duration {
+    Duration::from_millis(crate::pill::motion::SHAKE_DELAY_MS + crate::pill::motion::WIGGLE_MS)
+}
+
+/// Disabled-action head shake of the whole card at half the pill's travel:
+/// (dx dp, moving). Reduce motion: none.
+pub fn card_shake(reject_at: Instant, now: Instant, k: f32) -> (f32, bool) {
+    if k <= 0.0 {
+        return (0.0, false);
+    }
+    let el = now.saturating_duration_since(reject_at).as_secs_f32() / k;
+    let d = shake_dur().as_secs_f32();
+    if el >= d {
+        return (0.0, false);
+    }
+    (crate::pill::head_shake(crate::pill::shake_progress(el / d)) * 0.5, true)
+}
+
 // ---------------------------------------------------------------- pieces
 
 pub fn muted(t: &Theme) -> Rgb {
@@ -875,6 +1003,103 @@ mod tests {
         let now = RoundButtonMotion { released_at: Some(Instant::now()), ..Default::default() };
         assert!(round_button_ex(&t, "b", Glyph::Info, now, false).1);
         assert!(!round_button_ex(&t, "c", Glyph::Info, now, true).1);
+    }
+
+    #[test]
+    fn tab_pill_slides_and_stretches() {
+        assert_eq!(tab_pill(0, 1, 0.0), (0.0, 1.0));
+        let (pos, w) = tab_pill(0, 1, 1.0);
+        assert_eq!(pos, 1.0);
+        assert!((w - 1.0).abs() < 1e-5);
+        let (pos, w) = tab_pill(0, 1, 0.5);
+        assert_eq!(pos, 0.5);
+        assert!((w - 1.4).abs() < 1e-5);
+        assert_eq!(tab_pill(1, 0, 0.25).0, 0.75);
+        // Overshoot moves the pill a little past but never widens it past rest.
+        let (pos, w) = tab_pill(0, 1, 1.04);
+        assert!(pos > 1.0 && (w - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn tab_slide_directions() {
+        let (out, inc) = tab_slide(0, 1, 0.0);
+        assert_eq!(out, (0.0, 1.0));
+        assert_eq!(inc, (TAB_SLIDE, 0.0));
+        let (out, inc) = tab_slide(0, 1, 1.0);
+        assert_eq!(out, (-TAB_SLIDE, 0.0));
+        assert_eq!(inc, (0.0, 1.0));
+        let (out, inc) = tab_slide(1, 0, 0.5);
+        assert_eq!(out, (TAB_SLIDE * 0.5, 0.5));
+        assert_eq!(inc, (-TAB_SLIDE * 0.5, 0.5));
+    }
+
+    #[test]
+    fn tab_motion_runs_then_rests() {
+        let now = Instant::now();
+        let m = tab_motion(0, 1, Some(now), now, 1.0);
+        assert!(m.moving && m.out.is_some() && m.inc.1 == 0.0);
+        let m = tab_motion(0, 1, Some(now - Duration::from_secs(2)), now, 1.0);
+        assert!(!m.moving && m.out.is_none());
+        assert_eq!(m.pill, (1.0, 1.0));
+        // Reduce motion: end state at once.
+        let m = tab_motion(0, 1, Some(now), now, 0.0);
+        assert!(!m.moving);
+        assert_eq!((m.pill, m.out, m.inc, m.glyph), ((1.0, 1.0), None, (0.0, 1.0), (0.0, 1.0)));
+    }
+
+    #[test]
+    fn glyph_moments_rest_at_zero() {
+        use crate::glyph::{bolt_zap, shield_nod};
+        assert_eq!(bolt_zap(0.0), (0.0, 0.0));
+        assert_eq!(bolt_zap(1.0), (1.5, -1.5));
+        assert_eq!(shield_nod(12.0, 22.0, 1.0), (12.0, 22.0));
+        let (x, y) = shield_nod(12.0, 2.0, 0.0);
+        assert!((x - 12.0).abs() < 1e-5 && (y - 2.0).abs() < 1e-5);
+        let (x, _) = shield_nod(12.0, 2.0, 1.0);
+        assert!((x - (12.0 + 20.0 * 8f32.to_radians().sin())).abs() < 1e-4);
+    }
+
+    #[test]
+    fn overscroll_rubber_band() {
+        assert_eq!(overscroll_offset(0.0), 0.0);
+        for o in [-1000.0, -40.0, -3.0, 3.0, 40.0, 1000.0] {
+            let v = overscroll_offset(o);
+            assert!(v.abs() <= OVERSCROLL + 1e-5 && v.signum() == o.signum() && v.abs() < o.abs(), "{o} {v}");
+        }
+        assert!((overscroll_offset(0.01) - 0.01).abs() < 1e-4, "linear near 0");
+        let now = Instant::now();
+        assert!(overscroll_return(6.0, now, now, 1.0).1);
+        assert_eq!(overscroll_return(6.0, now - Duration::from_secs(2), now, 1.0), (0.0, false));
+        assert_eq!(overscroll_return(6.0, now, now, 0.0), (0.0, false));
+    }
+
+    #[test]
+    fn card_shake_curve() {
+        let now = Instant::now();
+        assert_eq!(card_shake(now, now, 1.0), (0.0, true));
+        let mut peak: f32 = 0.0;
+        for ms in (0..shake_dur().as_millis() as u64).step_by(4) {
+            let (dx, moving) = card_shake(now - Duration::from_millis(ms), now, 1.0);
+            assert!(moving);
+            peak = peak.max(dx.abs());
+        }
+        assert!(peak > 2.0 && peak <= crate::pill::motion::WIGGLE * 0.5 + 1e-4, "{peak}");
+        assert_eq!(card_shake(now - shake_dur(), now, 1.0), (0.0, false));
+        assert_eq!(card_shake(now, now, 0.0), (0.0, false));
+    }
+
+    #[test]
+    fn drag_lift_and_reduce_motion_end_states() {
+        let now = Instant::now();
+        let (l, moving) = drag_lift(now, now, 1.0);
+        assert!(moving && l.abs() < 1e-3);
+        assert_eq!(drag_lift(now - Duration::from_secs(2), now, 1.0), (crate::icon::motion::LIFT, false));
+        assert_eq!(drag_lift(now, now, 0.0), (crate::icon::motion::LIFT, false));
+        // Reduce motion: open / close / pop-in all at their end states, nothing moving.
+        assert_eq!(open_progress(now, None, 0.0), (1.0, false));
+        assert_eq!(open_progress_dur(now, Some(now), 0.0, CLOSE_TAP), (0.0, false));
+        assert_eq!(pop_in_style(pop_in_at(now, 5), true), (0.0, 1.0, false));
+        assert_eq!(spring_since(now, now, LIFT_SPRING, 0.0), (1.0, false));
     }
 
     fn pow2_sum(x: f32) -> bool {

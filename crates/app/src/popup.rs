@@ -3,27 +3,10 @@
 //! `tang_ui::menu`; this module adds only what needs app types (permission
 //! and weather glyph mapping) and the animator scale.
 
-use std::time::Instant;
-
 pub use tang_ui::menu::*;
 
 /// Animator duration scale (0 = reduce motion), set by the view on resume.
 pub static ANIM_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
-
-pub fn anim_scale() -> f32 {
-    f32::from_bits(ANIM_SCALE.load(std::sync::atomic::Ordering::Relaxed))
-}
-
-/// Open/close progress (1 = open; the open spring may overshoot) and
-/// whether it is still moving.
-pub fn progress(opened: Instant, closing: Option<Instant>) -> (f32, bool) {
-    open_progress(opened, closing, anim_scale())
-}
-
-/// [`progress`] for a menu closed by tapping one of its items (120 ms).
-pub fn progress_tap(opened: Instant, closing: Option<Instant>) -> (f32, bool) {
-    tang_ui::menu::open_progress_dur(opened, closing, anim_scale(), tang_ui::menu::CLOSE_TAP)
-}
 
 /// Network / Sensors use the slashed variant only when not granted.
 pub fn perm_glyph(p: launcher_core::Perm, granted: bool) -> Glyph {
