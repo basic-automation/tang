@@ -388,9 +388,207 @@ pub fn round_button(t: &Theme, glyph: Glyph, s: ButtonState) -> AnyElement {
     el.into_any_element()
 }
 
+// ------------------------------------------------- round button motion (spec O)
+
+/// What a round button is doing (spec O). Held states are booleans; one-shot
+/// moments are timed from instants the caller keeps (GPUI forgets element
+/// state when the menu closes, so counters would replay).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RoundButtonMotion {
+    pub pressed: bool,
+    pub focused: bool,
+    pub disabled: bool,
+    /// Released after a tap: ripple + glyph moment play once from here.
+    pub released_at: Option<Instant>,
+    /// Pop-in time (menu open stagger, spec Q index sequence).
+    pub appear_at: Option<Instant>,
+    /// Disabled tap: head shake at half travel.
+    pub reject_at: Option<Instant>,
+}
+
+/// Ripple length and the glyph moment's fixed duration.
+pub const RIPPLE: Duration = Duration::from_millis(360);
+pub const GLYPH_MOMENT: Duration = Duration::from_millis(240);
+const WAVE_N: f32 = 6.0;
+const WAVE_A: f32 = 0.06;
+const WAVE_SEGMENTS: usize = 72;
+
+/// Ripple envelope: `exp(−t/0.110) · max(0, 1 − t/0.360)`, t in seconds.
+pub fn ripple_env(t: f32) -> f32 {
+    (-t / 0.110).exp() * (1.0 - t / 0.360).max(0.0)
+}
+
+/// Wave radius at angle θ, `t` seconds into the ripple: R·(1 + a·env·sin(nθ + φ)).
+pub fn ripple_radius(r: f32, theta: f32, t: f32) -> f32 {
+    let phi = std::f32::consts::TAU * 3.0 * t;
+    r * (1.0 + WAVE_A * ripple_env(t) * (WAVE_N * theta + phi).sin())
+}
+
+/// Glyph moment: `bump = sin(π·p)` over a fixed 240 ms, and p itself.
+pub fn glyph_bump(elapsed: Duration) -> (f32, f32) {
+    let p = (elapsed.as_secs_f32() / GLYPH_MOMENT.as_secs_f32()).clamp(0.0, 1.0);
+    ((std::f32::consts::PI * p).sin(), p)
+}
+
+/// A disc of radius `r` centred in its bounds, its outline waving `t` s into
+/// the ripple (`None` = plain circle).
+fn wave_disc(color: Rgba, t: Option<f32>) -> gpui::Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let r = f32::from(b.size.width.min(b.size.height)) / 2.0;
+            let (cx, cy) = (b.origin.x + px(r), b.origin.y + px(r));
+            let mut pb = PathBuilder::fill();
+            for k in 0..=WAVE_SEGMENTS {
+                let th = std::f32::consts::TAU * k as f32 / WAVE_SEGMENTS as f32;
+                let rr = t.map_or(r, |t| ripple_radius(r, th, t));
+                let pt = point(cx + px(rr * th.cos()), cy + px(rr * th.sin()));
+                if k == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
+            }
+            pb.close();
+            if let Ok(path) = pb.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+}
+
+/// The round button with motion (spec O + review corrections). Returns the
+/// element and whether a timed moment is still running (request a frame).
+pub fn round_button_ex(t: &Theme, id: impl Into<gpui::ElementId>, glyph: Glyph, m: RoundButtonMotion, reduce: bool) -> (AnyElement, bool) {
+    use gpui::{AnimationExt, SharedString, SpringAnimation};
+    let id: gpui::ElementId = id.into();
+    let mut moving = false;
+    let now = Instant::now();
+    let since = |at: Option<Instant>| at.map(|a| now.saturating_duration_since(a));
+    let pressed = m.pressed && !m.disabled;
+    // Ripple and glyph moment, from the release.
+    let rip_t = since(m.released_at).filter(|d| !reduce && !m.disabled && *d < RIPPLE).map(|d| d.as_secs_f32());
+    let (bump, prog) = match since(m.released_at) {
+        Some(d) if !reduce && !m.disabled && d < GLYPH_MOMENT => glyph_bump(d),
+        _ => (0.0, 1.0),
+    };
+    if rip_t.is_some() || bump > 0.0 {
+        moving = true;
+    }
+    let ink = if m.disabled { t.text_dim() } else if pressed { t.bg() } else { t.text() };
+    let g = (BUTTON - GLYPH) / 2.0;
+    let (fill_off, fill_on) = (muted(t), t.accent());
+    let face_fill = if reduce { if pressed { fill_on } else { fill_off } } else { fill_off };
+    let face = div()
+        .absolute()
+        .size(px(BUTTON))
+        .child(wave_disc(c(face_fill), rip_t).absolute().inset_0())
+        .child(div().absolute().top(px(g)).left(px(g)).child(glyph_moment(glyph, c(ink), GLYPH, bump, prog)));
+    // Press: body onto its shadow and muted → accent, on HOLD_SPRING (reduce: jump).
+    let face = if reduce {
+        let d = px(if pressed { BUTTON_SHADOW } else { 0.0 });
+        face.top(d).left(d).into_any_element()
+    } else {
+        let accent = div().absolute().inset_0().child(wave_disc(c(fill_on), rip_t).absolute().inset_0());
+        div()
+            .absolute()
+            .size(px(BUTTON))
+            .child(face)
+            .with_spring(
+                (SharedString::from(format!("rb-press-{id:?}")), 0usize),
+                SpringAnimation::new(SpringConfig::new(600.0, 22.0, 1.0)).to(if pressed { 1.0f32 } else { 0.0 }),
+                |w, v: f32| {
+                    let d = px(BUTTON_SHADOW * v.clamp(0.0, 1.2));
+                    w.top(d).left(d)
+                },
+            )
+            .child(accent.opacity(if pressed { 1.0 } else { 0.0 }))
+            .into_any_element()
+    };
+    let shadow = div().absolute().top(px(BUTTON_SHADOW)).left(px(BUTTON_SHADOW)).size(px(BUTTON)).child(wave_disc(c(t.text()), rip_t).absolute().inset_0());
+    let inset = (BUTTON_HIT - BUTTON) / 2.0;
+    // Disabled tap: the pill's head shake at half travel.
+    let shake_dur = Duration::from_millis(crate::pill::motion::SHAKE_DELAY_MS + crate::pill::motion::WIGGLE_MS);
+    let shake = match since(m.reject_at) {
+        Some(d) if !reduce && d < shake_dur => {
+            moving = true;
+            crate::pill::head_shake(crate::pill::shake_progress(d.as_secs_f32() / shake_dur.as_secs_f32())) * 0.5
+        }
+        _ => 0.0,
+    };
+    let sticker = div().absolute().top(px(inset)).left(px(inset + shake)).size(px(BUTTON + BUTTON_SHADOW)).child(shadow).child(face);
+    let ring_at = BUTTON_HIT / 2.0 - FOCUS_R;
+    let mut el = div().relative().flex_none().size(px(BUTTON_HIT)).child(sticker);
+    // Focus ring fades in on the focus spring.
+    let ring = div()
+        .absolute()
+        .top(px(ring_at))
+        .left(px(ring_at))
+        .size(px(2.0 * FOCUS_R))
+        .rounded(px(2.0 * FOCUS_R))
+        .border(px(2.0))
+        .border_color(c(t.accent()));
+    el = if reduce {
+        if m.focused { el.child(ring) } else { el }
+    } else {
+        el.child(ring.with_spring(
+            (SharedString::from(format!("rb-focus-{id:?}")), 0usize),
+            SpringAnimation::new(SpringConfig::new(400.0, 28.0, 1.0)).to(if m.focused { 1.0f32 } else { 0.0 }),
+            |w, v: f32| w.opacity(v.clamp(0.0, 1.0)),
+        ))
+    };
+    // Pop-in: rise 6 dp and fade in on HOLD_SPRING from appear_at.
+    let (dur, ease) = sampled_easing(SpringConfig::new(600.0, 22.0, 1.0), 0.001);
+    let v = match m.appear_at {
+        Some(at) if !reduce => {
+            let k = now.saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
+            if now < at {
+                moving = true;
+                0.0
+            } else if k < 1.0 {
+                moving = true;
+                ease(k)
+            } else {
+                1.0
+            }
+        }
+        _ => 1.0,
+    };
+    let el = div().relative().top(px(crate::icon::motion::RISE * (1.0 - v))).opacity(v.clamp(0.0, 1.0)).child(el).into_any_element();
+    (el, moving)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ripple_envelope_and_bounds() {
+        assert!((ripple_env(0.0) - 1.0).abs() < 1e-6);
+        assert_eq!(ripple_env(0.36), 0.0);
+        for k in 0..100 {
+            let t = k as f32 * 0.004;
+            for j in 0..72 {
+                let r = ripple_radius(18.0, j as f32 * 0.087, t);
+                assert!(r <= 18.0 * 1.06 + 1e-4 && r >= 18.0 * 0.94 - 1e-4, "{r}");
+            }
+        }
+    }
+
+    #[test]
+    fn glyph_moment_timing() {
+        assert_eq!(glyph_bump(Duration::ZERO).0, 0.0);
+        assert!((glyph_bump(Duration::from_millis(120)).0 - 1.0).abs() < 1e-3);
+        assert!(glyph_bump(Duration::from_millis(240)).0.abs() < 1e-3);
+        assert_eq!(glyph_bump(Duration::from_millis(500)).1, 1.0);
+    }
+
+    #[test]
+    fn moving_ends_and_reduce_motion() {
+        let t = launcher_theme::builtin("nord").unwrap();
+        let old = Instant::now() - Duration::from_secs(2);
+        let m = RoundButtonMotion { released_at: Some(old), appear_at: Some(old), reject_at: Some(old), ..Default::default() };
+        assert!(!round_button_ex(&t, "a", Glyph::Info, m, false).1);
+        let now = RoundButtonMotion { released_at: Some(Instant::now()), ..Default::default() };
+        assert!(round_button_ex(&t, "b", Glyph::Info, now, false).1);
+        assert!(!round_button_ex(&t, "c", Glyph::Info, now, true).1);
+    }
 
     fn pow2_sum(x: f32) -> bool {
         let n = x as u32;

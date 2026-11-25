@@ -200,6 +200,10 @@ struct Menu {
     perms_tab: bool,
     /// The scrolling list (either tab), for the scroll cue.
     scroll: ScrollHandle,
+    /// Footer round buttons (spec O): finger down on button n, and the
+    /// last release (ripple + glyph moment play from it).
+    btn_down: Option<usize>,
+    btn_released: Option<(usize, Instant)>,
 }
 
 /// Where home and dock were laid out in the last frame (logical px), for
@@ -5615,7 +5619,7 @@ impl LauncherView {
             pins.push(MenuItem::Widgets);
         }
         items.splice(at..at, pins);
-        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new() });
+        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None });
     }
 
     /// Add the app to `search.hidden`, editing config.toml in place.
@@ -6465,11 +6469,35 @@ impl LauncherView {
                 _ => (popup::Glyph::Hide, "Hide"),
             };
             let (id, item) = (m.id.clone(), item.clone());
-            let button = popup::round_button(t, glyph, popup::ButtonState::default());
+            // Pop-in follows the list in spec Q's index sequence (header 0, tabs 1, rows 2…).
+            let rows = m.items.iter().filter(|it| it.is_row()).count() + m.shortcuts.len();
+            let motion = tang_ui::menu::RoundButtonMotion {
+                pressed: m.btn_down == Some(n),
+                released_at: m.btn_released.filter(|(k, _)| *k == n).map(|(_, at)| at),
+                appear_at: Some(tang_ui::icon::stagger(m.opened + Duration::from_millis(60), (2 + rows + n).min(8))),
+                ..Default::default()
+            };
+            let (button, moving) = tang_ui::menu::round_button_ex(t, ("menu-rb", n), glyph, motion, self.anim_scale <= 0.0);
+            if moving {
+                self.icons_moving.set(true);
+            }
             div()
                 .id(("menu-btn", n))
                 .flex_none()
                 .child(button)
+                .on_mouse_down(MouseButton::Left, cx.listener(move |v, _: &MouseDownEvent, _w, cx| {
+                    if let Some(m) = v.menu.as_mut() {
+                        m.btn_down = Some(n);
+                    }
+                    cx.notify();
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(move |v, _: &MouseUpEvent, _w, cx| {
+                    if let Some(m) = v.menu.as_mut() {
+                        m.btn_down = None;
+                        m.btn_released = Some((n, Instant::now()));
+                    }
+                    cx.notify();
+                }))
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     v.close_menu();
                     let raw = v.by_id.get(&id).map(|&i| v.raw[i].clone());
