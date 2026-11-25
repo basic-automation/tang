@@ -1917,8 +1917,9 @@ impl LauncherView {
         let w = 256.0;
         let x = (f32::from(at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
         let y = (f32::from(at.y) - 260.0).max(40.0);
-        let row = |id: &'static str, label: &'static str, danger: bool| {
-            div().id(id).h(px(48.0)).px_4().flex().items_center().text_color(c(if danger { t.accent() } else { t.text() })).active(|d| d.bg(c(popup::muted(t)))).child(label)
+        let row = |id: &'static str, g: popup::Glyph, label: &'static str, danger: bool| {
+            let r = popup::Row::new(g, label);
+            popup::row(t, id, if danger { r.danger() } else { r })
         };
         let (a, b, cc, d) = (fid.clone(), fid.clone(), fid.clone(), fid.clone());
         vec![
@@ -1932,13 +1933,13 @@ impl LauncherView {
             tang_ui::card(t)
                 .absolute().left(px(x)).top(px(y)).w(px(w)).py_1().occlude().flex().flex_col()
                 .child(div().px_4().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child(format!("FOLDER · {} · {} IN THE GANG", f.name.to_uppercase(), f.apps.len())))
-                .child(row("fm-open", "Open", false).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(row("fm-open", popup::Glyph::Open, "Open", false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
                     v.folder_open = Some(a.clone());
                     cx.notify();
                 })))
-                .child(row("fm-rename", "Rename", false).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(row("fm-rename", popup::Glyph::Keyboard, "Rename", false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
                     let old = v.layout.folder(&b).map(|f| f.name.clone()).unwrap_or_default();
@@ -1947,7 +1948,7 @@ impl LauncherView {
                     v.show_keyboard();
                     cx.notify();
                 })))
-                .child(row("fm-ungroup", "Break dat gang", false).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(row("fm-ungroup", popup::Glyph::Widgets, "Break dat gang", false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
                     let ws = v.current_ws();
@@ -1959,7 +1960,7 @@ impl LauncherView {
                     }
                     cx.notify();
                 })))
-                .child(row("fm-remove", "Ditch that thang…", true).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(row("fm-remove", popup::Glyph::Uninstall, "Ditch that thang…", true).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
                     v.folder_confirm_remove = Some(d.clone());
@@ -3611,25 +3612,20 @@ impl LauncherView {
                         )),
                 )
                 .when(is_glance, |d| d
-                    .child(div().id("gl-settings").h(px(48.0)).px_4().flex().items_center().gap_3().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
-                        .child(popup::glyph_at(popup::Glyph::Calendar, c(t.text()), 20.0))
-                        .child("Tweak that thang")
+                    .child(popup::row(t, "gl-settings", popup::Row::new(popup::Glyph::Calendar, "Tweak that thang"))
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_menu = None;
                             v.settings_open = true;
                             cx.notify();
                         })))
-                    .child(div().id("gl-weather").h(px(48.0)).px_4().flex().items_center().gap_3().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
-                        .child(popup::glyph_at(popup::Glyph::Cloud, c(t.text()), 20.0))
-                        .child("Weather…")
+                    .child(popup::row(t, "gl-weather", popup::Row::new(popup::Glyph::Cloud, "Weather…"))
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_menu = None;
                             v.open_weather_sheet();
                             cx.notify();
                         }))))
                 .when(is_wordmark, |d| d.child(
-                    div().id("wm-edit").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
-                        .child("Change that slang")
+                    popup::row(t, "wm-edit", popup::Row::new(popup::Glyph::Keyboard, "Change that slang"))
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_menu = None;
                             if v.layout.wordmark_text.is_empty() {
@@ -3641,9 +3637,7 @@ impl LauncherView {
                         })),
                 ))
                 .child(
-                    div().id("wm-remove").h(px(48.0)).px_4().flex().items_center().gap_3().text_color(c(t.accent())).active(|d| d.bg(c(popup::muted(t))))
-                        .child(popup::glyph_at(popup::Glyph::Uninstall, c(t.accent()), 20.0))
-                        .child("Remove")
+                    popup::row(t, "wm-remove", popup::Row::new(popup::Glyph::Uninstall, "Remove").danger())
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_menu = None;
                             match target {
@@ -4264,9 +4258,7 @@ impl LauncherView {
         let w = 256.0;
         let x = (f32::from(m.at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
         let y = (f32::from(m.at.y) - 128.0).max(40.0);
-        let item = |id: &'static str, label: &'static str| {
-            div().id(id).h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t)))).child(label)
-        };
+        let item = |id: &'static str, g: popup::Glyph, label: &'static str| popup::row(t, id, popup::Row::new(g, label));
         // Phase 6: 'Add: …' rows (accent + glyph) only for removed widgets.
         let _add = |id: &'static str, label: &'static str| {
             div().id(id).h(px(48.0)).px_4().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
@@ -4318,50 +4310,50 @@ impl LauncherView {
                     d.child(div().px_4().pt_2().text_size(tang_ui::rem(11.0)).text_color(c(t.text_dim())).child("WORKSPACES"))
                         .child(div().px_3().py_2().flex().flex_wrap().gap_2().children(chips))
                 })
-                .child(item("hm-themes", "Themes").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-themes", popup::Glyph::Sun, "Themes").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.edit.picker = Some(None);
                     cx.notify();
                 })))
-                .child(item("hm-workspaces", "Edit workspaces").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-workspaces", popup::Glyph::Pin, "Edit workspaces").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.edit.screen = Some(edit_view::Edit::Workspaces);
                     cx.notify();
                 })))
-                .child(item("hm-pages", "Edit pages").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-pages", popup::Glyph::Calendar, "Edit pages").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.edit.screen = Some(edit_view::Edit::Pages);
                     cx.notify();
                 })))
                 .when(!self.layout.home.feed, |d| {
-                    d.child(item("hm-feed", "Add: Feed page").on_click(cx.listener(|v, _, _w, cx| {
+                    d.child(item("hm-feed", popup::Glyph::Bell, "Add: Feed page").on_click(cx.listener(|v, _, _w, cx| {
                         v.home_menu = None;
                         v.feed_set_enabled(true);
                         v.save_layout(cx);
                         cx.notify();
                     })))
                 })
-                .child(item("hm-widgets", "Widget Gang").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-widgets", popup::Glyph::Widgets, "Widget Gang").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.open_widget_picker(None, cx);
                     cx.notify();
                 })))
-                .child(item("hm-wallpaper", "Wallpaper & theme").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-wallpaper", popup::Glyph::Camera, "Wallpaper & theme").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     actions::open_wallpaper();
                     cx.notify();
                 })))
-                .child(item("hm-icons", "Icons").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-icons", popup::Glyph::Person, "Icons").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.open_icon_picker(cx);
                     cx.notify();
                 })))
-                .child(item("hm-shape", "Icon shape").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-shape", popup::Glyph::Shield, "Icon shape").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.shape_picker = true;
                     cx.notify();
                 })))
-                .child(item("hm-settings", "Home Shebang").on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-settings", popup::Glyph::Bolt, "Home Shebang").on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.settings_open = true;
                     v.settings_scroll.set_offset(gpui::Point::default());
@@ -6639,8 +6631,7 @@ impl LauncherView {
         for (n, item) in rows.iter().enumerate() {
             let (icon, label): (AnyElement, SharedString) = match item {
                 MenuItem::Open => (
-                    div().size(px(popup::SHORTCUT_ICON)).flex().items_center().justify_center()
-                        .child(popup::glyph(popup::Glyph::Open, c(t.text()))).into_any_element(),
+                    popup::row_lead(popup::Glyph::Open, c(t.text())).into_any_element(),
                     "Open".into(),
                 ),
                 MenuItem::Shortcut(k) => {
@@ -6748,7 +6739,7 @@ impl LauncherView {
             });
             let l = lift.unwrap_or(0.0);
             list = list.child(div().relative().flex_none().top(px(rr)).opacity(ro).children(shadow).child(
-                div()
+                popup::row_band(action_h)
                     .id(("menu-row", n))
                     .relative()
                     .children(self.a11y.mark_slop(
@@ -6762,18 +6753,9 @@ impl LauncherView {
                     .left(px(-l))
                     .when(lift.is_some(), |d| d.child(band(div()).bg(c(popup::muted(t)))))
                     .children(sc_press)
-                    .mx(px(popup::PAD))
-                    .h(px(action_h))
-                    .px(px(8.0))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(12.0))
-                    .ty(Type::P)
-                    .rounded(px(popup::RADIUS - popup::PAD))
                     .active(|d| d.bg(c(popup::muted(t))))
                     .child(icon)
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(c(t.text())).child(label))
+                    .child(popup::row_label(c(t.text()), label))
                     // Shortcut rows: 6-dot handle at the right edge — long-press and drag pins it.
                     .when(matches!(item, MenuItem::Shortcut(_)), |d| d.child(div().flex_none().px_1().child(drag_dots(c(t.text_dim())))))
                     .on_click(cx.listener(move |v, _, w, cx| {

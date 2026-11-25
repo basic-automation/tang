@@ -9,7 +9,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, point, px, sampled_easing, AnyElement, Div, 
+    canvas, div, linear_color_stop, ElementId, InteractiveElement, SharedString, Stateful, StatefulInteractiveElement, linear_gradient, point, px, sampled_easing, AnyElement, Div, 
     Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, SpringConfig, Styled,
 };
 use launcher_theme::{Rgb, Theme};
@@ -443,6 +443,98 @@ pub fn switch(t: &Theme, on: bool) -> Div {
         .rounded(px(SWITCH_H))
         .bg(c(if on { t.accent() } else { muted(t) }))
         .child(knob)
+}
+
+/// Vertical slop each side of a row's [`ROW_H`] visual inside its [`ROW_HIT`] target.
+pub const ROW_SLOP: f32 = (ROW_HIT - ROW_H) / 2.0;
+/// Horizontal padding inside a row band, and the lead-to-label gap.
+pub const ROW_PAD_X: f32 = 8.0;
+pub const ROW_GAP: f32 = 12.0;
+
+/// A menu row's (visual, hit) heights at font scale `scale`: the visual
+/// band grows with its text ([`text_row_height`]), the hit area keeps
+/// [`ROW_SLOP`] above and below it (40 / 48 dp at scale 1).
+pub fn row_heights(scale: f32, sub: bool) -> (f32, f32) {
+    let v = perm_row_height(scale, sub);
+    (v, v + 2.0 * ROW_SLOP)
+}
+
+/// The row band (popup row geometry): `PAD` side margin, `h` tall, 8 dp
+/// padding, 12 dp lead gap, P type, inner-radius corners. Styles only: the
+/// caller adds children and its pressed fill (`muted`).
+pub fn row_band(h: f32) -> Div {
+    div()
+        .mx(px(PAD))
+        .h(px(h))
+        .px(px(ROW_PAD_X))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(ROW_GAP))
+        .ty(Type::P)
+        .rounded(px(RADIUS - PAD))
+}
+
+/// A row's lead: `glyph` centred in a [`SHORTCUT_ICON`] box.
+pub fn row_lead(g: Glyph, color: Rgba) -> Div {
+    div().size(px(SHORTCUT_ICON)).flex().items_center().justify_center().child(glyph(g, color))
+}
+
+/// A row's label: fills the band, ellipsized.
+pub fn row_label(color: Rgba, label: impl IntoElement) -> Div {
+    div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(color).child(label)
+}
+
+/// What a [`row`] shows.
+#[derive(Clone, Default)]
+pub struct Row {
+    pub glyph: Option<Glyph>,
+    pub label: SharedString,
+    /// Details line under the label, `text_dim`.
+    pub sub: Option<SharedString>,
+    /// Trailing read-only [`switch`].
+    pub toggle: Option<bool>,
+    /// Destructive: label and glyph in `accent`.
+    pub danger: bool,
+}
+
+impl Row {
+    pub fn new(glyph: Glyph, label: impl Into<SharedString>) -> Self {
+        Row { glyph: Some(glyph), label: label.into(), ..Default::default() }
+    }
+    pub fn sub(mut self, s: impl Into<SharedString>) -> Self {
+        self.sub = Some(s.into());
+        self
+    }
+    pub fn toggle(mut self, on: bool) -> Self {
+        self.toggle = Some(on);
+        self
+    }
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+}
+
+/// A complete menu row: a [`ROW_HIT`] target (clickable, `id`) holding the
+/// [`row_band`] visual, which takes the `muted` fill while pressed.
+pub fn row(t: &Theme, id: impl Into<ElementId>, r: Row) -> Stateful<Div> {
+    let (v, hit) = row_heights(crate::font_scale(), r.sub.is_some());
+    let color = c(if r.danger { t.accent() } else { t.text() });
+    let group: SharedString = "tang-menu-row".into();
+    let text = match r.sub {
+        None => row_label(color, r.label),
+        Some(sub) => div().flex_1().min_w_0().flex().flex_col().line_height(gpui::relative(LINE))
+            .child(row_label(color, r.label))
+            .child(row_label(c(t.text_dim()), sub).ty(Type::Details)),
+    };
+    let band = row_band(v)
+        .id("row-band")
+        .group_active(group.clone(), |s| s.bg(c(muted(t))))
+        .children(r.glyph.map(|g| row_lead(g, color)))
+        .child(text)
+        .children(r.toggle.map(|on| switch(t, on)));
+    div().id(id).group(group).flex_none().h(px(hit)).py(px(ROW_SLOP)).flex().flex_col().child(band)
 }
 
 /// Small triangle pointing at the anchor: `down` when the card is above it.
@@ -1008,6 +1100,26 @@ pub fn shortcut_drag_in_card(card: Option<(f32, f32, f32, f32)>, p: (f32, f32)) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_geometry() {
+        // 40 dp visual in a 48 dp hit, 4 dp slop each side, at font scale 1.
+        assert_eq!(row_heights(1.0, false), (ROW_H, ROW_HIT));
+        assert_eq!(row_heights(1.0, true), (ROW_H, ROW_HIT));
+        assert_eq!(ROW_SLOP, 4.0);
+        // Bigger fonts grow the band; the slop stays.
+        for (scale, sub) in [(3.0, false), (2.0, true)] {
+            let (v, hit) = row_heights(scale, sub);
+            assert!(v > ROW_H);
+            assert_eq!(hit - v, 2.0 * ROW_SLOP);
+        }
+        assert!(row_heights(2.0, true).0 > row_heights(2.0, false).0);
+        // Popup rows use the same band height.
+        assert_eq!(row_heights(1.5, false).0, action_row_height(1.5));
+        for s in [ROW_PAD_X, ROW_GAP, ROW_SLOP] {
+            assert!(s.is_finite() && s > 0.0);
+        }
+    }
 
     #[test]
     fn toggle_maths() {
