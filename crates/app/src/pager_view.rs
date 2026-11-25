@@ -129,6 +129,12 @@ impl LauncherView {
         } else {
             None
         };
+        // Far-jump side: later pages come in from the far side of travel.
+        let far_dir = {
+            let (pages, cur) = self.pager_state();
+            let at = |x: &str| pages.iter().position(|(p, _)| p == x).unwrap_or(0) as f32;
+            (at(id) - at(&cur)).signum() * self.page_dir()
+        };
         self.go_page(id);
         match slot {
             // The new page was drawn at slot `s`: re-base onto it and settle.
@@ -136,7 +142,14 @@ impl LauncherView {
                 self.page_x.pos -= s * self.page_dir();
                 self.page_x.release(self.page_x.vel, 0.0);
             }
-            None => self.page_x = Spring::with(PAGE_SPRING, 0.0, 0.0, 0.0),
+            None => {
+                // C3 far jump (§5.3): no snap; the target comes in from the
+                // side of travel with α (both ends drawn is a follow-up).
+                self.page_x = Spring::with(PAGE_SPRING, 0.0, 0.0, 0.0);
+                if far_dir != 0.0 {
+                    self.fx.far_jump(far_dir);
+                }
+            }
         }
         self.page_settled_at = None;
     }
@@ -151,6 +164,24 @@ impl LauncherView {
             o
         } else {
             rubber(o, EDGE_STRETCH)
+        }
+    }
+
+    /// C1 (§5.3): α of the home chrome (pill, Tang widgets) during a page
+    /// swipe: 1 − the fraction travelled toward a special page from a grid
+    /// page, or the fraction toward a grid page from a special page. No
+    /// commit-point cut: it rides page_x.
+    pub(super) fn chrome_alpha(&self, vw: f32) -> f32 {
+        let special = self.special_page_shown();
+        let off = self.page_offset_px(vw);
+        if off == 0.0 || vw <= 0.0 {
+            return if special { 0.0 } else { 1.0 };
+        }
+        let s = if off * self.page_dir() < 0.0 { Swipe::Left } else { Swipe::Right };
+        let f = (off.abs() / vw).clamp(0.0, 1.0);
+        match self.page_neighbour(s) {
+            Some((_, k)) if (k == PageKind::Grid) == special => if special { f } else { 1.0 - f },
+            _ => if special { 0.0 } else { 1.0 },
         }
     }
 

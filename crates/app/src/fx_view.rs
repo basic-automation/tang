@@ -15,7 +15,7 @@ use launcher_android_bridge::{events::PinRequest, widget_providers::Provider};
 use tang_ui::enter::{wrap, Animator, Corner, Flag, Fx, Look, MotionEnv, Pattern};
 use tang_motion::{Dir, Transition};
 
-use super::edit_view::Confirm;
+use super::edit_view::{Confirm, Edit};
 use super::{AppId, DropTarget, HomeMenu, IconPicker, LauncherView, PendingColumns, WeatherSheet};
 
 type Pt = gpui::Point<gpui::Pixels>;
@@ -75,13 +75,31 @@ pub(crate) struct Motion {
     // B11 recordings overflow menu (P3), B12 feed item menu (P3 + P7)
     pub rec_menu: Flag,
     pub feed_menu: Fx<usize>,
+    // A1 settings (P1 from the right), A13 recordings overlay (P1), A6 edit screen (P2 full height)
+    pub settings: Flag,
+    pub rec: Flag,
+    pub edit: Fx<Edit>,
+    // C31 safe mode (P9 full screen): the presence lives above render's early return
+    pub safe: Flag,
+    // C4 home hidden while typing (§5.2: P9 / Swap)
+    pub home: Flag,
+    // C3 far page jump (§5.3): the target page comes in from ±96 dp with α (PAGE).
+    pub jump: tang_motion::SpringRef<f32>,
+    pub jump_dir: f32,
+    // C12 results card with recording rows (P8 rise)
+    pub rec_card: Flag,
 }
 
 impl Motion {
     pub fn new() -> Self {
         let pop = Pattern::Popover { anchor: Corner::TopLeft };
+        let mut a = Animator::with_capacity(64, 8);
+        let jump = a.spring(1.0f32, tang_motion::tokens::PAGE, tang_motion::Unit::Progress);
         Motion {
-            a: Animator::with_capacity(64, 8),
+            jump,
+            jump_dir: 1.0,
+            rec_card: Fx::new(Pattern::Toast),
+            a,
             env: MotionEnv::default(),
             home_menu: Fx::staggered(pop),
             widget_menu: Fx::new(pop),
@@ -102,6 +120,11 @@ impl Motion {
             edit_confirm: Fx::new(Pattern::Sheet),
             rec_menu: Fx::new(Pattern::Popover { anchor: Corner::TopRight }),
             feed_menu: Fx::new(pop),
+            settings: Fx::staggered(Pattern::Push { dir: 1 }),
+            rec: Fx::staggered(Pattern::Push { dir: 1 }),
+            edit: Fx::staggered(Pattern::Sheet),
+            safe: Fx::new(Pattern::Swap),
+            home: Fx::new(Pattern::Swap),
         }
     }
     /// Reduce-motion path (α only, 120 / 80 ms).
@@ -110,6 +133,23 @@ impl Motion {
     }
     pub fn ds(&self) -> f32 {
         self.env.distance_scale()
+    }
+
+    /// C3: start a far page jump toward `dir` (±1).
+    pub fn far_jump(&mut self, dir: f32) {
+        self.jump_dir = dir.signum();
+        self.a.jump(self.jump, 0.0);
+        let cfg = if self.rm() { tang_motion::presence::rm_spring(tang_motion::tokens::RM_IN_MS) } else { tang_motion::tokens::PAGE };
+        self.a.to(self.jump, 1.0, cfg);
+    }
+    /// (α, dx) of the page during a far jump (identity at rest).
+    pub fn jump_look(&self) -> (f32, f32) {
+        let v = self.a.get(self.jump);
+        if v >= 1.0 && !self.a.is_moving(self.jump) {
+            return (1.0, 0.0);
+        }
+        let dx = if self.rm() { 0.0 } else { (1.0 - v) * 96.0 * self.jump_dir * self.ds() };
+        (v.clamp(0.0, 1.0), dx)
     }
 
     /// Style an overlay's elements by its presence. Settled: untouched (no
@@ -178,6 +218,12 @@ macro_rules! drawn_flag {
 pub(crate) use {drawn, drawn_flag};
 
 impl LauncherView {
+    /// Home grid, dock and Tang widgets are on screen (not hidden by typing,
+    /// the keyboard, safe mode or the drawer): §5.2's search swap reads it.
+    pub(crate) fn home_drawn(&self) -> bool {
+        self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some())
+    }
+
     /// Sync every presence from state, then tick. Returns values still moving.
     pub(crate) fn motion_frame(&mut self, reduce: bool) -> u32 {
         self.fx.env = MotionEnv::new(reduce || tang_ui::pill::reduce_motion(), self.anim_scale);
@@ -189,6 +235,7 @@ impl LauncherView {
     /// State -> presence targets (motion-entrances §4 rows noted per line).
     fn sync_fx(&mut self) -> bool {
         let rm = self.fx.rm();
+        let home = self.home_drawn();
         let m = &mut self.fx;
         let a = &mut m.a;
         let mut busy = false;
@@ -213,6 +260,11 @@ impl LauncherView {
         busy |= m.edit_confirm.sync(a, self.edit.confirm.as_ref(), rm);
         busy |= m.rec_menu.sync_flag(a, self.rec.menu, rm);
         busy |= m.feed_menu.sync(a, self.feed.menu.as_ref(), rm);
+        busy |= m.settings.sync_flag(a, self.settings_open, rm);
+        busy |= m.rec.sync_flag(a, self.rec.open, rm);
+        busy |= m.edit.sync(a, self.edit.screen.as_ref(), rm);
+        busy |= m.safe.sync_flag(a, self.safe_mode, rm);
+        busy |= m.home.sync_flag(a, home, rm);
         busy
     }
 }

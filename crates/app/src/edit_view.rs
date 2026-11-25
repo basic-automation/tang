@@ -259,7 +259,9 @@ impl LauncherView {
     pub(super) fn edit_view(&self, vw: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
         self.edit.cards.borrow_mut().clear();
-        if let Some(screen) = &self.edit.screen {
+        // A6: the edit screen rises as a full-height sheet (§5.5) and is
+        // drawn from its presence's snapshot through the exit.
+        if let Some(screen) = self.fx.edit.drawn() {
             let t = self.themes.active().clone();
             let body = match screen {
                 Edit::Workspaces => self.workspaces_editor(vw, cx),
@@ -300,6 +302,7 @@ impl LauncherView {
                     .child(card_tracker(cx.entity().downgrade()).absolute().inset_0())
                     .into_any_element(),
             );
+            out = self.fx.layer(&self.fx.edit, out, super::fx_view::Layers::All);
         }
         // A8 / A9 / A10: sheets over edit enter and exit through their
         // presences (the snapshot is drawn while one exits).

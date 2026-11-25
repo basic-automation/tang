@@ -2528,9 +2528,15 @@ impl LauncherView {
         if off != 0.0 || tracking {
             for (s, side) in [(launcher_core::pager::Swipe::Left, 1.0f32), (launcher_core::pager::Swipe::Right, -1.0)] {
                 if let Some((id, kind)) = self.page_neighbour(s) {
+                    let x = off + side * self.page_dir() * vw;
                     if kind == launcher_core::pager::PageKind::Grid {
-                        let x = off + side * self.page_dir() * vw;
                         grid = grid.child(div().absolute().bottom_0().left(px(x)).w(px(vw)).child(self.neighbour_grid(&id, cols, rows, cell_w, cell_h, icon)));
+                    } else {
+                        // C2 (§5.3): a special neighbour (Feed / Recordings) is a
+                        // cheap surface card riding page_x, so the incoming page
+                        // never pops at the commit point (its rows fill in there).
+                        let t = self.themes.active();
+                        grid = grid.child(div().absolute().top_0().bottom_0().left(px(x + 12.0)).w(px(vw - 24.0)).rounded(px(20.0)).bg(ca(t.surface(), 0xe6)));
                     }
                 }
             }
@@ -8050,8 +8056,14 @@ impl Render for LauncherView {
         }
 
         if self.safe_mode {
-            return self.safe_view(window, cx);
+            // C31: safe mode fades in (P9); its exit is drawn over home below.
+            let l = self.fx.safe.look(&self.fx.a, self.fx.ds());
+            return tang_ui::enter::wrap(self.safe_view(window, cx), &l);
         }
+        let ov_safe = (self.fx.safe.mounted()).then(|| {
+            let l = self.fx.safe.look(&self.fx.a, self.fx.ds());
+            tang_ui::enter::wrap(self.safe_view(window, cx).absolute().inset_0(), &l).child(div().id("fx-exit-cover").absolute().inset_0().occlude())
+        });
         // Themed workspace switch: chrome colours cross-fade this frame.
         self.step_slide_theme();
         let t = self.themes.active().clone();
@@ -8159,6 +8171,10 @@ impl Render for LauncherView {
             window.request_animation_frame();
         }
         let (card_dy, card_op) = self.results_motion.card(rm_now);
+        if self.fx.rec_card.sync_flag(&mut self.fx.a, !rec_rows.is_empty(), self.fx.env.reduced()) {
+            window.request_animation_frame();
+        }
+        let rec_card = self.fx.rec_card.look(&self.fx.a, self.fx.ds());
         // Row icon stickers flag their own moments while the rows build.
         let hit_rows: Vec<AnyElement> = shown
             .iter()
@@ -8235,8 +8251,9 @@ impl Render for LauncherView {
                         .bg(c(t.surface()))
                         .relative()
                         // Rise / sink from behind the pill (it is drawn above the card).
-                        .top(px(if rec_rows.is_empty() { card_dy } else { 0.0 }))
-                        .opacity(if rec_rows.is_empty() { card_op } else { 1.0 })
+                        // C12: with recording rows the card rises on its own presence (no forced 0/1).
+                        .top(px(if rec_rows.is_empty() { card_dy } else { rec_card.dy }))
+                        .opacity(if rec_rows.is_empty() { card_op } else { rec_card.alpha })
                         .min_h_0()
                         .mx(px(12.0))
                         .mb_1()
@@ -8310,7 +8327,15 @@ impl Render for LauncherView {
         if self.settings_open {
             self.recordings_prepare(cx);
         }
-        let rec_overlay = self.rec.open.then(|| self.rec_view(top, bottom, cx));
+        // A13: drawn while its presence is mounted (open flag restored for the exit's view call).
+        let rec_restore = !self.rec.open && self.fx.rec.mounted();
+        if rec_restore {
+            self.rec.open = true;
+        }
+        let rec_overlay = self.fx.rec.mounted().then(|| self.rec_view(top, bottom, cx));
+        if rec_restore {
+            self.rec.open = false;
+        }
         let backdrop = self.backdrop_view(vw, vh, scale, cx);
         self.warm_ridges(vw, vh, scale);
         // Special pages (Recordings; Feed in Phase 7): full height down to the
@@ -8394,6 +8419,9 @@ impl Render for LauncherView {
                 }
             }
         }
+        let home_look = self.fx.home.look(&self.fx.a, self.fx.ds());
+        let chrome_a = self.chrome_alpha(vw);
+        let (jump_a, jump_dx) = self.fx.jump_look();
         // Overlays (motion-entrances step 3): each drawn through its presence,
         // so it enters and exits (HOME / Back clear state; the Fx plays the exit).
         use fx_view::{drawn, drawn_flag, Layers};
@@ -8410,6 +8438,9 @@ impl Render for LauncherView {
         let ov_shape = { let e = drawn_flag!(self, shape_picker, shape_picker, self.shape_picker_view(cx)); self.fx.layer_one(&self.fx.shape_picker, e) };
         let ov_columns = { let e = drawn!(self, pending_cols, columns, self.confirm_columns_view(cx)); self.fx.layer_one(&self.fx.columns, e) };
         let ov_drop_bar = self.fx.layer(&self.fx.drop_bar, self.drop_bar_view(vw).into_iter().collect(), Layers::All);
+        // A1 settings push from the right (§5.4); A13 recordings over it.
+        let ov_settings = { let e = drawn_flag!(self, settings_open, settings, self.fx.settings.mounted().then(|| self.settings_view(vw, top, bottom, cx))); self.fx.layer(&self.fx.settings, e.into_iter().collect(), Layers::All) };
+        let ov_rec = self.fx.layer(&self.fx.rec, rec_overlay.into_iter().collect(), Layers::All);
         let ov_preview = { let e = drawn!(self, preview, preview, self.preview_view(vw)); self.fx.layer(&self.fx.preview, e, Layers::All) };
         div()
             .id("root")
@@ -8459,7 +8490,11 @@ impl Render for LauncherView {
                 div()
                     .id("home")
                     .relative()
-                    .left(px(slide))
+                    // C4 (§5.2): home returns from the search swap (α, ty +8 → 0);
+                    // C3: a far page jump slides the page in from ±96 dp with α.
+                    .left(px(slide + jump_dx))
+                    .opacity(home_look.alpha * jump_a)
+                    .top(px(home_look.dy))
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -8524,6 +8559,23 @@ impl Render for LauncherView {
                         }
                     }))
                     .into_any_element()
+            } else if self.fx.home.mounted() {
+                // C4 (§5.2): home exits (α → 0, ty −8) behind the rising results;
+                // drawn as a layer so typing never waits on it.
+                let el = self.home_view(vw - left - right, home_avail, (left, top), cx);
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div().absolute().left_0().right_0().top(px(home_look.dy)).h(px(home_avail)).opacity(home_look.alpha)
+                            .child(div().size_full().flex().flex_col().child(el))
+                            .child(div().id("fx-exit-cover").absolute().inset_0().occlude()),
+                    )
+                    .child(results)
+                    .into_any_element()
             } else {
                 results.into_any_element()
             })
@@ -8535,10 +8587,11 @@ impl Render for LauncherView {
             // inset; as the drawer rises, the sheet's pill slot catches it and
             // carries it up (its body follows min(rest, slot)).
             .children(special)
-            .when(!self.special_page_shown(), |d| d.child(
+            .when(chrome_a > 0.0, |d| d.child(
                 div()
                     .id("search")
                     .absolute()
+                    .opacity(chrome_a)
                     .children(self.a11y.mark(
                         "search",
                         launcher_core::a11y::Role::EditText,
@@ -8623,7 +8676,11 @@ impl Render for LauncherView {
                         }
                     }))
             ))
-            .when(!self.special_page_shown() && self.drawer.pos <= 0.001 && self.drawer.target <= 0.0 && self.sheet.is_none() && self.query.is_empty() && (!self.keyboard || self.editing_wordmark), |d| d.children(self.tang_widget_views(cx)))
+            .when(chrome_a > 0.0 && self.drawer.pos <= 0.001 && self.drawer.target <= 0.0 && self.sheet.is_none() && self.query.is_empty() && (!self.keyboard || self.editing_wordmark), |d| {
+                // C1: Tang widgets ride page_x with the pill's α.
+                let w = self.tang_widget_views(cx);
+                if chrome_a >= 1.0 { d.children(w) } else { d.children(w.into_iter().map(|e| div().absolute().top_0().left_0().size_full().opacity(chrome_a).child(e))) }
+            })
             .children(ov_home_menu)
             .children(ov_widget_menu)
             .children(ov_glance_menu)
@@ -8636,8 +8693,8 @@ impl Render for LauncherView {
             .children(ov_folder_menu)
             .children(ov_folder_remove)
             .children(self.widget_edit_view(cx))
-            .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
-            .children(rec_overlay)
+            .children(ov_settings)
+            .children(ov_rec)
             .children(self.edit_view(vw, top, bottom, cx))
             .children(ov_shape)
             .children(ov_columns)
@@ -8645,7 +8702,8 @@ impl Render for LauncherView {
             .children(ov_drop_bar)
             .children(self.drop_hint(cx))
             .children(self.drag_overlay())
-            .children(ov_preview)
+.children(ov_preview)
+            .children(ov_safe)
             .child(drag_tracker(cx.entity().downgrade()).absolute().inset_0())
     }
 }
