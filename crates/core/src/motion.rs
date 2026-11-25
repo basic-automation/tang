@@ -1,20 +1,65 @@
-//! Sheet motion: a damped spring (stiffness ≈ 400, damping ratio ≈ 0.8)
-//! seeded with the release velocity, and the open/close decision.
+//! Interruptible motion: a damped spring `(k, c, m)` that keeps its position
+//! and velocity across retargets, holds and releases, plus the sheet's
+//! open/close decision. Configs are the same tuples as `tang_ui::icon::motion`.
 
-/// Spring toward `target` in normalized units (0 = closed, 1 = open).
+/// Spring config as (stiffness k, damping c, mass m).
+pub type Cfg = (f32, f32, f32);
+
+/// The drawer sheet's spring: k = 400, ζ = 0.8 (c = 2·0.8·√400).
+pub const DRAWER: Cfg = (400.0, 32.0, 1.0);
+
+/// Source of [`DRAWER`]; kept for reference.
+#[deprecated(note = "use DRAWER / Spring::with")]
+pub const STIFFNESS: f32 = 400.0;
+/// Source of [`DRAWER`]; kept for reference.
+#[deprecated(note = "use DRAWER / Spring::with")]
+pub const DAMPING_RATIO: f32 = 0.8;
+
+/// `cfg` made `s`× faster with the same damping ratio (s > 1 = faster).
+pub fn scaled((k, c, m): Cfg, s: f32) -> Cfg {
+    (k * s * s, c * s, m)
+}
+
+/// Damping ratio ζ = c / (2√(km)).
+pub fn zeta((k, c, m): Cfg) -> f32 {
+    c / (2.0 * (k * m).sqrt())
+}
+
+/// Spring toward `target` (units are the caller's: 0..1 progress, pages, ...).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spring {
     pub pos: f32,
     pub vel: f32,
     pub target: f32,
+    pub cfg: Cfg,
 }
 
-pub const STIFFNESS: f32 = 400.0;
-pub const DAMPING_RATIO: f32 = 0.8;
-
 impl Spring {
+    /// A drawer spring (call sites predate configs).
     pub fn new(pos: f32, vel: f32, target: f32) -> Self {
-        Spring { pos, vel, target }
+        Self::with(DRAWER, pos, vel, target)
+    }
+
+    pub fn with(cfg: Cfg, pos: f32, vel: f32, target: f32) -> Self {
+        Spring { pos, vel, target, cfg }
+    }
+
+    /// Move the goal; keep pos and vel (velocity-continuous).
+    pub fn retarget(&mut self, target: f32) {
+        self.target = target;
+    }
+
+    /// Finger grabbed it: stop dead at `p`.
+    pub fn hold(&mut self, p: f32) {
+        self.pos = p;
+        self.vel = 0.0;
+        self.target = p;
+    }
+
+    /// Finger let go: keep pos, take the release velocity `v` (units/s), head to `t`.
+    pub fn release(&mut self, v: f32, t: f32) {
+        self.vel = v;
+        self.target = t;
     }
 
     /// Advance by `dt` seconds (semi-implicit Euler in 4 ms substeps).
@@ -27,11 +72,11 @@ impl Spring {
             return;
         }
         let dt = dt.min(0.1) / duration_scale;
-        let c = 2.0 * DAMPING_RATIO * STIFFNESS.sqrt();
+        let (k, c, m) = self.cfg;
         let mut left = dt;
         while left > 0.0 {
             let h = left.min(0.004);
-            let a = -STIFFNESS * (self.pos - self.target) - c * self.vel;
+            let a = (-k * (self.pos - self.target) - c * self.vel) / m;
             self.vel += a * h;
             self.pos += self.vel * h;
             left -= h;
@@ -87,6 +132,83 @@ mod tests {
         a.step(0.02, 1.0);
         b.step(0.02, 1.0);
         assert!(b.pos > a.pos);
+    }
+
+    const PAGE: Cfg = (380.0, 31.0, 1.0);
+    const FADE: Cfg = (800.0, 57.0, 1.0);
+    const CLOSE: Cfg = (700.0, 42.0, 1.0);
+    const DT: f32 = 1.0 / 120.0;
+
+    /// Run 0 → 1 for `secs`; (peak, 2% settle time, settled() time).
+    fn run(cfg: Cfg, secs: f32) -> (f32, f32, f32) {
+        let mut s = Spring::with(cfg, 0.0, 0.0, 1.0);
+        let (mut peak, mut t, mut band, mut done) = (0.0f32, 0.0f32, None, None);
+        while t < secs {
+            s.step(DT, 1.0);
+            t += DT;
+            peak = peak.max(s.pos);
+            if (s.pos - 1.0).abs() >= 0.02 {
+                band = None;
+            } else if band.is_none() {
+                band = Some(t);
+            }
+            if s.settled() && done.is_none() {
+                done = Some(t);
+            }
+        }
+        (peak, band.unwrap(), done.unwrap())
+    }
+
+    #[test]
+    fn scaled_keeps_zeta() {
+        assert_eq!(scaled(PAGE, 2.0), (1520.0, 62.0, 1.0));
+        assert!((zeta(scaled(PAGE, 2.0)) - zeta(PAGE)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn retarget_keeps_velocity() {
+        let mut s = Spring::with(PAGE, 0.0, 0.0, 1.0);
+        s.step(0.05, 1.0);
+        s.retarget(0.0);
+        assert!(s.vel > 0.0);
+        let p = s.pos;
+        s.step(0.004, 1.0);
+        assert!(s.pos > p);
+    }
+
+    #[test]
+    fn hold_stays_put() {
+        let mut s = Spring::with(PAGE, 0.8, -3.0, 0.0);
+        s.hold(0.3);
+        for _ in 0..30 {
+            s.step(DT, 1.0);
+        }
+        assert_eq!(s.pos, 0.3);
+    }
+
+    #[test]
+    fn fade_never_overshoots() {
+        let (peak, _, _) = run(FADE, 2.0);
+        assert!(peak <= 1.0 + 1e-4, "{peak}");
+    }
+
+    #[test]
+    fn page_and_close_curves() {
+        for (cfg, band_max, settle_max) in [(PAGE, 0.28, 0.5), (CLOSE, 0.21, 0.4)] {
+            let (peak, band, done) = run(cfg, 2.0);
+            assert!((1.005..=1.025).contains(&peak), "{cfg:?} peak {peak}");
+            assert!(band < band_max, "{cfg:?} 2% at {band}");
+            assert!(done <= settle_max, "{cfg:?} settled at {done}");
+        }
+    }
+
+    #[test]
+    fn scale_zero_jumps_every_cfg() {
+        for cfg in [DRAWER, PAGE, FADE, CLOSE] {
+            let mut s = Spring::with(cfg, 0.2, 3.0, 1.0);
+            s.step(0.016, 0.0);
+            assert_eq!((s.pos, s.vel), (1.0, 0.0));
+        }
     }
 
     #[test]

@@ -48,6 +48,16 @@ pub mod motion {
     pub const LIFT_SPRING: (f32, f32, f32) = (400.0, 28.0, 1.0);
     pub const LAUNCH_SPRING: (f32, f32, f32) = (300.0, 16.0, 1.0);
     pub const SETTLE_SPRING: (f32, f32, f32) = (500.0, 18.0, 1.0);
+    /// Page settle, page edge release, folder open (ζ ≈ 0.795, < 280 ms to 2%).
+    pub const PAGE_SPRING: (f32, f32, f32) = (380.0, 31.0, 1.0);
+    /// Alpha, scrim, colour: critically damped, never overshoots (~200 ms).
+    pub const FADE_SPRING: (f32, f32, f32) = (800.0, 57.0, 1.0);
+    /// Exits and folder close: ≈ PAGE scaled 1.36× (< 210 ms to 2%).
+    pub const CLOSE_SPRING: (f32, f32, f32) = (700.0, 42.0, 1.0);
+    /// Re-rank / scroll slide spring (ζ ≈ 0.63, ~250 ms, a little overshoot).
+    pub const SLIDE_SPRING: (f32, f32, f32) = (500.0, 28.0, 1.0);
+    /// Staggers are capped at this many steps.
+    pub const STAGGER_CAP: usize = 8;
 }
 use motion::*;
 

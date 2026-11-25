@@ -19,7 +19,7 @@ use launcher_theme::Theme;
 
 use crate::icon::motion::{HOLD_SPRING, LIFT_SPRING, SETTLE_SPRING};
 use crate::menu::{card_shake, muted, overscroll_offset, overscroll_return, spring_since};
-use crate::results_motion::{SLIDE_SPRING, STAGGER_CAP};
+use crate::icon::motion::{SLIDE_SPRING, STAGGER_CAP};
 use crate::{c, hard_shadow, rem_size, stagger, Type, TypeExt};
 
 /// Selected chip's sticker shadow (dp).

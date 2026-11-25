@@ -79,6 +79,11 @@ fn tag_w(window: &mut Window, text: &str) -> f32 {
 /// ("Remove animations" / developer option) means every component renders
 /// end states only (`cx.reduce_motion()`), e.g. the pill caret's noodle (3.7 D).
 /// The desktop preview drives `set_reduce_motion` itself, so it is left alone there.
+/// Pure motion scale: `anim_scale`, or 0 under reduce motion.
+pub(crate) fn motion_k(anim_scale: f32, reduce: bool) -> f32 {
+    if reduce { 0.0 } else { anim_scale }
+}
+
 fn sync_reduce_motion(anim_scale: f32, cx: &mut App) {
     if cfg!(target_os = "android") {
         let on = tang_ui::pill::reduce_motion_for(anim_scale);
@@ -5767,7 +5772,13 @@ impl LauncherView {
 
     /// Animator scale for the menu's motion: 0 under reduce motion (spec Q).
     fn menu_k(&self, cx: &App) -> f32 {
-        if cx.reduce_motion() { 0.0 } else { self.anim_scale }
+        self.motion_k(cx)
+    }
+
+    /// Motion scale for every spring and one-shot (motion-polish item 0):
+    /// Android's animator duration scale, 0 under reduce motion.
+    fn motion_k(&self, cx: &App) -> f32 {
+        motion_k(self.anim_scale, cx.reduce_motion())
     }
 
     fn menu_open(&self) -> bool {
@@ -7422,7 +7433,7 @@ impl Render for LauncherView {
         let dt = raw_dt.min(1.0 / 30.0);
         self.last_tick = now_t;
         if self.sheet.is_none() && !self.drawer.settled() {
-            self.drawer.step(dt, self.anim_scale);
+            self.drawer.step(dt, self.motion_k(cx));
             window.request_animation_frame();
         }
         if !self.drawer_open() {
@@ -7629,7 +7640,7 @@ impl Render for LauncherView {
         // Results motion (N): keys as drawn (best hit last); while the card
         // sinks after the list empties, the last rows stay drawn.
         let rm_now = Instant::now();
-        let rm_scale = if cx.reduce_motion() { 0.0 } else { self.anim_scale };
+        let rm_scale = self.motion_k(cx);
         let rm_keys: Vec<String> = hits.iter().rev().map(|h| self.hit_key(h)).collect();
         self.results_motion.update(&rm_keys, row_h(), rm_now, rm_scale);
         if !hits.is_empty() {
@@ -8188,4 +8199,13 @@ pub(crate) struct ThemeStage {
     pub at: Instant,
     pub wait: std::collections::HashSet<AppId>,
     pub icons: HashMap<AppId, (IconStamp, Arc<RenderImage>)>,
+}
+
+#[cfg(test)]
+mod motion_k_tests {
+    #[test]
+    fn reduce_motion_zeroes_scale() {
+        assert_eq!(super::motion_k(1.0, true), 0.0);
+        assert_eq!(super::motion_k(1.0, false), 1.0);
+    }
 }

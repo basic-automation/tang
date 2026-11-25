@@ -13,15 +13,11 @@ use std::time::{Duration, Instant};
 
 use gpui::{sampled_easing, SpringConfig};
 
-use crate::icon::motion::{HOLD_SPRING, RISE, STAGGER_MS};
+use crate::icon::motion::{HOLD_SPRING, RISE, SLIDE_SPRING, STAGGER_CAP, STAGGER_MS};
 use crate::pill::motion::FOCUS_SPRING;
 
 /// Card offset below its rest place when hidden (it rises from behind the pill).
 pub const CARD_DROP: f32 = 8.0;
-/// Pop-in stagger is capped at this many rows.
-pub const STAGGER_CAP: usize = 8;
-/// Re-rank slide spring (ζ ≈ 0.63, ~250 ms, a little overshoot).
-pub const SLIDE_SPRING: (f32, f32, f32) = (500.0, 28.0, 1.0);
 /// Key changes closer than this never slide (fast typing).
 pub const FAST_EDIT: Duration = Duration::from_millis(100);
 /// Moves farther than this many rows just appear.
