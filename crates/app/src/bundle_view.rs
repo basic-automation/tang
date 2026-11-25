@@ -28,6 +28,10 @@ pub(super) struct Bundles {
     pub wallpaper_theme: Option<Theme>,
     /// Key that failed to load; don't retry every frame.
     failed: Option<BackdropKey>,
+    /// Generated ridges rasterised once per (theme, physical size): painting
+    /// them as paths every frame cost the slide into such a workspace 4–6
+    /// dropped frames at 120 Hz. Small map so every workspace stays warm.
+    ridges: Vec<((String, u32, u32), Arc<RenderImage>)>,
 }
 
 impl Bundles {
@@ -37,7 +41,7 @@ impl Bundles {
             log::error!("theme bundle skipped: {e}");
         }
         log::info!("theme bundles: {}", list.iter().map(|b| b.id.as_str()).collect::<Vec<_>>().join(", "));
-        Bundles { list, backdrop: None, failed: None, slide_from: None, wallpaper_theme: None }
+        Bundles { list, backdrop: None, failed: None, slide_from: None, wallpaper_theme: None, ridges: Vec::new() }
     }
 }
 
@@ -343,7 +347,12 @@ impl LauncherView {
             1 => {
                 // Ridges use the destination colours (not the blended chrome).
                 let t = self.bundles.slide_from.as_ref().map(|(_, n, _)| n.clone()).unwrap_or_else(|| self.themes.active().clone());
-                Some(self.sliding_backdrop(ridges_view(t).size_full().into_any_element(), vw))
+                let (w, h) = ((vw * scale).round() as u32, (vh * scale).round() as u32);
+                let el = match self.ridges_image(&t, w, h) {
+                    Some(r) => img(r).size_full().into_any_element(),
+                    None => ridges_view(t).size_full().into_any_element(),
+                };
+                Some(self.sliding_backdrop(el, vw))
             }
             _ => {
                 let i = self.bundle_bg(&id);
@@ -373,6 +382,44 @@ impl LauncherView {
 }
 
 impl LauncherView {
+    /// Cached raster of `t`'s ridges at `w`×`h` physical px.
+    fn ridges_image(&mut self, t: &Theme, w: u32, h: u32) -> Option<Arc<RenderImage>> {
+        let key = (t.name.clone(), w, h);
+        if let Some((_, r)) = self.bundles.ridges.iter().find(|(k, _)| *k == key) {
+            return Some(r.clone());
+        }
+        let t0 = Instant::now();
+        let r = finish(ridges_raster(t, w, h)?);
+        log::info!("ridges {} rasterised at {w}x{h} in {:?}", t.name, t0.elapsed());
+        if self.bundles.ridges.len() >= 6 {
+            self.bundles.ridges.remove(0);
+        }
+        self.bundles.ridges.push((key, r.clone()));
+        Some(r)
+    }
+
+    /// Idle: rasterise every workspace's generated ridges ahead of a switch
+    /// (one per call), so the slide's first frame only draws an image.
+    pub(super) fn warm_ridges(&mut self, vw: f32, vh: f32, scale: f32) {
+        if self.ws_slide.is_some() {
+            return;
+        }
+        let (w, h) = ((vw * scale).round() as u32, (vh * scale).round() as u32);
+        for ws in 0..self.layout.workspaces.len() {
+            let id = self.layout.workspace_theme(ws, &self.config.theme).to_string();
+            let b = bundle::resolve(&self.bundles.list, &id, &self.config.theme);
+            if !matches!(b.backdrop, Backdrop::Generated) {
+                continue;
+            }
+            let Some(mut t) = b.theme_at(self.bundle_bg(&b.id)).cloned() else { continue };
+            t.name = b.id.clone();
+            if !self.bundles.ridges.iter().any(|(k, _)| k.0 == t.name && k.1 == w && k.2 == h) {
+                self.ridges_image(&t, w, h);
+                return;
+            }
+        }
+    }
+
     /// Each page's wallpaper moves with its page: the new one enters from the
     /// chip's side, the old (if it was an image) leaves the other way.
     fn sliding_backdrop(&self, el: AnyElement, vw: f32) -> AnyElement {
@@ -392,6 +439,41 @@ impl LauncherView {
             .child(div().absolute().top_0().bottom_0().w(px(vw)).left(px(off)).child(el))
             .into_any_element()
     }
+}
+
+/// The ridges rasterised with tiny-skia at physical size (same geometry as
+/// [`ridges_view`], scaled from dp).
+fn ridges_raster(t: &Theme, w: u32, h: u32) -> Option<image::RgbaImage> {
+    use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
+    let r = launcher_theme::ridges::ridges(t, w as f32, h as f32);
+    let mut pm = Pixmap::new(w, h)?;
+    let paint = |c: launcher_theme::Rgb, a: f32| {
+        let mut p = Paint::default();
+        p.set_color_rgba8(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8);
+        p.anti_alias = true;
+        p
+    };
+    pm.fill(resvg::tiny_skia::Color::from_rgba8(r.bg.r(), r.bg.g(), r.bg.b(), 255));
+    for l in &r.layers {
+        let mut pb = PathBuilder::new();
+        for (k, &(x, y)) in l.points.iter().enumerate() {
+            if k == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
+        }
+        pb.close();
+        if let Some(path) = pb.finish() {
+            pm.fill_path(&path, &paint(l.color, l.opacity), FillRule::Winding, Transform::identity(), None);
+        }
+    }
+    let ((cx, cy), rad, col, op) = r.sun;
+    if let Some(c) = PathBuilder::from_circle(cx, cy, rad) {
+        pm.fill_path(&c, &paint(col, op), FillRule::Winding, Transform::identity(), None);
+    }
+    let mut out = image::RgbaImage::new(w, h);
+    for (o, p) in out.pixels_mut().zip(pm.pixels()) {
+        let c = p.demultiply();
+        o.0 = [c.red(), c.green(), c.blue(), c.alpha()];
+    }
+    Some(out)
 }
 
 /// Generated ridges wallpaper (`launcher_theme::ridges`) painted as paths.

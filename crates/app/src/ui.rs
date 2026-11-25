@@ -7271,6 +7271,7 @@ impl Render for LauncherView {
         }
         let rec_overlay = self.rec.open.then(|| self.rec_view(top, bottom, cx));
         let backdrop = self.backdrop_view(vw, vh, scale, cx);
+        self.warm_ridges(vw, vh, scale);
         // Special pages (Recordings; Feed in Phase 7): full height down to the
         // floating page dots, no dock or pill.
         let on_home = self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus()) && !self.drawer_open();
