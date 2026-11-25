@@ -782,7 +782,7 @@ impl LauncherView {
         let tags = self.feed.eng.as_ref().map(|e| e.lock().unwrap().tags()).unwrap_or_default();
         let chip = |id: usize, label: String, on: bool| {
             // Spec R (phase-3.7.md): 2 rem tall, 1 rem side padding, 2 dp accent shadow on the selected chip only.
-            // Static until tang_ui::chip_row (sliding selection) lands from Phase 5.
+            // Static until tang_ui::chip_row (sliding selection) lands from Phase 3 (spec R).
             div().id(("feed-chip", id)).h(tang_ui::rem(32.0)).px(tang_ui::rem(16.0)).flex_none().rounded(tang_ui::rem(16.0)).border_2().border_color(c(t.text())).flex().items_center()
                 .when(on, |d| d.bg(c(t.text())).shadow(hard_shadow(t.accent(), 2.0, 2.0))).child(dm(12.0, c(if on { t.bg() } else { t.text() }), label))
         };
