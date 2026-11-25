@@ -8,6 +8,7 @@
 //! pill is inverted (`text` fill, `bg` label).
 
 pub mod chip_row;
+pub mod folder_motion;
 pub mod glyph;
 pub mod hint;
 pub mod icon;

@@ -285,6 +285,21 @@ struct Geo {
 }
 
 /// A long-pressed icon that may turn into a drag.
+/// The folder card's visual (motion-polish item 3). `folder_open` keeps
+/// meaning "the card is interactive" and clears at once on close; this lives
+/// on (non-occluding, not hit-testable) until the close settles.
+struct FolderMotion {
+    id: String,
+    /// 0 = icon, 1 = card; PAGE_SPRING open, CLOSE_SPRING close.
+    p: Spring,
+    /// FADE_SPRING: scrim alpha 0x8c·scrim, title fade.
+    scrim: Spring,
+    opened_at: Instant,
+    closing: bool,
+    /// The catch bounce fired (first frame p ≤ 0 on close).
+    caught: bool,
+}
+
 /// Where the welcome-back wiggle lands (resolved when it arms).
 #[derive(Clone, Debug, PartialEq)]
 enum WiggleTarget {
@@ -517,6 +532,9 @@ struct LauncherView {
     widget_edit: Option<WidgetEdit>,
     /// Open folder card.
     folder_open: Option<String>,
+    folder_motion: Option<FolderMotion>,
+    /// Live folder face bounds by folder id (grid and dock tiles).
+    folder_faces: std::rc::Rc<std::cell::RefCell<HashMap<String, gpui::Bounds<gpui::Pixels>>>>,
     drawer_tab: DrawerTab,
     folder_scroll: ScrollHandle,
     /// Folder whose name is being edited (old name kept to revert an empty one).
@@ -800,6 +818,8 @@ impl LauncherView {
             folder_open: None,
             drawer_tab: DrawerTab::default(),
             folder_scroll: ScrollHandle::new(),
+            folder_motion: None,
+            folder_faces: Default::default(),
             folder_rename: None,
             folder_menu: None,
             folder_confirm_remove: None,
@@ -1054,7 +1074,9 @@ impl LauncherView {
                 self.widget_menu = None;
                 self.widget_edit = None;
                 self.finish_folder_rename();
+                // HOME closes a folder at once (no catch): the page may jump.
                 self.folder_open = None;
+                self.folder_motion = None;
                 self.folder_menu = None;
                 self.folder_confirm_remove = None;
                 self.widget_picker = None;
@@ -1091,7 +1113,8 @@ impl LauncherView {
                 } else if self.folder_confirm_remove.take().is_some() {
                 } else if self.folder_menu.take().is_some() {
                     self.drag = None;
-                } else if self.folder_open.take().is_some() {
+                } else if self.folder_open.is_some() {
+                    self.close_folder();
                 } else if self.widget_edit.take().is_some() {
                 } else if self.pin_request.is_some() {
                     self.answer_pin(false, cx);
@@ -1268,6 +1291,13 @@ impl LauncherView {
                     self.welcome.posed = false;
                 }
                 self.touch_down = false;
+                // A closing folder is dropped; an open one lands open.
+                if self.folder_motion.as_ref().is_some_and(|m| m.closing) {
+                    self.folder_motion = None;
+                } else if let Some(m) = &mut self.folder_motion {
+                    m.p = Spring::with(tang_ui::icon::motion::PAGE_SPRING, 1.0, 0.0, 1.0);
+                    m.scrim = Spring::with(tang_ui::icon::motion::FADE_SPRING, 1.0, 0.0, 1.0);
+                }
                 if self.state_dirty {
                     self.save_state(cx);
                 }
@@ -1914,16 +1944,28 @@ impl LauncherView {
                     }
                     if Instant::now() < at || x >= 1.0 { 0.0 } else { tang_ui::icon::motion::PRESS * (1.0 - ease(x)) }
                 });
-                div().relative().top(px(dip)).left(px(dip)).size(px(icon)).rounded(px(icon * 0.3)).bg(c(t.surface())).border_2().border_color(c(t.text()))
-                    .flex().items_center().justify_center().overflow_hidden().child(face)
+                // Icon puff on open (decorative one-shot), drawn larger and centred.
+                let puff = self.folder_motion.as_ref().filter(|m| m.id == fid && !m.closing).map_or(1.0, |m| {
+                    tang_ui::folder_motion::puff(m.opened_at.elapsed().as_secs_f32() * 1000.0, self.welcome_k.get())
+                });
+                let grow = icon * (puff - 1.0) / 2.0;
+                // Live face bounds: the card grows out of this box.
+                let faces = (self.folder_faces.clone(), fid.to_string());
+                div().relative().size(px(icon)).flex_none()
+                    .child(canvas(|_, _, _| {}, move |b, _, _, _| {
+                        faces.0.borrow_mut().insert(faces.1.clone(), b);
+                    }).absolute().inset_0())
+                    .child(
+                        div().absolute().top(px(dip - grow)).left(px(dip - grow)).size(px(icon + 2.0 * grow)).rounded(px(icon * 0.3)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+                            .flex().items_center().justify_center().overflow_hidden().child(face),
+                    )
             })
             .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
             .on_mouse_up(MouseButton::Left, cx.listener(move |v, _: &MouseUpEvent, _w, cx| {
                 if v.menu_open() || v.drag.is_some() || v.folder_menu.is_some() {
                     return;
                 }
-                v.folder_open = Some(open_id.clone());
-                v.folder_scroll.set_offset(gpui::Point::default());
+                v.open_folder(&open_id);
                 let f = open_id.clone();
                 v.soak_note("folder-open", move |s, d| s.folder_used(d, &f), cx);
                 cx.notify();
@@ -1931,11 +1973,89 @@ impl LauncherView {
             .into_any_element()
     }
 
+    /// Open folder `id` from its face: the card grows out of it on PAGE.
+    /// A re-tap mid-close reverses with the velocity kept.
+    fn open_folder(&mut self, id: &str) {
+        use tang_ui::icon::motion::{FADE_SPRING, PAGE_SPRING};
+        self.folder_open = Some(id.to_string());
+        match &mut self.folder_motion {
+            Some(m) if m.id == id => {
+                m.p.cfg = PAGE_SPRING;
+                m.p.retarget(1.0);
+                m.scrim.retarget(1.0);
+                m.closing = false;
+                m.caught = false;
+            }
+            _ => {
+                self.folder_scroll.set_offset(gpui::Point::default());
+                let mut p = Spring::with(PAGE_SPRING, 0.0, 0.0, 0.0);
+                p.release(0.0, 1.0);
+                self.folder_motion = Some(FolderMotion {
+                    id: id.to_string(),
+                    p,
+                    scrim: Spring::with(FADE_SPRING, 0.0, 0.0, 1.0),
+                    opened_at: Instant::now(),
+                    closing: false,
+                    caught: false,
+                });
+                self.buzz(actions::Haptic::ClockTick);
+            }
+        }
+    }
+
+    /// Close the folder card: no longer interactive at once; the visual
+    /// shrinks back into the icon on CLOSE, keeping its velocity.
+    fn close_folder(&mut self) {
+        self.folder_open = None;
+        if let Some(m) = &mut self.folder_motion {
+            m.closing = true;
+            m.p.cfg = tang_ui::icon::motion::CLOSE_SPRING;
+            m.p.retarget(0.0);
+            m.scrim.retarget(0.0);
+        }
+    }
+
+    /// Per-frame folder springs; returns whether another frame is needed.
+    fn folder_tick(&mut self, dt: f32, k: f32) -> bool {
+        let Some(m) = &mut self.folder_motion else { return false };
+        // Folder deleted or emptied while open: jump closed.
+        if self.layout.folder(&m.id).is_none_or(|f| f.apps.is_empty()) {
+            self.folder_motion = None;
+            if self.folder_open.is_some() {
+                self.folder_open = None;
+            }
+            return false;
+        }
+        m.p.step(dt, k);
+        m.scrim.step(dt, k);
+        if m.closing && !m.caught && m.p.pos <= 0.0 {
+            // The rect reached the icon: it catches its apps (a commit, like the page snap).
+            m.caught = true;
+            let id = m.id.clone();
+            if k > 0.0 {
+                self.folder_settle.insert(id, Instant::now());
+            }
+            self.buzz(actions::Haptic::ClockTick);
+        }
+        let m = self.folder_motion.as_ref().unwrap();
+        if m.closing && (m.p.settled() || k <= 0.0) {
+            self.folder_motion = None;
+            return false;
+        }
+        let puffing = m.opened_at.elapsed().as_secs_f32() * 1000.0 < tang_ui::folder_motion::PUFF_MS * k.max(0.0);
+        !(m.p.settled() && m.scrim.settled()) || puffing
+    }
+
     /// The open folder: centred card over a scrim; title with a rename
     /// pencil; columns follow the grid (max 6), 4 rows then scroll.
     fn folder_card_view(&self, vw: f32, vh: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(fid) = self.folder_open.clone() else { return vec![] };
+        use tang_ui::folder_motion::{self as fm, Rect};
+        let Some(m) = self.folder_motion.as_ref() else { return vec![] };
+        let fid = m.id.clone();
         let Some(f) = self.layout.folder(&fid).cloned() else { return vec![] };
+        let live = !m.closing;
+        let p = m.p.pos;
+        let scrim = m.scrim.pos.clamp(0.0, 1.0);
         let t = self.themes.active();
         let cols = self.geo.cols.clamp(1, 6) as usize;
         let card_w = (vw - 48.0).min(360.0);
@@ -1944,6 +2064,21 @@ impl LauncherView {
         let cell_h = icon + label_h() + 12.0;
         let rows = f.apps.len().div_ceil(cols);
         let visible_rows = rows.min(4);
+        // Card target, explicit (was flex-centred): same height estimate the
+        // old layout centred on (measure against the device).
+        let card_h = visible_rows as f32 * cell_h + 96.0;
+        let card = Rect { x: (vw - card_w) / 2.0, y: (vh - card_h) / 2.0, w: card_w, h: card_h };
+        // From: the live face bounds (grid or dock tile), else the card itself.
+        let face = self.folder_faces.borrow().get(&fid).copied();
+        let face_icon = face.map_or(icon, |b| f32::from(b.size.width));
+        let from = face.map_or(card, |b| Rect { x: b.origin.x.into(), y: b.origin.y.into(), w: b.size.width.into(), h: b.size.height.into() });
+        let rect = fm::lerp_rect(from, card, p);
+        let radius = fm::lerp_radius(face_icon, p);
+        let drop = fm::shadow_drop(p);
+        // Children: open by p_k; close by q (arrive before the rect lands).
+        let child = |k: usize| if m.closing { fm::close_q(p) } else { fm::child_p(p, k) };
+        let mini = fm::preview_mini(face_icon);
+        let scrolled = f32::from(self.folder_scroll.offset().y) != 0.0;
         let renaming = self.folder_rename.as_ref().is_some_and(|(id, _)| *id == fid);
         let title: AnyElement = if renaming {
             div().px_3().py_1().rounded(px(12.0)).bg(c(popup::muted(t))).border_2().border_color(c(t.accent()))
@@ -1951,57 +2086,115 @@ impl LauncherView {
         } else {
             div().text_color(c(t.text())).overflow_hidden().whitespace_nowrap().child(f.name.clone()).into_any_element()
         };
+        let mut flying: Vec<AnyElement> = Vec::new();
+        let dragged = self.drag.as_ref().and_then(|d| match &d.item {
+            Item::App(a) if d.lifted => Some(a.clone()),
+            _ => None,
+        });
+        // Cell centres in window coordinates (card padding 12, title row 40, gap 8).
+        let grid_top = rect.y + 12.0 + 40.0 + 8.0;
         let mut grid = div().id("folder-grid").flex().flex_col().max_h(px(visible_rows as f32 * cell_h)).overflow_y_scroll().track_scroll(&self.folder_scroll);
         for (r, chunk) in f.apps.chunks(cols).enumerate() {
             let mut row = div().flex().flex_none().h(px(cell_h));
             for (j, a) in chunk.iter().enumerate() {
                 let k = r * cols + j;
-                row = row.child(self.tile(("folder-app", k), &Item::App(a.clone()), lay::Source::External, icon, cell_w, self.layout.home.drawer_labels, cx));
+                let pk = child(k);
+                // A closing card takes no input: static faces, no tile handlers.
+                let el = if live {
+                    self.tile(("folder-app", k), &Item::App(a.clone()), lay::Source::External, icon, cell_w, self.layout.home.drawer_labels, cx)
+                } else {
+                    let face_el = match self.icons.get(a) {
+                        Some((_, im)) => img(im.clone()).size(px(icon)).into_any_element(),
+                        None => {
+                            let l = self.by_id.get(a).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
+                            tang_ui::letter_face(t, icon, &l).into_any_element()
+                        }
+                    };
+                    div().w(px(cell_w)).pt(px(4.0)).flex().justify_center().child(face_el).into_any_element()
+                };
+                let preview = k < 4 && mini > 0.0 && !scrolled && face.is_some() && dragged.as_ref() != Some(a);
+                let el = if preview && pk < 1.0 {
+                    // In flight in its own layer above the card: the cell waits.
+                    let cell = (rect.x + 12.0 + j as f32 * cell_w + cell_w / 2.0, grid_top + r as f32 * cell_h + 4.0 + icon / 2.0);
+                    let slot = fm::preview_slot(from.centre(), k, face_icon);
+                    let fx = fm::fly(pk, slot, cell, mini, icon);
+                    let size = icon * fx.face_scale;
+                    let face_el = match self.icons.get(a) {
+                        Some((_, im)) => img(im.clone()).size(px(size)).into_any_element(),
+                        None => {
+                            let l = self.by_id.get(a).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
+                            tang_ui::letter_face(t, size, &l).into_any_element()
+                        }
+                    };
+                    flying.push(div().absolute().left(px(cell.0 + fx.dx - size / 2.0)).top(px(cell.1 + fx.dy - size / 2.0)).child(face_el).into_any_element());
+                    div().opacity(0.0).child(el).into_any_element()
+                } else if !preview || mini <= 0.0 {
+                    let fx = fm::rise(pk);
+                    if fx.is_identity() { el } else { div().relative().top(px(fx.dy)).opacity(fx.alpha).child(el).into_any_element() }
+                } else {
+                    el
+                };
+                row = row.child(el);
             }
             grid = grid.child(row);
         }
         let rename_id = fid.clone();
         let old = f.name.clone();
-        vec![
-            div()
-                .id("folder-scrim")
-                .absolute()
-                .inset_0()
+        let content = div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .w(px(card_w))
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div().flex().items_center().gap_2().px_1().h(px(40.0)).opacity(scrim)
+                    .child(div().flex_1().overflow_hidden().child(title))
+                    .child(
+                        div().id("folder-rename").h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(12.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
+                            .when(live, |d| d.on_click(cx.listener(move |v, _, _w, cx| {
+                                v.folder_rename = Some((rename_id.clone(), old.clone()));
+                                v.show_keyboard();
+                                cx.notify();
+                            }))),
+                    ),
+            )
+            .child(grid)
+            .when(rows > 4, |d| d.child(div().px_1().ty(Type::Details).text_color(c(t.text_dim())).opacity(scrim).child(format!("{} apps · scroll for more", f.apps.len()))));
+        let scrim_el = div().id("folder-scrim").absolute().inset_0().bg(ca(t.bg(), (0x8c as f32 * scrim).round() as u8));
+        let scrim_el = if live {
+            scrim_el
                 .occlude()
-                .bg(ca(t.bg(), 0x8c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.finish_folder_rename();
-                    v.folder_open = None;
+                    v.close_folder();
                     cx.notify();
                 }))
-                .into_any_element(),
-            tang_ui::card(t)
-                .id("folder-card")
-                .absolute()
-                .left(px((vw - card_w) / 2.0))
-                .top(px((vh - (visible_rows as f32 * cell_h + 96.0)) / 2.0))
-                .w(px(card_w))
-                .p_3()
-                .occlude()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div().flex().items_center().gap_2().px_1()
-                        .child(div().flex_1().overflow_hidden().child(title))
-                        .child(
-                            div().id("folder-rename").h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(12.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
-                                .on_click(cx.listener(move |v, _, _w, cx| {
-                                    v.folder_rename = Some((rename_id.clone(), old.clone()));
-                                    v.show_keyboard();
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(grid)
-                .when(rows > 4, |d| d.child(div().px_1().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{} apps · scroll for more", f.apps.len()))))
-                .into_any_element(),
-        ]
+        } else {
+            scrim_el
+        };
+        let card_el = div()
+            .id("folder-card")
+            .absolute()
+            .left(px(rect.x))
+            .top(px(rect.y))
+            .w(px(rect.w))
+            .h(px(rect.h))
+            .rounded(px(radius))
+            .bg(ca(t.surface(), tang_ui::tokens::CARD_ALPHA))
+            .border(px(tang_ui::tokens::BORDER))
+            .border_color(c(t.text()))
+            .overflow_hidden()
+            .when(drop > 0.0, |d| d.shadow(tang_ui::hard_shadow(t.accent(), drop, drop)))
+            .when(live, |d| d.occlude())
+            .child(content);
+        let mut out = vec![scrim_el.into_any_element(), card_el.into_any_element()];
+        if !flying.is_empty() {
+            out.push(div().absolute().inset_0().children(flying).into_any_element());
+        }
+        out
     }
 
     /// Commit (or revert an empty) folder name.
@@ -2046,14 +2239,14 @@ impl LauncherView {
                 .child(row("fm-open", "Open", false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
-                    v.folder_open = Some(a.clone());
+                    v.open_folder(&a);
                     cx.notify();
                 })))
                 .child(row("fm-rename", "Rename", false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
                     v.drag = None;
                     let old = v.layout.folder(&b).map(|f| f.name.clone()).unwrap_or_default();
-                    v.folder_open = Some(b.clone());
+                    v.open_folder(&b);
                     v.folder_rename = Some((b.clone(), old));
                     v.show_keyboard();
                     cx.notify();
@@ -3973,9 +4166,10 @@ impl LauncherView {
             self.chip_hover = Default::default();
             self.menu = None;
             self.folder_menu = None;
-            if let Some(fid) = self.folder_open.take() {
+            if let Some(fid) = self.folder_open.clone() {
                 // An app lifted out of the open card: the card closes and the
                 // app leaves the folder if it lands.
+                self.close_folder();
                 self.drag_from_folder = Some(fid);
             }
             if self.drawer.pos > 0.0 || self.drawer.target > 0.0 {
@@ -6205,6 +6399,11 @@ impl LauncherView {
         if actions::launch(&raw, bounds) {
             log::info!("launch {}", id.0);
             let from_folder = self.folder_open.clone().filter(|f| self.layout.folder(f).is_some_and(|x| x.apps.contains(id)));
+            // Launch from the card: it closes (the app covers it), so the
+            // welcome gate sees no folder when we come back.
+            if from_folder.is_some() {
+                self.close_folder();
+            }
             self.soak_note("launch", |s, d| s.launched(d), cx);
             if let Some(f) = from_folder {
                 self.soak_note("folder-launch", |s, d| s.folder_used(d, &f), cx);
@@ -7714,6 +7913,9 @@ impl Render for LauncherView {
         }
         let k_now = self.motion_k(cx);
         self.welcome_k.set(k_now);
+        if self.folder_tick(dt, k_now) {
+            window.request_animation_frame();
+        }
         // The welcome ends once its last (capped) row has landed.
         if let Some(at) = self.welcome.at {
             let last = tang_ui::stagger(at, tang_ui::icon::motion::STAGGER_CAP);
