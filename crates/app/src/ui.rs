@@ -353,6 +353,8 @@ struct FolderMotion {
     down: Option<(f32, f32)>,
     /// Page count of the last layout (read by the swipe handler).
     pages: std::cell::Cell<usize>,
+    /// Last layout and the inputs it was computed from (layout is not per-frame cheap).
+    layout: std::cell::RefCell<Option<(String, launcher_core::radial::RadialLayout)>>,
 }
 
 /// Ring page change slide/fade, ms; centre burst, ms.
@@ -2245,6 +2247,7 @@ impl LauncherView {
                     page_dir: 1.0,
                     down: None,
                     pages: std::cell::Cell::new(1),
+                    layout: Default::default(),
                 });
                 self.buzz(actions::Haptic::ClockTick);
             }
@@ -2333,7 +2336,13 @@ impl LauncherView {
         let safe = SafeRect { l: 16.0, t: top, r: vw - 16.0, b: if in_dock || self.geo.dock_top <= top { floor } else { self.geo.dock_top.min(floor) } };
         let press = m.press.unwrap_or(face_c);
         let spec = RadialSpec::new(icon);
-        let lay_r = radial_layout(RP::new(press.0, press.1), f.apps.len(), m.page, safe, &spec, in_dock, false);
+        let key = format!("{press:?}{}{}{safe:?}{icon}{in_dock}", f.apps.len(), m.page);
+        let cached = m.layout.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, l)| l.clone());
+        let lay_r = cached.unwrap_or_else(|| {
+            let l = radial_layout(RP::new(press.0, press.1), f.apps.len(), m.page, safe, &spec, in_dock, false);
+            *m.layout.borrow_mut() = Some((key, l.clone()));
+            l
+        });
         m.pages.set(lay_r.pages);
         let page = m.page.min(lay_r.pages - 1);
         let rings = spec.rings();
