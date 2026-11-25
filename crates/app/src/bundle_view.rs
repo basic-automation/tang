@@ -1,59 +1,42 @@
 //! Phase 5 theme bundles in the app: which bundle is active (config default
 //! or the current workspace's override), its colours (per background), and
-//! the wallpaper Tang draws itself behind home (decoded once, cover-cropped
-//! to the screen, cached). The system wallpaper is never touched here.
+//! the system wallpaper kept in step with it. Tang draws no backdrop of its
+//! own: the window is always transparent over the system wallpaper, which is
+//! set (off the UI thread, deduped) when the bundle in effect changes it.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, RenderImage};
+use gpui::Context;
 use launcher_theme::bundle::{self, Backdrop, Bundle, Image};
-use launcher_theme::{Gamut, Theme};
+use launcher_theme::Theme;
 
 use super::LauncherView;
-
-/// Cached decoded wallpaper: (bundle id, background index, physical w, h).
-type BackdropKey = (String, usize, u32, u32);
 
 #[derive(Default)]
 pub(super) struct Bundles {
     pub list: Vec<Bundle>,
-    backdrop: Option<(BackdropKey, Arc<RenderImage>)>,
-    /// Workspace switch with a theme change: (old theme, new theme, old
-    /// wallpaper image if any). Chrome cross-fades, wallpapers slide.
-    pub slide_from: Option<(Theme, Theme, Option<Arc<RenderImage>>)>,
+    /// Workspace switch with a theme change: (old theme, new theme). Chrome
+    /// cross-fades; the system wallpaper follows once the slide settles.
+    pub slide_from: Option<(Theme, Theme)>,
     /// Last theme generated from the system wallpaper: switching back to a
     /// Wallpaper (auto) workspace reuses it (no JNI + palette work on the
     /// slide's first frame); ThemeChanged / resume still refresh it.
     pub wallpaper_theme: Option<Theme>,
-    /// Key that failed to load; don't retry every frame.
-    failed: Option<BackdropKey>,
-    /// Generated ridges rasterised once per (theme, physical size): painting
-    /// them as paths every frame cost the slide into such a workspace 4–6
-    /// dropped frames at 120 Hz. Small map so every workspace stays warm.
-    ridges: Vec<((String, u32, u32), Arc<RenderImage>)>,
+    /// System wallpaper dedupe / latest-wins.
+    pub wall: WallSync,
 }
 
 impl Bundles {
-    pub fn load(themes_dir: &std::path::Path) -> Self {
+    pub fn load(themes_dir: &std::path::Path, cache: &std::path::Path) -> Self {
         let (list, errs) = bundle::list(Some(themes_dir));
         for e in errs {
             log::error!("theme bundle skipped: {e}");
         }
         log::info!("theme bundles: {}", list.iter().map(|b| b.id.as_str()).collect::<Vec<_>>().join(", "));
-        Bundles { list, backdrop: None, failed: None, slide_from: None, wallpaper_theme: None, ridges: Vec::new() }
+        Bundles { list, slide_from: None, wallpaper_theme: None, wall: WallSync::load(cache) }
     }
-}
-
-/// RGBA8 pixels → gpui image (BGRA), P3-encoded if the surface is.
-fn finish(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
-    for p in rgba.pixels_mut() {
-        p.0.swap(0, 2);
-    }
-    if launcher_theme::output_gamut() == Gamut::DisplayP3 {
-        launcher_theme::srgb8_to_p3_in_place(&mut rgba, true);
-    }
-    Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(rgba)]))
 }
 
 /// SVG rasterised straight at `w`×`h` with cover (xMidYMid slice) scaling.
@@ -136,9 +119,8 @@ impl LauncherView {
         self.page_snap();
         if self.bundle_id() != before {
             let old = self.themes.active().clone();
-            let old_img = self.bundles.backdrop.as_ref().map(|(_, r)| r.clone()).filter(|_| !self.bundle_is_wallpaper_id(&before));
             self.apply_bundle();
-            self.bundles.slide_from = Some((old, self.themes.active().clone(), old_img));
+            self.bundles.slide_from = Some((old, self.themes.active().clone()));
         }
         self.buzz(launcher_android_bridge::actions::Haptic::ClockTick);
         log::info!("workspace → {}", self.layout.workspaces[i].name);
@@ -190,10 +172,6 @@ impl LauncherView {
         self.state.bundle_bg.get(id).copied().unwrap_or(0) as usize
     }
 
-    fn bundle_is_wallpaper_id(&self, id: &str) -> bool {
-        bundle::uses_palette_mode(bundle::resolve(&self.bundles.list, id, &self.config.theme))
-    }
-
     /// Slide progress: (direction, eased 0→1), or None when not sliding.
     pub(super) fn slide_progress(&self) -> Option<(i32, f32)> {
         let (dir, at) = self.ws_slide?;
@@ -207,7 +185,7 @@ impl LauncherView {
     /// Each frame of a themed switch: chrome colours blend old → new; at the
     /// end the new theme is set exactly.
     pub(super) fn step_slide_theme(&mut self) {
-        let Some((old, new, _)) = &self.bundles.slide_from else { return };
+        let Some((old, new)) = &self.bundles.slide_from else { return };
         match self.slide_progress() {
             Some((_, e)) => {
                 let mut t = new.clone();
@@ -411,7 +389,7 @@ impl LauncherView {
                 Ok(b) => {
                     log::info!("theme imported: {} ({})", b.id, b.subtitle());
                     let id = b.id.clone();
-                    self.bundles = Bundles::load(&self.paths.themes);
+                    self.bundles = Bundles { wall: std::mem::take(&mut self.bundles.wall), ..Bundles::load(&self.paths.themes, &self.paths.cache) };
                     self.set_default_bundle(&id);
                 }
                 Err(e) => log::error!("theme import {}: {e}", p.display()),
@@ -420,198 +398,223 @@ impl LauncherView {
         }
     }
 
-    /// "Also set as system wallpaper" (on demand, never on workspace
-    /// switches): the default bundle's current background, home and/or lock.
-    pub(super) fn set_system_wallpaper(&mut self, which: i32, w: u32, h: u32) -> bool {
-        let b = bundle::resolve(&self.bundles.list, &self.config.theme, &self.config.theme).clone();
-        let Some(bg) = b.background(self.bundle_bg(&b.id)) else {
-            log::info!("system wallpaper: {} has no image background", b.id);
-            return false;
-        };
-        let img = match rasterise(&bg.image, w, h) {
-            Ok(i) => i,
-            Err(e) => {
-                log::error!("system wallpaper: {e}");
-                return false;
+    /// What the system wallpaper should show for the active bundle at `w`×`h`
+    /// physical px, or None (Wallpaper (auto): leave the system's alone).
+    fn wallpaper_wanted(&self, w: u32, h: u32) -> Option<(String, WallSource)> {
+        let b = self.active_bundle();
+        let i = self.bundle_bg(&b.id);
+        let key = wallpaper_key(&b.id, &b.backdrop, i, w, h)?;
+        let src = match &b.backdrop {
+            Backdrop::System => return None,
+            Backdrop::Generated => {
+                let mut t = b.theme_at(i)?.clone();
+                t.name = b.id.clone();
+                WallSource::Ridges(t)
             }
+            Backdrop::Images(_) => WallSource::Image(b.background(i)?.image.clone()),
         };
-        let argb: Vec<i32> = img.pixels().map(|p| (u32::from(p.0[3]) << 24 | u32::from(p.0[0]) << 16 | u32::from(p.0[1]) << 8 | u32::from(p.0[2])) as i32).collect();
-        let ok = launcher_android_bridge::theme::set_system_wallpaper(&argb, w, h, which).unwrap_or_else(|e| {
-            log::error!("system wallpaper: {e}");
-            false
-        });
-        log::info!("system wallpaper from {} → {ok}", b.id);
-        ok
+        // Content fingerprint: a re-imported / edited theme under the same id
+        // and index still re-hangs.
+        Some((format!("{key}~{:016x}", src.fingerprint()), src))
     }
 
-    /// The bundle's wallpaper behind everything (Wallpaper (auto) = none: the
-    /// window is transparent over the system wallpaper).
-    /// C30 (P6 crossfade): the backdrop as drawn, with the previous one kept
-    /// under the new one until it is opaque; a backdrop going away (system
-    /// wallpaper, a failed load) fades out over what is behind it.
-    pub(super) fn backdrop_view(&mut self, vw: f32, vh: f32, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (now_img, el) = self.backdrop_image(vw, vh, scale, cx);
-        let same = match (&now_img, &self.bd_last) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        if !same {
-            let old = self.bd_last.take();
-            self.bd_fade = old.map(|o| (o, Instant::now())).or(self.bd_fade.take().filter(|_| now_img.is_none()));
-            if now_img.is_some() && self.bd_fade.is_none() {
-                // First image over the system wallpaper: fade it in from nothing.
-                self.bd_fade_in = Some(Instant::now());
-            }
-            self.bd_last = now_img.clone();
-        }
-        let k = self.motion_k_raw();
-        let e = |at: Instant| tang_motion::sampled::since(tang_motion::tokens::FADE.faster(0.6), at.elapsed().as_secs_f32(), k);
-        let fade_in = self.bd_fade_in.map(e);
-        if fade_in.is_some_and(|(_, mv)| !mv) {
-            self.bd_fade_in = None;
-        }
-        let Some((old, at)) = self.bd_fade.clone() else {
-            return match (el, fade_in) {
-                (Some(el), Some((a, true))) => {
-                    self.icons_moving.set(true);
-                    Some(div().absolute().inset_0().opacity(a.clamp(0.0, 1.0)).child(el).into_any_element())
-                }
-                (el, _) => el,
-            };
-        };
-        let (a, moving) = e(at);
-        if !moving {
-            self.bd_fade = None;
-            return el;
-        }
-        self.icons_moving.set(true);
-        let under = self.sliding_backdrop(img(old).size_full().into_any_element(), vw);
-        let a = a.clamp(0.0, 1.0);
-        Some(
-            div().absolute().inset_0()
-                .child(div().absolute().inset_0().opacity(if el.is_some() { 1.0 } else { 1.0 - a }).child(under))
-                .children(el.map(|el| div().absolute().inset_0().opacity(a).child(el)))
-                .into_any_element(),
-        )
-    }
-
-    /// The current backdrop element and the image it draws (None: system wallpaper or a vector view).
-    fn backdrop_image(&mut self, vw: f32, vh: f32, scale: f32, _cx: &mut Context<Self>) -> (Option<Arc<RenderImage>>, Option<AnyElement>) {
-        let out = self.backdrop_view_inner(vw, vh, scale);
-        out
-    }
-
-    fn backdrop_view_inner(&mut self, vw: f32, vh: f32, scale: f32) -> (Option<Arc<RenderImage>>, Option<AnyElement>) {
-        // Borrow, don't clone the bundle (it runs every frame of a slide).
-        let (kind, id) = {
-            let b = self.active_bundle();
-            (match &b.backdrop { Backdrop::System => 0, Backdrop::Generated => 1, Backdrop::Images(_) => 2 }, b.id.clone())
-        };
-        match kind {
-            0 => (None, None),
-            1 => {
-                // Ridges use the destination colours (not the blended chrome).
-                let t = self.bundles.slide_from.as_ref().map(|(_, n, _)| n.clone()).unwrap_or_else(|| self.themes.active().clone());
-                let (w, h) = ((vw * scale).round() as u32, (vh * scale).round() as u32);
-                let im = self.ridges_image(&t, w, h);
-                let el = match im.clone() {
-                    Some(r) => img(r).size_full().into_any_element(),
-                    None => ridges_view(t).size_full().into_any_element(),
-                };
-                (im, Some(self.sliding_backdrop(el, vw)))
-            }
-            _ => {
-                let i = self.bundle_bg(&id);
-                let (w, h) = ((vw * scale).round() as u32, (vh * scale).round() as u32);
-                let key = (id.clone(), i, w, h);
-                if self.bundles.backdrop.as_ref().map(|(k, _)| k) != Some(&key) && self.bundles.failed.as_ref() != Some(&key) {
-                    let t0 = Instant::now();
-                    let Some(bg) = self.active_bundle().background(i) else { return (None, None) };
-                    let image = bg.image.clone();
-                    let img = rasterise(&image, w, h).map(finish);
-                    match img.map_err(|e| log::error!("backdrop {id} #{i}: {e}")).ok() {
-                        Some(r) => {
-                            log::info!("backdrop {id} #{i} decoded at {w}x{h} in {:?}", t0.elapsed());
-                            self.bundles.backdrop = Some((key, r));
-                        }
-                        None => {
-                            log::error!("backdrop {id} #{i}: could not load");
-                            self.bundles.failed = Some(key);
-                            return (None, Some(ridges_view(self.themes.active().clone()).absolute().inset_0().into_any_element()));
-                        }
-                    }
-                }
-                let Some((_, r)) = self.bundles.backdrop.as_ref() else { return (None, None) };
-                let r = r.clone();
-                (Some(r.clone()), Some(self.sliding_backdrop(img(r).size_full().into_any_element(), vw)))
-            }
-        }
-    }
-}
-
-impl LauncherView {
-    /// Cached raster of `t`'s ridges at `w`×`h` physical px.
-    fn ridges_image(&mut self, t: &Theme, w: u32, h: u32) -> Option<Arc<RenderImage>> {
-        let key = (t.name.clone(), w, h);
-        if let Some((_, r)) = self.bundles.ridges.iter().find(|(k, _)| *k == key) {
-            return Some(r.clone());
-        }
-        let t0 = Instant::now();
-        let r = finish(ridges_raster(t, w, h)?);
-        log::info!("ridges {} rasterised at {w}x{h} in {:?}", t.name, t0.elapsed());
-        if self.bundles.ridges.len() >= 6 {
-            self.bundles.ridges.remove(0);
-        }
-        self.bundles.ridges.push((key, r.clone()));
-        Some(r)
-    }
-
-    /// Idle: rasterise every workspace's generated ridges ahead of a switch
-    /// (one per call), so the slide's first frame only draws an image.
-    pub(super) fn warm_ridges(&mut self, vw: f32, vh: f32, scale: f32) {
-        if self.ws_slide.is_some() {
+    /// Each settled frame: keep the system (home) wallpaper on the active
+    /// bundle's background. Deduped by key, so it only fires when the
+    /// default theme, the picked background or the shown workspace's bundle
+    /// actually changes it; never mid-slide or while a theme is staged.
+    pub(super) fn sync_system_wallpaper(&mut self, w: u32, h: u32, cx: &mut Context<Self>) {
+        if self.slide_progress().is_some() || self.bundles.slide_from.is_some() || self.theme_stage.is_some() || w == 0 || h == 0 {
             return;
         }
-        let (w, h) = ((vw * scale).round() as u32, (vh * scale).round() as u32);
-        for ws in 0..self.layout.workspaces.len() {
-            let id = self.layout.workspace_theme(ws, &self.config.theme).to_string();
-            let b = bundle::resolve(&self.bundles.list, &id, &self.config.theme);
-            if !matches!(b.backdrop, Backdrop::Generated) {
-                continue;
-            }
-            let Some(mut t) = b.theme_at(self.bundle_bg(&b.id)).cloned() else { continue };
-            t.name = b.id.clone();
-            if !self.bundles.ridges.iter().any(|(k, _)| k.0 == t.name && k.1 == w && k.2 == h) {
-                self.ridges_image(&t, w, h);
-                return;
-            }
-        }
+        // Portrait-normalised: rotating home doesn't re-set the wallpaper.
+        let (w, h) = (w.min(h), w.max(h));
+        let Some((key, src)) = self.wallpaper_wanted(w, h) else { return };
+        let Some(gen) = self.bundles.wall.request(&key) else { return };
+        let cur = self.bundles.wall.home_gen.clone();
+        self.spawn_wallpaper_set(src, key, cur, gen, w, h, 1, cx);
     }
 
-    /// Each page's wallpaper moves with its page: the new one enters from the
-    /// chip's side, the old (if it was an image) leaves the other way.
-    fn sliding_backdrop(&self, el: AnyElement, vw: f32) -> AnyElement {
-        let Some((dir, e)) = self.slide_progress().filter(|_| self.bundles.slide_from.is_some()) else {
-            return div().absolute().inset_0().child(el).into_any_element();
+    /// Picker "lock screen" row: the active bundle's background on the lock
+    /// screen too (opt-in; bypasses the home dedupe).
+    pub(super) fn set_lock_wallpaper(&mut self, w: u32, h: u32, cx: &mut Context<Self>) {
+        let (w, h) = (w.min(h), w.max(h));
+        let Some((key, src)) = self.wallpaper_wanted(w, h) else {
+            log::info!("lock wallpaper: {} has no background of its own", self.active_bundle().id);
+            return;
         };
-        let off = dir as f32 * vw * (1.0 - e);
-        let old = self.bundles.slide_from.as_ref().and_then(|(o, _, im)| match im {
-            Some(r) => Some(img(r.clone()).size_full().into_any_element()),
-            None => Some(div().size_full().bg(tang_ui::c(o.bg())).into_any_element()),
+        // Own generation: a lock set never cancels an in-flight home set.
+        let cur = self.bundles.wall.lock_gen.clone();
+        let gen = WallSync::bump(&cur);
+        self.spawn_wallpaper_set(src, key, cur, gen, w, h, 2, cx);
+    }
+
+    /// Rasterise + WallpaperManager.setBitmap off the UI thread. A newer
+    /// request supersedes this one (checked before each slow step).
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_wallpaper_set(&mut self, src: WallSource, key: String, cur: Arc<AtomicU64>, gen: u64, w: u32, h: u32, which: i32, cx: &mut Context<Self>) {
+        let serial = self.bundles.wall.serial.clone();
+        let log_key = key.clone();
+        let stale = move || cur.load(Ordering::SeqCst) != gen;
+        let task = cx.background_executor().spawn(async move {
+            if stale() {
+                return Err(SUPERSEDED.to_string());
+            }
+            let t0 = Instant::now();
+            let img = match &src {
+                WallSource::Image(i) => rasterise(i, w, h)?,
+                WallSource::Ridges(t) => ridges_raster(t, w, h).ok_or("ridges: pixmap")?,
+            };
+            if stale() {
+                return Err(SUPERSEDED.to_string());
+            }
+            let argb: Vec<i32> = img.pixels().map(|p| (u32::from(p.0[3]) << 24 | u32::from(p.0[0]) << 16 | u32::from(p.0[1]) << 8 | u32::from(p.0[2])) as i32).collect();
+            drop(img);
+            // Serialise setBitmap and re-check under the lock: an older set
+            // that finishes converting late can't land over a newer one.
+            let _guard = serial.lock().unwrap_or_else(|e| e.into_inner());
+            if stale() {
+                return Err(SUPERSEDED.to_string());
+            }
+            let ok = launcher_android_bridge::theme::set_system_wallpaper(&argb, w, h, which)?;
+            log::info!("system wallpaper {log_key} (flags {which}) → {ok} in {:?}", t0.elapsed());
+            Ok(ok)
         });
-        div()
-            .absolute()
-            .inset_0()
-            .overflow_hidden()
-            .children(old.map(|o| div().absolute().top_0().bottom_0().w(px(vw)).left(px(off - dir as f32 * vw)).child(o)))
-            .child(div().absolute().top_0().bottom_0().w(px(vw)).left(px(off)).child(el))
-            .into_any_element()
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |v, _| match r {
+                Ok(true) => {
+                    if which == 1 {
+                        v.bundles.wall.succeeded(&key, &v.paths.cache);
+                    }
+                }
+                Err(e) if e == SUPERSEDED => {}
+                r => {
+                    match r {
+                        Ok(_) => log::error!("system wallpaper {key}: setBitmap refused"),
+                        Err(e) => log::error!("system wallpaper {key}: {e}"),
+                    }
+                    if which == 1 {
+                        v.bundles.wall.failed(&key);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 }
 
-/// The ridges rasterised with tiny-skia at physical size (same geometry as
-/// [`ridges_view`], scaled from dp).
+const SUPERSEDED: &str = "superseded";
+
+/// Where a system wallpaper comes from (built on the UI thread, rasterised
+/// on the background executor).
+enum WallSource {
+    Image(Image),
+    Ridges(Theme),
+}
+
+impl WallSource {
+    /// Stable content fingerprint (SipHash with fixed keys): file size +
+    /// mtime for user images, asset path for built-ins, palette for ridges.
+    fn fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        match self {
+            WallSource::Image(Image::File(p)) => {
+                p.hash(&mut h);
+                if let Ok(m) = std::fs::metadata(p) {
+                    m.len().hash(&mut h);
+                    if let Ok(t) = m.modified().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).map_err(std::io::Error::other)) {
+                        t.as_nanos().hash(&mut h);
+                    }
+                }
+            }
+            WallSource::Image(Image::Asset(a)) => a.hash(&mut h),
+            WallSource::Ridges(t) => format!("{t:?}").hash(&mut h),
+        }
+        h.finish()
+    }
+}
+
+/// Dedupe key for the system wallpaper: bundle, background, portrait size.
+/// None = the bundle has nothing to hang (Wallpaper (auto)).
+pub(super) fn wallpaper_key(id: &str, backdrop: &Backdrop, bg: usize, w: u32, h: u32) -> Option<String> {
+    match backdrop {
+        Backdrop::System => None,
+        Backdrop::Generated => Some(format!("{id}#ridges{bg}@{w}x{h}")),
+        Backdrop::Images(v) if v.is_empty() => None,
+        Backdrop::Images(v) => Some(format!("{id}#{}@{w}x{h}", bg.min(v.len() - 1))),
+    }
+}
+
+/// Latest-wins dedupe for system wallpaper sets. `want` is the last home key
+/// requested (persisted once set, so a restart doesn't re-hang the same
+/// image; cleared on failure so it retries, at most [`WALL_RETRIES`] times
+/// per key). `home_gen` / `lock_gen` let an in-flight set notice it was
+/// superseded by a newer one for the same screen; `serial` keeps setBitmap
+/// calls one at a time.
+#[derive(Default)]
+pub(super) struct WallSync {
+    want: Option<String>,
+    fails: Option<(String, u32)>,
+    home_gen: Arc<AtomicU64>,
+    lock_gen: Arc<AtomicU64>,
+    serial: Arc<Mutex<()>>,
+}
+
+const WALL_RETRIES: u32 = 3;
+
+const WALL_KEY_FILE: &str = "system-wallpaper.key";
+
+impl WallSync {
+    pub fn load(cache: &std::path::Path) -> Self {
+        let want = std::fs::read_to_string(cache.join(WALL_KEY_FILE)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        WallSync { want, ..Default::default() }
+    }
+
+    /// New home generation if `key` differs from the last request (and
+    /// hasn't failed too often); None = skip.
+    pub fn request(&mut self, key: &str) -> Option<u64> {
+        if self.want.as_deref() == Some(key) {
+            return None;
+        }
+        if matches!(&self.fails, Some((k, n)) if k == key && *n >= WALL_RETRIES) {
+            return None;
+        }
+        self.want = Some(key.to_string());
+        Some(Self::bump(&self.home_gen))
+    }
+
+    /// Supersede anything in flight on that counter.
+    pub fn bump(gen: &AtomicU64) -> u64 {
+        gen.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// A home set for `key` failed: forget it so a later frame retries.
+    fn failed(&mut self, key: &str) {
+        if self.want.as_deref() == Some(key) {
+            self.want = None;
+        }
+        match &mut self.fails {
+            Some((k, n)) if k == key => *n += 1,
+            f => *f = Some((key.to_string(), 1)),
+        }
+    }
+
+    /// A home set for `key` landed: persist it (only if still the latest).
+    fn succeeded(&mut self, key: &str, cache: &std::path::Path) {
+        self.fails = None;
+        if self.want.as_deref() != Some(key) {
+            return;
+        }
+        let _ = std::fs::create_dir_all(cache);
+        if let Err(e) = std::fs::write(cache.join(WALL_KEY_FILE), key) {
+            log::error!("{WALL_KEY_FILE}: {e}");
+        }
+    }
+}
+
+/// The ridges rasterised with tiny-skia at physical size (geometry from
+/// `launcher_theme::ridges::ridges`).
 fn ridges_raster(t: &Theme, w: u32, h: u32) -> Option<image::RgbaImage> {
     use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
     let r = launcher_theme::ridges::ridges(t, w as f32, h as f32);
@@ -645,37 +648,74 @@ fn ridges_raster(t: &Theme, w: u32, h: u32) -> Option<image::RgbaImage> {
     Some(out)
 }
 
-/// Generated ridges wallpaper (`launcher_theme::ridges`) painted as paths.
-fn ridges_view(t: Theme) -> gpui::Canvas<()> {
-    canvas(
-        |_, _, _| {},
-        move |b, _, window, _| {
-            let (w, h): (f32, f32) = (b.size.width.into(), b.size.height.into());
-            let r = launcher_theme::ridges::ridges(&t, w, h);
-            let o = b.origin;
-            window.paint_quad(gpui::fill(b, tang_ui::c(r.bg)));
-            for l in &r.layers {
-                let mut pb = gpui::PathBuilder::fill();
-                for (k, &(x, y)) in l.points.iter().enumerate() {
-                    let p = gpui::point(o.x + px(x), o.y + px(y));
-                    if k == 0 { pb.move_to(p) } else { pb.line_to(p) }
-                }
-                pb.close();
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, tang_ui::ca(l.color, (l.opacity * 255.0) as u8));
-                }
-            }
-            let ((cx, cy), rad, col, op) = r.sun;
-            let mut sun = gpui::PathBuilder::fill();
-            let c0 = gpui::point(o.x + px(cx), o.y + px(cy - rad));
-            let c1 = gpui::point(o.x + px(cx), o.y + px(cy + rad));
-            sun.move_to(c0);
-            sun.arc_to(gpui::point(px(rad), px(rad)), px(0.), false, true, c1);
-            sun.arc_to(gpui::point(px(rad), px(rad)), px(0.), false, true, c0);
-            sun.close();
-            if let Ok(path) = sun.build() {
-                window.paint_path(path, tang_ui::ca(col, (op * 255.0) as u8));
-            }
-        },
-    )
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn imgs(n: usize) -> Backdrop {
+        let one = || bundle::Background { name: String::new(), image: Image::File(PathBuf::from("a.png")), theme: None };
+        Backdrop::Images((0..n).map(|_| one()).collect())
+    }
+
+    #[test]
+    fn key_none_for_auto_some_for_images_and_ridges() {
+        assert_eq!(wallpaper_key("wallpaper", &Backdrop::System, 0, 1080, 2400), None);
+        assert_eq!(wallpaper_key("x", &imgs(0), 0, 1080, 2400), None);
+        assert_eq!(wallpaper_key("x", &imgs(2), 1, 1080, 2400).as_deref(), Some("x#1@1080x2400"));
+        assert_eq!(wallpaper_key("x", &imgs(2), 1, 1080, 2400), wallpaper_key("x", &imgs(2), 1, 1080, 2400));
+        assert_ne!(wallpaper_key("x", &imgs(2), 0, 1080, 2400), wallpaper_key("x", &imgs(2), 1, 1080, 2400));
+        assert_ne!(wallpaper_key("x", &imgs(2), 0, 1080, 2400), wallpaper_key("y", &imgs(2), 0, 1080, 2400));
+        assert_eq!(wallpaper_key("ridge", &Backdrop::Generated, 3, 1080, 2400).as_deref(), Some("ridge#ridges3@1080x2400"));
+        assert_ne!(wallpaper_key("ridge", &Backdrop::Generated, 0, 1, 2), wallpaper_key("ridge", &Backdrop::Generated, 1, 1, 2));
+    }
+
+    #[test]
+    fn sync_dedupes_and_latest_wins() {
+        let mut s = WallSync::default();
+        let g1 = s.request("a#0@1x2").unwrap();
+        assert_eq!(s.request("a#0@1x2"), None, "same image again: skip");
+        let h = s.home_gen.clone();
+        let g2 = s.request("b#0@1x2").unwrap();
+        assert!(g2 > g1);
+        assert_ne!(h.load(Ordering::SeqCst), g1, "first set is now stale");
+        assert_eq!(h.load(Ordering::SeqCst), g2);
+        // Back to the first: a real change again.
+        assert!(s.request("a#0@1x2").is_some());
+        // A lock-screen set never supersedes an in-flight home set.
+        let home = s.home_gen.load(Ordering::SeqCst);
+        WallSync::bump(&s.lock_gen.clone());
+        assert_eq!(s.home_gen.load(Ordering::SeqCst), home);
+        assert_eq!(s.request("a#0@1x2"), None);
+    }
+
+    #[test]
+    fn failure_retries_then_gives_up() {
+        let dir = std::env::temp_dir().join(format!("tang-wall-f-{}", std::process::id()));
+        let mut s = WallSync::default();
+        for _ in 0..WALL_RETRIES {
+            assert!(s.request("a#0@1x2").is_some());
+            s.failed("a#0@1x2");
+        }
+        assert_eq!(s.request("a#0@1x2"), None, "gave up after retries");
+        assert!(s.request("b#0@1x2").is_some(), "other keys still go");
+        s.succeeded("b#0@1x2", &dir);
+        assert!(s.request("a#0@1x2").is_some(), "success resets the budget");
+        // A stale success (older key) doesn't persist over the newer want.
+        s.succeeded("b#0@1x2", &dir);
+        assert_eq!(WallSync::load(&dir).want.as_deref(), Some("b#0@1x2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_key_persists() {
+        let dir = std::env::temp_dir().join(format!("tang-wall-{}", std::process::id()));
+        let mut s = WallSync::load(&dir);
+        assert!(s.request("a#0@1x2").is_some());
+        s.succeeded("a#0@1x2", &dir);
+        let mut t = WallSync::load(&dir);
+        assert_eq!(t.request("a#0@1x2"), None, "restart: already hung");
+        assert!(t.request("b#0@1x2").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

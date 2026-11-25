@@ -687,10 +687,6 @@ struct LauncherView {
     scrub_last: std::cell::Cell<char>,
     /// C27: safe-mode app rows.
     safe_flip: tang_ui::flip::Flip<AppId>,
-    /// C30: backdrop drawn last frame, the one fading out under it, a first fade-in.
-    bd_last: Option<Arc<RenderImage>>,
-    bd_fade: Option<(Arc<RenderImage>, Instant)>,
-    bd_fade_in: Option<Instant>,
     /// C25: palette on screen and the recolour in progress (from, to, since).
     pal_shown: Option<launcher_theme::Palette>,
     pal_lerp: Option<(launcher_theme::Palette, launcher_theme::Palette, Instant)>,
@@ -981,9 +977,6 @@ impl LauncherView {
             frequent_lv: Default::default(),
             scrub_last: std::cell::Cell::new(' '),
             safe_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false),
-            bd_last: None,
-            bd_fade: None,
-            bd_fade_in: None,
             pal_shown: None,
             pal_lerp: None,
             we_anim: Default::default(),
@@ -1053,7 +1046,7 @@ impl LauncherView {
         sync_reduce_motion(this.anim_scale, cx);
         actions::set_allow_rotation(this.layout.home.allow_rotation);
         tang_ui::set_font_scale(actions::font_scale());
-        this.bundles = bundle_view::Bundles::load(&this.paths.themes);
+        this.bundles = bundle_view::Bundles::load(&this.paths.themes, &this.paths.cache);
         this.migrate_icon_style();
         this.migrate_tang_widgets();
         this.apply_bundle();
@@ -8897,8 +8890,9 @@ impl Render for LauncherView {
         if rec_restore {
             self.rec.open = false;
         }
-        let backdrop = self.backdrop_view(vw, vh, scale, cx);
-        self.warm_ridges(vw, vh, scale);
+        // No backdrop of our own: the window is transparent over the system
+        // wallpaper, which follows the bundle in effect once things settle.
+        self.sync_system_wallpaper((vw * scale).round() as u32, (vh * scale).round() as u32, cx);
         // Special pages (Recordings; Feed in Phase 7): full height down to the
         // floating page dots, no dock or pill.
         let on_home = self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus()) && !self.drawer_open();
@@ -9048,7 +9042,6 @@ impl Render for LauncherView {
             .pb(px(bottom))
             .pl(px(left))
             .pr(px(right))
-            .children(backdrop)
             .child(if special.is_some() {
                 div().flex_1().into_any_element()
             } else if self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some()) {

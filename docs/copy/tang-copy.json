@@ -1953,25 +1953,11 @@
   "where": "tb_picker"
  },
  {
-  "new": "Hang it on home",
-  "current": "Set as home screen wallpaper",
-  "kind": "button",
-  "screen": "Pages and workspaces",
-  "where": "crates/app/src/edit_view.rs (pick-syswall-*)"
- },
- {
   "new": "Hang it on the lock screen",
   "current": "Set as lock screen wallpaper",
   "kind": "button",
   "screen": "Pages and workspaces",
-  "where": "crates/app/src/edit_view.rs (pick-syswall-*)"
- },
- {
-  "new": "Hang it on home + lock",
-  "current": "Set as home + lock screen wallpaper",
-  "kind": "button",
-  "screen": "Pages and workspaces",
-  "where": "crates/app/src/edit_view.rs (pick-syswall-*)"
+  "where": "crates/app/src/edit_view.rs (pick-syswall-lock)"
  },
  {
   "new": "Feed / rang in 4 min ago",
