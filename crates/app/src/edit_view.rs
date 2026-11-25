@@ -4,6 +4,7 @@
 //! Reached from the home long-press menu only.
 
 use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, SharedString, TouchPhase};
+use launcher_core::a11y as ax;
 use launcher_core::pager::PageKind;
 use launcher_theme::bundle::{Backdrop, Bundle};
 use tang_ui::{c, ca, Type, TypeExt};
@@ -167,10 +168,20 @@ impl LauncherView {
         true
     }
 
+    /// A pill control; its accessibility label is the visible `label`.
     fn edit_item(&self, id: impl Into<SharedString>, label: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
+        let label = label.into();
+        self.edit_item_ax(id, label.clone(), label.to_string())
+    }
+
+    /// [`Self::edit_item`] with a plain spoken label (glyphs, Tang copy).
+    fn edit_item_ax(&self, id: impl Into<SharedString>, label: impl Into<SharedString>, spoken: impl Into<String>) -> gpui::Stateful<gpui::Div> {
         let t = self.themes.active();
+        let id: SharedString = id.into();
         div()
-            .id(id.into())
+            .id(id.clone())
+            .relative()
+            .children(self.a11y.mark(id.to_string(), ax::Role::Button, spoken, ax::flag::CLICKABLE))
             .px_3()
             .h(px(32.0))
             .rounded(px(16.0))
@@ -289,6 +300,7 @@ impl LauncherView {
                     .pb(px(bottom + 8.0))
                     .bg(ca(t.bg(), 0xf0))
                     .occlude()
+                    .children(self.a11y.mark("cover/edit", ax::Role::Pane, title, 0))
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -356,6 +368,12 @@ impl LauncherView {
                         .child(
                             div()
                                 .id(("ws-name", i))
+                                .relative()
+                                .children(if renaming {
+                                    self.a11y.mark(format!("ws-name/{i}"), ax::Role::EditText, self.edit.rename_text.clone(), ax::flag::EDITABLE | ax::flag::FOCUSED)
+                                } else {
+                                    self.a11y.mark(format!("ws-name/{i}"), ax::Role::Button, ax::ws_action(ax::WsAction::Rename, &w.name, ""), ax::flag::CLICKABLE)
+                                })
                                 .flex_1()
                                 .px_2()
                                 .py_1()
@@ -381,7 +399,7 @@ impl LauncherView {
                         .flex_wrap()
                         .gap_2()
                         .child(
-                            self.edit_item(SharedString::from(format!("ws-theme-{i}")), format!("Theme ›  {theme_label}"))
+                            self.edit_item_ax(SharedString::from(format!("ws-theme-{i}")), format!("Theme ›  {theme_label}"), ax::ws_action(ax::WsAction::Theme, &w.name, &theme_label))
                                 .child(swatches(&bundle, self.state.bundle_bg.get(&bundle.id).copied().unwrap_or(0) as usize, &t))
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     v.edit.picker = Some(Some(id_t.clone()));
@@ -395,27 +413,27 @@ impl LauncherView {
                         .flex()
                         .gap_2()
                         .when(pos > 0, |d| {
-                            d.child(self.edit_item(SharedString::from(format!("ws-left-{i}")), "◀").on_click(cx.listener(move |v, _, _w, cx| {
+                            d.child(self.edit_item_ax(SharedString::from(format!("ws-left-{i}")), "◀", ax::ws_action(ax::WsAction::Left, &w.name, "")).on_click(cx.listener(move |v, _, _w, cx| {
                                 let _ = v.layout.move_workspace(&id_l, pos - 1);
                                 v.layout_dirty = true;
                                 cx.notify();
                             })))
                         })
                         .when(pos + 1 < n, |d| {
-                            d.child(self.edit_item(SharedString::from(format!("ws-right-{i}")), "▶").on_click(cx.listener(move |v, _, _w, cx| {
+                            d.child(self.edit_item_ax(SharedString::from(format!("ws-right-{i}")), "▶", ax::ws_action(ax::WsAction::Right, &w.name, "")).on_click(cx.listener(move |v, _, _w, cx| {
                                 let _ = v.layout.move_workspace(&id_rgt, pos + 1);
                                 v.layout_dirty = true;
                                 cx.notify();
                             })))
                         })
                         .when(i != def, |d| {
-                            d.child(self.edit_item(SharedString::from(format!("ws-def-{i}")), "Set default").on_click(cx.listener(move |v, _, _w, cx| {
+                            d.child(self.edit_item_ax(SharedString::from(format!("ws-def-{i}")), "Set default", ax::ws_action(ax::WsAction::Default, &w.name, "")).on_click(cx.listener(move |v, _, _w, cx| {
                                 let _ = v.layout.set_default_workspace(&id_def);
                                 v.layout_dirty = true;
                                 cx.notify();
                             })))
                             // The default workspace has no trash until another is default.
-                            .child(self.edit_item(SharedString::from(format!("ws-del-{i}")), "Delete…").text_color(c(t.accent())).on_click(cx.listener(move |v, _, _w, cx| {
+                            .child(self.edit_item_ax(SharedString::from(format!("ws-del-{i}")), "Delete…", ax::ws_action(ax::WsAction::Delete, &w.name, "")).text_color(c(t.accent())).on_click(cx.listener(move |v, _, _w, cx| {
                                 v.edit.confirm = Some(Confirm::DeleteWorkspace(id_del.clone()));
                                 cx.notify();
                             })))
@@ -428,7 +446,7 @@ impl LauncherView {
             .flex_col()
             .gap_3()
             .children(cards)
-            .child(self.edit_item("ws-new", "+ New workspace").h(px(48.0)).justify_center().on_click(cx.listener(|v, _, _w, cx| {
+            .child(self.edit_item_ax("ws-new", "+ New workspace", ax::NEW_WORKSPACE).h(px(48.0)).justify_center().on_click(cx.listener(|v, _, _w, cx| {
                 let n = v.layout.workspaces.len() + 1;
                 if let Ok(id) = v.layout.add_workspace(&format!("Workspace {n}")) {
                     v.edit.rename_text = v.layout.workspaces.iter().find(|w| w.id == id).map(|w| w.name.clone()).unwrap_or_default();
@@ -468,6 +486,7 @@ impl LauncherView {
                     self.card_drag_style(i, div()
                         .id(("page-card", i))
                         .child(card_probe(self.edit.cards.clone(), i)))
+                        .children(self.a11y.mark(format!("page-card/{i}"), ax::Role::View, ax::page_card(i + 1, n, &label, is_home), 0))
                         .relative()
                         .w(px(CARD_W))
                         .h(px(CARD_H))
@@ -478,11 +497,12 @@ impl LauncherView {
                         .flex()
                         .flex_col()
                         .justify_end()
-                        .child(div().ty(Type::P).text_color(c(t.text())).child(label))
+                        .child(div().ty(Type::P).text_color(c(t.text())).child(label.clone()))
                         .when(!is_home, |d| {
                             d.child(
                                 div()
                                     .id(("page-x", i))
+                                    .children(self.a11y.mark(format!("page-x/{i}"), ax::Role::Button, ax::page_action(ax::PageAction::Remove, i + 1), ax::flag::CLICKABLE))
                                     .absolute()
                                     .top(px(4.0))
                                     .right(px(4.0))
@@ -510,7 +530,7 @@ impl LauncherView {
                         .flex()
                         .gap_1()
                         .when(i > 0, |d| {
-                            d.child(self.edit_item(SharedString::from(format!("pg-l-{i}")), "◀").on_click(cx.listener(move |v, _, _w, cx| {
+                            d.child(self.edit_item_ax(SharedString::from(format!("pg-l-{i}")), "◀", ax::page_action(ax::PageAction::Left, i + 1)).on_click(cx.listener(move |v, _, _w, cx| {
                                 let ws = v.current_ws();
                                 let _ = v.layout.move_page(ws, &pid_l, i - 1);
                                 v.layout_dirty = true;
@@ -518,7 +538,7 @@ impl LauncherView {
                             })))
                         })
                         .child(
-                            self.edit_item(SharedString::from(format!("pg-h-{i}")), if is_home { "⌂ home" } else { "⌂" })
+                            self.edit_item_ax(SharedString::from(format!("pg-h-{i}")), if is_home { "⌂ home" } else { "⌂" }, if is_home { ax::page_card(i + 1, n, &label, true) } else { ax::page_action(ax::PageAction::Home, i + 1) })
                                 .when(is_home, |d| d.bg(c(t.accent())).text_color(c(t.bg())))
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     let ws = v.current_ws();
@@ -528,7 +548,7 @@ impl LauncherView {
                                 })),
                         )
                         .when(i + 1 < n, |d| {
-                            d.child(self.edit_item(SharedString::from(format!("pg-r-{i}")), "▶").on_click(cx.listener(move |v, _, _w, cx| {
+                            d.child(self.edit_item_ax(SharedString::from(format!("pg-r-{i}")), "▶", ax::page_action(ax::PageAction::Right, i + 1)).on_click(cx.listener(move |v, _, _w, cx| {
                                 let ws = v.current_ws();
                                 let _ = v.layout.move_page(ws, &pid_r, i + 1);
                                 v.layout_dirty = true;
@@ -540,6 +560,8 @@ impl LauncherView {
         });
         let plus = div()
             .id("page-add")
+            .relative()
+            .children(self.a11y.mark("page-add", ax::Role::Button, ax::ADD_PAGE, ax::flag::CLICKABLE))
             .w(px(CARD_W))
             .h(px(CARD_H))
             .rounded(px(14.0))
@@ -581,6 +603,7 @@ impl LauncherView {
             .inset_0()
             .occlude()
             .bg(ca(launcher_theme::Rgb(0), (popup::SCRIM * 255.0) as u8))
+            .children(self.a11y.mark(format!("cover/{id}"), ax::Role::Pane, title.to_string(), ax::flag::DISMISSABLE))
             .flex()
             .flex_col()
             .justify_end()
@@ -619,6 +642,8 @@ impl LauncherView {
             let enabled = why.is_none() || av.shows(&k);
             div()
                 .id(SharedString::from(format!("add-{}", k.as_str())))
+                .relative()
+                .children(self.a11y.mark(format!("add-{}", k.as_str()), ax::Role::Button, format!("{label}, {}", if enabled { desc } else { why.unwrap_or(desc) }), ax::flag::CLICKABLE | if enabled { 0 } else { ax::flag::DISABLED }))
                 .p_3()
                 .rounded(px(12.0))
                 .bg(c(popup::muted(&t)))
@@ -669,7 +694,7 @@ impl LauncherView {
                 ("pick-syswall-both", "Hang it on home + lock", 3),
             ] {
                 rows.push(
-                    self.edit_item(id, label)
+                    self.edit_item_ax(id, label, ax::set_wallpaper(which as u32))
                         .on_click(cx.listener(move |v, _, w, cx| {
                             let (vw, vh): (f32, f32) = (w.viewport_size().width.into(), w.viewport_size().height.into());
                             let k = w.scale_factor();
@@ -699,6 +724,8 @@ impl LauncherView {
             rows.push(
                 div()
                     .id(("pick", k))
+                    .relative()
+                    .children(self.a11y.mark(format!("pick/{k}"), ax::Role::Button, format!("{} theme", b.name), ax::flag::CLICKABLE | if on { ax::flag::SELECTED } else { 0 }))
                     .p_2()
                     .rounded(px(14.0))
                     .bg(c(popup::muted(&t)))
@@ -737,7 +764,7 @@ impl LauncherView {
         }
         if target.is_none() {
             rows.push(
-                self.edit_item("pick-import", "Import…  (Omarchy theme folder)")
+                self.edit_item_ax("pick-import", "Import…  (Omarchy theme folder)", ax::IMPORT_THEME)
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.edit.picker = None;
                         launcher_android_bridge::theme::theme_import_pick();

@@ -14,11 +14,19 @@ use launcher_core::a11y::{encode, Node, Role};
 /// Key of the popup scrim node: nodes painted before it sit under the
 /// popup and are left out while it is open.
 pub const SCRIM: &str = "menu-scrim";
+/// Key prefix of a full-screen surface (editor, sheet) that hides every
+/// node painted before it, like [`SCRIM`].
+pub const COVER: &str = "cover/";
 
 #[derive(Default)]
 pub struct A11y {
     painted: Rc<RefCell<Vec<Node>>>,
     sent: Option<String>,
+    /// Last flush ran with accessibility on. Marks are built only while it
+    /// is on, so the first flush after it turns on (e.g. uiautomator or
+    /// TalkBack attaching) has nothing painted yet: always draw once more,
+    /// or a page that never redraws on its own (Feed) stays empty.
+    primed: bool,
 }
 
 impl A11y {
@@ -63,6 +71,7 @@ impl A11y {
     pub fn flush(&mut self, under: Vec<Node>, scale: f32) -> bool {
         let painted = std::mem::take(&mut *self.painted.borrow_mut());
         if !self.on() {
+            self.primed = false;
             if self.sent.as_deref().is_some_and(|s| !s.is_empty()) {
                 bridge::update("");
                 self.sent = Some(String::new());
@@ -71,16 +80,18 @@ impl A11y {
         }
         let mut nodes = under;
         nodes.extend(painted);
-        // While the popup is open only it (and its scrim) can be reached.
-        if let Some(i) = nodes.iter().rposition(|n| n.key == SCRIM) {
+        // While a popup, menu or full-screen surface is open only it (and
+        // its scrim) can be reached.
+        if let Some(i) = nodes.iter().rposition(|n| n.key == SCRIM || n.key.starts_with(COVER)) {
             nodes.drain(..i);
         }
         let s = encode(&nodes, scale);
+        let fresh = !std::mem::replace(&mut self.primed, true);
         if self.sent.as_ref() != Some(&s) {
             bridge::update(&s);
             self.sent = Some(s);
             return true;
         }
-        false
+        fresh
     }
 }

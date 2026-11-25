@@ -162,6 +162,93 @@ pub const FEED_SORT: &str = "Sort feed";
 pub const FEED_REFRESH: &str = "Refresh feed";
 pub const FEED_ADD: &str = "Add feed";
 
+/// Home long-press menu: pane title and rows (plain; the visible rows
+/// carry Tang voice).
+pub const HOME_MENU: &str = "Home options";
+pub const HM_THEMES: &str = "Themes";
+pub const HM_WORKSPACES: &str = "Edit workspaces";
+pub const HM_PAGES: &str = "Edit pages";
+pub const HM_FEED: &str = "Add Feed page";
+pub const HM_WIDGETS: &str = "Widgets";
+pub const HM_WALLPAPER: &str = "Wallpaper and theme";
+pub const HM_ICONS: &str = "Icons";
+pub const HM_SHAPE: &str = "Icon shape";
+pub const HM_SETTINGS: &str = "Home settings";
+
+/// Folder long-press menu.
+pub fn folder_menu(name: &str) -> String {
+    format!("Folder {name} options")
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderAction {
+    Open,
+    Rename,
+    Ungroup,
+    Remove,
+}
+pub fn folder_action(a: FolderAction, name: &str) -> String {
+    match a {
+        FolderAction::Open => format!("Open {name}"),
+        FolderAction::Rename => format!("Rename {name}"),
+        FolderAction::Ungroup => format!("Ungroup {name}"),
+        FolderAction::Remove => format!("Remove {name}"),
+    }
+}
+
+/// Edit workspaces / Edit pages controls.
+pub const EDIT_DONE: &str = "Done";
+pub const NEW_WORKSPACE: &str = "New workspace";
+pub const ADD_PAGE: &str = "Add page";
+pub const IMPORT_THEME: &str = "Import theme folder";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WsAction {
+    Rename,
+    Theme,
+    Left,
+    Right,
+    Default,
+    Delete,
+}
+/// A workspace card control; `extra` is the theme name for `Theme`.
+pub fn ws_action(a: WsAction, name: &str, extra: &str) -> String {
+    match a {
+        WsAction::Rename => format!("Rename {name}"),
+        WsAction::Theme => format!("Theme for {name}, {extra}"),
+        WsAction::Left => format!("Move {name} left"),
+        WsAction::Right => format!("Move {name} right"),
+        WsAction::Default => format!("Make {name} the default workspace"),
+        WsAction::Delete => format!("Delete {name}"),
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageAction {
+    Remove,
+    Left,
+    Right,
+    Home,
+}
+/// A page card control (`n` is 1-based).
+pub fn page_action(a: PageAction, n: usize) -> String {
+    match a {
+        PageAction::Remove => format!("Remove page {n}"),
+        PageAction::Left => format!("Move page {n} left"),
+        PageAction::Right => format!("Move page {n} right"),
+        PageAction::Home => format!("Make page {n} home"),
+    }
+}
+/// A page card: "Page N of M, <kind>[, home]".
+pub fn page_card(n: usize, of: usize, kind: &str, home: bool) -> String {
+    format!("Page {n} of {of}, {kind}{}", if home { ", home" } else { "" })
+}
+/// System wallpaper target in the theme picker: 1 home, 2 lock, 3 both.
+pub fn set_wallpaper(which: u32) -> &'static str {
+    match which {
+        1 => "Set wallpaper on home screen",
+        2 => "Set wallpaper on lock screen",
+        _ => "Set wallpaper on home and lock screens",
+    }
+}
+
 /// At a Glance segment: its visible text, plus "weather" for the forecast
 /// segment (its glyph carries the meaning otherwise).
 pub fn glance(text: &str, weather: bool) -> String {
@@ -197,6 +284,16 @@ pub fn pill(query: &str, drawer: bool, loading: bool, error: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_and_menu_labels_are_plain() {
+        assert_eq!(ws_action(WsAction::Left, "Work", ""), "Move Work left");
+        assert_eq!(ws_action(WsAction::Theme, "Work", "Tokyo"), "Theme for Work, Tokyo");
+        assert_eq!(page_action(PageAction::Home, 2), "Make page 2 home");
+        assert_eq!(page_card(1, 3, "Feed", true), "Page 1 of 3, Feed, home");
+        assert_eq!(folder_action(FolderAction::Ungroup, "The Gang"), "Ungroup The Gang");
+        assert_eq!(folder_menu("The Gang"), "Folder The Gang options");
+    }
 
     #[test]
     fn perm_rows_say_state_and_destination() {
