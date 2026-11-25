@@ -57,7 +57,7 @@ Call recordings: Tang reads the GrapheneOS Phone app's `Recordings/CallRecording
 - [ ] Type ramp (7 styles): H1 Shrikhand 34 · H2 Righteous 24 · H3 Righteous 18 · H4 Righteous 16 · P DM Mono 12 · Details DM Mono 10 · Label DM Mono 9 (caps, +20 %); the wordmark is a widget asset (80), not a text style
 - [x] Light/dark from the wallpaper's luminance (a near-black wallpaper currently yields a light theme; outlines vanish) — implemented on branch `wallpaper-derived` (eb6b4bc, 26b9029: `palette_mode = "wallpaper"`, per-role hues from WallpaperColors), merged into main (9ff4ce2)
 - [ ] Match highlight colour readable on `surface` in both modes
-- [ ] Popup icon tabs: bolt = Actions, shield = Permissions (Permissions content lands with 3.6); card height = the taller tab, so switching never moves it — done on `phase-3.5-3.6` (606ddc1, d0a9f11: segmented pill, 18 dp glyphs, 48 dp targets), not yet on main
+- [x] Popup icon tabs: bolt = Actions, shield = Permissions (Permissions content lands with 3.6); card height = the taller tab, so switching never moves it — done on `phase-3.5-3.6` (606ddc1, d0a9f11: segmented pill, 18 dp glyphs, 48 dp targets), not yet on main — landed with phase-3.5-3.6 (seen on the 10a 2026-11-24)
 - [ ] Overflow rules everywhere:
   - [ ] Grid labels (home, drawer, folder card): full name → first word → none, never an ellipsis. Popup rows and titles may ellipsize; shortcut labels are currently cut by a character-count estimate (`display_label`), replace with measured width
   - [ ] Popup: header / tabs / footer pinned, list scrolls with bottom fade + thumb; above the anchor, else below, else capped on the larger side
@@ -78,45 +78,15 @@ Call recordings: Tang reads the GrapheneOS Phone app's `Recordings/CallRecording
 ## Phase 4 — Pixel shell ✅
 Tang is a full home screen in the Tang style (fcd278f … 42f5b8a, device-checked on the 10a). The grid runs from the status bar to the dock and fills upward from it; its top rows hold widgets: the Tang wordmark (editable Shrikhand text in the theme's colours, 1–3 rows, removable and re-addable from the home menu) and any Android app widget, hosted through `AppWidgetHost` as real Views laid over the GPUI surface (bind dialog, configure activity, size options, long-press → Size · Remove). Pinned apps and the dock come from `layout.toml` (schema 1, atomic, migrated from the old pins, seeded from usage once, read-only for future schemas). Grid columns run 4 … Fit with labels full → first word → none; dense grids get a press-and-hold preview bubble. The dock has its own density, and changes that no longer fit move pins into free cells or ask first. Swipe up opens a spring-driven drawer that shares the search pill: name/T9 filter, suggested apps, A–Z grid with a scrubbable rail and gesture exclusion. One long-press state machine on home, dock, drawer and results opens the popup or lifts the icon into a drag, with Pixel-style Remove / App info / Uninstall targets, target rings, a dock gap and an outcome hint. Shortcuts pin by dragging them out of the popup. Long-press on empty home gives Widgets, Wallpaper & style, Icon shape and Home settings (sliders with a live mini-home, toggles, Hidden apps, default home). HOME follows a tested four-step contract; haptics, reduce motion and ViewConfiguration timings follow the system (the last via a vendored gpui-mobile patch); a crash-loop guard falls back to a plain app list.
 
-Running it on the phone found and fixed a render-thread panic from `request_animation_frame` in event handlers (the crash-loop guard caught it), drawer flings scrolling the grid, popups anchored to the left edge on tiles, rows shrinking under the keyboard, slider pans lost to hover routing and post-release momentum, and app widget Views never placed or laid out at 4×1 px. Two items moved on: the popup's icon tabs ship with Phase 3.7 ("Popup icon tabs", built on `phase-3.5-3.6`), and the 7-day daily-driver run is now the Phase 4.6 exit gate.
+Running it on the phone found and fixed a render-thread panic from `request_animation_frame` in event handlers (the crash-loop guard caught it), drawer flings scrolling the grid, popups anchored to the left edge on tiles, rows shrinking under the keyboard, slider pans lost to hover routing and post-release momentum, and app widget Views never placed or laid out at 4×1 px. Two items moved on: the popup's icon tabs ship with Phase 3.7 ("Popup icon tabs", built on `phase-3.5-3.6`), and the 7-day daily-driver run is now part of the Phase 8 daily-driver soak.
 
-## Phase 4.6 — Pixel Launcher parity
-**Goal:** Tang works feature-for-feature like Pixel Launcher wherever a third-party launcher can. Built on the Phase 4 branch: drop bar while dragging (Remove · App info · Uninstall), icon shape (System · Circle · Squircle · Rounded · Square · Teardrop) from long-press home and Home settings, "Wallpaper & style", swipe down on home for the notification shade, "Add new apps to Home screen", suggested-apps row atop the drawer.
+## Phase 4.6 — Pixel Launcher parity ✅
+Tang matches Pixel Launcher wherever a third-party launcher can (device-checked on the 10a, 2026-11-24). Apps and Chrome can pin shortcuts and widgets via `PinItemRequest` (Tang's own confirm sheet). Notification dots show on home, dock and drawer, with the newest notification in the popup. The drawer has Personal / Work / Private tabs with Pause / Turn on work apps and a private-space lock (the Private tab is untested: there is no private space on the 10a). "Pause app" appears where an app-usage handler exists. Tang hosts any Android widget, placed freely with column spans and an edit mode for moving and resizing (the handles stay clear of the Back-gesture edge). The popup has a Widgets entry with previews. Empty dock slots offer suggestions, and Home rotation is a toggle. User decision: pages are built after all (layout schema 2, page dots, edge-flip drag between pages; Phase 5 owns the pager).
 
-Still to build:
-- [x] Accept `LauncherApps.PinItemRequest` (apps / Chrome "Add to Home screen" asking to pin a shortcut) — confirm sheet, then place like a drop — PinActivity + Tang confirm sheet; shortcuts and widgets (built, device check pending)
-- [x] Notification dots (NotificationListenerService, user grants access) on home, dock and drawer icons; long-press shows the notification in the popup — dot on tiles, newest notification in the popup, access row in Home settings (built, device check pending)
-- [x] Work profile: Personal / Work tabs in the drawer, "Pause work apps" toggle (`UserManager.requestQuietModeEnabled`); private space section (Android 15) with lock — Personal / Work / Private tabs (only when those profiles exist; filtering searches all), Work tab "Pause work apps" / "Turn on work apps" (`pauseProfile` / `unpauseProfile`), Private tab Lock / Unlock (Phase 3's `setPrivateLocked`); built on Phase 3's profile code (device check pending)
-- [x] "Pause app" in the long-press popup (Digital Wellbeing intent where available) — app-usage settings intent, button only when something handles it; on the 10a (GrapheneOS, no Digital Wellbeing) correctly absent
-- [x] Android app widgets: Tang hosts any AppWidget (AppWidgetHost; bind dialog + configure activity), stacked under the wordmark in the top rows, full grid width, 1–4 rows; picker from long-press home → Widgets; long-press a widget → Size · Remove. Decided: Tang hosts Android widgets as well as its own. Device-checked on the 10a: bind dialog, Digital clock placed and live, long-press menu, resize (min height from the provider), remove frees the id, survives a restart
-- [x] Popup "Widgets" entry on apps that provide widgets; widget previews in the picker (device-checked 2026-11-24; edit handles kept off the Back-gesture edge, fff940b)
-- [x] Free placement of app widgets anywhere in the grid with column spans and drag-to-resize handles — widgets sit at a cell with a span (pins treat covered cells as taken); new ones land at the first free area that fits their minimum size; long-press → edit mode: drag to move, right / bottom handles to resize, Remove · Done. Older stacked widgets keep the top-region stack and their Size menu (device-checked 2026-11-24; edit handles kept off the Back-gesture edge, fff940b)
-- [x] Suggestions in the dock / home (Pixel "Suggestions on Home screen"), from Tang's usage model only — empty dock slots, ringed; home suggestions not planned (built, device check pending)
-- [x] Allow Home screen rotation toggle — portrait by default (built, device check pending)
-Elsewhere: Themed (monochrome) icons → Phase 6 icon theming; At a Glance → Phase 6; Discover feed → Phase 7; folders → Phase 4.5; search beyond apps (contacts, web suggestions) → Phase 8
+Elsewhere: themed icons and At a Glance → Phase 6; Discover feed → Phase 7; search beyond apps → Phase 8. Not possible for a third-party launcher: recents / overview and the gesture-nav home animation. The 7-day exit gate moved to Phase 8 (daily-driver soak).
 
-Not possible for a third-party launcher (documented, not planned): recents / overview and the gesture-nav home animation (QuickStep is the system launcher's), and ~~Pixel's multi-page home with dots~~ — reversed by the user: pages are now built (layout schema 2, page dots, edge-flip drag between pages; Phase 5 owns the pager).
-
-**Exit (4.6, carries Phase 4's gate):** 7 consecutive days as default home on the 10a with zero reverts and zero crash-loop-guard fallbacks (logcat `tang`), counted from the first build after `phase-3.5-3.6` merges; every 4.6 item device-checked and noted with its commit.
-
-## Phase 4.5 — Folders
-**Design:** `design/Tang.figcraft` → "Folders".
-
-**Status (2026-11-24):** built on `claude/phase-4-implementation-24d110` (folders core with tests incl. the exit's 4→12→4 / 5→3→5 invariant; tile, card, rename, drag in/out, menu, dissolve, search reason); lands on main with schema 2; device checks pending. Simplifications: the folder menu is its own card (not the app popup's tabbed layout); "card closes when the finger leaves it" closes on lift.
-- [x] On home and dock only; the drawer stays a flat alphabetical list (searchable, filterable). Create by holding a dragged app over another ~300 ms (accent ring, `CLOCK_TICK`); dropping on a folder adds to it
-- [x] While dragging over an app: source cell keeps a dim outline placeholder and a hint pill "Hold over ‹app› to make a folder" shows until the ring appears
-- [x] Tile: outlined `surface` tile; ≥ 40 dp shows a 2×2 preview, smaller shows the initial + app-count badge; label rule applies
-- [x] Open: centred card over a scrim; one-line title with rename pencil; columns follow the grid (max 6); 4 rows visible, then scroll with fade + thumb
-- [x] Rename in place: pencil (or popup Rename) turns the title into a `muted` field with 2 dp `accent` border and caret, IME opens; Enter / tap outside saves, empty reverts. Folders over 4 rows show "‹N› apps · scroll for more" under the card
-- [x] Drag apps out of the card onto home/dock; card closes when the finger leaves it
-- [x] Inside the card: same icon rules and label rule as home, but labels are drawn plain (the card is already a `surface`, no chip); folder tiles take the icon size of their grid or dock
-- [x] Long-press: Open, Rename, Ungroup (apps return to free home cells), Remove folder… (confirms; apps go to the drawer only)
-  - [x] Popup header "FOLDER · ‹name› · ‹N› APPS"; each row has its glyph (open, pencil, 2×2 ungroup, trash); Remove folder… drawn in `accent`; folder tile stays above the scrim; `LONG_PRESS` haptic
-- [x] A folder left with one app dissolves into it
-- [x] Home search finds apps inside folders with reason "in ‹folder›"; drawer filter ignores folders
-- [x] Default name from the apps' shared category, else "Folder"
-
-**Exit:** ≥ 3 folders used daily for 7 days; a scripted test changes columns 4→12→4 and dock 5→3→5 and asserts the set of pinned apps (including folder contents) is unchanged.
+## Phase 4.5 — Folders ✅
+Folders live on home and the dock; the drawer stays flat (device-checked on the 10a, 2026-11-24). To make a folder, hold a dragged app over another for about 300 ms (a hint pill and an accent ring show). The tile shows a 2×2 preview, or the initial plus a count badge when small. It opens as a centred card that scrolls past 4 rows, with in-place rename. Apps drag out onto home or the dock. Long-press gives Open / Rename / Ungroup / Remove folder… (with a confirm). A folder left with one app dissolves. Home search shows "in ‹folder›", and default names come from the apps' shared category. The core is tested, including the 4→12→4 column and 5→3→5 dock invariant. Simplifications: the folder menu is its own card, and the card closes on lift rather than when the finger leaves it. The "used daily for 7 days" gate moved to Phase 8 (daily-driver soak).
 
 ## Phase 5 — Omarchy layer
 **Goal:** what makes it this launcher and not a Pixel clone. Design: `design/Tang.figcraft` → "Phase 5 — Omarchy layer".
@@ -160,27 +130,10 @@ Not possible for a third-party launcher (documented, not planned): recents / ove
 
 **Exit:** switch theme with home, drawer, popup and a folder card open → colours, wallpaper and icons change in one frame (no mixed frame in a Perfetto capture), no restart; a themed workspace switch drops ≤ 2 frames at 120 Hz (`dumpsys gfxinfo`); workspaces (names, order, cells, folders, themes) survive `adb reboot`.
 
-## Phase 6 — At a Glance + icon theming
-**Design:** `design/Tang.figcraft` → "Phase 6 — At a Glance + icon theming".
-- [ ] Launcher-native widget host (alongside Android AppWidgets, which Tang already hosts — Phase 4.6): place / remove / re-add from the home edit menu (long-press empty home: Add At a Glance · Add Tang wordmark · Wallpaper & theme · Edit workspaces · Home settings); recoloured by the theme; replaces the Phase 4 static wordmark region
-  - [ ] Home menu 'Add: …' rows (+ glyph) appear only for widgets currently removed; with both placed the menu starts at Wallpaper & theme
-- [ ] **Tang wordmark widget** (Shrikhand, stacked shadow layers = `accent` / second accent / `muted` / `text`); results card slides over it
-- [ ] **Glance**, modelled on Google's At a Glance: plain text on the wallpaper (no chips, no card), left-aligned under the wordmark
-  - [ ] Line 1 (headline, H2 · 24): the date, or an upcoming event within 1 h ("Standup in 25 min"); weather inline after a divider ("☁ 14°")
-  - [ ] Line 2 (P · 12, quiet): event time/place, next alarm within 12 h, battery only when low or charging ("Charging · 64 % · full by 15:10")
-  - [ ] Each line one line with ellipsis; nothing wraps; with nothing to say, just the date (+ weather)
-  - [ ] Just text and a few icons — no background, card or gradient; a thin `bg` text shadow is the only legibility aid
-- [ ] Taps: date → calendar app; event → that event (`CalendarContract` URI); battery → battery settings; alarm → clock app; weather → details sheet
-- [ ] Long-press glance → Glance settings · Weather… · Remove glance; `glance = false` in config hides it
-  - [ ] Long-press feedback: `LONG_PRESS` haptic, home under a scrim, `accent` ring on the glance, menu anchored below it (caret, 'AT A GLANCE' header, glyph per row, Remove glance in `accent` with trash glyph)
-- [ ] Updates only while home is visible: `ACTION_TIME_TICK`; CalendarProvider `ContentObserver` (`READ_CALENDAR`, requested on first enable); `AlarmManager.getNextAlarmClock()` + `NEXT_ALARM_CLOCK_CHANGED`; battery from sticky `ACTION_BATTERY_CHANGED` on resume + broadcast while visible; nothing when the screen is off
-- [ ] Weather (opt-in sheet, off by default): typed city (no GPS), Open-Meteo (keyless, only lat/lon/units sent), WorkManager every 2 h on charging/unmetered, cached; stale values show their age
-  - [ ] Opt-in sheet rows: Location (typed city, resolved to lat/lon once; only coordinates sent), Provider (Open-Meteo ▾), Refresh (default 2 h, charging/unmetered), Units (°C / °F); buttons Not now · Turn on; nothing fetched before Turn on
-- [ ] Icon styles used by bundles (Phase 5): `original`; `tinted` = adaptive icon's monochrome layer (API 33) on a `surface` tile in `accent`, letter-glyph fallback
-- [ ] Icon packs (`pack:‹id›`): installed ADW/Nova appfilter packs listed with coverage (e.g. 41 / 48 apps); uncovered apps fall back to `tinted`, marked with a dot
-- [ ] Icons picker (bottom sheet): rows Original · Tinted · each installed pack, each with a 3-icon live preview and one-line description; packs show a coverage bar (41 / 48), Tinted shows the share of apps with a monochrome layer; selected row in `accent`; applies instantly to the current bundle
+## Phase 6 — At a Glance + icon theming ✅
+Home has a Google-style At a Glance and themed icons (67621a1 … 49d2e2c, device-checked on the 10a). The glance is a Tang-drawn widget (`tang:glance`, Phase 5's widget host, added from Widgets → TANG): plain text on the wallpaper, a headline that is the date or an event within the hour ("Standup in 24 min") with weather after a divider, and at 2 rows a quiet line with the event's time and place, the next alarm within 12 h, and battery only when low or charging. Sizes trim it (no weather under 4 cells, short date at 2). Its data comes only while home is visible: time tick, a calendar `ContentObserver` (`READ_CALENDAR` asked once), next-alarm and battery broadcasts, all unregistered on pause. Taps open the calendar, the event, battery settings, the clock or the weather sheet; long-press gives the widget menu (Size · Glance settings · Weather… · Remove) with caret, glyphs and the glance bright above a scrim. Weather is opt-in: typed city resolved once via Open-Meteo geocoding, then only coordinates + units are sent; a JobScheduler job (instead of WorkManager: no AndroidX here) refreshes every 2/4/6 h only while charging + unmetered; a details sheet shows current, feels/high/low, a 6-hour strip and the update age. Icons: Original, Tinted (API 33 monochrome layer in `accent` on a `surface` tile, letter fallback) and ADW/Nova icon packs with coverage, drawn on whichever of `surface`/`bg` contrasts with the pack's ink, uncovered apps falling back to Tinted with a dot; an Icons picker sheet applies a style instantly to the current bundle. Righteous and DM Mono are bundled (OFL).
 
-**Exit:** over 24 h with the glance and weather on, `dumpsys batterystats` shows 0 Tang wakeup alarms and 0 wake locks while the screen is off, and WorkManager runs only while charging + unmetered (`dumpsys jobscheduler`).
+Running it on the phone found and fixed a weather fetch race (Turn on's fetch and the first job wrote one temp file and corrupted the cache), sheets whose swipe-down fell through to the notification shade (with Phase 5), Arcticons' white lines vanishing on a light surface tile, Back not closing the sheets, glyphs drawn at a fixed 18 dp in larger boxes, and blank picker previews after schema 2. Two items moved on: the battery exit test is now a Phase 8 daily-driver gate (the 10a is a daily driver, so it is measured during normal use, not 24 h idle), and the battery → settings and alarm → clock taps are checked there too.
 
 ## Phase 7 — Feed: RSS reader on the −1 screen
 **Goal:** a right swipe from any workspace (where Pixel shows Google Discover) opens your own RSS/Atom feed. Workspaces themselves never swipe; the −1 page is the only horizontal target. No Google, no accounts, no tracking.
@@ -292,8 +245,25 @@ Not possible for a third-party launcher (documented, not planned): recents / ove
 
 **Exit:**
 - [ ] All boxes above checked; accessibility audit at font scale 2.0 has zero clipped/overlapping labels
-- [ ] 7-day daily-driver run on GrapheneOS with no crash or render-thread restart
+- [ ] Daily-driver soak passed (both gates below)
 - [ ] v1.0 tag, signed APK published to F-Droid/Accrescent submission
+
+### Daily-driver soak (moved from Phases 4.5 / 4.6)
+Goal: prove Tang can be the only home screen. These are time-based gates, so they run on the user's phone while other phases continue; started early (2026-11-24) so it is done by release.
+
+Evidence is recorded automatically: Tang writes `files/soak.toml`, one record per local day, and logs each event to logcat as `tang soak: …`. Each record holds:
+- process starts and crash-loop-guard fallbacks;
+- default-home checks (one per resume) and how many found Tang was not the default;
+- the distinct folders used (opened, or an app launched from one);
+- the number of app launches.
+
+To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (read-only) and judges it with `launcher_core::soak`, the same code the app records with. It prints a per-day table, the best streak for each gate and recent breaks. A day with no record breaks a streak.
+
+- [x] Soak logger (`crates/core/src/soak.rs`, tested) and report (`scripts/soak-report.sh`)
+- [ ] **Daily driver:** 7 consecutive days on the 10a. On each day Tang is the default home at every check, with zero crash-loop-guard fallbacks. Counting since 2026-11-24, the first build with the logger (installed build 69c20b7 = main + Phases 5–6 + soak).
+- [ ] **Folders:** ≥ 3 distinct folders used on each of 7 consecutive days.
+- [ ] **Glance battery (moved from Phase 6):** over a day of normal use with the glance on, Tang's glance log (`files/glance-log.csv`, screen state per event) shows no glance work with the screen off, `dumpsys batterystats --charged` shows 0 Tang wakeup alarms and 0 Tang wake locks, and the weather job runs only while charging + unmetered. Judge with `scripts/glance-battery.sh report` (logging started 2026-11-24 15:28 with `start`).
+- [ ] **Glance taps (moved from Phase 6):** on the device, the battery line opens battery settings and the alarm line opens the clock app (date, event and weather taps are already checked).
 
 ## Later
 - Android AppWidgets (`AppWidgetHost` via native views over the Rust surface); Tang's own widgets are Phase 6

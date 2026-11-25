@@ -779,6 +779,7 @@ def rb_wave(cx, cy, R, ms, n=6, a=0.06, seg=72):
 
 def rb_ripple(b, name, x, y):
     t, f = rm_frame(b, name, x, y, "ripple")
+    b.rect(f, 12, 64, W - 24, 680, t["bg"], 24, opacity=0.85)
     b.text(f, "Release: the edge ripples", 24, 80, SUBF, 18, t["text"])
     note(b, f, t, 24, 112, W - 48, "r(θ) = R(1 + 0.06·env·sin(6θ + φ)); φ = 3 turns/s; env = e^(−t/110ms)(1 − t/360ms). Drawn at 2× (R 36). The 2 dp shadow follows the same outline.", 3)
     for k, ms in enumerate((0, 30, 60, 120, 200, 360)):
@@ -787,11 +788,12 @@ def rb_ripple(b, name, x, y):
         b.path(f, rb_wave(cx + 4, cy + 4, 36, ms), None, 0, fill=t["text"], closed=True)
         b.path(f, rb_wave(cx + s, cy + s, 36, ms), t["text"] if False else None, 0, fill=t["accent"] if ms == 0 else t["muted"], closed=True)
         ICONS["trash"](b, f, cx + s - 12, cy + s - 12, t["bg"] if ms == 0 else t["text"])
-        b.text(f, f"{ms} ms" + (" · released" if ms == 0 else (" · circle" if ms == 360 else "")), cx + 52, cy - 8, BODY, 12, t["text"])
+        b.text(f, f"{ms} ms" + (" · release" if ms == 0 else (" · circle" if ms == 360 else "")), cx - 70, cy + 50, BODY, 12, t["text"], w=140, align="center")
     theme_tag(b, f, t, f"{name} · round button · ripple")
 
 def rb_glyphs(b, name, x, y):
     t, f = rm_frame(b, name, x, y, "glyphs")
+    b.rect(f, 12, 64, W - 24, 680, t["bg"], 24, opacity=0.85)
     b.text(f, "Glyph moments (240 ms, with the ripple)", 24, 80, SUBF, 18, t["text"])
     c = t["text"]
     def btn(cx, cy):
@@ -915,6 +917,237 @@ def tw_spec(b, x, y):
     for i, l in enumerate(lines):
         b.text(f, l, 24, yy, SUBF if i == 0 else BODY, 16 if i == 0 else 12, t["text"], w=W - 48); yy += 56 if i == 0 else 100
 
+
+
+# ---- Toggle motion (spec item P) ----
+def tg_draw(b, f, t, x, y, s, prog, stretch=0.0, ink=None, pressed=0.0, ripple_ms=None, knob_dx=0.0):
+    """Toggle at scale s; prog 0 (off) .. 1 (on) knob position; stretch 0..1 widens the knob toward travel."""
+    TW_, TH_, K_ = 36 * s, 20 * s, 16 * s; ins = 2 * s; d = 2 * s * pressed
+    b.rect(f, x + 2 * s, y + 2 * s, TW_, TH_, t["text"], TH_ / 2)                       # shadow
+    x += d; y += d
+    b.rect(f, x, y, TW_, TH_, t["muted"], TH_ / 2)
+    ink = prog if ink is None else ink
+    if ink > 0: b.rect(f, x, y, max(TH_, TW_ * ink), TH_, t["accent"], TH_ / 2)           # ink from the left
+    kw = K_ * (1 + 0.4 * stretch)
+    kx = x + ins + (TW_ - 2 * ins - K_) * prog + knob_dx - (kw - K_) * (1 - prog) * 0   # leading edge leads
+    if ripple_ms is not None:
+        b.path(f, rb_wave(kx + K_ / 2, y + TH_ / 2, K_ / 2, ripple_ms, n=5, a=0.08), None, 0, fill=t["surface"], closed=True)
+    else:
+        b.rect(f, kx - (kw - K_) * (0.5), y + ins, kw, K_, t["surface"] if prog > 0.5 else t["dim"], K_ / 2)
+
+def tg_board(b, name, x, y, title, rows, foot):
+    t, f = rm_frame(b, name, x, y, "toggle")
+    b.rect(f, 12, 64, W - 24, 760, t["bg"], 24, opacity=0.88)
+    b.text(f, title, 24, 80, SUBF, 18, t["text"], w=W - 48)
+    yy = 132
+    for lab, kw in rows:
+        b.text(f, lab, 24, yy + 8, BODY, 11, t["text"], w=120)
+        tg_draw(b, f, t, 160, yy, 3, **kw)
+        yy += 92
+    b.text(f, foot, 24, 760, BODY, 10, t["dim"], w=W - 48)
+    theme_tag(b, f, t, f"{name} · toggle · {title.split(':')[0].lower()}")
+
+def tg_flip(b, name, x, y):
+    tg_board(b, name, x, y, "Flip on: stretch, ink, land, ripple", [
+        ("0 ms · press", dict(prog=0, pressed=1)),
+        ("60 ms · stretch", dict(prog=0.35, stretch=1, ink=0.4)),
+        ("120 ms · travel", dict(prog=0.8, stretch=0.6, ink=0.85)),
+        ("180 ms · overshoot", dict(prog=1.0, knob_dx=2, ink=1)),
+        ("200 ms · ripple", dict(prog=1.0, ripple_ms=40)),
+        ("360 ms · rest", dict(prog=1.0)),
+        ("off: drain, no ripple", dict(prog=0.4, stretch=0.8, ink=0.45)),
+    ], "Drawn at 3×. Knob 600/22/1 travel, lands on 500/18/1; ink follows the knob's trailing edge. Off mirrors it without the ripple.")
+
+def tg_wait(b, name, x, y):
+    tg_board(b, name, x, y, "Waiting, refused, drag, disabled", [
+        ("tap → pending", dict(prog=0.7, ink=0.75)),
+        ("breathes ±1 dp", dict(prog=0.7, ink=0.75, knob_dx=1)),
+        ("confirmed", dict(prog=1.0)),
+        ("refused: back + shake", dict(prog=0.0, knob_dx=-1)),
+        ("drag past the end", dict(prog=1.0, knob_dx=4 / 3 * 3, stretch=0.4)),
+        ("disabled tap: shake", dict(prog=0.0)),
+    ], "Pending only after 150 ms with no answer (quick prefs never show it). Refused reuses the drop-refused head shake.")
+
+
+# ---- Context menu motion (spec item Q) ----
+def cm_mini(b, f, t, ax, ay, s=1.0, shadow=4, rows=4, tab=0.0, stretch=0.0, list_dx=0.0, lift=None, gap_at=None, over=0.0, pressed=None, opacity=None, dx=0.0):
+    """Schematic context menu (190×212) above an anchor (ax, ay) = notch tip, scaled by s about it."""
+    CW, CH = 190, 212
+    P_ = lambda x, y: (ax + dx + (x - 28) * s, ay + (y - CH - 9) * s)
+    x0, y0 = P_(0, 0)
+    w, h = CW * s, CH * s
+    if shadow > 0: b.rect(f, x0 + shadow, y0 + shadow, w, h, t["accent"], 18 * s, opacity=opacity)
+    b.rect(f, x0, y0, w, h, t["surface"], 18 * s, stroke=t["text"], sw=1.5, opacity=opacity)
+    nx, ny = P_(28, CH)
+    b.path(f, [(nx - 8 * s, ny - 1), (nx, ny + 8 * s), (nx + 8 * s, ny - 1)], t["text"], 1.5, fill=t["surface"])
+    if s < 0.6: return
+    tx, ty = P_(12, 12)
+    b.rect(f, tx, ty, 166 * s, 24 * s, t["muted"], 12 * s)
+    pw = 83 * s * (1 + 0.4 * stretch)
+    px_ = tx + 2 * s + (166 - 87) * s * tab - (pw - 83 * s) * 0.5 * stretch
+    b.rect(f, px_, ty + 2 * s, pw - 4 * s, 20 * s, t["text"], 10 * s)
+    clip = b.frame("list", *P_(8, 44), 174 * s, 120 * s, "#00000000", parent=f, clip=True)
+    for i in range(min(rows, 4)):
+        ry = 4 + i * 30 + over * (i / 3)
+        if gap_at is not None and i >= gap_at: ry += 30
+        if lift == i: continue
+        b.rect(clip, 6 * s + list_dx, ry * s, 18 * s, 18 * s, t["accent2"], 6 * s)
+        b.rect(clip, 32 * s + list_dx, (ry + 5) * s, 90 * s, 8 * s, t["dim"] if pressed != i else t["text"], 4 * s)
+        if pressed == i: b.rect(clip, 2 * s, (ry - 4) * s, 170 * s, 26 * s, t["muted"], 10 * s, opacity=0.6)
+    if lift is not None:
+        lx, ly = P_(14, 44 + 4 + 30 * (gap_at if gap_at is not None else lift) - 4)
+        b.rect(f, lx + 8, ly + 8, 160 * s, 26 * s, t["text"], 10 * s)
+        b.rect(f, lx, ly, 160 * s, 26 * s, t["surface"], 10 * s, stroke=t["text"], sw=1.5)
+        b.rect(f, lx + 6, ly + 4, 18 * s, 18 * s, t["accent2"], 6 * s)
+        b.rect(f, lx + 32, ly + 9, 80 * s, 8 * s, t["text"], 4 * s)
+    for k in range(3):
+        cx, cy = P_(26 + k * 34, 186)
+        b.ell(f, cx, cy, 12 * s, t["muted"])
+
+def cm_icon(b, f, t, x, y, lift=4, press=0):
+    b.rect(f, x + 2, y + 2, 40, 40, t["text"], 12)
+    o = -lift + press
+    b.rect(f, x + o, y + o, 40, 40, t["accent"], 12)
+
+def cm_board(b, name, x, y, title, cells, foot):
+    t, f = rm_frame(b, name, x, y, "menu")
+    b.rect(f, 12, 64, W - 24, 780, t["bg"], 24, opacity=0.88)
+    b.text(f, title, 24, 80, SUBF, 18, t["text"], w=W - 48)
+    for k, (lab, draw) in enumerate(cells):
+        cx = 24 + (k % 2) * 186; cy = 120 + (k // 2) * 236
+        b.text(f, lab, cx, cy, BODY, 10, t["text"], w=176)
+        draw(b, f, t, cx + 10, cy + 228)
+    b.text(f, foot, 24, 810, BODY, 10, t["dim"], w=W - 48)
+    theme_tag(b, f, t, f"{name} · context menu · {title.split(':')[0].lower()}")
+
+def cm_cell(icon_lift=4, icon_press=0, **kw):
+    def d(b, f, t, ax, ay):
+        s = kw.get("s", 1.0); kw2 = dict(kw); kw2["s"] = s * 0.72
+        if s > 0: cm_mini(b, f, t, ax + 20, ay - 40, **kw2)
+        cm_icon(b, f, t, ax, ay - 36, icon_lift, icon_press)
+    return d
+
+def cm_open(b, name, x, y):
+    cm_board(b, name, x, y, "Open: spring out, shadow drops, pop in", [
+        ("0 ms · icon lifts, card at the notch", cm_cell(s=0.3, shadow=0, rows=0)),
+        ("90 ms · overshoot 1.04", cm_cell(s=1.04, shadow=0, rows=0)),
+        ("150 ms · shadow 2 dp, rows 1–2", cm_cell(shadow=2, rows=2)),
+        ("240 ms · at rest", cm_cell(shadow=4, rows=4)),
+    ], "Card 300/16/1 from scale 0.3 about the notch tip; shadow 0 → 4 dp over the 80 ms after landing; rows rise 6 dp, 24 ms apart, tappable at once.")
+
+def cm_inside(b, name, x, y):
+    cm_board(b, name, x, y, "Tabs, drag, overscroll", [
+        ("tab switch · pill stretches, list slides", cm_cell(tab=0.5, stretch=1, list_dx=10)),
+        ("tab landed · Permissions", cm_cell(tab=1.0)),
+        ("drag shortcut · lifts 4, neighbours part", cm_cell(lift=1, gap_at=2)),
+        ("overscroll · stretches ≤ 8 dp", cm_cell(over=8)),
+    ], "Pill = toggle knob motion (spec P). List slides 16 dp toward the new tab with a cross-fade. Drag lift = icon lift; neighbours on 500/28/1.")
+
+def cm_close(b, name, x, y):
+    cm_board(b, name, x, y, "Close: into the icon", [
+        ("tap 'History' · row presses", cm_cell(pressed=1)),
+        ("60 ms · card shrinks to the notch", cm_cell(s=0.55, shadow=2)),
+        ("120 ms · icon launch press", cm_cell(s=0, icon_lift=0, icon_press=2)),
+        ("disabled action · head shake", cm_cell(dx=-4)),
+    ], "Row press, card shrinks (120 ms, accelerate) into the notch, then the icon's launch press. Dismiss: 100 ms shrink + fade, icon settles.")
+
+
+# ---- First-open setup flow (sketch) ----
+def su_frame(b, name, x, y, step, total=6):
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.78)
+    for i in range(total):   # progress dots
+        w = 16 if i == step else 6
+        b.rect(f, W / 2 - (total * 6 + (total - 1) * 8 + 10) / 2 + sum(16 if k == step else 6 for k in range(i)) + 8 * i, H - 140, w, 6, t["text"] if i <= step else t["dim"], 3)
+    gbar(b, f, t)
+    return t, f
+
+def su_card(b, f, t, y, h):
+    b.rect(f, 16, y, W - 32, h, t["surface"], 24, stroke=t["text"], shadow=(t["accent"], 4, 4))
+
+def su_welcome(b, x, y):
+    t, f = su_frame(b, "Chevron", x, y, 0)
+    wordmark(b, f, t, 24, 200, size=96)
+    b.text(f, "A home screen with a sticker for a soul.", 28, 360, SUBF, 20, t["text"], w=W - 56)
+    b.text(f, "Private by default: no account, no tracking, nothing leaves the phone unless you turn it on.", 28, 430, BODY, 12, t["dim"], w=W - 56)
+    btn(b, f, t, 24, H - 104, W - 48, "Let's set up")
+    theme_tag(b, f, t, "setup · 1 welcome")
+
+def su_default(b, x, y):
+    t, f = su_frame(b, "Chevron", x, y, 1)
+    b.text(f, "Make Tang your home", 28, 120, SUBF, 24, t["text"], w=W - 56)
+    b.text(f, "Android asks once. You can switch back any time in Settings → Apps → Default apps.", 28, 166, BODY, 12, t["dim"], w=W - 56)
+    su_card(b, f, t, 250, 220)
+    b.text(f, "Default home app", 40, 270, SUBF, 16, t["text"])
+    for i, (n, sel) in enumerate((("Tang", True), ("Pixel Launcher", False))):
+        yy = 316 + i * 56
+        b.ell(f, 52, yy + 10, 9, "none", stroke=t["text"], sw=2)
+        if sel: b.ell(f, 52, yy + 10, 5, t["accent"])
+        b.text(f, n, 76, yy, SUBF, 16, t["text"])
+    b.text(f, "system dialog", 40, 438, BODY, 10, t["dim"])
+    btn(b, f, t, 24, H - 104, W - 48, "Set as home")
+    theme_tag(b, f, t, "setup · 2 default home")
+
+def su_theme(b, x, y):
+    t, f = su_frame(b, "Chevron", x, y, 2)
+    b.text(f, "Pick a look", 28, 120, SUBF, 24, t["text"])
+    b.text(f, "Colours come from the wallpaper. Change it later per workspace.", 28, 160, BODY, 12, t["dim"], w=W - 56)
+    for i, n in enumerate(("Chevron", "Topo", "Waves", "Ribbon")):
+        tx = 24 + (i % 2) * 186; ty = 204 + (i // 2) * 262
+        th = THEMES[n]; bg, fn = next((bg, fn) for nn, bg, fn in WALL if nn == n)
+        fr = b.frame(f"bundle {n}", tx, ty, 176, 240, bg, parent=f, clip=True, radii=(18, 18, 18, 18)); fn(b, fr)
+        if i == 0: b.rect(f, tx - 4, ty - 4, 184, 248, "none", 22, stroke=t["accent"], sw=3)
+        b.rect(f, tx + 10, ty + 198, 156, 32, th["surface"], 16); b.text(f, n, tx + 10, ty + 205, SUBF, 14, th["text"], w=156, align="center")
+    btn(b, f, t, 24, H - 104, W - 48, "Use Chevron")
+    theme_tag(b, f, t, "setup · 3 look")
+
+def su_extras(b, x, y):
+    t, f = su_frame(b, "Chevron", x, y, 3)
+    b.text(f, "Extras (all optional)", 28, 120, SUBF, 24, t["text"], w=W - 56)
+    b.text(f, "Each asks its own permission when you turn it on. Skip them all if you like.", 28, 160, BODY, 12, t["dim"], w=W - 56)
+    su_card(b, f, t, 220, 330)
+    rows = [("Calendar in the glance", "next event under the date", False), ("Weather", "typed city, no GPS", False),
+            ("Notification dots", "notification access", True), ("Feed (−1 page)", "RSS you choose", False)]
+    for i, (a, s_, on) in enumerate(rows):
+        yy = 244 + i * 76
+        b.text(f, a, 40, yy, SUBF, 16, t["text"]); b.text(f, s_, 40, yy + 24, BODY, 10.5, t["dim"])
+        b.rect(f, W - 86 + 2, yy + 6, 36, 20, t["text"], 10); toggle(b, f, t, W - 86, yy + 4, on)
+    btn(b, f, t, 24, H - 104, W - 48, "Continue")
+    theme_tag(b, f, t, "setup · 4 extras")
+
+def su_spaces(b, x, y):
+    t, f = su_frame(b, "Chevron", x, y, 4)
+    b.text(f, "Workspaces", 28, 120, SUBF, 24, t["text"])
+    b.text(f, "Separate homes for parts of your day. Start with one; add more any time.", 28, 160, BODY, 12, t["dim"], w=W - 56)
+    su_card(b, f, t, 220, 250)
+    for i, (n, sel) in enumerate((("Home", True), ("Work", False), ("Play", False))):
+        yy = 244 + i * 70
+        b.rect(f, 36, yy, W - 72, 52, t["text"] if sel else t["muted"], 26)
+        b.text(f, n, 36, yy + 14, SUBF, 17, t["bg"] if sel else t["text"], w=W - 72, align="center")
+    b.text(f, "+ name your own", 40, 450, BODY, 11, t["dim"])
+    btn(b, f, t, 24, H - 104, W - 48, "Continue")
+    theme_tag(b, f, t, "setup · 5 workspaces")
+
+def su_reveal(b, x, y):
+    t, f = su_frame(b, "Chevron", x, y, 5)
+    lines = [("Dang,", DISP, 44), ("don't be a Wang.", SUBF, 28), ("This is", SUBF, 28), ("Tang!", DISP, 72), ("Slap an app", SUBF, 28), ("on this Thang!", SUBF, 28)]
+    yy = 150
+    for s_, font, sz in lines:
+        if s_ == "Tang!":
+            wordmark(b, f, t, 24, yy - 6, size=sz); b.text(f, "!", 24 + sz * 3.05, yy - 6, DISP, sz, t["text"]); yy += sz * 1.35
+        else:
+            stext(b, f, t, s_, 28, yy, font, sz); yy += sz * 1.4
+    btn(b, f, t, 24, H - 104, W - 48, "Show me home")
+    theme_tag(b, f, t, "setup · 6 reveal")
+
+def su_home(b, x, y):
+    t = THEMES["Chevron"]; f = wallpaper(b, "Chevron", x, y)
+    wordmark(b, f, t, 24, 70)
+    for i in range(4):
+        b.rect(f, 40 + i * 88, DOCK_Y, 56, 56, "none", 16, stroke=t["text"], sw=1.5, opacity=0.5)
+    hint(b, f, t, W / 2, DOCK_Y - 56, "Drop to add · long-press an app in the drawer")
+    pill(b, f, t, SEARCH_Y4); gbar(b, f, t)
+    theme_tag(b, f, t, "setup · revealed home (empty)")
 
 def search_v2(b, f, t, q, y=None):
     y = y if y is not None else H - 92
@@ -1331,9 +1564,10 @@ def lifted(b, f, t, cx, cy, name):
 
 
 def hint(b, f, t, cx, y, text):
-    w = len(text) * 6.9 + 24
-    b.rect(f, cx - w / 2, y, w, 24, t["text"], 12)
-    b.text(f, text, cx - w / 2, y + 5, BODY, 11, t["bg"], w=w, align="center")
+    # Chip, Kind=Hint: 2 rem tall (1 rem line + 0.5 rem top/bottom), 1 rem side padding, P label.
+    w = len(text) * 7.2 + 32
+    b.rect(f, cx - w / 2, y, w, 32, t["text"], 16)
+    b.text(f, text, cx - w / 2, y + 8, BODY, 12, t["bg"], w=w, align="center")
 
 
 def base_home(b, name, x, y, tag, dock_apps=DOCK5, grid=HOME8, skip=(), wordmark_on=True):
@@ -3711,6 +3945,24 @@ if __name__ == "__main__":
         tw_home(b, "Topo", X0 + 3 * GAP, Y, [("wordmark", 0, 0, 4, 2, False), ("glance", 0, 2, 4, 2, True)], "tall 4×2",
                 "Wordmark scales with height. Glance at 4×2 adds the next event or alarm. Workspaces stays 1 row tall (horizontal resize only).")
         tw_spec(b, X0 + 4 * GAP, Y)
+    elif sec == "togglemotion":
+        Y = 5500
+        label(b, "Toggle motion — sticker, stretch, ink, ripple, pending (spec P)", X0, Y - 60)
+        tg_flip(b, "Chevron", X0, Y)
+        tg_wait(b, "Chevron", X0 + GAP, Y)
+        tg_flip(b, "Topo", X0 + 2 * GAP, Y)
+    elif sec == "menumotion":
+        Y = 6600
+        label(b, "Context menu motion — open, tabs, drag, close (spec Q)", X0, Y - 60)
+        cm_open(b, "Chevron", X0, Y)
+        cm_inside(b, "Chevron", X0 + GAP, Y)
+        cm_close(b, "Chevron", X0 + 2 * GAP, Y)
+        cm_open(b, "Topo", X0 + 3 * GAP, Y)
+    elif sec == "setup":
+        Y = 7400
+        label(b, "First-open setup flow (sketch)", X0, Y - 60)
+        for i, fn in enumerate((su_welcome, su_default, su_theme, su_extras, su_spaces, su_reveal, su_home)):
+            fn(b, X0 + i * GAP, Y)
     elif sec == "pages":
         Y = 7200
         label(b, "Home pages — each workspace is a page set (user decision, Phase 5)", X0, Y - 60)

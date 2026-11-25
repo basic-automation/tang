@@ -465,19 +465,19 @@ pub fn set_icon_shape(shape: u8) {
 
 /// Icon style "original" | "tinted" | "pack:‹pkg›" with the theme's accent
 /// and surface (ARGB) for tinted tiles. Updates the icon cache key.
-pub fn set_icon_style(style: &str, accent: u32, surface: u32) {
+pub fn set_icon_style(style: &str, accent: u32, surface: u32, bg: u32) {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let style = if style.is_empty() { "original" } else { style };
-    (style, if style == "original" { (0, 0) } else { (accent, surface) }).hash(&mut h);
+    (style, if style == "original" { (0, 0, 0) } else { (accent, surface, bg) }).hash(&mut h);
     crate::icons::STYLE.store(h.finish(), std::sync::atomic::Ordering::Relaxed);
     let _ = call_bridge("setIconStyle", |env, cls| {
         let s = env.new_string(style).map_err(|e| e.to_string())?;
         env.call_static_method(
             cls,
             jni::jni_str!("setIconStyle"),
-            jni::jni_sig!("(Ljava/lang/String;II)V"),
-            &[JValue::Object(&s), JValue::Int(accent as i32), JValue::Int(surface as i32)],
+            jni::jni_sig!("(Ljava/lang/String;III)V"),
+            &[JValue::Object(&s), JValue::Int(accent as i32), JValue::Int(surface as i32), JValue::Int(bg as i32)],
         )
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -511,6 +511,15 @@ pub fn monochrome_share() -> (usize, usize) {
         .ok()
         .and_then(|s| s.split_once('\t').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?))))
         .unwrap_or((0, 0))
+}
+
+/// Local date "YYYY-MM-DD" ("" if the bridge is unavailable).
+pub fn today() -> String {
+    call_bridge("today", |env, cls| {
+        let o = env.call_static_method(cls, jni::jni_str!("today"), jni::jni_sig!("()Ljava/lang/String;"), &[]).and_then(|v| v.l()).map_err(|e| e.to_string())?;
+        Ok(jstring(env, o))
+    })
+    .unwrap_or_default()
 }
 
 pub fn notification_access() -> bool {

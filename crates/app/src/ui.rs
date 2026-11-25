@@ -345,6 +345,9 @@ struct LauncherView {
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
+    /// Daily-driver soak log (soak.toml): what the soak gates are judged on.
+    soak: launcher_core::soak::Soak,
+    soak_writer: persist::Writer,
     /// At a Glance lines (Phase 6); refreshed only while home is visible.
     glance: Option<launcher_core::glance::Glance>,
     /// Long-press menu on the glance, anchored at this point.
@@ -354,12 +357,15 @@ struct LauncherView {
     weather_sheet: Option<WeatherSheet>,
     weather_details: bool,
     /// (style, accent, surface) last sent to the icon renderer.
-    icon_style_applied: Option<(String, u32, u32)>,
+    icon_style_applied: Option<(String, u32, u32, u32)>,
     /// Components the active icon pack covers (empty unless a pack is on).
     pack_covers: std::collections::HashSet<(String, String)>,
     icon_picker: Option<IconPicker>,
     /// Start y of a pointer press on a Phase 6 bottom sheet (swipe down closes).
     sheet_swipe: Option<f32>,
+    /// A swipe closed a Phase 6 sheet: home ignores pan events until that
+    /// gesture ends (its position is the finger's, so it can't be matched).
+    swallow_pan: Option<Instant>,
     /// Long-pressed widget's menu (anchor point).
     widget_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Which widget the menu is for: None = wordmark, Some(id) = app widget.
@@ -504,6 +510,17 @@ impl LauncherView {
         let layout = persist::load_layout(&paths, &config);
         let mut guard: launcher_core::guard::Guard = launcher_core::config::load(&paths.guard).unwrap_or_default();
         let safe_mode = guard.on_start_after(now(), actions::last_exit_was_crash());
+        let mut soak: launcher_core::soak::Soak = launcher_core::config::load(&paths.soak).unwrap_or_default();
+        {
+            let today = actions::today();
+            if !today.is_empty() {
+                soak.start(&today, safe_mode);
+                log::info!("tang soak: start {today} fallback={safe_mode}");
+                if let Err(e) = launcher_core::config::save(&paths.soak, &soak) {
+                    log::error!("soak.toml: {e}");
+                }
+            }
+        }
         if safe_mode {
             log::error!("tang: crash-loop guard fallback: {} unstable starts", guard.starts.len());
         }
@@ -573,6 +590,8 @@ impl LauncherView {
             row_icon_anchor: Vec::new(),
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
+            soak,
+            soak_writer: persist::Writer::default(),
             glance: None,
             glance_menu: None,
             forecast: None,
@@ -582,6 +601,7 @@ impl LauncherView {
             pack_covers: Default::default(),
             icon_picker: None,
             sheet_swipe: None,
+            swallow_pan: None,
             widget_menu: None,
             widget_target: None,
             widget_rects: vec![],
@@ -817,6 +837,11 @@ impl LauncherView {
             }
             BridgeEvent::Back => {
                 if self.close_menu() {
+                } else if self.icon_picker.take().is_some() {
+                } else if self.weather_sheet.take().is_some() {
+                    self.hide_keyboard();
+                } else if std::mem::take(&mut self.weather_details) {
+                } else if self.glance_menu.take().is_some() {
                 } else if self.rec_back() {
                 } else if self.pending_cols.is_some() {
                     self.pending_cols = None;
@@ -902,6 +927,11 @@ impl LauncherView {
             BridgeEvent::GlanceChanged => self.refresh_glance(),
             BridgeEvent::A11yChanged => cx.notify(),
             BridgeEvent::Resumed => {
+                // Soak: was Tang still the default home when the user came back?
+                let is_default = actions::is_default_home();
+                self.soak_note(if is_default { "home-check default" } else { "home-check NOT-DEFAULT" }, |s, d| s.home_check(d, is_default), cx);
+                // The activity may not have existed at startup: apply each resume.
+                actions::set_allow_rotation(self.layout.home.allow_rotation);
                 launcher_android_bridge::glance::watch(self.layout.home.glance);
                 if self.layout.home.glance {
                     launcher_android_bridge::glance::request_calendar();
@@ -970,6 +1000,7 @@ impl LauncherView {
             BridgeEvent::Insets(v) => self.insets = v,
             BridgeEvent::Recordings(k) => self.rec_event(k, cx),
             BridgeEvent::Recreated => {
+                actions::set_allow_rotation(self.layout.home.allow_rotation);
                 log::info!("activity recreated; GPUI app survived");
                 self.insets = *events::INSETS.lock().unwrap();
                 self.refresh_wallpaper();
@@ -1191,6 +1222,9 @@ impl LauncherView {
         // time, quiet/work flags) are unchanged; stale ones are re-requested.
         let (by_id, raw) = (&self.by_id, &self.raw);
         self.icons.retain(|id, (stamp, _)| by_id.get(id).is_some_and(|&i| (raw[i].updated_ms, raw[i].flags) == *stamp));
+        // Icons dropped here (profile paused / resumed, app updated) must be
+        // asked for again by the drawer too, not just the home prefetch.
+        self.drawer_icons_requested = false;
         self.last_icon_query = None;
         // Usage is pruned only for real uninstalls, never for an app that is
         // just missing from this listing (locked profile, unmounted storage).
@@ -1288,8 +1322,10 @@ impl LauncherView {
             return div().w(px(cell_w)).into_any_element();
         };
         let Some(&i) = self.by_id.get(id) else {
-            // Pinned but not listed (uninstalled, locked profile): keep the cell.
-            return div().w(px(cell_w)).into_any_element();
+            // Pinned but not listed (uninstalled, profile locked or removed):
+            // a dim placeholder so the cell reads as taken; long-press lifts it
+            // (drop on Remove to clear it). It never becomes a folder target.
+            return self.ghost_tile(key, id, from, icon, cell_w, cx);
         };
         let app = &self.apps[i];
         let paused = app.paused;
@@ -1432,6 +1468,53 @@ impl LauncherView {
             .into_any_element()
     }
 
+    fn ghost_tile(&self, key: (&'static str, usize), id: &AppId, from: lay::Source, icon: f32, cell_w: f32, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active();
+        let name = id.package().rsplit('.').next().unwrap_or("?").to_string();
+        let entity = cx.entity().downgrade();
+        let (lp_id, lp_from) = (id.clone(), from.clone());
+        let long_press = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _cx| {
+                let visible = bounds.intersect(&window.content_mask().bounds);
+                let (entity, id, from) = (entity.clone(), lp_id.clone(), lp_from.clone());
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
+                        return;
+                    }
+                    let Some(entity) = entity.upgrade() else { return };
+                    let took = entity.update(cx, |v, cx| {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() {
+                            return false;
+                        }
+                        v.buzz(actions::Haptic::LongPress);
+                        v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false });
+                        cx.notify();
+                        true
+                    });
+                    if took {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        div()
+            .id(key)
+            .relative()
+            .child(long_press)
+            .w(px(cell_w))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .opacity(0.35)
+            .child(tang_ui::letter_tile(t, icon, &name))
+            .into_any_element()
+    }
+
     /// Folder tile: outlined `surface` square; ≥ 40 dp shows a 2×2 preview,
     /// smaller the initial with a count badge. Tap opens, long-press gives
     /// the folder menu (and lifts it into a drag past the slop).
@@ -1531,6 +1614,8 @@ impl LauncherView {
                 }
                 v.folder_open = Some(open_id.clone());
                 v.folder_scroll.set_offset(gpui::Point::default());
+                let f = open_id.clone();
+                v.soak_note("folder-open", move |s, d| s.folder_used(d, &f), cx);
                 cx.notify();
             }))
             .into_any_element()
@@ -1876,7 +1961,10 @@ impl LauncherView {
         // pins that still fit never move; the others take free cells, and
         // any that can't go through the confirm sheet.
         let hidden = lay::out_of_bounds(&cells, cols, rows);
-        if !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
+        // Landscape is a temporary view of the same layout: never move or
+        // unpin anything because fewer rows fit sideways.
+        let landscape = vw > avail + top;
+        if !landscape && !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
             match lay::fit_into(&blocked, cols, rows).map(|mut v| {
                 lay::strip_widget_blocks(&mut v);
                 v
@@ -2148,7 +2236,7 @@ impl LauncherView {
                 .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
                 .child(
                     div().id("glance-wx").flex().items_center().gap_2().flex_none()
-                        .child(div().size(px(16.0)).flex_none().child(popup::glyph(w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
+                        .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
                         .child(text_el(("glance-weather", 0), w.text.clone(), 24.0, Some("Righteous")).flex_none())
                         .on_click(cx.listener(|v, _, _w, cx| v.glance_tap((9, 0), cx))),
                 );
@@ -2156,7 +2244,7 @@ impl LauncherView {
         let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
         for (i, sp) in g.details.iter().enumerate() {
             let mut item = div().id(("glance-d", i)).flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
-                .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().child(popup::glyph(glyph_of(gl), c(t.text())))))
+                .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, glyph_of(gl), c(t.text())))))
                 .child(text_el(("glance-dt", i), sp.text.clone(), 12.0, Some("DM Mono")));
             if let Some(k) = tap(&sp.tap) {
                 item = item.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
@@ -2184,22 +2272,27 @@ impl LauncherView {
 
 
     /// Swipe down on a bottom sheet closes it (weather details, Icons).
+    /// Touch drags arrive as ScrollWheelEvent pans on gpui-mobile: add up
+    /// the downward travel of one pan and close past 64 dp.
     fn swipe_to_close<E: InteractiveElement + 'static>(&self, el: E, cx: &mut Context<Self>) -> E {
-        el.on_mouse_down(MouseButton::Left, cx.listener(|v, e: &MouseDownEvent, _w, _cx| {
-            v.sheet_swipe = Some(f32::from(e.position.y));
-        }))
-        .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, _w, cx| {
-            let Some(y0) = v.sheet_swipe else { return };
-            if e.pressed_button != Some(MouseButton::Left) {
+        el.on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
+            let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
+            log::info!("sheet pan: dy={dy:.1} phase={:?} pos={:?} acc={:?}", e.touch_phase, e.position, v.sheet_swipe);
+            let acc = v.sheet_swipe.unwrap_or(0.0) + dy;
+            if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                 v.sheet_swipe = None;
-            } else if f32::from(e.position.y) - y0 > 64.0 {
+            } else if acc > 64.0 {
                 v.sheet_swipe = None;
+                // The rest of this pan must not reach home (shade / drawer).
+                v.swallow_pan = Some(Instant::now());
                 v.weather_details = false;
                 v.icon_picker = None;
                 cx.notify();
+            } else {
+                v.sheet_swipe = Some(acc.max(0.0));
             }
+            cx.stop_propagation();
         }))
-        .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _w, _cx| v.sheet_swipe = None))
     }
 
     /// Glance taps: platform targets, or the weather sheets (9).
@@ -2291,7 +2384,7 @@ impl LauncherView {
             .gap_1()
             .child(
                 div().px_5().flex().items_center().gap_3()
-                    .child(div().size(px(32.0)).child(popup::glyph(popup::Glyph::Cloud, c(t.accent()))))
+                    .child(div().size(px(32.0)).flex().items_center().justify_center().child(glyph_px(32.0, popup::Glyph::Cloud, c(t.accent()))))
                     .child(div().font_family("Righteous").text_size(tang_ui::rem(18.0)).text_color(c(t.text())).child("Weather in the glance")),
             )
             .child(div().px_5().pb_2().font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Off by default. No GPS, no account, no tracking."))
@@ -2412,7 +2505,7 @@ impl LauncherView {
             div().w(px(cell_w)).py_2().flex().flex_col().items_center().gap_1()
                 .when(i == 0, |d| d.rounded(px(12.0)).bg(c(popup::muted(t))))
                 .child(dm(10.0, t.text_dim(), h.label.clone()))
-                .child(div().size(px(16.0)).child(popup::glyph(popup::weather_glyph(h.glyph), c(t.text()))))
+                .child(div().size(px(16.0)).flex().items_center().justify_center().child(glyph_px(16.0, popup::weather_glyph(h.glyph), c(t.text()))))
                 .child(h4(wx::deg(h.temp)))
         }));
         let link = |id: &'static str, title: &'static str, sub: String| {
@@ -2439,7 +2532,7 @@ impl LauncherView {
             .child(div().pt_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
             .child(
                 div().px_5().pt_2().flex().items_center().gap_3()
-                    .child(div().size(px(32.0)).child(popup::glyph(popup::weather_glyph(wx::glyph_for(f.code)), c(t.text()))))
+                    .child(div().size(px(32.0)).flex().items_center().justify_center().child(glyph_px(32.0, popup::weather_glyph(wx::glyph_for(f.code)), c(t.text()))))
                     .child(div().font_family("Shrikhand").text_size(tang_ui::rem(34.0)).text_color(c(t.text())).child(wx::deg(f.temp)))
                     .child(h4(wx::condition(f.code).into())),
             )
@@ -2477,12 +2570,12 @@ impl LauncherView {
     fn sync_icon_style(&mut self) {
         let t = self.themes.active();
         let style = if self.layout.icon_style.is_empty() { "original".to_string() } else { self.layout.icon_style.clone() };
-        let want = (style.clone(), 0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0);
+        let want = (style.clone(), 0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0, 0xff00_0000 | t.bg().0);
         if self.icon_style_applied.as_ref() == Some(&want) {
             return;
         }
         let pack_changed = self.icon_style_applied.as_ref().map(|a| &a.0) != Some(&style);
-        actions::set_icon_style(&want.0, want.1, want.2);
+        actions::set_icon_style(&want.0, want.1, want.2, want.3);
         if pack_changed {
             self.pack_covers = match launcher_core::icon_pack::pack_id(&style) {
                 Some(p) => launcher_core::icon_pack::components(&actions::icon_pack_components(p)),
@@ -2531,12 +2624,14 @@ impl LauncherView {
         let cur = if self.layout.icon_style.is_empty() { "original" } else { self.layout.icon_style.as_str() };
         // Preview: the first three home apps as they look now (selected row),
         // letter tiles for the others.
-        let home_ids: Vec<AppId> = self
-            .layout
-            .workspaces
-            .get(self.layout.default_workspace())
-            .map(|w| w.cells.iter().filter_map(|c| if let Item::App(id) = &c.item { Some(id.clone()) } else { None }).take(3).collect())
-            .unwrap_or_default();
+        // The first three apps as they read on screen (grid page, row, col).
+        let mut cells: Vec<&lay::Cell> = self.layout.cells(self.layout.default_workspace()).iter().collect();
+        cells.sort_by_key(|c| (c.row, c.col));
+        let home_ids: Vec<AppId> = cells
+            .into_iter()
+            .filter_map(|c| if let Item::App(id) = &c.item { Some(id.clone()) } else { None })
+            .take(3)
+            .collect();
         let preview = |selected: bool| {
             div().flex().gap_2().children(home_ids.iter().map(|id| {
                 let label = self.by_id.get(id).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
@@ -2628,7 +2723,7 @@ impl LauncherView {
         let row = |id: &'static str, g: popup::Glyph, label: &'static str, accent: bool| {
             let col = if accent { t.accent() } else { t.text() };
             div().id(id).h(px(36.0)).px(px(14.0)).flex().items_center().gap(px(10.0)).active(|d| d.bg(c(popup::muted(t))))
-                .child(div().size(px(20.0)).flex_none().child(popup::glyph(g, c(col))))
+                .child(div().size(px(20.0)).flex_none().flex().items_center().justify_center().child(glyph_px(20.0, g, c(col))))
                 .child(div().text_color(c(col)).child(label))
         };
         vec![
@@ -3009,6 +3104,20 @@ impl LauncherView {
         self.layout_dirty = true;
     }
 
+    /// Record a soak event for today and save soak.toml in the background.
+    fn soak_note(&mut self, what: &str, f: impl FnOnce(&mut launcher_core::soak::Soak, &str), cx: &mut Context<Self>) {
+        let today = actions::today();
+        if today.is_empty() {
+            return;
+        }
+        f(&mut self.soak, &today);
+        log::info!("tang soak: {what} {today}");
+        let soak = self.soak.clone();
+        let path = self.paths.soak.clone();
+        let (w, gen) = (self.soak_writer.clone(), self.soak_writer.ticket());
+        cx.background_executor().spawn(async move { w.write(gen, "soak.toml", || launcher_core::config::save(&path, &soak)) }).detach();
+    }
+
     /// Notification summary for an app (same profile and package).
     fn notif_for(&self, id: &AppId) -> Option<&launcher_android_bridge::events::AppNotifs> {
         let &i = self.by_id.get(id)?;
@@ -3304,8 +3413,12 @@ impl LauncherView {
         // Hovering a home / dock cell holding an app or folder (folders form
         // after a ~300 ms hold over an app; dropping on a folder adds).
         let over = self.target_at(p);
-        let holds = self.item_at(&over).is_some_and(|it| matches!(it, Item::App(_) | Item::Folder(_)));
-        let dragging_app = self.drag.as_ref().is_some_and(|d| matches!(d.item, Item::App(_)));
+        let holds = self.item_at(&over).is_some_and(|it| match it {
+            Item::App(a) => self.by_id.contains_key(&a),
+            Item::Folder(_) => true,
+            _ => false,
+        });
+        let dragging_app = self.drag.as_ref().is_some_and(|d| matches!(&d.item, Item::App(a) if self.by_id.contains_key(a)));
         if dragging_app && holds && !self.is_drag_source(&over) {
             if self.folder_hover.as_ref().is_none_or(|(t, _)| *t != over) {
                 self.folder_hover = Some((over, Instant::now()));
@@ -3402,7 +3515,7 @@ impl LauncherView {
         let it = self.item_at(&t)?;
         match it {
             Item::Folder(_) => Some((t, it)),
-            Item::App(_) if since.elapsed() >= Duration::from_millis(300) => Some((t, it)),
+            Item::App(ref a) if self.by_id.contains_key(a) && since.elapsed() >= Duration::from_millis(300) => Some((t, it)),
             _ => None,
         }
     }
@@ -3423,6 +3536,8 @@ impl LauncherView {
         };
         if let Some(n) = next {
             self.layout.current_page = Some(n);
+            // A hover from the old page means nothing here.
+            self.folder_hover = None;
             self.buzz(actions::Haptic::ClockTick);
         }
     }
@@ -5036,7 +5151,7 @@ impl LauncherView {
                 .child(div().px_3().py_1().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).ty(Type::P).whitespace_nowrap().child(text))
                 .into_any_element()
         };
-        if let Some((target, _)) = self.folder_hover.clone() {
+        if let Some((target, _)) = self.folder_hover.clone().filter(|(t, _)| self.item_at(t).is_some()) {
             let rect = match target {
                 lay::Target::Home(vp) => Some((g.x0 + vp.col as f32 * g.cell_w, full_top + vp.row as f32 * g.cell_h, g.cell_w, g.cell_h)),
                 lay::Target::Dock(i) => Some(dock_rect(i)),
@@ -5349,6 +5464,11 @@ impl LauncherView {
         let bounds = lay::launch_bounds(&icons, y_logical, row_h(), width, scale);
         if actions::launch(&raw, bounds) {
             log::info!("launch {}", id.0);
+            let from_folder = self.folder_open.clone().filter(|f| self.layout.folder(f).is_some_and(|x| x.apps.contains(id)));
+            self.soak_note("launch", |s, d| s.launched(d), cx);
+            if let Some(f) = from_folder {
+                self.soak_note("folder-launch", |s, d| s.folder_used(d, &f), cx);
+            }
             self.state.usage.record(id, now());
             self.save_state(cx);
             self.icon_moments.entry(id.clone()).or_default().launch = Some(Instant::now());
@@ -6402,6 +6522,11 @@ impl LauncherView {
 /// Static wordmark (mockup "Phase 4 — Pixel shell"): Shrikhand, a top
 /// layer in the text colour over three hard 3 px steps (surface, accent,
 /// deep accent), all from the wallpaper theme.
+/// A popup glyph drawn at `size` dp (popup::glyph is fixed at GLYPH).
+fn glyph_px(size: f32, g: popup::Glyph, color: gpui::Rgba) -> impl IntoElement {
+    popup::glyph_at(g, color, size)
+}
+
 /// Space between the wordmark widget's box and the glance (Design, Phase 6).
 const GLANCE_GAP: f32 = 24.0;
 
@@ -6909,10 +7034,26 @@ impl Render for LauncherView {
                         if v.drag.is_some() || v.menu_open() || !v.layout.home.swipe_drawer || v.home_menu.is_some() {
                             return;
                         }
+                        // At most 800 ms, in case the pan's end lands elsewhere.
+                        if let Some(at) = v.swallow_pan {
+                            if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) || at.elapsed() > Duration::from_millis(800) {
+                                v.swallow_pan = None;
+                            }
+                            if v.swallow_pan.is_some() || matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                                return;
+                            }
+                        }
+                        if v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some() {
+                            return;
+                        }
                         let vh: f32 = w.viewport_size().height.into();
                         let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
                         if v.sheet.is_none() && v.sheet_ignore != Some(e.position) && dy > 0.0 && v.layout.home.swipe_down_notifications {
                             // Pixel: swipe down anywhere on home pulls the shade.
+                            log::info!(
+                                "home pan → shade: dy={dy:.1} phase={:?} pos={:?} swallow={:?} details={} picker={}",
+                                e.touch_phase, e.position, v.swallow_pan.map(|t| t.elapsed()), v.weather_details, v.icon_picker.is_some()
+                            );
                             v.sheet_ignore = Some(e.position);
                             actions::expand_notifications();
                             return;

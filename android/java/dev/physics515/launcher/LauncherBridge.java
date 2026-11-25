@@ -802,15 +802,16 @@ public final class LauncherBridge {
     // ── icon styles (Phase 6) ──────────────────────────────────────────────
     /** "original" | "tinted" | "pack:<pkg>"; colours are the active theme's. */
     static volatile String iconStyle = "original";
-    static volatile int tintAccent = 0xffffffff, tintSurface = 0xff000000;
+    static volatile int tintAccent = 0xffffffff, tintSurface = 0xff000000, tintBg = 0xff000000;
     /** "ComponentInfo{pkg/cls}" → drawable name, for the active pack. */
     static volatile java.util.Map<String, String> packMap = java.util.Collections.emptyMap();
     static volatile Resources packRes;
     static volatile String packPkg;
 
-    public static void setIconStyle(String style, int accent, int surface) {
+    public static void setIconStyle(String style, int accent, int surface, int bg) {
         tintAccent = accent;
         tintSurface = surface;
+        tintBg = bg;
         if (style.startsWith("pack:")) {
             String pkg = style.substring(5);
             if (!pkg.equals(packPkg)) {
@@ -918,6 +919,36 @@ public final class LauncherBridge {
         c.restore();
     }
 
+    /** Relative luminance (sRGB, 0..1) of an ARGB colour. */
+    private static double lum(int c) {
+        double r = ((c >> 16) & 0xff) / 255.0, g = ((c >> 8) & 0xff) / 255.0, b = (c & 0xff) / 255.0;
+        r = r <= 0.03928 ? r / 12.92 : Math.pow((r + 0.055) / 1.055, 2.4);
+        g = g <= 0.03928 ? g / 12.92 : Math.pow((g + 0.055) / 1.055, 2.4);
+        b = b <= 0.03928 ? b / 12.92 : Math.pow((b + 0.055) / 1.055, 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    /** Tile behind a pack icon: of the theme surface and bg, the one with the
+     *  higher contrast to the icon's own ink (e.g. Arcticons' white lines get
+     *  the dark one), so packs read on light and dark themes alike. */
+    private static int packTile(Drawable d, int px) {
+        int n = Math.max(16, px / 4);
+        Bitmap t = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+        d.setBounds(0, 0, n, n);
+        d.draw(new Canvas(t));
+        double sum = 0;
+        int count = 0;
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+            int c = t.getPixel(x, y);
+            if ((c >>> 24) > 128) { sum += lum(c); count++; }
+        }
+        t.recycle();
+        if (count == 0) return tintSurface;
+        double ink = sum / count;
+        java.util.function.DoubleUnaryOperator ratio = l -> (Math.max(l, ink) + 0.05) / (Math.min(l, ink) + 0.05);
+        return ratio.applyAsDouble(lum(tintSurface)) >= ratio.applyAsDouble(lum(tintBg)) ? tintSurface : tintBg;
+    }
+
     private static android.graphics.Path maskFor(int shape, int px) {
         android.graphics.Path p = shapePath(shape, px);
         if (p != null) return p;
@@ -950,8 +981,18 @@ public final class LauncherBridge {
             }
             if (fromPack != null || !style.equals("original")) {
                 if (fromPack != null) {
+                    // Packs are drawn for a dark backdrop (e.g. Arcticons: white
+                    // lines); put them on the theme surface in the icon mask so
+                    // the sticker tile behind never washes them out.
+                    android.graphics.Path m = maskFor(shape, px);
+                    android.graphics.Paint fill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                    fill.setColor(packTile(fromPack, px));
+                    c.drawPath(m, fill);
+                    c.save();
+                    c.clipPath(m);
                     fromPack.setBounds(0, 0, px, px);
                     fromPack.draw(c);
+                    c.restore();
                 } else {
                     // Tinted, and the pack fallback for apps the pack does not cover.
                     drawTinted(c, px, raw, maskFor(shape, px), a.getLabel());
@@ -1255,6 +1296,9 @@ public final class LauncherBridge {
 
     public static void setAllowRotation(boolean allow) { LauncherActivity.setAllowRotation(allow); }
 
+    /** Local calendar date "YYYY-MM-DD" (the soak log's day key). */
+    public static String today() { return java.time.LocalDate.now().toString(); }
+
     // ── notification dots (NotifListener) ──
     static native void nativeNotifications(String lines);
     public static boolean notificationAccess() { return NotifListener.enabled(ctx); }
@@ -1368,6 +1412,7 @@ public final class LauncherBridge {
 
     public static synchronized void glanceWatch(boolean on) {
         if (ctx == null) return;
+        GlanceLog.log(ctx, on ? "watch-on" : "watch-off");
         if (!on) {
             if (glanceRx != null) { try { ctx.unregisterReceiver(glanceRx); } catch (Exception e) {} glanceRx = null; }
             if (calObs != null) { ctx.getContentResolver().unregisterContentObserver(calObs); calObs = null; }
@@ -1382,12 +1427,18 @@ public final class LauncherBridge {
         f.addAction(Intent.ACTION_BATTERY_CHANGED);
         f.addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
         glanceRx = new BroadcastReceiver() {
-            @Override public void onReceive(Context c, Intent i) { nativeGlanceChanged(); }
+            @Override public void onReceive(Context c, Intent i) {
+                GlanceLog.log(c, "rx:" + i.getAction());
+                nativeGlanceChanged();
+            }
         };
         ctx.registerReceiver(glanceRx, f, null, handler, Context.RECEIVER_EXPORTED);
         if (hasCalendar()) {
             calObs = new android.database.ContentObserver(handler) {
-                @Override public void onChange(boolean self) { nativeGlanceChanged(); }
+                @Override public void onChange(boolean self) {
+                    GlanceLog.log(ctx, "calendar-changed");
+                    nativeGlanceChanged();
+                }
             };
             ctx.getContentResolver().registerContentObserver(android.provider.CalendarContract.CONTENT_URI, true, calObs);
         }
