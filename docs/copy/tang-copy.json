@@ -2287,5 +2287,12 @@
   "kind": "button",
   "screen": "Feed sorting",
   "where": "alg_embed"
+ },
+ {
+  "new": "SWIPE FOR THE REST OF THE GANG",
+  "current": "",
+  "kind": "hint",
+  "screen": "Radial folder",
+  "where": "rf_pages"
  }
 ]

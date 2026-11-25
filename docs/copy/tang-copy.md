@@ -389,3 +389,9 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Smart topics (optional) / A small model on this phone groups articles by meaning, so 'more like this' works with no words in common. | Smart topics (optional) / A small on-device model groups articles by meaning, so 'more like this' works even without shared words. | heading | alg_embed |
 | Download: once, from the release page you trust / Runs: only while chargin' / Privacy: vectors stay on this phone, period | Download: once, from the release page you trust / Runs: only while charging / Privacy: vectors stay on the phone | privacy | alg_embed |
 | Grab that thang (25 MB) | Download 25 MB | button | alg_embed |
+
+## Folders · radial (motion-polish 3R)
+
+| New | Current | Kind | Where |
+|---|---|---|---|
+| SWIPE FOR THE REST OF THE GANG | — (new) | hint | rf_pages |
