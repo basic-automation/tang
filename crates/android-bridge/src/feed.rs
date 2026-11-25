@@ -17,7 +17,8 @@ pub fn job_refresh(files: &Path, ctx: &str) -> Result<usize, String> {
     e.read_only_subs = true;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let due = e.due(now, false).map_err(|e| e.to_string())?;
-    let r = e.refresh(&HttpTransport::default(), &due, now).map_err(|e| e.to_string())?;
+    let fetched = tang_feed::engine::fetch_parallel(&HttpTransport::default(), e.requests(&due), tang_feed::engine::FETCH_WORKERS);
+    let r = e.refresh(&tang_feed::engine::Replay::new(fetched), &due, now).map_err(|e| e.to_string())?;
     log::info!("feed job: {} fetched, {} new, {} errors", r.fetched, r.new_items, r.errors.len());
     tang_feed::flog::event(&["job", "end", &r.fetched.to_string(), &r.new_items.to_string(), &r.errors.len().to_string()]);
     Ok(r.new_items)

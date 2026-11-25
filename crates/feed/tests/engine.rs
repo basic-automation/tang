@@ -117,3 +117,40 @@ fn job_never_overwrites_subscriptions() {
     job.refresh(&m, &["https://a.com/f".to_string()], 0).unwrap();
     assert_eq!(Engine::open(dir.path()).unwrap().subs.feeds.len(), 2);
 }
+
+#[test]
+fn parallel_fetch_keeps_order_and_replays() {
+    struct Slow;
+    impl Transport for Slow {
+        fn get(&self, r: &Request) -> Outcome {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            Outcome::Fresh { body: RSS.replace("<guid>a</guid>", &format!("<guid>{}</guid>", r.url)).into(), etag: None, last_modified: None, retry_after: None }
+        }
+    }
+    let mut e = Engine::in_memory();
+    let subs: Vec<Subscription> = (0..24).map(|i| Subscription::new(format!("https://f{i}.com/x"), "")).collect();
+    e.subscribe_all(subs).unwrap();
+    let urls = e.due(0, true).unwrap();
+    let t0 = std::time::Instant::now();
+    let got = fetch_parallel(&Slow, e.requests(&urls), FETCH_WORKERS);
+    assert!(t0.elapsed() < std::time::Duration::from_millis(24 * 50 / 3), "parallel: {:?}", t0.elapsed());
+    assert_eq!(got.iter().map(|g| g.0.clone()).collect::<Vec<_>>(), urls);
+    let r = e.refresh(&Replay::new(got), &urls, 0).unwrap();
+    assert_eq!((r.fetched, r.new_items), (24, 24));
+}
+
+#[test]
+fn thumbnails_decode_and_shrink() {
+    use image::{ImageFormat, Rgba, RgbaImage};
+    let mut src = RgbaImage::new(1600, 900);
+    for p in src.pixels_mut() { *p = Rgba([200, 10, 30, 255]) }
+    for fmt in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP] {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        let im = if fmt == ImageFormat::Jpeg { image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(src.clone()).to_rgb8()) } else { image::DynamicImage::ImageRgba8(src.clone()) };
+        im.write_to(&mut bytes, fmt).unwrap();
+        let (w, h, bgra) = tang_feed::thumbs::decode(bytes.get_ref()).unwrap_or_else(|| panic!("{fmt:?}"));
+        assert_eq!((w, h), (640, 360), "{fmt:?}");
+        assert!(bgra[0] < 60 && bgra[2] > 150, "{fmt:?}: BGRA order, got {:?}", &bgra[..4]);
+    }
+    assert!(tang_feed::thumbs::decode(b"<html>not an image</html>").is_none());
+}

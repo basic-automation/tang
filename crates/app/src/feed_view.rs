@@ -339,17 +339,11 @@ impl LauncherView {
                 if open_page { e.due(now, true) } else { Ok(e.subs.feeds.iter().filter(|f| !f.muted).map(|f| f.url.clone()).collect()) }
             };
             let due = match due { Ok(d) => d, Err(e) => return Err(e.to_string()) };
-            // Fetch without holding the lock across the network: the UI can still read.
-            let t = HttpTransport::default();
-            let mut fetched: Vec<(String, Outcome)> = vec![];
-            for url in &due {
-                let st = eng.lock().unwrap().store.fetch_state(url).unwrap_or_default();
-                if let Ok(req) = st.request(url) {
-                    fetched.push((url.clone(), t.get(&req)));
-                }
-            }
+            // Fetch without holding the lock across the network (the UI can still read), 6 at a time.
+            let reqs = eng.lock().unwrap().requests(&due);
+            let fetched = tang_feed::engine::fetch_parallel(&HttpTransport::default(), reqs, tang_feed::engine::FETCH_WORKERS);
             let mut e = eng.lock().unwrap();
-            let replay = Replay(Mutex::new(fetched.into_iter().collect()));
+            let replay = tang_feed::engine::Replay::new(fetched);
             e.refresh(&replay, &due, now).map_err(|e| e.to_string())
         });
         cx.spawn(async move |this, cx| {
@@ -1672,12 +1666,6 @@ impl LauncherView {
     }
 }
 
-/// Replays outcomes fetched outside the engine lock through `Engine::refresh`.
-struct Replay(Mutex<HashMap<String, Outcome>>);
-impl Transport for Replay {
-    fn get(&self, r: &Request) -> Outcome { self.0.lock().unwrap().remove(&r.url).unwrap_or(Outcome::Failed("not fetched".into())) }
-}
-
 /// Hero height: 286 with its image, text-only otherwise (no empty image block).
 fn hero_h(has_image: bool) -> f32 { if has_image { HERO_H } else { HERO_H - HERO_IMG_H - 2.0 } }
 
@@ -1748,11 +1736,9 @@ fn discover_feeds(url: &str) -> Result<Vec<Candidate>, String> {
     }).collect())
 }
 
-/// Decode and shrink a thumbnail (≤ 640 px wide), BGRA for GPUI.
+/// Decoded and shrunk in `tang_feed::thumbs::decode` (desktop-tested); wrapped for GPUI here.
 fn decode_thumb(bytes: &[u8]) -> Option<Arc<RenderImage>> {
-    let im = image::load_from_memory(bytes).ok()?;
-    let im = if im.width() > 640 { im.thumbnail(640, 640 * im.height() / im.width().max(1)) } else { im };
-    let mut buf = im.to_rgba8();
-    for p in buf.pixels_mut() { p.0.swap(0, 2) }
+    let (w, h, bgra) = thumbs::decode(bytes)?;
+    let buf = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(w, h, bgra)?;
     Some(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)])))
 }

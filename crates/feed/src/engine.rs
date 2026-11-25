@@ -175,3 +175,40 @@ pub fn age_label(now: i64, t: i64) -> String {
     let s = (now - t).max(0);
     match s { 0..=59 => "now".into(), 60..=3599 => format!("{} min", s / 60), 3600..=86_399 => format!("{} h", s / 3600), _ => format!("{} d", s / 86_400) }
 }
+
+/// Fetch many requests on `workers` threads (feeds are small and mostly waiting on the network).
+/// Results come back in request order.
+pub fn fetch_parallel(t: &(dyn Transport + Sync), reqs: Vec<crate::fetch::Request>, workers: usize) -> Vec<(String, Outcome)> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let out: Vec<std::sync::Mutex<Option<Outcome>>> = reqs.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    let src = crate::flog::src();
+    std::thread::scope(|s| {
+        for _ in 0..workers.clamp(1, 16) {
+            s.spawn(|| loop {
+                crate::flog::set_src(src);
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(r) = reqs.get(i) else { break };
+                *out[i].lock().unwrap() = Some(t.get(r));
+            });
+        }
+    });
+    reqs.into_iter().zip(out).map(|(r, o)| (r.url, o.into_inner().unwrap().unwrap_or(Outcome::Failed("not fetched".into())))).collect()
+}
+
+/// Outcomes fetched earlier (outside the engine lock), replayed through [`Engine::refresh`].
+pub struct Replay(pub std::sync::Mutex<std::collections::HashMap<String, Outcome>>);
+impl Replay {
+    pub fn new(v: Vec<(String, Outcome)>) -> Self { Self(std::sync::Mutex::new(v.into_iter().collect())) }
+}
+impl Transport for Replay {
+    fn get(&self, r: &crate::fetch::Request) -> Outcome { self.0.lock().unwrap().remove(&r.url).unwrap_or(Outcome::Failed("not fetched".into())) }
+}
+
+impl Engine {
+    /// Conditional-GET requests for `urls` (HTTP-only feeds are skipped; refresh reports them).
+    pub fn requests(&self, urls: &[String]) -> Vec<crate::fetch::Request> {
+        urls.iter().filter_map(|u| self.store.fetch_state(u).ok().and_then(|s| s.request(u).ok())).collect()
+    }
+}
+
+pub const FETCH_WORKERS: usize = 6;

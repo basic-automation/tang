@@ -26,6 +26,10 @@ pub fn init(path: PathBuf, src: &'static str) {
     SRC.with(|s| s.set(src));
 }
 
+/// This thread's source label, and setting it on a worker thread (see `engine::fetch_parallel`).
+pub fn src() -> &'static str { SRC.with(|s| s.get()) }
+pub fn set_src(src: &'static str) { SRC.with(|s| s.set(src)) }
+
 pub fn event(fields: &[&str]) {
     let g = LOG.lock().unwrap();
     let Some(path) = g.as_ref() else { return };

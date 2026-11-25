@@ -55,6 +55,14 @@ fn flog_src_is_per_thread() {
     let p2 = p.clone();
     std::thread::spawn(move || { flog::init(p2, "job"); flog::event(&["job", "start"]); }).join().unwrap();
     flog::event(&["open"]);
+    // Workers of a job thread keep the job label.
+    let p3 = p.clone();
+    std::thread::spawn(move || {
+        flog::init(p3, "job");
+        let src = flog::src();
+        std::thread::scope(|s| { s.spawn(|| { flog::set_src(src); flog::event(&["net", "w.com", "feed", "200"]); }); });
+    }).join().unwrap();
     let s = std::fs::read_to_string(&p).unwrap();
+    assert!(s.contains(",job,net,w.com"), "{s}");
     assert!(s.contains(",job,job,start") && s.contains(",ui,open"), "{s}");
 }
