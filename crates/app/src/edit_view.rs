@@ -202,7 +202,7 @@ impl LauncherView {
         div()
             .id(id.clone())
             .relative()
-            .children(self.a11y.mark(id.to_string(), ax::Role::Button, spoken, ax::flag::CLICKABLE))
+            .children(self.a11y.mark_slop(id.to_string(), ax::Role::Button, spoken, ax::flag::CLICKABLE, 8.0))
             .px_3()
             .h(px(32.0))
             .rounded(px(16.0))

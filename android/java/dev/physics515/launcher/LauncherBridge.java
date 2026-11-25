@@ -1140,9 +1140,10 @@ public final class LauncherBridge {
 
     /**
      * Scale-up from the icon square `src` (screen px), so the app opens out of
-     * the sticker. Scale-up, not clip-reveal: device check on Android 16 showed
-     * clip-reveal falling back to the default open, and scale-up is the type
-     * shell transitions and OEM handlers honour most widely (spec 3.7 section I).
+     * the sticker. Clip-reveal fell back to the default open on an Android 16
+     * device check; scale-up is an untested alternative (it may be dropped for
+     * the same reason, and its first frame is a stretched thumbnail). Confirm
+     * with logcat/dumpsys what the transition received (spec 3.7 section I).
      * Null (system default) when animations are off, the rect is empty or the
      * root view is gone.
      */

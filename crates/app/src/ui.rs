@@ -6333,8 +6333,10 @@ impl LauncherView {
                 if let Some(bg) = press_bg {
                     use tang_ui::results::metrics::{PRESS_RADIUS, PRESS_X, PRESS_Y};
                     let band = gpui::Bounds::from_corners(
-                        bounds.origin + gpui::point(px(PRESS_X), px(PRESS_Y)),
-                        bounds.bottom_right() - gpui::point(px(PRESS_X), px(PRESS_Y)),
+                        // The row's hitbox carries row_slop() each side; the
+                        // band stays on the visual row.
+                        bounds.origin + gpui::point(px(PRESS_X), px(row_slop() + PRESS_Y)),
+                        bounds.bottom_right() - gpui::point(px(PRESS_X), px(row_slop() + PRESS_Y)),
                     )
                     .intersect(&window.content_mask().bounds);
                     if band.size.height > px(0.0) {
@@ -7290,7 +7292,7 @@ impl LauncherView {
                     .text_color(c(t.text_dim()))
                     // The hint wraps to at most two lines (the footer grows to
                     // hold them at large font scales), ellipsizing only past that.
-                    .child(div().flex_1().min_w_0().overflow_hidden().line_clamp(2).text_ellipsis().child(popup::FOOTER_TEXT)),
+                    .child(div().flex_1().min_w_0().overflow_hidden().line_clamp(popup::perm_footer_lines(fs)).text_ellipsis().child(popup::FOOTER_TEXT)),
             )
     }
 }
@@ -7395,6 +7397,8 @@ impl Render for LauncherView {
             self.refresh_wallpaper();
             self.icons.clear();
             self.last_icon_query = None;
+            // Re-request home/dock/folder icons (as icon_shape/style do).
+            self.rebuild(false);
             cx.notify();
         } else if launcher_theme::output_gamut() == Gamut::Srgb && gpui_mobile::display_p3_state() == Some(true) {
             // A later surface accepted Display-P3 (state is only 1 while requested).
@@ -7404,6 +7408,8 @@ impl Render for LauncherView {
             self.refresh_wallpaper();
             self.icons.clear();
             self.last_icon_query = None;
+            // Re-request home/dock/folder icons (as icon_shape/style do).
+            self.rebuild(false);
             cx.notify();
         }
         if self.fling == 0.0 {

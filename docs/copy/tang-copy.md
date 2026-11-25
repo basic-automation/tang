@@ -6,7 +6,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 ### App popup and long-press
 | New | Current | Kind | Where |
 |---|---|---|---|
-| Tap a switch → that thang. | Tap a switch → its system page. | hint | crates/app/src/popup.rs:42 |
+| Tap a switch → straight to that thang. | Tap a switch → its system page. | hint | crates/app/src/popup.rs:42 |
 | Network / Sensors / Camera / Microphone / Location / Nearby devices / Notifications / Contacts *(keep as-is: these must match Android's names)* | Network / Sensors / Camera / Microphone / Location / Nearby devices / Notifications / Contacts | permission | crates/core/src/app.rs:292-299 |
 | GrapheneOS / only while it's in use | GrapheneOS / while in use | permission | crates/core/src/app.rs:307-308 |
 | This app ain't askin' for a dang thang. | No tracked permissions requested. | empty-state | crates/app/src/ui.rs:6189 |

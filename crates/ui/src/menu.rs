@@ -58,7 +58,7 @@ pub const ACT_FOOTER: f32 = 48.0;
 pub const PERM_FOOTER: f32 = 24.0;
 /// Short enough for one line at font scale 1 on the narrowest card; it
 /// wraps to a second line from [`FOOTER_WRAP_SCALE`] up.
-pub const FOOTER_TEXT: &str = "Tap a switch \u{2192} that thang.";
+pub const FOOTER_TEXT: &str = "Tap a switch \u{2192} straight to that thang.";
 /// Font scale from which the hint gets a two-line footer.
 pub const FOOTER_WRAP_SCALE: f32 = 1.25;
 /// State switch: 36×20 track, 16 dp knob (2 dp inset).
@@ -128,8 +128,13 @@ pub fn action_slop(scale: f32) -> f32 {
 /// The Permissions hint footer: [`PERM_FOOTER`], growing with its Details
 /// line, and room for two lines once the hint wraps (large font scales).
 pub fn perm_footer_height(scale: f32) -> f32 {
-    let lines = if scale > FOOTER_WRAP_SCALE { 2.0 } else { 1.0 };
-    PERM_FOOTER.max(lines * PERM_SUB * scale * LINE + ROW_PAD)
+    PERM_FOOTER.max(perm_footer_lines(scale) as f32 * PERM_SUB * scale * LINE + ROW_PAD)
+}
+
+/// Lines the Permissions hint may use: the footer reserves exactly this many,
+/// so the hint never wraps into room the footer did not reserve.
+pub fn perm_footer_lines(scale: f32) -> usize {
+    if scale >= FOOTER_WRAP_SCALE { 2 } else { 1 }
 }
 
 /// Natural card height: pinned chrome plus the taller tab (list + footer),
@@ -1352,6 +1357,8 @@ mod tests {
         assert_eq!(perm_row_height(1.0, false), ROW_H);
         assert_eq!(action_row_height(1.0), ROW_H);
         assert_eq!(perm_footer_height(1.0), PERM_FOOTER);
+        assert_eq!(perm_footer_lines(1.0), 1);
+        assert_eq!(perm_footer_lines(FOOTER_WRAP_SCALE), 2);
         // Font scale 2: label + sub-line (2·12 + 2·10)·1.25 + 8 = 63 dp,
         // so the sub-line never draws over the next row.
         let h = perm_row_height(2.0, true);
