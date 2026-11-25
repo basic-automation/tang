@@ -928,10 +928,12 @@ impl LauncherView {
                 }))
         });
 
-        let chips = div().px(px(16.0)).pt(px(16.0)).pb(px(8.0)).flex().gap(px(8.0)).flex_none().children(Filter::ALL.iter().map(|&f| {
+        // Labels outgrow narrow screens: the row scrolls sideways, chips never squeeze.
+        let chips = div().id("rec-chips").overflow_x_scroll().px(px(16.0)).pt(px(16.0)).pb(px(8.0)).flex().gap(px(8.0)).flex_none().children(Filter::ALL.iter().map(|&f| {
             let on = f == self.rec.filter;
             div()
                 .relative()
+                .flex_none()
                 .h(px(32.0))
                 .px(px(12.0))
                 .rounded(px(16.0))
