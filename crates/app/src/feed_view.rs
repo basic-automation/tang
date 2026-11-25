@@ -146,7 +146,7 @@ pub(super) struct Feed {
     /// Exit-test log state: page-enter time, scroll gesture (start, frames), Browse window open.
     open_t0: Option<Instant>,
     refresh_after_reload: bool,
-    scroll_t0: Option<(Instant, u32)>,
+    scroll_t0: Option<(Option<Instant>, Instant, u32)>,
     browse_logged: bool,
 }
 
@@ -733,7 +733,7 @@ impl LauncherView {
             self.feed_page_enter(cx);
         }
         self.feed.kb = self.bottom_inset(window.scale_factor());
-        if let Some((_, n)) = self.feed.scroll_t0.as_mut() { *n += 1 }
+        if let Some((first, last, n)) = self.feed.scroll_t0.as_mut() { let now = Instant::now(); first.get_or_insert(now); *last = now; *n += 1 }
         let browsing = matches!(self.feed.screen, Screen::Browse | Screen::ListDetail(_) | Screen::AddGit);
         if browsing != self.feed.browse_logged {
             self.feed.browse_logged = browsing;
@@ -818,10 +818,11 @@ impl LauncherView {
             .px(px(SIDE)).pt(px(8.0)).pb(px(bottom + 16.0)).flex().flex_col().gap(px(GAP))
             .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
                 match e.touch_phase {
-                    TouchPhase::Started => v.feed.scroll_t0 = Some((Instant::now(), 0)),
-                    TouchPhase::Ended | TouchPhase::Cancelled => if let Some((t0, n)) = v.feed.scroll_t0.take() {
-                        let ms = t0.elapsed().as_millis().max(1);
-                        if n >= 5 { flog::event(&["frames", &n.to_string(), &ms.to_string(), &format!("{:.0}", n as f64 * 1000.0 / ms as f64)]); }
+                    TouchPhase::Started => v.feed.scroll_t0 = Some((None, Instant::now(), 0)),
+                    // fps over the frames actually drawn during the gesture: (frames − 1) / (last − first).
+                    TouchPhase::Ended | TouchPhase::Cancelled => if let Some((Some(first), last, n)) = v.feed.scroll_t0.take() {
+                        let ms = (last - first).as_secs_f64() * 1000.0;
+                        if n >= 5 && ms > 0.0 { flog::event(&["frames", &n.to_string(), &format!("{ms:.0}"), &format!("{:.0}", (n - 1) as f64 * 1000.0 / ms)]); }
                     },
                     _ => {}
                 }
