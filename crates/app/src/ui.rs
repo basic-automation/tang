@@ -199,8 +199,10 @@ struct Menu {
     btn_released: Option<(usize, Instant)>,
     /// Closed by tapping an item (spec Q: 120 ms close) rather than dismissed.
     close_tap: bool,
-    /// Spec Q tab switch: the tab it came from (0 actions, 1 permissions) and when.
-    tab_from: usize,
+    /// Spec Q tab switch: where the pill started (tab slots; mid-travel on a
+    /// re-tap), whether it interrupted a running switch, and when.
+    tab_from: f32,
+    tab_retap: bool,
     tab_changed_at: Option<Instant>,
     /// Spec Q drag lift: shortcut row n long-pressed (held for a drag) at.
     held: Option<(usize, Instant)>,
@@ -500,6 +502,8 @@ struct LauncherView {
     chip_hover: launcher_core::pager::ChipHover,
     /// Drag hint capsule motion (spec R): rise, width morph, exit on drop.
     hint_m: std::cell::RefCell<Option<tang_ui::HintMotion>>,
+    /// Measured hint widths keyed by (text, rem size): measured once, not per frame.
+    hint_w: std::cell::RefCell<Vec<(String, f32, f32)>>,
     /// Workspace bar chips as last painted (window px), for drag hover.
     chip_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, usize)>>>,
     /// Notification dots: (user serial, package) → summary.
@@ -747,6 +751,7 @@ impl LauncherView {
             drag_from_ws: None,
             chip_hover: Default::default(),
             hint_m: Default::default(),
+            hint_w: Default::default(),
             chip_bounds: Default::default(),
             notifs: HashMap::new(),
             editing_wordmark: false,
@@ -5611,7 +5616,20 @@ impl LauncherView {
     fn hint_el(&self, text: Option<String>, cx: &App) -> Option<AnyElement> {
         let now = std::time::Instant::now();
         let k = self.menu_k(cx);
-        let width = |s: &str| tang_ui::hint::width_for(tang_ui::measure_cx(cx.text_system(), s, Type::P));
+        let width = |s: &str| {
+            let r: f32 = tang_ui::rem_size().into();
+            let mut cache = self.hint_w.borrow_mut();
+            if let Some(&(_, _, w)) = cache.iter().find(|(t, rr, _)| t == s && *rr == r) {
+                return w;
+            }
+            let w = tang_ui::hint::width_for(tang_ui::measure_cx(cx.text_system(), s, Type::P));
+            // Only the current and previous texts matter.
+            if cache.len() >= 4 {
+                cache.remove(0);
+            }
+            cache.push((s.to_string(), r, w));
+            w
+        };
         let mut slot = self.hint_m.borrow_mut();
         let dragging = self.drag.as_ref().is_some_and(|d| d.lifted);
         match (text, slot.as_mut()) {
@@ -5719,11 +5737,12 @@ impl LauncherView {
         }
     }
 
-    /// Releases a held overscroll once no scroll event has come for a while
-    /// (touch lifted without an Ended phase). Called each frame.
+    /// Fallback release of a held overscroll for platforms that never send an
+    /// Ended phase: only after a long quiet spell, so a finger held still past
+    /// the end keeps the band (release is on TouchPhase::Ended). Called each frame.
     fn menu_overscroll_tick(&mut self) {
         if let Some(m) = self.menu.as_mut() {
-            if m.overscroll != 0.0 && m.over_last.is_some_and(|t| t.elapsed() > Duration::from_millis(120)) {
+            if m.overscroll != 0.0 && m.over_last.is_some_and(|t| t.elapsed() > Duration::from_millis(600)) {
                 m.over_release = Some((popup::overscroll_offset(m.overscroll), Instant::now()));
                 m.overscroll = 0.0;
             }
@@ -5793,7 +5812,7 @@ impl LauncherView {
         }
         items.splice(at..at, pins);
         let hide_blocked = self.hide_blocked(&id);
-        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false, tab_from: 0, tab_changed_at: None, held: None, dropped: Default::default(), overscroll: 0.0, over_last: None, over_release: None, reject_at: None, hide_blocked });
+        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false, tab_from: 0.0, tab_retap: false, tab_changed_at: None, held: None, dropped: Default::default(), overscroll: 0.0, over_last: None, over_release: None, reject_at: None, hide_blocked });
     }
 
     /// Hide would fail (config.toml unreadable, unparsable or unsafe to edit):
@@ -6576,7 +6595,7 @@ impl LauncherView {
         card = card.children(self.a11y.mark("menu-pane", launcher_core::a11y::Role::Pane, launcher_core::a11y::menu_pane(&app_label), launcher_core::a11y::flag::DISMISSABLE));
         let (r1, o1) = pop(1);
         // Spec Q tab switch: pill slide + stretch, list slide, glyph moment.
-        let tm = popup::tab_motion(m.tab_from, m.perms_tab as usize, m.tab_changed_at, Instant::now(), k);
+        let tm = popup::tab_motion_from(m.tab_from, m.tab_retap, m.perms_tab as usize, m.tab_changed_at, Instant::now(), k);
         if tm.moving {
             self.icons_moving.set(true);
         }
@@ -7079,9 +7098,15 @@ impl LauncherView {
                     launcher_core::a11y::flag::CLICKABLE | if selected { launcher_core::a11y::flag::SELECTED } else { 0 },
                 ))
                 .on_click(cx.listener(move |v, _, _w, cx| {
+                    let k = v.menu_k(cx);
                     if let Some(m) = v.menu.as_mut().filter(|m| m.perms_tab != (n == 1)) {
-                        m.tab_from = m.perms_tab as usize;
-                        m.tab_changed_at = Some(Instant::now());
+                        // Start from the pill's current position, so a re-tap
+                        // mid-switch never snaps it (or flashes the old list).
+                        let now = Instant::now();
+                        let cur = popup::tab_motion_from(m.tab_from, m.tab_retap, m.perms_tab as usize, m.tab_changed_at, now, k);
+                        m.tab_from = cur.pill.0;
+                        m.tab_retap = cur.moving;
+                        m.tab_changed_at = Some(now);
                         m.perms_tab = n == 1;
                         m.overscroll = 0.0;
                         m.over_release = None;

@@ -113,6 +113,9 @@ pub(super) struct Feed {
     eng: Option<Arc<Mutex<Engine>>>,
     /// Tag chip row motion (spec R) and its scroll.
     chips: tang_ui::ChipRowMotion,
+    /// Tag chips' last tag list and labels (rebuilt only when the tags change).
+    chip_tags: Vec<String>,
+    chip_labels: Vec<gpui::SharedString>,
     chip_scroll: ScrollHandle,
     prefs: Prefs,
     entries: Vec<Entry>,
@@ -163,7 +166,7 @@ impl Default for Feed {
     fn default() -> Self {
         Self {
             eng: None, prefs: Prefs::default(), entries: vec![], ranked: vec![], digest: None, hosted: false, screen: Screen::List,
-            refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
+            refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
             pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false,
@@ -794,10 +797,24 @@ impl LauncherView {
             div().id(id).size(px(BTN)).rounded(px(BTN)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
                 .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(g, c(t.text()), 20.0))
         };
-        let tags = self.feed.eng.as_ref().map(|e| e.lock().unwrap().tags()).unwrap_or_default();
-        let mut labels: Vec<gpui::SharedString> = vec!["All".into()];
-        labels.extend(tags.iter().map(|tg| gpui::SharedString::from(tg.clone())));
-        let widths: Vec<f32> = labels.iter().map(|l| tang_ui::measure_cx(cx.text_system(), l, tang_ui::Type::P)).collect();
+        // Tags: never wait on the engine mid-animation (a refresh may hold it);
+        // reuse the last list and rebuild labels only when the tags change.
+        if let Some(tags) = self.feed.eng.as_ref().and_then(|e| e.try_lock().ok().map(|g| g.tags())) {
+            if tags != self.feed.chip_tags {
+                self.feed.chip_labels = std::iter::once("All".into()).chain(tags.iter().map(|tg| gpui::SharedString::from(tg.clone()))).collect();
+                self.feed.chip_tags = tags;
+            }
+        } else if self.feed.eng.is_none() && !self.feed.chip_tags.is_empty() {
+            self.feed.chip_tags.clear();
+            self.feed.chip_labels = vec!["All".into()];
+        }
+        if self.feed.chip_labels.is_empty() {
+            self.feed.chip_labels = vec!["All".into()];
+        }
+        let tags = self.feed.chip_tags.clone();
+        let labels = self.feed.chip_labels.clone();
+        let ts = cx.text_system().clone();
+        let widths = self.feed.chips.widths(&labels, |l| tang_ui::measure_cx(&ts, l, tang_ui::Type::P));
         let sel = self.feed.tag.as_deref().and_then(|tg| tags.iter().position(|x| x == tg)).map_or(0, |i| i + 1);
         let mut taps: Vec<Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)>> =
             vec![Box::new(cx.listener(|v, _: &gpui::ClickEvent, _w, cx| { v.feed.tag = None; v.feed_rerank(); cx.notify(); }))];
@@ -811,7 +828,7 @@ impl LauncherView {
         }
         let k = if cx.reduce_motion() { 0.0 } else { self.anim_scale };
         let chip_scroll = self.feed.chip_scroll.clone();
-        let chips = tang_ui::chip_row(t, "feed-chip", &mut self.feed.chips, &labels, &widths, sel, &chip_scroll, SIDE, k, taps);
+        let chips = tang_ui::chip_row(t, "feed-chip", &mut self.feed.chips, &labels, &widths, sel, &[], &chip_scroll, SIDE, k, taps);
         div().id("feed-header").h(px(HEADER_H)).flex_none().flex().flex_col()
             .child(
                 div().px(px(SIDE)).flex().items_center()

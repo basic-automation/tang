@@ -10,13 +10,15 @@
 //! Timing comes from caller instants like `IconMotion`; `k` is the animator
 //! duration scale and `k` = 0 (reduce motion) gives end states only.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{canvas, div, prelude::*, px, AnyElement, App, ClickEvent, ScrollHandle, SharedString, Window};
+use gpui::{canvas, div, prelude::*, px, AnyElement, App, ClickEvent, MouseButton, MouseDownEvent, MouseUpEvent, ScrollHandle, ScrollWheelEvent, SharedString, TouchPhase, Window};
 use launcher_theme::Theme;
 
 use crate::icon::motion::{HOLD_SPRING, LIFT_SPRING, SETTLE_SPRING};
-use crate::menu::{card_shake, muted, spring_since};
+use crate::menu::{card_shake, muted, overscroll_offset, overscroll_return, spring_since};
 use crate::results_motion::{SLIDE_SPRING, STAGGER_CAP};
 use crate::{c, hard_shadow, rem_size, stagger, Type, TypeExt};
 
@@ -34,6 +36,53 @@ pub const RISE: f32 = 6.0;
 pub const REMOVE: Duration = Duration::from_millis(120);
 /// Outline of unselected chips (1 dp line, exempt from the size rule).
 pub const OUTLINE: f32 = 1.0;
+/// Minimum touch target (dp, spec J); the chip's hit area is centred on its box.
+pub const TARGET: f32 = 48.0;
+/// Overscroll with no Ended phase is released after this quiet spell.
+pub const OVER_FALLBACK: Duration = Duration::from_millis(600);
+
+/// State the row's event handlers write (they outlive the render borrow).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Live {
+    /// Held chip: (index, finger down at, finger up at).
+    pub press: Option<(usize, Instant, Option<Instant>)>,
+    /// Finger travel past either end (dp, signed; + = pulled right).
+    pub over: f32,
+    pub over_last: Option<Instant>,
+    /// Release spring: (from offset, released at).
+    pub over_release: Option<(f32, Instant)>,
+    /// The user scrolled the row: any scroll-into-view easing stops.
+    pub user_scrolled: bool,
+    /// A disabled chip was tapped at.
+    pub reject: Option<Instant>,
+}
+
+/// Press offset (dp) at `now`: +PRESS on HOLD_SPRING while held, back on
+/// HOLD_SPRING after release. Reduce motion: at once.
+pub fn press_offset(down: Instant, up: Option<Instant>, now: Instant, k: f32) -> (f32, bool) {
+    let (d, m1) = spring_since(down, now, HOLD_SPRING, k);
+    match up {
+        None => (PRESS * d, m1),
+        Some(u) => {
+            let (r, m2) = spring_since(u, now, HOLD_SPRING, k);
+            (PRESS * d * (1.0 - r), m2)
+        }
+    }
+}
+
+/// Accumulate horizontal overscroll `o` for a finger delta `dx` at scroll
+/// offset `off` (positive) of `max`: past an end it grows; back toward the
+/// end it shrinks, never crossing.
+pub fn overscroll_step(o: f32, dx: f32, off: f32, max: f32) -> f32 {
+    if o != 0.0 {
+        let n = o + dx;
+        if n.signum() != o.signum() { 0.0 } else { n }
+    } else if (off <= 0.5 && dx > 0.0) || (off >= max - 0.5 && dx < 0.0) {
+        dx
+    } else {
+        0.0
+    }
+}
 
 /// Chip height and side padding in px: 2 rem and 1 rem (follows the font scale).
 pub fn metrics() -> (f32, f32) {
@@ -61,6 +110,10 @@ pub struct ChipRowMotion {
     pub labels: Vec<SharedString>,
     /// Chip boxes drawn last frame.
     pub boxes: Vec<(f32, f32)>,
+    /// Handler-written state (press, overscroll, user scroll, reject).
+    pub live: Rc<Cell<Live>>,
+    /// Measured label widths, keyed by the labels and the rem size.
+    pub measured: (Vec<SharedString>, f32, Vec<f32>),
 }
 
 // ------------------------------------------------------------------ maths
@@ -183,6 +236,16 @@ pub struct Frame {
 }
 
 impl ChipRowMotion {
+    /// Label widths in px, measured only when the labels or the rem size
+    /// change (not every animation frame).
+    pub fn widths(&mut self, labels: &[SharedString], measure: impl Fn(&SharedString) -> f32) -> Vec<f32> {
+        let r: f32 = rem_size().into();
+        if self.measured.0.as_slice() != labels || self.measured.1 != r {
+            self.measured = (labels.to_vec(), r, labels.iter().map(measure).collect());
+        }
+        self.measured.2.clone()
+    }
+
     /// The selection fill and chip boxes at `now` for chip `widths` from `x0`.
     pub fn frame(&self, widths: &[f32], x0: f32, now: Instant, k: f32) -> Frame {
         let mut moving = false;
@@ -245,6 +308,10 @@ impl ChipRowMotion {
             if let Some(i) = (0..labels.len()).find(|&i| old.get(i) != labels.get(i)) {
                 if old[i..] == labels[i + 1..] {
                     self.added = Some((i, now));
+                    // A chip inserted before the selection re-indexes it: no slide.
+                    if i <= self.selected && self.appeared_at.is_some() {
+                        self.selected += 1;
+                    }
                 }
             }
         } else if labels.len() + 1 == old.len() {
@@ -252,6 +319,9 @@ impl ChipRowMotion {
                 if old[i + 1..] == labels[i..] {
                     if let Some(&(x, w)) = self.boxes.get(i) {
                         self.removed = Some((x, w, now));
+                    }
+                    if i < self.selected {
+                        self.selected -= 1;
                     }
                 }
             }
@@ -262,8 +332,10 @@ impl ChipRowMotion {
 // ----------------------------------------------------------------- render
 
 /// The chip row. `selected` is the app's current selection; `widths` the
-/// labels' measured widths in px (`measure_cx`, Type::P); `taps` one handler
-/// per chip. Requests animation frames only while something moves.
+/// labels' measured widths in px (`ChipRowMotion::widths`, Type::P); `taps`
+/// one handler per chip; `disabled[i]` makes chip i refuse a tap with the
+/// shake (missing entries are enabled). Requests animation frames only while
+/// something moves.
 #[allow(clippy::too_many_arguments)]
 pub fn chip_row(
     t: &Theme,
@@ -272,6 +344,7 @@ pub fn chip_row(
     labels: &[SharedString],
     widths: &[f32],
     selected: usize,
+    disabled: &[bool],
     scroll: &ScrollHandle,
     side: f32,
     k: f32,
@@ -285,6 +358,16 @@ pub fn chip_row(
         m.selected = selected;
     }
     m.sync_labels(labels, now);
+    let mut live = m.live.get();
+    if live.user_scrolled {
+        // The finger owns the scroll: stop easing it.
+        m.scroll = None;
+        live.user_scrolled = false;
+    }
+    if let Some(at) = live.reject.take() {
+        m.reject_at = Some(at);
+    }
+    m.pressed = live.press.map(|p| p.0);
     if selected != m.selected {
         m.select(selected, &chip_w, side, now, k);
         // Scroll the tapped chip fully into view (16 dp margin).
@@ -311,6 +394,38 @@ pub fn chip_row(
             m.scroll = None;
         }
     }
+    // Overscroll rubber band 8·tanh(o/8), back on SETTLE_SPRING. Reduce motion: none.
+    if live.over != 0.0 && live.over_last.is_some_and(|t| now.saturating_duration_since(t) > OVER_FALLBACK) {
+        live.over_release = Some((overscroll_offset(live.over), now));
+        live.over = 0.0;
+    }
+    let over = if k <= 0.0 {
+        0.0
+    } else if let Some((from, at)) = live.over_release {
+        let (o, mv) = overscroll_return(from, at, now, k);
+        moving |= mv;
+        if !mv {
+            live.over_release = None;
+        }
+        o
+    } else {
+        if live.over != 0.0 {
+            // Keep frames coming so the fallback release is seen.
+            moving = true;
+        }
+        overscroll_offset(live.over)
+    };
+    // Press (HOLD_SPRING down and back up).
+    let press = live.press.map(|(i, down, up)| {
+        let (dy, mv) = press_offset(down, up, now, k);
+        moving |= mv;
+        (i, dy, up.is_none(), mv)
+    });
+    if press.is_some_and(|p| !p.2 && !p.3) {
+        // Released and back at rest.
+        live.press = None;
+    }
+    m.live.set(live);
     if !moving {
         m.added = None;
         m.removed = None;
@@ -318,42 +433,90 @@ pub fn chip_row(
     }
     m.boxes = f.boxes.clone();
     let sel_pop = pop_in(m.appeared_at, m.selected, now, k);
+    let press_dy = |i: usize| press.filter(|p| p.0 == i).map_or(0.0, |p| p.1);
+    let held = |i: usize| press.is_some_and(|p| p.0 == i && p.2);
 
-    let mut inner = div().relative().flex_none().w(px(content_width(&f.boxes) + side + SHADOW)).h(px(h + SHADOW + PRESS)).left(px(f.shake));
+    // Hit targets are at least 48 dp tall: the row reserves the slop above and
+    // below the 2 rem chips (negative margins keep the caller's layout).
+    let hit_h = h.max(TARGET);
+    let vpad = (hit_h - h) / 2.0;
+    let row_h = h + SHADOW + PRESS + 2.0 * vpad;
+    let mut inner = div().relative().flex_none().w(px(content_width(&f.boxes) + side + SHADOW + TARGET / 2.0)).h(px(row_h)).left(px(f.shake + over));
     // Bodies: surface fill, 1 dp text outline; muted while held.
     for (i, &(x, w)) in f.boxes.iter().enumerate() {
         let (dy, op, _) = pop_in(m.appeared_at, i, now, k);
+        let bg = if held(i) && i != m.selected { muted(t) } else { t.surface() };
         inner = inner.child(
-            div().absolute().left(px(x)).top(px(dy)).w(px(w)).h(px(h)).rounded(px(h / 2.0)).bg(c(t.surface())).border(px(OUTLINE)).border_color(c(t.text())).opacity(op),
+            div().absolute().left(px(x)).top(px(vpad + dy + press_dy(i))).w(px(w)).h(px(h)).rounded(px(h / 2.0)).bg(c(bg)).border(px(OUTLINE)).border_color(c(t.text())).opacity(op),
         );
     }
     // Sticker shadow under the fill, then the fill (text colour, radius h/2).
     let (fx, fw) = f.fill;
-    inner = inner
-        .child(div().absolute().left(px(fx)).top(px(sel_pop.0)).w(px(fw)).h(px(h)).rounded(px(h / 2.0)).opacity(sel_pop.1).shadow(hard_shadow(t.accent(), SHADOW, SHADOW)).bg(c(t.text())));
-    // Labels (clipped to their box, at final size) and hit areas.
+    inner = inner.child(
+        div().absolute().left(px(fx)).top(px(vpad + sel_pop.0 + press_dy(m.selected))).w(px(fw)).h(px(h)).rounded(px(h / 2.0)).opacity(sel_pop.1).shadow(hard_shadow(t.accent(), SHADOW, SHADOW)).bg(c(t.text())),
+    );
+    // Labels (clipped to their box, at final size).
     for (i, (&(x, w), label)) in f.boxes.iter().zip(labels).enumerate() {
         let (dy, op, _) = pop_in(m.appeared_at, i, now, k);
         let full = chip_w.get(i).copied().unwrap_or(w);
         let col = if on_fill(x + w / 2.0, f.fill) { t.bg() } else { t.text() };
-        let selected_here = i == m.selected;
+        inner = inner.child(
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(vpad + dy + press_dy(i)))
+                .w(px(w))
+                .h(px(h))
+                .rounded(px(h / 2.0))
+                .overflow_hidden()
+                .opacity(op)
+                .child(div().absolute().left(px((w - full) / 2.0)).w(px(full)).h_full().flex().items_center().justify_center().whitespace_nowrap().ty(Type::P).text_color(c(col)).child(label.clone())),
+        );
+    }
+    // Transparent hit targets, at least 48 × 48 dp, centred on each chip.
+    for (i, &(x, w)) in f.boxes.iter().enumerate() {
+        let hw = w.max(TARGET);
+        let cell = m.live.clone();
+        let up_cell = m.live.clone();
+        let out_cell = m.live.clone();
         let mut hit = div()
             .id((id, i))
             .absolute()
-            .left(px(x))
-            .top(px(dy))
-            .w(px(w))
-            .h(px(h))
-            .rounded(px(h / 2.0))
-            .overflow_hidden()
-            .opacity(op)
-            .child(div().absolute().left(px((w - full) / 2.0)).w(px(full)).h_full().flex().items_center().justify_center().whitespace_nowrap().ty(Type::P).text_color(c(col)).child(label.clone()));
-        if !selected_here {
-            hit = hit.active(|s| s.bg(c(muted(t))).top(px(dy + PRESS)));
-        } else {
-            hit = hit.active(|s| s.top(px(dy + PRESS)));
-        }
-        if let Some(tap) = taps.get_mut(i).map(|t| std::mem::replace(t, Box::new(|_, _, _| {}))) {
+            .left(px(x + w / 2.0 - hw / 2.0))
+            .top(px(0.0))
+            .w(px(hw))
+            .h(px(hit_h))
+            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, _| {
+                let mut l = cell.get();
+                l.press = Some((i, Instant::now(), None));
+                cell.set(l);
+                window.refresh();
+            })
+            .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, window, _| {
+                let mut l = up_cell.get();
+                if let Some(p) = l.press.as_mut().filter(|p| p.2.is_none()) {
+                    p.2 = Some(Instant::now());
+                }
+                up_cell.set(l);
+                window.refresh();
+            })
+            .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, window, _| {
+                let mut l = out_cell.get();
+                if let Some(p) = l.press.as_mut().filter(|p| p.0 == i && p.2.is_none()) {
+                    p.2 = Some(Instant::now());
+                }
+                out_cell.set(l);
+                window.refresh();
+            });
+        if disabled.get(i).copied().unwrap_or(false) {
+            let cell = m.live.clone();
+            hit = hit.on_click(move |_, window, _| {
+                let mut l = cell.get();
+                l.reject = Some(Instant::now());
+                cell.set(l);
+                window.refresh();
+            });
+        } else if let Some(tap) = taps.get_mut(i).map(|t| std::mem::replace(t, Box::new(|_, _, _| {}))) {
             hit = hit.on_click(tap);
         }
         inner = inner.child(hit);
@@ -361,7 +524,42 @@ pub fn chip_row(
     if moving {
         inner = inner.child(canvas(|_, window, _| window.request_animation_frame(), |_, _, _, _| {}).absolute().size_0());
     }
-    div().id(id).w_full().h(px(h + SHADOW + PRESS)).overflow_x_scroll().track_scroll(scroll).child(inner).into_any_element()
+    let wheel = m.live.clone();
+    let wheel_scroll = scroll.clone();
+    div()
+        .id(id)
+        .w_full()
+        .h(px(row_h))
+        .mt(px(-vpad))
+        .mb(px(-vpad))
+        .overflow_x_scroll()
+        .track_scroll(scroll)
+        .on_scroll_wheel(move |e: &ScrollWheelEvent, window, _| {
+            let mut l = wheel.get();
+            l.user_scrolled = true;
+            if e.touch_phase == TouchPhase::Ended {
+                if l.over != 0.0 {
+                    l.over_release = Some((overscroll_offset(l.over), Instant::now()));
+                    l.over = 0.0;
+                }
+            } else {
+                let d = e.delta.pixel_delta(px(16.0));
+                // Horizontal row: a vertical wheel scrolls it too.
+                let dx = f32::from(if d.x != px(0.0) { d.x } else { d.y });
+                let off = -f32::from(wheel_scroll.offset().x);
+                let max = f32::from(wheel_scroll.max_offset().x);
+                let n = overscroll_step(l.over, dx, off, max);
+                if n != 0.0 {
+                    l.over_release = None;
+                    l.over_last = Some(Instant::now());
+                }
+                l.over = n;
+            }
+            wheel.set(l);
+            window.refresh();
+        })
+        .child(inner)
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -467,5 +665,38 @@ mod tests {
         m.boxes = vec![(0.0, 10.0), (18.0, 10.0), (36.0, 10.0), (54.0, 10.0)];
         m.sync_labels(&s(&["All", "b", "c"]), now);
         assert_eq!(m.removed.map(|r| r.0), Some(18.0));
+    }
+
+    #[test]
+    fn reindex_does_not_slide() {
+        let now = Instant::now();
+        let s = |v: &[&str]| v.iter().map(|x| SharedString::from(x.to_string())).collect::<Vec<_>>();
+        let mut m = ChipRowMotion { appeared_at: Some(now), selected: 2, ..Default::default() };
+        m.sync_labels(&s(&["All", "a", "b"]), now);
+        m.boxes = vec![(0.0, 10.0), (18.0, 10.0), (36.0, 10.0)];
+        // "a" removed: "b" is now index 1 and stays selected without a slide.
+        m.sync_labels(&s(&["All", "b"]), now);
+        assert_eq!(m.selected, 1);
+        // "x" inserted before it: index 2 again.
+        m.sync_labels(&s(&["All", "x", "b"]), now);
+        assert_eq!(m.selected, 2);
+    }
+
+    #[test]
+    fn press_holds_then_returns() {
+        let at = Instant::now();
+        assert_eq!(press_offset(at, None, at + Duration::from_secs(2), 1.0), (PRESS, false));
+        let (dy, mv) = press_offset(at, Some(at + Duration::from_secs(2)), at + Duration::from_secs(5), 1.0);
+        assert!(!mv && dy.abs() < 1e-6);
+        assert_eq!(press_offset(at, None, at, 0.0), (PRESS, false));
+    }
+
+    #[test]
+    fn overscroll_only_past_the_ends() {
+        assert_eq!(overscroll_step(0.0, 5.0, 0.0, 100.0), 5.0);
+        assert_eq!(overscroll_step(0.0, 5.0, 50.0, 100.0), 0.0);
+        assert_eq!(overscroll_step(0.0, -5.0, 100.0, 100.0), -5.0);
+        assert_eq!(overscroll_step(5.0, -8.0, 0.0, 100.0), 0.0);
+        assert!(overscroll_offset(1000.0) <= 8.0);
     }
 }

@@ -290,18 +290,31 @@ pub struct TabMotion {
 /// duration (linear progress), glyph moment 240 ms. Reduce motion (`k` 0)
 /// or no switch yet: the end state.
 pub fn tab_motion(from: usize, to: usize, changed_at: Option<Instant>, now: Instant, k: f32) -> TabMotion {
+    tab_motion_from(from as f32, false, to, changed_at, now, k)
+}
+
+/// [`tab_motion`] starting from the pill's current position `from` (tab
+/// slots, possibly mid-travel). `retap`: the switch interrupted one still
+/// running, so there is no outgoing list layer (it would reappear at full
+/// opacity); the incoming list fades in from where the slide is.
+pub fn tab_motion_from(from: f32, retap: bool, to: usize, changed_at: Option<Instant>, now: Instant, k: f32) -> TabMotion {
     let rest = TabMotion { pill: (to as f32, 1.0), out: None, inc: (0.0, 1.0), glyph: (0.0, 1.0), moving: false };
     let Some(at) = changed_at else { return rest };
-    if k <= 0.0 || from == to {
+    let b = to as f32;
+    if k <= 0.0 || (from - b).abs() < 1e-4 {
         return rest;
     }
     let (e, m1) = spring_since(at, now, LIFT_SPRING, k);
     let el = now.saturating_duration_since(at).as_secs_f32() / k;
     let hold = sampled_easing(spring(crate::icon::motion::HOLD_SPRING), 0.001).0.as_secs_f32();
     let q = (el / hold).clamp(0.0, 1.0);
-    let (out, inc) = tab_slide(from, to, q);
+    let src = if from < b { to.saturating_sub(1) } else { to + 1 };
+    let (out, inc) = tab_slide(src, to, q);
     let (bump, gp) = glyph_bump(Duration::from_secs_f32(el));
-    TabMotion { pill: tab_pill(from, to, e), out: (q < 1.0).then_some(out), inc, glyph: (bump, gp), moving: m1 || q < 1.0 || gp < 1.0 }
+    let pos = from + (b - from) * e;
+    let w = if e <= 0.0 || e >= 1.0 { 1.0 } else { 1.0 + 0.4 * (b - from).abs().min(1.0) * (std::f32::consts::PI * e).sin() };
+    let out = if retap { None } else { (q < 1.0).then_some(out) };
+    TabMotion { pill: (pos, w), out, inc, glyph: (bump, gp), moving: m1 || q < 1.0 || gp < 1.0 }
 }
 
 // ------------------------------------------------------------ drag lift (Q)
@@ -1086,6 +1099,12 @@ mod tests {
         assert!(!m.moving && m.out.is_none());
         assert_eq!(m.pill, (1.0, 1.0));
         // Reduce motion: end state at once.
+        // Re-tap mid-switch: the pill starts where it is, no outgoing layer.
+        let r = tab_motion_from(0.5, true, 0, Some(now), now, 1.0);
+        assert_eq!(r.pill.0, 0.5);
+        assert!(r.out.is_none());
+        let r = tab_motion_from(0.5, true, 0, Some(now - Duration::from_secs(2)), now, 1.0);
+        assert_eq!(r.pill, (0.0, 1.0));
         let m = tab_motion(0, 1, Some(now), now, 0.0);
         assert!(!m.moving);
         assert_eq!((m.pill, m.out, m.inc, m.glyph), ((1.0, 1.0), None, (0.0, 1.0), (0.0, 1.0)));

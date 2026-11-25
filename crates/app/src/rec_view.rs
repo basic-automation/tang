@@ -920,7 +920,8 @@ impl LauncherView {
 
         let chips = {
             let labels: Vec<gpui::SharedString> = Filter::ALL.iter().map(|f| f.label().into()).collect();
-            let widths: Vec<f32> = labels.iter().map(|l| tang_ui::measure_cx(cx.text_system(), l, Type::P)).collect();
+            let ts = cx.text_system().clone();
+            let widths = self.rec.chips.widths(&labels, |l| tang_ui::measure_cx(&ts, l, Type::P));
             let sel = Filter::ALL.iter().position(|&f| f == self.rec.filter).unwrap_or(0);
             let taps = Filter::ALL
                 .iter()
@@ -934,7 +935,7 @@ impl LauncherView {
                 .collect();
             let k = if cx.reduce_motion() { 0.0 } else { self.anim_scale };
             let scroll = self.rec.chip_scroll.clone();
-            div().pt(px(16.0)).pb(px(8.0)).flex_none().child(tang_ui::chip_row(t, "rec-chip", &mut self.rec.chips, &labels, &widths, sel, &scroll, 16.0, k, taps))
+            div().pt(px(16.0)).pb(px(8.0)).flex_none().child(tang_ui::chip_row(t, "rec-chip", &mut self.rec.chips, &labels, &widths, sel, &[], &scroll, 16.0, k, taps))
         };
 
         let mut list = div()

@@ -1032,6 +1032,11 @@ Owner: Phase 5, on top of `tang_ui::menu` once item A lands with the Phase 3.7 m
 - **Shield nod:** pivot (12, 22), the shield's bottom point on the 24 grid. Rotate the points about the pivot before building the path (PathBuilder rotates about the origin).
 - **Drag lift:** a static 4 dp `Theme::text()` hard shadow in the pressed-band shape (inset 4/2, radius 12, as item M). The row body lifts −4 dp up-left on LIFT_SPRING, so the shadow reads as 8 dp, the same as an icon lift.
 
+**Decisions (implementation, 2026-11-25):**
+- **Drag leaves the menu.** Shortcut order is the app's (Android has no per-launcher reorder), so a held shortcut is not reordered inside the menu: the long-press starts the launcher's `Item::Shortcut` drag (the icon under the finger, to drop on home or dock). In the menu only the lift and the drop settle apply; there is no in-menu slot, so neighbours don't slide and the row itself stays in place. "Drag still moves with the finger under reduce motion" is met by the drag overlay, which follows the finger at any animator scale.
+- **Tab re-tap:** a switch that interrupts a running one starts the pill from its current drawn position, and skips the outgoing list layer (no flash of the old list at full opacity).
+- **Overscroll release:** on `TouchPhase::Ended`; a 600 ms quiet spell is only a fallback for platforms that never send Ended, so a finger held still past the end keeps the band.
+
 ## R. Chip motion (filter slide, hint morph)
 
 Owner: Phase 5 (with O/P/Q, on `tang_ui`). Filter chips ship with Phase 7 (Feed); hints exist today (drag hints, `ui.rs` drag/drop). Design: Components → Chip (Kind Filter / Hint; only the selected filter chip has a shadow) and Search & popup → "Chip motion" (filter slide on Chevron + Topo, hint morph).
@@ -1047,6 +1052,7 @@ Owner: Phase 5 (with O/P/Q, on `tang_ui`). Filter chips ship with Phase 7 (Feed)
 - **Row pop-in:** each chip rises 6 dp and fades in on HOLD_SPRING at `stagger(appeared_at, i.min(STAGGER_CAP))`.
 - **Add / remove (tags):** an added chip scales its box 0 → 1 (width clipped, label at final size, as Q's no-subtree-scaling rule) on SETTLE_SPRING (500/18/1, the overshoot reads as a pop); neighbours slide on SLIDE_SPRING. A removed chip's box shrinks 1 → 0 over 120 ms (accelerate) while neighbours close the gap.
 - **Disabled tap:** `head_shake` at half travel.
+- **Decisions (implementation, 2026-11-25):** each chip's hit target is a transparent box at least 48 × 48 dp centred on the 2 rem chip (the row reserves the vertical slop with negative margins, so the layout is unchanged). Press is driven from `pressed` on HOLD_SPRING (down and back up), not an instant `:active`. Overscroll accumulates like the menu's (release on Ended, 600 ms fallback). A user scroll on the row cancels a running scroll-into-view. A chip inserted or removed before the selection re-indexes it without a slide. `chip_row` takes a `disabled` slice; a disabled chip's tap shakes the row (`card_shake`, the menu's reject) instead of calling its handler.
 - **State:** `ChipRowMotion { selected: usize, selected_at: Option<Instant>, from: Option<(f32 /*x*/, f32 /*w*/)>, pressed: Option<usize>, appeared_at: Option<Instant>, added: Option<(usize, Instant)>, removed: Option<(f32, f32, Instant)>, reject_at: Option<Instant> }`, timed from caller instants like `IconMotion`.
 
 ### Hints — `tang_ui::hint`
