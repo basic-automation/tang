@@ -9,8 +9,9 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, linear_color_stop, ElementId, InteractiveElement, SharedString, Stateful, StatefulInteractiveElement, linear_gradient, point, px, sampled_easing, AnyElement, Div, 
-    Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, SpringConfig, Styled,
+    canvas, div, linear_color_stop, linear_gradient, point, px, sampled_easing, AnyElement, Div,
+    ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Point,
+    Rgba, SharedString, SpringConfig, Stateful, StatefulInteractiveElement, Styled,
 };
 use launcher_theme::{Rgb, Theme};
 

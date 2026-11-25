@@ -1229,6 +1229,11 @@ impl LauncherView {
                     self.wallpaper_key = None;
                 }
                 self.config = c;
+                // Search may have gone inert: close the keyboard, drop focus.
+                if !self.pill_state().accepts_input() {
+                    self.hide_keyboard();
+                    self.pill.focused = false;
+                }
                 // Bundles: colours of the bundle in effect (or the wallpaper's).
                 self.apply_bundle();
                 self.rebuild(true);
@@ -3766,16 +3771,19 @@ impl LauncherView {
         let cur = w.pages.iter().position(|p| p.id == shown).or(self.layout.grid_index(ws));
         let home = w.home_page as usize;
         let av = self.availability();
+        // No node when the page on screen is not among the dots (hidden kind):
+        // a guessed "Page 1 of N" would be wrong. The 12 dp row reaches 48 dp.
         let ax = self.a11y.on().then(|| {
             let shown: Vec<_> = w.pages.iter().enumerate().filter(|(_, p)| av.shows(&launcher_core::pager::PageKind::parse(&p.kind))).collect();
-            let n = cur.and_then(|c| shown.iter().position(|(i, _)| *i == c)).map_or(1, |x| x + 1);
-            let kind = cur.and_then(|c| w.pages.get(c)).and_then(|p| match p.kind.as_str() {
+            let c = cur?;
+            let n = shown.iter().position(|(i, _)| *i == c)? + 1;
+            let kind = match w.pages[c].kind.as_str() {
                 lay::PAGE_FEED => Some("Feed"),
                 lay::PAGE_RECORDINGS => Some("Recordings"),
                 _ => None,
-            });
-            launcher_core::a11y::page(n, shown.len(), kind)
-        }).and_then(|text| self.a11y.mark("page-dots", launcher_core::a11y::Role::View, text, launcher_core::a11y::flag::SCROLLABLE));
+            };
+            Some(launcher_core::a11y::page(n, shown.len(), kind))
+        }).flatten().and_then(|text| self.a11y.mark_slop("page-dots", launcher_core::a11y::Role::View, text, 0, 18.0));
         let dots: Vec<AnyElement> = w
             .pages
             .iter()
@@ -5735,7 +5743,8 @@ impl LauncherView {
     /// shows it).
     fn pill_state(&self) -> tang_ui::PillState {
         let empty = self.raw.is_empty();
-        let disabled = self.config.search.max_results == 0;
+        // max_results caps home hits only; the drawer filter ignores it.
+        let disabled = self.config.search.max_results == 0 && !self.drawer_open();
         tang_ui::PillState::resolve(false, disabled, self.list_error && empty, self.listing && empty)
     }
 
