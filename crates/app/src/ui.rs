@@ -217,6 +217,9 @@ struct Menu {
     reject_at: Option<Instant>,
     /// Hide can't edit config.toml (unreadable or unsafe): its button is disabled.
     hide_blocked: bool,
+    /// Spec Q: the card's painted bounds; a held shortcut only lifts into
+    /// pin-to-home once the finger leaves them.
+    card: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
 }
 
 impl Menu {
@@ -3679,6 +3682,16 @@ impl LauncherView {
         let Some(d) = &mut self.drag else { return false };
         d.pos = p;
         if !d.lifted {
+            // Spec Q: a shortcut held in the menu lifts in place; only leaving
+            // the card starts pin-to-home. Released inside, it settles back.
+            if matches!(d.item, Item::Shortcut(_)) {
+                if let Some(m) = self.menu.as_ref().filter(|m| m.closing.is_none()) {
+                    let card = m.card.get().map(|b| (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)));
+                    if tang_ui::menu::shortcut_drag_in_card(card, (p.x.into(), p.y.into())) {
+                        return false;
+                    }
+                }
+            }
             let (dx, dy): (f32, f32) = ((p.x - d.start.x).into(), (p.y - d.start.y).into());
             if dx * dx + dy * dy < TOUCH_SLOP * TOUCH_SLOP {
                 return false;
@@ -5812,7 +5825,7 @@ impl LauncherView {
         }
         items.splice(at..at, pins);
         let hide_blocked = self.hide_blocked(&id);
-        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false, tab_from: 0.0, tab_retap: false, tab_changed_at: None, held: None, dropped: Default::default(), overscroll: 0.0, over_last: None, over_release: None, reject_at: None, hide_blocked });
+        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false, tab_from: 0.0, tab_retap: false, tab_changed_at: None, held: None, dropped: Default::default(), overscroll: 0.0, over_last: None, over_release: None, reject_at: None, hide_blocked, card: Default::default() });
     }
 
     /// Hide would fail (config.toml unreadable, unparsable or unsafe to edit):
@@ -6931,6 +6944,9 @@ impl LauncherView {
         }
         let inc = tab_content(m.perms_tab);
         card = card.child(content.child(div().relative().flex_1().min_h_0().left(px(tm.inc.0)).flex().flex_col().opacity(tm.inc.1).child(inc)));
+        // Spec Q: record where the card sits so a held shortcut knows when it leaves.
+        let card_cell = m.card.clone();
+        card = card.child(div().absolute().inset_0().child(canvas(|_, _, _| {}, move |bounds, _, _, _| card_cell.set(Some(bounds))).size_full()));
 
         // Notch pointing at the pressed row's icon (row px_3 + half icon),
         // kept clear of the card's rounded corner.

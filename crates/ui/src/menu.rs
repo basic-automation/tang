@@ -993,6 +993,14 @@ pub fn toggle_ex(t: &Theme, id: impl Into<gpui::ElementId>, m: ToggleMotion, red
     (el.into_any_element(), moving)
 }
 
+/// Spec Q: a held shortcut row stays in the menu (lift in place, drop
+/// settles back, nothing pinned) while the finger is over the card
+/// `(x, y, w, h)`; only leaving it starts the pin-to-home drag. With no
+/// measured card the caller keeps its plain touch-slop behaviour.
+pub fn shortcut_drag_in_card(card: Option<(f32, f32, f32, f32)>, p: (f32, f32)) -> bool {
+    card.is_some_and(|(x, y, w, h)| p.0 >= x && p.0 <= x + w && p.1 >= y && p.1 <= y + h)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1264,4 +1272,15 @@ mod tests {
         assert!((open_style(1.0).scrim - SCRIM).abs() < 1e-6);
     }
 
+
+    #[test]
+    fn shortcut_drag_stays_while_in_card() {
+        let card = Some((10.0, 100.0, 200.0, 300.0));
+        assert!(shortcut_drag_in_card(card, (50.0, 150.0)));
+        assert!(shortcut_drag_in_card(card, (210.0, 400.0)));
+        assert!(!shortcut_drag_in_card(card, (5.0, 150.0)));
+        assert!(!shortcut_drag_in_card(card, (50.0, 401.0)));
+        // Unmeasured card: fall back to the slop rule.
+        assert!(!shortcut_drag_in_card(None, (50.0, 150.0)));
+    }
 }
