@@ -79,7 +79,7 @@ fn tag_w(window: &mut Window, text: &str) -> f32 {
 
 /// Reduce motion follows the animator duration scale on the device: scale 0
 /// ("Remove animations" / developer option) means every component renders
-/// end states only (`cx.reduce_motion()`), e.g. the pill caret's noodle (3.7 D).
+/// end states only (`tang_ui::pill::reduce_motion()`), e.g. the pill caret's noodle (3.7 D).
 /// The desktop preview drives `set_reduce_motion` itself, so it is left alone there.
 /// Pure motion scale: `anim_scale`, or 0 under reduce motion.
 /// Motion time scale (tang-motion `MotionEnv::time_scale`): the animator
@@ -102,8 +102,11 @@ fn frame_stamp() -> tang_motion::FrameStamp {
 
 fn sync_reduce_motion(anim_scale: f32, cx: &mut App) {
     if cfg!(target_os = "android") {
+        // Source of truth is the pill atomic (motion-entrances §2.4). gpui's
+        // own flag stays off: gpui cuts `with_animation`/`with_spring` to their
+        // end state under it, and reduce motion must shorten, never cut.
         let on = tang_ui::pill::reduce_motion_for(anim_scale);
-        cx.set_reduce_motion(on);
+        cx.set_reduce_motion(false);
         tang_ui::pill::set_reduce_motion(on);
     }
 }
@@ -1677,7 +1680,7 @@ impl LauncherView {
             appear_at: matches!(from, lay::Source::External).then_some(self.drawer_opened_at).flatten().map(|at| tang_ui::stagger(at, key.1 % 32)),
         };
         let (img_el, moving) =
-            tang_ui::animated_icon_ex(t, SharedString::from(format!("{}-{}-{}", key.0, key.1, id.0)), motion, icon, face, cx.reduce_motion());
+            tang_ui::animated_icon_ex(t, SharedString::from(format!("{}-{}-{}", key.0, key.1, id.0)), motion, icon, face, tang_ui::pill::reduce_motion());
         if moving {
             self.icons_moving.set(true);
         }
@@ -1948,10 +1951,7 @@ impl LauncherView {
                 // Welcome wiggle / folder catch: the face dips into place on SETTLE.
                 let dip = self.folder_settle.get(fid).map_or(0.0, |&at| {
                     let (dur, ease) = tang_ui::motion_ext::sampled_easing({ let (a, b, m) = tang_ui::icon::motion::SETTLE_SPRING; gpui::SpringConfig::new(a, b, m) }, 0.001);
-                    let k = self.welcome_k.get();
-                    if k <= 0.0 {
-                        return 0.0;
-                    }
+                    let k = tang_ui::menu::shorten(self.welcome_k.get());
                     let x = Instant::now().saturating_duration_since(at).as_secs_f32() / k / dur.as_secs_f32();
                     if Instant::now() < at || x < 1.0 {
                         self.icons_moving.set(true);
@@ -2052,7 +2052,7 @@ impl LauncherView {
             self.buzz(actions::Haptic::ClockTick);
         }
         let m = self.folder_motion.as_ref().unwrap();
-        if m.closing && (m.p.settled() || k <= 0.0) {
+        if m.closing && m.p.settled() {
             self.folder_motion = None;
             return false;
         }
@@ -2688,7 +2688,7 @@ impl LauncherView {
 
     /// Welcome row `i` (wordmark 0, grid rows 1…, dock last): (dy, alpha, face scale).
     fn welcome_row(&self, i: usize, k: f32) -> (f32, f32, f32) {
-        if !self.welcome.posed || k <= 0.0 {
+        if !self.welcome.posed {
             return (0.0, 1.0, 1.0);
         }
         let Some(at) = self.welcome.at else {
@@ -6253,14 +6253,14 @@ impl LauncherView {
 
     /// Motion scale for every spring and one-shot (motion-polish item 0):
     /// Android's animator duration scale, 0 under reduce motion.
-    fn motion_k(&self, cx: &App) -> f32 {
-        motion_k(self.anim_scale, cx.reduce_motion())
+    fn motion_k(&self, _cx: &App) -> f32 {
+        motion_k(self.anim_scale, tang_ui::pill::reduce_motion())
     }
 
     /// The user asked for less motion: optional flourishes (the welcome-back
     /// rise) are skipped; everything else plays shortened via [`motion_k`].
-    fn motion_reduced(&self, cx: &App) -> bool {
-        tang_motion::MotionEnv::new(cx.reduce_motion(), self.anim_scale).reduced()
+    fn motion_reduced(&self, _cx: &App) -> bool {
+        tang_motion::MotionEnv::new(tang_ui::pill::reduce_motion(), self.anim_scale).reduced()
     }
 
     fn menu_open(&self) -> bool {
@@ -6778,7 +6778,7 @@ impl LauncherView {
             settle_at: self.results_motion.row(&app.id.0, Instant::now()).settle_at,
             ..Default::default()
         };
-        let (icon, moving) = tang_ui::animated_icon_ex(t, SharedString::from(format!("result-{}", app.id.0)), motion, ri, face, cx.reduce_motion());
+        let (icon, moving) = tang_ui::animated_icon_ex(t, SharedString::from(format!("result-{}", app.id.0)), motion, ri, face, tang_ui::pill::reduce_motion());
         if moving {
             self.icons_moving.set(true);
         }
@@ -7102,7 +7102,7 @@ impl LauncherView {
 
         // Spec Q pop-in: header 0, tab bar 1, rows 2… (footer after the rows).
         let pop = |idx: usize| {
-            let (rise, op, moving) = tang_ui::menu::pop_in_style(tang_ui::menu::pop_in_at(m.opened, idx), k <= 0.0);
+            let (rise, op, moving) = tang_ui::menu::pop_in_style(tang_ui::menu::pop_in_at(m.opened, idx), tang_ui::pill::reduce_motion() || !(self.anim_scale > 0.0));
             if moving {
                 self.icons_moving.set(true);
             }
@@ -7559,9 +7559,7 @@ impl LauncherView {
         // Spec Q overscroll: past either end the content offsets 8·tanh(o/8) dp,
         // springing back on SETTLE_SPRING on release. Reduce motion: none.
         let k = self.menu_k(cx);
-        let off = if k <= 0.0 {
-            0.0
-        } else if let Some((from, at)) = m.over_release {
+        let off = if let Some((from, at)) = m.over_release {
             let (o, moving) = popup::overscroll_return(from, at, Instant::now(), k);
             if moving {
                 self.icons_moving.set(true);
@@ -7923,7 +7921,7 @@ impl Render for LauncherView {
                 self.clock.report(1);
             }
         }
-        let moving = self.motion_frame(cx.reduce_motion());
+        let moving = self.motion_frame(tang_ui::pill::reduce_motion());
         self.clock.report(moving);
         // One frame request for everything the clock drives; none when idle.
         // (Debug builds log `tag=motion … dropped= p95= p99=` per burst.)
@@ -8539,7 +8537,7 @@ impl Render for LauncherView {
                     .top(px(pill_body_y - tang_ui::pill::RESERVED_ABOVE))
                     .child(tang_ui::animated_search_pill(
                         &t,
-                        tang_ui::PillMotion { state: pill_state, reduce_motion: cx.reduce_motion(), ..self.pill },
+                        tang_ui::PillMotion { state: pill_state, reduce_motion: tang_ui::pill::reduce_motion(), ..self.pill },
                         self.query.is_empty(),
                         SEARCH_H,
                         label,

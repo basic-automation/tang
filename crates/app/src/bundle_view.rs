@@ -197,10 +197,9 @@ impl LauncherView {
     /// Slide progress: (direction, eased 0→1), or None when not sliding.
     pub(super) fn slide_progress(&self) -> Option<(i32, f32)> {
         let (dir, at) = self.ws_slide?;
-        if self.anim_scale <= 0.0 {
-            return None;
-        }
-        let k = (at.elapsed().as_secs_f32() / (0.25 * self.anim_scale)).min(1.0);
+        // Reduce motion / scale 0 shortens to 120 ms (RM_IN_MS), never cuts.
+        let s = if self.anim_scale > 0.0 { self.anim_scale } else { tang_motion::tokens::RM_IN_MS as f32 / 250.0 };
+        let k = (at.elapsed().as_secs_f32() / (0.25 * s)).min(1.0);
         (k < 1.0).then(|| (dir, 1.0 - (1.0 - k).powi(3)))
     }
 

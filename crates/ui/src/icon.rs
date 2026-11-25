@@ -274,9 +274,7 @@ pub const WELCOME_FACE: f32 = 0.94;
 /// Offset and face land on SETTLE (a ~4 dp happy overshoot), alpha on FADE.
 /// `k` is the motion scale: elapsed time is divided by it; 0 = at rest.
 pub fn welcome_curve(now: Instant, start: Instant, k: f32) -> (f32, f32, f32, bool) {
-    if k <= 0.0 {
-        return (0.0, 1.0, 1.0, false);
-    }
+    let k = crate::menu::shorten(k);
     let t = now.saturating_duration_since(start).as_secs_f32() / k;
     let (sd, settle) = sampled_easing(spring(SETTLE_SPRING), 0.001);
     let (fd, fade) = sampled_easing(spring(FADE_SPRING), 0.001);
@@ -315,7 +313,9 @@ mod welcome_tests {
         assert!(low >= -4.5, "overshoot {low}");
         assert!(low < 0.0, "SETTLE should land with a little overshoot");
         assert_eq!(end, (0.0, 1.0, 1.0, false));
-        assert_eq!(welcome_curve(s + Duration::from_millis(50), s, 0.0), (0.0, 1.0, 1.0, false));
+        // Reduce motion shortens (0.25x floor), never cuts.
+        assert!(welcome_curve(s + Duration::from_millis(50), s, 0.0).3);
+        assert_eq!(welcome_curve(s + Duration::from_secs(2), s, 0.0), (0.0, 1.0, 1.0, false));
         for ms in [30u64, 90, 200] {
             let a = welcome_curve(s + Duration::from_millis(2 * ms), s, 2.0);
             let b = welcome_curve(s + Duration::from_millis(ms), s, 1.0);

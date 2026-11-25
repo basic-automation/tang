@@ -166,6 +166,22 @@ pub fn thumb(view_h: f32, content_h: f32, scroll: f32) -> Option<(f32, f32)> {
 
 // ---------------------------------------------------------------- motion
 
+/// Motion time scale with the reduce-motion floor: reduce shortens, never
+/// cuts (motion-entrances §1.4). A legacy 0 plays at the fastest scale.
+pub fn shorten(k: f32) -> f32 {
+    if k > 0.0 { k } else { tang_motion::env::MIN_TIME_SCALE }
+}
+
+/// Reduce-motion entrance: α only on the FADE curve over 120 ms
+/// (`RM_IN_MS`) from `at`: (opacity, moving).
+pub fn rm_fade_in(at: Instant, now: Instant) -> (f32, bool) {
+    if now < at {
+        return (0.0, true);
+    }
+    let x = now.saturating_duration_since(at).as_secs_f32() / (tang_motion::tokens::RM_IN_MS as f32 / 1000.0);
+    if x >= 1.0 { (1.0, false) } else { (tang_motion::sampled::cached(tang_motion::tokens::FADE).ease(x), true) }
+}
+
 /// Open spring (the icon's LIFT spring) progress `elapsed` seconds in.
 fn open_at(elapsed: f32) -> f32 {
     let (dur, ease) = sampled_easing(spring(LIFT_SPRING), 0.001);
@@ -189,9 +205,7 @@ pub fn open_progress(opened: Instant, closing: Option<Instant>, k: f32) -> (f32,
 
 /// [`open_progress`] with the close's duration ([`CLOSE`] or [`CLOSE_TAP`]).
 pub fn open_progress_dur(opened: Instant, closing: Option<Instant>, k: f32, close: Duration) -> (f32, bool) {
-    if k <= 0.0 {
-        return (if closing.is_some() { 0.0 } else { 1.0 }, false);
-    }
+    let k = shorten(k);
     let now = Instant::now();
     let secs = |a: Instant, b: Instant| b.saturating_duration_since(a).as_secs_f32() / k;
     let settle = sampled_easing(spring(LIFT_SPRING), 0.001).0.as_secs_f32();
@@ -228,14 +242,10 @@ pub fn open_style(p: f32) -> OpenStyle {
 
 /// Progress 0..1 (spring, may overshoot) of a one-shot started at `at` on
 /// `cfg`, with the motion time scale `k` (from `MotionEnv::time_scale`, never 0;
-/// legacy k ≤ 0 still means "at the end") and
+/// a legacy 0 plays at the fastest scale) and
 /// whether it is still moving.
 pub fn spring_since(at: Instant, now: Instant, cfg: (f32, f32, f32), k: f32) -> (f32, bool) {
-    // Legacy contract kept for callers not yet on MotionEnv (rollout removes it):
-    // the app now passes `MotionEnv::time_scale()`, which is never 0.
-    if k <= 0.0 {
-        return (1.0, false);
-    }
+    let k = shorten(k);
     // tang-motion: exact spring response, settle time cached per config
     // (was searched on every call). `k` is never 0 (reduce shortens, never cuts).
     tang_motion::sampled::since(tang_motion::SpringCfg::from_tuple(cfg), now.saturating_duration_since(at).as_secs_f32(), k)
@@ -305,7 +315,8 @@ pub fn tab_motion_from(from: f32, retap: bool, to: usize, changed_at: Option<Ins
     let rest = TabMotion { pill: (to as f32, 1.0), out: None, inc: (0.0, 1.0), glyph: (0.0, 1.0), moving: false };
     let Some(at) = changed_at else { return rest };
     let b = to as f32;
-    if k <= 0.0 || (from - b).abs() < 1e-4 {
+    let k = shorten(k);
+    if (from - b).abs() < 1e-4 {
         return rest;
     }
     let (e, m1) = spring_since(at, now, LIFT_SPRING, k);
@@ -369,9 +380,7 @@ pub fn shake_dur() -> Duration {
 /// Disabled-action head shake of the whole card at half the pill's travel:
 /// (dx dp, moving). Reduce motion: none.
 pub fn card_shake(reject_at: Instant, now: Instant, k: f32) -> (f32, bool) {
-    if k <= 0.0 {
-        return (0.0, false);
-    }
+    let k = shorten(k);
     let el = now.saturating_duration_since(reject_at).as_secs_f32() / k;
     let d = shake_dur().as_secs_f32();
     if el >= d {
@@ -759,7 +768,8 @@ pub fn round_button_ex(t: &Theme, id: impl Into<gpui::ElementId>, glyph: Glyph, 
 /// `at` (from [`crate::icon::stagger`]). Returns the wrapper and whether it moves.
 pub fn pop_in(el: impl IntoElement, at: Instant, reduce: bool) -> (Div, bool) {
     if reduce {
-        return (div().child(el), false);
+        let (a, moving) = rm_fade_in(at, Instant::now());
+        return (div().opacity(a).child(el), moving);
     }
     let now = Instant::now();
     let (dur, ease) = sampled_easing(spring(crate::icon::motion::HOLD_SPRING), 0.001);
@@ -776,7 +786,8 @@ pub fn pop_in(el: impl IntoElement, at: Instant, reduce: bool) -> (Div, bool) {
 /// (rise dp, opacity, moving).
 pub fn pop_in_style(at: Instant, reduce: bool) -> (f32, f32, bool) {
     if reduce {
-        return (0.0, 1.0, false);
+        let (a, moving) = rm_fade_in(at, Instant::now());
+        return (0.0, a, moving);
     }
     let now = Instant::now();
     let (dur, ease) = sampled_easing(spring(crate::icon::motion::HOLD_SPRING), 0.001);
@@ -1144,9 +1155,12 @@ mod tests {
         assert!(r.out.is_none());
         let r = tab_motion_from(0.5, true, 0, Some(now - Duration::from_secs(2)), now, 1.0);
         assert_eq!(r.pill, (0.0, 1.0));
-        let m = tab_motion(0, 1, Some(now), now, 0.0);
+        // Reduce motion shortens (0.25x floor), never cuts.
+        assert!(tab_motion(0, 1, Some(now), now, 0.0).moving);
+        let m = tab_motion(0, 1, Some(now - Duration::from_secs(1)), now, 0.0);
         assert!(!m.moving);
-        assert_eq!((m.pill, m.out, m.inc, m.glyph), ((1.0, 1.0), None, (0.0, 1.0), (0.0, 1.0)));
+        assert_eq!((m.pill, m.out, m.inc, m.glyph.1), ((1.0, 1.0), None, (0.0, 1.0), 1.0));
+        assert!(m.glyph.0.abs() < 1e-6);
     }
 
     #[test]
@@ -1167,7 +1181,7 @@ mod tests {
         let (l, moving) = drop_settle(now, now, 1.0);
         assert!(moving && (l - crate::icon::motion::LIFT).abs() < 1e-3);
         assert_eq!(drop_settle(now - Duration::from_secs(2), now, 1.0), (0.0, false));
-        assert_eq!(drop_settle(now, now, 0.0), (0.0, false));
+        assert_eq!(drop_settle(now - Duration::from_secs(1), now, 0.0), (0.0, false));
     }
 
     #[test]
@@ -1181,7 +1195,7 @@ mod tests {
         let now = Instant::now();
         assert!(overscroll_return(6.0, now, now, 1.0).1);
         assert_eq!(overscroll_return(6.0, now - Duration::from_secs(2), now, 1.0), (0.0, false));
-        assert_eq!(overscroll_return(6.0, now, now, 0.0), (0.0, false));
+        assert_eq!(overscroll_return(6.0, now - Duration::from_secs(1), now, 0.0), (0.0, false));
     }
 
     #[test]
@@ -1196,7 +1210,7 @@ mod tests {
         }
         assert!(peak > 2.0 && peak <= crate::pill::motion::WIGGLE * 0.5 + 1e-4, "{peak}");
         assert_eq!(card_shake(now - shake_dur(), now, 1.0), (0.0, false));
-        assert_eq!(card_shake(now, now, 0.0), (0.0, false));
+        assert_eq!(card_shake(now - shake_dur(), now, 0.0), (0.0, false));
     }
 
     #[test]
@@ -1205,12 +1219,19 @@ mod tests {
         let (l, moving) = drag_lift(now, now, 1.0);
         assert!(moving && l.abs() < 1e-3);
         assert_eq!(drag_lift(now - Duration::from_secs(2), now, 1.0), (crate::icon::motion::LIFT, false));
-        assert_eq!(drag_lift(now, now, 0.0), (crate::icon::motion::LIFT, false));
-        // Reduce motion: open / close / pop-in all at their end states, nothing moving.
-        assert_eq!(open_progress(now, None, 0.0), (1.0, false));
-        assert_eq!(open_progress_dur(now, Some(now), 0.0, CLOSE_TAP), (0.0, false));
-        assert_eq!(pop_in_style(pop_in_at(now, 5), true), (0.0, 1.0, false));
-        assert_eq!(spring_since(now, now, LIFT_SPRING, 0.0), (1.0, false));
+        // Reduce motion shortens, never cuts: a legacy 0 plays at the 0.25x floor,
+        // and the pop-in becomes a 120 ms α-only fade (no rise).
+        assert!(drag_lift(now, now, 0.0).1);
+        assert_eq!(drag_lift(now - Duration::from_secs(1), now, 0.0), (crate::icon::motion::LIFT, false));
+        assert!(open_progress(now, None, 0.0).1);
+        assert!(open_progress_dur(now, Some(now), 0.0, CLOSE_TAP).1);
+        let (rise, a, moving) = pop_in_style(now, true);
+        assert_eq!(rise, 0.0);
+        assert!(moving && a < 0.05);
+        let (_, a, moving) = pop_in_style(now - Duration::from_millis(60), true);
+        assert!(moving && a > 0.0 && a < 1.0);
+        assert_eq!(pop_in_style(now - Duration::from_millis(121), true), (0.0, 1.0, false));
+        assert!(spring_since(now, now, LIFT_SPRING, 0.0).1);
     }
 
     fn pow2_sum(x: f32) -> bool {
@@ -1288,9 +1309,10 @@ mod tests {
     #[test]
     fn open_motion() {
         let now = Instant::now();
-        // Reduce motion: end states only.
-        assert_eq!(open_progress(now, None, 0.0), (1.0, false));
-        assert_eq!(open_progress(now, Some(now), 0.0), (0.0, false));
+        // Reduce motion shortens, never cuts: moving now, at rest within a second.
+        assert!(open_progress(now, None, 0.0).1);
+        assert_eq!(open_progress(now - Duration::from_secs(1), None, 0.0), (1.0, false));
+        assert!(open_progress(now, Some(now), 0.0).1);
         // Long after: settled open; long-finished close.
         let past = now - Duration::from_secs(5);
         assert_eq!(open_progress(past, None, 1.0), (1.0, false));

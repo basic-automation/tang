@@ -506,7 +506,7 @@ fn focus_ring(t: &Theme, focused: bool) -> impl IntoElement {
 }
 
 /// Error ring: the focus ring's box with the body unlifted, in the danger
-/// role. Fades in over MODE_MS (ease_out_quint); at once under reduce motion.
+/// role. Fades in over MODE_MS (ease_out_quint); 120 ms under reduce motion.
 fn error_ring(t: &Theme, reduce_motion: bool) -> AnyElement {
     let out = RING + RING_GAP;
     let ring = div()
@@ -518,12 +518,11 @@ fn error_ring(t: &Theme, reduce_motion: bool) -> AnyElement {
         .border(px(RING))
         .rounded(px(RADIUS_PILL + out))
         .border_color(c(t.danger()));
-    if reduce_motion {
-        return ring.into_any_element();
-    }
+    // Reduce motion: the same fade at 120 ms (shortens, never cuts).
+    let ms = if reduce_motion { tang_motion::tokens::RM_IN_MS as u64 } else { MODE_MS };
     ring.with_animation(
         "pill-error-ring",
-        Animation::new(Duration::from_millis(MODE_MS)).with_easing(gpui::ease_out_quint()),
+        Animation::new(Duration::from_millis(ms)).with_easing(gpui::ease_out_quint()),
         |r, v| r.opacity(v),
     )
     .into_any_element()
@@ -689,14 +688,12 @@ pub fn animated_search_pill(
     if state != PillState::Disabled {
         return pill.into_any_element();
     }
-    // Disabled: the whole sticker dims to 40 % over MODE_MS (instant under
+    // Disabled: the whole sticker dims to 40 % over MODE_MS (120 ms under
     // reduce motion).
-    if m.reduce_motion {
-        return pill.opacity(DISABLED_OPACITY).into_any_element();
-    }
+    let ms = if m.reduce_motion { tang_motion::tokens::RM_IN_MS as u64 } else { MODE_MS };
     pill.with_animation(
         "pill-disabled",
-        Animation::new(Duration::from_millis(MODE_MS)).with_easing(gpui::ease_out_quint()),
+        Animation::new(Duration::from_millis(ms)).with_easing(gpui::ease_out_quint()),
         |p, v| p.opacity(1.0 - (1.0 - DISABLED_OPACITY) * v),
     )
     .into_any_element()

@@ -303,9 +303,7 @@ impl LauncherView {
     /// Follow-through: column `col` (of `cols`) offset in dp, and whether it moves.
     pub(super) fn follow_dx(&self, col: usize, cols: usize, vw: f32, k: f32) -> (f32, bool) {
         let Some((at, v)) = self.follow else { return (0.0, false) };
-        if k <= 0.0 {
-            return (0.0, false);
-        }
+        let k = tang_ui::menu::shorten(k);
         let travel = self.page_dir() * v.signum();
         let lag = follow_lag(v, vw, lead_index(col, cols, travel), cols);
         let (dur, ease) = tang_ui::motion_ext::sampled_easing(gpui::SpringConfig::new(SETTLE_SPRING.0, SETTLE_SPRING.1, SETTLE_SPRING.2), 0.001);
@@ -319,9 +317,7 @@ impl LauncherView {
     /// Indicator wobble at an edge release: x offset of the shown page's dot.
     pub(super) fn edge_wobble_dx(&self, k: f32) -> (f32, bool) {
         let Some(at) = self.edge_wobble else { return (0.0, false) };
-        if k <= 0.0 {
-            return (0.0, false);
-        }
+        let k = tang_ui::menu::shorten(k);
         let t = at.elapsed().as_secs_f32() / k / 0.28;
         if t >= 1.0 {
             return (0.0, false);

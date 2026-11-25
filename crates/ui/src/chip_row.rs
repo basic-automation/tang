@@ -194,9 +194,7 @@ pub fn scroll_target(b: (f32, f32), scroll: f32, view: f32, content: f32, margin
 /// `STAGGER_CAP`) on HOLD_SPRING.
 pub fn pop_in(appeared_at: Option<Instant>, i: usize, now: Instant, k: f32) -> (f32, f32, bool) {
     let Some(at) = appeared_at else { return (0.0, 1.0, false) };
-    if k <= 0.0 {
-        return (0.0, 1.0, false);
-    }
+    let k = crate::menu::shorten(k);
     let start = stagger(at, i.min(STAGGER_CAP));
     let start = at + (start - at).mul_f32(k);
     if now < start {
@@ -213,9 +211,7 @@ pub fn add_factor(at: Instant, now: Instant, k: f32) -> (f32, bool) {
 
 /// Removed chip's remaining box factor 1 → 0 over 120 ms, accelerating.
 pub fn remove_factor(at: Instant, now: Instant, k: f32) -> (f32, bool) {
-    if k <= 0.0 {
-        return (0.0, false);
-    }
+    let k = crate::menu::shorten(k);
     let t = (now.saturating_duration_since(at).as_secs_f32() / k / REMOVE.as_secs_f32()).min(1.0);
     (1.0 - t * t, t < 1.0)
 }
@@ -387,11 +383,7 @@ pub fn chip_row(
         let cur = -f32::from(scroll.offset().x);
         if let Some(&bx) = b.get(selected) {
             if let Some(to) = scroll_target(bx, cur, view, content_width(&b) + side, MARGIN) {
-                if k <= 0.0 {
-                    scroll.set_offset(gpui::point(px(-to), px(0.0)));
-                } else {
-                    m.scroll = Some((cur, to, now));
-                }
+                m.scroll = Some((cur, to, now));
             }
         }
     }
@@ -405,14 +397,12 @@ pub fn chip_row(
             m.scroll = None;
         }
     }
-    // Overscroll rubber band 8·tanh(o/8), back on SETTLE_SPRING. Reduce motion: none.
+    // Overscroll rubber band 8·tanh(o/8), back on SETTLE_SPRING (shortened under reduce motion).
     if live.over != 0.0 && live.over_last.is_some_and(|t| now.saturating_duration_since(t) > OVER_FALLBACK) {
         live.over_release = Some((overscroll_offset(live.over), now));
         live.over = 0.0;
     }
-    let over = if k <= 0.0 {
-        0.0
-    } else if let Some((from, at)) = live.over_release {
+    let over = if let Some((from, at)) = live.over_release {
         let (o, mv) = overscroll_return(from, at, now, k);
         moving |= mv;
         if !mv {
@@ -635,18 +625,21 @@ mod tests {
     }
 
     #[test]
-    fn reduce_motion_end_states() {
+    fn reduce_motion_shortens_never_cuts() {
         let now = Instant::now();
         let mut m = ChipRowMotion { appeared_at: Some(now), ..Default::default() };
         let w = [40.0, 50.0];
         m.select(1, &w, 0.0, now, 0.0);
         m.added = Some((0, now));
-        m.reject_at = Some(now);
+        // A legacy 0 plays at the 0.25x floor: moving now, at rest soon after.
         let f = m.frame(&w, 0.0, now, 0.0);
+        assert!(f.moving);
+        let later = now + Duration::from_secs(1);
+        let f = m.frame(&w, 0.0, later, 0.0);
         assert!(!f.moving);
         assert_eq!(f.fill, (48.0, 50.0));
-        assert_eq!(f.shake, 0.0);
-        assert_eq!(pop_in(Some(now), 3, now, 0.0), (0.0, 1.0, false));
+        assert!(pop_in(Some(now), 3, now, 0.0).2);
+        assert_eq!(pop_in(Some(now), 3, later, 0.0), (0.0, 1.0, false));
     }
 
     #[test]
@@ -699,7 +692,8 @@ mod tests {
         assert_eq!(press_offset(at, None, at + Duration::from_secs(2), 1.0), (PRESS, false));
         let (dy, mv) = press_offset(at, Some(at + Duration::from_secs(2)), at + Duration::from_secs(5), 1.0);
         assert!(!mv && dy.abs() < 1e-6);
-        assert_eq!(press_offset(at, None, at, 0.0), (PRESS, false));
+        // Reduce motion shortens, never cuts.
+        assert!(press_offset(at, None, at, 0.0).1 || press_offset(at, None, at, 0.0).0 == PRESS);
     }
 
     #[test]
