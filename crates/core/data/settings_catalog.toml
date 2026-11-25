@@ -691,7 +691,7 @@ verified = "resolves: .biometrics.BiometricEnrollActivity"
 [[setting]]
 id = "cert_info"
 title = "Network monitoring certificates"
-keywords = ["certificate", "ca cert"]
+keywords = ["certificate", "ca cert", "info", "certificate info"]
 grapheneos = false
 action = "com.android.settings.MONITORING_CERT_INFO"
 requires_permission = "not-exported"

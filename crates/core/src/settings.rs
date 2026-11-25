@@ -41,6 +41,12 @@ pub struct SettingEntry {
 }
 
 impl SettingEntry {
+    /// The title or one of the keywords equals `query` (see [`exact_title`]),
+    /// so an abbreviation keyword ("apn") ranks like the full name.
+    pub fn exact(&self, query: &str) -> bool {
+        exact_title(&self.title, query) || self.keywords.iter().any(|k| exact_title(k, query))
+    }
+
     /// Opens a parent screen rather than the setting itself.
     pub fn parent_only(&self) -> bool {
         self.verified.starts_with("parent-only")
@@ -132,8 +138,9 @@ impl Catalog {
             .into_iter()
             .map(|h| SettingHit { index: h.index, score: h.score * cfg.settings_weight, indices: h.indices })
             .collect();
-        // Exact title first ("bluetooth" → Bluetooth, not "Pair new device").
-        out.sort_by_key(|h| !exact_title(&self.entries[h.index].title, query));
+        // Exact title or keyword first ("bluetooth" → Bluetooth, not "Pair
+        // new device"; "apn" → Access point names, not App notifications).
+        out.sort_by_key(|h| !self.entries[h.index].exact(query));
         out
     }
 }
@@ -214,7 +221,7 @@ fn promote_exact(out: &mut [AnyHit], apps: &[App], query: &str) {
     let cat = catalog();
     out.sort_by_key(|h| match h {
         AnyHit::App(h) => if exact_title(&apps[h.index].label, query) { 0 } else { 2 },
-        AnyHit::Setting(h) => if exact_title(&cat.entries[h.index].title, query) { 1 } else { 2 },
+        AnyHit::Setting(h) => if cat.entries[h.index].exact(query) { 1 } else { 2 },
         AnyHit::Action(_) => 2,
     });
 }
@@ -366,6 +373,16 @@ mod tests {
         let ch: Vec<&str> = c.chain("sensors_permission").iter().filter(|e| !e.blocked()).map(|e| e.id.as_str()).collect();
         assert_eq!(ch.first(), Some(&"privacy"));
         assert_eq!(c.chain("face")[1].id, "security");
+    }
+
+    #[test]
+    fn exact_keyword_ranks_like_a_title() {
+        let apps = vec![App::new("x.cam/Main", "Camera")];
+        let got = titles(&search_all(&apps, "apn", &Usage::default(), 0, &SearchConfig::default()), &apps);
+        assert_eq!(got.first().map(String::as_str), Some("set:apn"), "{got:?}");
+        assert_eq!(top_setting("apn"), "apn");
+        assert_eq!(top_setting("certificate info"), "cert_info");
+        assert!(catalog().search("info", &SearchConfig::default()).iter().any(|h| catalog().entries[h.index].id == "cert_info"));
     }
 
     #[test]
