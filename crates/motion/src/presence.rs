@@ -3,6 +3,7 @@
 
 use crate::animator::{Animator, SpringRef};
 use crate::spring::{SpringCfg, Unit};
+use crate::stagger::Stagger;
 use crate::tokens;
 use crate::transition::{Look, Pattern};
 
@@ -28,6 +29,12 @@ pub struct Presence {
     shown: bool,
     rm: bool,
     pub pattern: Pattern,
+    /// Animator time of the last Gone -> Entering start (children stagger
+    /// from it); NaN after a reversal or under reduce motion (no stagger).
+    t_enter: f32,
+    /// Children read [`child_progress`](Self::child_progress): keep frames
+    /// coming until the stagger tail settles.
+    staggered: bool,
 }
 
 impl Presence {
@@ -35,7 +42,13 @@ impl Presence {
     pub fn new(a: &mut Animator, pattern: impl Into<Pattern>, initially: bool) -> Self {
         let pattern = pattern.into();
         let v = if initially { 1.0 } else { 0.0 };
-        Presence { p: a.spring(v, pattern.enter_spring(), Unit::Progress), shown: initially, rm: false, pattern }
+        Presence { p: a.spring(v, pattern.enter_spring(), Unit::Progress), shown: initially, rm: false, pattern, t_enter: f32::NAN, staggered: false }
+    }
+
+    /// Opt in to the child stagger (24 ms, cap 8) read by `child_look`.
+    pub fn staggered(mut self) -> Self {
+        self.staggered = true;
+        self
     }
 
     /// Enter (from Exiting it reverses with its velocity, no remount).
@@ -54,6 +67,16 @@ impl Presence {
         if !changed && a.target(self.p) == if visible { 1.0 } else { 0.0 } {
             return;
         }
+        // Stagger only on Gone -> Entering; a reversal retargets every child at once.
+        let from_gone = a.get(self.p) <= 1e-3 && !a.is_moving(self.p);
+        self.t_enter = if visible && !rm && from_gone {
+            if self.staggered {
+                a.keep_awake(Stagger::ENTER.delay(Stagger::ENTER.cap as usize) + crate::sampled::cached(self.pattern.enter_spring()).settle);
+            }
+            a.time()
+        } else {
+            f32::NAN
+        };
         let cfg = match (rm, visible) {
             (true, true) => rm_spring(tokens::RM_IN_MS),
             (true, false) => rm_spring(tokens::RM_OUT_MS),
@@ -98,6 +121,27 @@ impl Presence {
     }
     pub fn look(&self, a: &Animator, distance_scale: f32) -> Look {
         self.pattern.look(a.get(self.p), !self.shown, self.rm, distance_scale)
+    }
+
+    /// Progress of child `idx` under the entrance stagger (24 ms, cap 8),
+    /// in closed form from the parent's start: no per-child state. Equals the
+    /// parent's progress when exiting, reversed, settled or under reduce motion.
+    pub fn child_progress(&self, a: &Animator, idx: usize) -> f32 {
+        let p = a.get(self.p);
+        if self.t_enter.is_nan() || !self.shown || idx == 0 {
+            return p;
+        }
+        let elapsed = a.time() - self.t_enter - Stagger::ENTER.delay(idx);
+        let s = crate::sampled::cached(self.pattern.enter_spring());
+        let x = elapsed / s.settle;
+        // Same spring, same start: the child's curve is the parent's, delayed.
+        if x >= 1.0 { p } else { s.ease(x.max(0.0)) }
+    }
+
+    /// Look of child `idx` (rows of a sheet, cards of a page): the pattern's
+    /// look at [`child_progress`](Self::child_progress).
+    pub fn child_look(&self, a: &Animator, idx: usize, distance_scale: f32) -> Look {
+        self.pattern.look(self.child_progress(a, idx), !self.shown, self.rm, distance_scale)
     }
 }
 

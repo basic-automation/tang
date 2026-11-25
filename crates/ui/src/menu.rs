@@ -1009,6 +1009,25 @@ pub fn shortcut_drag_in_card(card: Option<(f32, f32, f32, f32)>, p: (f32, f32)) 
 mod tests {
     use super::*;
 
+    /// Step 1 parity (motion-entrances §7): the popup's Instant-based open
+    /// curve and a tang-motion `Presence` on `Pattern::Popover` (LIFT) are the
+    /// same spring, so porting a popover onto `Presence` changes nothing visible.
+    #[test]
+    fn open_curve_matches_presence_popover() {
+        use tang_motion::{Animator, Corner, MotionEnv, Pattern, Presence};
+        assert_eq!(tang_motion::SpringCfg::from_tuple(LIFT_SPRING), tang_motion::tokens::LIFT);
+        let mut a = Animator::new();
+        let mut p = Presence::new(&mut a, Pattern::Popover { anchor: Corner::TopLeft }, false);
+        p.set(&mut a, true, false);
+        let env = MotionEnv::default();
+        let dt = 1.0 / 120.0;
+        for f in 1..=40u64 {
+            a.tick_dt(f, dt, &env);
+            let curve = open_at(f as f32 * dt);
+            assert!((a.get(p.p) - curve).abs() < 2e-3, "frame {f}: {} vs {curve}", a.get(p.p));
+        }
+    }
+
     #[test]
     fn toggle_maths() {
         assert!((toggle_stretch(0.0, 0.0, 1.0) - KNOB).abs() < 1e-4);

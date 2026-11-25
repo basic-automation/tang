@@ -37,6 +37,8 @@ mod pager_view;
 mod edit_view;
 #[path = "tang_widgets.rs"]
 mod tang_widgets;
+#[path = "fx_view.rs"]
+mod fx_view;
 
 use crate::persist::{self, Paths};
 
@@ -608,6 +610,8 @@ struct LauncherView {
     drawer_icons_requested: bool,
     /// Per-window frame clock (tang-motion): vsync-timed dt, one frame request.
     clock: tang_motion::FrameClock,
+    /// Enter/exit presences (motion-entrances), ticked by `clock`.
+    fx: fx_view::Motion,
     /// Animator duration scale (0 = reduce motion), refreshed on resume.
     anim_scale: f32,
     /// Last time render re-read the animator scale while the pill was focused.
@@ -867,6 +871,7 @@ impl LauncherView {
             rail_rect: [0; 4],
             drawer_icons_requested: false,
             clock: tang_motion::FrameClock::new(),
+            fx: fx_view::Motion::new(),
             anim_scale: actions::animator_scale(),
             anim_checked: None,
             fling: 0.0,
@@ -7918,6 +7923,8 @@ impl Render for LauncherView {
                 self.clock.report(1);
             }
         }
+        let moving = self.motion_frame(cx.reduce_motion());
+        self.clock.report(moving);
         // One frame request for everything the clock drives; none when idle.
         // (Debug builds log `tag=motion … dropped= p95= p99=` per burst.)
         if self.clock.end_frame() {
