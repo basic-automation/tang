@@ -121,6 +121,7 @@ fn card_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                             }
                         }
                         TouchPhase::Ended => {
+                            // motion: static (the dropped card lands via the A11 FLIP from its drawn position)
                             if let Some(d) = v.edit.drag.take() {
                                 v.drop_card(d.from, d.over);
                             }

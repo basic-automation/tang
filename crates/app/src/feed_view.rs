@@ -1245,6 +1245,7 @@ impl LauncherView {
                     body = body.child(self.feed_reader_image(t, "feed-hero-img", h, cx));
                 }
                 body = body.child(rt(24.0, c(t.text()), e.item.title.clone()))
+                    // motion: static (reader meta, fixed while the reader is open)
                     .child(dm(10.0, c(t.text_dim()), format!("{name} · {} · {} min read", age_label(now_s(), e.when()), a.minutes(wpm))));
                 let mut links = 0usize;
                 for (bi, b) in a.blocks.iter().enumerate() {
@@ -1335,6 +1336,7 @@ impl LauncherView {
     }
 
     fn sheet_title(&self, t: &Theme, title: &str, sub: &str) -> gpui::Div {
+        // motion: static (sheet title / subtitle fixed per sheet; sheets animate as a whole)
         div().px_5().pb_2().flex().flex_col().gap_1().child(rt(20.0, c(t.text()), title.to_string())).when(!sub.is_empty(), |d| d.child(dm(11.0, c(t.text_dim()), sub.to_string())))
     }
 

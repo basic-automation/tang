@@ -424,29 +424,16 @@ Rejected:
 
 ## 8. Rollout status (branch `motion-rollout`, on `motion-framework` 26b2cfe)
 
-Host checks and the Android `cargo ndk` check are green at every step. Nothing has been run on the phone yet. `scripts/check-pops.sh --enforce` runs inside `cargo test` (`tang_ui::enter::no_new_pops`). `scripts/check-pops.allow` is the live list of remaining pops: each line is either static content or a deferred row.
+Host checks, the Android `cargo ndk` check and `javac` against android-36 pass at every step. **Nothing has been run on the phone yet.** `scripts/check-pops.sh --enforce` runs inside `cargo test` (`tang_ui::enter::no_new_pops`). Its allowlist (`scripts/check-pops.allow`) is **empty**: no site is blocked. Static content is annotated in code with `// motion: static <reason>`.
 
-**How it is built.** `tang_ui::enter::Fx<T>` pairs a tang-motion `Presence` with a snapshot of the last value shown. `LauncherView.fx` (`crates/app/src/fx_view.rs`) holds one `Animator` and every `Fx`. Each `Fx` is synced from state before `Animator::tick` and reported to the window `FrameClock`. Handlers still clear state (HOME and Back included). While an overlay exits, its snapshot is swapped back into the field for that one view call, and an occluding cover stops the fading overlay's handlers from firing. `OnChange<K>` handles content replaced in place, and `Swap::text` handles sequenced text.
+**All 80 rows have motion.** Overlays and pages go through `tang_ui::enter::Fx` / `OnChange` (one `Animator` per view, synced before the tick). Lists and grids go through closed-form `tang_ui::flip::{Flip, Cells}`: FLIP from prepaint bounds to a *predicted* slot, so there is no one-frame pop. Small in-place changes use `Toggles` (P8 / P10) and `Texts` (P5, sequenced). Native widget frames use the new `widgetsTransform` bridge call.
 
-**Covered (42 of 80):**
-- A1, A4, A5 (sheet), A6, A8 (sheet), A9, A10, A12, A13, A14, A16, A17
-- B1, B2, B3, B4, B5, B6, B7, B8, B9, B11, B12, B13, B15, B17, B18, B19 (already animated)
-- C1, C2 (surface-card stand-in), C3, C4, C9 (reduce-motion cut removed), C12, C14, C16 (entrance), C20, C22, C31, C32, C33
-- D6
-- Step 1b, across tang_ui: all shipped reduce-motion cuts
-
-**Deferred (38):**
-- A2, A3, A7, A11, A15
-- B10, B14, B16
-- C5, C6, C7, C8, C10, C11, C13, C15, C17, C18, C19, C21, C23, C24, C25 (the existing `step_slide_theme` lerp stays), C26, C27, C28, C29, C30
-- D1–D5, D7–D11
-
-FLIP reorder (P4) still needs prepaint-bounds plumbing and a device pass. C23 native widget frames need the bridge call (§5.3).
-
-**Known deviations:**
-- A single-element sheet with its scrim inside rises only 24 dp in and 16 dp out (`SHEET_IN_ONE`). This avoids an unscrimmed band.
-- Exiting overlays eat taps (cover) rather than passing them through. `interactive()` is honoured by blocking, not by forwarding.
-- P3 popovers use α + ty (no clip grow) through the wrapper.
-- During the C4 exit, home's native widget Views are hidden at once (depends on C23).
-- The feed reader's own exit is not drawn because its article is closed on Back. The list enters over it.
-- gpui's reduce flag is now always off. gpui `with_animation`/`with_spring` sites play at full length under reduce motion instead of being cut, until they move to the Animator.
+**Known approximations** (motion exists, but not exactly the spec shape):
+- **C2:** during a swipe from the grid, a special page (Feed / Recordings) is drawn as a surface card. Its rows fill in at the commit point. Grid neighbours are drawn live.
+- **Removed rows whose data is already gone:** this covers feed entries dropped by a re-rank, trashed recordings, deleted pages and workspaces, and feed state cards. Their slot closes (GROW), but their content is not drawn through the exit.
+- **Feed reader exit:** the reader is not drawn on Back, because its article is closed first. The list pushes in over it.
+- **Single-element sheets:** a sheet that carries its own scrim rises only 24 dp in and 16 dp out.
+- **P3 popovers:** they use α + ty rather than a clipped grow.
+- **Exiting overlays:** taps are blocked by a cover rather than passed through.
+- **Grid enter / exit scale:** this is applied per icon on home tiles, the folder grid and the frequent strip. Drawer cells use α + FLIP.
+- **gpui's reduce flag:** it is kept off, so the remaining gpui `with_animation` sites play at full length under reduce motion rather than cutting.

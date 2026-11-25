@@ -1,40 +1,8 @@
 # check-pops allowlist: rule|file|text fragment|reason
-# "static" = content fixed for the life of the element (no runtime toggle) or a
-# style-only toggle; "deferred <row>" = a motion-entrances site still to migrate
-# (see docs/specs/motion-entrances.md §4). Remove a line when its site moves to
-# a presence; --enforce fails on anything not listed here.
-when|crates/app/src/edit_view.rs|Edit::Pages).then(|| self.workspace_bar|deferred A7 (bar P8 rise)
-when|crates/app/src/edit_view.rs|.when(self.edit.drag.is_none(), |d| d.overflow_y_scroll())|static: style toggle
-when|crates/app/src/edit_view.rs|.when(i == def, |d| d.child(tang_ui::tag(&t, "default")))|deferred A11 (tag P8)
-when|crates/app/src/feed_view.rs|.when(!r.entry.read, |d| d.bg(|deferred D4 (unread dot P8)
-when|crates/app/src/feed_view.rs|format!("{name} · {}", age_label(|static: row meta
-when|crates/app/src/feed_view.rs|self.feed_meta(t, &r, subs))).when(ima|deferred D3 (hero thumb P6)
-when|crates/app/src/feed_view.rs|min read", age_label(|static: reader meta
-when|crates/app/src/feed_view.rs|.child(rt(20.0, c(t.text()), title.to_string())).when(!sub.is_emp|static: sheet title
-when|crates/app/src/feed_view.rs|.when(b, |d| d.bg(c(t.accent())).child(rec_glyph(RecGlyph::Check|deferred D5 (checkbox P8 dot)
-when|crates/app/src/feed_view.rs|.when(!sub.is_empty(), |d| d.child(dm(10.0|static: row subtitle
-when|crates/app/src/feed_view.rs|Field::Rename)).then(|| self.field(|deferred D5 (rename field P4)
-when|crates/app/src/feed_view.rs|Field::Retag)).then(|| self.field(|deferred D5 (retag field P4)
-when|crates/app/src/feed_view.rs|.when(filled, |d| d.bg(c(t.accent())))|deferred D5 (chip fill P10)
-when|crates/app/src/pager_view.rs|.when(est > width, |d| d.child(fade(90.0)|static: overflow edge fades follow layout
-when|crates/app/src/rec_view.rs|.children((!(self.rec.hosted && !self.rec.open|deferred A15 (back chrome P8)
-when|crates/app/src/rec_view.rs|.children(retry.then(|deferred D11 (retry P4)
-when|crates/app/src/rec_view.rs|.children(a.any().then(|deferred D8 (select header P9)
-when|crates/app/src/rec_view.rs|.children((!a.any()).then(|| div().h(px(24.0))))|deferred D8 (spacer GROW)
-when|crates/app/src/rec_view.rs|.children((!idx.is_empty()).then(|deferred D11 (storage idx P4)
-when|crates/app/src/ui.rs|.when(rows > 4, |d| d.child(div().px_1()|deferred C24 (folder footer, folder_motion owns)
-when|crates/app/src/ui.rs|.when_some(sp.glyph,|static: weather sheet row glyph
-when|crates/app/src/ui.rs|.when(!g.details.is_empty(), |d| d.child(line2))|deferred C19 (glance line2 P4)
-when|crates/app/src/ui.rs|.when(!sub.is_empty(), |d| d.child(div().font_family("DM Mono")|static: weather row subtitle
-when|crates/app/src/ui.rs|.when(is_wordmark, |d| d.child(|static: widget menu rows (the menu animates as a whole)
-when|crates/app/src/ui.rs|.when(self.layout.home.rail, |d| d.child(|static: layout setting
-when|crates/app/src/ui.rs|.children(app.offline().then(|static: per-app glyph
-when|crates/app/src/ui.rs|.children((kept > 0).then(|| tang_ui::tag(t, "GrapheneOS")|static: per-app tag
-when|crates/app/src/ui.rs|.when(!n.text.is_empty(), |d| d.child(div().ty(Type::Details)|deferred B16 (notification row P4 + P5)
-when|crates/app/src/ui.rs|.when(lift.is_some(), |d| d.child(band(div())|deferred B16-adjacent (shortcut lift band P10)
-when|crates/app/src/ui.rs|.when(matches!(item, MenuItem::Shortcut(_)), |d| d.child(div().flex_none().px_1().child(drag_dots(|static: per-row handle
-when|crates/app/src/ui.rs|.when(self.drawer_open(), |d| d.child(self.drawer_view(|static: the drawer is its own spring (§5.1)
-when|crates/app/src/ui.rs|.when(chrome_a > 0.0, |d| d.child(|static: rides page_x via chrome_a (C1)
-take|crates/app/src/edit_view.rs|v.edit.drag.take()|static: card drag release (FLIP deferred A11)
-take|crates/app/src/ui.rs|self.widget_edit.take()|deferred B10 (resize overlay P3)
-take|crates/app/src/ui.rs|let Some(d) = self.drag.take() else { return };|static: drop lands via the icon settle moment
+#
+# Only sites that are truly blocked belong here (new copy awaiting approval,
+# needs the phone to measure, or the UI it animates doesn't exist yet), each
+# with its blocker. Static content is annotated in code instead:
+# `// motion: static <reason>` on the line or the one above.
+#
+# None are blocked as of motion-rollout 14.

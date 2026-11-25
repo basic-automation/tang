@@ -1246,6 +1246,7 @@ impl LauncherView {
                     self.drag = None;
                 } else if self.folder_open.is_some() {
                     self.close_folder();
+                // motion: static (exits via fx.widget_edit: B10)
                 } else if self.widget_edit.take().is_some() {
                 } else if self.pin_request.is_some() {
                     self.answer_pin(false, cx);
@@ -3225,6 +3226,7 @@ impl LauncherView {
         let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
         for (i, sp) in g.details.iter().enumerate() {
             let mut item = div().id(("glance-d", i)).flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
+                // motion: static (row glyph is fixed per sheet row; the sheet animates as a whole)
                 .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, glyph_of(gl), c(t.text())))))
                 .child(text_el(("glance-dt", i), sp.text.clone(), 12.0, Some("DM Mono")));
             if let Some(k) = tap(&sp.tap) {
@@ -3353,6 +3355,7 @@ impl LauncherView {
                                 .font_family("DM Mono").text_size(tang_ui::rem(12.0)).text_color(c(t.text())).child(value),
                         ),
                 )
+                // motion: static (row subtitle is fixed per row)
                 .when(!sub.is_empty(), |d| d.child(div().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(sub)))
         };
         let loc_value = if ws.editing { format!("{}▏", ws.query) } else if ws.draft.has_place() { ws.draft.place.clone() } else { "Where ya at?".into() };
@@ -4436,6 +4439,7 @@ impl LauncherView {
                             v.open_weather_sheet();
                             cx.notify();
                         }))))
+                // motion: static (menu rows fixed while the menu is open; the menu animates as a whole)
                 .when(is_wordmark, |d| d.child(
                     div().id("wm-edit").h(px(48.0)).px_4().flex().items_center().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))
                         .child("Change that slang")
@@ -4762,6 +4766,7 @@ impl LauncherView {
     }
 
     fn drag_end(&mut self, p: Option<gpui::Point<gpui::Pixels>>, cx: &mut Context<Self>) {
+        // motion: static (the drop lands via home_cells.mute + the icon settle moment: C15)
         let Some(d) = self.drag.take() else { return };
         // C15: the dropped item lands where the finger left it (no FLIP from its old cell).
         self.home_cells.mute(d.item.clone());
@@ -7347,6 +7352,7 @@ impl LauncherView {
                 div().flex_none().whitespace_nowrap().ty(Type::P).text_color(c(t.text_dim())).child(r)
             }))
             // No Network: wifi-off at the right edge; its space is kept, the reason shrinks first.
+            // motion: static (per-app glyph, fixed for the row's life; rows animate via results_motion)
             .children(app.offline().then(|| div().flex_none().ml_auto().size(px(16.0)).child(popup::glyph_at(popup::Glyph::WifiOff, c(t.text_dim()), 16.0))))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = app.id.clone();
@@ -7525,6 +7531,7 @@ impl LauncherView {
             .child(tile)
             .children(crumb.filter(|_| show_crumb).map(|s| div().flex_none().ty(Type::P).text_color(c(t.text_dim())).child(s)))
             .child(name_el(fit.name_whole, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
+            // motion: static (fixed per app; the menu animates as a whole)
             .children((kept > 0).then(|| tang_ui::tag(t, "GrapheneOS").flex_none()))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let key = format!("setting:{id}");
@@ -7634,6 +7641,7 @@ impl LauncherView {
                     .max_h(px(if nl >= 1.0 { 400.0 } else { 44.0 * nl })).overflow_hidden().opacity(nl)
                     .child(div().ty(Type::P).text_color(c(t.text())).min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis()
                         .child(if n.count > 1 { format!("{} · {}", n.title, n.count) } else { n.title.clone() }))
+                    // motion: static (part of the notification row, which grows in / closes as one: B16)
                     .when(!n.text.is_empty(), |d| d.child(div().ty(Type::Details).text_color(c(t.text_dim())).min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(n.text.clone()))),
             );
         }
@@ -7761,7 +7769,7 @@ impl LauncherView {
                     ))
                     .top(px(-l))
                     .left(px(-l))
-                    .when(lift.is_some(), |d| d.child(band(div()).bg(c(popup::muted(t)))))
+                    .when(self.tog(210, n as u64, lift.is_some()) > 0.0, |d| d.child(band(div()).bg(tang_ui::enter::fade(c(popup::muted(t)), self.tog(210, n as u64, lift.is_some()).clamp(0.0, 1.0)))))
                     .children(sc_press)
                     .mx(px(popup::PAD))
                     .h(px(action_h))
@@ -7776,6 +7784,7 @@ impl LauncherView {
                     .child(icon)
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(c(t.text())).child(label))
                     // Shortcut rows: 6-dot handle at the right edge — long-press and drag pins it.
+                    // motion: static (per-row handle, fixed for the row's life)
                     .when(matches!(item, MenuItem::Shortcut(_)), |d| d.child(div().flex_none().px_1().child(drag_dots(c(t.text_dim())))))
                     .on_click(cx.listener(move |v, _, w, cx| {
                         let scale = w.scale_factor();
@@ -9114,6 +9123,7 @@ impl Render for LauncherView {
             // inset; as the drawer rises, the sheet's pill slot catches it and
             // carries it up (its body follows min(rest, slot)).
             .children(special)
+            // motion: static (the pill rides page_x with α = chrome_a: C1)
             .when(chrome_a > 0.0, |d| d.child(
                 div()
                     .id("search")
