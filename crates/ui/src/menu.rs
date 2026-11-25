@@ -314,6 +314,16 @@ pub fn drag_lift(held_at: Instant, now: Instant, k: f32) -> (f32, bool) {
     (crate::icon::motion::LIFT * v, moving)
 }
 
+/// Dropped shortcut row: the lift settles from LIFT back to 0 on
+/// SETTLE_SPRING from `dropped_at`. Reduce motion: at rest at once.
+pub fn drop_settle(dropped_at: Instant, now: Instant, k: f32) -> (f32, bool) {
+    let (v, moving) = spring_since(dropped_at, now, crate::icon::motion::SETTLE_SPRING, k);
+    if !moving {
+        return (0.0, false);
+    }
+    (crate::icon::motion::LIFT * (1.0 - v), true)
+}
+
 // ------------------------------------------------------------- overscroll (Q)
 
 /// Overscroll rubber band: the list content offsets `8·tanh(o/8)` dp for a
@@ -1091,6 +1101,15 @@ mod tests {
         assert!((x - 12.0).abs() < 1e-5 && (y - 2.0).abs() < 1e-5);
         let (x, _) = shield_nod(12.0, 2.0, 1.0);
         assert!((x - (12.0 + 20.0 * 8f32.to_radians().sin())).abs() < 1e-4);
+    }
+
+    #[test]
+    fn drop_settle_returns_to_rest() {
+        let now = Instant::now();
+        let (l, moving) = drop_settle(now, now, 1.0);
+        assert!(moving && (l - crate::icon::motion::LIFT).abs() < 1e-3);
+        assert_eq!(drop_settle(now - Duration::from_secs(2), now, 1.0), (0.0, false));
+        assert_eq!(drop_settle(now, now, 0.0), (0.0, false));
     }
 
     #[test]

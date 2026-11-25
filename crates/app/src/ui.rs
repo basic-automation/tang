@@ -204,6 +204,8 @@ struct Menu {
     tab_changed_at: Option<Instant>,
     /// Spec Q drag lift: shortcut row n long-pressed (held for a drag) at.
     held: Option<(usize, Instant)>,
+    /// Spec Q drop: the held row's drag ended at; its lift settles on SETTLE_SPRING.
+    dropped: std::cell::Cell<Option<(usize, Instant)>>,
     /// Spec Q overscroll: finger travel past either end (dp, signed; + = pulled down),
     /// the last such event, and the spring back (from offset, released at).
     overscroll: f32,
@@ -5769,7 +5771,7 @@ impl LauncherView {
         }
         items.splice(at..at, pins);
         let hide_blocked = self.hide_blocked(&id);
-        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false, tab_from: 0, tab_changed_at: None, held: None, overscroll: 0.0, over_last: None, over_release: None, reject_at: None, hide_blocked });
+        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false, tab_from: 0, tab_changed_at: None, held: None, dropped: Default::default(), overscroll: 0.0, over_last: None, over_release: None, reject_at: None, hide_blocked });
     }
 
     /// Hide would fail (config.toml unreadable, unparsable or unsafe to edit):
@@ -6661,14 +6663,28 @@ impl LauncherView {
             let (rr, ro) = pop(2 + n);
             // Spec Q drag lift: the held shortcut row's band rises 4 dp up-left on
             // LIFT_SPRING over a static 4 dp text shadow (reads as 8, like an icon lift).
-            let held = m.held.filter(|(k, _)| *k == n && self.drag.as_ref().is_some_and(|d| matches!(d.item, Item::Shortcut(_))));
-            let lift = held.map(|(_, at)| {
-                let (l, moving) = popup::drag_lift(at, Instant::now(), k);
-                if moving {
-                    self.icons_moving.set(true);
+            let dragging = self.drag.as_ref().is_some_and(|d| matches!(d.item, Item::Shortcut(_)));
+            let held = m.held.filter(|(k, _)| *k == n && dragging);
+            // The drag ended on this row: note the drop once, then settle.
+            if m.held.is_some_and(|(k, at)| k == n && !dragging && m.dropped.get().is_none_or(|(_, d)| d < at)) {
+                m.dropped.set(Some((n, Instant::now())));
+            }
+            let lift = match held {
+                Some((_, at)) => {
+                    let (l, moving) = popup::drag_lift(at, Instant::now(), k);
+                    if moving {
+                        self.icons_moving.set(true);
+                    }
+                    Some(l)
                 }
-                l
-            });
+                None => m.dropped.get().filter(|(r, _)| *r == n && !dragging).and_then(|(_, at)| {
+                    let (l, moving) = popup::drop_settle(at, Instant::now(), k);
+                    if moving {
+                        self.icons_moving.set(true);
+                    }
+                    moving.then_some(l)
+                }),
+            };
             let band = |d: gpui::Div| d.absolute().top(px(2.0)).bottom(px(2.0)).left(px(4.0)).right(px(4.0)).rounded(px(popup::RADIUS - popup::PAD));
             let shadow = lift.map(|_| {
                 band(div()).top(px(2.0 + popup::SHADOW)).bottom(px(2.0 - popup::SHADOW)).left(px(popup::PAD + 4.0 + popup::SHADOW)).right(px(popup::PAD + 4.0 - popup::SHADOW)).bg(c(t.text()))
