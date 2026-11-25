@@ -267,7 +267,7 @@ pub fn default_folder_name(categories: &[Option<String>]) -> String {
             let mut ch = c.chars();
             ch.next().map(|f| f.to_uppercase().collect::<String>() + ch.as_str()).unwrap_or_default()
         }
-        _ => "Folder".into(),
+        _ => "The Gang".into(),
     }
 }
 
@@ -1452,8 +1452,8 @@ mod tests {
     #[test]
     fn folder_names() {
         assert_eq!(default_folder_name(&[Some("social".into()), Some("social".into())]), "Social");
-        assert_eq!(default_folder_name(&[Some("social".into()), None]), "Folder");
-        assert_eq!(default_folder_name(&[]), "Folder");
+        assert_eq!(default_folder_name(&[Some("social".into()), None]), "The Gang");
+        assert_eq!(default_folder_name(&[]), "The Gang");
     }
 
     #[test]

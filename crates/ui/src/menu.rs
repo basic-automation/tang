@@ -53,7 +53,7 @@ pub const PERM_GLYPH: f32 = 20.0;
 pub const ACT_FOOTER: f32 = 48.0;
 /// Permissions footer: the hint line.
 pub const PERM_FOOTER: f32 = 24.0;
-pub const FOOTER_TEXT: &str = "Tap a switch \u{2192} its system page.";
+pub const FOOTER_TEXT: &str = "Tap a switch \u{2192} straight to that thang.";
 /// State switch: 36×20 track, 16 dp knob (2 dp inset).
 pub const SWITCH_W: f32 = 36.0;
 pub const SWITCH_H: f32 = 20.0;
