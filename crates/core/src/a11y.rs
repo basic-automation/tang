@@ -115,6 +115,11 @@ pub fn app(label: &str, work: bool, private: bool, paused: bool) -> String {
     s
 }
 
+/// Drawer A–Z rail letter (one button per letter; `#` = digits and symbols).
+pub fn rail_jump(c: char) -> String {
+    format!("Jump to {c}")
+}
+
 pub fn folder(name: &str, apps: usize) -> String {
     format!("Folder, {name}, {apps} apps")
 }

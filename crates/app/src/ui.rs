@@ -5383,12 +5383,30 @@ impl LauncherView {
                             .w(px(RAIL_W))
                             .flex()
                             .flex_col()
-                            .justify_between()
-                            .items_center()
                             .ty(Type::Details)
+                            // Equal cells (as `rail_letter` divides the rail), each a
+                            // TalkBack button widened to 48 dp toward the grid: its
+                            // synthesized tap lands on the cell centre, i.e. that letter.
                             .children(drw::RAIL.iter().map(|l| {
                                 let on = present.contains(l);
-                                div().text_color(if on { c(t.text()) } else { ca(t.text(), 0x50) }).child(l.to_string())
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(if on { c(t.text()) } else { ca(t.text(), 0x50) })
+                                    .child(l.to_string())
+                                    .children(self.a11y.mark_reach(
+                                        format!("rail/{l}"),
+                                        launcher_core::a11y::Role::Button,
+                                        launcher_core::a11y::rail_jump(*l),
+                                        launcher_core::a11y::flag::CLICKABLE,
+                                        48.0 - RAIL_W,
+                                        0.0,
+                                    ))
                             }))
                             .on_scroll_wheel(cx.listener(move |v, e: &ScrollWheelEvent, _w, cx| {
                                 if v.sheet.is_some() || v.sheet_ignore == Some(e.position) {

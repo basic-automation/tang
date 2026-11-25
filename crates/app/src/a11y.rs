@@ -44,6 +44,13 @@ impl A11y {
     /// top and bottom edges: a 40 dp row with 4 dp slop reports its 48 dp
     /// hit area (spec J), still clipped to what is visible.
     pub fn mark_slop(&self, key: impl Into<String>, role: Role, text: impl Into<String>, flags: u16, slop: f32) -> Option<AnyElement> {
+        self.mark_reach(key, role, text, flags, 0.0, slop)
+    }
+
+    /// Like [`A11y::mark_slop`] but the node also reaches `lead` dp past the
+    /// parent's left edge (a narrow edge control, e.g. the A–Z rail, whose
+    /// node is widened to 48 dp toward the content).
+    pub fn mark_reach(&self, key: impl Into<String>, role: Role, text: impl Into<String>, flags: u16, lead: f32, slop: f32) -> Option<AnyElement> {
         if !self.on() {
             return None;
         }
@@ -55,7 +62,7 @@ impl A11y {
                 sink.borrow_mut().push(Node::new(key.clone(), rect, role, text.clone(), flags));
             })
             .absolute()
-            .left_0()
+            .left(gpui::px(-lead))
             .right_0()
             .top(gpui::px(-slop))
             .bottom(gpui::px(-slop))

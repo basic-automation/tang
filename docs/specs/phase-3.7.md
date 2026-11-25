@@ -814,6 +814,8 @@ All sizes obey the size rule (12, 18, 36, 48).
 
 - **Page dots: 'role "page indicator" via className android.widget.SeekBar-style RangeInfo is overkill: use text ...'**: The sentence is garbled: it names a role and className and then rejects them. The final className is never stated. → State it: one node, className android.view.View, contentDescription "Page X of N" (plus ", Feed" or ", Recordings" on those pages), actions ACTION_SCROLL_FORWARD/BACKWARD, no RangeInfo.
 
+- **Drawer A–Z rail** (exit-check fix): A11yProvider bridges only focus, click, long-click and dismiss (no ACTION_SCROLL_FORWARD/BACKWARD), so the rail is not one adjustable node. It publishes one Button per letter, key `rail/<L>`, text "Jump to <L>" (`#` for digits and symbols), in rail order. The rail is split into 27 equal cells, as `drawer::rail_letter` divides it. Each node spans its cell (about 32 dp tall on the 10a) and is widened to 48 dp toward the grid, so explore-by-touch keeps a 48 dp column. A double-tap synthesizes a tap at the node centre, which is that letter's cell, and runs the same jump as a finger tap. Letters with no apps stay enabled and jump to the next section, like a touch. A single adjustable node replaces this list once scroll actions are bridged.
+
 <details><summary>Sources</summary>
 
 - ROADMAP.md:107 (every icon-only control announced by TalkBack)
