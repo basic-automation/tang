@@ -650,9 +650,9 @@ impl LauncherView {
             // System wallpaper: home screen, lock screen or both
             // (WallpaperManager FLAG_SYSTEM = 1, FLAG_LOCK = 2).
             for (id, label, which) in [
-                ("pick-syswall-home", "Set as home screen wallpaper", 1),
-                ("pick-syswall-lock", "Set as lock screen wallpaper", 2),
-                ("pick-syswall-both", "Set as home + lock screen wallpaper", 3),
+                ("pick-syswall-home", "Hang it on home", 1),
+                ("pick-syswall-lock", "Hang it on the lock screen", 2),
+                ("pick-syswall-both", "Hang it on home + lock", 3),
             ] {
                 rows.push(
                     self.edit_item(id, label)
