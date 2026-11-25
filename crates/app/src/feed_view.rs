@@ -157,6 +157,11 @@ pub(super) struct Feed {
     rename_target: Option<String>,
     rules_status: String,
     rules_test: Option<String>,
+    /// D5: the last rules-test line, drawn while it closes.
+    rules_test_last: std::cell::RefCell<String>,
+    /// D2: state cards' presence and their prepaint bounds.
+    cards_flip: tang_ui::flip::Flip<u64>,
+    card_rec: super::FlipRec<u64>,
     suggestions: Vec<String>,
     gen: u64,
     picking: bool,
@@ -179,7 +184,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false,
+            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false,
         }
     }
 }
@@ -906,17 +911,44 @@ impl LauncherView {
             flog::painted();
         }).absolute().size_0());
         let _ = counting;
-        if self.feed.pull > 8.0 || self.feed.refreshing {
-            col = col.child(div().flex().justify_center().child(dm(10.0, c(t.text_dim()), if self.feed.refreshing { "Refreshing…" } else if self.feed.pull > PULL_TRIGGER { "Release to refresh" } else { "Pull to refresh" })));
+        // D2 (P8 in a P4 slot + P5): the pull / refreshing line grows in, its
+        // text rolls between states, and it closes when done.
+        let pl = self.tog(180, 0, self.feed.pull > 8.0 || self.feed.refreshing).clamp(0.0, 1.0);
+        if pl > 0.0 {
+            let label = if self.feed.refreshing { "Refreshing…" } else if self.feed.pull > PULL_TRIGGER { "Release to refresh" } else { "Pull to refresh" };
+            col = col.child(div().flex().justify_center().max_h(px(24.0 * pl)).overflow_hidden().opacity(pl)
+                .child(div().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).child(self.rolled(181, 0, label))));
         }
-        // State cards (no toasts).
-        for card in self.feed_state_cards(t, &subs, cx) {
-            col = col.child(card);
+        // D2 (P8 in a P4 slot): state cards (status, empty, offline, errors,
+        // nothing-yet) grow in and close their slot when they go.
+        for (k, b) in self.feed.card_rec.borrow_mut().drain(..) {
+            self.feed.cards_flip.record(&k, b);
         }
+        let cards = self.feed_state_cards(t, &subs, cx);
+        let keys: Vec<u64> = cards.iter().map(|(k, _)| *k).collect();
+        let (shown, cmov) = self.feed.cards_flip.frame(&keys, Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
+        if cmov {
+            self.icons_moving.set(true);
+        }
+        let mut cards: std::collections::HashMap<u64, AnyElement> = cards.into_iter().collect();
+        for (k, fx) in shown {
+            match cards.remove(&k).filter(|_| !fx.leaving) {
+                Some(el) => {
+                    let probe = super::flip_probe((self.feed.card_rec.clone(), k), fx);
+                    col = col.child(if fx.is_rest() { div().relative().child(el).child(probe) } else {
+                        div().relative().max_h(px(320.0 * fx.grow)).overflow_hidden().child(div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(el)).child(probe)
+                    });
+                }
+                None => col = col.child(div().flex_none().h(px(self.feed.cards_flip.height(&k) * fx.grow))),
+            }
+        }
+        // D2 (P9): digest <-> list crossfade.
+        let dg = self.tog(182, 0, self.feed.digest.is_some()).clamp(0.0, 1.0);
         if let Some((slot, groups)) = self.feed.digest.clone() {
-            col = col.child(self.feed_digest_card(t, slot, &groups, cx));
+            col = col.child(div().opacity(dg).top(px(8.0 * (1.0 - dg))).relative().child(self.feed_digest_card(t, slot, &groups, cx)));
             return col.into_any_element();
         }
+        let list_a = 1.0 - dg;
         // Cards have fixed heights, so only those near the viewport are built; spacers keep
         // the scroll extent (665 cards per frame dropped a scroll gesture to 8 fps on the 10a).
         let n = self.feed.ranked.len();
@@ -947,6 +979,7 @@ impl LauncherView {
                 continue;
             };
             let el = if i == 0 { self.feed_hero(t, i, &subs, cx) } else { self.feed_compact(t, i, &subs, cx) };
+            let el = if list_a < 1.0 { div().opacity(list_a).child(el).into_any_element() } else { el };
             col = col.child(if fx.is_rest() { el } else {
                 div().flex_none().max_h(px(h * fx.grow)).overflow_hidden()
                     .child(div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(el)).into_any_element()
@@ -956,23 +989,23 @@ impl LauncherView {
         col.into_any_element()
     }
 
-    fn feed_state_cards(&mut self, t: &Theme, subs: &[Subscription], cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn feed_state_cards(&mut self, t: &Theme, subs: &[Subscription], cx: &mut Context<Self>) -> Vec<(u64, AnyElement)> {
         let card = |id: &'static str| tang_ui::card(t).id(id).p_4().flex().flex_col().gap_2();
         let action = |id: &'static str, label: &'static str| div().id(id).mt_1().h(px(36.0)).px_4().self_start().rounded(px(18.0)).bg(c(t.text())).flex().items_center()
             .child(dm(12.0, c(t.bg()), label));
         let mut out = vec![];
         if let Some(s) = self.feed.status.clone() {
-            out.push(card("feed-status").child(dm(12.0, c(t.text()), s)).on_click(cx.listener(|v, _, _w, cx| { v.feed.status = None; cx.notify(); })).into_any_element());
+            out.push((feed_key("feed-status"), card("feed-status").child(dm(12.0, c(t.text()), s)).on_click(cx.listener(|v, _, _w, cx| { v.feed.status = None; cx.notify(); })).into_any_element()));
         }
         if subs.is_empty() {
-            out.push(card("feed-empty").child(rt(18.0, c(t.text()), "Not a dang feed yet")).child(dm(12.0, c(t.text_dim()), "Add one by URL, pick from a curated list, or brang your own list from Git."))
-                .child(action("feed-empty-add", "Feed the feed").on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; cx.notify(); }))).into_any_element());
+            out.push((feed_key("feed-empty"), card("feed-empty").child(rt(18.0, c(t.text()), "Not a dang feed yet")).child(dm(12.0, c(t.text_dim()), "Add one by URL, pick from a curated list, or brang your own list from Git."))
+                .child(action("feed-empty-add", "Feed the feed").on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; cx.notify(); }))).into_any_element()));
             return out;
         }
         if let Some(r) = &self.feed.report {
             if r.offline {
                 let ago = self.feed.last_refreshed.map_or("never".into(), |x| format!("{} ago", age_label(now_s(), x)));
-                out.push(card("feed-offline").child(rt(16.0, c(t.text()), "Offline · showin' the stash")).child(dm(12.0, c(t.text_dim()), format!("Last rang in {ago}. Pull to retry when you're back online."))).into_any_element());
+                out.push((feed_key("feed-offline"), card("feed-offline").child(rt(16.0, c(t.text()), "Offline · showin' the stash")).child(dm(12.0, c(t.text_dim()), format!("Last rang in {ago}. Pull to retry when you're back online."))).into_any_element()));
             } else {
                 // Only the (≤ 3) feeds shown: status() of every feed per frame cost hundreds of queries.
                 let shown: Vec<(String, Option<i64>)> = r.errors.iter().take(3).map(|(u, _)| (u.clone(),
@@ -984,7 +1017,7 @@ impl LauncherView {
                     let u = url.clone();
                     // Feed settings live behind ⋮ / long-press (user decision), not a button on the card.
                     let u2 = u.clone();
-                    out.push(tang_ui::card(t).id(("feed-err", i)).relative().p_4().flex().flex_col().gap_2()
+                    out.push((feed_key(&format!("feed-err-{url}")), tang_ui::card(t).id(("feed-err", i)).relative().p_4().flex().flex_col().gap_2()
                         .child(div().flex().items_center()
                             .child(div().flex_1().min_w_0().child(rt(16.0, c(t.danger()), format!("{name} ain't answerin'. Dang!"))))
                             .child(div().id(("feed-err-more", i)).size(px(28.0)).flex_none().flex().items_center().justify_center().rounded(px(14.0))
@@ -992,12 +1025,12 @@ impl LauncherView {
                                 .on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))))
                         .child(dm(12.0, c(t.text_dim()), format!("{err} · last worked {last} · tryin' again, slower each time")))
                         .child(self.feed_err_long_press(u2, cx))
-                        .into_any_element());
+                        .into_any_element()));
                 }
             }
         }
         if self.feed.ranked.is_empty() && self.feed.digest.is_none() && !self.feed.refreshing {
-            out.push(card("feed-nothing").child(dm(12.0, c(t.text_dim()), if self.feed.tag.is_some() { "Nothing under this tag yet." } else { "Nothing yet. Pull to refresh." })).into_any_element());
+            out.push((feed_key("feed-nothing"), card("feed-nothing").child(dm(12.0, c(t.text_dim()), if self.feed.tag.is_some() { "Nothing under this tag yet." } else { "Nothing yet. Pull to refresh." })).into_any_element()));
         }
         out
     }
@@ -1025,8 +1058,16 @@ impl LauncherView {
     fn feed_meta(&self, t: &Theme, r: &Ranked, subs: &[Subscription]) -> gpui::Div {
         let name = subs.iter().find(|s| s.url == r.entry.item.feed_url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(&r.entry.item.feed_url));
         div().flex().items_center().gap(px(6.0)).min_w_0()
-            .child(div().size(px(8.0)).rounded(px(4.0)).flex_none().when(!r.entry.read, |d| d.bg(c(t.accent()))))
-            .child(dm(10.0, c(t.text_dim()), format!("{name} · {}", age_label(now_s(), r.entry.when()))).overflow_hidden().whitespace_nowrap().text_ellipsis())
+            // D4 (P8 dot): the unread dot shrinks away when read (and pops back).
+            .child({
+                let fk = feed_key(&r.entry.item.key);
+                let u = self.tog(170, fk, !r.entry.read);
+                div().size(px(8.0)).flex_none().flex().items_center().justify_center()
+                    .child(div().size(px(8.0 * u.max(0.0))).rounded(px(4.0)).bg(tang_ui::enter::fade(c(t.accent()), u.clamp(0.0, 1.0))))
+            })
+            // D4 (P5): the age label rolls when it ticks over.
+            .child(div().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().text_ellipsis()
+                .child(self.rolled(171, feed_key(&r.entry.item.key), &format!("{name} · {}", age_label(now_s(), r.entry.when())))))
     }
 
     fn feed_more_btn(&self, t: &Theme, i: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1303,7 +1344,8 @@ impl LauncherView {
         let (boxed, title) = match check { Some((b, x)) => (Some(b), x), None => (None, title) };
         div().id(id).px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| d.bg(c(popup::muted(t))))
             .children(boxed.map(|b| div().size(px(22.0)).flex_none().rounded(px(6.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
-                .when(b, |d| d.bg(c(t.accent())).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0)))))
+                .bg(tang_ui::enter::fade(c(t.accent()), self.tog(172, super::tkey(&title), b).clamp(0.0, 1.0)))
+                .when(self.tog(172, super::tkey(&title), b) > 0.0, |d| d.child(div().opacity(self.tog(172, super::tkey(&title), b).clamp(0.0, 1.0)).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0 * self.tog(172, super::tkey(&title), b).max(0.3)))))))
             .child(div().flex_1().min_w_0().flex().flex_col()
                 .child(rt(16.0, c(if on { t.accent() } else { t.text() }), title))
                 .when(!sub.is_empty(), |d| d.child(dm(10.0, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis())))
@@ -1352,7 +1394,8 @@ impl LauncherView {
             .child(self.sheet_title(t, "Add a feed by URL", "Site or feed address. HTTPS only. No sketchy shit."))
             .child(self.field(t, "fu-field", Field::Url, "example.com or https://…/feed.xml", typed)
                 .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Url, cur); cx.notify(); })));
-        if let Some(s) = &self.feed.status { d = d.child(div().px_5().child(dm(11.0, c(t.accent()), s.clone()))) }
+        // D5 (P8 + P5): the discover status line rises in and rolls on change.
+        if let Some(s) = self.feed.status.clone() { d = d.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(11.0)).text_color(c(t.accent())).child(self.rolled(175, 0, &s))) }
         for (i, cand) in self.feed.candidates.clone().into_iter().enumerate() {
             let on = self.feed.picked.contains(&cand.found.url);
             let sub = match &cand.error { Some(e) => e.clone(), None => cand.preview.iter().take(2).cloned().collect::<Vec<_>>().join(" · ") };
@@ -1378,7 +1421,8 @@ impl LauncherView {
                 Some(Err(e)) => (e.clone(), vec![]),
                 Some(Ok(f)) => (format!("{} feeds{}", f.len(), if l.source.keep_in_sync { " · in sync" } else { "" }), lists::categories(f).into_iter().take(4).collect()),
             };
-            let mut card = tang_ui::card(t).id(("fb-list", i)).mx_5().p_3().flex().flex_col().gap_2().when(mine, |d| d.border_color(c(t.accent())))
+            let mut card = tang_ui::card(t).id(("fb-list", i)).mx_5().p_3().flex().flex_col().gap_2().border_color(if self.tog(177, i as u64, mine) > 0.5 { c(t.accent()) } else { c(t.text()) })
+                .border_color(tang_ui::enter::fade(c(t.accent()), self.tog(177, i as u64, mine).clamp(0.0, 1.0)))
                 .child(rt(16.0, c(t.text()), l.source.name.clone())).child(dm(10.0, c(t.text_dim()), sub));
             let mut row = div().flex().flex_wrap().gap_1();
             for (cat, n) in chips { row = row.child(tang_ui::tag(t, format!("{cat} · {n}"))) }
@@ -1443,7 +1487,7 @@ impl LauncherView {
             .child(self.sheet_title(t, "Add a list from Git", "Any HTTPS Git host or a direct .opml URL. Read only when you browse lists."))
             .child(self.field(t, "fg-field", Field::Git, "https://codeberg.org/you/feeds", typed)
                 .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Git, cur); cx.notify(); })));
-        if let Some(s) = &self.feed.git.status { d = d.child(div().px_5().child(dm(11.0, c(t.accent()), s.clone()))) }
+        if let Some(s) = self.feed.git.status.clone() { d = d.child(div().px_5().font_family("DM Mono").text_size(tang_ui::rem(11.0)).text_color(c(t.accent())).child(self.rolled(176, 0, &s))) }
         for (i, (path, subs, on)) in self.feed.git.files.clone().into_iter().enumerate() {
             let sub = subs.as_ref().map_or("couldn't read".to_string(), |s| lists::summarize(s));
             d = d.child(self.sheet_row(t, ("fg-file", i), format!("{} {}", if on { "\u{1}" } else { "\u{2}" }, path.rsplit('/').next().unwrap_or(&path)), sub, false)
@@ -1514,12 +1558,20 @@ impl LauncherView {
                 let cur = v.feed_subs().iter().find(|s| s.url == u1).map(|s| s.title.clone()).unwrap_or_default();
                 v.feed.rename_target = Some(u1.clone()); v.feed_focus(Field::Rename, cur); cx.notify();
             })))
-            .children((self.feed.focus == Some(Field::Rename)).then(|| self.field(t, "ff-rename-field", Field::Rename, "Name", String::new())))
+            .children({
+                // D5 (P4): the inline field grows in / closes under its row.
+                let lv = self.tog(173, super::tkey("Rename"), self.feed.focus == Some(Field::Rename)).clamp(0.0, 1.0);
+                (lv > 0.0).then(|| div().max_h(px(64.0 * lv)).overflow_hidden().opacity(lv).child(self.field(t, "ff-rename-field", Field::Rename, "Name", String::new())))
+            })
             .child(edit("ff-tag", "Re-tag".into(), if s.tags.is_empty() { "untagged · comma-separated".into() } else { s.tags.join(", ") }, false).on_click(cx.listener(move |v, _, _w, cx| {
                 let cur = v.feed_subs().iter().find(|s| s.url == u2).map(|s| s.tags.join(", ")).unwrap_or_default();
                 v.feed.rename_target = Some(u2.clone()); v.feed_focus(Field::Retag, cur); cx.notify();
             })))
-            .children((self.feed.focus == Some(Field::Retag)).then(|| self.field(t, "ff-tag-field", Field::Retag, "tech, news", String::new())))
+            .children({
+                // D5 (P4): the inline field grows in / closes under its row.
+                let lv = self.tog(173, super::tkey("Retag"), self.feed.focus == Some(Field::Retag)).clamp(0.0, 1.0);
+                (lv > 0.0).then(|| div().max_h(px(64.0 * lv)).overflow_hidden().opacity(lv).child(self.field(t, "ff-tag-field", Field::Retag, "tech, news", String::new())))
+            })
             .child(edit("ff-mute", if s.muted { "Unmute".into() } else { "Shush".into() }, "Shushed feeds don't refresh or show".into(), false).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u3, |s| s.muted = !s.muted); }
                 v.feed_rerank(); cx.notify();
@@ -1653,7 +1705,13 @@ impl LauncherView {
             .child(self.sheet_title(t, &name, "TOML, applied top to bottom. if = { tag | source | age_lt | read_ratio_feed_gt } → add | mul | hide"))
             .child(lines.id("fr-editor").on_click(cx.listener(move |v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
             .child(div().px_5().child(dm(11.0, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
-            .children(self.feed.rules_test.clone().map(|s| div().px_5().child(dm(11.0, c(t.text()), s))))
+            .children({
+                // D5 (P4 + P5): the rules test result grows in and rolls when re-run.
+                let lv = self.tog(178, 0, self.feed.rules_test.is_some()).clamp(0.0, 1.0);
+                if let Some(s) = &self.feed.rules_test { *self.feed.rules_test_last.borrow_mut() = s.clone(); }
+                let s = self.feed.rules_test_last.borrow().clone();
+                (lv > 0.0).then(|| div().px_5().max_h(px(96.0 * lv)).overflow_hidden().opacity(lv).font_family("DM Mono").text_size(tang_ui::rem(11.0)).text_color(c(t.text())).child(self.rolled(179, 0, &s)))
+            })
             .child(div().px_5().child(dm(9.0, c(t.text_dim()), format!("{n_lines} lines"))))
             .child(div().flex().child(self.sheet_button(t, "fr-test", "Take that thang for a spin".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
                 match RuleSet::parse(&v.feed.input) {
@@ -1716,8 +1774,12 @@ impl LauncherView {
             Some(rr) => format!("read {} of ~{} · read ratio {rr:.2}", mmss(e.read_secs), mmss(expected)),
             None => "too short for a read ratio".into(),
         };
-        let pill = |id: (&'static str, usize), label: String, filled: bool| div().id(id).h(px(30.0)).px_3().rounded(px(15.0)).border_2().border_color(c(if filled { t.accent() } else { t.text() }))
-            .when(filled, |d| d.bg(c(t.accent()))).flex().items_center().gap_1().child(dm(11.0, c(if filled { t.bg() } else { t.text() }), label));
+        // D5 (P10): a tag chip's fill tweens when it is toggled.
+        let pill = |id: (&'static str, usize), label: String, filled: bool| {
+            let f = self.tog(174, super::tkey(&label), filled).clamp(0.0, 1.0);
+            div().id(id).h(px(30.0)).px_3().rounded(px(15.0)).border_2().border_color(c(if f > 0.5 { t.accent() } else { t.text() }))
+                .bg(tang_ui::enter::fade(c(t.accent()), f)).flex().items_center().gap_1().child(dm(11.0, c(if f > 0.5 { t.bg() } else { t.text() }), label))
+        };
         let mut yours = div().px_5().flex().flex_wrap().gap_1();
         for (k, tg) in e.user_tags.iter().enumerate() {
             let tg2 = tg.clone();
