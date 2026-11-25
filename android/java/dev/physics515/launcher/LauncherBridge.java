@@ -133,7 +133,8 @@ public final class LauncherBridge {
 
     /**
      * Set the system wallpaper from ARGB pixels. which: 1 home, 2 lock, 3 both.
-     * Needs SET_WALLPAPER (normal permission). Only on explicit user request.
+     * Needs SET_WALLPAPER (normal permission). Home is kept in step with the
+     * theme in effect (called off the UI thread, deduped); lock only on request.
      */
     public static boolean setSystemWallpaper(int[] argb, int w, int h, int which) {
         try {

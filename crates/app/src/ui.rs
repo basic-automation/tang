@@ -842,7 +842,7 @@ impl LauncherView {
         sync_reduce_motion(this.anim_scale, cx);
         actions::set_allow_rotation(this.layout.home.allow_rotation);
         tang_ui::set_font_scale(actions::font_scale());
-        this.bundles = bundle_view::Bundles::load(&this.paths.themes);
+        this.bundles = bundle_view::Bundles::load(&this.paths.themes, &this.paths.cache);
         this.migrate_icon_style();
         this.migrate_tang_widgets();
         this.apply_bundle();
@@ -7805,8 +7805,9 @@ impl Render for LauncherView {
             self.recordings_prepare(cx);
         }
         let rec_overlay = self.rec.open.then(|| self.rec_view(top, bottom, cx));
-        let backdrop = self.backdrop_view(vw, vh, scale, cx);
-        self.warm_ridges(vw, vh, scale);
+        // No backdrop of our own: the window is transparent over the system
+        // wallpaper, which follows the bundle in effect once things settle.
+        self.sync_system_wallpaper((vw * scale).round() as u32, (vh * scale).round() as u32, cx);
         // Special pages (Recordings; Feed in Phase 7): full height down to the
         // floating page dots, no dock or pill.
         let on_home = self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus()) && !self.drawer_open();
@@ -7897,7 +7898,6 @@ impl Render for LauncherView {
             .pb(px(bottom))
             .pl(px(left))
             .pr(px(right))
-            .children(backdrop)
             .child(if special.is_some() {
                 div().flex_1().into_any_element()
             } else if self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some()) {

@@ -647,24 +647,18 @@ impl LauncherView {
         };
         let mut rows: Vec<AnyElement> = vec![div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Colours, wallpaper and icons together").into_any_element()];
         if target.is_none() {
-            // System wallpaper: home screen, lock screen or both
-            // (WallpaperManager FLAG_SYSTEM = 1, FLAG_LOCK = 2).
-            for (id, label, which) in [
-                ("pick-syswall-home", "Hang it on home", 1),
-                ("pick-syswall-lock", "Hang it on the lock screen", 2),
-                ("pick-syswall-both", "Hang it on home + lock", 3),
-            ] {
-                rows.push(
-                    self.edit_item(id, label)
-                        .on_click(cx.listener(move |v, _, w, cx| {
-                            let (vw, vh): (f32, f32) = (w.viewport_size().width.into(), w.viewport_size().height.into());
-                            let k = w.scale_factor();
-                            v.set_system_wallpaper(which, (vw * k).round() as u32, (vh * k).round() as u32);
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                );
-            }
+            // Home always follows the theme (sync_system_wallpaper); the lock
+            // screen is opt-in (WallpaperManager FLAG_LOCK = 2).
+            rows.push(
+                self.edit_item("pick-syswall-lock", "Hang it on the lock screen")
+                    .on_click(cx.listener(move |v, _, w, cx| {
+                        let (vw, vh): (f32, f32) = (w.viewport_size().width.into(), w.viewport_size().height.into());
+                        let k = w.scale_factor();
+                        v.set_lock_wallpaper((vw * k).round() as u32, (vh * k).round() as u32, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
         }
         if target.is_some() {
             let tg = target.clone();
