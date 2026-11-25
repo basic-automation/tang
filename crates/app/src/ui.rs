@@ -498,6 +498,8 @@ struct LauncherView {
     drag_from_ws: Option<usize>,
     /// Drag across workspaces: hold over a bar chip (pager::ChipHover).
     chip_hover: launcher_core::pager::ChipHover,
+    /// Drag hint capsule motion (spec R): rise, width morph, exit on drop.
+    hint_m: std::cell::RefCell<Option<tang_ui::HintMotion>>,
     /// Workspace bar chips as last painted (window px), for drag hover.
     chip_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, usize)>>>,
     /// Notification dots: (user serial, package) → summary.
@@ -744,6 +746,7 @@ impl LauncherView {
             drag_new_pages: vec![],
             drag_from_ws: None,
             chip_hover: Default::default(),
+            hint_m: Default::default(),
             chip_bounds: Default::default(),
             notifs: HashMap::new(),
             editing_wordmark: false,
@@ -5507,8 +5510,8 @@ impl LauncherView {
 
     /// Drag visuals under the lifted icon: target ring (or dock gap), the
     /// source cell's outline, and a hint pill above the dock with the outcome.
-    fn drop_hint(&self) -> Vec<AnyElement> {
-        let Some(d) = self.drag.as_ref().filter(|d| d.lifted) else { return vec![] };
+    fn drop_hint(&self, cx: &App) -> Vec<AnyElement> {
+        let Some(d) = self.drag.as_ref().filter(|d| d.lifted) else { return self.hint_el(None, cx).into_iter().collect() };
         let t = self.themes.active();
         let g = self.geo;
         let full_top = g.dock_top - g.rows as f32 * g.cell_h;
@@ -5522,11 +5525,7 @@ impl LauncherView {
         };
         let name = self.app_label(&d.item);
         let mut out = vec![];
-        let pill = |text: String| {
-            div().absolute().left_0().right_0().top(px(g.dock_top - 40.0)).flex().justify_center()
-                .child(div().px_3().py_1().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).ty(Type::P).whitespace_nowrap().child(text))
-                .into_any_element()
-        };
+        let pill = |text: String| self.hint_el(Some(text), cx);
         if let Some((target, _)) = self.folder_hover.clone().filter(|(t, _)| self.item_at(t).is_some()) {
             let rect = match target {
                 lay::Target::Home(vp) => Some((g.x0 + vp.col as f32 * g.cell_w, full_top + vp.row as f32 * g.cell_h, g.cell_w, g.cell_h)),
@@ -5537,13 +5536,13 @@ impl LauncherView {
             match (self.folder_drop(), rect) {
                 (Some((_, Item::Folder(_))), Some((x, y, w, h))) => {
                     out.push(ring(x, y, w, h, c(t.accent())));
-                    out.push(pill(format!("Add to {target_name}")));
+                    out.extend(pill(format!("Add to {target_name}")));
                 }
                 (Some(_), Some((x, y, w, h))) => {
                     out.push(ring(x, y, w, h, c(t.accent())));
-                    out.push(pill(format!("Make a folder with {target_name}")));
+                    out.extend(pill(format!("Make a folder with {target_name}")));
                 }
-                _ => out.push(pill(format!("Hold over {target_name} to make a folder"))),
+                _ => out.extend(pill(format!("Hold over {target_name} to make a folder"))),
             }
             // Source keeps its dim placeholder.
             if let lay::Source::Home(p) = &d.from {
@@ -5601,22 +5600,45 @@ impl LauncherView {
             }
             lay::Source::External => {}
         }
-        if let Some(text) = hint {
-            out.push(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(g.dock_top - 40.0))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div().px_3().py_1().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).ty(Type::P).whitespace_nowrap().child(text),
-                    )
-                    .into_any_element(),
-            );
-        }
+        out.extend(self.hint_el(hint, cx));
         out
+    }
+
+    /// The drag hint capsule above the dock (spec R, `tang_ui::hint`):
+    /// `text` while a drag shows one; None once it has none. When the drag
+    /// ends the capsule fades (accepted) or shakes then fades (refused: the
+    /// last hint said the drop could not land).
+    fn hint_el(&self, text: Option<String>, cx: &App) -> Option<AnyElement> {
+        let now = std::time::Instant::now();
+        let k = self.menu_k(cx);
+        let width = |s: &str| tang_ui::hint::width_for(tang_ui::measure_cx(cx.text_system(), s, Type::P));
+        let mut slot = self.hint_m.borrow_mut();
+        let dragging = self.drag.as_ref().is_some_and(|d| d.lifted);
+        match (text, slot.as_mut()) {
+            (Some(text), Some(m)) if m.dismissed_at.is_none() => {
+                if text.as_str() != m.text.as_ref() {
+                    let w = m.frame(width(&m.text), now, k).width;
+                    m.set_text(text, w, now);
+                }
+            }
+            (Some(text), _) => *slot = Some(tang_ui::HintMotion::new(text, now)),
+            (None, Some(m)) if m.dismissed_at.is_none() => {
+                if !dragging && m.text.as_ref() == "Home is full" {
+                    m.refuse(now);
+                } else {
+                    m.accept(now);
+                }
+            }
+            (None, _) => {}
+        }
+        let m = slot.as_ref()?;
+        let f = m.frame(width(&m.text), now, k);
+        if f.gone {
+            *slot = None;
+            return None;
+        }
+        let t = self.themes.active();
+        Some(div().absolute().left_0().right_0().top(px(self.geo.dock_top - 40.0)).child(tang_ui::hint(t, m, &f)).into_any_element())
     }
 
     /// The lifted icon under the finger.
@@ -8010,7 +8032,7 @@ impl Render for LauncherView {
             .children(self.confirm_columns_view(cx))
             .children(menu_els)
             .children(self.drop_bar_view(vw))
-            .children(self.drop_hint())
+            .children(self.drop_hint(cx))
             .children(self.drag_overlay())
             .children(self.preview_view(vw))
             .child(drag_tracker(cx.entity().downgrade()).absolute().inset_0())

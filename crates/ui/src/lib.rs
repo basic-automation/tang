@@ -9,6 +9,7 @@
 
 pub mod chip_row;
 pub mod glyph;
+pub mod hint;
 pub mod icon;
 pub mod menu;
 pub mod pill;
@@ -17,6 +18,7 @@ pub mod results;
 pub mod results_motion;
 pub use rec_row::{rec_glyph, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRowData, RecRowState};
 pub use chip_row::{chip_row, ChipRowMotion};
+pub use hint::{hint, HintMotion};
 pub use glyph::{glyph, glyph_at, glyph_moment, Glyph};
 pub use icon::{animated_icon, animated_icon_ex, letter_face, stagger, IconMotion};
 pub mod text;
