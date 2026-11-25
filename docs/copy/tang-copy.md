@@ -304,7 +304,7 @@ All 322 strings approved by the user, 2026-11-24 (sheet revision 193). Voice gui
 | + name your own thang | + name your own | button | su_spaces |
 | Dang, / don't be a Wang. / This is / Tang! / Slap an app / on this Thang! | Dang, / don't be a Wang. / This is / Tang! / Slap an app / on this Thang! | heading | su_reveal |
 | Show me that damn thang | Show me home | button | su_reveal |
-| Lookin' bare. Long-press an app in the drawer and slap it here. | Drop to add · long-press an app in the drawer | empty-state | su_home |
+| Lookin' bare. Long-press an app, slap it here. | Drop to add · long-press an app in the drawer | empty-state | su_home |
 
 ### Pages and workspaces
 | New | Current | Kind | Where |
@@ -378,7 +378,7 @@ All 322 strings approved by the user, 2026-11-24 (sheet revision 193). Voice gui
 | Less of that thang / Edit tags | Show less like this / Edit tags | button | alg_why |
 | Tags / YOURS / FROM THE FEED / SUGGESTED · keyword extraction / + add a tag… | Tags / YOURS / FROM THE FEED / SUGGESTED · keyword extraction / + add a tag… | label | alg_tags |
 | Suggestions come from the article text (YAKE / TF-IDF over your library), never a server. ✓ makes one your tag. | Suggestions come from the article text (YAKE / TF-IDF over your library), never a server. ✓ keeps one as your tag. | privacy | alg_tags |
-| Your tags / How hard each one hangs in For you, rules and scripts | Your tags / Weight used by For you, rules and scripts | heading | alg_tag_weights |
+| Your tags / How hard each hangs in For you, rules and scripts | Your tags / Weight used by For you, rules and scripts | heading | alg_tag_weights |
 | My rules / custom.toml · runs top to bottom / ✓ legit · 4 rules | My rules / custom.toml · applied top to bottom / ✓ valid · 4 rules | heading | alg_rules |
 | Take that thang for a spin / Save | Test on feed / Save | button | alg_rules |
 | Script · Phase 7.5 · sandboxed, no network or files | Script · Phase 7.5 · sandboxed, no network/files | hint | alg_script |

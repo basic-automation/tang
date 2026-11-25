@@ -1145,7 +1145,7 @@ def su_home(b, x, y):
     wordmark(b, f, t, 24, 70)
     for i in range(4):
         b.rect(f, 40 + i * 88, DOCK_Y, 56, 56, "none", 16, stroke=t["text"], sw=1.5, opacity=0.5)
-    hint(b, f, t, W / 2, DOCK_Y - 56, "Lookin' bare. Long-press an app in the drawer and slap it here.")
+    hint(b, f, t, W / 2, DOCK_Y - 56, "Lookin' bare. Long-press an app, slap it here.")
     pill(b, f, t, SEARCH_Y4); gbar(b, f, t)
     theme_tag(b, f, t, "setup · revealed home (empty)")
 
@@ -3588,7 +3588,7 @@ def alg_tags(b, x, y):
 def alg_tag_weights(b, x, y):
     t = THEMES["Topo"]; f = b.frame("Feed · tag weights", x, y, W, H, t["bg"], clip=True)
     b.path(f, [(30, 62), (20, 72), (30, 82)], t["text"], 2.2)
-    b.text(f, "Your tags", 46, 58, SUBF, 22, t["text"]); b.text(f, "How hard each one hangs in For you, rules and scripts", 46, 90, BODY, 11.5, t["dim"])
+    b.text(f, "Your tags", 46, 58, SUBF, 22, t["text"]); b.text(f, "How hard each hangs in For you, rules and scripts", 46, 90, BODY, 11.5, t["dim"])
     rows = [("rust", 2, 41), ("android", 1, 63), ("space", 2, 18), ("science-long-reads", 1, 9), ("release-notes", 0, 27),
             ("crypto", -3, 12), ("rumours", -2, 30), ("sports", -1, 5)]
     yy = 130

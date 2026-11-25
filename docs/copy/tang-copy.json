@@ -1778,7 +1778,7 @@
   "where": "su_reveal"
  },
  {
-  "new": "Lookin' bare. Long-press an app in the drawer and slap it here.",
+  "new": "Lookin' bare. Long-press an app, slap it here.",
   "current": "Drop to add · long-press an app in the drawer",
   "kind": "empty-state",
   "screen": "Setup",
@@ -2212,7 +2212,7 @@
   "where": "alg_tags"
  },
  {
-  "new": "Your tags / How hard each one hangs in For you, rules and scripts",
+  "new": "Your tags / How hard each hangs in For you, rules and scripts",
   "current": "Your tags / Weight used by For you, rules and scripts",
   "kind": "heading",
   "screen": "Feed sorting",
