@@ -49,6 +49,11 @@ const SAFE_ROW_H: f32 = 48.0;
 fn row_h() -> f32 {
     tang_ui::results::row_height()
 }
+/// Slop each side of a search result row: the row element is a 48 dp hit
+/// pulled back to its 40 dp pitch by negative margins (spec J).
+fn row_slop() -> f32 {
+    ((popup::ROW_HIT - row_h()) / 2.0).max(0.0)
+}
 /// Search box: fixed height so a row's position is known without measuring.
 const SEARCH_H: f32 = 48.0;
 /// Space under the search box (mb_4), above it (mt_2), and the results panel's py_1.
@@ -2440,7 +2445,10 @@ impl LauncherView {
         use launcher_core::a11y::{flag as axf, Role as AxRole};
         let ax_flags = |tappable: bool| if tappable { axf::CLICKABLE | axf::LONG_CLICKABLE } else { axf::LONG_CLICKABLE };
         let ax_role = |tappable: bool| if tappable { AxRole::Button } else { AxRole::View };
-        let mut head = text_el(("glance-head", 0), h.text.clone(), Type::H2).flex_shrink(1.0).relative()
+        // The date line is ~40 dp of H2 text: an 8 dp slop each side (pulled back
+        // by negative margins, so nothing moves) gives it a >= 48 dp hit and node.
+        let mut head = div().id("glance-head-hit").relative().flex_shrink(1.0).min_w_0().py(px(8.0)).my(px(-8.0))
+            .child(text_el(("glance-head", 0), h.text.clone(), Type::H2))
             .children(self.a11y.mark("glance/head", ax_role(tap(&h.tap).is_some()), launcher_core::a11y::glance(&h.text, false), ax_flags(tap(&h.tap).is_some())));
         if let Some(k) = tap(&h.tap) {
             head = head.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
@@ -6375,7 +6383,10 @@ impl LauncherView {
             .relative()
             // Never shrink: a long list scrolls (result-rows) instead of squeezing rows.
             .flex_none()
-            .h(px(row_h()))
+            // 48 dp hit over the 40 dp pitch; where rows overlap the later one takes the touch.
+            .h(px(row_h() + 2.0 * row_slop()))
+            .my(px(-row_slop()))
+            .block_mouse_except_scroll()
             .child(long_press)
             .pl(px(tang_ui::results::metrics::INSET)).pr(px(tang_ui::results::metrics::INSET))
             .flex()
@@ -6500,7 +6511,9 @@ impl LauncherView {
         div()
             .id(SharedString::from(key.clone()))
             .relative()
-            .h(px(row_h()))
+            .h(px(row_h() + 2.0 * row_slop()))
+            .my(px(-row_slop()))
+            .block_mouse_except_scroll()
             .pl(px(tang_ui::results::metrics::INSET)).pr(px(tang_ui::results::metrics::INSET))
             .flex()
             .items_center()
@@ -6561,7 +6574,9 @@ impl LauncherView {
             .id(SharedString::from(format!("setting-{}", e.id)))
             .relative()
             .flex_none()
-            .h(px(row_h()))
+            .h(px(row_h() + 2.0 * row_slop()))
+            .my(px(-row_slop()))
+            .block_mouse_except_scroll()
             .pl(px(tang_ui::results::metrics::INSET)).pr(px(tang_ui::results::metrics::INSET))
             .flex()
             .items_center()
@@ -6663,9 +6678,10 @@ impl LauncherView {
         // (px 8 + 12 dp gap, not rem-based spacing).
         let label_avail = width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0;
         let action_h = popup::action_row_height(fs);
-        let action_slop = ((popup::ROW_HIT - action_h) / 2.0).max(0.0);
+        let action_slop = popup::action_slop(fs);
         let ts = cx.text_system().clone();
-        let mut list = div().id("menu-rows").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&m.scroll);
+        // Padded by the slop so the first and last rows' 48 dp hits stay inside the clip.
+        let mut list = div().id("menu-rows").size_full().flex().flex_col().py(px(action_slop)).overflow_y_scroll().track_scroll(&m.scroll);
         if let Some(n) = self.notif_for(&m.id) {
             // Long-press shows the newest notification, as on Pixel.
             list = list.child(
@@ -6782,10 +6798,12 @@ impl LauncherView {
             };
             let band = |d: gpui::Div| d.absolute().top(px(2.0)).bottom(px(2.0)).left(px(4.0)).right(px(4.0)).rounded(px(popup::RADIUS - popup::PAD));
             let shadow = lift.map(|_| {
-                band(div()).top(px(2.0 + popup::SHADOW)).bottom(px(2.0 - popup::SHADOW)).left(px(popup::PAD + 4.0 + popup::SHADOW)).right(px(popup::PAD + 4.0 - popup::SHADOW)).bg(c(t.text()))
+                band(div()).top(px(action_slop + 2.0 + popup::SHADOW)).bottom(px(action_slop + 2.0 - popup::SHADOW)).left(px(popup::PAD + 4.0 + popup::SHADOW)).right(px(popup::PAD + 4.0 - popup::SHADOW)).bg(c(t.text()))
             });
             let l = lift.unwrap_or(0.0);
-            list = list.child(div().relative().flex_none().top(px(rr)).opacity(ro).children(shadow).child(
+            // The 48 dp hit: the 40 dp band plus slop, pulled back to the band's
+            // pitch by negative margins; where rows overlap the later one takes the touch.
+            list = list.child(div().id(("menu-row-hit", n)).relative().flex_none().top(px(rr)).my(px(-action_slop)).py(px(action_slop)).block_mouse_except_scroll().opacity(ro).children(shadow).children(sc_press).child(
                 popup::row_band(action_h)
                     .id(("menu-row", n))
                     .relative()
@@ -6799,13 +6817,12 @@ impl LauncherView {
                     .top(px(-l))
                     .left(px(-l))
                     .when(lift.is_some(), |d| d.child(band(div()).bg(c(popup::muted(t)))))
-                    .children(sc_press)
                     .active(|d| d.bg(c(popup::muted(t))))
                     .child(icon)
                     .child(popup::row_label(c(t.text()), label))
                     // Shortcut rows: 6-dot handle at the right edge — long-press and drag pins it.
-                    .when(matches!(item, MenuItem::Shortcut(_)), |d| d.child(div().flex_none().px_1().child(drag_dots(c(t.text_dim())))))
-                    .on_click(cx.listener(move |v, _, w, cx| {
+                    .when(matches!(item, MenuItem::Shortcut(_)), |d| d.child(div().flex_none().px_1().child(drag_dots(c(t.text_dim()))))),
+            ).on_click(cx.listener(move |v, _, w, cx| {
                         let scale = w.scale_factor();
                         let width: f32 = w.viewport_size().width.into();
                         v.close_menu();
@@ -6855,8 +6872,7 @@ impl LauncherView {
                             }
                         }
                         cx.notify();
-                    })),
-            ));
+                    })));
         }
 
         let mut list = Some(list);
@@ -7692,7 +7708,7 @@ impl Render for LauncherView {
                     AnyHit::App(h) => { let a = &self.apps[h.index]; launcher_core::a11y::app(&a.label, a.work, a.private, a.paused) }
                     AnyHit::Setting(h) => settings_catalog().entries[h.index].title.clone(),
                     AnyHit::Action(h) => h.action.title().to_string(),
-                }).and_then(|text| self.a11y.mark_slop(format!("row/{}", self.hit_key(h)), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE, ((popup::ROW_HIT - row_h()) / 2.0).max(0.0)));
+                }).and_then(|text| self.a11y.mark_slop(format!("row/{}", self.hit_key(h)), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE, row_slop()));
                 let el = match h {
                     AnyHit::App(h) => self.row(h, row_w, window, cx).into_any_element(),
                     AnyHit::Setting(h) => self.setting_row(h, row_w, window, cx).into_any_element(),

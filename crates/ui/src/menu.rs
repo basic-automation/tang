@@ -114,6 +114,13 @@ pub fn action_row_height(scale: f32) -> f32 {
     text_row_height(scale, &[PERM_LABEL])
 }
 
+/// Slop each side of an Actions row inside its [`ROW_HIT`] target. The list
+/// pads top and bottom by this much so the first and last rows keep their
+/// whole 48 dp hit (and a11y node) inside the scroll clip.
+pub fn action_slop(scale: f32) -> f32 {
+    ((ROW_HIT - action_row_height(scale)) / 2.0).max(0.0)
+}
+
 /// The Permissions hint footer: [`PERM_FOOTER`], growing with its Details line.
 pub fn perm_footer_height(scale: f32) -> f32 {
     PERM_FOOTER.max(PERM_SUB * scale * LINE + ROW_PAD)
@@ -124,14 +131,14 @@ pub fn perm_footer_height(scale: f32) -> f32 {
 /// a code-side addition (build.py leaves it out): the border is drawn inside
 /// the card's box here. `perm_rows_h` is the summed [`perm_row_height`]s.
 pub fn natural_height(action_rows: usize, perm_rows_h: f32, tabs: bool, scale: f32) -> f32 {
-    let actions = action_rows as f32 * action_row_height(scale) + ACT_FOOTER + DIVIDER;
+    let actions = action_rows as f32 * action_row_height(scale) + 2.0 * action_slop(scale) + ACT_FOOTER + DIVIDER;
     let perms = if tabs { perm_rows_h.max(ROW_H) + perm_footer_height(scale) } else { 0.0 };
     chrome(tabs) + actions.max(perms)
 }
 
 /// Smallest card: chrome, one list row and the larger footer.
 pub fn min_height(tabs: bool, scale: f32) -> f32 {
-    chrome(tabs) + action_row_height(scale) + (ACT_FOOTER + DIVIDER).max(if tabs { perm_footer_height(scale) } else { 0.0 })
+    chrome(tabs) + action_row_height(scale) + 2.0 * action_slop(scale) + (ACT_FOOTER + DIVIDER).max(if tabs { perm_footer_height(scale) } else { 0.0 })
 }
 
 /// Left edge of the notch whose tip points at `anchor_x`, kept
@@ -1321,12 +1328,15 @@ mod tests {
     fn heights() {
         // Open + 2 shortcuts, 3 perms: actions tab is taller.
         let h = natural_height(3, 3.0 * ROW_H, true, 1.0);
-        assert_eq!(h, 2.0 * PAD + HEADER_H + TABS + 3.0 * ROW_H + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
+        assert_eq!(h, 2.0 * PAD + HEADER_H + TABS + 3.0 * ROW_H + 2.0 * ROW_SLOP + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
         // 8 perms: the permissions tab sets the height for both.
         assert_eq!(natural_height(1, 8.0 * ROW_H, true, 1.0), 2.0 * PAD + HEADER_H + TABS + 8.0 * ROW_H + PERM_FOOTER + 2.0 * BORDER);
-        assert_eq!(min_height(true, 1.0), 2.0 * PAD + HEADER_H + TABS + ROW_H + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
+        assert_eq!(min_height(true, 1.0), 2.0 * PAD + HEADER_H + TABS + ROW_H + 2.0 * ROW_SLOP + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
         assert!(min_height(false, 1.0) < min_height(true, 1.0));
         assert!(natural_height(1, 0.0, false, 1.0) >= min_height(false, 1.0));
+        // Edge rows keep a whole 48 dp hit: 4 dp slop at scale 1, none once rows reach 48.
+        assert_eq!(action_slop(1.0), ROW_SLOP);
+        assert_eq!(action_slop(4.0), 0.0);
     }
 
     #[test]
