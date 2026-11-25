@@ -153,6 +153,8 @@ All 322 strings approved by the user, 2026-11-24 (sheet revision 193). Voice gui
 | GESTURES & FEEDBACK | GESTURES & FEEDBACK | heading | crates/app/src/ui.rs:3974 |
 | Haptics | Haptics | settings-row | crates/app/src/ui.rs:3975 |
 | Swipe up, the app gang sprangs out | Swipe up for app drawer | settings-row | crates/app/src/ui.rs:3980 |
+| Name tags on the home gang | Icon labels | settings-row | crates/app/src/ui.rs (set-labels) |
+| Name tags in the drawer & folder gang | Labels in drawer & folders | settings-row | crates/app/src/ui.rs (set-drawer-labels) |
 | A–Z rail in drawer | A–Z rail in drawer | settings-row | crates/app/src/ui.rs:3985 |
 | Swipe down for notifications | Swipe down for notifications | settings-row | crates/app/src/ui.rs:3990 |
 | Notification dots | Notification dots | settings-row | crates/app/src/ui.rs:3995 |
