@@ -826,7 +826,7 @@ impl LauncherView {
                 cx.notify();
             })));
         }
-        let k = if cx.reduce_motion() { 0.0 } else { self.anim_scale };
+        let k = crate::ui::motion_k(self.anim_scale, cx.reduce_motion());
         let chip_scroll = self.feed.chip_scroll.clone();
         let chips = tang_ui::chip_row(t, "feed-chip", &mut self.feed.chips, &labels, &widths, sel, &[], &chip_scroll, SIDE, k, taps);
         div().id("feed-header").h(px(HEADER_H)).flex_none().flex().flex_col()

@@ -80,8 +80,22 @@ fn tag_w(window: &mut Window, text: &str) -> f32 {
 /// end states only (`cx.reduce_motion()`), e.g. the pill caret's noodle (3.7 D).
 /// The desktop preview drives `set_reduce_motion` itself, so it is left alone there.
 /// Pure motion scale: `anim_scale`, or 0 under reduce motion.
+/// Motion time scale (tang-motion `MotionEnv::time_scale`): the animator
+/// duration scale, halved under reduce motion, floored at 0.25. Never 0:
+/// reduce motion shortens, it never cuts ("nothing pops").
 pub(crate) fn motion_k(anim_scale: f32, reduce: bool) -> f32 {
-    if reduce { 0.0 } else { anim_scale }
+    tang_motion::MotionEnv::new(reduce, anim_scale).time_scale()
+}
+
+/// The frame's vsync stamp from gpui-mobile, or a monotonic fallback (host).
+fn frame_stamp() -> tang_motion::FrameStamp {
+    #[cfg(target_os = "android")]
+    if let Some(s) = gpui_mobile::android::frame_stamp() {
+        return tang_motion::FrameStamp { vsync_ns: s.vsync_ns, present_ns: None, interval_ns: s.interval_ns, frame_index: s.frame_index };
+    }
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let ns = EPOCH.get_or_init(Instant::now).elapsed().as_nanos() as i64;
+    tang_motion::FrameStamp { vsync_ns: ns, present_ns: None, interval_ns: 0, frame_index: (ns / 1_000_000) as u64 }
 }
 
 fn sync_reduce_motion(anim_scale: f32, cx: &mut App) {
@@ -592,7 +606,8 @@ struct LauncherView {
     rail_excluded: bool,
     rail_rect: [i32; 4],
     drawer_icons_requested: bool,
-    last_tick: Instant,
+    /// Per-window frame clock (tang-motion): vsync-timed dt, one frame request.
+    clock: tang_motion::FrameClock,
     /// Animator duration scale (0 = reduce motion), refreshed on resume.
     anim_scale: f32,
     /// Last time render re-read the animator scale while the pill was focused.
@@ -692,10 +707,6 @@ struct LauncherView {
     sf_dismissed: bool,
     /// Workspace slide in progress: (+1 = incoming from the right, started).
     ws_slide: Option<(i32, Instant)>,
-    /// Frame intervals (s) during the current workspace slide (exit-gate log).
-    slide_frames: Vec<f32>,
-    /// The window asked for the top refresh rate for a slide (released after).
-    refresh_held: bool,
     /// Toggles (spec P): last seen state per key and when it flipped.
     toggle_anim: std::cell::RefCell<HashMap<String, (bool, Instant, f32)>>,
     /// Dock suggestions, reused for a second (see suggested_apps).
@@ -855,7 +866,7 @@ impl LauncherView {
             rail_excluded: false,
             rail_rect: [0; 4],
             drawer_icons_requested: false,
-            last_tick: Instant::now(),
+            clock: tang_motion::FrameClock::new(),
             anim_scale: actions::animator_scale(),
             anim_checked: None,
             fling: 0.0,
@@ -916,8 +927,6 @@ impl LauncherView {
             edit: Default::default(),
             sf_dismissed: false,
             ws_slide: None,
-            slide_frames: Vec::new(),
-            refresh_held: false,
             suggest_cache: Default::default(),
             toggle_anim: Default::default(),
             light_bars: None,
@@ -1933,7 +1942,7 @@ impl LauncherView {
             .child({
                 // Welcome wiggle / folder catch: the face dips into place on SETTLE.
                 let dip = self.folder_settle.get(fid).map_or(0.0, |&at| {
-                    let (dur, ease) = gpui::sampled_easing({ let (a, b, m) = tang_ui::icon::motion::SETTLE_SPRING; gpui::SpringConfig::new(a, b, m) }, 0.001);
+                    let (dur, ease) = tang_ui::motion_ext::sampled_easing({ let (a, b, m) = tang_ui::icon::motion::SETTLE_SPRING; gpui::SpringConfig::new(a, b, m) }, 0.001);
                     let k = self.welcome_k.get();
                     if k <= 0.0 {
                         return 0.0;
@@ -2635,7 +2644,7 @@ impl LauncherView {
             keyboard_shown: self.keyboard,
         };
         let launched = self.welcome.launched.take();
-        if self.motion_k(cx) <= 0.0 || !launcher_core::shell::welcome_ok(&facts) {
+        if self.motion_reduced(cx) || !launcher_core::shell::welcome_ok(&facts) {
             self.welcome = Welcome::default();
             return;
         }
@@ -6243,6 +6252,12 @@ impl LauncherView {
         motion_k(self.anim_scale, cx.reduce_motion())
     }
 
+    /// The user asked for less motion: optional flourishes (the welcome-back
+    /// rise) are skipped; everything else plays shortened via [`motion_k`].
+    fn motion_reduced(&self, cx: &App) -> bool {
+        tang_motion::MotionEnv::new(cx.reduce_motion(), self.anim_scale).reduced()
+    }
+
     fn menu_open(&self) -> bool {
         self.menu.as_ref().is_some_and(|m| m.closing.is_none())
     }
@@ -6412,7 +6427,7 @@ impl LauncherView {
             self.save_state(cx);
             self.icon_moments.entry(id.clone()).or_default().launch = Some(Instant::now());
             // Welcome back: pose the rows now, hidden under the app.
-            if self.motion_k(cx) > 0.0 {
+            if !self.motion_reduced(cx) {
                 self.welcome = Welcome { launched: Some((id.clone(), Instant::now())), posed: true, ..Default::default() };
             }
             // The results card sinks once the icon's launch press has landed.
@@ -6628,7 +6643,7 @@ impl LauncherView {
             *e = (on, now, if on { 0.0 } else { 1.0 });
         }
         let m = tang_ui::menu::ToggleMotion { on, from_p: e.2, changed_at: Some(e.1), ..Default::default() };
-        let (el, moving) = tang_ui::menu::toggle_ex(self.themes.active(), SharedString::from(format!("tg-{key}")), m, self.anim_scale <= 0.0);
+        let (el, moving) = tang_ui::menu::toggle_ex(self.themes.active(), SharedString::from(format!("tg-{key}")), m, motion_k(self.anim_scale, tang_ui::pill::reduce_motion()));
         if moving {
             self.icons_moving.set(true);
         }
@@ -7876,55 +7891,37 @@ impl Render for LauncherView {
             log::info!("view config: fling {:.0} dp/s, gesture inset {:.0} dp", self.fling, self.gesture_bottom);
         }
         let now_t = Instant::now();
-        // Clamped: after idle the first frame must not jump 100 ms of spring.
-        let raw_dt = now_t.duration_since(self.last_tick).as_secs_f32();
-        // Exit-gate metric (Phase 5): frame intervals while a workspace slide
-        // runs; logged once it ends ("ws switch frames").
-        if self.ws_slide.is_some() {
-            self.slide_frames.push(raw_dt);
-        } else if self.refresh_held {
-            // Release the refresh-rate vote ~once the slide has ended.
-            self.refresh_held = false;
-            launcher_android_bridge::theme::set_animating(false);
-        }
-        if self.ws_slide.is_none() && !self.slide_frames.is_empty() {
-            let f = std::mem::take(&mut self.slide_frames);
-            // Refresh rate in use, from the median interval snapped to the
-            // panel's modes (the 10a runs 60 or 120 Hz; Smooth Display decides).
-            let mut sorted = f.clone();
-            sorted.sort_by(|a, b| a.total_cmp(b));
-            let median = sorted.get(sorted.len() / 2).copied().unwrap_or(1.0 / 60.0);
-            let budget = [1.0 / 120.0, 1.0 / 90.0, 1.0 / 60.0].into_iter().min_by(|a: &f32, b: &f32| (a - median).abs().total_cmp(&(b - median).abs())).unwrap_or(1.0 / 60.0);
-            // The first interval spans the tap (idle before it): skip it.
-            let body = &f[1.min(f.len())..];
-            let dropped: u32 = body.iter().map(|d| ((d / budget).round() as u32).saturating_sub(1)).sum();
-            let worst = body.iter().cloned().fold(0.0f32, f32::max);
-            let late: Vec<String> = body.iter().enumerate().filter(|(_, d)| **d > budget * 1.5).map(|(k, d)| format!("#{k}={:.1}", d * 1000.0)).collect();
-            log::info!("ws switch frames: {} frames, {dropped} dropped at {:.0} Hz, worst {:.1} ms, late [{}]", body.len(), 1.0 / budget, worst * 1000.0, late.join(" "));
-        }
-        let dt = raw_dt.min(1.0 / 30.0);
-        self.last_tick = now_t;
+        // tang-motion frame clock: dt from the choreographer vsync time and
+        // the measured refresh interval (any rate the display picks), capped
+        // only at 250 ms so a hitch catches up instead of slowing motion down.
+        self.clock.begin_frame(frame_stamp());
+        let dt = self.clock.dt();
         if self.sheet.is_none() && !self.drawer.settled() {
             self.drawer.step(dt, self.motion_k(cx));
-            window.request_animation_frame();
+            self.clock.report(1);
         }
         if self.page_tick(dt, self.motion_k(cx)) {
-            window.request_animation_frame();
+            self.clock.report(1);
         }
         let k_now = self.motion_k(cx);
         self.welcome_k.set(k_now);
         if self.folder_tick(dt, k_now) {
-            window.request_animation_frame();
+            self.clock.report(1);
         }
         // The welcome ends once its last (capped) row has landed.
         if let Some(at) = self.welcome.at {
             let last = tang_ui::stagger(at, tang_ui::icon::motion::STAGGER_CAP);
-            if k_now <= 0.0 || now_t > last && !tang_ui::welcome_curve(now_t, last, k_now).3 {
+            if now_t > last && !tang_ui::welcome_curve(now_t, last, k_now).3 {
                 self.welcome.at = None;
                 self.welcome.posed = false;
             } else {
-                window.request_animation_frame();
+                self.clock.report(1);
             }
+        }
+        // One frame request for everything the clock drives; none when idle.
+        // (Debug builds log `tag=motion … dropped= p95= p99=` per burst.)
+        if self.clock.end_frame() {
+            window.request_animation_frame();
         }
         if !self.drawer_open() {
             self.drawer_icons_requested = false;
@@ -8708,8 +8705,10 @@ pub(crate) struct ThemeStage {
 #[cfg(test)]
 mod motion_k_tests {
     #[test]
-    fn reduce_motion_zeroes_scale() {
-        assert_eq!(super::motion_k(1.0, true), 0.0);
+    fn reduce_motion_shortens_never_zero() {
+        // Reduce motion shortens, never cuts.
+        assert_eq!(super::motion_k(1.0, true), 0.5);
+        assert_eq!(super::motion_k(0.0, false), 0.25);
         assert_eq!(super::motion_k(1.0, false), 1.0);
     }
 }

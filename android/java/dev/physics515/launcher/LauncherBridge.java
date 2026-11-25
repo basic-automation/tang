@@ -147,31 +147,6 @@ public final class LauncherBridge {
         }
     }
 
-    /**
-     * Phase 5: while a workspace slide runs, ask for the display's highest
-     * refresh rate so it doesn't switch modes mid-animation (Perfetto showed
-     * SurfaceFlinger jank exactly there); 0 = no preference. The user's
-     * peak-refresh setting (Smooth Display) still caps it.
-     */
-    public static void setAnimating(boolean on) {
-        android.app.Activity a = LauncherActivity.live();
-        if (a == null) return;
-        a.runOnUiThread(() -> {
-            try {
-                android.view.Window w = a.getWindow();
-                android.view.WindowManager.LayoutParams lp = w.getAttributes();
-                float want = 0f;
-                if (on) {
-                    for (android.view.Display.Mode m : a.getDisplay().getSupportedModes()) want = Math.max(want, m.getRefreshRate());
-                }
-                if (lp.preferredRefreshRate != want) {
-                    lp.preferredRefreshRate = want;
-                    w.setAttributes(lp);
-                }
-            } catch (Exception e) { Log.w(TAG, "setAnimating: " + e); }
-        });
-    }
-
     /** Dark status/nav bar icons on a light theme (Phase 5 bundles). */
     public static void setLightBars(boolean light) {
         android.app.Activity a = LauncherActivity.live();

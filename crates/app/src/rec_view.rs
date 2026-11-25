@@ -933,7 +933,7 @@ impl LauncherView {
                     })) as Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)>
                 })
                 .collect();
-            let k = if cx.reduce_motion() { 0.0 } else { self.anim_scale };
+            let k = crate::ui::motion_k(self.anim_scale, cx.reduce_motion());
             let scroll = self.rec.chip_scroll.clone();
             div().pt(px(16.0)).pb(px(8.0)).flex_none().child(tang_ui::chip_row(t, "rec-chip", &mut self.rec.chips, &labels, &widths, sel, &[], &scroll, 16.0, k, taps))
         };

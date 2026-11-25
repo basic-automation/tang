@@ -308,7 +308,7 @@ impl LauncherView {
         }
         let travel = self.page_dir() * v.signum();
         let lag = follow_lag(v, vw, lead_index(col, cols, travel), cols);
-        let (dur, ease) = gpui::sampled_easing(gpui::SpringConfig::new(SETTLE_SPRING.0, SETTLE_SPRING.1, SETTLE_SPRING.2), 0.001);
+        let (dur, ease) = tang_ui::motion_ext::sampled_easing(gpui::SpringConfig::new(SETTLE_SPRING.0, SETTLE_SPRING.1, SETTLE_SPRING.2), 0.001);
         let t = at.elapsed().as_secs_f32() / k / dur.as_secs_f32();
         if t >= 1.0 {
             return (0.0, false);
