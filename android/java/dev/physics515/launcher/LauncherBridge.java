@@ -1139,9 +1139,13 @@ public final class LauncherBridge {
     // ── actions ─────────────────────────────────────────────────────────────
 
     /**
-     * Clip-reveal from the icon square `src` (screen px), so the app opens out of
-     * the sticker. Null (system default) when animations are off, the rect is
-     * empty or the root view is gone.
+     * Scale-up from the icon square `src` (screen px), so the app opens out of
+     * the sticker. Clip-reveal fell back to the default open on an Android 16
+     * device check; scale-up is an untested alternative (it may be dropped for
+     * the same reason, and its first frame is a stretched thumbnail). Confirm
+     * with logcat/dumpsys what the transition received (spec 3.7 section I).
+     * Null (system default) when animations are off, the rect is empty or the
+     * root view is gone.
      */
     private static android.os.Bundle launchOptions(Rect src) {
         if (src.isEmpty() || !android.animation.ValueAnimator.areAnimatorsEnabled()) return null;
@@ -1149,7 +1153,11 @@ public final class LauncherBridge {
         if (root == null) return null;
         int[] at = new int[2];
         root.getLocationOnScreen(at);
-        return android.app.ActivityOptions.makeClipRevealAnimation(root, src.left - at[0], src.top - at[1], src.width(), src.height()).toBundle();
+        // makeScaleUpAnimation adds root's screen location back, so the
+        // window starts at `src` in screen px whatever the window offset.
+        android.os.Bundle b = android.app.ActivityOptions.makeScaleUpAnimation(root, src.left - at[0], src.top - at[1], src.width(), src.height()).toBundle();
+        Log.d(TAG, "launch anim scale-up src=" + src.toShortString() + " root@" + at[0] + "," + at[1] + " opts=" + b);
+        return b;
     }
 
     public static boolean launch(long serial, String pkg, String cls, int l, int t, int r, int b) {
@@ -1157,7 +1165,9 @@ public final class LauncherBridge {
             UserHandle u = user(serial);
             if (u == null) return false;
             Rect src = new Rect(l, t, r, b);
-            la.startMainActivity(new ComponentName(pkg, cls), u, src, launchOptions(src));
+            android.os.Bundle opts = launchOptions(src);
+            Log.d(TAG, "launch " + pkg + "/" + cls + " src=" + src.toShortString() + (opts == null ? " opts=null (system default)" : " opts=scale-up"));
+            la.startMainActivity(new ComponentName(pkg, cls), u, src, opts);
             return true;
         } catch (SecurityException | ActivityNotFoundException | IllegalStateException e) {
             Log.w(TAG, "launch " + pkg + ": " + e);

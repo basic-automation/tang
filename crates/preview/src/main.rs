@@ -142,6 +142,10 @@ impl Preview {
                                 p.drawer = launcher_core::motion::Spring::new(p.drawer.pos, p.drawer.vel, if open { 1.0 } else { 0.0 });
                                 if open { p.drawer_at = Some(std::time::Instant::now()); }
                             }
+                            // Pill states with no live trigger in the demo loop (spec 3.7 D).
+                            "disabled" => { p.pill.focused = false; p.pill.state = tang_ui::PillState::Disabled; }
+                            "readonly" => { p.query = "sig".into(); p.pill.state = tang_ui::PillState::ReadOnly; }
+                            "live" => { p.query.clear(); p.pill.state = tang_ui::PillState::Live; }
                             "noop" => {}
                             ch => {
                                 p.query.push_str(ch);

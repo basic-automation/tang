@@ -7,7 +7,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, MouseUpEvent, 
 use launcher_core::command::{self, Action, Row};
 use launcher_core::layout as lay;
 use launcher_core::KeyboardMode;
-use tang_ui::c;
+use tang_ui::{c, Type, TypeExt};
 
 use super::{popup, row_h, LauncherView};
 
@@ -93,11 +93,11 @@ impl LauncherView {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(tang_ui::rem(15.0))
+                            .ty(Type::H4)
                             .text_color(c(if r.action.is_some() { t.text() } else { t.text_dim() }))
                             .child(r.title.clone()),
                     )
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(r.desc.clone()))
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().ty(Type::P).text_color(c(t.text_dim())).child(r.desc.clone()))
                     .children(swatches.map(|th| {
                         let g = launcher_theme::output_gamut();
                         div().flex_none().flex().gap_1().children(

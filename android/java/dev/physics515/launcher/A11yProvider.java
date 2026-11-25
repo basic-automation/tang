@@ -35,7 +35,7 @@ import java.util.List;
 final class A11yProvider extends AccessibilityNodeProvider {
     static final int CLICKABLE = 1, LONG_CLICKABLE = 1 << 1, CHECKABLE = 1 << 2, CHECKED = 1 << 3,
             SELECTED = 1 << 4, DISABLED = 1 << 5, FOCUSED = 1 << 6, EDITABLE = 1 << 7,
-            SCROLLABLE = 1 << 8, DISMISSABLE = 1 << 9;
+            SCROLLABLE = 1 << 8, DISMISSABLE = 1 << 9, HEADING = 1 << 10;
     private static final int NONE = Integer.MIN_VALUE;
     private static final String[] CLASSES = {
         "android.widget.Button", "android.widget.EditText", "android.widget.ImageView",
@@ -160,6 +160,7 @@ final class A11yProvider extends AccessibilityNodeProvider {
             info.setContentDescription(n.text);
         }
         if (n.role == 4 && android.os.Build.VERSION.SDK_INT >= 28) info.setPaneTitle(n.text);
+        if ((n.flags & HEADING) != 0 && android.os.Build.VERSION.SDK_INT >= 28) info.setHeading(true);
         int[] at = new int[2];
         host.getLocationOnScreen(at);
         info.setBoundsInScreen(new Rect(n.l + at[0], n.t + at[1], n.r + at[0], n.b + at[1]));

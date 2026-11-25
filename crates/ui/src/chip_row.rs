@@ -334,7 +334,8 @@ impl ChipRowMotion {
 /// The chip row. `selected` is the app's current selection; `widths` the
 /// labels' measured widths in px (`ChipRowMotion::widths`, Type::P); `taps`
 /// one handler per chip; `disabled[i]` makes chip i refuse a tap with the
-/// shake (missing entries are enabled). Requests animation frames only while
+/// shake (missing entries are enabled); `marks[i]` (an accessibility node
+/// probe) is laid over chip i's 48 dp hit area. Requests animation frames only while
 /// something moves.
 #[allow(clippy::too_many_arguments)]
 pub fn chip_row(
@@ -349,6 +350,7 @@ pub fn chip_row(
     side: f32,
     k: f32,
     mut taps: Vec<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
+    mut marks: Vec<Option<AnyElement>>,
 ) -> AnyElement {
     let now = Instant::now();
     let (h, pad) = metrics();
@@ -518,6 +520,9 @@ pub fn chip_row(
             });
         } else if let Some(tap) = taps.get_mut(i).map(|t| std::mem::replace(t, Box::new(|_, _, _| {}))) {
             hit = hit.on_click(tap);
+        }
+        if let Some(mk) = marks.get_mut(i).and_then(Option::take) {
+            hit = hit.child(mk);
         }
         inner = inner.child(hit);
     }
