@@ -54,12 +54,12 @@ fn card_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
         |_, _, _| {},
         move |_, _, window, _| {
             let entity = entity.clone();
-            window.on_mouse_event(move |e: &LongPressEvent, phase, _w, cx| {
+            window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
                 if !phase.bubble() {
                     return;
                 }
                 let Some(entity) = entity.upgrade() else { return };
-                entity.update(cx, |v, cx| {
+                let claimed = entity.update(cx, |v, cx| {
                     let hit = v.edit.cards.borrow().iter().find(|(b, _)| b.contains(&e.position)).map(|(_, i)| *i);
                     match e.phase {
                         TouchPhase::Started => {
@@ -68,6 +68,7 @@ fn card_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                                 v.edit.drag = Some(CardDrag { from: i, over: i, pos: e.position, start: e.position });
                             }
                         }
+                        _ if v.edit.drag.is_none() => {}
                         TouchPhase::Moved => {
                             if let Some(d) = v.edit.drag.as_mut() {
                                 d.pos = e.position;
@@ -87,7 +88,14 @@ fn card_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                         _ => v.edit.drag = None,
                     }
                     cx.notify();
+                    e.phase == TouchPhase::Started && v.edit.drag.is_some()
                 });
+                // Claim the long press: otherwise the recognizer drops it and
+                // its moves / end never arrive (the card stayed lifted).
+                if claimed {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
             });
         },
     )
@@ -639,16 +647,24 @@ impl LauncherView {
         };
         let mut rows: Vec<AnyElement> = vec![div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Colours, wallpaper and icons together").into_any_element()];
         if target.is_none() {
-            rows.push(
-                self.edit_item("pick-syswall", "Also set as system wallpaper")
-                    .on_click(cx.listener(|v, _, w, cx| {
-                        let (vw, vh): (f32, f32) = (w.viewport_size().width.into(), w.viewport_size().height.into());
-                        let k = w.scale_factor();
-                        v.set_system_wallpaper(3, (vw * k).round() as u32, (vh * k).round() as u32);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
+            // System wallpaper: home screen, lock screen or both
+            // (WallpaperManager FLAG_SYSTEM = 1, FLAG_LOCK = 2).
+            for (id, label, which) in [
+                ("pick-syswall-home", "Hang it on home", 1),
+                ("pick-syswall-lock", "Hang it on the lock screen", 2),
+                ("pick-syswall-both", "Hang it on home + lock", 3),
+            ] {
+                rows.push(
+                    self.edit_item(id, label)
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            let (vw, vh): (f32, f32) = (w.viewport_size().width.into(), w.viewport_size().height.into());
+                            let k = w.scale_factor();
+                            v.set_system_wallpaper(which, (vw * k).round() as u32, (vh * k).round() as u32);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            }
         }
         if target.is_some() {
             let tg = target.clone();

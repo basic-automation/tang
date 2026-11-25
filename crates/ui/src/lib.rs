@@ -12,12 +12,14 @@ pub mod icon;
 pub mod menu;
 pub mod pill;
 pub mod rec_row;
+pub mod results;
+pub mod results_motion;
 pub use rec_row::{rec_glyph, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRowData, RecRowState};
 pub use glyph::{glyph, glyph_at, glyph_moment, Glyph};
 pub use icon::{animated_icon, animated_icon_ex, letter_face, stagger, IconMotion};
 pub mod text;
-pub use text::{font_scale, label_text, rem, rem_size, set_font_scale};
-pub use pill::{animated_search_pill, keyboard_glyph, pill_label, PillMotion};
+pub use text::{font_scale, label_fits, label_text, measure, measure_cx, rem, rem_size, set_font_scale, Type, TypeExt};
+pub use pill::{animated_search_pill, keyboard_glyph, pill_error_message, pill_label, pill_progress, PillMotion, PillState};
 
 use gpui::{div, point, px, rgb, rgba, BoxShadow, Div, Hsla, ParentElement, Rgba, SharedString, Styled};
 use launcher_theme::{Rgb, Theme};
@@ -138,13 +140,17 @@ pub fn letter_tile(t: &Theme, size: f32, label: &str) -> Div {
 }
 
 /// Small outlined label, e.g. the `work` badge.
+/// 16 dp tall (grows with the font), radius 8, 1 dp `accent` outline (3.7 M).
 pub fn tag(t: &Theme, text: impl Into<SharedString>) -> Div {
     div()
         .px_2()
-        .rounded(px(RADIUS_ITEM))
+        .h(px(results::tag_height()))
+        .flex()
+        .items_center()
+        .rounded(px(results::metrics::TAG_RADIUS))
         .border(px(1.0))
         .border_color(c(t.accent()))
-        .text_size(rem(10.0))
+        .ty(Type::Details)
         .text_color(c(t.accent()))
         .child(text.into())
 }

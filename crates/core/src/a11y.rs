@@ -1,0 +1,229 @@
+//! Accessibility (3.7 K): the virtual-node list the launcher hands to
+//! Android's `AccessibilityNodeProvider`, and the announcement strings for
+//! icon-only controls. GPUI draws everything on one surface, so without
+//! these nodes TalkBack sees a single blank view.
+//!
+//! Nodes are built once per frame from the bounds controls were painted at
+//! (logical px, topmost last) and re-sent only when [`encode`] changes.
+
+/// Android class the node reports, which sets TalkBack's role word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// `android.widget.Button` ("button").
+    Button = 0,
+    /// `android.widget.EditText` ("edit box").
+    EditText = 1,
+    /// `android.widget.ImageView` (app tiles: label only).
+    Image = 2,
+    /// `android.view.View` (page dots, plain items).
+    View = 3,
+    /// A pane (`android.view.ViewGroup` with a pane title): the popup.
+    Pane = 4,
+    /// `android.widget.Switch` (checkable toggles).
+    Toggle = 5,
+}
+
+/// Node flags (bit set).
+pub mod flag {
+    pub const CLICKABLE: u16 = 1;
+    pub const LONG_CLICKABLE: u16 = 1 << 1;
+    pub const CHECKABLE: u16 = 1 << 2;
+    pub const CHECKED: u16 = 1 << 3;
+    pub const SELECTED: u16 = 1 << 4;
+    /// Shown but not usable (`setEnabled(false)`).
+    pub const DISABLED: u16 = 1 << 5;
+    pub const FOCUSED: u16 = 1 << 6;
+    pub const EDITABLE: u16 = 1 << 7;
+    /// Offers ACTION_SCROLL_FORWARD / BACKWARD.
+    pub const SCROLLABLE: u16 = 1 << 8;
+    /// Offers ACTION_DISMISS (mapped to Back).
+    pub const DISMISSABLE: u16 = 1 << 9;
+}
+
+/// One virtual view.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Node {
+    /// Stable key ("kb-toggle", "tile/<app id>", ...); hashed to the virtual id.
+    pub key: String,
+    /// x, y, w, h in logical px (as painted, already clipped).
+    pub rect: [f32; 4],
+    pub role: Role,
+    /// What TalkBack reads (contentDescription).
+    pub text: String,
+    pub flags: u16,
+}
+
+impl Node {
+    pub fn new(key: impl Into<String>, rect: [f32; 4], role: Role, text: impl Into<String>, flags: u16) -> Self {
+        Self { key: key.into(), rect, role, text: text.into(), flags }
+    }
+}
+
+/// Virtual view id for `key`: FNV-1a, kept positive and clear of
+/// `View.NO_ID` (-1) and `HOST_VIEW_ID` (-1) on the Java side.
+pub fn id(key: &str) -> i32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in key.bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    let v = (h & 0x7fff_ffff) as i32;
+    if v == 0 { 1 } else { v }
+}
+
+/// Wire format for `LauncherBridge.a11yUpdate(String)`: one line per node,
+/// fields tab-separated: id, left, top, right, bottom (physical px, rounded
+/// outward), role, flags, text. Tabs and newlines in text become spaces.
+/// Empty rects are dropped; duplicate keys keep the topmost (last) node.
+pub fn encode(nodes: &[Node], scale: f32) -> String {
+    let mut out = String::new();
+    let mut seen = std::collections::HashSet::new();
+    for n in nodes.iter().rev() {
+        let [x, y, w, h] = n.rect;
+        if !(w > 0.0 && h > 0.0) || n.text.trim().is_empty() || !seen.insert(n.key.as_str()) {
+            continue;
+        }
+        let (l, t, r, b) = ((x * scale).floor() as i32, (y * scale).floor() as i32, ((x + w) * scale).ceil() as i32, ((y + h) * scale).ceil() as i32);
+        let text: String = n.text.chars().map(|c| if c == '\t' || c == '\n' || c == '\r' { ' ' } else { c }).collect();
+        // Reversed while deduplicating; prepend keeps paint order (topmost last).
+        out.insert_str(0, &format!("{}\t{l}\t{t}\t{r}\t{b}\t{}\t{}\t{text}\n", id(&n.key), n.role as u8, n.flags));
+    }
+    out
+}
+
+// ---------- announcement strings (English source; localise later) ----------
+
+/// Keyboard toggle: names the action, matching the visible mode key.
+pub fn kb_toggle(t9: bool) -> &'static str {
+    if t9 { "Switch to letter keyboard" } else { "Switch to number keypad" }
+}
+
+/// Icon-only app tile (home, dock, drawer; letter tiles too, never the letter).
+pub fn app(label: &str, work: bool, private: bool, paused: bool) -> String {
+    let mut s = label.to_string();
+    if work {
+        s.push_str(", work");
+    }
+    if private {
+        s.push_str(", private");
+    }
+    if paused {
+        s.push_str(", paused. Double-tap to turn on work apps");
+    }
+    s
+}
+
+pub fn folder(name: &str, apps: usize) -> String {
+    format!("Folder, {name}, {apps} apps")
+}
+
+/// Page dots: one node; `kind` is "Feed" / "Recordings" for special pages.
+pub fn page(n: usize, of: usize, kind: Option<&str>) -> String {
+    match kind {
+        Some(k) => format!("Page {n} of {of}, {k}"),
+        None => format!("Page {n} of {of}"),
+    }
+}
+
+/// Popup round buttons, by their visible glyph's action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuButton {
+    AppInfo,
+    Hide,
+    Uninstall,
+    Pause,
+    UninstallUpdates,
+}
+
+pub fn menu_button(b: MenuButton, label: &str) -> String {
+    match b {
+        MenuButton::AppInfo => format!("App info for {label}"),
+        MenuButton::Hide => format!("Hide {label}"),
+        MenuButton::Uninstall => format!("Uninstall {label}"),
+        MenuButton::Pause => format!("Pause {label}"),
+        MenuButton::UninstallUpdates => format!("Uninstall updates for {label}"),
+    }
+}
+
+/// The popup's pane title.
+pub fn menu_pane(label: &str) -> String {
+    format!("{label} options")
+}
+
+pub const CLOSE_MENU: &str = "Close menu";
+
+/// A Permissions-tab row: "<Permission>: on|off, opens system page" (the
+/// switch is read-only; a tap opens the app's system details page).
+pub fn perm(label: &str, on: bool) -> String {
+    format!("{label}: {}, opens system page", if on { "on" } else { "off" })
+}
+
+/// "<tab name>, tab, N of M" (selection is a flag, not text).
+pub fn tab(name: &str, n: usize, of: usize) -> String {
+    format!("{name}, tab, {n} of {of}")
+}
+
+/// Search pill text: the query, else the hint; Loading / Error override.
+pub fn pill(query: &str, drawer: bool, loading: bool, error: bool) -> String {
+    if error {
+        "Search failed. Retry".into()
+    } else if loading {
+        "Searching".into()
+    } else if !query.is_empty() {
+        query.into()
+    } else if drawer {
+        "Filter apps".into()
+    } else {
+        "Search apps".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn perm_rows_say_state_and_destination() {
+        assert_eq!(perm("Camera", true), "Camera: on, opens system page");
+        assert_eq!(perm("Network", false), "Network: off, opens system page");
+    }
+
+    #[test]
+    fn ids_are_stable_positive_and_distinct() {
+        assert_eq!(id("kb-toggle"), id("kb-toggle"));
+        assert_ne!(id("kb-toggle"), id("search"));
+        for k in ["", "a", "tile/x", "menu-btn/0"] {
+            assert!(id(k) > 0, "{k}");
+        }
+    }
+
+    #[test]
+    fn encode_scales_rounds_out_and_keeps_paint_order() {
+        let nodes = [
+            Node::new("a", [1.2, 2.0, 10.0, 10.0], Role::Image, "Maps", flag::CLICKABLE | flag::LONG_CLICKABLE),
+            Node::new("b", [0.0, 0.0, 0.0, 10.0], Role::Button, "empty rect", 0),
+            Node::new("c", [0.0, 0.0, 5.0, 5.0], Role::Button, "Tab\there\nnow", flag::CLICKABLE),
+            Node::new("a", [0.0, 0.0, 4.0, 4.0], Role::Image, "Maps on top", 0),
+        ];
+        let s = encode(&nodes, 2.0);
+        let lines: Vec<&str> = s.lines().collect();
+        assert_eq!(lines.len(), 2, "{s}");
+        assert_eq!(lines[0], format!("{}\t0\t0\t10\t10\t0\t1\tTab here now", id("c")));
+        assert_eq!(lines[1], format!("{}\t0\t0\t8\t8\t2\t0\tMaps on top", id("a")));
+        assert_eq!(encode(&[Node::new("x", [0.0, 0.0, 1.0, 1.0], Role::View, "  ", 0)], 1.0), "");
+    }
+
+    #[test]
+    fn strings() {
+        assert_eq!(kb_toggle(false), "Switch to number keypad");
+        assert_eq!(kb_toggle(true), "Switch to letter keyboard");
+        assert_eq!(app("Gmail", true, false, true), "Gmail, work, paused. Double-tap to turn on work apps");
+        assert_eq!(app("Bank", false, true, false), "Bank, private");
+        assert_eq!(menu_button(MenuButton::UninstallUpdates, "Chrome"), "Uninstall updates for Chrome");
+        assert_eq!(tab("Permissions", 2, 2), "Permissions, tab, 2 of 2");
+        assert_eq!(page(1, 3, Some("Feed")), "Page 1 of 3, Feed");
+        assert_eq!(folder("Games", 4), "Folder, Games, 4 apps");
+        assert_eq!(pill("", true, false, false), "Filter apps");
+        assert_eq!(pill("ma", false, true, false), "Searching");
+    }
+}

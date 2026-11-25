@@ -32,7 +32,7 @@ use gpui::{
 use launcher_theme::{Rgb, Theme};
 
 use crate::tokens::{RADIUS_PILL, SHADOW};
-use crate::{c, ca};
+use crate::{c, ca, TypeExt};
 
 /// Motion constants. Distances in dp, springs as (stiffness, damping, mass).
 pub mod motion {
@@ -94,6 +94,45 @@ fn spring((k, d, m): (f32, f32, f32)) -> SpringConfig {
     SpringConfig::new(k, d, m)
 }
 
+/// What the pill is doing besides taking input (spec 3.7 D). Empty, Focused
+/// and Filled all live under `Live`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PillState {
+    #[default]
+    Live,
+    /// The app index is still being built: a progress bar inside the body.
+    Loading,
+    /// The app listing failed: a ring in the danger role plus a message below.
+    Error,
+    /// Search is off: the whole sticker at 40 %, no input.
+    Disabled,
+    /// Previews and screenshots: flat surface pill, no shadow, key or caret.
+    ReadOnly,
+}
+
+impl PillState {
+    /// Precedence ReadOnly > Disabled > Error > Loading > Live.
+    pub fn resolve(read_only: bool, disabled: bool, error: bool, loading: bool) -> Self {
+        match () {
+            _ if read_only => Self::ReadOnly,
+            _ if disabled => Self::Disabled,
+            _ if error => Self::Error,
+            _ if loading => Self::Loading,
+            _ => Self::Live,
+        }
+    }
+    /// Whether the pill takes focus, opens the keyboard and accepts typing.
+    /// Loading still lets you type (the query survives into Live).
+    pub fn accepts_input(self) -> bool {
+        matches!(self, Self::Live | Self::Loading)
+    }
+    /// Whether a "no match" head shake may play (never while Loading: an
+    /// empty result is not a miss yet).
+    pub fn may_miss(self) -> bool {
+        self == Self::Live
+    }
+}
+
 /// What the pill should react to. Bump a counter to play its moment once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PillMotion {
@@ -102,6 +141,109 @@ pub struct PillMotion {
     pub miss_seq: u32,
     pub launch_seq: u32,
     pub mode_seq: u32,
+    pub state: PillState,
+    /// End states only for the state animations (bar sweep, ring fade, dim).
+    pub reduce_motion: bool,
+}
+
+/// Loading bar: inset from the body sides, height, radius, top below body top.
+pub const BAR_INSET: f32 = 24.0;
+pub const BAR_H: f32 = 4.0;
+pub const BAR_TOP: f32 = 36.0;
+/// Indeterminate segment length (fraction of the track) and its loop.
+pub const BAR_SEGMENT: f32 = 0.4;
+pub const BAR_LOOP_MS: u64 = CARET_BLINK_MS;
+/// Room the Error message row adds below the pill (minimum; it grows when the
+/// text wraps at a large font scale, so lay it out in flow, not by this alone).
+pub const ERROR_LINE: f32 = 24.0;
+/// Disabled opacity (polish.py dim()).
+pub const DISABLED_OPACITY: f32 = 0.4;
+
+/// Indeterminate sweep at loop progress `p` in 0..1: (start, width) as track
+/// fractions, clipped to the track. The segment enters from the left and
+/// leaves at the right.
+pub fn sweep_segment(p: f32) -> (f32, f32) {
+    let start = -BAR_SEGMENT + p.clamp(0.0, 1.0) * (1.0 + BAR_SEGMENT);
+    let a = start.max(0.0);
+    let b = (start + BAR_SEGMENT).min(1.0);
+    (a, (b - a).max(0.0))
+}
+
+/// The Loading bar: a `text_dim` 50 % track with an `accent` fill, placed
+/// inside the pill body (BAR_INSET from each side, BAR_TOP below its top).
+/// `frac: None` is indeterminate (a sliding 40 % segment, or a static 40 %
+/// under reduce motion); `Some(f)` is a fill of `f`.
+pub fn pill_progress(t: &Theme, frac: Option<f32>, reduce_motion: bool) -> impl IntoElement {
+    let fill = |a: f32, w: f32| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(gpui::relative(a))
+            .w(gpui::relative(w))
+            .rounded(px(BAR_H / 2.))
+            .bg(c(t.accent()))
+    };
+    let track = div()
+        .absolute()
+        .left(px(BAR_INSET))
+        .right(px(BAR_INSET))
+        .top(px(BAR_TOP))
+        .h(px(BAR_H))
+        .rounded(px(BAR_H / 2.))
+        .overflow_hidden()
+        .bg(ca(t.text_dim(), 0x80));
+    let bar: AnyElement = match frac {
+        Some(f) => fill(0.0, f.clamp(0.0, 1.0)).into_any_element(),
+        None if reduce_motion => fill(0.0, BAR_SEGMENT).into_any_element(),
+        None => fill(0.0, BAR_SEGMENT)
+            .with_animation("pill-sweep", Animation::new(Duration::from_millis(BAR_LOOP_MS)).repeat(), |d, p| {
+                let (a, w) = sweep_segment(p);
+                d.left(gpui::relative(a)).w(gpui::relative(w))
+            })
+            .into_any_element(),
+    };
+    track.child(bar)
+}
+
+/// The Error message row, laid out in flow under the pill: a 12 dp
+/// danger-role dot with a vector '!' (8 dp tall, 2 dp stroke) centred at x 24
+/// of the body, then the text from x 36 in DM Mono rem(12), wrapping at a
+/// large font scale. Callers place it so its top is 8 dp below the Error
+/// ring (body top + 64) and attach the retry tap.
+pub fn pill_error_message(t: &Theme, text: impl Into<SharedString>) -> impl IntoElement {
+    let ink = t.on_danger();
+    let bang = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(div().w(px(2.)).h(px(4.)).rounded(px(1.)).bg(c(ink)))
+        .child(div().mt(px(2.)).size(px(2.)).rounded(px(1.)).bg(c(ink)));
+    let dot = div()
+        .flex_none()
+        .size(px(12.))
+        .rounded(px(6.))
+        .bg(c(t.danger()))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(bang);
+    div()
+        .min_h(px(ERROR_LINE))
+        .pl(px(18.))
+        .flex()
+        .items_start()
+        .gap(px(6.))
+        .child(div().flex_none().h(crate::rem(1.0)).flex().items_center().child(dot))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .ty(crate::Type::P)
+                .line_height(crate::rem(1.0))
+                .text_color(c(t.text()))
+                .child(text.into()),
+        )
 }
 
 /// A spring-back press: offset starts at `depth` and settles at 0, overshooting
@@ -172,7 +314,7 @@ pub fn pill_label(
     let ink = t.bg();
     let (dur, ease) = sampled_easing(spring(PRESS_SPRING), 0.001);
     let now = Instant::now();
-    let still = cx.reduce_motion();
+    let reduced = cx.reduce_motion() || reduce_motion();
     let mut moving = false;
 
     // Noodle caret: CARET_SLICES stacked 2 dp slices. After an edit each slice
@@ -183,7 +325,7 @@ pub fn pill_label(
     // padding at EMPTY_CARET_X; otherwise just after the text (1 dp gap).
     let mut caret_x = |q: &str| if q.is_empty() { EMPTY_CARET_X } else { text_width(q, window) + 1.0 };
     let dx = match last_edit {
-        Some((_, before)) if !still && before != query => caret_x(before) - caret_x(query),
+        Some((_, before)) if !reduced && before != query => caret_x(before) - caret_x(query),
         _ => 0.0,
     };
     let age = last_edit.map(|(at, _)| now.saturating_duration_since(at).as_secs_f32()).unwrap_or(f32::MAX);
@@ -191,8 +333,9 @@ pub fn pill_label(
     let slices: Vec<f32> = (0..CARET_SLICES)
         .map(|b| {
             let delay = lag * b as f32 / (CARET_SLICES - 1) as f32; // b = 0 is the bottom slice
-            let k = ((age - delay) / dur.as_secs_f32()).max(0.0);
-            if dx == 0.0 || k >= 1.0 { 0.0 } else { moving = true; dx * (1.0 - ease(k)) }
+            let off = caret_slice_offset(dx, age - delay, dur.as_secs_f32(), &ease, reduced);
+            if off != 0.0 { moving = true; }
+            off
         })
         .collect();
     // At rest the caret is one solid bar: 2 dp slices land on fractional
@@ -245,7 +388,7 @@ pub fn pill_label(
         .enumerate()
         .map(|(i, ch)| {
             let v = match typed_at.get(i) {
-                Some(at) if !still => {
+                Some(at) if !reduced => {
                     let k = now.saturating_duration_since(*at).as_secs_f32() / dur.as_secs_f32();
                     if k < 1.0 { moving = true; ease(k) } else { 1.0 }
                 }
@@ -262,16 +405,38 @@ pub fn pill_label(
     div().flex().items_center().children(chars).child(div().ml(px(1.)).child(caret())).into_any_element()
 }
 
-/// Width of `text` in the window's current text style.
+/// Width of `text` as the pill draws it (H4).
 fn text_width(text: &str, window: &mut Window) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
-    let style = window.text_style();
-    let size = style.font_size.to_pixels(window.rem_size());
-    let run = style.to_run(text.len());
-    let line = window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None);
-    line.width.into()
+    crate::measure(window, text, crate::Type::H4)
+}
+
+static REDUCE_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Process-wide reduce motion (animator scale 0), set by the host alongside
+/// `cx.set_reduce_motion`; the pill honours either, so the caret never noodles
+/// when animations are off even if the GPUI flag is not seen by this render.
+pub fn set_reduce_motion(on: bool) {
+    REDUCE_MOTION.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn reduce_motion() -> bool {
+    REDUCE_MOTION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Horizontal offset of one noodle slice `t` seconds into its move: springs
+/// from `dx` to 0; always 0 (the end state, a straight bar) when motion is reduced.
+fn caret_slice_offset(dx: f32, t: f32, dur: f32, ease: &dyn Fn(f32) -> f32, reduced: bool) -> f32 {
+    let k = (t / dur).max(0.0);
+    if reduced || dx == 0.0 || k >= 1.0 { 0.0 } else { dx * (1.0 - ease(k)) }
+}
+
+/// Whether motion is reduced for an animator duration scale: 0 (or less,
+/// or not a number) turns every animation into its end state.
+pub fn reduce_motion_for(anim_scale: f32) -> bool {
+    !(anim_scale > 0.0)
 }
 
 /// Caret opacity over one blink cycle: solid for the first half (so it is
@@ -324,6 +489,57 @@ fn focus_ring(t: &Theme, focused: bool) -> impl IntoElement {
         )
 }
 
+/// Error ring: the focus ring's box with the body unlifted, in the danger
+/// role. Fades in over MODE_MS (ease_out_quint); at once under reduce motion.
+fn error_ring(t: &Theme, reduce_motion: bool) -> AnyElement {
+    let out = RING + RING_GAP;
+    let ring = div()
+        .absolute()
+        .top(px(-out))
+        .left(px(-out))
+        .right(px(0.))
+        .bottom(px(0.))
+        .border(px(RING))
+        .rounded(px(RADIUS_PILL + out))
+        .border_color(c(t.danger()));
+    if reduce_motion {
+        return ring.into_any_element();
+    }
+    ring.with_animation(
+        "pill-error-ring",
+        Animation::new(Duration::from_millis(MODE_MS)).with_easing(gpui::ease_out_quint()),
+        |r, v| r.opacity(v),
+    )
+    .into_any_element()
+}
+
+/// Read-only pill: `surface` body with a 1 dp `text` outline, no shadow, key,
+/// caret or ring; RESERVED_* space kept so layout does not shift.
+fn read_only_pill(t: &Theme, height: f32, label: impl IntoElement) -> AnyElement {
+    let out = RING + RING_GAP;
+    div()
+        .pt(px(LIFT + out))
+        .pl(px(LIFT + out))
+        .child(
+            div().pr(px(SHADOW)).pb(px(SHADOW)).child(
+                div()
+                    .h(px(height))
+                    .px(px(16.))
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .rounded(px(RADIUS_PILL))
+                    .bg(c(t.surface()))
+                    .border(px(1.))
+                    .border_color(c(t.text()))
+                    .ty(crate::Type::H4)
+                    .text_color(c(t.text()))
+                    .child(label),
+            ),
+        )
+        .into_any_element()
+}
+
 /// Maps progress over delay + shake to progress over the shake alone: 0 while
 /// the pill holds still for `SHAKE_DELAY_MS`, then 0..1.
 pub fn shake_progress(v: f32) -> f32 {
@@ -350,6 +566,12 @@ pub fn animated_search_pill(
     label: impl IntoElement,
     key: impl IntoElement,
 ) -> impl IntoElement {
+    let state = m.state;
+    if state == PillState::ReadOnly {
+        return read_only_pill(t, height, label);
+    }
+    // Out of Live (and Loading) the pill never shows focus.
+    let m = PillMotion { focused: m.focused && state.accepts_input(), ..m };
     // Mode key: slides up 4 dp and fades in when the mode changes.
     let key = div().relative().child(key);
     let key: AnyElement = if m.mode_seq == 0 {
@@ -364,10 +586,11 @@ pub fn animated_search_pill(
     };
 
     let body = div()
+        .relative()
         .size_full()
         .pl(px(8.))
         .pr(px(8.))
-        .text_size(crate::rem(TEXT))
+        .ty(crate::Type::H4)
         .flex()
         .items_center()
         .justify_between()
@@ -392,6 +615,7 @@ pub fn animated_search_pill(
                 .child(div().flex_none().child(label)),
         )
         .child(key)
+        .when(state == PillState::Loading, |b| b.child(pill_progress(t, None, m.reduce_motion)))
         .into_any_element();
 
     // Key press, then launch, nested so both can play at once.
@@ -425,7 +649,8 @@ pub fn animated_search_pill(
                 .bg(c(t.accent())),
         )
         .child(lift)
-        .child(ring_follows_press(ring_follows_press(focus_ring(t, m.focused).into_any_element(), "ring-key", m.key_seq, PRESS, PRESS_SPRING), "ring-launch", m.launch_seq, LAUNCH, LAUNCH_SPRING));
+        .child(ring_follows_press(ring_follows_press(focus_ring(t, m.focused).into_any_element(), "ring-key", m.key_seq, PRESS, PRESS_SPRING), "ring-launch", m.launch_seq, LAUNCH, LAUNCH_SPRING))
+        .when(state == PillState::Error, |s| s.child(error_ring(t, m.reduce_motion)));
 
     // No match: the whole sticker shakes its head. The envelope eases in over
     // the first ~15 % (no jolt) and decays after, like a real "no".
@@ -444,7 +669,21 @@ pub fn animated_search_pill(
     // Room for the lift and the ring is always reserved, so focusing never
     // shifts layout.
     let out = RING + RING_GAP;
-    div().pt(px(LIFT + out)).pl(px(LIFT + out)).child(sticker)
+    let pill = div().pt(px(LIFT + out)).pl(px(LIFT + out)).child(sticker);
+    if state != PillState::Disabled {
+        return pill.into_any_element();
+    }
+    // Disabled: the whole sticker dims to 40 % over MODE_MS (instant under
+    // reduce motion).
+    if m.reduce_motion {
+        return pill.opacity(DISABLED_OPACITY).into_any_element();
+    }
+    pill.with_animation(
+        "pill-disabled",
+        Animation::new(Duration::from_millis(MODE_MS)).with_easing(gpui::ease_out_quint()),
+        |p, v| p.opacity(1.0 - (1.0 - DISABLED_OPACITY) * v),
+    )
+    .into_any_element()
 }
 
 #[cfg(test)]
@@ -471,6 +710,51 @@ mod tests {
         assert!(head_shake(shake_progress(beat * 0.99)).abs() < 1e-3);
         assert!(shake_progress(beat + 0.1) > 0.0);
         assert_eq!(shake_progress(1.0), 1.0);
+    }
+
+    #[test]
+    fn state_precedence() {
+        assert_eq!(PillState::resolve(false, false, false, false), PillState::Live);
+        assert_eq!(PillState::resolve(false, false, false, true), PillState::Loading);
+        assert_eq!(PillState::resolve(false, false, true, true), PillState::Error);
+        assert_eq!(PillState::resolve(false, true, true, true), PillState::Disabled);
+        assert_eq!(PillState::resolve(true, true, true, true), PillState::ReadOnly);
+        assert!(PillState::Loading.accepts_input() && !PillState::Loading.may_miss());
+        assert!(!PillState::Error.accepts_input() && !PillState::Disabled.accepts_input());
+        assert_eq!(PillMotion::default().state, PillState::Live);
+    }
+
+    #[test]
+    fn sweep_enters_left_and_leaves_right() {
+        assert_eq!(sweep_segment(0.0), (0.0, 0.0));
+        let (a, w) = sweep_segment(0.5);
+        assert!(a > 0.0 && (w - BAR_SEGMENT).abs() < 1e-4);
+        let (a, w) = sweep_segment(1.0);
+        assert!((a - 1.0).abs() < 1e-4 && w.abs() < 1e-4);
+        for i in 0..=100 {
+            let (a, w) = sweep_segment(i as f32 / 100.0);
+            assert!(a >= 0.0 && a + w <= 1.0 + 1e-5 && w <= BAR_SEGMENT + 1e-5);
+        }
+    }
+
+    #[test]
+    fn animator_scale_zero_reduces_motion() {
+        assert!(reduce_motion_for(0.0));
+        assert!(reduce_motion_for(f32::NAN));
+        assert!(!reduce_motion_for(0.5));
+        assert!(!reduce_motion_for(1.0));
+    }
+
+    #[test]
+    fn caret_is_straight_bar_when_motion_reduced() {
+        let ease = |k: f32| k;
+        assert!(caret_slice_offset(-20.0, 0.0, 0.3, &ease, false) != 0.0);
+        for t in [0.0, 0.05, 0.1, 0.29] {
+            assert_eq!(caret_slice_offset(-20.0, t, 0.3, &ease, true), 0.0);
+        }
+        set_reduce_motion(true);
+        assert!(reduce_motion());
+        set_reduce_motion(false);
     }
 
     #[test]

@@ -105,6 +105,7 @@ pub const METHODS: &[(&str, &str)] = &[
     ("recTrash", "(Ljava/lang/String;Z)Z"),
     ("recHasPhoneSettings", "()Z"),
     ("recOpenPhoneSettings", "()Z"),
+    ("a11yUpdate", "(Ljava/lang/String;)V"),
     ("assetBytes", "(Ljava/lang/String;)[B"),
     ("decodeArgb", "([B)[I"),
     ("setSystemWallpaper", "([IIII)Z"),

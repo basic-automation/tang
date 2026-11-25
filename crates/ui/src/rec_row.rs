@@ -9,7 +9,7 @@
 use gpui::{canvas, div, point, px, Div, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, Styled};
 use launcher_theme::{output_gamut, Theme};
 
-use crate::{c, hard_shadow};
+use crate::{c, hard_shadow, Type, TypeExt};
 
 /// Sizes (power of two or a sum of two). Design values in brackets.
 pub mod rec_tokens {
@@ -145,7 +145,7 @@ pub fn rec_row_head(t: &Theme, st: RecRowState, d: &RecRowData) -> Div {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(crate::rem(DETAIL))
+                .ty(Type::Details)
                 .text_color(c(t.text_dim()))
                 .child(d.detail.clone()),
         );
@@ -170,7 +170,7 @@ pub fn rec_row_head(t: &Theme, st: RecRowState, d: &RecRowData) -> Div {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(crate::rem(NAME))
+                        .ty(Type::H4)
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(c(if d.title_dim { t.accent() } else { t.text() }))
                         .child(d.title.clone()),
@@ -184,8 +184,8 @@ pub fn rec_row_head(t: &Theme, st: RecRowState, d: &RecRowData) -> Div {
                 .flex_col()
                 .items_end()
                 .gap(px(6.0))
-                .child(div().text_size(crate::rem(DURATION)).text_color(c(t.text())).child(d.duration.clone()))
-                .child(div().text_size(crate::rem(DETAIL)).text_color(c(t.text_dim())).child(d.size.clone())),
+                .child(div().ty(Type::P).text_color(c(t.text())).child(d.duration.clone()))
+                .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(d.size.clone())),
         )
 }
 

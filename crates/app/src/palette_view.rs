@@ -9,7 +9,7 @@ use launcher_core::layout as lay;
 use launcher_core::KeyboardMode;
 use tang_ui::c;
 
-use super::{popup, LauncherView, ROW_H};
+use super::{popup, row_h, LauncherView};
 
 impl LauncherView {
     /// Command text when the home pill is in palette mode.
@@ -82,7 +82,7 @@ impl LauncherView {
                 div()
                     .id(SharedString::from(format!("cmd-{k}")))
                     .flex_none()
-                    .h(px(ROW_H))
+                    .h(px(row_h()))
                     .px_3()
                     .mx_1()
                     .rounded(px(tang_ui::tokens::RADIUS_TILE))

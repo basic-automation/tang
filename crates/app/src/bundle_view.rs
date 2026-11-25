@@ -28,6 +28,10 @@ pub(super) struct Bundles {
     pub wallpaper_theme: Option<Theme>,
     /// Key that failed to load; don't retry every frame.
     failed: Option<BackdropKey>,
+    /// Generated ridges rasterised once per (theme, physical size): painting
+    /// them as paths every frame cost the slide into such a workspace 4–6
+    /// dropped frames at 120 Hz. Small map so every workspace stays warm.
+    ridges: Vec<((String, u32, u32), Arc<RenderImage>)>,
 }
 
 impl Bundles {
@@ -37,7 +41,7 @@ impl Bundles {
             log::error!("theme bundle skipped: {e}");
         }
         log::info!("theme bundles: {}", list.iter().map(|b| b.id.as_str()).collect::<Vec<_>>().join(", "));
-        Bundles { list, backdrop: None, failed: None, slide_from: None, wallpaper_theme: None }
+        Bundles { list, backdrop: None, failed: None, slide_from: None, wallpaper_theme: None, ridges: Vec::new() }
     }
 }
 
@@ -257,9 +261,16 @@ impl LauncherView {
 
     /// `>theme ‹id›` / picker: make `id` the default bundle (config.toml).
     pub(super) fn set_default_bundle(&mut self, id: &str) {
-        if self.config.theme == id {
+        if self.config.theme == id || self.theme_stage.as_ref().is_some_and(|s| s.bundle == id) {
             return;
         }
+        if self.stage_bundle(id) {
+            return;
+        }
+        self.commit_default_bundle(id);
+    }
+
+    fn commit_default_bundle(&mut self, id: &str) {
         self.config.theme = id.to_string();
         if let Err(e) = self.config.save(&self.paths.config) {
             log::error!("config.toml: {e}");
@@ -267,6 +278,73 @@ impl LauncherView {
         self.config_mtime = crate::persist::mtime(&self.paths.config);
         self.apply_bundle();
         self.rebuild(false);
+    }
+
+    /// One-frame theme switch: when `id` changes the icon look, render its
+    /// icons first (old set stays up), then switch everything in one frame
+    /// (`commit_theme_stage`). False = nothing to wait for; apply now.
+    fn stage_bundle(&mut self, id: &str) -> bool {
+        if self.icon_px == 0 || self.icons.is_empty() || self.current_ws_has_own_theme() {
+            return false;
+        }
+        let b = bundle::resolve(&self.bundles.list, id, id);
+        if bundle::uses_palette_mode(b) {
+            return false;
+        }
+        let style = self.state.bundle_icons.get(&b.id).and_then(|s| launcher_theme::bundle::IconStyle::parse(s)).unwrap_or_else(|| b.icons.clone()).as_config();
+        let Some(t) = b.theme_at(self.bundle_bg(&b.id)) else { return false };
+        let (acc, sur, bg) = if style != "original" { (0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0, 0xff00_0000 | t.bg().0) } else { (0, 0, 0) };
+        let want = (style.clone(), acc, sur, bg);
+        if self.icon_style_applied.as_ref() == Some(&want) {
+            return false;
+        }
+        let pack_changed = self.icon_style_applied.as_ref().map(|a| &a.0) != Some(&style);
+        launcher_android_bridge::actions::set_icon_style(&want.0, want.1, want.2, want.3);
+        if pack_changed {
+            self.pack_covers = match launcher_core::icon_pack::pack_id(&style) {
+                Some(p) => launcher_core::icon_pack::components(&launcher_android_bridge::actions::icon_pack_components(p)),
+                None => Default::default(),
+            };
+        }
+        self.icon_style_applied = Some(want);
+        // Re-render exactly the icons on screen now; the rest load lazily.
+        let ids: Vec<_> = self.icons.keys().cloned().collect();
+        let keys: Vec<_> = ids.iter().filter_map(|id| self.by_id.get(id).map(|&i| launcher_android_bridge::icons::IconKey::new(&self.raw[i], self.icon_px))).collect();
+        self.theme_stage = Some(super::ThemeStage { bundle: b.id.clone(), at: Instant::now(), wait: ids.into_iter().collect(), icons: Default::default() });
+        self.worker.request(keys, true);
+        log::info!("theme {} staged: waiting for icons", b.id);
+        true
+    }
+
+    /// Commit a staged switch once its icons are in (or after 1 s, keeping
+    /// old icons for any still missing). `poll`: called from render; returns
+    /// whether a stage is still pending (keep frames coming).
+    pub(super) fn commit_theme_stage(&mut self, poll: bool) -> bool {
+        let Some(st) = self.theme_stage.as_ref() else { return false };
+        let late = st.at.elapsed() > std::time::Duration::from_millis(1000);
+        if !st.wait.is_empty() && !late {
+            return poll;
+        }
+        let st = self.theme_stage.take().unwrap();
+        log::info!("theme {} committed after {:?} ({} icons, {} late)", st.bundle, st.at.elapsed(), st.icons.len(), st.wait.len());
+        let mut icons = st.icons;
+        if !st.wait.is_empty() {
+            for (id, v) in self.icons.drain() {
+                icons.entry(id).or_insert(v);
+            }
+        }
+        self.icons = icons;
+        self.commit_default_bundle(&st.bundle);
+        self.last_icon_query = None;
+        self.drawer_icons_requested = false;
+        false
+    }
+
+    /// The shown workspace overrides the default theme (switching the
+    /// default changes nothing on screen).
+    fn current_ws_has_own_theme(&self) -> bool {
+        let ws = self.current_ws();
+        self.layout.workspaces.get(ws).is_some_and(|w| !w.theme.is_empty() && w.theme != "default")
     }
 
     /// `>theme next` / long-press a picker card: next background of the
@@ -343,7 +421,12 @@ impl LauncherView {
             1 => {
                 // Ridges use the destination colours (not the blended chrome).
                 let t = self.bundles.slide_from.as_ref().map(|(_, n, _)| n.clone()).unwrap_or_else(|| self.themes.active().clone());
-                Some(self.sliding_backdrop(ridges_view(t).size_full().into_any_element(), vw))
+                let (w, h) = ((vw * scale).round() as u32, (vh * scale).round() as u32);
+                let el = match self.ridges_image(&t, w, h) {
+                    Some(r) => img(r).size_full().into_any_element(),
+                    None => ridges_view(t).size_full().into_any_element(),
+                };
+                Some(self.sliding_backdrop(el, vw))
             }
             _ => {
                 let i = self.bundle_bg(&id);
@@ -373,6 +456,44 @@ impl LauncherView {
 }
 
 impl LauncherView {
+    /// Cached raster of `t`'s ridges at `w`×`h` physical px.
+    fn ridges_image(&mut self, t: &Theme, w: u32, h: u32) -> Option<Arc<RenderImage>> {
+        let key = (t.name.clone(), w, h);
+        if let Some((_, r)) = self.bundles.ridges.iter().find(|(k, _)| *k == key) {
+            return Some(r.clone());
+        }
+        let t0 = Instant::now();
+        let r = finish(ridges_raster(t, w, h)?);
+        log::info!("ridges {} rasterised at {w}x{h} in {:?}", t.name, t0.elapsed());
+        if self.bundles.ridges.len() >= 6 {
+            self.bundles.ridges.remove(0);
+        }
+        self.bundles.ridges.push((key, r.clone()));
+        Some(r)
+    }
+
+    /// Idle: rasterise every workspace's generated ridges ahead of a switch
+    /// (one per call), so the slide's first frame only draws an image.
+    pub(super) fn warm_ridges(&mut self, vw: f32, vh: f32, scale: f32) {
+        if self.ws_slide.is_some() {
+            return;
+        }
+        let (w, h) = ((vw * scale).round() as u32, (vh * scale).round() as u32);
+        for ws in 0..self.layout.workspaces.len() {
+            let id = self.layout.workspace_theme(ws, &self.config.theme).to_string();
+            let b = bundle::resolve(&self.bundles.list, &id, &self.config.theme);
+            if !matches!(b.backdrop, Backdrop::Generated) {
+                continue;
+            }
+            let Some(mut t) = b.theme_at(self.bundle_bg(&b.id)).cloned() else { continue };
+            t.name = b.id.clone();
+            if !self.bundles.ridges.iter().any(|(k, _)| k.0 == t.name && k.1 == w && k.2 == h) {
+                self.ridges_image(&t, w, h);
+                return;
+            }
+        }
+    }
+
     /// Each page's wallpaper moves with its page: the new one enters from the
     /// chip's side, the old (if it was an image) leaves the other way.
     fn sliding_backdrop(&self, el: AnyElement, vw: f32) -> AnyElement {
@@ -392,6 +513,41 @@ impl LauncherView {
             .child(div().absolute().top_0().bottom_0().w(px(vw)).left(px(off)).child(el))
             .into_any_element()
     }
+}
+
+/// The ridges rasterised with tiny-skia at physical size (same geometry as
+/// [`ridges_view`], scaled from dp).
+fn ridges_raster(t: &Theme, w: u32, h: u32) -> Option<image::RgbaImage> {
+    use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
+    let r = launcher_theme::ridges::ridges(t, w as f32, h as f32);
+    let mut pm = Pixmap::new(w, h)?;
+    let paint = |c: launcher_theme::Rgb, a: f32| {
+        let mut p = Paint::default();
+        p.set_color_rgba8(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8);
+        p.anti_alias = true;
+        p
+    };
+    pm.fill(resvg::tiny_skia::Color::from_rgba8(r.bg.r(), r.bg.g(), r.bg.b(), 255));
+    for l in &r.layers {
+        let mut pb = PathBuilder::new();
+        for (k, &(x, y)) in l.points.iter().enumerate() {
+            if k == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
+        }
+        pb.close();
+        if let Some(path) = pb.finish() {
+            pm.fill_path(&path, &paint(l.color, l.opacity), FillRule::Winding, Transform::identity(), None);
+        }
+    }
+    let ((cx, cy), rad, col, op) = r.sun;
+    if let Some(c) = PathBuilder::from_circle(cx, cy, rad) {
+        pm.fill_path(&c, &paint(col, op), FillRule::Winding, Transform::identity(), None);
+    }
+    let mut out = image::RgbaImage::new(w, h);
+    for (o, p) in out.pixels_mut().zip(pm.pixels()) {
+        let c = p.demultiply();
+        o.0 = [c.red(), c.green(), c.blue(), c.alpha()];
+    }
+    Some(out)
 }
 
 /// Generated ridges wallpaper (`launcher_theme::ridges`) painted as paths.

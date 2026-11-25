@@ -446,3 +446,18 @@ fn roles_take_hues_from_different_wallpaper_colours() {
         assert!(hd(p.background.h, p.lighter_background.h) > 30.0, "bg and surface should differ");
     }
 }
+
+/// Phase 3.7 F: the match highlight on the (opaque) results card reaches AA
+/// with the shipped margin for every synthetic wallpaper in both modes.
+#[test]
+fn highlight_on_results_card_reaches_aa_with_margin() {
+    for h in (0..360).step_by(10) {
+        for c in [0.0, 0.05, 0.12, 0.2] {
+            for mode in [Mode::Dark, Mode::Light] {
+                let p = generate(&synthetic(h as f64, c), mode);
+                let r = launcher_theme::contrast_ratio(p.yellow.to_rgb(), p.lighter_background.to_rgb());
+                assert!(r >= TEXT_MIN + AA_MARGIN, "h{h} c{c} {mode:?}: yellow vs surface = {r:.3}");
+            }
+        }
+    }
+}

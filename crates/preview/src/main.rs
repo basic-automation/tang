@@ -283,7 +283,7 @@ impl Preview {
         let t = self.themes.active().clone();
         let Item::App(id) = item else { return div().w(px(cell_w)).into_any_element() };
         let Some(app) = self.apps.iter().find(|a| &a.id == id) else { return div().w(px(cell_w)).into_any_element() };
-        let fits = |s: &str| s.chars().count() as f32 * 0.6 * 12. * tang_ui::font_scale() <= cell_w;
+        let fits = |s: &str| tang_ui::label_fits(tang_ui::measure(window, s, tang_ui::Type::P), cell_w);
         let text = if label {
             match lay::grid_label(&app.label, cell_w, fits) {
                 Label::Full(s) | Label::FirstWord(s) => Some(s),
@@ -547,6 +547,17 @@ impl Render for Preview {
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
+        // The app's bundled ramp faces, so screenshots match the device.
+        let fonts: Vec<std::borrow::Cow<'static, [u8]>> = [
+            &include_bytes!("../../app/assets/fonts/Shrikhand-Regular.ttf")[..],
+            &include_bytes!("../../app/assets/fonts/Righteous-Regular.ttf")[..],
+            &include_bytes!("../../app/assets/fonts/DMMono-Regular.ttf")[..],
+        ]
+        .map(std::borrow::Cow::Borrowed)
+        .to_vec();
+        if let Err(e) = cx.text_system().add_fonts(fonts) {
+            eprintln!("load fonts: {e:#}");
+        }
         let bounds = Bounds::centered(None, size(px(412.), px(915.)), cx);
         cx.open_window(
             WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },

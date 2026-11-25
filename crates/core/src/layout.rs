@@ -388,13 +388,18 @@ pub struct HomePrefs {
     /// −1 feed pages (Phase 7); `feed = false` skips every Feed slot, schedules
     /// no background work and leaves the feed store untouched.
     pub feed: bool,
+    /// App names under home-grid icons (and home folders/shortcuts). Off by
+    /// default; the drawer and folder interiors always label, the dock never.
+    pub labels: bool,
+    /// App names in the drawer and inside open folders. On by default (Pixel).
+    pub drawer_labels: bool,
 }
 
 pub const WORDMARK_ROWS: std::ops::RangeInclusive<u8> = 1..=3;
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true, glance: true, feed: true }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true, glance: true, feed: true, labels: false, drawer_labels: true }
     }
 }
 
@@ -836,6 +841,33 @@ pub enum Label {
     None,
 }
 
+/// Launch-animation source rect (l, t, r, b; physical px) for an app opened
+/// from a tap at `row_y` (logical centre y).
+///
+/// `icons` are the visible bounds (x, y, w, h; logical) of this app's icons as
+/// last painted; they were painted pressed (press = launch depth = the shadow
+/// offset), so they already sit where the launch press lands. The one nearest
+/// `row_y` (within `2 * row_h`) wins. Without one, the row band
+/// (`row_h` tall, `width` wide) is used, as before. Clipped to `0..width`
+/// horizontally and `y >= 0`; left/top floor, right/bottom ceil. An empty
+/// result is all zeros (the bridge then asks for no animation).
+pub fn launch_bounds(icons: &[[f32; 4]], row_y: f32, row_h: f32, width: f32, scale: f32) -> [i32; 4] {
+    let near = icons
+        .iter()
+        .filter(|r| r[2] > 0.0 && r[3] > 0.0)
+        .map(|r| (((r[1] + r[3] / 2.0) - row_y).abs(), r))
+        .filter(|(d, _)| *d <= 2.0 * row_h)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, r)| *r);
+    let [x, y, w, h] = near.unwrap_or([0.0, row_y - row_h / 2.0, width, row_h]);
+    let (l, t) = (x.max(0.0), y.max(0.0));
+    let (r, b) = ((x + w).min(width), y + h);
+    if r <= l || b <= t {
+        return [0; 4];
+    }
+    [(l * scale).floor() as i32, (t * scale).floor() as i32, (r * scale).ceil() as i32, (b * scale).ceil() as i32]
+}
+
 /// Grid label rule: full name if it fits, else its first word, else nothing —
 /// never an ellipsis. All hidden when cells are under 40 dp. `fits` measures
 /// text against the cell.
@@ -1099,8 +1131,42 @@ pub fn drop_item(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn launch_bounds_prefer_the_nearest_icon() {
+        let icons = [[10.0, 100.0, 48.0, 48.0], [10.0, 600.0, 48.0, 48.0]];
+        assert_eq!(launch_bounds(&icons, 620.0, 48.0, 400.0, 2.0), [20, 1200, 116, 1296]);
+        // Fractional edges grow outward.
+        assert_eq!(launch_bounds(&[[1.3, 2.3, 10.0, 10.0]], 7.0, 48.0, 400.0, 1.0), [1, 2, 12, 13]);
+    }
+
+    #[test]
+    fn launch_bounds_fall_back_to_the_row() {
+        // No icon, or only one far from the tap.
+        assert_eq!(launch_bounds(&[], 100.0, 48.0, 400.0, 1.0), [0, 76, 400, 124]);
+        assert_eq!(launch_bounds(&[[0.0, 600.0, 48.0, 48.0]], 100.0, 48.0, 400.0, 1.0), [0, 76, 400, 124]);
+    }
+
+    #[test]
+    fn launch_bounds_clip_and_empty() {
+        assert_eq!(launch_bounds(&[[-10.0, -4.0, 48.0, 48.0]], 20.0, 48.0, 400.0, 1.0), [0, 0, 38, 44]);
+        assert_eq!(launch_bounds(&[[0.0, 0.0, 0.0, 0.0]], 0.0, 0.0, 400.0, 1.0), [0; 4]);
+    }
+
     use super::*;
     use crate::Workspace;
+
+    #[test]
+    fn icon_labels_default_off_and_persist() {
+        // A file written before the setting existed loads with labels hidden.
+        let old: Layout = toml::from_str("schema = 2\n[home]\nhaptics = false\n").unwrap();
+        assert!(!old.home.labels);
+        assert!(old.home.drawer_labels);
+        assert!(!old.home.haptics);
+        let mut l = old.clone();
+        l.home.labels = true;
+        let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert!(back.home.labels);
+    }
 
     fn app(s: &str) -> Item {
         Item::App(s.into())

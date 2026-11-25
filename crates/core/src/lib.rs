@@ -1,6 +1,7 @@
 //! Launcher brain. No Android, no UI: everything here runs under `cargo test`
 //! on the desktop.
 
+pub mod a11y;
 pub mod app;
 pub mod config;
 pub mod drawer;

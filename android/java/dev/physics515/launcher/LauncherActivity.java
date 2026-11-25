@@ -70,6 +70,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         root.addView(surface, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
         WidgetHost.attach(this, root);
+        A11yProvider.attach(this, surface);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             android.graphics.Insets s = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
@@ -183,6 +184,12 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
             return true;
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    /** The content root (launch-animation origin view); null when not running. */
+    static android.view.View rootView() {
+        LauncherActivity a = current;
+        return a == null ? null : a.root;
     }
 
     static int[] gestureInsets() {

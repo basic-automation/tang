@@ -22,9 +22,9 @@ impl Algorithm {
     pub fn description(&self) -> &'static str {
         match self {
             Self::Latest => "Newest first, nothing else",
-            Self::UnreadFirst => "Unread newest first, then the rest",
-            Self::Balanced => "Newest first, at most 3 in a row from one feed",
-            Self::ForYou => "Scored by recency, your tags, what you finish and feed priority",
+            Self::UnreadFirst => "Fresh stuff up, read stuff sinks",
+            Self::Balanced => "Takes turns so loud sites can't bury quiet ones",
+            Self::ForYou => "Read time + your tags, fading with age",
             Self::Digest => "Top 5 per tag, twice a day",
             Self::Rules(_) => "Your rules file",
         }

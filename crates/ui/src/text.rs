@@ -7,7 +7,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use gpui::{div, px, rems, IntoElement, ParentElement, Pixels, Rems, SharedString, Styled};
+use gpui::{div, px, rems, Font, FontWeight, IntoElement, ParentElement, Pixels, Rems, SharedString, Styled, TextRun, Window};
 use launcher_theme::Rgb;
 
 use crate::{c, ca};
@@ -45,8 +45,171 @@ pub fn label_text(text: impl Into<SharedString>, size: f32, color: Rgb, shadow: 
     let text: SharedString = text.into();
     div()
         .relative()
+        .font_family(Type::P.family())
+        .font_weight(Type::P.weight())
         .text_size(rem(size))
         .whitespace_nowrap()
         .child(div().absolute().top(px(1.0)).left(px(1.0)).text_color(ca(shadow, 0xb0)).child(text.clone()))
         .child(div().relative().text_color(c(color)).child(text))
+}
+
+/// The 7-style type ramp (design/tools/lib.py TYPE): H1 Shrikhand 34, H2–H4
+/// Righteous 24/18/16, P/Details/Label DM Mono 12/10/9. Label is drawn in
+/// capitals; its +20% tracking waits for letter spacing in the GPUI fork
+/// (none today), so it is caps only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Type {
+    H1,
+    H2,
+    H3,
+    H4,
+    P,
+    Details,
+    Label,
+}
+
+impl Type {
+    /// Design size in dp at font scale 1.
+    pub fn size(self) -> f32 {
+        match self {
+            Type::H1 => 34.0,
+            Type::H2 => 24.0,
+            Type::H3 => 18.0,
+            Type::H4 => 16.0,
+            Type::P => 12.0,
+            Type::Details => 10.0,
+            Type::Label => 9.0,
+        }
+    }
+
+    /// Bundled family (registered by the app at launch).
+    pub fn family(self) -> &'static str {
+        match self {
+            Type::H1 => "Shrikhand",
+            Type::H2 | Type::H3 | Type::H4 => "Righteous",
+            Type::P | Type::Details | Type::Label => "DM Mono",
+        }
+    }
+
+    /// All three faces ship one weight.
+    pub fn weight(self) -> FontWeight {
+        FontWeight::NORMAL
+    }
+
+    /// Whether the text is set in capitals ([`Type::text`] applies it).
+    pub fn caps(self) -> bool {
+        self == Type::Label
+    }
+
+    /// The string as this style draws it (Label: upper case).
+    pub fn text(self, s: &str) -> String {
+        if self.caps() { s.to_uppercase() } else { s.to_string() }
+    }
+
+    /// The text run GPUI shapes this style with, for measuring.
+    pub fn run(self, len: usize) -> TextRun {
+        TextRun {
+            len,
+            font: Font { weight: self.weight(), ..gpui::font(self.family()) },
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }
+    }
+}
+
+/// Applies a ramp style: family, weight and rem size.
+pub trait TypeExt: Styled + Sized {
+    fn ty(self, t: Type) -> Self {
+        self.font_family(t.family()).font_weight(t.weight()).text_size(rem(t.size()))
+    }
+}
+impl<E: Styled> TypeExt for E {}
+
+/// Drawn width (logical px) of `text` in style `ty` at the current rem (so the
+/// font scale is included). Label is measured in capitals. Empty -> 0.
+pub fn measure(window: &Window, text: &str, ty: Type) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let s = ty.text(text);
+    let size = rem(ty.size()).to_pixels(window.rem_size());
+    let run = ty.run(s.len());
+    let line = window.text_system().shape_line(SharedString::from(s), size, &[run], None);
+    line.width.into()
+}
+
+/// Like [`measure`] but without a window (tile builders only hold an `App`):
+/// the sum of glyph advances of `text` in style `ty` at [`rem_size`]. Exact for
+/// DM Mono (monospace, no kerning); within kerning of shaping otherwise.
+/// Characters the face lacks (CJK, emoji, ...) are drawn from a system
+/// fallback face that `advance` cannot see, so they are estimated by
+/// [`fallback_em`] instead.
+pub fn measure_cx(ts: &gpui::TextSystem, text: &str, ty: Type) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let size = rem(ty.size()).to_pixels(rem_size());
+    let id = ts.resolve_font(&Font { weight: ty.weight(), ..gpui::font(ty.family()) });
+    let px = f32::from(size);
+    ty.text(text)
+        .chars()
+        .map(|ch| match ts.advance(id, size, ch) {
+            Ok(a) if f32::from(a.width) > 0.0 || ch.is_whitespace() => f32::from(a.width),
+            _ => px * fallback_em(ch),
+        })
+        .sum()
+}
+
+/// Estimated advance, in em, of a character the requested face lacks:
+/// wide (CJK, Hangul, kana, fullwidth) 1.0, emoji and pictographs 1.2,
+/// anything else 0.6. Deliberately generous so labels never overflow.
+pub fn fallback_em(ch: char) -> f32 {
+    let c = ch as u32;
+    let emoji = matches!(c, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF);
+    let wide = matches!(c,
+        0x1100..=0x115F | 0x2E80..=0x303E | 0x3041..=0x33FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF
+        | 0xA000..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6 | 0x20000..=0x3FFFD);
+    if emoji { 1.2 } else if wide { 1.0 } else { 0.6 }
+}
+
+/// Whether a grid label in style P fits a `cell_w` cell: its width plus the
+/// 1 dp shadow offset of [`label_text`]. Never ellipsized: the caller falls
+/// back to the first word, then to no label.
+pub fn label_fits(width: f32, cell_w: f32) -> bool {
+    width + 1.0 <= cell_w
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ramp_matches_design() {
+        let all = [Type::H1, Type::H2, Type::H3, Type::H4, Type::P, Type::Details, Type::Label];
+        let sizes: Vec<f32> = all.iter().map(|t| t.size()).collect();
+        assert_eq!(sizes, vec![34.0, 24.0, 18.0, 16.0, 12.0, 10.0, 9.0]);
+        assert_eq!(Type::H1.family(), "Shrikhand");
+        assert_eq!(Type::H3.family(), "Righteous");
+        assert_eq!(Type::Details.family(), "DM Mono");
+        assert_eq!(Type::Label.text("Apps"), "APPS");
+        assert_eq!(Type::P.text("Apps"), "Apps");
+    }
+
+    #[test]
+    fn missing_cjk_and_emoji_are_not_measured_at_0_6_em() {
+        let cjk: f32 = "微信支付".chars().map(fallback_em).sum();
+        assert!(cjk >= 4.0, "CJK measured at {cjk} em");
+        assert!(fallback_em('한') >= 1.0);
+        assert!(fallback_em('😀') >= 1.2);
+        assert_eq!(fallback_em('a'), 0.6);
+    }
+
+    #[test]
+    fn label_fit_counts_the_shadow() {
+        assert!(label_fits(63.0, 64.0));
+        assert!(!label_fits(63.5, 64.0));
+    }
 }
