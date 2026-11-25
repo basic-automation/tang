@@ -1087,11 +1087,15 @@ impl LauncherView {
         let r = self.feed.ranked[i].clone();
         let image = r.entry.item.thumbnail.clone().filter(|_| self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
         let title_col = if r.entry.read { t.text_dim() } else { t.text() };
-        let mut card = div().id(("feed-hero", i)).relative().h(px(hero_h(r.entry.item.thumbnail.is_some() && self.feed.thumbs.get(r.entry.item.thumbnail.as_deref().unwrap_or("")).is_some_and(|x| x.is_some())))).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+        // D3 (P6, slot GROW): the hero thumbnail fades in as its slot opens;
+        // a failed one never opens it.
+        let lv = self.tog(160, feed_key(&r.entry.item.key), image.is_some()).clamp(0.0, 1.0);
+        let h = hero_h(false) + (hero_h(true) - hero_h(false)) * lv;
+        let mut card = div().id(("feed-hero", i)).relative().h(px(h)).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 4.0, 4.0)).overflow_hidden().flex().flex_col();
         if let Some(im) = image {
-            card = card.child(div().h(px(HERO_IMG_H)).flex_none().overflow_hidden().rounded_t(px(20.0)).child(img(im).w_full().h(px(HERO_IMG_H)).object_fit(gpui::ObjectFit::Cover)))
-                .child(div().h(px(2.0)).bg(c(t.text())));
+            card = card.child(div().h(px(HERO_IMG_H * lv)).flex_none().overflow_hidden().rounded_t(px(20.0)).child(img(im).w_full().h(px(HERO_IMG_H)).object_fit(gpui::ObjectFit::Cover).opacity(lv)))
+                .child(div().h(px(2.0)).bg(tang_ui::enter::fade(c(t.text()), lv)));
         }
         card = card
             .child(div().p(px(14.0)).flex().flex_col().gap(px(8.0))
@@ -1105,13 +1109,15 @@ impl LauncherView {
     fn feed_compact(&mut self, t: &Theme, i: usize, subs: &[Subscription], cx: &mut Context<Self>) -> AnyElement {
         let r = self.feed.ranked[i].clone();
         let image = r.entry.item.thumbnail.clone().filter(|_| self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
+        let lv_in = self.tog(161, feed_key(&r.entry.item.key), image.is_some()).clamp(0.0, 1.0);
         let title_col = if r.entry.read { t.text_dim() } else { t.text() };
         div().id(("feed-item", i)).relative().h(px(COMPACT_H)).flex_none().rounded(px(18.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 3.0, 3.0)).flex().gap(px(10.0)).pl(px(14.0)).pr(px(14.0)).pt(px(12.0))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(6.0))
-                .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).when(image.is_none(), |d| d.child(self.feed_more_btn(t, i, cx))))
+                .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).when(lv_in < 1.0, |d| d.child(div().opacity(1.0 - lv_in).child(self.feed_more_btn(t, i, cx)))))
                 .child(rt(16.0, c(title_col), r.entry.item.title.clone()).line_clamp(3)))
-            .children(image.map(|im| div().flex().flex_col().items_end().gap(px(2.0))
+            // D3 (P6): a thumbnail arriving fades in; the ⋯ button crossfades to its new spot (D4 P8).
+            .children(image.map(|im| div().flex().flex_col().items_end().gap(px(2.0)).opacity(lv_in)
                 .child(self.feed_more_btn(t, i, cx))
                 .child(div().w(px(THUMB_W)).h(px(THUMB_H)).flex_none().rounded(px(10.0)).overflow_hidden().child(img(im).w(px(THUMB_W)).h(px(THUMB_H)).object_fit(gpui::ObjectFit::Cover)))))
             .child(self.feed_long_press(i, cx))

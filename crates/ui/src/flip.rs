@@ -600,8 +600,14 @@ impl<K: Hash + Eq + Clone> Toggles<K> {
     /// Like [`level`](Self::level) with `on = true`, but a key seen for the
     /// first time enters from 0 (inserted dots, badges).
     pub fn appear(&self, key: &K, now: Instant, k: f32, rm: bool) -> (f32, bool) {
-        self.m.borrow_mut().entry(key.clone()).or_insert(Tog { on: true, from: 0.0, at: now });
-        self.level(key, true, now, k, rm)
+        self.appear_from(key, now, now, k, rm)
+    }
+
+    /// [`appear`](Self::appear) starting at `start` (a stagger slot; may be later than `now`).
+    pub fn appear_from(&self, key: &K, start: Instant, now: Instant, k: f32, rm: bool) -> (f32, bool) {
+        self.m.borrow_mut().entry(key.clone()).or_insert(Tog { on: true, from: 0.0, at: start });
+        let (v, moving) = self.level(key, true, now, k, rm);
+        (v, moving || now < start)
     }
 
     /// Level of `key` with its state `on` this frame, and whether it moves.
