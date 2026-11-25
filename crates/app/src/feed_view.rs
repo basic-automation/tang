@@ -46,6 +46,9 @@ const THUMB_W: f32 = 76.0;
 const THUMB_H: f32 = 72.0;
 const GAP: f32 = 14.0;
 const BTN: f32 = 32.0;
+/// Line height used to size text bands (a touch over the 1.25 ramp, so a
+/// clamped title never clips at the card bottom).
+const TEXT_LINE: f32 = 1.3;
 const PULL_TRIGGER: f32 = 72.0;
 /// Items drawn from the store per visit (exit target: < 150 ms with 500).
 const LOAD_LIMIT: usize = 2000;
@@ -400,7 +403,7 @@ impl LauncherView {
     /// Card index range to build: one screen above to about two below the viewport.
     fn feed_window(&self, n: usize) -> (usize, usize) {
         let off = -f32::from(self.feed.scroll.offset().y);
-        let first = ((off - HERO_H) / (COMPACT_H + GAP)).max(0.0) as usize;
+        let first = ((off - hero_h(true)) / (compact_h() + GAP)).max(0.0) as usize;
         (first.saturating_sub(2), (first + 10).min(n))
     }
 
@@ -408,7 +411,7 @@ impl LauncherView {
     /// (the list draws every card; 500 items must not mean 500 image requests).
     fn feed_near_view(&self, i: usize) -> bool {
         let off = -f32::from(self.feed.scroll.offset().y);
-        let first = ((off - HERO_H) / (COMPACT_H + GAP)).max(0.0) as usize;
+        let first = ((off - hero_h(true)) / (compact_h() + GAP)).max(0.0) as usize;
         i <= first + 14
     }
 
@@ -834,7 +837,7 @@ impl LauncherView {
         let k = if cx.reduce_motion() { 0.0 } else { self.anim_scale };
         let chip_scroll = self.feed.chip_scroll.clone();
         let chips = tang_ui::chip_row(t, "feed-chip", &mut self.feed.chips, &labels, &widths, sel, &[], &chip_scroll, SIDE, k, taps);
-        div().id("feed-header").h(px(HEADER_H)).flex_none().flex().flex_col()
+        div().id("feed-header").min_h(px(header_h(tang_ui::font_scale()))).flex_none().flex().flex_col()
             .child(
                 div().px(px(SIDE)).flex().items_center()
                     .child(div().flex_1().ty(Type::H1).text_color(c(t.text())).child("Feed"))
@@ -843,7 +846,7 @@ impl LauncherView {
                         .child(btn("feed-refresh", RecGlyph::Refresh).children(ax_refresh).on_click(cx.listener(|v, _, _w, cx| { v.feed_refresh(false, cx); })))
                         .child(btn("feed-add", RecGlyph::Plus).children(ax_add).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })))),
             )
-            .child(div().px(px(SIDE)).flex().gap_2()
+            .child(div().px(px(SIDE)).flex().flex_wrap().gap_x_2()
                 .child(dm(Type::Details, c(t.text_dim()), updated))
                 .child(dm(Type::Details, c(t.text_dim()), format!("· {}", self.feed.prefs.algorithm.label()))))
             .child(div().pt(px(10.0)).child(chips))
@@ -904,7 +907,8 @@ impl LauncherView {
         let n = self.feed.ranked.len();
         let (lo, hi) = self.feed_window(n);
         let hero = hero_h(self.feed.ranked.first().and_then(|r| r.entry.item.thumbnail.as_deref()).and_then(|u| self.feed.thumbs.get(u)).is_some_and(|x| x.is_some()));
-        let y_of = |i: usize| if i == 0 { 0.0 } else { hero + GAP + (i - 1) as f32 * (COMPACT_H + GAP) };
+        let ch = compact_h();
+        let y_of = |i: usize| if i == 0 { 0.0 } else { hero + GAP + (i - 1) as f32 * (ch + GAP) };
         if lo > 0 { col = col.child(div().flex_none().h(px(y_of(lo) - GAP))) }
         for i in lo..hi {
             let el = if i == 0 { self.feed_hero(t, i, &subs, cx) } else { self.feed_compact(t, i, &subs, cx) };
@@ -969,7 +973,7 @@ impl LauncherView {
         let mut y = 8.0;
         let mut past = 0;
         for i in 0..self.feed.ranked.len() {
-            y += if i == 0 { hero_h(self.feed.ranked[0].entry.item.thumbnail.as_deref().and_then(|u| self.feed.thumbs.get(u)).is_some_and(|x| x.is_some())) } else { COMPACT_H } + GAP;
+            y += if i == 0 { hero_h(self.feed.ranked[0].entry.item.thumbnail.as_deref().and_then(|u| self.feed.thumbs.get(u)).is_some_and(|x| x.is_some())) } else { compact_h() } + GAP;
             if y <= off { past = i + 1 } else { break }
         }
         for i in self.feed.seen_past..past {
@@ -1064,7 +1068,7 @@ impl LauncherView {
         let r = self.feed.ranked[i].clone();
         let image = r.entry.item.thumbnail.clone().filter(|_| self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
         let title_col = if r.entry.read { t.text_dim() } else { t.text() };
-        div().id(("feed-item", i)).relative().h(px(COMPACT_H)).flex_none().rounded(px(18.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+        div().id(("feed-item", i)).relative().h(px(compact_h())).flex_none().rounded(px(18.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 3.0, 3.0)).flex().gap(px(10.0)).pl(px(14.0)).pr(px(14.0)).pt(px(12.0))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(6.0))
                 .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).when(image.is_none(), |d| d.child(self.feed_more_btn(t, i, cx))))
@@ -1105,7 +1109,7 @@ impl LauncherView {
         let link = r.entry.item.link.clone().unwrap_or_default();
         let (l2, l3, title, feed_url) = (link.clone(), link.clone(), r.entry.item.title.clone(), r.entry.item.feed_url.clone());
         let read_label = if r.entry.read { "Mark unread" } else { "Mark read" };
-        let card = popup::card(t).id("feed-menu").absolute().left(px(SIDE)).right(px(SIDE)).top(px(HEADER_H + 40.0)).occlude().flex().flex_col().py_2()
+        let card = popup::card(t).id("feed-menu").absolute().left(px(SIDE)).right(px(SIDE)).top(px(header_h(tang_ui::font_scale()) + 40.0)).occlude().flex().flex_col().py_2()
             .child(div().px_4().pb_1().child(dm(Type::Details, c(t.text_dim()), popup::small_caps(&format!("article · {}", host_of(&link))))))
             .child(row("fm-read", read_label, false).on_click(cx.listener(move |v, _, _w, cx| {
                 let now_read = !v.feed.ranked.get(i).map_or(false, |r| r.entry.read);
@@ -1740,7 +1744,33 @@ impl LauncherView {
 }
 
 /// Hero height: 286 with its image, text-only otherwise (no empty image block).
-fn hero_h(has_image: bool) -> f32 { if has_image { HERO_H } else { HERO_H - HERO_IMG_H - 2.0 } }
+fn hero_h(has_image: bool) -> f32 { hero_h_at(has_image, tang_ui::font_scale()) }
+
+/// Hero card height at font scale `s`: the image band stays fixed, the text
+/// band (meta line + three H3 title lines) grows with rem.
+fn hero_h_at(has_image: bool, s: f32) -> f32 {
+    let text = |s: f32| (BTN.max(10.0 * s * TEXT_LINE)) + 3.0 * 18.0 * s * TEXT_LINE;
+    let h = HERO_H + (text(s) - text(1.0)).max(0.0);
+    if has_image { h } else { h - HERO_IMG_H - 2.0 }
+}
+
+/// Compact card height at font scale `s`: meta line + three H4 title lines grow
+/// with rem (the thumbnail column is fixed and already shorter).
+fn compact_h() -> f32 { compact_h_at(tang_ui::font_scale()) }
+
+fn compact_h_at(s: f32) -> f32 {
+    let text = |s: f32| 10.0 * s * TEXT_LINE + 3.0 * 16.0 * s * TEXT_LINE;
+    COMPACT_H + (text(s) - text(1.0)).max(0.0)
+}
+
+/// Header height at font scale `s`: the title row, status line and chip row
+/// grow with rem; the menu card anchors under it.
+fn header_h(s: f32) -> f32 {
+    // Title row (H1 = 2 rem, never under the 32 dp buttons), status (Details),
+    // chip row (P chip + its padding), each scaling only its text part.
+    let text = |s: f32| (2.0 * 16.0 * s * TEXT_LINE).max(BTN) + 10.0 * s * TEXT_LINE + 2.0 * 16.0 * s;
+    HEADER_H + (text(s) - text(1.0)).max(0.0)
+}
 
 fn mono() -> f64 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -1814,4 +1844,21 @@ fn decode_thumb(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     let (w, h, bgra) = thumbs::decode(bytes)?;
     let buf = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(w, h, bgra)?;
     Some(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)])))
+}
+
+#[cfg(test)]
+mod rem_tests {
+    use super::*;
+
+    #[test]
+    fn cards_and_header_grow_with_font_scale() {
+        // Font scale 1 keeps the design numbers.
+        assert_eq!(compact_h_at(1.0), COMPACT_H);
+        assert_eq!(hero_h_at(true, 1.0), HERO_H);
+        assert_eq!(header_h(1.0), HEADER_H);
+        // At 2.0 the compact card holds its padding, meta and 3 H4 lines.
+        assert!(compact_h_at(2.0) >= 12.0 + 10.0 * 2.0 * 1.25 + 6.0 + 3.0 * 32.0 * 1.25);
+        assert!(hero_h_at(false, 2.0) > hero_h_at(false, 1.0));
+        assert!(header_h(2.0) > HEADER_H);
+    }
 }
