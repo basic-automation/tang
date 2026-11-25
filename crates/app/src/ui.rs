@@ -335,6 +335,8 @@ struct LauncherView {
     icon_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId)>>>,
     /// `icon_bounds` from the previous frame (read while this one renders).
     icon_anchor: Vec<(gpui::Bounds<gpui::Pixels>, AppId)>,
+    /// TalkBack virtual nodes (3.7 K).
+    a11y: crate::a11y::A11y,
     /// Drawer sheet: 0 closed, 1 open.
     drawer: Spring,
     home_menu: Option<HomeMenu>,
@@ -561,6 +563,7 @@ impl LauncherView {
             tile_bounds: Default::default(),
             icon_bounds: Default::default(),
             icon_anchor: Vec::new(),
+            a11y: Default::default(),
             drawer: Spring::new(0.0, 0.0, 0.0),
             home_menu: None,
             glance: None,
@@ -743,6 +746,20 @@ impl LauncherView {
         this
     }
 
+    /// App tiles (home, dock, drawer) as TalkBack nodes: label plus profile
+    /// suffix, never the letter of a letter tile.
+    fn a11y_tiles(&self) -> Vec<launcher_core::a11y::Node> {
+        use launcher_core::a11y::{self as ax, flag, Node, Role};
+        self.icon_anchor
+            .iter()
+            .filter_map(|(b, id)| {
+                let a = &self.apps[*self.by_id.get(id)?];
+                let rect = [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()];
+                Some(Node::new(format!("tile/{}", id.0), rect, Role::Image, ax::app(&a.label, a.work, a.private, a.paused), flag::CLICKABLE | flag::LONG_CLICKABLE))
+            })
+            .collect()
+    }
+
     fn on_event(&mut self, e: BridgeEvent, cx: &mut Context<Self>) {
         match e {
             BridgeEvent::AppsChanged => {
@@ -874,6 +891,7 @@ impl LauncherView {
                 .detach();
             }
             BridgeEvent::GlanceChanged => self.refresh_glance(),
+            BridgeEvent::A11yChanged => cx.notify(),
             BridgeEvent::Resumed => {
                 launcher_android_bridge::glance::watch(self.layout.home.glance);
                 if self.layout.home.glance {
@@ -5909,6 +5927,7 @@ impl LauncherView {
         };
 
         card = card.child(popup::header(t, &app_label));
+        card = card.children(self.a11y.mark("menu-pane", launcher_core::a11y::Role::Pane, launcher_core::a11y::menu_pane(&app_label), launcher_core::a11y::flag::DISMISSABLE));
         card = card.child(self.menu_tabs(m.perms_tab, cx));
 
         let max_chars = ((width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0) / 7.5) as usize;
@@ -5998,6 +6017,12 @@ impl LauncherView {
                 div()
                     .id(("menu-row", n))
                     .relative()
+                    .children(self.a11y.mark(
+                        format!("menu-row/{n}"),
+                        launcher_core::a11y::Role::Button,
+                        if matches!(item, MenuItem::Open) { format!("Open {app_label}") } else { label.to_string() },
+                        launcher_core::a11y::flag::CLICKABLE | if matches!(item, MenuItem::Shortcut(_)) { launcher_core::a11y::flag::LONG_CLICKABLE } else { 0 },
+                    ))
                     .children(sc_press)
                     .mx(px(popup::PAD))
                     .h(px(popup::ROW_H))
@@ -6083,9 +6108,18 @@ impl LauncherView {
             };
             let (id, item) = (m.id.clone(), item.clone());
             let button = popup::round_button(t, glyph, popup::ButtonState::default());
+            let ax_btn = match item {
+                MenuItem::AppInfo => launcher_core::a11y::MenuButton::AppInfo,
+                MenuItem::Uninstall => launcher_core::a11y::MenuButton::Uninstall,
+                MenuItem::UninstallUpdates => launcher_core::a11y::MenuButton::UninstallUpdates,
+                MenuItem::Pause => launcher_core::a11y::MenuButton::Pause,
+                _ => launcher_core::a11y::MenuButton::Hide,
+            };
             div()
                 .id(("menu-btn", n))
                 .flex_none()
+                .relative()
+                .children(self.a11y.mark(format!("menu-btn/{n}"), launcher_core::a11y::Role::Button, launcher_core::a11y::menu_button(ax_btn, &app_label), launcher_core::a11y::flag::CLICKABLE))
                 .child(button)
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     v.close_menu();
@@ -6236,6 +6270,12 @@ impl LauncherView {
                 .justify_center()
                 .when(selected, |d| d.bg(c(t.text())))
                 .active(|d| d.opacity(0.7))
+                .children(self.a11y.mark(
+                    format!("menu-tab/{n}"),
+                    launcher_core::a11y::Role::Button,
+                    launcher_core::a11y::tab(if n == 0 { "Actions" } else { "Permissions" }, n + 1, 2),
+                    launcher_core::a11y::flag::CLICKABLE | if selected { launcher_core::a11y::flag::SELECTED } else { 0 },
+                ))
                 .child(popup::glyph_at(glyph, c(if selected { t.bg() } else { t.text() }), popup::TAB_GLYPH))
                 .child(hit)
         };
@@ -6547,6 +6587,11 @@ impl Render for LauncherView {
         }
         self.tile_bounds.borrow_mut().clear();
         self.icon_anchor = std::mem::take(&mut *self.icon_bounds.borrow_mut());
+        // TalkBack nodes (K): tiles from their anchors, the rest as marked last frame.
+        let under = if self.a11y.on() { self.a11y_tiles() } else { Vec::new() };
+        if self.a11y.flush(under, window.scale_factor()) {
+            window.request_animation_frame();
+        }
         self.drain_input(window, cx);
         let hits = self.hits();
         self.request_visible_icons(&hits);
@@ -6636,13 +6681,18 @@ impl Render for LauncherView {
             .rev()
             .map(|h| {
                 let m = self.results_motion.row(&self.hit_key(h), rm_now);
+                let a11y = self.a11y.on().then(|| match h {
+                    AnyHit::App(h) => { let a = &self.apps[h.index]; launcher_core::a11y::app(&a.label, a.work, a.private, a.paused) }
+                    AnyHit::Setting(h) => settings_catalog().entries[h.index].title.clone(),
+                    AnyHit::Action(h) => h.action.title().to_string(),
+                }).and_then(|text| self.a11y.mark(format!("row/{}", self.hit_key(h)), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE));
                 let el = match h {
                     AnyHit::App(h) => self.row(h, row_w, window, cx).into_any_element(),
                     AnyHit::Setting(h) => self.setting_row(h, row_w, window, cx).into_any_element(),
                     AnyHit::Action(h) => self.action_row(h, row_w, window, cx).into_any_element(),
                 };
                 // Pop-in rise + re-rank slide; rows clip to the card.
-                div().flex_none().relative().top(px(m.rise + m.dy)).opacity(m.opacity).child(el).into_any_element()
+                div().flex_none().relative().top(px(m.rise + m.dy)).opacity(m.opacity).child(el).children(a11y).into_any_element()
             })
             .collect();
         if self.icons_moving.get() {
@@ -6788,13 +6838,13 @@ impl Render for LauncherView {
                 let m = self.menu.as_ref().unwrap();
                 if let Some(icon) = self.menu_icon(m) {
                     // Tiles: scrim everything, then redraw the lifted icon above it.
-                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-all").top_0().bottom_0()).into_any_element());
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-all").top_0().bottom_0()).children(self.a11y.mark(crate::a11y::SCRIM, launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::CLICKABLE)).into_any_element());
                     menu_els.extend(self.menu_anchor_icon(m, icon, cx));
                 } else {
                     // Result rows: the pressed row's 40 dp band stays clear
                     // (full width), keeping its pressed highlight.
                     let (band_top, band_bottom) = popup::clear_band(m.y, vh);
-                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-top")).top_0().h(px(band_top)).into_any_element());
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-top")).top_0().h(px(band_top)).children(self.a11y.mark(crate::a11y::SCRIM, launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::CLICKABLE)).into_any_element());
                     menu_els.push(dismiss(div().id("scrim-row").absolute().left_0().right_0()).top(px(band_top)).h(px(band_bottom - band_top)).into_any_element());
                     menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-bottom")).top(px(band_bottom)).bottom_0().into_any_element());
                 }
@@ -6857,6 +6907,19 @@ impl Render for LauncherView {
                 div()
                     .id("search")
                     .absolute()
+                    .children(self.a11y.mark(
+                        "search",
+                        launcher_core::a11y::Role::EditText,
+                        launcher_core::a11y::pill(&self.query, filtering, pill_state == tang_ui::PillState::Loading, pill_state == tang_ui::PillState::Error),
+                        {
+                            use launcher_core::a11y::flag::*;
+                            let st = pill_state;
+                            CLICKABLE
+                                | if self.keyboard { FOCUSED } else { 0 }
+                                | if st == tang_ui::PillState::Disabled { DISABLED } else { 0 }
+                                | if st.accepts_input() { EDITABLE } else { 0 }
+                        },
+                    ))
                     .left(px(left + 16.0 - tang_ui::pill::RESERVED_LEFT))
                     .right(px(right + 16.0 - tang_ui::pill::RESERVED_RIGHT))
                     .top(px(pill_body_y - tang_ui::pill::RESERVED_ABOVE))
@@ -6883,6 +6946,8 @@ impl Render for LauncherView {
                             .justify_end()
                             .text_color(c(t.bg()))
                             .child(mode_key)
+                            .relative()
+                            .children(self.a11y.mark("kb-toggle", launcher_core::a11y::Role::Button, launcher_core::a11y::kb_toggle(matches!(self.kb_mode, KeyboardMode::T9)), launcher_core::a11y::flag::CLICKABLE | if pill_state.accepts_input() { 0 } else { launcher_core::a11y::flag::DISABLED }))
                             .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                                 cx.stop_propagation();
                                 if !v.pill_state().accepts_input() {

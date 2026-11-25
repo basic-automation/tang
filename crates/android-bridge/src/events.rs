@@ -32,6 +32,8 @@ pub enum BridgeEvent {
     NotificationsChanged,
     /// Time tick, battery, next alarm or calendar changed (only while home is visible).
     GlanceChanged,
+    /// An accessibility service turned on or off (`a11y::enabled`).
+    A11yChanged,
 }
 
 /// Notification dot summary for one app.

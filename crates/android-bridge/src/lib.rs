@@ -8,6 +8,8 @@
 //! - `icons` thread ([`icons::IconWorker`]) → the only slow JNI + disk I/O.
 
 #[cfg(target_os = "android")]
+pub mod a11y;
+#[cfg(target_os = "android")]
 pub mod actions;
 #[cfg(target_os = "android")]
 pub mod apps;

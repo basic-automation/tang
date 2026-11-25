@@ -997,6 +997,13 @@ public final class LauncherBridge {
         }
     }
 
+    // ── accessibility (3.7 K) ───────────────────────────────────────────────
+
+    /** Virtual accessibility nodes for the GPUI surface; see A11yProvider. */
+    public static void a11yUpdate(String encoded) {
+        A11yProvider.update(encoded);
+    }
+
     // ── actions ─────────────────────────────────────────────────────────────
 
     public static boolean launch(long serial, String pkg, String cls, int l, int t, int r, int b) {

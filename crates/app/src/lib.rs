@@ -2,6 +2,7 @@
 //! `launcher-android-bridge`. Android-only; empty on the desktop.
 #![cfg(target_os = "android")]
 
+mod a11y;
 mod persist;
 mod popup;
 mod ui;
