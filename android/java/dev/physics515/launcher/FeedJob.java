@@ -48,7 +48,9 @@ public final class FeedJob extends JobService {
         android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
         android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
         boolean screen = pm != null && pm.isInteractive();
-        boolean charging = bm != null && bm.isCharging();
+        // "Plugged in" is what the job constraint means; isCharging() is false when a full battery pauses charging.
+        android.content.Intent b = registerReceiver(null, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+        boolean charging = (b != null && b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0) || (bm != null && bm.isCharging());
         boolean unmetered = nc != null && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
         return (screen ? 1 : 0) + "," + (charging ? 1 : 0) + "," + (unmetered ? 1 : 0);
     }
