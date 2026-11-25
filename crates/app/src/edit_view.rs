@@ -31,6 +31,9 @@ pub(super) struct EditState {
     /// Workspace whose name the keyboard edits.
     pub renaming: Option<String>,
     pub rename_text: String,
+    /// The name is "selected" as when a rename starts: the first key replaces
+    /// it and Backspace clears it (no appending to a prefilled name).
+    pub rename_fresh: bool,
     pub add_page: bool,
     /// Theme picker open, for `None` = the default bundle, or a workspace id.
     pub picker: Option<Option<String>>,
@@ -138,16 +141,24 @@ impl LauncherView {
         let Some(id) = self.edit.renaming.clone() else { return false };
         match s {
             "\x08" => {
-                self.edit.rename_text.pop();
+                if std::mem::take(&mut self.edit.rename_fresh) {
+                    self.edit.rename_text.clear();
+                } else {
+                    self.edit.rename_text.pop();
+                }
             }
             "\n" => {
                 // Empty reverts (rename_workspace refuses it).
                 let _ = self.layout.rename_workspace(&id, &self.edit.rename_text);
                 self.edit.renaming = None;
+                self.edit.rename_fresh = false;
                 self.layout_dirty = true;
                 self.hide_keyboard();
             }
             t => {
+                if std::mem::take(&mut self.edit.rename_fresh) {
+                    self.edit.rename_text.clear();
+                }
                 if self.edit.rename_text.chars().count() < 20 {
                     self.edit.rename_text.push_str(t);
                 }
@@ -352,10 +363,12 @@ impl LauncherView {
                                 .ty(Type::H4)
                                 .text_color(c(t.text()))
                                 .when(renaming, |d| d.bg(c(popup::muted(&t))).border_2().border_color(c(t.accent())))
-                                .child(name)
+                                // A fresh rename shows the name selected (highlight fill).
+                                .child(div().when(renaming && self.edit.rename_fresh, |d| d.bg(c(t.highlight())).text_color(c(t.bg()))).child(name))
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     v.edit.rename_text = v.layout.workspaces.iter().find(|w| w.id == id_r).map(|w| w.name.clone()).unwrap_or_default();
                                     v.edit.renaming = Some(id_r.clone());
+                                    v.edit.rename_fresh = true;
                                     v.show_keyboard();
                                     cx.notify();
                                 })),
@@ -420,6 +433,7 @@ impl LauncherView {
                 if let Ok(id) = v.layout.add_workspace(&format!("Workspace {n}")) {
                     v.edit.rename_text = v.layout.workspaces.iter().find(|w| w.id == id).map(|w| w.name.clone()).unwrap_or_default();
                     v.edit.renaming = Some(id);
+                    v.edit.rename_fresh = true;
                     v.show_keyboard();
                 }
                 v.layout_dirty = true;
