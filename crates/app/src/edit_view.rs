@@ -477,10 +477,17 @@ impl LauncherView {
                         )
                         .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("Icons: {}", bundle.icons.label()))),
                 )
+                // Wraps so every button stays inside the card at large font
+                // scales. 16 dp gaps (and 8 dp extra above) keep the 48 dp
+                // hits (◀ ▶ slop 8 sideways and up/down, pill slop 8 up/down)
+                // from overlapping each other or the Theme pill's hit.
                 .child(
                     div()
+                        .mt_2()
                         .flex()
-                        .gap_2()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_4()
                         .when(pos > 0, |d| {
                             d.child(self.edit_btn_ax(SharedString::from(format!("ws-left-{i}")), "◀", ax::ws_action(ax::WsAction::Left, &w.name, ""), c(popup::muted(&t)), c(t.text())).on_click(cx.listener(move |v, _, _w, cx| {
                                 let _ = v.layout.move_workspace(&id_l, pos - 1);
@@ -572,10 +579,12 @@ impl LauncherView {
                                 div()
                                     .id(("page-x", i))
                                     .children(self.a11y.mark(format!("page-x/{i}"), ax::Role::Button, ax::page_action(ax::PageAction::Remove, i + 1), ax::flag::CLICKABLE))
-                                    // 48 dp hit centred on the 28 dp disc (same centre as before).
+                                    // 48 dp hit in the card's corner, wholly inside the card so
+                                    // the scroll area's clip can't shave it; the 28 dp disc is
+                                    // centred in it.
                                     .absolute()
-                                    .top(px(18.0 - popup::ROW_HIT / 2.0))
-                                    .right(px(18.0 - popup::ROW_HIT / 2.0))
+                                    .top_0()
+                                    .right_0()
                                     .size(px(popup::ROW_HIT))
                                     .flex()
                                     .items_center()
@@ -595,10 +604,12 @@ impl LauncherView {
                             )
                         }),
                 )
+                // 16 dp gaps: each pill's 48 dp hit reaches 8 dp past it on
+                // both sides, so neighbouring hits meet at the midpoint.
                 .child(
                     div()
                         .flex()
-                        .gap_1()
+                        .gap_4()
                         .when(i > 0, |d| {
                             d.child(self.edit_btn_ax(SharedString::from(format!("pg-l-{i}")), "◀", ax::page_action(ax::PageAction::Left, i + 1), c(popup::muted(&t)), c(t.text())).on_click(cx.listener(move |v, _, _w, cx| {
                                 let ws = v.current_ws();
