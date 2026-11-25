@@ -1327,9 +1327,9 @@ impl LauncherView {
         }).when(uncovered, |d| {
             d.child(div().absolute().bottom(px(-4.0)).left(px(-4.0)).size(px(12.0)).rounded(px(6.0)).bg(c(t.highlight())).border_2().border_color(c(t.surface())))
         }).into_any_element();
-        // ~7 px per character at text_xs; chip padding 8.
-        // ~0.6 em per character at the label's (scaled) size; no chip padding now.
-        let fits = |s: &str| s.chars().count() as f32 * 0.6 * LABEL_TEXT * tang_ui::font_scale() <= cell_w;
+        // Measured in the face and size label_text draws (P); never ellipsized.
+        let ts = cx.text_system().clone();
+        let fits = |s: &str| tang_ui::label_fits(tang_ui::measure_cx(&ts, s, Type::P), cell_w);
         let text = if label {
             match lay::grid_label(&app.label, cell_w, fits) {
                 Label::Full(s) | Label::FirstWord(s) => Some(s),
@@ -1464,7 +1464,8 @@ impl LauncherView {
                 )
                 .into_any_element()
         };
-        let fits = |s: &str| s.chars().count() as f32 * 0.6 * LABEL_TEXT * tang_ui::font_scale() <= cell_w;
+        let ts = cx.text_system().clone();
+        let fits = |s: &str| tang_ui::label_fits(tang_ui::measure_cx(&ts, s, Type::P), cell_w);
         let text = label.then(|| lay::grid_label(&name, cell_w, fits)).and_then(|l| match l {
             Label::Full(s) | Label::FirstWord(s) => Some(s),
             Label::None => None,
@@ -1716,7 +1717,8 @@ impl LauncherView {
             None => tang_ui::letter_tile(t, icon, &sc.label).into_any_element(),
         };
         // ~0.6 em per character at the label's (scaled) size; no chip padding now.
-        let fits = |s: &str| s.chars().count() as f32 * 0.6 * LABEL_TEXT * tang_ui::font_scale() <= cell_w;
+        let ts = cx.text_system().clone();
+        let fits = |s: &str| tang_ui::label_fits(tang_ui::measure_cx(&ts, s, Type::P), cell_w);
         let text = label.then(|| lay::grid_label(&sc.label, cell_w, fits)).and_then(|l| match l {
             Label::Full(s) | Label::FirstWord(s) => Some(s),
             Label::None => None,
@@ -5933,7 +5935,8 @@ impl LauncherView {
         card = card.children(self.a11y.mark("menu-pane", launcher_core::a11y::Role::Pane, launcher_core::a11y::menu_pane(&app_label), launcher_core::a11y::flag::DISMISSABLE));
         card = card.child(self.menu_tabs(m.perms_tab, cx));
 
-        let max_chars = ((width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0) / 7.5) as usize;
+        let label_avail = width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0;
+        let ts = cx.text_system().clone();
         let mut list = div().id("menu-rows").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&m.scroll);
         if let Some(n) = self.notif_for(&m.id) {
             // Long-press shows the newest notification, as on Pixel.
@@ -5961,7 +5964,7 @@ impl LauncherView {
                             .bg(c(popup::muted(t)))
                             .into_any_element(),
                     };
-                    (icon, s.display_label(max_chars).to_string().into())
+                    (icon, s.pick_label(|l| tang_ui::measure_cx(&ts, l, Type::P) <= label_avail).to_string().into())
                 }
                 MenuItem::Widgets => (
                     div().size(px(popup::SHORTCUT_ICON)).flex().items_center().justify_center()
@@ -6043,7 +6046,7 @@ impl LauncherView {
                     .rounded(px(popup::RADIUS - popup::PAD))
                     .active(|d| d.bg(c(popup::muted(t))))
                     .child(icon)
-                    .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(label))
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(c(t.text())).child(label))
                     // Shortcut rows: 6-dot handle at the right edge — long-press and drag pins it.
                     .when(matches!(item, MenuItem::Shortcut(_)), |d| d.child(div().flex_none().px_1().child(drag_dots(c(t.text_dim())))))
                     .on_click(cx.listener(move |v, _, w, cx| {

@@ -283,7 +283,7 @@ impl Preview {
         let t = self.themes.active().clone();
         let Item::App(id) = item else { return div().w(px(cell_w)).into_any_element() };
         let Some(app) = self.apps.iter().find(|a| &a.id == id) else { return div().w(px(cell_w)).into_any_element() };
-        let fits = |s: &str| s.chars().count() as f32 * 0.6 * 12. * tang_ui::font_scale() <= cell_w;
+        let fits = |s: &str| tang_ui::label_fits(tang_ui::measure(window, s, tang_ui::Type::P), cell_w);
         let text = if label {
             match lay::grid_label(&app.label, cell_w, fits) {
                 Label::Full(s) | Label::FirstWord(s) => Some(s),

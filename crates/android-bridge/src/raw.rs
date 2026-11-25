@@ -80,10 +80,10 @@ pub struct RawShortcut {
 }
 
 impl RawShortcut {
-    /// The label to show in `max_chars` columns: the long label when it
-    /// fits (as Pixel Launcher does), else the short one.
-    pub fn display_label(&self, max_chars: usize) -> &str {
-        if !self.long_label.is_empty() && self.long_label.chars().count() <= max_chars {
+    /// The label to show: the long label when `fits` (measured width) says it
+    /// fits, as Pixel Launcher does, else the short one.
+    pub fn pick_label(&self, fits: impl Fn(&str) -> bool) -> &str {
+        if !self.long_label.is_empty() && fits(&self.long_label) {
             &self.long_label
         } else {
             &self.label
@@ -134,10 +134,11 @@ mod tests {
     #[test]
     fn shortcut_label_prefers_long_when_it_fits() {
         let s = RawShortcut { id: "n".into(), label: "New tab".into(), long_label: "Open a new tab".into() };
-        assert_eq!(s.display_label(30), "Open a new tab");
-        assert_eq!(s.display_label(10), "New tab");
+        let fits = |n: usize| move |l: &str| l.chars().count() <= n;
+        assert_eq!(s.pick_label(fits(30)), "Open a new tab");
+        assert_eq!(s.pick_label(fits(10)), "New tab");
         let s = RawShortcut { long_label: "".into(), ..s };
-        assert_eq!(s.display_label(30), "New tab");
+        assert_eq!(s.pick_label(fits(30)), "New tab");
     }
 
     #[test]

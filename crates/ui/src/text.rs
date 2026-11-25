@@ -140,6 +140,26 @@ pub fn measure(window: &Window, text: &str, ty: Type) -> f32 {
     line.width.into()
 }
 
+/// Like [`measure`] but without a window (tile builders only hold an `App`):
+/// the sum of glyph advances of `text` in style `ty` at [`rem_size`]. Exact for
+/// DM Mono (monospace, no kerning); within kerning of shaping otherwise.
+/// Characters the face lacks are measured in the fallback face GPUI resolves.
+pub fn measure_cx(ts: &gpui::TextSystem, text: &str, ty: Type) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let size = rem(ty.size()).to_pixels(rem_size());
+    let id = ts.resolve_font(&Font { weight: ty.weight(), ..gpui::font(ty.family()) });
+    ty.text(text).chars().map(|ch| ts.advance(id, size, ch).map(|a| f32::from(a.width)).unwrap_or(f32::from(size) * 0.6)).sum()
+}
+
+/// Whether a grid label in style P fits a `cell_w` cell: its width plus the
+/// 1 dp shadow offset of [`label_text`]. Never ellipsized: the caller falls
+/// back to the first word, then to no label.
+pub fn label_fits(width: f32, cell_w: f32) -> bool {
+    width + 1.0 <= cell_w
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +174,11 @@ mod tests {
         assert_eq!(Type::Details.family(), "DM Mono");
         assert_eq!(Type::Label.text("Apps"), "APPS");
         assert_eq!(Type::P.text("Apps"), "Apps");
+    }
+
+    #[test]
+    fn label_fit_counts_the_shadow() {
+        assert!(label_fits(63.0, 64.0));
+        assert!(!label_fits(63.5, 64.0));
     }
 }
