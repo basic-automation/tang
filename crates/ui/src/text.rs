@@ -143,14 +143,36 @@ pub fn measure(window: &Window, text: &str, ty: Type) -> f32 {
 /// Like [`measure`] but without a window (tile builders only hold an `App`):
 /// the sum of glyph advances of `text` in style `ty` at [`rem_size`]. Exact for
 /// DM Mono (monospace, no kerning); within kerning of shaping otherwise.
-/// Characters the face lacks are measured in the fallback face GPUI resolves.
+/// Characters the face lacks (CJK, emoji, ...) are drawn from a system
+/// fallback face that `advance` cannot see, so they are estimated by
+/// [`fallback_em`] instead.
 pub fn measure_cx(ts: &gpui::TextSystem, text: &str, ty: Type) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
     let size = rem(ty.size()).to_pixels(rem_size());
     let id = ts.resolve_font(&Font { weight: ty.weight(), ..gpui::font(ty.family()) });
-    ty.text(text).chars().map(|ch| ts.advance(id, size, ch).map(|a| f32::from(a.width)).unwrap_or(f32::from(size) * 0.6)).sum()
+    let px = f32::from(size);
+    ty.text(text)
+        .chars()
+        .map(|ch| match ts.advance(id, size, ch) {
+            Ok(a) if f32::from(a.width) > 0.0 || ch.is_whitespace() => f32::from(a.width),
+            _ => px * fallback_em(ch),
+        })
+        .sum()
+}
+
+/// Estimated advance, in em, of a character the requested face lacks:
+/// wide (CJK, Hangul, kana, fullwidth) 1.0, emoji and pictographs 1.2,
+/// anything else 0.6. Deliberately generous so labels never overflow.
+pub fn fallback_em(ch: char) -> f32 {
+    let c = ch as u32;
+    let emoji = matches!(c, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF);
+    let wide = matches!(c,
+        0x1100..=0x115F | 0x2E80..=0x303E | 0x3041..=0x33FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF
+        | 0xA000..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6 | 0x20000..=0x3FFFD);
+    if emoji { 1.2 } else if wide { 1.0 } else { 0.6 }
 }
 
 /// Whether a grid label in style P fits a `cell_w` cell: its width plus the
@@ -174,6 +196,15 @@ mod tests {
         assert_eq!(Type::Details.family(), "DM Mono");
         assert_eq!(Type::Label.text("Apps"), "APPS");
         assert_eq!(Type::P.text("Apps"), "Apps");
+    }
+
+    #[test]
+    fn missing_cjk_and_emoji_are_not_measured_at_0_6_em() {
+        let cjk: f32 = "微信支付".chars().map(fallback_em).sum();
+        assert!(cjk >= 4.0, "CJK measured at {cjk} em");
+        assert!(fallback_em('한') >= 1.0);
+        assert!(fallback_em('😀') >= 1.2);
+        assert_eq!(fallback_em('a'), 0.6);
     }
 
     #[test]
