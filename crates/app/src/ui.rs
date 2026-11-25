@@ -1850,7 +1850,7 @@ impl LauncherView {
             div().px_3().py_1().rounded(px(12.0)).bg(c(popup::muted(t))).border_2().border_color(c(t.accent()))
                 .text_color(c(t.text())).child(format!("{}▏", f.name)).into_any_element()
         } else {
-            div().text_color(c(t.text())).overflow_hidden().whitespace_nowrap().child(f.name.clone()).into_any_element()
+            div().min_w_0().text_color(c(t.text())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(f.name.clone()).into_any_element()
         };
         let mut grid = div().id("folder-grid").flex().flex_col().max_h(px(visible_rows as f32 * cell_h)).overflow_y_scroll().track_scroll(&self.folder_scroll);
         for (r, chunk) in f.apps.chunks(cols).enumerate() {
@@ -1889,9 +1889,9 @@ impl LauncherView {
                 .gap_2()
                 .child(
                     div().flex().items_center().gap_2().px_1()
-                        .child(div().flex_1().overflow_hidden().child(title))
+                        .child(div().flex_1().min_w_0().overflow_hidden().child(title))
                         .child(
-                            div().id("folder-rename").h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(12.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
+                            div().id("folder-rename").flex_none().h(px(48.0)).px_3().flex().items_center().justify_center().rounded(px(12.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     v.folder_rename = Some((rename_id.clone(), old.clone()));
                                     v.show_keyboard();
@@ -7298,9 +7298,9 @@ impl LauncherView {
                     .items_center()
                     .ty(Type::Details)
                     .text_color(c(t.text_dim()))
-                    // The hint ellipsizes (never a hard clip): the text sits in
-                    // a shrinkable block so text_ellipsis has a bounded width.
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(popup::FOOTER_TEXT)),
+                    // The hint wraps to at most two lines (the footer grows to
+                    // hold them at large font scales), ellipsizing only past that.
+                    .child(div().flex_1().min_w_0().overflow_hidden().line_clamp(2).text_ellipsis().child(popup::FOOTER_TEXT)),
             )
     }
 }
@@ -8149,7 +8149,7 @@ impl Render for LauncherView {
             .children(self.widget_edit_view(cx))
             .when(self.settings_open, |d| d.child(self.settings_view(vw, top, bottom, cx)))
             .children(rec_overlay)
-            .children(self.edit_view(vw, top, bottom, cx))
+            .children(self.edit_view(vw, vh, top, bottom, cx))
             .children(self.shape_picker_view(cx))
             .children(self.confirm_columns_view(cx))
             .children(menu_els)

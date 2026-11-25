@@ -56,7 +56,11 @@ pub const PERM_GLYPH: f32 = 20.0;
 pub const ACT_FOOTER: f32 = 48.0;
 /// Permissions footer: the hint line.
 pub const PERM_FOOTER: f32 = 24.0;
-pub const FOOTER_TEXT: &str = "Tap a switch \u{2192} straight to that thang.";
+/// Short enough for one line at font scale 1 on the narrowest card; it
+/// wraps to a second line from [`FOOTER_WRAP_SCALE`] up.
+pub const FOOTER_TEXT: &str = "Tap a switch \u{2192} that thang.";
+/// Font scale from which the hint gets a two-line footer.
+pub const FOOTER_WRAP_SCALE: f32 = 1.25;
 /// State switch: 36×20 track, 16 dp knob (2 dp inset).
 pub const SWITCH_W: f32 = 36.0;
 pub const SWITCH_H: f32 = 20.0;
@@ -121,9 +125,11 @@ pub fn action_slop(scale: f32) -> f32 {
     ((ROW_HIT - action_row_height(scale)) / 2.0).max(0.0)
 }
 
-/// The Permissions hint footer: [`PERM_FOOTER`], growing with its Details line.
+/// The Permissions hint footer: [`PERM_FOOTER`], growing with its Details
+/// line, and room for two lines once the hint wraps (large font scales).
 pub fn perm_footer_height(scale: f32) -> f32 {
-    PERM_FOOTER.max(PERM_SUB * scale * LINE + ROW_PAD)
+    let lines = if scale > FOOTER_WRAP_SCALE { 2.0 } else { 1.0 };
+    PERM_FOOTER.max(lines * PERM_SUB * scale * LINE + ROW_PAD)
 }
 
 /// Natural card height: pinned chrome plus the taller tab (list + footer),
@@ -1364,6 +1370,8 @@ mod tests {
         assert!(natural_height(1, 6.0 * perm_row_height(2.0, true), true, 2.0) > natural_height(1, 6.0 * ROW_H, true, 1.0));
         // The hint footer grows with its line.
         assert!(perm_footer_height(2.0) >= 2.0 * PERM_SUB * LINE);
+        // At 2.0 the hint wraps: the footer holds two Details lines.
+        assert!(perm_footer_height(2.0) >= 2.0 * PERM_SUB * 2.0 * LINE);
     }
 
     #[test]

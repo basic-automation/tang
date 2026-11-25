@@ -42,6 +42,10 @@ pub(super) struct EditState {
     pub drag: Option<CardDrag>,
     /// Cards as last painted (window px) → index, for drag hit tests.
     pub cards: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, usize)>>>,
+    /// The edit body's scroll, so a rename can lift its field above the IME.
+    pub scroll: gpui::ScrollHandle,
+    /// The name field being renamed, as last painted (window px).
+    pub rename_probe: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -116,6 +120,23 @@ const CARD_H: f32 = 196.0;
 impl LauncherView {
     pub(super) fn edit_open(&self) -> bool {
         self.edit.screen.is_some() || self.edit.picker.is_some()
+    }
+
+    /// While renaming, keep the name field above `limit` (window px: the
+    /// bottom of the area the IME leaves): scroll the body up by the overlap,
+    /// measured from the field's last paint.
+    fn reveal_rename(&self, limit: f32) {
+        let probe = self.edit.rename_probe.take();
+        if self.edit.renaming.is_none() || self.edit.drag.is_some() {
+            return;
+        }
+        let Some(b) = probe else { return };
+        let over = f32::from(b.origin.y + b.size.height) - limit;
+        if over > 0.0 {
+            let mut off = self.edit.scroll.offset();
+            off.y -= px(over);
+            self.edit.scroll.set_offset(off);
+        }
     }
 
     /// Back in edit mode: innermost first. Returns whether it handled Back.
@@ -278,9 +299,10 @@ impl LauncherView {
     }
 
     /// Full-screen edit surfaces (over home), in paint order.
-    pub(super) fn edit_view(&self, vw: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn edit_view(&self, vw: f32, vh: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
         self.edit.cards.borrow_mut().clear();
+        self.reveal_rename(vh - bottom - 16.0);
         if let Some(screen) = &self.edit.screen {
             let t = self.themes.active().clone();
             let body = match screen {
@@ -319,7 +341,7 @@ impl LauncherView {
                             }))),
                     )
                     .children(matches!(screen, Edit::Pages).then(|| self.workspace_bar(cx)).flatten())
-                    .child(div().id("edit-body").flex_1().min_h_0().when(self.edit.drag.is_none(), |d| d.overflow_y_scroll()).px_3().child(body))
+                    .child(div().id("edit-body").flex_1().min_h_0().when(self.edit.drag.is_none(), |d| d.overflow_y_scroll()).track_scroll(&self.edit.scroll).px_3().child(body))
                     .child(card_tracker(cx.entity().downgrade()).absolute().inset_0())
                     .into_any_element(),
             );
@@ -369,6 +391,10 @@ impl LauncherView {
                             div()
                                 .id(("ws-name", i))
                                 .relative()
+                                .when(renaming, |d| {
+                                    let probe = self.edit.rename_probe.clone();
+                                    d.child(canvas(move |b, _, _| probe.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
+                                })
                                 .children(if renaming {
                                     self.a11y.mark(format!("ws-name/{i}"), ax::Role::EditText, self.edit.rename_text.clone(), ax::flag::EDITABLE | ax::flag::FOCUSED)
                                 } else {
@@ -400,6 +426,7 @@ impl LauncherView {
                         .gap_2()
                         .child(
                             self.edit_item_ax(SharedString::from(format!("ws-theme-{i}")), format!("Theme ›  {theme_label}"), ax::ws_action(ax::WsAction::Theme, &w.name, &theme_label))
+                                .gap_2()
                                 .child(swatches(&bundle, self.state.bundle_bg.get(&bundle.id).copied().unwrap_or(0) as usize, &t))
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     v.edit.picker = Some(Some(id_t.clone()));
