@@ -88,6 +88,8 @@ pub fn encode(nodes: &[Node], scale: f32) -> String {
         // Every edge rounds the same way, so neighbours that touch in dp
         // share a pixel edge instead of overlapping by one (floor/ceil did).
         let (l, t, r, b) = ((x * scale).round() as i32, (y * scale).round() as i32, ((x + w) * scale).round() as i32, ((y + h) * scale).round() as i32);
+        // A sub-pixel mark still gets one pixel rather than an empty rect.
+        let (r, b) = (r.max(l + 1), b.max(t + 1));
         let text: String = n.text.chars().map(|c| if c == '\t' || c == '\n' || c == '\r' { ' ' } else { c }).collect();
         // Reversed while deduplicating; prepend keeps paint order (topmost last).
         out.insert_str(0, &format!("{}\t{l}\t{t}\t{r}\t{b}\t{}\t{}\t{text}\n", id(&n.key), n.role as u8, n.flags));
@@ -160,6 +162,8 @@ pub fn menu_pane(label: &str) -> String {
 }
 
 pub const CLOSE_MENU: &str = "Close menu";
+/// Scrim behind an open folder card.
+pub const CLOSE_FOLDER: &str = "Close folder";
 
 /// Workspace bar chip: "<name>, workspace, N of M" (selection is a flag).
 pub fn workspace(name: &str, n: usize, of: usize) -> String {
@@ -220,25 +224,21 @@ pub fn folder_menu(name: &str) -> String {
 pub enum FolderAction {
     Open,
     Rename,
-    Ungroup,
-    Remove,
 }
 pub fn folder_action(a: FolderAction, name: &str) -> String {
     match a {
         FolderAction::Open => format!("Open {name}"),
         FolderAction::Rename => format!("Rename {name}"),
-        FolderAction::Ungroup => format!("Ungroup {name}"),
-        FolderAction::Remove => format!("Remove {name}"),
     }
 }
 
-/// Edit workspaces / Edit pages controls.
 /// Folder long-press menu rows: node label == visible text.
 pub const FM_OPEN: &str = "Open";
 pub const FM_RENAME: &str = "Rename";
 pub const FM_UNGROUP: &str = "Break dat gang";
 pub const FM_REMOVE: &str = "Ditch that thang\u{2026}";
 
+/// Edit workspaces / Edit pages controls.
 pub const EDIT_DONE: &str = "Done";
 pub const NEW_WORKSPACE: &str = "New workspace";
 pub const ADD_PAGE: &str = "Add page";
@@ -347,12 +347,19 @@ mod tests {
     }
 
     #[test]
+    fn sub_pixel_mark_keeps_one_pixel() {
+        let a = Node::new("a", [10.0, 10.0, 0.1, 0.1], Role::Button, "A", 0);
+        let f: Vec<i32> = encode(&[a], 2.625).lines().next().unwrap().split('\t').skip(1).take(4).map(|v| v.parse().unwrap()).collect();
+        assert!(f[2] > f[0] && f[3] > f[1]);
+    }
+
+    #[test]
     fn editor_and_menu_labels_are_plain() {
         assert_eq!(ws_action(WsAction::Left, "Work", ""), "Move Work left");
         assert_eq!(ws_action(WsAction::Theme, "Work", "Tokyo"), "Theme for Work, Tokyo");
         assert_eq!(page_action(PageAction::Home, 2), "Make page 2 home");
         assert_eq!(page_card(1, 3, "Feed", true), "Page 1 of 3, Feed, home");
-        assert_eq!(folder_action(FolderAction::Ungroup, "The Gang"), "Ungroup The Gang");
+        assert_eq!(folder_action(FolderAction::Rename, "The Gang"), "Rename The Gang");
         assert_eq!(folder_menu("The Gang"), "Folder The Gang options");
     }
 

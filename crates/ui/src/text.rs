@@ -246,6 +246,16 @@ mod tests {
             assert_eq!(fill, text);
             assert!(contrast_ratio(fill, halo) >= 4.5, "{text:?} on {halo:?}");
         }
+        // Against ANY wallpaper, fill or halo stands off it by >= 2:1: the
+        // pair is >= 4.5:1 apart, so the wall cannot sit close to both.
+        for (text, bg) in [(Rgb(0xfdede4), Rgb(0x2a1410)), (Rgb(0x231813), Rgb(0xfde9e4)), (Rgb(0x808080), Rgb(0x888888))] {
+            let (fill, halo) = wall_text_pair(text, bg);
+            for v in (0..=255u32).step_by(5) {
+                let wall = Rgb(v << 16 | v << 8 | v);
+                let best = contrast_ratio(fill, wall).max(contrast_ratio(halo, wall));
+                assert!(best >= 2.0, "{fill:?}/{halo:?} on {wall:?}: {best}");
+            }
+        }
         assert_eq!(HALO_OFFSETS.len(), 8);
         assert!(HALO_OFFSETS.iter().all(|&(x, y)| (x, y) != (0.0, 0.0)));
     }

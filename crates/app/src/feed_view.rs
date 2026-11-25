@@ -895,7 +895,16 @@ impl LauncherView {
             }));
         let paints = self.feed.paints.clone();
         let counting = self.feed.scroll_t0.is_some();
-        col = col.child(canvas(|_, _, _| {}, move |_, _, _, _| {
+        // A fling or momentum scroll moves the offset without wheel events: if
+        // the painted offset no longer matches the built window, rebuild it
+        // (otherwise the bottom spacer shows as blank past the last built card).
+        let (n_cards, built) = (self.feed.ranked.len(), self.feed_window(self.feed.ranked.len()));
+        let (scroll, this) = (self.feed.scroll.clone(), cx.entity().downgrade());
+        col = col.child(canvas(|_, _, _| {}, move |_, _, _, app| {
+            if window_range(-f32::from(scroll.offset().y), n_cards, hero_h(true), compact_h()) != built {
+                let this = this.clone();
+                app.defer(move |app| { let _ = this.update(app, |_, cx| cx.notify()); });
+            }
             let (f, _, n) = paints.get();
             let now = Instant::now();
             paints.set((f.or(Some(now)), Some(now), n + 1));
@@ -1137,7 +1146,7 @@ impl LauncherView {
     fn feed_item_menu(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(r) = self.feed.ranked.get(i).cloned() else { self.feed.menu = None; return vec![] };
         use launcher_core::a11y as ax;
-        let row = |id: &'static str, label: &'static str, accent: bool| div().id(id).relative().children(self.a11y.mark_slop(id, ax::Role::Button, label, ax::flag::CLICKABLE, 2.0)).h(px(44.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
+        let row = |id: &'static str, label: &'static str, accent: bool| div().id(id).relative().children(self.a11y.mark(id, ax::Role::Button, label, ax::flag::CLICKABLE)).h(px(48.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
             .child(rt(Type::H4, c(if accent { t.accent() } else { t.text() }), label));
         let link = r.entry.item.link.clone().unwrap_or_default();
         let (l2, l3, title, feed_url) = (link.clone(), link.clone(), r.entry.item.title.clone(), r.entry.item.feed_url.clone());
@@ -1186,13 +1195,19 @@ impl LauncherView {
                 .children(self.a11y.mark("feed-reader-back", ax::Role::Button, ax::FEED_READER_BACK, ax::flag::CLICKABLE))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_close_article(); v.feed.screen = Screen::List; cx.notify(); })))
             .child(div().flex_1().min_w_0().child(dm(Type::P, c(t.text()), name.clone()).overflow_hidden().whitespace_nowrap().text_ellipsis()))
-            .child(div().id("feed-reader-vanadium").h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(t.text())).flex().items_center().relative()
+            // 48 dp touch target around the 32 dp pill.
+            .child(div().id("feed-reader-vanadium").h(px(48.0)).flex().items_center().relative()
                 .children(self.a11y.mark("feed-reader-open", ax::Role::Button, ax::FEED_READER_OPEN, ax::flag::CLICKABLE))
-                .child(dm(Type::P, c(t.text()), "Open in Vanadium")).on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&link, true); })));
+                .child(div().h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(t.text())).flex().items_center()
+                    .child(dm(Type::P, c(t.text()), "Open in Vanadium")))
+                .on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&link, true); })));
         let mut body = div().id("feed-reader").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll).mb(px(bottom)).px(px(SIDE + 4.0)).pb(px(24.0)).flex().flex_col().gap(px(12.0));
         match &art {
             None => body = body.child(dm(Type::P, c(t.text_dim()), "Loading…").relative().children(self.a11y.mark("feed-reader-loading", ax::Role::View, "Loading…", 0))),
-            Some(Err(err)) => body = body.child(tang_ui::card(t).p_4().child(dm(Type::P, c(t.text()), format!("Couldn't load the article: {err}")))),
+            Some(Err(err)) => {
+                let msg = format!("Couldn't load the article: {err}");
+                body = body.child(tang_ui::card(t).p_4().relative().children(self.a11y.mark("feed-reader-error", ax::Role::View, msg.clone(), 0)).child(dm(Type::P, c(t.text()), msg)))
+            }
             Some(Ok(a)) => {
                 if let Some(h) = a.hero.clone().or(e.item.thumbnail.clone()) {
                     body = body.child(self.feed_reader_image(t, "feed-hero-img", h, cx));

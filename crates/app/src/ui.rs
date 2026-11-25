@@ -962,7 +962,21 @@ impl LauncherView {
         };
         let folder = self.folder_open.as_ref().and_then(|f| self.layout.folder(f));
         match folder {
-            Some(f) if self.menu.is_none() && self.folder_menu.is_none() && self.folder_confirm_remove.is_none() => {
+            // Overlays painted after the folder card bring their own cover; the
+            // folder tiles must not float above it, so they publish nothing then.
+            Some(f)
+                if self.menu.is_none()
+                    && self.folder_menu.is_none()
+                    && self.folder_confirm_remove.is_none()
+                    && self.widget_edit.is_none()
+                    && !self.settings_open
+                    && !self.rec.open
+                    && self.edit.screen.is_none()
+                    && !self.shape_picker
+                    && self.pending_cols.is_none()
+                    && self.drag.is_none()
+                    && self.preview.is_none() =>
+            {
                 // Folder tiles are painted after the home ones: take the trailing run.
                 let n = self.icon_anchor.iter().rev().take_while(|(_, id)| f.apps.contains(id)).count();
                 let start = self.icon_anchor.len() - n;
@@ -1883,7 +1897,7 @@ impl LauncherView {
                 .inset_0()
                 .occlude()
                 .bg(ca(t.bg(), 0x8c))
-                .children(self.a11y.mark(format!("{}folder", crate::a11y::COVER), AxRole::Button, ax::CLOSE_MENU, axf::DISMISSABLE))
+                .children(self.a11y.mark(format!("{}folder", crate::a11y::COVER), AxRole::Button, ax::CLOSE_FOLDER, axf::DISMISSABLE))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.finish_folder_rename();
                     v.folder_open = None;
@@ -5391,9 +5405,11 @@ impl LauncherView {
                             .bottom(px(16.0 + bottom))
                             .right_0()
                             .w(px(RAIL_W))
-                            // The rail owns its 48 dp column: touches never reach
-                            // the icons (the grid reserves this width, see `pr`).
-                            .occlude()
+                            // The rail owns its 48 dp column: taps never reach the
+                            // icons (the grid reserves this width, see `pr`). Scroll
+                            // still passes, so a sheet pan that slides over the rail
+                            // keeps reaching the sheet's handler.
+                            .block_mouse_except_scroll()
                             .flex()
                             .flex_col()
                             .ty(Type::Details)
