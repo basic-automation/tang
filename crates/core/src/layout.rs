@@ -388,13 +388,16 @@ pub struct HomePrefs {
     /// −1 feed pages (Phase 7); `feed = false` skips every Feed slot, schedules
     /// no background work and leaves the feed store untouched.
     pub feed: bool,
+    /// App names under home-grid icons (and home folders/shortcuts). Off by
+    /// default; the drawer and folder interiors always label, the dock never.
+    pub labels: bool,
 }
 
 pub const WORDMARK_ROWS: std::ops::RangeInclusive<u8> = 1..=3;
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true, glance: true, feed: true }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true, glance: true, feed: true, labels: false }
     }
 }
 
@@ -1101,6 +1104,18 @@ pub fn drop_item(
 mod tests {
     use super::*;
     use crate::Workspace;
+
+    #[test]
+    fn icon_labels_default_off_and_persist() {
+        // A file written before the setting existed loads with labels hidden.
+        let old: Layout = toml::from_str("schema = 2\n[home]\nhaptics = false\n").unwrap();
+        assert!(!old.home.labels);
+        assert!(!old.home.haptics);
+        let mut l = old.clone();
+        l.home.labels = true;
+        let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert!(back.home.labels);
+    }
 
     fn app(s: &str) -> Item {
         Item::App(s.into())

@@ -1968,7 +1968,7 @@ impl LauncherView {
         let cols = lay::clamp_columns(self.layout.columns, vw);
         let cell_w = lay::cell_width(vw, cols);
         let icon = lay::grid_icon_for(cell_w, cols);
-        let labels = cell_w >= 40.0;
+        let labels = self.layout.home.labels && cell_w >= 40.0;
         let cell_h = icon + if labels { label_h() + 4.0 } else { 0.0 } + 8.0;
         let dock = self.layout.dock.clone();
         let slot_w = (vw - 24.0) / dock.icons_per_row as f32;
@@ -4304,6 +4304,11 @@ impl LauncherView {
             })))
             .child(row("set-swipe", "Swipe up for app drawer".into(), toggle(prefs.swipe_drawer)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.swipe_drawer = !v.layout.home.swipe_drawer;
+                v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-labels", "Icon labels".into(), toggle(prefs.labels)).on_click(cx.listener(|v, _, _w, cx| {
+                v.layout.home.labels = !v.layout.home.labels;
                 v.save_layout(cx);
                 cx.notify();
             })))
