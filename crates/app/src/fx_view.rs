@@ -88,6 +88,13 @@ pub(crate) struct Motion {
     pub jump_dir: f32,
     // C12 results card with recording rows (P8 rise)
     pub rec_card: Flag,
+    // A16 / A17 feed: reader push / list pop, sub-screen sheets (P2)
+    pub feed_screen: OnChange<bool>,
+    pub feed_sheet: Fx<super::feed_view::Screen>,
+    // D6 rec notice banner (P4 slot + P8)
+    pub rec_notice: Fx<String>,
+    // A14 rec sub-pages (P1)
+    pub rec_page: OnChange<u8>,
 }
 
 impl Motion {
@@ -99,6 +106,11 @@ impl Motion {
             jump,
             jump_dir: 1.0,
             rec_card: Fx::new(Pattern::Toast),
+            feed_screen: OnChange::new(Pattern::Push { dir: 1 }),
+            feed_sheet: Fx::new(Pattern::Sheet),
+            rec_page: OnChange::new(Pattern::Push { dir: 1 }),
+            rec_notice: Fx::new(Pattern::Item),
+
             a,
             env: MotionEnv::default(),
             home_menu: Fx::staggered(pop),
@@ -133,6 +145,12 @@ impl Motion {
     }
     pub fn ds(&self) -> f32 {
         self.env.distance_scale()
+    }
+
+    /// Anything set during this render still needs frames (render-time
+    /// changes land after the clock's frame request).
+    pub fn needs_frame(&self) -> bool {
+        self.a.moving() > 0 || self.feed_screen.moving() || self.rec_page.moving()
     }
 
     /// C3: start a far page jump toward `dir` (±1).
@@ -184,6 +202,49 @@ impl Motion {
     /// [`layer`](Self::layer) for an `Option` view.
     pub fn layer_one<T: Clone>(&self, fx: &Fx<T>, el: Option<AnyElement>) -> Vec<AnyElement> {
         self.layer(fx, el.into_iter().collect(), Layers::One)
+    }
+}
+
+/// Enter-on-change for a surface whose content is replaced in place (P1
+/// lateral push / P9 swap): when `key` changes, the new content enters with
+/// `pattern` from where the previous entrance had got to (interruptible).
+pub(crate) struct OnChange<K> {
+    last: Option<K>,
+    p: Option<tang_motion::Presence>,
+    pattern: Pattern,
+}
+
+impl<K: PartialEq + Clone> OnChange<K> {
+    pub const fn new(pattern: Pattern) -> Self {
+        OnChange { last: None, p: None, pattern }
+    }
+    /// Call each render with the current key and the pattern for this change
+    /// (e.g. push direction from the tab order). First sight is at rest.
+    pub fn look(&mut self, a: &mut Animator, key: &K, pattern: Option<Pattern>, rm: bool, ds: f32) -> Look {
+        if self.last.as_ref() != Some(key) {
+            let first = self.last.is_none();
+            self.last = Some(key.clone());
+            if !first {
+                if let Some(p) = self.p.take() {
+                    a.free(p.p);
+                }
+                let mut p = tang_motion::Presence::new(a, pattern.unwrap_or(self.pattern), false);
+                p.set(a, true, rm);
+                self.p = Some(p);
+            }
+        }
+        match self.p {
+            Some(p) if p.settled(a) => {
+                a.free(p.p);
+                self.p = None;
+                Look::default()
+            }
+            Some(p) => p.look(a, ds),
+            None => Look::default(),
+        }
+    }
+    pub fn moving(&self) -> bool {
+        self.p.is_some()
     }
 }
 
@@ -265,6 +326,9 @@ impl LauncherView {
         busy |= m.edit.sync(a, self.edit.screen.as_ref(), rm);
         busy |= m.safe.sync_flag(a, self.safe_mode, rm);
         busy |= m.home.sync_flag(a, home, rm);
+        let sheet = (!matches!(self.feed.screen, super::feed_view::Screen::List | super::feed_view::Screen::Reader)).then_some(&self.feed.screen);
+        busy |= m.feed_sheet.sync(a, sheet, rm);
+        busy |= m.feed_screen.moving() || m.rec_page.moving();
         busy
     }
 }

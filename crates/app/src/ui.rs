@@ -5329,6 +5329,10 @@ impl LauncherView {
                     .into_any_element()
             })
             .collect();
+        // Presences changed during this render (after the clock's request) still animate.
+        if self.fx.needs_frame() {
+            window.request_animation_frame();
+        }
         div()
             .id("root")
             .size_full()

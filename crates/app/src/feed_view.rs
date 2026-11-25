@@ -769,18 +769,29 @@ impl LauncherView {
         }
         let t = self.themes.active().clone();
         let mut root = div().id("feed-page").size_full().relative().bg(c(t.bg())).pt(px(top)).flex().flex_col().text_color(c(t.text()));
-        if self.feed.screen == Screen::Reader {
-            root = root.child(self.feed_reader_view(&t, bottom, cx));
+        // A16: the reader pushes in from the right; Back brings the list in from the left (P1).
+        let reading = self.feed.screen == Screen::Reader;
+        let (rm, ds) = (self.fx.rm(), self.fx.ds());
+        let dir = if reading { 1 } else { -1 };
+        let l = self.fx.feed_screen.look(&mut self.fx.a, &reading, Some(tang_ui::enter::Pattern::Push { dir }), rm, ds);
+        let layer = tang_ui::enter::wrap(div().relative().flex_1().min_h_0().flex().flex_col(), &l);
+        if reading {
+            root = root.child(layer.child(self.feed_reader_view(&t, bottom, cx)));
         } else {
-            root = root.child(self.feed_header(&t, cx)).child(self.feed_list(&t, bottom, cx));
+            root = root.child(layer.child(self.feed_header(&t, cx)).child(self.feed_list(&t, bottom, cx)));
         }
         // B12: the item menu enters / exits through its presence.
         if let Some(&i) = self.fx.feed_menu.drawn() {
             let els = self.feed_item_menu(&t, i, cx);
             root = root.children(self.fx.layer(&self.fx.feed_menu, els, super::fx_view::Layers::ScrimFirst));
         }
-        if !matches!(self.feed.screen, Screen::List | Screen::Reader) {
-            root = root.children(self.feed_sheet(&t, bottom, cx));
+        // A16 / A17: sub-screen sheets rise and sink (P2); the snapshot screen
+        // is restored for the exit's view call only.
+        if let Some(shown) = self.fx.feed_sheet.drawn().cloned() {
+            let live = std::mem::replace(&mut self.feed.screen, shown);
+            let els = self.feed_sheet(&t, bottom, cx);
+            self.feed.screen = live;
+            root = root.children(self.fx.layer(&self.fx.feed_sheet, els, super::fx_view::Layers::ScrimFirst));
         }
         if let Some(article) = &mut self.feed.article {
             // Scrolling the reader counts as activity (splits long visible intervals).

@@ -720,11 +720,20 @@ impl LauncherView {
     }
 
     fn rec_body(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
-        match self.rec.page {
+        // A14: sub-pages push in from the right; returning to the list comes from the left (P1).
+        let key = self.rec.page as u8;
+        let dir = if self.rec.page == Page::List { -1 } else { 1 };
+        let (rm, ds) = (self.fx.rm(), self.fx.ds());
+        let l = self.fx.rec_page.look(&mut self.fx.a, &key, Some(tang_ui::enter::Pattern::Push { dir }), rm, ds);
+        let body = match self.rec.page {
             Page::Access => self.rec_access_view(t, bottom, cx),
             Page::Storage => self.rec_storage_view(t, bottom, cx),
             Page::List => self.rec_list_view(t, bottom, cx),
+        };
+        if l == tang_ui::enter::Look::default() {
+            return body;
         }
+        tang_ui::enter::wrap(div().relative().flex_1().min_h_0().flex().flex_col(), &l).child(body).into_any_element()
     }
 
     /// Back chevron, title (H2), dim subline, round ⋮. Hosted as a pager
@@ -972,10 +981,19 @@ impl LauncherView {
                     }))),
             );
         }
-        if let Some(n) = self.rec.notice.clone() {
+        // D6: the notice banner rises in a growing slot (P8 in a P4 slot) and
+        // leaves the same way; its text is kept through the exit.
+        let rm = self.fx.rm();
+        if self.fx.rec_notice.sync(&mut self.fx.a, self.rec.notice.as_ref(), rm) {
+            self.icons_moving.set(true);
+        }
+        if let Some(n) = self.fx.rec_notice.drawn().cloned() {
+            let l = self.fx.rec_notice.look(&self.fx.a, self.fx.ds());
             list = list.child(
-                div()
+                tang_ui::enter::wrap(div(), &l)
                     .relative()
+                    .max_h(px(160.0 * l.height_k.clamp(0.0, 1.0)))
+                    .overflow_hidden()
                     .mx(px(16.0))
                     .mb(px(8.0))
                     .p(px(12.0))
