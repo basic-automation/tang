@@ -221,6 +221,44 @@ impl LauncherView {
         }
     }
 
+    /// C25 (P10): any recolour outside a workspace slide (wallpaper change,
+    /// theme picked, auto palette) lerps the cached palette once per frame
+    /// over FADE x0.6 from what was on screen; every lookup reads the cache.
+    pub(super) fn step_palette_lerp(&mut self) {
+        let active = self.themes.active().palette.clone();
+        if self.bundles.slide_from.is_some() {
+            // The workspace slide lerps its own palette by fraction.
+            self.pal_lerp = None;
+            self.pal_shown = Some(active);
+            return;
+        }
+        let Some(shown) = self.pal_shown.clone() else {
+            self.pal_shown = Some(active);
+            return;
+        };
+        // A new palette was set: start (or retarget) from what was shown. The
+        // same target set again (a per-frame re-apply) keeps the lerp going.
+        if active != shown && self.pal_lerp.as_ref().map_or(true, |(_, to, _)| *to != active) {
+            self.pal_lerp = Some((shown.clone(), active.clone(), Instant::now()));
+        }
+        let Some((from, to, at)) = self.pal_lerp.clone() else { return };
+        let k = self.motion_k_raw();
+        let (e, moving) = if tang_ui::pill::reduce_motion() {
+            let x = at.elapsed().as_secs_f32() / k / (tang_motion::tokens::RM_IN_MS as f32 / 1000.0);
+            (x.min(1.0), x < 1.0)
+        } else {
+            tang_motion::sampled::since(tang_motion::tokens::FADE.faster(0.6), at.elapsed().as_secs_f32(), k)
+        };
+        let p = if moving { from.mix(&to, e.clamp(0.0, 1.0) as f64) } else { to };
+        if !moving {
+            self.pal_lerp = None;
+        } else {
+            self.icons_moving.set(true);
+        }
+        self.themes.show_palette(p.clone());
+        self.pal_shown = Some(p);
+    }
+
     /// Wallpaper (auto) is in effect: colours come from the system wallpaper.
     pub(super) fn bundle_is_wallpaper(&self) -> bool {
         bundle::uses_palette_mode(self.active_bundle())
@@ -407,23 +445,80 @@ impl LauncherView {
 
     /// The bundle's wallpaper behind everything (Wallpaper (auto) = none: the
     /// window is transparent over the system wallpaper).
-    pub(super) fn backdrop_view(&mut self, vw: f32, vh: f32, scale: f32, _cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// C30 (P6 crossfade): the backdrop as drawn, with the previous one kept
+    /// under the new one until it is opaque; a backdrop going away (system
+    /// wallpaper, a failed load) fades out over what is behind it.
+    pub(super) fn backdrop_view(&mut self, vw: f32, vh: f32, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (now_img, el) = self.backdrop_image(vw, vh, scale, cx);
+        let same = match (&now_img, &self.bd_last) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            let old = self.bd_last.take();
+            self.bd_fade = old.map(|o| (o, Instant::now())).or(self.bd_fade.take().filter(|_| now_img.is_none()));
+            if now_img.is_some() && self.bd_fade.is_none() {
+                // First image over the system wallpaper: fade it in from nothing.
+                self.bd_fade_in = Some(Instant::now());
+            }
+            self.bd_last = now_img.clone();
+        }
+        let k = self.motion_k_raw();
+        let e = |at: Instant| tang_motion::sampled::since(tang_motion::tokens::FADE.faster(0.6), at.elapsed().as_secs_f32(), k);
+        let fade_in = self.bd_fade_in.map(e);
+        if fade_in.is_some_and(|(_, mv)| !mv) {
+            self.bd_fade_in = None;
+        }
+        let Some((old, at)) = self.bd_fade.clone() else {
+            return match (el, fade_in) {
+                (Some(el), Some((a, true))) => {
+                    self.icons_moving.set(true);
+                    Some(div().absolute().inset_0().opacity(a.clamp(0.0, 1.0)).child(el).into_any_element())
+                }
+                (el, _) => el,
+            };
+        };
+        let (a, moving) = e(at);
+        if !moving {
+            self.bd_fade = None;
+            return el;
+        }
+        self.icons_moving.set(true);
+        let under = self.sliding_backdrop(img(old).size_full().into_any_element(), vw);
+        let a = a.clamp(0.0, 1.0);
+        Some(
+            div().absolute().inset_0()
+                .child(div().absolute().inset_0().opacity(if el.is_some() { 1.0 } else { 1.0 - a }).child(under))
+                .children(el.map(|el| div().absolute().inset_0().opacity(a).child(el)))
+                .into_any_element(),
+        )
+    }
+
+    /// The current backdrop element and the image it draws (None: system wallpaper or a vector view).
+    fn backdrop_image(&mut self, vw: f32, vh: f32, scale: f32, _cx: &mut Context<Self>) -> (Option<Arc<RenderImage>>, Option<AnyElement>) {
+        let out = self.backdrop_view_inner(vw, vh, scale);
+        out
+    }
+
+    fn backdrop_view_inner(&mut self, vw: f32, vh: f32, scale: f32) -> (Option<Arc<RenderImage>>, Option<AnyElement>) {
         // Borrow, don't clone the bundle (it runs every frame of a slide).
         let (kind, id) = {
             let b = self.active_bundle();
             (match &b.backdrop { Backdrop::System => 0, Backdrop::Generated => 1, Backdrop::Images(_) => 2 }, b.id.clone())
         };
         match kind {
-            0 => None,
+            0 => (None, None),
             1 => {
                 // Ridges use the destination colours (not the blended chrome).
                 let t = self.bundles.slide_from.as_ref().map(|(_, n, _)| n.clone()).unwrap_or_else(|| self.themes.active().clone());
                 let (w, h) = ((vw * scale).round() as u32, (vh * scale).round() as u32);
-                let el = match self.ridges_image(&t, w, h) {
+                let im = self.ridges_image(&t, w, h);
+                let el = match im.clone() {
                     Some(r) => img(r).size_full().into_any_element(),
                     None => ridges_view(t).size_full().into_any_element(),
                 };
-                Some(self.sliding_backdrop(el, vw))
+                (im, Some(self.sliding_backdrop(el, vw)))
             }
             _ => {
                 let i = self.bundle_bg(&id);
@@ -431,7 +526,8 @@ impl LauncherView {
                 let key = (id.clone(), i, w, h);
                 if self.bundles.backdrop.as_ref().map(|(k, _)| k) != Some(&key) && self.bundles.failed.as_ref() != Some(&key) {
                     let t0 = Instant::now();
-                    let image = self.active_bundle().background(i)?.image.clone();
+                    let Some(bg) = self.active_bundle().background(i) else { return (None, None) };
+                    let image = bg.image.clone();
                     let img = rasterise(&image, w, h).map(finish);
                     match img.map_err(|e| log::error!("backdrop {id} #{i}: {e}")).ok() {
                         Some(r) => {
@@ -441,12 +537,13 @@ impl LauncherView {
                         None => {
                             log::error!("backdrop {id} #{i}: could not load");
                             self.bundles.failed = Some(key);
-                            return Some(ridges_view(self.themes.active().clone()).absolute().inset_0().into_any_element());
+                            return (None, Some(ridges_view(self.themes.active().clone()).absolute().inset_0().into_any_element()));
                         }
                     }
                 }
-                let (_, r) = self.bundles.backdrop.as_ref()?;
-                Some(self.sliding_backdrop(img(r.clone()).size_full().into_any_element(), vw))
+                let Some((_, r)) = self.bundles.backdrop.as_ref() else { return (None, None) };
+                let r = r.clone();
+                (Some(r.clone()), Some(self.sliding_backdrop(img(r).size_full().into_any_element(), vw)))
             }
         }
     }

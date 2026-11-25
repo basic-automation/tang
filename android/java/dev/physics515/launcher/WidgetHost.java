@@ -244,6 +244,21 @@ final class WidgetHost {
         });
     }
 
+    /**
+     * Page motion for the widget frames (motion-entrances C23): they ride
+     * the grid page's horizontal offset and fade with home, as render-thread
+     * properties only (no relayout). Rust sends it only when it changes.
+     */
+    static void transform(float dx, float alpha) {
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            for (Frame f : views.values()) {
+                f.setTranslationX(dx);
+                f.setAlpha(alpha);
+            }
+        });
+    }
+
     /** Should this touch go to the widget views instead of GPUI? */
     static boolean routeToViews(MotionEvent e) {
         int a = e.getActionMasked();

@@ -66,6 +66,8 @@ pub(crate) struct Motion {
     pub columns: Fx<PendingColumns>,
     // B13 drop bar (P8 rise from the top)
     pub drop_bar: Fx<Vec<DropTarget>>,
+    // B10 widget resize overlay (P3): (id, rect)
+    pub widget_edit: Fx<(i32, [f32; 4])>,
     // B15 app preview (P3 + P7)
     pub preview: Fx<(AppId, Pt)>,
     // A8 add-page sheet, A9 theme picker, A10 edit confirm (P2 over edit)
@@ -134,6 +136,7 @@ impl Motion {
             columns: Fx::new(Pattern::Sheet),
             drop_bar: Fx::new(Pattern::Custom(Transition::Slide(Dir::Down, 24.0))),
             preview: Fx::new(pop),
+            widget_edit: Fx::new(pop),
             edit_add: Fx::new(Pattern::Sheet),
             edit_picker: Fx::new(Pattern::Sheet),
             edit_confirm: Fx::new(Pattern::Sheet),
@@ -324,6 +327,8 @@ impl LauncherView {
         let bar = (self.drag.as_ref().is_some_and(|d| d.lifted) && !self.drop_targets.is_empty()).then_some(&self.drop_targets);
         busy |= m.drop_bar.sync(a, bar, rm);
         busy |= m.preview.sync(a, self.preview.as_ref(), rm);
+        let we = self.widget_edit.as_ref().map(|_| self.we_last.get());
+        busy |= m.widget_edit.sync(a, we.as_ref(), rm);
         busy |= m.edit_add.sync_flag(a, self.edit.add_page, rm);
         busy |= m.edit_picker.sync(a, self.edit.picker.as_ref(), rm);
         busy |= m.edit_confirm.sync(a, self.edit.confirm.as_ref(), rm);

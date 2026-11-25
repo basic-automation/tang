@@ -689,6 +689,18 @@ struct LauncherView {
     scrub_last: std::cell::Cell<char>,
     /// C27: safe-mode app rows.
     safe_flip: tang_ui::flip::Flip<AppId>,
+    /// C30: backdrop drawn last frame, the one fading out under it, a first fade-in.
+    bd_last: Option<Arc<RenderImage>>,
+    bd_fade: Option<(Arc<RenderImage>, Instant)>,
+    bd_fade_in: Option<Instant>,
+    /// C25: palette on screen and the recolour in progress (from, to, since).
+    pal_shown: Option<launcher_theme::Palette>,
+    pal_lerp: Option<(launcher_theme::Palette, launcher_theme::Palette, Instant)>,
+    /// B10: resize candidate rect spring, and the last (id, rect) drawn.
+    we_anim: std::cell::RefCell<Option<([f32; 4], [f32; 4], Instant)>>,
+    we_last: std::cell::Cell<(i32, [f32; 4])>,
+    /// C23: last (dx px, α) sent to the native widget frames.
+    widget_motion_sent: Option<(f32, f32)>,
     match_last: std::cell::Cell<usize>,
     frequent_epoch: std::cell::Cell<u32>,
     frequent_at: std::cell::Cell<Instant>,
@@ -970,6 +982,14 @@ impl LauncherView {
             frequent_lv: Default::default(),
             scrub_last: std::cell::Cell::new(' '),
             safe_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false),
+            bd_last: None,
+            bd_fade: None,
+            bd_fade_in: None,
+            pal_shown: None,
+            pal_lerp: None,
+            we_anim: Default::default(),
+            we_last: std::cell::Cell::new((0, [0.0; 4])),
+            widget_motion_sent: None,
             match_last: Default::default(),
             frequent_epoch: Default::default(),
             frequent_at: std::cell::Cell::new(Instant::now()),
@@ -1991,6 +2011,28 @@ impl LauncherView {
             self.icons_moving.set(true);
         }
         e.max(0.0)
+    }
+
+    /// A rect that springs (LIFT, closed form) from where it was drawn to `to`.
+    fn spring_rect(&self, st: &std::cell::RefCell<Option<([f32; 4], [f32; 4], Instant)>>, to: [f32; 4]) -> [f32; 4] {
+        let now = Instant::now();
+        let k = self.motion_k_raw();
+        let mut st = st.borrow_mut();
+        let at_now = |s: &([f32; 4], [f32; 4], Instant)| -> ([f32; 4], bool) {
+            let (e, mv) = tang_motion::sampled::since(tang_motion::tokens::LIFT, now.saturating_duration_since(s.2).as_secs_f32(), k);
+            let (a, b) = (s.0, s.1);
+            ([a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e, a[2] + (b[2] - a[2]) * e, a[3] + (b[3] - a[3]) * e], mv)
+        };
+        match *st {
+            Some(s) if s.1 == to => {}
+            Some(s) => { let (c0, _) = at_now(&s); *st = Some((c0, to, now)); }
+            None => *st = Some((to, to, now)),
+        }
+        let (r, mv) = at_now(&st.unwrap());
+        if mv {
+            self.icons_moving.set(true);
+        }
+        r
     }
 
     fn ghost_alpha(&self) -> f32 {
@@ -4021,6 +4063,9 @@ impl LauncherView {
             Some((row, col, w, h)) => [g.x0 + col as f32 * g.cell_w, full_top + (row + g.shift as i32) as f32 * g.cell_h, w as f32 * g.cell_w, h as f32 * g.cell_h],
             None => r,
         };
+        // B10 (P8 ring move): the candidate rect springs between cells (LIFT).
+        let rect = self.spring_rect(&self.we_anim, rect);
+        self.we_last.set((ed.id, rect));
         let tang = self.layout.widgets.iter().find(|w| w.id == ed.id).and_then(|w| lay::TANG_WIDGETS.iter().find(|x| x.0 == w.provider)).copied();
         let label = match tang {
             Some(x) => x.1.to_string(),
@@ -4275,6 +4320,17 @@ impl LauncherView {
         if self.widgets_shown != Some(shown) {
             self.widgets_shown = Some(shown);
             launcher_android_bridge::widgets::set_visible(shown);
+        }
+    }
+
+    /// C23 (§5.3): native widget frames ride the page offset and the far
+    /// jump, and fade with home (search swap) and the chrome α; sent only on
+    /// change (quantised to 0.5 px / 1 %), never per frame at rest.
+    fn widgets_motion(&mut self, scale: f32, dx_dp: f32, alpha: f32) {
+        let q = ((dx_dp * scale * 2.0).round() / 2.0, (alpha.clamp(0.0, 1.0) * 100.0).round() / 100.0);
+        if self.widget_motion_sent != Some(q) {
+            self.widget_motion_sent = Some(q);
+            launcher_android_bridge::widgets::transform(q.0, q.1);
         }
     }
 
@@ -8411,8 +8467,9 @@ impl Render for LauncherView {
         }
         self.preview_hold(window, cx);
         // App widget Views follow last frame's layout (one frame behind is invisible in practice).
-        if !(self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some())) || self.safe_mode {
-            // Home isn't drawn this frame: hide the widget Views.
+        if (!(self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some())) && !self.fx.home.mounted()) || self.safe_mode {
+            // Home isn't drawn this frame: hide the widget Views (C23: not
+            // while home is still fading out of the search swap; they fade with it).
             self.sync_widgets(scale, false);
         }
         // Drag across workspaces: hold the icon over a bar chip ~400 ms.
@@ -8500,6 +8557,7 @@ impl Render for LauncherView {
         });
         // Themed workspace switch: chrome colours cross-fade this frame.
         self.step_slide_theme();
+        self.step_palette_lerp();
         let t = self.themes.active().clone();
         // System bar icons follow the theme's light/dark mode.
         let light = t.palette.mode == launcher_theme::Mode::Light;
@@ -8875,6 +8933,11 @@ impl Render for LauncherView {
         let chrome_a = self.chrome_alpha(vw);
         let err_lv = self.tog(95, 0, self.pill_state() == tang_ui::PillState::Error);
         let (jump_a, jump_dx) = self.fx.jump_look();
+        // C23: native widgets follow the grid page (offset, far jump) and home's α.
+        if !self.special_page_shown() {
+            let off = self.page_offset_px(vw);
+            self.widgets_motion(scale, off + jump_dx, chrome_a * home_look.alpha * jump_a);
+        }
         // Overlays (motion-entrances step 3): each drawn through its presence,
         // so it enters and exits (HOME / Back clear state; the Fx plays the exit).
         use fx_view::{drawn, drawn_flag, Layers};
@@ -8894,6 +8957,17 @@ impl Render for LauncherView {
         // A1 settings push from the right (§5.4); A13 recordings over it.
         let ov_settings = { let e = drawn_flag!(self, settings_open, settings, self.fx.settings.mounted().then(|| self.settings_view(vw, top, bottom, cx))); self.fx.layer(&self.fx.settings, e.into_iter().collect(), Layers::All) };
         let ov_rec = self.fx.layer(&self.fx.rec, rec_overlay.into_iter().collect(), Layers::All);
+        // B10 (P3): the resize overlay enters / exits; on exit its ring fades where it was.
+        let ov_widget_edit = if self.widget_edit.is_some() {
+            let e = self.widget_edit_view(cx);
+            self.fx.layer(&self.fx.widget_edit, e, Layers::All)
+        } else if let Some(&(_, r)) = self.fx.widget_edit.drawn() {
+            let a = self.fx.widget_edit.look(&self.fx.a, self.fx.ds()).alpha;
+            vec![div().absolute().left(px(r[0] + 2.0)).top(px(r[1] + 2.0)).w(px(r[2] - 4.0)).h(px(r[3] - 4.0)).rounded(px(20.0)).border_2()
+                .border_color(tang_ui::enter::fade(c(t.accent()), a)).into_any_element()]
+        } else {
+            vec![]
+        };
         let ov_preview = { let e = drawn!(self, preview, preview, self.preview_view(vw)); self.fx.layer(&self.fx.preview, e, Layers::All) };
         div()
             .id("root")
@@ -9151,7 +9225,7 @@ impl Render for LauncherView {
             .children(self.folder_card_view(vw, vh, cx))
             .children(ov_folder_menu)
             .children(ov_folder_remove)
-            .children(self.widget_edit_view(cx))
+            .children(ov_widget_edit)
             .children(ov_settings)
             .children(ov_rec)
             .children(self.edit_view(vw, top, bottom, cx))

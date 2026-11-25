@@ -1401,6 +1401,7 @@ public final class LauncherBridge {
     public static void widgetRetain(int[] ids) { WidgetHost.retain(ids); }
     public static void widgetRemove(int id) { WidgetHost.remove(id); }
     public static void widgetsVisible(boolean v) { WidgetHost.setVisible(v); }
+    public static void widgetsTransform(float dx, float alpha) { WidgetHost.transform(dx, alpha); }
 
     /** System wallpaper picker (Tang's theme follows the wallpaper). */
     public static void openWallpaper() {
