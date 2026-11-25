@@ -796,8 +796,10 @@ impl LauncherView {
             (_, Some(ts)) => format!("rang in {} ago", age_label(now_s(), ts)).replace("rang in now ago", "rang in just now"),
             (_, None) => "not updated yet".into(),
         };
+        let ax_btn = |key: &str, text: &str| self.a11y.mark(key.to_string(), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE);
+        let (ax_sort, ax_refresh, ax_add) = (ax_btn("feed-sort", launcher_core::a11y::FEED_SORT), ax_btn("feed-refresh", launcher_core::a11y::FEED_REFRESH), ax_btn("feed-add", launcher_core::a11y::FEED_ADD));
         let btn = |id: &'static str, g: RecGlyph| {
-            div().id(id).size(px(BTN)).rounded(px(BTN)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
+            div().id(id).relative().size(px(BTN)).rounded(px(BTN)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
                 .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(g, c(t.text()), 20.0))
         };
         // Tags: never wait on the engine mid-animation (a refresh may hold it);
@@ -837,9 +839,9 @@ impl LauncherView {
                 div().px(px(SIDE)).flex().items_center()
                     .child(div().flex_1().ty(Type::H1).text_color(c(t.text())).child("Feed"))
                     .child(div().flex().gap(px(4.0))
-                        .child(btn("feed-sort", RecGlyph::Sort).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Sort; cx.notify(); })))
-                        .child(btn("feed-refresh", RecGlyph::Refresh).on_click(cx.listener(|v, _, _w, cx| { v.feed_refresh(false, cx); })))
-                        .child(btn("feed-add", RecGlyph::Plus).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })))),
+                        .child(btn("feed-sort", RecGlyph::Sort).children(ax_sort).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Sort; cx.notify(); })))
+                        .child(btn("feed-refresh", RecGlyph::Refresh).children(ax_refresh).on_click(cx.listener(|v, _, _w, cx| { v.feed_refresh(false, cx); })))
+                        .child(btn("feed-add", RecGlyph::Plus).children(ax_add).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })))),
             )
             .child(div().px(px(SIDE)).flex().gap_2()
                 .child(dm(Type::Details, c(t.text_dim()), updated))

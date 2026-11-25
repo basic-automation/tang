@@ -1791,10 +1791,12 @@ impl LauncherView {
         .absolute()
         .inset_0();
         let open_id = fid.to_string();
+        let ax = self.a11y.mark(format!("folder/{fid}"), launcher_core::a11y::Role::Button, launcher_core::a11y::folder(&name, f.apps.len()), launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE);
         div()
             .id(key)
             .relative()
             .child(long_press)
+            .children(ax)
             .w(px(cell_w))
             .flex()
             .flex_col()
@@ -2424,7 +2426,11 @@ impl LauncherView {
         };
         let mut line1 = div().flex().items_center().gap_2().min_w_0();
         let h = g.headline.clone();
-        let mut head = text_el(("glance-head", 0), h.text.clone(), Type::H2).flex_shrink(1.0);
+        use launcher_core::a11y::{flag as axf, Role as AxRole};
+        let ax_flags = |tappable: bool| if tappable { axf::CLICKABLE | axf::LONG_CLICKABLE } else { axf::LONG_CLICKABLE };
+        let ax_role = |tappable: bool| if tappable { AxRole::Button } else { AxRole::View };
+        let mut head = text_el(("glance-head", 0), h.text.clone(), Type::H2).flex_shrink(1.0).relative()
+            .children(self.a11y.mark("glance/head", ax_role(tap(&h.tap).is_some()), launcher_core::a11y::glance(&h.text, false), ax_flags(tap(&h.tap).is_some())));
         if let Some(k) = tap(&h.tap) {
             head = head.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
         }
@@ -2433,7 +2439,8 @@ impl LauncherView {
             line1 = line1
                 .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
                 .child(
-                    div().id("glance-wx").flex().items_center().gap_2().flex_none()
+                    div().id("glance-wx").relative().flex().items_center().gap_2().flex_none()
+                        .children(self.a11y.mark("glance/weather", AxRole::Button, launcher_core::a11y::glance(&w.text, true), ax_flags(true)))
                         .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
                         .child(text_el(("glance-weather", 0), w.text.clone(), Type::H2).flex_none())
                         .on_click(cx.listener(|v, _, _w, cx| v.glance_tap((9, 0), cx))),
@@ -2441,7 +2448,8 @@ impl LauncherView {
         }
         let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
         for (i, sp) in g.details.iter().enumerate() {
-            let mut item = div().id(("glance-d", i)).flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
+            let mut item = div().id(("glance-d", i)).relative().flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
+                .children(self.a11y.mark(format!("glance/d/{i}"), ax_role(tap(&sp.tap).is_some()), launcher_core::a11y::glance(&sp.text, false), ax_flags(tap(&sp.tap).is_some())))
                 .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, glyph_of(gl), c(t.text())))))
                 .child(text_el(("glance-dt", i), sp.text.clone(), Type::P));
             if let Some(k) = tap(&sp.tap) {
@@ -3758,6 +3766,16 @@ impl LauncherView {
         let cur = w.pages.iter().position(|p| p.id == shown).or(self.layout.grid_index(ws));
         let home = w.home_page as usize;
         let av = self.availability();
+        let ax = self.a11y.on().then(|| {
+            let shown: Vec<_> = w.pages.iter().enumerate().filter(|(_, p)| av.shows(&launcher_core::pager::PageKind::parse(&p.kind))).collect();
+            let n = cur.and_then(|c| shown.iter().position(|(i, _)| *i == c)).map_or(1, |x| x + 1);
+            let kind = cur.and_then(|c| w.pages.get(c)).and_then(|p| match p.kind.as_str() {
+                lay::PAGE_FEED => Some("Feed"),
+                lay::PAGE_RECORDINGS => Some("Recordings"),
+                _ => None,
+            });
+            launcher_core::a11y::page(n, shown.len(), kind)
+        }).and_then(|text| self.a11y.mark("page-dots", launcher_core::a11y::Role::View, text, launcher_core::a11y::flag::SCROLLABLE));
         let dots: Vec<AnyElement> = w
             .pages
             .iter()
@@ -3793,7 +3811,7 @@ impl LauncherView {
                     .into_any_element()
             })
             .collect();
-        div().h(px(12.0)).flex().justify_center().items_center().gap_1().children(dots).into_any_element()
+        div().relative().h(px(12.0)).flex().justify_center().items_center().gap_1().children(dots).children(ax).into_any_element()
     }
 
     /// First manifest category keyword of an app (for folder names).
@@ -7861,8 +7879,8 @@ impl Render for LauncherView {
                     // (full width), keeping its pressed highlight.
                     let (band_top, band_bottom) = popup::clear_band(m.y, vh);
                     menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-top")).top_0().h(px(band_top)).children(self.a11y.mark(crate::a11y::SCRIM, launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::DISMISSABLE)).into_any_element());
-                    menu_els.push(dismiss(div().id("scrim-row").absolute().left_0().right_0()).top(px(band_top)).h(px(band_bottom - band_top)).into_any_element());
-                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-bottom")).top(px(band_bottom)).bottom_0().into_any_element());
+                    menu_els.push(dismiss(div().id("scrim-row").absolute().left_0().right_0()).top(px(band_top)).h(px(band_bottom - band_top)).children(self.a11y.mark("menu-scrim/row", launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::DISMISSABLE)).into_any_element());
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-bottom")).top(px(band_bottom)).bottom_0().children(self.a11y.mark("menu-scrim/bottom", launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::DISMISSABLE)).into_any_element());
                 }
                 let m = self.menu.as_ref().unwrap();
                 menu_els.extend(self.menu_view(m, p, vw, vh, top, bottom, left, cx));

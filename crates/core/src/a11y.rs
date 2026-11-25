@@ -152,6 +152,22 @@ pub fn menu_pane(label: &str) -> String {
 
 pub const CLOSE_MENU: &str = "Close menu";
 
+/// Workspace bar chip: "<name>, workspace, N of M" (selection is a flag).
+pub fn workspace(name: &str, n: usize, of: usize) -> String {
+    format!("{name}, workspace, {n} of {of}")
+}
+
+/// Feed page header icon-only buttons.
+pub const FEED_SORT: &str = "Sort feed";
+pub const FEED_REFRESH: &str = "Refresh feed";
+pub const FEED_ADD: &str = "Add feed";
+
+/// At a Glance segment: its visible text, plus "weather" for the forecast
+/// segment (its glyph carries the meaning otherwise).
+pub fn glance(text: &str, weather: bool) -> String {
+    if weather { format!("Weather, {text}") } else { text.to_string() }
+}
+
 /// A Permissions-tab row: "<Permission>: on|off, opens system page" (the
 /// switch is read-only; a tap opens the app's system details page).
 pub fn perm(label: &str, on: bool) -> String {
@@ -225,5 +241,10 @@ mod tests {
         assert_eq!(folder("Games", 4), "Folder, Games, 4 apps");
         assert_eq!(pill("", true, false, false), "Filter apps");
         assert_eq!(pill("ma", false, true, false), "Searching");
+        assert_eq!(page(2, 4, None), "Page 2 of 4");
+        assert_eq!(workspace("Work", 2, 3), "Work, workspace, 2 of 3");
+        assert_eq!(glance("18°", true), "Weather, 18°");
+        assert_eq!(glance("Lunch at 12:00", false), "Lunch at 12:00");
+        assert_eq!(FEED_REFRESH, "Refresh feed");
     }
 }
