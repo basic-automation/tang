@@ -6628,10 +6628,10 @@ impl LauncherView {
         let fs = tang_ui::font_scale();
         // Rows grow with the font (max(40 dp, content)); the card holds them.
         let perm_rows_h: f32 = perms.iter().map(|(p, g)| popup::perm_row_height(fs, p.sublabel(*g).is_some())).sum();
-        let natural = popup::natural_height(rows.len(), perm_rows_h, true, fs);
+        let natural = popup::natural_height(rows.len(), perm_rows_h, true, fs, width);
         let place = launcher_core::menu::place(row_top, row_bottom, top, vh - bottom, popup::GAP, natural);
         // Natural when it fits, else the side's space, never below min_h.
-        let card_h = place.height(natural, popup::min_height(true, fs));
+        let card_h = place.height(natural, popup::min_height(true, fs, width));
 
         // Scale + fade from the anchor on the open spring: GPUI divs have no
         // transform, so the card grows from the row's side (offset + width).
@@ -6972,7 +6972,7 @@ impl LauncherView {
         // Each tab's content: the actions list + button footer, or the permissions list.
         let mut tab_content = |perms_tab: bool| -> AnyElement {
             if perms_tab {
-                return self.perm_list(m, &perms, cx).into_any_element();
+                return self.perm_list(m, &perms, width, cx).into_any_element();
             }
             let list = list.take().unwrap_or_else(|| div().id("menu-rows"));
             let buttons = buttons.take().unwrap_or_default();
@@ -7231,7 +7231,7 @@ impl LauncherView {
     /// Permissions tab: one 40 dp row (48 dp hit) per permission with a
     /// read-only switch; any row opens the app's system details page for its
     /// profile. Tang never flips a permission itself. Footer pinned.
-    fn perm_list(&self, m: &Menu, perms: &[(launcher_core::Perm, launcher_core::Grant)], cx: &mut Context<Self>) -> impl IntoElement {
+    fn perm_list(&self, m: &Menu, perms: &[(launcher_core::Perm, launcher_core::Grant)], width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
         let fs = tang_ui::font_scale();
         // Pad top and bottom by the first/last row's slop (like the actions
@@ -7311,7 +7311,7 @@ impl LauncherView {
             .child(
                 div()
                     .flex_none()
-                    .h(px(popup::perm_footer_height(fs)))
+                    .h(px(popup::perm_footer_height(fs, width)))
                     .px(px(popup::INSET))
                     .flex()
                     .items_center()
@@ -7319,7 +7319,7 @@ impl LauncherView {
                     .text_color(c(t.text_dim()))
                     // The hint wraps to at most two lines (the footer grows to
                     // hold them at large font scales), ellipsizing only past that.
-                    .child(div().flex_1().min_w_0().overflow_hidden().line_clamp(popup::perm_footer_lines(fs)).text_ellipsis().child(popup::FOOTER_TEXT)),
+                    .child(div().flex_1().min_w_0().overflow_hidden().line_clamp(popup::perm_footer_lines(fs, width)).text_ellipsis().child(popup::FOOTER_TEXT)),
             )
     }
 }

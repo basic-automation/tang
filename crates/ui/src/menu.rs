@@ -60,8 +60,9 @@ pub const PERM_FOOTER: f32 = 24.0;
 /// scales wrap it at word breaks and the footer reserves every line
 /// ([`perm_footer_lines`]), so it never ellipsizes.
 pub const FOOTER_TEXT: &str = "Tap a switch, go there. Bang!";
-/// DM Mono advance per em, padded a touch so the estimate never undershoots.
-pub const MONO_ADVANCE: f32 = 0.62;
+/// DM Mono advance per em (~0.60), padded ~10% so subpixel snapping, letter
+/// spacing or a fallback glyph cannot push a line past the estimate.
+pub const MONO_ADVANCE: f32 = 0.66;
 /// State switch: 36×20 track, 16 dp knob (2 dp inset).
 pub const SWITCH_W: f32 = 36.0;
 pub const SWITCH_H: f32 = 20.0;
@@ -128,14 +129,16 @@ pub fn action_slop(scale: f32) -> f32 {
 
 /// The Permissions hint footer: [`PERM_FOOTER`], growing with its Details
 /// line, and room for two lines once the hint wraps (large font scales).
-pub fn perm_footer_height(scale: f32) -> f32 {
-    PERM_FOOTER.max(perm_footer_lines(scale) as f32 * PERM_SUB * scale * LINE + ROW_PAD)
+pub fn perm_footer_height(scale: f32, card_w: f32) -> f32 {
+    PERM_FOOTER.max(perm_footer_lines(scale, card_w) as f32 * PERM_SUB * scale * LINE + ROW_PAD)
 }
 
 /// Lines the Permissions hint may use: the footer reserves exactly this many,
-/// so the hint never wraps into room the footer did not reserve.
-pub fn perm_footer_lines(scale: f32) -> usize {
-    mono_wrap_lines(FOOTER_TEXT, MAX_W - 2.0 * INSET, PERM_SUB * scale)
+/// so the hint never wraps into room the footer did not reserve. `card_w` is
+/// the card's real width (narrow screens and side insets shrink it below
+/// [`MAX_W`]).
+pub fn perm_footer_lines(scale: f32, card_w: f32) -> usize {
+    mono_wrap_lines(FOOTER_TEXT, card_w.min(MAX_W) - 2.0 * INSET, PERM_SUB * scale)
 }
 
 /// Greedy word-wrap line count of `text` in DM Mono at `size` dp across
@@ -167,15 +170,15 @@ pub fn mono_wrap_lines(text: &str, width: f32, size: f32) -> usize {
 /// so switching tabs never moves or resizes the card. The 2·BORDER term is
 /// a code-side addition (build.py leaves it out): the border is drawn inside
 /// the card's box here. `perm_rows_h` is the summed [`perm_row_height`]s.
-pub fn natural_height(action_rows: usize, perm_rows_h: f32, tabs: bool, scale: f32) -> f32 {
+pub fn natural_height(action_rows: usize, perm_rows_h: f32, tabs: bool, scale: f32, card_w: f32) -> f32 {
     let actions = action_rows as f32 * action_row_height(scale) + 2.0 * action_slop(scale) + ACT_FOOTER + DIVIDER;
-    let perms = if tabs { perm_rows_h.max(ROW_H) + perm_footer_height(scale) } else { 0.0 };
+    let perms = if tabs { perm_rows_h.max(ROW_H) + perm_footer_height(scale, card_w) } else { 0.0 };
     chrome(tabs) + actions.max(perms)
 }
 
 /// Smallest card: chrome, one list row and the larger footer.
-pub fn min_height(tabs: bool, scale: f32) -> f32 {
-    chrome(tabs) + action_row_height(scale) + 2.0 * action_slop(scale) + (ACT_FOOTER + DIVIDER).max(if tabs { perm_footer_height(scale) } else { 0.0 })
+pub fn min_height(tabs: bool, scale: f32, card_w: f32) -> f32 {
+    chrome(tabs) + action_row_height(scale) + 2.0 * action_slop(scale) + (ACT_FOOTER + DIVIDER).max(if tabs { perm_footer_height(scale, card_w) } else { 0.0 })
 }
 
 /// Left edge of the notch whose tip points at `anchor_x`, kept
@@ -1364,13 +1367,13 @@ mod tests {
     #[test]
     fn heights() {
         // Open + 2 shortcuts, 3 perms: actions tab is taller.
-        let h = natural_height(3, 3.0 * ROW_H, true, 1.0);
+        let h = natural_height(3, 3.0 * ROW_H, true, 1.0, MAX_W);
         assert_eq!(h, 2.0 * PAD + HEADER_H + TABS + 3.0 * ROW_H + 2.0 * ROW_SLOP + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
         // 8 perms: the permissions tab sets the height for both.
-        assert_eq!(natural_height(1, 8.0 * ROW_H, true, 1.0), 2.0 * PAD + HEADER_H + TABS + 8.0 * ROW_H + PERM_FOOTER + 2.0 * BORDER);
-        assert_eq!(min_height(true, 1.0), 2.0 * PAD + HEADER_H + TABS + ROW_H + 2.0 * ROW_SLOP + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
-        assert!(min_height(false, 1.0) < min_height(true, 1.0));
-        assert!(natural_height(1, 0.0, false, 1.0) >= min_height(false, 1.0));
+        assert_eq!(natural_height(1, 8.0 * ROW_H, true, 1.0, MAX_W), 2.0 * PAD + HEADER_H + TABS + 8.0 * ROW_H + PERM_FOOTER + 2.0 * BORDER);
+        assert_eq!(min_height(true, 1.0, MAX_W), 2.0 * PAD + HEADER_H + TABS + ROW_H + 2.0 * ROW_SLOP + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
+        assert!(min_height(false, 1.0, MAX_W) < min_height(true, 1.0, MAX_W));
+        assert!(natural_height(1, 0.0, false, 1.0, MAX_W) >= min_height(false, 1.0, MAX_W));
         // Edge rows keep a whole 48 dp hit: 4 dp slop at scale 1, none once rows reach 48.
         assert_eq!(action_slop(1.0), ROW_SLOP);
         assert_eq!(action_slop(4.0), 0.0);
@@ -1382,13 +1385,13 @@ mod tests {
         assert_eq!(perm_row_height(1.0, true), ROW_H);
         assert_eq!(perm_row_height(1.0, false), ROW_H);
         assert_eq!(action_row_height(1.0), ROW_H);
-        assert_eq!(perm_footer_height(1.0), PERM_FOOTER);
-        assert_eq!(perm_footer_lines(1.0), 1);
-        assert_eq!(perm_footer_lines(2.0), 2);
+        assert_eq!(perm_footer_height(1.0, MAX_W), PERM_FOOTER);
+        assert_eq!(perm_footer_lines(1.0, MAX_W), 1);
+        assert_eq!(perm_footer_lines(2.0, MAX_W), 2);
         // The footer reserves every wrapped line at any scale.
         for k in 5..=30 {
             let s = k as f32 / 10.0;
-            assert!(perm_footer_height(s) >= perm_footer_lines(s) as f32 * PERM_SUB * s * LINE);
+            assert!(perm_footer_height(s, MAX_W) >= perm_footer_lines(s, MAX_W) as f32 * PERM_SUB * s * LINE);
         }
         // Font scale 2: label + sub-line (2·12 + 2·10)·1.25 + 8 = 63 dp,
         // so the sub-line never draws over the next row.
@@ -1405,11 +1408,16 @@ mod tests {
             last = h;
         }
         // The card holds the grown rows: 6 rows at 2.0 outgrow 6 at 1.0.
-        assert!(natural_height(1, 6.0 * perm_row_height(2.0, true), true, 2.0) > natural_height(1, 6.0 * ROW_H, true, 1.0));
+        assert!(natural_height(1, 6.0 * perm_row_height(2.0, true), true, 2.0, MAX_W) > natural_height(1, 6.0 * ROW_H, true, 1.0, MAX_W));
         // The hint footer grows with its line.
-        assert!(perm_footer_height(2.0) >= 2.0 * PERM_SUB * LINE);
+        assert!(perm_footer_height(2.0, MAX_W) >= 2.0 * PERM_SUB * LINE);
         // At 2.0 the hint wraps: the footer holds two Details lines.
-        assert!(perm_footer_height(2.0) >= 2.0 * PERM_SUB * 2.0 * LINE);
+        assert!(perm_footer_height(2.0, MAX_W) >= 2.0 * PERM_SUB * 2.0 * LINE);
+        // A narrow card (small screen / side inset) wraps more; the footer follows.
+        assert!(perm_footer_lines(2.0, 180.0) > perm_footer_lines(2.0, MAX_W));
+        assert!(perm_footer_height(2.0, 180.0) > perm_footer_height(2.0, MAX_W));
+        // Width never counts past MAX_W.
+        assert_eq!(perm_footer_lines(1.0, 999.0), perm_footer_lines(1.0, MAX_W));
     }
 
     #[test]

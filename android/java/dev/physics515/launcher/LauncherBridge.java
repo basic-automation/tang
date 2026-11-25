@@ -1166,7 +1166,7 @@ public final class LauncherBridge {
             if (u == null) return false;
             Rect src = new Rect(l, t, r, b);
             android.os.Bundle opts = launchOptions(src);
-            if (opts == null) Log.d(TAG, "launch " + pkg + " src=" + src.toShortString() + " opts=null (system default)");
+            Log.d(TAG, "launch " + pkg + "/" + cls + " src=" + src.toShortString() + (opts == null ? " opts=null (system default)" : " opts=scale-up"));
             la.startMainActivity(new ComponentName(pkg, cls), u, src, opts);
             return true;
         } catch (SecurityException | ActivityNotFoundException | IllegalStateException e) {

@@ -46,6 +46,8 @@ const THUMB_W: f32 = 76.0;
 const THUMB_H: f32 = 72.0;
 const GAP: f32 = 14.0;
 const BTN: f32 = 32.0;
+/// Design gap between the header rings.
+const RING_GAP: f32 = 4.0;
 /// Line height used to size text bands (a touch over the 1.25 ramp, so a
 /// clamped title never clips at the card bottom).
 const TEXT_LINE: f32 = 1.3;
@@ -802,10 +804,11 @@ impl LauncherView {
         let ax_btn = |key: &str, text: &str| self.a11y.mark(key.to_string(), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE);
         let (ax_sort, ax_refresh, ax_add) = (ax_btn("feed-sort", launcher_core::a11y::FEED_SORT), ax_btn("feed-refresh", launcher_core::a11y::FEED_REFRESH), ax_btn("feed-add", launcher_core::a11y::FEED_ADD));
         let btn = |id: &'static str, g: RecGlyph| {
-            // 48 dp hit (and a11y node) around the 32 dp ring, pulled back to
-            // the ring's height by negative margins so the header keeps its size.
+            // 48 dp hit (and a11y node) around the 32 dp ring, pulled back by
+            // negative margins: to the ring's height, and sideways to a 36 dp
+            // stride so the rings keep their 4 dp design gap.
             let slop = (popup::ROW_HIT - BTN) / 2.0;
-            div().id(id).relative().size(px(popup::ROW_HIT)).my(px(-slop)).flex().items_center().justify_center().group(id)
+            div().id(id).relative().size(px(popup::ROW_HIT)).my(px(-slop)).mx(px(-(slop - RING_GAP / 2.0))).flex().items_center().justify_center().group(id)
                 .child(div().id("ring").size(px(BTN)).rounded(px(BTN)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
                     .group_active(id, |d| d.bg(c(popup::muted(t)))).child(rec_glyph(g, c(t.text()), 20.0)))
         };
@@ -847,7 +850,7 @@ impl LauncherView {
             .child(
                 div().px(px(SIDE)).flex().items_center()
                     .child(div().flex_1().ty(Type::H1).text_color(c(t.text())).child("Feed"))
-                    .child(div().flex().mr(px(-(popup::ROW_HIT - BTN) / 2.0))
+                    .child(div().flex().mr(px(-RING_GAP / 2.0))
                         .child(btn("feed-sort", RecGlyph::Sort).children(ax_sort).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Sort; cx.notify(); })))
                         .child(btn("feed-refresh", RecGlyph::Refresh).children(ax_refresh).on_click(cx.listener(|v, _, _w, cx| { v.feed_refresh(false, cx); })))
                         .child(btn("feed-add", RecGlyph::Plus).children(ax_add).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })))),

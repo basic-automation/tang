@@ -216,7 +216,9 @@ impl LauncherView {
 
     /// A small pill control (◀ ▶ ⌂) whose 48 dp hit and a11y node wrap the
     /// 32 dp pill: the hit is 48 tall (pulled back to 32 by negative margins)
-    /// and at least 48 wide. `fill`/`ink` colour the pill.
+    /// and at least 48 wide, pulled back sideways too so the pill row keeps
+    /// its design width (the page grid keeps its columns). `fill`/`ink`
+    /// colour the pill.
     fn edit_btn_ax(&self, id: impl Into<SharedString>, label: impl Into<SharedString>, spoken: impl Into<String>, fill: gpui::Rgba, ink: gpui::Rgba) -> gpui::Stateful<gpui::Div> {
         let id: SharedString = id.into();
         let slop = (popup::ROW_HIT - 32.0) / 2.0;
@@ -225,13 +227,15 @@ impl LauncherView {
             .relative()
             .h(px(popup::ROW_HIT))
             .my(px(-slop))
+            .mx(px(-slop))
+            .px(px(slop))
             .min_w(px(popup::ROW_HIT))
             .flex()
             .items_center()
             .justify_center()
             .children(self.a11y.mark(id.to_string(), ax::Role::Button, spoken, ax::flag::CLICKABLE))
             .child(
-                div().h(px(32.0)).w_full().px_3().rounded(px(16.0)).flex().items_center().justify_center()
+                div().h(px(32.0)).min_w(px(32.0)).px_3().rounded(px(16.0)).flex().items_center().justify_center()
                     .ty(Type::P).text_color(ink).bg(fill).child(label.into()),
             )
     }
