@@ -554,6 +554,47 @@ pub fn round_button_ex(t: &Theme, id: impl Into<gpui::ElementId>, glyph: Glyph, 
     (el, moving)
 }
 
+/// Spec Q pop-in: the element rises 6 dp and fades in on HOLD_SPRING from
+/// `at` (from [`crate::icon::stagger`]). Returns the wrapper and whether it moves.
+pub fn pop_in(el: impl IntoElement, at: Instant, reduce: bool) -> (Div, bool) {
+    if reduce {
+        return (div().child(el), false);
+    }
+    let now = Instant::now();
+    let (dur, ease) = sampled_easing(SpringConfig::new(600.0, 22.0, 1.0), 0.001);
+    let (v, moving) = if now < at {
+        (0.0, true)
+    } else {
+        let k = now.saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
+        if k < 1.0 { (ease(k), true) } else { (1.0, false) }
+    };
+    (div().relative().top(px(crate::icon::motion::RISE * (1.0 - v))).opacity(v.clamp(0.0, 1.0)).child(el), moving)
+}
+
+/// [`pop_in`] as values for an element that is already `relative`:
+/// (rise dp, opacity, moving).
+pub fn pop_in_style(at: Instant, reduce: bool) -> (f32, f32, bool) {
+    if reduce {
+        return (0.0, 1.0, false);
+    }
+    let now = Instant::now();
+    let (dur, ease) = sampled_easing(SpringConfig::new(600.0, 22.0, 1.0), 0.001);
+    if now < at {
+        return (crate::icon::motion::RISE, 0.0, true);
+    }
+    let k = now.saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
+    if k >= 1.0 {
+        return (0.0, 1.0, false);
+    }
+    let v = ease(k);
+    (crate::icon::motion::RISE * (1.0 - v), v.clamp(0.0, 1.0), true)
+}
+
+/// Spec Q's one index sequence: header 0, tab bar 1, list rows 2…, footer buttons after.
+pub fn pop_in_at(opened: Instant, idx: usize) -> Instant {
+    crate::icon::stagger(opened + Duration::from_millis(60), idx.min(8))
+}
+
 // ------------------------------------------------------- toggle motion (spec P)
 
 /// A toggle's state (spec P + review corrections), timed from instants the caller keeps.

@@ -6313,8 +6313,18 @@ impl LauncherView {
             .overflow_hidden()
             .occlude();
 
-        card = card.child(popup::header(t, &app_label));
-        card = card.child(self.menu_tabs(m.perms_tab, cx));
+        // Spec Q pop-in: header 0, tab bar 1, rows 2… (footer after the rows).
+        let pop = |idx: usize| {
+            let (rise, op, moving) = tang_ui::menu::pop_in_style(tang_ui::menu::pop_in_at(m.opened, idx), self.anim_scale <= 0.0);
+            if moving {
+                self.icons_moving.set(true);
+            }
+            (rise, op)
+        };
+        let (r0, o0) = pop(0);
+        card = card.child(div().relative().top(px(r0)).opacity(o0).child(popup::header(t, &app_label)));
+        let (r1, o1) = pop(1);
+        card = card.child(div().relative().top(px(r1)).opacity(o1).child(self.menu_tabs(m.perms_tab, cx)));
 
         let max_chars = ((width - 2.0 * popup::PAD - 24.0 - popup::SHORTCUT_ICON - 12.0) / 7.5) as usize;
         let mut list = div().id("menu-rows").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&m.scroll);
@@ -6399,10 +6409,13 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
             });
+            let (rr, ro) = pop(2 + n);
             list = list.child(
                 div()
                     .id(("menu-row", n))
                     .relative()
+                    .top(px(rr))
+                    .opacity(ro)
                     .children(sc_press)
                     .mx(px(popup::PAD))
                     .h(px(popup::ROW_H))
