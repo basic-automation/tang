@@ -85,6 +85,37 @@ impl Shell {
     }
 }
 
+/// What the welcome-back gate sees on resume (motion-polish item 2).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WelcomeFacts {
+    /// Time since the launch, if Tang launched an app (CLOCK_MONOTONIC).
+    pub since_launch: Option<std::time::Duration>,
+    pub screen_off_since_launch: bool,
+    pub touch_down: bool,
+    pub drawer_open: bool,
+    pub query_empty: bool,
+    pub popup_open: bool,
+    pub folder_open: bool,
+    pub edit_mode: bool,
+    /// Search-first keyboard: explicitly allowed (the pill rides its row).
+    pub keyboard_shown: bool,
+}
+
+/// Welcome back plays only after a real visit (1 s – 10 min) to an app Tang
+/// launched, with home quiet: no touch, overlay, query or edit mode.
+pub fn welcome_ok(f: &WelcomeFacts) -> bool {
+    use std::time::Duration;
+    let Some(t) = f.since_launch else { return false };
+    (Duration::from_secs(1)..=Duration::from_secs(600)).contains(&t)
+        && !f.screen_off_since_launch
+        && !f.touch_down
+        && !f.drawer_open
+        && f.query_empty
+        && !f.popup_open
+        && !f.folder_open
+        && !f.edit_mode
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +170,20 @@ mod tests {
         assert!(s.on_home(0, false).is_noop());
         let mut s = Shell { keyboard_shown: true, ..Default::default() };
         assert!(s.on_home(0, true).is_noop());
+    }
+
+    #[test]
+    fn welcome_gate() {
+        use std::time::Duration;
+        let ok = WelcomeFacts { since_launch: Some(Duration::from_millis(1100)), query_empty: true, ..Default::default() };
+        assert!(welcome_ok(&ok));
+        assert!(!welcome_ok(&WelcomeFacts { since_launch: Some(Duration::from_millis(900)), ..ok }));
+        assert!(!welcome_ok(&WelcomeFacts { since_launch: Some(Duration::from_secs(601)), ..ok }));
+        assert!(!welcome_ok(&WelcomeFacts { screen_off_since_launch: true, ..ok }));
+        assert!(!welcome_ok(&WelcomeFacts { touch_down: true, ..ok }));
+        assert!(!welcome_ok(&WelcomeFacts { drawer_open: true, ..ok }));
+        assert!(!welcome_ok(&WelcomeFacts { query_empty: false, ..ok }));
+        assert!(!welcome_ok(&WelcomeFacts { since_launch: None, ..ok }));
+        assert!(welcome_ok(&WelcomeFacts { keyboard_shown: true, ..ok }));
     }
 }

@@ -285,6 +285,36 @@ struct Geo {
 }
 
 /// A long-pressed icon that may turn into a drag.
+/// Where the welcome-back wiggle lands (resolved when it arms).
+#[derive(Clone, Debug, PartialEq)]
+enum WiggleTarget {
+    /// Home grid data row of the shown page.
+    Cell(u32),
+    Dock,
+    Folder(String),
+}
+
+/// Welcome back on return home (motion-polish item 2).
+#[derive(Default)]
+struct Welcome {
+    /// Set on a successful app launch (not settings / shortcuts).
+    launched: Option<(AppId, Instant)>,
+    /// Rows render in the start pose (hidden under the app).
+    posed: bool,
+    /// Start of the rise.
+    at: Option<Instant>,
+    wiggle: Option<WiggleTarget>,
+    /// The launched app (its tile gets the burst).
+    wiggle_app: Option<AppId>,
+    /// No source yet: Tang has no ACTION_SCREEN_OFF hook (see spec deviation).
+    screen_off_since_launch: bool,
+}
+
+/// Delay from resume to the rise (measure: device check 2).
+const WELCOME_DELAY: Duration = Duration::from_millis(0);
+/// The wiggle lands this long after its row starts rising.
+const WIGGLE_AFTER: Duration = Duration::from_millis(120);
+
 #[derive(Clone, Copy, Default)]
 struct IconMoments {
     launch: Option<Instant>,
@@ -629,6 +659,15 @@ struct LauncherView {
     edge_wobble: Option<Instant>,
     /// ViewConfiguration touch slop, dp (page / drawer axis lock).
     touch_slop: f32,
+    welcome: Welcome,
+    /// A finger is down anywhere (root mouse down/up).
+    touch_down: bool,
+    /// Welcome stagger index of the dock rows (set by home_view).
+    welcome_dock_row: usize,
+    /// Folder face bounce (welcome wiggle, folder catch), from then.
+    folder_settle: HashMap<String, Instant>,
+    /// This frame's motion scale, for renders without `cx`.
+    welcome_k: std::cell::Cell<f32>,
     /// Home edit mode: workspaces, pages, theme picker (edit_view.rs).
     edit: edit_view::EditState,
     /// Search-first: Back hid the keyboard for the rest of this visit.
@@ -849,6 +888,11 @@ impl LauncherView {
             follow: None,
             edge_wobble: None,
             touch_slop: TOUCH_SLOP,
+            welcome: Welcome::default(),
+            touch_down: false,
+            welcome_dock_row: 1,
+            folder_settle: HashMap::new(),
+            welcome_k: std::cell::Cell::new(1.0),
             edit: Default::default(),
             sf_dismissed: false,
             ws_slide: None,
@@ -1157,6 +1201,8 @@ impl LauncherView {
                 tang_ui::set_font_scale(actions::font_scale());
                 self.reload_config_if_changed();
                 self.refresh_wallpaper();
+                // Welcome back arms before Search-first (its keyboard is allowed).
+                self.arm_welcome(cx);
                 // A new visit: Search-first opens the keyboard + Frequent row again.
                 let mut sh = Shell { keyboard_shown: self.keyboard, search_first_dismissed: self.sf_dismissed, ..Default::default() };
                 if sh.on_resume(self.config.search_on_home) == Some(true) && self.query.is_empty() && !self.drawer_open() {
@@ -1217,6 +1263,11 @@ impl LauncherView {
                 self.pinned_grid = None;
                 // No stuck pan can freeze the page tick; the page lands.
                 self.page_snap();
+                // A welcome in progress ends; a fresh launch's pose stays.
+                if self.welcome.at.take().is_some() {
+                    self.welcome.posed = false;
+                }
+                self.touch_down = false;
                 if self.state_dirty {
                     self.save_state(cx);
                 }
@@ -1558,6 +1609,11 @@ impl LauncherView {
         };
         let app = &self.apps[i];
         let paused = app.paused;
+        // Welcome / folder overrides: the face draws at icon·scale, centred
+        // in the icon's own box (gpui can't scale a subtree).
+        let fx = self.tile_fx(&from);
+        let box_icon = icon;
+        let icon = icon * fx.face_scale;
         let face = match self.icons.get(id) {
             // Real icons arrive already masked to the system shape (LauncherBridge.iconInto).
             Some((_, image)) => img(image.clone()).size(px(icon)).into_any_element(),
@@ -1590,7 +1646,19 @@ impl LauncherView {
             !self.pack_covers.contains(&(r.pkg.clone(), r.cls.clone()))
         };
         let icon_painted = (self.icon_bounds.clone(), id.clone());
-        let img_el = div().relative().child(img_el)
+        // Welcome burst: the ripple's waving disc behind the launched icon.
+        let burst = self.welcome_burst(id).map(|bt| {
+            self.icons_moving.set(true);
+            let r = box_icon / 2.0 + 4.0;
+            let env = tang_ui::menu::ripple_env(bt);
+            tang_ui::menu::wave_burst(ca(t.accent(), (0x99 as f32 * env).round() as u8), bt)
+                .absolute()
+                .left(px(icon / 2.0 - r))
+                .top(px(icon / 2.0 - r))
+                .size(px(2.0 * r))
+        });
+        let pad = (box_icon - icon) / 2.0;
+        let img_el = div().relative().children(burst).child(div().pl(px(pad)).pt(px(pad)).w(px(box_icon + tang_ui::icon::motion::SHADOW)).h(px(box_icon + tang_ui::icon::motion::SHADOW)).child(img_el))
             .child(canvas(|_, _, _| {}, move |b, _, _, _| icon_painted.0.borrow_mut().push((b, icon_painted.1.clone()))).absolute().inset_0())
             .when(dotted, |d| {
             let dot = (icon * 0.25).clamp(8.0, 12.0);
@@ -1832,10 +1900,23 @@ impl LauncherView {
             .justify_center()
             .gap_1()
             .when(dragged, |d| d.opacity(0.25))
-            .child(
-                div().size(px(icon)).rounded(px(icon * 0.3)).bg(c(t.surface())).border_2().border_color(c(t.text()))
-                    .flex().items_center().justify_center().overflow_hidden().child(face),
-            )
+            .child({
+                // Welcome wiggle / folder catch: the face dips into place on SETTLE.
+                let dip = self.folder_settle.get(fid).map_or(0.0, |&at| {
+                    let (dur, ease) = gpui::sampled_easing({ let (a, b, m) = tang_ui::icon::motion::SETTLE_SPRING; gpui::SpringConfig::new(a, b, m) }, 0.001);
+                    let k = self.welcome_k.get();
+                    if k <= 0.0 {
+                        return 0.0;
+                    }
+                    let x = Instant::now().saturating_duration_since(at).as_secs_f32() / k / dur.as_secs_f32();
+                    if Instant::now() < at || x < 1.0 {
+                        self.icons_moving.set(true);
+                    }
+                    if Instant::now() < at || x >= 1.0 { 0.0 } else { tang_ui::icon::motion::PRESS * (1.0 - ease(x)) }
+                });
+                div().relative().top(px(dip)).left(px(dip)).size(px(icon)).rounded(px(icon * 0.3)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+                    .flex().items_center().justify_center().overflow_hidden().child(face)
+            })
             .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
             .on_mouse_up(MouseButton::Left, cx.listener(move |v, _: &MouseUpEvent, _w, cx| {
                 if v.menu_open() || v.drag.is_some() || v.folder_menu.is_some() {
@@ -2224,8 +2305,9 @@ impl LauncherView {
                 }
                 row = row.child(if fdx != 0.0 { div().relative().left(px(fdx)).child(el).into_any_element() } else { el });
             }
-            grid = grid.child(row);
+            grid = grid.child(self.welcome_wrap(1 + r as usize, row));
         }
+        self.welcome_dock_row = 1 + used as usize;
         // Page swipe (motion-polish item 1): the grid slides by page_x; the
         // neighbours ride beside it, drawn only while the page is off rest.
         let off = self.page_offset_px(vw);
@@ -2278,7 +2360,7 @@ impl LauncherView {
                     },
                 });
             }
-            dock_el = dock_el.child(row);
+            dock_el = dock_el.child(self.welcome_wrap(self.welcome_dock_row, row));
         }
         // Long-press on empty home (tiles claim their own presses first).
         let entity = cx.entity().downgrade();
@@ -2316,7 +2398,10 @@ impl LauncherView {
             .flex()
             .flex_col()
             .child(bg_press)
-            .when(wm_rows > 0, |d| d.child(self.wordmark_widget(&t, wm_h, cx)))
+            .when(wm_rows > 0, |d| {
+                let wm = self.wordmark_widget(&t, wm_h, cx);
+                d.child(self.welcome_wrap(0, wm))
+            })
             // Slots for Android widgets: their real Views are laid over these.
             .children(wrects.iter().filter(|(id, _)| self.layout.widgets.iter().any(|w| w.id == *id && w.at.is_none())).map(|(id, r)| {
                 let on = self.widget_menu.is_some() && self.widget_target == Some(*id);
@@ -2339,6 +2424,106 @@ impl LauncherView {
             .child(dock_el)
             // Workspace bar: just under the wordmark, over the grid's top gap.
             .into_any_element()
+    }
+
+    /// Resume: play the welcome when the gate allows, else un-pose before
+    /// the first paint so rows show at rest with no jump.
+    fn arm_welcome(&mut self, cx: &App) {
+        let w = &mut self.welcome;
+        let facts = launcher_core::shell::WelcomeFacts {
+            since_launch: w.launched.as_ref().map(|(_, at)| at.elapsed()),
+            screen_off_since_launch: w.screen_off_since_launch,
+            touch_down: self.touch_down,
+            drawer_open: self.drawer.pos > 0.001 || self.drawer.target > 0.0,
+            query_empty: self.query.is_empty(),
+            popup_open: self.menu.is_some() || self.home_menu.is_some() || self.folder_menu.is_some(),
+            folder_open: self.folder_open.is_some(),
+            edit_mode: self.edit_open(),
+            keyboard_shown: self.keyboard,
+        };
+        let launched = self.welcome.launched.take();
+        if self.motion_k(cx) <= 0.0 || !launcher_core::shell::welcome_ok(&facts) {
+            self.welcome = Welcome::default();
+            return;
+        }
+        let Some((id, _)) = launched else { return };
+        let at = Instant::now() + WELCOME_DELAY;
+        let ws = self.current_ws();
+        let wiggle = if let Some(c) = self.layout.cells(ws).iter().find(|c| c.item == Item::App(id.clone())) {
+            Some(WiggleTarget::Cell(c.row))
+        } else if self.layout.dock.slots.contains(&Item::App(id.clone())) {
+            Some(WiggleTarget::Dock)
+        } else {
+            self.layout.cells(ws).iter().map(|c| &c.item).chain(&self.layout.dock.slots).find_map(|it| match it {
+                Item::Folder(f) if self.layout.folder(f).is_some_and(|x| x.apps.contains(&id)) => Some(WiggleTarget::Folder(f.clone())),
+                _ => None,
+            })
+        };
+        // Special pages rise but get no wiggle.
+        let wiggle = wiggle.filter(|_| matches!(self.page_kind(), launcher_core::pager::PageKind::Grid));
+        let row = match &wiggle {
+            Some(WiggleTarget::Cell(r)) => 1 + (*r + self.geo.shift) as usize,
+            _ => self.welcome_dock_row,
+        };
+        let land = tang_ui::stagger(at, row.min(tang_ui::icon::motion::STAGGER_CAP)) + WIGGLE_AFTER;
+        match &wiggle {
+            Some(WiggleTarget::Cell(_)) | Some(WiggleTarget::Dock) => {
+                self.icon_moments.entry(id.clone()).or_default().settle = Some(land);
+            }
+            Some(WiggleTarget::Folder(f)) => {
+                self.folder_settle.insert(f.clone(), land);
+            }
+            None => {}
+        }
+        log::info!("welcome back: {} → {wiggle:?}", id.0);
+        self.welcome = Welcome { posed: true, at: Some(at), wiggle_app: wiggle.as_ref().map(|_| id), wiggle, ..Default::default() };
+    }
+
+    /// Welcome row `i` (wordmark 0, grid rows 1…, dock last): (dy, alpha, face scale).
+    fn welcome_row(&self, i: usize, k: f32) -> (f32, f32, f32) {
+        if !self.welcome.posed || k <= 0.0 {
+            return (0.0, 1.0, 1.0);
+        }
+        let Some(at) = self.welcome.at else {
+            return (tang_ui::icon::WELCOME_DROP, tang_ui::icon::WELCOME_ALPHA, tang_ui::icon::WELCOME_FACE);
+        };
+        let (dy, a, s, moving) = tang_ui::welcome_curve(Instant::now(), tang_ui::stagger(at, i.min(tang_ui::icon::motion::STAGGER_CAP)), k);
+        if moving {
+            self.icons_moving.set(true);
+        }
+        (dy, a, s)
+    }
+
+    /// A row of home riding the welcome (offset + alpha; faces scale in `tile`).
+    fn welcome_wrap(&self, i: usize, el: impl IntoElement) -> AnyElement {
+        let (dy, a, _) = self.welcome_row(i, self.welcome_k.get());
+        if dy == 0.0 && a >= 1.0 {
+            return el.into_any_element();
+        }
+        div().relative().top(px(dy)).opacity(a).child(el).into_any_element()
+    }
+
+    /// Per-tile override for home and dock tiles (welcome face scale).
+    fn tile_fx(&self, from: &lay::Source) -> tang_ui::TileFx {
+        let i = match from {
+            lay::Source::Home(p) => 1 + (p.row + self.geo.shift) as usize,
+            lay::Source::Dock(_) => self.welcome_dock_row,
+            _ => return tang_ui::TileFx::default(),
+        };
+        let (_, _, s) = self.welcome_row(i, self.welcome_k.get());
+        tang_ui::TileFx { face_scale: s, ..Default::default() }
+    }
+
+    /// The welcome burst behind the launched app's tile: (t seconds, moving).
+    fn welcome_burst(&self, id: &AppId) -> Option<f32> {
+        let at = self.welcome.at?;
+        if self.welcome.wiggle_app.as_ref() != Some(id) || matches!(self.welcome.wiggle, Some(WiggleTarget::Folder(_))) {
+            return None;
+        }
+        let land = self.icon_moments.get(id)?.settle?;
+        let k = self.welcome_k.get();
+        let t = Instant::now().checked_duration_since(land.max(at))?.as_secs_f32() / k.max(1e-3);
+        (t < tang_ui::menu::RIPPLE.as_secs_f32()).then_some(t)
     }
 
     /// A neighbouring grid page drawn beside the shown one during a swipe:
@@ -6027,6 +6212,10 @@ impl LauncherView {
             self.state.usage.record(id, now());
             self.save_state(cx);
             self.icon_moments.entry(id.clone()).or_default().launch = Some(Instant::now());
+            // Welcome back: pose the rows now, hidden under the app.
+            if self.motion_k(cx) > 0.0 {
+                self.welcome = Welcome { launched: Some((id.clone(), Instant::now())), posed: true, ..Default::default() };
+            }
             // The results card sinks once the icon's launch press has landed.
             self.results_motion.launched(Instant::now());
             self.query.clear();
@@ -7523,6 +7712,18 @@ impl Render for LauncherView {
         if self.page_tick(dt, self.motion_k(cx)) {
             window.request_animation_frame();
         }
+        let k_now = self.motion_k(cx);
+        self.welcome_k.set(k_now);
+        // The welcome ends once its last (capped) row has landed.
+        if let Some(at) = self.welcome.at {
+            let last = tang_ui::stagger(at, tang_ui::icon::motion::STAGGER_CAP);
+            if k_now <= 0.0 || now_t > last && !tang_ui::welcome_curve(now_t, last, k_now).3 {
+                self.welcome.at = None;
+                self.welcome.posed = false;
+            } else {
+                window.request_animation_frame();
+            }
+        }
         if !self.drawer_open() {
             self.drawer_icons_requested = false;
         }
@@ -7991,8 +8192,17 @@ impl Render for LauncherView {
             .relative()
             .size_full()
             // Any touch on home stops a settling page dead under the finger.
-            .capture_any_mouse_down(cx.listener(|v, _: &MouseDownEvent, _w, _cx| {
+            .capture_any_mouse_down(cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                 v.page_grab();
+                v.touch_down = true;
+                // Input wins: a running welcome jumps to its end this frame.
+                if v.welcome.at.take().is_some() || v.welcome.posed && v.welcome.launched.is_none() {
+                    v.welcome.posed = false;
+                    cx.notify();
+                }
+            }))
+            .capture_any_mouse_up(cx.listener(|v, _: &MouseUpEvent, _w, _cx| {
+                v.touch_down = false;
             }))
             .flex()
             .flex_col()

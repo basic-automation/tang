@@ -130,6 +130,11 @@ fn progress(at: Option<Instant>, dur: Duration, reduce: bool, moving: &mut bool)
     if reduce {
         return None;
     }
+    // Scheduled for later (welcome wiggle): nothing yet, keep frames coming.
+    if Instant::now() < at {
+        *moving = true;
+        return None;
+    }
     let k = Instant::now().saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
     if k >= 1.0 {
         return None;
@@ -234,9 +239,94 @@ pub fn animated_icon_ex(t: &Theme, id: impl Into<ElementId>, m: IconMotion, size
     (el, moving)
 }
 
+/// Per-tile override a caller layers on a tile: translate, alpha and the
+/// icon face's scale (labels never scale). gpui can't scale a subtree, so
+/// the face is drawn at `size · face_scale`, centred in its box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileFx {
+    pub dx: f32,
+    pub dy: f32,
+    pub alpha: f32,
+    pub face_scale: f32,
+}
+
+impl Default for TileFx {
+    fn default() -> Self {
+        TileFx { dx: 0.0, dy: 0.0, alpha: 1.0, face_scale: 1.0 }
+    }
+}
+
+impl TileFx {
+    pub fn is_identity(&self) -> bool {
+        *self == TileFx::default()
+    }
+}
+
+/// Welcome back (motion-polish item 2): rows start this far down, dp.
+pub const WELCOME_DROP: f32 = 16.0;
+/// ... at this alpha (never lower: the pose is set under the app).
+pub const WELCOME_ALPHA: f32 = 0.85;
+/// ... with icon faces at this scale.
+pub const WELCOME_FACE: f32 = 0.94;
+
+/// A welcome row started at `start`: (dy dp, alpha, face scale, moving).
+/// Offset and face land on SETTLE (a ~4 dp happy overshoot), alpha on FADE.
+/// `k` is the motion scale: elapsed time is divided by it; 0 = at rest.
+pub fn welcome_curve(now: Instant, start: Instant, k: f32) -> (f32, f32, f32, bool) {
+    if k <= 0.0 {
+        return (0.0, 1.0, 1.0, false);
+    }
+    let t = now.saturating_duration_since(start).as_secs_f32() / k;
+    let (sd, settle) = sampled_easing(spring(SETTLE_SPRING), 0.001);
+    let (fd, fade) = sampled_easing(spring(FADE_SPRING), 0.001);
+    let at = |d: Duration, e: &dyn Fn(f32) -> f32| {
+        let x = t / d.as_secs_f32();
+        if x >= 1.0 { 1.0 } else { e(x.max(0.0)) }
+    };
+    let s = at(sd, &settle);
+    let f = at(fd, &fade).clamp(0.0, 1.0);
+    let moving = t < sd.as_secs_f32().max(fd.as_secs_f32());
+    (WELCOME_DROP * (1.0 - s), WELCOME_ALPHA + (1.0 - WELCOME_ALPHA) * f, WELCOME_FACE + (1.0 - WELCOME_FACE) * s, moving)
+}
+
 /// Staggered appear time for the `i`-th icon of a group that appeared at `start`.
 pub fn stagger(start: Instant, i: usize) -> Instant {
     start + Duration::from_millis(STAGGER_MS * i as u64)
+}
+
+#[cfg(test)]
+mod welcome_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn welcome_curve_shape() {
+        let s = Instant::now();
+        assert_eq!(welcome_curve(s, s, 1.0), (16.0, 0.85, 0.94, true));
+        let mut low: f32 = 0.0;
+        let mut end = (1.0, 0.0, 0.0, true);
+        for ms in 0..=1000 {
+            let v = welcome_curve(s + Duration::from_millis(ms), s, 1.0);
+            assert!((0.85..=1.0).contains(&v.1), "alpha {}", v.1);
+            low = low.min(v.0);
+            end = v;
+        }
+        assert!(low >= -4.5, "overshoot {low}");
+        assert!(low < 0.0, "SETTLE should land with a little overshoot");
+        assert_eq!(end, (0.0, 1.0, 1.0, false));
+        assert_eq!(welcome_curve(s + Duration::from_millis(50), s, 0.0), (0.0, 1.0, 1.0, false));
+        for ms in [30u64, 90, 200] {
+            let a = welcome_curve(s + Duration::from_millis(2 * ms), s, 2.0);
+            let b = welcome_curve(s + Duration::from_millis(ms), s, 1.0);
+            assert!((a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-4, "{ms}: {a:?} vs {b:?}");
+        }
+    }
+
+    #[test]
+    fn stagger_caps() {
+        let s = Instant::now();
+        assert_eq!(stagger(s, 9.min(motion::STAGGER_CAP)), stagger(s, 8));
+    }
 }
 
 #[cfg(test)]

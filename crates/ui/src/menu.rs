@@ -626,6 +626,11 @@ pub fn glyph_bump(elapsed: Duration) -> (f32, f32) {
     ((std::f32::consts::PI * p).sin(), p)
 }
 
+/// The ripple's waving disc alone, `t` s in (welcome burst, motion-polish 2).
+pub fn wave_burst(color: Rgba, t: f32) -> gpui::Canvas<()> {
+    wave_disc(color, Some(t))
+}
+
 /// A disc of radius `r` centred in its bounds, its outline waving `t` s into
 /// the ripple (`None` = plain circle).
 fn wave_disc(color: Rgba, t: Option<f32>) -> gpui::Canvas<()> {
