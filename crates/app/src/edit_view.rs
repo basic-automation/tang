@@ -352,7 +352,7 @@ impl LauncherView {
                     .child(card_tracker(cx.entity().downgrade()).absolute().inset_0())
                     .into_any_element(),
             );
-            out = self.fx.layer(&self.fx.edit, out, super::fx_view::Layers::All);
+            out = self.fx.layer(&self.fx.edit, out, super::fx_view::Layers::Push);
         }
         // A8 / A9 / A10: sheets over edit enter and exit through their
         // presences (the snapshot is drawn while one exits).

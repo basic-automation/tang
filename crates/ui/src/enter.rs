@@ -200,3 +200,43 @@ fn no_new_pops() {
         .expect("run scripts/check-pops.sh");
     assert!(out.status.success(), "new pops:\n{}", String::from_utf8_lossy(&out.stdout));
 }
+
+/// The lint itself: multi-line `.when(…, |d| {` mounts and `.then(||`
+/// builders are caught; `lv` / `fx.` only count as whole identifiers.
+#[cfg(test)]
+#[test]
+fn check_pops_catches_multiline_and_unanchored_tokens() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = std::env::temp_dir().join(format!("check-pops-fixture-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("fixture.rs"),
+        r#"fn v() {
+    let x = div()
+        .when(self.layout.workspaces.len() > 1, |d| {
+            let cur = self.current_ws();
+            d.child(chips(cur))
+        });
+    let resolve = 1; // solve / involve must not exempt the next line
+    let pill = (!selecting).then(|| {
+        search_pill()
+    });
+    let ok = div().when(lv_x > 0.0, |d| d.child(a()));
+}
+"#,
+    )
+    .unwrap();
+    let out = std::process::Command::new("bash")
+        .arg("scripts/check-pops.sh")
+        .env("POPS_APP_DIR", &dir)
+        .env("QUIET_ALLOWED", "1")
+        .current_dir(&root)
+        .output()
+        .expect("run scripts/check-pops.sh");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let flagged: Vec<&str> = text.lines().filter(|l| l.starts_with("when") && l.contains("fixture.rs")).collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(flagged.iter().any(|l| l.contains(":3 ")), "multi-line .when not flagged:\n{text}");
+    assert!(flagged.iter().any(|l| l.contains(":8 ")), ".then(|| builder not flagged:\n{text}");
+    assert!(!flagged.iter().any(|l| l.contains(":11 ")), "an lv_ level must exempt:\n{text}");
+}

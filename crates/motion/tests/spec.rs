@@ -538,8 +538,10 @@ fn swap_keeps_two_values() {
     let mut s = Swap::new(&mut a, 1u32);
     s.set(&mut a, 2, false);
     assert_eq!(s.items(&a, 1.0).map(|(v, _)| v).collect::<Vec<_>>(), vec![1, 2]);
+    // A third value while the oldest is still visible retargets the newest
+    // (2 had not appeared yet); dropping the visible 1 would pop it.
     s.set(&mut a, 3, false);
-    assert_eq!(s.items(&a, 1.0).map(|(v, _)| v).collect::<Vec<_>>(), vec![2, 3]);
+    assert_eq!(s.items(&a, 1.0).map(|(v, _)| v).collect::<Vec<_>>(), vec![1, 3]);
     for f in 1..200 {
         a.tick_dt(f, 1.0 / 120.0, &env);
         s.set(&mut a, 3, false);
@@ -648,5 +650,40 @@ fn text_swap_is_sequenced() {
         }
     }
     assert!(saw_b);
+    assert!(!s.moving(&a));
+}
+
+#[test]
+fn swap_third_value_never_drops_a_visible_text() {
+    let env = MotionEnv::default();
+    let mut a = Animator::new();
+    let mut s = Swap::text(&mut a, 4u32);
+    s.set(&mut a, 5, false);
+    let mut f = 0;
+    f += 1;
+    a.tick_dt(f, 1.0 / 120.0, &env);
+    s.set(&mut a, 5, false);
+    let (v, l) = s.sequenced(&a, 1.0);
+    assert_eq!(*v, 4);
+    let before = l.alpha;
+    assert!(before > 0.5);
+    // 6 arrives while 4 is still visible: 4 keeps fading from where it was.
+    s.set(&mut a, 6, false);
+    f += 1;
+    a.tick_dt(f, 1.0 / 120.0, &env);
+    s.set(&mut a, 6, false);
+    let (v, l) = s.sequenced(&a, 1.0);
+    assert_eq!(*v, 4, "the visible value is not dropped");
+    assert!(l.alpha <= before && before - l.alpha < 0.3, "{before} -> {}", l.alpha);
+    // Then 6 (not 5) enters, and settles.
+    let mut saw = Vec::new();
+    for _ in 0..120 {
+        f += 1;
+        a.tick_dt(f, 1.0 / 120.0, &env);
+        s.set(&mut a, 6, false);
+        saw.push(*s.sequenced(&a, 1.0).0);
+    }
+    assert!(!saw.contains(&5));
+    assert_eq!(*saw.last().unwrap(), 6);
     assert!(!s.moving(&a));
 }

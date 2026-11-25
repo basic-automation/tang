@@ -266,7 +266,9 @@ final class WidgetHost {
             gestureOnWidget = false;
             if (visible) {
                 for (Frame f : views.values()) {
-                    if (f.getVisibility() == View.VISIBLE && e.getX() >= f.getX() && e.getX() < f.getX() + f.getWidth()
+                    // A frame mid-fade (home's search swap, a page swipe) takes no
+                    // touches: GPUI's results / pages are already on top of it.
+                    if (f.getVisibility() == View.VISIBLE && f.getAlpha() >= 0.99f && f.getTranslationX() == 0f && e.getX() >= f.getX() && e.getX() < f.getX() + f.getWidth()
                             && e.getY() >= f.getY() && e.getY() < f.getY() + f.getHeight()) {
                         gestureOnWidget = true;
                         break;

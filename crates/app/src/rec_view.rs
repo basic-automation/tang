@@ -951,7 +951,10 @@ impl LauncherView {
         // Search field (inverted pill, hard shadow).
         let empty = self.rec.query.is_empty();
         let editing = self.rec.focus == Focus::Search;
-        let search = (!selecting).then(|| {
+        // D8 (P4): the search pill closes (slot GROW + α) on entering select
+        // mode and grows back on leaving it; the chips and list follow smoothly.
+        let search_lv = self.tog(225, 0, !selecting).clamp(0.0, 1.0);
+        let search = (search_lv > 0.0).then(|| {
             tang_ui::search_pill(t, empty)
                 .id("rec-search")
                 .mx(px(16.0))
@@ -1145,8 +1148,10 @@ impl LauncherView {
                 list = list.child(if fx.is_rest() {
                     div().relative().child(row).child(probe)
                 } else {
-                    div().relative().max_h(px(400.0 * fx.grow)).overflow_hidden()
-                        .child(div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(row)).child(probe)
+                    div().relative()
+                        // Clip only while the slot grows / closes (never during a pure move), from its measured height.
+                        .when(fx.grow < 1.0, |d| d.max_h(px({ let h = self.rec.flip.height(&key); if h > 0.0 { h } else { 400.0 } } * fx.grow)).overflow_hidden())
+                        .child(div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(row).child(probe))
                 });
                 list = closing(list, Some(key), &self.rec.flip);
             }
@@ -1220,7 +1225,7 @@ impl LauncherView {
             .flex()
             .flex_col()
             .child(header)
-            .children(search)
+            .children(search.map(|el| if search_lv >= 1.0 { el.into_any_element() } else { div().flex_none().h(px(56.0 * search_lv)).overflow_hidden().opacity(search_lv).child(el).into_any_element() }))
             .child(chips)
             .child(list)
             .children(bar)
@@ -1293,6 +1298,7 @@ impl LauncherView {
                 canvas(|_, _, _| {}, move |b, _, _, _| cell.set(Some((b.origin.y.into(), b.bottom().into())))).absolute().inset_0(),
             );
         }
+        // motion: static (an invisible probe canvas)
         let reveal = (st == RecRowState::Selected).then(|| {
             let cell = self.rec.reveal.clone();
             canvas(

@@ -167,6 +167,15 @@ impl<T: Clone + PartialEq> Swap<T> {
     /// Call each render with the current value.
     pub fn set(&mut self, a: &mut Animator, value: T, rm: bool) {
         if value != self.cur.0 {
+            // A third value while the outgoing one is still visible retargets
+            // the newest in place: the visible one keeps fading (never freed
+            // mid-α), the not-yet-shown / just-entering value is replaced.
+            if let Some((_, op)) = self.old.as_ref() {
+                if a.get(op.p) > 0.05 && (self.seq && !self.cur.1.is_shown() || a.get(self.cur.1.p) < a.get(op.p)) {
+                    self.cur.0 = value;
+                    return;
+                }
+            }
             if let Some((_, p)) = self.old.take() {
                 a.free(p.p);
             }

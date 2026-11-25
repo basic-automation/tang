@@ -129,6 +129,7 @@ impl LauncherView {
         } else {
             None
         };
+        let from_chrome = if self.special_page_shown() { 0.0 } else { 1.0 };
         // Far-jump side: later pages come in from the far side of travel.
         let far_dir = {
             let (pages, cur) = self.pager_state();
@@ -147,7 +148,7 @@ impl LauncherView {
                 // side of travel with α (both ends drawn is a follow-up).
                 self.page_x = Spring::with(PAGE_SPRING, 0.0, 0.0, 0.0);
                 if far_dir != 0.0 {
-                    self.fx.far_jump(far_dir);
+                    self.fx.far_jump(far_dir, from_chrome);
                 }
             }
         }
@@ -375,6 +376,7 @@ impl LauncherView {
             .relative()
             .w_full()
             .child(div().id("ws-widget").w_full().overflow_x_scroll().child(div().min_w_full().flex().justify_center().child(b)))
+            // motion: static (edge fades follow the chip row layout)
             .when(est > width, |d| d.child(fade(90.0).left_0()).child(fade(270.0).right_0()))
             .into_any_element()
     }

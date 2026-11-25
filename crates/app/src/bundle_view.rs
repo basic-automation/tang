@@ -200,6 +200,7 @@ impl LauncherView {
         // Reduce motion / scale 0 shortens to 120 ms (RM_IN_MS), never cuts.
         let s = if self.anim_scale > 0.0 { self.anim_scale } else { tang_motion::tokens::RM_IN_MS as f32 / 250.0 };
         let k = (at.elapsed().as_secs_f32() / (0.25 * s)).min(1.0);
+        // motion: static (a value, not a mount)
         (k < 1.0).then(|| (dir, 1.0 - (1.0 - k).powi(3)))
     }
 

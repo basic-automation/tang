@@ -34,6 +34,10 @@ pub(crate) enum Layers {
     One,
     /// Every element takes the pattern.
     All,
+    /// A full-screen push whose own rows are under every tap (settings,
+    /// recordings, edit): blocked for its short exit so a tap meant for home
+    /// can't hit a fading row's handler.
+    Push,
 }
 
 /// Per-view motion state: the animator and every overlay presence.
@@ -88,6 +92,8 @@ pub(crate) struct Motion {
     // C3 far page jump (§5.3): the target page comes in from ±96 dp with α (PAGE).
     pub jump: tang_motion::SpringRef<f32>,
     pub jump_dir: f32,
+    /// Pill chrome α on the page the far jump left (blended to the target's).
+    pub jump_chrome_from: f32,
     // C12 results card with recording rows (P8 rise)
     pub rec_card: Flag,
     // A16 / A17 feed: reader push / list pop, sub-screen sheets (P2)
@@ -113,6 +119,7 @@ impl Motion {
         Motion {
             jump,
             jump_dir: 1.0,
+            jump_chrome_from: 1.0,
             rec_card: Fx::new(Pattern::Toast),
             feed_screen: OnChange::new(Pattern::Push { dir: 1 }),
             feed_sheet: Fx::new(Pattern::Sheet),
@@ -164,12 +171,22 @@ impl Motion {
     }
 
     /// C3: start a far page jump toward `dir` (±1).
-    pub fn far_jump(&mut self, dir: f32) {
+    pub fn far_jump(&mut self, dir: f32, chrome_from: f32) {
         self.jump_dir = dir.signum();
+        self.jump_chrome_from = chrome_from;
         self.a.jump(self.jump, 0.0);
         let cfg = if self.rm() { tang_motion::presence::rm_spring(tang_motion::tokens::RM_IN_MS) } else { tang_motion::tokens::PAGE };
         self.a.to(self.jump, 1.0, cfg);
     }
+    /// Chrome α during a far jump: source → target by the jump's progress.
+    pub fn jump_chrome(&self, target: f32) -> f32 {
+        if !self.a.is_moving(self.jump) {
+            return target;
+        }
+        let v = self.a.get(self.jump).clamp(0.0, 1.0);
+        self.jump_chrome_from + (target - self.jump_chrome_from) * v
+    }
+
     /// (α, dx) of the page during a far jump (identity at rest).
     pub fn jump_look(&self) -> (f32, f32) {
         let v = self.a.get(self.jump);
@@ -191,10 +208,16 @@ impl Motion {
         let full = fx.look(&self.a, ds);
         let one = fx.look(&self.a, ds * SHEET_IN_ONE);
         let scrim = Look { alpha: full.alpha.clamp(0.0, 1.0), ..Look::default() };
+        let exiting = fx.exiting();
         let mut out: Vec<AnyElement> = els
             .into_iter()
             .enumerate()
             .map(|(i, el)| {
+                // Exiting scrim: drawn as a plain, non-occluding dim so a tap
+                // during the exit reaches what is below (taps stay immediate).
+                if exiting && layers == Layers::ScrimFirst && i == 0 {
+                    return div().absolute().inset_0().bg(gpui::rgba(0x0000_0059)).opacity(scrim.alpha).into_any_element();
+                }
                 let l = match layers {
                     Layers::ScrimFirst if i == 0 => scrim,
                     Layers::One => one,
@@ -203,7 +226,11 @@ impl Motion {
                 wrap(div().absolute().top_0().left_0().size_full(), &l).child(el).into_any_element()
             })
             .collect();
-        if fx.exiting() && !out.is_empty() {
+        // Only single-element modal sheets (their scrim is inside the element
+        // and can't be separated) block input during their short exit.
+        // Scrim-first overlays drop their occluding scrim above; full-screen
+        // pushes (settings, recordings, edit) keep it: their rows cover the screen.
+        if exiting && matches!(layers, Layers::One | Layers::Push) && !out.is_empty() {
             out.push(div().id("fx-exit-cover").absolute().inset_0().occlude().into_any_element());
         }
         out

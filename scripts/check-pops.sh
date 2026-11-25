@@ -58,18 +58,26 @@ END {
     if (l !~ /\.(when|when_some|then)\(/) continue
     if (l ~ /^[[:space:]]*\/\//) continue
     if (l ~ /a11y\.mark/) continue
+    # Mounts a child? On this line, or in the next 3 lines when the closure
+    # body starts on the next line (the rustfmt multi-line .when shape).
+    mounts = (l ~ /child|children/ || l ~ /\.then\(\|\|/)
+    if (!mounts && (l ~ /\{[[:space:]]*$/ || l ~ /\|[a-z_, ]+\|[[:space:]]*(d|r)?[[:space:]]*$/)) {
+      for (j = i + 1; j <= i + 6 && j <= NR; j++) if (line[j] ~ /\.child\(|\.children\(|d\.child|r\.child/) mounts = 1
+    }
+    if (!mounts) continue
+    # Animated: a presence / level / look / roll in this line or the 3 above
+    # (anchored tokens: `lv` and `fx.` only as whole identifiers).
     ok = 0
     for (j = i - 3; j <= i; j++) {
       if (j < 1) continue
-      if (line[j] ~ /motion: static|Fx|Presence|Swap|\.look\(|fx\.|child_look|enter::|tog\(|lv_?[a-z0-9_]*|roll(ed)?\(|flip/) ok = 1
+      t = line[j]
+      if (t ~ /motion: static/ || t ~ /(^|[^a-z_])fx\./ || t ~ /Fx::|Presence::|Swap::|enter::(fade|wrap)|\.look\(|child_look|tog\(|appear(_from)?\(/ || t ~ /(^|[^a-z0-9_])([a-z0-9]+_)?lv(_[a-z0-9]+)?([^a-z0-9_]|$)/ || t ~ /(^|[^a-z_])roll(ed)?\(/) ok = 1
     }
-    # Style-only toggles (no child mounted on the line) are not mounts.
-    if (l !~ /child|children/) ok = 1
     if (!ok) printf "%s:%d\t%s\n", FILENAME, i, l
   }
 }'
 while IFS=$'\t' read -r loc text; do report when "$loc" "$text"; done < <(
-    for f in crates/app/src/*.rs; do awk "$awk_when" "$f"; done)
+    for f in ${POPS_APP_DIR:-crates/app/src}/*.rs; do awk "$awk_when" "$f"; done)
 
 # Fields synced into an Fx in fx_view.rs exit through it by construction.
 FXFIELDS=$(grep -oE 'sync(_flag)?\(a, self\.[a-z_.]+' crates/app/src/fx_view.rs | sed -E 's/.*self\.//; s/\.as_ref$//' | sort -u | tr '\n' ' ')

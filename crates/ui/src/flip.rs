@@ -77,6 +77,11 @@ pub struct Flip<K: Hash + Eq + Clone> {
     /// Slot positions of last frame's drawn order (Slots layout).
     slots: RefCell<Vec<[f32; 4]>>,
     started: RefCell<bool>,
+    /// Known uniform grid geometry (cols, cell w, cell h): positions come from
+    /// the index, so nothing needs recording (no per-frame probes).
+    geom: std::cell::Cell<Option<(usize, f32, f32)>>,
+    /// Signature of the last keys seen by [`quiet`](Self::quiet).
+    sig: std::cell::Cell<Option<u64>>,
 }
 
 impl<K: Hash + Eq + Clone> Default for Flip<K> {
@@ -89,12 +94,32 @@ impl<K: Hash + Eq + Clone> Default for Flip<K> {
 impl<K: Hash + Eq + Clone> Flip<K> {
     /// `grid`: cells scale (P4 grid) instead of rising / shifting.
     pub fn new(layout: Layout, grid: bool) -> Self {
-        Flip { layout, grid, stagger: Stagger::ENTER, rows: RefCell::default(), order: RefCell::default(), slots: RefCell::default(), started: RefCell::new(false) }
+        Flip { layout, grid, stagger: Stagger::ENTER, rows: RefCell::default(), order: RefCell::default(), slots: RefCell::default(), started: RefCell::new(false), geom: Default::default(), sig: Default::default() }
     }
     /// Batch inserts stagger this way (C8: at most 2 deep while typing).
     pub fn with_stagger(mut self, s: Stagger) -> Self {
         self.stagger = s;
         self
+    }
+
+    /// Uniform grid geometry: slot `i` sits at (i % cols · w, i / cols · h).
+    /// With it set, [`frame`](Self::frame) needs no recorded bounds.
+    pub fn set_grid(&self, cols: usize, w: f32, h: f32) {
+        self.geom.set(Some((cols.max(1), w, h)));
+    }
+
+    /// Any row still entering, leaving or moving.
+    pub fn busy(&self) -> bool {
+        self.rows.borrow().values().any(|r| r.off_at.is_some() || r.enter_at.is_some() || r.leave_at.is_some())
+    }
+
+    /// Fast path for callers: true when `sig` (a hash of the keys, computed
+    /// without allocating) is unchanged and nothing moves, so every row is at
+    /// rest and [`frame`](Self::frame) can be skipped this render.
+    pub fn quiet(&self, sig: u64) -> bool {
+        let same = self.sig.get() == Some(sig);
+        self.sig.set(Some(sig));
+        same && *self.started.borrow() && !self.busy()
     }
 
     /// Forget everything: the next frame is a first sight (at rest).
@@ -126,6 +151,18 @@ impl<K: Hash + Eq + Clone> Flip<K> {
         let first = !*self.started.borrow();
         *self.started.borrow_mut() = true;
         let k = k.max(tang_motion::env::MIN_TIME_SCALE);
+        // Known grid: last frame's bounds and slots come from the index.
+        if let Some((cols, w, h)) = self.geom.get() {
+            let pos = |i: usize| [(i % cols) as f32 * w, (i / cols) as f32 * h, w, h];
+            for (i, key) in order.iter().enumerate() {
+                if let Some(r) = rows.get_mut(key) {
+                    r.b = Some(pos(i));
+                }
+            }
+            let mut slots = self.slots.borrow_mut();
+            slots.clear();
+            slots.extend((0..keys.len() + order.len()).map(pos));
+        }
         // Leaving: in the old order, not in the new.
         let live: std::collections::HashSet<&K> = keys.iter().collect();
         let mut gone_n = 0usize;
@@ -198,7 +235,7 @@ impl<K: Hash + Eq + Clone> Flip<K> {
             }
         }
         // Slots for the next frame's prediction: this frame's bounds in drawn order.
-        {
+        if self.geom.get().is_none() {
             let mut slots = self.slots.borrow_mut();
             slots.clear();
             for key in &drawn {
@@ -369,6 +406,27 @@ mod tests {
         assert!((one.dy + 50.0).abs() < 1.0, "{one:?}");
         let (rows, moving) = f.frame(&[3, 1, 2], t0 + ms(3000), 1.0, false);
         assert!(!moving && rows.iter().all(|(_, fx)| fx.is_rest()));
+    }
+
+    #[test]
+    fn known_grid_flips_without_records_and_goes_quiet() {
+        let f: Flip<u32> = Flip::new(Layout::Slots, true);
+        f.set_grid(2, 50.0, 60.0);
+        let t0 = Instant::now();
+        assert!(!f.quiet(1));
+        f.frame(&[1, 2, 3], t0, 1.0, false);
+        assert!(f.quiet(1), "same keys, nothing moving: skip");
+        // 3 moves from slot 2 (0, 60) to slot 0 (0, 0): drawn 60 below, springing up.
+        assert!(!f.quiet(2));
+        let (rows, moving) = f.frame(&[3, 1, 2], t0 + Duration::from_millis(16), 1.0, false);
+        assert!(moving);
+        let three = rows.iter().find(|(k, _)| *k == 3).unwrap().1;
+        assert!((three.dy - 60.0).abs() < 1.0 && three.dx.abs() < 1.0, "{three:?}");
+        let one = rows.iter().find(|(k, _)| *k == 1).unwrap().1;
+        assert!((one.dx + 50.0).abs() < 1.0, "{one:?}");
+        assert!(!f.quiet(2), "still moving");
+        f.frame(&[3, 1, 2], t0 + Duration::from_millis(3000), 1.0, false);
+        assert!(f.quiet(2));
     }
 
     #[test]
@@ -566,10 +624,12 @@ mod cell_tests {
 /// `level.clamp(0, 1)`. Closed form, `&self`.
 pub struct Toggles<K: Hash + Eq + Clone> {
     m: RefCell<HashMap<K, Tog>>,
+    calls: std::cell::Cell<u32>,
 }
 
 #[derive(Clone, Copy)]
 struct Tog {
+    used: Instant,
     on: bool,
     from: f32,
     at: Instant,
@@ -577,7 +637,7 @@ struct Tog {
 
 impl<K: Hash + Eq + Clone> Default for Toggles<K> {
     fn default() -> Self {
-        Toggles { m: RefCell::default() }
+        Toggles { m: RefCell::default(), calls: std::cell::Cell::new(0) }
     }
 }
 
@@ -605,7 +665,7 @@ impl<K: Hash + Eq + Clone> Toggles<K> {
 
     /// [`appear`](Self::appear) starting at `start` (a stagger slot; may be later than `now`).
     pub fn appear_from(&self, key: &K, start: Instant, now: Instant, k: f32, rm: bool) -> (f32, bool) {
-        self.m.borrow_mut().entry(key.clone()).or_insert(Tog { on: true, from: 0.0, at: start });
+        self.m.borrow_mut().entry(key.clone()).or_insert(Tog { used: now, on: true, from: 0.0, at: start });
         let (v, moving) = self.level(key, true, now, k, rm);
         (v, moving || now < start)
     }
@@ -614,16 +674,18 @@ impl<K: Hash + Eq + Clone> Toggles<K> {
     pub fn level(&self, key: &K, on: bool, now: Instant, k: f32, rm: bool) -> (f32, bool) {
         let k = k.max(tang_motion::env::MIN_TIME_SCALE);
         let mut m = self.m.borrow_mut();
+        sweep(&mut m, &self.calls, now, |t: &Tog| t.used);
         match m.get_mut(key) {
             None => {
                 let v = if on { 1.0 } else { 0.0 };
-                m.insert(key.clone(), Tog { on, from: v, at: now - std::time::Duration::from_secs(5) });
+                m.insert(key.clone(), Tog { used: now, on, from: v, at: now - std::time::Duration::from_secs(5) });
                 (v, false)
             }
             Some(t) => {
+                t.used = now;
                 if t.on != on {
                     let (cur, _) = Self::value(t, now, k, rm);
-                    *t = Tog { on, from: cur, at: now };
+                    *t = Tog { used: now, on, from: cur, at: now };
                 }
                 Self::value(t, now, k, rm)
             }
@@ -665,9 +727,12 @@ mod toggle_tests {
 /// Numbers going down roll the other way. First sight is at rest.
 pub struct Texts<K: Hash + Eq + Clone> {
     m: RefCell<HashMap<K, Roll>>,
+    calls: std::cell::Cell<u32>,
 }
 
 struct Roll {
+    /// Last call (entries unused for [`IDLE_EVICT`] are dropped).
+    used: Instant,
     cur: String,
     old: Option<String>,
     at: Instant,
@@ -685,7 +750,20 @@ pub struct Rolled {
 
 impl<K: Hash + Eq + Clone> Default for Texts<K> {
     fn default() -> Self {
-        Texts { m: RefCell::default() }
+        Texts { m: RefCell::default(), calls: std::cell::Cell::new(0) }
+    }
+}
+
+/// Entries unused this long are forgotten (their next use is a first sight).
+pub const IDLE_EVICT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Every 256 calls, drop entries not used for [`IDLE_EVICT`] (keyed maps of
+/// per-item state otherwise grow for as long as items churn).
+fn sweep<K: Hash + Eq, V>(m: &mut HashMap<K, V>, calls: &std::cell::Cell<u32>, now: Instant, used: impl Fn(&V) -> Instant) {
+    let n = calls.get().wrapping_add(1);
+    calls.set(n);
+    if n % 256 == 0 {
+        m.retain(|_, v| now.saturating_duration_since(used(v)) < IDLE_EVICT);
     }
 }
 
@@ -695,10 +773,18 @@ fn number_of(s: &str) -> Option<f64> {
 }
 
 impl<K: Hash + Eq + Clone> Texts<K> {
-    pub fn roll(&self, key: &K, text: &str, now: Instant, k: f32, rm: bool) -> Rolled {
+    /// `text` is taken by value: at rest it is handed straight back (no clone
+    /// per frame); the map keeps one copy, made only when the value changes.
+    pub fn roll(&self, key: &K, text: String, now: Instant, k: f32, rm: bool) -> Rolled {
         let k = k.max(tang_motion::env::MIN_TIME_SCALE);
         let mut m = self.m.borrow_mut();
-        let r = m.entry(key.clone()).or_insert_with(|| Roll { cur: text.to_string(), old: None, at: now - std::time::Duration::from_secs(5), down: false });
+        sweep(&mut m, &self.calls, now, |r: &Roll| r.used);
+        let r = m.entry(key.clone()).or_insert_with(|| Roll { used: now, cur: text.clone(), old: None, at: now - std::time::Duration::from_secs(5), down: false });
+        r.used = now;
+        if r.old.is_none() && r.cur == text {
+            return Rolled { text, alpha: 1.0, dy: 0.0, moving: false };
+        }
+        let text = text.as_str();
         if r.cur != text {
             // A third value retargets the newest; the oldest is dropped.
             let shown_old = r.old.is_some() && Flip::<u8>::elapsed(r.at, now) / k < Self::out_secs(rm);
@@ -753,17 +839,24 @@ mod text_tests {
         let t: Texts<u8> = Texts::default();
         let t0 = Instant::now();
         let ms = |n| t0 + Duration::from_millis(n);
-        let r = t.roll(&1, "5", t0, 1.0, false);
+        let r = t.roll(&1, "5".into(), t0, 1.0, false);
         assert_eq!((r.text.as_str(), r.alpha, r.moving), ("5", 1.0, false));
-        let r = t.roll(&1, "6", ms(10), 1.0, false);
+        let r = t.roll(&1, "6".into(), ms(10), 1.0, false);
         assert!(r.text == "5" && r.alpha > 0.9 && r.moving);
-        let r = t.roll(&1, "6", ms(150), 1.0, false);
+        let r = t.roll(&1, "6".into(), ms(150), 1.0, false);
         assert!(r.text == "6" && r.alpha < 0.6 && r.dy > 0.0, "{r:?}");
-        let r = t.roll(&1, "6", ms(2000), 1.0, false);
+        let r = t.roll(&1, "6".into(), ms(2000), 1.0, false);
         assert_eq!((r.text.as_str(), r.alpha, r.dy, r.moving), ("6", 1.0, 0.0, false));
         // Down rolls the other way.
-        t.roll(&1, "3", ms(2010), 1.0, false);
-        let r = t.roll(&1, "3", ms(2200), 1.0, false);
+        t.roll(&1, "3".into(), ms(2010), 1.0, false);
+        let r = t.roll(&1, "3".into(), ms(2200), 1.0, false);
         assert!(r.text == "3" && r.dy < 0.0, "{r:?}");
+        // Unused entries are evicted after IDLE_EVICT (checked every 256 calls).
+        let later = ms(2200) + IDLE_EVICT + Duration::from_secs(1);
+        for i in 0..300u32 {
+            t.roll(&((i % 2) as u8 + 10), "x".into(), later, 1.0, false);
+        }
+        assert!(!t.m.borrow().contains_key(&1));
+        assert!(t.m.borrow().len() <= 2);
     }
 }

@@ -936,7 +936,7 @@ impl LauncherView {
                 Some(el) => {
                     let probe = super::flip_probe((self.feed.card_rec.clone(), k), fx);
                     col = col.child(if fx.is_rest() { div().relative().child(el).child(probe) } else {
-                        div().relative().max_h(px(320.0 * fx.grow)).overflow_hidden().child(div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(el)).child(probe)
+                        div().relative().when(fx.grow < 1.0, |d| d.max_h(px({ let h = self.feed.cards_flip.height(&k); if h > 0.0 { h } else { 320.0 } } * fx.grow)).overflow_hidden()).child(div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(el).child(probe))
                     });
                 }
                 None => col = col.child(div().flex_none().h(px(self.feed.cards_flip.height(&k) * fx.grow))),
@@ -981,7 +981,7 @@ impl LauncherView {
             let el = if i == 0 { self.feed_hero(t, i, &subs, cx) } else { self.feed_compact(t, i, &subs, cx) };
             let el = if list_a < 1.0 { div().opacity(list_a).child(el).into_any_element() } else { el };
             col = col.child(if fx.is_rest() { el } else {
-                div().flex_none().max_h(px(h * fx.grow)).overflow_hidden()
+                div().flex_none().when(fx.grow < 1.0, |d| d.max_h(px(h * fx.grow)).overflow_hidden())
                     .child(div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(el)).into_any_element()
             });
         }
@@ -1067,7 +1067,7 @@ impl LauncherView {
             })
             // D4 (P5): the age label rolls when it ticks over.
             .child(div().font_family("DM Mono").text_size(tang_ui::rem(10.0)).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().text_ellipsis()
-                .child(self.rolled(171, feed_key(&r.entry.item.key), &format!("{name} · {}", age_label(now_s(), r.entry.when())))))
+                .child(self.rolled(171, feed_key(&r.entry.item.key), format!("{name} · {}", age_label(now_s(), r.entry.when())))))
     }
 
     fn feed_more_btn(&self, t: &Theme, i: usize, cx: &mut Context<Self>) -> AnyElement {
