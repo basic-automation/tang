@@ -4307,12 +4307,12 @@ impl LauncherView {
                 v.save_layout(cx);
                 cx.notify();
             })))
-            .child(row("set-labels", "Icon labels".into(), toggle(prefs.labels)).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-labels", "Name tags on the home gang".into(), toggle(prefs.labels)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.labels = !v.layout.home.labels;
                 v.save_layout(cx);
                 cx.notify();
             })))
-            .child(row("set-drawer-labels", "Labels in drawer & folders".into(), toggle(prefs.drawer_labels)).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-drawer-labels", "Name tags in the drawer & folder gang".into(), toggle(prefs.drawer_labels)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.drawer_labels = !v.layout.home.drawer_labels;
                 v.save_layout(cx);
                 cx.notify();
