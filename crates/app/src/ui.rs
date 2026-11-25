@@ -1722,7 +1722,7 @@ impl LauncherView {
             let mut row = div().flex().flex_none().h(px(cell_h));
             for (j, a) in chunk.iter().enumerate() {
                 let k = r * cols + j;
-                row = row.child(self.tile(("folder-app", k), &Item::App(a.clone()), lay::Source::External, icon, cell_w, true, cx));
+                row = row.child(self.tile(("folder-app", k), &Item::App(a.clone()), lay::Source::External, icon, cell_w, self.layout.home.drawer_labels, cx));
             }
             grid = grid.child(row);
         }
@@ -4307,8 +4307,13 @@ impl LauncherView {
                 v.save_layout(cx);
                 cx.notify();
             })))
-            .child(row("set-labels", "Icon labels".into(), toggle(prefs.labels)).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-labels", "Name tags on the home gang".into(), toggle(prefs.labels)).on_click(cx.listener(|v, _, _w, cx| {
                 v.layout.home.labels = !v.layout.home.labels;
+                v.save_layout(cx);
+                cx.notify();
+            })))
+            .child(row("set-drawer-labels", "Name tags in the drawer & folder gang".into(), toggle(prefs.drawer_labels)).on_click(cx.listener(|v, _, _w, cx| {
+                v.layout.home.drawer_labels = !v.layout.home.drawer_labels;
                 v.save_layout(cx);
                 cx.notify();
             })))
@@ -5008,7 +5013,7 @@ impl LauncherView {
         let cols = lay::clamp_columns(self.layout.columns, gw + 24.0);
         let cell_w = (gw - 12.0) / cols as f32;
         let icon = lay::grid_icon(cell_w);
-        let labels = cell_w >= 40.0;
+        let labels = self.layout.home.drawer_labels && cell_w >= 40.0;
         let entries = self.drawer_entries();
         let sections = drw::sections(&self.apps, &entries);
         if !self.drawer_icons_requested && self.icon_px > 0 {
