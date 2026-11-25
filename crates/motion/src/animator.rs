@@ -15,7 +15,7 @@ use crate::stats::trace;
 use crate::tween::{Easing, Tween};
 
 type Lanes = [f32; 4];
-const CACHE: usize = 8;
+const CACHE: usize = 16; // > tokens::ALL (11): a full token mix never thrashes
 
 /// Handle to a spring slot. Copy; read with [`Animator::get`].
 pub struct SpringRef<T> {
