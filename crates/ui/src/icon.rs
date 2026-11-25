@@ -58,6 +58,35 @@ pub mod motion {
     pub const SLIDE_SPRING: (f32, f32, f32) = (500.0, 28.0, 1.0);
     /// Staggers are capped at this many steps.
     pub const STAGGER_CAP: usize = 8;
+
+    /// Page edge stretch asymptote, dp (32 + 16).
+    pub const EDGE_STRETCH: f32 = 48.0;
+    /// Page follow-through: the leading column lags at most this far, dp.
+    pub const FOLLOW_LAG: f32 = 6.0;
+
+    /// Rubber-band `x` dp of overshoot (either sign) toward the asymptote `d`.
+    /// Monotonic, 0 at 0, never reaches `d`; dragging back retraces it.
+    pub fn rubber(x: f32, d: f32) -> f32 {
+        let a = x.abs();
+        x.signum() * d * (1.0 - 1.0 / (a * 0.55 / d + 1.0))
+    }
+
+    /// Column index counted from the edge leading the motion (0 = leading).
+    /// `travel` is the content's direction on screen (< 0 = moving left),
+    /// already multiplied by the page direction (RTL flips it).
+    pub fn lead_index(col: usize, cols: usize, travel: f32) -> usize {
+        if travel < 0.0 { col } else { cols.saturating_sub(1).saturating_sub(col) }
+    }
+
+    /// Follow-through lag (dp, ≥ 0, applied against travel) of leading-index
+    /// column `j` of `cols` after a release at `v_px_s` on a `vw` wide pager.
+    pub fn follow_lag(v_px_s: f32, vw: f32, j: usize, cols: usize) -> f32 {
+        if cols < 2 || vw <= 0.0 {
+            return 0.0;
+        }
+        let lag = FOLLOW_LAG * (v_px_s.abs() / (4.0 * vw)).clamp(0.0, 1.0);
+        lag * (cols - 1).saturating_sub(j) as f32 / (cols - 1) as f32
+    }
 }
 use motion::*;
 
@@ -208,4 +237,35 @@ pub fn animated_icon_ex(t: &Theme, id: impl Into<ElementId>, m: IconMotion, size
 /// Staggered appear time for the `i`-th icon of a group that appeared at `start`.
 pub fn stagger(start: Instant, i: usize) -> Instant {
     start + Duration::from_millis(STAGGER_MS * i as u64)
+}
+
+#[cfg(test)]
+mod page_motion_tests {
+    use super::motion::*;
+
+    #[test]
+    fn rubber_band() {
+        assert_eq!(rubber(0.0, 48.0), 0.0);
+        let mut last = 0.0;
+        for x in (1..=10_000).step_by(7) {
+            let r = rubber(x as f32, 48.0);
+            assert!(r < 48.0 && r > last, "{x}: {r}");
+            last = r;
+        }
+        assert_eq!(rubber(-30.0, 48.0), -rubber(30.0, 48.0));
+    }
+
+    #[test]
+    fn follow_through_lag() {
+        let vw = 400.0;
+        for j in 0..5 {
+            assert!(follow_lag(9e9, vw, j, 5) <= 6.0);
+        }
+        assert_eq!(follow_lag(4.0 * vw, vw, 0, 5), 6.0);
+        assert_eq!(follow_lag(-4.0 * vw, vw, 4, 5), 0.0);
+        // Leading column flips with travel (page_dir = -1 mirrors it).
+        assert_eq!(lead_index(0, 5, -1.0), 0);
+        assert_eq!(lead_index(0, 5, 1.0), 4);
+        assert_eq!(lead_index(4, 5, -1.0 * -1.0), 0);
+    }
 }

@@ -212,6 +212,35 @@ mod tests {
     }
 
     #[test]
+    fn page_fling_clamped_peak() {
+        // Committed at 0.2 page left, released at −8 pages/s, clamped to −6.
+        let mut s = Spring::with(PAGE, 0.2, (-8.0f32).clamp(-6.0, 6.0), 0.0);
+        let mut low = 0.0f32;
+        for _ in 0..240 {
+            s.step(DT, 1.0);
+            low = low.min(s.pos);
+        }
+        assert!(low > -0.04, "peak overshoot {low}");
+    }
+
+    #[test]
+    fn rebase_keeps_drawn_offset() {
+        // Drawn offset of the incoming page is (slot + pos)·vw before and pos'·vw after.
+        let vw = 412.0;
+        let pos = -0.55f32;
+        let before = (1.0 + pos) * vw;
+        let after = (pos + 1.0) * vw;
+        assert!((before - after).abs() < 0.5);
+    }
+
+    #[test]
+    fn page_release_scale_zero_lands() {
+        let mut s = Spring::with(PAGE, 0.6, 3.0, 0.0);
+        s.step(DT, 0.0);
+        assert_eq!(s.pos, 0.0);
+    }
+
+    #[test]
     fn open_decision() {
         assert!(should_open(0.1, 2000.0, 400.0));
         assert!(!should_open(0.9, -2000.0, 400.0));

@@ -618,6 +618,17 @@ struct LauncherView {
     ws: usize,
     /// Horizontal page swipe in progress (pager_view.rs).
     hpan: pager_view::HPan,
+    /// Page position in rendered slots (0 = shown page centred, −1 = next
+    /// slot fully shown), on PAGE_SPRING (motion-polish item 1).
+    page_x: Spring,
+    /// When `page_x` last came to rest (momentum swallow window).
+    page_settled_at: Option<Instant>,
+    /// Follow-through after a committed release: (when, release px/s).
+    follow: Option<(Instant, f32)>,
+    /// Edge release: the shown page's indicator dot wobbles from then.
+    edge_wobble: Option<Instant>,
+    /// ViewConfiguration touch slop, dp (page / drawer axis lock).
+    touch_slop: f32,
     /// Home edit mode: workspaces, pages, theme picker (edit_view.rs).
     edit: edit_view::EditState,
     /// Search-first: Back hid the keyboard for the rest of this visit.
@@ -833,6 +844,11 @@ impl LauncherView {
             bundles: Default::default(),
             ws: 0,
             hpan: Default::default(),
+            page_x: Spring::with(tang_ui::icon::motion::PAGE_SPRING, 0.0, 0.0, 0.0),
+            page_settled_at: None,
+            follow: None,
+            edge_wobble: None,
+            touch_slop: TOUCH_SLOP,
             edit: Default::default(),
             sf_dismissed: false,
             ws_slide: None,
@@ -981,7 +997,14 @@ impl LauncherView {
                 self.drag = None;
                 self.drag_from_ws = None;
                 self.drag_from_page = None;
-                // HOME lands on the workspace's home page (Phase 5 animates it).
+                // HOME lands on the workspace's home page: one slot away it
+                // settles there on PAGE (cancelling a pan), else a snap.
+                self.hpan = Default::default();
+                let ws = self.current_ws();
+                let home_id = self.layout.workspaces.get(ws).and_then(|w| w.pages.get(w.home_page as usize)).map(|p| p.id.clone());
+                if let Some(id) = home_id {
+                    self.go_page_animated(&id);
+                }
                 self.layout.current_page = None;
                 self.home_menu = None;
                 self.widget_menu = None;
@@ -1192,6 +1215,8 @@ impl LauncherView {
                 self.sheet_ignore = None;
                 self.rail_ignore = None;
                 self.pinned_grid = None;
+                // No stuck pan can freeze the page tick; the page lands.
+                self.page_snap();
                 if self.state_dirty {
                     self.save_state(cx);
                 }
@@ -2183,6 +2208,7 @@ impl LauncherView {
                 Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow }),
             }
         }
+        let k = self.motion_k(cx);
         let mut grid = div().flex().flex_col().px_3();
         for r in 0..used {
             let mut row = div().h(px(cell_h)).flex().items_start();
@@ -2191,9 +2217,29 @@ impl LauncherView {
                     Some(c) => self.tile(("home", (r * cols + col) as usize), &c.item, lay::Source::Home(lay::Pos { row: r, col }), icon, cell_w, labels, cx),
                     None => div().w(px(cell_w)).into_any_element(),
                 };
-                row = row.child(el);
+                // Follow-through after a committed page release (grid icons only).
+                let (fdx, moving) = self.follow_dx(col as usize, cols as usize, vw, k);
+                if moving {
+                    self.icons_moving.set(true);
+                }
+                row = row.child(if fdx != 0.0 { div().relative().left(px(fdx)).child(el).into_any_element() } else { el });
             }
             grid = grid.child(row);
+        }
+        // Page swipe (motion-polish item 1): the grid slides by page_x; the
+        // neighbours ride beside it, drawn only while the page is off rest.
+        let off = self.page_offset_px(vw);
+        let tracking = self.hpan.lock == Some(pager_view::Axis::H) && self.hpan.start.is_some();
+        let mut grid = div().relative().child(grid.relative().left(px(off)));
+        if off != 0.0 || tracking {
+            for (s, side) in [(launcher_core::pager::Swipe::Left, 1.0f32), (launcher_core::pager::Swipe::Right, -1.0)] {
+                if let Some((id, kind)) = self.page_neighbour(s) {
+                    if kind == launcher_core::pager::PageKind::Grid {
+                        let x = off + side * self.page_dir() * vw;
+                        grid = grid.child(div().absolute().bottom_0().left(px(x)).w(px(vw)).child(self.neighbour_grid(&id, cols, rows, cell_w, cell_h, icon)));
+                    }
+                }
+            }
         }
         // Dock rows stack upward from the pill: slot 0 is bottom-left.
         let mut dock_el = div().flex().flex_col_reverse().px_3().gap(px(DOCK_GAP)).pt(px(DOCK_PAD_TOP)).pb(px(DOCK_PAD_BOTTOM));
@@ -2293,6 +2339,35 @@ impl LauncherView {
             .child(dock_el)
             // Workspace bar: just under the wordmark, over the grid's top gap.
             .into_any_element()
+    }
+
+    /// A neighbouring grid page drawn beside the shown one during a swipe:
+    /// faces only, not interactive (no hit targets, no anchors).
+    fn neighbour_grid(&self, page_id: &str, cols: u32, rows: u32, cell_w: f32, cell_h: f32, icon: f32) -> AnyElement {
+        let t = self.themes.active();
+        let ws = self.current_ws();
+        let Some(page) = self.layout.workspaces.get(ws).and_then(|w| w.pages.iter().find(|p| p.id == page_id)) else {
+            return div().into_any_element();
+        };
+        let blocked = lay::with_widget_blocks(&page.cells, &[], cols, None);
+        let used = rows - lay::fill_shift(&blocked, rows);
+        let mut grid = div().flex().flex_col().px_3();
+        for r in 0..used {
+            let mut row = div().h(px(cell_h)).flex().items_start();
+            for col in 0..cols {
+                let face = page.cells.iter().find(|c| c.row == r && c.col == col).map(|c| match &c.item {
+                    Item::App(id) => match (self.icons.get(id), self.by_id.get(id)) {
+                        (Some((_, image)), _) => img(image.clone()).size(px(icon)).into_any_element(),
+                        (None, Some(&i)) => tang_ui::letter_face(t, icon, &self.apps[i].label).into_any_element(),
+                        (None, None) => tang_ui::letter_face(t, icon, "?").opacity(0.35).into_any_element(),
+                    },
+                    _ => div().size(px(icon)).rounded(px(icon * 0.3)).bg(ca(t.surface(), 0xe6)).into_any_element(),
+                });
+                row = row.child(div().w(px(cell_w)).flex().justify_center().children(face));
+            }
+            grid = grid.child(row);
+        }
+        grid.into_any_element()
     }
 
     /// The wordmark as a widget: long-press for Remove / size.
@@ -3770,6 +3845,11 @@ impl LauncherView {
         let cur = w.pages.iter().position(|p| p.id == shown).or(self.layout.grid_index(ws));
         let home = w.home_page as usize;
         let av = self.availability();
+        // Edge release: the shown page's dot wobbles (no haptic).
+        let (wobble, moving) = self.edge_wobble_dx(self.motion_k(cx));
+        if moving {
+            self.icons_moving.set(true);
+        }
         let dots: Vec<AnyElement> = w
             .pages
             .iter()
@@ -3784,22 +3864,19 @@ impl LauncherView {
                     _ if i == home => div().size(px(if on { 10.0 } else { 8.0 })).rounded(px(5.0)).bg(col).border_2().border_color(ca(t.text(), 0xcc)),
                     _ => div().size(px(if on { 8.0 } else { 6.0 })).rounded(px(4.0)).bg(col),
                 };
-                let grid = p.is_grid();
                 let pid = p.id.clone();
+                let wob = if on { wobble } else { 0.0 };
                 div()
                     .id(("page-dot", i))
+                    .relative()
+                    .left(px(wob))
                     .size(px(20.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .child(mark)
                     .on_click(cx.listener(move |v, _, _w, cx| {
-                        if grid {
-                            v.layout.current_page = Some(i);
-                            v.buzz(actions::Haptic::ClockTick);
-                        } else {
-                            v.go_page(&pid);
-                        }
+                        v.go_page_animated(&pid);
                         cx.notify();
                     }))
                     .into_any_element()
@@ -3862,10 +3939,16 @@ impl LauncherView {
             None => None,
         };
         if let Some(n) = next {
-            self.layout.current_page = Some(n);
+            // Through go_page (leave hooks, haptic); an adjacent page slides
+            // under the dragged icon on PAGE, a farther one snaps.
+            let id = self.layout.workspaces[ws].pages[n].id.clone();
+            self.go_page_animated(&id);
+            if self.layout.grid_index(ws) != Some(n) {
+                self.layout.current_page = Some(n);
+                self.page_snap();
+            }
             // A hover from the old page means nothing here.
             self.folder_hover = None;
-            self.buzz(actions::Haptic::ClockTick);
         }
     }
 
@@ -7395,6 +7478,7 @@ impl Render for LauncherView {
                     VIEW_CONFIG_LONG_PRESS_MS.store(lp as u32, Relaxed);
                 }
                 if slop > 0 {
+                    self.touch_slop = slop as f32 / scale;
                     VIEW_CONFIG_TOUCH_SLOP.store((slop as f32 / scale).to_bits(), Relaxed);
                 }
                 VIEW_CONFIG_MIN_FLING.store(self.fling.to_bits(), Relaxed);
@@ -7434,6 +7518,9 @@ impl Render for LauncherView {
         self.last_tick = now_t;
         if self.sheet.is_none() && !self.drawer.settled() {
             self.drawer.step(dt, self.motion_k(cx));
+            window.request_animation_frame();
+        }
+        if self.page_tick(dt, self.motion_k(cx)) {
             window.request_animation_frame();
         }
         if !self.drawer_open() {
@@ -7830,11 +7917,12 @@ impl Render for LauncherView {
                 self.recordings_page(top, bottom + dots_h, window, cx)
             };
             let dots = self.page_dots(&t, cx);
+            let off = self.page_offset_px(vw);
             div()
                 .id("special-page")
                 .absolute()
                 .inset_0()
-                .child(page)
+                .child(div().absolute().inset_0().left(px(off)).right(px(-off)).child(page))
                 .child(
                     div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center().child(
                         div().px_3().py_2().rounded(px(16.0)).bg(ca(t.surface(), 0xe6)).child(dots),
@@ -7902,6 +7990,10 @@ impl Render for LauncherView {
             .id("root")
             .relative()
             .size_full()
+            // Any touch on home stops a settling page dead under the finger.
+            .capture_any_mouse_down(cx.listener(|v, _: &MouseDownEvent, _w, _cx| {
+                v.page_grab();
+            }))
             .flex()
             .flex_col()
             .pt(px(top))

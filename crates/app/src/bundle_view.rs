@@ -136,6 +136,8 @@ impl LauncherView {
         }
         self.ws = i;
         self.layout.current_page = None;
+        // The switch wins over a page settle (motion-polish item 1).
+        self.page_snap();
         if self.bundle_id() != before {
             let old = self.themes.active().clone();
             let old_img = self.bundles.backdrop.as_ref().map(|(_, r)| r.clone()).filter(|_| !self.bundle_is_wallpaper_id(&before));
