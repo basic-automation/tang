@@ -64,6 +64,35 @@ pub(crate) struct PendingWidget {
     pub(crate) span: u8,
     /// Dropped from the picker: already placed; this undoes it on a no.
     pub(crate) undo: Option<Snap>,
+    /// Pages the drag opened (pruned again if the drop is undone).
+    made: Vec<(usize, String)>,
+    /// Where the drag started (shown again on an undo).
+    src: (usize, Option<usize>),
+}
+
+impl PendingWidget {
+    /// Tap-add: placed only once bind / configure say yes.
+    pub(crate) fn tap(id: i32, provider: String, rows: u8, span: u8) -> Self {
+        PendingWidget { id, provider, rows, span, undo: None, made: vec![], src: (0, None) }
+    }
+}
+
+/// Take a dropped-but-unconfirmed widget back out of `layout`: the widget
+/// leaves and its push-aside is undone against the page as it is now
+/// (icons added / removed meanwhile are kept / stay gone). Used for the
+/// undo and for every save while bind / configure is pending.
+pub(crate) fn unplace(layout: &mut lay::Layout, pw: &PendingWidget, cols: u32, rows: u32) {
+    layout.widgets.retain(|w| w.id != pw.id);
+    let Some(s) = &pw.undo else { return };
+    for (id, at) in &s.ats {
+        if let Some(w) = layout.widgets.iter_mut().find(|w| w.id == *id) {
+            w.at = *at;
+        }
+    }
+    let blocks: Vec<Pos> = layout.widgets.iter().filter(|w| layout.widget_on(w, s.ws, &s.page)).flat_map(|w| w.covered(cols)).collect();
+    if let Some(page) = layout.workspaces.get_mut(s.ws).and_then(|w| w.pages.iter_mut().find(|p| p.id == s.page)) {
+        page.cells = lay::restore_pushed(&s.cells, &page.cells, &blocks, cols, rows);
+    }
 }
 
 impl LauncherView {
@@ -100,6 +129,8 @@ impl LauncherView {
 
     fn start_wdrag(&mut self, kind: WKind, w: u32, h: u32, at: gpui::Point<gpui::Pixels>, grab: (f32, f32), lifted: bool) {
         let ws = self.current_ws();
+        *self.wdrag_cell_anim.borrow_mut() = None;
+        self.wdrag_land = None;
         self.wdrag = Some(WidgetDrag {
             kind,
             w,
@@ -264,8 +295,14 @@ impl LauncherView {
         Some([f32::from(d.pos.x) - d.grab.0, f32::from(d.pos.y) - d.grab.1, d.w as f32 * g.cell_w, d.h as f32 * g.cell_h])
     }
 
+    /// Slot of a dropped Android widget still binding / configuring.
+    pub(super) fn pending_rect(&self) -> Option<[f32; 4]> {
+        let pw = self.pending_widget.as_ref().filter(|p| p.undo.is_some())?;
+        self.widget_rects.iter().find(|(id, _)| *id == pw.id).map(|(_, r)| *r)
+    }
+
     /// Footprint rect of the candidate (window px).
-    fn wdrag_cell_rect(&self) -> Option<[f32; 4]> {
+    pub(super) fn wdrag_cell_rect(&self) -> Option<[f32; 4]> {
         let d = self.wdrag.as_ref().filter(|d| d.lifted)?;
         let (_, _, row, col) = d.key?;
         let g = self.geo;
@@ -278,14 +315,17 @@ impl LauncherView {
         if let Some(p) = p {
             self.widget_drag_move(p);
         }
-        let landing = self.wdrag_cell_rect();
-        // The ghost's exit plays where it lands (or where it was, on a reject).
-        let rect = landing.filter(|_| self.wdrag.as_ref().is_some_and(|d| d.fits)).or(self.wdrag_ghost());
-        if let Some(r) = rect {
+        // The ghost's exit starts under the finger and, on a drop, glides to
+        // its cell while it fades (a reject fades where it was).
+        let ghost = self.wdrag_ghost();
+        if let Some(r) = ghost {
             let rm = self.fx.rm();
             let m = &mut self.fx;
             m.wdrag.sync(&mut m.a, Some(&r), rm);
+            *self.wdrag_exit.borrow_mut() = Some((r, r, Instant::now()));
         }
+        let lands = p.is_some() && self.wdrag.as_ref().is_some_and(|d| d.lifted && d.fits && d.key.is_some());
+        self.wdrag_land = self.wdrag_cell_rect().filter(|_| lands);
         self.edge_hold = None;
         // motion: exits via fx.wdrag (the ghost fades at its last rect)
         let Some(mut d) = self.wdrag.take() else { return };
@@ -330,9 +370,12 @@ impl LauncherView {
             WKind::New { provider, serial, tang: false } => match launcher_android_bridge::widgets::add(&provider, serial) {
                 Some(id) => {
                     self.layout.widgets.push(lay::HostedWidget { id, provider: provider.clone(), rows: h, min_rows: h, at, cols: w, page: page_id.clone(), ws: tag });
-                    self.pending_widget = Some(PendingWidget { id, provider, rows: h, span: w, undo: Some(snap.clone()) });
+                    // The pages this drag opened stay known so an undo can prune them.
+                    let made = self.drag_new_pages.clone();
+                    self.pending_widget = Some(PendingWidget { id, provider, rows: h, span: w, undo: Some(snap.clone()), made, src: (d.src_ws, d.src_page) });
                 }
                 None => {
+                    self.wdrag_land = None;
                     self.restore_snap(&snap);
                     self.buzz(actions::Haptic::Reject);
                     self.back_to_drag_source(Some(d.src_ws), d.src_page);
@@ -360,11 +403,15 @@ impl LauncherView {
         }
     }
 
-    /// Bind / configure said no to a dropped widget: it leaves (its Tang-side
-    /// slot fades through the widget rects) and the icons slide back.
-    pub(super) fn undo_widget_drop(&mut self, id: i32, undo: &Snap) {
-        self.layout.widgets.retain(|w| w.id != id);
-        self.restore_snap(undo);
+    /// Bind / configure said no to a dropped widget: its placeholder fades
+    /// (fx.wdrag_pending), the icons slide back (home cells' FLIP), pages the
+    /// drag opened are pruned and the source page shows again.
+    pub(super) fn undo_widget_drop(&mut self, pw: &PendingWidget, undo: &Snap) {
+        let (cols, rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
+        unplace(&mut self.layout, pw, cols, rows);
+        self.normalize_page(undo.ws, &undo.page);
+        self.drag_new_pages = pw.made.clone();
+        self.back_to_drag_source(Some(pw.src.0), pw.src.1);
         self.layout_dirty = true;
         self.buzz(actions::Haptic::Reject);
         actions::toast("No bind, no thang. Dang!");
@@ -373,20 +420,38 @@ impl LauncherView {
     /// Ghost + footprint, entering and leaving through `fx.wdrag`.
     pub(super) fn wdrag_view(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let t = self.themes.active().clone();
-        let Some(d) = self.wdrag.as_ref().filter(|d| d.lifted) else {
-            // Exit: the ghost fades where it landed / was.
-            let Some(&r) = self.fx.wdrag.drawn().filter(|_| self.fx.wdrag.mounted()) else { return vec![] };
-            let a = self.fx.wdrag.look(&self.fx.a, self.fx.ds()).alpha.clamp(0.0, 1.0);
-            return vec![div().absolute().left(px(r[0] + 2.0)).top(px(r[1] + 2.0)).w(px((r[2] - 4.0).max(0.0))).h(px((r[3] - 4.0).max(0.0)))
-                .rounded(px(16.0)).bg(ca(t.surface(), 0xb0)).border_2().border_color(c(t.accent())).opacity(a).into_any_element()];
-        };
+        let ds = self.fx.ds();
         let mut out = vec![];
-        // Footprint: springs between cells; accent when it fits, dim when not.
-        if let Some(r) = self.wdrag_cell_rect() {
-            let r = self.spring_rect(&self.wd_anim, r);
-            let col = if d.fits { c(t.accent()) } else { ca(t.text_dim(), 0x99) };
-            out.push(div().absolute().left(px(r[0] + 2.0)).top(px(r[1] + 2.0)).w(px(r[2] - 4.0)).h(px(r[3] - 4.0)).rounded(px(16.0)).border_2().border_color(col).bg(ca(t.accent(), if d.fits { 0x22 } else { 0x00 })).into_any_element());
+        // Pending Android drop: a placeholder holds its slot until bind /
+        // configure answer, then fades (yes: the native view takes over).
+        if let Some(&r) = self.fx.wdrag_pending.drawn().filter(|_| self.fx.wdrag_pending.mounted()) {
+            let a = self.fx.wdrag_pending.look(&self.fx.a, ds).alpha.clamp(0.0, 1.0);
+            out.push(div().absolute().left(px(r[0] + 2.0)).top(px(r[1] + 2.0)).w(px((r[2] - 4.0).max(0.0))).h(px((r[3] - 4.0).max(0.0)))
+                .rounded(px(16.0)).bg(ca(t.surface(), 0x90)).border_2().border_color(ca(t.accent(), 0x80)).opacity(a)
+                .flex().items_center().justify_center()
+                .child(div().ty(Type::P).text_color(c(t.text_dim())).child("Hang tight, gang"))
+                .into_any_element());
         }
+        // Footprint: own presence (fades on / off the grid), springs between
+        // cells; accent when it fits, dim when not.
+        if let Some(&(r, fits)) = self.fx.wdrag_cell.drawn().filter(|_| self.fx.wdrag_cell.mounted()) {
+            let a = self.fx.wdrag_cell.look(&self.fx.a, ds).alpha.clamp(0.0, 1.0);
+            let r = self.spring_rect(&self.wdrag_cell_anim, r);
+            let col = if fits { c(t.accent()) } else { ca(t.text_dim(), 0x99) };
+            out.push(div().absolute().left(px(r[0] + 2.0)).top(px(r[1] + 2.0)).w(px((r[2] - 4.0).max(0.0))).h(px((r[3] - 4.0).max(0.0))).rounded(px(16.0)).border_2().border_color(col).bg(ca(t.accent(), if fits { 0x22 } else { 0x00 })).opacity(a).into_any_element());
+        }
+        let Some(d) = self.wdrag.as_ref().filter(|d| d.lifted) else {
+            // Exit: the ghost fades, gliding to its cell on a drop.
+            let Some(&r) = self.fx.wdrag.drawn().filter(|_| self.fx.wdrag.mounted()) else { return out };
+            let r = match self.wdrag_land {
+                Some(l) => self.spring_rect(&self.wdrag_exit, l),
+                None => r,
+            };
+            let a = self.fx.wdrag.look(&self.fx.a, ds).alpha.clamp(0.0, 1.0);
+            out.push(div().absolute().left(px(r[0] + 2.0)).top(px(r[1] + 2.0)).w(px((r[2] - 4.0).max(0.0))).h(px((r[3] - 4.0).max(0.0)))
+                .rounded(px(16.0)).bg(ca(t.surface(), 0xb0)).border_2().border_color(c(t.accent())).opacity(a).into_any_element());
+            return out;
+        };
         let Some(r) = self.wdrag_ghost() else { return out };
         let content: AnyElement = match &d.kind {
             WKind::Existing(id) => {
@@ -446,7 +511,7 @@ pub(super) fn picker_lift(entity: gpui::WeakEntity<LauncherView>, provider: Stri
                 }
                 let Some(entity) = entity.upgrade() else { return };
                 let took = entity.update(cx, |v, cx| {
-                    if v.wdrag.is_some() || v.widget_picker.is_none() {
+                    if v.wdrag.is_some() || v.pending_widget.is_some() || v.widget_picker.is_none() {
                         return false;
                     }
                     v.lift_new_widget(provider.clone(), serial, tang, w, h, e.position);

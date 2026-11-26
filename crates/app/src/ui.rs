@@ -139,6 +139,10 @@ fn sync_reduce_motion(anim_scale: f32, cx: &mut App) {
     }
 }
 
+/// A widget move riding an edit-mode pan that never reported its end drops
+/// after resting this long (an aiming pause is well under it).
+const WDRAG_PAN_REST: Duration = Duration::from_millis(1500);
+
 /// Icons are rasterised once at the largest size any surface draws (home grid).
 const ICON_MAX: f32 = 48.0;
 fn launch_from(v: &mut LauncherView, id: &AppId, p: gpui::Point<gpui::Pixels>, cx: &mut Context<LauncherView>) {
@@ -614,7 +618,11 @@ struct LauncherView {
     /// A widget lifted from the picker or moved in edit mode (widget_drag.rs).
     wdrag: Option<widget_drag::WidgetDrag>,
     /// Footprint ring springing between cells while a widget is lifted.
-    wd_anim: std::cell::RefCell<Option<([f32; 4], [f32; 4], Instant)>>,
+    /// Lifted widget's footprint spring (own state: never inherits a resize's).
+    wdrag_cell_anim: std::cell::RefCell<Option<([f32; 4], [f32; 4], Instant)>>,
+    /// Dropped ghost gliding from the finger to its cell while it fades.
+    wdrag_exit: std::cell::RefCell<Option<([f32; 4], [f32; 4], Instant)>>,
+    wdrag_land: Option<[f32; 4]>,
     /// "Add to Home screen" request waiting on the confirm sheet.
     pin_request: Option<launcher_android_bridge::events::PinRequest>,
     widget_edit: Option<WidgetEdit>,
@@ -941,7 +949,9 @@ impl LauncherView {
             widget_previews: HashMap::new(),
             pending_widget: None,
             wdrag: None,
-            wd_anim: Default::default(),
+            wdrag_cell_anim: Default::default(),
+            wdrag_exit: Default::default(),
+            wdrag_land: None,
             pin_request: None,
             widget_edit: None,
             folder_open: None,
@@ -1308,9 +1318,15 @@ impl LauncherView {
                 }
             }
             BridgeEvent::WidgetReady(id, ok) => {
-                // motion: exits via the widget's slot (Tang rects) and the home cells' FLIP
-                if let Some(pw) = self.pending_widget.take() {
-                    match (pw.id == id && ok, &pw.undo) {
+                // Only the pending id resolves it; a stray yes is freed.
+                if self.pending_widget.as_ref().is_some_and(|p| p.id != id) {
+                    if ok {
+                        launcher_android_bridge::widgets::remove(id);
+                    }
+                }
+                // motion: exits via fx.wdrag_pending (placeholder); icons slide back via the home cells FLIP
+                else if let Some(pw) = self.pending_widget.take() {
+                    match (ok, &pw.undo) {
                         (true, Some(_)) => {
                             log::info!("widget {id} added where it was dropped: {}", pw.provider);
                             self.save_layout(cx);
@@ -1325,7 +1341,7 @@ impl LauncherView {
                         }
                         (false, Some(undo)) => {
                             log::info!("widget {id}: not added, drop undone");
-                            self.undo_widget_drop(pw.id, undo);
+                            self.undo_widget_drop(&pw, undo);
                             self.save_layout(cx);
                         }
                         (false, None) => log::info!("widget {id}: not added"),
@@ -1793,7 +1809,12 @@ impl LauncherView {
     }
 
     fn save_layout(&mut self, cx: &mut Context<Self>) {
-        let layout = self.layout.clone();
+        let mut layout = self.layout.clone();
+        // A dropped widget still binding / configuring isn't saved (nor its
+        // push-aside): a kill mid-configure must not leave a dead slot.
+        if let Some(pw) = &self.pending_widget {
+            widget_drag::unplace(&mut layout, pw, self.geo.cols.max(1), self.geo.rows.max(1));
+        }
         let path = self.paths.layout.clone();
         let (w, gen) = (self.layout_writer.clone(), self.layout_writer.ticket());
         cx.background_executor().spawn(async move { w.write(gen, "layout.toml", || layout.save(&path)) }).detach();
@@ -4030,9 +4051,12 @@ impl LauncherView {
                             .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{}×{} dp", p.min_w_dp, p.min_h_dp))),
                     )
                     .on_click(cx.listener(move |v, _, _w, cx| {
+                        if v.pending_widget.is_some() || v.wdrag.is_some() {
+                            return;
+                        }
                         v.widget_picker = None;
                         match launcher_android_bridge::widgets::add(&provider, serial) {
-                            Some(id) => v.pending_widget = Some(widget_drag::PendingWidget { id, provider: provider.clone(), rows, span, undo: None }),
+                            Some(id) => v.pending_widget = Some(widget_drag::PendingWidget::tap(id, provider.clone(), rows, span)),
                             None => actions::toast("Dang, that widget wouldn't."),
                         }
                         cx.notify();
@@ -4137,7 +4161,7 @@ impl LauncherView {
                 // Lands on the next frame (the render tick's rest timer).
                 self.edge_hold = None;
                 if let Some(w) = self.wdrag.as_mut() {
-                    w.last = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or(w.last);
+                    w.last = Instant::now().checked_sub(WDRAG_PAN_REST * 2).unwrap_or(w.last);
                 }
             }
             return true;
@@ -8828,10 +8852,11 @@ impl Render for LauncherView {
             }
             window.request_animation_frame();
         }
-        // Edit-mode moves ride pans, which don't reliably end: a finger
-        // resting 250 ms drops it (never while held at an edge to turn).
+        // Edit-mode moves ride pans: the pan's end drops it (it backdates
+        // `last`). Pans don't always deliver an end, so a long rest (well past
+        // an aiming pause) is the fallback; never while held at an edge.
         if let Some(d) = self.wdrag.as_ref().filter(|d| d.pan.is_some()) {
-            if self.edge_hold.is_none() && d.last.elapsed() >= Duration::from_millis(250) {
+            if self.edge_hold.is_none() && d.last.elapsed() >= WDRAG_PAN_REST {
                 let (p, start) = (d.pos, d.pan.map(|x| x.0));
                 self.widget_drag_end(Some(p), cx);
                 // Momentum of the finished pan is ignored.

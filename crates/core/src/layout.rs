@@ -393,6 +393,29 @@ pub fn push_aside(cells: &[Cell], blocks: &[Pos], cols: u32, rows: u32, at: Pos,
     Some(kept)
 }
 
+/// Undo a push-aside against a page that may have changed since: icons
+/// still on the page go back to where `before` had them; icons added since
+/// keep their cell (or the nearest free one); icons removed since stay
+/// gone. `blocks` are widget cells (never taken).
+pub fn restore_pushed(before: &[Cell], now: &[Cell], blocks: &[Pos], cols: u32, rows: u32) -> Vec<Cell> {
+    let mark = |p: Pos| Cell { row: p.row, col: p.col, item: Item::Folder(WIDGET_BLOCK.into()) };
+    let mut out: Vec<Cell> = before.iter().filter(|b| now.iter().any(|n| n.item == b.item)).cloned().collect();
+    let mut occ: Vec<Cell> = out.clone();
+    occ.extend(blocks.iter().copied().map(mark));
+    for n in now.iter().filter(|n| !before.iter().any(|b| b.item == n.item)) {
+        let taken = occ.iter().any(|o| o.pos() == n.pos());
+        let p = if taken { nearest_free(&occ, cols, rows, n.pos()) } else { Some(n.pos()) };
+        if let Some(p) = p {
+            occ.push(mark(p));
+            out.push(Cell { row: p.row, col: p.col, item: n.item.clone() });
+        } else {
+            // Nowhere free: keep it where it is rather than lose the pin.
+            out.push(n.clone());
+        }
+    }
+    out
+}
+
 impl Layout {
     /// Where a new `w`×`h` widget goes in workspace `ws`: the first free
     /// span on grid page `from`, else on the following grid pages, else on
@@ -1804,6 +1827,41 @@ mod tests {
         let blocks = [Pos { row: 1, col: 1 }];
         assert_eq!(push_aside(&[], &blocks, 4, 3, Pos { row: 0, col: 0 }, 2, 2), None);
         assert_eq!(push_aside(&[], &[], 4, 3, Pos { row: 2, col: 3 }, 2, 1), None);
+    }
+
+    #[test]
+    fn push_aside_keeps_icons_in_bounds_off_widgets_and_loses_none() {
+        // 4x4 page; a widget covers (0,2)-(1,3); icons fill row 0-1 left half.
+        let blocks: Vec<Pos> = (0..2).flat_map(|r| (2..4).map(move |c| Pos { row: r, col: c })).collect();
+        let cells = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(1, 0, "c"), cell(1, 1, "d"), cell(2, 3, "e")];
+        let out = push_aside(&cells, &blocks, 4, 4, Pos { row: 0, col: 0 }, 2, 2).unwrap();
+        assert!(out.iter().all(|c| c.row < 4 && c.col < 4), "in bounds: {out:?}");
+        assert!(out.iter().all(|c| !blocks.contains(&c.pos())), "off widgets: {out:?}");
+        assert!(out.iter().all(|c| !(c.row < 2 && c.col < 2)), "out of footprint: {out:?}");
+        let mut a: Vec<_> = cells.iter().map(|c| format!("{:?}", c.item)).collect();
+        let mut b: Vec<_> = out.iter().map(|c| format!("{:?}", c.item)).collect();
+        a.sort();
+        b.sort();
+        assert_eq!(a, b, "same pins, none lost or doubled");
+        let used: BTreeSet<Pos> = out.iter().map(Cell::pos).collect();
+        assert_eq!(used.len(), out.len());
+        // On a 4x3 page only 2 cells stay free: 4 displaced icons don't fit.
+        let crowded: Vec<Cell> = cells.iter().cloned().chain([cell(2, 0, "f")]).collect();
+        assert_eq!(push_aside(&crowded, &blocks, 4, 3, Pos { row: 0, col: 0 }, 2, 2), None);
+    }
+
+    #[test]
+    fn restore_pushed_merges_changes_made_meanwhile() {
+        let before = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(1, 0, "c")];
+        // Pushed aside by a 2x1 at (0,0), then "c" uninstalled and "n" added at (0,0).
+        let now = vec![cell(1, 1, "a"), cell(1, 2, "b"), cell(0, 0, "n")];
+        let out = restore_pushed(&before, &now, &[], 4, 3);
+        assert!(out.contains(&cell(0, 0, "a")) && out.contains(&cell(0, 1, "b")), "{out:?}");
+        assert!(!out.iter().any(|c| c.item == app("c")), "removed stays removed");
+        let n = out.iter().find(|c| c.item == app("n")).unwrap();
+        assert_ne!((n.row, n.col), (0, 0), "new icon moved off the restored one");
+        let used: BTreeSet<Pos> = out.iter().map(Cell::pos).collect();
+        assert_eq!(used.len(), 3);
     }
 
     #[test]

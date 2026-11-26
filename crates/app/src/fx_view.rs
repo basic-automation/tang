@@ -74,6 +74,10 @@ pub(crate) struct Motion {
     pub widget_edit: Fx<(i32, [f32; 4])>,
     // Lifted widget ghost (picker drag / move): pops in under the finger, fades where it lands
     pub wdrag: Fx<[f32; 4]>,
+    // Its drop footprint (rect, fits): fades in / out on and off the grid
+    pub wdrag_cell: Fx<([f32; 4], bool)>,
+    // Dropped Android widget awaiting bind / configure: placeholder in its slot
+    pub wdrag_pending: Fx<[f32; 4]>,
     // B15 app preview (P3 + P7)
     pub preview: Fx<(AppId, Pt)>,
     // A8 add-page sheet, A9 theme picker, A10 edit confirm (P2 over edit)
@@ -147,6 +151,8 @@ impl Motion {
             preview: Fx::new(pop),
             widget_edit: Fx::new(pop),
             wdrag: Fx::new(pop),
+            wdrag_cell: Fx::new(pop),
+            wdrag_pending: Fx::new(pop),
             edit_add: Fx::new(Pattern::Sheet),
             edit_picker: Fx::new(Pattern::Sheet),
             edit_confirm: Fx::new(Pattern::Sheet),
@@ -339,6 +345,8 @@ impl LauncherView {
         let home = self.home_drawn();
         let wm = self.wordmark_label();
         let wd = self.wdrag_ghost();
+        let wd_cell = self.wdrag_cell_rect().map(|r| (r, self.wdrag.as_ref().is_some_and(|d| d.fits)));
+        let wd_pending = self.pending_rect();
         let m = &mut self.fx;
         let a = &mut m.a;
         let mut busy = false;
@@ -361,6 +369,8 @@ impl LauncherView {
         let we = self.widget_edit.as_ref().map(|_| self.we_last.get());
         busy |= m.widget_edit.sync(a, we.as_ref(), rm);
         busy |= m.wdrag.sync(a, wd.as_ref(), rm);
+        busy |= m.wdrag_cell.sync(a, wd_cell.as_ref(), rm);
+        busy |= m.wdrag_pending.sync(a, wd_pending.as_ref(), rm);
         busy |= m.edit_add.sync_flag(a, self.edit.add_page, rm);
         busy |= m.edit_picker.sync(a, self.edit.picker.as_ref(), rm);
         busy |= m.edit_confirm.sync(a, self.edit.confirm.as_ref(), rm);
