@@ -6973,6 +6973,16 @@ impl LauncherView {
         }
     }
 
+    /// A touch on the empty space above the results: clear the pill and go home.
+    fn dismiss_search(&mut self) {
+        self.query.clear();
+        self.close_menu();
+        self.hide_keyboard();
+        if self.config.search_on_home {
+            self.sf_dismissed = true;
+        }
+    }
+
     fn hide_keyboard(&mut self) {
         if self.keyboard {
             self.keyboard = false;
@@ -8875,13 +8885,17 @@ impl Render for LauncherView {
                     .flex_1()
                     .min_h(px(24.0))
                     .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
-                        v.query.clear();
-                        v.close_menu();
-                        v.hide_keyboard();
-                        if v.config.search_on_home {
-                            v.sf_dismissed = true;
-                        }
+                        v.dismiss_search();
                         cx.notify();
+                    }))
+                    // gpui turns a touch that drifts past the 8 px slop (or
+                    // lands on a coasting fling) into a pan and sends no mouse
+                    // down: a sloppy tap or a short drag here dismisses too.
+                    .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
+                        if e.touch_phase == TouchPhase::Started {
+                            v.dismiss_search();
+                            cx.notify();
+                        }
                     })),
             )
             .children(frequent)
