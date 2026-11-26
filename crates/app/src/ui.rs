@@ -8420,6 +8420,11 @@ fn glyph_px(size: f32, g: popup::Glyph, color: gpui::Rgba) -> impl IntoElement {
 /// Space between the wordmark widget's box and the glance (Design, Phase 6).
 
 
+/// Shrikhand ink in a 1.2 em line box (hhea 1026 / −432 per 1000): the cap
+/// top sits 0.231 em below the box top, the "g" bottom 1.097 em below.
+const WM_INK_TOP_EM: f32 = 0.231;
+const WM_INK_EM: f32 = 1.097 - WM_INK_TOP_EM;
+
 pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
     // 80 at two rows; scales with the widget and shrinks so the text fits
     // the width (Shrikhand runs ≈ 0.62 em per glyph), snapped to the size rule.
@@ -8428,8 +8433,18 @@ pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32
     // Measured on device: Shrikhand runs ≈ 0.9 em per glyph, and the text
     // sits 24 dp in with up to 12 dp of layer offset, so leave 48 dp.
     let fit_w = (width - 48.0).max(48.0) / (text.chars().count().max(1) as f32 * 0.9);
-    let size = lay::snap_size((84.0 * h / 96.0).min(fit_w).clamp(16.0, 128.0));
-    let step = if size >= 64.0 { 4.0 } else { 2.0 };
+    // Shrikhand's ink (cap top 0.666 em above the baseline, "g" 0.200 em
+    // below) is taller than the 1.2 em line box minus its negative leading,
+    // and the layers add 3 steps below: fit and centre the ink, not the line.
+    let step_for = |s: f32| if s >= 64.0 { 4.0 } else { 2.0 };
+    let fit_h = |s: f32| (h - 3.0 * step_for(s) - 8.0).max(16.0) / WM_INK_EM;
+    let mut size = lay::snap_size((84.0 * h / 96.0).min(fit_w).clamp(16.0, 128.0));
+    if size > fit_h(size) {
+        size = lay::snap_size(fit_h(size).clamp(16.0, 128.0));
+    }
+    let step = step_for(size);
+    // Line-box top so the ink (plus the layer drop) sits centred in h.
+    let line_top = (h - (WM_INK_EM * size + 3.0 * step)) / 2.0 - WM_INK_TOP_EM * size;
     // Bottom → top: accent, second accent, muted, text (Phase 6 spec).
     let muted = popup::muted(t);
     let layers = [(3.0 * step, t.accent()), (2.0 * step, t.highlight()), (step, muted), (0.0, t.text())];
@@ -8439,7 +8454,7 @@ pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32
             div()
                 .absolute()
                 .left(px(24.0 + off))
-                .top(px(((h - size * 1.2) / 2.0).max(0.0) + off))
+                .top(px(line_top + off))
                 .font_family("Shrikhand")
                 .text_size(tang_ui::rem(size / tang_ui::font_scale()))
                 .line_height(px(size * 1.2))
