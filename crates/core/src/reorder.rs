@@ -157,7 +157,8 @@ pub fn region_occupied(items: &[Piece], r: &Span) -> bool {
 pub fn drop_direction(items: &[Piece], req: &Req) -> (i32, i32) {
     let (tx, ty) = nearest_cell(req.cols, req.rows, req.cx, req.cy, req.w, req.h);
     let region = Span::new(tx, ty, req.w, req.h);
-    let drop = items.iter().filter(|p| p.at.intersects(&region)).map(|p| p.at).reduce(|a, b| a.union(&b)).unwrap_or(region);
+    // AOSP getIntersectingRectanglesInRegion: boundingRect starts as the region.
+    let drop = items.iter().filter(|p| p.at.intersects(&region)).fold(region, |a, p| a.union(&p.at));
     let mut dx = ((drop.x as f32 + drop.w as f32 / 2.0) - req.cx) / req.w.max(1) as f32;
     let mut dy = ((drop.y as f32 + drop.h as f32 / 2.0) - req.cy) / req.h.max(1) as f32;
     // AOSP works in whole pixels: sub-pixel deltas are 0.

@@ -312,8 +312,9 @@ pub fn spans(p: &ProviderSize, cols: u32, rows: u32, cell_w: f32, cell_h: f32) -
             def = target;
         }
         let def = def.min(count);
-        let min = min_span.min(def).max(1);
-        let max = max_span.max(def);
+        // An axis the provider won't resize is locked at its default
+        // (stored min = max, so `limits()` keeps it handle-less too).
+        let (min, max) = if flag { (min_span.min(def).max(1), max_span.max(def)) } else { (def, def) };
         (min, def, max, flag && min < count && max > 1 && min < max)
     };
     let h = axis(p.min_w, p.min_resize_w, p.max_resize_w, p.target_cols, cell_w, cols, p.resize_mode & 1 != 0);
@@ -2008,5 +2009,18 @@ mod tests {
         let back: HostedWidget = toml::from_str(&t).unwrap();
         assert_eq!(back, w);
         assert_eq!(w.limits(4, 5).max, (4, 5));
+    }
+}
+
+#[cfg(test)]
+mod spans_lock_tests {
+    use super::*;
+    #[test]
+    fn non_resizable_axis_is_locked() {
+        // resizeMode = horizontal only, no minResizeHeight: height locked at default.
+        let p = ProviderSize { min_w: 110, min_h: 110, resize_mode: 1, ..Default::default() };
+        let s = spans(&p, 4, 5, 80.0, 100.0);
+        assert_eq!((s.min.1, s.max.1, s.handles.1), (s.def.1, s.def.1, false));
+        assert!(s.handles.0);
     }
 }

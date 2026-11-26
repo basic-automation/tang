@@ -58,6 +58,9 @@ pub(crate) struct Shake {
     items: Vec<(lay::Item, (f32, f32), u32)>,
     /// Returning to rest (150 ms, decelerate) since.
     ending: Option<Instant>,
+    /// Where the replaced shake left each icon (dx, dy, dscale): faded out
+    /// over `REST_MS` from `since` so a new shake never jumps.
+    carry: Vec<(lay::Item, (f32, f32, f32))>,
 }
 
 const HINT_MS: f32 = 650.0;
@@ -81,20 +84,40 @@ impl Shake {
     /// (dx, dy, scale) for `item` at `now`, `mag` = 0.12 × icon px; `None`
     /// once the whole shake has come to rest.
     pub(crate) fn look(&self, item: &lay::Item, now: Instant, mag: f32, icon: f32) -> Option<(f32, f32, f32)> {
-        let (_, v, delay) = self.items.iter().find(|(i, _, _)| i == item)?;
-        let p = match self.ending {
-            Some(e) => {
-                let u = (now.saturating_duration_since(e).as_secs_f32() * 1000.0 / REST_MS).min(1.0);
-                self.progress(*delay, e) * (1.0 - u).powf(3.0) // DECELERATE_1_5-ish tail
-            }
-            None => self.progress(*delay, now),
-        };
+        let (x, y, p) = self.norm(item, now)?;
         let dip = 4.0 / icon.max(1.0);
-        Some((v.0 * mag * p, v.1 * mag * p, 1.0 - dip * p))
+        Some((x * mag, y * mag, 1.0 - dip * p))
+    }
+
+    /// Unit-free look (dir.x·p, dir.y·p, p), own shake plus the faded carry.
+    fn norm(&self, item: &lay::Item, now: Instant) -> Option<(f32, f32, f32)> {
+        let carry = self.carry.iter().find(|(i, _)| i == item).map(|(_, c)| {
+            let u = (now.saturating_duration_since(self.since).as_secs_f32() * 1000.0 / REST_MS).min(1.0);
+            let k = (1.0 - u).powf(3.0);
+            (c.0 * k, c.1 * k, c.2 * k)
+        });
+        let own = self.items.iter().find(|(i, _, _)| i == item).map(|(_, v, delay)| {
+            let p = match self.ending {
+                Some(e) => {
+                    let u = (now.saturating_duration_since(e).as_secs_f32() * 1000.0 / REST_MS).min(1.0);
+                    self.progress(*delay, e) * (1.0 - u).powf(3.0) // DECELERATE_1_5-ish tail
+                }
+                None => self.progress(*delay, now),
+            };
+            (v.0 * p, v.1 * p, p)
+        });
+        match (own, carry) {
+            (None, None) => None,
+            (o, c) => {
+                let (o, c) = (o.unwrap_or_default(), c.unwrap_or_default());
+                Some((o.0 + c.0, o.1 + c.1, o.2 + c.2))
+            }
+        }
     }
 
     pub(crate) fn done(&self, now: Instant) -> bool {
-        self.ending.is_some_and(|e| now.saturating_duration_since(e).as_secs_f32() * 1000.0 >= REST_MS)
+        let carried = self.carry.is_empty() || now.saturating_duration_since(self.since).as_secs_f32() * 1000.0 >= REST_MS;
+        carried && self.ending.is_some_and(|e| now.saturating_duration_since(e).as_secs_f32() * 1000.0 >= REST_MS)
     }
 }
 
@@ -441,6 +464,14 @@ impl LauncherView {
                 d.reorder_at = Some(Instant::now());
             }
             self.shake_start(true, hint);
+        } else {
+            // Occupied but outside the reorder radius (Launcher3 leaves the
+            // last preview up): nothing previews, but the drop solves for
+            // this cell, never an older one.
+            if let Some(d) = self.wdrag.as_mut() {
+                d.plan = Some(plan);
+                d.reorder_at = None;
+            }
         }
     }
 
@@ -473,7 +504,11 @@ impl LauncherView {
         let mut out = vec![];
         // 0..60 ms start delays (Launcher3: Math.random() * 60), seeded once here.
         let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0x9e37, |d| d.subsec_nanos());
+        let here = self.wdrag.as_ref().map(|d| Span::new(plan.key.3 as i32, plan.key.2 as i32, d.w as i32, d.h as i32));
         for k in sol.moved(&plan.base) {
+            if hint && here.is_some_and(|r| !plan.base[k].at.intersects(&r)) {
+                continue; // Launcher3 MODE_HINT: only what the drop region covers nudges
+            }
             let Ref::Cell(i) = plan.refs[k] else { continue };
             let Some(item) = snap.map_or(page.cells.get(i), |s| s.cells.get(i)).map(|c| c.item.clone()) else { continue };
             let (to, orig) = (sol.items[k], plan.base[k].at);
@@ -494,9 +529,26 @@ impl LauncherView {
             self.shake_end();
             return;
         }
-        // motion: the old shake is replaced mid-flight (Launcher3 cancels it in its tracks)
-        self.shake = Some(Shake { hint, since: Instant::now(), items, ending: None });
+        // The replaced shake's current offsets carry over and fade (no jump).
+        let now = Instant::now();
+        let carry = self.shake_carry(now);
+        self.shake = Some(Shake { hint, since: now, items, ending: None, carry });
         self.icons_moving.set(true);
+    }
+
+    /// Every icon's current shake offset, frozen (only on replacement).
+    fn shake_carry(&self, now: Instant) -> Vec<(lay::Item, (f32, f32, f32))> {
+        let Some(s) = self.shake.as_ref() else { return vec![] };
+        let mut out: Vec<(lay::Item, (f32, f32, f32))> = vec![];
+        for i in s.items.iter().map(|(i, _, _)| i).chain(s.carry.iter().map(|(i, _)| i)) {
+            if out.iter().any(|(o, _)| o == i) {
+                continue;
+            }
+            if let Some(l) = s.norm(i, now) {
+                out.push((i.clone(), l));
+            }
+        }
+        out
     }
 
     /// Wiggles come to rest (150 ms) instead of stopping dead.
@@ -620,7 +672,7 @@ impl LauncherView {
         // Launcher3 `acceptDrop` / `onDrop`: the cached solution (even one
         // still waiting on the timer) is the drop; none = no room.
         let on_grid = self.wdrag.as_ref().is_some_and(|d| d.lifted && d.key.is_some());
-        let solvable = on_grid && self.wdrag.as_ref().and_then(|d| d.plan.as_ref()).is_some_and(|pl| pl.sol.is_some());
+        let solvable = on_grid && self.wdrag.as_ref().and_then(|d| d.plan.as_ref()).is_some_and(|pl| pl.sol.is_some() && self.wdrag.as_ref().and_then(|d| d.key).is_some_and(|(ws, pi, r, c)| pl.key == (ws, pi, r, c)));
         if p.is_some() && solvable {
             self.wdrag_apply_plan();
         }
