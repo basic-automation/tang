@@ -39,6 +39,8 @@ mod edit_view;
 mod tang_widgets;
 #[path = "fx_view.rs"]
 mod fx_view;
+#[path = "widget_drag.rs"]
+mod widget_drag;
 
 use crate::persist::{self, Paths};
 
@@ -160,6 +162,20 @@ fn drag_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                 entity.update(cx, |v, cx| match e.phase {
                     _ if v.preview.is_some() => {
                         v.preview_at(e.position, e.phase == TouchPhase::Ended, e.phase == TouchPhase::Cancelled, cx);
+                        cx.notify();
+                    }
+                    // A widget lifted from the picker / a Tang widget (edit-mode pans route via edit_pan).
+                    TouchPhase::Moved if v.wdrag.as_ref().is_some_and(|d| d.pan.is_none()) => {
+                        if v.widget_drag_move(e.position) {
+                            cx.notify();
+                        }
+                    }
+                    TouchPhase::Ended if v.wdrag.as_ref().is_some_and(|d| d.pan.is_none()) => {
+                        v.widget_drag_end(Some(e.position), cx);
+                        cx.notify();
+                    }
+                    _ if v.wdrag.as_ref().is_some_and(|d| d.pan.is_none()) => {
+                        v.widget_drag_end(None, cx);
                         cx.notify();
                     }
                     TouchPhase::Moved => {
@@ -481,7 +497,6 @@ enum DrawerTab {
 /// What a pan in widget edit mode is doing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum EditOp {
-    Move,
     Width,
     Height,
 }
@@ -595,7 +610,11 @@ struct LauncherView {
     /// Provider previews for the picker, by provider.
     widget_previews: HashMap<String, Arc<RenderImage>>,
     /// Widget being bound / configured: (id, provider, rows).
-    pending_widget: Option<(i32, String, u8, u8)>,
+    pending_widget: Option<widget_drag::PendingWidget>,
+    /// A widget lifted from the picker or moved in edit mode (widget_drag.rs).
+    wdrag: Option<widget_drag::WidgetDrag>,
+    /// Footprint ring springing between cells while a widget is lifted.
+    wd_anim: std::cell::RefCell<Option<([f32; 4], [f32; 4], Instant)>>,
     /// "Add to Home screen" request waiting on the confirm sheet.
     pin_request: Option<launcher_android_bridge::events::PinRequest>,
     widget_edit: Option<WidgetEdit>,
@@ -921,6 +940,8 @@ impl LauncherView {
             widget_picker_pkg: None,
             widget_previews: HashMap::new(),
             pending_widget: None,
+            wdrag: None,
+            wd_anim: Default::default(),
             pin_request: None,
             widget_edit: None,
             folder_open: None,
@@ -1189,6 +1210,11 @@ impl LauncherView {
                     ..Default::default()
                 };
                 let fx = shell.on_home(self.layout.default_workspace(), self.config.search_on_home);
+                // A lifted widget is cancelled first (ghost fades, icons slide
+                // back), then HOME goes home as usual.
+                if self.wdrag.is_some() {
+                    self.widget_drag_end(None, cx);
+                }
                 // Phase 5: HOME returns to the default workspace (its ⌂ page).
                 let def = self.layout.default_workspace();
                 self.switch_workspace(def);
@@ -1232,7 +1258,9 @@ impl LauncherView {
                 }
             }
             BridgeEvent::Back => {
-                if self.edit_back() {
+                if self.wdrag.is_some() {
+                    self.widget_drag_end(None, cx);
+                } else if self.edit_back() {
                 } else if self.close_menu() {
                 } else if self.icon_picker.take().is_some() {
                 } else if self.weather_sheet.take().is_some() {
@@ -1280,13 +1308,27 @@ impl LauncherView {
                 }
             }
             BridgeEvent::WidgetReady(id, ok) => {
-                if let Some((pid, provider, rows, span)) = self.pending_widget.take() {
-                    if pid == id && ok {
-                        log::info!("widget {id} added: {provider}");
-                        self.place_new_widget(id, provider, rows, span);
-                        self.save_layout(cx);
-                    } else {
-                        log::info!("widget {id}: not added");
+                // motion: exits via the widget's slot (Tang rects) and the home cells' FLIP
+                if let Some(pw) = self.pending_widget.take() {
+                    match (pw.id == id && ok, &pw.undo) {
+                        (true, Some(_)) => {
+                            log::info!("widget {id} added where it was dropped: {}", pw.provider);
+                            self.save_layout(cx);
+                        }
+                        (true, None) => {
+                            log::info!("widget {id} added: {}", pw.provider);
+                            if self.place_new_widget(id, pw.provider, pw.rows, pw.span) {
+                                self.save_layout(cx);
+                            } else {
+                                launcher_android_bridge::widgets::remove(id);
+                            }
+                        }
+                        (false, Some(undo)) => {
+                            log::info!("widget {id}: not added, drop undone");
+                            self.undo_widget_drop(pw.id, undo);
+                            self.save_layout(cx);
+                        }
+                        (false, None) => log::info!("widget {id}: not added"),
                     }
                 }
             }
@@ -2792,7 +2834,11 @@ impl LauncherView {
         let cells: Vec<Cell> = self.layout.cells(ws).clone();
         self.home_dims = (cols, rows);
         // Pixel-style: the grid fills upward, its last used row right above the dock.
-        let blocked = lay::with_widget_blocks(&cells, &self.layout.page_widgets(ws), cols, None);
+        let mut blocked = lay::with_widget_blocks(&cells, &self.layout.page_widgets(ws), cols, None);
+        // A lifted widget's live push-aside holds this page in visual rows.
+        if let Some(r) = self.wdrag_floor(ws, &page_id).filter(|r| *r < rows) {
+            blocked.push(Cell { row: r, col: 0, item: Item::Folder(lay::WIDGET_BLOCK.into()) });
+        }
         let shift = lay::fill_shift(&blocked, rows);
         let used = rows - shift;
         // Offsets from the home area's top-left; render adds the insets.
@@ -3939,8 +3985,10 @@ impl LauncherView {
                 _ => div().text_size(tang_ui::rem(11.0)).text_color(c(t.text())).child("Tue, Nov 24 · 18°").into_any_element(),
             };
             body = body.child(
-                div().id(("tang-widget", k)).min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
+                div().id(("tang-widget", k)).relative().min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
                     .active(|d| d.bg(c(popup::muted(&t))))
+                    // Long-press: drag it onto home (tap still adds).
+                    .child(widget_drag::picker_lift(cx.entity().downgrade(), provider.to_string(), 0, true, cols, rows))
                     .child(div().w(px(96.0)).h(px(64.0)).flex_none().rounded(px(12.0)).bg(ca(t.bg(), 0x60)).overflow_hidden().flex().items_center().justify_center().child(preview))
                     .child(
                         div().flex_1().overflow_hidden().flex().flex_col()
@@ -3964,8 +4012,9 @@ impl LauncherView {
             let span = ((p.min_w_dp as f32 / self.geo.cell_w.max(1.0)).ceil() as u8).clamp(1, self.geo.cols.max(1) as u8);
             let (provider, serial) = (p.provider.clone(), p.serial);
             body = body.child(
-                div().id(("widget-provider", n)).min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
+                div().id(("widget-provider", n)).relative().min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
                     .active(|d| d.bg(c(popup::muted(&t))))
+                    .child(widget_drag::picker_lift(cx.entity().downgrade(), provider.clone(), serial, false, span, rows))
                     .child(
                         div().w(px(96.0)).h(px(64.0)).flex_none().rounded(px(12.0)).bg(ca(t.bg(), 0x60)).overflow_hidden().flex().items_center().justify_center()
                             .children(self.widget_previews.get(&p.provider).map(|im| {
@@ -3983,7 +4032,7 @@ impl LauncherView {
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.widget_picker = None;
                         match launcher_android_bridge::widgets::add(&provider, serial) {
-                            Some(id) => v.pending_widget = Some((id, provider.clone(), rows, span)),
+                            Some(id) => v.pending_widget = Some(widget_drag::PendingWidget { id, provider: provider.clone(), rows, span, undo: None }),
                             None => actions::toast("Dang, that widget wouldn't."),
                         }
                         cx.notify();
@@ -4067,6 +4116,33 @@ impl LauncherView {
             }
             return true;
         }
+        // A Move in progress: the widget is lifted and follows the pan
+        // (across pages too, so its rect may be gone from this page).
+        // Lifted by the long-press itself (Tang widget): LongPress moves drive it.
+        if self.wdrag.as_ref().is_some_and(|d| d.pan.is_none()) {
+            return false;
+        }
+        if let Some((start, ax, ay)) = self.wdrag.as_ref().and_then(|d| d.pan) {
+            if start != e.position {
+                return true;
+            }
+            let d = e.delta.pixel_delta(px(16.0));
+            let (ax, ay) = (ax + f32::from(d.x), ay + f32::from(d.y));
+            if let Some(w) = self.wdrag.as_mut() {
+                w.pan = Some((start, ax, ay));
+            }
+            let p = gpui::point(start.x + px(ax), start.y + px(ay));
+            self.widget_drag_move(p);
+            if ended {
+                // Lands on the next frame (the render tick's rest timer).
+                self.edge_hold = None;
+                if let Some(w) = self.wdrag.as_mut() {
+                    w.last = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or(w.last);
+                }
+            }
+            return true;
+        }
+        let Some(ed) = self.widget_edit.as_mut() else { return false };
         let Some(w) = self.layout.widgets.iter().find(|w| w.id == ed.id) else { return false };
         let Some(at) = w.at else { return false };
         let (sw, sh) = w.span(g.cols);
@@ -4079,7 +4155,10 @@ impl LauncherView {
             } else if near(r[0] + r[2] / 2.0, r[1] + r[3] - 16.0) {
                 EditOp::Height
             } else if x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3] {
-                EditOp::Move
+                // Move lifts the widget (widget_drag.rs): any page, icons slide aside.
+                let id = ed.id;
+                ed.cand = None;
+                return self.lift_from_edit(id, e.position, r);
             } else {
                 return false;
             };
@@ -4094,7 +4173,7 @@ impl LauncherView {
         *ax += f32::from(d.x);
         *ay += f32::from(d.y);
         let (dc, dr) = ((*ax / g.cell_w).round() as i32, (*ay / g.cell_h).round() as i32);
-        let (mut row, mut col, mut cw, mut ch) = (at.row as i32, at.col as i32, sw as i32, sh as i32);
+        let (mut row, col, mut cw, mut ch) = (at.row as i32, at.col as i32, sw as i32, sh as i32);
         // Tang widgets keep their own limits (min width, max height).
         let tang = lay::TANG_WIDGETS.iter().find(|x| x.0 == w.provider);
         let min_h = w.min_rows.max(1) as i32;
@@ -4103,10 +4182,6 @@ impl LauncherView {
         let max_w = (g.cols as i32 - col).max(1);
         let min_w = tang.map_or(1, |x| x.4 as i32).min(max_w).max(1);
         match op {
-            EditOp::Move => {
-                row += dr;
-                col = (col + dc).clamp(0, (g.cols as i32 - cw).max(0));
-            }
             EditOp::Width => cw = (cw + dc).clamp(min_w, max_w),
             EditOp::Height => ch = (ch + dr).clamp(min_h.min(max_h), max_h),
         }
@@ -4144,11 +4219,14 @@ impl LauncherView {
             }
         }
         let at = lay::Pos { row: (row + dr as i32) as u32, col };
-        let occ = lay::with_widget_blocks(&cells, &widgets, cols, Some(id));
-        if !lay::span_free(&occ, cols, self.geo.rows + dr, at, w, h) {
+        // Over icons: they slide aside if the page fits them (else snap back).
+        let blocks: Vec<lay::Pos> = widgets.iter().filter(|x| x.id != id).flat_map(|x| x.covered(cols)).collect();
+        let bound = (self.geo.rows + dr).saturating_sub(self.geo.shift);
+        let Some(pushed) = lay::push_aside(&cells, &blocks, cols, bound, at, w, h) else {
             self.buzz(actions::Haptic::Reject);
             return;
-        }
+        };
+        let mut cells = pushed;
         if let Some(x) = widgets.iter_mut().find(|x| x.id == id) {
             x.at = Some(at);
             x.cols = w as u8;
@@ -4167,7 +4245,38 @@ impl LauncherView {
         let Some(ed) = self.widget_edit.as_ref() else { return vec![] };
         let t = self.themes.active();
         let g = self.geo;
-        let Some(&(_, r)) = self.widget_rects.iter().find(|(id, _)| *id == ed.id) else { return vec![] };
+        let entity = cx.entity().downgrade();
+        let pan_canvas = {
+            // Pans anywhere: the edit decides by where they start.
+                canvas(|_, _, _| {}, move |_, _, window, _| {
+                    let entity = entity.clone();
+                    window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _w, cx| {
+                        if !phase.bubble() {
+                            return;
+                        }
+                        let Some(entity) = entity.upgrade() else { return };
+                        let used = entity.update(cx, |v, cx| {
+                            let r = v.edit_pan(e);
+                            if r {
+                                cx.notify();
+                            }
+                            r
+                        });
+                        if used {
+                            cx.stop_propagation();
+                        }
+                    });
+                })
+                .absolute()
+                .inset_0()
+                .into_any_element()
+        };
+        // Lifted (moving, maybe to another page): the ghost stands in for the
+        // chrome; only the pan listener stays.
+        if self.wdrag.as_ref().is_some_and(|d| d.lifted) {
+            return vec![pan_canvas];
+        }
+        let Some(&(_, r)) = self.widget_rects.iter().find(|(id, _)| *id == ed.id) else { return vec![pan_canvas] };
         let full_top = g.dock_top - g.rows as f32 * g.cell_h;
         let rect = match ed.cand {
             Some((row, col, w, h)) => [g.x0 + col as f32 * g.cell_w, full_top + (row + g.shift as i32) as f32 * g.cell_h, w as f32 * g.cell_w, h as f32 * g.cell_h],
@@ -4187,31 +4296,8 @@ impl LauncherView {
         let handle = |x: f32, y: f32| div().absolute().left(px(x - 12.0)).top(px(y - 12.0)).size(px(24.0)).rounded(px(12.0)).bg(c(t.accent())).border_2().border_color(c(t.text()));
         let bar_y = if rect[1] > 64.0 { rect[1] - 48.0 } else { rect[1] + rect[3] + 8.0 };
         let id = ed.id;
-        let entity = cx.entity().downgrade();
         vec![
-            // Pans anywhere: the edit decides by where they start.
-            canvas(|_, _, _| {}, move |_, _, window, _| {
-                let entity = entity.clone();
-                window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _w, cx| {
-                    if !phase.bubble() {
-                        return;
-                    }
-                    let Some(entity) = entity.upgrade() else { return };
-                    let used = entity.update(cx, |v, cx| {
-                        let r = v.edit_pan(e);
-                        if r {
-                            cx.notify();
-                        }
-                        r
-                    });
-                    if used {
-                        cx.stop_propagation();
-                    }
-                });
-            })
-            .absolute()
-            .inset_0()
-            .into_any_element(),
+            pan_canvas,
             div()
                 .absolute()
                 .left(px(rect[0] + 2.0))
@@ -4275,19 +4361,30 @@ impl LauncherView {
         ]
     }
 
-    /// Put a newly added widget in the first free area of the grid that fits
-    /// its minimum size; with no room, it joins the top-region stack.
-    fn place_new_widget(&mut self, id: i32, provider: String, rows: u8, span: u8) {
+    /// Put a newly added widget in the first free area that fits its
+    /// minimum size: the page shown, else the next grid page with room, else
+    /// a new page after the last (like icons overflow). Never the legacy
+    /// stack: with no room at all it is refused with a toast (false).
+    fn place_new_widget(&mut self, id: i32, provider: String, rows: u8, span: u8) -> bool {
         let (cols, grid_rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
         let span = if span == 0 { cols.min(4) as u8 } else { span };
-        // New widgets land on the page shown, in the workspace shown.
+        // New widgets land in the workspace shown, from the page shown.
         let ws = self.current_ws();
-        let occ = lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), cols, None);
-        let at = lay::find_span(&occ, cols, grid_rows, span as u32, rows as u32);
-        let page = self.layout.grid_page_id(ws);
+        let from = self.layout.grid_index(ws).unwrap_or(0);
+        let Some((pi, at, _made)) = self.layout.find_widget_home(ws, from, span as u32, rows as u32, cols, grid_rows) else {
+            self.buzz(actions::Haptic::Reject);
+            actions::toast("No room for that thang, the whole gang's packed. Dang!");
+            return false;
+        };
+        let page = self.layout.workspaces[ws].pages[pi].id.clone();
         let tag = self.layout.widget_ws_tag(ws);
-        self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows, at, cols: if at.is_some() { span } else { 0 }, page, ws: tag });
+        self.layout.widgets.push(lay::HostedWidget { id, provider, rows, min_rows: rows, at: Some(at), cols: span, page: page.clone(), ws: tag });
+        if pi != from {
+            // Landed further along: show it there (PAGE slide).
+            self.go_page_animated(&page);
+        }
         self.layout_dirty = true;
+        true
     }
 
     /// Record a soak event for today and save soak.toml in the background.
@@ -4343,9 +4440,12 @@ impl LauncherView {
         } else {
             let Some(id) = launcher_android_bridge::widgets::allocate() else { return };
             if actions::pin_accept_widget(id) {
-                self.place_new_widget(id, r.key.clone(), 2, 0);
-                self.buzz(actions::Haptic::Confirm);
-                self.save_layout(cx);
+                if self.place_new_widget(id, r.key.clone(), 2, 0) {
+                    self.buzz(actions::Haptic::Confirm);
+                    self.save_layout(cx);
+                } else {
+                    launcher_android_bridge::widgets::remove(id);
+                }
             } else {
                 launcher_android_bridge::widgets::free(id);
                 actions::toast("The app snatched its widget back. Rude as hell.");
@@ -4422,11 +4522,14 @@ impl LauncherView {
             && self.folder_menu.is_none()
             && self.folder_confirm_remove.is_none()
             && self.preview.is_none()
-            && !self.drag.as_ref().is_some_and(|d| d.lifted);
+            && !self.drag.as_ref().is_some_and(|d| d.lifted)
+            && !self.wdrag.as_ref().is_some_and(|d| d.lifted);
+        // A dropped widget still binding / configuring has no view yet.
+        let pending = self.pending_widget.as_ref().map(|p| p.id);
         let rects: Vec<(i32, [i32; 4])> = self
             .widget_rects
             .iter()
-            .filter(|(id, _)| *id >= 0)
+            .filter(|(id, _)| *id >= 0 && Some(*id) != pending)
             .map(|(id, r)| (*id, [(r[0] * scale) as i32, (r[1] * scale) as i32, (r[2] * scale) as i32, (r[3] * scale) as i32]))
             .collect();
         if rects != self.widget_sent {
@@ -8718,6 +8821,27 @@ impl Render for LauncherView {
             }
             window.request_animation_frame();
         }
+        if let (Some((dir, since)), true) = (self.edge_hold, self.wdrag.as_ref().is_some_and(|d| d.lifted)) {
+            if since.elapsed() >= Duration::from_millis(400) {
+                self.wdrag_flip(dir);
+                self.edge_hold = Some((dir, Instant::now()));
+            }
+            window.request_animation_frame();
+        }
+        // Edit-mode moves ride pans, which don't reliably end: a finger
+        // resting 250 ms drops it (never while held at an edge to turn).
+        if let Some(d) = self.wdrag.as_ref().filter(|d| d.pan.is_some()) {
+            if self.edge_hold.is_none() && d.last.elapsed() >= Duration::from_millis(250) {
+                let (p, start) = (d.pos, d.pan.map(|x| x.0));
+                self.widget_drag_end(Some(p), cx);
+                // Momentum of the finished pan is ignored.
+                if let Some(ed) = self.widget_edit.as_mut() {
+                    ed.done = start;
+                }
+            } else {
+                window.request_animation_frame();
+            }
+        }
         if let Some(ed) = &self.widget_edit {
             if ed.cand.is_some() {
                 if ed.last.elapsed() >= Duration::from_millis(250) {
@@ -9206,6 +9330,8 @@ impl Render for LauncherView {
             vec![]
         };
         let ov_preview = { let e = drawn!(self, preview, preview, self.preview_view(vw)); self.fx.layer(&self.fx.preview, e, Layers::All) };
+        // Lifted widget: ghost 1:1 under the finger + footprint; enters / fades via fx.wdrag.
+        let ov_wdrag = { let e = self.wdrag_view(cx); if self.wdrag.is_some() { self.fx.layer(&self.fx.wdrag, e, Layers::All) } else { e } };
         div()
             .id("root")
             .relative()
@@ -9477,6 +9603,7 @@ impl Render for LauncherView {
             .children(ov_drop_bar)
             .children(self.drop_hint(cx))
             .children(self.drag_overlay())
+            .children(ov_wdrag)
 .children(ov_preview)
             .children(ov_safe)
             .child(drag_tracker(cx.entity().downgrade()).absolute().inset_0())

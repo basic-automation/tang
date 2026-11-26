@@ -357,6 +357,72 @@ pub fn span_free(occupied: &[Cell], cols: u32, rows: u32, at: Pos, w: u32, h: u3
     (at.row..at.row + h).all(|r| (at.col..at.col + w).all(|c| !used.contains(&Pos { row: r, col: c })))
 }
 
+/// Seat a `w`×`h` widget at `at`, pushing the icons under its footprint
+/// aside (Pixel-style): each displaced icon, in reading order, moves to the
+/// free cell nearest where it was, outside the footprint. `blocks` are the
+/// cells other widgets cover (they never move). Returns the new icon cells,
+/// or `None` when the footprint is out of bounds, overlaps a widget, or the
+/// page can't fit the displaced icons.
+pub fn push_aside(cells: &[Cell], blocks: &[Pos], cols: u32, rows: u32, at: Pos, w: u32, h: u32) -> Option<Vec<Cell>> {
+    if w == 0 || h == 0 || at.col + w > cols || at.row + h > rows {
+        return None;
+    }
+    let inside = |p: Pos| p.row >= at.row && p.row < at.row + h && p.col >= at.col && p.col < at.col + w;
+    if blocks.iter().any(|p| inside(*p)) {
+        return None;
+    }
+    let (mut moved, mut kept): (Vec<Cell>, Vec<Cell>) = cells.iter().cloned().partition(|c| inside(c.pos()));
+    if moved.is_empty() {
+        return Some(kept);
+    }
+    moved.sort_by_key(|c| (c.row, c.col));
+    // Occupancy for the search: kept icons, widget blocks and the footprint.
+    let mut occ: Vec<Cell> = kept.clone();
+    let mark = |p: Pos| Cell { row: p.row, col: p.col, item: Item::Folder(WIDGET_BLOCK.into()) };
+    occ.extend(blocks.iter().copied().map(mark));
+    for r in at.row..at.row + h {
+        for c in at.col..at.col + w {
+            occ.push(mark(Pos { row: r, col: c }));
+        }
+    }
+    for c in moved {
+        let p = nearest_free(&occ, cols, rows, c.pos())?;
+        occ.push(mark(p));
+        kept.push(Cell { row: p.row, col: p.col, item: c.item });
+    }
+    Some(kept)
+}
+
+impl Layout {
+    /// Where a new `w`×`h` widget goes in workspace `ws`: the first free
+    /// span on grid page `from`, else on the following grid pages, else on
+    /// a new grid page after the last one (created here; the bool says so).
+    /// `None` only when the widget can't fit even an empty page.
+    pub fn find_widget_home(&mut self, ws: usize, from: usize, w: u32, h: u32, cols: u32, rows: u32) -> Option<(usize, Pos, bool)> {
+        if w == 0 || h == 0 || w > cols || h > rows || ws >= self.workspaces.len() {
+            return None;
+        }
+        let mut pi = if self.workspaces[ws].pages.get(from).is_some_and(Page::is_grid) {
+            Some(from)
+        } else {
+            self.workspaces[ws].next_grid(from, 1)
+        };
+        let mut last = from;
+        while let Some(i) = pi {
+            last = i;
+            let page = &self.workspaces[ws].pages[i];
+            let mine: Vec<HostedWidget> = self.widgets.iter().filter(|x| self.widget_on(x, ws, &page.id)).cloned().collect();
+            let occ = with_widget_blocks(&page.cells, &mine, cols, None);
+            if let Some(p) = find_span(&occ, cols, rows, w, h) {
+                return Some((i, p, false));
+            }
+            pi = self.workspaces[ws].next_grid(i, 1);
+        }
+        let at = self.workspaces[ws].insert_grid_after(last);
+        Some((at, Pos { row: 0, col: 0 }, true))
+    }
+}
+
 fn one() -> u8 {
     1
 }
@@ -1716,5 +1782,51 @@ mod tests {
     fn out_of_bounds_reports_only() {
         let cells = vec![cell(0, 0, "a"), cell(5, 0, "b")];
         assert_eq!(out_of_bounds(&cells, 4, 4), vec![app("b")]);
+    }
+
+    #[test]
+    fn push_aside_moves_icons_out_of_the_footprint() {
+        let cells = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(1, 0, "c")];
+        let out = push_aside(&cells, &[], 4, 3, Pos { row: 0, col: 0 }, 2, 1).unwrap();
+        assert_eq!(out.len(), 3);
+        assert!(out.iter().all(|c| !(c.row == 0 && c.col < 2)), "{out:?}");
+        assert!(out.contains(&cell(1, 0, "c")), "untouched icons stay put");
+        let used: BTreeSet<Pos> = out.iter().map(Cell::pos).collect();
+        assert_eq!(used.len(), 3, "no two icons share a cell");
+        // Free spot: nothing moves.
+        assert_eq!(push_aside(&cells, &[], 4, 3, Pos { row: 2, col: 0 }, 4, 1).unwrap(), cells);
+    }
+
+    #[test]
+    fn push_aside_rejects_full_pages_widgets_and_bounds() {
+        let full: Vec<Cell> = (0..2).flat_map(|r| (0..2).map(move |c| cell(r, c, &format!("{r}{c}")))).collect();
+        assert_eq!(push_aside(&full, &[], 2, 2, Pos { row: 0, col: 0 }, 1, 1), None);
+        let blocks = [Pos { row: 1, col: 1 }];
+        assert_eq!(push_aside(&[], &blocks, 4, 3, Pos { row: 0, col: 0 }, 2, 2), None);
+        assert_eq!(push_aside(&[], &[], 4, 3, Pos { row: 2, col: 3 }, 2, 1), None);
+    }
+
+    #[test]
+    fn widget_home_skips_full_pages_and_creates_one() {
+        let mut l = Layout::migrate(&Config::default());
+        l.workspaces[0].pages[0].cells = (0..2).flat_map(|r| (0..2).map(move |c| cell(r, c, &format!("{r}{c}")))).collect();
+        l.workspaces[0].pages.push(Page::grid("grid-2"));
+        assert_eq!(l.find_widget_home(0, 0, 2, 1, 2, 2), Some((1, Pos { row: 0, col: 0 }, false)));
+        l.workspaces[0].pages[1].cells = l.workspaces[0].pages[0].cells.clone();
+        let (i, at, made) = l.find_widget_home(0, 0, 2, 1, 2, 2).unwrap();
+        assert_eq!((i, at, made, l.workspaces[0].pages.len()), (2, Pos { row: 0, col: 0 }, true, 3));
+        assert!(l.workspaces[0].pages[2].is_grid());
+        // A placed widget fills page 3 too: the next call makes page 4.
+        let id = l.workspaces[0].pages[2].id.clone();
+        l.widgets.push(HostedWidget { id: -1, provider: TANG_GLANCE.into(), rows: 2, min_rows: 1, at: Some(Pos { row: 0, col: 0 }), cols: 2, page: id, ws: None });
+        assert_eq!(l.find_widget_home(0, 2, 2, 1, 2, 2).map(|x| (x.0, x.2)), Some((3, true)));
+    }
+
+    #[test]
+    fn widget_too_big_for_any_page_is_rejected() {
+        let mut l = Layout::migrate(&Config::default());
+        assert_eq!(l.find_widget_home(0, 0, 5, 1, 4, 5), None);
+        assert_eq!(l.find_widget_home(0, 0, 1, 6, 4, 5), None);
+        assert_eq!(l.workspaces[0].pages.len(), 1, "no page made for a reject");
     }
 }

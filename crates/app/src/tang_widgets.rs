@@ -44,15 +44,22 @@ impl LauncherView {
     pub(super) fn add_tang_widget(&mut self, provider: &str) {
         let Some(&(_, _, cols, rows, _, _)) = lay::TANG_WIDGETS.iter().find(|w| w.0 == provider) else { return };
         let id = self.layout.next_tang_id();
-        self.place_new_widget(id, provider.to_string(), rows, cols);
+        if !self.place_new_widget(id, provider.to_string(), rows, cols) {
+            return;
+        }
+        self.tang_widget_added(provider);
+        self.buzz(actions::Haptic::Confirm);
+        self.layout_dirty = true;
+    }
+
+    /// A Tang widget landed (tap-add or drop): the glance starts watching.
+    pub(super) fn tang_widget_added(&mut self, provider: &str) {
         if provider == lay::TANG_GLANCE && !self.layout.home.glance {
             self.layout.home.glance = true;
             launcher_android_bridge::glance::watch(true);
             launcher_android_bridge::glance::request_calendar();
             self.refresh_glance();
         }
-        self.buzz(actions::Haptic::Confirm);
-        self.layout_dirty = true;
     }
 
     /// One-time: the built-in wordmark row and glance slot become Tang
@@ -109,6 +116,9 @@ impl LauncherView {
 
     fn tang_widget_at(&self, id: i32, provider: &str, r: [f32; 4], alpha: f32, dy: f32, leaving: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.themes.active().clone();
+        // Lifted (moving to a new spot): its old slot fades back to a trace.
+        let lifted = self.wdrag.as_ref().is_some_and(|d| d.lifted && d.kind == super::widget_drag::WKind::Existing(id));
+        let alpha = alpha * (1.0 - 0.75 * self.tog(161, id as u64, lifted));
         {
             {
                 let content: AnyElement = match provider {
@@ -160,10 +170,14 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.widget_edit.is_some() || v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
+                        if v.widget_edit.is_some() || v.wdrag.is_some() || v.widget_picker.is_some() || v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.widget_long_press(id);
+                        // Held on: past the touch slop it lifts and moves like any widget.
+                        if v.widget_edit.is_some() {
+                            v.arm_widget_lift(id, e.position);
+                        }
                         cx.notify();
                         true
                     });
