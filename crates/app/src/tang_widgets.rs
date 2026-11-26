@@ -160,7 +160,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
+                        if v.widget_edit.is_some() || v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.widget_long_press(id);

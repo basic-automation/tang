@@ -439,6 +439,9 @@ pub struct Layout {
     /// Glance weather (Phase 6): opt-in, off by default.
     #[serde(default)]
     pub weather: crate::weather::WeatherPrefs,
+    /// The one-time move of stacked (`at: None`) widgets onto the grid ran.
+    #[serde(default)]
+    pub stack_placed: bool,
 }
 
 fn default_columns() -> u32 {
@@ -487,6 +490,7 @@ impl Layout {
             widgets: vec![],
             icon_style: String::new(),
             weather: Default::default(),
+            stack_placed: false,
         }
     }
 
@@ -593,52 +597,70 @@ impl Layout {
     }
 
     /// Older layouts kept some widgets unplaced (`at: None`): a full-width
-    /// stack above the grid. Give each a real grid slot so it moves and
-    /// resizes like any other widget, keeping the look: the stack takes the
-    /// top data rows in stored order and the page's pins and placed widgets
-    /// move to the visual rows they were drawn at (`rows` = grid rows with no
+    /// stack above the grid of each workspace's shown grid page. Give each a
+    /// real grid slot so it moves and resizes like any other widget, keeping
+    /// the look: the stack takes the top data rows in stored order (clamped
+    /// like the old renderer: at least one grid row stays free, widgets that
+    /// didn't fit stay stacked) and the page's pins and placed widgets move to
+    /// the visual rows they were drawn at (`rows` = portrait grid rows with no
     /// stack, so the fill shift that put them above the dock is baked in).
-    /// Returns true when anything changed.
+    /// Runs once per layout (`stack_placed`); returns true when the layout
+    /// changed (the flag included), so the caller saves it.
     pub fn place_stacked_widgets(&mut self, cols: u32, rows: u32) -> bool {
+        if self.stack_placed || rows == 0 {
+            return false;
+        }
+        self.stack_placed = true;
         let cols = cols.max(1);
-        let mut changed = false;
         for ws in 0..self.workspaces.len() {
-            for pi in 0..self.workspaces[ws].pages.len() {
-                if !self.workspaces[ws].pages[pi].is_grid() {
+            // Only the page the old renderer stacked on; widgets elsewhere
+            // were never drawn and stay as they were.
+            let Some(pi) = self.grid_index(ws) else { continue };
+            if !self.workspaces[ws].pages.get(pi).is_some_and(Page::is_grid) {
+                continue;
+            }
+            let page = self.workspaces[ws].pages[pi].id.clone();
+            let on: Vec<usize> = (0..self.widgets.len()).filter(|&i| self.widget_on(&self.widgets[i], ws, &page)).collect();
+            // Old renderer: each stacked widget gets min(rows, room left with
+            // one grid row kept), zero-row ones are skipped.
+            let mut stack = 0u32;
+            let mut fit: Vec<(usize, u8)> = Vec::new();
+            for &i in on.iter().filter(|&&i| self.widgets[i].at.is_none()) {
+                let w = &self.widgets[i];
+                let cap = TANG_WIDGETS.iter().find(|t| t.0 == w.provider).map_or(u8::MAX, |t| t.5).max(1);
+                let r = (w.rows.min(cap) as u32).min(rows.saturating_sub(1 + stack));
+                if r == 0 {
                     continue;
                 }
-                let page = self.workspaces[ws].pages[pi].id.clone();
-                let on: Vec<usize> = (0..self.widgets.len()).filter(|&i| self.widget_on(&self.widgets[i], ws, &page)).collect();
-                let stacked: Vec<usize> = on.iter().copied().filter(|&i| self.widgets[i].at.is_none()).collect();
-                if stacked.is_empty() {
-                    continue;
+                fit.push((i, r as u8));
+                stack += r;
+            }
+            if fit.is_empty() {
+                continue;
+            }
+            let placed: Vec<HostedWidget> = on.iter().filter(|&&i| self.widgets[i].at.is_some()).map(|&i| self.widgets[i].clone()).collect();
+            let cells = &mut self.workspaces[ws].pages[pi].cells;
+            let blocked = with_widget_blocks(cells, &placed, cols, None);
+            let down = stack + fill_shift(&blocked, rows - stack);
+            for c in cells.iter_mut() {
+                c.row += down;
+            }
+            for &i in &on {
+                if let Some(p) = &mut self.widgets[i].at {
+                    p.row += down;
                 }
-                let stack: u32 = stacked.iter().map(|&i| self.widgets[i].rows.max(1) as u32).sum();
-                let placed: Vec<HostedWidget> = on.iter().filter(|&&i| self.widgets[i].at.is_some()).map(|&i| self.widgets[i].clone()).collect();
-                let cells = &mut self.workspaces[ws].pages[pi].cells;
-                let blocked = with_widget_blocks(cells, &placed, cols, None);
-                let shift = fill_shift(&blocked, rows.saturating_sub(stack));
-                let down = stack + shift;
-                for c in cells.iter_mut() {
-                    c.row += down;
-                }
-                for &i in &on {
-                    if let Some(p) = &mut self.widgets[i].at {
-                        p.row += down;
-                    }
-                }
-                let mut top = 0;
-                for &i in &stacked {
-                    let w = &mut self.widgets[i];
-                    w.rows = w.rows.max(1);
-                    w.at = Some(Pos { row: top, col: 0 });
-                    w.cols = cols.min(u8::MAX as u32) as u8;
-                    top += w.rows as u32;
-                }
-                changed = true;
+            }
+            let mut top = 0;
+            for (i, r) in fit {
+                let w = &mut self.widgets[i];
+                w.rows = r;
+                w.min_rows = w.min_rows.clamp(1, r);
+                w.at = Some(Pos { row: top, col: 0 });
+                w.cols = cols.min(u8::MAX as u32) as u8;
+                top += r as u32;
             }
         }
-        changed
+        true
     }
 
     /// Workspace id to record on a widget placed in `ws` (`None` for the default).
@@ -1266,6 +1288,52 @@ mod tests {
         // It survives a TOML round trip (serde unchanged).
         let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
         assert_eq!(back.widgets, l.widgets);
+    }
+
+    #[test]
+    fn stacked_widgets_clamp_like_the_old_stack_and_run_once() {
+        let mut l = Layout::default();
+        let page = l.grid_page_id(0);
+        l.cells_mut(0).clear();
+        l.cells_mut(0).push(Cell { row: 0, col: 0, item: Item::App("a".into()) });
+        let w = |id: i32, p: &str, rows: u8, pg: &str| HostedWidget { id, provider: p.into(), rows, min_rows: rows, at: None, cols: 0, page: pg.into(), ws: None };
+        // Glance stored at 3 rows (over its cap of 2); then an app widget that
+        // only partly fits; then one with no room; one on another page.
+        l.widgets.push(w(-1, TANG_GLANCE, 3, &page));
+        l.widgets.push(w(5, "a/.B", 4, &page));
+        l.widgets.push(w(6, "a/.C", 2, &page));
+        l.widgets.push(w(7, "a/.D", 1, "elsewhere"));
+        // 6 rows: glance 2, app widget 3 (keeps one row), the last stays stacked.
+        assert!(l.place_stacked_widgets(4, 6));
+        assert_eq!((l.widgets[0].at, l.widgets[0].rows, l.widgets[0].min_rows), (Some(Pos { row: 0, col: 0 }), 2, 2));
+        assert_eq!((l.widgets[1].at, l.widgets[1].rows), (Some(Pos { row: 2, col: 0 }), 3));
+        assert_eq!(l.widgets[2].at, None);
+        assert_eq!(l.widgets[3].at, None);
+        // The pin stays inside the grid, right above the dock.
+        assert_eq!(l.cells(0)[0].row, 5);
+        assert!(out_of_bounds(l.cells(0), 4, 6).is_empty());
+        // Leftover at: None widgets never re-trigger it.
+        assert!(l.stack_placed);
+        let before = l.clone();
+        assert!(!l.place_stacked_widgets(4, 6));
+        assert_eq!(l, before);
+    }
+
+    #[test]
+    fn legacy_toml_without_positions_parses_and_migrates() {
+        let mut l = Layout::default();
+        let page = l.grid_page_id(0);
+        l.widgets.push(HostedWidget { id: -1, provider: TANG_WORDMARK.into(), rows: 2, min_rows: 1, at: None, cols: 0, page, ws: None });
+        let mut text = toml::to_string(&l).unwrap();
+        // An old file: no `at`, `cols` or `stack_placed` keys at all.
+        text = text.lines().filter(|x| !x.starts_with("stack_placed") && !x.starts_with("cols =") && !x.starts_with("[widget.at]") && !x.starts_with("row =") && !x.starts_with("col =")).collect::<Vec<_>>().join("\n");
+        let mut old: Layout = toml::from_str(&text).unwrap();
+        assert!(!old.stack_placed && old.widgets[0].at.is_none());
+        assert!(old.place_stacked_widgets(4, 10));
+        assert_eq!(old.widgets[0].at, Some(Pos { row: 0, col: 0 }));
+        let back: Layout = toml::from_str(&toml::to_string(&old).unwrap()).unwrap();
+        assert!(back.stack_placed);
+        assert_eq!(back.widgets, old.widgets);
     }
 
     #[test]

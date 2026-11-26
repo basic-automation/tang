@@ -2766,8 +2766,10 @@ impl LauncherView {
         // Older layouts kept some widgets unplaced (a stack above the grid):
         // give them real grid slots once, so they lift / move / resize like
         // any Android widget. Same look; the stack below is only a fallback
-        // for read-only layouts.
-        if !self.layout.read_only && total_rows > 0 && self.layout.widgets.iter().any(|w| w.at.is_none()) && self.layout.place_stacked_widgets(cols, total_rows) {
+        // for read-only layouts. Portrait only (landscape is a temporary
+        // view), and once per layout (`stack_placed`), so no per-frame work.
+        let landscape = vw > avail + top;
+        if !self.layout.stack_placed && !self.layout.read_only && !landscape && self.pending_cols.is_none() && total_rows > 0 && self.layout.place_stacked_widgets(cols, total_rows) {
             log::info!("placed stacked widgets on the grid ({cols}×{total_rows})");
             self.layout_dirty = true;
         }
@@ -2829,7 +2831,6 @@ impl LauncherView {
         let hidden = lay::out_of_bounds(&cells, cols, rows);
         // Landscape is a temporary view of the same layout: never move or
         // unpin anything because fewer rows fit sideways.
-        let landscape = vw > avail + top;
         if !landscape && !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
             match lay::fit_into(&blocked, cols, rows).map(|mut v| {
                 lay::strip_widget_blocks(&mut v);
@@ -3164,7 +3165,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
+                        if v.widget_edit.is_some() || v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -4097,7 +4098,8 @@ impl LauncherView {
         // Tang widgets keep their own limits (min width, max height).
         let tang = lay::TANG_WIDGETS.iter().find(|x| x.0 == w.provider);
         let min_h = w.min_rows.max(1) as i32;
-        let max_h = tang.map_or(*lay::WIDGET_ROWS.end(), |x| x.5).max(1) as i32;
+        // A widget already taller than its cap may only shrink under the finger.
+        let max_h = (tang.map_or(*lay::WIDGET_ROWS.end(), |x| x.5).max(1) as i32).max(sh as i32);
         let max_w = (g.cols as i32 - col).max(1);
         let min_w = tang.map_or(1, |x| x.4 as i32).min(max_w).max(1);
         match op {
