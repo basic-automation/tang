@@ -151,6 +151,65 @@ public final class LauncherBridge {
         }
     }
 
+    /** Id of the current wallpaper on `which` (1 home, 2 lock), or -1. */
+    public static int getWallpaperId(int which) {
+        try {
+            int flag = which == 2 ? WallpaperManager.FLAG_LOCK : WallpaperManager.FLAG_SYSTEM;
+            return WallpaperManager.getInstance(ctx).getWallpaperId(flag);
+        } catch (Exception e) {
+            Log.w(TAG, "getWallpaperId: " + e);
+            return -1;
+        }
+    }
+
+    /** Copy the current home wallpaper to `path` (theme presets: adopt an
+     *  external change). The original file if readable, else the drawable
+     *  rendered at most 2560 px on the long side as PNG. False for a live
+     *  wallpaper or no access. */
+    public static boolean copySystemWallpaper(String path) {
+        WallpaperManager wm = WallpaperManager.getInstance(ctx);
+        java.io.File out = new java.io.File(path);
+        java.io.File tmp = new java.io.File(path + ".tmp");
+        try {
+            if (wm.getWallpaperInfo() != null) return false; // live wallpaper: no bitmap
+            if (out.getParentFile() != null) out.getParentFile().mkdirs();
+            try (android.os.ParcelFileDescriptor pfd = wm.getWallpaperFile(WallpaperManager.FLAG_SYSTEM)) {
+                if (pfd != null) {
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(pfd.getFileDescriptor());
+                         java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    }
+                    return tmp.renameTo(out);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "copySystemWallpaper file: " + e);
+            }
+            Drawable d = wm.getDrawable();
+            if (d == null) return false;
+            int w = Math.max(1, d.getIntrinsicWidth()), h = Math.max(1, d.getIntrinsicHeight());
+            float k = Math.min(1f, 2560f / Math.max(w, h));
+            int bw = Math.max(1, Math.round(w * k)), bh = Math.max(1, Math.round(h * k));
+            Bitmap bm = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            try {
+                Canvas c = new Canvas(bm);
+                d.setBounds(0, 0, bw, bh);
+                d.draw(c);
+                try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
+                    if (!bm.compress(Bitmap.CompressFormat.PNG, 100, os)) return false;
+                }
+            } finally {
+                bm.recycle();
+            }
+            return tmp.renameTo(out);
+        } catch (Exception | OutOfMemoryError e) {
+            Log.w(TAG, "copySystemWallpaper: " + e);
+            tmp.delete();
+            return false;
+        }
+    }
+
     /** Dark status/nav bar icons on a light theme (Phase 5 bundles). */
     public static void setLightBars(boolean light) {
         android.app.Activity a = LauncherActivity.live();

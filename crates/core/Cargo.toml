@@ -6,6 +6,7 @@ publish = false
 description = "Platform- and UI-independent launcher logic: app model, search, usage, config."
 
 [dependencies]
+launcher-theme = { path = "../theme" }
 tang-motion = { path = "../motion" }
 nucleo-matcher = "0.3"
 serde = { version = "1", features = ["derive"] }
