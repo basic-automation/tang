@@ -1260,8 +1260,7 @@ impl LauncherView {
                 } else if self.settings_open {
                     self.settings_open = false;
                 } else if self.editing_wordmark {
-                    self.editing_wordmark = false;
-                    self.hide_keyboard();
+                    self.finish_wordmark_edit();
                 } else if self.widget_menu.take().is_some() || self.home_menu.take().is_some() {
                 } else if self.drawer_open() {
                     if !self.query.is_empty() {
@@ -1444,6 +1443,9 @@ impl LauncherView {
                 // visit's dismissal.
                 let was_up = self.insets[4] > 0.0;
                 self.insets = v;
+                if was_up && v[4] <= 0.0 && self.editing_wordmark {
+                    self.finish_wordmark_edit();
+                }
                 if was_up && v[4] <= 0.0 && self.keyboard && !self.editing_wordmark && self.edit.renaming.is_none() && self.folder_rename.is_none() {
                     self.keyboard = false;
                     if self.config.search_on_home && self.query.is_empty() {
@@ -6983,7 +6985,18 @@ impl LauncherView {
         }
     }
 
+    /// End a wordmark edit: drop the caret, keep the text (an empty one
+    /// falls back to "Tang"), hide the keyboard.
+    fn finish_wordmark_edit(&mut self) {
+        if self.editing_wordmark {
+            self.editing_wordmark = false;
+            self.layout_dirty = true;
+        }
+        self.hide_keyboard();
+    }
+
     fn hide_keyboard(&mut self) {
+        self.editing_wordmark = false;
         if self.keyboard {
             self.keyboard = false;
             gpui_mobile::hide_keyboard();
@@ -7144,10 +7157,7 @@ impl LauncherView {
                     "\x08" => {
                         self.layout.wordmark_text.pop();
                     }
-                    "\n" => {
-                        self.editing_wordmark = false;
-                        self.hide_keyboard();
-                    }
+                    "\n" => self.finish_wordmark_edit(),
                     s => {
                         if self.layout.wordmark_text.chars().count() < 16 {
                             self.layout.wordmark_text.push_str(s);
@@ -9127,6 +9137,10 @@ impl Render for LauncherView {
             .size_full()
             // Any touch on home stops a settling page dead under the finger.
             .capture_any_mouse_down(cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                if v.editing_wordmark {
+                    v.finish_wordmark_edit();
+                    cx.notify();
+                }
                 v.page_grab();
                 v.touch_down = true;
                 // Input wins: a running welcome jumps to its end this frame.
