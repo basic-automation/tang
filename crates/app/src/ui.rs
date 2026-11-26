@@ -2763,6 +2763,14 @@ impl LauncherView {
         let total_rows = lay::home_rows(0.0, avail - dock_h - glance_h, cell_h);
         let wm_rows = (self.layout.home.wordmark_rows as u32).min(total_rows.saturating_sub(1));
         let wm_h = wm_rows as f32 * cell_h;
+        // Older layouts kept some widgets unplaced (a stack above the grid):
+        // give them real grid slots once, so they lift / move / resize like
+        // any Android widget. Same look; the stack below is only a fallback
+        // for read-only layouts.
+        if !self.layout.read_only && total_rows > 0 && self.layout.widgets.iter().any(|w| w.at.is_none()) && self.layout.place_stacked_widgets(cols, total_rows) {
+            log::info!("placed stacked widgets on the grid ({cols}×{total_rows})");
+            self.layout_dirty = true;
+        }
         // Android widgets stack under the wordmark, full grid width.
         let mut top_rows = wm_rows;
         let mut wrects: Vec<(i32, [f32; 4])> = Vec::new();
@@ -4086,14 +4094,19 @@ impl LauncherView {
         *ay += f32::from(d.y);
         let (dc, dr) = ((*ax / g.cell_w).round() as i32, (*ay / g.cell_h).round() as i32);
         let (mut row, mut col, mut cw, mut ch) = (at.row as i32, at.col as i32, sw as i32, sh as i32);
+        // Tang widgets keep their own limits (min width, max height).
+        let tang = lay::TANG_WIDGETS.iter().find(|x| x.0 == w.provider);
         let min_h = w.min_rows.max(1) as i32;
+        let max_h = tang.map_or(*lay::WIDGET_ROWS.end(), |x| x.5).max(1) as i32;
+        let max_w = (g.cols as i32 - col).max(1);
+        let min_w = tang.map_or(1, |x| x.4 as i32).min(max_w).max(1);
         match op {
             EditOp::Move => {
                 row += dr;
-                col = (col + dc).clamp(0, g.cols as i32 - cw);
+                col = (col + dc).clamp(0, (g.cols as i32 - cw).max(0));
             }
-            EditOp::Width => cw = (cw + dc).clamp(1, g.cols as i32 - col),
-            EditOp::Height => ch = (ch + dr).clamp(min_h, *lay::WIDGET_ROWS.end() as i32),
+            EditOp::Width => cw = (cw + dc).clamp(min_w, max_w),
+            EditOp::Height => ch = (ch + dr).clamp(min_h.min(max_h), max_h),
         }
         // Visual bounds: data rows run from −shift to rows − 1 − shift.
         row = row.clamp(-(g.shift as i32), g.rows as i32 - g.shift as i32 - ch);
@@ -4238,6 +4251,17 @@ impl LauncherView {
                             cx.notify();
                         })),
                 )
+                // Tang-only settings (wordmark text, glance) live behind ⋮.
+                // motion: static (fixed per widget while edit is open; the edit chrome animates as a whole)
+                .when(tang.is_some_and(|x| x.0 == lay::TANG_WORDMARK || x.0 == lay::TANG_GLANCE), |d| d.child(
+                    div().id("wedit-more").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("⋮")
+                        .on_click(cx.listener(move |v, _, _w, cx| {
+                            v.widget_edit = None;
+                            v.widget_menu = Some(gpui::point(px(rect[0] + rect[2] / 2.0), px(rect[1] + rect[3] / 2.0)));
+                            v.widget_target = Some(id);
+                            cx.notify();
+                        })),
+                ))
                 .child(
                     div().id("wedit-done").px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("That's that thang")
                         .on_click(cx.listener(|v, _, _w, cx| {
@@ -4445,6 +4469,7 @@ impl LauncherView {
         let tang = lay::TANG_WIDGETS.iter().find(|x| x.0 == prov).copied();
         let is_wordmark = target.is_none() || prov == lay::TANG_WORDMARK;
         let is_glance = prov == lay::TANG_GLANCE;
+        let placed = target.is_some_and(|id| self.layout.widgets.iter().any(|w| w.id == id && w.at.is_some()));
         let (cur, range, title) = match target {
             None => (self.layout.home.wordmark_rows, *lay::WORDMARK_ROWS.start()..=*lay::WORDMARK_ROWS.end(), "TANG BANG".to_string()),
             Some(id) => {
@@ -4488,7 +4513,10 @@ impl LauncherView {
                 .flex()
                 .flex_col()
                 .child(div().px_4().pt_2().ty(Type::Details).text_color(c(t.text_dim())).child(title))
-                .child(
+                // Placed widgets resize with their edit handles (the picker
+                // could overlap neighbours); it stays for the stack fallback.
+                // motion: static (menu rows fixed while the menu is open; the menu animates as a whole)
+                .when(!placed, |d| d.child(
                     div().h(px(48.0)).px_4().flex().items_center().gap_3()
                         .child(div().flex_1().text_color(c(t.text())).child("How big a bang"))
                         .child(div().flex().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
@@ -4513,7 +4541,7 @@ impl LauncherView {
                                     .into_any_element()
                             }).collect::<Vec<_>>(),
                         )),
-                )
+                ))
                 // motion: static (menu rows fixed while the menu is open; the menu animates as a whole)
                 .when(is_glance, |d| d
                     .child(div().id("gl-settings").h(px(48.0)).px_4().flex().items_center().gap_3().text_color(c(t.text())).active(|d| d.bg(c(popup::muted(t))))

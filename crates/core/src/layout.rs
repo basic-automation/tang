@@ -592,6 +592,55 @@ impl Layout {
         in_ws && w.page == page
     }
 
+    /// Older layouts kept some widgets unplaced (`at: None`): a full-width
+    /// stack above the grid. Give each a real grid slot so it moves and
+    /// resizes like any other widget, keeping the look: the stack takes the
+    /// top data rows in stored order and the page's pins and placed widgets
+    /// move to the visual rows they were drawn at (`rows` = grid rows with no
+    /// stack, so the fill shift that put them above the dock is baked in).
+    /// Returns true when anything changed.
+    pub fn place_stacked_widgets(&mut self, cols: u32, rows: u32) -> bool {
+        let cols = cols.max(1);
+        let mut changed = false;
+        for ws in 0..self.workspaces.len() {
+            for pi in 0..self.workspaces[ws].pages.len() {
+                if !self.workspaces[ws].pages[pi].is_grid() {
+                    continue;
+                }
+                let page = self.workspaces[ws].pages[pi].id.clone();
+                let on: Vec<usize> = (0..self.widgets.len()).filter(|&i| self.widget_on(&self.widgets[i], ws, &page)).collect();
+                let stacked: Vec<usize> = on.iter().copied().filter(|&i| self.widgets[i].at.is_none()).collect();
+                if stacked.is_empty() {
+                    continue;
+                }
+                let stack: u32 = stacked.iter().map(|&i| self.widgets[i].rows.max(1) as u32).sum();
+                let placed: Vec<HostedWidget> = on.iter().filter(|&&i| self.widgets[i].at.is_some()).map(|&i| self.widgets[i].clone()).collect();
+                let cells = &mut self.workspaces[ws].pages[pi].cells;
+                let blocked = with_widget_blocks(cells, &placed, cols, None);
+                let shift = fill_shift(&blocked, rows.saturating_sub(stack));
+                let down = stack + shift;
+                for c in cells.iter_mut() {
+                    c.row += down;
+                }
+                for &i in &on {
+                    if let Some(p) = &mut self.widgets[i].at {
+                        p.row += down;
+                    }
+                }
+                let mut top = 0;
+                for &i in &stacked {
+                    let w = &mut self.widgets[i];
+                    w.rows = w.rows.max(1);
+                    w.at = Some(Pos { row: top, col: 0 });
+                    w.cols = cols.min(u8::MAX as u32) as u8;
+                    top += w.rows as u32;
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Workspace id to record on a widget placed in `ws` (`None` for the default).
     pub fn widget_ws_tag(&self, ws: usize) -> Option<String> {
         (ws != self.default_workspace()).then(|| self.workspaces.get(ws).map(|w| w.id.clone())).flatten()
@@ -1183,6 +1232,40 @@ mod tests {
         l.widgets.push(HostedWidget { id: 9, provider: "a/.B".into(), rows: 1, min_rows: 1, at: None, cols: 0, page: "home".into(), ws: None });
         assert_eq!(l.next_tang_id(), -2);
         assert!(l.widgets[0].is_tang() && !l.widgets[1].is_tang());
+    }
+
+    #[test]
+    fn stacked_widgets_get_grid_slots_and_keep_the_look() {
+        let mut l = Layout::default();
+        let page = l.grid_page_id(0);
+        let cells = l.cells_mut(0);
+        cells.clear();
+        cells.push(Cell { row: 0, col: 0, item: Item::App("a".into()) });
+        cells.push(Cell { row: 1, col: 3, item: Item::App("b".into()) });
+        let w = |id: i32, p: &str, rows: u8, at: Option<Pos>, cols: u8| HostedWidget { id, provider: p.into(), rows, min_rows: 1, at, cols, page: page.clone(), ws: None };
+        l.widgets.push(w(-1, TANG_WORDMARK, 2, None, 0));
+        l.widgets.push(w(-2, TANG_GLANCE, 1, None, 0));
+        l.widgets.push(w(7, "a/.B", 1, Some(Pos { row: 2, col: 0 }), 2));
+        // 10 grid rows, 4 cols: stack 3 rows on top; pins + placed widget
+        // used 3 rows, drawn above the dock (shift 4) → rows 7..=9 now.
+        assert!(l.place_stacked_widgets(4, 10));
+        assert_eq!((l.widgets[0].at, l.widgets[0].cols, l.widgets[0].rows), (Some(Pos { row: 0, col: 0 }), 4, 2));
+        assert_eq!((l.widgets[1].at, l.widgets[1].cols), (Some(Pos { row: 2, col: 0 }), 4));
+        assert_eq!(l.widgets[2].at, Some(Pos { row: 9, col: 0 }));
+        let rows: Vec<u32> = l.cells(0).iter().map(|c| c.row).collect();
+        assert_eq!(rows, vec![7, 8]);
+        // Nothing overlaps, and the grid now fills every row (no shift).
+        let blocked = with_widget_blocks(l.cells(0), &l.page_widgets(0), 4, None);
+        let uniq: BTreeSet<Pos> = blocked.iter().map(Cell::pos).collect();
+        assert_eq!(uniq.len(), blocked.len());
+        assert_eq!(fill_shift(&blocked, 10), 0);
+        // Second run: nothing left to place.
+        let before = l.clone();
+        assert!(!l.place_stacked_widgets(4, 10));
+        assert_eq!(l, before);
+        // It survives a TOML round trip (serde unchanged).
+        let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back.widgets, l.widgets);
     }
 
     #[test]
