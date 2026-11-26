@@ -42,9 +42,9 @@ impl LauncherView {
 
     /// Widgets picker "Tang" group → place a Tang widget on the shown page.
     pub(super) fn add_tang_widget(&mut self, provider: &str) {
-        let Some(&(_, _, cols, rows, _, _)) = lay::TANG_WIDGETS.iter().find(|w| w.0 == provider) else { return };
+        let Some(sp) = lay::tang_spans(provider, self.geo.cols.max(1)) else { return };
         let id = self.layout.next_tang_id();
-        if !self.place_new_widget(id, provider.to_string(), rows, cols) {
+        if !self.place_new_widget(id, provider.to_string(), sp) {
             return;
         }
         self.tang_widget_added(provider);
@@ -81,7 +81,7 @@ impl LauncherView {
         }
         for (k, (provider, rows)) in add.into_iter().enumerate() {
             let id = self.layout.next_tang_id();
-            self.layout.widgets.insert(k, HostedWidget { id, provider: provider.into(), rows, min_rows: 1, at: None, cols: 0, page: page.clone(), ws: None });
+            self.layout.widgets.insert(k, HostedWidget { id, provider: provider.into(), rows, min_rows: 1, at: None, cols: 0, page: page.clone(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 });
             log::info!("migrated built-in {provider} → Tang widget {id}");
             self.layout_dirty = true;
         }

@@ -55,7 +55,8 @@ final class WidgetHost {
     static void start() { try { if (host != null) host.startListening(); } catch (Exception e) { Log.w(TAG, "startListening", e); } }
     static void stop() { try { if (host != null) host.stopListening(); } catch (Exception e) { Log.w(TAG, "stopListening", e); } }
 
-    /** Installed providers, one per line: provider \t label \t package \t minW dp \t minH dp \t configurable \t user serial. */
+    /** Installed providers, one per line: provider \t label \t package \t minW dp \t minH dp \t configurable \t user serial
+     *  \t minResizeW dp \t minResizeH dp \t maxResizeW dp \t maxResizeH dp \t targetCellW \t targetCellH \t resizeMode. */
     static String providers(Context ctx) {
         StringBuilder sb = new StringBuilder();
         android.os.UserManager um = ctx.getSystemService(android.os.UserManager.class);
@@ -72,7 +73,14 @@ final class WidgetHost {
                   .append(Math.round(p.minWidth / density)).append('\t')
                   .append(Math.round(p.minHeight / density)).append('\t')
                   .append(p.configure != null ? 1 : 0).append('\t')
-                  .append(um.getSerialNumberForUser(u)).append('\n');
+                  .append(um.getSerialNumberForUser(u)).append('\t')
+                  .append(Math.round(p.minResizeWidth / density)).append('\t')
+                  .append(Math.round(p.minResizeHeight / density)).append('\t')
+                  .append(android.os.Build.VERSION.SDK_INT >= 31 ? Math.round(p.maxResizeWidth / density) : 0).append('\t')
+                  .append(android.os.Build.VERSION.SDK_INT >= 31 ? Math.round(p.maxResizeHeight / density) : 0).append('\t')
+                  .append(android.os.Build.VERSION.SDK_INT >= 31 ? p.targetCellWidth : 0).append('\t')
+                  .append(android.os.Build.VERSION.SDK_INT >= 31 ? p.targetCellHeight : 0).append('\t')
+                  .append(p.resizeMode).append('\n');
             }
         }
         return sb.toString();

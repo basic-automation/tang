@@ -1,8 +1,14 @@
 //! Widgets act like any other Android widget: lifted from the Widgets picker
 //! (long-press a preview) or moved in edit mode, a widget-sized ghost tracks
-//! the finger 1:1 over home, holding at a screen edge turns the page, icons
-//! under the footprint slide aside (Pixel-style, live, through the home
-//! cells' FLIP) and the drop lands on release. While a candidate fits, the
+//! the finger 1:1 over home, holding at a screen edge turns the page and the
+//! drop lands on release. Placement follows the Pixel launcher (Launcher3
+//! `Workspace#manageReorderOnDragOver`, solver in `launcher_core::reorder`):
+//! a free nearest spot shows its outline at once; an occupied one plays a
+//! hint (the items in the way nudge toward where they'd go) and, after the
+//! finger rests `REORDER_TIMEOUT`, the solution applies (items glide through
+//! the home cells' FLIP and wiggle). The same solution is used for the drop,
+//! which may land the widget smaller (down to its minimum size). No solution
+//! at all: the drop is refused with a toast and the ghost glides back. While a candidate fits, the
 //! page holds the pushed icons in *visual* rows (data row = visual row; the
 //! fill shift is pinned to 0, see `wdrag_floor`) so the snap never drifts;
 //! the drop normalises them back to data rows. Cancel / reject restore the
@@ -13,9 +19,98 @@ use std::time::Instant;
 use gpui::{div, img, prelude::*, px, AnyElement, Context};
 use launcher_android_bridge::actions;
 use launcher_core::layout::{self as lay, Cell, Pos};
+use launcher_core::reorder::{self, Piece, Span};
 use tang_ui::{c, ca, Type, TypeExt};
 
 use super::{LauncherView, TOUCH_SLOP};
+
+/// Launcher3 `Workspace.REORDER_TIMEOUT`: rest before a reorder applies.
+pub(crate) const REORDER_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(650);
+/// Launcher3 `ENTER_SPRING_LOAD_HOVER_TIME`: edge hold before a page turn.
+pub(crate) const PAGE_TURN_HOLD: std::time::Duration = std::time::Duration::from_millis(500);
+/// Refused drop (Launcher3 `out_of_space`, in Tang's voice).
+const NO_ROOM: &str = "No room on this home for that thang. Dang!";
+
+/// What a reorder piece is on the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ref {
+    Cell(usize),
+    Widget(i32),
+}
+
+/// A computed reorder for one candidate (Launcher3 `mPreviousSolution`):
+/// reused by the timer and the drop so the preview always matches.
+#[derive(Clone, Debug)]
+struct Plan {
+    key: (usize, usize, u32, u32),
+    sol: Option<reorder::Solution>,
+    refs: Vec<Ref>,
+    base: Vec<Piece>,
+}
+
+/// Reorder hint / preview wiggle on home icons (`ReorderPreviewAnimation`).
+#[derive(Clone, Debug)]
+pub(crate) struct Shake {
+    /// true: one 650 ms nudge toward the new cell; false: 300 ms ping-pong.
+    hint: bool,
+    since: Instant,
+    /// (icon, unit direction, start delay ms 0..60).
+    items: Vec<(lay::Item, (f32, f32), u32)>,
+    /// Returning to rest (150 ms, decelerate) since.
+    ending: Option<Instant>,
+}
+
+const HINT_MS: f32 = 650.0;
+const PREVIEW_MS: f32 = 300.0;
+const REST_MS: f32 = 150.0;
+
+impl Shake {
+    fn progress(&self, delay: u32, at: Instant) -> f32 {
+        let t = at.saturating_duration_since(self.since).as_secs_f32() * 1000.0 - delay as f32;
+        if t <= 0.0 {
+            return 0.0;
+        }
+        if self.hint {
+            let u = (t / HINT_MS).min(1.0);
+            0.5 - 0.5 * (std::f32::consts::PI * u).cos()
+        } else {
+            0.5 - 0.5 * (std::f32::consts::PI * t / PREVIEW_MS).cos()
+        }
+    }
+
+    /// (dx, dy, scale) for `item` at `now`, `mag` = 0.12 × icon px; `None`
+    /// once the whole shake has come to rest.
+    pub(crate) fn look(&self, item: &lay::Item, now: Instant, mag: f32, icon: f32) -> Option<(f32, f32, f32)> {
+        let (_, v, delay) = self.items.iter().find(|(i, _, _)| i == item)?;
+        let p = match self.ending {
+            Some(e) => {
+                let u = (now.saturating_duration_since(e).as_secs_f32() * 1000.0 / REST_MS).min(1.0);
+                self.progress(*delay, e) * (1.0 - u).powf(3.0) // DECELERATE_1_5-ish tail
+            }
+            None => self.progress(*delay, now),
+        };
+        let dip = 4.0 / icon.max(1.0);
+        Some((v.0 * mag * p, v.1 * mag * p, 1.0 - dip * p))
+    }
+
+    pub(crate) fn done(&self, now: Instant) -> bool {
+        self.ending.is_some_and(|e| now.saturating_duration_since(e).as_secs_f32() * 1000.0 >= REST_MS)
+    }
+}
+
+/// `ReorderPreviewAnimation` direction: unit vector along (dx, dy).
+fn unit(dx: i32, dy: i32) -> (f32, f32) {
+    let (x, y) = (dx as f32, dy as f32);
+    match (dx, dy) {
+        (0, 0) => (0.0, 0.0),
+        (_, 0) => (x.signum(), 0.0),
+        (0, _) => (0.0, y.signum()),
+        _ => {
+            let a = (y / x).atan();
+            (x.signum() * a.cos().abs(), y.signum() * a.sin().abs())
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum WKind {
@@ -33,6 +128,8 @@ pub(crate) struct Snap {
     page: String,
     cells: Vec<Cell>,
     ats: Vec<(i32, Option<Pos>)>,
+    /// Fill shift the page had when its rows went visual.
+    shift: u32,
 }
 
 pub(crate) struct WidgetDrag {
@@ -50,18 +147,31 @@ pub(crate) struct WidgetDrag {
     /// (pan start, accumulated dx, dy).
     pub(crate) pan: Option<(gpui::Point<gpui::Pixels>, f32, f32)>,
     pub(crate) last: Instant,
-    /// Candidate (ws, page index, visual row, col); None = off the grid.
+    /// Nearest top-left at full size (ws, page index, visual row, col),
+    /// occupied cells ignored; None = off the grid.
     key: Option<(usize, usize, u32, u32)>,
     pub(crate) fits: bool,
     snap: Option<Snap>,
+    /// Minimum span (cols, rows): the drop may shrink down to it.
+    min: (u32, u32),
+    /// The reorder for `key` (Launcher3 `mPreviousSolution`).
+    plan: Option<Plan>,
+    /// Occupied candidate waiting out `REORDER_TIMEOUT` since.
+    pub(crate) reorder_at: Option<Instant>,
+    /// Outline / drop area (ws, page index, visual row, col, w, h).
+    cand: Option<(usize, usize, u32, u32, u32, u32)>,
+    /// Where a refused drop glides back to (window px).
+    src_rect: Option<[f32; 4]>,
+    /// Provider limits of a new widget (stored on the drop).
+    lim: Option<lay::Spans>,
 }
 
 /// A dropped Android widget waiting on bind / configure.
 pub(crate) struct PendingWidget {
     pub(crate) id: i32,
     pub(crate) provider: String,
-    pub(crate) rows: u8,
-    pub(crate) span: u8,
+    /// Provider spans (tap-add places it at `def`, keeps min / max).
+    pub(crate) sp: lay::Spans,
     /// Dropped from the picker: already placed; this undoes it on a no.
     pub(crate) undo: Option<Snap>,
     /// Pages the drag opened (pruned again if the drop is undone).
@@ -72,9 +182,16 @@ pub(crate) struct PendingWidget {
 
 impl PendingWidget {
     /// Tap-add: placed only once bind / configure say yes.
-    pub(crate) fn tap(id: i32, provider: String, rows: u8, span: u8) -> Self {
-        PendingWidget { id, provider, rows, span, undo: None, made: vec![], src: (0, None) }
+    pub(crate) fn tap(id: i32, provider: String, sp: lay::Spans) -> Self {
+        PendingWidget { id, provider, sp, undo: None, made: vec![], src: (0, None) }
     }
+}
+
+/// `HostedWidget` limit fields (min_cols, min_rows, max_cols, max_rows)
+/// from provider spans (0 = no limit beyond the grid).
+pub(crate) fn limit_fields(sp: &lay::Spans) -> (u8, u8, u8, u8) {
+    let c = |v: u32| v.min(u8::MAX as u32) as u8;
+    (c(sp.min.0.max(1)), c(sp.min.1.max(1)), c(sp.max.0), c(sp.max.1))
 }
 
 /// Take a dropped-but-unconfirmed widget back out of `layout`: the widget
@@ -98,12 +215,18 @@ pub(crate) fn unplace(layout: &mut lay::Layout, pw: &PendingWidget, cols: u32, r
 impl LauncherView {
     /// Long-press on a picker row: the picker animates closed and the ghost
     /// lifts under the finger at the widget's default size.
-    pub(super) fn lift_new_widget(&mut self, provider: String, serial: u64, tang: bool, w: u8, h: u8, at: gpui::Point<gpui::Pixels>) {
+    pub(super) fn lift_new_widget(&mut self, provider: String, serial: u64, tang: bool, sp: lay::Spans, at: gpui::Point<gpui::Pixels>) {
         let g = self.geo;
-        let (w, h) = ((w as u32).clamp(1, g.cols.max(1)), (h as u32).max(1));
+        let (w, h) = (sp.def.0.clamp(1, g.cols.max(1)), sp.def.1.max(1));
         let grab = (w as f32 * g.cell_w / 2.0, h as f32 * g.cell_h / 2.0);
         self.widget_picker = None; // motion: exits via fx.widget_picker
         self.start_wdrag(WKind::New { provider, serial, tang }, w, h, at, grab, true);
+        if let Some(d) = self.wdrag.as_mut() {
+            d.min = (sp.min.0.min(w).max(1), sp.min.1.min(h).max(1));
+            d.lim = Some(sp);
+            // Refused: the ghost glides back to where it was picked up.
+            d.src_rect = Some([f32::from(at.x) - grab.0, f32::from(at.y) - grab.1, w as f32 * g.cell_w, h as f32 * g.cell_h]);
+        }
     }
 
     /// Long-press on a placed Tang widget: armed; it lifts past the touch slop.
@@ -112,7 +235,12 @@ impl LauncherView {
         let Some(wd) = self.layout.widgets.iter().find(|w| w.id == id && w.at.is_some()) else { return };
         let (w, h) = wd.span(self.geo.cols.max(1));
         let grab = (f32::from(at.x) - r[0], f32::from(at.y) - r[1]);
+        let min = wd.limits(self.geo.cols.max(1), self.geo.rows.max(1)).min;
         self.start_wdrag(WKind::Existing(id), w, h, at, grab, false);
+        if let Some(d) = self.wdrag.as_mut() {
+            d.min = min;
+            d.src_rect = Some(r);
+        }
     }
 
     /// Edit-mode Move pan: the widget lifts and follows the pan.
@@ -120,9 +248,12 @@ impl LauncherView {
         let Some(wd) = self.layout.widgets.iter().find(|w| w.id == id && w.at.is_some()) else { return false };
         let (w, h) = wd.span(self.geo.cols.max(1));
         let grab = (f32::from(start.x) - r[0], f32::from(start.y) - r[1]);
+        let min = wd.limits(self.geo.cols.max(1), self.geo.rows.max(1)).min;
         self.start_wdrag(WKind::Existing(id), w, h, start, grab, true);
         if let Some(d) = self.wdrag.as_mut() {
             d.pan = Some((start, 0.0, 0.0));
+            d.min = min;
+            d.src_rect = Some(r);
         }
         true
     }
@@ -146,6 +277,12 @@ impl LauncherView {
             key: None,
             fits: false,
             snap: None,
+            min: (w, h),
+            plan: None,
+            reorder_at: None,
+            cand: None,
+            src_rect: None,
+            lim: None,
         });
         if lifted {
             self.wdrag_lift();
@@ -184,18 +321,21 @@ impl LauncherView {
         let (x, y): (f32, f32) = (p.x.into(), p.y.into());
         let ws = self.current_ws();
         let on_grid = g.rows > 0 && y >= g.grid_y0 && y < g.dock_top && d.w <= g.cols && d.h <= g.rows;
+        let full_top = g.dock_top - g.rows as f32 * g.cell_h;
+        // Visual centre of the ghost, in cells (Launcher3 `mDragViewVisualCenter`).
+        let centre = (
+            (x - d.grab.0 + d.w as f32 * g.cell_w / 2.0 - g.x0) / g.cell_w.max(1.0),
+            (y - d.grab.1 + d.h as f32 * g.cell_h / 2.0 - full_top) / g.cell_h.max(1.0),
+        );
         let key = match (on_grid, self.layout.grid_index(ws)) {
             (true, Some(page)) => {
-                let full_top = g.dock_top - g.rows as f32 * g.cell_h;
-                let (gx, gy) = (x - d.grab.0 - g.x0, y - d.grab.1 - full_top);
-                let col = ((gx / g.cell_w).round().max(0.0) as u32).min(g.cols - d.w);
-                let row = ((gy / g.cell_h).round().max(0.0) as u32).min(g.rows - d.h);
-                Some((ws, page, row, col))
+                let (c, r) = reorder::nearest_cell(g.cols as i32, g.rows as i32, centre.0, centre.1, d.w as i32, d.h as i32);
+                Some((ws, page, r as u32, c as u32))
             }
             _ => None,
         };
         if key != d.key {
-            self.wdrag_apply(key);
+            self.wdrag_retarget(key, centre);
         }
         // Held at a screen edge → turn the page (the render tick flips it).
         let vw = g.x0 * 2.0 + g.cell_w * g.cols as f32;
@@ -208,14 +348,11 @@ impl LauncherView {
         true
     }
 
-    /// Put the page back the way it was before the live push-aside.
+    /// Put the page back the way it was before the live reorder (items
+    /// glide home through the FLIP).
     pub(super) fn wdrag_restore(&mut self) {
         let Some(s) = self.wdrag.as_mut().and_then(|d| d.snap.take()) else { return };
         self.restore_snap(&s);
-        if let Some(d) = self.wdrag.as_mut() {
-            d.key = None;
-            d.fits = false;
-        }
     }
 
     fn restore_snap(&mut self, s: &Snap) {
@@ -229,44 +366,201 @@ impl LauncherView {
         }
     }
 
-    /// New candidate: restore the old one, then push icons aside here if the
-    /// page can fit them (else the footprint shows as a reject).
-    fn wdrag_apply(&mut self, key: Option<(usize, usize, u32, u32)>) {
-        self.wdrag_restore();
+    /// The page's items as reorder pieces in visual rows, from their
+    /// original places (the snapshot when a reorder is showing).
+    fn wdrag_pieces(&self, ws: usize, pi: usize, skip: Option<i32>) -> Option<(Vec<Piece>, Vec<Ref>, u32)> {
+        let cols = self.geo.cols.max(1);
+        let page = self.layout.workspaces.get(ws)?.pages.get(pi)?;
+        let snap = self.wdrag.as_ref().and_then(|d| d.snap.as_ref()).filter(|s| s.ws == ws && s.page == page.id);
+        let cells = snap.map_or(&page.cells, |s| &s.cells);
+        let at_of = |w: &lay::HostedWidget| snap.and_then(|s| s.ats.iter().find(|a| a.0 == w.id).map(|a| a.1)).unwrap_or(w.at);
+        let mine: Vec<&lay::HostedWidget> = self.layout.widgets.iter().filter(|x| self.layout.widget_on(x, ws, &page.id)).collect();
+        let shift = match snap {
+            Some(s) => s.shift,
+            None => {
+                let ws_list: Vec<lay::HostedWidget> = mine.iter().map(|w| (*w).clone()).collect();
+                lay::fill_shift(&lay::with_widget_blocks(cells, &ws_list, cols, None), self.geo.rows)
+            }
+        };
+        let mut pieces = Vec::with_capacity(cells.len() + mine.len());
+        let mut refs = Vec::with_capacity(cells.len() + mine.len());
+        for (i, c) in cells.iter().enumerate() {
+            pieces.push(Piece { at: Span::new(c.col as i32, (c.row + shift) as i32, 1, 1), movable: true });
+            refs.push(Ref::Cell(i));
+        }
+        for w in mine.iter().filter(|w| Some(w.id) != skip) {
+            let Some(at) = at_of(w) else { continue };
+            let (sw, sh) = w.span(cols);
+            pieces.push(Piece { at: Span::new(at.col as i32, (at.row + shift) as i32, sw as i32, sh as i32), movable: true });
+            refs.push(Ref::Widget(w.id));
+        }
+        Some((pieces, refs, shift))
+    }
+
+    /// New nearest cell (Launcher3 `manageReorderOnDragOver`): solve once;
+    /// a free spot applies now, an occupied one hints and arms the timer.
+    fn wdrag_retarget(&mut self, key: Option<(usize, usize, u32, u32)>, centre: (f32, f32)) {
         let (cols, rows) = (self.geo.cols.max(1), self.geo.rows);
         let Some(d) = self.wdrag.as_mut() else { return };
         d.key = key;
-        let Some((ws, pi, row, col)) = key else { return };
+        let Some((ws, pi, row, col)) = key else {
+            d.plan = None;
+            d.reorder_at = None;
+            d.cand = None;
+            d.fits = false;
+            self.wdrag_restore();
+            self.shake_end();
+            return;
+        };
         let skip = match d.kind {
             WKind::Existing(id) => Some(id),
             WKind::New { .. } => None,
         };
-        let (w, h) = (d.w, d.h);
+        let (w, h, min) = (d.w, d.h, d.min);
+        let Some((base, refs, _)) = self.wdrag_pieces(ws, pi, skip) else { return };
+        let req = reorder::Req { cols: cols as i32, rows: rows as i32, cx: centre.0, cy: centre.1, w: w as i32, h: h as i32, min_w: min.0 as i32, min_h: min.1 as i32 };
+        let sol = reorder::calculate_reorder(&base, &req);
+        let here = Span::new(col as i32, row as i32, w as i32, h as i32);
+        let occupied = reorder::region_occupied(&base, &here);
+        let dist = ((centre.0 - (col as f32 + w as f32 / 2.0)).powi(2) + (centre.1 - (row as f32 + h as f32 / 2.0)).powi(2)).sqrt();
+        let near = dist < reorder::reorder_radius(w as i32, h as i32);
+        let plan = Plan { key: (ws, pi, row, col), sol, refs, base };
+        if !occupied {
+            if let Some(d) = self.wdrag.as_mut() {
+                d.plan = Some(plan);
+                d.reorder_at = None;
+            }
+            self.shake_end();
+            self.wdrag_apply_plan();
+        } else if near {
+            // Hint: what's in the way nudges toward where it would go; the
+            // outline waits for the reorder (as Launcher3).
+            let hint = self.shake_items(&plan, true);
+            if let Some(d) = self.wdrag.as_mut() {
+                d.plan = Some(plan);
+                d.reorder_at = Some(Instant::now());
+            }
+            self.shake_start(true, hint);
+        }
+    }
+
+    /// The reorder timer ran out (render tick): apply the cached solution;
+    /// the moved items glide (FLIP) then wiggle. No solution: items go home.
+    pub(super) fn wdrag_fire_reorder(&mut self) {
+        let Some(d) = self.wdrag.as_mut() else { return };
+        d.reorder_at = None;
+        let has = d.plan.as_ref().is_some_and(|p| p.sol.is_some());
+        if !has {
+            d.cand = None;
+            d.fits = false;
+            self.wdrag_restore();
+            self.shake_end();
+            return;
+        }
+        self.wdrag_apply_plan();
+        let items = self.wdrag.as_ref().and_then(|d| d.plan.as_ref()).map(|p| self.shake_items(p, false)).unwrap_or_default();
+        self.shake_start(false, items);
+    }
+
+    /// Icons the plan moves, with their reorder direction: the hint points
+    /// at the new cell (from where it shows now), the preview back toward
+    /// the original cell.
+    fn shake_items(&self, plan: &Plan, hint: bool) -> Vec<(lay::Item, (f32, f32), u32)> {
+        let Some(sol) = &plan.sol else { return vec![] };
+        let (ws, pi, ..) = plan.key;
+        let Some(page) = self.layout.workspaces.get(ws).and_then(|w| w.pages.get(pi)) else { return vec![] };
+        let snap = self.wdrag.as_ref().and_then(|d| d.snap.as_ref()).filter(|s| s.ws == ws && s.page == page.id);
+        let mut out = vec![];
+        // 0..60 ms start delays (Launcher3: Math.random() * 60), seeded once here.
+        let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0x9e37, |d| d.subsec_nanos());
+        for k in sol.moved(&plan.base) {
+            let Ref::Cell(i) = plan.refs[k] else { continue };
+            let Some(item) = snap.map_or(page.cells.get(i), |s| s.cells.get(i)).map(|c| c.item.clone()) else { continue };
+            let (to, orig) = (sol.items[k], plan.base[k].at);
+            // Shown now: its temp cell (visual rows) when a reorder is up, else the original.
+            let shown = match snap {
+                Some(_) => page.cells.iter().find(|c| c.item == item).map_or((orig.x, orig.y), |c| (c.col as i32, c.row as i32)),
+                None => (orig.x, orig.y),
+            };
+            let v = if hint { unit(to.x - shown.0, to.y - shown.1) } else { unit(orig.x - to.x, orig.y - to.y) };
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            out.push((item, v, (seed >> 8) % 61));
+        }
+        out
+    }
+
+    fn shake_start(&mut self, hint: bool, items: Vec<(lay::Item, (f32, f32), u32)>) {
+        if items.is_empty() || tang_ui::pill::reduce_motion() {
+            self.shake_end();
+            return;
+        }
+        // motion: the old shake is replaced mid-flight (Launcher3 cancels it in its tracks)
+        self.shake = Some(Shake { hint, since: Instant::now(), items, ending: None });
+        self.icons_moving.set(true);
+    }
+
+    /// Wiggles come to rest (150 ms) instead of stopping dead.
+    pub(super) fn shake_end(&mut self) {
+        if let Some(s) = self.shake.as_mut() {
+            if s.ending.is_none() {
+                s.ending = Some(Instant::now());
+                self.icons_moving.set(true);
+            }
+        }
+    }
+
+    /// Restore, then write the plan's solution into the page (visual rows;
+    /// the drop normalises them back to data rows).
+    fn wdrag_apply_plan(&mut self) {
+        self.wdrag_restore();
+        let cols = self.geo.cols.max(1);
+        let Some(d) = self.wdrag.as_ref() else { return };
+        let Some(plan) = d.plan.clone() else { return };
+        let (ws, pi, ..) = plan.key;
+        let Some(sol) = plan.sol else {
+            if let Some(d) = self.wdrag.as_mut() {
+                d.fits = false;
+            }
+            return;
+        };
         let Some(page) = self.layout.workspaces.get(ws).and_then(|x| x.pages.get(pi)) else { return };
         let page_id = page.id.clone();
         let mine: Vec<lay::HostedWidget> = self.layout.widgets.iter().filter(|x| self.layout.widget_on(x, ws, &page_id)).cloned().collect();
-        let shift = lay::fill_shift(&lay::with_widget_blocks(&page.cells, &mine, cols, None), rows);
-        let vis: Vec<Cell> = page.cells.iter().map(|c| Cell { row: c.row + shift, col: c.col, item: c.item.clone() }).collect();
-        let blocks: Vec<Pos> = mine
-            .iter()
-            .filter(|x| Some(x.id) != skip)
-            .flat_map(|x| x.covered(cols))
-            .map(|p| Pos { row: p.row + shift, col: p.col })
-            .collect();
-        let Some(pushed) = lay::push_aside(&vis, &blocks, cols, rows, Pos { row, col }, w, h) else { return };
-        let snap = Snap { ws, page: page_id, cells: page.cells.clone(), ats: mine.iter().map(|x| (x.id, x.at)).collect() };
+        let shift = lay::fill_shift(&lay::with_widget_blocks(&page.cells, &mine, cols, None), self.geo.rows);
+        let snap = Snap { ws, page: page_id, cells: page.cells.clone(), ats: mine.iter().map(|x| (x.id, x.at)).collect(), shift };
+        let mut cells = page.cells.clone();
+        for c in cells.iter_mut() {
+            c.row += shift;
+        }
+        for (k, r) in plan.refs.iter().enumerate() {
+            let to = sol.items[k];
+            match *r {
+                Ref::Cell(i) => {
+                    if let Some(c) = cells.get_mut(i) {
+                        c.row = to.y as u32;
+                        c.col = to.x as u32;
+                    }
+                }
+                Ref::Widget(_) => {}
+            }
+        }
         if let Some(p) = self.layout.workspaces.get_mut(ws).and_then(|x| x.pages.get_mut(pi)) {
-            p.cells = pushed;
+            p.cells = cells;
         }
         let ids: Vec<i32> = mine.iter().map(|x| x.id).collect();
         for x in self.layout.widgets.iter_mut().filter(|x| ids.contains(&x.id)) {
+            let k = plan.refs.iter().position(|r| *r == Ref::Widget(x.id));
             if let Some(a) = &mut x.at {
-                a.row += shift;
+                match k {
+                    Some(k) => *a = Pos { row: sol.items[k].y as u32, col: sol.items[k].x as u32 },
+                    None => a.row += shift,
+                }
             }
         }
         if let Some(d) = self.wdrag.as_mut() {
             d.snap = Some(snap);
             d.fits = true;
+            d.cand = Some((ws, pi, sol.at.y as u32, sol.at.x as u32, sol.at.w as u32, sol.at.h as u32));
         }
     }
 
@@ -282,6 +576,14 @@ impl LauncherView {
     /// icons back first, then the candidate is recomputed on the new page.
     pub(super) fn wdrag_flip(&mut self, dir: i32) {
         self.wdrag_restore();
+        self.shake_end();
+        if let Some(d) = self.wdrag.as_mut() {
+            d.key = None;
+            d.plan = None;
+            d.reorder_at = None;
+            d.cand = None;
+            d.fits = false;
+        }
         self.flip_page(dir);
         if let Some(p) = self.wdrag.as_ref().map(|d| d.pos) {
             self.widget_drag_move(p);
@@ -304,10 +606,10 @@ impl LauncherView {
     /// Footprint rect of the candidate (window px).
     pub(super) fn wdrag_cell_rect(&self) -> Option<[f32; 4]> {
         let d = self.wdrag.as_ref().filter(|d| d.lifted)?;
-        let (_, _, row, col) = d.key?;
+        let (_, _, row, col, w, h) = d.cand?;
         let g = self.geo;
         let full_top = g.dock_top - g.rows as f32 * g.cell_h;
-        Some([g.x0 + col as f32 * g.cell_w, full_top + row as f32 * g.cell_h, d.w as f32 * g.cell_w, d.h as f32 * g.cell_h])
+        Some([g.x0 + col as f32 * g.cell_w, full_top + row as f32 * g.cell_h, w as f32 * g.cell_w, h as f32 * g.cell_h])
     }
 
     /// Release (`Some`) or cancel (`None`: Back, HOME, a cancelled touch).
@@ -315,8 +617,17 @@ impl LauncherView {
         if let Some(p) = p {
             self.widget_drag_move(p);
         }
-        // The ghost's exit starts under the finger and, on a drop, glides to
-        // its cell while it fades (a reject fades where it was).
+        // Launcher3 `acceptDrop` / `onDrop`: the cached solution (even one
+        // still waiting on the timer) is the drop; none = no room.
+        let on_grid = self.wdrag.as_ref().is_some_and(|d| d.lifted && d.key.is_some());
+        let solvable = on_grid && self.wdrag.as_ref().and_then(|d| d.plan.as_ref()).is_some_and(|pl| pl.sol.is_some());
+        if p.is_some() && solvable {
+            self.wdrag_apply_plan();
+        }
+        self.shake_end();
+        // The ghost's exit starts under the finger and, on a drop, glides
+        // (and resizes) into its cell while it fades; a refused drop glides
+        // back to where it came from.
         let ghost = self.wdrag_ghost();
         if let Some(r) = ghost {
             let rm = self.fx.rm();
@@ -324,30 +635,32 @@ impl LauncherView {
             m.wdrag.sync(&mut m.a, Some(&r), rm);
             *self.wdrag_exit.borrow_mut() = Some((r, r, Instant::now()));
         }
-        let lands = p.is_some() && self.wdrag.as_ref().is_some_and(|d| d.lifted && d.fits && d.key.is_some());
-        self.wdrag_land = self.wdrag_cell_rect().filter(|_| lands);
+        let lands = p.is_some() && solvable && self.wdrag.as_ref().is_some_and(|d| d.fits && d.cand.is_some());
+        self.wdrag_land = if lands { self.wdrag_cell_rect() } else { self.wdrag.as_ref().filter(|d| d.lifted && p.is_some()).and_then(|d| d.src_rect) };
         self.edge_hold = None;
-        // motion: exits via fx.wdrag (the ghost fades at its last rect)
+        // motion: exits via fx.wdrag (the ghost glides to its cell / back home and fades)
         let Some(mut d) = self.wdrag.take() else { return };
-        let ok = p.is_some() && d.lifted && d.fits && d.key.is_some();
-        if !ok {
+        if !lands {
             if let Some(s) = d.snap.take() {
                 self.restore_snap(&s);
             }
             if d.lifted {
                 if p.is_some() {
                     self.buzz(actions::Haptic::Reject);
+                    if on_grid {
+                        actions::toast(NO_ROOM);
+                    }
                 }
                 self.back_to_drag_source(Some(d.src_ws), d.src_page);
             }
             return;
         }
-        let (ws, pi, row, col) = d.key.unwrap();
+        let (ws, pi, row, col, cw, ch) = d.cand.unwrap();
         let snap = d.snap.take().unwrap();
         let Some(page_id) = self.layout.workspaces.get(ws).and_then(|x| x.pages.get(pi)).map(|p| p.id.clone()) else { return };
         let tag = self.layout.widget_ws_tag(ws);
         let at = Some(Pos { row, col });
-        let (w, h) = (d.w as u8, d.h as u8);
+        let (w, h) = (cw as u8, ch as u8);
         match d.kind.clone() {
             WKind::Existing(id) => {
                 if let Some(x) = self.layout.widgets.iter_mut().find(|x| x.id == id) {
@@ -364,15 +677,17 @@ impl LauncherView {
             }
             WKind::New { provider, tang: true, .. } => {
                 let id = self.layout.next_tang_id();
-                self.layout.widgets.push(lay::HostedWidget { id, provider: provider.clone(), rows: h, min_rows: h, at, cols: w, page: page_id.clone(), ws: tag });
+                self.layout.widgets.push(lay::HostedWidget { id, provider: provider.clone(), rows: h, min_rows: 1, at, cols: w, page: page_id.clone(), ws: tag, min_cols: 0, max_cols: 0, max_rows: 0 });
                 self.tang_widget_added(&provider);
             }
             WKind::New { provider, serial, tang: false } => match launcher_android_bridge::widgets::add(&provider, serial) {
                 Some(id) => {
-                    self.layout.widgets.push(lay::HostedWidget { id, provider: provider.clone(), rows: h, min_rows: h, at, cols: w, page: page_id.clone(), ws: tag });
+                    let sp = d.lim.unwrap_or(lay::Spans { min: (1, 1), def: (w as u32, h as u32), max: (0, 0), handles: (true, true) });
+                    let (min_cols, min_rows, max_cols, max_rows) = limit_fields(&sp);
+                    self.layout.widgets.push(lay::HostedWidget { id, provider: provider.clone(), rows: h, min_rows, at, cols: w, page: page_id.clone(), ws: tag, min_cols, max_cols, max_rows });
                     // The pages this drag opened stay known so an undo can prune them.
                     let made = self.drag_new_pages.clone();
-                    self.pending_widget = Some(PendingWidget { id, provider, rows: h, span: w, undo: Some(snap.clone()), made, src: (d.src_ws, d.src_page) });
+                    self.pending_widget = Some(PendingWidget { id, provider, sp, undo: Some(snap.clone()), made, src: (d.src_ws, d.src_page) });
                 }
                 None => {
                     self.wdrag_land = None;
@@ -498,7 +813,7 @@ impl LauncherView {
 }
 
 /// Long-press listener over a Widgets picker row: lifts that widget.
-pub(super) fn picker_lift(entity: gpui::WeakEntity<LauncherView>, provider: String, serial: u64, tang: bool, w: u8, h: u8) -> AnyElement {
+pub(super) fn picker_lift(entity: gpui::WeakEntity<LauncherView>, provider: String, serial: u64, tang: bool, sp: lay::Spans) -> AnyElement {
     gpui::canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
@@ -514,7 +829,7 @@ pub(super) fn picker_lift(entity: gpui::WeakEntity<LauncherView>, provider: Stri
                     if v.wdrag.is_some() || v.pending_widget.is_some() || v.widget_picker.is_none() {
                         return false;
                     }
-                    v.lift_new_widget(provider.clone(), serial, tang, w, h, e.position);
+                    v.lift_new_widget(provider.clone(), serial, tang, sp, e.position);
                     cx.notify();
                     true
                 });
