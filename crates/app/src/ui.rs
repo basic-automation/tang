@@ -8426,25 +8426,29 @@ const WM_INK_TOP_EM: f32 = 0.231;
 const WM_INK_EM: f32 = 1.097 - WM_INK_TOP_EM;
 
 pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
-    // 80 at two rows; scales with the widget and shrinks so the text fits
-    // the width (Shrikhand runs ≈ 0.62 em per glyph), snapped to the size rule.
-    // Design (Tang widgets): size = min(84·h/96, (w − 24)/3) dp for "Tang";
-    // the width term scales with the text length (3 = 4 glyphs × 0.75 em).
-    // Measured on device: Shrikhand runs ≈ 0.9 em per glyph, and the text
-    // sits 24 dp in with up to 12 dp of layer offset, so leave 48 dp.
-    let fit_w = (width - 48.0).max(48.0) / (text.chars().count().max(1) as f32 * 0.9);
+    // The widget's size (1, 2, 3 rows) picks the font size; the text never
+    // shrinks to fit. It wraps at the width and whole lines that don't fit
+    // the height are hidden (user decision 2026-11-26: "fixed size, clip").
     // Shrikhand's ink (cap top 0.666 em above the baseline, "g" 0.200 em
     // below) is taller than the 1.2 em line box minus its negative leading,
     // and the layers add 3 steps below: fit and centre the ink, not the line.
     let step_for = |s: f32| if s >= 64.0 { 4.0 } else { 2.0 };
     let fit_h = |s: f32| (h - 3.0 * step_for(s) - 8.0).max(16.0) / WM_INK_EM;
-    let mut size = lay::snap_size((84.0 * h / 96.0).min(fit_w).clamp(16.0, 128.0));
+    let mut size = lay::snap_size((84.0 * h / 96.0).clamp(16.0, 128.0));
     if size > fit_h(size) {
         size = lay::snap_size(fit_h(size).clamp(16.0, 128.0));
     }
     let step = step_for(size);
-    // Line-box top so the ink (plus the layer drop) sits centred in h.
-    let line_top = (h - (WM_INK_EM * size + 3.0 * step)) / 2.0 - WM_INK_TOP_EM * size;
+    let line_h = size * 1.2;
+    // Whole lines that fit: k lines of ink span (k − 1)·line_h + ink.
+    let room = h - 3.0 * step - 8.0 - WM_INK_EM * size;
+    let max_lines = ((room / line_h).floor().max(0.0) as usize) + 1;
+    // The text sits 24 dp in with up to 12 dp of layer offset.
+    let wrap_w = (width - 48.0).max(48.0);
+    let lines = wordmark_lines(text, size, wrap_w).clamp(1, max_lines);
+    // Line-box top so the shown lines' ink (plus the layer drop) sits centred.
+    let ink = (lines - 1) as f32 * line_h + WM_INK_EM * size;
+    let line_top = (h - (ink + 3.0 * step)) / 2.0 - WM_INK_TOP_EM * size;
     // Bottom → top: accent, second accent, muted, text (Phase 6 spec).
     let muted = popup::muted(t);
     let layers = [(3.0 * step, t.accent()), (2.0 * step, t.highlight()), (step, muted), (0.0, t.text())];
@@ -8455,15 +8459,41 @@ pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32
                 .absolute()
                 .left(px(24.0 + off))
                 .top(px(line_top + off))
+                .w(px(wrap_w))
                 .font_family("Shrikhand")
                 .text_size(tang_ui::rem(size / tang_ui::font_scale()))
-                .line_height(px(size * 1.2))
+                .line_height(px(line_h))
                 .text_color(c(col))
-                .whitespace_nowrap()
+                .line_clamp(lines)
                 .child(text.to_string()),
         );
     }
     stack.into_any_element()
+}
+
+/// Estimated wrapped line count (greedy, by word) for centring; Shrikhand
+/// runs ≈ 0.9 em per glyph on device, so this errs toward one line too many.
+fn wordmark_lines(text: &str, size: f32, wrap_w: f32) -> usize {
+    let per_line = ((wrap_w / (0.9 * size)).floor() as usize).max(1);
+    let (mut lines, mut used) = (1usize, 0usize);
+    for word in text.split_whitespace() {
+        let mut n = word.chars().count();
+        let need = if used == 0 { n } else { used + 1 + n };
+        if need <= per_line {
+            used = need;
+            continue;
+        }
+        if used > 0 {
+            lines += 1;
+        }
+        // A word longer than a line breaks across lines.
+        while n > per_line {
+            lines += 1;
+            n -= per_line;
+        }
+        used = n;
+    }
+    lines
 }
 
 /// Letter tiles follow the icon shape: the setting's value, or the system
