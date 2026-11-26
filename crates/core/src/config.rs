@@ -369,6 +369,13 @@ pub struct State {
     /// "tinted" | "pack:‹pkg›"); missing = the bundle's own.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub bundle_icons: std::collections::BTreeMap<String, String>,
+    /// Per-workspace looks (`default` + `ws-‹id›`); see [`crate::look`].
+    /// Empty = not migrated yet.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub looks: std::collections::BTreeMap<String, crate::look::Look>,
+    /// The user's own wallpaper from before Tang first set one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_wallpaper: Option<crate::look::UserWallpaper>,
 }
 
 /// Load TOML from `path`; a missing file yields `T::default()`.

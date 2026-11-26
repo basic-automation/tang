@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::Context;
+use launcher_core::look::{self, Look};
 use launcher_theme::bundle::{self, Backdrop, Bundle, Image};
 use launcher_theme::Theme;
 
@@ -26,6 +27,8 @@ pub(super) struct Bundles {
     pub wallpaper_theme: Option<Theme>,
     /// System wallpaper dedupe / latest-wins.
     pub wall: WallSync,
+    /// Tuning `wallpaper_theme` was generated with (`{:?}` of the tuple).
+    pub wallpaper_tuning: Option<String>,
 }
 
 impl Bundles {
@@ -35,7 +38,7 @@ impl Bundles {
             log::error!("theme bundle skipped: {e}");
         }
         log::info!("theme bundles: {}", list.iter().map(|b| b.id.as_str()).collect::<Vec<_>>().join(", "));
-        Bundles { list, slide_from: None, wallpaper_theme: None, wall: WallSync::load(cache) }
+        Bundles { list, slide_from: None, wallpaper_theme: None, wall: WallSync::load(cache), wallpaper_tuning: None }
     }
 }
 
@@ -105,19 +108,19 @@ impl LauncherView {
         if self.ws < self.layout.workspaces.len() { self.ws } else { self.layout.default_workspace() }
     }
 
-    /// Bar chip / `>ws` / HOME: show workspace `i` (its theme applies).
+    /// Bar chip / `>ws` / HOME: show workspace `i` (its look applies).
     pub(super) fn switch_workspace(&mut self, i: usize) {
         if i >= self.layout.workspaces.len() || i == self.current_ws() {
             return;
         }
-        let before = self.bundle_id();
+        let before = self.current_look();
         let dir = self.layout.slide_dir(self.current_ws(), i);
         self.ws_slide = Some((dir, Instant::now()));
         self.ws = i;
         self.layout.current_page = None;
         // The switch wins over a page settle (motion-polish item 1).
         self.page_snap();
-        if self.bundle_id() != before {
+        if self.current_look().colors != before.colors {
             let old = self.themes.active().clone();
             self.apply_bundle();
             self.bundles.slide_from = Some((old, self.themes.active().clone()));
@@ -126,20 +129,63 @@ impl LauncherView {
         log::info!("workspace → {}", self.layout.workspaces[i].name);
     }
 
-    /// Id of the bundle in effect: the current workspace's, else config's.
-    pub(super) fn bundle_id(&self) -> String {
-        self.layout.workspace_theme(self.current_ws(), &self.config.theme).to_string()
+    /// `state.looks` key for a picker target: None = the default look.
+    pub(super) fn look_key_for(target: Option<&str>) -> String {
+        target.map_or_else(|| look::DEFAULT_LOOK.to_string(), look::ws_key)
     }
 
-    pub(super) fn active_bundle(&self) -> &Bundle {
-        bundle::resolve(&self.bundles.list, &self.bundle_id(), &self.config.theme)
+    /// Key of the look that owns what workspace `i` shows (an inheriting
+    /// workspace is owned by the default look).
+    fn owner_key(&self, i: usize) -> String {
+        let Some(w) = self.layout.workspaces.get(i) else { return look::DEFAULT_LOOK.into() };
+        let k = look::ws_key(&w.id);
+        match self.state.looks.get(&k) {
+            Some(l) if !l.inherit => k,
+            _ => look::DEFAULT_LOOK.into(),
+        }
     }
 
-    /// Icon style in effect for the active bundle: the user's override
-    /// (state.bundle_icons), else the bundle's own.
+    /// Look stored under `key`, inherit resolved; a fresh install with no
+    /// looks yet shows Wallpaper (auto).
+    pub(super) fn look_at(&self, key: &str) -> Look {
+        look::resolve(&self.state.looks, key).cloned().unwrap_or_else(|| Look::from_preset(&Bundle::wallpaper(), 0, Some((self.config.palette_mode, self.config.palette))))
+    }
+
+    /// Look of the shown workspace.
+    pub(super) fn current_look(&self) -> Look {
+        match self.layout.workspaces.get(self.current_ws()) {
+            Some(w) => self.look_at(&look::ws_key(&w.id)),
+            None => self.look_at(look::DEFAULT_LOOK),
+        }
+    }
+
+    /// Whether workspace `ws_id`'s look follows the default.
+    pub(super) fn look_inherits(&self, ws_id: &str) -> bool {
+        self.state.looks.get(&look::ws_key(ws_id)).is_none_or(|l| l.inherit)
+    }
+
+    /// Edit the look under `key`, forking an inheriting workspace first
+    /// (it becomes its own look). Re-applies colours when what is shown
+    /// changed. Nothing here reads the preset back.
+    pub(super) fn edit_look(&mut self, key: &str, f: impl FnOnce(&mut Look)) {
+        let before = self.current_look();
+        let mut l = self.look_at(key);
+        l.inherit = false;
+        f(&mut l);
+        self.state.looks.insert(key.to_string(), l);
+        self.state_dirty = true;
+        let after = self.current_look();
+        if after.colors != before.colors {
+            self.apply_bundle();
+        }
+        if after != before {
+            self.rebuild(false);
+        }
+    }
+
+    /// Icon style of the shown look.
     pub(super) fn bundle_icon_style(&self) -> launcher_theme::bundle::IconStyle {
-        let b = self.active_bundle();
-        self.state.bundle_icons.get(&b.id).and_then(|s| launcher_theme::bundle::IconStyle::parse(s)).unwrap_or_else(|| b.icons.clone())
+        self.current_look().icon_style()
     }
 
     /// Icon style string for the active bundle (Phase 6 rendering).
@@ -148,7 +194,8 @@ impl LauncherView {
     }
 
     /// One-time: Phase 6 kept the choice in layout.icon_style before bundles
-    /// existed; move it into the default bundle's override.
+    /// existed; move it into the default bundle's override (read by the
+    /// looks migration that runs right after).
     pub(super) fn migrate_icon_style(&mut self) {
         if self.layout.icon_style.is_empty() {
             return;
@@ -161,15 +208,36 @@ impl LauncherView {
         self.layout_dirty = true;
     }
 
-    /// Icons picker: set the active bundle's icon style.
-    pub(super) fn set_bundle_icon_style(&mut self, style: &str) {
-        let id = self.active_bundle().id.clone();
-        self.state.bundle_icons.insert(id, style.to_string());
-        self.state_dirty = true;
+    /// One-shot: themes as presets (docs/specs/theme-presets.md). Backs up
+    /// the three tomls to `*.pre-looks`, then seeds every look from today's
+    /// settings so nothing on screen changes.
+    pub(super) fn migrate_looks(&mut self) {
+        if self.state.looks.is_empty() {
+            for p in [&self.paths.state, &self.paths.config, &self.paths.layout] {
+                let mut name = p.file_name().map(|s| s.to_os_string()).unwrap_or_default();
+                name.push(".pre-looks");
+                let bak = p.with_file_name(name);
+                if p.exists() && !bak.exists() {
+                    if let Err(e) = std::fs::copy(p, &bak) {
+                        log::error!("{}: {e}", bak.display());
+                    }
+                }
+            }
+            if look::migrate(&mut self.state, &self.config, &self.layout, &self.bundles.list) {
+                log::info!("looks migrated: {}", self.state.looks.keys().cloned().collect::<Vec<_>>().join(", "));
+                self.state_dirty = true;
+            }
+        }
+        if look::ensure(&mut self.state, &self.layout) {
+            self.state_dirty = true;
+        }
     }
 
-    fn bundle_bg(&self, id: &str) -> usize {
-        self.state.bundle_bg.get(id).copied().unwrap_or(0) as usize
+    /// Icons picker: set the shown look's icon style (nothing else moves).
+    pub(super) fn set_bundle_icon_style(&mut self, style: &str) {
+        let key = self.owner_key(self.current_ws());
+        let style = style.to_string();
+        self.edit_look(&key, |l| l.icons = style);
     }
 
     /// Slide progress: (direction, eased 0→1), or None when not sliding.
@@ -238,75 +306,139 @@ impl LauncherView {
         self.pal_shown = Some(p);
     }
 
-    /// Wallpaper (auto) is in effect: colours come from the system wallpaper.
+    /// The shown look takes its colours from the system wallpaper.
     pub(super) fn bundle_is_wallpaper(&self) -> bool {
-        bundle::uses_palette_mode(self.active_bundle())
+        self.current_look().colors.is_wallpaper()
     }
 
-    /// Make the active bundle's colours current (one frame: the next render
-    /// reads them). Wallpaper (auto) regenerates from the system palette.
+    /// Palette-mode / `[palette]` tuning of the shown look (config's when
+    /// its colours are fixed).
+    pub(super) fn look_tuning(&self) -> (launcher_core::PaletteMode, launcher_core::PaletteConfig) {
+        self.current_look().colors.tuning().unwrap_or((self.config.palette_mode, self.config.palette))
+    }
+
+    /// Make the shown look's colours current (one frame: the next render
+    /// reads them). From-the-wallpaper regenerates from the system palette.
     pub(super) fn apply_bundle(&mut self) {
-        if self.bundle_is_wallpaper() {
-            match self.bundles.wallpaper_theme.clone() {
-                Some(t) => {
-                    self.themes.set_generated(t);
-                }
-                None => {
-                    self.wallpaper_key = None;
-                    self.refresh_wallpaper();
+        let l = self.current_look();
+        match &l.colors {
+            look::ColorSrc::Wallpaper { .. } => {
+                let tuning = format!("{:?}", self.look_tuning());
+                match self.bundles.wallpaper_theme.clone().filter(|_| self.bundles.wallpaper_tuning.as_deref() == Some(tuning.as_str())) {
+                    Some(t) => {
+                        self.themes.set_generated(t);
+                    }
+                    None => {
+                        self.wallpaper_key = None;
+                        self.refresh_wallpaper();
+                    }
                 }
             }
-            return;
-        }
-        let b = self.active_bundle();
-        let i = self.bundle_bg(&b.id);
-        let theme: Option<Theme> = b.theme_at(i).cloned().map(|mut t| {
-            t.name = b.id.clone();
-            t
-        });
-        match theme {
-            Some(t) => {
-                log::info!("theme bundle {} (background {i})", t.name);
-                self.themes.set_generated(t);
+            look::ColorSrc::Fixed { palette } => {
+                let name = l.preset.as_ref().map_or_else(|| "look".to_string(), |p| p.id.clone());
+                log::info!("look colours fixed ({name})");
+                self.themes.set_generated(Theme { name, palette: palette.clone() });
             }
-            None => log::error!("theme bundle {}: no colours", b.id),
         }
     }
 
-    /// `>theme ‹id›` / picker: make `id` the default bundle (config.toml).
+    /// `>theme ‹id›` / picker / import: apply preset `id` to the default look.
     pub(super) fn set_default_bundle(&mut self, id: &str) {
-        if self.config.theme == id || self.theme_stage.as_ref().is_some_and(|s| s.bundle == id) {
-            return;
-        }
-        if self.stage_bundle(id) {
-            return;
-        }
-        self.commit_default_bundle(id);
+        self.apply_preset(None, id);
     }
 
-    fn commit_default_bundle(&mut self, id: &str) {
-        self.config.theme = id.to_string();
-        if let Err(e) = self.config.save(&self.paths.config) {
-            log::error!("config.toml: {e}");
+    /// Stamp preset `id` on a look (None = default). Same preset, unmodified
+    /// = nothing to do; same preset, remixed = Re-apply (keeps its bg).
+    pub(super) fn apply_preset(&mut self, target: Option<&str>, id: &str) {
+        let key = Self::look_key_for(target);
+        if self.theme_stage.as_ref().is_some_and(|s| s.bundle == id && s.target == key) {
+            return;
         }
-        self.config_mtime = crate::persist::mtime(&self.paths.config);
+        let cur = self.look_at(&key);
+        let own = self.state.looks.get(&key).is_some_and(|l| !l.inherit) || key == look::DEFAULT_LOOK;
+        if own && cur.preset.as_ref().is_some_and(|p| p.id == id) && !cur.is_modified(&self.bundles.list) {
+            return;
+        }
+        if self.stage_bundle(&key, id) {
+            return;
+        }
+        self.commit_preset(&key, id);
+    }
+
+    fn commit_preset(&mut self, key: &str, id: &str) {
+        let Some(b) = self.bundles.list.iter().find(|b| b.id == id).cloned() else {
+            log::error!("preset {id}: no such theme");
+            return;
+        };
+        let bg = self.look_at(key).preset.filter(|p| p.id == id).map_or(0, |p| p.bg);
+        log::info!("preset {id} (background {bg}) → look {key}");
+        self.edit_look(key, |l| l.apply_preset(&b, bg));
         self.apply_bundle();
+    }
+
+    /// Picker "Forget preset": keep the look, drop the stamp ("Your own thang").
+    pub(super) fn forget_preset(&mut self, target: Option<&str>) {
+        let key = Self::look_key_for(target);
+        self.edit_look(&key, |l| l.preset = None);
+    }
+
+    /// Picker Colours row: from the wallpaper, or fixed from the preset (the
+    /// stamped bundle's palette at its bg; else whatever is on screen now).
+    pub(super) fn set_look_colours(&mut self, target: Option<&str>, from_wallpaper: bool) {
+        let key = Self::look_key_for(target);
+        let l = self.look_at(&key);
+        if l.colors.is_wallpaper() == from_wallpaper {
+            return;
+        }
+        let colors = if from_wallpaper {
+            let (mode, pc) = (self.config.palette_mode, self.config.palette);
+            look::ColorSrc::Wallpaper { mode, vibrance: pc.vibrance, hue_shift: pc.hue_shift }
+        } else {
+            let pal = l
+                .preset
+                .as_ref()
+                .and_then(|p| self.bundles.list.iter().find(|b| b.id == p.id).and_then(|b| b.theme_at(p.bg as usize)))
+                .map(|t| t.palette.clone())
+                .unwrap_or_else(|| self.themes.active().palette.clone());
+            look::ColorSrc::Fixed { palette: pal }
+        };
+        self.edit_look(&key, |l| l.colors = colors);
+    }
+
+    /// Picker Wallpaper row: hand the wallpaper back to the system (Tang
+    /// stops setting it for this look).
+    pub(super) fn set_look_wallpaper(&mut self, target: Option<&str>, src: look::WallpaperSrc) {
+        let key = Self::look_key_for(target);
+        self.edit_look(&key, |l| l.wallpaper = src);
+    }
+
+    /// Picker "Same as default": the workspace follows the default look again.
+    pub(super) fn inherit_default_look(&mut self, ws_id: &str) {
+        let before = self.current_look();
+        let k = look::ws_key(ws_id);
+        let mut l = self.state.looks.get(&k).cloned().unwrap_or_default();
+        l.inherit = true;
+        self.state.looks.insert(k, l);
+        self.state_dirty = true;
+        if self.current_look().colors != before.colors {
+            self.apply_bundle();
+        }
         self.rebuild(false);
     }
 
-    /// One-frame theme switch: when `id` changes the icon look, render its
-    /// icons first (old set stays up), then switch everything in one frame
-    /// (`commit_theme_stage`). False = nothing to wait for; apply now.
-    fn stage_bundle(&mut self, id: &str) -> bool {
-        if self.icon_px == 0 || self.icons.is_empty() || self.current_ws_has_own_theme() {
+    /// One-frame theme switch: when the preset changes the icon look, render
+    /// its icons first (old set stays up), then switch everything in one
+    /// frame (`commit_theme_stage`). False = nothing to wait for; apply now.
+    fn stage_bundle(&mut self, key: &str, id: &str) -> bool {
+        if self.icon_px == 0 || self.icons.is_empty() || key != self.owner_key(self.current_ws()) {
             return false;
         }
-        let b = bundle::resolve(&self.bundles.list, id, id);
+        let Some(b) = self.bundles.list.iter().find(|b| b.id == id) else { return false };
         if bundle::uses_palette_mode(b) {
             return false;
         }
-        let style = self.state.bundle_icons.get(&b.id).and_then(|s| launcher_theme::bundle::IconStyle::parse(s)).unwrap_or_else(|| b.icons.clone()).as_config();
-        let Some(t) = b.theme_at(self.bundle_bg(&b.id)) else { return false };
+        let style = b.icons.as_config();
+        let Some(t) = b.theme_at(0) else { return false };
         let (acc, sur, bg) = if style != "original" { (0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0, 0xff00_0000 | t.bg().0) } else { (0, 0, 0) };
         let want = (style.clone(), acc, sur, bg);
         if self.icon_style_applied.as_ref() == Some(&want) {
@@ -324,9 +456,9 @@ impl LauncherView {
         // Re-render exactly the icons on screen now; the rest load lazily.
         let ids: Vec<_> = self.icons.keys().cloned().collect();
         let keys: Vec<_> = ids.iter().filter_map(|id| self.by_id.get(id).map(|&i| launcher_android_bridge::icons::IconKey::new(&self.raw[i], self.icon_px))).collect();
-        self.theme_stage = Some(super::ThemeStage { bundle: b.id.clone(), at: Instant::now(), wait: ids.into_iter().collect(), icons: Default::default() });
+        self.theme_stage = Some(super::ThemeStage { bundle: b.id.clone(), target: key.to_string(), at: Instant::now(), wait: ids.into_iter().collect(), icons: Default::default() });
         self.worker.request(keys, true);
-        log::info!("theme {} staged: waiting for icons", b.id);
+        log::info!("theme {} staged: waiting for icons", id);
         true
     }
 
@@ -348,30 +480,21 @@ impl LauncherView {
             }
         }
         self.icons = icons;
-        self.commit_default_bundle(&st.bundle);
+        self.commit_preset(&st.target, &st.bundle);
         self.last_icon_query = None;
         self.drawer_icons_requested = false;
         false
     }
 
-    /// The shown workspace overrides the default theme (switching the
-    /// default changes nothing on screen).
-    fn current_ws_has_own_theme(&self) -> bool {
-        let ws = self.current_ws();
-        self.layout.workspaces.get(ws).is_some_and(|w| !w.theme.is_empty() && w.theme != "default")
-    }
-
-    /// `>theme next` / long-press a picker card: next background of the
-    /// active bundle (only bundles with more than one).
+    /// `>theme next` / picker "Next background": next background of the
+    /// shown look's wallpaper bundle (colours follow only while unremixed).
     pub(super) fn theme_next(&mut self) -> bool {
-        let b = self.active_bundle();
-        if !b.can_cycle() {
+        let key = self.owner_key(self.current_ws());
+        let mut l = self.look_at(&key);
+        if !l.next_background(&self.bundles.list) {
             return false;
         }
-        let (id, next) = (b.id.clone(), b.next_background(self.bundle_bg(&b.id)));
-        self.state.bundle_bg.insert(id, next as u32);
-        self.state_dirty = true;
-        self.apply_bundle();
+        self.edit_look(&key, |x| *x = l);
         true
     }
 
@@ -398,40 +521,192 @@ impl LauncherView {
         }
     }
 
-    /// What the system wallpaper should show for the active bundle at `w`×`h`
-    /// physical px, or None (Wallpaper (auto): leave the system's alone).
+    /// Root of Tang-owned look images (`files/looks/…`).
+    pub(super) fn looks_dir(&self) -> std::path::PathBuf {
+        self.paths.state.parent().map_or_else(|| std::path::PathBuf::from("looks"), |p| p.join("looks"))
+    }
+
+    /// What the system wallpaper should show for the shown look at `w`×`h`
+    /// physical px, or None (leave the system's alone). The key for a
+    /// `Bundle` wallpaper is the legacy one, so migration never re-hangs.
     fn wallpaper_wanted(&self, w: u32, h: u32) -> Option<(String, WallSource)> {
-        let b = self.active_bundle();
-        let i = self.bundle_bg(&b.id);
-        let key = wallpaper_key(&b.id, &b.backdrop, i, w, h)?;
-        let src = match &b.backdrop {
-            Backdrop::System => return None,
-            Backdrop::Generated => {
-                let mut t = b.theme_at(i)?.clone();
-                t.name = b.id.clone();
-                WallSource::Ridges(t)
+        self.wallpaper_wanted_for(&self.current_look(), w, h)
+    }
+
+    /// [`Self::wallpaper_wanted`] for any look (adoption records the key of
+    /// the look it wrote, not whatever is on screen by then).
+    fn wallpaper_wanted_for(&self, l: &Look, w: u32, h: u32) -> Option<(String, WallSource)> {
+        let (key, src) = match &l.wallpaper {
+            look::WallpaperSrc::Bundle { id, bg } => {
+                let b = self.bundles.list.iter().find(|b| &b.id == id)?;
+                let i = *bg as usize;
+                let key = wallpaper_key(&b.id, &b.backdrop, i, w, h)?;
+                let src = match &b.backdrop {
+                    Backdrop::System => return None,
+                    Backdrop::Generated => {
+                        let mut t = b.theme_at(i)?.clone();
+                        t.name = b.id.clone();
+                        WallSource::Ridges(t)
+                    }
+                    Backdrop::Images(_) => WallSource::Image(b.background(i)?.image.clone()),
+                };
+                (key, src)
             }
-            Backdrop::Images(_) => WallSource::Image(b.background(i)?.image.clone()),
+            look::WallpaperSrc::File { path } => (format!("file:{path}@{w}x{h}"), WallSource::Image(Image::File(self.looks_dir().join(path)))),
+            look::WallpaperSrc::System => {
+                // Leaving a Tang-hung look for a system one: put the user's
+                // own wallpaper back once, if we saved it.
+                // Only theme images count as Tang-hung: a `file:` key is the
+                // user's own adopted pick, never to be replaced by an older one.
+                let hung = self.bundles.wall.want.as_deref().is_some_and(|k| !k.starts_with(SYSTEM_KEY) && !k.starts_with("user:") && !k.starts_with("file:"));
+                let u = self.state.user_wallpaper.as_ref().filter(|_| hung)?;
+                (format!("user:{}@{w}x{h}", u.path), WallSource::Image(Image::File(self.looks_dir().join(&u.path))))
+            }
         };
         // Content fingerprint: a re-imported / edited theme under the same id
         // and index still re-hangs.
         Some((format!("{key}~{:016x}", src.fingerprint()), src))
     }
 
-    /// Each settled frame: keep the system (home) wallpaper on the active
-    /// bundle's background. Deduped by key, so it only fires when the
-    /// default theme, the picked background or the shown workspace's bundle
-    /// actually changes it; never mid-slide or while a theme is staged.
+    /// Each settled frame: keep the system (home) wallpaper on the shown
+    /// look's. Deduped by key, so it only fires when a look edit or a
+    /// workspace switch actually changes it; never mid-slide or staged.
     pub(super) fn sync_system_wallpaper(&mut self, w: u32, h: u32, cx: &mut Context<Self>) {
         if self.slide_progress().is_some() || self.bundles.slide_from.is_some() || self.theme_stage.is_some() || w == 0 || h == 0 {
             return;
         }
         // Portrait-normalised: rotating home doesn't re-set the wallpaper.
         let (w, h) = (w.min(h), w.max(h));
+        // Known size for adoption keys, even when nothing gets set this run.
+        self.bundles.wall.size = (w, h);
+        if self.bundles.wall.adopting {
+            return;
+        }
+        if self.bundles.wall.pending_assume {
+            // An adoption landed before the size was known: record what is
+            // up as hung instead of re-setting it with Tang's own crop.
+            self.bundles.wall.pending_assume = false;
+            let want = self.wallpaper_wanted(w, h).map_or_else(|| format!("{SYSTEM_KEY}adopted"), |(k, _)| k);
+            self.bundles.wall.assume(&want, &self.paths.cache);
+            return;
+        }
         let Some((key, src)) = self.wallpaper_wanted(w, h) else { return };
+        // First hang over the user's own wallpaper: save it so a system look
+        // can restore it later.
+        let users_up = self.bundles.wall.want.as_deref().is_none_or(|k| k.starts_with(SYSTEM_KEY));
         let Some(gen) = self.bundles.wall.request(&key) else { return };
         let cur = self.bundles.wall.home_gen.clone();
-        self.spawn_wallpaper_set(src, key, cur, gen, w, h, 1, cx);
+        // motion: static (a value, not a mount)
+        let save_user = (self.state.user_wallpaper.is_none() && users_up).then(|| self.looks_dir().join(USER_WALLPAPER));
+        self.spawn_wallpaper_set(src, key, cur, gen, w, h, 1, save_user, cx);
+    }
+
+    /// Theme changed / resumed / recreated: if the system wallpaper id moved
+    /// and Tang didn't move it, the user changed it outside Tang. Adopt it
+    /// into the shown look (never re-hang over it); colours follow it.
+    pub(super) fn check_external_wallpaper(&mut self, cx: &mut Context<Self>) {
+        if self.bundles.wall.inflight > 0 || self.bundles.wall.adopting || self.bundles.wall.checking || self.slide_progress().is_some() || self.bundles.slide_from.is_some() || self.theme_stage.is_some() {
+            return;
+        }
+        // The id read is a binder call: off the UI thread.
+        self.bundles.wall.checking = true;
+        let task = cx.background_executor().spawn(async move { launcher_android_bridge::theme::wallpaper_id(1) });
+        cx.spawn(async move |this, cx| {
+            let id = task.await;
+            let _ = this.update(cx, |v, cx| {
+                v.bundles.wall.checking = false;
+                if let Some(id) = id {
+                    v.on_wallpaper_id(id, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn on_wallpaper_id(&mut self, id: i32, cx: &mut Context<Self>) {
+        // Tang's own set may have started while the id was being read.
+        if self.bundles.wall.inflight > 0 || self.bundles.wall.adopting {
+            return;
+        }
+        let seen = self.bundles.wall.seen;
+        self.bundles.wall.set_seen(id, &self.paths.cache);
+        let Some(seen) = seen else { return }; // first run: just learn the id
+        if seen == id {
+            return;
+        }
+        // A pick from the picker lands in the look being edited; otherwise
+        // the shown workspace's own look (forked if it inherited), never the
+        // default every inheriting workspace shares.
+        let pick = self.look_pick.take().filter(|(_, at)| at.elapsed() < std::time::Duration::from_secs(600)).map(|(k, _)| k);
+        let key = pick.unwrap_or_else(|| match self.layout.workspaces.get(self.current_ws()) {
+            Some(w) => look::ws_key(&w.id),
+            None => look::DEFAULT_LOOK.into(),
+        });
+        log::info!("system wallpaper changed outside Tang ({seen} → {id}): adopting into look {key}");
+        let rel = format!("{key}/{id}.img");
+        let dest = self.looks_dir().join(&rel);
+        self.bundles.wall.adopting = true;
+        let task = cx.background_executor().spawn(async move { launcher_android_bridge::theme::copy_system_wallpaper(&dest.to_string_lossy()) });
+        cx.spawn(async move |this, cx| {
+            let copied = task.await;
+            let _ = this.update(cx, |v, cx| {
+                v.bundles.wall.adopting = false;
+                v.adopt_wallpaper(&key, if copied { look::WallpaperSrc::File { path: rel } } else { look::WallpaperSrc::System });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn adopt_wallpaper(&mut self, key: &str, src: look::WallpaperSrc) {
+        let tuning = Some((self.config.palette_mode, self.config.palette));
+        let mut undo = None;
+        let system = src == look::WallpaperSrc::System;
+        self.edit_look(key, |l| undo = l.adopt_wallpaper(src, tuning));
+        self.bundles.wallpaper_theme = None;
+        self.wallpaper_key = None;
+        self.apply_bundle();
+        let shown = self.owner_key(self.current_ws()) == key;
+        if shown {
+            // The image is already up: record it as hung so nothing re-sets
+            // it. Keyed from the look just written, at the real size.
+            let (w, h) = self.bundles.wall.size;
+            if system {
+                self.bundles.wall.assume(&format!("{SYSTEM_KEY}{key}"), &self.paths.cache);
+            } else if w == 0 || h == 0 {
+                self.bundles.wall.pending_assume = true;
+            } else {
+                let l = self.look_at(key);
+                let want = self.wallpaper_wanted_for(&l, w, h).map_or_else(|| format!("{SYSTEM_KEY}{key}"), |(k, _)| k);
+                self.bundles.wall.assume(&want, &self.paths.cache);
+            }
+        } else {
+            // Picked for a look that isn't on screen: put the shown
+            // workspace's own wallpaper back on the next settled frame.
+            self.bundles.wall.forget();
+        }
+        if let Some(colors) = undo {
+            let mut before = self.look_at(key);
+            before.colors = colors;
+            self.look_undo = Some((key.to_string(), before, Instant::now(), true));
+            launcher_android_bridge::actions::toast("New wallpaper, new twang! Colours follow it now. Undo in Themes if you want the old gang.");
+        } else {
+            launcher_android_bridge::actions::toast("New wallpaper? Bang! Tang's colours ride along.");
+        }
+    }
+
+    /// Picker "Undo" (6 s): an adopted wallpaper's colour flip (colours
+    /// only, the new wallpaper stays) or a preset slapped on a remix (whole look).
+    pub(super) fn undo_adopt_colours(&mut self) {
+        let Some((key, before, at, colours_only)) = self.look_undo.take() else { return };
+        if at.elapsed() > std::time::Duration::from_secs(6) {
+            return;
+        }
+        if colours_only {
+            self.edit_look(&key, |l| l.colors = before.colors);
+        } else {
+            self.edit_look(&key, |l| *l = before);
+        }
     }
 
     /// Picker "lock screen" row: the active bundle's background on the lock
@@ -439,20 +714,24 @@ impl LauncherView {
     pub(super) fn set_lock_wallpaper(&mut self, w: u32, h: u32, cx: &mut Context<Self>) {
         let (w, h) = (w.min(h), w.max(h));
         let Some((key, src)) = self.wallpaper_wanted(w, h) else {
-            log::info!("lock wallpaper: {} has no background of its own", self.active_bundle().id);
+            log::info!("lock wallpaper: the look leaves the wallpaper to the system");
             return;
         };
         // Own generation: a lock set never cancels an in-flight home set.
         let cur = self.bundles.wall.lock_gen.clone();
         let gen = WallSync::bump(&cur);
-        self.spawn_wallpaper_set(src, key, cur, gen, w, h, 2, cx);
+        self.spawn_wallpaper_set(src, key, cur, gen, w, h, 2, None, cx);
     }
 
     /// Rasterise + WallpaperManager.setBitmap off the UI thread. A newer
     /// request supersedes this one (checked before each slow step).
     #[allow(clippy::too_many_arguments)]
-    fn spawn_wallpaper_set(&mut self, src: WallSource, key: String, cur: Arc<AtomicU64>, gen: u64, w: u32, h: u32, which: i32, cx: &mut Context<Self>) {
+    fn spawn_wallpaper_set(&mut self, src: WallSource, key: String, cur: Arc<AtomicU64>, gen: u64, w: u32, h: u32, which: i32, save_user: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
         let serial = self.bundles.wall.serial.clone();
+        if which == 1 {
+            self.bundles.wall.inflight += 1;
+            self.bundles.wall.size = (w, h);
+        }
         let log_key = key.clone();
         let stale = move || cur.load(Ordering::SeqCst) != gen;
         let task = cx.background_executor().spawn(async move {
@@ -475,16 +754,33 @@ impl LauncherView {
             if stale() {
                 return Err(SUPERSEDED.to_string());
             }
+            let saved_user = save_user.is_some_and(|p| launcher_android_bridge::theme::copy_system_wallpaper(&p.to_string_lossy()));
             let ok = launcher_android_bridge::theme::set_system_wallpaper(&argb, w, h, which)?;
             log::info!("system wallpaper {log_key} (flags {which}) → {ok} in {:?}", t0.elapsed());
-            Ok(ok)
+            // Tang's own set: learn its id here (binder call, off the UI thread).
+            let id = if ok && which == 1 { launcher_android_bridge::theme::wallpaper_id(1) } else { None };
+            Ok((ok, saved_user, id))
         });
         cx.spawn(async move |this, cx| {
             let r = task.await;
-            let _ = this.update(cx, |v, _| match r {
+            let _ = this.update(cx, |v, _| {
+                if which == 1 {
+                    v.bundles.wall.inflight = v.bundles.wall.inflight.saturating_sub(1);
+                }
+                if matches!(r, Ok((_, true, _))) {
+                    v.state.user_wallpaper = Some(look::UserWallpaper { path: USER_WALLPAPER.into() });
+                    v.state_dirty = true;
+                }
+                let id = r.as_ref().ok().and_then(|(_, _, id)| *id);
+                let r = r.map(|(ok, _, _)| ok);
+                match r {
                 Ok(true) => {
                     if which == 1 {
                         v.bundles.wall.succeeded(&key, &v.paths.cache);
+                        // Tang's own set: its id so it is never "adopted".
+                        if let Some(id) = id {
+                            v.bundles.wall.set_seen(id, &v.paths.cache);
+                        }
                     }
                 }
                 Err(e) if e == SUPERSEDED => {}
@@ -497,13 +793,19 @@ impl LauncherView {
                         v.bundles.wall.failed(&key);
                     }
                 }
-            });
+            }});
         })
         .detach();
     }
 }
 
 const SUPERSEDED: &str = "superseded";
+
+/// Prefix of the dedupe key recorded when a system look adopts what is up.
+const SYSTEM_KEY: &str = "system:";
+
+/// The user's own wallpaper, saved before Tang's first hang (under looks/).
+const USER_WALLPAPER: &str = "_user/orig.img";
 
 /// Where a system wallpaper comes from (built on the UI thread, rasterised
 /// on the background executor).
@@ -555,6 +857,20 @@ pub(super) fn wallpaper_key(id: &str, backdrop: &Backdrop, bg: usize, w: u32, h:
 #[derive(Default)]
 pub(super) struct WallSync {
     want: Option<String>,
+    /// System wallpaper id last seen (after Tang's own set, or observed):
+    /// a different id later = the user changed it outside Tang.
+    pub seen: Option<i32>,
+    /// Home sets in flight (their colour callbacks are Tang's own).
+    pub inflight: u32,
+    /// An external wallpaper is being copied in.
+    pub adopting: bool,
+    /// The wallpaper id is being read (off the UI thread).
+    pub checking: bool,
+    /// An adoption landed before the viewport size was known: record the
+    /// adopted key on the next sync instead of re-setting.
+    pub pending_assume: bool,
+    /// Portrait size of the last home set (keys for adopted looks).
+    pub size: (u32, u32),
     fails: Option<(String, u32)>,
     home_gen: Arc<AtomicU64>,
     lock_gen: Arc<AtomicU64>,
@@ -565,10 +881,45 @@ const WALL_RETRIES: u32 = 3;
 
 const WALL_KEY_FILE: &str = "system-wallpaper.key";
 
+const WALL_ID_FILE: &str = "system-wallpaper.id";
+
 impl WallSync {
     pub fn load(cache: &std::path::Path) -> Self {
         let want = std::fs::read_to_string(cache.join(WALL_KEY_FILE)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-        WallSync { want, ..Default::default() }
+        let seen = std::fs::read_to_string(cache.join(WALL_ID_FILE)).ok().and_then(|s| s.trim().parse().ok());
+        WallSync { want, seen, ..Default::default() }
+    }
+
+    /// Remember the system wallpaper id (persisted beside the key).
+    pub fn set_seen(&mut self, id: i32, cache: &std::path::Path) {
+        if self.seen == Some(id) {
+            return;
+        }
+        self.seen = Some(id);
+        let _ = std::fs::create_dir_all(cache);
+        if let Err(e) = std::fs::write(cache.join(WALL_ID_FILE), id.to_string()) {
+            log::error!("{WALL_ID_FILE}: {e}");
+        }
+    }
+
+    /// What is up already matches `key` (an adopted external wallpaper):
+    /// record it as hung so nothing re-sets it.
+    pub fn assume(&mut self, key: &str, cache: &std::path::Path) {
+        self.want = Some(key.to_string());
+        self.fails = None;
+        Self::bump(&self.home_gen);
+        let _ = std::fs::create_dir_all(cache);
+        if let Err(e) = std::fs::write(cache.join(WALL_KEY_FILE), key) {
+            log::error!("{WALL_KEY_FILE}: {e}");
+        }
+    }
+
+    /// Drop the recorded key (and anything in flight): the next sync re-sets
+    /// what the shown look wants.
+    pub fn forget(&mut self) {
+        self.want = None;
+        self.fails = None;
+        Self::bump(&self.home_gen);
     }
 
     /// New home generation if `key` differs from the last request (and

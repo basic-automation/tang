@@ -839,6 +839,12 @@ struct LauncherView {
     suggest_cache: std::cell::RefCell<Option<(u64, Instant, Vec<AppId>)>>,
     /// Last system-bar appearance sent (light theme → dark icons).
     light_bars: Option<bool>,
+    /// Picker Undo (6 s): (look key, look before, when, colours only).
+    look_undo: Option<(String, launcher_core::look::Look, Instant, bool)>,
+    /// When the Undo row's fade-out timer was armed for (one per undo).
+    look_undo_armed: std::cell::Cell<Option<Instant>>,
+    /// Look key the picker's "Pick from the system" targets, and when.
+    look_pick: Option<(String, Instant)>,
 }
 
 impl LauncherView {
@@ -1085,6 +1091,9 @@ impl LauncherView {
             suggest_cache: Default::default(),
             toggle_anim: Default::default(),
             light_bars: None,
+            look_undo: None,
+            look_undo_armed: Default::default(),
+            look_pick: None,
         };
         this.ws = this.layout.default_workspace();
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -1093,6 +1102,7 @@ impl LauncherView {
         tang_ui::set_font_scale(actions::font_scale());
         this.bundles = bundle_view::Bundles::load(&this.paths.themes, &this.paths.cache);
         this.migrate_icon_style();
+        this.migrate_looks();
         this.migrate_tang_widgets();
         this.apply_bundle();
 
@@ -1385,6 +1395,7 @@ impl LauncherView {
                     cx.notify();
                 }
                 self.finish_theme_imports();
+                self.check_external_wallpaper(cx);
                 self.refresh_wallpaper();
                 self.theme_gen += 1;
                 let gen = self.theme_gen;
@@ -1393,8 +1404,11 @@ impl LauncherView {
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_millis(1500)).await;
                     let _ = this.update(cx, |v, cx| {
-                        if v.theme_gen == gen && v.refresh_wallpaper() {
-                            cx.notify();
+                        if v.theme_gen == gen {
+                            v.check_external_wallpaper(cx);
+                            if v.refresh_wallpaper() {
+                                cx.notify();
+                            }
                         }
                     });
                 })
@@ -1419,6 +1433,7 @@ impl LauncherView {
                 // Font size may have changed in Settings while we were away.
                 tang_ui::set_font_scale(actions::font_scale());
                 self.reload_config_if_changed();
+                self.check_external_wallpaper(cx);
                 self.refresh_wallpaper();
                 // Welcome back arms before Search-first (its keyboard is allowed).
                 self.arm_welcome(cx);
@@ -1519,6 +1534,7 @@ impl LauncherView {
                 actions::set_allow_rotation(self.layout.home.allow_rotation);
                 log::info!("activity recreated; GPUI app survived");
                 self.insets = *events::INSETS.lock().unwrap();
+                self.check_external_wallpaper(cx);
                 self.refresh_wallpaper();
             }
         }
@@ -1533,12 +1549,23 @@ impl LauncherView {
         match Config::load(&self.paths.config) {
             Ok(c) => {
                 log::info!("config.toml reloaded");
-                let theme_changed = c.theme != self.config.theme || c.palette_mode != self.config.palette_mode
-                    || c.palette != self.config.palette;
-                if theme_changed {
+                // Legacy keys still steer the default look when hand-edited.
+                // motion: static (a value, not a mount)
+                let preset = (c.theme != self.config.theme).then(|| c.theme.clone());
+                let tuning = c.palette_mode != self.config.palette_mode || c.palette != self.config.palette;
+                if preset.is_some() || tuning {
                     self.wallpaper_key = None;
                 }
                 self.config = c;
+                if let Some(id) = preset {
+                    self.set_default_bundle(&id);
+                }
+                if tuning && self.look_at(launcher_core::look::DEFAULT_LOOK).colors.is_wallpaper() {
+                    let (mode, pc) = (self.config.palette_mode, self.config.palette);
+                    self.edit_look(launcher_core::look::DEFAULT_LOOK, |l| {
+                        l.colors = launcher_core::look::ColorSrc::Wallpaper { mode, vibrance: pc.vibrance, hue_shift: pc.hue_shift }
+                    });
+                }
                 // Bundles: colours of the bundle in effect (or the wallpaper's).
                 self.apply_bundle();
                 self.rebuild(true);
@@ -1571,14 +1598,14 @@ impl LauncherView {
             log::error!("wallpaperDark: {e}");
             None
         });
-        let dark = self.config.palette_mode.is_dark(system_dark, wallpaper_dark);
+        let (palette_mode, pc) = self.look_tuning();
+        let dark = palette_mode.is_dark(system_dark, wallpaper_dark);
         let [p1, p2, p3] = launcher_android_bridge::theme::wallpaper_seeds().unwrap_or_else(|e| {
             log::error!("wallpaperSeeds: {e}");
             [None; 3]
         });
         let seed = p1;
         let seeds = tang_palette::WallpaperSeeds { primary: p1, secondary: p2, tertiary: p3 };
-        let pc = self.config.palette;
         let opts = tang_palette::Options {
             vibrance: match pc.vibrance {
                 launcher_core::PaletteVibrance::Auto => tang_palette::Vibrance::Auto,
@@ -1613,7 +1640,7 @@ impl LauncherView {
              seeds={:?} seed={} vibrance={:.2} ({:?}) hue_shift={} gamut={:?} \
              accent1_500=#{:06x} neutral1_900=#{:06x} -> bg={} surface={} text={} text_dim={} accent={} highlight={} ({} contrast fixes)",
             t0.elapsed(),
-            self.config.palette_mode,
+            palette_mode,
             [p1, p2, p3].map(|c| c.map(|s| format!("#{s:06x}"))),
             seed.map_or_else(|| "none".to_string(), |s| format!("#{s:06x}")),
             report.vibrance,
@@ -1641,6 +1668,7 @@ impl LauncherView {
             log::error!("write themes/wallpaper/colors.toml: {e}");
         }
         self.bundles.wallpaper_theme = Some(theme.clone());
+        self.bundles.wallpaper_tuning = Some(format!("{:?}", (palette_mode, pc)));
         self.themes.set_generated(theme);
         true
     }
@@ -9785,8 +9813,10 @@ fn drag_dots(color: gpui::Rgba) -> impl IntoElement {
 
 /// See `LauncherView::theme_stage`.
 pub(crate) struct ThemeStage {
-    /// Bundle id that becomes config.theme at commit.
+    /// Preset id stamped on `target` at commit.
     pub bundle: String,
+    /// `state.looks` key the preset applies to.
+    pub target: String,
     pub at: Instant,
     pub wait: std::collections::HashSet<AppId>,
     pub icons: HashMap<AppId, (IconStamp, Arc<RenderImage>)>,
