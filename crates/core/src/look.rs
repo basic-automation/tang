@@ -18,9 +18,12 @@ use crate::layout::Layout;
 /// Key of the default look in `state.looks` (target of `inherit = true`).
 pub const DEFAULT_LOOK: &str = "default";
 
+/// Prefix of workspace look keys.
+const WS_PREFIX: &str = "ws-";
+
 /// `state.looks` key of a workspace's look.
 pub fn ws_key(ws_id: &str) -> String {
-    format!("ws-{ws_id}")
+    format!("{WS_PREFIX}{ws_id}")
 }
 
 /// Where a look's system wallpaper comes from.
@@ -306,6 +309,11 @@ pub fn ensure(state: &mut State, layout: &Layout) -> bool {
             changed = true;
         }
     }
+    // Looks of deleted workspaces: dropped, so a new workspace that reuses
+    // the id starts on the default instead of the dead one's look.
+    let before = state.looks.len();
+    state.looks.retain(|k, _| k == DEFAULT_LOOK || !k.starts_with(WS_PREFIX) || layout.workspaces.iter().any(|w| ws_key(&w.id) == *k));
+    changed |= state.looks.len() != before;
     changed
 }
 
@@ -480,5 +488,21 @@ mod tests {
         assert!(ensure(&mut st, &l));
         assert!(st.looks[&ws_key("z")].inherit);
         assert!(!ensure(&mut st, &l));
+    }
+
+    #[test]
+    fn ensure_drops_looks_of_deleted_workspaces() {
+        let bs = bundles();
+        let mut st = State::default();
+        let mut l = layout(&[("a", "nord"), ("z", "nord")]);
+        migrate(&mut st, &Config::default(), &l, &bs);
+        st.looks.get_mut(&ws_key("z")).unwrap().inherit = false;
+        l.workspaces.retain(|w| w.id != "z");
+        assert!(ensure(&mut st, &l));
+        assert!(!st.looks.contains_key(&ws_key("z")));
+        assert!(st.looks.contains_key(DEFAULT_LOOK) && st.looks.contains_key(&ws_key("a")));
+        l.workspaces.push(WorkspaceLayout::new("z", "z", 1));
+        ensure(&mut st, &l);
+        assert!(st.looks[&ws_key("z")].inherit);
     }
 }

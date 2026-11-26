@@ -839,6 +839,10 @@ struct LauncherView {
     light_bars: Option<bool>,
     /// Picker Undo (6 s): (look key, look before, when, colours only).
     look_undo: Option<(String, launcher_core::look::Look, Instant, bool)>,
+    /// When the Undo row's fade-out timer was armed for (one per undo).
+    look_undo_armed: std::cell::Cell<Option<Instant>>,
+    /// Look key the picker's "Pick from the system" targets, and when.
+    look_pick: Option<(String, Instant)>,
 }
 
 impl LauncherView {
@@ -1085,6 +1089,8 @@ impl LauncherView {
             toggle_anim: Default::default(),
             light_bars: None,
             look_undo: None,
+            look_undo_armed: Default::default(),
+            look_pick: None,
         };
         this.ws = this.layout.default_workspace();
         popup::ANIM_SCALE.store(this.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);

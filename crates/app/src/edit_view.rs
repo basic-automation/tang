@@ -771,28 +771,41 @@ impl LauncherView {
                     .h(px(32.0 * lv_mod))
                     .opacity(lv_mod)
                     .when(!gone, |d| {
-                        d.child(self.edit_item("pick-reapply", "Snap back, Jack, put the preset back").on_click(cx.listener(move |v, _, _w, cx| {
+                        d.child(self.edit_item("pick-reapply", "Slap the preset back, bang").on_click(cx.listener(move |v, _, _w, cx| {
                             v.apply_preset(tg1.as_deref(), &id);
                             cx.notify();
                         })))
                     })
-                    .child(self.edit_item("pick-forget", "Forget preset").on_click(cx.listener(move |v, _, _w, cx| {
+                    .child(self.edit_item("pick-forget", "Ditch the preset gang").on_click(cx.listener(move |v, _, _w, cx| {
                         v.forget_preset(tg2.as_deref());
                         cx.notify();
                     })))
                     .into_any_element(),
             );
         }
-        let undo_on = self.look_undo.as_ref().is_some_and(|(k, _, at, _)| *k == key && at.elapsed().as_secs() < 6);
+        let undo_at = self.look_undo.as_ref().filter(|(k, ..)| *k == key).map(|(_, _, at, _)| *at);
+        let undo_on = undo_at.is_some_and(|at| at.elapsed().as_secs() < 6);
+        // One timer per undo: redraw at the 6 s mark so the row fades out on time.
+        if let Some(at) = undo_at.filter(|at| undo_on && self.look_undo_armed.get() != Some(*at)) {
+            self.look_undo_armed.set(Some(at));
+            let left = std::time::Duration::from_secs(6).saturating_sub(at.elapsed()) + std::time::Duration::from_millis(20);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(left).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
         let lv_undo = self.tog(242, super::tkey(&key), undo_on).clamp(0.0, 1.0);
         if lv_undo > 0.0 {
             rows.push(
-                self.edit_item("pick-undo", "Undo: bring back my old thang")
+                div()
+                    .h(px(32.0 * lv_undo))
+                    .overflow_hidden()
                     .opacity(lv_undo)
-                    .on_click(cx.listener(|v, _, _w, cx| {
+                    .child(self.edit_item("pick-undo", "Undo: bring back my old thang").on_click(cx.listener(|v, _, _w, cx| {
                         v.undo_adopt_colours();
                         cx.notify();
-                    }))
+                    })))
                     .into_any_element(),
             );
         }
@@ -814,8 +827,11 @@ impl LauncherView {
         };
         rows.push(div().text_color(c(t.text())).child(format!("Wallpaper ›  {wall_label}")).into_any_element());
         let mut wall_row = div().flex().flex_wrap().gap_2();
-        wall_row = wall_row.child(self.edit_item("look-wall-pick", "Pick from the system").on_click(cx.listener(|_v, _, _w, cx| {
-            // The pick comes back through the external-change path (adopted).
+        let pick_key = key.clone();
+        wall_row = wall_row.child(self.edit_item("look-wall-pick", "Pick from the system").on_click(cx.listener(move |v, _, _w, cx| {
+            // The pick comes back through the external-change path, adopted
+            // into the look being edited (not whatever is on screen).
+            v.look_pick = Some((pick_key.clone(), std::time::Instant::now()));
             launcher_android_bridge::actions::open_wallpaper();
             cx.notify();
         })));
@@ -1002,6 +1018,14 @@ impl LauncherView {
                     match v.edit.confirm.take() {
                         Some(Confirm::DeleteWorkspace(id)) => {
                             if v.layout.delete_workspace(&id).is_ok() {
+                                // Its look goes with it: a new workspace of the
+                                // same name starts fresh on the default.
+                                let k = launcher_core::look::ws_key(&id);
+                                if v.state.looks.remove(&k).is_some() {
+                                    v.state_dirty = true;
+                                }
+                                let dir = v.looks_dir().join(&k);
+                                cx.background_executor().spawn(async move { let _ = std::fs::remove_dir_all(dir); }).detach();
                                 v.ws = v.layout.default_workspace();
                                 v.apply_bundle();
                                 v.layout_dirty = true;

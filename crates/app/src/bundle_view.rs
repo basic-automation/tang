@@ -530,7 +530,12 @@ impl LauncherView {
     /// physical px, or None (leave the system's alone). The key for a
     /// `Bundle` wallpaper is the legacy one, so migration never re-hangs.
     fn wallpaper_wanted(&self, w: u32, h: u32) -> Option<(String, WallSource)> {
-        let l = self.current_look();
+        self.wallpaper_wanted_for(&self.current_look(), w, h)
+    }
+
+    /// [`Self::wallpaper_wanted`] for any look (adoption records the key of
+    /// the look it wrote, not whatever is on screen by then).
+    fn wallpaper_wanted_for(&self, l: &Look, w: u32, h: u32) -> Option<(String, WallSource)> {
         let (key, src) = match &l.wallpaper {
             look::WallpaperSrc::Bundle { id, bg } => {
                 let b = self.bundles.list.iter().find(|b| &b.id == id)?;
@@ -551,7 +556,9 @@ impl LauncherView {
             look::WallpaperSrc::System => {
                 // Leaving a Tang-hung look for a system one: put the user's
                 // own wallpaper back once, if we saved it.
-                let hung = self.bundles.wall.want.as_deref().is_some_and(|k| !k.starts_with(SYSTEM_KEY) && !k.starts_with("user:"));
+                // Only theme images count as Tang-hung: a `file:` key is the
+                // user's own adopted pick, never to be replaced by an older one.
+                let hung = self.bundles.wall.want.as_deref().is_some_and(|k| !k.starts_with(SYSTEM_KEY) && !k.starts_with("user:") && !k.starts_with("file:"));
                 let u = self.state.user_wallpaper.as_ref().filter(|_| hung)?;
                 (format!("user:{}@{w}x{h}", u.path), WallSource::Image(Image::File(self.looks_dir().join(&u.path))))
             }
@@ -570,6 +577,19 @@ impl LauncherView {
         }
         // Portrait-normalised: rotating home doesn't re-set the wallpaper.
         let (w, h) = (w.min(h), w.max(h));
+        // Known size for adoption keys, even when nothing gets set this run.
+        self.bundles.wall.size = (w, h);
+        if self.bundles.wall.adopting {
+            return;
+        }
+        if self.bundles.wall.pending_assume {
+            // An adoption landed before the size was known: record what is
+            // up as hung instead of re-setting it with Tang's own crop.
+            self.bundles.wall.pending_assume = false;
+            let want = self.wallpaper_wanted(w, h).map_or_else(|| format!("{SYSTEM_KEY}adopted"), |(k, _)| k);
+            self.bundles.wall.assume(&want, &self.paths.cache);
+            return;
+        }
         let Some((key, src)) = self.wallpaper_wanted(w, h) else { return };
         // First hang over the user's own wallpaper: save it so a system look
         // can restore it later.
@@ -585,17 +605,43 @@ impl LauncherView {
     /// and Tang didn't move it, the user changed it outside Tang. Adopt it
     /// into the shown look (never re-hang over it); colours follow it.
     pub(super) fn check_external_wallpaper(&mut self, cx: &mut Context<Self>) {
-        if self.bundles.wall.inflight > 0 || self.bundles.wall.adopting || self.slide_progress().is_some() || self.bundles.slide_from.is_some() || self.theme_stage.is_some() {
+        if self.bundles.wall.inflight > 0 || self.bundles.wall.adopting || self.bundles.wall.checking || self.slide_progress().is_some() || self.bundles.slide_from.is_some() || self.theme_stage.is_some() {
             return;
         }
-        let Some(id) = launcher_android_bridge::theme::wallpaper_id(1) else { return };
+        // The id read is a binder call: off the UI thread.
+        self.bundles.wall.checking = true;
+        let task = cx.background_executor().spawn(async move { launcher_android_bridge::theme::wallpaper_id(1) });
+        cx.spawn(async move |this, cx| {
+            let id = task.await;
+            let _ = this.update(cx, |v, cx| {
+                v.bundles.wall.checking = false;
+                if let Some(id) = id {
+                    v.on_wallpaper_id(id, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn on_wallpaper_id(&mut self, id: i32, cx: &mut Context<Self>) {
+        // Tang's own set may have started while the id was being read.
+        if self.bundles.wall.inflight > 0 || self.bundles.wall.adopting {
+            return;
+        }
         let seen = self.bundles.wall.seen;
         self.bundles.wall.set_seen(id, &self.paths.cache);
         let Some(seen) = seen else { return }; // first run: just learn the id
         if seen == id {
             return;
         }
-        let key = self.owner_key(self.current_ws());
+        // A pick from the picker lands in the look being edited; otherwise
+        // the shown workspace's own look (forked if it inherited), never the
+        // default every inheriting workspace shares.
+        let pick = self.look_pick.take().filter(|(_, at)| at.elapsed() < std::time::Duration::from_secs(600)).map(|(k, _)| k);
+        let key = pick.unwrap_or_else(|| match self.layout.workspaces.get(self.current_ws()) {
+            Some(w) => look::ws_key(&w.id),
+            None => look::DEFAULT_LOOK.into(),
+        });
         log::info!("system wallpaper changed outside Tang ({seen} → {id}): adopting into look {key}");
         let rel = format!("{key}/{id}.img");
         let dest = self.looks_dir().join(&rel);
@@ -615,14 +661,30 @@ impl LauncherView {
     fn adopt_wallpaper(&mut self, key: &str, src: look::WallpaperSrc) {
         let tuning = Some((self.config.palette_mode, self.config.palette));
         let mut undo = None;
+        let system = src == look::WallpaperSrc::System;
         self.edit_look(key, |l| undo = l.adopt_wallpaper(src, tuning));
         self.bundles.wallpaper_theme = None;
         self.wallpaper_key = None;
         self.apply_bundle();
-        // The image is already up: record it as hung so nothing re-sets it.
-        let (w, h) = self.bundles.wall.size;
-        let want = self.wallpaper_wanted(w, h).map_or_else(|| format!("{SYSTEM_KEY}{key}"), |(k, _)| k);
-        self.bundles.wall.assume(&want, &self.paths.cache);
+        let shown = self.owner_key(self.current_ws()) == key;
+        if shown {
+            // The image is already up: record it as hung so nothing re-sets
+            // it. Keyed from the look just written, at the real size.
+            let (w, h) = self.bundles.wall.size;
+            if system {
+                self.bundles.wall.assume(&format!("{SYSTEM_KEY}{key}"), &self.paths.cache);
+            } else if w == 0 || h == 0 {
+                self.bundles.wall.pending_assume = true;
+            } else {
+                let l = self.look_at(key);
+                let want = self.wallpaper_wanted_for(&l, w, h).map_or_else(|| format!("{SYSTEM_KEY}{key}"), |(k, _)| k);
+                self.bundles.wall.assume(&want, &self.paths.cache);
+            }
+        } else {
+            // Picked for a look that isn't on screen: put the shown
+            // workspace's own wallpaper back on the next settled frame.
+            self.bundles.wall.forget();
+        }
         if let Some(colors) = undo {
             let mut before = self.look_at(key);
             before.colors = colors;
@@ -695,7 +757,9 @@ impl LauncherView {
             let saved_user = save_user.is_some_and(|p| launcher_android_bridge::theme::copy_system_wallpaper(&p.to_string_lossy()));
             let ok = launcher_android_bridge::theme::set_system_wallpaper(&argb, w, h, which)?;
             log::info!("system wallpaper {log_key} (flags {which}) → {ok} in {:?}", t0.elapsed());
-            Ok((ok, saved_user))
+            // Tang's own set: learn its id here (binder call, off the UI thread).
+            let id = if ok && which == 1 { launcher_android_bridge::theme::wallpaper_id(1) } else { None };
+            Ok((ok, saved_user, id))
         });
         cx.spawn(async move |this, cx| {
             let r = task.await;
@@ -703,17 +767,18 @@ impl LauncherView {
                 if which == 1 {
                     v.bundles.wall.inflight = v.bundles.wall.inflight.saturating_sub(1);
                 }
-                if matches!(r, Ok((_, true))) {
+                if matches!(r, Ok((_, true, _))) {
                     v.state.user_wallpaper = Some(look::UserWallpaper { path: USER_WALLPAPER.into() });
                     v.state_dirty = true;
                 }
-                let r = r.map(|(ok, _)| ok);
+                let id = r.as_ref().ok().and_then(|(_, _, id)| *id);
+                let r = r.map(|(ok, _, _)| ok);
                 match r {
                 Ok(true) => {
                     if which == 1 {
                         v.bundles.wall.succeeded(&key, &v.paths.cache);
-                        // Tang's own set: learn its id so it is never "adopted".
-                        if let Some(id) = launcher_android_bridge::theme::wallpaper_id(1) {
+                        // Tang's own set: its id so it is never "adopted".
+                        if let Some(id) = id {
                             v.bundles.wall.set_seen(id, &v.paths.cache);
                         }
                     }
@@ -799,6 +864,11 @@ pub(super) struct WallSync {
     pub inflight: u32,
     /// An external wallpaper is being copied in.
     pub adopting: bool,
+    /// The wallpaper id is being read (off the UI thread).
+    pub checking: bool,
+    /// An adoption landed before the viewport size was known: record the
+    /// adopted key on the next sync instead of re-setting.
+    pub pending_assume: bool,
     /// Portrait size of the last home set (keys for adopted looks).
     pub size: (u32, u32),
     fails: Option<(String, u32)>,
@@ -842,6 +912,14 @@ impl WallSync {
         if let Err(e) = std::fs::write(cache.join(WALL_KEY_FILE), key) {
             log::error!("{WALL_KEY_FILE}: {e}");
         }
+    }
+
+    /// Drop the recorded key (and anything in flight): the next sync re-sets
+    /// what the shown look wants.
+    pub fn forget(&mut self) {
+        self.want = None;
+        self.fails = None;
+        Self::bump(&self.home_gen);
     }
 
     /// New home generation if `key` differs from the last request (and
