@@ -2069,7 +2069,9 @@ impl LauncherView {
         if vis <= 0.0 {
             return None;
         }
-        if vis < 1.0 {
+        // Rising or fading (a fade starts at vis = 1.0): keep frames coming
+        // until it settles, or an idle screen leaves it stuck mid-exit.
+        if vis < 1.0 || !live {
             self.icons_moving.set(true);
         }
         let t = self.themes.active();
@@ -10191,6 +10193,10 @@ impl Render for LauncherView {
         let ov_shape = { let e = drawn_flag!(self, shape_picker, shape_picker, self.shape_picker_view(cx)); self.fx.layer_one(&self.fx.shape_picker, e) };
         let ov_drop_bar = self.fx.layer(&self.fx.drop_bar, self.drop_bar_view(vw).into_iter().collect(), Layers::All);
         let ov_snack = self.snackbar_view(cx);
+        // snackbar_view flags its rise / fade after the top-of-render check.
+        if ov_snack.is_some() && self.icons_moving.get() {
+            window.request_animation_frame();
+        }
         // A1 settings push from the right (§5.4); A13 recordings over it.
         let ov_settings = { let e = drawn_flag!(self, settings_open, settings, self.fx.settings.mounted().then(|| self.settings_view(vw, top, bottom, cx))); self.fx.layer(&self.fx.settings, e.into_iter().collect(), Layers::Push) };
         let ov_rec = self.fx.layer(&self.fx.rec, rec_overlay.into_iter().collect(), Layers::Push);
