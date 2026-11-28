@@ -77,7 +77,7 @@ pub(crate) struct Motion {
     // Dropped Android widget awaiting bind / configure: placeholder in its slot
     pub wdrag_pending: Fx<[f32; 4]>,
     // B15 app preview (P3 + P7)
-    pub preview: Fx<(AppId, Pt)>,
+    pub preview: Fx<(AppId, launcher_core::layout::Instance, Pt)>,
     // A8 add-page sheet, A9 theme picker, A10 edit confirm (P2 over edit)
     pub edit_add: Flag,
     pub edit_picker: Fx<Option<String>>,

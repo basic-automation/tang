@@ -168,13 +168,24 @@ pub fn fit(g: &Glance, cols: u32, rows: u32) -> Glance {
 /// ellipsizes to "S...": the weather segment (`WEATHER_CHROME` dp plus its
 /// text) gives way first, then the date takes its short form.
 pub fn fit_width(g: &Glance, cols: u32, rows: u32, avail: f32, char_w: f32) -> Glance {
-    fit_measured(g, cols, rows, avail, |s| s.chars().count() as f32 * char_w)
+    fit_room(g, cols, rows, avail, |s| s.chars().count() as f32 * char_w)
 }
 
 /// [`fit_width`] with `w` giving the drawn width (dp) of an H2 string —
 /// the UI passes the real text-system measure, so the weather stays
-/// whenever it truly fits.
+/// whenever it truly fits. `avail` is the padded slot; the long-press
+/// ring's border (`RING_BORDER` each side) always comes off it, and each
+/// measured width is rounded up plus `FIT_SLACK` for shaping / snapping.
 pub fn fit_measured(g: &Glance, cols: u32, rows: u32, avail: f32, mut w: impl FnMut(&str) -> f32) -> Glance {
+    fit_room(g, cols, rows, avail - 2.0 * RING_BORDER, |s| w(s).ceil() + FIT_SLACK)
+}
+
+/// The glance ring's border (dp per side) while its menu is open.
+pub const RING_BORDER: f32 = 2.0;
+/// Safety margin (dp) added to each measured H2 width.
+pub const FIT_SLACK: f32 = 2.0;
+
+fn fit_room(g: &Glance, cols: u32, rows: u32, avail: f32, mut w: impl FnMut(&str) -> f32) -> Glance {
     let mut out = fit(g, cols, rows);
     if out.headline.tap != Tap::Calendar {
         return out;
@@ -237,22 +248,30 @@ mod tests {
     fn fit_measured_keeps_weather_whenever_it_truly_fits() {
         let w = Weather { temp: "12°".into(), glyph: WeatherGlyph::Cloud, age_min: 0 };
         let g = compose(&Facts { weather: Some(w), ..base() });
-        // Narrow real glyphs (~10 dp/char): 11 + 3 chars + chrome = 181 dp.
+        // Narrow real glyphs (~10 dp/char, fractional like real advances).
+        let m = |s: &str| s.chars().count() as f32 * 10.0 - 0.4;
         // The 14.4 dp/char estimate would drop it at 220; the measure keeps it.
-        let m = |s: &str| s.chars().count() as f32 * 10.0;
         assert!(fit_width(&g, 5, 1, 220.0, 14.4).weather.is_none());
         let f = fit_measured(&g, 5, 1, 220.0, m);
         assert!(f.weather.is_some());
         assert_eq!(f.headline.text, "Fri, Nov 23");
-        // One dp short of head + chrome + weather: the weather goes, date whole.
-        let need = 110.0 + WEATHER_CHROME + 30.0;
-        let f = fit_measured(&g, 5, 1, need - 1.0, m);
+        // Exact fit: ceil'd widths + slack each, plus chrome and the ring border.
+        let need = (110.0 + FIT_SLACK) + WEATHER_CHROME + (30.0 + FIT_SLACK) + 2.0 * RING_BORDER;
+        assert!(fit_measured(&g, 5, 1, need, m).weather.is_some());
+        // 4 dp less (the ring's width): the weather goes, the date stays whole.
+        let f = fit_measured(&g, 5, 1, need - 4.0, m);
         assert!(f.weather.is_none());
         assert_eq!(f.headline.text, "Fri, Nov 23");
-        assert!(fit_measured(&g, 5, 1, need, m).weather.is_some());
+        let f = fit_measured(&g, 5, 1, need - 0.5, m);
+        assert!(f.weather.is_none());
         // Too narrow for the long date: the short one, never "S...".
         let f = fit_measured(&g, 5, 1, 100.0, m);
         assert_eq!(f.headline.text, "Fri 23");
+        // The long date alone needs its slack and the ring too.
+        let head = 110.0 + FIT_SLACK + 2.0 * RING_BORDER;
+        let g2 = compose(&base());
+        assert_eq!(fit_measured(&g2, 5, 1, head, m).headline.text, "Fri, Nov 23");
+        assert_eq!(fit_measured(&g2, 5, 1, head - 4.0, m).headline.text, "Fri 23");
     }
 
     #[test]

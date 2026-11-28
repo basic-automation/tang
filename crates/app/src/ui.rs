@@ -258,9 +258,9 @@ pub fn launch(cx: &mut App) {
 /// The open long-press menu.
 struct Menu {
     id: AppId,
-    /// The long-pressed instance (home cell / dock slot); External from
-    /// the drawer and search, where Remove takes every pin.
-    from: lay::Source,
+    /// The long-pressed instance (home cell, dock slot, folder entry);
+    /// None from the drawer and search, which offer no Remove (Launcher3).
+    from: lay::Instance,
     /// Centre y (logical px) of the pressed row; the menu is anchored to it.
     y: f32,
     /// Centre x of a home / dock / drawer tile; None for full-width result rows.
@@ -615,7 +615,7 @@ struct LauncherView {
     geo: Geo,
     drag: Option<Drag>,
     /// Dense home grid: press-and-hold preview (app under the finger, finger pos).
-    preview: Option<(AppId, gpui::Point<gpui::Pixels>)>,
+    preview: Option<(AppId, lay::Instance, gpui::Point<gpui::Pixels>)>,
     preview_since: Instant,
     /// ViewConfiguration long-press timeout (ms).
     long_press_ms: u32,
@@ -627,7 +627,7 @@ struct LauncherView {
     /// Rows above the A–Z grid in the drawer (suggestions + divider).
     suggest_rows: usize,
     /// App tiles painted this frame (for the dense preview's hit-test).
-    tile_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId)>>>,
+    tile_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId, lay::Instance)>>>,
     /// App tile icons painted this frame: the menu's anchor and its redraw above the scrim.
     icon_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId)>>>,
     /// `icon_bounds` from the previous frame (read while this one renders).
@@ -648,7 +648,7 @@ struct LauncherView {
     glance: Option<launcher_core::glance::Glance>,
     /// Drawn H2 width of glance strings, keyed by (text, rem bits): the
     /// width fit measures each frame without reshaping.
-    glance_widths: std::cell::RefCell<HashMap<(String, u32), f32>>,
+    glance_widths: std::cell::RefCell<(u32, HashMap<String, f32>)>,
     /// Long-press menu on the glance, anchored at this point.
     glance_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Cached forecast from the weather job's file (only when weather is on).
@@ -2180,12 +2180,19 @@ impl LauncherView {
         let dragged = self.drag.as_ref().is_some_and(|d| d.lifted && d.from == from);
         let painted = self.tile_bounds.clone();
         let dense = cell_w < 40.0 && !matches!(from, lay::Source::Dock(_));
+        // The copy the popup's Remove takes: this cell / slot / folder entry.
+        let inst = match (&from, key.0) {
+            (lay::Source::Home(p), _) => lay::Instance::Home(*p),
+            (lay::Source::Dock(i), _) => lay::Instance::Dock(*i),
+            (lay::Source::External, "folder-app") => self.folder_open.clone().map_or(lay::Instance::None, lay::Instance::Folder),
+            (lay::Source::External, _) => lay::Instance::None,
+        };
         let long_press = canvas(
             |_, _, _| {},
             move |bounds, _, window, _cx| {
                 let visible = bounds.intersect(&window.content_mask().bounds);
-                painted.borrow_mut().push((visible, lp_id.clone()));
-                let (entity, id, from) = (entity.clone(), lp_id.clone(), from.clone());
+                painted.borrow_mut().push((visible, lp_id.clone(), inst.clone()));
+                let (entity, id, from, inst) = (entity.clone(), lp_id.clone(), from.clone(), inst.clone());
                 window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
                     if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
                         return;
@@ -2202,17 +2209,16 @@ impl LauncherView {
                         if dense {
                             // Dense grid: preview bubble instead of the popup.
                             v.buzz(actions::Haptic::LongPress);
-                            v.preview = Some((id.clone(), e.position));
+                            v.preview = Some((id.clone(), inst.clone(), e.position));
                             v.preview_since = Instant::now();
                             cx.notify();
                             return true;
                         }
                         v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false, lifted_at: None });
-                        v.open_menu(id.clone(), bounds.center().y.into(), cx);
+                        v.open_menu(id.clone(), inst.clone(), bounds.center().y.into(), cx);
                         if let Some(m) = &mut v.menu {
                             // Point at this tile, not the left edge of a result row.
                             m.x = Some(bounds.center().x.into());
-                            m.from = from.clone();
                         }
                         cx.notify();
                         true
@@ -3759,16 +3765,22 @@ impl LauncherView {
         // C18: the glance's first appearance fades and rises in (P8).
         let first = self.tog(81, 0, self.glance.is_some()).clamp(0.0, 1.0);
         let Some(g) = self.glance.as_ref().map(|g| {
-            // Line 1 room: slot minus the 10 dp side padding; H2 strings are
-            // measured by the text system (cached per string and rem size).
+            // Line 1 room: slot minus the 10 dp side padding (fit_measured
+            // takes the ring border and a margin off); H2 strings are measured
+            // by the text system, cached per string at this rem size.
             let ts = cx.text_system().clone();
             let rem = f32::from(tang_ui::rem_size()).to_bits();
             let mut memo = self.glance_widths.borrow_mut();
-            if memo.len() > 64 {
-                memo.clear();
+            if memo.0 != rem || memo.1.len() > 64 {
+                *memo = (rem, HashMap::new());
             }
             launcher_core::glance::fit_measured(g, cols, rows, slot_w - 20.0, |s| {
-                *memo.entry((s.to_owned(), rem)).or_insert_with(|| tang_ui::measure_cx(&ts, s, Type::H2))
+                if let Some(&w) = memo.1.get(s) {
+                    return w;
+                }
+                let w = tang_ui::measure_cx(&ts, s, Type::H2);
+                memo.1.insert(s.to_owned(), w);
+                w
             })
         }) else {
             return div().w(px(slot_w)).h(px(slot_h)).flex_none().into_any_element();
@@ -7295,10 +7307,10 @@ impl LauncherView {
             self.preview = None;
             return;
         }
-        let under = self.tile_bounds.borrow().iter().rev().find(|(b, _)| b.contains(&p)).map(|(_, id)| id.clone());
-        let Some((cur, _)) = self.preview.clone() else { return };
-        let now = under.unwrap_or(cur.clone());
-        if now != cur {
+        let under = self.tile_bounds.borrow().iter().rev().find(|(b, _, _)| b.contains(&p)).map(|(_, id, at)| (id.clone(), at.clone()));
+        let Some((cur, cur_at, _)) = self.preview.clone() else { return };
+        let (now, now_at) = under.unwrap_or((cur.clone(), cur_at.clone()));
+        if now != cur || now_at != cur_at {
             self.buzz(actions::Haptic::ClockTick);
             self.preview_since = Instant::now();
         }
@@ -7306,22 +7318,22 @@ impl LauncherView {
             self.preview = None;
             launch_from(self, &now, p, cx);
         } else {
-            self.preview = Some((now, p));
+            self.preview = Some((now, now_at, p));
         }
     }
 
     /// Holding still on one app past the long-press timeout turns the
     /// preview into that app's popup (checked every frame while previewing).
     fn preview_hold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((id, _)) = self.preview.clone() else { return };
+        let Some((id, at, _)) = self.preview.clone() else { return };
         window.request_animation_frame();
         if self.preview_since.elapsed() < Duration::from_millis(self.long_press_ms as u64) {
             return;
         }
-        let b = self.tile_bounds.borrow().iter().rev().find(|(_, t)| *t == id).map(|(b, _)| *b);
+        let b = self.tile_bounds.borrow().iter().rev().find(|(_, t, a)| *t == id && *a == at).map(|(b, _, _)| *b);
         self.preview = None;
         if let Some(b) = b {
-            self.open_menu(id, b.center().y.into(), cx);
+            self.open_menu(id, at, b.center().y.into(), cx);
             if let Some(m) = &mut self.menu {
                 m.x = Some(b.center().x.into());
             }
@@ -7329,7 +7341,7 @@ impl LauncherView {
     }
 
     fn preview_view(&self, vw: f32) -> Vec<AnyElement> {
-        let Some((id, p)) = self.preview.as_ref() else { return vec![] };
+        let Some((id, at, p)) = self.preview.as_ref() else { return vec![] };
         let t = self.themes.active();
         let Some(&i) = self.by_id.get(id) else { return vec![] };
         let mut out = vec![];
@@ -7337,7 +7349,7 @@ impl LauncherView {
             // Soft dim over home so the bubble reads.
             out.push(div().absolute().inset_0().bg(ca(t.bg(), 0x50)).into_any_element());
         }
-        if let Some(b) = self.tile_bounds.borrow().iter().rev().find(|(_, t)| t == id).map(|(b, _)| *b) {
+        if let Some(b) = self.tile_bounds.borrow().iter().rev().find(|(_, t, a)| t == id && a == at).map(|(b, _, _)| *b) {
             out.push(
                 div().absolute().left(b.origin.x).top(b.origin.y).w(b.size.width).h(b.size.height)
                     .rounded(px(12.0)).border_2().border_color(c(t.accent())).into_any_element(),
@@ -7717,7 +7729,7 @@ impl LauncherView {
         self.menu.as_ref().is_some_and(|m| m.closing.is_none())
     }
 
-    fn open_menu(&mut self, id: AppId, y: f32, cx: &mut Context<Self>) {
+    fn open_menu(&mut self, id: AppId, from: lay::Instance, y: f32, cx: &mut Context<Self>) {
         let Some(&i) = self.by_id.get(&id) else { return };
         // Feedback first: the binder calls below can be slow when system_server is busy.
         self.buzz(actions::Haptic::LongPress);
@@ -7757,7 +7769,8 @@ impl LauncherView {
         // Pin rows go right after Open / shortcuts.
         let at = items.iter().take_while(|i| i.is_row()).count();
         let mut pins = vec![];
-        if self.layout.on_home(&id) || self.layout.in_dock(&id) {
+        // Remove takes only the pressed copy; the drawer / search popup has none (Launcher3).
+        if self.layout.holds_instance(self.current_ws(), &id, &from) {
             pins.push(MenuItem::Unpin);
         }
         if !self.layout.on_home(&id) {
@@ -7771,7 +7784,7 @@ impl LauncherView {
         }
         items.splice(at..at, pins);
         let hide_blocked = self.hide_blocked(&id);
-        self.menu = Some(Menu { id, from: lay::Source::External, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false, tab_from: 0.0, tab_retap: false, tab_changed_at: None, held: None, dropped: Default::default(), overscroll: 0.0, over_last: None, over_release: None, reject_at: None, hide_blocked, card: Default::default() });
+        self.menu = Some(Menu { id, from, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false, tab_from: 0.0, tab_retap: false, tab_changed_at: None, held: None, dropped: Default::default(), overscroll: 0.0, over_last: None, over_release: None, reject_at: None, hide_blocked, card: Default::default() });
     }
 
     /// Hide would fail (config.toml unreadable, unparsable or unsafe to edit):
@@ -8321,7 +8334,7 @@ impl LauncherView {
                         if v.drag.is_none() {
                             v.drag = Some(Drag { item: Item::App(id.clone()), from: lay::Source::External, start: e.position, pos: e.position, lifted: false, lifted_at: None });
                         }
-                        v.open_menu(id.clone(), bounds.center().y.into(), cx);
+                        v.open_menu(id.clone(), lay::Instance::None, bounds.center().y.into(), cx);
                         cx.notify();
                         true
                     });
@@ -8377,7 +8390,7 @@ impl LauncherView {
                         return;
                     }
                     if at.elapsed() >= LONG_PRESS {
-                        v.open_menu(id.clone(), y, cx);
+                        v.open_menu(id.clone(), lay::Instance::None, y, cx);
                     } else {
                         let scale = w.scale_factor();
                         let width: f32 = w.viewport_size().width.into();
@@ -8811,6 +8824,10 @@ impl LauncherView {
                                 let ws = v.current_ws();
                                 if v.layout.remove_instance(ws, &id, &from) {
                                     v.removed_with_undo(before, vec![], cx);
+                                    // Folder dissolved under the open ring: close it.
+                                    if v.folder_open.as_ref().is_some_and(|f| v.layout.folder(f).is_none()) {
+                                        v.close_folder();
+                                    }
                                     v.query.clear();
                                     v.hide_keyboard();
                                 }
