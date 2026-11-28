@@ -484,56 +484,86 @@ pub fn push_aside(cells: &[Cell], blocks: &[Pos], cols: u32, rows: u32, at: Pos,
     Some(kept)
 }
 
-/// Re-seat placed widgets for a grid now `cols` wide (column count changed):
-/// each keeps its row and as much of its width as fits (never under its
-/// minimum), its column pulled in so it stays on the grid. One that now
-/// overlaps a widget already seated on its page takes the first free span
-/// (at its width, else its minimum). Widgets are cell-sized pieces: icons
-/// beside them are untouched here; [`fit_around`] seats those after.
-/// Returns the ids that found no room (left at their clamped cell).
-pub fn reseat_widgets(widgets: &mut [HostedWidget], cols: u32, rows: u32) -> Vec<i32> {
-    let cols = cols.max(1);
+/// Top-left of the `w`×`h` free area (in bounds) nearest `to` (squared
+/// distance, reading order breaks ties).
+pub fn nearest_span(occupied: &[Cell], cols: u32, rows: u32, w: u32, h: u32, to: Pos) -> Option<Pos> {
+    if w == 0 || h == 0 || w > cols || h > rows {
+        return None;
+    }
+    let used: BTreeSet<Pos> = occupied.iter().map(Cell::pos).collect();
+    (0..=rows - h)
+        .flat_map(|r| (0..=cols - w).map(move |c| Pos { row: r, col: c }))
+        .filter(|p| (p.row..p.row + h).all(|r| (p.col..p.col + w).all(|c| !used.contains(&Pos { row: r, col: c }))))
+        .min_by_key(|p| {
+            let dr = p.row as i64 - to.row as i64;
+            let dc = p.col as i64 - to.col as i64;
+            (dr * dr + dc * dc, p.row, p.col)
+        })
+}
+
+/// Re-seat the placed widgets of ONE grid page for a `cols × rows` grid
+/// (column count or rows changed), like Launcher3's grid migration: each
+/// widget, in reading order, keeps as much width as fits (never under its
+/// minimum) and is pulled in from the right and bottom edges so it stays
+/// fully on the grid. If that spot overlaps a widget already seated, it
+/// takes the span nearest its old spot that is free of widgets AND icons;
+/// failing that, the nearest span free of widgets (icons there are then
+/// pushed aside by [`fit_around`]). Widgets never overlap each other and
+/// never run past the bottom row. `icons` are the page's pins.
+/// Returns the ids that found no room on this page (left untouched: the
+/// caller moves them to a new page).
+pub fn reseat_page(widgets: &mut [HostedWidget], icons: &[Cell], cols: u32, rows: u32) -> Vec<i32> {
+    let (cols, rows) = (cols.max(1), rows.max(1));
     let mut order: Vec<usize> = (0..widgets.len()).filter(|&i| widgets[i].at.is_some()).collect();
     order.sort_by_key(|&i| {
         let a = widgets[i].at.unwrap();
         (a.row, a.col)
     });
-    let mut seated: Vec<usize> = Vec::new();
-    let mut unfit = Vec::new();
     let mark = |p: Pos| Cell { row: p.row, col: p.col, item: Item::Folder(WIDGET_BLOCK.into()) };
+    let icon_cells: Vec<Cell> = icons.iter().filter(|c| c.row < rows && c.col < cols).map(|c| mark(c.pos())).collect();
+    let mut occ: Vec<Cell> = Vec::new();
+    let mut unfit = Vec::new();
     for i in order {
-        let (page, ws) = (widgets[i].page.clone(), widgets[i].ws.clone());
-        let occ: Vec<Cell> = seated
-            .iter()
-            .filter(|&&j| widgets[j].page == page && widgets[j].ws == ws)
-            .flat_map(|&j| widgets[j].covered(cols))
-            .map(mark)
-            .collect();
-        let w = &mut widgets[i];
+        let w = &widgets[i];
         let min_w = (w.min_cols as u32).clamp(1, cols);
         let want = if w.cols == 0 { cols } else { (w.cols as u32).min(cols) }.max(min_w);
-        let h = (w.rows as u32).max(1);
+        let h = (w.rows as u32).clamp(1, rows);
         let at = w.at.unwrap();
-        let clamped = Pos { row: at.row, col: at.col.min(cols - want) };
-        let spot = if span_free(&occ, cols, rows.max(at.row + h), clamped, want, h) {
+        let clamped = Pos { row: at.row.min(rows - h), col: at.col.min(cols - want) };
+        let mut both = occ.clone();
+        both.extend(icon_cells.iter().cloned());
+        let spot = if span_free(&occ, cols, rows, clamped, want, h) {
             Some((clamped, want))
         } else {
-            [want, min_w].into_iter().find_map(|cw| find_span(&occ, cols, rows, cw, h).map(|p| (p, cw)))
+            [&both, &occ]
+                .into_iter()
+                .find_map(|o| [want, min_w].into_iter().find_map(|cw| nearest_span(o, cols, rows, cw, h, clamped).map(|p| (p, cw))))
         };
-        match spot {
-            Some((p, cw)) => {
-                w.at = Some(p);
-                w.cols = cw.min(u8::MAX as u32) as u8;
-            }
-            None => {
-                w.at = Some(clamped);
-                w.cols = want.min(u8::MAX as u32) as u8;
-                unfit.push(w.id);
-            }
+        let Some((p, cw)) = spot else {
+            unfit.push(w.id);
+            continue;
+        };
+        let w = &mut widgets[i];
+        w.at = Some(p);
+        // `cols = 0` (full width, e.g. Tang widgets) keeps its meaning while it still spans the grid.
+        if !(w.cols == 0 && cw == cols) {
+            w.cols = cw.min(u8::MAX as u32) as u8;
         }
-        seated.push(i);
+        w.rows = h.min(u8::MAX as u32) as u8;
+        occ.extend(w.covered(cols).into_iter().map(mark));
     }
     unfit
+}
+
+/// Result of [`Layout::regrid`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Regrid {
+    /// Pins that no longer fit anywhere (would be unpinned).
+    pub dropped: Vec<Item>,
+    /// Widgets that fit nowhere on their page and went to a new page.
+    pub moved_to_new_page: Vec<i32>,
+    /// (workspace index, page id) of the pages added for them.
+    pub new_pages: Vec<(usize, String)>,
 }
 
 /// Seat icons around a page's (re-seated) widgets on a `cols × rows` grid,
@@ -939,17 +969,105 @@ impl Layout {
         true
     }
 
-    /// Placed widgets stored with `cols = 0` ("all columns", older files)
-    /// get a concrete width, so a later column change never grows them
+    /// Placed Android widgets stored with `cols = 0` ("all columns", older
+    /// files) get a concrete width, so a later column change never grows them
     /// over icons beside them. True when anything changed.
     pub fn pin_widget_cols(&mut self) -> bool {
         let cols = self.columns.clamp(1, u8::MAX as u32) as u8;
         let mut changed = false;
-        for w in self.widgets.iter_mut().filter(|w| w.at.is_some() && w.cols == 0) {
+        // Tang widgets keep 0: they follow the grid width (full width).
+        for w in self.widgets.iter_mut().filter(|w| w.at.is_some() && w.cols == 0 && !w.is_tang()) {
             w.cols = cols;
             changed = true;
         }
         changed
+    }
+
+    /// Re-fit EVERY grid page of EVERY workspace for a `cols × rows` grid
+    /// (Launcher3 grid migration): widgets are re-seated per page
+    /// ([`reseat_page`]), then that page's icons are fitted around them
+    /// ([`fit_around`]). A widget with no room on its page goes to a new grid
+    /// page appended to its workspace. Pins that fit nowhere are listed in
+    /// `dropped`: with `allow_drop == false` nothing is changed then
+    /// (`Err`, for the confirm sheet); with `true` they are unpinned.
+    /// Sets `columns = cols` on success.
+    pub fn regrid(&mut self, cols: u32, rows: u32, allow_drop: bool) -> Result<Regrid, Regrid> {
+        let (cols, rows) = (cols.max(1), rows.max(1));
+        let mut next = self.clone();
+        let mut out = Regrid::default();
+        for ws in 0..next.workspaces.len() {
+            let mut homeless: Vec<usize> = Vec::new();
+            for pi in 0..next.workspaces[ws].pages.len() {
+                if !next.workspaces[ws].pages[pi].is_grid() {
+                    continue;
+                }
+                let pid = next.workspaces[ws].pages[pi].id.clone();
+                let idx: Vec<usize> = (0..next.widgets.len()).filter(|&i| next.widgets[i].at.is_some() && next.widget_on(&next.widgets[i], ws, &pid)).collect();
+                let mut ws_w: Vec<HostedWidget> = idx.iter().map(|&i| next.widgets[i].clone()).collect();
+                let unfit = reseat_page(&mut ws_w, &next.workspaces[ws].pages[pi].cells, cols, rows);
+                for (k, &i) in idx.iter().enumerate() {
+                    if unfit.contains(&ws_w[k].id) {
+                        homeless.push(i);
+                    } else {
+                        next.widgets[i] = ws_w[k].clone();
+                    }
+                }
+                let seated: Vec<HostedWidget> = ws_w.into_iter().filter(|w| !unfit.contains(&w.id)).collect();
+                let cells = &next.workspaces[ws].pages[pi].cells;
+                // A page with no widgets reflows in reading order on a column
+                // change (as before); otherwise pins stay put where they can.
+                let fitted = if seated.is_empty() && cols != self.columns { reflow(cells, cols, rows) } else { fit_around(cells, &seated, cols, rows) };
+                next.workspaces[ws].pages[pi].cells = match fitted {
+                    Ok(c) => c,
+                    Err(o) => {
+                        out.dropped.extend(o.dropped);
+                        o.kept
+                    }
+                };
+            }
+            // Widgets with no room: new grid pages after the last page.
+            let mut page: Option<(String, Vec<HostedWidget>)> = None;
+            for i in homeless {
+                let mut w = next.widgets[i].clone();
+                let min_w = (w.min_cols as u32).clamp(1, cols);
+                let want = if w.cols == 0 { cols } else { (w.cols as u32).clamp(min_w, cols) };
+                let h = (w.rows as u32).clamp(1, rows);
+                let occ = |ws_: &[HostedWidget]| with_widget_blocks(&[], ws_, cols, None);
+                let fits = page.as_ref().and_then(|(_, on)| find_span(&occ(on), cols, rows, want, h));
+                let at = match fits {
+                    Some(p) => p,
+                    None => {
+                        if let Some((id, _)) = page.take() {
+                            out.new_pages.push((ws, id));
+                        }
+                        let id = next.workspaces[ws].new_page_id("grid");
+                        next.workspaces[ws].pages.push(Page::grid(&id));
+                        page = Some((id, vec![]));
+                        Pos { row: 0, col: 0 }
+                    }
+                };
+                let (id, on) = page.as_mut().unwrap();
+                w.at = Some(at);
+                if !(w.cols == 0 && want == cols) {
+                    w.cols = want.min(u8::MAX as u32) as u8;
+                }
+                w.rows = h.min(u8::MAX as u32) as u8;
+                w.page = id.clone();
+                w.ws = next.widget_ws_tag(ws);
+                out.moved_to_new_page.push(w.id);
+                on.push(w.clone());
+                next.widgets[i] = w;
+            }
+            if let Some((id, _)) = page {
+                out.new_pages.push((ws, id));
+            }
+        }
+        if !out.dropped.is_empty() && !allow_drop {
+            return Err(out);
+        }
+        next.columns = cols;
+        *self = next;
+        Ok(out)
     }
 
     /// Workspace id to record on a widget placed in `ws` (`None` for the default).
@@ -2243,9 +2361,9 @@ mod spans_lock_tests {
     fn reseat_pulls_widgets_in_and_fits_icons_cell_by_cell() {
         // 5 cols: a 2x2 widget at col 3, icons at (0,0) (0,1) (1,2); go to 4 cols.
         let mut ws = vec![wid(1, Pos { row: 0, col: 3 }, 2, 2)];
-        assert!(reseat_widgets(&mut ws, 4, 4).is_empty());
-        assert_eq!((ws[0].at, ws[0].cols), (Some(Pos { row: 0, col: 2 }), 2));
         let cells = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(1, 2, "c")];
+        assert!(reseat_page(&mut ws, &cells, 4, 4).is_empty());
+        assert_eq!((ws[0].at, ws[0].cols), (Some(Pos { row: 0, col: 2 }), 2));
         let out = fit_around(&cells, &ws, 4, 4).unwrap();
         let at = |n: &str| out.iter().find(|c| c.item == app(n)).unwrap().pos();
         assert_eq!(at("a"), Pos { row: 0, col: 0 });
@@ -2254,25 +2372,155 @@ mod spans_lock_tests {
         assert_eq!(at("c"), Pos { row: 1, col: 1 });
     }
 
-    #[test]
-    fn reseat_avoids_other_widgets_and_shrinks_to_the_grid() {
-        let mut ws = vec![wid(1, Pos { row: 0, col: 0 }, 2, 1), wid(2, Pos { row: 0, col: 3 }, 2, 1)];
-        assert!(reseat_widgets(&mut ws, 3, 4).is_empty());
-        assert_eq!(ws[0].at, Some(Pos { row: 0, col: 0 }));
-        assert_eq!((ws[1].at, ws[1].cols), (Some(Pos { row: 1, col: 0 }), 2));
-        let mut ws = vec![wid(3, Pos { row: 0, col: 0 }, 5, 1)];
-        reseat_widgets(&mut ws, 4, 4);
-        assert_eq!(ws[0].cols, 4);
+    fn no_overlap(ws: &[HostedWidget], cells: &[Cell], cols: u32, rows: u32) {
+        let mut seen = BTreeSet::new();
+        for w in ws {
+            let a = w.at.unwrap();
+            assert!(a.row + w.rows as u32 <= rows, "widget {} past the bottom: {a:?} h {}", w.id, w.rows);
+            for p in w.covered(cols) {
+                assert!(seen.insert(p), "widgets overlap at {p:?}");
+            }
+        }
+        for c in cells {
+            assert!(c.row < rows && c.col < cols, "icon off grid {c:?}");
+            assert!(seen.insert(c.pos()), "icon under a widget / doubled at {:?}", c.pos());
+        }
     }
 
     #[test]
-    fn zero_width_widgets_get_a_concrete_width() {
+    fn relocated_widget_prefers_a_span_free_of_icons_near_its_row() {
+        // 5→3 cols: B (0,3) clamps onto A; row 1 is full of icons, so B goes
+        // to row 2 (icon-free, nearest), not onto the icons.
+        let mut ws = vec![wid(1, Pos { row: 0, col: 0 }, 2, 1), wid(2, Pos { row: 0, col: 3 }, 2, 1)];
+        let cells = vec![cell(1, 0, "a"), cell(1, 1, "b"), cell(1, 2, "c")];
+        assert!(reseat_page(&mut ws, &cells, 3, 4).is_empty());
+        assert_eq!(ws[0].at, Some(Pos { row: 0, col: 0 }));
+        assert_eq!((ws[1].at, ws[1].cols), (Some(Pos { row: 2, col: 1 }), 2));
+        let out = fit_around(&cells, &ws, 3, 4).unwrap();
+        // No icon had to move.
+        let mut o = out.clone();
+        o.sort_by_key(|c| (c.row, c.col));
+        assert_eq!(o, cells);
+        no_overlap(&ws, &out, 3, 4);
+    }
+
+    fn two_pages() -> Layout {
         let mut l = Layout::default();
+        l.workspaces = vec![WorkspaceLayout { default: true, ..WorkspaceLayout::new("main", "Main", 0) }];
+        l.workspaces[0].pages = vec![Page::grid("home"), Page::grid("grid-2")];
+        l.workspaces[0].home_page = 0;
+        l.columns = 5;
+        l
+    }
+
+    fn on(mut w: HostedWidget, page: &str) -> HostedWidget {
+        w.page = page.into();
+        w
+    }
+
+    #[test]
+    fn regrid_refits_icons_on_pages_not_shown() {
+        // Page grid-2 (not shown): A (0,0) 2x1, B (0,3) 2x1, icons fill row 1.
+        let mut l = two_pages();
+        l.current_page = Some(0);
+        l.widgets = vec![on(wid(1, Pos { row: 0, col: 0 }, 2, 1), "grid-2"), on(wid(2, Pos { row: 0, col: 3 }, 2, 1), "grid-2")];
+        l.workspaces[0].pages[1].cells = vec![cell(1, 0, "a"), cell(1, 1, "b"), cell(1, 2, "c"), cell(2, 0, "d"), cell(2, 1, "e"), cell(2, 2, "f"), cell(3, 0, "g")];
+        let r = l.regrid(3, 4, false).unwrap();
+        assert!(r.dropped.is_empty() && r.moved_to_new_page.is_empty());
+        assert_eq!(l.columns, 3);
+        no_overlap(&l.widgets, &l.workspaces[0].pages[1].cells, 3, 4);
+        assert_eq!(l.workspaces[0].pages[1].cells.len(), 7);
+    }
+
+    #[test]
+    fn regrid_other_workspace_pages_too() {
+        let mut l = two_pages();
+        let mut w2 = WorkspaceLayout::new("work", "Work", 1);
+        w2.pages[1].cells = vec![cell(0, 2, "x"), cell(0, 3, "y")];
+        l.workspaces.push(w2);
+        let mut w = on(wid(7, Pos { row: 0, col: 3 }, 2, 1), "grid-1");
+        w.ws = Some("work".into());
+        l.widgets = vec![w];
+        l.regrid(4, 4, false).unwrap();
+        // Widget pulled in to col 2 covers x/y's cells: they moved.
+        assert_eq!(l.widgets[0].at, Some(Pos { row: 0, col: 2 }));
+        no_overlap(&l.widgets, &l.workspaces[1].pages[1].cells, 4, 4);
+    }
+
+    #[test]
+    fn widget_with_no_room_goes_to_a_new_page_never_overlapping() {
+        // One-row grid: A and B side by side at 4 cols; at 2 cols only A fits.
+        let mut l = two_pages();
+        l.widgets = vec![wid(1, Pos { row: 0, col: 0 }, 2, 1), wid(2, Pos { row: 0, col: 2 }, 2, 1)];
+        l.widgets[0].min_cols = 2;
+        l.widgets[1].min_cols = 2;
+        let r = l.regrid(2, 1, false).unwrap();
+        assert_eq!(r.moved_to_new_page, vec![2]);
+        let (wsi, pid) = r.new_pages[0].clone();
+        assert_eq!(wsi, 0);
+        assert!(l.workspaces[0].pages.iter().any(|p| p.id == pid && p.is_grid()));
+        assert_eq!((l.widgets[1].page.as_str(), l.widgets[1].at), (pid.as_str(), Some(Pos { row: 0, col: 0 })));
+        assert_eq!(l.widgets[1].ws, None);
+        no_overlap(&l.widgets[..1], &[], 2, 1);
+    }
+
+    #[test]
+    fn chain_displacement_keeps_every_widget_apart() {
+        // Three 2x1 widgets in one row of 6; to 3 cols each collides with the
+        // one before it. Everything lands on the grid without overlap.
+        let mut ws = vec![wid(1, Pos { row: 0, col: 0 }, 2, 1), wid(2, Pos { row: 0, col: 2 }, 2, 1), wid(3, Pos { row: 0, col: 4 }, 2, 1)];
+        let cells = vec![cell(1, 0, "a"), cell(2, 2, "b")];
+        assert!(reseat_page(&mut ws, &cells, 3, 4).is_empty());
+        let out = fit_around(&cells, &ws, 3, 4).unwrap();
+        no_overlap(&ws, &out, 3, 4);
+    }
+
+    #[test]
+    fn no_widget_stays_past_the_bottom() {
+        // Rows shrank 6→4: a 1x2 widget at row 3 would end at row 5.
+        let mut l = two_pages();
+        l.widgets = vec![wid(1, Pos { row: 3, col: 0 }, 1, 2), on(wid(2, Pos { row: 2, col: 1 }, 2, 6), "grid-2")];
+        l.regrid(5, 4, false).unwrap();
+        assert_eq!(l.widgets[0].at, Some(Pos { row: 2, col: 0 }));
+        // Taller than the grid: clamped to the grid's rows.
+        assert_eq!((l.widgets[1].at, l.widgets[1].rows), (Some(Pos { row: 0, col: 1 }), 4));
+        let mut ws = vec![wid(3, Pos { row: 3, col: 0 }, 1, 2)];
+        reseat_page(&mut ws, &[], 4, 4);
+        assert!(ws[0].at.unwrap().row + 2 <= 4);
+    }
+
+    #[test]
+    fn refused_regrid_changes_nothing_and_confirm_uses_the_live_layout() {
+        // Pins that fit nowhere: Err, layout untouched (the sheet holds no snapshot).
+        let mut l = two_pages();
+        l.workspaces[0].pages[0].cells = (0..5).map(|c| cell(0, c, &format!("a{c}"))).collect();
+        let before = l.clone();
+        let r = l.regrid(4, 1, false).unwrap_err();
+        assert_eq!(r.dropped.len(), 1);
+        assert_eq!(l, before);
+        // A widget pinned while the sheet is open survives the confirm.
+        l.widgets.push(on(wid(9, Pos { row: 0, col: 0 }, 1, 1), "grid-2"));
+        let r = l.regrid(4, 1, true).unwrap();
+        assert_eq!(r.dropped.len(), 1);
+        assert!(l.widgets.iter().any(|w| w.id == 9));
+        assert_eq!(l.workspaces[0].pages[0].cells.len(), 4);
+    }
+
+    #[test]
+    fn tang_widgets_keep_following_the_grid_width() {
+        let mut l = two_pages();
         l.columns = 4;
-        l.widgets.push(wid(1, Pos { row: 0, col: 0 }, 0, 1));
-        assert!(l.pin_widget_cols());
-        assert_eq!(l.widgets[0].cols, 4);
-        // Growing the grid no longer grows the widget over an icon at col 4.
-        assert_eq!(l.widgets[0].covered(5).len(), 4);
+        let mut t = wid(-1, Pos { row: 0, col: 0 }, 0, 1);
+        t.provider = TANG_WORDMARK.into();
+        l.widgets = vec![t, wid(1, Pos { row: 1, col: 0 }, 0, 1)];
+        l.pin_widget_cols();
+        assert_eq!(l.widgets[0].cols, 0, "Tang widget not frozen");
+        assert_eq!(l.widgets[1].cols, 4, "Android widget pinned");
+        l.regrid(5, 4, false).unwrap();
+        assert_eq!(l.widgets[0].cols, 0);
+        assert_eq!(l.widgets[0].covered(5).len(), 5);
+        assert_eq!(l.widgets[1].covered(5).len(), 4);
+        l.regrid(4, 4, false).unwrap();
+        assert_eq!((l.widgets[0].cols, l.widgets[0].covered(4).len()), (0, 4));
     }
 }

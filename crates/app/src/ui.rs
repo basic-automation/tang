@@ -505,8 +505,10 @@ enum SliderKey {
 struct PendingColumns {
     cols: u32,
     overflow: lay::Overflow,
-    /// Widgets re-seated for `cols` (applied with `overflow.kept`).
-    widgets: Option<Vec<lay::HostedWidget>>,
+    /// A whole-layout regrid (`Layout::regrid`): on confirm it is run again
+    /// on the layout as it is then (never a stored snapshot), unpinning what
+    /// still doesn't fit. `overflow.kept` is unused then.
+    regrid: bool,
 }
 
 /// Drawer profile tabs (shown only when there is a work profile or a private space).
@@ -3009,7 +3011,13 @@ impl LauncherView {
         let hidden = lay::out_of_bounds(&cells, cols, rows);
         // Landscape is a temporary view of the same layout: never move or
         // unpin anything because fewer rows fit sideways.
-        if !landscape && !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
+        // A widget on ANY page now running past the bottom row (rows
+        // shrank): regrid every page so no widget stays off the grid.
+        let past_bottom = self.layout.widgets.iter().any(|w| w.at.is_some_and(|a| a.row + (w.rows as u32).max(1) > rows));
+        if past_bottom && !landscape && rows > 0 && cols == self.layout.columns && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
+            log::info!("home: widgets past row {rows}, regridding");
+            self.regrid(cols, rows, false, cx);
+        } else if !landscape && !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
             match lay::fit_into(&blocked, cols, rows).map(|mut v| {
                 lay::strip_widget_blocks(&mut v);
                 v
@@ -3019,7 +3027,7 @@ impl LauncherView {
                     *self.layout.cells_mut(ws) = fitted;
                     self.layout_dirty = true;
                 }
-                Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow, widgets: None }),
+                Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow, regrid: false }),
             }
         }
         let k = self.motion_k(cx);
@@ -5530,28 +5538,26 @@ impl LauncherView {
 
     /// Apply a Grid columns change; asks first when pins would be dropped.
     fn set_columns(&mut self, cols: u32, cx: &mut Context<Self>) {
-        let ws = self.layout.default_workspace();
         let rows = self.geo.rows.max(1);
-        // Widgets are cell pieces too: each keeps its row and as much width
-        // as fits, pulled in from the edge (else the first free span); icons
-        // then stay put unless a widget now covers them (nearest free cell)
-        // or they fell off the grid (first free cells).
-        let mut next = self.layout.clone();
-        let unfit = lay::reseat_widgets(&mut next.widgets, cols, rows);
-        if !unfit.is_empty() {
-            log::warn!("columns {cols}: widgets {unfit:?} found no free span");
-        }
-        let pw = next.page_widgets(ws);
-        let placed = pw.iter().any(|w| w.at.is_some());
-        let res = if placed { lay::fit_around(self.layout.cells(ws), &pw, cols, rows) } else { lay::reflow(self.layout.cells(ws), cols, rows) };
-        match res {
-            Ok(cells) => {
-                *self.layout.cells_mut(ws) = cells;
-                self.layout.widgets = next.widgets;
-                self.layout.columns = cols;
+        // Launcher3 grid migration over every grid page of every workspace:
+        // widgets keep their spot (pulled in from the edges, else the
+        // nearest free span, else a new page), icons stay put unless a
+        // widget now covers them or they fell off the grid.
+        self.regrid(cols, rows, false, cx);
+    }
+
+    /// Run `Layout::regrid`; pins that fit nowhere go through the confirm
+    /// sheet (which runs it again on confirm, on the layout as it is then).
+    fn regrid(&mut self, cols: u32, rows: u32, allow_drop: bool, cx: &mut Context<Self>) {
+        match self.layout.regrid(cols, rows, allow_drop) {
+            Ok(r) => {
+                if !r.moved_to_new_page.is_empty() {
+                    log::info!("columns {cols}: widgets {:?} moved to new pages {:?}", r.moved_to_new_page, r.new_pages);
+                    actions::toast("No room for that thang, so it got its own page. Bang!");
+                }
                 self.save_layout(cx);
             }
-            Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow, widgets: Some(next.widgets) }),
+            Err(r) => self.pending_cols = Some(PendingColumns { cols, overflow: lay::Overflow { kept: vec![], dropped: r.dropped }, regrid: true }),
         }
     }
 
@@ -6175,13 +6181,15 @@ impl LauncherView {
                                     div().id("cols-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Yank 'em")
                                         .on_click(cx.listener(|v, _, _w, cx| {
                                             if let Some(p) = v.pending_cols.take() {
-                                                let ws = v.layout.default_workspace();
-                                                *v.layout.cells_mut(ws) = p.overflow.kept;
-                                                if let Some(w) = p.widgets {
-                                                    v.layout.widgets = w;
+                                                if p.regrid {
+                                                    let rows = v.geo.rows.max(1);
+                                                    v.regrid(p.cols, rows, true, cx);
+                                                } else {
+                                                    let ws = v.layout.default_workspace();
+                                                    *v.layout.cells_mut(ws) = p.overflow.kept;
+                                                    v.layout.columns = p.cols;
+                                                    v.save_layout(cx);
                                                 }
-                                                v.layout.columns = p.cols;
-                                                v.save_layout(cx);
                                             }
                                             cx.notify();
                                         })),
