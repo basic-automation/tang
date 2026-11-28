@@ -3750,7 +3750,11 @@ impl LauncherView {
         };
         // C18: the glance's first appearance fades and rises in (P8).
         let first = self.tog(81, 0, self.glance.is_some()).clamp(0.0, 1.0);
-        let Some(g) = self.glance.as_ref().map(|g| launcher_core::glance::fit(g, cols, rows)) else {
+        let Some(g) = self.glance.as_ref().map(|g| {
+            // Line 1 room: slot minus the 10 dp side padding; H2 (24 sp
+            // Righteous) averages ~0.6 em a character.
+            launcher_core::glance::fit_width(g, cols, rows, slot_w - 20.0, 24.0 * 0.6)
+        }) else {
             return div().w(px(slot_w)).h(px(slot_h)).flex_none().into_any_element();
         };
         let mut line1 = div().flex().items_center().gap_2().min_w_0();

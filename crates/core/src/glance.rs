@@ -163,6 +163,31 @@ pub fn fit(g: &Glance, cols: u32, rows: u32) -> Glance {
     out
 }
 
+/// [`fit`], then by width: `avail` dp of row for line 1, `char_w` dp per
+/// headline character (Righteous H2 averages ~0.6 em). A date headline never
+/// ellipsizes to "S...": the weather segment (`WEATHER_CHROME` dp plus its
+/// text) gives way first, then the date takes its short form.
+pub fn fit_width(g: &Glance, cols: u32, rows: u32, avail: f32, char_w: f32) -> Glance {
+    let mut out = fit(g, cols, rows);
+    if out.headline.tap != Tap::Calendar {
+        return out;
+    }
+    let w = |s: &str| s.chars().count() as f32 * char_w;
+    let head = w(&out.headline.text);
+    if let Some(wx) = &out.weather {
+        if head + WEATHER_CHROME + w(&wx.text) > avail {
+            out.weather = None;
+        }
+    }
+    if out.weather.is_none() && head > avail && !g.date_short.is_empty() {
+        out.headline.text = g.date_short.clone();
+    }
+    out
+}
+
+/// Line 1 room the weather segment takes besides its text: divider, gaps, glyph.
+pub const WEATHER_CHROME: f32 = 1.0 + 8.0 + 8.0 + 16.0 + 8.0;
+
 fn age(min: u32) -> String {
     if min < 60 { format!("{min} min ago") } else if min < 48 * 60 { format!("{} h ago", min / 60) } else { format!("{} d ago", min / 1440) }
 }
@@ -183,6 +208,23 @@ mod tests {
     }
     fn ev(h: i64, m: i64) -> Event {
         Event { title: "Standup".into(), start: at(h, m), time_range: "13:00 – 13:30".into(), location: Some("Room 3".into()), id: 7 }
+    }
+
+    #[test]
+    fn fit_width_drops_weather_before_cutting_the_date() {
+        let w = Weather { temp: "12°".into(), glyph: WeatherGlyph::Cloud, age_min: 0 };
+        let g = compose(&Facts { weather: Some(w), ..base() });
+        // Roomy: date and weather both stay.
+        let f = fit_width(&g, 4, 1, 400.0, 14.4);
+        assert_eq!(f.headline.text, "Fri, Nov 23");
+        assert!(f.weather.is_some());
+        // 4 of 6 columns (~240 dp): the weather gives way, the date is whole.
+        let f = fit_width(&g, 4, 1, 220.0, 14.4);
+        assert_eq!(f.headline.text, "Fri, Nov 23");
+        assert!(f.weather.is_none());
+        // Narrower still: the short date, never an ellipsized long one.
+        let f = fit_width(&g, 3, 1, 120.0, 14.4);
+        assert_eq!(f.headline.text, "Fri 23");
     }
 
     #[test]
