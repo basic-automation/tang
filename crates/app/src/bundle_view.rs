@@ -590,6 +590,12 @@ impl LauncherView {
             self.bundles.wall.assume(&want, &self.paths.cache);
             return;
         }
+        if !self.bundles.wall.reconciled {
+            self.bundles.wall.reconciled = true;
+            if self.reconcile_adopted(cx) {
+                return;
+            }
+        }
         let Some((key, src)) = self.wallpaper_wanted(w, h) else { return };
         // First hang over the user's own wallpaper: save it so a system look
         // can restore it later.
@@ -597,8 +603,34 @@ impl LauncherView {
         let Some(gen) = self.bundles.wall.request(&key) else { return };
         let cur = self.bundles.wall.home_gen.clone();
         // motion: static (a value, not a mount)
-        let save_user = (self.state.user_wallpaper.is_none() && users_up).then(|| self.looks_dir().join(USER_WALLPAPER));
+        let save_user = (self.state.user_wallpaper.is_none() && users_up && !self.bundles.wall.copy_denied).then(|| self.looks_dir().join(USER_WALLPAPER));
         self.spawn_wallpaper_set(src, key, cur, gen, w, h, 1, save_user, cx);
+    }
+
+    /// First sync after launch: the cache says an external wallpaper was
+    /// adopted as `system:<key>` but the look on disk doesn't have it (killed
+    /// before the state write landed). Re-adopt instead of re-hanging the
+    /// old preset over the user's pick. True = handled, don't hang.
+    fn reconcile_adopted(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(key) = self.bundles.wall.want.as_deref().and_then(|k| k.strip_prefix(SYSTEM_KEY)).map(str::to_string) else { return false };
+        let ws = self.layout.workspaces.get(self.current_ws()).map(|w| look::ws_key(&w.id));
+        if key != look::DEFAULT_LOOK && Some(&key) != ws.as_ref() {
+            return false;
+        }
+        let l = self.look_at(&key);
+        if !l.inherit && l.wallpaper == look::WallpaperSrc::System {
+            return false;
+        }
+        log::info!("adopted wallpaper for look {key} missing from state: re-adopting, not re-hanging");
+        let tuning = Some((self.config.palette_mode, self.config.palette));
+        self.edit_look(&key, |l| {
+            l.adopt_wallpaper(look::WallpaperSrc::System, tuning);
+        });
+        self.bundles.wallpaper_theme = None;
+        self.wallpaper_key = None;
+        self.apply_bundle();
+        self.save_state(cx);
+        true
     }
 
     /// Theme changed / resumed / recreated: if the system wallpaper id moved
@@ -652,6 +684,10 @@ impl LauncherView {
             let _ = this.update(cx, |v, cx| {
                 v.bundles.wall.adopting = false;
                 v.adopt_wallpaper(&key, if copied { look::WallpaperSrc::File { path: rel } } else { look::WallpaperSrc::System });
+                // Persist now: the cache already says "adopted" (seen id and
+                // hung key), so a kill before the next Pause would otherwise
+                // leave the old look on disk and re-hang it on relaunch.
+                v.save_state(cx);
                 cx.notify();
             });
         })
@@ -697,7 +733,7 @@ impl LauncherView {
 
     /// Picker "Undo" (6 s): an adopted wallpaper's colour flip (colours
     /// only, the new wallpaper stays) or a preset slapped on a remix (whole look).
-    pub(super) fn undo_adopt_colours(&mut self) {
+    pub(super) fn undo_adopt_colours(&mut self, cx: &mut Context<Self>) {
         let Some((key, before, at, colours_only)) = self.look_undo.take() else { return };
         if at.elapsed() > std::time::Duration::from_secs(6) {
             return;
@@ -707,6 +743,7 @@ impl LauncherView {
         } else {
             self.edit_look(&key, |l| *l = before);
         }
+        self.save_state(cx);
     }
 
     /// Picker "lock screen" row: the active bundle's background on the lock
@@ -727,6 +764,7 @@ impl LauncherView {
     /// request supersedes this one (checked before each slow step).
     #[allow(clippy::too_many_arguments)]
     fn spawn_wallpaper_set(&mut self, src: WallSource, key: String, cur: Arc<AtomicU64>, gen: u64, w: u32, h: u32, which: i32, save_user: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let tried_user = save_user.is_some();
         let serial = self.bundles.wall.serial.clone();
         if which == 1 {
             self.bundles.wall.inflight += 1;
@@ -766,6 +804,11 @@ impl LauncherView {
             let _ = this.update(cx, |v, _| {
                 if which == 1 {
                     v.bundles.wall.inflight = v.bundles.wall.inflight.saturating_sub(1);
+                }
+                if tried_user && matches!(r, Ok((true, false, _))) {
+                    // Copy refused (no storage access on Android 13+): don't
+                    // retry on every hang.
+                    v.bundles.wall.copy_denied = true;
                 }
                 if matches!(r, Ok((_, true, _))) {
                     v.state.user_wallpaper = Some(look::UserWallpaper { path: USER_WALLPAPER.into() });
@@ -871,6 +914,10 @@ pub(super) struct WallSync {
     pub pending_assume: bool,
     /// Portrait size of the last home set (keys for adopted looks).
     pub size: (u32, u32),
+    /// The startup adopted-key / look check ran this session.
+    pub reconciled: bool,
+    /// Copying the user's wallpaper was refused this session.
+    pub copy_denied: bool,
     fails: Option<(String, u32)>,
     home_gen: Arc<AtomicU64>,
     lock_gen: Arc<AtomicU64>,

@@ -803,7 +803,7 @@ impl LauncherView {
                     .overflow_hidden()
                     .opacity(lv_undo)
                     .child(self.edit_item("pick-undo", "Undo: bring back my old thang").on_click(cx.listener(|v, _, _w, cx| {
-                        v.undo_adopt_colours();
+                        v.undo_adopt_colours(cx);
                         cx.notify();
                     })))
                     .into_any_element(),

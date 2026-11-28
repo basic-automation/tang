@@ -505,4 +505,38 @@ mod tests {
         ensure(&mut st, &l);
         assert!(st.looks[&ws_key("z")].inherit);
     }
+
+    /// Repro (Retro Stripe, then a home-only system wallpaper the image of
+    /// which can't be copied): an inheriting ws look adopts as System, colours
+    /// from the wallpaper, and that survives the state.toml round trip.
+    #[test]
+    fn adopt_system_into_inheriting_look_round_trips() {
+        let b = bundles().into_iter().find(|b| b.id != bundle::WALLPAPER).expect("a fixed preset");
+        let palette = b.theme_at(0).expect("a theme").palette.clone();
+        let fixed = ColorSrc::Fixed { palette };
+        let mut l = Look { inherit: true, wallpaper: WallpaperSrc::Bundle { id: b.id.clone(), bg: 0 }, colors: fixed.clone(), ..Default::default() };
+        let undo = l.adopt_wallpaper(WallpaperSrc::System, None);
+        assert_eq!(undo, Some(fixed), "fixed colours handed back for undo");
+        assert!(!l.inherit);
+        assert_eq!(l.wallpaper, WallpaperSrc::System);
+        assert!(l.colors.is_wallpaper());
+
+        let mut looks = BTreeMap::new();
+        looks.insert(ws_key("home"), l.clone());
+        let text = toml::to_string(&looks).unwrap();
+        assert!(!text.contains("inherit"), "inherit=false is written by omission: {text}");
+        let back: BTreeMap<String, Look> = toml::from_str(&text).unwrap();
+        assert_eq!(back[&ws_key("home")], l);
+        assert_eq!(resolve(&back, &ws_key("home")), Some(&l), "resolves to itself, not the default");
+    }
+
+    /// Adopting over wallpaper colours keeps them (no undo, no flip).
+    #[test]
+    fn adopt_keeps_wallpaper_colours() {
+        let mut l = Look { inherit: true, ..Default::default() };
+        let before = l.colors.clone();
+        assert_eq!(l.adopt_wallpaper(WallpaperSrc::System, None), None);
+        assert!(!l.inherit);
+        assert_eq!(l.colors, before);
+    }
 }
