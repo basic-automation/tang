@@ -1684,6 +1684,14 @@ public final class LauncherBridge {
     // ---------- −1 feed (Phase 7) ----------
 
     public static void feedConfigure(boolean on) { FeedJob.configure(ctx, on); }
+    public static void smartConfigure(boolean on) { SmartJob.configure(ctx, on); }
+
+    /** Plugged in; isCharging() alone is false when a full battery pauses charging. */
+    public static boolean feedCharging() {
+        Intent b = ctx.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        android.os.BatteryManager bm = ctx.getSystemService(android.os.BatteryManager.class);
+        return (b != null && b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0) || (bm != null && bm.isCharging());
+    }
 
     /** Open a link: Vanadium when asked and installed, else the default browser. Never Custom Tabs. */
     public static boolean feedOpenUrl(String url, boolean vanadium) {

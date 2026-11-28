@@ -317,6 +317,7 @@ impl LauncherView {
             match Engine::open(&br::dir(&files)) {
                 Ok(e) => {
                     self.feed.prefs = Prefs::load(&e.store);
+                    if self.feed.prefs.smart_topics { br::configure_smart_job(true) }
                     self.feed.eng = Some(Arc::new(Mutex::new(e)));
                     let cache_dir = files.parent().map(|p| p.join("cache")).unwrap_or(files.clone()).join("feed-thumbs");
                     self.feed.cache = ThumbCache::new(cache_dir, thumbs::DEFAULT_CAP_BYTES).ok().map(Arc::new);
@@ -428,6 +429,7 @@ impl LauncherView {
                 match r {
                     Ok(rep) => {
                         flog::event(&["refresh", &rep.fetched.to_string(), &rep.new_items.to_string(), &rep.errors.len().to_string()]);
+                        if rep.new_items > 0 { v.feed_smart_on_demand(cx) }
                         v.feed.report = Some(rep)
                     }
                     Err(e) => log::error!("feed refresh: {e}"),

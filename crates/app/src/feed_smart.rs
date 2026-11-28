@@ -72,8 +72,8 @@ impl LauncherView {
                             me.feed.prefs.smart_topics = true;
                             me.feed_save_prefs();
                             flog::event(&["smart", "installed"]);
-                            #[cfg(not(target_os = "android"))]
-                            me.feed_smart_desktop_pass(cx);
+                            br::configure_smart_job(true);
+                            me.feed_smart_on_demand(cx);
                         }
                         Err(e) => me.feed.smart.err = Some(e),
                     }
@@ -84,22 +84,15 @@ impl LauncherView {
         }).detach();
     }
 
-    /// Desktop has no charging job: embed right away so the UI can be tried.
-    #[cfg(not(target_os = "android"))]
-    fn feed_smart_desktop_pass(&mut self, cx: &mut Context<Self>) {
-        let Some(eng) = self.feed.eng.clone() else { return };
-        let task = cx.background_executor().spawn(async move {
-            let mut emb = tang_feed::smart_ort::OrtEmbedder::load(&smart::dir(&feed_dir()))?;
-            let mut e = eng.lock().unwrap();
-            smart::embed_pending(&mut e.store, &mut emb, smart::PASS_LIMIT, Duration::from_secs(120))
-        });
+    /// While plugged in, embed new articles right away (unplugged, the hourly SmartJob does it).
+    pub(super) fn feed_smart_on_demand(&mut self, cx: &mut Context<Self>) {
+        if !self.feed_smart_on() || !br::charging() { return }
+        let files = actions::files_dir();
+        let task = cx.background_executor().spawn(async move { br::smart_run(&files, "refresh") });
         cx.spawn(async move |this, cx| {
-            let r = task.await;
-            let _ = this.update(cx, |me, cx| {
-                match r { Ok(p) => log::info!("smart pass: {p:?}"), Err(e) => me.feed.smart.err = Some(e) }
-                me.feed.smart.vecs = None;
-                me.feed_smart_load(cx);
-            });
+            if task.await.is_some_and(|p| p.embedded > 0) {
+                let _ = this.update(cx, |me, cx| { me.feed.smart.vecs = None; me.feed_smart_load(cx); });
+            }
         }).detach();
     }
 
@@ -107,6 +100,7 @@ impl LauncherView {
         if let Some(d) = self.feed.smart.dl.take() { d.cancel.store(true, Ordering::Relaxed) }
         self.feed.prefs.smart_topics = false;
         self.feed_save_prefs();
+        br::configure_smart_job(false);
         let dir = feed_dir();
         let r = match &self.feed.eng { Some(e) => smart::remove(&dir, &e.lock().unwrap().store), None => Ok(()) };
         self.feed.smart = SmartUi { err: r.err(), ..Default::default() };
@@ -144,7 +138,7 @@ impl LauncherView {
             .child(div().flex_1().min_w_0().child(dm(Type::P, c(t.text()), v)));
         d = d.child(info("fsm-model", "Model", "all-MiniLM-L6-v2 · int8 · ONNX Runtime".into()))
             .child(info("fsm-dl", "Download", format!("Once, {} from the Tang release page only · checksums pinned", mb(total))))
-            .child(info("fsm-runs", "Runs", "Only while charging on Wi-Fi, with the feed job".into()))
+            .child(info("fsm-runs", "Runs", "Right after new articles while plugged in; about hourly on battery (not when low)".into()))
             .child(info("fsm-privacy", "Privacy", "Vectors stay on this phone. Nothin' leaves, no shebang.".into()));
         if let Some(e) = self.feed.smart.err.clone() {
             d = d.child(div().px_5().child(dm(Type::P, c(t.danger()), format!("That went bang: {e}"))));
@@ -168,7 +162,7 @@ impl LauncherView {
         let count = self.feed.smart.vecs.as_ref().map(|v| v.len());
         let status = match count {
             None => "Countin' vectors…".to_string(),
-            Some(0) => "No vectors yet · the first pass runs next time the phone charges on Wi-Fi".into(),
+            Some(0) => "No vectors yet · the first pass runs within the hour, or right away when plugged in".into(),
             Some(n) => format!("{n} of {} articles have a vector", self.feed.entries.len()),
         };
         d = d.child(div().px_5().pt_2().child(dm(Type::Details, c(t.text_dim()), status)))
@@ -211,7 +205,7 @@ impl LauncherView {
         let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "More like this thang", &r.entry.item.title));
         let Some(vecs) = self.feed.smart.vecs.clone() else { return d.child(div().px_5().child(dm(Type::P, c(t.text_dim()), "Loadin' vectors…"))).into_any_element() };
         if !vecs.contains_key(&smart::key(&r.entry)) {
-            return d.child(div().px_5().child(dm(Type::P, c(t.text_dim()), "This one has no vector yet. It gets one next time the phone charges."))).into_any_element();
+            return d.child(div().px_5().child(dm(Type::P, c(t.text_dim()), "This one has no vector yet. It gets one within the hour. Hang tight."))).into_any_element();
         }
         let subs = self.feed_subs();
         let sim: Vec<(Entry, f32)> = smart::similar(&smart::key(&r.entry), &self.feed.entries, &vecs, 10, 0.35).into_iter().map(|(e, s)| (e.clone(), s)).collect();

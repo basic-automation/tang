@@ -21,24 +21,38 @@ pub fn job_refresh(files: &Path, ctx: &str) -> Result<usize, String> {
     let r = e.refresh(&tang_feed::engine::Replay::new(fetched), &due, now).map_err(|e| e.to_string())?;
     log::info!("feed job: {} fetched, {} new, {} errors", r.fetched, r.new_items, r.errors.len());
     tang_feed::flog::event(&["job", "end", &r.fetched.to_string(), &r.new_items.to_string(), &r.errors.len().to_string()]);
-    // Smart topics: embed new articles. This job only runs while charging (+ unmetered).
-    if tang_feed::prefs::Prefs::load(&e.store).smart_topics && tang_feed::smart::installed(&dir(files)) {
-        match smart_pass(&mut e, &dir(files)) {
-            Ok(p) => {
-                log::info!("smart pass: {} embedded, {} left, {:?}", p.embedded, p.left, p.time);
-                tang_feed::flog::event(&["smart", "pass", &p.embedded.to_string(), &p.left.to_string(), &p.time.as_millis().to_string()]);
-            }
-            Err(err) => { log::error!("smart pass: {err}"); tang_feed::flog::event(&["smart", "error", &err]); }
-        }
-    }
+    // Smart topics: embed what just arrived (this job only runs while charging).
+    smart_run(files, "feed-job");
     Ok(r.new_items)
 }
 
-/// One embedding pass, capped at 2000 articles / 3 minutes (a fresh library catches up over several charges).
-fn smart_pass(e: &mut Engine, feed_dir: &Path) -> Result<tang_feed::smart::Pass, String> {
+/// Smart topics pass: embeds articles without a vector (≤ 2000 / 3 min) when the user opted in
+/// and the model is installed. One pass at a time per process (UI, FeedJob and SmartJob share
+/// it; a busy pass is skipped, not queued) and the ONNX session is loaded once and kept.
+/// Callers decide when: after a refresh while charging, and the hourly SmartJob otherwise.
+pub fn smart_run(files: &Path, why: &str) -> Option<tang_feed::smart::Pass> {
+    use std::sync::Mutex;
     use tang_feed::smart;
-    let mut emb = tang_feed::smart_ort::OrtEmbedder::load(&smart::dir(feed_dir))?;
-    smart::embed_pending(&mut e.store, &mut emb, smart::PASS_LIMIT, std::time::Duration::from_secs(180))
+    static EMB: Mutex<Option<tang_feed::smart_ort::OrtEmbedder>> = Mutex::new(None);
+    let fd = dir(files);
+    if !smart::installed(&fd) { return None }
+    let mut store = tang_feed::store::Store::open(&fd.join(tang_feed::engine::DB_FILE)).ok()?;
+    if !tang_feed::prefs::Prefs::load(&store).smart_topics { return None }
+    let Ok(mut slot) = EMB.try_lock() else { log::info!("smart pass ({why}): another pass is running"); return None };
+    if slot.is_none() {
+        match tang_feed::smart_ort::OrtEmbedder::load(&smart::dir(&fd)) {
+            Ok(e) => *slot = Some(e),
+            Err(err) => { log::error!("smart pass ({why}): {err}"); tang_feed::flog::event(&["smart", "error", why, &err]); return None }
+        }
+    }
+    match smart::embed_pending(&mut store, slot.as_mut().unwrap(), smart::PASS_LIMIT, std::time::Duration::from_secs(180)) {
+        Ok(p) => {
+            if p.embedded > 0 { log::info!("smart pass ({why}): {} embedded, {} left, {:?}", p.embedded, p.left, p.time) }
+            tang_feed::flog::event(&["smart", "pass", why, &p.embedded.to_string(), &p.left.to_string(), &p.time.as_millis().to_string()]);
+            Some(p)
+        }
+        Err(err) => { log::error!("smart pass ({why}): {err}"); tang_feed::flog::event(&["smart", "error", why, &err]); None }
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -47,6 +61,9 @@ pub use jni_calls::*;
 #[cfg(not(target_os = "android"))]
 mod desktop {
     pub fn configure_job(_on: bool) {}
+    pub fn configure_smart_job(_on: bool) {}
+    /// Desktop: treated as plugged in, so passes run on demand.
+    pub fn charging() -> bool { true }
     pub fn open_url(url: &str, _vanadium: bool) -> bool { log::info!("open {url}"); true }
     pub fn share_text(_subject: &str, _text: &str) -> bool { true }
     pub fn unmetered() -> bool { true }
@@ -66,6 +83,20 @@ mod jni_calls {
         let _ = call_bridge("feedConfigure", |env, cls| {
             env.call_static_method(cls, jni::jni_str!("feedConfigure"), jni::jni_sig!("(Z)V"), &[JValue::Bool(on)]).map(|_| ()).map_err(|e| e.to_string())
         }).map_err(|e| log::error!("feedConfigure: {e}"));
+    }
+
+    /// Schedule (hourly, battery not low, persisted) or cancel the smart-topics job.
+    pub fn configure_smart_job(on: bool) {
+        let _ = call_bridge("smartConfigure", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("smartConfigure"), jni::jni_sig!("(Z)V"), &[JValue::Bool(on)]).map(|_| ()).map_err(|e| e.to_string())
+        }).map_err(|e| log::error!("smartConfigure: {e}"));
+    }
+
+    /// Plugged in (a full battery that paused charging still counts).
+    pub fn charging() -> bool {
+        call_bridge("feedCharging", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("feedCharging"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
+        }).unwrap_or(false)
     }
 
     /// ACTION_VIEW, preferring Vanadium when `vanadium` (Custom Tabs not used).

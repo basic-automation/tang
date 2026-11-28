@@ -344,6 +344,29 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeNotific
     })
 }
 
+/// `SmartJob.nativeSmartPass(filesDir)`: hourly smart-topics pass (Phase 7.5). Returns embedded count, −1 on error/skip.
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_launcher_SmartJob_nativeSmartPass(env: *mut c_void, _cls: *mut c_void, dir: *mut c_void) -> i32 {
+    let mut out = -1;
+    guard("smartPass", || {
+        let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
+        let files = unowned
+            .with_env(|env| -> Result<String, jni::errors::Error> {
+                let o = unsafe { JObject::from_raw(env, dir as jni::sys::jobject) };
+                let s = gjni::get_string(env, &o);
+                std::mem::forget(o);
+                Ok(s)
+            })
+            .into_outcome();
+        if let jni::Outcome::Ok(f) = files {
+            let files = std::path::Path::new(&f);
+            tang_feed::flog::init(files.join("feed-log.csv"), "smart");
+            if let Some(p) = crate::feed::smart_run(files, "hourly") { out = p.embedded as i32 }
+        }
+    });
+    out
+}
+
 /// `FeedJob.nativeRefresh(filesDir)`: periodic feed refresh on the job's worker thread.
 /// Returns new-item count, or −1 on error (the job then reschedules with backoff).
 #[no_mangle]
