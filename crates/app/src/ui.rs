@@ -382,8 +382,9 @@ struct FolderMotion {
     page: usize,
     page_at: Option<Instant>,
     page_dir: f32,
-    /// Scrim touch-down (swipe vs tap).
+    /// Scrim touch-down (tap) and the sideways pan so far (swipe pages).
     down: Option<(f32, f32)>,
+    pan_dx: f32,
     /// Page count of the last layout (read by the swipe handler).
     pages: std::cell::Cell<usize>,
     /// Last layout and the inputs it was computed from (layout is not per-frame cheap).
@@ -2382,6 +2383,7 @@ impl LauncherView {
                     page_at: None,
                     page_dir: 1.0,
                     down: None,
+                    pan_dx: 0.0,
                     pages: std::cell::Cell::new(1),
                     layout: Default::default(),
                 });
@@ -2509,6 +2511,8 @@ impl LauncherView {
         let mut els: Vec<AnyElement> = Vec::new();
         let mut labels: Vec<AnyElement> = Vec::new();
         let mut idx_in_ring = [0usize; 2];
+        // Inner labels only fit with no outer ring (the 16 dp gap between rings is the outer icons').
+        let two_rings = lay_r.slots.iter().any(|s| s.ring == 1);
         for (i, slot) in lay_r.slots.iter().enumerate() {
             let k = page * lay_r.page_cap + i;
             let Some(a) = f.apps.get(k) else { break };
@@ -2545,14 +2549,18 @@ impl LauncherView {
                 let size = icon * scale;
                 els.push(div().absolute().left(px(pos.0 - size / 2.0)).top(px(pos.1 - size / 2.0)).opacity(alpha).child(face_of(a, size)).into_any_element());
             }
-            if ring == 0 && pk > 0.0 {
+            if ring == 0 && !two_rings && pk > 0.0 {
                 // Inner ring: a small label radially outward, ~9 characters.
                 let name = self.by_id.get(a).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
                 let short: String = if name.chars().count() > 9 { name.chars().take(8).collect::<String>() + "…" } else { name };
-                let d = icon / 2.0 + 10.0;
-                let (lx, ly) = (pos.0 + d * slot.theta.sin(), pos.1 - d * slot.theta.cos());
+                // Anchor the label box's near edge just outside the icon (and its
+                // shadow), outward along θ: the box centre moves by its own half-size.
+                let (sx, cy) = (slot.theta.sin(), slot.theta.cos());
+                let d = icon / 2.0 + 6.0;
+                let (lw, lh) = (80.0, 16.0);
+                let (lx, ly) = (pos.0 + sx * (d + lw / 2.0 * sx.abs().powf(2.0)), pos.1 - cy * (d + lh / 2.0 + 2.0));
                 labels.push(
-                    div().absolute().left(px(lx - 40.0)).top(px(ly - 8.0)).w(px(80.0)).flex().justify_center()
+                    div().absolute().left(px((lx - lw / 2.0).clamp(4.0, vw - 4.0 - lw))).top(px(ly - lh / 2.0)).w(px(lw)).flex().justify_center()
                         .opacity(alpha * pk.clamp(0.0, 1.0))
                         .child(tang_ui::label_text(SharedString::from(short), 11.0, t.text(), t.bg()))
                         .into_any_element(),
@@ -2624,7 +2632,7 @@ impl LauncherView {
                     ),
             )
             // motion: static (fixed while open; the pill fades with the scrim)
-            .when(lay_r.pages > 1, |d| d.child(div().pt_1().ty(Type::Label).text_color(c(t.text_dim())).child(RING_PAGES_HINT)));
+            .when(lay_r.pages > 1, |d| d.child(div().mt_1().px_2().py(px(2.0)).rounded(px(8.0)).bg(ca(t.surface(), tang_ui::tokens::CARD_ALPHA)).ty(Type::Label).text_color(c(t.text())).child(RING_PAGES_HINT)));
         // Tether: only when the centre slid ≥ 32 dp; accent dots, gently waved.
         let mut tether: Vec<AnyElement> = Vec::new();
         if lay_r.shift >= 32.0 {
@@ -2661,6 +2669,26 @@ impl LauncherView {
                         m.down = Some((f32::from(e.position.x), f32::from(e.position.y)));
                     }
                 }))
+                // On Android a drag arrives as a scroll-wheel pan (no mouse-up):
+                // a sideways pan pages, and never reaches the home pager.
+                .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
+                    cx.stop_propagation();
+                    let d = e.delta.pixel_delta(px(16.0));
+                    let Some(m) = v.folder_motion.as_mut() else { return };
+                    m.down = None;
+                    if matches!(e.touch_phase, TouchPhase::Started) {
+                        m.pan_dx = 0.0;
+                    }
+                    m.pan_dx += f32::from(d.x);
+                    if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                        let dx = std::mem::take(&mut m.pan_dx);
+                        log::debug!("folder ring pan dx {dx:.1}");
+                        if dx.abs() > 48.0 {
+                            v.folder_page(if dx < 0.0 { 1 } else { -1 });
+                            cx.notify();
+                        }
+                    }
+                }))
                 .on_mouse_up(MouseButton::Left, cx.listener(|v, e: &MouseUpEvent, _w, cx| {
                     let Some(down) = v.folder_motion.as_mut().and_then(|m| m.down.take()) else { return };
                     let (dx, dy) = (f32::from(e.position.x) - down.0, f32::from(e.position.y) - down.1);
@@ -2680,8 +2708,8 @@ impl LauncherView {
         out.extend(tether);
         out.extend(puck_el);
         out.extend(dots);
-        out.extend(labels);
         out.extend(els);
+        out.extend(labels);
         out.push(pill.into_any_element());
         out
     }
