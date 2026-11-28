@@ -1299,6 +1299,7 @@ impl LauncherView {
                 v.feed.menu = None; cx.notify();
             })))
             .child(row("fm-why", "Why this thang's here", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = None; v.feed.screen = Screen::Why(i); cx.notify(); })))
+            // motion: static smart topics can't toggle while the item menu is open; the row enters with the menu sheet
             .when(self.feed_smart_on(), |d| d.child(row("fm-similar", "More like this thang", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_similar(i, cx); cx.notify(); }))))
             .child(row("fm-tags", "Edit tags", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = None; v.feed_tag_suggestions(i); v.feed.screen = Screen::Tags(i); cx.notify(); })))
             .child(row("fm-less", "Less of that thang", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_less_like(i, cx); cx.notify(); })))
