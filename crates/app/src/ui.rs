@@ -480,6 +480,9 @@ const FOLDER_OPEN_DELAY: Duration = Duration::from_millis(800);
 /// Ring slot slide when the folder's apps reorder.
 const FOLDER_SLIDE: Duration = Duration::from_millis(200);
 
+/// Repeat page turns while still held at the edge (Launcher3 ~750 ms).
+const PAGE_TURN_REPEAT: Duration = Duration::from_millis(750);
+
 /// Launcher3 snackbar timeout before a removal is committed.
 const UNDO_TIMEOUT: Duration = Duration::from_millis(4000);
 /// Snackbar rise / fade.
@@ -581,11 +584,11 @@ pub(crate) struct WidgetEdit {
     last: Instant,
 }
 
-/// Pixel-style targets along the top while an icon is lifted.
+/// Launcher3 drop targets along the top while an item is lifted: Remove
+/// and Uninstall only (App info lives in the long-press popup).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DropTarget {
     Remove,
-    AppInfo,
     Uninstall,
 }
 
@@ -4394,7 +4397,7 @@ impl LauncherView {
                     .child(
                         div().flex_1().overflow_hidden().flex().flex_col()
                             .child(div().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(p.label.clone()))
-                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{}×{} dp", p.min_w_dp, p.min_h_dp))),
+                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{} × {}", sp.def.0, sp.def.1))),
                     )
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         if v.pending_widget.is_some() || v.wdrag.is_some() {
@@ -5583,7 +5586,6 @@ impl LauncherView {
         if let Item::App(id) = item {
             if let Some(&i) = self.by_id.get(id) {
                 let r = &self.raw[i];
-                v.push(DropTarget::AppInfo);
                 if r.flags & launcher_android_bridge::raw::FLAG_SYSTEM == 0 && actions::can_uninstall(r) {
                     v.push(DropTarget::Uninstall);
                 }
@@ -5628,7 +5630,6 @@ impl LauncherView {
                     let on = hover == Some(*k);
                     let label = match k {
                         DropTarget::Remove => "Remove",
-                        DropTarget::AppInfo => "App info",
                         DropTarget::Uninstall => "Uninstall",
                     };
                     div()
@@ -5772,14 +5773,10 @@ impl LauncherView {
                     }
                     self.removed_with_undo(before, vec![], cx);
                 }
-                DropTarget::AppInfo | DropTarget::Uninstall => {
+                DropTarget::Uninstall => {
                     if let Item::App(id) = &d.item {
                         if let Some(r) = self.by_id.get(id).map(|&i| self.raw[i].clone()) {
-                            if k == DropTarget::AppInfo {
-                                actions::app_info(&r);
-                            } else {
-                                actions::uninstall(&r);
-                            }
+                            actions::uninstall(&r);
                         }
                     }
                 }
@@ -9554,9 +9551,11 @@ impl Render for LauncherView {
             }
         }
         if let (Some((dir, since)), true) = (self.edge_hold, self.drag.as_ref().is_some_and(|d| d.lifted)) {
-            if since.elapsed() >= Duration::from_millis(400) {
+            // Launcher3 spring-loaded paging: first turn after
+            // ENTER_SPRING_LOAD_HOVER_TIME, then one every 750 ms.
+            if since.elapsed() >= widget_drag::PAGE_TURN_HOLD {
                 self.flip_page(dir);
-                self.edge_hold = Some((dir, Instant::now()));
+                self.edge_hold = Some((dir, Instant::now() + PAGE_TURN_REPEAT.saturating_sub(widget_drag::PAGE_TURN_HOLD)));
             }
             window.request_animation_frame();
         }
