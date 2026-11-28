@@ -153,28 +153,26 @@ pub fn region_occupied(items: &[Piece], r: &Span) -> bool {
     items.iter().any(|p| p.at.intersects(r))
 }
 
+/// Finger offsets under this share of a cell count as "on the centre".
+pub const DROP_DEAD_ZONE: f32 = 0.05;
+
 /// `getDirectionVectorForDrop`.
 pub fn drop_direction(items: &[Piece], req: &Req) -> (i32, i32) {
     let (tx, ty) = nearest_cell(req.cols, req.rows, req.cx, req.cy, req.w, req.h);
     let region = Span::new(tx, ty, req.w, req.h);
     // AOSP getIntersectingRectanglesInRegion: boundingRect starts as the region.
     let drop = items.iter().filter(|p| p.at.intersects(&region)).fold(region, |a, p| a.union(&p.at));
-    // The overlapped pieces sit strictly inside a bigger drop region (e.g. the
-    // glance under the middle row of a 4x3 wordmark): the centre delta is only
-    // finger jitter, so use the default (sideways, then down). When the pieces
-    // fill the region (1x1 over an icon) the finger's offset picks the
-    // direction, as in AOSP getDirectionVectorForDrop.
-    let hit = items.iter().filter(|p| p.at.intersects(&region)).map(|p| p.at).reduce(|a, b| a.union(&b));
-    if drop == region && hit.is_some_and(|u| u != region) {
-        return (1, 0);
-    }
+    // AOSP getDirectionVectorForDrop: the finger's offset from the drop
+    // region's centre picks the direction; a full-width / full-height span
+    // zeroes that axis. A small dead-zone (DROP_DEAD_ZONE of a cell) stands
+    // in for AOSP's whole-pixel rounding so finger jitter over the centre
+    // falls back to the default (sideways).
     let mut dx = ((drop.x as f32 + drop.w as f32 / 2.0) - req.cx) / req.w.max(1) as f32;
     let mut dy = ((drop.y as f32 + drop.h as f32 / 2.0) - req.cy) / req.h.max(1) as f32;
-    // AOSP works in whole pixels: sub-pixel deltas are 0.
-    if dx.abs() < 1e-3 || drop.w == req.cols || req.w == req.cols {
+    if dx.abs() < DROP_DEAD_ZONE || drop.w == req.cols || req.w == req.cols {
         dx = 0.0;
     }
-    if dy.abs() < 1e-3 || drop.h == req.rows || req.h == req.rows {
+    if dy.abs() < DROP_DEAD_ZONE || drop.h == req.rows || req.h == req.rows {
         dy = 0.0;
     }
     if dx == 0.0 && dy == 0.0 {
@@ -665,6 +663,17 @@ mod tests {
         let left = Req { cols: 5, rows: 12, cx: 2.2, cy: 3.5, w: 1, h: 1, min_w: 1, min_h: 1 };
         let right = Req { cx: 2.8, ..left };
         assert_ne!(drop_direction(&items, &left), drop_direction(&items, &right));
+    }
+
+    #[test]
+    fn contained_hit_follows_the_finger_not_a_forced_sideways_push() {
+        // A 1x1 icon inside a 3x1 drop region: no forced (1, 0) any more.
+        let items = [icon(2, 3)];
+        let r = Req { cols: 5, rows: 12, cx: 2.5, cy: 3.2, w: 3, h: 1, min_w: 3, min_h: 1 };
+        assert_eq!(drop_direction(&items, &r), (0, 1));
+        // Dead-zone: jitter over the centre falls back to sideways.
+        let r = Req { cx: 2.52, cy: 3.48, ..r };
+        assert_eq!(drop_direction(&items, &r), (1, 0));
     }
 
     #[test]

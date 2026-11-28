@@ -223,7 +223,7 @@ impl Layout {
     fn drop_orphan_folders(&mut self) {
         let used = |f: &str, l: &Layout| {
             let it = Item::Folder(f.to_string());
-            l.dock.slots.contains(&it) || (0..l.workspaces.len()).any(|w| l.all_cells(w).any(|c| c.item == it))
+            l.dock.contains(&it) || (0..l.workspaces.len()).any(|w| l.all_cells(w).any(|c| c.item == it))
         };
         let keep: Vec<bool> = self.folders.iter().map(|f| used(&f.id, self)).collect();
         let mut k = keep.into_iter();
@@ -367,7 +367,7 @@ mod tests {
         let play = l.workspace_index("play").unwrap();
         l.cells_mut(play).push(Cell { row: 0, col: 0, item: Item::Folder("f1".into()) });
         l.cells_mut(play).push(Cell { row: 0, col: 1, item: Item::Folder("f2".into()) });
-        l.dock.slots.push(Item::Folder("f2".into()));
+        l.dock.slots.push(Some(Item::Folder("f2".into())));
         l.delete_workspace("play").unwrap();
         assert_eq!(l.folders.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["f2"]);
     }

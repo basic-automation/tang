@@ -11,8 +11,9 @@ use crate::config::{self, Error};
 use crate::{AppId, Config};
 
 /// Current `layout.toml` schema. A file with a higher number loads read-only.
+/// 3 = the dock keeps positions (`[[dock.cell]]`, Launcher3 hotseat cellX);
 /// 2 = workspaces hold ordered pages (grid / feed / recordings); 1 had one grid.
-pub const SCHEMA: u32 = 2;
+pub const SCHEMA: u32 = 3;
 
 pub const MIN_COLUMNS: u32 = 4;
 pub const MIN_DOCK_ICONS: u32 = 3;
@@ -200,13 +201,55 @@ fn default_theme() -> String {
     "default".into()
 }
 
+/// The dock is just a small app grid (Launcher3 `Hotseat` is a one-row
+/// `CellLayout`): every item keeps its slot, removing one leaves a hole,
+/// and a drop lands in the exact slot under the finger.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "DockFile", into = "DockFile")]
 pub struct Dock {
     pub icons_per_row: u32,
     pub rows: u32,
-    /// Reading order: row 0 (bottom, next to the pill) left→right, then row 1…
-    #[serde(default)]
-    pub slots: Vec<Item>,
+    /// Slot `i` (reading order: row 0 = bottom, next to the pill, left→right,
+    /// then row 1…); `None` = empty. Never longer than the items need: the
+    /// capacity is `icons_per_row × rows`.
+    pub slots: Vec<Option<Item>>,
+}
+
+/// One occupied dock slot on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DockCell {
+    pub slot: u32,
+    #[serde(flatten)]
+    pub item: Item,
+}
+
+/// `[dock]` on disk: schema 3 writes `cell`s; schema ≤ 2 had a packed
+/// `slots` list, read as slots 0..n.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DockFile {
+    icons_per_row: u32,
+    rows: u32,
+    #[serde(default, skip_serializing)]
+    slots: Vec<Item>,
+    #[serde(default, rename = "cell", skip_serializing_if = "Vec::is_empty")]
+    cells: Vec<DockCell>,
+}
+
+impl From<DockFile> for Dock {
+    fn from(f: DockFile) -> Self {
+        let mut d = Dock { icons_per_row: f.icons_per_row, rows: f.rows, slots: f.slots.into_iter().map(Some).collect() };
+        for c in f.cells {
+            d.put(c.slot as usize, c.item);
+        }
+        d
+    }
+}
+
+impl From<Dock> for DockFile {
+    fn from(d: Dock) -> Self {
+        let cells = d.slots.into_iter().enumerate().filter_map(|(i, s)| s.map(|item| DockCell { slot: i as u32, item })).collect();
+        DockFile { icons_per_row: d.icons_per_row, rows: d.rows, slots: vec![], cells }
+    }
 }
 
 impl Default for Dock {
@@ -219,8 +262,80 @@ impl Dock {
     pub fn capacity(&self) -> usize {
         (self.icons_per_row * self.rows) as usize
     }
+    /// Occupied slots.
+    pub fn len(&self) -> usize {
+        self.slots.iter().flatten().count()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
     pub fn has_room(&self) -> bool {
-        self.slots.len() < self.capacity()
+        self.first_free().is_some()
+    }
+    /// First empty slot in reading order.
+    pub fn first_free(&self) -> Option<usize> {
+        (0..self.capacity()).find(|&i| self.get(i).is_none())
+    }
+    pub fn get(&self, i: usize) -> Option<&Item> {
+        self.slots.get(i).and_then(Option::as_ref)
+    }
+    /// Every item, in slot order.
+    pub fn items(&self) -> impl Iterator<Item = &Item> {
+        self.slots.iter().flatten()
+    }
+    pub fn items_mut(&mut self) -> impl Iterator<Item = &mut Item> {
+        self.slots.iter_mut().flatten()
+    }
+    pub fn contains(&self, it: &Item) -> bool {
+        self.items().any(|x| x == it)
+    }
+    pub fn position(&self, it: &Item) -> Option<usize> {
+        self.slots.iter().position(|s| s.as_ref() == Some(it))
+    }
+    /// Put `item` in slot `i` (growing the list), returning what was there.
+    pub fn put(&mut self, i: usize, item: Item) -> Option<Item> {
+        if self.slots.len() <= i {
+            self.slots.resize(i + 1, None);
+        }
+        self.slots[i].replace(item)
+    }
+    /// Empty slot `i`; the others keep their places (Launcher3: a gap stays).
+    pub fn take(&mut self, i: usize) -> Option<Item> {
+        let it = self.slots.get_mut(i).and_then(Option::take);
+        self.trim();
+        it
+    }
+    /// Empty every slot holding `it`.
+    pub fn remove_item(&mut self, it: &Item) {
+        for s in self.slots.iter_mut().filter(|s| s.as_ref() == Some(it)) {
+            *s = None;
+        }
+        self.trim();
+    }
+    /// Drop trailing empty slots (storage only; positions are unchanged).
+    fn trim(&mut self) {
+        while self.slots.last().is_some_and(Option::is_none) {
+            self.slots.pop();
+        }
+    }
+    /// Occupied slots as 1×1 grid cells (`cols` = icons per row).
+    pub fn as_cells(&self) -> Vec<Cell> {
+        let cols = self.icons_per_row.max(1);
+        self.slots.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|it| Cell { row: i as u32 / cols, col: i as u32 % cols, item: it.clone() })).collect()
+    }
+    /// Replace the contents from grid cells (inverse of [`Dock::as_cells`]).
+    pub fn set_cells(&mut self, cells: Vec<Cell>) {
+        let cols = self.icons_per_row.max(1);
+        self.slots.clear();
+        for c in cells {
+            self.put((c.row * cols + c.col) as usize, c.item);
+        }
+        self.trim();
+    }
+    /// Slot index ↔ grid position.
+    pub fn pos_of(&self, i: usize) -> Pos {
+        let cols = self.icons_per_row.max(1);
+        Pos { row: i as u32 / cols, col: i as u32 % cols }
     }
 }
 
@@ -836,7 +951,7 @@ impl Layout {
                 pages: vec![Page { id: "home".into(), kind: PAGE_GRID.into(), cells }],
                 home_page: 0,
             }],
-            dock: Dock { icons_per_row: icons, rows: 1, slots: dock_slots },
+            dock: Dock { icons_per_row: icons, rows: 1, slots: dock_slots.into_iter().map(Some).collect() },
             folders: vec![],
             read_only: false,
             current_page: None,
@@ -897,11 +1012,11 @@ impl Layout {
         }
         self.seeded = true;
         let ws = self.default_workspace();
-        if !self.dock.slots.is_empty() || self.workspaces.get(ws).is_none() || self.all_cells(ws).next().is_some() {
+        if !self.dock.is_empty() || self.workspaces.get(ws).is_none() || self.all_cells(ws).next().is_some() {
             return true;
         }
         let n = self.dock.capacity();
-        self.dock.slots = ranked.iter().take(n).cloned().map(Item::App).collect();
+        self.dock.slots = ranked.iter().take(n).cloned().map(|a| Some(Item::App(a))).collect();
         let cells = self.cells_mut(ws);
         for id in ranked.iter().skip(n).take((cols * rows.min(2)) as usize) {
             let Some(p) = first_free(cells, cols, rows) else { break };
@@ -1322,7 +1437,7 @@ impl Layout {
                 }
             }
         }
-        for it in &self.dock.slots {
+        for it in self.dock.items() {
             take(it, &mut set);
         }
         set
@@ -1338,7 +1453,7 @@ impl Layout {
                 out.push(a.clone());
             }
         };
-        let items = self.workspaces.get(ws).into_iter().flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter()).map(|c| &c.item)).chain(self.dock.slots.iter());
+        let items = self.workspaces.get(ws).into_iter().flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter()).map(|c| &c.item)).chain(self.dock.items());
         for it in items {
             match it {
                 Item::App(a) => push(a, &mut out),
@@ -1365,8 +1480,8 @@ impl Layout {
             }
         }
         match &with {
-            Some(it) => self.dock.slots.iter_mut().filter(|s| **s == f).for_each(|s| *s = it.clone()),
-            None => self.dock.slots.retain(|s| *s != f),
+            Some(it) => self.dock.items_mut().filter(|s| **s == f).for_each(|s| *s = it.clone()),
+            None => self.dock.remove_item(&f),
         }
     }
 
@@ -1399,7 +1514,7 @@ impl Layout {
             if let Some(a) = apps.next() {
                 c.item = Item::App(a);
             }
-        } else if let Some(s) = dock.iter_mut().find(|s| **s == fi) {
+        } else if let Some(s) = dock.iter_mut().flatten().find(|s| **s == fi) {
             if let Some(a) = apps.next() {
                 *s = Item::App(a);
             }
@@ -1423,7 +1538,7 @@ impl Layout {
     }
 
     pub fn in_dock(&self, id: &AppId) -> bool {
-        self.dock.slots.iter().any(|s| matches!(s, Item::App(a) if a == id))
+        self.dock.items().any(|s| matches!(s, Item::App(a) if a == id))
     }
 
     /// Pin to the first free cell of the default workspace.
@@ -1451,10 +1566,11 @@ impl Layout {
     }
 
     pub fn pin_dock(&mut self, id: &AppId) -> bool {
-        if !self.dock.has_room() || self.in_dock(id) {
+        if self.in_dock(id) {
             return false;
         }
-        self.dock.slots.push(Item::App(id.clone()));
+        let Some(i) = self.dock.first_free() else { return false };
+        self.dock.put(i, Item::App(id.clone()));
         true
     }
 
@@ -1467,7 +1583,7 @@ impl Layout {
                 p.cells.retain(|c| c.item != it);
             }
         }
-        self.dock.slots.retain(|s| *s != it);
+        self.dock.remove_item(&it);
     }
 
     pub fn default_workspace(&self) -> usize {
@@ -1739,16 +1855,17 @@ pub fn set_dock_density(
     dock_rows: u32,
 ) -> Result<(), DensityError> {
     let new_cap = (icons_per_row * dock_rows) as usize;
-    let extra = dock.slots.len().saturating_sub(new_cap);
     let mut trial = home.clone();
-    // Rightmost of the last row first.
-    let mut moved: Vec<Item> = dock.slots[new_cap.min(dock.slots.len())..].iter().rev().cloned().collect();
-    moved.truncate(extra);
+    // Slots past the new capacity, rightmost of the last row first.
+    let moved: Vec<Item> = dock.slots.iter().skip(new_cap).rev().flatten().cloned().collect();
     for item in &moved {
         let p = first_free(&trial, cols, rows).ok_or(DensityError::HomeFull)?;
         trial.push(Cell { row: p.row, col: p.col, item: item.clone() });
     }
     dock.slots.truncate(new_cap);
+    while dock.slots.last().is_some_and(Option::is_none) {
+        dock.slots.pop();
+    }
     dock.icons_per_row = icons_per_row;
     dock.rows = dock_rows;
     *home = trial;
@@ -1780,7 +1897,48 @@ pub enum Feedback {
     Reject,
 }
 
+/// Launcher3 `Workspace.mMaxDistanceForFolderCreation` as a share of the
+/// icon size (phones; tablets use 0.75).
+pub const FOLDER_CREATION_FACTOR: f32 = 0.55;
+
+/// Is a finger offset `(dx, dy)` from an icon's centre close enough to make
+/// or join a folder (Launcher3 `isNearAnIcon` distance test)? Outside it the
+/// drag reorders instead.
+pub fn within_folder_distance(offset: (f32, f32), icon: f32) -> bool {
+    let max = FOLDER_CREATION_FACTOR * icon;
+    offset.0 * offset.0 + offset.1 * offset.1 <= max * max
+}
+
+/// Launcher3 `ReorderAlgorithm` for a 1×1 item (icon / folder) dropped at
+/// `to` on a grid of `cols`×`rows`, finger centre `centre` in cells (cell
+/// (0,0)'s centre is (0.5, 0.5); `None` = the target cell's centre).
+/// `cells` must not hold the dragged item (its own cell counts as free,
+/// `markCellsAsUnoccupiedForView`), so a full page can be rearranged.
+/// Widget block cells ([`WIDGET_BLOCK`]) never move. Returns where the item
+/// lands and the other cells after the push; `None` = no room at all.
+pub fn reorder_icon(cells: &[Cell], cols: u32, rows: u32, to: Pos, centre: Option<(f32, f32)>) -> Option<(Pos, Vec<Cell>)> {
+    use crate::reorder::{calculate_reorder, Piece, Req, Span};
+    if cols == 0 || rows == 0 {
+        return None;
+    }
+    let block = Item::Folder(WIDGET_BLOCK.into());
+    let pieces: Vec<Piece> = cells.iter().map(|c| Piece { at: Span::new(c.col as i32, c.row as i32, 1, 1), movable: c.item != block }).collect();
+    let (cx, cy) = centre.unwrap_or((to.col as f32 + 0.5, to.row as f32 + 0.5));
+    let req = Req { cols: cols as i32, rows: rows as i32, cx, cy, w: 1, h: 1, min_w: 1, min_h: 1 };
+    match calculate_reorder(&pieces, &req) {
+        Some(sol) => {
+            let moved = cells.iter().zip(&sol.items).map(|(c, s)| Cell { row: s.y as u32, col: s.x as u32, item: c.item.clone() }).collect();
+            Some((Pos { row: sol.at.y as u32, col: sol.at.x as u32 }, moved))
+        }
+        // Fallback (should not happen when a cell is free): nearest free cell.
+        None => nearest_free(cells, cols, rows, to).map(|p| (p, cells.to_vec())),
+    }
+}
+
 /// Apply a drop. On `Reject` nothing changes and the icon springs back.
+/// Home and dock are both grids (Launcher3 `Workspace` / `Hotseat` are
+/// `CellLayout`s): a drop on an occupied cell pushes the others aside
+/// ([`reorder_icon`]); a grid with no room rejects (no swap-out).
 pub fn drop_item(
     layout_home: &mut Vec<Cell>,
     dock: &mut Dock,
@@ -1790,56 +1948,63 @@ pub fn drop_item(
     from: Source,
     to: Target,
 ) -> Feedback {
+    drop_item_at(layout_home, dock, cols, rows, item, from, to, None)
+}
+
+/// [`drop_item`] with the finger's centre in cells of the target grid (for
+/// the push direction; `None` = the target cell's centre).
+#[allow(clippy::too_many_arguments)]
+pub fn drop_item_at(
+    layout_home: &mut Vec<Cell>,
+    dock: &mut Dock,
+    cols: u32,
+    rows: u32,
+    item: Item,
+    from: Source,
+    to: Target,
+    centre: Option<(f32, f32)>,
+) -> Feedback {
     let mut home = layout_home.clone();
-    let mut slots = dock.slots.clone();
-    // Lift the item off its source.
+    let mut d = dock.clone();
+    // Lift the item off its source (a dock slot stays as a gap).
     match &from {
         Source::Home(p) => home.retain(|c| c.pos() != *p),
-        Source::Dock(i) if *i < slots.len() => {
-            slots.remove(*i);
+        Source::Dock(i) => {
+            d.take(*i);
         }
         _ => {}
     }
-    let cap = dock.capacity();
     let ok = match to {
         Target::Outside => false,
-        Target::Home(p) => match nearest_free(&home, cols, rows, p) {
-            Some(free) => {
-                home.push(Cell { row: free.row, col: free.col, item });
+        Target::Home(p) => match reorder_icon(&home, cols, rows, p, centre) {
+            Some((at, moved)) => {
+                home = moved;
+                home.push(Cell { row: at.row, col: at.col, item });
                 true
             }
             None => false,
         },
-        Target::Dock(i) if slots.len() < cap => {
-            slots.insert(i.min(slots.len()), item);
+        Target::Dock(i) if i >= d.capacity() => false,
+        Target::Dock(i) if d.get(i).is_none() => {
+            d.put(i, item);
             true
         }
         Target::Dock(i) => {
-            // Full dock: swap with the slot under the finger.
-            let i = i.min(slots.len().saturating_sub(1));
-            let displaced = std::mem::replace(&mut slots[i], item);
-            match from {
-                Source::Dock(j) => {
-                    slots.insert(j.min(slots.len()), displaced);
+            let dc = d.icons_per_row.max(1);
+            let at = d.pos_of(i);
+            match reorder_icon(&d.as_cells(), dc, d.rows.max(1), at, centre) {
+                Some((at, mut moved)) => {
+                    moved.push(Cell { row: at.row, col: at.col, item });
+                    d.set_cells(moved);
                     true
                 }
-                Source::Home(p) => {
-                    home.push(Cell { row: p.row, col: p.col, item: displaced });
-                    true
-                }
-                Source::External => match first_free(&home, cols, rows) {
-                    Some(free) => {
-                        home.push(Cell { row: free.row, col: free.col, item: displaced });
-                        true
-                    }
-                    None => false,
-                },
+                None => false,
             }
         }
     };
     if ok {
         *layout_home = home;
-        dock.slots = slots;
+        *dock = d;
         Feedback::Confirm
     } else {
         Feedback::Reject
@@ -2034,7 +2199,7 @@ mod tests {
         assert!(l.workspaces[0].default);
         assert_eq!(l.workspaces[0].pages[0].cells[5], cell(1, 0, "p/5"));
         assert_eq!(l.workspaces[0].pages[0].id, "home");
-        assert_eq!(l.dock.slots, vec![app("d/a"), app("d/b")]);
+        assert_eq!(l.dock.slots, slots(&["d/a", "d/b"]));
         assert_eq!(l.dock.icons_per_row, DEFAULT_DOCK_ICONS);
     }
 
@@ -2047,7 +2212,7 @@ mod tests {
         let l = Layout::load(&p, &cfg).unwrap();
         l.save(&p).unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
-        assert!(text.contains("schema = 2"), "{text}");
+        assert!(text.contains("schema = 3"), "{text}");
         assert!(text.contains("[[workspace]]"), "{text}");
         assert_eq!(Layout::load(&p, &Config::default()).unwrap(), l);
     }
@@ -2077,16 +2242,16 @@ mod tests {
 
     #[test]
     fn lowering_dock_moves_rightmost_to_home() {
-        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: ["a", "b", "c", "d", "e"].map(app).to_vec() };
+        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: slots(&["a", "b", "c", "d", "e"]) };
         let mut home = vec![cell(0, 0, "x")];
         set_dock_density(&mut dock, &mut home, 4, 2, 3, 1).unwrap();
-        assert_eq!(dock.slots, ["a", "b", "c"].map(app).to_vec());
+        assert_eq!(dock.slots, slots(&["a", "b", "c"]));
         assert_eq!(home, vec![cell(0, 0, "x"), cell(0, 1, "e"), cell(0, 2, "d")]);
     }
 
     #[test]
     fn lowering_dock_refused_when_home_full() {
-        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: ["a", "b", "c", "d", "e"].map(app).to_vec() };
+        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: slots(&["a", "b", "c", "d", "e"]) };
         let mut home: Vec<Cell> = (0..4).map(|i| cell(0, i, &format!("h{i}"))).collect();
         let before = (dock.clone(), home.clone());
         assert_eq!(set_dock_density(&mut dock, &mut home, 4, 1, 4, 1), Err(DensityError::HomeFull));
@@ -2095,20 +2260,63 @@ mod tests {
 
     #[test]
     fn raising_dock_adds_room() {
-        let mut dock = Dock { icons_per_row: 3, rows: 1, slots: ["a", "b", "c"].map(app).to_vec() };
+        let mut dock = Dock { icons_per_row: 3, rows: 1, slots: slots(&["a", "b", "c"]) };
         let mut home = vec![];
         set_dock_density(&mut dock, &mut home, 4, 4, 3, 2).unwrap();
         assert!(dock.has_room());
         assert!(home.is_empty());
     }
 
+    fn slots(v: &[&str]) -> Vec<Option<Item>> {
+        v.iter().map(|s| (!s.is_empty()).then(|| app(s))).collect()
+    }
+
     #[test]
-    fn drop_on_home_snaps_to_nearest_free() {
+    fn drop_on_free_home_cell_lands_there() {
         let mut home = vec![cell(1, 1, "x")];
         let mut dock = Dock::default();
-        let f = drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::External, Target::Home(Pos { row: 1, col: 1 }));
+        let f = drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::External, Target::Home(Pos { row: 3, col: 2 }));
         assert_eq!(f, Feedback::Confirm);
-        assert_eq!(home[1], cell(0, 1, "n"));
+        assert_eq!(home, vec![cell(1, 1, "x"), cell(3, 2, "n")]);
+    }
+
+    #[test]
+    fn drop_on_occupied_home_cell_pushes_neighbours() {
+        // Row A B C D (+ a free cell at the end); E dropped on B, finger
+        // a little left of B's centre: B C D shift right, E takes B's cell.
+        let mut home = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(0, 2, "c"), cell(0, 3, "d")];
+        let mut dock = Dock::default();
+        let f = drop_item_at(&mut home, &mut dock, 5, 1, app("e"), Source::External, Target::Home(Pos { row: 0, col: 1 }), Some((1.3, 0.5)));
+        assert_eq!(f, Feedback::Confirm);
+        let at = |s: &str| home.iter().find(|c| c.item == app(s)).unwrap().pos();
+        assert_eq!(at("e"), Pos { row: 0, col: 1 });
+        assert_eq!(at("a"), Pos { row: 0, col: 0 });
+        assert_eq!((at("b").col, at("c").col, at("d").col), (2, 3, 4));
+    }
+
+    #[test]
+    fn full_page_can_be_rearranged() {
+        // 2x2 full page: top-left moved to bottom-right. Its own cell is free.
+        let mut home = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(1, 0, "c"), cell(1, 1, "d")];
+        let mut dock = Dock::default();
+        let f = drop_item(&mut home, &mut dock, 2, 2, app("a"), Source::Home(Pos { row: 0, col: 0 }), Target::Home(Pos { row: 1, col: 1 }));
+        assert_eq!(f, Feedback::Confirm);
+        assert_eq!(home.len(), 4);
+        assert_eq!(home.iter().find(|c| c.item == app("a")).unwrap().pos(), Pos { row: 1, col: 1 });
+        let uniq: BTreeSet<Pos> = home.iter().map(Cell::pos).collect();
+        assert_eq!(uniq.len(), 4);
+    }
+
+    #[test]
+    fn widget_blocks_never_move_for_an_icon() {
+        let w = HostedWidget { id: 1, provider: "a/.W".into(), rows: 1, min_rows: 1, at: Some(Pos { row: 0, col: 0 }), cols: 2, page: "home".into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 };
+        let occ = with_widget_blocks(&[cell(0, 2, "x")], &[w], 3, None);
+        let (at, moved) = reorder_icon(&occ, 3, 2, Pos { row: 0, col: 1 }, None).unwrap();
+        assert!(at.row == 1 || at.col == 2, "{at:?}");
+        for c in moved.iter().filter(|c| c.item == Item::Folder(WIDGET_BLOCK.into())) {
+            assert_eq!(c.row, 0);
+            assert!(c.col < 2);
+        }
     }
 
     #[test]
@@ -2121,30 +2329,71 @@ mod tests {
     }
 
     #[test]
-    fn drop_into_dock_with_room_inserts() {
-        let mut home = vec![cell(0, 0, "n")];
-        let mut dock = Dock { icons_per_row: 3, rows: 1, slots: ["a", "b"].map(app).to_vec() };
-        let f = drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::Home(Pos { row: 0, col: 0 }), Target::Dock(1));
+    fn dock_removal_leaves_a_gap() {
+        let mut home = vec![];
+        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: slots(&["a", "b", "c", "d", "e"]) };
+        let f = drop_item(&mut home, &mut dock, 4, 4, app("c"), Source::Dock(2), Target::Home(Pos { row: 0, col: 0 }));
         assert_eq!(f, Feedback::Confirm);
-        assert_eq!(dock.slots, ["a", "n", "b"].map(app).to_vec());
+        assert_eq!(dock.slots, slots(&["a", "b", "", "d", "e"]));
+        assert_eq!(home, vec![cell(0, 0, "c")]);
+    }
+
+    #[test]
+    fn drop_on_empty_dock_slot_lands_in_that_slot() {
+        let mut home = vec![cell(0, 0, "n")];
+        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: slots(&["a", "b"]) };
+        let f = drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::Home(Pos { row: 0, col: 0 }), Target::Dock(4));
+        assert_eq!(f, Feedback::Confirm);
+        assert_eq!(dock.slots, slots(&["a", "b", "", "", "n"]));
         assert!(home.is_empty());
     }
 
     #[test]
-    fn drop_onto_full_dock_swaps_to_source() {
-        let mut home = vec![cell(2, 3, "n")];
-        let mut dock = Dock { icons_per_row: 2, rows: 1, slots: ["a", "b"].map(app).to_vec() };
-        drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::Home(Pos { row: 2, col: 3 }), Target::Dock(1));
-        assert_eq!(dock.slots, ["a", "n"].map(app).to_vec());
-        assert_eq!(home, vec![cell(2, 3, "b")]);
+    fn drop_on_occupied_dock_slot_pushes_like_a_grid_row() {
+        let mut home = vec![];
+        let mut dock = Dock { icons_per_row: 4, rows: 1, slots: slots(&["a", "b", "c"]) };
+        let f = drop_item_at(&mut home, &mut dock, 4, 4, app("n"), Source::External, Target::Dock(1), Some((1.3, 0.5)));
+        assert_eq!(f, Feedback::Confirm);
+        assert_eq!(dock.slots, slots(&["a", "n", "b", "c"]));
     }
 
     #[test]
-    fn drawer_drop_onto_full_dock_and_full_home_rejects() {
+    fn full_dock_rejects_and_nothing_moves_to_home() {
+        let mut home = vec![cell(2, 3, "n")];
+        let mut dock = Dock { icons_per_row: 2, rows: 1, slots: slots(&["a", "b"]) };
+        let before = (home.clone(), dock.clone());
+        assert_eq!(drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::Home(Pos { row: 2, col: 3 }), Target::Dock(1)), Feedback::Reject);
+        assert_eq!((home, dock), before);
+        // Reordering inside a full dock still works (its own slot is free).
+        let mut home = vec![];
+        let mut dock = Dock { icons_per_row: 3, rows: 1, slots: slots(&["a", "b", "c"]) };
+        assert_eq!(drop_item(&mut home, &mut dock, 4, 4, app("a"), Source::Dock(0), Target::Dock(2)), Feedback::Confirm);
+        assert_eq!(dock.len(), 3);
+        assert_eq!(dock.get(2), Some(&app("a")));
+    }
+
+    #[test]
+    fn drawer_drop_onto_full_dock_rejects() {
         let mut home = vec![cell(0, 0, "x")];
-        let mut dock = Dock { icons_per_row: 1, rows: 1, slots: vec![app("a")] };
+        let mut dock = Dock { icons_per_row: 1, rows: 1, slots: slots(&["a"]) };
         assert_eq!(drop_item(&mut home, &mut dock, 1, 1, app("n"), Source::External, Target::Dock(0)), Feedback::Reject);
-        assert_eq!(dock.slots, vec![app("a")]);
+        assert_eq!(dock.slots, slots(&["a"]));
+    }
+
+    #[test]
+    fn schema_2_packed_dock_reads_as_slots_and_writes_cells() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("layout.toml");
+        std::fs::write(&p, "schema = 2\n\n[dock]\nicons_per_row = 5\nrows = 1\nslots = [{ app = \"a/A\" }, { app = \"b/B\" }]\n").unwrap();
+        let mut l = Layout::load(&p, &Config::default()).unwrap();
+        assert_eq!(l.schema, SCHEMA);
+        assert_eq!(l.dock.slots, slots(&["a/A", "b/B"]));
+        l.dock.take(0);
+        l.save(&p).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("[[dock.cell]]") && !text.contains("slots"), "{text}");
+        let back = Layout::load(&p, &Config::default()).unwrap();
+        assert_eq!(back.dock.slots, slots(&["", "b/B"]));
     }
 
     #[test]
@@ -2154,14 +2403,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("layout.toml");
         let mut l = Layout::load(&p, &Config::default()).unwrap();
-        l.dock.slots = vec![app("d/a")];
+        l.dock.slots = slots(&["d/a"]);
         l.save(&p).unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
         assert!(text.contains("[home]"), "{text}");
         let text = text.replacen("[home]\n", "[home]\nsuggestions = true\n", 1);
         std::fs::write(&p, &text).unwrap();
         let back = Layout::load(&p, &Config::default()).unwrap();
-        assert_eq!(back.dock.slots, vec![app("d/a")]);
+        assert_eq!(back.dock.slots, slots(&["d/a"]));
         back.save(&p).unwrap();
         assert!(!std::fs::read_to_string(&p).unwrap().contains("suggestions"));
     }
@@ -2326,9 +2575,9 @@ mod tests {
         assert!(l.folders.is_empty());
         // Dissolve: one app left → the tile becomes that app.
         let g = l.make_folder("G", vec![c.clone()]);
-        l.dock.slots.push(Item::Folder(g.clone()));
+        l.dock.slots.push(Some(Item::Folder(g.clone())));
         l.dissolve_small_folders();
-        assert_eq!(l.dock.slots.last(), Some(&Item::App(c.clone())));
+        assert_eq!(l.dock.slots.last(), Some(&Some(Item::App(c.clone()))));
         // Remove: apps go to the drawer only.
         let h = l.make_folder("H", vec![a.clone(), b.clone()]);
         l.cells_mut(0).push(Cell { row: 3, col: 0, item: Item::Folder(h.clone()) });
@@ -2349,7 +2598,7 @@ mod tests {
         let f = l.make_folder("Work", vec![t.clone(), o.clone()]);
         l.cells_mut(0).push(Cell { row: 0, col: 0, item: Item::App(a.clone()) });
         l.cells_mut(0).push(Cell { row: 0, col: 1, item: Item::Folder(f.clone()) });
-        l.dock.slots.push(Item::Folder(f));
+        l.dock.slots.push(Some(Item::Folder(f)));
         let got = l.home_icon_apps(l.default_workspace());
         assert!(got.contains(&a) && got.contains(&t) && got.contains(&o));
         assert_eq!(got.iter().filter(|x| **x == t).count(), 1);
@@ -2373,7 +2622,7 @@ mod tests {
         }
         let f = l.make_folder("F", ids[10..12].to_vec());
         l.cells_mut(0).push(Cell { row: 2, col: 2, item: Item::Folder(f.clone()) });
-        l.dock = Dock { icons_per_row: 5, rows: 1, slots: ids[12..14].iter().cloned().map(Item::App).chain([Item::Folder(l.make_folder("D", vec!["d/1".into(), "d/2".into()]))]).collect() };
+        l.dock = Dock { icons_per_row: 5, rows: 1, slots: ids[12..14].iter().cloned().map(Item::App).chain([Item::Folder(l.make_folder("D", vec!["d/1".into(), "d/2".into()]))]).map(Some).collect() };
         let before = l.pinned_apps();
         let rows = 6;
         for cols in [4u32, 12, 4] {
@@ -2899,6 +3148,15 @@ mod spans_lock_tests {
         assert_eq!(l.widgets[1].covered(5).len(), 4);
         l.regrid(4, 4, false).unwrap();
         assert_eq!((l.widgets[0].cols, l.widgets[0].covered(4).len()), (0, 4));
+    }
+
+    #[test]
+    fn folder_zone_is_near_the_icon_centre_only() {
+        // 64 px icon: within 35.2 px of its centre.
+        assert!(within_folder_distance((0.0, 0.0), 64.0));
+        assert!(within_folder_distance((24.0, 24.0), 64.0));
+        assert!(!within_folder_distance((30.0, 25.0), 64.0));
+        assert!(!within_folder_distance((40.0, 0.0), 64.0));
     }
 
     // ---- Rows anchored to the top (Launcher3 cellY), one-time migration ----
