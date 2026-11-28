@@ -18,7 +18,7 @@ pub const BATCH: usize = 16;
 /// older items catch up over later charges.
 pub const PASS_LIMIT: usize = 2000;
 
-pub const RELEASE: &str = "https://github.com/physics515/tang/releases/download/smart-topics-v1/";
+pub const RELEASE: &str = "https://github.com/physics515/tang-models/releases/download/smart-topics-v1/";
 
 pub struct ModelFile { pub name: &'static str, pub sha256: &'static str, pub bytes: u64 }
 

@@ -137,7 +137,7 @@ impl LauncherView {
             .child(div().w(px(88.0)).flex_none().child(dm(Type::Details, c(t.text_dim()), k.to_uppercase())))
             .child(div().flex_1().min_w_0().child(dm(Type::P, c(t.text()), v)));
         d = d.child(info("fsm-model", "Model", "all-MiniLM-L6-v2 · int8 · ONNX Runtime".into()))
-            .child(info("fsm-dl", "Download", format!("Once, {} from the Tang release page only · checksums pinned", mb(total))))
+            .child(info("fsm-dl", "Download", format!("Once, {} from the tang-models release only · checksums pinned", mb(total))))
             .child(info("fsm-runs", "Runs", "Right after new articles while plugged in; about hourly on battery (not when low)".into()))
             .child(info("fsm-privacy", "Privacy", "Vectors stay on this phone. Nothin' leaves, no shebang.".into()));
         if let Some(e) = self.feed.smart.err.clone() {
