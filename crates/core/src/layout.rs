@@ -484,6 +484,99 @@ pub fn push_aside(cells: &[Cell], blocks: &[Pos], cols: u32, rows: u32, at: Pos,
     Some(kept)
 }
 
+/// Re-seat placed widgets for a grid now `cols` wide (column count changed):
+/// each keeps its row and as much of its width as fits (never under its
+/// minimum), its column pulled in so it stays on the grid. One that now
+/// overlaps a widget already seated on its page takes the first free span
+/// (at its width, else its minimum). Widgets are cell-sized pieces: icons
+/// beside them are untouched here; [`fit_around`] seats those after.
+/// Returns the ids that found no room (left at their clamped cell).
+pub fn reseat_widgets(widgets: &mut [HostedWidget], cols: u32, rows: u32) -> Vec<i32> {
+    let cols = cols.max(1);
+    let mut order: Vec<usize> = (0..widgets.len()).filter(|&i| widgets[i].at.is_some()).collect();
+    order.sort_by_key(|&i| {
+        let a = widgets[i].at.unwrap();
+        (a.row, a.col)
+    });
+    let mut seated: Vec<usize> = Vec::new();
+    let mut unfit = Vec::new();
+    let mark = |p: Pos| Cell { row: p.row, col: p.col, item: Item::Folder(WIDGET_BLOCK.into()) };
+    for i in order {
+        let (page, ws) = (widgets[i].page.clone(), widgets[i].ws.clone());
+        let occ: Vec<Cell> = seated
+            .iter()
+            .filter(|&&j| widgets[j].page == page && widgets[j].ws == ws)
+            .flat_map(|&j| widgets[j].covered(cols))
+            .map(mark)
+            .collect();
+        let w = &mut widgets[i];
+        let min_w = (w.min_cols as u32).clamp(1, cols);
+        let want = if w.cols == 0 { cols } else { (w.cols as u32).min(cols) }.max(min_w);
+        let h = (w.rows as u32).max(1);
+        let at = w.at.unwrap();
+        let clamped = Pos { row: at.row, col: at.col.min(cols - want) };
+        let spot = if span_free(&occ, cols, rows.max(at.row + h), clamped, want, h) {
+            Some((clamped, want))
+        } else {
+            [want, min_w].into_iter().find_map(|cw| find_span(&occ, cols, rows, cw, h).map(|p| (p, cw)))
+        };
+        match spot {
+            Some((p, cw)) => {
+                w.at = Some(p);
+                w.cols = cw.min(u8::MAX as u32) as u8;
+            }
+            None => {
+                w.at = Some(clamped);
+                w.cols = want.min(u8::MAX as u32) as u8;
+                unfit.push(w.id);
+            }
+        }
+        seated.push(i);
+    }
+    unfit
+}
+
+/// Seat icons around a page's (re-seated) widgets on a `cols × rows` grid,
+/// cell by cell: icons in bounds and off every widget stay put; an icon a
+/// widget now covers moves to the free cell nearest where it was; icons out
+/// of bounds take the first free cells in reading order (like [`fit_into`]).
+/// `Err(Overflow)` lists those that don't fit (`kept` = the grid if confirmed).
+pub fn fit_around(cells: &[Cell], widgets: &[HostedWidget], cols: u32, rows: u32) -> Result<Vec<Cell>, Overflow> {
+    let blocks: BTreeSet<Pos> = widgets.iter().flat_map(|w| w.covered(cols)).collect();
+    let mark = |p: Pos| Cell { row: p.row, col: p.col, item: Item::Folder(WIDGET_BLOCK.into()) };
+    let mut occ: Vec<Cell> = blocks.iter().copied().map(mark).collect();
+    let (stay, rest): (Vec<Cell>, Vec<Cell>) =
+        reading_order(cells).into_iter().partition(|c| c.row < rows && c.col < cols && !blocks.contains(&c.pos()));
+    occ.extend(stay.iter().cloned());
+    let mut kept = stay;
+    let mut dropped = Vec::new();
+    // Covered (in bounds) first, nearest to where they were; then the rest.
+    let (covered, out): (Vec<Cell>, Vec<Cell>) = rest.into_iter().partition(|c| c.row < rows && c.col < cols);
+    for c in covered {
+        match nearest_free(&occ, cols, rows, c.pos()) {
+            Some(p) => {
+                occ.push(mark(p));
+                kept.push(Cell { row: p.row, col: p.col, item: c.item });
+            }
+            None => dropped.push(c.item),
+        }
+    }
+    for c in out {
+        match first_free(&occ, cols, rows) {
+            Some(p) => {
+                occ.push(mark(p));
+                kept.push(Cell { row: p.row, col: p.col, item: c.item });
+            }
+            None => dropped.push(c.item),
+        }
+    }
+    if dropped.is_empty() {
+        Ok(kept)
+    } else {
+        Err(Overflow { kept, dropped })
+    }
+}
+
 /// Undo a push-aside against a page that may have changed since: icons
 /// still on the page go back to where `before` had them; icons added since
 /// keep their cell (or the nearest free one); icons removed since stay
@@ -693,6 +786,9 @@ impl Layout {
             }
             l.schema = SCHEMA;
         }
+        if !l.read_only {
+            l.pin_widget_cols();
+        }
         Ok(l)
     }
 
@@ -841,6 +937,19 @@ impl Layout {
             }
         }
         true
+    }
+
+    /// Placed widgets stored with `cols = 0` ("all columns", older files)
+    /// get a concrete width, so a later column change never grows them
+    /// over icons beside them. True when anything changed.
+    pub fn pin_widget_cols(&mut self) -> bool {
+        let cols = self.columns.clamp(1, u8::MAX as u32) as u8;
+        let mut changed = false;
+        for w in self.widgets.iter_mut().filter(|w| w.at.is_some() && w.cols == 0) {
+            w.cols = cols;
+            changed = true;
+        }
+        changed
     }
 
     /// Workspace id to record on a widget placed in `ws` (`None` for the default).
@@ -2063,5 +2172,107 @@ mod spans_lock_tests {
         let s = spans(&p, 4, 5, 80.0, 100.0);
         assert_eq!((s.min.1, s.max.1, s.handles.1), (s.def.1, s.def.1, false));
         assert!(s.handles.0);
+    }
+
+    // ---- Widgets and icons share rows (cell-based, Launcher3) ----
+
+    fn app(s: &str) -> Item {
+        Item::App(s.into())
+    }
+    fn cell(r: u32, c: u32, s: &str) -> Cell {
+        Cell { row: r, col: c, item: app(s) }
+    }
+
+    fn wid(id: i32, at: Pos, cols: u8, rows: u8) -> HostedWidget {
+        HostedWidget { id, provider: "a/.W".into(), rows, min_rows: 1, at: Some(at), cols, page: "home".into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 }
+    }
+
+    #[test]
+    fn icon_lands_beside_a_2x2_widget_in_its_rows() {
+        let w = wid(1, Pos { row: 0, col: 0 }, 2, 2);
+        let occ = with_widget_blocks(&[], &[w], 4, None);
+        // First free cell is col 2 of the widget's first row, not a new row.
+        assert_eq!(first_free(&occ, 4, 4), Some(Pos { row: 0, col: 2 }));
+        // An icon aimed at a covered cell snaps to the nearest free cell in the same rows.
+        assert_eq!(nearest_free(&occ, 4, 4, Pos { row: 1, col: 1 }), Some(Pos { row: 1, col: 2 }));
+    }
+
+    #[test]
+    fn widget_drops_into_a_row_with_icons_in_other_columns() {
+        let cells = vec![cell(0, 2, "a"), cell(0, 3, "b"), cell(1, 3, "c")];
+        let mut out = push_aside(&cells, &[], 4, 4, Pos { row: 0, col: 0 }, 2, 2).unwrap();
+        // Nothing was under the footprint: every icon stays where it was.
+        out.sort_by_key(|c| (c.row, c.col));
+        assert_eq!(out, cells);
+    }
+
+    #[test]
+    fn push_aside_moves_only_overlapping_cells() {
+        let cells = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(0, 2, "c"), cell(1, 1, "d"), cell(1, 3, "e")];
+        let out = push_aside(&cells, &[], 4, 4, Pos { row: 0, col: 1 }, 2, 2).unwrap();
+        let at = |n: &str| out.iter().find(|c| c.item == app(n)).unwrap().pos();
+        // Untouched: a (0,0) and e (1,3) keep their cells.
+        assert_eq!(at("a"), Pos { row: 0, col: 0 });
+        assert_eq!(at("e"), Pos { row: 1, col: 3 });
+        // Covered ones move to the nearest free cell outside the footprint.
+        for n in ["b", "c", "d"] {
+            let p = at(n);
+            assert!(!(p.row < 2 && (1..3).contains(&p.col)), "{n} at {p:?}");
+        }
+        assert_eq!(at("b"), Pos { row: 1, col: 0 });
+        assert_eq!(at("c"), Pos { row: 0, col: 3 });
+        let mut ps: Vec<Pos> = out.iter().map(Cell::pos).collect();
+        ps.sort();
+        ps.dedup();
+        assert_eq!(ps.len(), 5);
+    }
+
+    #[test]
+    fn fill_shift_counts_mixed_rows() {
+        // 2x2 widget at rows 0-1 cols 0-1, icons in cols 2-3 of row 1.
+        let w = wid(1, Pos { row: 0, col: 0 }, 2, 2);
+        let occ = with_widget_blocks(&[cell(1, 2, "a"), cell(1, 3, "b")], &[w], 4, None);
+        assert_eq!(fill_shift(&occ, 5), 3);
+        // A widget lower than the icons sets the shift.
+        let w2 = wid(2, Pos { row: 2, col: 2 }, 2, 2);
+        let occ = with_widget_blocks(&[cell(0, 0, "a")], &[w2], 4, None);
+        assert_eq!(fill_shift(&occ, 5), 1);
+    }
+
+    #[test]
+    fn reseat_pulls_widgets_in_and_fits_icons_cell_by_cell() {
+        // 5 cols: a 2x2 widget at col 3, icons at (0,0) (0,1) (1,2); go to 4 cols.
+        let mut ws = vec![wid(1, Pos { row: 0, col: 3 }, 2, 2)];
+        assert!(reseat_widgets(&mut ws, 4, 4).is_empty());
+        assert_eq!((ws[0].at, ws[0].cols), (Some(Pos { row: 0, col: 2 }), 2));
+        let cells = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(1, 2, "c")];
+        let out = fit_around(&cells, &ws, 4, 4).unwrap();
+        let at = |n: &str| out.iter().find(|c| c.item == app(n)).unwrap().pos();
+        assert_eq!(at("a"), Pos { row: 0, col: 0 });
+        assert_eq!(at("b"), Pos { row: 0, col: 1 });
+        // c was under the widget's new footprint: nearest free, same row.
+        assert_eq!(at("c"), Pos { row: 1, col: 1 });
+    }
+
+    #[test]
+    fn reseat_avoids_other_widgets_and_shrinks_to_the_grid() {
+        let mut ws = vec![wid(1, Pos { row: 0, col: 0 }, 2, 1), wid(2, Pos { row: 0, col: 3 }, 2, 1)];
+        assert!(reseat_widgets(&mut ws, 3, 4).is_empty());
+        assert_eq!(ws[0].at, Some(Pos { row: 0, col: 0 }));
+        assert_eq!((ws[1].at, ws[1].cols), (Some(Pos { row: 1, col: 0 }), 2));
+        let mut ws = vec![wid(3, Pos { row: 0, col: 0 }, 5, 1)];
+        reseat_widgets(&mut ws, 4, 4);
+        assert_eq!(ws[0].cols, 4);
+    }
+
+    #[test]
+    fn zero_width_widgets_get_a_concrete_width() {
+        let mut l = Layout::default();
+        l.columns = 4;
+        l.widgets.push(wid(1, Pos { row: 0, col: 0 }, 0, 1));
+        assert!(l.pin_widget_cols());
+        assert_eq!(l.widgets[0].cols, 4);
+        // Growing the grid no longer grows the widget over an icon at col 4.
+        assert_eq!(l.widgets[0].covered(5).len(), 4);
     }
 }

@@ -505,6 +505,8 @@ enum SliderKey {
 struct PendingColumns {
     cols: u32,
     overflow: lay::Overflow,
+    /// Widgets re-seated for `cols` (applied with `overflow.kept`).
+    widgets: Option<Vec<lay::HostedWidget>>,
 }
 
 /// Drawer profile tabs (shown only when there is a work profile or a private space).
@@ -3017,7 +3019,7 @@ impl LauncherView {
                     *self.layout.cells_mut(ws) = fitted;
                     self.layout_dirty = true;
                 }
-                Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow }),
+                Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow, widgets: None }),
             }
         }
         let k = self.motion_k(cx);
@@ -3332,9 +3334,31 @@ impl LauncherView {
         let Some(page) = self.layout.workspaces.get(ws).and_then(|w| w.pages.iter().find(|p| p.id == page_id)) else {
             return div().into_any_element();
         };
-        let blocked = lay::with_widget_blocks(&page.cells, &[], cols, None);
+        // Its placed widgets count for the fill shift and show as slots, so
+        // icons sharing their rows sit where they will once the page lands.
+        let widgets: Vec<&lay::HostedWidget> = self.layout.widgets.iter().filter(|w| w.at.is_some() && self.layout.widget_on(w, ws, page_id)).collect();
+        let owned: Vec<lay::HostedWidget> = widgets.iter().map(|w| (*w).clone()).collect();
+        let blocked = lay::with_widget_blocks(&page.cells, &owned, cols, None);
         let used = rows - lay::fill_shift(&blocked, rows);
-        let mut grid = div().flex().flex_col().px_3();
+        let mut grid = div().relative().flex().flex_col().px_3();
+        for w in &widgets {
+            let at = w.at.unwrap();
+            let (sw, sh) = w.span(cols);
+            if at.row + sh > used || at.col >= cols {
+                continue;
+            }
+            let inset = 4.0;
+            grid = grid.child(
+                div()
+                    .absolute()
+                    .left(px(12.0 + at.col as f32 * cell_w + inset))
+                    .top(px(at.row as f32 * cell_h + inset))
+                    .w(px(sw as f32 * cell_w - 2.0 * inset))
+                    .h(px(sh as f32 * cell_h - 2.0 * inset))
+                    .rounded(px(20.0))
+                    .bg(ca(t.surface(), 0x80)),
+            );
+        }
         for r in 0..used {
             let mut row = div().h(px(cell_h)).flex().items_start();
             for col in 0..cols {
@@ -4171,18 +4195,7 @@ impl LauncherView {
                 last_pkg = p.package.clone();
                 body = body.child(div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child(self.package_label(&p.package).to_uppercase()));
             }
-            let size = lay::ProviderSize {
-                min_w: p.min_w_dp,
-                min_h: p.min_h_dp,
-                min_resize_w: p.min_resize_w_dp,
-                min_resize_h: p.min_resize_h_dp,
-                max_resize_w: p.max_resize_w_dp,
-                max_resize_h: p.max_resize_h_dp,
-                target_cols: p.target_cols,
-                target_rows: p.target_rows,
-                resize_mode: p.resize_mode,
-            };
-            let sp = lay::spans(&size, self.geo.cols.max(1), self.geo.rows.max(1), self.geo.cell_w, cell_h);
+            let sp = self.provider_spans(p, cell_h);
             let (provider, serial) = (p.provider.clone(), p.serial);
             body = body.child(
                 div().id(("widget-provider", n)).relative().min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
@@ -4590,9 +4603,26 @@ impl LauncherView {
     /// area (Launcher3 `findSpaceOnWorkspace`): the page shown, else any
     /// grid page from the first, else a new page after the last. Never the
     /// legacy stack: with no room at all it is refused with a toast (false).
+    /// Launcher3 `initSpans` for an Android provider on the current grid.
+    fn provider_spans(&self, p: &launcher_android_bridge::widgets::Provider, cell_h: f32) -> lay::Spans {
+        let size = lay::ProviderSize {
+            min_w: p.min_w_dp,
+            min_h: p.min_h_dp,
+            min_resize_w: p.min_resize_w_dp,
+            min_resize_h: p.min_resize_h_dp,
+            max_resize_w: p.max_resize_w_dp,
+            max_resize_h: p.max_resize_h_dp,
+            target_cols: p.target_cols,
+            target_rows: p.target_rows,
+            resize_mode: p.resize_mode,
+        };
+        lay::spans(&size, self.geo.cols.max(1), self.geo.rows.max(1), self.geo.cell_w, cell_h)
+    }
+
     pub(super) fn place_new_widget(&mut self, id: i32, provider: String, sp: lay::Spans) -> bool {
         let (cols, grid_rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
-        let span = if sp.def.0 == 0 { cols.min(4) as u8 } else { sp.def.0.min(cols) as u8 };
+        // Unknown width: 2 cells (Launcher3's 2x2 fallback), never the whole row.
+        let span = if sp.def.0 == 0 { cols.min(2) as u8 } else { sp.def.0.min(cols) as u8 };
         let rows = sp.def.1.clamp(1, grid_rows) as u8;
         let (min_cols, min_rows, max_cols, max_rows) = if provider.starts_with("tang:") { (0, 1, 0, 0) } else { widget_drag::limit_fields(&sp) };
         // New widgets land in the workspace shown, from the page shown.
@@ -4667,7 +4697,15 @@ impl LauncherView {
         } else {
             let Some(id) = launcher_android_bridge::widgets::allocate() else { return };
             if actions::pin_accept_widget(id) {
-                if self.place_new_widget(id, r.key.clone(), lay::Spans { min: (1, 1), def: (0, 2), max: (0, 0), handles: (true, true) }) {
+                // The provider's own cell spans (as the picker uses), so a
+                // pinned 2x1 lands 2x1 and icons can share its rows.
+                let cell_h = self.geo.cell_h.max(48.0);
+                let sp = launcher_android_bridge::widgets::providers()
+                    .iter()
+                    .find(|p| p.provider == r.key)
+                    .map(|p| self.provider_spans(p, cell_h))
+                    .unwrap_or(lay::Spans { min: (1, 1), def: (2, 2), max: (0, 0), handles: (true, true) });
+                if self.place_new_widget(id, r.key.clone(), sp) {
                     self.buzz(actions::Haptic::Confirm);
                     self.save_layout(cx);
                 } else {
@@ -5494,24 +5532,26 @@ impl LauncherView {
     fn set_columns(&mut self, cols: u32, cx: &mut Context<Self>) {
         let ws = self.layout.default_workspace();
         let rows = self.geo.rows.max(1);
-        let placed = self.layout.page_widgets(ws).iter().any(|w| w.at.is_some());
-        // With placed widgets, pins that still fit stay put and the rest take
-        // free cells around the widgets; otherwise reflow in reading order.
-        let res = if placed {
-            lay::fit_into(&lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), cols, None), cols, rows).map(|mut v| {
-                lay::strip_widget_blocks(&mut v);
-                v
-            })
-        } else {
-            lay::reflow(self.layout.cells(ws), cols, rows)
-        };
+        // Widgets are cell pieces too: each keeps its row and as much width
+        // as fits, pulled in from the edge (else the first free span); icons
+        // then stay put unless a widget now covers them (nearest free cell)
+        // or they fell off the grid (first free cells).
+        let mut next = self.layout.clone();
+        let unfit = lay::reseat_widgets(&mut next.widgets, cols, rows);
+        if !unfit.is_empty() {
+            log::warn!("columns {cols}: widgets {unfit:?} found no free span");
+        }
+        let pw = next.page_widgets(ws);
+        let placed = pw.iter().any(|w| w.at.is_some());
+        let res = if placed { lay::fit_around(self.layout.cells(ws), &pw, cols, rows) } else { lay::reflow(self.layout.cells(ws), cols, rows) };
         match res {
             Ok(cells) => {
                 *self.layout.cells_mut(ws) = cells;
+                self.layout.widgets = next.widgets;
                 self.layout.columns = cols;
                 self.save_layout(cx);
             }
-            Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow }),
+            Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow, widgets: Some(next.widgets) }),
         }
     }
 
@@ -6137,6 +6177,9 @@ impl LauncherView {
                                             if let Some(p) = v.pending_cols.take() {
                                                 let ws = v.layout.default_workspace();
                                                 *v.layout.cells_mut(ws) = p.overflow.kept;
+                                                if let Some(w) = p.widgets {
+                                                    v.layout.widgets = w;
+                                                }
                                                 v.layout.columns = p.cols;
                                                 v.save_layout(cx);
                                             }
