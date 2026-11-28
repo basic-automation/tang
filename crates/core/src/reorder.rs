@@ -159,10 +159,13 @@ pub fn drop_direction(items: &[Piece], req: &Req) -> (i32, i32) {
     let region = Span::new(tx, ty, req.w, req.h);
     // AOSP getIntersectingRectanglesInRegion: boundingRect starts as the region.
     let drop = items.iter().filter(|p| p.at.intersects(&region)).fold(region, |a, p| a.union(&p.at));
-    // Every overlapped piece lies inside the region: the centre delta is only
-    // finger jitter inside the cell, so it must not pick a push direction
-    // (default: sideways, then down).
-    if drop == region {
+    // The overlapped pieces sit strictly inside a bigger drop region (e.g. the
+    // glance under the middle row of a 4x3 wordmark): the centre delta is only
+    // finger jitter, so use the default (sideways, then down). When the pieces
+    // fill the region (1x1 over an icon) the finger's offset picks the
+    // direction, as in AOSP getDirectionVectorForDrop.
+    let hit = items.iter().filter(|p| p.at.intersects(&region)).map(|p| p.at).reduce(|a, b| a.union(&b));
+    if drop == region && hit.is_some_and(|u| u != region) {
         return (1, 0);
     }
     let mut dx = ((drop.x as f32 + drop.w as f32 / 2.0) - req.cx) / req.w.max(1) as f32;
@@ -653,6 +656,15 @@ mod tests {
             assert_eq!(sol.at, Span::new(0, 2, 4, 3));
             assert_eq!(sol.items[0], Span::new(0, 5, 4, 1));
         }
+    }
+
+    #[test]
+    fn same_size_drop_follows_finger() {
+        // 1x1 over a 1x1 icon: the finger's side of the cell picks the push (AOSP).
+        let items = [icon(2, 3)];
+        let left = Req { cols: 5, rows: 12, cx: 2.2, cy: 3.5, w: 1, h: 1, min_w: 1, min_h: 1 };
+        let right = Req { cx: 2.8, ..left };
+        assert_ne!(drop_direction(&items, &left), drop_direction(&items, &right));
     }
 
     #[test]

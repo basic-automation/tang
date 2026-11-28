@@ -3075,6 +3075,20 @@ impl LauncherView {
                         if v.widget_edit.is_some() || v.wdrag.is_some() || v.widget_picker.is_some() || v.pending_widget.is_some() || v.widget_menu.is_some() {
                             return true;
                         }
+                        // A press that started on a Tang widget (glance, wordmark) whose
+                        // own overlay did not claim it still picks that widget up: the
+                        // desktop menu never opens over a widget.
+                        let p = e.start_position;
+                        let (sx, sy): (f32, f32) = (p.x.into(), p.y.into());
+                        let hit = v.widget_rects.iter().rev().find(|(id, r)| *id < 0 && sx >= r[0] && sx < r[0] + r[2] && sy >= r[1] && sy < r[1] + r[3]).map(|(id, _)| *id);
+                        if let Some(id) = hit {
+                            v.widget_long_press(id);
+                            if v.widget_edit.is_some() {
+                                v.arm_widget_lift(id, e.position);
+                            }
+                            cx.notify();
+                            return true;
+                        }
                         v.buzz(actions::Haptic::LongPress);
                         v.home_menu = Some(HomeMenu { at: e.position });
                         cx.notify();
@@ -3360,7 +3374,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.glance_menu.is_some() {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.glance_menu.is_some() || v.widget_edit.is_some() || v.wdrag.is_some() || v.widget_picker.is_some() {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -8714,7 +8728,8 @@ pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32
         size = lay::snap_size(fit_h(size).clamp(16.0, 128.0));
     }
     // The longest word must fit the wrap width (layers reserve 3 steps on the right).
-    let longest = text.split_whitespace().map(|w| w.chars().count()).max().unwrap_or(1).max(1) as f32;
+    // The edit caret is not a letter: tapping to edit must not shrink the text.
+    let longest = text.trim_end_matches('▏').split_whitespace().map(|w| w.chars().count()).max().unwrap_or(1).max(1) as f32;
     let wrap_for = |s: f32| (width - 48.0 - 3.0 * step_for(s)).max(48.0);
     if 0.9 * size * longest > wrap_for(size) {
         size = lay::snap_size((wrap_for(size) / (0.9 * longest)).clamp(16.0, 128.0));
