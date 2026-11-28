@@ -339,6 +339,10 @@ impl Menu {
 
 /// Where home and dock were laid out in the last frame (logical px), for
 /// hit-testing a drag.
+/// Side gutter of the home grid (`px_3`): the live grid and the neighbour
+/// page's widget slots both offset cells by it.
+const GRID_GUTTER: f32 = 12.0;
+
 #[derive(Debug, Clone, Copy, Default)]
 struct Geo {
     x0: f32,
@@ -505,6 +509,10 @@ enum SliderKey {
 struct PendingColumns {
     cols: u32,
     overflow: lay::Overflow,
+    /// A whole-layout regrid (`Layout::regrid`): on confirm it is run again
+    /// on the layout as it is then (never a stored snapshot), unpinning what
+    /// still doesn't fit. `overflow.kept` is unused then.
+    regrid: bool,
 }
 
 /// Drawer profile tabs (shown only when there is a work profile or a private space).
@@ -696,6 +704,11 @@ struct LauncherView {
     pending_cols: Option<PendingColumns>,
     /// Grid size whose "doesn't fit" sheet was cancelled: don't ask again.
     fit_dismissed: Option<(u32, u32)>,
+    /// Stable inputs of the portrait grid from the last portrait frame
+    /// (landscape shows fewer rows of the same layout); `None` until a
+    /// portrait frame was laid out. Lasting layout changes take their rows
+    /// from this ([`lay::PortraitGrid::rows`]), never from a frame's rows.
+    portrait: Option<lay::PortraitGrid>,
     settings_scroll: ScrollHandle,
     sheet: Option<SheetTrack>,
     /// Momentum of a released sheet pan still arrives with this start position; ignore it.
@@ -1009,6 +1022,7 @@ impl LauncherView {
             slider_track: Default::default(),
             pending_cols: None,
             fit_dismissed: None,
+            portrait: None,
             settings_scroll: ScrollHandle::new(),
             sheet: None,
             sheet_ignore: None,
@@ -1310,7 +1324,7 @@ impl LauncherView {
                 self.edit = Default::default();
                 self.rec_close();
                 self.shape_picker = false;
-                self.pending_cols = None;
+                self.dismiss_cols();
                 if fx.closed_overlays {
                     self.close_drawer();
                 }
@@ -1334,7 +1348,7 @@ impl LauncherView {
                 } else if self.rec_back() {
                 } else if self.feed_back() {
                 } else if self.pending_cols.is_some() {
-                    self.pending_cols = None;
+                    self.dismiss_cols();
                 } else if self.folder_rename.is_some() {
                     self.finish_folder_rename();
                 } else if self.folder_confirm_remove.take().is_some() {
@@ -2971,7 +2985,7 @@ impl LauncherView {
         // Offsets from the home area's top-left; render adds the insets.
         // Window coordinates (insets included) so target_at works mid-build.
         self.geo = Geo {
-            x0: 12.0 + left,
+            x0: GRID_GUTTER + left,
             grid_y0: stack_h + top,
             top,
             left,
@@ -3003,8 +3017,39 @@ impl LauncherView {
         // any that can't go through the confirm sheet.
         let hidden = lay::out_of_bounds(&cells, cols, rows);
         // Landscape is a temporary view of the same layout: never move or
-        // unpin anything because fewer rows fit sideways.
-        if !landscape && !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
+        // unpin anything because fewer rows fit sideways. Widgets running
+        // past the bottom are clipped above (never regridded here: Launcher3
+        // migrates the grid only when the grid setting changes; an older
+        // layout's are fixed once, at load, by `fit_widgets_past_bottom`).
+        // Both wait for the portrait grid's stable inputs to hold over two
+        // frames (insets settled) and take rows from them, not from this
+        // frame (whose top region may hold transient rows); each runs at
+        // most once, never per frame.
+        let pg = lay::PortraitGrid { width: vw, height: avail - dock_h - glance_h, label_h: label_h(), labels: self.layout.home.labels, wordmark_rows: self.layout.home.wordmark_rows as u32 };
+        let settled = !landscape && rows > 0 && self.portrait == Some(pg);
+        if !landscape && rows > 0 {
+            self.portrait = Some(pg);
+        }
+        // A regrid or fit this frame changed the cells read above: the icon
+        // fit below waits for the next frame's fresh view of them.
+        let mut changed = false;
+        if settled && !self.layout.read_only && self.pending_cols.is_none() {
+            let cols_now = self.layout.columns;
+            let prows = pg.rows(cols_now);
+            if let Some(from) = self.layout.regrid_from {
+                log::info!("home: deferred column change {from} → {cols_now}, regrid for {prows} portrait rows");
+                changed = true;
+                self.regrid(cols_now, prows, false, cx);
+            } else if let Some(r) = self.layout.fit_widgets_past_bottom(prows) {
+                log::info!("home: one-time fit of widgets past row {prows}: moved to new pages {:?} {:?}, adopted {:?}, orphaned {:?}", r.moved_to_new_page, r.new_pages, r.adopted, r.orphaned);
+                if !r.moved_to_new_page.is_empty() {
+                    actions::toast("No room for that thang, so it got its own page. Bang!");
+                }
+                changed = true;
+                self.layout_dirty = true;
+            }
+        }
+        if settled && !changed && !hidden.is_empty() && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
             match lay::fit_into(&blocked, cols, rows).map(|mut v| {
                 lay::strip_widget_blocks(&mut v);
                 v
@@ -3014,7 +3059,7 @@ impl LauncherView {
                     *self.layout.cells_mut(ws) = fitted;
                     self.layout_dirty = true;
                 }
-                Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow }),
+                Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow, regrid: false }),
             }
         }
         let k = self.motion_k(cx);
@@ -3315,9 +3360,31 @@ impl LauncherView {
         let Some(page) = self.layout.workspaces.get(ws).and_then(|w| w.pages.iter().find(|p| p.id == page_id)) else {
             return div().into_any_element();
         };
-        let blocked = lay::with_widget_blocks(&page.cells, &[], cols, None);
+        // Its placed widgets count for the fill shift and show as slots, so
+        // icons sharing their rows sit where they will once the page lands.
+        let widgets: Vec<&lay::HostedWidget> = self.layout.widgets.iter().filter(|w| w.at.is_some() && self.layout.widget_on(w, ws, page_id)).collect();
+        let owned: Vec<lay::HostedWidget> = widgets.iter().map(|w| (*w).clone()).collect();
+        let blocked = lay::with_widget_blocks(&page.cells, &owned, cols, None);
         let used = rows - lay::fill_shift(&blocked, rows);
-        let mut grid = div().flex().flex_col().px_3();
+        let mut grid = div().relative().flex().flex_col().px_3();
+        for w in &widgets {
+            let at = w.at.unwrap();
+            let (sw, sh) = w.span(cols);
+            if at.row + sh > used || at.col >= cols {
+                continue;
+            }
+            let inset = 4.0;
+            grid = grid.child(
+                div()
+                    .absolute()
+                    .left(px(GRID_GUTTER + at.col as f32 * cell_w + inset))
+                    .top(px(at.row as f32 * cell_h + inset))
+                    .w(px(sw as f32 * cell_w - 2.0 * inset))
+                    .h(px(sh as f32 * cell_h - 2.0 * inset))
+                    .rounded(px(20.0))
+                    .bg(ca(t.surface(), 0x80)),
+            );
+        }
         for r in 0..used {
             let mut row = div().h(px(cell_h)).flex().items_start();
             for col in 0..cols {
@@ -4154,18 +4221,7 @@ impl LauncherView {
                 last_pkg = p.package.clone();
                 body = body.child(div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child(self.package_label(&p.package).to_uppercase()));
             }
-            let size = lay::ProviderSize {
-                min_w: p.min_w_dp,
-                min_h: p.min_h_dp,
-                min_resize_w: p.min_resize_w_dp,
-                min_resize_h: p.min_resize_h_dp,
-                max_resize_w: p.max_resize_w_dp,
-                max_resize_h: p.max_resize_h_dp,
-                target_cols: p.target_cols,
-                target_rows: p.target_rows,
-                resize_mode: p.resize_mode,
-            };
-            let sp = lay::spans(&size, self.geo.cols.max(1), self.geo.rows.max(1), self.geo.cell_w, cell_h);
+            let sp = self.provider_spans(p, cell_h);
             let (provider, serial) = (p.provider.clone(), p.serial);
             body = body.child(
                 div().id(("widget-provider", n)).relative().min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
@@ -4533,13 +4589,31 @@ impl LauncherView {
         ]
     }
 
+    /// Launcher3 `initSpans` for an Android provider on the current grid:
+    /// its default and minimum spans from the provider's dp sizes.
+    fn provider_spans(&self, p: &launcher_android_bridge::widgets::Provider, cell_h: f32) -> lay::Spans {
+        let size = lay::ProviderSize {
+            min_w: p.min_w_dp,
+            min_h: p.min_h_dp,
+            min_resize_w: p.min_resize_w_dp,
+            min_resize_h: p.min_resize_h_dp,
+            max_resize_w: p.max_resize_w_dp,
+            max_resize_h: p.max_resize_h_dp,
+            target_cols: p.target_cols,
+            target_rows: p.target_rows,
+            resize_mode: p.resize_mode,
+        };
+        lay::spans(&size, self.geo.cols.max(1), self.geo.rows.max(1), self.geo.cell_w, cell_h)
+    }
+
     /// Put a newly added widget at its default size in the first free
     /// area (Launcher3 `findSpaceOnWorkspace`): the page shown, else any
     /// grid page from the first, else a new page after the last. Never the
     /// legacy stack: with no room at all it is refused with a toast (false).
     pub(super) fn place_new_widget(&mut self, id: i32, provider: String, sp: lay::Spans) -> bool {
         let (cols, grid_rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
-        let span = if sp.def.0 == 0 { cols.min(4) as u8 } else { sp.def.0.min(cols) as u8 };
+        // Unknown width: 2 cells (Launcher3's 2x2 fallback), never the whole row.
+        let span = if sp.def.0 == 0 { cols.min(2) as u8 } else { sp.def.0.min(cols) as u8 };
         let rows = sp.def.1.clamp(1, grid_rows) as u8;
         let (min_cols, min_rows, max_cols, max_rows) = if provider.starts_with("tang:") { (0, 1, 0, 0) } else { widget_drag::limit_fields(&sp) };
         // New widgets land in the workspace shown, from the page shown.
@@ -4614,7 +4688,15 @@ impl LauncherView {
         } else {
             let Some(id) = launcher_android_bridge::widgets::allocate() else { return };
             if actions::pin_accept_widget(id) {
-                if self.place_new_widget(id, r.key.clone(), lay::Spans { min: (1, 1), def: (0, 2), max: (0, 0), handles: (true, true) }) {
+                // The provider's own cell spans (as the picker uses), so a
+                // pinned 2x1 lands 2x1 and icons can share its rows.
+                let cell_h = self.geo.cell_h.max(48.0);
+                let sp = launcher_android_bridge::widgets::providers()
+                    .iter()
+                    .find(|p| p.provider == r.key)
+                    .map(|p| self.provider_spans(p, cell_h))
+                    .unwrap_or(lay::Spans { min: (1, 1), def: (2, 2), max: (0, 0), handles: (true, true) });
+                if self.place_new_widget(id, r.key.clone(), sp) {
                     self.buzz(actions::Haptic::Confirm);
                     self.save_layout(cx);
                 } else {
@@ -5439,26 +5521,52 @@ impl LauncherView {
 
     /// Apply a Grid columns change; asks first when pins would be dropped.
     fn set_columns(&mut self, cols: u32, cx: &mut Context<Self>) {
-        let ws = self.layout.default_workspace();
-        let rows = self.geo.rows.max(1);
-        let placed = self.layout.page_widgets(ws).iter().any(|w| w.at.is_some());
-        // With placed widgets, pins that still fit stay put and the rest take
-        // free cells around the widgets; otherwise reflow in reading order.
-        let res = if placed {
-            lay::fit_into(&lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), cols, None), cols, rows).map(|mut v| {
-                lay::strip_widget_blocks(&mut v);
-                v
-            })
-        } else {
-            lay::reflow(self.layout.cells(ws), cols, rows)
+        if self.layout.read_only {
+            return;
+        }
+        // Portrait grid rows for the NEW column count, from the portrait
+        // grid's stable inputs (landscape shows fewer rows of the same
+        // layout and must never shrink or move anything). Unknown (launched
+        // sideways): the setting changes and is saved now; the regrid waits
+        // for the first settled portrait frame (`regrid_from`, kept across
+        // an app kill).
+        let Some(pg) = self.portrait else {
+            log::info!("columns {} → {cols}: regrid deferred to the first portrait frame", self.layout.columns);
+            self.layout.defer_columns(cols);
+            self.save_layout(cx);
+            return;
         };
-        match res {
-            Ok(cells) => {
-                *self.layout.cells_mut(ws) = cells;
-                self.layout.columns = cols;
+        // Launcher3 grid migration over every grid page of every workspace:
+        // widgets keep their spot (pulled in from the edges, else the
+        // nearest free span, else a new page), icons stay put unless a
+        // widget now covers them or they fell off the grid.
+        self.regrid(cols, pg.rows(cols), false, cx);
+    }
+
+    /// Close the "doesn't fit" sheet without yanking: a deferred column
+    /// change it was asking about is backed out (saved on the next frame).
+    fn dismiss_cols(&mut self) {
+        if self.pending_cols.take().is_some_and(|p| p.regrid) && self.layout.cancel_deferred_columns() {
+            log::info!("columns: deferred change declined, back to {}", self.layout.columns);
+            self.layout_dirty = true;
+        }
+    }
+
+    /// Run `Layout::regrid`; pins that fit nowhere go through the confirm
+    /// sheet (which runs it again on confirm, on the layout as it is then).
+    fn regrid(&mut self, cols: u32, rows: u32, allow_drop: bool, cx: &mut Context<Self>) {
+        match self.layout.regrid(cols, rows, allow_drop) {
+            Ok(r) => {
+                if !r.adopted.is_empty() || !r.orphaned.is_empty() {
+                    log::warn!("columns {cols}: orphan widgets adopted {:?}, left without a grid page {:?}", r.adopted, r.orphaned);
+                }
+                if !r.moved_to_new_page.is_empty() {
+                    log::info!("columns {cols}: widgets {:?} moved to new pages {:?}", r.moved_to_new_page, r.new_pages);
+                    actions::toast("No room for that thang, so it got its own page. Bang!");
+                }
                 self.save_layout(cx);
             }
-            Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow }),
+            Err(r) => self.pending_cols = Some(PendingColumns { cols, overflow: lay::Overflow { kept: vec![], dropped: r.dropped }, regrid: true }),
         }
     }
 
@@ -6068,19 +6176,26 @@ impl LauncherView {
                         .child(
                             div().flex().justify_end().gap_2()
                                 .child(div().id("cols-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
-                                    if let Some(p) = v.pending_cols.take() {
+                                    if let Some(p) = v.pending_cols.as_ref() {
                                         v.fit_dismissed = Some((p.cols, v.geo.rows));
                                     }
+                                    v.dismiss_cols();
                                     cx.notify();
                                 })))
                                 .child(
                                     div().id("cols-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Yank 'em")
                                         .on_click(cx.listener(|v, _, _w, cx| {
                                             if let Some(p) = v.pending_cols.take() {
-                                                let ws = v.layout.default_workspace();
-                                                *v.layout.cells_mut(ws) = p.overflow.kept;
-                                                v.layout.columns = p.cols;
-                                                v.save_layout(cx);
+                                                if p.regrid {
+                                                    if let Some(pg) = v.portrait.filter(|_| !v.layout.read_only) {
+                                                        v.regrid(p.cols, pg.rows(p.cols), true, cx);
+                                                    }
+                                                } else {
+                                                    let ws = v.layout.default_workspace();
+                                                    *v.layout.cells_mut(ws) = p.overflow.kept;
+                                                    v.layout.columns = p.cols;
+                                                    v.save_layout(cx);
+                                                }
                                             }
                                             cx.notify();
                                         })),
