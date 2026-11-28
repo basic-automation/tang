@@ -558,8 +558,6 @@ pub struct HomePrefs {
     pub wordmark_rows: u8,
     /// Pixel "Allow Home screen rotation" (off = portrait only).
     pub allow_rotation: bool,
-    /// Pixel "Suggestions on Home screen": empty dock slots show predicted apps.
-    pub suggestions: bool,
     /// At a Glance under the wordmark (Phase 6); `glance = false` hides it.
     pub glance: bool,
     /// −1 feed pages (Phase 7); `feed = false` skips every Feed slot, schedules
@@ -576,7 +574,7 @@ pub const WORDMARK_ROWS: std::ops::RangeInclusive<u8> = 1..=3;
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true, glance: true, feed: true, labels: false, drawer_labels: true }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, glance: true, feed: true, labels: false, drawer_labels: true }
     }
 }
 
@@ -988,7 +986,7 @@ impl Layout {
     /// Pinned on any grid page of the default workspace?
     pub fn on_home(&self, id: &AppId) -> bool {
         let ws = self.default_workspace();
-        // No AppId clone per cell: this runs per app per frame (dock suggestions).
+        // No AppId clone per cell: this runs per app per frame.
         self.all_cells(ws).any(|c| matches!(&c.item, Item::App(a) if a == id)) || self.folder_of(id).is_some()
     }
 
@@ -1704,6 +1702,25 @@ mod tests {
         let mut dock = Dock { icons_per_row: 1, rows: 1, slots: vec![app("a")] };
         assert_eq!(drop_item(&mut home, &mut dock, 1, 1, app("n"), Source::External, Target::Dock(0)), Feedback::Reject);
         assert_eq!(dock.slots, vec![app("a")]);
+    }
+
+    #[test]
+    fn old_layout_with_dock_suggestions_still_loads() {
+        // Dock suggestions were removed; layouts saved before that carry
+        // `suggestions = true` under [home] and must still load.
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("layout.toml");
+        let mut l = Layout::load(&p, &Config::default()).unwrap();
+        l.dock.slots = vec![app("d/a")];
+        l.save(&p).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("[home]"), "{text}");
+        let text = text.replacen("[home]\n", "[home]\nsuggestions = true\n", 1);
+        std::fs::write(&p, &text).unwrap();
+        let back = Layout::load(&p, &Config::default()).unwrap();
+        assert_eq!(back.dock.slots, vec![app("d/a")]);
+        back.save(&p).unwrap();
+        assert!(!std::fs::read_to_string(&p).unwrap().contains("suggestions"));
     }
 
     #[test]

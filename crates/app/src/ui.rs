@@ -853,8 +853,6 @@ struct LauncherView {
     ws_slide: Option<(i32, Instant)>,
     /// Toggles (spec P): last seen state per key and when it flipped.
     toggle_anim: std::cell::RefCell<HashMap<String, (bool, Instant, f32)>>,
-    /// Dock suggestions, reused for a second (see suggested_apps).
-    suggest_cache: std::cell::RefCell<Option<(u64, Instant, Vec<AppId>)>>,
     /// Last system-bar appearance sent (light theme → dark icons).
     light_bars: Option<bool>,
     /// Picker Undo (6 s): (look key, look before, when, colours only).
@@ -1106,7 +1104,6 @@ impl LauncherView {
             edit: Default::default(),
             sf_dismissed: false,
             ws_slide: None,
-            suggest_cache: Default::default(),
             toggle_anim: Default::default(),
             light_bars: None,
             look_undo: None,
@@ -3107,27 +3104,13 @@ impl LauncherView {
                 }
             }
         }
-        // Suggestions: most-used apps not already on home or in the dock,
-        // shown in empty dock slots (not while dragging).
-        let mut suggest = if self.layout.home.suggestions && self.drag.is_none() { self.suggested_apps(dock.capacity()) } else { vec![] }.into_iter();
         for r in 0..dock.rows {
             let mut row = div().flex();
             for k in 0..dock.icons_per_row {
                 let pos = (r * dock.icons_per_row + k) as usize;
                 row = row.child(match shown.get(pos).copied().flatten() {
                     Some(idx) => self.tile(("dock", idx), &dock.slots[idx], lay::Source::Dock(idx), dock_icon, slot_w, false, cx),
-                    None => match suggest.next() {
-                        Some(id) => div()
-                            .w(px(slot_w))
-                            .flex()
-                            .justify_center()
-                            .child(
-                                div().rounded(px(dock_icon)).border_2().border_color(ca(t.accent(), 0xb0)).p(px(2.0)).opacity(0.85)
-                                    .child(self.tile(("suggest-dock", pos), &Item::App(id), lay::Source::External, dock_icon - 8.0, dock_icon, false, cx)),
-                            )
-                            .into_any_element(),
-                        None => div().w(px(slot_w)).into_any_element(),
-                    },
+                    None => div().w(px(slot_w)).into_any_element(),
                 });
             }
             dock_el = dock_el.child(self.welcome_wrap(self.welcome_dock_row, row));
@@ -4243,42 +4226,6 @@ impl LauncherView {
                 .child(body)
                 .into_any_element(),
         )
-    }
-
-    /// Apps to suggest: by current usage score, not hidden, not pinned anywhere.
-    fn suggested_apps(&self, n: usize) -> Vec<AppId> {
-        // Ranking every app costs ~13 % of a frame: reuse it for a second
-        // unless what it depends on (n, pins, dock, app count) changed.
-        let key = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            (n, self.apps.len(), &self.layout.dock.slots).hash(&mut h);
-            for w in 0..self.layout.workspaces.len() {
-                self.layout.all_cells(w).count().hash(&mut h);
-            }
-            h.finish()
-        };
-        if let Some((k, at, v)) = self.suggest_cache.borrow().as_ref() {
-            if *k == key && at.elapsed() < Duration::from_secs(1) {
-                return v.clone();
-            }
-        }
-        let v = self.suggested_apps_uncached(n);
-        *self.suggest_cache.borrow_mut() = Some((key, Instant::now(), v.clone()));
-        v
-    }
-
-    fn suggested_apps_uncached(&self, n: usize) -> Vec<AppId> {
-        let now = now();
-        let mut v: Vec<(f64, AppId)> = self
-            .apps
-            .iter()
-            .filter(|a| !self.config.search.is_hidden(&a.id) && !self.layout.on_home(&a.id) && !self.layout.in_dock(&a.id))
-            .map(|a| (self.state.usage.score(&a.id, now), a.id.clone()))
-            .filter(|(s, _)| *s > 0.0)
-            .collect();
-        v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        v.into_iter().take(n).map(|(_, id)| id).collect()
     }
 
     /// One pan step in widget edit mode.
@@ -5787,11 +5734,6 @@ impl LauncherView {
                     log::error!("config.toml: {e}");
                 }
                 v.config_mtime = persist::mtime(&v.paths.config);
-                cx.notify();
-            })))
-            .child(row("set-suggest", "Dock suggests a thang".into(), toggle(prefs.suggestions)).on_click(cx.listener(|v, _, _w, cx| {
-                v.layout.home.suggestions = !v.layout.home.suggestions;
-                v.save_layout(cx);
                 cx.notify();
             })))
             .child(row("set-feed", "Feed page".into(), toggle(prefs.feed)).on_click(cx.listener(|v, _, _w, cx| {

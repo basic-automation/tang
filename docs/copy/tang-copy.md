@@ -160,7 +160,6 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Swipe down for notifications | Swipe down for notifications | settings-row | crates/app/src/ui.rs:3990 |
 | Notification dots | Notification dots | settings-row | crates/app/src/ui.rs:3995 |
 | Allow… | Allow… | button | crates/app/src/ui.rs:3995 |
-| Dock suggests a thang | Suggestions in the dock | settings-row | crates/app/src/ui.rs:3999 |
 | The Lowdown | At a Glance | settings-row | crates/app/src/ui.rs:4004 |
 | Icon pack | Icon pack | label | crates/app/src/ui.rs:4022 |
 | Let Home spin sideways | Allow Home screen rotation | settings-row | crates/app/src/ui.rs:4028 |

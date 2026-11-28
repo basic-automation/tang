@@ -882,13 +882,6 @@
   "where": "crates/app/src/ui.rs:3995"
  },
  {
-  "new": "Dock suggests a thang",
-  "current": "Suggestions in the dock",
-  "kind": "settings-row",
-  "screen": "Home long-press and Home settings",
-  "where": "crates/app/src/ui.rs:3999"
- },
- {
   "new": "The Lowdown",
   "current": "At a Glance",
   "kind": "settings-row",
