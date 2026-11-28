@@ -161,8 +161,10 @@ impl Layout {
     /// the drawer; orphaned folders go; returns the AppWidgetHost ids of its
     /// widgets so the app can delete them.
     pub fn remove_page(&mut self, ws: usize, page: &str) -> Result<Vec<i32>, WsError> {
-        // Widgets live only in the default workspace (HostedWidget.page).
-        let widgets_here = ws == self.default_workspace();
+        // Widgets live in any workspace (`HostedWidget.ws`, `None` = the
+        // default one): match both workspace and page id.
+        let ws_id = self.workspaces.get(ws).ok_or(WsError::NotFound)?.id.clone();
+        let is_default = ws == self.default_workspace();
         let w = self.workspaces.get_mut(ws).ok_or(WsError::NotFound)?;
         let i = w.pages.iter().position(|p| p.id == page).ok_or(WsError::NotFound)?;
         if i == w.home_page as usize {
@@ -174,7 +176,11 @@ impl Layout {
         }
         let mut gone = vec![];
         self.widgets.retain(|x| {
-            let hit = widgets_here && x.page == page;
+            let in_ws = match &x.ws {
+                Some(id) => *id == ws_id,
+                None => is_default,
+            };
+            let hit = in_ws && x.page == page;
             if hit {
                 gone.push(x.id);
             }
@@ -189,7 +195,7 @@ impl Layout {
     /// pins for the body copy, `None` = remove at once.
     pub fn remove_page_needs_confirm(&self, ws: usize, page: &str) -> Option<usize> {
         let p = self.workspaces.get(ws)?.pages.iter().find(|p| p.id == page)?;
-        let widgets = ws == self.default_workspace() && self.widgets.iter().any(|w| w.page == page);
+        let widgets = self.widgets.iter().any(|w| self.widget_on(w, ws, page));
         (!p.cells.is_empty() || widgets).then_some(p.cells.len())
     }
 
@@ -315,6 +321,20 @@ mod tests {
         l.workspaces[w].pages[i].cells.push(Cell { row: 0, col: 0, item: Item::Folder("f".into()) });
         l.remove_page(w, &g).unwrap();
         assert!(l.folders.is_empty());
+    }
+
+    #[test]
+    fn removing_page_drops_its_widgets_in_any_workspace_only() {
+        use crate::layout::{HostedWidget, Pos};
+        let mk = |id, page: &str, ws: Option<&str>| HostedWidget { id, provider: "a/.W".into(), rows: 1, min_rows: 1, at: Some(Pos { row: 0, col: 0 }), cols: 1, page: page.into(), ws: ws.map(Into::into), min_cols: 0, max_cols: 0, max_rows: 0 };
+        let mut l = three();
+        let w = l.workspace_index("work").unwrap();
+        let g = l.add_page(w, &PageKind::Grid).unwrap();
+        // Same page id in the default workspace and in Play: must survive.
+        l.widgets = vec![mk(1, &g, Some("work")), mk(2, &g, None), mk(3, &g, Some("play"))];
+        assert!(l.remove_page_needs_confirm(w, &g).is_some());
+        assert_eq!(l.remove_page(w, &g).unwrap(), vec![1]);
+        assert_eq!(l.widgets.iter().map(|x| x.id).collect::<Vec<_>>(), vec![2, 3]);
     }
 
     #[test]

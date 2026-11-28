@@ -501,14 +501,52 @@ pub fn nearest_span(occupied: &[Cell], cols: u32, rows: u32, w: u32, h: u32, to:
         })
 }
 
+/// Cost of one icon pushed aside, in squared cells of distance.
+const PUSH_COST: i64 = 2;
+
+/// Top-left of the `w`×`h` span free of `widgets` nearest `to`, where each
+/// icon under it adds [`PUSH_COST`] (Launcher3 prefers staying near the old
+/// spot and reordering a few icons over jumping far to an empty area). A
+/// span is only taken when the page keeps a free cell for every icon it
+/// pushes. Reading order breaks ties.
+pub fn reorder_span(widgets: &[Cell], icons: &[Cell], cols: u32, rows: u32, w: u32, h: u32, to: Pos) -> Option<Pos> {
+    if w == 0 || h == 0 || w > cols || h > rows {
+        return None;
+    }
+    let used: BTreeSet<Pos> = widgets.iter().map(Cell::pos).collect();
+    let icon_at: BTreeSet<Pos> = icons.iter().map(Cell::pos).filter(|p| !used.contains(p)).collect();
+    let free_total = (cols * rows) as i64 - used.len() as i64 - icon_at.len() as i64;
+    (0..=rows - h)
+        .flat_map(|r| (0..=cols - w).map(move |c| Pos { row: r, col: c }))
+        .filter_map(|p| {
+            let span = (p.row..p.row + h).flat_map(|r| (p.col..p.col + w).map(move |c| Pos { row: r, col: c }));
+            let mut pushed = 0i64;
+            for q in span {
+                if used.contains(&q) {
+                    return None;
+                }
+                pushed += icon_at.contains(&q) as i64;
+            }
+            // Free cells left after the span: the empty cells it doesn't take.
+            let empty_taken = (w * h) as i64 - pushed;
+            (free_total - empty_taken >= pushed).then(|| {
+                let dr = p.row as i64 - to.row as i64;
+                let dc = p.col as i64 - to.col as i64;
+                ((dr * dr + dc * dc + PUSH_COST * pushed, p.row, p.col), p)
+            })
+        })
+        .min_by_key(|(k, _)| *k)
+        .map(|(_, p)| p)
+}
+
 /// Re-seat the placed widgets of ONE grid page for a `cols × rows` grid
 /// (column count or rows changed), like Launcher3's grid migration: each
 /// widget, in reading order, keeps as much width as fits (never under its
 /// minimum) and is pulled in from the right and bottom edges so it stays
 /// fully on the grid. If that spot overlaps a widget already seated, it
-/// takes the span nearest its old spot that is free of widgets AND icons;
-/// failing that, the nearest span free of widgets (icons there are then
-/// pushed aside by [`fit_around`]). Widgets never overlap each other and
+/// takes the widget-free span nearest its old spot, each icon it would push
+/// costing a little distance ([`reorder_span`]; pushed icons then move via
+/// [`fit_around`]). Widgets never overlap each other and
 /// never run past the bottom row. `icons` are the page's pins.
 /// Returns the ids that found no room on this page (left untouched: the
 /// caller moves them to a new page).
@@ -530,14 +568,13 @@ pub fn reseat_page(widgets: &mut [HostedWidget], icons: &[Cell], cols: u32, rows
         let h = (w.rows as u32).clamp(1, rows);
         let at = w.at.unwrap();
         let clamped = Pos { row: at.row.min(rows - h), col: at.col.min(cols - want) };
-        let mut both = occ.clone();
-        both.extend(icon_cells.iter().cloned());
         let spot = if span_free(&occ, cols, rows, clamped, want, h) {
             Some((clamped, want))
         } else {
-            [&both, &occ]
-                .into_iter()
-                .find_map(|o| [want, min_w].into_iter().find_map(|cw| nearest_span(o, cols, rows, cw, h, clamped).map(|p| (p, cw))))
+            // Launcher3 reorder: the spot nearest the old one wins, a pushed
+            // icon costing a little distance, as long as the page still has
+            // free cells for every icon pushed aside.
+            [want, min_w].into_iter().find_map(|cw| reorder_span(&occ, &icon_cells, cols, rows, cw, h, clamped).map(|p| (p, cw)))
         };
         let Some((p, cw)) = spot else {
             unfit.push(w.id);
@@ -564,6 +601,8 @@ pub struct Regrid {
     pub moved_to_new_page: Vec<i32>,
     /// (workspace index, page id) of the pages added for them.
     pub new_pages: Vec<(usize, String)>,
+    /// Widgets whose page or workspace was gone, moved to a grid page.
+    pub adopted: Vec<i32>,
 }
 
 /// Seat icons around a page's (re-seated) widgets on a `cols × rows` grid,
@@ -742,6 +781,9 @@ pub struct Layout {
     /// The one-time move of stacked (`at: None`) widgets onto the grid ran.
     #[serde(default)]
     pub stack_placed: bool,
+    /// The one-time fit of widgets past the portrait grid's bottom row ran.
+    #[serde(default)]
+    pub bottom_fitted: bool,
 }
 
 fn default_columns() -> u32 {
@@ -791,6 +833,7 @@ impl Layout {
             icon_style: String::new(),
             weather: Default::default(),
             stack_placed: false,
+            bottom_fitted: false,
         }
     }
 
@@ -995,6 +1038,7 @@ impl Layout {
         let (cols, rows) = (cols.max(1), rows.max(1));
         let mut next = self.clone();
         let mut out = Regrid::default();
+        next.adopt_orphan_widgets(&mut out);
         for ws in 0..next.workspaces.len() {
             let mut homeless: Vec<usize> = Vec::new();
             for pi in 0..next.workspaces[ws].pages.len() {
@@ -1068,6 +1112,52 @@ impl Layout {
         next.columns = cols;
         *self = next;
         Ok(out)
+    }
+
+    /// Placed widgets on no grid page (their page or workspace is gone, e.g.
+    /// an older `remove_page`) are adopted, never left behind: they move to
+    /// the shown grid page of their workspace (the default one if theirs is
+    /// gone), keeping their cell so [`reseat_page`] pulls them in or sends
+    /// them to a new page. Listed in `out.adopted`.
+    fn adopt_orphan_widgets(&mut self, out: &mut Regrid) {
+        for i in 0..self.widgets.len() {
+            let w = &self.widgets[i];
+            if w.at.is_none() {
+                continue;
+            }
+            let on_grid = (0..self.workspaces.len()).any(|ws| self.workspaces[ws].pages.iter().any(|p| p.is_grid() && self.widget_on(w, ws, &p.id)));
+            if on_grid {
+                continue;
+            }
+            let ws = match &w.ws {
+                Some(id) => self.workspaces.iter().position(|x| &x.id == id).unwrap_or_else(|| self.default_workspace()),
+                None => self.default_workspace(),
+            };
+            let Some(pi) = self.grid_index(ws) else { continue };
+            let Some(page) = self.workspaces.get(ws).and_then(|x| x.pages.get(pi)).filter(|p| p.is_grid()).map(|p| p.id.clone()) else { continue };
+            let tag = self.widget_ws_tag(ws);
+            let w = &mut self.widgets[i];
+            w.page = page;
+            w.ws = tag;
+            out.adopted.push(w.id);
+        }
+    }
+
+    /// One-time load fix (`bottom_fitted`): a layout from an earlier version
+    /// can hold widgets running past the bottom row of the portrait grid.
+    /// Regrids once for `rows` (portrait grid rows) without unpinning
+    /// anything; if pins would drop it leaves the layout alone. Returns
+    /// true when the layout changed (the flag included), so the caller saves.
+    pub fn fit_widgets_past_bottom(&mut self, rows: u32) -> bool {
+        if self.bottom_fitted || rows == 0 {
+            return false;
+        }
+        self.bottom_fitted = true;
+        let past = self.widgets.iter().any(|w| w.at.is_some_and(|a| a.row + (w.rows as u32).max(1) > rows));
+        if past {
+            let _ = self.regrid(self.columns, rows, false);
+        }
+        true
     }
 
     /// Workspace id to record on a widget placed in `ws` (`None` for the default).
@@ -2445,6 +2535,55 @@ mod spans_lock_tests {
         // Widget pulled in to col 2 covers x/y's cells: they moved.
         assert_eq!(l.widgets[0].at, Some(Pos { row: 0, col: 2 }));
         no_overlap(&l.widgets, &l.workspaces[1].pages[1].cells, 4, 4);
+    }
+
+    #[test]
+    fn regrid_adopts_orphan_widgets_and_second_regrid_is_a_no_op() {
+        let mut l = two_pages();
+        l.current_page = Some(0);
+        // Page gone, and a workspace gone: both orphans, rows 2..4 of a 3-row grid.
+        let a = on(wid(1, Pos { row: 2, col: 0 }, 2, 2), "gone");
+        let mut b = on(wid(2, Pos { row: 0, col: 0 }, 2, 1), "grid-1");
+        b.ws = Some("deleted-ws".into());
+        l.widgets = vec![a, b];
+        let r = l.regrid(5, 3, false).unwrap();
+        assert_eq!(r.adopted, vec![1, 2]);
+        for w in &l.widgets {
+            assert!(l.widget_on(w, 0, &l.grid_page_id(0)) || l.workspaces[0].pages.iter().any(|p| l.widget_on(w, 0, &p.id)));
+            let at = w.at.unwrap();
+            assert!(at.row + w.rows as u32 <= 3);
+        }
+        let before = l.clone();
+        let r2 = l.regrid(5, 3, false).unwrap();
+        assert!(r2.adopted.is_empty() && r2.moved_to_new_page.is_empty() && r2.dropped.is_empty());
+        assert_eq!(l, before);
+    }
+
+    #[test]
+    fn fit_widgets_past_bottom_runs_once() {
+        let mut l = two_pages();
+        l.current_page = Some(0);
+        l.widgets = vec![wid(1, Pos { row: 3, col: 0 }, 2, 2)];
+        assert!(l.fit_widgets_past_bottom(4));
+        assert_eq!(l.widgets[0].at, Some(Pos { row: 2, col: 0 }));
+        assert!(l.bottom_fitted);
+        l.widgets[0].at = Some(Pos { row: 3, col: 0 });
+        assert!(!l.fit_widgets_past_bottom(2));
+        assert_eq!(l.widgets[0].at, Some(Pos { row: 3, col: 0 }));
+    }
+
+    #[test]
+    fn reorder_span_prefers_near_spot_pushing_few_icons() {
+        // 4x4: widget block at (0,0) 2x1; rows 0-2 otherwise full of icons,
+        // row 3 empty. A 2x1 wanting (0,0): one row down pushing two icons
+        // beats the empty area three rows down.
+        let blocks = vec![cell(0, 0, "W"), cell(0, 1, "W")];
+        let grid = |skip: &dyn Fn(u32, u32) -> bool| -> Vec<Cell> { (0..4).flat_map(|r| (0..4).map(move |c| (r, c))).filter(|&(r, c)| r > 0 || c >= 2).filter(|&(r, c)| !skip(r, c)).map(|(r, c)| cell(r, c, "i")).collect() };
+        let icons = grid(&|r, _| r == 3);
+        assert_eq!(reorder_span(&blocks, &icons, 4, 4, 2, 1, Pos { row: 0, col: 0 }), Some(Pos { row: 1, col: 0 }));
+        // One free cell only: no span leaves room for the icons it pushes.
+        let full = grid(&|r, c| r == 2 && c == 3);
+        assert_eq!(reorder_span(&blocks, &full, 4, 4, 2, 1, Pos { row: 0, col: 0 }), None);
     }
 
     #[test]

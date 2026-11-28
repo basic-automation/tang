@@ -339,6 +339,10 @@ impl Menu {
 
 /// Where home and dock were laid out in the last frame (logical px), for
 /// hit-testing a drag.
+/// Side gutter of the home grid (`px_3`): the live grid and the neighbour
+/// page's widget slots both offset cells by it.
+const GRID_GUTTER: f32 = 12.0;
+
 #[derive(Debug, Clone, Copy, Default)]
 struct Geo {
     x0: f32,
@@ -700,6 +704,11 @@ struct LauncherView {
     pending_cols: Option<PendingColumns>,
     /// Grid size whose "doesn't fit" sheet was cancelled: don't ask again.
     fit_dismissed: Option<(u32, u32)>,
+    /// Grid rows of the last portrait frame (landscape shows fewer rows of
+    /// the same layout); `None` until a portrait frame was laid out.
+    portrait_rows: Option<u32>,
+    /// A column change made before any portrait frame: regrid on the first.
+    cols_deferred: Option<u32>,
     settings_scroll: ScrollHandle,
     sheet: Option<SheetTrack>,
     /// Momentum of a released sheet pan still arrives with this start position; ignore it.
@@ -1015,6 +1024,8 @@ impl LauncherView {
             slider_track: Default::default(),
             pending_cols: None,
             fit_dismissed: None,
+            portrait_rows: None,
+            cols_deferred: None,
             settings_scroll: ScrollHandle::new(),
             sheet: None,
             sheet_ignore: None,
@@ -2978,7 +2989,7 @@ impl LauncherView {
         // Offsets from the home area's top-left; render adds the insets.
         // Window coordinates (insets included) so target_at works mid-build.
         self.geo = Geo {
-            x0: 12.0 + left,
+            x0: GRID_GUTTER + left,
             grid_y0: stack_h + top,
             top,
             left,
@@ -3010,14 +3021,25 @@ impl LauncherView {
         // any that can't go through the confirm sheet.
         let hidden = lay::out_of_bounds(&cells, cols, rows);
         // Landscape is a temporary view of the same layout: never move or
-        // unpin anything because fewer rows fit sideways.
-        // A widget on ANY page now running past the bottom row (rows
-        // shrank): regrid every page so no widget stays off the grid.
-        let past_bottom = self.layout.widgets.iter().any(|w| w.at.is_some_and(|a| a.row + (w.rows as u32).max(1) > rows));
-        if past_bottom && !landscape && rows > 0 && cols == self.layout.columns && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
-            log::info!("home: widgets past row {rows}, regridding");
-            self.regrid(cols, rows, false, cx);
-        } else if !landscape && !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
+        // unpin anything because fewer rows fit sideways. Widgets running
+        // past the bottom are clipped above (never regridded here: Launcher3
+        // migrates the grid only when the grid setting changes; an older
+        // layout's are fixed once, at load, by `fit_widgets_past_bottom`).
+        // Both wait for the row count to hold over two portrait frames
+        // (insets settled); each runs at most once, never per frame.
+        let settled = !landscape && rows > 0 && self.portrait_rows == Some(rows);
+        if !landscape && rows > 0 {
+            self.portrait_rows = Some(rows);
+        }
+        if settled && !self.layout.read_only && self.pending_cols.is_none() {
+            if let Some(c) = self.cols_deferred.take() {
+                self.regrid(c, rows, false, cx);
+            } else if self.layout.fit_widgets_past_bottom(rows) {
+                log::info!("home: one-time fit of widgets past row {rows}");
+                self.layout_dirty = true;
+            }
+        }
+        if !landscape && !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
             match lay::fit_into(&blocked, cols, rows).map(|mut v| {
                 lay::strip_widget_blocks(&mut v);
                 v
@@ -3359,7 +3381,7 @@ impl LauncherView {
             grid = grid.child(
                 div()
                     .absolute()
-                    .left(px(12.0 + at.col as f32 * cell_w + inset))
+                    .left(px(GRID_GUTTER + at.col as f32 * cell_w + inset))
                     .top(px(at.row as f32 * cell_h + inset))
                     .w(px(sw as f32 * cell_w - 2.0 * inset))
                     .h(px(sh as f32 * cell_h - 2.0 * inset))
@@ -4607,11 +4629,8 @@ impl LauncherView {
         ]
     }
 
-    /// Put a newly added widget at its default size in the first free
-    /// area (Launcher3 `findSpaceOnWorkspace`): the page shown, else any
-    /// grid page from the first, else a new page after the last. Never the
-    /// legacy stack: with no room at all it is refused with a toast (false).
-    /// Launcher3 `initSpans` for an Android provider on the current grid.
+    /// Launcher3 `initSpans` for an Android provider on the current grid:
+    /// its default and minimum spans from the provider's dp sizes.
     fn provider_spans(&self, p: &launcher_android_bridge::widgets::Provider, cell_h: f32) -> lay::Spans {
         let size = lay::ProviderSize {
             min_w: p.min_w_dp,
@@ -4627,6 +4646,10 @@ impl LauncherView {
         lay::spans(&size, self.geo.cols.max(1), self.geo.rows.max(1), self.geo.cell_w, cell_h)
     }
 
+    /// Put a newly added widget at its default size in the first free
+    /// area (Launcher3 `findSpaceOnWorkspace`): the page shown, else any
+    /// grid page from the first, else a new page after the last. Never the
+    /// legacy stack: with no room at all it is refused with a toast (false).
     pub(super) fn place_new_widget(&mut self, id: i32, provider: String, sp: lay::Spans) -> bool {
         let (cols, grid_rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
         // Unknown width: 2 cells (Launcher3's 2x2 fallback), never the whole row.
@@ -5538,7 +5561,17 @@ impl LauncherView {
 
     /// Apply a Grid columns change; asks first when pins would be dropped.
     fn set_columns(&mut self, cols: u32, cx: &mut Context<Self>) {
-        let rows = self.geo.rows.max(1);
+        if self.layout.read_only {
+            return;
+        }
+        // Portrait grid rows: landscape shows fewer rows of the same layout
+        // and must never shrink or move anything. Unknown (launched sideways)
+        // = record the setting and regrid on the first portrait frame.
+        let Some(rows) = self.portrait_rows else {
+            self.cols_deferred = Some(cols);
+            cx.notify();
+            return;
+        };
         // Launcher3 grid migration over every grid page of every workspace:
         // widgets keep their spot (pulled in from the edges, else the
         // nearest free span, else a new page), icons stay put unless a
@@ -6182,8 +6215,9 @@ impl LauncherView {
                                         .on_click(cx.listener(|v, _, _w, cx| {
                                             if let Some(p) = v.pending_cols.take() {
                                                 if p.regrid {
-                                                    let rows = v.geo.rows.max(1);
-                                                    v.regrid(p.cols, rows, true, cx);
+                                                    if let Some(rows) = v.portrait_rows.filter(|_| !v.layout.read_only) {
+                                                        v.regrid(p.cols, rows, true, cx);
+                                                    }
                                                 } else {
                                                     let ws = v.layout.default_workspace();
                                                     *v.layout.cells_mut(ws) = p.overflow.kept;
