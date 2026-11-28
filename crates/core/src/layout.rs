@@ -679,6 +679,9 @@ impl Layout {
         }
         let mut l: Layout = config::load(path)?;
         l.read_only = l.schema > SCHEMA;
+        if !l.read_only {
+            l.wordmark_text = l.wordmark_text.trim().to_string();
+        }
         if !l.read_only && l.schema < SCHEMA {
             for w in &mut l.workspaces {
                 w.upgrade();

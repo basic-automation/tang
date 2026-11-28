@@ -182,6 +182,8 @@ fn drag_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                         v.widget_drag_end(None, cx);
                         cx.notify();
                     }
+                    // A long press nobody turned into a drag: nothing to move or end.
+                    _ if v.drag.is_none() => {}
                     TouchPhase::Moved => {
                         if v.drag_move(e.position) {
                             cx.notify();
@@ -2954,7 +2956,7 @@ impl LauncherView {
             (ws, &page_id, cols, rows).hash(&mut h);
             h.finish()
         };
-        let placed: Vec<(Item, (u32, u32))> = cells.iter().map(|c| (c.item.clone(), (c.row, c.col))).collect();
+        let placed: Vec<(Item, (u32, u32))> = cells.iter().map(|c| (c.item.clone(), (c.row + shift, c.col))).collect();
         if self.home_cells.frame(scope, &placed, (cell_w, cell_h), now_c, kc, rmc) {
             self.icons_moving.set(true);
         }
@@ -2975,7 +2977,7 @@ impl LauncherView {
                         let el = self.tile(("home", (r * cols + col) as usize), &c.item, lay::Source::Home(lay::Pos { row: r, col }), icon * fx.scale, cell_w, labels, cx);
                         if fx.is_rest() { el } else { div().relative().left(px(fx.dx)).top(px(fx.dy + icon * (1.0 - fx.scale) / 2.0)).opacity(fx.alpha).child(el).into_any_element() }
                     }
-                    None => match self.home_cells.leaving_at((r, col), now_c, kc, rmc) {
+                    None => match self.home_cells.leaving_at((r + shift, col), now_c, kc, rmc) {
                         // Removed: drawn fading and shrinking in its old cell (no input).
                         Some((item, fx)) => div().w(px(cell_w)).relative().top(px(icon * (1.0 - fx.scale) / 2.0)).opacity(fx.alpha)
                             .child(self.tile(("home-out", (r * cols + col) as usize), &item, lay::Source::Home(lay::Pos { row: r, col }), icon * fx.scale, cell_w, labels, cx))
@@ -3068,6 +3070,10 @@ impl LauncherView {
                     let opened = entity.update(cx, |v, cx| {
                         if v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.rec.open {
                             return false;
+                        }
+                        // A widget gesture / overlay owns the press: eat it, open nothing.
+                        if v.widget_edit.is_some() || v.wdrag.is_some() || v.widget_picker.is_some() || v.pending_widget.is_some() || v.widget_menu.is_some() {
+                            return true;
                         }
                         v.buzz(actions::Haptic::LongPress);
                         v.home_menu = Some(HomeMenu { at: e.position });
@@ -3270,7 +3276,7 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.widget_edit.is_some() || v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
+                        if v.widget_edit.is_some() || v.wdrag.is_some() || v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
@@ -3980,7 +3986,9 @@ impl LauncherView {
     }
 
     fn wordmark_label(&self) -> String {
-        let s = if self.layout.wordmark_text.is_empty() { "Tang" } else { self.layout.wordmark_text.as_str() };
+        // Trailing IME spaces stay visible only while typing.
+        let raw = if self.editing_wordmark { self.layout.wordmark_text.trim_start() } else { self.layout.wordmark_text.trim() };
+        let s = if raw.is_empty() { "Tang" } else { raw };
         if self.editing_wordmark { format!("{s}▏") } else { s.to_string() }
     }
 
@@ -4432,7 +4440,7 @@ impl LauncherView {
                 .text_color(c(t.text()))
                 .child(match preview {
                     Some(im) => img(im).w(px((rect[2] - 16.0).max(16.0))).h(px((rect[3] - 16.0).max(16.0))).into_any_element(),
-                    None => div().child(label).into_any_element(),
+                    None => div().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(label).into_any_element(),
                 })
                 .into_any_element(),
             // Handles per axis only where the widget can resize (Launcher3
@@ -4460,7 +4468,8 @@ impl LauncherView {
                 // Tang-only settings (wordmark text, glance) live behind ⋮.
                 // motion: static (fixed per widget while edit is open; the edit chrome animates as a whole)
                 .when(tang.is_some_and(|x| x.0 == lay::TANG_WORDMARK || x.0 == lay::TANG_GLANCE), |d| d.child(
-                    div().id("wedit-more").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("⋮")
+                    div().id("wedit-more").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).flex().flex_col().gap(px(2.0)).items_center().justify_center()
+                        .children((0..3).map(|_| div().size(px(4.0)).rounded_full().bg(c(t.bg()))))
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_edit = None;
                             v.widget_menu = Some(gpui::point(px(rect[0] + rect[2] / 2.0), px(rect[1] + rect[3] / 2.0)));
@@ -7240,9 +7249,22 @@ impl LauncherView {
 
     /// End a wordmark edit: drop the caret, keep the text (an empty one
     /// falls back to "Tang"), hide the keyboard.
+    /// A tap on the pill while a widget is in edit / drag ends edit mode
+    /// (Launcher3: tapping outside ends resize) instead of opening the keyboard.
+    fn pill_blocked_by_widget(&mut self) -> bool {
+        if self.widget_edit.is_some() || self.wdrag.is_some() || self.pending_widget.is_some() {
+            if self.wdrag.is_none() {
+                self.widget_edit = None;
+            }
+            return true;
+        }
+        false
+    }
+
     fn finish_wordmark_edit(&mut self) {
         if self.editing_wordmark {
             self.editing_wordmark = false;
+            self.layout.wordmark_text = self.layout.wordmark_text.trim().to_string();
             self.layout_dirty = true;
         }
         self.hide_keyboard();
@@ -8691,13 +8713,19 @@ pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32
     if size > fit_h(size) {
         size = lay::snap_size(fit_h(size).clamp(16.0, 128.0));
     }
+    // The longest word must fit the wrap width (layers reserve 3 steps on the right).
+    let longest = text.split_whitespace().map(|w| w.chars().count()).max().unwrap_or(1).max(1) as f32;
+    let wrap_for = |s: f32| (width - 48.0 - 3.0 * step_for(s)).max(48.0);
+    if 0.9 * size * longest > wrap_for(size) {
+        size = lay::snap_size((wrap_for(size) / (0.9 * longest)).clamp(16.0, 128.0));
+    }
     let step = step_for(size);
     let line_h = size * 1.2;
     // Whole lines that fit: k lines of ink span (k − 1)·line_h + ink.
     let room = h - 3.0 * step - 8.0 - WM_INK_EM * size;
     let max_lines = ((room / line_h).floor().max(0.0) as usize) + 1;
     // The text sits 24 dp in with up to 12 dp of layer offset.
-    let wrap_w = (width - 48.0).max(48.0);
+    let wrap_w = wrap_for(size);
     let lines = wordmark_lines(text, size, wrap_w).clamp(1, max_lines);
     // Line-box top so the shown lines' ink (plus the layer drop) sits centred.
     let ink = (lines - 1) as f32 * line_h + WM_INK_EM * size;
@@ -9663,6 +9691,10 @@ impl Render for LauncherView {
                             .children(self.a11y.mark("kb-toggle", launcher_core::a11y::Role::Button, launcher_core::a11y::kb_toggle(matches!(self.kb_mode, KeyboardMode::T9)), launcher_core::a11y::flag::CLICKABLE | if pill_state.accepts_input() { 0 } else { launcher_core::a11y::flag::DISABLED }))
                             .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                                 cx.stop_propagation();
+                                if v.pill_blocked_by_widget() {
+                                    cx.notify();
+                                    return;
+                                }
                                 if !v.pill_state().accepts_input() {
                                     if v.pill_state() == tang_ui::PillState::Error {
                                         v.relist(cx);
@@ -9689,6 +9721,11 @@ impl Render for LauncherView {
                         )
                     })
                     .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                        if v.pill_blocked_by_widget() {
+                            cx.stop_propagation();
+                            cx.notify();
+                            return;
+                        }
                         match v.pill_state() {
                             tang_ui::PillState::Error => v.relist(cx),
                             s if s.accepts_input() => v.show_keyboard(),

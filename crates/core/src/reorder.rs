@@ -159,6 +159,12 @@ pub fn drop_direction(items: &[Piece], req: &Req) -> (i32, i32) {
     let region = Span::new(tx, ty, req.w, req.h);
     // AOSP getIntersectingRectanglesInRegion: boundingRect starts as the region.
     let drop = items.iter().filter(|p| p.at.intersects(&region)).fold(region, |a, p| a.union(&p.at));
+    // Every overlapped piece lies inside the region: the centre delta is only
+    // finger jitter inside the cell, so it must not pick a push direction
+    // (default: sideways, then down).
+    if drop == region {
+        return (1, 0);
+    }
     let mut dx = ((drop.x as f32 + drop.w as f32 / 2.0) - req.cx) / req.w.max(1) as f32;
     let mut dy = ((drop.y as f32 + drop.h as f32 / 2.0) - req.cy) / req.h.max(1) as f32;
     // AOSP works in whole pixels: sub-pixel deltas are 0.
@@ -633,5 +639,40 @@ mod tests {
         let items = [icon(0, 0), icon(1, 0), icon(0, 1), icon(1, 1), icon(3, 3)];
         let r = req(1.0, 1.0, 2, 2);
         assert_eq!(calculate_reorder(&items, &r), calculate_reorder(&items, &r));
+    }
+
+    #[test]
+    fn contained_piece_pushes_down_not_up() {
+        // Glance (4x1, row 3) fully under a 4x3 wordmark drop at rows 2-4,
+        // finger a hair below centre: it goes to row 5, not up.
+        let items = [Piece { at: Span::new(0, 3, 4, 1), movable: true }];
+        for cy in [3.45, 3.5, 3.55] {
+            let r = Req { cols: 5, rows: 12, cx: 2.0, cy, w: 4, h: 3, min_w: 4, min_h: 3 };
+            assert_eq!(drop_direction(&items, &r), (1, 0));
+            let sol = calculate_reorder(&items, &r).expect("room");
+            assert_eq!(sol.at, Span::new(0, 2, 4, 3));
+            assert_eq!(sol.items[0], Span::new(0, 5, 4, 1));
+        }
+    }
+
+    #[test]
+    fn reorder_never_leaves_grid_rows() {
+        // A 5x3 drop at every row over icons filling the bottom 3 rows.
+        for rows in [12, 13, 14] {
+            let mut items = Vec::new();
+            for y in rows - 3..rows {
+                for x in 0..5 {
+                    items.push(icon(x, y));
+                }
+            }
+            for i in 0..rows * 4 {
+                let r = Req { cols: 5, rows, cx: 2.5, cy: i as f32 / 4.0, w: 5, h: 3, min_w: 5, min_h: 3 };
+                if let Some(sol) = calculate_reorder(&items, &r) {
+                    for sp in sol.items.iter().chain([&sol.at]) {
+                        assert!(sp.x >= 0 && sp.y >= 0 && sp.x + sp.w <= 5 && sp.y + sp.h <= rows, "{sp:?} out of {rows} rows");
+                    }
+                }
+            }
+        }
     }
 }

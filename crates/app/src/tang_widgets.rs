@@ -122,7 +122,7 @@ impl LauncherView {
         {
             {
                 let content: AnyElement = match provider {
-                    lay::TANG_WORDMARK => wordmark(&t, r[3], &self.wordmark_label(), r[2] + 24.0),
+                    lay::TANG_WORDMARK => wordmark(&t, r[3], &self.wordmark_label(), r[2]),
                     lay::TANG_WORKSPACES => self.workspace_chips(r[2], cx),
                     lay::TANG_GLANCE => self.glance_view(&t, r[2], r[3], cx),
                     _ => div().into_any_element(),
@@ -170,6 +170,12 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
+                        // Second long-press on the widget already in edit: lift it.
+                        if v.widget_edit.as_ref().is_some_and(|ed| ed.id == id) && v.wdrag.is_none() && v.widget_picker.is_none() {
+                            v.arm_widget_lift(id, e.position);
+                            cx.notify();
+                            return true;
+                        }
                         if v.widget_edit.is_some() || v.wdrag.is_some() || v.widget_picker.is_some() || v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
                             return false;
                         }

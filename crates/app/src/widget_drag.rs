@@ -668,6 +668,11 @@ impl LauncherView {
     pub(super) fn widget_drag_end(&mut self, p: Option<gpui::Point<gpui::Pixels>>, cx: &mut Context<Self>) {
         if let Some(p) = p {
             self.widget_drag_move(p);
+            // Released before the reorder dwell: solve now (Launcher3 drops
+            // into an occupied cell with its solution).
+            if self.wdrag.as_ref().is_some_and(|d| d.reorder_at.is_some()) {
+                self.wdrag_fire_reorder();
+            }
         }
         // Launcher3 `acceptDrop` / `onDrop`: the cached solution (even one
         // still waiting on the timer) is the drop; none = no room.
