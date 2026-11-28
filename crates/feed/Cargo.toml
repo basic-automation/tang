@@ -17,9 +17,19 @@ serde_json = "1"
 rhai = { version = "1", features = ["sync", "no_module", "no_time"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip"] }
+unicode-normalization = "0.1"
+
+[features]
+# Smart topics runtime (ONNX Runtime). Android loads the downloaded libonnxruntime.so; desktop links the prebuilt one.
+ort = ["dep:ort"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+ort = { version = "=2.0.0-rc.10", optional = true, default-features = false, features = ["load-dynamic", "std"] }
 
 [dev-dependencies]
 tempfile = "3"
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip", "platform-verifier"] }
+ort = { version = "=2.0.0-rc.10", optional = true, default-features = false, features = ["download-binaries", "std"] }

@@ -64,7 +64,8 @@ impl Store {
                PRIMARY KEY(feed_url, key));
              CREATE INDEX IF NOT EXISTS items_pub ON items(published DESC);
              CREATE TABLE IF NOT EXISTS fetch_state(feed_url TEXT PRIMARY KEY, json TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS vectors(feed_url TEXT NOT NULL, key TEXT NOT NULL, v BLOB NOT NULL, PRIMARY KEY(feed_url, key));",
         )?;
         Ok(Self { db })
     }
@@ -147,6 +148,7 @@ impl Store {
     pub fn remove_feed(&self, feed_url: &str) -> rusqlite::Result<()> {
         self.db.execute("DELETE FROM items WHERE feed_url=?", [feed_url])?;
         self.db.execute("DELETE FROM fetch_state WHERE feed_url=?", [feed_url])?;
+        self.db.execute("DELETE FROM vectors WHERE feed_url=?", [feed_url])?;
         Ok(())
     }
 
@@ -161,6 +163,7 @@ impl Store {
                WHERE rn > ?)",
             [max_per_feed as i64],
         )?;
+        self.db.execute("DELETE FROM vectors WHERE NOT EXISTS (SELECT 1 FROM items i WHERE i.feed_url=vectors.feed_url AND i.key=vectors.key)", [])?;
         Ok(())
     }
 
@@ -181,6 +184,42 @@ impl Store {
         self.db.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", [k, v])?;
         Ok(())
     }
+}
+
+/// Smart-topics vectors (f32 little-endian), one per item.
+impl Store {
+    /// Items without a vector, newest first.
+    pub fn missing_vectors(&self, limit: usize) -> rusqlite::Result<Vec<Entry>> {
+        let cols = COLS.split(',').map(|c| format!("i.{}", c.trim())).collect::<Vec<_>>().join(",");
+        let mut st = self.db.prepare(&format!("SELECT {cols} FROM items i LEFT JOIN vectors v ON v.feed_url=i.feed_url AND v.key=i.key
+            WHERE v.v IS NULL ORDER BY COALESCE(i.published, i.fetched) DESC LIMIT ?"))?;
+        let rows = st.query_map([limit as i64], entry)?;
+        rows.collect()
+    }
+    pub fn put_vectors(&mut self, v: &[(String, String, Vec<f32>)]) -> rusqlite::Result<()> {
+        let tx = self.db.transaction()?;
+        {
+            let mut st = tx.prepare("INSERT OR REPLACE INTO vectors VALUES(?,?,?)")?;
+            for (f, k, x) in v {
+                let b: Vec<u8> = x.iter().flat_map(|f| f.to_le_bytes()).collect();
+                st.execute(params![f, k, b])?;
+            }
+        }
+        tx.commit()
+    }
+    /// (feed_url, key) → vector.
+    pub fn vectors(&self) -> rusqlite::Result<std::collections::HashMap<(String, String), Vec<f32>>> {
+        let mut st = self.db.prepare("SELECT feed_url, key, v FROM vectors")?;
+        let rows = st.query_map([], |r| {
+            let b: Vec<u8> = r.get(2)?;
+            Ok(((r.get(0)?, r.get(1)?), b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()))
+        })?;
+        rows.collect()
+    }
+    pub fn vector_count(&self) -> rusqlite::Result<usize> {
+        self.db.query_row("SELECT COUNT(*) FROM vectors", [], |r| r.get::<_, i64>(0)).map(|n| n as usize)
+    }
+    pub fn clear_vectors(&self) -> rusqlite::Result<()> { self.db.execute("DELETE FROM vectors", []).map(|_| ()) }
 }
 
 #[derive(Debug, Clone, Copy)]

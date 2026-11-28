@@ -25,7 +25,7 @@ pub fn effective(e: &Entry, feed_tags: &[String]) -> Vec<String> {
 
 const STOP: &[&str] = &["the","a","an","and","or","of","to","in","on","for","with","is","are","was","were","be","been","it","its","this","that","these","those","at","by","from","as","but","not","no","you","your","we","our","they","their","he","she","his","her","i","my","me","how","what","why","when","who","which","will","can","has","have","had","do","does","did","new","more","about","into","than","then","so","if","just","all","up","out","over","after","before","now","one","two","get","here","there","also","like","may","via","vs","s","t"];
 
-fn tokens(s: &str) -> Vec<String> {
+pub(crate) fn tokens(s: &str) -> Vec<String> {
     s.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '+' && c != '#')
         .map(|w| w.trim_matches('-').to_lowercase())
         .filter(|w| w.chars().count() > 2 && !STOP.contains(&w.as_str()) && !w.chars().all(|c| c.is_ascii_digit()))

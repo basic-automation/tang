@@ -21,7 +21,24 @@ pub fn job_refresh(files: &Path, ctx: &str) -> Result<usize, String> {
     let r = e.refresh(&tang_feed::engine::Replay::new(fetched), &due, now).map_err(|e| e.to_string())?;
     log::info!("feed job: {} fetched, {} new, {} errors", r.fetched, r.new_items, r.errors.len());
     tang_feed::flog::event(&["job", "end", &r.fetched.to_string(), &r.new_items.to_string(), &r.errors.len().to_string()]);
+    // Smart topics: embed new articles. This job only runs while charging (+ unmetered).
+    if tang_feed::prefs::Prefs::load(&e.store).smart_topics && tang_feed::smart::installed(&dir(files)) {
+        match smart_pass(&mut e, &dir(files)) {
+            Ok(p) => {
+                log::info!("smart pass: {} embedded, {} left, {:?}", p.embedded, p.left, p.time);
+                tang_feed::flog::event(&["smart", "pass", &p.embedded.to_string(), &p.left.to_string(), &p.time.as_millis().to_string()]);
+            }
+            Err(err) => { log::error!("smart pass: {err}"); tang_feed::flog::event(&["smart", "error", &err]); }
+        }
+    }
     Ok(r.new_items)
+}
+
+/// One embedding pass, capped at 500 articles / 3 minutes (a fresh library catches up over several charges).
+fn smart_pass(e: &mut Engine, feed_dir: &Path) -> Result<tang_feed::smart::Pass, String> {
+    use tang_feed::smart;
+    let mut emb = tang_feed::smart_ort::OrtEmbedder::load(&smart::dir(feed_dir))?;
+    smart::embed_pending(&mut e.store, &mut emb, smart::PASS_LIMIT, std::time::Duration::from_secs(180))
 }
 
 #[cfg(target_os = "android")]

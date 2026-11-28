@@ -14,6 +14,9 @@ pub mod reader;
 pub mod rules;
 pub mod script;
 pub mod signals;
+pub mod smart;
+#[cfg(feature = "ort")]
+pub mod smart_ort;
 pub mod tags;
 pub mod store;
 

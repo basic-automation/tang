@@ -132,10 +132,10 @@ impl Default for HttpTransport {
 /// Desktop: the OS verifier. Android: the system CA store files (Conscrypt APEX on 14+,
 /// /system/etc/security/cacerts before), read directly so no JNI init is needed.
 #[cfg(not(target_os = "android"))]
-fn root_certs() -> ureq::tls::RootCerts { ureq::tls::RootCerts::PlatformVerifier }
+pub(crate) fn root_certs() -> ureq::tls::RootCerts { ureq::tls::RootCerts::PlatformVerifier }
 
 #[cfg(target_os = "android")]
-fn root_certs() -> ureq::tls::RootCerts {
+pub(crate) fn root_certs() -> ureq::tls::RootCerts {
     use ureq::tls::{Certificate, RootCerts};
     let mut certs = vec![];
     for dir in ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"] {

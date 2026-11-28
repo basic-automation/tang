@@ -18,11 +18,13 @@ pub struct Prefs {
     pub rules: std::collections::BTreeMap<String, String>,
     /// Rhai scripts by name → source.
     pub scripts: std::collections::BTreeMap<String, String>,
+    /// Smart topics opted in (the model is downloaded; the charging job embeds).
+    pub smart_topics: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { algorithm: Algorithm::Latest, weights: Weights::default(), tag_weights: TagWeights::default(), speed: Speed::default(), mark_read_on_scroll: true, rules: Default::default(), scripts: Default::default() }
+        Self { algorithm: Algorithm::Latest, weights: Weights::default(), tag_weights: TagWeights::default(), speed: Speed::default(), mark_read_on_scroll: true, rules: Default::default(), scripts: Default::default(), smart_topics: false }
     }
 }
 

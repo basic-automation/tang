@@ -35,6 +35,9 @@ use tang_feed::{opml, tags};
 use tang_ui::{c, ca, hard_shadow, rec_glyph, RecGlyph};
 
 use super::LauncherView;
+
+#[path = "feed_smart.rs"]
+mod smart;
 use crate::popup;
 
 // Design numbers (build.py feed_header / hero_card / compact_card).
@@ -88,6 +91,10 @@ pub(super) enum Screen {
     /// Per-feed ⋮ in Manage.
     FeedMenu(String),
     Settings,
+    /// Smart topics opt-in / status (Phase 7.5).
+    Smart,
+    /// "More like this" for ranked item i.
+    Similar(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +184,7 @@ pub(super) struct Feed {
     paints: Rc<Cell<(Option<Instant>, Option<Instant>, u32)>>,
     scroll_t0: Option<(Option<Instant>, Instant, u32)>,
     browse_logged: bool,
+    smart: smart::SmartUi,
 }
 
 impl Default for Feed {
@@ -186,7 +194,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false,
+            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
         }
     }
 }
@@ -279,7 +287,8 @@ impl LauncherView {
             Screen::Weights | Screen::Rules(_) | Screen::Script(_) => Screen::Sort,
             Screen::Why(_) | Screen::Tags(_) if self.feed.article.is_some() => Screen::Reader,
             Screen::FeedMenu(_) => Screen::Manage,
-            Screen::YourTags => Screen::Settings,
+            Screen::YourTags | Screen::Smart => Screen::Settings,
+            Screen::Similar(_) if self.feed.article.is_some() => Screen::Reader,
             _ => Screen::List,
         };
         self.feed.screen = back;
@@ -365,11 +374,12 @@ impl LauncherView {
                 Err(e) => (match rank::rank(&self.feed.entries, &Algorithm::ForYou, &ctx, None) { Output::List(v) => v, _ => vec![] }, Some(e.to_string())),
             };
             self.feed.ranked = run.0; self.feed.digest = None; self.feed.script_fallback = run.1;
+            self.feed_smart_filter();
             return;
         }
         let rules = match &p.algorithm { Algorithm::Rules(n) => p.rules.get(n).and_then(|s| RuleSet::parse(s).ok()), _ => None };
         match rank::rank(&self.feed.entries, &p.algorithm, &ctx, rules.as_ref()) {
-            Output::List(v) => { self.feed.ranked = v; self.feed.digest = None }
+            Output::List(v) => { self.feed.ranked = v; self.feed.digest = None; self.feed_smart_filter() }
             Output::Digest { slot_start, groups } => { self.feed.ranked = vec![]; self.feed.digest = Some((slot_start, groups)) }
         }
     }
@@ -971,6 +981,7 @@ impl LauncherView {
                     cx.notify();
                 }))).into_any_element());
         }
+        if let Some(tc) = self.feed_smart_card(t, cx) { out.push(tc) }
         if subs.is_empty() {
             out.push(card("feed-empty").child(rt(Type::H3, c(t.text()), "Not a dang feed yet")).child(dm(Type::P, c(t.text_dim()), "Add one by URL, pick from a curated list, or brang your own list from Git."))
                 .child(action("feed-empty-add", "Feed the feed").on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; cx.notify(); }))).into_any_element());
@@ -1192,6 +1203,7 @@ impl LauncherView {
                 v.feed.menu = None; cx.notify();
             })))
             .child(row("fm-why", "Why this thang's here", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = None; v.feed.screen = Screen::Why(i); cx.notify(); })))
+            .when(self.feed_smart_on(), |d| d.child(row("fm-similar", "More like this thang", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_similar(i, cx); cx.notify(); }))))
             .child(row("fm-tags", "Edit tags", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = None; v.feed_tag_suggestions(i); v.feed.screen = Screen::Tags(i); cx.notify(); })))
             .child(row("fm-less", "Less of that thang", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_less_like(i, cx); cx.notify(); })))
             .child(row("fm-mute", "Shush that thang", true).on_click(cx.listener(move |v, _, _w, cx| {
@@ -1313,6 +1325,8 @@ impl LauncherView {
             Screen::Tags(i) => self.feed_sheet_tags(t, i, cx),
             Screen::YourTags => self.feed_sheet_your_tags(t, cx),
             Screen::Settings => self.feed_sheet_settings(t, cx),
+            Screen::Smart => self.feed_sheet_smart(t, cx),
+            Screen::Similar(i) => self.feed_sheet_similar(t, i, cx),
             Screen::List | Screen::Reader => return vec![],
         };
         let kb = if self.feed.focus.is_some() { self.feed.kb } else { 0.0 };
@@ -1906,6 +1920,8 @@ impl LauncherView {
             .child(self.sheet_row(t, "fst-speed", "Reading speed".into(), speed, false))
             .child(self.sheet_row(t, "fst-reset", "Reset reading speed".into(), "Back to 230 wpm".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.speed.reset(); v.feed_save_prefs(); cx.notify(); })))
+            .child(self.sheet_row(t, "fst-smart", "Smart topics".into(), if self.feed_smart_on() { "On · topics and More like this".into() } else { "Off · opt-in model download".into() }, false)
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed_smart_open(cx); cx.notify(); })))
             .child(self.sheet_row(t, "fst-tags", "Your tags".into(), "Weights −3 … +3".into(), false).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::YourTags; cx.notify(); })))
             .child(self.sheet_row(t, "fst-off", "Turn the feed page off".into(), "Feed slots are skipped; nothing runs in the background".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_set_enabled(false); cx.notify(); })))
