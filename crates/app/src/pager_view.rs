@@ -10,7 +10,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, ScrollWheelEvent, SharedStr
 use launcher_core::motion::Spring;
 use launcher_core::pager::{self, decide, Availability, Outcome, PageKind, Swipe};
 use tang_ui::icon::motion::{follow_lag, lead_index, rubber, EDGE_STRETCH, PAGE_SPRING, SETTLE_SPRING};
-use tang_ui::{c, ca};
+use tang_ui::{c, ca, Type, TypeExt};
 
 use super::LauncherView;
 
@@ -129,6 +129,13 @@ impl LauncherView {
         } else {
             None
         };
+        let from_chrome = if self.special_page_shown() { 0.0 } else { 1.0 };
+        // Far-jump side: later pages come in from the far side of travel.
+        let far_dir = {
+            let (pages, cur) = self.pager_state();
+            let at = |x: &str| pages.iter().position(|(p, _)| p == x).unwrap_or(0) as f32;
+            (at(id) - at(&cur)).signum() * self.page_dir()
+        };
         self.go_page(id);
         match slot {
             // The new page was drawn at slot `s`: re-base onto it and settle.
@@ -136,7 +143,14 @@ impl LauncherView {
                 self.page_x.pos -= s * self.page_dir();
                 self.page_x.release(self.page_x.vel, 0.0);
             }
-            None => self.page_x = Spring::with(PAGE_SPRING, 0.0, 0.0, 0.0),
+            None => {
+                // C3 far jump (§5.3): no snap; the target comes in from the
+                // side of travel with α (both ends drawn is a follow-up).
+                self.page_x = Spring::with(PAGE_SPRING, 0.0, 0.0, 0.0);
+                if far_dir != 0.0 {
+                    self.fx.far_jump(far_dir, from_chrome);
+                }
+            }
         }
         self.page_settled_at = None;
     }
@@ -151,6 +165,24 @@ impl LauncherView {
             o
         } else {
             rubber(o, EDGE_STRETCH)
+        }
+    }
+
+    /// C1 (§5.3): α of the home chrome (pill, Tang widgets) during a page
+    /// swipe: 1 − the fraction travelled toward a special page from a grid
+    /// page, or the fraction toward a grid page from a special page. No
+    /// commit-point cut: it rides page_x.
+    pub(super) fn chrome_alpha(&self, vw: f32) -> f32 {
+        let special = self.special_page_shown();
+        let off = self.page_offset_px(vw);
+        if off == 0.0 || vw <= 0.0 {
+            return if special { 0.0 } else { 1.0 };
+        }
+        let s = if off * self.page_dir() < 0.0 { Swipe::Left } else { Swipe::Right };
+        let f = (off.abs() / vw).clamp(0.0, 1.0);
+        match self.page_neighbour(s) {
+            Some((_, k)) if (k == PageKind::Grid) == special => if special { f } else { 1.0 - f },
+            _ => if special { 0.0 } else { 1.0 },
         }
     }
 
@@ -303,9 +335,7 @@ impl LauncherView {
     /// Follow-through: column `col` (of `cols`) offset in dp, and whether it moves.
     pub(super) fn follow_dx(&self, col: usize, cols: usize, vw: f32, k: f32) -> (f32, bool) {
         let Some((at, v)) = self.follow else { return (0.0, false) };
-        if k <= 0.0 {
-            return (0.0, false);
-        }
+        let k = tang_ui::menu::shorten(k);
         let travel = self.page_dir() * v.signum();
         let lag = follow_lag(v, vw, lead_index(col, cols, travel), cols);
         let (dur, ease) = tang_ui::motion_ext::sampled_easing(gpui::SpringConfig::new(SETTLE_SPRING.0, SETTLE_SPRING.1, SETTLE_SPRING.2), 0.001);
@@ -319,9 +349,7 @@ impl LauncherView {
     /// Indicator wobble at an edge release: x offset of the shown page's dot.
     pub(super) fn edge_wobble_dx(&self, k: f32) -> (f32, bool) {
         let Some(at) = self.edge_wobble else { return (0.0, false) };
-        if k <= 0.0 {
-            return (0.0, false);
-        }
+        let k = tang_ui::menu::shorten(k);
         let t = at.elapsed().as_secs_f32() / k / 0.28;
         if t >= 1.0 {
             return (0.0, false);
@@ -348,6 +376,7 @@ impl LauncherView {
             .relative()
             .w_full()
             .child(div().id("ws-widget").w_full().overflow_x_scroll().child(div().min_w_full().flex().justify_center().child(b)))
+            // motion: static (edge fades follow the chip row layout)
             .when(est > width, |d| d.child(fade(90.0).left_0()).child(fade(270.0).right_0()))
             .into_any_element()
     }
@@ -363,8 +392,16 @@ impl LauncherView {
         let t = self.themes.active().clone();
         let cur = self.current_ws();
         let hot = self.drag.as_ref().filter(|d| d.lifted).and_then(|_| self.chip_hover.highlighted(cur));
-        let chips = self.layout.workspace_order().into_iter().map(|i| {
+        let order = self.layout.workspace_order();
+        let of = order.len();
+        let chips = order.into_iter().enumerate().map(|(n, i)| {
             let on = i == cur;
+            let ax = self.a11y.mark(
+                format!("ws-chip/{i}"),
+                launcher_core::a11y::Role::Button,
+                launcher_core::a11y::workspace(&self.layout.workspaces[i].name, n + 1, of),
+                launcher_core::a11y::flag::CLICKABLE | if on { launcher_core::a11y::flag::SELECTED } else { 0 },
+            );
             let bounds = self.chip_bounds.clone();
             let name: SharedString = self.layout.workspaces[i].name.clone().into();
             div()
@@ -374,13 +411,14 @@ impl LauncherView {
                 .rounded(px(14.0))
                 .flex()
                 .items_center()
-                .text_size(tang_ui::rem(13.0))
+                .ty(Type::P)
                 .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
                 .when(!on, |d| d.text_color(c(t.text())))
                 .whitespace_nowrap()
                 .relative()
                 .when(hot == Some(i), |d| d.border_2().border_color(c(t.accent())))
                 .child(name)
+                .children(ax)
                 // Record where the chip is, for drag-hover hit tests.
                 .child(
                     gpui::canvas(move |b, _, _| bounds.borrow_mut().push((b, i)), |_, _, _, _| {})

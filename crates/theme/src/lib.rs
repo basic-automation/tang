@@ -363,6 +363,12 @@ impl ThemeStore {
         Ok(&self.active)
     }
 
+    /// Show `palette` on the active theme without changing which theme (or
+    /// file) is active: a recolour in progress (motion-entrances P10 / C25).
+    pub fn show_palette(&mut self, palette: Palette) {
+        self.active.palette = palette;
+    }
+
     /// Activate a theme made in memory (e.g. generated from the wallpaper).
     /// It is not tied to a file, so [`reload_if_changed`](Self::reload_if_changed) leaves it alone.
     pub fn set_generated(&mut self, theme: Theme) -> &Theme {

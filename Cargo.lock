@@ -3172,6 +3172,7 @@ dependencies = [
 name = "launcher-core"
 version = "0.1.0"
 dependencies = [
+ "launcher-theme",
  "nucleo-matcher",
  "serde",
  "serde_json",

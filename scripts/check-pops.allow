@@ -1,0 +1,8 @@
+# check-pops allowlist: rule|file|text fragment|reason
+#
+# Only sites that are truly blocked belong here (new copy awaiting approval,
+# needs the phone to measure, or the UI it animates doesn't exist yet), each
+# with its blocker. Static content is annotated in code instead:
+# `// motion: static <reason>` on the line or the one above.
+#
+# None are blocked as of motion-rollout 14.

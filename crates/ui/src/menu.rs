@@ -10,8 +10,9 @@ use crate::motion_ext::sampled_easing;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, point, px, AnyElement, Div, 
-    Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, SpringConfig, Styled,
+    canvas, div, linear_color_stop, linear_gradient, point, px, AnyElement, Div, ElementId, Hsla,
+    InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba,
+    SharedString, SpringConfig, Stateful, StatefulInteractiveElement, Styled,
 };
 use launcher_theme::{Rgb, Theme};
 
@@ -56,7 +57,13 @@ pub const PERM_GLYPH: f32 = 20.0;
 pub const ACT_FOOTER: f32 = 48.0;
 /// Permissions footer: the hint line.
 pub const PERM_FOOTER: f32 = 24.0;
-pub const FOOTER_TEXT: &str = "Tap a switch \u{2192} straight to that thang.";
+/// Short enough for one line at font scale 1 on a [`MAX_W`] card; larger
+/// scales wrap it at word breaks and the footer reserves every line
+/// ([`perm_footer_lines`]), so it never ellipsizes.
+pub const FOOTER_TEXT: &str = "Tap a switch, go there. Bang!";
+/// DM Mono advance per em (~0.60), padded ~10% so subpixel snapping, letter
+/// spacing or a fallback glyph cannot push a line past the estimate.
+pub const MONO_ADVANCE: f32 = 0.66;
 /// State switch: 36×20 track, 16 dp knob (2 dp inset).
 pub const SWITCH_W: f32 = 36.0;
 pub const SWITCH_H: f32 = 20.0;
@@ -81,8 +88,18 @@ fn spring((k, d, m): (f32, f32, f32)) -> SpringConfig {
 
 // ---------------------------------------------------------------- layout
 
-fn chrome(tabs: bool) -> f32 {
-    2.0 * PAD + HEADER_H + if tabs { TABS } else { 0.0 } + 2.0 * BORDER
+/// Details (rem 10) header line size at font scale 1.
+pub const HEADER_TEXT: f32 = 10.0;
+
+/// Header band height at font scale `scale`: [`HEADER_H`], growing with its
+/// Details line (plus [`ROW_PAD`] each side) so large text keeps a gap above
+/// the tab pill.
+pub fn header_height(scale: f32) -> f32 {
+    HEADER_H.max(HEADER_TEXT * scale * LINE + 2.0 * ROW_PAD)
+}
+
+fn chrome(tabs: bool, scale: f32) -> f32 {
+    2.0 * PAD + header_height(scale) + if tabs { TABS } else { 0.0 } + 2.0 * BORDER
 }
 
 /// Line height of popup text, relative to its font size (rows set it
@@ -114,24 +131,65 @@ pub fn action_row_height(scale: f32) -> f32 {
     text_row_height(scale, &[PERM_LABEL])
 }
 
-/// The Permissions hint footer: [`PERM_FOOTER`], growing with its Details line.
-pub fn perm_footer_height(scale: f32) -> f32 {
-    PERM_FOOTER.max(PERM_SUB * scale * LINE + ROW_PAD)
+/// Slop each side of an Actions row inside its [`ROW_HIT`] target. The list
+/// pads top and bottom by this much so the first and last rows keep their
+/// whole 48 dp hit (and a11y node) inside the scroll clip.
+pub fn action_slop(scale: f32) -> f32 {
+    ((ROW_HIT - action_row_height(scale)) / 2.0).max(0.0)
+}
+
+/// The Permissions hint footer: [`PERM_FOOTER`], growing with its Details
+/// line, and room for two lines once the hint wraps (large font scales).
+pub fn perm_footer_height(scale: f32, card_w: f32) -> f32 {
+    PERM_FOOTER.max(perm_footer_lines(scale, card_w) as f32 * PERM_SUB * scale * LINE + ROW_PAD)
+}
+
+/// Lines the Permissions hint may use: the footer reserves exactly this many,
+/// so the hint never wraps into room the footer did not reserve. `card_w` is
+/// the card's real width (narrow screens and side insets shrink it below
+/// [`MAX_W`]).
+pub fn perm_footer_lines(scale: f32, card_w: f32) -> usize {
+    mono_wrap_lines(FOOTER_TEXT, card_w.min(MAX_W) - 2.0 * INSET, PERM_SUB * scale)
+}
+
+/// Greedy word-wrap line count of `text` in DM Mono at `size` dp across
+/// `width` dp (fixed advance, so the estimate matches the renderer).
+pub fn mono_wrap_lines(text: &str, width: f32, size: f32) -> usize {
+    let per_line = ((width / (size * MONO_ADVANCE)).floor() as usize).max(1);
+    let mut lines = 1;
+    let mut used = 0usize;
+    for word in text.split_whitespace() {
+        let n = word.chars().count();
+        let need = if used == 0 { n } else { used + 1 + n };
+        if used > 0 && need > per_line {
+            lines += 1;
+            used = 0;
+        }
+        // A word longer than a line breaks across ceil(n / per_line) lines.
+        if used == 0 && n > per_line {
+            lines += (n - 1) / per_line;
+            used = n % per_line;
+            if used == 0 { used = per_line; }
+        } else {
+            used = if used == 0 { n } else { used + 1 + n };
+        }
+    }
+    lines
 }
 
 /// Natural card height: pinned chrome plus the taller tab (list + footer),
 /// so switching tabs never moves or resizes the card. The 2·BORDER term is
 /// a code-side addition (build.py leaves it out): the border is drawn inside
 /// the card's box here. `perm_rows_h` is the summed [`perm_row_height`]s.
-pub fn natural_height(action_rows: usize, perm_rows_h: f32, tabs: bool, scale: f32) -> f32 {
-    let actions = action_rows as f32 * action_row_height(scale) + ACT_FOOTER + DIVIDER;
-    let perms = if tabs { perm_rows_h.max(ROW_H) + perm_footer_height(scale) } else { 0.0 };
-    chrome(tabs) + actions.max(perms)
+pub fn natural_height(action_rows: usize, perm_rows_h: f32, tabs: bool, scale: f32, card_w: f32) -> f32 {
+    let actions = action_rows as f32 * action_row_height(scale) + 2.0 * action_slop(scale) + ACT_FOOTER + DIVIDER;
+    let perms = if tabs { perm_rows_h.max(ROW_H) + perm_footer_height(scale, card_w) } else { 0.0 };
+    chrome(tabs, scale) + actions.max(perms)
 }
 
 /// Smallest card: chrome, one list row and the larger footer.
-pub fn min_height(tabs: bool, scale: f32) -> f32 {
-    chrome(tabs) + action_row_height(scale) + (ACT_FOOTER + DIVIDER).max(if tabs { perm_footer_height(scale) } else { 0.0 })
+pub fn min_height(tabs: bool, scale: f32, card_w: f32) -> f32 {
+    chrome(tabs, scale) + action_row_height(scale) + 2.0 * action_slop(scale) + (ACT_FOOTER + DIVIDER).max(if tabs { perm_footer_height(scale, card_w) } else { 0.0 })
 }
 
 /// Left edge of the notch whose tip points at `anchor_x`, kept
@@ -166,6 +224,22 @@ pub fn thumb(view_h: f32, content_h: f32, scroll: f32) -> Option<(f32, f32)> {
 
 // ---------------------------------------------------------------- motion
 
+/// Motion time scale with the reduce-motion floor: reduce shortens, never
+/// cuts (motion-entrances §1.4). A legacy 0 plays at the fastest scale.
+pub fn shorten(k: f32) -> f32 {
+    if k > 0.0 { k } else { tang_motion::env::MIN_TIME_SCALE }
+}
+
+/// Reduce-motion entrance: α only on the FADE curve over 120 ms
+/// (`RM_IN_MS`) from `at`: (opacity, moving).
+pub fn rm_fade_in(at: Instant, now: Instant) -> (f32, bool) {
+    if now < at {
+        return (0.0, true);
+    }
+    let x = now.saturating_duration_since(at).as_secs_f32() / (tang_motion::tokens::RM_IN_MS as f32 / 1000.0);
+    if x >= 1.0 { (1.0, false) } else { (tang_motion::sampled::cached(tang_motion::tokens::FADE).ease(x), true) }
+}
+
 /// Open spring (the icon's LIFT spring) progress `elapsed` seconds in.
 fn open_at(elapsed: f32) -> f32 {
     let (dur, ease) = sampled_easing(spring(LIFT_SPRING), 0.001);
@@ -189,9 +263,7 @@ pub fn open_progress(opened: Instant, closing: Option<Instant>, k: f32) -> (f32,
 
 /// [`open_progress`] with the close's duration ([`CLOSE`] or [`CLOSE_TAP`]).
 pub fn open_progress_dur(opened: Instant, closing: Option<Instant>, k: f32, close: Duration) -> (f32, bool) {
-    if k <= 0.0 {
-        return (if closing.is_some() { 0.0 } else { 1.0 }, false);
-    }
+    let k = shorten(k);
     let now = Instant::now();
     let secs = |a: Instant, b: Instant| b.saturating_duration_since(a).as_secs_f32() / k;
     let settle = sampled_easing(spring(LIFT_SPRING), 0.001).0.as_secs_f32();
@@ -228,14 +300,10 @@ pub fn open_style(p: f32) -> OpenStyle {
 
 /// Progress 0..1 (spring, may overshoot) of a one-shot started at `at` on
 /// `cfg`, with the motion time scale `k` (from `MotionEnv::time_scale`, never 0;
-/// legacy k ≤ 0 still means "at the end") and
+/// a legacy 0 plays at the fastest scale) and
 /// whether it is still moving.
 pub fn spring_since(at: Instant, now: Instant, cfg: (f32, f32, f32), k: f32) -> (f32, bool) {
-    // Legacy contract kept for callers not yet on MotionEnv (rollout removes it):
-    // the app now passes `MotionEnv::time_scale()`, which is never 0.
-    if k <= 0.0 {
-        return (1.0, false);
-    }
+    let k = shorten(k);
     // tang-motion: exact spring response, settle time cached per config
     // (was searched on every call). `k` is never 0 (reduce shortens, never cuts).
     tang_motion::sampled::since(tang_motion::SpringCfg::from_tuple(cfg), now.saturating_duration_since(at).as_secs_f32(), k)
@@ -305,7 +373,8 @@ pub fn tab_motion_from(from: f32, retap: bool, to: usize, changed_at: Option<Ins
     let rest = TabMotion { pill: (to as f32, 1.0), out: None, inc: (0.0, 1.0), glyph: (0.0, 1.0), moving: false };
     let Some(at) = changed_at else { return rest };
     let b = to as f32;
-    if k <= 0.0 || (from - b).abs() < 1e-4 {
+    let k = shorten(k);
+    if (from - b).abs() < 1e-4 {
         return rest;
     }
     let (e, m1) = spring_since(at, now, LIFT_SPRING, k);
@@ -369,9 +438,7 @@ pub fn shake_dur() -> Duration {
 /// Disabled-action head shake of the whole card at half the pill's travel:
 /// (dx dp, moving). Reduce motion: none.
 pub fn card_shake(reject_at: Instant, now: Instant, k: f32) -> (f32, bool) {
-    if k <= 0.0 {
-        return (0.0, false);
-    }
+    let k = shorten(k);
     let el = now.saturating_duration_since(reject_at).as_secs_f32() / k;
     let d = shake_dur().as_secs_f32();
     if el >= d {
@@ -409,10 +476,10 @@ pub fn small_caps(s: &str) -> String {
 }
 
 /// Header band: the app name in caps, Details (rem 10) `text_dim`, ellipsized.
-pub fn header(t: &Theme, label: &str) -> Div {
+pub fn header(t: &Theme, label: &str, scale: f32) -> Div {
     div()
         .flex_none()
-        .h(px(HEADER_H))
+        .h(px(header_height(scale)))
         .px(px(INSET))
         .flex()
         .items_center()
@@ -443,6 +510,98 @@ pub fn switch(t: &Theme, on: bool) -> Div {
         .rounded(px(SWITCH_H))
         .bg(c(if on { t.accent() } else { muted(t) }))
         .child(knob)
+}
+
+/// Vertical slop each side of a row's [`ROW_H`] visual inside its [`ROW_HIT`] target.
+pub const ROW_SLOP: f32 = (ROW_HIT - ROW_H) / 2.0;
+/// Horizontal padding inside a row band, and the lead-to-label gap.
+pub const ROW_PAD_X: f32 = 8.0;
+pub const ROW_GAP: f32 = 12.0;
+
+/// A menu row's (visual, hit) heights at font scale `scale`: the visual
+/// band grows with its text ([`text_row_height`]), the hit area keeps
+/// [`ROW_SLOP`] above and below it (40 / 48 dp at scale 1).
+pub fn row_heights(scale: f32, sub: bool) -> (f32, f32) {
+    let v = perm_row_height(scale, sub);
+    (v, v + 2.0 * ROW_SLOP)
+}
+
+/// The row band (popup row geometry): `PAD` side margin, `h` tall, 8 dp
+/// padding, 12 dp lead gap, P type, inner-radius corners. Styles only: the
+/// caller adds children and its pressed fill (`muted`).
+pub fn row_band(h: f32) -> Div {
+    div()
+        .mx(px(PAD))
+        .h(px(h))
+        .px(px(ROW_PAD_X))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(ROW_GAP))
+        .ty(Type::P)
+        .rounded(px(RADIUS - PAD))
+}
+
+/// A row's lead: `glyph` centred in a [`SHORTCUT_ICON`] box.
+pub fn row_lead(g: Glyph, color: Rgba) -> Div {
+    div().size(px(SHORTCUT_ICON)).flex().items_center().justify_center().child(glyph(g, color))
+}
+
+/// A row's label: fills the band, ellipsized.
+pub fn row_label(color: Rgba, label: impl IntoElement) -> Div {
+    div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(color).child(label)
+}
+
+/// What a [`row`] shows.
+#[derive(Clone, Default)]
+pub struct Row {
+    pub glyph: Option<Glyph>,
+    pub label: SharedString,
+    /// Details line under the label, `text_dim`.
+    pub sub: Option<SharedString>,
+    /// Trailing read-only [`switch`].
+    pub toggle: Option<bool>,
+    /// Destructive: label and glyph in `accent`.
+    pub danger: bool,
+}
+
+impl Row {
+    pub fn new(glyph: Glyph, label: impl Into<SharedString>) -> Self {
+        Row { glyph: Some(glyph), label: label.into(), ..Default::default() }
+    }
+    pub fn sub(mut self, s: impl Into<SharedString>) -> Self {
+        self.sub = Some(s.into());
+        self
+    }
+    pub fn toggle(mut self, on: bool) -> Self {
+        self.toggle = Some(on);
+        self
+    }
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+}
+
+/// A complete menu row: a [`ROW_HIT`] target (clickable, `id`) holding the
+/// [`row_band`] visual, which takes the `muted` fill while pressed.
+pub fn row(t: &Theme, id: impl Into<ElementId>, r: Row) -> Stateful<Div> {
+    let (v, hit) = row_heights(crate::font_scale(), r.sub.is_some());
+    let color = c(if r.danger { t.accent() } else { t.text() });
+    let group: SharedString = "tang-menu-row".into();
+    let text = match r.sub {
+        None => row_label(color, r.label),
+        Some(sub) => div().flex_1().min_w_0().flex().flex_col().line_height(gpui::relative(LINE))
+            .child(row_label(color, r.label))
+            .child(row_label(c(t.text_dim()), sub).ty(Type::Details)),
+    };
+    let band = row_band(v)
+        .id("row-band")
+        .group_active(group.clone(), |s| s.bg(c(muted(t))))
+        .children(r.glyph.map(|g| row_lead(g, color)))
+        .child(text)
+        .children(r.toggle.map(|on| switch(t, on)));
+    div().id(id).group(group).flex_none().h(px(hit)).py(px(ROW_SLOP)).flex().flex_col().child(band)
 }
 
 /// Small triangle pointing at the anchor: `down` when the card is above it.
@@ -759,7 +918,8 @@ pub fn round_button_ex(t: &Theme, id: impl Into<gpui::ElementId>, glyph: Glyph, 
 /// `at` (from [`crate::icon::stagger`]). Returns the wrapper and whether it moves.
 pub fn pop_in(el: impl IntoElement, at: Instant, reduce: bool) -> (Div, bool) {
     if reduce {
-        return (div().child(el), false);
+        let (a, moving) = rm_fade_in(at, Instant::now());
+        return (div().opacity(a).child(el), moving);
     }
     let now = Instant::now();
     let (dur, ease) = sampled_easing(spring(crate::icon::motion::HOLD_SPRING), 0.001);
@@ -776,7 +936,8 @@ pub fn pop_in(el: impl IntoElement, at: Instant, reduce: bool) -> (Div, bool) {
 /// (rise dp, opacity, moving).
 pub fn pop_in_style(at: Instant, reduce: bool) -> (f32, f32, bool) {
     if reduce {
-        return (0.0, 1.0, false);
+        let (a, moving) = rm_fade_in(at, Instant::now());
+        return (0.0, a, moving);
     }
     let now = Instant::now();
     let (dur, ease) = sampled_easing(spring(crate::icon::motion::HOLD_SPRING), 0.001);
@@ -1009,6 +1170,45 @@ pub fn shortcut_drag_in_card(card: Option<(f32, f32, f32, f32)>, p: (f32, f32)) 
 mod tests {
     use super::*;
 
+    /// Step 1 parity (motion-entrances §7): the popup's Instant-based open
+    /// curve and a tang-motion `Presence` on `Pattern::Popover` (LIFT) are the
+    /// same spring, so porting a popover onto `Presence` changes nothing visible.
+    #[test]
+    fn open_curve_matches_presence_popover() {
+        use tang_motion::{Animator, Corner, MotionEnv, Pattern, Presence};
+        assert_eq!(tang_motion::SpringCfg::from_tuple(LIFT_SPRING), tang_motion::tokens::LIFT);
+        let mut a = Animator::new();
+        let mut p = Presence::new(&mut a, Pattern::Popover { anchor: Corner::TopLeft }, false);
+        p.set(&mut a, true, false);
+        let env = MotionEnv::default();
+        let dt = 1.0 / 120.0;
+        for f in 1..=40u64 {
+            a.tick_dt(f, dt, &env);
+            let curve = open_at(f as f32 * dt);
+            assert!((a.get(p.p) - curve).abs() < 2e-3, "frame {f}: {} vs {curve}", a.get(p.p));
+        }
+    }
+
+    #[test]
+    fn row_geometry() {
+        // 40 dp visual in a 48 dp hit, 4 dp slop each side, at font scale 1.
+        assert_eq!(row_heights(1.0, false), (ROW_H, ROW_HIT));
+        assert_eq!(row_heights(1.0, true), (ROW_H, ROW_HIT));
+        assert_eq!(ROW_SLOP, 4.0);
+        // Bigger fonts grow the band; the slop stays.
+        for (scale, sub) in [(3.0, false), (2.0, true)] {
+            let (v, hit) = row_heights(scale, sub);
+            assert!(v > ROW_H);
+            assert_eq!(hit - v, 2.0 * ROW_SLOP);
+        }
+        assert!(row_heights(2.0, true).0 > row_heights(2.0, false).0);
+        // Popup rows use the same band height.
+        assert_eq!(row_heights(1.5, false).0, action_row_height(1.5));
+        for s in [ROW_PAD_X, ROW_GAP, ROW_SLOP] {
+            assert!(s.is_finite() && s > 0.0);
+        }
+    }
+
     #[test]
     fn toggle_maths() {
         assert!((toggle_stretch(0.0, 0.0, 1.0) - KNOB).abs() < 1e-4);
@@ -1125,9 +1325,12 @@ mod tests {
         assert!(r.out.is_none());
         let r = tab_motion_from(0.5, true, 0, Some(now - Duration::from_secs(2)), now, 1.0);
         assert_eq!(r.pill, (0.0, 1.0));
-        let m = tab_motion(0, 1, Some(now), now, 0.0);
+        // Reduce motion shortens (0.25x floor), never cuts.
+        assert!(tab_motion(0, 1, Some(now), now, 0.0).moving);
+        let m = tab_motion(0, 1, Some(now - Duration::from_secs(1)), now, 0.0);
         assert!(!m.moving);
-        assert_eq!((m.pill, m.out, m.inc, m.glyph), ((1.0, 1.0), None, (0.0, 1.0), (0.0, 1.0)));
+        assert_eq!((m.pill, m.out, m.inc, m.glyph.1), ((1.0, 1.0), None, (0.0, 1.0), 1.0));
+        assert!(m.glyph.0.abs() < 1e-6);
     }
 
     #[test]
@@ -1148,7 +1351,7 @@ mod tests {
         let (l, moving) = drop_settle(now, now, 1.0);
         assert!(moving && (l - crate::icon::motion::LIFT).abs() < 1e-3);
         assert_eq!(drop_settle(now - Duration::from_secs(2), now, 1.0), (0.0, false));
-        assert_eq!(drop_settle(now, now, 0.0), (0.0, false));
+        assert_eq!(drop_settle(now - Duration::from_secs(1), now, 0.0), (0.0, false));
     }
 
     #[test]
@@ -1162,7 +1365,7 @@ mod tests {
         let now = Instant::now();
         assert!(overscroll_return(6.0, now, now, 1.0).1);
         assert_eq!(overscroll_return(6.0, now - Duration::from_secs(2), now, 1.0), (0.0, false));
-        assert_eq!(overscroll_return(6.0, now, now, 0.0), (0.0, false));
+        assert_eq!(overscroll_return(6.0, now - Duration::from_secs(1), now, 0.0), (0.0, false));
     }
 
     #[test]
@@ -1177,7 +1380,7 @@ mod tests {
         }
         assert!(peak > 2.0 && peak <= crate::pill::motion::WIGGLE * 0.5 + 1e-4, "{peak}");
         assert_eq!(card_shake(now - shake_dur(), now, 1.0), (0.0, false));
-        assert_eq!(card_shake(now, now, 0.0), (0.0, false));
+        assert_eq!(card_shake(now - shake_dur(), now, 0.0), (0.0, false));
     }
 
     #[test]
@@ -1186,12 +1389,19 @@ mod tests {
         let (l, moving) = drag_lift(now, now, 1.0);
         assert!(moving && l.abs() < 1e-3);
         assert_eq!(drag_lift(now - Duration::from_secs(2), now, 1.0), (crate::icon::motion::LIFT, false));
-        assert_eq!(drag_lift(now, now, 0.0), (crate::icon::motion::LIFT, false));
-        // Reduce motion: open / close / pop-in all at their end states, nothing moving.
-        assert_eq!(open_progress(now, None, 0.0), (1.0, false));
-        assert_eq!(open_progress_dur(now, Some(now), 0.0, CLOSE_TAP), (0.0, false));
-        assert_eq!(pop_in_style(pop_in_at(now, 5), true), (0.0, 1.0, false));
-        assert_eq!(spring_since(now, now, LIFT_SPRING, 0.0), (1.0, false));
+        // Reduce motion shortens, never cuts: a legacy 0 plays at the 0.25x floor,
+        // and the pop-in becomes a 120 ms α-only fade (no rise).
+        assert!(drag_lift(now, now, 0.0).1);
+        assert_eq!(drag_lift(now - Duration::from_secs(1), now, 0.0), (crate::icon::motion::LIFT, false));
+        assert!(open_progress(now, None, 0.0).1);
+        assert!(open_progress_dur(now, Some(now), 0.0, CLOSE_TAP).1);
+        let (rise, a, moving) = pop_in_style(now, true);
+        assert_eq!(rise, 0.0);
+        assert!(moving && a < 0.05);
+        let (_, a, moving) = pop_in_style(now - Duration::from_millis(60), true);
+        assert!(moving && a > 0.0 && a < 1.0);
+        assert_eq!(pop_in_style(now - Duration::from_millis(121), true), (0.0, 1.0, false));
+        assert!(spring_since(now, now, LIFT_SPRING, 0.0).1);
     }
 
     fn pow2_sum(x: f32) -> bool {
@@ -1209,13 +1419,19 @@ mod tests {
     #[test]
     fn heights() {
         // Open + 2 shortcuts, 3 perms: actions tab is taller.
-        let h = natural_height(3, 3.0 * ROW_H, true, 1.0);
-        assert_eq!(h, 2.0 * PAD + HEADER_H + TABS + 3.0 * ROW_H + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
+        let h = natural_height(3, 3.0 * ROW_H, true, 1.0, MAX_W);
+        assert_eq!(h, 2.0 * PAD + HEADER_H + TABS + 3.0 * ROW_H + 2.0 * ROW_SLOP + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
         // 8 perms: the permissions tab sets the height for both.
-        assert_eq!(natural_height(1, 8.0 * ROW_H, true, 1.0), 2.0 * PAD + HEADER_H + TABS + 8.0 * ROW_H + PERM_FOOTER + 2.0 * BORDER);
-        assert_eq!(min_height(true, 1.0), 2.0 * PAD + HEADER_H + TABS + ROW_H + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
-        assert!(min_height(false, 1.0) < min_height(true, 1.0));
-        assert!(natural_height(1, 0.0, false, 1.0) >= min_height(false, 1.0));
+        assert_eq!(natural_height(1, 8.0 * ROW_H, true, 1.0, MAX_W), 2.0 * PAD + HEADER_H + TABS + 8.0 * ROW_H + PERM_FOOTER + 2.0 * BORDER);
+        assert_eq!(min_height(true, 1.0, MAX_W), 2.0 * PAD + HEADER_H + TABS + ROW_H + 2.0 * ROW_SLOP + ACT_FOOTER + DIVIDER + 2.0 * BORDER);
+        // Header grows with the text so it never touches the tab pill.
+        assert_eq!(header_height(1.0), HEADER_H);
+        assert!(header_height(2.0) >= 2.0 * HEADER_TEXT * LINE + 2.0 * ROW_PAD);
+        assert!(min_height(false, 1.0, MAX_W) < min_height(true, 1.0, MAX_W));
+        assert!(natural_height(1, 0.0, false, 1.0, MAX_W) >= min_height(false, 1.0, MAX_W));
+        // Edge rows keep a whole 48 dp hit: 4 dp slop at scale 1, none once rows reach 48.
+        assert_eq!(action_slop(1.0), ROW_SLOP);
+        assert_eq!(action_slop(4.0), 0.0);
     }
 
     #[test]
@@ -1224,7 +1440,14 @@ mod tests {
         assert_eq!(perm_row_height(1.0, true), ROW_H);
         assert_eq!(perm_row_height(1.0, false), ROW_H);
         assert_eq!(action_row_height(1.0), ROW_H);
-        assert_eq!(perm_footer_height(1.0), PERM_FOOTER);
+        assert_eq!(perm_footer_height(1.0, MAX_W), PERM_FOOTER);
+        assert_eq!(perm_footer_lines(1.0, MAX_W), 1);
+        assert_eq!(perm_footer_lines(2.0, MAX_W), 2);
+        // The footer reserves every wrapped line at any scale.
+        for k in 5..=30 {
+            let s = k as f32 / 10.0;
+            assert!(perm_footer_height(s, MAX_W) >= perm_footer_lines(s, MAX_W) as f32 * PERM_SUB * s * LINE);
+        }
         // Font scale 2: label + sub-line (2·12 + 2·10)·1.25 + 8 = 63 dp,
         // so the sub-line never draws over the next row.
         let h = perm_row_height(2.0, true);
@@ -1240,9 +1463,16 @@ mod tests {
             last = h;
         }
         // The card holds the grown rows: 6 rows at 2.0 outgrow 6 at 1.0.
-        assert!(natural_height(1, 6.0 * perm_row_height(2.0, true), true, 2.0) > natural_height(1, 6.0 * ROW_H, true, 1.0));
+        assert!(natural_height(1, 6.0 * perm_row_height(2.0, true), true, 2.0, MAX_W) > natural_height(1, 6.0 * ROW_H, true, 1.0, MAX_W));
         // The hint footer grows with its line.
-        assert!(perm_footer_height(2.0) >= 2.0 * PERM_SUB * LINE);
+        assert!(perm_footer_height(2.0, MAX_W) >= 2.0 * PERM_SUB * LINE);
+        // At 2.0 the hint wraps: the footer holds two Details lines.
+        assert!(perm_footer_height(2.0, MAX_W) >= 2.0 * PERM_SUB * 2.0 * LINE);
+        // A narrow card (small screen / side inset) wraps more; the footer follows.
+        assert!(perm_footer_lines(2.0, 180.0) > perm_footer_lines(2.0, MAX_W));
+        assert!(perm_footer_height(2.0, 180.0) > perm_footer_height(2.0, MAX_W));
+        // Width never counts past MAX_W.
+        assert_eq!(perm_footer_lines(1.0, 999.0), perm_footer_lines(1.0, MAX_W));
     }
 
     #[test]
@@ -1269,9 +1499,10 @@ mod tests {
     #[test]
     fn open_motion() {
         let now = Instant::now();
-        // Reduce motion: end states only.
-        assert_eq!(open_progress(now, None, 0.0), (1.0, false));
-        assert_eq!(open_progress(now, Some(now), 0.0), (0.0, false));
+        // Reduce motion shortens, never cuts: moving now, at rest within a second.
+        assert!(open_progress(now, None, 0.0).1);
+        assert_eq!(open_progress(now - Duration::from_secs(1), None, 0.0), (1.0, false));
+        assert!(open_progress(now, Some(now), 0.0).1);
         // Long after: settled open; long-finished close.
         let past = now - Duration::from_secs(5);
         assert_eq!(open_progress(past, None, 1.0), (1.0, false));

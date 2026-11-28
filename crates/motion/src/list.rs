@@ -20,6 +20,8 @@ pub struct Row<K> {
     pub delay: f32,
     /// Removed from the source list (exiting).
     pub leaving: bool,
+    /// Seconds still to wait before the exit starts (batch-removal stagger).
+    pub exit_delay: f32,
 }
 
 #[derive(Debug)]
@@ -27,11 +29,13 @@ pub struct AnimatedList<K: Copy + PartialEq> {
     rows: Vec<Row<K>>,
     pub enter: Pattern,
     pub stagger: Stagger,
+    /// Batch removal: 12 ms, cap 4 (the only staggered exit).
+    pub exit_stagger: Stagger,
 }
 
 impl<K: Copy + PartialEq> AnimatedList<K> {
     pub fn new(enter: impl Into<Pattern>, stagger: Stagger) -> Self {
-        AnimatedList { rows: Vec::with_capacity(16), enter: enter.into(), stagger }
+        AnimatedList { rows: Vec::with_capacity(16), enter: enter.into(), stagger, exit_stagger: Stagger::EXIT }
     }
 
     pub fn rows(&self) -> &[Row<K>] {
@@ -42,13 +46,20 @@ impl<K: Copy + PartialEq> AnimatedList<K> {
     /// new ones), missing keys exit then collapse. Unchanged keys: no work, no
     /// allocation. `initial` = mount at rest (first sync of an existing list).
     pub fn sync(&mut self, a: &mut Animator, keys: &[K], initial: bool) {
+        let mut gone = 0usize;
         for r in self.rows.iter_mut() {
             let keep = keys.contains(&r.key);
             if !keep && !r.leaving {
                 r.leaving = true;
-                r.presence.hide(a);
+                r.exit_delay = self.exit_stagger.delay(gone);
+                gone += 1;
+                if r.exit_delay <= 0.0 {
+                    r.presence.hide(a);
+                }
             } else if keep && r.leaving {
+                // Came back mid-exit: reverse from where it is, no delay.
                 r.leaving = false;
+                r.exit_delay = 0.0;
                 r.presence.show(a);
             }
         }
@@ -62,7 +73,7 @@ impl<K: Copy + PartialEq> AnimatedList<K> {
             let delay = if initial { 0.0 } else { self.stagger.delay(fresh) };
             fresh += 1;
             let at = i.min(self.rows.len());
-            self.rows.insert(at, Row { key: *k, presence, offset, last: None, delay, leaving: false });
+            self.rows.insert(at, Row { key: *k, presence, offset, last: None, delay, leaving: false, exit_delay: 0.0 });
         }
     }
 
@@ -71,6 +82,15 @@ impl<K: Copy + PartialEq> AnimatedList<K> {
     pub fn advance(&mut self, a: &mut Animator, dt: f32) -> u32 {
         let mut waiting = 0;
         for r in self.rows.iter_mut() {
+            if r.leaving && r.exit_delay > 0.0 {
+                r.exit_delay -= dt;
+                if r.exit_delay <= 0.0 {
+                    r.presence.hide(a);
+                } else {
+                    waiting += 1;
+                }
+                continue;
+            }
             if r.leaving || r.presence.is_shown() {
                 continue;
             }
@@ -84,7 +104,7 @@ impl<K: Copy + PartialEq> AnimatedList<K> {
         let mut i = 0;
         while i < self.rows.len() {
             let r = self.rows[i];
-            if r.leaving && !r.presence.mounted(a) {
+            if r.leaving && r.exit_delay <= 0.0 && !r.presence.mounted(a) {
                 a.free(r.presence.p);
                 a.free(r.offset);
                 self.rows.remove(i);

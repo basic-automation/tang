@@ -10,6 +10,7 @@ pub mod guard;
 pub mod icon_pack;
 pub mod motion;
 pub mod layout;
+pub mod look;
 pub mod shell;
 pub mod soak;
 pub mod menu;
@@ -21,6 +22,8 @@ pub mod usage;
 pub mod workspace;
 pub mod command;
 pub mod pager;
+pub mod radial;
+pub mod reorder;
 pub mod weather;
 
 pub use app::{package_tokens, App, AppId, Grant, Keyword, NeedsPlay, Perm, Role, Source};

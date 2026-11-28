@@ -58,6 +58,11 @@ pub struct Animator {
     cache_n: usize,
     last_frame: Option<u64>,
     moving: u32,
+    /// Scaled seconds ticked so far (closed-form staggers read it).
+    time: f32,
+    /// Keep reporting "moving" until `time` passes this (closed-form children
+    /// that lag their parent spring, e.g. a stagger tail).
+    awake_until: f32,
 }
 
 impl Default for Animator {
@@ -85,6 +90,8 @@ impl Animator {
             cache_n: 0,
             last_frame: None,
             moving: 0,
+            time: 0.0,
+            awake_until: 0.0,
         }
     }
 
@@ -240,6 +247,10 @@ impl Animator {
                 moving += 1;
             }
         }
+        self.time += tdt;
+        if self.time < self.awake_until {
+            moving += 1;
+        }
         self.moving = moving;
         trace::counter(c"tang:active_anims", moving as i64);
         moving
@@ -249,5 +260,16 @@ impl Animator {
     pub fn moving(&self) -> u32 {
         self.springs.iter().flatten().filter(|s| s.is_moving()).count() as u32
             + self.tweens.iter().flatten().filter(|t| t.is_moving()).count() as u32
+            + (self.time < self.awake_until) as u32
+    }
+
+    /// Scaled seconds ticked so far (time-scale aware: 2x animator scale = half as fast).
+    pub fn time(&self) -> f32 {
+        self.time
+    }
+
+    /// Keep frames coming for `secs` more scaled seconds (stagger tails).
+    pub fn keep_awake(&mut self, secs: f32) {
+        self.awake_until = self.awake_until.max(self.time + secs);
     }
 }

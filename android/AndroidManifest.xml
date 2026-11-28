@@ -62,7 +62,7 @@
             android:resumeWhilePausing="true"
             android:windowSoftInputMode="adjustNothing|stateAlwaysHidden"
             android:theme="@android:style/Theme.DeviceDefault.Wallpaper.NoTitleBar"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|touchscreen|density|uiMode|fontScale|locale|layoutDirection|colorMode">
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|touchscreen|density|uiMode|fontScale|locale|layoutDirection|colorMode|mcc|mnc|fontWeightAdjustment|grammaticalGender|assetsPaths">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

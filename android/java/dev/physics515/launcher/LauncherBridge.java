@@ -133,16 +133,79 @@ public final class LauncherBridge {
 
     /**
      * Set the system wallpaper from ARGB pixels. which: 1 home, 2 lock, 3 both.
-     * Needs SET_WALLPAPER (normal permission). Only on explicit user request.
+     * Needs SET_WALLPAPER (normal permission). Home is kept in step with the
+     * theme in effect (called off the UI thread, deduped); lock only on request.
      */
     public static boolean setSystemWallpaper(int[] argb, int w, int h, int which) {
+        Bitmap bm = null;
         try {
-            Bitmap bm = Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888);
+            bm = Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888);
             int flags = ((which & 1) != 0 ? WallpaperManager.FLAG_SYSTEM : 0) | ((which & 2) != 0 ? WallpaperManager.FLAG_LOCK : 0);
             WallpaperManager.getInstance(ctx).setBitmap(bm, null, true, flags);
             return true;
-        } catch (Exception e) {
+        } catch (Exception | OutOfMemoryError e) {
             Log.w(TAG, "setSystemWallpaper: " + e);
+            return false;
+        } finally {
+            if (bm != null) bm.recycle();
+        }
+    }
+
+    /** Id of the current wallpaper on `which` (1 home, 2 lock), or -1. */
+    public static int getWallpaperId(int which) {
+        try {
+            int flag = which == 2 ? WallpaperManager.FLAG_LOCK : WallpaperManager.FLAG_SYSTEM;
+            return WallpaperManager.getInstance(ctx).getWallpaperId(flag);
+        } catch (Exception e) {
+            Log.w(TAG, "getWallpaperId: " + e);
+            return -1;
+        }
+    }
+
+    /** Copy the current home wallpaper to `path` (theme presets: adopt an
+     *  external change). The original file if readable, else the drawable
+     *  rendered at most 2560 px on the long side as PNG. False for a live
+     *  wallpaper or no access. */
+    public static boolean copySystemWallpaper(String path) {
+        WallpaperManager wm = WallpaperManager.getInstance(ctx);
+        java.io.File out = new java.io.File(path);
+        java.io.File tmp = new java.io.File(path + ".tmp");
+        try {
+            if (wm.getWallpaperInfo() != null) return false; // live wallpaper: no bitmap
+            if (out.getParentFile() != null) out.getParentFile().mkdirs();
+            try (android.os.ParcelFileDescriptor pfd = wm.getWallpaperFile(WallpaperManager.FLAG_SYSTEM)) {
+                if (pfd != null) {
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(pfd.getFileDescriptor());
+                         java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    }
+                    return tmp.renameTo(out);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "copySystemWallpaper file: " + e);
+            }
+            Drawable d = wm.getDrawable();
+            if (d == null) return false;
+            int w = Math.max(1, d.getIntrinsicWidth()), h = Math.max(1, d.getIntrinsicHeight());
+            float k = Math.min(1f, 2560f / Math.max(w, h));
+            int bw = Math.max(1, Math.round(w * k)), bh = Math.max(1, Math.round(h * k));
+            Bitmap bm = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            try {
+                Canvas c = new Canvas(bm);
+                d.setBounds(0, 0, bw, bh);
+                d.draw(c);
+                try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
+                    if (!bm.compress(Bitmap.CompressFormat.PNG, 100, os)) return false;
+                }
+            } finally {
+                bm.recycle();
+            }
+            return tmp.renameTo(out);
+        } catch (Exception | OutOfMemoryError e) {
+            Log.w(TAG, "copySystemWallpaper: " + e);
+            tmp.delete();
             return false;
         }
     }
@@ -1114,9 +1177,13 @@ public final class LauncherBridge {
     // ── actions ─────────────────────────────────────────────────────────────
 
     /**
-     * Clip-reveal from the icon square `src` (screen px), so the app opens out of
-     * the sticker. Null (system default) when animations are off, the rect is
-     * empty or the root view is gone.
+     * Scale-up from the icon square `src` (screen px), so the app opens out of
+     * the sticker. Clip-reveal fell back to the default open on an Android 16
+     * device check; scale-up is an untested alternative (it may be dropped for
+     * the same reason, and its first frame is a stretched thumbnail). Confirm
+     * with logcat/dumpsys what the transition received (spec 3.7 section I).
+     * Null (system default) when animations are off, the rect is empty or the
+     * root view is gone.
      */
     private static android.os.Bundle launchOptions(Rect src) {
         if (src.isEmpty() || !android.animation.ValueAnimator.areAnimatorsEnabled()) return null;
@@ -1124,7 +1191,11 @@ public final class LauncherBridge {
         if (root == null) return null;
         int[] at = new int[2];
         root.getLocationOnScreen(at);
-        return android.app.ActivityOptions.makeClipRevealAnimation(root, src.left - at[0], src.top - at[1], src.width(), src.height()).toBundle();
+        // makeScaleUpAnimation adds root's screen location back, so the
+        // window starts at `src` in screen px whatever the window offset.
+        android.os.Bundle b = android.app.ActivityOptions.makeScaleUpAnimation(root, src.left - at[0], src.top - at[1], src.width(), src.height()).toBundle();
+        Log.d(TAG, "launch anim scale-up src=" + src.toShortString() + " root@" + at[0] + "," + at[1] + " opts=" + b);
+        return b;
     }
 
     public static boolean launch(long serial, String pkg, String cls, int l, int t, int r, int b) {
@@ -1132,7 +1203,9 @@ public final class LauncherBridge {
             UserHandle u = user(serial);
             if (u == null) return false;
             Rect src = new Rect(l, t, r, b);
-            la.startMainActivity(new ComponentName(pkg, cls), u, src, launchOptions(src));
+            android.os.Bundle opts = launchOptions(src);
+            Log.d(TAG, "launch " + pkg + "/" + cls + " src=" + src.toShortString() + (opts == null ? " opts=null (system default)" : " opts=scale-up"));
+            la.startMainActivity(new ComponentName(pkg, cls), u, src, opts);
             return true;
         } catch (SecurityException | ActivityNotFoundException | IllegalStateException e) {
             Log.w(TAG, "launch " + pkg + ": " + e);
@@ -1401,6 +1474,7 @@ public final class LauncherBridge {
     public static void widgetRetain(int[] ids) { WidgetHost.retain(ids); }
     public static void widgetRemove(int id) { WidgetHost.remove(id); }
     public static void widgetsVisible(boolean v) { WidgetHost.setVisible(v); }
+    public static void widgetsTransform(float dx, float alpha) { WidgetHost.transform(dx, alpha); }
 
     /** System wallpaper picker (Tang's theme follows the wallpaper). */
     public static void openWallpaper() {

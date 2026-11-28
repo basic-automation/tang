@@ -14,11 +14,19 @@ use launcher_core::a11y::{encode, Node, Role};
 /// Key of the popup scrim node: nodes painted before it sit under the
 /// popup and are left out while it is open.
 pub const SCRIM: &str = "menu-scrim";
+/// Key prefix of a full-screen surface (editor, sheet) that hides every
+/// node painted before it, like [`SCRIM`].
+pub const COVER: &str = "cover/";
 
 #[derive(Default)]
 pub struct A11y {
     painted: Rc<RefCell<Vec<Node>>>,
     sent: Option<String>,
+    /// Last flush ran with accessibility on. Marks are built only while it
+    /// is on, so the first flush after it turns on (e.g. uiautomator or
+    /// TalkBack attaching) has nothing painted yet: always draw once more,
+    /// or a page that never redraws on its own (Feed) stays empty.
+    primed: bool,
 }
 
 impl A11y {
@@ -36,6 +44,19 @@ impl A11y {
     /// top and bottom edges: a 40 dp row with 4 dp slop reports its 48 dp
     /// hit area (spec J), still clipped to what is visible.
     pub fn mark_slop(&self, key: impl Into<String>, role: Role, text: impl Into<String>, flags: u16, slop: f32) -> Option<AnyElement> {
+        self.mark_reach(key, role, text, flags, 0.0, slop)
+    }
+
+    /// Like [`A11y::mark_slop`] but the node also reaches `lead` dp past the
+    /// parent's left edge (a narrow edge control, e.g. the A–Z rail, whose
+    /// node is widened to 48 dp toward the content).
+    pub fn mark_reach(&self, key: impl Into<String>, role: Role, text: impl Into<String>, flags: u16, lead: f32, slop: f32) -> Option<AnyElement> {
+        self.mark_box(key, role, text, flags, lead, (slop, slop))
+    }
+
+    /// Like [`A11y::mark_reach`] with separate (top, bottom) slop: a list
+    /// row whose touch area only extends at the list's ends.
+    pub fn mark_box(&self, key: impl Into<String>, role: Role, text: impl Into<String>, flags: u16, lead: f32, (top, bottom): (f32, f32)) -> Option<AnyElement> {
         if !self.on() {
             return None;
         }
@@ -47,10 +68,10 @@ impl A11y {
                 sink.borrow_mut().push(Node::new(key.clone(), rect, role, text.clone(), flags));
             })
             .absolute()
-            .left_0()
+            .left(gpui::px(-lead))
             .right_0()
-            .top(gpui::px(-slop))
-            .bottom(gpui::px(-slop))
+            .top(gpui::px(-top))
+            .bottom(gpui::px(-bottom))
             .into_any_element(),
         )
     }
@@ -60,9 +81,12 @@ impl A11y {
     /// this frame. Call once per frame before the tree is built. True when
     /// something was sent: draw one more frame so this frame's marks (which
     /// may differ again) are flushed too, until the list settles.
-    pub fn flush(&mut self, under: Vec<Node>, scale: f32) -> bool {
+    /// `over` nodes (tiles drawn inside a cover, e.g. an open folder's
+    /// apps) are appended after the painted ones so a cover keeps them.
+    pub fn flush(&mut self, under: Vec<Node>, over: Vec<Node>, scale: f32) -> bool {
         let painted = std::mem::take(&mut *self.painted.borrow_mut());
         if !self.on() {
+            self.primed = false;
             if self.sent.as_deref().is_some_and(|s| !s.is_empty()) {
                 bridge::update("");
                 self.sent = Some(String::new());
@@ -71,16 +95,19 @@ impl A11y {
         }
         let mut nodes = under;
         nodes.extend(painted);
-        // While the popup is open only it (and its scrim) can be reached.
-        if let Some(i) = nodes.iter().rposition(|n| n.key == SCRIM) {
+        // While a popup, menu or full-screen surface is open only it (and
+        // its scrim) can be reached.
+        if let Some(i) = nodes.iter().rposition(|n| n.key == SCRIM || n.key.starts_with(COVER)) {
             nodes.drain(..i);
         }
+        nodes.extend(over);
         let s = encode(&nodes, scale);
+        let fresh = !std::mem::replace(&mut self.primed, true);
         if self.sent.as_ref() != Some(&s) {
             bridge::update(&s);
             self.sent = Some(s);
             return true;
         }
-        false
+        fresh
     }
 }

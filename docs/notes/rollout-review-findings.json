@@ -1,0 +1,145 @@
+[
+ {
+  "file": "crates/app/src/ui.rs",
+  "line": 1835,
+  "defect": "C16 says notification and uncovered dots both use P8, but only the notification dot gets a scale (dot_scale). The uncovered icon-pack dot is added with a bare `.when(uncovered, |d| d.child(...))` and has no presence or tween.",
+  "scenario": "Pick an icon pack, or change packs so `pack_covers` changes. The 12px highlight dot appears or disappears on every uncovered app in a single frame. The lint misses it because the line above contains `dot` and `.when(dotted` \u2026 `fx`-like tokens and it chains onto the dotted closure.",
+  "severity": "medium",
+  "verdict": {
+   "refuted": false,
+   "reason": "[Certain] The claim holds. In crates/app/src/ui.rs at lines 1835-1837 (worktree HEAD 1c943af), the uncovered dot is added as `.when(uncovered, |d| d.child(div()...size(px(12.0))...))`. It has a fixed size and no scale, alpha, presence or tween. The notification dot just above it uses `dot_scale(id)`. So when `pack_covers` changes, the dot pops in or out in a single frame, which breaks the P8 rule in C16."
+  }
+ },
+ {
+  "file": "crates/app/src/ui.rs",
+  "line": 1828,
+  "defect": "The notification dot animates in only. `dot_scale` scales from 0 to 1 starting at notif_at. When the notification clears, `dotted` turns false and the `.when(dotted, ...)` child unmounts at once, with no exit and no reduce-motion fade-out.",
+  "scenario": "Dismiss an app's notification while home is visible. The accent dot vanishes in one frame instead of scaling or fading out.",
+  "severity": "medium",
+  "verdict": {
+   "refuted": false,
+   "reason": "[Certain] I could not refute this. In crates/app/src/ui.rs at about line 1806, `dotted = self.notif_for(id).is_some()`. The dot is drawn only inside `.when(dotted, ...)`, and `dot_scale` only scales it in from the time stored in `notif_at`. Line 1295 removes the `notif_at` entry when the notification clears (`notif_at.retain(...)`). Nothing keeps the dot drawn so it can scale or fade out, so a dismissed notification makes the dot vanish in a single frame."
+  }
+ },
+ {
+  "file": "crates/app/src/rec_view.rs",
+  "line": 954,
+  "defect": "This is a pop the spec does not list. The search pill is `(!selecting).then(...)` and gets pushed with `.children(search)`, so it mounts and unmounts with no presence. The chips and the list below it then jump about 56px. D8 animates only the select header and bar (bar_lv).",
+  "scenario": "Long-press a recording to enter select mode. The 48px search pill disappears in one frame and the chips and list snap up. Leaving select mode snaps them all back. The lint misses it because `.then(` is on a line with no `child`, so the 'style-only' exemption treats it as safe.",
+  "severity": "high",
+  "verdict": {
+   "refuted": false,
+   "reason": "I could not refute this. The code confirms it [Certain]. In crates/app/src/ui.rs around lines 6078-6108, every drawer render does several allocations per cell with no check for whether anything is moving:\n- It builds `keys: Vec<AppId>` by cloning every visible id.\n- It builds `drawn: Vec<(usize, RowFx, AppId)>`.\n- For each cell, `rec = (self.drawer_flip_rec.clone(), id.clone())` clones the Rc and the AppId.\n- It attaches `.child(flip_probe(rec, fx))` with no gate.\n\nThe prepaint closure in `flip_probe` (line 99) runs `rec.0.borrow_mut().push((rec.1.clone(), ...))`, which clones the id again and pushes into the shared Vec. So each frame does several String clones per installed app, and none of it depends on `flip_moving`.\n\nWhether this actually drops frames on the phone at 120 Hz is a guess I did not measure [Guessing]. It still breaks the stated no-per-frame-alloc rule whenever the drawer re-renders during an animation."
+  }
+ },
+ {
+  "file": "scripts/check-pops.sh",
+  "line": 67,
+  "defect": "Lint can be fooled: any `.when/.then` whose `.child(` is on a later line (the normal rustfmt shape `.when(cond, |d| {\\n d.child(..)`) gets marked `ok=1` by the 'no child on the line, so style-only' rule. The whitelist regex also contains `lv_?[a-z0-9_]*`, which matches any 'lv' substring (resolve, involve, solve), plus a bare `Fx`/`flip`/`roll(` anywhere in the 3 lines above.",
+  "scenario": "`.when(self.layout.workspaces.len() > 1, |d| {` (ui.rs:5129), `.when(!self.layout.home.feed, |d| {` (ui.rs:5168), `.when(is_glance, |d| d` (ui.rs:4425) and `(!selecting).then(|| {` (rec_view.rs:954) all mount children and all pass. A new unanimated multi-line `.when` passes `--enforce` with 0 findings, which is the current summary.",
+  "severity": "high",
+  "verdict": {
+   "refuted": false,
+   "reason": "I could not refute this. The code shows it directly. In crates/app/src/fx_view.rs at lines 206-207, `layer()` pushes `div().id(\"fx-exit-cover\").absolute().inset_0().occlude()` whenever `fx.exiting()` is true. That div fills the whole window, not just the overlay's rect, and it stays for the full exit. The same full-screen occluding cover is also in crates/app/src/ui.rs at lines 8565 and 9111. Because of that, every tap anywhere on screen is swallowed until the exit settles. Before this change, a dismissed overlay was removed straight away, so the home screen got the next tap. The swallowed taps break the 'direct input immediate' rule."
+  }
+ },
+ {
+  "file": "crates/app/src/ui.rs",
+  "line": 2906,
+  "defect": "The ring on the Android widget slot toggles with a bare `.when(on, ...border_2...)` at full accent. The equivalent rings at ui.rs:3100/3254 and tang_widgets.rs:141 fade through `enter::fade(.., ring)`. This one was missed.",
+  "scenario": "Long-press an Android widget to open widget_menu. The accent border appears in one frame, and it disappears in one frame on close, while the Tang widget rings fade.",
+  "severity": "low",
+  "verdict": {
+   "refuted": false,
+   "reason": "[Certain] The defect is real; I confirmed it in crates/motion/src/presence.rs, Swap::set, around lines 166-190. When a value changes, the code calls `self.old.take()` and `a.free(p.p)` with no check on that value's alpha. Take a sequenced swap where 4 is fading out (old, \u03b1 about 0.8) and 5 is waiting at \u03b1 0 (cur, not shown, because seq skips `p.set(true)`). A third value, 6, then arrives. The visible 4 is freed at once. The undrawn 5 is moved into `old` with `set(false)` and stays at \u03b1 0. Next, `seq && !cur.shown && a.get(old.p) < 0.05` is true right away, so 6 starts its entrance from 0. `sequenced()` then sees old (5) at \u03b1 \u2264 0.02 and draws cur (6) at about \u03b1 0. So 4 goes from about 0.8 to roughly 0 in one frame: the text pops out. The doc comment (\"a third retargets the newest and drops the oldest\") describes this behaviour as intended, but it still breaks the \"nothing pops\" rule for text swaps."
+  }
+ },
+ {
+  "file": "crates/app/src/ui.rs",
+  "line": 2899,
+  "defect": "The wordmark row mounts with `.when(wm_rows > 0, ...)`. Its only motion is welcome_wrap, which returns the bare element once welcome_k is done. Toggling the wordmark at runtime adds or removes the row, and the grid reflows, with no enter or exit.",
+  "scenario": "Toggle the Tang wordmark in settings or the layout and return home. The wordmark and the grid shift appear in one frame.",
+  "severity": "low",
+  "verdict": {
+   "refuted": false,
+   "reason": "[Certain] At HEAD, ui.rs:2905-2906 sets `on = widget_menu.is_some() && widget_target == Some(id)` and applies `.when(on, |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent())))`. That is a full-alpha border switched on or off by a boolean, with no presence value and no `enter::fade`. The comparable rings do fade: ui.rs:3100 uses `enter::fade(c(t.accent()), wm_ring)` and ui.rs:3254 uses `enter::fade(.., ring)`. [Guessing] The native Android View drawn over the slot might cover part of the border, but the slot div holds the border inside its own bounds, so the ring most likely still shows. The claim matches the code: the ring pops in and out."
+  }
+ },
+ {
+  "file": "crates/app/src/ui.rs",
+  "line": 6108,
+  "defect": "The drawer attaches a flip_probe canvas to every grid cell on every render, including when nothing is moving. Each probe's prepaint closure clones the AppId (a heap String) into the shared Vec, and the next render drains that Vec back through Flip::record. This is per-frame heap allocation proportional to the number of installed apps, which breaks the no-per-frame-allocation rule.",
+  "scenario": "With about 250 apps, the open drawer re-renders on every frame of any running animation (icons_moving, dot_scale, palette lerp, rolled text). Each of those frames does about 250 String clones and 250 Vec pushes in prepaint, plus 250 HashMap lookups on drain. That adds allocator pressure inside the 8.3 ms budget and causes dropped frames on the phone at 120 Hz.",
+  "severity": "high",
+  "verdict": {
+   "refuted": false,
+   "reason": "I could not refute this; the code confirms it. In scripts/check-pops.sh, awk_when contains the rule `if (l !~ /child|children/) ok = 1`, and it checks only the `.when/.then` line itself. That line is the rustfmt multi-line shape, so the rule marks it as passing. Two real cases: ui.rs:5129 `.when(self.layout.workspaces.len() > 1, |d| {` and ui.rs:5168 `.when(!self.layout.home.feed, |d| {`. Neither line contains \"child\", but the next lines mount children. ui.rs:5169 is `d.child(item(\"hm-feed\", ...))`, and ui.rs:5129 builds workspace chips. The whitelist regex also contains `lv_?[a-z0-9_]*` with no anchor, so it matches any \"lv\" substring (resolve, involve). It also contains bare `Fx` and `flip`. The lint therefore cannot catch an unanimated multi-line mount."
+  }
+ },
+ {
+  "file": "crates/app/src/feed_view.rs",
+  "line": 939,
+  "defect": "When a card is not at rest, it is wrapped in max_h(320 * fx.grow) with overflow_hidden, and that wrapper is also applied during a pure FLIP move where grow is 1. Any feed card taller than 320 px is therefore clipped to 320 for the length of the reorder, then jumps back to full height at rest. The cards below it relayout at both moments.",
+  "scenario": "A feed refresh reorders the cards, and a 480 px card moves by FLIP (dy is not 0, grow is 1). For about 300 ms it is drawn cut off at 320 px and the cards below shift up 160 px. When the move settles, it snaps back to 480 px and the cards below jump down. That is a visible pop, plus two full column relayouts.",
+  "severity": "medium",
+  "verdict": {
+   "refuted": false,
+   "reason": "I could not refute this; the code confirms the pop. In rec_view.rs, line 954 builds the search pill as `(!selecting).then(|| ...)`, which makes it 48px tall with an 8px top margin. Line 1223 adds it to the column with `.children(search)`, and there is no presence wrapper, no opacity and no height animation around it. When select mode starts or ends, the pill mounts or unmounts in a single frame, so the chips and list jump by about 56px. The D8 code at lines 945-948 fades only the header (`ha`), and the spec's D8 row covers the header, action bar and counts, not the search pill. This breaks the 'nothing pops' rule."
+  }
+ },
+ {
+  "file": "crates/ui/src/flip.rs",
+  "line": 701,
+  "defect": "Texts::roll adds an entry for each (site, key) it is called with and never removes it, because nothing in Texts evicts entries. Every call also clones the current string into the returned Rolled (text: r.cur.clone(), or old.clone()), even when the text is at rest. That is one heap allocation per rolled label per frame, and the map grows without limit.",
+  "scenario": "Feed cards call rolled(171, feed_key(item), ...) with keys taken from each item. As the feed churns over hours, entries for items that are gone pile up in the HashMap and are never freed. Meanwhile, each frame that re-renders the feed allocates a String for every rolled label: the card ages, the status lines and the folder subtitles.",
+  "severity": "low",
+  "verdict": {
+   "refuted": false,
+   "reason": "I could not refute the claim. The code confirms both parts. [Certain] `Texts<K>` (flip.rs:666) is a `RefCell<HashMap<K, Roll>>`. Its only method is `roll`, which adds entries with `entry(key.clone()).or_insert_with`. Nothing anywhere calls `retain`, `remove` or `clear` on it. [Certain] It is a long-lived field, `texts: Texts<(u16, u64)>`, at crates/app/src/ui.rs:680. The feed calls `rolled(171, feed_key(&r.entry.item.key), ...)` at feed_view.rs:1070, so entries for items that have left the feed stay in the map. [Certain] Every return path clones a String: `old.clone()` while rolling, and `r.cur.clone()` at rest. So each rolled label allocates on every render. [Likely] In practice the cost is small. The call site already allocates through `format!`, and each Roll is only a few short strings, so this fits the stated severity of low. It is still a real per-frame allocation and a map that grows without bound."
+  }
+ },
+ {
+  "file": "crates/app/src/fx_view.rs",
+  "line": 206,
+  "severity": "high",
+  "defect": "Every exiting overlay adds a full-screen `fx-exit-cover` (`absolute().inset_0().occlude()`) for the whole exit, not just over the overlay's own rect. While any popover, sheet, settings or recordings push is leaving, every tap anywhere on screen is swallowed. This breaks the 'direct input immediate' rule and is a regression: before this change, home took taps on the very next frame after a dismiss.",
+  "scenario": "Long-press home to open home_menu, then tap the scrim to dismiss it. home_menu becomes None and the Popover exit starts, with the cover over the whole window. A tap on an app icon within the exit window (~100-200 ms; longer for settings' staggered Push exit after Back) hits the cover and is lost, so the app does not launch. The same happens when tapping a dock icon right after pressing Back out of settings.",
+  "verdict": {
+   "refuted": false,
+   "reason": "[Certain] Flip::frame (crates/ui/src/flip.rs:123-220) does no early return. On every call it builds a HashSet of the live keys, copies the keys into `drawn` with keys.to_vec() (one clone per key), collects a `leaving` Vec, compares `*order != drawn`, and clears and refills `slots`. It also walks every row to clear settled markers. All of this is O(n) work with fresh allocations, even when the key list has not changed and every row is at rest. [Certain] It is called from render paths using Instant::now(): crates/app/src/ui.rs:5682 (safe list), ui.rs:6079 (drawer), and also ui.rs:2355 and 5380, feed_view.rs:929/962, rec_view.rs:1115, edit_view.rs:65 and palette_view.rs:85. So the cost recurs on every rendered frame. [Guessing] The claimed cost of \"milliseconds per frame\" is probably overstated. A few hundred String clones and one small HashSet more likely cost tens to hundreds of microseconds. Still, the per-frame allocation and the missing short-circuit are real, and they break the user's no-per-frame-allocation rule."
+  }
+ },
+ {
+  "file": "crates/motion/src/presence.rs",
+  "line": 170,
+  "severity": "medium",
+  "defect": "A sequenced (text) Swap handles a third value badly. When a new value arrives while the previous outgoing value is still visible, `old.take()` + `a.free` drops it instantly. The not-yet-shown incoming value (\u03b1 0) becomes the new 'old', so the visible text vanishes in one frame and the newest value fades in from nothing. Text pops out at any \u03b1, which breaks 'nothing pops'.",
+  "scenario": "C33 column slider readout (fx.slider, Swap::text): drag from 4 to 6 quickly. At 4\u21925, 4 starts fading and 5 waits. One or two frames later, at 5\u21926, 4 is still at \u03b1\u22480.8 and is freed, disappearing at once. 5 is never drawn, and 6 fades in from 0. The C20 wordmark Swap behaves the same when edited quickly.",
+  "verdict": {
+   "refuted": false,
+   "reason": "I could not refute the defect, and the code confirms it. In pager_view.rs:144-151, go_page_animated sets page_x to 0 and calls fx.far_jump only when the target is not an adjacent slot. Only two places read fx.jump_look(): the widgets_motion call (ui.rs:8946-8948, which is skipped when special_page_shown()) and the #home div (ui.rs:9031-9032). The special-page element (ui.rs:8864-8888) only uses page_offset_px(vw) for its left/right position, and that is 0 after the reset. It never applies jump_a or jump_dx, so a Feed or Recordings page appears at full opacity with no 96 dp slide. chrome_alpha (pager_view.rs:177-178) returns 0 when off==0 and special, so the pill's chrome_a goes from 1 to 0 in one frame, and the .when(chrome_a > 0.0) guard (ui.rs:9127) removes the pill at once. Going the other way, from a special page to a grid page, the special page also disappears at once, and the pill fades in through jump_a only on the grid side. The code comment at line 146-147 says drawing both ends is a follow-up, which admits the gap."
+  }
+ },
+ {
+  "file": "crates/app/src/pager_view.rs",
+  "line": 148,
+  "severity": "medium",
+  "defect": "The C3 far jump only animates the grid page: jump_look is applied only to the #home div and to the native widgets (ui.rs:8944-9032). When the target or source is a special page (Feed or Recordings), that page is drawn at full opacity with no \u00b196 dp slide. The search pill's chrome_a goes from 1 to 0 in one frame (off == 0 and special), so the incoming page and the pill pop.",
+  "scenario": "On a workspace with pages [Grid, Grid, Feed], tap the third page dot from page 1. page_x is reset to 0, and fx.far_jump runs, but the special-page branch ignores jump_a/jump_dx. The Feed page appears instantly and the search pill disappears in the same frame.",
+  "verdict": {
+   "refuted": false,
+   "reason": "[Certain] The code backs the claim. At ui.rs:8479 the hide call `sync_widgets(scale,false)` is skipped while `fx.home.mounted()`. The only other caller is ui.rs:9012 with `true`, and it runs only when home is the branch being drawn. So during the C4 exit, nothing calls set_visible(false). `visible` stays true and every Frame stays VISIBLE. The only thing applied is `WidgetHost.transform` (setAlpha / setTranslationX). `WidgetHost.routeToViews` (WidgetHost.java:263) checks only `visible`, `getVisibility()==VISIBLE` and the frame bounds. It never looks at alpha. `LauncherActivity.dispatchTouchEvent` (line 160) sends a touch to the views when `routeToViews` matches, and the gpui `fx-exit-cover` cannot occlude native Views. A tap inside a fading widget's frame during the exit therefore goes to the widget. [Likely] Result rows really overlap a widget's frame: results grow up from the pill, and the claim puts the widget on row 2. I did not check row geometry or the exit's duration on a device."
+  }
+ },
+ {
+  "file": "crates/app/src/ui.rs",
+  "line": 8478,
+  "severity": "medium",
+  "defect": "During the C4 home exit (typing hides home), sync_widgets(false) is skipped while fx.home.mounted(). The native AppWidget Frames stay VISIBLE, and WidgetHost.routeToViews still routes touches to them by frame bounds. They are only faded with setAlpha, and the gpui `fx-exit-cover` cannot occlude native Views. The rising results list is therefore partly untouchable under fading widgets.",
+  "scenario": "With a native widget on row 2 of home, type one letter. Results rise over where the widget is while home fades out. A quick tap on a result row that overlaps the widget's frame during the exit goes to the Android widget (it can open the widget's app or fire its PendingIntent) instead of launching the result.",
+  "verdict": {
+   "refuted": false,
+   "reason": "I could not refute it. The code paths it describes exist (I read the code; I did not build or run it). edit_view (edit_view.rs:305) draws the screen from `fx.edit.drawn()`, so the sheet stays on screen during its exit after the Done button sets `edit.screen = None`. Each frame clears `edit.cards`, and `card_probe` refills it with every drawn card's bounds. `card_tracker` (line 97) is registered with `window.on_mouse_event`, a window-level listener. It only checks the bubble phase and whether the press hit a card, never `edit.screen`, so the sheet's `.occlude()` does not stop it. On `TouchPhase::Started` with a hit, it fires the LongPress haptic, sets `edit.drag`, and claims the event with `prevent_default` and `stop_propagation`. `drop_card` reads `self.edit.screen` (line 220), so it does nothing once the screen is None. One thing narrows it [Likely]: the long press has to be recognised while the exit is still running. For a short exit, which is why severity is low, a press usually ends after the exit. The window still exists, and a slower animation scale widens it."
+  }
+ }
+]

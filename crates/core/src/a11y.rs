@@ -38,6 +38,8 @@ pub mod flag {
     pub const SCROLLABLE: u16 = 1 << 8;
     /// Offers ACTION_DISMISS (mapped to Back).
     pub const DISMISSABLE: u16 = 1 << 9;
+    /// A section or card title (TalkBack heading navigation; API 28+).
+    pub const HEADING: u16 = 1 << 10;
 }
 
 /// One virtual view.
@@ -83,7 +85,11 @@ pub fn encode(nodes: &[Node], scale: f32) -> String {
         if !(w > 0.0 && h > 0.0) || n.text.trim().is_empty() || !seen.insert(n.key.as_str()) {
             continue;
         }
-        let (l, t, r, b) = ((x * scale).floor() as i32, (y * scale).floor() as i32, ((x + w) * scale).ceil() as i32, ((y + h) * scale).ceil() as i32);
+        // Every edge rounds the same way, so neighbours that touch in dp
+        // share a pixel edge instead of overlapping by one (floor/ceil did).
+        let (l, t, r, b) = ((x * scale).round() as i32, (y * scale).round() as i32, ((x + w) * scale).round() as i32, ((y + h) * scale).round() as i32);
+        // A sub-pixel mark still gets one pixel rather than an empty rect.
+        let (r, b) = (r.max(l + 1), b.max(t + 1));
         let text: String = n.text.chars().map(|c| if c == '\t' || c == '\n' || c == '\r' { ' ' } else { c }).collect();
         // Reversed while deduplicating; prepend keeps paint order (topmost last).
         out.insert_str(0, &format!("{}\t{l}\t{t}\t{r}\t{b}\t{}\t{}\t{text}\n", id(&n.key), n.role as u8, n.flags));
@@ -111,6 +117,11 @@ pub fn app(label: &str, work: bool, private: bool, paused: bool) -> String {
         s.push_str(", paused. Double-tap to turn on work apps");
     }
     s
+}
+
+/// Drawer A–Z rail letter (one button per letter; `#` = digits and symbols).
+pub fn rail_jump(c: char) -> String {
+    format!("Jump to {c}")
 }
 
 pub fn folder(name: &str, apps: usize) -> String {
@@ -151,6 +162,141 @@ pub fn menu_pane(label: &str) -> String {
 }
 
 pub const CLOSE_MENU: &str = "Close menu";
+/// Scrim behind an open folder card.
+pub const CLOSE_FOLDER: &str = "Close folder";
+
+/// Workspace bar chip: "<name>, workspace, N of M" (selection is a flag).
+pub fn workspace(name: &str, n: usize, of: usize) -> String {
+    format!("{name}, workspace, {n} of {of}")
+}
+
+/// Feed page header icon-only buttons.
+pub const FEED_SORT: &str = "Sort feed";
+pub const FEED_REFRESH: &str = "Refresh feed";
+pub const FEED_ADD: &str = "Add feed";
+
+/// Feed reader chrome.
+pub const FEED_READER_BACK: &str = "Back to feed";
+pub const FEED_READER_OPEN: &str = "Open in Vanadium";
+/// A feed card's ⋮ menu pane title.
+pub fn feed_menu_pane(title: &str) -> String {
+    format!("Options for {title}")
+}
+
+/// A feed card: its title, then where it came from.
+pub fn feed_card(title: &str, source: &str) -> String {
+    if source.is_empty() { title.to_string() } else { format!("{title}, {source}") }
+}
+/// A feed card's overflow (⋮) button.
+pub fn feed_more(title: &str) -> String {
+    format!("More options for {title}")
+}
+
+/// Home long-press menu: pane title and rows. Each row's visible text IS its
+/// spoken label (the UI renders these constants), so TalkBack says what is shown.
+pub const HOME_MENU: &str = "Home options";
+pub const HM_THEMES: &str = "Themes";
+pub const HM_WORKSPACES: &str = "Edit workspaces";
+pub const HM_PAGES: &str = "Edit pages";
+pub const HM_FEED: &str = "Add: Feed page";
+pub const HM_WIDGETS: &str = "Widget Gang";
+pub const HM_WALLPAPER: &str = "Wallpaper & theme";
+pub const HM_ICONS: &str = "Icons";
+pub const HM_SHAPE: &str = "Icon shape";
+pub const HM_SETTINGS: &str = "Home Shebang";
+
+/// Search pill hints, shown with a trailing "…" (`pill_hint`) and spoken bare.
+macro_rules! pill_search { () => { "Find a thang" } }
+macro_rules! pill_filter { () => { "Filter apps" } }
+pub const PILL_SEARCH: &str = pill_search!();
+pub const PILL_FILTER: &str = pill_filter!();
+
+/// The pill's visible placeholder: the spoken hint plus "…".
+pub fn pill_hint(drawer: bool) -> &'static str {
+    if drawer { concat!(pill_filter!(), "…") } else { concat!(pill_search!(), "…") }
+}
+
+/// Folder long-press menu.
+pub fn folder_menu(name: &str) -> String {
+    format!("Folder {name} options")
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderAction {
+    Open,
+    Rename,
+}
+pub fn folder_action(a: FolderAction, name: &str) -> String {
+    match a {
+        FolderAction::Open => format!("Open {name}"),
+        FolderAction::Rename => format!("Rename {name}"),
+    }
+}
+
+/// Folder long-press menu rows: node label == visible text.
+pub const FM_OPEN: &str = "Open";
+pub const FM_RENAME: &str = "Rename";
+pub const FM_UNGROUP: &str = "Break dat gang";
+pub const FM_REMOVE: &str = "Ditch that thang\u{2026}";
+
+/// Edit workspaces / Edit pages controls.
+pub const EDIT_DONE: &str = "Done";
+pub const NEW_WORKSPACE: &str = "New workspace";
+pub const ADD_PAGE: &str = "Add page";
+pub const IMPORT_THEME: &str = "Import…  (Omarchy theme folder)";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WsAction {
+    Rename,
+    Theme,
+    Left,
+    Right,
+    Default,
+    Delete,
+}
+/// A workspace card control; `extra` is the theme name for `Theme`.
+pub fn ws_action(a: WsAction, name: &str, extra: &str) -> String {
+    match a {
+        WsAction::Rename => format!("Rename {name}"),
+        WsAction::Theme => format!("Theme for {name}, {extra}"),
+        WsAction::Left => format!("Move {name} left"),
+        WsAction::Right => format!("Move {name} right"),
+        WsAction::Default => format!("Set default, {name}"),
+        WsAction::Delete => format!("Delete…, {name}"),
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageAction {
+    Remove,
+    Left,
+    Right,
+    Home,
+}
+/// A page card control (`n` is 1-based).
+pub fn page_action(a: PageAction, n: usize) -> String {
+    match a {
+        PageAction::Remove => format!("Remove page {n}"),
+        PageAction::Left => format!("Move page {n} left"),
+        PageAction::Right => format!("Move page {n} right"),
+        PageAction::Home => format!("Make page {n} home"),
+    }
+}
+/// A page card: "Page N of M, <kind>[, home]".
+pub fn page_card(n: usize, of: usize, kind: &str, home: bool) -> String {
+    format!("Page {n} of {of}, {kind}{}", if home { ", home" } else { "" })
+}
+/// System wallpaper target in the theme picker: 1 home, 2 lock, 3 both.
+pub fn set_wallpaper(which: u32) -> &'static str {
+    match which {
+        1 => "Set wallpaper on home screen",
+        2 => "Set wallpaper on lock screen",
+        _ => "Set wallpaper on home and lock screens",
+    }
+}
+
+/// At a Glance segment: its visible text, plus "weather" for the forecast
+/// segment (its glyph carries the meaning otherwise).
+pub fn glance(text: &str, weather: bool) -> String {
+    if weather { format!("Weather, {text}") } else { text.to_string() }
+}
 
 /// A Permissions-tab row: "<Permission>: on|off, opens system page" (the
 /// switch is read-only; a tap opens the app's system details page).
@@ -172,15 +318,50 @@ pub fn pill(query: &str, drawer: bool, loading: bool, error: bool) -> String {
     } else if !query.is_empty() {
         query.into()
     } else if drawer {
-        "Filter apps".into()
+        PILL_FILTER.into()
     } else {
-        "Search apps".into()
+        PILL_SEARCH.into()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feed_card_labels() {
+        assert_eq!(feed_card("Rust 2.0", "blog.rust-lang.org"), "Rust 2.0, blog.rust-lang.org");
+        assert_eq!(feed_card("Rust 2.0", ""), "Rust 2.0");
+        assert_eq!(feed_more("Rust 2.0"), "More options for Rust 2.0");
+    }
+
+    #[test]
+    fn adjacent_hits_share_an_edge() {
+        // Two touching 48 dp hits at a fractional dp offset, density 2.625.
+        let a = Node::new("a", [10.3, 0.0, 48.0, 48.0], Role::Button, "A", 0);
+        let b = Node::new("b", [58.3, 0.0, 48.0, 48.0], Role::Button, "B", 0);
+        let s = encode(&[a, b], 2.625);
+        let f: Vec<Vec<&str>> = s.lines().map(|l| l.split('\t').collect()).collect();
+        assert_eq!(f[0][3], f[1][1]);
+        assert_eq!(f[0][3].parse::<i32>().unwrap() - f[0][1].parse::<i32>().unwrap(), 126);
+    }
+
+    #[test]
+    fn sub_pixel_mark_keeps_one_pixel() {
+        let a = Node::new("a", [10.0, 10.0, 0.1, 0.1], Role::Button, "A", 0);
+        let f: Vec<i32> = encode(&[a], 2.625).lines().next().unwrap().split('\t').skip(1).take(4).map(|v| v.parse().unwrap()).collect();
+        assert!(f[2] > f[0] && f[3] > f[1]);
+    }
+
+    #[test]
+    fn editor_and_menu_labels_are_plain() {
+        assert_eq!(ws_action(WsAction::Left, "Work", ""), "Move Work left");
+        assert_eq!(ws_action(WsAction::Theme, "Work", "Tokyo"), "Theme for Work, Tokyo");
+        assert_eq!(page_action(PageAction::Home, 2), "Make page 2 home");
+        assert_eq!(page_card(1, 3, "Feed", true), "Page 1 of 3, Feed, home");
+        assert_eq!(folder_action(FolderAction::Rename, "The Gang"), "Rename The Gang");
+        assert_eq!(folder_menu("The Gang"), "Folder The Gang options");
+    }
 
     #[test]
     fn perm_rows_say_state_and_destination() {
@@ -214,6 +395,17 @@ mod tests {
     }
 
     #[test]
+    fn visible_text_labels_match_what_is_shown() {
+        assert_eq!(pill("", false, false, false), "Find a thang");
+        for d in [false, true] {
+            assert_eq!(pill_hint(d).trim_end_matches('…'), pill("", d, false, false));
+        }
+        assert_eq!(HM_WIDGETS, "Widget Gang");
+        assert_eq!(HM_SETTINGS, "Home Shebang");
+        assert_eq!(HM_FEED, "Add: Feed page");
+    }
+
+    #[test]
     fn strings() {
         assert_eq!(kb_toggle(false), "Switch to number keypad");
         assert_eq!(kb_toggle(true), "Switch to letter keyboard");
@@ -225,5 +417,10 @@ mod tests {
         assert_eq!(folder("Games", 4), "Folder, Games, 4 apps");
         assert_eq!(pill("", true, false, false), "Filter apps");
         assert_eq!(pill("ma", false, true, false), "Searching");
+        assert_eq!(page(2, 4, None), "Page 2 of 4");
+        assert_eq!(workspace("Work", 2, 3), "Work, workspace, 2 of 3");
+        assert_eq!(glance("18°", true), "Weather, 18°");
+        assert_eq!(glance("Lunch at 12:00", false), "Lunch at 12:00");
+        assert_eq!(FEED_REFRESH, "Refresh feed");
     }
 }

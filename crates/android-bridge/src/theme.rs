@@ -147,6 +147,27 @@ pub fn set_system_wallpaper(argb: &[i32], w: u32, h: u32, which: i32) -> Result<
     })
 }
 
+/// Id of the current wallpaper (which: 1 home, 2 lock); None if unknown.
+pub fn wallpaper_id(which: i32) -> Option<i32> {
+    call_bridge("getWallpaperId", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("getWallpaperId"), jni::jni_sig!("(I)I"), &[jni::objects::JValue::Int(which)]).and_then(|v| v.i()).map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::error!("getWallpaperId: {e}"))
+    .ok()
+    .filter(|&id| id >= 0)
+}
+
+/// Copy the current home wallpaper image to `path`; false for a live
+/// wallpaper or no access.
+pub fn copy_system_wallpaper(path: &str) -> bool {
+    call_bridge("copySystemWallpaper", |env, cls| {
+        let p = env.new_string(path).map_err(|e| e.to_string())?;
+        env.call_static_method(cls, jni::jni_str!("copySystemWallpaper"), jni::jni_sig!("(Ljava/lang/String;)Z"), &[jni::objects::JValue::Object(&p)]).and_then(|v| v.z()).map_err(|e| e.to_string())
+    })
+    .map_err(|e| log::error!("copySystemWallpaper: {e}"))
+    .unwrap_or(false)
+}
+
 /// Theme picker "Import…": SAF folder picker; the copy lands in
 /// `cache/theme-import/‹name›/` (with `.ready`) before the next resume.
 pub fn theme_import_pick() -> bool {

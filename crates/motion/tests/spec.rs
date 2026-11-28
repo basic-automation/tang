@@ -538,11 +538,152 @@ fn swap_keeps_two_values() {
     let mut s = Swap::new(&mut a, 1u32);
     s.set(&mut a, 2, false);
     assert_eq!(s.items(&a, 1.0).map(|(v, _)| v).collect::<Vec<_>>(), vec![1, 2]);
+    // A third value while the oldest is still visible retargets the newest
+    // (2 had not appeared yet); dropping the visible 1 would pop it.
     s.set(&mut a, 3, false);
-    assert_eq!(s.items(&a, 1.0).map(|(v, _)| v).collect::<Vec<_>>(), vec![2, 3]);
+    assert_eq!(s.items(&a, 1.0).map(|(v, _)| v).collect::<Vec<_>>(), vec![1, 3]);
     for f in 1..200 {
         a.tick_dt(f, 1.0 / 120.0, &env);
         s.set(&mut a, 3, false);
     }
     assert_eq!(s.items(&a, 1.0).map(|(v, _)| v).collect::<Vec<_>>(), vec![3]);
+}
+
+#[test]
+fn child_stagger_closed_form() {
+    let env = MotionEnv::default();
+    let mut a = Animator::new();
+    let mut p = Presence::new(&mut a, Pattern::Sheet, false).staggered();
+    p.set(&mut a, true, false);
+    let dt = 1.0 / 120.0;
+    let mut f = 0u64;
+    // 30 ms in: child 0 has moved, child 2 (48 ms delay) has not.
+    for _ in 0..4 {
+        f += 1;
+        a.tick_dt(f, dt, &env);
+    }
+    assert!(p.child_progress(&a, 0) > 0.0);
+    assert_eq!(p.child_progress(&a, 2), 0.0);
+    // Cap 8: child 20 starts with child 8.
+    assert_eq!(p.child_progress(&a, 20), p.child_progress(&a, 8));
+    // Children are monotone behind the parent on the way in.
+    for _ in 0..10 {
+        f += 1;
+        a.tick_dt(f, dt, &env);
+        assert!(p.child_progress(&a, 1) >= p.child_progress(&a, 3));
+    }
+    // Frames keep coming until the last child (8 x 24 ms behind) has settled.
+    let mut frames = 0;
+    while a.tick_dt(f + 1, dt, &env) > 0 {
+        f += 1;
+        frames += 1;
+        assert!(frames < 200);
+    }
+    assert!((p.child_progress(&a, 8) - 1.0).abs() < 1e-3);
+    // Reversal: no delay, every child follows the parent at once.
+    p.set(&mut a, false, false);
+    f += 1;
+    a.tick_dt(f, dt, &env);
+    p.set(&mut a, true, false);
+    assert_eq!(p.child_progress(&a, 7), p.progress(&a));
+    // Under reduce motion there is no stagger.
+    let mut q = Presence::new(&mut a, Pattern::Sheet, false);
+    q.set(&mut a, true, true);
+    f += 1;
+    a.tick_dt(f, dt, &env);
+    assert_eq!(q.child_progress(&a, 5), q.progress(&a));
+}
+
+#[test]
+fn list_exit_stagger() {
+    let env = MotionEnv::default();
+    let mut a = Animator::new();
+    let mut l: PresenceList<u32> = PresenceList::new(Pattern::Item, Stagger::ENTER);
+    l.sync(&mut a, &[1, 2, 3, 4, 5, 6], true);
+    l.sync(&mut a, &[], false);
+    // First removal starts now, the 6th waits 4 x 12 ms (cap 4).
+    let r = l.rows();
+    assert_eq!(r[0].exit_delay, 0.0);
+    assert!((r[1].exit_delay - 0.012).abs() < 1e-6);
+    assert!((r[5].exit_delay - 0.048).abs() < 1e-6);
+    assert!(r[5].presence.is_shown());
+    let dt = 1.0 / 120.0;
+    let mut f = 0;
+    for _ in 0..7 {
+        f += 1;
+        a.tick_dt(f, dt, &env);
+        l.advance(&mut a, dt);
+    }
+    assert!(!l.rows()[5].presence.is_shown());
+    // A row that comes back mid-exit reverses (no remount).
+    l.sync(&mut a, &[6], false);
+    assert!(l.rows().iter().find(|r| r.key == 6).unwrap().presence.is_shown());
+    for _ in 0..200 {
+        f += 1;
+        a.tick_dt(f, dt, &env);
+        l.advance(&mut a, dt);
+    }
+    assert_eq!(l.rows().len(), 1);
+}
+
+#[test]
+fn text_swap_is_sequenced() {
+    let env = MotionEnv::default();
+    let mut a = Animator::new();
+    let mut s = Swap::text(&mut a, "a");
+    s.set(&mut a, "b", false);
+    let mut f = 0;
+    let mut saw_b = false;
+    for _ in 0..120 {
+        f += 1;
+        a.tick_dt(f, 1.0 / 120.0, &env);
+        s.set(&mut a, "b", false);
+        let (v, l) = s.sequenced(&a, 1.0);
+        if *v == "b" {
+            // The incoming text starts from (near) α 0: no pop.
+            if !saw_b {
+                assert!(l.alpha < 0.2, "incoming starts at {}", l.alpha);
+            }
+            saw_b = true;
+        } else {
+            assert!(!saw_b, "never back to the old text");
+        }
+    }
+    assert!(saw_b);
+    assert!(!s.moving(&a));
+}
+
+#[test]
+fn swap_third_value_never_drops_a_visible_text() {
+    let env = MotionEnv::default();
+    let mut a = Animator::new();
+    let mut s = Swap::text(&mut a, 4u32);
+    s.set(&mut a, 5, false);
+    let mut f = 0;
+    f += 1;
+    a.tick_dt(f, 1.0 / 120.0, &env);
+    s.set(&mut a, 5, false);
+    let (v, l) = s.sequenced(&a, 1.0);
+    assert_eq!(*v, 4);
+    let before = l.alpha;
+    assert!(before > 0.5);
+    // 6 arrives while 4 is still visible: 4 keeps fading from where it was.
+    s.set(&mut a, 6, false);
+    f += 1;
+    a.tick_dt(f, 1.0 / 120.0, &env);
+    s.set(&mut a, 6, false);
+    let (v, l) = s.sequenced(&a, 1.0);
+    assert_eq!(*v, 4, "the visible value is not dropped");
+    assert!(l.alpha <= before && before - l.alpha < 0.3, "{before} -> {}", l.alpha);
+    // Then 6 (not 5) enters, and settles.
+    let mut saw = Vec::new();
+    for _ in 0..120 {
+        f += 1;
+        a.tick_dt(f, 1.0 / 120.0, &env);
+        s.set(&mut a, 6, false);
+        saw.push(*s.sequenced(&a, 1.0).0);
+    }
+    assert!(!saw.contains(&5));
+    assert_eq!(*saw.last().unwrap(), 6);
+    assert!(!s.moving(&a));
 }

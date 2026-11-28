@@ -102,9 +102,7 @@ pub fn rise(pk: f32) -> TileFx {
 
 /// Icon puff face scale, `t_ms` after the tap, motion scale `k`.
 pub fn puff(t_ms: f32, k: f32) -> f32 {
-    if k <= 0.0 {
-        return 1.0;
-    }
+    let k = crate::menu::shorten(k);
     let x = (t_ms / k / PUFF_MS).clamp(0.0, 1.0);
     1.0 + PUFF * (std::f32::consts::PI * x).sin()
 }
@@ -164,6 +162,7 @@ mod tests {
         assert!((puff(240.0, 1.0) - 1.0).abs() < 1e-5);
         assert!((puff(120.0, 1.0) - 1.08).abs() < 1e-5);
         assert!((puff(240.0, 2.0) - 1.08).abs() < 1e-5);
-        assert_eq!(puff(120.0, 0.0), 1.0);
+        // Reduce motion shortens (0.25x floor), never cuts.
+        assert!((puff(30.0, 0.0) - 1.08).abs() < 1e-5);
     }
 }

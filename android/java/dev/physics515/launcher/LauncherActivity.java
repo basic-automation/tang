@@ -46,6 +46,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(null);
+        lastConfig = new Configuration(getResources().getConfiguration());
         Window w = getWindow();
         w.setDecorFitsSystemWindows(false);
         w.setStatusBarColor(0);
@@ -107,7 +108,10 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     }
 
     // ── lifecycle ──
+    private Configuration lastConfig;
     @Override public void onConfigurationChanged(Configuration c) {
+        if (lastConfig != null) android.util.Log.i("launcher", "config change handled in place: diff=0x" + Integer.toHexString(lastConfig.diff(c)));
+        lastConfig = new Configuration(c);
         super.onConfigurationChanged(c);
         if (current == this) LauncherBridge.configurationChanged(c);
     }
