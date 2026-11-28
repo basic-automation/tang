@@ -356,6 +356,18 @@ pub struct Folder {
     pub apps: Vec<AppId>,
 }
 
+impl Folder {
+    /// Add `app` at ring index `at` (clamped; the end when `None`), as
+    /// Launcher3 does for an app dropped into an open folder: it lands in
+    /// the slot under the finger and later apps shift one along. An app
+    /// already inside just moves there.
+    pub fn insert_app(&mut self, app: AppId, at: Option<usize>) {
+        self.apps.retain(|a| *a != app);
+        let i = at.unwrap_or(self.apps.len()).min(self.apps.len());
+        self.apps.insert(i, app);
+    }
+}
+
 /// An Android app widget hosted on home (AppWidgetHost id), stacked in the
 /// top region under the wordmark, full grid width, `rows` grid rows tall.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1257,6 +1269,60 @@ impl Layout {
         out
     }
 
+    /// Change dock density (the dock is just an app grid, so this is a grid
+    /// size change): apps keep their (row, col); nothing is unpinned. Apps
+    /// whose cell is gone go to the shown grid page of `ws`, then each page
+    /// immediately to its right, and a new grid page is inserted there when
+    /// none has room. Returns the new pages.
+    pub fn set_dock_density(&mut self, ws: usize, cols: u32, rows: u32, icons_per_row: u32, dock_rows: u32) -> Vec<(usize, String)> {
+        let moved = remap_dock(&mut self.dock, icons_per_row, dock_rows);
+        if moved.is_empty() || ws >= self.workspaces.len() {
+            return vec![];
+        }
+        let start = self.grid_index(ws).unwrap_or(0);
+        self.overflow_right(ws, start, moved, cols.max(1), rows.max(1))
+    }
+
+    /// Seat `items` in the first free cells of grid page `pi` of `ws` (its
+    /// widgets block their cells), carrying what doesn't fit to the page on
+    /// the right, inserting a new grid page there when needed.
+    pub fn overflow_right(&mut self, ws: usize, mut pi: usize, mut items: Vec<Item>, cols: u32, rows: u32) -> Vec<(usize, String)> {
+        let mut new_pages = Vec::new();
+        if self.workspaces[ws].pages.is_empty() {
+            let at = self.workspaces[ws].insert_grid_after(0);
+            new_pages.push((ws, self.workspaces[ws].pages[at].id.clone()));
+            pi = at;
+        }
+        loop {
+            if !self.workspaces[ws].pages.get(pi).is_some_and(Page::is_grid) {
+                let at = self.workspaces[ws].insert_grid_after(pi);
+                new_pages.push((ws, self.workspaces[ws].pages[at].id.clone()));
+                pi = at;
+            }
+            let pid = self.workspaces[ws].pages[pi].id.clone();
+            let ws_w: Vec<HostedWidget> = self.widgets.iter().filter(|w| w.at.is_some() && self.widget_on(w, ws, &pid)).cloned().collect();
+            let mut rest = Vec::new();
+            for item in items {
+                let cells = &self.workspaces[ws].pages[pi].cells;
+                match first_free(&with_widget_blocks(cells, &ws_w, cols, None), cols, rows) {
+                    Some(p) => self.workspaces[ws].pages[pi].cells.push(Cell { row: p.row, col: p.col, item }),
+                    None => rest.push(item),
+                }
+            }
+            if rest.is_empty() {
+                return new_pages;
+            }
+            items = rest;
+            if self.workspaces[ws].pages.get(pi + 1).is_some_and(Page::is_grid) {
+                pi += 1;
+            } else {
+                let at = self.workspaces[ws].insert_grid_after(pi);
+                new_pages.push((ws, self.workspaces[ws].pages[at].id.clone()));
+                pi = at;
+            }
+        }
+    }
+
     /// Record a column change whose regrid must wait for a portrait frame:
     /// `columns` takes `cols` now (and is saved), the old count is kept in
     /// `regrid_from` until [`Layout::regrid`] runs.
@@ -1829,9 +1895,30 @@ pub enum DensityError {
     HomeFull,
 }
 
-/// Change dock density. Lowering moves the rightmost dock apps (last row
-/// first) to the first free home cells in reading order; refused if home
-/// can't take them. Raising only adds empty slots.
+/// Re-seat the dock at a new density. Every app keeps its (row, col)
+/// (Launcher3 grid migration keeps positions); apps whose cell no longer
+/// exists are returned in reading order. Raising only adds empty slots.
+pub fn remap_dock(dock: &mut Dock, icons_per_row: u32, dock_rows: u32) -> Vec<Item> {
+    let (ipr, drows) = (icons_per_row.max(1), dock_rows.max(1));
+    let old = dock.as_cells();
+    dock.icons_per_row = ipr;
+    dock.rows = drows;
+    dock.slots.clear();
+    let mut out = Vec::new();
+    for c in old {
+        if c.col < ipr && c.row < drows {
+            dock.put((c.row * ipr + c.col) as usize, c.item);
+        } else {
+            out.push(c.item);
+        }
+    }
+    dock.trim();
+    out
+}
+
+/// Change dock density onto one home page (preview tool): apps that no
+/// longer fit go to the first free home cells; refused if home can't take
+/// them. The launcher uses [`Layout::set_dock_density`], which never refuses.
 pub fn set_dock_density(
     dock: &mut Dock,
     home: &mut Vec<Cell>,
@@ -1840,22 +1927,83 @@ pub fn set_dock_density(
     icons_per_row: u32,
     dock_rows: u32,
 ) -> Result<(), DensityError> {
-    let new_cap = (icons_per_row * dock_rows) as usize;
+    let mut d = dock.clone();
+    let moved = remap_dock(&mut d, icons_per_row, dock_rows);
     let mut trial = home.clone();
-    // Slots past the new capacity, rightmost of the last row first.
-    let moved: Vec<Item> = dock.slots.iter().skip(new_cap).rev().flatten().cloned().collect();
-    for item in &moved {
+    for item in moved {
         let p = first_free(&trial, cols, rows).ok_or(DensityError::HomeFull)?;
-        trial.push(Cell { row: p.row, col: p.col, item: item.clone() });
+        trial.push(Cell { row: p.row, col: p.col, item });
     }
-    dock.slots.truncate(new_cap);
-    while dock.slots.last().is_some_and(Option::is_none) {
-        dock.slots.pop();
-    }
-    dock.icons_per_row = icons_per_row;
-    dock.rows = dock_rows;
+    *dock = d;
     *home = trial;
     Ok(())
+}
+
+// ------------------------------------------------------- reorder preview
+
+/// What a live reorder preview replaced: the grid page and dock as they
+/// were. The preview lives in the layout while a drag rests on an occupied
+/// cell; [`ReorderSnap::restore`] puts it back (drag moved on, cancelled,
+/// or a save that must not persist the preview).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReorderSnap {
+    pub ws: usize,
+    pub page: usize,
+    pub cells: Vec<Cell>,
+    pub dock: Dock,
+}
+
+impl ReorderSnap {
+    pub fn restore(&self, l: &mut Layout) {
+        if let Some(p) = l.workspaces.get_mut(self.ws).and_then(|w| w.pages.get_mut(self.page)) {
+            p.cells = self.cells.clone();
+        }
+        l.dock = self.dock.clone();
+    }
+}
+
+/// Launcher3 reorder preview: with the dragged item (`from`) lifted out of
+/// its cell / slot (only when it's on this page: `same_page`), push the
+/// neighbours of `target` aside on the shown grid page of `ws` or in the
+/// dock. Returns the snapshot to restore, or `None` (nothing changed) when
+/// there's no room.
+pub fn apply_reorder_preview(l: &mut Layout, ws: usize, from: &Source, same_page: bool, target: &Target, centre: Option<(f32, f32)>, cols: u32, rows: u32) -> Option<ReorderSnap> {
+    let page = l.grid_index(ws)?;
+    let snap = ReorderSnap { ws, page, cells: l.cells(ws).clone(), dock: l.dock.clone() };
+    match target {
+        Target::Home(at) => {
+            let mut cells = snap.cells.clone();
+            if let (Source::Home(sp), true) = (from, same_page) {
+                cells.retain(|c| c.pos() != *sp);
+            }
+            let occ = with_widget_blocks(&cells, &l.page_widgets(ws), cols.max(1), None);
+            let (_, mut moved) = reorder_icon(&occ, cols.max(1), rows, *at, centre)?;
+            strip_widget_blocks(&mut moved);
+            *l.cells_mut(ws) = moved;
+        }
+        Target::Dock(i) => {
+            let mut dock = snap.dock.clone();
+            if let Source::Dock(j) = from {
+                dock.take(*j);
+            }
+            let at = dock.pos_of(*i);
+            let (_, moved) = reorder_icon(&dock.as_cells(), dock.icons_per_row.max(1), dock.rows.max(1), at, centre)?;
+            dock.set_cells(moved);
+            l.dock = dock;
+        }
+        Target::Outside => return None,
+    }
+    Some(snap)
+}
+
+/// The layout as it should be written to disk: an applied reorder preview
+/// is never saved (a kill mid-drag must not unpin the dragged app).
+pub fn layout_for_save(l: &Layout, preview: Option<&ReorderSnap>) -> Layout {
+    let mut out = l.clone();
+    if let Some(s) = preview {
+        s.restore(&mut out);
+    }
+    out
 }
 
 // ---------------------------------------------------------------- drop rules
@@ -2232,7 +2380,58 @@ mod tests {
         let mut home = vec![cell(0, 0, "x")];
         set_dock_density(&mut dock, &mut home, 4, 2, 3, 1).unwrap();
         assert_eq!(dock.slots, slots(&["a", "b", "c"]));
-        assert_eq!(home, vec![cell(0, 0, "x"), cell(0, 1, "e"), cell(0, 2, "d")]);
+        assert_eq!(home, vec![cell(0, 0, "x"), cell(0, 1, "d"), cell(0, 2, "e")]);
+    }
+
+    #[test]
+    fn dock_column_change_keeps_row_and_col() {
+        // 2 rows of 5 with gaps → 4 per row: (1,0) stays (1,0), (1,2) stays.
+        let mut dock = Dock { icons_per_row: 5, rows: 2, slots: slots(&["a", "", "c", "", "e", "f", "", "h", "", "j"]) };
+        let out = remap_dock(&mut dock, 4, 2);
+        assert_eq!(out, vec![app("e"), app("j")]);
+        assert_eq!(dock.get(0), Some(&app("a")));
+        assert_eq!(dock.get(2), Some(&app("c")));
+        assert_eq!(dock.get(4), Some(&app("f")));
+        assert_eq!(dock.get(6), Some(&app("h")));
+        assert_eq!(dock.len(), 4);
+        // Back to 5 wide: positions unchanged (nothing re-packed).
+        let out = remap_dock(&mut dock, 5, 2);
+        assert!(out.is_empty());
+        assert_eq!(dock.get(5), Some(&app("f")));
+        assert_eq!(dock.get(7), Some(&app("h")));
+    }
+
+    #[test]
+    fn dock_shrink_overflows_right_never_unpins() {
+        let mut l = Layout::default();
+        let ws = l.default_workspace();
+        let gi = l.grid_index(ws).unwrap();
+        // Shown page full (2×2), nothing to its right.
+        *l.cells_mut(ws) = (0..4).map(|i| cell(i / 2, i % 2, &format!("h{i}"))).collect();
+        l.dock = Dock { icons_per_row: 5, rows: 1, slots: slots(&["a", "b", "c", "d", "e"]) };
+        let n_pages = l.workspaces[ws].pages.len();
+        let new = l.set_dock_density(ws, 2, 2, 3, 1);
+        assert_eq!(new.len(), 1);
+        assert_eq!(l.workspaces[ws].pages.len(), n_pages + 1);
+        let right = &l.workspaces[ws].pages[gi + 1];
+        assert!(right.is_grid());
+        assert_eq!(right.cells, vec![cell(0, 0, "d"), cell(0, 1, "e")]);
+        assert_eq!(l.dock.len(), 3);
+    }
+
+    #[test]
+    fn dock_shrink_fills_existing_right_page_first() {
+        let mut l = Layout::default();
+        let ws = l.default_workspace();
+        let gi = l.grid_index(ws).unwrap();
+        *l.cells_mut(ws) = (0..3).map(|i| cell(i / 2, i % 2, &format!("h{i}"))).collect();
+        let at = l.workspaces[ws].insert_grid_after(gi);
+        l.workspaces[ws].pages[at].cells = vec![cell(0, 0, "r")];
+        l.dock = Dock { icons_per_row: 4, rows: 1, slots: slots(&["a", "b", "c", "d"]) };
+        let new = l.set_dock_density(ws, 2, 2, 2, 1);
+        assert!(new.is_empty());
+        assert_eq!(l.workspaces[ws].pages[gi].cells.last(), Some(&cell(1, 1, "c")));
+        assert_eq!(l.workspaces[ws].pages[at].cells, vec![cell(0, 0, "r"), cell(0, 1, "d")]);
     }
 
     #[test]
@@ -2251,6 +2450,52 @@ mod tests {
         set_dock_density(&mut dock, &mut home, 4, 4, 3, 2).unwrap();
         assert!(dock.has_room());
         assert!(home.is_empty());
+    }
+
+    #[test]
+    fn reorder_preview_restores_and_is_never_saved() {
+        let mut l = Layout::default();
+        let ws = l.default_workspace();
+        *l.cells_mut(ws) = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(0, 2, "c")];
+        let orig = l.clone();
+        // Drag "a" and rest on "b": neighbours slide, "a" is lifted out.
+        let snap = apply_reorder_preview(&mut l, ws, &Source::Home(Pos { row: 0, col: 0 }), true, &Target::Home(Pos { row: 0, col: 1 }), None, 4, 4).expect("room");
+        assert!(!l.cells(ws).iter().any(|c| c.item == app("a")));
+        assert_ne!(l, orig);
+        // A save mid-preview writes the real layout.
+        assert_eq!(layout_for_save(&l, Some(&snap)), orig);
+        // Cancel (HOME / lock): restore puts everything back.
+        snap.restore(&mut l);
+        assert_eq!(l, orig);
+    }
+
+    #[test]
+    fn dock_reorder_preview_restores() {
+        let mut l = Layout::default();
+        l.dock = Dock { icons_per_row: 4, rows: 1, slots: slots(&["a", "b", "c", "d"]) };
+        let ws = l.default_workspace();
+        let orig = l.clone();
+        let snap = apply_reorder_preview(&mut l, ws, &Source::Dock(0), true, &Target::Dock(2), None, 4, 4).expect("room");
+        assert!(!l.dock.contains(&app("a")));
+        assert_eq!(l.dock.len(), 3);
+        assert_eq!(layout_for_save(&l, Some(&snap)).dock, orig.dock);
+        snap.restore(&mut l);
+        assert_eq!(l, orig);
+    }
+
+    #[test]
+    fn app_dropped_in_open_folder_lands_in_finger_slot() {
+        let id = |s: &str| AppId::from(s);
+        let mut f = Folder { id: "f".into(), name: "F".into(), apps: vec![id("a"), id("b"), id("c")] };
+        f.insert_app(id("x"), Some(1));
+        assert_eq!(f.apps, vec![id("a"), id("x"), id("b"), id("c")]);
+        f.insert_app(id("y"), Some(99));
+        assert_eq!(f.apps.last(), Some(&id("y")));
+        f.insert_app(id("z"), None);
+        assert_eq!(f.apps.last(), Some(&id("z")));
+        f.insert_app(id("x"), Some(0));
+        assert_eq!(f.apps[0], id("x"));
+        assert_eq!(f.apps.iter().filter(|a| **a == id("x")).count(), 1);
     }
 
     fn slots(v: &[&str]) -> Vec<Option<Item>> {

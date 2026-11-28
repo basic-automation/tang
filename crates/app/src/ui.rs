@@ -444,7 +444,7 @@ struct IconReorder {
     target: lay::Target,
     since: Instant,
     /// Applied preview: workspace, grid page index, its cells and the dock before.
-    snap: Option<(usize, usize, Vec<Cell>, lay::Dock)>,
+    snap: Option<lay::ReorderSnap>,
 }
 
 /// Launcher3 `prepareToUndoDelete`: a removal waits behind an Undo
@@ -469,6 +469,9 @@ struct FolderDrag {
     outside_since: Option<Instant>,
     /// The folder icon's target when the drag opened it by hovering (M5).
     opened_from: Option<lay::Target>,
+    /// Ring index (whole folder) an outside app lands at on drop: the slot
+    /// under the finger after the rest (Launcher3 in-folder drop).
+    join_at: Option<usize>,
 }
 
 /// Launcher3 `Folder.REORDER_DELAY`: rest on a slot before the apps shift.
@@ -795,6 +798,8 @@ struct LauncherView {
     drawer_flip: tang_ui::flip::Flip<AppId>,
     /// C15: home grid cells (install / remove / move).
     home_cells: tang_ui::flip::Cells<Item>,
+    /// Dock slots: same FLIP as home (push-aside preview, drops, Remove, Undo).
+    dock_cells: tang_ui::flip::Cells<Item>,
     /// C26: command palette rows.
     palette_flip: tang_ui::flip::Flip<u64>,
     /// A2: hidden-apps rows in settings.
@@ -1102,6 +1107,7 @@ impl LauncherView {
             drawer_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, true).with_stagger(tang_motion::Stagger::new(24, 2)),
             drawer_pitch: Default::default(),
             home_cells: Default::default(),
+            dock_cells: Default::default(),
             palette_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false),
             toggles: Default::default(),
             hidden_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false),
@@ -1348,7 +1354,7 @@ impl LauncherView {
                 let def = self.layout.default_workspace();
                 self.switch_workspace(def);
                 self.menu = None;
-                self.drag = None;
+                self.drag_abort();
                 self.drag_from_ws = None;
                 self.drag_from_page = None;
                 // HOME lands on the workspace's home page: one slot away it
@@ -1401,7 +1407,7 @@ impl LauncherView {
                     self.finish_folder_rename();
                 } else if self.folder_confirm_remove.take().is_some() {
                 } else if self.folder_menu.take().is_some() {
-                    self.drag = None;
+                    self.drag_abort();
                 } else if self.folder_open.is_some() {
                     self.close_folder();
                 // motion: static (exits via fx.widget_edit: B10)
@@ -1584,8 +1590,9 @@ impl LauncherView {
                 // screen or another app.
                 self.rec_pause_for_background();
                 // A gesture cut off by lock / app switch never gets its end
-                // event; drop its state so the first tap after resume works.
-                self.drag = None;
+                // event; drop its state so the first tap after resume works
+                // (a live reorder preview goes back first).
+                self.drag_abort();
                 self.preview = None;
                 self.press = None;
                 self.home_menu = None;
@@ -1943,7 +1950,9 @@ impl LauncherView {
         if let Some(p) = self.pending_removal.take() {
             self.finish_removal(p);
         }
-        let mut layout = self.layout.clone();
+        // A live reorder preview is never written (a kill mid-drag must not
+        // unpin the dragged app or keep its neighbours pushed aside).
+        let mut layout = lay::layout_for_save(&self.layout, self.icon_reorder.as_ref().and_then(|r| r.snap.as_ref()));
         // A dropped widget still binding / configuring isn't saved (nor its
         // push-aside): a kill mid-configure must not leave a dead slot.
         if let Some(pw) = &self.pending_widget {
@@ -2005,6 +2014,9 @@ impl LauncherView {
     /// Undo: everything comes back where it was (icons FLIP home).
     fn undo_removal(&mut self, cx: &mut Context<Self>) {
         let Some(p) = self.pending_removal.take() else { return };
+        // A live reorder preview is undone first (its snapshot would be stale).
+        self.icon_reorder_revert();
+        self.icon_reorder = None;
         let page = self.layout.current_page;
         self.layout = p.before;
         self.layout.current_page = page;
@@ -3309,13 +3321,46 @@ impl LauncherView {
         // Dock rows stack upward from the pill: slot 0 is bottom-left.
         let mut dock_el = div().flex().flex_col_reverse().px_3().gap(px(DOCK_GAP)).pt(px(DOCK_PAD_TOP)).pb(px(DOCK_PAD_BOTTOM));
         // The dock is a small grid: every item keeps its slot (Launcher3 hotseat).
+        // Its moves FLIP like home's; rows are fed top-down (visual order).
+        let (dipr, drows) = (dock.icons_per_row.max(1), dock.rows.max(1));
+        let dock_pitch = dock_icon + DOCK_GAP;
+        let dock_scope = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (dipr, drows).hash(&mut h);
+            h.finish()
+        };
+        let dock_placed: Vec<(Item, (u32, u32))> = (0..(dipr * drows) as usize)
+            .filter_map(|i| dock.get(i).map(|it| (it.clone(), (drows - 1 - i as u32 / dipr, i as u32 % dipr))))
+            .collect();
+        if self.dock_cells.frame(dock_scope, &dock_placed, (slot_w, dock_pitch), now_c, kc, rmc) {
+            self.icons_moving.set(true);
+        }
         for r in 0..dock.rows {
             let mut row = div().flex();
             for k in 0..dock.icons_per_row {
                 let idx = (r * dock.icons_per_row + k) as usize;
+                let vis = (drows - 1 - r, k);
                 row = row.child(match dock.get(idx) {
-                    Some(it) => self.tile(("dock", idx), it, lay::Source::Dock(idx), dock_icon, slot_w, false, cx),
-                    None => div().w(px(slot_w)).into_any_element(),
+                    Some(it) => {
+                        let fx = self.dock_cells.look(it, now_c, kc, rmc);
+                        let el = self.tile(("dock", idx), it, lay::Source::Dock(idx), dock_icon * fx.scale, slot_w, false, cx);
+                        if fx.is_rest() { el } else {
+                            self.icons_moving.set(true);
+                            div().relative().left(px(fx.dx)).top(px(fx.dy + dock_icon * (1.0 - fx.scale) / 2.0)).opacity(fx.alpha).child(el).into_any_element()
+                        }
+                    }
+                    None => match self.dock_cells.leaving_at(vis, now_c, kc, rmc) {
+                        // Removed: fades and shrinks in its old slot (no input).
+                        Some((item, fx)) => {
+                            self.icons_moving.set(true);
+                            div().w(px(slot_w)).relative().top(px(dock_icon * (1.0 - fx.scale) / 2.0)).opacity(fx.alpha)
+                                .child(self.tile(("dock-out", idx), &item, lay::Source::Dock(idx), dock_icon * fx.scale, slot_w, false, cx))
+                                .child(div().absolute().inset_0().occlude())
+                                .into_any_element()
+                        }
+                        None => div().w(px(slot_w)).into_any_element(),
+                    },
                 });
             }
             dock_el = dock_el.child(self.welcome_wrap(self.welcome_dock_row, row));
@@ -5152,7 +5197,7 @@ impl LauncherView {
                 // (its apps reorder on a rest) and closes FOLDER_EXIT after the
                 // drag leaves; the app leaves the folder only if it lands outside.
                 self.drag_from_folder = Some(fid);
-                self.folder_drag = Some(FolderDrag { slot: None, outside_since: None, opened_from: None });
+                self.folder_drag = Some(FolderDrag { slot: None, outside_since: None, opened_from: None, join_at: None });
             }
             if self.drawer.pos > 0.0 || self.drawer.target > 0.0 {
                 // Dragged out of the drawer: drop onto home.
@@ -5393,7 +5438,7 @@ impl LauncherView {
             }
             self.open_folder(&fid, None);
             self.folder_hover = None;
-            self.folder_drag = Some(FolderDrag { slot: None, outside_since: None, opened_from: Some(t) });
+            self.folder_drag = Some(FolderDrag { slot: None, outside_since: None, opened_from: Some(t), join_at: None });
             return true;
         }
         let fd = self.folder_drag.as_ref().unwrap();
@@ -5410,6 +5455,14 @@ impl LauncherView {
         let (Item::App(app), Some(fid)) = (item, self.folder_open.clone()) else { return false };
         let Some((_, slots, base)) = self.folder_ring_now() else { return false };
         let Some(f) = self.layout.folder(&fid) else { return false };
+        if !f.apps.contains(&app) {
+            // An app from outside joins on drop, in the slot it rests on.
+            if let Some(fd) = self.folder_drag.as_mut() {
+                fd.join_at = Some(base + k);
+                fd.slot = None;
+            }
+            return false;
+        }
         let to = (base + k).min(f.apps.len().saturating_sub(if f.apps.contains(&app) { 1 } else { 0 }));
         if f.apps.iter().position(|a| *a == app) == Some(to) || !f.apps.contains(&app) {
             // Members shift in place; an app from outside joins on drop.
@@ -5486,52 +5539,34 @@ impl LauncherView {
     fn icon_reorder_fire(&mut self) {
         let Some(d) = self.drag.as_ref().filter(|d| d.lifted) else { return };
         let Some(r) = self.icon_reorder.as_ref().filter(|r| r.snap.is_none()) else { return };
-        let (target, pos, item, from) = (r.target.clone(), d.pos, d.item.clone(), d.from.clone());
+        let (target, pos, from) = (r.target.clone(), d.pos, d.from.clone());
         let centre = self.finger_cells(&target, pos);
         let ws = self.current_ws();
         let Some(pi) = self.layout.grid_index(ws) else { return };
         let same_page = self.drag_from_ws.is_none_or(|w| w == ws) && self.drag_from_page.is_none_or(|sp| sp == pi);
-        let before = self.layout.cells(ws).clone();
-        let dock_before = self.layout.dock.clone();
         let g = self.geo;
-        let _ = item;
-        match target {
-            lay::Target::Home(at) => {
-                let mut cells = before.clone();
-                if let (lay::Source::Home(sp), true) = (&from, same_page) {
-                    cells.retain(|c| c.pos() != *sp);
-                }
-                let occ = lay::with_widget_blocks(&cells, &self.layout.page_widgets(ws), g.cols.max(1), None);
-                let Some((_, mut moved)) = lay::reorder_icon(&occ, g.cols.max(1), g.rows, at, centre) else { return };
-                lay::strip_widget_blocks(&mut moved);
-                *self.layout.cells_mut(ws) = moved;
-            }
-            lay::Target::Dock(i) => {
-                let mut dock = dock_before.clone();
-                if let lay::Source::Dock(j) = from {
-                    dock.take(j);
-                }
-                let at = dock.pos_of(i);
-                let Some((_, moved)) = lay::reorder_icon(&dock.as_cells(), dock.icons_per_row.max(1), dock.rows.max(1), at, centre) else { return };
-                dock.set_cells(moved);
-                self.layout.dock = dock;
-            }
-            lay::Target::Outside => return,
-        }
+        let Some(snap) = lay::apply_reorder_preview(&mut self.layout, ws, &from, same_page, &target, centre, g.cols.max(1), g.rows) else { return };
         if let Some(r) = self.icon_reorder.as_mut() {
-            r.snap = Some((ws, pi, before, dock_before));
+            r.snap = Some(snap);
         }
         self.icons_moving.set(true);
     }
 
     /// Put an applied reorder preview back (icons FLIP home).
     fn icon_reorder_revert(&mut self) {
-        let Some((ws, pi, cells, dock)) = self.icon_reorder.as_mut().and_then(|r| r.snap.take()) else { return };
-        if let Some(p) = self.layout.workspaces.get_mut(ws).and_then(|w| w.pages.get_mut(pi)) {
-            p.cells = cells;
-        }
-        self.layout.dock = dock;
+        let Some(snap) = self.icon_reorder.as_mut().and_then(|r| r.snap.take()) else { return };
+        snap.restore(&mut self.layout);
         self.icons_moving.set(true);
+    }
+
+    /// A drag cut off without a drop (HOME, lock, app switch, menu): undo
+    /// any live reorder preview and forget the hover state, so the dragged
+    /// app never goes missing and a stale snapshot never comes back later.
+    fn drag_abort(&mut self) {
+        self.icon_reorder_revert();
+        self.icon_reorder = None;
+        self.folder_hover = None;
+        self.drag = None;
     }
 
     /// Flip the shown grid page while dragging; past the last page a new
@@ -5657,6 +5692,7 @@ impl LauncherView {
         self.icon_reorder = None;
         // C15: the dropped item lands where the finger left it (no FLIP from its old cell).
         self.home_cells.mute(d.item.clone());
+        self.dock_cells.mute(d.item.clone());
         self.edge_hold = None;
         let src_page = self.drag_from_page.take();
         let src_ws = self.drag_from_ws.take();
@@ -5682,6 +5718,7 @@ impl LauncherView {
         };
         let from_folder = self.drag_from_folder.take();
         let mut fdrop = self.folder_drop();
+        let mut join_at = None;
         self.folder_hover = None;
         if let Some(fd) = self.folder_drag.take() {
             let inside = fd.outside_since.is_none() && self.folder_open.is_some();
@@ -5697,6 +5734,10 @@ impl LauncherView {
                 // Opened by hovering (M5): joins the folder like a drop on its icon.
                 if let Some(t) = fd.opened_from {
                     fdrop = Some((t, Item::Folder(fid)));
+                    // In the slot under the finger (the current one if the
+                    // rest timer hasn't run yet).
+                    let now_at = self.folder_ring_now().and_then(|(_, _, base)| fd.slot.map(|(k, _)| base + k));
+                    join_at = now_at.or(fd.join_at);
                 }
             }
         }
@@ -5723,7 +5764,7 @@ impl LauncherView {
                 Item::Folder(fid) => {
                     if let Some(f) = self.layout.folder_mut(&fid) {
                         if !f.apps.contains(&app) {
-                            f.apps.push(app.clone());
+                            f.insert_app(app.clone(), join_at);
                         }
                     }
                 }
@@ -5953,20 +5994,18 @@ impl LauncherView {
         self.save_layout(cx);
     }
 
+    /// Dock density is a grid size change: apps keep their cell; any whose
+    /// cell is gone moves to home's shown page, then the pages to its right
+    /// (or a new one there). Never unpins, never refuses.
     fn set_dock(&mut self, icons: u32, rows: u32, cx: &mut Context<Self>) {
         let ws = self.layout.default_workspace();
         let (cols, hrows) = (self.geo.cols.max(1), self.geo.rows.max(1));
-        let mut dock = self.layout.dock.clone();
-        let mut cells = lay::with_widget_blocks(self.layout.cells(ws), &self.layout.page_widgets(ws), cols, None);
-        match lay::set_dock_density(&mut dock, &mut cells, cols, hrows, icons, rows) {
-            Ok(()) => {
-                lay::strip_widget_blocks(&mut cells);
-                self.layout.dock = dock;
-                *self.layout.cells_mut(ws) = cells;
-                self.save_layout(cx);
-            }
-            Err(lay::DensityError::HomeFull) => actions::toast("Home's packed... Dang! Make room before you shrink the dock."),
+        let new = self.layout.set_dock_density(ws, cols, hrows, icons, rows);
+        if !new.is_empty() {
+            actions::toast("No room on home, so the gang moved right. Bang!");
         }
+        self.icons_moving.set(true);
+        self.save_layout(cx);
     }
 
     fn unhide(&mut self, entry: &str) {
