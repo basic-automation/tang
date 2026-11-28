@@ -11,8 +11,9 @@ use crate::config::{self, Error};
 use crate::{AppId, Config};
 
 /// Current `layout.toml` schema. A file with a higher number loads read-only.
+/// 3 = the dock keeps positions (`[[dock.cell]]`, Launcher3 hotseat cellX);
 /// 2 = workspaces hold ordered pages (grid / feed / recordings); 1 had one grid.
-pub const SCHEMA: u32 = 2;
+pub const SCHEMA: u32 = 3;
 
 pub const MIN_COLUMNS: u32 = 4;
 pub const MIN_DOCK_ICONS: u32 = 3;
@@ -190,6 +191,15 @@ impl WorkspaceLayout {
         keep_id.and_then(|k| self.pages.iter().position(|p| p.id == k)).unwrap_or(0)
     }
 
+    /// Launcher3 `stripEmptyScreens` after a drag: every grid page holding no
+    /// pins and no widgets goes, except the first grid page, the home page
+    /// and `keep` (the page on screen). Returns `keep`'s new index.
+    pub fn strip_empty_pages(&mut self, keep: usize, has_widgets: impl Fn(&str) -> bool) -> usize {
+        let first = self.pages.iter().position(Page::is_grid).map(|i| self.pages[i].id.clone());
+        let candidates: Vec<String> = self.pages.iter().filter(|p| Some(&p.id) != first.as_ref()).map(|p| p.id.clone()).collect();
+        self.prune_pages(&candidates, keep, has_widgets)
+    }
+
     /// A fresh page id with this prefix ("grid-3").
     pub fn new_page_id(&self, prefix: &str) -> String {
         (1..).map(|n| format!("{prefix}-{n}")).find(|id| !self.pages.iter().any(|p| &p.id == id)).unwrap()
@@ -200,13 +210,55 @@ fn default_theme() -> String {
     "default".into()
 }
 
+/// The dock is just a small app grid (Launcher3 `Hotseat` is a one-row
+/// `CellLayout`): every item keeps its slot, removing one leaves a hole,
+/// and a drop lands in the exact slot under the finger.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "DockFile", into = "DockFile")]
 pub struct Dock {
     pub icons_per_row: u32,
     pub rows: u32,
-    /// Reading order: row 0 (bottom, next to the pill) left→right, then row 1…
-    #[serde(default)]
-    pub slots: Vec<Item>,
+    /// Slot `i` (reading order: row 0 = bottom, next to the pill, left→right,
+    /// then row 1…); `None` = empty. Never longer than the items need: the
+    /// capacity is `icons_per_row × rows`.
+    pub slots: Vec<Option<Item>>,
+}
+
+/// One occupied dock slot on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DockCell {
+    pub slot: u32,
+    #[serde(flatten)]
+    pub item: Item,
+}
+
+/// `[dock]` on disk: schema 3 writes `cell`s; schema ≤ 2 had a packed
+/// `slots` list, read as slots 0..n.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DockFile {
+    icons_per_row: u32,
+    rows: u32,
+    #[serde(default, skip_serializing)]
+    slots: Vec<Item>,
+    #[serde(default, rename = "cell", skip_serializing_if = "Vec::is_empty")]
+    cells: Vec<DockCell>,
+}
+
+impl From<DockFile> for Dock {
+    fn from(f: DockFile) -> Self {
+        let mut d = Dock { icons_per_row: f.icons_per_row, rows: f.rows, slots: f.slots.into_iter().map(Some).collect() };
+        for c in f.cells {
+            d.put(c.slot as usize, c.item);
+        }
+        d
+    }
+}
+
+impl From<Dock> for DockFile {
+    fn from(d: Dock) -> Self {
+        let cells = d.slots.into_iter().enumerate().filter_map(|(i, s)| s.map(|item| DockCell { slot: i as u32, item })).collect();
+        DockFile { icons_per_row: d.icons_per_row, rows: d.rows, slots: vec![], cells }
+    }
 }
 
 impl Default for Dock {
@@ -219,8 +271,80 @@ impl Dock {
     pub fn capacity(&self) -> usize {
         (self.icons_per_row * self.rows) as usize
     }
+    /// Occupied slots.
+    pub fn len(&self) -> usize {
+        self.slots.iter().flatten().count()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
     pub fn has_room(&self) -> bool {
-        self.slots.len() < self.capacity()
+        self.first_free().is_some()
+    }
+    /// First empty slot in reading order.
+    pub fn first_free(&self) -> Option<usize> {
+        (0..self.capacity()).find(|&i| self.get(i).is_none())
+    }
+    pub fn get(&self, i: usize) -> Option<&Item> {
+        self.slots.get(i).and_then(Option::as_ref)
+    }
+    /// Every item, in slot order.
+    pub fn items(&self) -> impl Iterator<Item = &Item> {
+        self.slots.iter().flatten()
+    }
+    pub fn items_mut(&mut self) -> impl Iterator<Item = &mut Item> {
+        self.slots.iter_mut().flatten()
+    }
+    pub fn contains(&self, it: &Item) -> bool {
+        self.items().any(|x| x == it)
+    }
+    pub fn position(&self, it: &Item) -> Option<usize> {
+        self.slots.iter().position(|s| s.as_ref() == Some(it))
+    }
+    /// Put `item` in slot `i` (growing the list), returning what was there.
+    pub fn put(&mut self, i: usize, item: Item) -> Option<Item> {
+        if self.slots.len() <= i {
+            self.slots.resize(i + 1, None);
+        }
+        self.slots[i].replace(item)
+    }
+    /// Empty slot `i`; the others keep their places (Launcher3: a gap stays).
+    pub fn take(&mut self, i: usize) -> Option<Item> {
+        let it = self.slots.get_mut(i).and_then(Option::take);
+        self.trim();
+        it
+    }
+    /// Empty every slot holding `it`.
+    pub fn remove_item(&mut self, it: &Item) {
+        for s in self.slots.iter_mut().filter(|s| s.as_ref() == Some(it)) {
+            *s = None;
+        }
+        self.trim();
+    }
+    /// Drop trailing empty slots (storage only; positions are unchanged).
+    fn trim(&mut self) {
+        while self.slots.last().is_some_and(Option::is_none) {
+            self.slots.pop();
+        }
+    }
+    /// Occupied slots as 1×1 grid cells (`cols` = icons per row).
+    pub fn as_cells(&self) -> Vec<Cell> {
+        let cols = self.icons_per_row.max(1);
+        self.slots.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|it| Cell { row: i as u32 / cols, col: i as u32 % cols, item: it.clone() })).collect()
+    }
+    /// Replace the contents from grid cells (inverse of [`Dock::as_cells`]).
+    pub fn set_cells(&mut self, cells: Vec<Cell>) {
+        let cols = self.icons_per_row.max(1);
+        self.slots.clear();
+        for c in cells {
+            self.put((c.row * cols + c.col) as usize, c.item);
+        }
+        self.trim();
+    }
+    /// Slot index ↔ grid position.
+    pub fn pos_of(&self, i: usize) -> Pos {
+        let cols = self.icons_per_row.max(1);
+        Pos { row: i as u32 / cols, col: i as u32 % cols }
     }
 }
 
@@ -230,6 +354,18 @@ pub struct Folder {
     pub name: String,
     #[serde(default)]
     pub apps: Vec<AppId>,
+}
+
+impl Folder {
+    /// Add `app` at ring index `at` (clamped; the end when `None`), as
+    /// Launcher3 does for an app dropped into an open folder: it lands in
+    /// the slot under the finger and later apps shift one along. An app
+    /// already inside just moves there.
+    pub fn insert_app(&mut self, app: AppId, at: Option<usize>) {
+        self.apps.retain(|a| *a != app);
+        let i = at.unwrap_or(self.apps.len()).min(self.apps.len());
+        self.apps.insert(i, app);
+    }
 }
 
 /// An Android app widget hosted on home (AppWidgetHost id), stacked in the
@@ -256,6 +392,97 @@ pub struct HostedWidget {
     /// Workspace id it lives in; `None` = the default workspace (older files).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ws: Option<String>,
+    /// Provider limits in cells (Launcher3 `initSpans`); 0 = unknown (older
+    /// files: min 1, max the grid).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub min_cols: u8,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_cols: u8,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_rows: u8,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
+}
+
+/// Provider size data as Android reports it (dp; 0 = unset).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProviderSize {
+    pub min_w: u32,
+    pub min_h: u32,
+    pub min_resize_w: u32,
+    pub min_resize_h: u32,
+    pub max_resize_w: u32,
+    pub max_resize_h: u32,
+    pub target_cols: u32,
+    pub target_rows: u32,
+    /// `AppWidgetProviderInfo.resizeMode` (1 = horizontal, 2 = vertical).
+    pub resize_mode: u32,
+}
+
+/// A widget's spans in cells: (cols, rows) each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spans {
+    pub min: (u32, u32),
+    pub def: (u32, u32),
+    pub max: (u32, u32),
+    /// Resize handles per axis (horizontal, vertical).
+    pub handles: (bool, bool),
+}
+
+/// Launcher3 `LauncherAppWidgetProviderInfo#initSpans` for one grid:
+/// default from minWidth/Height (or the target cells when within
+/// [min, max]), minimum from minResize, maximum from maxResize, all capped
+/// to the grid; handles per `AppWidgetResizeFrame` (mode allows the axis,
+/// min < grid, max > 1, min < max).
+pub fn spans(p: &ProviderSize, cols: u32, rows: u32, cell_w: f32, cell_h: f32) -> Spans {
+    let (cols, rows) = (cols.max(1), rows.max(1));
+    let n = |dp: u32, cell: f32| ((dp as f32 / cell.max(1.0)).ceil() as u32).max(1);
+    let axis = |min: u32, min_r: u32, max_r: u32, target: u32, cell: f32, count: u32, flag: bool| {
+        let span = n(min, cell);
+        let min_span = if min_r > 0 { n(min_r, cell) } else { span };
+        let max_span = if max_r > 0 && max_r >= min { n(max_r, cell).min(count) } else { count };
+        let mut def = span;
+        if target > 0 && target >= min_span && target <= max_span {
+            def = target;
+        }
+        let def = def.min(count);
+        // An axis the provider won't resize is locked at its default
+        // (stored min = max, so `limits()` keeps it handle-less too).
+        let (min, max) = if flag { (min_span.min(def).max(1), max_span.max(def)) } else { (def, def) };
+        (min, def, max, flag && min < count && max > 1 && min < max)
+    };
+    let h = axis(p.min_w, p.min_resize_w, p.max_resize_w, p.target_cols, cell_w, cols, p.resize_mode & 1 != 0);
+    let v = axis(p.min_h, p.min_resize_h, p.max_resize_h, p.target_rows, cell_h, rows, p.resize_mode & 2 != 0);
+    Spans { min: (h.0, v.0), def: (h.1, v.1), max: (h.2, v.2), handles: (h.3, v.3) }
+}
+
+/// Spans for a Tang-drawn widget (`TANG_WIDGETS` limits), same shape.
+pub fn tang_spans(provider: &str, cols: u32) -> Option<Spans> {
+    let t = TANG_WIDGETS.iter().find(|t| t.0 == provider)?;
+    let cols = cols.max(1);
+    let def = ((t.2 as u32).min(cols), t.3 as u32);
+    let min = ((t.4 as u32).min(def.0).max(1), 1);
+    let max = (cols, (t.5 as u32).max(def.1));
+    Some(Spans { min, def, max, handles: (min.0 < max.0, min.1 < max.1) })
+}
+
+impl HostedWidget {
+    /// Resize / drop limits in cells: stored provider limits, else the old
+    /// defaults (min 1 col / `min_rows`, max the grid).
+    pub fn limits(&self, cols: u32, rows: u32) -> Spans {
+        if let Some(s) = tang_spans(&self.provider, cols) {
+            return s;
+        }
+        let def = self.span(cols);
+        let min = ((self.min_cols as u32).max(1).min(def.0), (self.min_rows as u32).max(1).min(def.1));
+        let max = (
+            if self.max_cols == 0 { cols } else { (self.max_cols as u32).min(cols) }.max(def.0),
+            if self.max_rows == 0 { rows } else { (self.max_rows as u32).min(rows) }.max(def.1),
+        );
+        Spans { min, def, max, handles: (min.0 < max.0, min.1 < max.1) }
+    }
 }
 
 /// Tang-drawn widgets (Phase 5): provider ids. They live in `Layout.widgets`
@@ -357,6 +584,259 @@ pub fn span_free(occupied: &[Cell], cols: u32, rows: u32, at: Pos, w: u32, h: u3
     (at.row..at.row + h).all(|r| (at.col..at.col + w).all(|c| !used.contains(&Pos { row: r, col: c })))
 }
 
+/// Seat a `w`×`h` widget at `at`, pushing the icons under its footprint
+/// aside (Pixel-style): each displaced icon, in reading order, moves to the
+/// free cell nearest where it was, outside the footprint. `blocks` are the
+/// cells other widgets cover (they never move). Returns the new icon cells,
+/// or `None` when the footprint is out of bounds, overlaps a widget, or the
+/// page can't fit the displaced icons.
+pub fn push_aside(cells: &[Cell], blocks: &[Pos], cols: u32, rows: u32, at: Pos, w: u32, h: u32) -> Option<Vec<Cell>> {
+    if w == 0 || h == 0 || at.col + w > cols || at.row + h > rows {
+        return None;
+    }
+    let inside = |p: Pos| p.row >= at.row && p.row < at.row + h && p.col >= at.col && p.col < at.col + w;
+    if blocks.iter().any(|p| inside(*p)) {
+        return None;
+    }
+    let (mut moved, mut kept): (Vec<Cell>, Vec<Cell>) = cells.iter().cloned().partition(|c| inside(c.pos()));
+    if moved.is_empty() {
+        return Some(kept);
+    }
+    moved.sort_by_key(|c| (c.row, c.col));
+    // Occupancy for the search: kept icons, widget blocks and the footprint.
+    let mut occ: Vec<Cell> = kept.clone();
+    let mark = |p: Pos| Cell { row: p.row, col: p.col, item: Item::Folder(WIDGET_BLOCK.into()) };
+    occ.extend(blocks.iter().copied().map(mark));
+    for r in at.row..at.row + h {
+        for c in at.col..at.col + w {
+            occ.push(mark(Pos { row: r, col: c }));
+        }
+    }
+    for c in moved {
+        let p = nearest_free(&occ, cols, rows, c.pos())?;
+        occ.push(mark(p));
+        kept.push(Cell { row: p.row, col: p.col, item: c.item });
+    }
+    Some(kept)
+}
+
+/// Top-left of the `w`×`h` free area (in bounds) nearest `to` (squared
+/// distance, reading order breaks ties).
+pub fn nearest_span(occupied: &[Cell], cols: u32, rows: u32, w: u32, h: u32, to: Pos) -> Option<Pos> {
+    if w == 0 || h == 0 || w > cols || h > rows {
+        return None;
+    }
+    let used: BTreeSet<Pos> = occupied.iter().map(Cell::pos).collect();
+    (0..=rows - h)
+        .flat_map(|r| (0..=cols - w).map(move |c| Pos { row: r, col: c }))
+        .filter(|p| (p.row..p.row + h).all(|r| (p.col..p.col + w).all(|c| !used.contains(&Pos { row: r, col: c }))))
+        .min_by_key(|p| {
+            let dr = p.row as i64 - to.row as i64;
+            let dc = p.col as i64 - to.col as i64;
+            (dr * dr + dc * dc, p.row, p.col)
+        })
+}
+
+/// Cost of one icon pushed aside, in squared cells of distance.
+const PUSH_COST: i64 = 2;
+
+/// Top-left of the `w`×`h` span free of `widgets` nearest `to`, where each
+/// icon under it adds [`PUSH_COST`] (Launcher3 prefers staying near the old
+/// spot and reordering a few icons over jumping far to an empty area). A
+/// span is only taken when the page keeps a free cell for every icon it
+/// pushes. Reading order breaks ties.
+pub fn reorder_span(widgets: &[Cell], icons: &[Cell], cols: u32, rows: u32, w: u32, h: u32, to: Pos) -> Option<Pos> {
+    if w == 0 || h == 0 || w > cols || h > rows {
+        return None;
+    }
+    // Only cells inside the grid count (out-of-bounds pins and blocks
+    // neither take nor free a cell here).
+    let inside = |p: &Pos| p.row < rows && p.col < cols;
+    let used: BTreeSet<Pos> = widgets.iter().map(Cell::pos).filter(inside).collect();
+    let icon_at: BTreeSet<Pos> = icons.iter().map(Cell::pos).filter(|p| inside(p) && !used.contains(p)).collect();
+    let free_total = (cols * rows) as i64 - used.len() as i64 - icon_at.len() as i64;
+    (0..=rows - h)
+        .flat_map(|r| (0..=cols - w).map(move |c| Pos { row: r, col: c }))
+        .filter_map(|p| {
+            let span = (p.row..p.row + h).flat_map(|r| (p.col..p.col + w).map(move |c| Pos { row: r, col: c }));
+            let mut pushed = 0i64;
+            for q in span {
+                if used.contains(&q) {
+                    return None;
+                }
+                pushed += icon_at.contains(&q) as i64;
+            }
+            // Free cells left after the span: the empty cells it doesn't take.
+            let empty_taken = (w * h) as i64 - pushed;
+            (free_total - empty_taken >= pushed).then(|| {
+                let dr = p.row as i64 - to.row as i64;
+                let dc = p.col as i64 - to.col as i64;
+                ((dr * dr + dc * dc + PUSH_COST * pushed, p.row, p.col), p)
+            })
+        })
+        .min_by_key(|(k, _)| *k)
+        .map(|(_, p)| p)
+}
+
+/// Re-seat the placed widgets of ONE grid page for a `cols × rows` grid
+/// (column count or rows changed), like Launcher3's grid migration: each
+/// widget, in reading order, keeps as much width as fits (never under its
+/// minimum) and is pulled in from the right and bottom edges so it stays
+/// fully on the grid. If that spot overlaps a widget already seated, it
+/// takes the widget-free span nearest its old spot, each icon it would push
+/// costing a little distance ([`reorder_span`]; pushed icons then move via
+/// [`fit_around`]). Widgets never overlap each other and
+/// never run past the bottom row. `icons` are the page's pins.
+/// Returns the ids that found no room on this page (left untouched: the
+/// caller moves them to a new page).
+pub fn reseat_page(widgets: &mut [HostedWidget], icons: &[Cell], cols: u32, rows: u32) -> Vec<i32> {
+    let (cols, rows) = (cols.max(1), rows.max(1));
+    let mut order: Vec<usize> = (0..widgets.len()).filter(|&i| widgets[i].at.is_some()).collect();
+    order.sort_by_key(|&i| {
+        let a = widgets[i].at.unwrap();
+        (a.row, a.col)
+    });
+    let mark = |p: Pos| Cell { row: p.row, col: p.col, item: Item::Folder(WIDGET_BLOCK.into()) };
+    let icon_cells: Vec<Cell> = icons.iter().filter(|c| c.row < rows && c.col < cols).map(|c| mark(c.pos())).collect();
+    let mut occ: Vec<Cell> = Vec::new();
+    let mut unfit = Vec::new();
+    for i in order {
+        let w = &widgets[i];
+        let min_w = (w.min_cols as u32).clamp(1, cols);
+        let want = if w.cols == 0 { cols } else { (w.cols as u32).min(cols) }.max(min_w);
+        let h = (w.rows as u32).clamp(1, rows);
+        let at = w.at.unwrap();
+        let clamped = Pos { row: at.row.min(rows - h), col: at.col.min(cols - want) };
+        let spot = if span_free(&occ, cols, rows, clamped, want, h) {
+            Some((clamped, want))
+        } else {
+            // Launcher3 reorder: the spot nearest the old one wins, a pushed
+            // icon costing a little distance, as long as the page still has
+            // free cells for every icon pushed aside.
+            [want, min_w].into_iter().find_map(|cw| reorder_span(&occ, &icon_cells, cols, rows, cw, h, clamped).map(|p| (p, cw)))
+        };
+        let Some((p, cw)) = spot else {
+            unfit.push(w.id);
+            continue;
+        };
+        let w = &mut widgets[i];
+        w.at = Some(p);
+        // `cols = 0` (full width, e.g. Tang widgets) keeps its meaning while it still spans the grid.
+        if !(w.cols == 0 && cw == cols) {
+            w.cols = cw.min(u8::MAX as u32) as u8;
+        }
+        w.rows = h.min(u8::MAX as u32) as u8;
+        occ.extend(w.covered(cols).into_iter().map(mark));
+    }
+    unfit
+}
+
+/// Result of [`Layout::regrid`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Regrid {
+    /// Widgets that fit nowhere on their page and moved to the page on the
+    /// right (an existing one or a new one).
+    pub moved_to_new_page: Vec<i32>,
+    /// (workspace index, page id) of the pages added for them.
+    pub new_pages: Vec<(usize, String)>,
+    /// Widgets whose page or workspace was gone, moved to a grid page.
+    pub adopted: Vec<i32>,
+    /// Widgets whose page is gone and whose workspace has no grid page to
+    /// adopt them (left as they are; the caller logs them).
+    pub orphaned: Vec<i32>,
+}
+
+/// Seat icons around a page's (re-seated) widgets on a `cols × rows` grid,
+/// cell by cell: icons in bounds and off every widget stay put; an icon a
+/// widget now covers moves to the free cell nearest where it was; icons out
+/// of bounds take the first free cells in reading order (like [`fit_into`]).
+/// `Err(Overflow)` lists those that don't fit (`kept` = the grid if confirmed).
+pub fn fit_around(cells: &[Cell], widgets: &[HostedWidget], cols: u32, rows: u32) -> Result<Vec<Cell>, Overflow> {
+    let blocks: BTreeSet<Pos> = widgets.iter().flat_map(|w| w.covered(cols)).collect();
+    let mark = |p: Pos| Cell { row: p.row, col: p.col, item: Item::Folder(WIDGET_BLOCK.into()) };
+    let mut occ: Vec<Cell> = blocks.iter().copied().map(mark).collect();
+    let (stay, rest): (Vec<Cell>, Vec<Cell>) =
+        reading_order(cells).into_iter().partition(|c| c.row < rows && c.col < cols && !blocks.contains(&c.pos()));
+    occ.extend(stay.iter().cloned());
+    let mut kept = stay;
+    let mut dropped = Vec::new();
+    // Covered (in bounds) first, nearest to where they were; then the rest.
+    let (covered, out): (Vec<Cell>, Vec<Cell>) = rest.into_iter().partition(|c| c.row < rows && c.col < cols);
+    for c in covered {
+        match nearest_free(&occ, cols, rows, c.pos()) {
+            Some(p) => {
+                occ.push(mark(p));
+                kept.push(Cell { row: p.row, col: p.col, item: c.item });
+            }
+            None => dropped.push(c.item),
+        }
+    }
+    for c in out {
+        match first_free(&occ, cols, rows) {
+            Some(p) => {
+                occ.push(mark(p));
+                kept.push(Cell { row: p.row, col: p.col, item: c.item });
+            }
+            None => dropped.push(c.item),
+        }
+    }
+    if dropped.is_empty() {
+        Ok(kept)
+    } else {
+        Err(Overflow { kept, dropped })
+    }
+}
+
+/// Undo a push-aside against a page that may have changed since: icons
+/// still on the page go back to where `before` had them; icons added since
+/// keep their cell (or the nearest free one); icons removed since stay
+/// gone. `blocks` are widget cells (never taken).
+pub fn restore_pushed(before: &[Cell], now: &[Cell], blocks: &[Pos], cols: u32, rows: u32) -> Vec<Cell> {
+    let mark = |p: Pos| Cell { row: p.row, col: p.col, item: Item::Folder(WIDGET_BLOCK.into()) };
+    let mut out: Vec<Cell> = before.iter().filter(|b| now.iter().any(|n| n.item == b.item)).cloned().collect();
+    let mut occ: Vec<Cell> = out.clone();
+    occ.extend(blocks.iter().copied().map(mark));
+    for n in now.iter().filter(|n| !before.iter().any(|b| b.item == n.item)) {
+        let taken = occ.iter().any(|o| o.pos() == n.pos());
+        let p = if taken { nearest_free(&occ, cols, rows, n.pos()) } else { Some(n.pos()) };
+        if let Some(p) = p {
+            occ.push(mark(p));
+            out.push(Cell { row: p.row, col: p.col, item: n.item.clone() });
+        } else {
+            // Nowhere free: keep it where it is rather than lose the pin.
+            out.push(n.clone());
+        }
+    }
+    out
+}
+
+impl Layout {
+    /// Where a new `w`×`h` widget goes in workspace `ws` (Launcher3
+    /// `findSpaceOnWorkspace`): the first free span on grid page `from`,
+    /// else on every grid page from the first, else on a new grid page
+    /// after the last one (created here; the bool says so). Full size only:
+    /// nothing shrinks or moves.
+    /// `None` only when the widget can't fit even an empty page.
+    pub fn find_widget_home(&mut self, ws: usize, from: usize, w: u32, h: u32, cols: u32, rows: u32) -> Option<(usize, Pos, bool)> {
+        if w == 0 || h == 0 || w > cols || h > rows || ws >= self.workspaces.len() {
+            return None;
+        }
+        let grids: Vec<usize> = (0..self.workspaces[ws].pages.len()).filter(|&i| self.workspaces[ws].pages[i].is_grid()).collect();
+        let order = grids.iter().copied().filter(|&i| i == from).chain(grids.iter().copied().filter(|&i| i != from));
+        for i in order {
+            let page = &self.workspaces[ws].pages[i];
+            let mine: Vec<HostedWidget> = self.widgets.iter().filter(|x| self.widget_on(x, ws, &page.id)).cloned().collect();
+            let occ = with_widget_blocks(&page.cells, &mine, cols, None);
+            if let Some(p) = find_span(&occ, cols, rows, w, h) {
+                return Some((i, p, false));
+            }
+        }
+        let last = grids.last().copied().unwrap_or(from);
+        let at = self.workspaces[ws].insert_grid_after(last);
+        Some((at, Pos { row: 0, col: 0 }, true))
+    }
+}
+
 fn one() -> u8 {
     1
 }
@@ -381,8 +861,6 @@ pub struct HomePrefs {
     pub wordmark_rows: u8,
     /// Pixel "Allow Home screen rotation" (off = portrait only).
     pub allow_rotation: bool,
-    /// Pixel "Suggestions on Home screen": empty dock slots show predicted apps.
-    pub suggestions: bool,
     /// At a Glance under the wordmark (Phase 6); `glance = false` hides it.
     pub glance: bool,
     /// −1 feed pages (Phase 7); `feed = false` skips every Feed slot, schedules
@@ -399,7 +877,7 @@ pub const WORDMARK_ROWS: std::ops::RangeInclusive<u8> = 1..=3;
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, suggestions: true, glance: true, feed: true, labels: false, drawer_labels: true }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, glance: true, feed: true, labels: false, drawer_labels: true }
     }
 }
 
@@ -439,6 +917,22 @@ pub struct Layout {
     /// Glance weather (Phase 6): opt-in, off by default.
     #[serde(default)]
     pub weather: crate::weather::WeatherPrefs,
+    /// The one-time move of stacked (`at: None`) widgets onto the grid ran.
+    #[serde(default)]
+    pub stack_placed: bool,
+    /// The one-time fit of widgets past the portrait grid's bottom row ran.
+    #[serde(default)]
+    pub bottom_fitted: bool,
+    /// The one-time move from "fills upward" (rows drawn shifted down onto
+    /// the dock) to absolute rows from the top (Launcher3 `cellY`) ran.
+    #[serde(default)]
+    pub top_anchored: bool,
+    /// A column change made where the portrait grid was unknown (launched
+    /// sideways): `columns` already holds the new value (settings shows it),
+    /// this is the old one, and the regrid runs on the first settled
+    /// portrait frame, also after an app kill.
+    #[serde(default)]
+    pub regrid_from: Option<u32>,
 }
 
 fn default_columns() -> u32 {
@@ -477,7 +971,7 @@ impl Layout {
                 pages: vec![Page { id: "home".into(), kind: PAGE_GRID.into(), cells }],
                 home_page: 0,
             }],
-            dock: Dock { icons_per_row: icons, rows: 1, slots: dock_slots },
+            dock: Dock { icons_per_row: icons, rows: 1, slots: dock_slots.into_iter().map(Some).collect() },
             folders: vec![],
             read_only: false,
             current_page: None,
@@ -487,6 +981,10 @@ impl Layout {
             widgets: vec![],
             icon_style: String::new(),
             weather: Default::default(),
+            stack_placed: false,
+            bottom_fitted: false,
+            top_anchored: true,
+            regrid_from: None,
         }
     }
 
@@ -498,6 +996,9 @@ impl Layout {
         }
         let mut l: Layout = config::load(path)?;
         l.read_only = l.schema > SCHEMA;
+        if !l.read_only {
+            l.wordmark_text = l.wordmark_text.trim().to_string();
+        }
         if !l.read_only && l.schema < SCHEMA {
             for w in &mut l.workspaces {
                 w.upgrade();
@@ -508,6 +1009,9 @@ impl Layout {
                 }
             }
             l.schema = SCHEMA;
+        }
+        if !l.read_only {
+            l.pin_widget_cols();
         }
         Ok(l)
     }
@@ -528,11 +1032,11 @@ impl Layout {
         }
         self.seeded = true;
         let ws = self.default_workspace();
-        if !self.dock.slots.is_empty() || self.workspaces.get(ws).is_none() || self.all_cells(ws).next().is_some() {
+        if !self.dock.is_empty() || self.workspaces.get(ws).is_none() || self.all_cells(ws).next().is_some() {
             return true;
         }
         let n = self.dock.capacity();
-        self.dock.slots = ranked.iter().take(n).cloned().map(Item::App).collect();
+        self.dock.slots = ranked.iter().take(n).cloned().map(|a| Some(Item::App(a))).collect();
         let cells = self.cells_mut(ws);
         for id in ranked.iter().skip(n).take((cols * rows.min(2)) as usize) {
             let Some(p) = first_free(cells, cols, rows) else { break };
@@ -592,6 +1096,367 @@ impl Layout {
         in_ws && w.page == page
     }
 
+    /// Older layouts kept some widgets unplaced (`at: None`): a full-width
+    /// stack above the grid of each workspace's shown grid page. Give each a
+    /// real grid slot so it moves and resizes like any other widget, keeping
+    /// the look: the stack takes the top data rows in stored order (clamped
+    /// like the old renderer: at least one grid row stays free, widgets that
+    /// didn't fit stay stacked) and the page's pins and placed widgets move to
+    /// the visual rows they were drawn at (`rows` = portrait grid rows with no
+    /// stack, so the fill shift that put them above the dock is baked in).
+    /// Runs once per layout (`stack_placed`); returns true when the layout
+    /// changed (the flag included), so the caller saves it.
+    pub fn place_stacked_widgets(&mut self, cols: u32, rows: u32) -> bool {
+        if self.stack_placed || rows == 0 {
+            return false;
+        }
+        self.stack_placed = true;
+        let cols = cols.max(1);
+        for ws in 0..self.workspaces.len() {
+            // Only the page the old renderer stacked on; widgets elsewhere
+            // were never drawn and stay as they were.
+            let Some(pi) = self.grid_index(ws) else { continue };
+            if !self.workspaces[ws].pages.get(pi).is_some_and(Page::is_grid) {
+                continue;
+            }
+            let page = self.workspaces[ws].pages[pi].id.clone();
+            let on: Vec<usize> = (0..self.widgets.len()).filter(|&i| self.widget_on(&self.widgets[i], ws, &page)).collect();
+            // Old renderer: each stacked widget gets min(rows, room left with
+            // one grid row kept), zero-row ones are skipped.
+            let mut stack = 0u32;
+            let mut fit: Vec<(usize, u8)> = Vec::new();
+            for &i in on.iter().filter(|&&i| self.widgets[i].at.is_none()) {
+                let w = &self.widgets[i];
+                let cap = TANG_WIDGETS.iter().find(|t| t.0 == w.provider).map_or(u8::MAX, |t| t.5).max(1);
+                let r = (w.rows.min(cap) as u32).min(rows.saturating_sub(1 + stack));
+                if r == 0 {
+                    continue;
+                }
+                fit.push((i, r as u8));
+                stack += r;
+            }
+            if fit.is_empty() {
+                continue;
+            }
+            let placed: Vec<HostedWidget> = on.iter().filter(|&&i| self.widgets[i].at.is_some()).map(|&i| self.widgets[i].clone()).collect();
+            let cells = &mut self.workspaces[ws].pages[pi].cells;
+            let blocked = with_widget_blocks(cells, &placed, cols, None);
+            let down = stack + fill_shift(&blocked, rows - stack);
+            for c in cells.iter_mut() {
+                c.row += down;
+            }
+            for &i in &on {
+                if let Some(p) = &mut self.widgets[i].at {
+                    p.row += down;
+                }
+            }
+            let mut top = 0;
+            for (i, r) in fit {
+                let w = &mut self.widgets[i];
+                w.rows = r;
+                w.min_rows = w.min_rows.clamp(1, r);
+                w.at = Some(Pos { row: top, col: 0 });
+                w.cols = cols.min(u8::MAX as u32) as u8;
+                top += r as u32;
+            }
+        }
+        true
+    }
+
+    /// Placed Android widgets stored with `cols = 0` ("all columns", older
+    /// files) get a concrete width, so a later column change never grows them
+    /// over icons beside them. True when anything changed.
+    pub fn pin_widget_cols(&mut self) -> bool {
+        let cols = self.columns.clamp(1, u8::MAX as u32) as u8;
+        let mut changed = self.follow_grid_tang_widgets(self.regrid_from.unwrap_or(self.columns));
+        // Tang widgets keep 0: they follow the grid width (full width).
+        for w in self.widgets.iter_mut().filter(|w| w.at.is_some() && w.cols == 0 && !w.is_tang()) {
+            w.cols = cols;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Tang widgets stored at the full width of a `grid_cols` grid (older
+    /// files, or a resize/drop to full width) become `cols = 0`: they follow
+    /// the grid width from then on, so a narrower grid never freezes them
+    /// narrow and widening back fills the row again. Android widgets keep
+    /// their stored width (Launcher3). True when anything changed.
+    pub fn follow_grid_tang_widgets(&mut self, grid_cols: u32) -> bool {
+        let mut changed = false;
+        for w in self.widgets.iter_mut().filter(|w| w.is_tang() && w.cols != 0 && w.cols as u32 >= grid_cols.max(1)) {
+            w.cols = 0;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Re-fit EVERY grid page of EVERY workspace for a `cols × rows` grid
+    /// (Launcher3 grid migration): widgets are re-seated per page
+    /// ([`reseat_page`]), then that page's icons are fitted around them
+    /// ([`fit_around`]). Nothing is ever unpinned: what doesn't fit on a page
+    /// (icons and widgets) overflows to the page immediately to its right in
+    /// the same workspace, into its first free cells in reading order; when
+    /// that page is not a grid page (or there is none) a new grid page is
+    /// inserted right there. Sets `columns = cols`.
+    pub fn regrid(&mut self, cols: u32, rows: u32) -> Regrid {
+        let (cols, rows) = (cols.max(1), rows.max(1));
+        let reflow_cols = cols != self.regrid_from.unwrap_or(self.columns);
+        let mut out = Regrid::default();
+        // Full width in the old grid means "follow the grid" (a narrower
+        // Tang widget keeps the width it was given).
+        self.follow_grid_tang_widgets(self.regrid_from.unwrap_or(self.columns));
+        self.adopt_orphan_widgets(&mut out);
+        for ws in 0..self.workspaces.len() {
+            let mut carry_icons: Vec<Item> = Vec::new();
+            let mut carry_w: Vec<usize> = Vec::new();
+            let mut pi = 0;
+            while pi < self.workspaces[ws].pages.len() {
+                if !self.workspaces[ws].pages[pi].is_grid() {
+                    pi += 1;
+                    continue;
+                }
+                let pid = self.workspaces[ws].pages[pi].id.clone();
+                let idx: Vec<usize> = (0..self.widgets.len()).filter(|&i| self.widgets[i].at.is_some() && self.widget_on(&self.widgets[i], ws, &pid) && !carry_w.contains(&i)).collect();
+                let mut ws_w: Vec<HostedWidget> = idx.iter().map(|&i| self.widgets[i].clone()).collect();
+                let unfit = reseat_page(&mut ws_w, &self.workspaces[ws].pages[pi].cells, cols, rows);
+                let mut own_w: Vec<usize> = Vec::new();
+                for (k, &i) in idx.iter().enumerate() {
+                    if unfit.contains(&ws_w[k].id) {
+                        own_w.push(i);
+                    } else {
+                        self.widgets[i] = ws_w[k].clone();
+                    }
+                }
+                let mut seated: Vec<HostedWidget> = ws_w.into_iter().filter(|w| !unfit.contains(&w.id)).collect();
+                let cells = &self.workspaces[ws].pages[pi].cells;
+                // A page with no widgets reflows in reading order on a column
+                // change (as before); otherwise pins stay put where they can.
+                let fitted = if seated.is_empty() && reflow_cols { reflow(cells, cols, rows) } else { fit_around(cells, &seated, cols, rows) };
+                let (mut cells, own_icons) = match fitted {
+                    Ok(c) => (c, vec![]),
+                    Err(o) => (o.kept, o.dropped),
+                };
+                // Overflow from the page on the left lands here first.
+                let mut next_w: Vec<usize> = Vec::new();
+                for i in std::mem::take(&mut carry_w) {
+                    let mut w = self.widgets[i].clone();
+                    let min_w = (w.min_cols as u32).clamp(1, cols);
+                    let want = if w.cols == 0 { cols } else { (w.cols as u32).clamp(min_w, cols) };
+                    let h = (w.rows as u32).clamp(1, rows);
+                    match find_span(&with_widget_blocks(&cells, &seated, cols, None), cols, rows, want, h) {
+                        Some(at) => {
+                            w.at = Some(at);
+                            if !(w.cols == 0 && want == cols) {
+                                w.cols = want.min(u8::MAX as u32) as u8;
+                            }
+                            w.rows = h.min(u8::MAX as u32) as u8;
+                            w.page = pid.clone();
+                            w.ws = self.widget_ws_tag(ws);
+                            out.moved_to_new_page.push(w.id);
+                            seated.push(w.clone());
+                            self.widgets[i] = w;
+                        }
+                        None => next_w.push(i),
+                    }
+                }
+                let mut next_icons: Vec<Item> = Vec::new();
+                for item in std::mem::take(&mut carry_icons) {
+                    match first_free(&with_widget_blocks(&cells, &seated, cols, None), cols, rows) {
+                        Some(p) => cells.push(Cell { row: p.row, col: p.col, item }),
+                        None => next_icons.push(item),
+                    }
+                }
+                self.workspaces[ws].pages[pi].cells = cells;
+                next_w.extend(own_w);
+                next_icons.extend(own_icons);
+                carry_w = next_w;
+                carry_icons = next_icons;
+                let more = !carry_w.is_empty() || !carry_icons.is_empty();
+                let right_is_grid = self.workspaces[ws].pages.get(pi + 1).is_some_and(Page::is_grid);
+                if more && !right_is_grid {
+                    let at = self.workspaces[ws].insert_grid_after(pi);
+                    out.new_pages.push((ws, self.workspaces[ws].pages[at].id.clone()));
+                }
+                pi += 1;
+            }
+        }
+        self.columns = cols;
+        self.regrid_from = None;
+        out
+    }
+
+    /// Change dock density (the dock is just an app grid, so this is a grid
+    /// size change): apps keep their (row, col); nothing is unpinned. Apps
+    /// whose cell is gone go to the shown grid page of `ws`, then each page
+    /// immediately to its right, and a new grid page is inserted there when
+    /// none has room. Returns the new pages.
+    pub fn set_dock_density(&mut self, ws: usize, cols: u32, rows: u32, icons_per_row: u32, dock_rows: u32) -> Vec<(usize, String)> {
+        let moved = remap_dock(&mut self.dock, icons_per_row, dock_rows);
+        if moved.is_empty() || ws >= self.workspaces.len() {
+            return vec![];
+        }
+        let start = self.grid_index(ws).unwrap_or(0);
+        self.overflow_right(ws, start, moved, cols.max(1), rows.max(1))
+    }
+
+    /// Seat `items` in the first free cells of grid page `pi` of `ws` (its
+    /// widgets block their cells), carrying what doesn't fit to the page on
+    /// the right, inserting a new grid page there when needed.
+    pub fn overflow_right(&mut self, ws: usize, mut pi: usize, mut items: Vec<Item>, cols: u32, rows: u32) -> Vec<(usize, String)> {
+        let mut new_pages = Vec::new();
+        if self.workspaces[ws].pages.is_empty() {
+            let at = self.workspaces[ws].insert_grid_after(0);
+            new_pages.push((ws, self.workspaces[ws].pages[at].id.clone()));
+            pi = at;
+        }
+        loop {
+            if !self.workspaces[ws].pages.get(pi).is_some_and(Page::is_grid) {
+                let at = self.workspaces[ws].insert_grid_after(pi);
+                new_pages.push((ws, self.workspaces[ws].pages[at].id.clone()));
+                pi = at;
+            }
+            let pid = self.workspaces[ws].pages[pi].id.clone();
+            let ws_w: Vec<HostedWidget> = self.widgets.iter().filter(|w| w.at.is_some() && self.widget_on(w, ws, &pid)).cloned().collect();
+            let mut rest = Vec::new();
+            for item in items {
+                let cells = &self.workspaces[ws].pages[pi].cells;
+                match first_free(&with_widget_blocks(cells, &ws_w, cols, None), cols, rows) {
+                    Some(p) => self.workspaces[ws].pages[pi].cells.push(Cell { row: p.row, col: p.col, item }),
+                    None => rest.push(item),
+                }
+            }
+            if rest.is_empty() {
+                return new_pages;
+            }
+            items = rest;
+            if self.workspaces[ws].pages.get(pi + 1).is_some_and(Page::is_grid) {
+                pi += 1;
+            } else {
+                let at = self.workspaces[ws].insert_grid_after(pi);
+                new_pages.push((ws, self.workspaces[ws].pages[at].id.clone()));
+                pi = at;
+            }
+        }
+    }
+
+    /// Record a column change whose regrid must wait for a portrait frame:
+    /// `columns` takes `cols` now (and is saved), the old count is kept in
+    /// `regrid_from` until [`Layout::regrid`] runs.
+    pub fn defer_columns(&mut self, cols: u32) {
+        if cols == self.columns {
+            return;
+        }
+        self.regrid_from = Some(self.regrid_from.unwrap_or(self.columns));
+        self.columns = cols;
+        if self.regrid_from == Some(cols) {
+            self.regrid_from = None;
+        }
+    }
+
+    /// Back out a deferred column change (its regrid was declined).
+    pub fn cancel_deferred_columns(&mut self) -> bool {
+        match self.regrid_from.take() {
+            Some(c) => {
+                self.columns = c;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Placed widgets on no grid page (their page or workspace is gone, e.g.
+    /// an older `remove_page`) are adopted, never left behind: they move to
+    /// the shown grid page of their workspace (the default one if theirs is
+    /// gone), keeping their cell so [`reseat_page`] pulls them in or sends
+    /// them to a new page. Listed in `out.adopted`.
+    fn adopt_orphan_widgets(&mut self, out: &mut Regrid) {
+        for i in 0..self.widgets.len() {
+            let w = &self.widgets[i];
+            if w.at.is_none() {
+                continue;
+            }
+            let on_grid = (0..self.workspaces.len()).any(|ws| self.workspaces[ws].pages.iter().any(|p| p.is_grid() && self.widget_on(w, ws, &p.id)));
+            if on_grid {
+                continue;
+            }
+            let ws = match &w.ws {
+                Some(id) => self.workspaces.iter().position(|x| &x.id == id).unwrap_or_else(|| self.default_workspace()),
+                None => self.default_workspace(),
+            };
+            let page = self.grid_index(ws).and_then(|pi| self.workspaces.get(ws).and_then(|x| x.pages.get(pi))).filter(|p| p.is_grid()).map(|p| p.id.clone());
+            let Some(page) = page else {
+                out.orphaned.push(w.id);
+                continue;
+            };
+            let tag = self.widget_ws_tag(ws);
+            let w = &mut self.widgets[i];
+            w.page = page;
+            w.ws = tag;
+            out.adopted.push(w.id);
+        }
+    }
+
+    /// One-time load fix (`bottom_fitted`): a layout from an earlier version
+    /// can hold widgets running past the bottom row of the portrait grid
+    /// (`rows`, from [`PortraitGrid::rows`]). Regrids once without unpinning
+    /// anything; if that would unpin icons, only the widgets past the bottom
+    /// move to new grid pages instead (Launcher3: no room → its own page), so
+    /// no widget is ever left out of view. `Some(report)` when the layout
+    /// changed (the caller saves and logs it), `None` when nothing moved.
+    pub fn fit_widgets_past_bottom(&mut self, rows: u32) -> Option<Regrid> {
+        if self.bottom_fitted || rows == 0 {
+            return None;
+        }
+        self.bottom_fitted = true;
+        let past = |w: &HostedWidget| w.at.is_some_and(|a| a.row + (w.rows as u32).max(1) > rows);
+        if !self.widgets.iter().any(past) {
+            return None;
+        }
+        let cols = self.columns.max(1);
+        Some(self.regrid(cols, rows))
+    }
+
+    /// One-time move to absolute rows (`top_anchored`). Older versions drew
+    /// each grid page shifted down so its last used row sat on the dock and
+    /// stored rows compacted to the top. Bake that shift into every grid
+    /// page of every workspace (pins and placed widgets) so nothing moves on
+    /// screen; from then on rows are absolute from the top, like Launcher3.
+    /// `rows` = portrait grid rows ([`PortraitGrid::rows`]). True when the
+    /// layout changed (flag included), so the caller saves once.
+    pub fn anchor_top(&mut self, rows: u32) -> bool {
+        if self.top_anchored || rows == 0 {
+            return false;
+        }
+        self.top_anchored = true;
+        let cols = self.columns.max(1);
+        for ws in 0..self.workspaces.len() {
+            for pi in 0..self.workspaces[ws].pages.len() {
+                let page = &self.workspaces[ws].pages[pi];
+                if !page.is_grid() {
+                    continue;
+                }
+                let pid = page.id.clone();
+                let on: Vec<usize> = (0..self.widgets.len()).filter(|&i| self.widgets[i].at.is_some() && self.widget_on(&self.widgets[i], ws, &pid)).collect();
+                let placed: Vec<HostedWidget> = on.iter().map(|&i| self.widgets[i].clone()).collect();
+                let cells = &mut self.workspaces[ws].pages[pi].cells;
+                let down = fill_shift(&with_widget_blocks(cells, &placed, cols, None), rows);
+                if down == 0 || (cells.is_empty() && on.is_empty()) {
+                    continue;
+                }
+                for c in cells.iter_mut() {
+                    c.row += down;
+                }
+                for &i in &on {
+                    if let Some(p) = &mut self.widgets[i].at {
+                        p.row += down;
+                    }
+                }
+            }
+        }
+        true
+    }
+
     /// Workspace id to record on a widget placed in `ws` (`None` for the default).
     pub fn widget_ws_tag(&self, ws: usize) -> Option<String> {
         (ws != self.default_workspace()).then(|| self.workspaces.get(ws).map(|w| w.id.clone())).flatten()
@@ -641,7 +1506,7 @@ impl Layout {
                 }
             }
         }
-        for it in &self.dock.slots {
+        for it in self.dock.items() {
             take(it, &mut set);
         }
         set
@@ -657,7 +1522,7 @@ impl Layout {
                 out.push(a.clone());
             }
         };
-        let items = self.workspaces.get(ws).into_iter().flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter()).map(|c| &c.item)).chain(self.dock.slots.iter());
+        let items = self.workspaces.get(ws).into_iter().flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter()).map(|c| &c.item)).chain(self.dock.items());
         for it in items {
             match it {
                 Item::App(a) => push(a, &mut out),
@@ -684,8 +1549,8 @@ impl Layout {
             }
         }
         match &with {
-            Some(it) => self.dock.slots.iter_mut().filter(|s| **s == f).for_each(|s| *s = it.clone()),
-            None => self.dock.slots.retain(|s| *s != f),
+            Some(it) => self.dock.items_mut().filter(|s| **s == f).for_each(|s| *s = it.clone()),
+            None => self.dock.remove_item(&f),
         }
     }
 
@@ -718,7 +1583,7 @@ impl Layout {
             if let Some(a) = apps.next() {
                 c.item = Item::App(a);
             }
-        } else if let Some(s) = dock.iter_mut().find(|s| **s == fi) {
+        } else if let Some(s) = dock.iter_mut().flatten().find(|s| **s == fi) {
             if let Some(a) = apps.next() {
                 *s = Item::App(a);
             }
@@ -737,12 +1602,12 @@ impl Layout {
     /// Pinned on any grid page of the default workspace?
     pub fn on_home(&self, id: &AppId) -> bool {
         let ws = self.default_workspace();
-        // No AppId clone per cell: this runs per app per frame (dock suggestions).
+        // No AppId clone per cell: this runs per app per frame.
         self.all_cells(ws).any(|c| matches!(&c.item, Item::App(a) if a == id)) || self.folder_of(id).is_some()
     }
 
     pub fn in_dock(&self, id: &AppId) -> bool {
-        self.dock.slots.iter().any(|s| matches!(s, Item::App(a) if a == id))
+        self.dock.items().any(|s| matches!(s, Item::App(a) if a == id))
     }
 
     /// Pin to the first free cell of the default workspace.
@@ -770,10 +1635,11 @@ impl Layout {
     }
 
     pub fn pin_dock(&mut self, id: &AppId) -> bool {
-        if !self.dock.has_room() || self.in_dock(id) {
+        if self.in_dock(id) {
             return false;
         }
-        self.dock.slots.push(Item::App(id.clone()));
+        let Some(i) = self.dock.first_free() else { return false };
+        self.dock.put(i, Item::App(id.clone()));
         true
     }
 
@@ -786,7 +1652,7 @@ impl Layout {
                 p.cells.retain(|c| c.item != it);
             }
         }
-        self.dock.slots.retain(|s| *s != it);
+        self.dock.remove_item(&it);
     }
 
     pub fn default_workspace(&self) -> usize {
@@ -849,6 +1715,40 @@ pub fn dock_icon(slot_w: f32) -> f32 {
 /// Fit for dock icons per row: same 24 dp + gap floor as the grid, min 3.
 pub fn fit_dock_icons(width_dp: f32) -> u32 {
     fit_columns(width_dp).max(MIN_DOCK_ICONS)
+}
+
+/// Stable inputs of the PORTRAIT home grid, for any lasting layout change
+/// (column change, one-time fits, the confirm sheet): never the current
+/// frame's rows, which shrink while the top region holds transient rows
+/// (stacked widgets) or landscape shows fewer rows of the same layout.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PortraitGrid {
+    /// Grid width in dp (portrait, side insets removed).
+    pub width: f32,
+    /// Height from the top inset to the dock's top, dp (portrait).
+    pub height: f32,
+    /// Label line height (font scale applied).
+    pub label_h: f32,
+    /// Labels setting.
+    pub labels: bool,
+    /// Rows the wordmark setting reserves at the top.
+    pub wordmark_rows: u32,
+}
+
+impl PortraitGrid {
+    /// Cell height for `cols` columns (same rule as home: icon, label, 8 dp).
+    pub fn cell_h(&self, cols: u32) -> f32 {
+        let cols = clamp_columns(cols, self.width);
+        let cell_w = cell_width(self.width, cols);
+        let icon = grid_icon_for(cell_w, cols);
+        icon + if self.labels && cell_w >= 40.0 { self.label_h + 4.0 } else { 0.0 } + 8.0
+    }
+
+    /// Canonical grid rows (below the wordmark) for `cols` columns.
+    pub fn rows(&self, cols: u32) -> u32 {
+        let total = home_rows(0.0, self.height, self.cell_h(cols));
+        total - self.wordmark_rows.min(total.saturating_sub(1))
+    }
 }
 
 /// Rows = floor((dock top − top-region bottom) / cell height).
@@ -974,36 +1874,13 @@ pub fn fit_into(cells: &[Cell], cols: u32, rows: u32) -> Result<Vec<Cell>, Overf
     }
 }
 
-/// Rows the home grid is shifted down by so its last used row sits directly
-/// above the dock ("fills upward"): `rows − used rows`.
+/// Legacy "fills upward" shift (`rows − used rows`): how far older
+/// versions drew a page down onto the dock. Only the one-time migrations
+/// ([`Layout::anchor_top`], stacked-widget placement) use it; rows are
+/// absolute from the top now, like Launcher3.
 pub fn fill_shift(cells: &[Cell], rows: u32) -> u32 {
     let used = cells.iter().map(|c| c.row + 1).max().unwrap_or(0);
     rows.saturating_sub(used)
-}
-
-/// Drop leading empty rows (row indices start at the first used row). With
-/// [`fill_shift`] the grid looks the same; the data just stays compact.
-pub fn normalize_top(cells: &mut [Cell]) {
-    if let Some(min) = cells.iter().map(|c| c.row).min() {
-        for c in cells.iter_mut() {
-            c.row -= min;
-        }
-    }
-}
-
-/// [`normalize_top`] over pins and placed widgets together.
-pub fn normalize_top_all(cells: &mut [Cell], widgets: &mut [HostedWidget]) {
-    let min = cells.iter().map(|c| c.row).chain(widgets.iter().filter_map(|w| w.at.map(|p| p.row))).min();
-    if let Some(min) = min.filter(|m| *m > 0) {
-        for c in cells.iter_mut() {
-            c.row -= min;
-        }
-        for w in widgets.iter_mut() {
-            if let Some(p) = &mut w.at {
-                p.row -= min;
-            }
-        }
-    }
 }
 
 /// First free cell in reading order.
@@ -1035,9 +1912,30 @@ pub enum DensityError {
     HomeFull,
 }
 
-/// Change dock density. Lowering moves the rightmost dock apps (last row
-/// first) to the first free home cells in reading order; refused if home
-/// can't take them. Raising only adds empty slots.
+/// Re-seat the dock at a new density. Every app keeps its (row, col)
+/// (Launcher3 grid migration keeps positions); apps whose cell no longer
+/// exists are returned in reading order. Raising only adds empty slots.
+pub fn remap_dock(dock: &mut Dock, icons_per_row: u32, dock_rows: u32) -> Vec<Item> {
+    let (ipr, drows) = (icons_per_row.max(1), dock_rows.max(1));
+    let old = dock.as_cells();
+    dock.icons_per_row = ipr;
+    dock.rows = drows;
+    dock.slots.clear();
+    let mut out = Vec::new();
+    for c in old {
+        if c.col < ipr && c.row < drows {
+            dock.put((c.row * ipr + c.col) as usize, c.item);
+        } else {
+            out.push(c.item);
+        }
+    }
+    dock.trim();
+    out
+}
+
+/// Change dock density onto one home page (preview tool): apps that no
+/// longer fit go to the first free home cells; refused if home can't take
+/// them. The launcher uses [`Layout::set_dock_density`], which never refuses.
 pub fn set_dock_density(
     dock: &mut Dock,
     home: &mut Vec<Cell>,
@@ -1046,21 +1944,83 @@ pub fn set_dock_density(
     icons_per_row: u32,
     dock_rows: u32,
 ) -> Result<(), DensityError> {
-    let new_cap = (icons_per_row * dock_rows) as usize;
-    let extra = dock.slots.len().saturating_sub(new_cap);
+    let mut d = dock.clone();
+    let moved = remap_dock(&mut d, icons_per_row, dock_rows);
     let mut trial = home.clone();
-    // Rightmost of the last row first.
-    let mut moved: Vec<Item> = dock.slots[new_cap.min(dock.slots.len())..].iter().rev().cloned().collect();
-    moved.truncate(extra);
-    for item in &moved {
+    for item in moved {
         let p = first_free(&trial, cols, rows).ok_or(DensityError::HomeFull)?;
-        trial.push(Cell { row: p.row, col: p.col, item: item.clone() });
+        trial.push(Cell { row: p.row, col: p.col, item });
     }
-    dock.slots.truncate(new_cap);
-    dock.icons_per_row = icons_per_row;
-    dock.rows = dock_rows;
+    *dock = d;
     *home = trial;
     Ok(())
+}
+
+// ------------------------------------------------------- reorder preview
+
+/// What a live reorder preview replaced: the grid page and dock as they
+/// were. The preview lives in the layout while a drag rests on an occupied
+/// cell; [`ReorderSnap::restore`] puts it back (drag moved on, cancelled,
+/// or a save that must not persist the preview).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReorderSnap {
+    pub ws: usize,
+    pub page: usize,
+    pub cells: Vec<Cell>,
+    pub dock: Dock,
+}
+
+impl ReorderSnap {
+    pub fn restore(&self, l: &mut Layout) {
+        if let Some(p) = l.workspaces.get_mut(self.ws).and_then(|w| w.pages.get_mut(self.page)) {
+            p.cells = self.cells.clone();
+        }
+        l.dock = self.dock.clone();
+    }
+}
+
+/// Launcher3 reorder preview: with the dragged item (`from`) lifted out of
+/// its cell / slot (only when it's on this page: `same_page`), push the
+/// neighbours of `target` aside on the shown grid page of `ws` or in the
+/// dock. Returns the snapshot to restore, or `None` (nothing changed) when
+/// there's no room.
+pub fn apply_reorder_preview(l: &mut Layout, ws: usize, from: &Source, same_page: bool, target: &Target, centre: Option<(f32, f32)>, cols: u32, rows: u32) -> Option<ReorderSnap> {
+    let page = l.grid_index(ws)?;
+    let snap = ReorderSnap { ws, page, cells: l.cells(ws).clone(), dock: l.dock.clone() };
+    match target {
+        Target::Home(at) => {
+            let mut cells = snap.cells.clone();
+            if let (Source::Home(sp), true) = (from, same_page) {
+                cells.retain(|c| c.pos() != *sp);
+            }
+            let occ = with_widget_blocks(&cells, &l.page_widgets(ws), cols.max(1), None);
+            let (_, mut moved) = reorder_icon(&occ, cols.max(1), rows, *at, centre)?;
+            strip_widget_blocks(&mut moved);
+            *l.cells_mut(ws) = moved;
+        }
+        Target::Dock(i) => {
+            let mut dock = snap.dock.clone();
+            if let Source::Dock(j) = from {
+                dock.take(*j);
+            }
+            let at = dock.pos_of(*i);
+            let (_, moved) = reorder_icon(&dock.as_cells(), dock.icons_per_row.max(1), dock.rows.max(1), at, centre)?;
+            dock.set_cells(moved);
+            l.dock = dock;
+        }
+        Target::Outside => return None,
+    }
+    Some(snap)
+}
+
+/// The layout as it should be written to disk: an applied reorder preview
+/// is never saved (a kill mid-drag must not unpin the dragged app).
+pub fn layout_for_save(l: &Layout, preview: Option<&ReorderSnap>) -> Layout {
+    let mut out = l.clone();
+    if let Some(s) = preview {
+        s.restore(&mut out);
+    }
+    out
 }
 
 // ---------------------------------------------------------------- drop rules
@@ -1088,7 +2048,48 @@ pub enum Feedback {
     Reject,
 }
 
+/// Launcher3 `Workspace.mMaxDistanceForFolderCreation` as a share of the
+/// icon size (phones; tablets use 0.75).
+pub const FOLDER_CREATION_FACTOR: f32 = 0.55;
+
+/// Is a finger offset `(dx, dy)` from an icon's centre close enough to make
+/// or join a folder (Launcher3 `isNearAnIcon` distance test)? Outside it the
+/// drag reorders instead.
+pub fn within_folder_distance(offset: (f32, f32), icon: f32) -> bool {
+    let max = FOLDER_CREATION_FACTOR * icon;
+    offset.0 * offset.0 + offset.1 * offset.1 <= max * max
+}
+
+/// Launcher3 `ReorderAlgorithm` for a 1×1 item (icon / folder) dropped at
+/// `to` on a grid of `cols`×`rows`, finger centre `centre` in cells (cell
+/// (0,0)'s centre is (0.5, 0.5); `None` = the target cell's centre).
+/// `cells` must not hold the dragged item (its own cell counts as free,
+/// `markCellsAsUnoccupiedForView`), so a full page can be rearranged.
+/// Widget block cells ([`WIDGET_BLOCK`]) never move. Returns where the item
+/// lands and the other cells after the push; `None` = no room at all.
+pub fn reorder_icon(cells: &[Cell], cols: u32, rows: u32, to: Pos, centre: Option<(f32, f32)>) -> Option<(Pos, Vec<Cell>)> {
+    use crate::reorder::{calculate_reorder, Piece, Req, Span};
+    if cols == 0 || rows == 0 {
+        return None;
+    }
+    let block = Item::Folder(WIDGET_BLOCK.into());
+    let pieces: Vec<Piece> = cells.iter().map(|c| Piece { at: Span::new(c.col as i32, c.row as i32, 1, 1), movable: c.item != block }).collect();
+    let (cx, cy) = centre.unwrap_or((to.col as f32 + 0.5, to.row as f32 + 0.5));
+    let req = Req { cols: cols as i32, rows: rows as i32, cx, cy, w: 1, h: 1, min_w: 1, min_h: 1 };
+    match calculate_reorder(&pieces, &req) {
+        Some(sol) => {
+            let moved = cells.iter().zip(&sol.items).map(|(c, s)| Cell { row: s.y as u32, col: s.x as u32, item: c.item.clone() }).collect();
+            Some((Pos { row: sol.at.y as u32, col: sol.at.x as u32 }, moved))
+        }
+        // Fallback (should not happen when a cell is free): nearest free cell.
+        None => nearest_free(cells, cols, rows, to).map(|p| (p, cells.to_vec())),
+    }
+}
+
 /// Apply a drop. On `Reject` nothing changes and the icon springs back.
+/// Home and dock are both grids (Launcher3 `Workspace` / `Hotseat` are
+/// `CellLayout`s): a drop on an occupied cell pushes the others aside
+/// ([`reorder_icon`]); a grid with no room rejects (no swap-out).
 pub fn drop_item(
     layout_home: &mut Vec<Cell>,
     dock: &mut Dock,
@@ -1098,56 +2099,63 @@ pub fn drop_item(
     from: Source,
     to: Target,
 ) -> Feedback {
+    drop_item_at(layout_home, dock, cols, rows, item, from, to, None)
+}
+
+/// [`drop_item`] with the finger's centre in cells of the target grid (for
+/// the push direction; `None` = the target cell's centre).
+#[allow(clippy::too_many_arguments)]
+pub fn drop_item_at(
+    layout_home: &mut Vec<Cell>,
+    dock: &mut Dock,
+    cols: u32,
+    rows: u32,
+    item: Item,
+    from: Source,
+    to: Target,
+    centre: Option<(f32, f32)>,
+) -> Feedback {
     let mut home = layout_home.clone();
-    let mut slots = dock.slots.clone();
-    // Lift the item off its source.
+    let mut d = dock.clone();
+    // Lift the item off its source (a dock slot stays as a gap).
     match &from {
         Source::Home(p) => home.retain(|c| c.pos() != *p),
-        Source::Dock(i) if *i < slots.len() => {
-            slots.remove(*i);
+        Source::Dock(i) => {
+            d.take(*i);
         }
         _ => {}
     }
-    let cap = dock.capacity();
     let ok = match to {
         Target::Outside => false,
-        Target::Home(p) => match nearest_free(&home, cols, rows, p) {
-            Some(free) => {
-                home.push(Cell { row: free.row, col: free.col, item });
+        Target::Home(p) => match reorder_icon(&home, cols, rows, p, centre) {
+            Some((at, moved)) => {
+                home = moved;
+                home.push(Cell { row: at.row, col: at.col, item });
                 true
             }
             None => false,
         },
-        Target::Dock(i) if slots.len() < cap => {
-            slots.insert(i.min(slots.len()), item);
+        Target::Dock(i) if i >= d.capacity() => false,
+        Target::Dock(i) if d.get(i).is_none() => {
+            d.put(i, item);
             true
         }
         Target::Dock(i) => {
-            // Full dock: swap with the slot under the finger.
-            let i = i.min(slots.len().saturating_sub(1));
-            let displaced = std::mem::replace(&mut slots[i], item);
-            match from {
-                Source::Dock(j) => {
-                    slots.insert(j.min(slots.len()), displaced);
+            let dc = d.icons_per_row.max(1);
+            let at = d.pos_of(i);
+            match reorder_icon(&d.as_cells(), dc, d.rows.max(1), at, centre) {
+                Some((at, mut moved)) => {
+                    moved.push(Cell { row: at.row, col: at.col, item });
+                    d.set_cells(moved);
                     true
                 }
-                Source::Home(p) => {
-                    home.push(Cell { row: p.row, col: p.col, item: displaced });
-                    true
-                }
-                Source::External => match first_free(&home, cols, rows) {
-                    Some(free) => {
-                        home.push(Cell { row: free.row, col: free.col, item: displaced });
-                        true
-                    }
-                    None => false,
-                },
+                None => false,
             }
         }
     };
     if ok {
         *layout_home = home;
-        dock.slots = slots;
+        *dock = d;
         Feedback::Confirm
     } else {
         Feedback::Reject
@@ -1204,10 +2212,90 @@ mod tests {
     fn tang_widget_ids_are_negative_and_unique() {
         let mut l = Layout::default();
         assert_eq!(l.next_tang_id(), -1);
-        l.widgets.push(HostedWidget { id: -1, provider: TANG_WORDMARK.into(), rows: 1, min_rows: 1, at: None, cols: 0, page: "home".into(), ws: None });
-        l.widgets.push(HostedWidget { id: 9, provider: "a/.B".into(), rows: 1, min_rows: 1, at: None, cols: 0, page: "home".into(), ws: None });
+        l.widgets.push(HostedWidget { id: -1, provider: TANG_WORDMARK.into(), rows: 1, min_rows: 1, at: None, cols: 0, page: "home".into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 });
+        l.widgets.push(HostedWidget { id: 9, provider: "a/.B".into(), rows: 1, min_rows: 1, at: None, cols: 0, page: "home".into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 });
         assert_eq!(l.next_tang_id(), -2);
         assert!(l.widgets[0].is_tang() && !l.widgets[1].is_tang());
+    }
+
+    #[test]
+    fn stacked_widgets_get_grid_slots_and_keep_the_look() {
+        let mut l = Layout::default();
+        let page = l.grid_page_id(0);
+        let cells = l.cells_mut(0);
+        cells.clear();
+        cells.push(Cell { row: 0, col: 0, item: Item::App("a".into()) });
+        cells.push(Cell { row: 1, col: 3, item: Item::App("b".into()) });
+        let w = |id: i32, p: &str, rows: u8, at: Option<Pos>, cols: u8| HostedWidget { id, provider: p.into(), rows, min_rows: 1, at, cols, page: page.clone(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 };
+        l.widgets.push(w(-1, TANG_WORDMARK, 2, None, 0));
+        l.widgets.push(w(-2, TANG_GLANCE, 1, None, 0));
+        l.widgets.push(w(7, "a/.B", 1, Some(Pos { row: 2, col: 0 }), 2));
+        // 10 grid rows, 4 cols: stack 3 rows on top; pins + placed widget
+        // used 3 rows, drawn above the dock (shift 4) → rows 7..=9 now.
+        assert!(l.place_stacked_widgets(4, 10));
+        assert_eq!((l.widgets[0].at, l.widgets[0].cols, l.widgets[0].rows), (Some(Pos { row: 0, col: 0 }), 4, 2));
+        assert_eq!((l.widgets[1].at, l.widgets[1].cols), (Some(Pos { row: 2, col: 0 }), 4));
+        assert_eq!(l.widgets[2].at, Some(Pos { row: 9, col: 0 }));
+        let rows: Vec<u32> = l.cells(0).iter().map(|c| c.row).collect();
+        assert_eq!(rows, vec![7, 8]);
+        // Nothing overlaps, and the grid now fills every row (no shift).
+        let blocked = with_widget_blocks(l.cells(0), &l.page_widgets(0), 4, None);
+        let uniq: BTreeSet<Pos> = blocked.iter().map(Cell::pos).collect();
+        assert_eq!(uniq.len(), blocked.len());
+        assert_eq!(fill_shift(&blocked, 10), 0);
+        // Second run: nothing left to place.
+        let before = l.clone();
+        assert!(!l.place_stacked_widgets(4, 10));
+        assert_eq!(l, before);
+        // It survives a TOML round trip (serde unchanged).
+        let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back.widgets, l.widgets);
+    }
+
+    #[test]
+    fn stacked_widgets_clamp_like_the_old_stack_and_run_once() {
+        let mut l = Layout::default();
+        let page = l.grid_page_id(0);
+        l.cells_mut(0).clear();
+        l.cells_mut(0).push(Cell { row: 0, col: 0, item: Item::App("a".into()) });
+        let w = |id: i32, p: &str, rows: u8, pg: &str| HostedWidget { id, provider: p.into(), rows, min_rows: rows, at: None, cols: 0, page: pg.into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 };
+        // Glance stored at 3 rows (over its cap of 2); then an app widget that
+        // only partly fits; then one with no room; one on another page.
+        l.widgets.push(w(-1, TANG_GLANCE, 3, &page));
+        l.widgets.push(w(5, "a/.B", 4, &page));
+        l.widgets.push(w(6, "a/.C", 2, &page));
+        l.widgets.push(w(7, "a/.D", 1, "elsewhere"));
+        // 6 rows: glance 2, app widget 3 (keeps one row), the last stays stacked.
+        assert!(l.place_stacked_widgets(4, 6));
+        assert_eq!((l.widgets[0].at, l.widgets[0].rows, l.widgets[0].min_rows), (Some(Pos { row: 0, col: 0 }), 2, 2));
+        assert_eq!((l.widgets[1].at, l.widgets[1].rows), (Some(Pos { row: 2, col: 0 }), 3));
+        assert_eq!(l.widgets[2].at, None);
+        assert_eq!(l.widgets[3].at, None);
+        // The pin stays inside the grid, right above the dock.
+        assert_eq!(l.cells(0)[0].row, 5);
+        assert!(out_of_bounds(l.cells(0), 4, 6).is_empty());
+        // Leftover at: None widgets never re-trigger it.
+        assert!(l.stack_placed);
+        let before = l.clone();
+        assert!(!l.place_stacked_widgets(4, 6));
+        assert_eq!(l, before);
+    }
+
+    #[test]
+    fn legacy_toml_without_positions_parses_and_migrates() {
+        let mut l = Layout::default();
+        let page = l.grid_page_id(0);
+        l.widgets.push(HostedWidget { id: -1, provider: TANG_WORDMARK.into(), rows: 2, min_rows: 1, at: None, cols: 0, page, ws: None, min_cols: 0, max_cols: 0, max_rows: 0 });
+        let mut text = toml::to_string(&l).unwrap();
+        // An old file: no `at`, `cols` or `stack_placed` keys at all.
+        text = text.lines().filter(|x| !x.starts_with("stack_placed") && !x.starts_with("cols =") && !x.starts_with("[widget.at]") && !x.starts_with("row =") && !x.starts_with("col =")).collect::<Vec<_>>().join("\n");
+        let mut old: Layout = toml::from_str(&text).unwrap();
+        assert!(!old.stack_placed && old.widgets[0].at.is_none());
+        assert!(old.place_stacked_widgets(4, 10));
+        assert_eq!(old.widgets[0].at, Some(Pos { row: 0, col: 0 }));
+        let back: Layout = toml::from_str(&toml::to_string(&old).unwrap()).unwrap();
+        assert!(back.stack_placed);
+        assert_eq!(back.widgets, old.widgets);
     }
 
     #[test]
@@ -1262,7 +2350,7 @@ mod tests {
         assert!(l.workspaces[0].default);
         assert_eq!(l.workspaces[0].pages[0].cells[5], cell(1, 0, "p/5"));
         assert_eq!(l.workspaces[0].pages[0].id, "home");
-        assert_eq!(l.dock.slots, vec![app("d/a"), app("d/b")]);
+        assert_eq!(l.dock.slots, slots(&["d/a", "d/b"]));
         assert_eq!(l.dock.icons_per_row, DEFAULT_DOCK_ICONS);
     }
 
@@ -1275,7 +2363,7 @@ mod tests {
         let l = Layout::load(&p, &cfg).unwrap();
         l.save(&p).unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
-        assert!(text.contains("schema = 2"), "{text}");
+        assert!(text.contains("schema = 3"), "{text}");
         assert!(text.contains("[[workspace]]"), "{text}");
         assert_eq!(Layout::load(&p, &Config::default()).unwrap(), l);
     }
@@ -1305,16 +2393,67 @@ mod tests {
 
     #[test]
     fn lowering_dock_moves_rightmost_to_home() {
-        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: ["a", "b", "c", "d", "e"].map(app).to_vec() };
+        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: slots(&["a", "b", "c", "d", "e"]) };
         let mut home = vec![cell(0, 0, "x")];
         set_dock_density(&mut dock, &mut home, 4, 2, 3, 1).unwrap();
-        assert_eq!(dock.slots, ["a", "b", "c"].map(app).to_vec());
-        assert_eq!(home, vec![cell(0, 0, "x"), cell(0, 1, "e"), cell(0, 2, "d")]);
+        assert_eq!(dock.slots, slots(&["a", "b", "c"]));
+        assert_eq!(home, vec![cell(0, 0, "x"), cell(0, 1, "d"), cell(0, 2, "e")]);
+    }
+
+    #[test]
+    fn dock_column_change_keeps_row_and_col() {
+        // 2 rows of 5 with gaps → 4 per row: (1,0) stays (1,0), (1,2) stays.
+        let mut dock = Dock { icons_per_row: 5, rows: 2, slots: slots(&["a", "", "c", "", "e", "f", "", "h", "", "j"]) };
+        let out = remap_dock(&mut dock, 4, 2);
+        assert_eq!(out, vec![app("e"), app("j")]);
+        assert_eq!(dock.get(0), Some(&app("a")));
+        assert_eq!(dock.get(2), Some(&app("c")));
+        assert_eq!(dock.get(4), Some(&app("f")));
+        assert_eq!(dock.get(6), Some(&app("h")));
+        assert_eq!(dock.len(), 4);
+        // Back to 5 wide: positions unchanged (nothing re-packed).
+        let out = remap_dock(&mut dock, 5, 2);
+        assert!(out.is_empty());
+        assert_eq!(dock.get(5), Some(&app("f")));
+        assert_eq!(dock.get(7), Some(&app("h")));
+    }
+
+    #[test]
+    fn dock_shrink_overflows_right_never_unpins() {
+        let mut l = Layout::default();
+        let ws = l.default_workspace();
+        let gi = l.grid_index(ws).unwrap();
+        // Shown page full (2×2), nothing to its right.
+        *l.cells_mut(ws) = (0..4).map(|i| cell(i / 2, i % 2, &format!("h{i}"))).collect();
+        l.dock = Dock { icons_per_row: 5, rows: 1, slots: slots(&["a", "b", "c", "d", "e"]) };
+        let n_pages = l.workspaces[ws].pages.len();
+        let new = l.set_dock_density(ws, 2, 2, 3, 1);
+        assert_eq!(new.len(), 1);
+        assert_eq!(l.workspaces[ws].pages.len(), n_pages + 1);
+        let right = &l.workspaces[ws].pages[gi + 1];
+        assert!(right.is_grid());
+        assert_eq!(right.cells, vec![cell(0, 0, "d"), cell(0, 1, "e")]);
+        assert_eq!(l.dock.len(), 3);
+    }
+
+    #[test]
+    fn dock_shrink_fills_existing_right_page_first() {
+        let mut l = Layout::default();
+        let ws = l.default_workspace();
+        let gi = l.grid_index(ws).unwrap();
+        *l.cells_mut(ws) = (0..3).map(|i| cell(i / 2, i % 2, &format!("h{i}"))).collect();
+        let at = l.workspaces[ws].insert_grid_after(gi);
+        l.workspaces[ws].pages[at].cells = vec![cell(0, 0, "r")];
+        l.dock = Dock { icons_per_row: 4, rows: 1, slots: slots(&["a", "b", "c", "d"]) };
+        let new = l.set_dock_density(ws, 2, 2, 2, 1);
+        assert!(new.is_empty());
+        assert_eq!(l.workspaces[ws].pages[gi].cells.last(), Some(&cell(1, 1, "c")));
+        assert_eq!(l.workspaces[ws].pages[at].cells, vec![cell(0, 0, "r"), cell(0, 1, "d")]);
     }
 
     #[test]
     fn lowering_dock_refused_when_home_full() {
-        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: ["a", "b", "c", "d", "e"].map(app).to_vec() };
+        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: slots(&["a", "b", "c", "d", "e"]) };
         let mut home: Vec<Cell> = (0..4).map(|i| cell(0, i, &format!("h{i}"))).collect();
         let before = (dock.clone(), home.clone());
         assert_eq!(set_dock_density(&mut dock, &mut home, 4, 1, 4, 1), Err(DensityError::HomeFull));
@@ -1323,7 +2462,7 @@ mod tests {
 
     #[test]
     fn raising_dock_adds_room() {
-        let mut dock = Dock { icons_per_row: 3, rows: 1, slots: ["a", "b", "c"].map(app).to_vec() };
+        let mut dock = Dock { icons_per_row: 3, rows: 1, slots: slots(&["a", "b", "c"]) };
         let mut home = vec![];
         set_dock_density(&mut dock, &mut home, 4, 4, 3, 2).unwrap();
         assert!(dock.has_room());
@@ -1331,12 +2470,101 @@ mod tests {
     }
 
     #[test]
-    fn drop_on_home_snaps_to_nearest_free() {
+    fn reorder_preview_restores_and_is_never_saved() {
+        let mut l = Layout::default();
+        let ws = l.default_workspace();
+        *l.cells_mut(ws) = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(0, 2, "c")];
+        let orig = l.clone();
+        // Drag "a" and rest on "b": neighbours slide, "a" is lifted out.
+        let snap = apply_reorder_preview(&mut l, ws, &Source::Home(Pos { row: 0, col: 0 }), true, &Target::Home(Pos { row: 0, col: 1 }), None, 4, 4).expect("room");
+        assert!(!l.cells(ws).iter().any(|c| c.item == app("a")));
+        assert_ne!(l, orig);
+        // A save mid-preview writes the real layout.
+        assert_eq!(layout_for_save(&l, Some(&snap)), orig);
+        // Cancel (HOME / lock): restore puts everything back.
+        snap.restore(&mut l);
+        assert_eq!(l, orig);
+    }
+
+    #[test]
+    fn dock_reorder_preview_restores() {
+        let mut l = Layout::default();
+        l.dock = Dock { icons_per_row: 4, rows: 1, slots: slots(&["a", "b", "c", "d"]) };
+        let ws = l.default_workspace();
+        let orig = l.clone();
+        let snap = apply_reorder_preview(&mut l, ws, &Source::Dock(0), true, &Target::Dock(2), None, 4, 4).expect("room");
+        assert!(!l.dock.contains(&app("a")));
+        assert_eq!(l.dock.len(), 3);
+        assert_eq!(layout_for_save(&l, Some(&snap)).dock, orig.dock);
+        snap.restore(&mut l);
+        assert_eq!(l, orig);
+    }
+
+    #[test]
+    fn app_dropped_in_open_folder_lands_in_finger_slot() {
+        let id = |s: &str| AppId::from(s);
+        let mut f = Folder { id: "f".into(), name: "F".into(), apps: vec![id("a"), id("b"), id("c")] };
+        f.insert_app(id("x"), Some(1));
+        assert_eq!(f.apps, vec![id("a"), id("x"), id("b"), id("c")]);
+        f.insert_app(id("y"), Some(99));
+        assert_eq!(f.apps.last(), Some(&id("y")));
+        f.insert_app(id("z"), None);
+        assert_eq!(f.apps.last(), Some(&id("z")));
+        f.insert_app(id("x"), Some(0));
+        assert_eq!(f.apps[0], id("x"));
+        assert_eq!(f.apps.iter().filter(|a| **a == id("x")).count(), 1);
+    }
+
+    fn slots(v: &[&str]) -> Vec<Option<Item>> {
+        v.iter().map(|s| (!s.is_empty()).then(|| app(s))).collect()
+    }
+
+    #[test]
+    fn drop_on_free_home_cell_lands_there() {
         let mut home = vec![cell(1, 1, "x")];
         let mut dock = Dock::default();
-        let f = drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::External, Target::Home(Pos { row: 1, col: 1 }));
+        let f = drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::External, Target::Home(Pos { row: 3, col: 2 }));
         assert_eq!(f, Feedback::Confirm);
-        assert_eq!(home[1], cell(0, 1, "n"));
+        assert_eq!(home, vec![cell(1, 1, "x"), cell(3, 2, "n")]);
+    }
+
+    #[test]
+    fn drop_on_occupied_home_cell_pushes_neighbours() {
+        // Row A B C D (+ a free cell at the end); E dropped on B, finger
+        // a little left of B's centre: B C D shift right, E takes B's cell.
+        let mut home = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(0, 2, "c"), cell(0, 3, "d")];
+        let mut dock = Dock::default();
+        let f = drop_item_at(&mut home, &mut dock, 5, 1, app("e"), Source::External, Target::Home(Pos { row: 0, col: 1 }), Some((1.3, 0.5)));
+        assert_eq!(f, Feedback::Confirm);
+        let at = |s: &str| home.iter().find(|c| c.item == app(s)).unwrap().pos();
+        assert_eq!(at("e"), Pos { row: 0, col: 1 });
+        assert_eq!(at("a"), Pos { row: 0, col: 0 });
+        assert_eq!((at("b").col, at("c").col, at("d").col), (2, 3, 4));
+    }
+
+    #[test]
+    fn full_page_can_be_rearranged() {
+        // 2x2 full page: top-left moved to bottom-right. Its own cell is free.
+        let mut home = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(1, 0, "c"), cell(1, 1, "d")];
+        let mut dock = Dock::default();
+        let f = drop_item(&mut home, &mut dock, 2, 2, app("a"), Source::Home(Pos { row: 0, col: 0 }), Target::Home(Pos { row: 1, col: 1 }));
+        assert_eq!(f, Feedback::Confirm);
+        assert_eq!(home.len(), 4);
+        assert_eq!(home.iter().find(|c| c.item == app("a")).unwrap().pos(), Pos { row: 1, col: 1 });
+        let uniq: BTreeSet<Pos> = home.iter().map(Cell::pos).collect();
+        assert_eq!(uniq.len(), 4);
+    }
+
+    #[test]
+    fn widget_blocks_never_move_for_an_icon() {
+        let w = HostedWidget { id: 1, provider: "a/.W".into(), rows: 1, min_rows: 1, at: Some(Pos { row: 0, col: 0 }), cols: 2, page: "home".into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 };
+        let occ = with_widget_blocks(&[cell(0, 2, "x")], &[w], 3, None);
+        let (at, moved) = reorder_icon(&occ, 3, 2, Pos { row: 0, col: 1 }, None).unwrap();
+        assert!(at.row == 1 || at.col == 2, "{at:?}");
+        for c in moved.iter().filter(|c| c.item == Item::Folder(WIDGET_BLOCK.into())) {
+            assert_eq!(c.row, 0);
+            assert!(c.col < 2);
+        }
     }
 
     #[test]
@@ -1349,30 +2577,90 @@ mod tests {
     }
 
     #[test]
-    fn drop_into_dock_with_room_inserts() {
-        let mut home = vec![cell(0, 0, "n")];
-        let mut dock = Dock { icons_per_row: 3, rows: 1, slots: ["a", "b"].map(app).to_vec() };
-        let f = drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::Home(Pos { row: 0, col: 0 }), Target::Dock(1));
+    fn dock_removal_leaves_a_gap() {
+        let mut home = vec![];
+        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: slots(&["a", "b", "c", "d", "e"]) };
+        let f = drop_item(&mut home, &mut dock, 4, 4, app("c"), Source::Dock(2), Target::Home(Pos { row: 0, col: 0 }));
         assert_eq!(f, Feedback::Confirm);
-        assert_eq!(dock.slots, ["a", "n", "b"].map(app).to_vec());
+        assert_eq!(dock.slots, slots(&["a", "b", "", "d", "e"]));
+        assert_eq!(home, vec![cell(0, 0, "c")]);
+    }
+
+    #[test]
+    fn drop_on_empty_dock_slot_lands_in_that_slot() {
+        let mut home = vec![cell(0, 0, "n")];
+        let mut dock = Dock { icons_per_row: 5, rows: 1, slots: slots(&["a", "b"]) };
+        let f = drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::Home(Pos { row: 0, col: 0 }), Target::Dock(4));
+        assert_eq!(f, Feedback::Confirm);
+        assert_eq!(dock.slots, slots(&["a", "b", "", "", "n"]));
         assert!(home.is_empty());
     }
 
     #[test]
-    fn drop_onto_full_dock_swaps_to_source() {
-        let mut home = vec![cell(2, 3, "n")];
-        let mut dock = Dock { icons_per_row: 2, rows: 1, slots: ["a", "b"].map(app).to_vec() };
-        drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::Home(Pos { row: 2, col: 3 }), Target::Dock(1));
-        assert_eq!(dock.slots, ["a", "n"].map(app).to_vec());
-        assert_eq!(home, vec![cell(2, 3, "b")]);
+    fn drop_on_occupied_dock_slot_pushes_like_a_grid_row() {
+        let mut home = vec![];
+        let mut dock = Dock { icons_per_row: 4, rows: 1, slots: slots(&["a", "b", "c"]) };
+        let f = drop_item_at(&mut home, &mut dock, 4, 4, app("n"), Source::External, Target::Dock(1), Some((1.3, 0.5)));
+        assert_eq!(f, Feedback::Confirm);
+        assert_eq!(dock.slots, slots(&["a", "n", "b", "c"]));
     }
 
     #[test]
-    fn drawer_drop_onto_full_dock_and_full_home_rejects() {
+    fn full_dock_rejects_and_nothing_moves_to_home() {
+        let mut home = vec![cell(2, 3, "n")];
+        let mut dock = Dock { icons_per_row: 2, rows: 1, slots: slots(&["a", "b"]) };
+        let before = (home.clone(), dock.clone());
+        assert_eq!(drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::Home(Pos { row: 2, col: 3 }), Target::Dock(1)), Feedback::Reject);
+        assert_eq!((home, dock), before);
+        // Reordering inside a full dock still works (its own slot is free).
+        let mut home = vec![];
+        let mut dock = Dock { icons_per_row: 3, rows: 1, slots: slots(&["a", "b", "c"]) };
+        assert_eq!(drop_item(&mut home, &mut dock, 4, 4, app("a"), Source::Dock(0), Target::Dock(2)), Feedback::Confirm);
+        assert_eq!(dock.len(), 3);
+        assert_eq!(dock.get(2), Some(&app("a")));
+    }
+
+    #[test]
+    fn drawer_drop_onto_full_dock_rejects() {
         let mut home = vec![cell(0, 0, "x")];
-        let mut dock = Dock { icons_per_row: 1, rows: 1, slots: vec![app("a")] };
+        let mut dock = Dock { icons_per_row: 1, rows: 1, slots: slots(&["a"]) };
         assert_eq!(drop_item(&mut home, &mut dock, 1, 1, app("n"), Source::External, Target::Dock(0)), Feedback::Reject);
-        assert_eq!(dock.slots, vec![app("a")]);
+        assert_eq!(dock.slots, slots(&["a"]));
+    }
+
+    #[test]
+    fn schema_2_packed_dock_reads_as_slots_and_writes_cells() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("layout.toml");
+        std::fs::write(&p, "schema = 2\n\n[dock]\nicons_per_row = 5\nrows = 1\nslots = [{ app = \"a/A\" }, { app = \"b/B\" }]\n").unwrap();
+        let mut l = Layout::load(&p, &Config::default()).unwrap();
+        assert_eq!(l.schema, SCHEMA);
+        assert_eq!(l.dock.slots, slots(&["a/A", "b/B"]));
+        l.dock.take(0);
+        l.save(&p).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("[[dock.cell]]") && !text.contains("slots"), "{text}");
+        let back = Layout::load(&p, &Config::default()).unwrap();
+        assert_eq!(back.dock.slots, slots(&["", "b/B"]));
+    }
+
+    #[test]
+    fn old_layout_with_dock_suggestions_still_loads() {
+        // Dock suggestions were removed; layouts saved before that carry
+        // `suggestions = true` under [home] and must still load.
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("layout.toml");
+        let mut l = Layout::load(&p, &Config::default()).unwrap();
+        l.dock.slots = slots(&["d/a"]);
+        l.save(&p).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("[home]"), "{text}");
+        let text = text.replacen("[home]\n", "[home]\nsuggestions = true\n", 1);
+        std::fs::write(&p, &text).unwrap();
+        let back = Layout::load(&p, &Config::default()).unwrap();
+        assert_eq!(back.dock.slots, slots(&["d/a"]));
+        back.save(&p).unwrap();
+        assert!(!std::fs::read_to_string(&p).unwrap().contains("suggestions"));
     }
 
     #[test]
@@ -1433,7 +2721,7 @@ mod tests {
     #[test]
     fn widgets_round_trip() {
         let mut l = Layout::migrate(&Config::default());
-        l.widgets.push(HostedWidget { id: 7, provider: "com.a/.Clock".into(), rows: 2, min_rows: 2, at: Some(Pos { row: 1, col: 0 }), cols: 4, page: "home".into(), ws: None });
+        l.widgets.push(HostedWidget { id: 7, provider: "com.a/.Clock".into(), rows: 2, min_rows: 2, at: Some(Pos { row: 1, col: 0 }), cols: 4, page: "home".into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 });
         let text = toml::to_string_pretty(&l).unwrap();
         let back: Layout = toml::from_str(&text).unwrap();
         assert_eq!(back.widgets, l.widgets, "{text}");
@@ -1441,7 +2729,7 @@ mod tests {
 
     #[test]
     fn placed_widgets_block_cells() {
-        let w = HostedWidget { id: 1, provider: "p".into(), rows: 2, min_rows: 1, at: Some(Pos { row: 0, col: 1 }), cols: 2, page: "home".into(), ws: None };
+        let w = HostedWidget { id: 1, provider: "p".into(), rows: 2, min_rows: 1, at: Some(Pos { row: 0, col: 1 }), cols: 2, page: "home".into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 };
         assert_eq!(w.covered(4).len(), 4);
         let mut all = with_widget_blocks(&[cell(0, 0, "a")], std::slice::from_ref(&w), 4, None);
         assert_eq!(first_free(&all, 4, 3), Some(Pos { row: 0, col: 3 }));
@@ -1535,9 +2823,9 @@ mod tests {
         assert!(l.folders.is_empty());
         // Dissolve: one app left → the tile becomes that app.
         let g = l.make_folder("G", vec![c.clone()]);
-        l.dock.slots.push(Item::Folder(g.clone()));
+        l.dock.slots.push(Some(Item::Folder(g.clone())));
         l.dissolve_small_folders();
-        assert_eq!(l.dock.slots.last(), Some(&Item::App(c.clone())));
+        assert_eq!(l.dock.slots.last(), Some(&Some(Item::App(c.clone()))));
         // Remove: apps go to the drawer only.
         let h = l.make_folder("H", vec![a.clone(), b.clone()]);
         l.cells_mut(0).push(Cell { row: 3, col: 0, item: Item::Folder(h.clone()) });
@@ -1558,7 +2846,7 @@ mod tests {
         let f = l.make_folder("Work", vec![t.clone(), o.clone()]);
         l.cells_mut(0).push(Cell { row: 0, col: 0, item: Item::App(a.clone()) });
         l.cells_mut(0).push(Cell { row: 0, col: 1, item: Item::Folder(f.clone()) });
-        l.dock.slots.push(Item::Folder(f));
+        l.dock.slots.push(Some(Item::Folder(f)));
         let got = l.home_icon_apps(l.default_workspace());
         assert!(got.contains(&a) && got.contains(&t) && got.contains(&o));
         assert_eq!(got.iter().filter(|x| **x == t).count(), 1);
@@ -1582,7 +2870,7 @@ mod tests {
         }
         let f = l.make_folder("F", ids[10..12].to_vec());
         l.cells_mut(0).push(Cell { row: 2, col: 2, item: Item::Folder(f.clone()) });
-        l.dock = Dock { icons_per_row: 5, rows: 1, slots: ids[12..14].iter().cloned().map(Item::App).chain([Item::Folder(l.make_folder("D", vec!["d/1".into(), "d/2".into()]))]).collect() };
+        l.dock = Dock { icons_per_row: 5, rows: 1, slots: ids[12..14].iter().cloned().map(Item::App).chain([Item::Folder(l.make_folder("D", vec!["d/1".into(), "d/2".into()]))]).map(Some).collect() };
         let before = l.pinned_apps();
         let rows = 6;
         for cols in [4u32, 12, 4] {
@@ -1603,5 +2891,683 @@ mod tests {
     fn out_of_bounds_reports_only() {
         let cells = vec![cell(0, 0, "a"), cell(5, 0, "b")];
         assert_eq!(out_of_bounds(&cells, 4, 4), vec![app("b")]);
+    }
+
+    #[test]
+    fn push_aside_moves_icons_out_of_the_footprint() {
+        let cells = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(1, 0, "c")];
+        let out = push_aside(&cells, &[], 4, 3, Pos { row: 0, col: 0 }, 2, 1).unwrap();
+        assert_eq!(out.len(), 3);
+        assert!(out.iter().all(|c| !(c.row == 0 && c.col < 2)), "{out:?}");
+        assert!(out.contains(&cell(1, 0, "c")), "untouched icons stay put");
+        let used: BTreeSet<Pos> = out.iter().map(Cell::pos).collect();
+        assert_eq!(used.len(), 3, "no two icons share a cell");
+        // Free spot: nothing moves.
+        assert_eq!(push_aside(&cells, &[], 4, 3, Pos { row: 2, col: 0 }, 4, 1).unwrap(), cells);
+    }
+
+    #[test]
+    fn push_aside_rejects_full_pages_widgets_and_bounds() {
+        let full: Vec<Cell> = (0..2).flat_map(|r| (0..2).map(move |c| cell(r, c, &format!("{r}{c}")))).collect();
+        assert_eq!(push_aside(&full, &[], 2, 2, Pos { row: 0, col: 0 }, 1, 1), None);
+        let blocks = [Pos { row: 1, col: 1 }];
+        assert_eq!(push_aside(&[], &blocks, 4, 3, Pos { row: 0, col: 0 }, 2, 2), None);
+        assert_eq!(push_aside(&[], &[], 4, 3, Pos { row: 2, col: 3 }, 2, 1), None);
+    }
+
+    #[test]
+    fn push_aside_keeps_icons_in_bounds_off_widgets_and_loses_none() {
+        // 4x4 page; a widget covers (0,2)-(1,3); icons fill row 0-1 left half.
+        let blocks: Vec<Pos> = (0..2).flat_map(|r| (2..4).map(move |c| Pos { row: r, col: c })).collect();
+        let cells = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(1, 0, "c"), cell(1, 1, "d"), cell(2, 3, "e")];
+        let out = push_aside(&cells, &blocks, 4, 4, Pos { row: 0, col: 0 }, 2, 2).unwrap();
+        assert!(out.iter().all(|c| c.row < 4 && c.col < 4), "in bounds: {out:?}");
+        assert!(out.iter().all(|c| !blocks.contains(&c.pos())), "off widgets: {out:?}");
+        assert!(out.iter().all(|c| !(c.row < 2 && c.col < 2)), "out of footprint: {out:?}");
+        let mut a: Vec<_> = cells.iter().map(|c| format!("{:?}", c.item)).collect();
+        let mut b: Vec<_> = out.iter().map(|c| format!("{:?}", c.item)).collect();
+        a.sort();
+        b.sort();
+        assert_eq!(a, b, "same pins, none lost or doubled");
+        let used: BTreeSet<Pos> = out.iter().map(Cell::pos).collect();
+        assert_eq!(used.len(), out.len());
+        // On a 4x3 page only 2 cells stay free: 4 displaced icons don't fit.
+        let crowded: Vec<Cell> = cells.iter().cloned().chain([cell(2, 0, "f")]).collect();
+        assert_eq!(push_aside(&crowded, &blocks, 4, 3, Pos { row: 0, col: 0 }, 2, 2), None);
+    }
+
+    #[test]
+    fn restore_pushed_merges_changes_made_meanwhile() {
+        let before = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(1, 0, "c")];
+        // Pushed aside by a 2x1 at (0,0), then "c" uninstalled and "n" added at (0,0).
+        let now = vec![cell(1, 1, "a"), cell(1, 2, "b"), cell(0, 0, "n")];
+        let out = restore_pushed(&before, &now, &[], 4, 3);
+        assert!(out.contains(&cell(0, 0, "a")) && out.contains(&cell(0, 1, "b")), "{out:?}");
+        assert!(!out.iter().any(|c| c.item == app("c")), "removed stays removed");
+        let n = out.iter().find(|c| c.item == app("n")).unwrap();
+        assert_ne!((n.row, n.col), (0, 0), "new icon moved off the restored one");
+        let used: BTreeSet<Pos> = out.iter().map(Cell::pos).collect();
+        assert_eq!(used.len(), 3);
+    }
+
+    #[test]
+    fn widget_home_skips_full_pages_and_creates_one() {
+        let mut l = Layout::migrate(&Config::default());
+        l.workspaces[0].pages[0].cells = (0..2).flat_map(|r| (0..2).map(move |c| cell(r, c, &format!("{r}{c}")))).collect();
+        l.workspaces[0].pages.push(Page::grid("grid-2"));
+        assert_eq!(l.find_widget_home(0, 0, 2, 1, 2, 2), Some((1, Pos { row: 0, col: 0 }, false)));
+        l.workspaces[0].pages[1].cells = l.workspaces[0].pages[0].cells.clone();
+        let (i, at, made) = l.find_widget_home(0, 0, 2, 1, 2, 2).unwrap();
+        assert_eq!((i, at, made, l.workspaces[0].pages.len()), (2, Pos { row: 0, col: 0 }, true, 3));
+        assert!(l.workspaces[0].pages[2].is_grid());
+        // A placed widget fills page 3 too: the next call makes page 4.
+        let id = l.workspaces[0].pages[2].id.clone();
+        l.widgets.push(HostedWidget { id: -1, provider: TANG_GLANCE.into(), rows: 2, min_rows: 1, at: Some(Pos { row: 0, col: 0 }), cols: 2, page: id, ws: None, min_cols: 0, max_cols: 0, max_rows: 0 });
+        assert_eq!(l.find_widget_home(0, 2, 2, 1, 2, 2).map(|x| (x.0, x.2)), Some((3, true)));
+    }
+
+    #[test]
+    fn widget_too_big_for_any_page_is_rejected() {
+        let mut l = Layout::migrate(&Config::default());
+        assert_eq!(l.find_widget_home(0, 0, 5, 1, 4, 5), None);
+        assert_eq!(l.find_widget_home(0, 0, 1, 6, 4, 5), None);
+        assert_eq!(l.workspaces[0].pages.len(), 1, "no page made for a reject");
+    }
+
+    #[test]
+    fn widget_home_searches_current_then_from_first() {
+        let mut l = Layout::migrate(&Config::default());
+        l.workspaces[0].pages.push(Page::grid("grid-2"));
+        l.workspaces[0].pages.push(Page::grid("grid-3"));
+        // Current page (2) is full: page 0 (before it) is tried before a new page.
+        l.workspaces[0].pages[2].cells = (0..2).flat_map(|r| (0..2).map(move |c| cell(r, c, &format!("{r}{c}")))).collect();
+        assert_eq!(l.find_widget_home(0, 2, 2, 1, 2, 2), Some((0, Pos { row: 0, col: 0 }, false)));
+    }
+
+    #[test]
+    fn spans_follow_init_spans() {
+        // 2x2 default, resizable down to 1x1 and up to 4 wide, target 3x2.
+        let p = ProviderSize { min_w: 110, min_h: 110, min_resize_w: 40, min_resize_h: 40, max_resize_w: 400, max_resize_h: 0, target_cols: 3, target_rows: 2, resize_mode: 3 };
+        let s = spans(&p, 4, 5, 80.0, 100.0);
+        assert_eq!(s.def, (3, 2));
+        assert_eq!(s.min, (1, 1));
+        assert_eq!(s.max, (4, 5));
+        assert_eq!(s.handles, (true, true));
+        // Not resizable: no handles; default capped to the grid.
+        let p = ProviderSize { min_w: 900, min_h: 50, ..Default::default() };
+        let s = spans(&p, 4, 5, 80.0, 100.0);
+        assert_eq!((s.def, s.min, s.handles), ((4, 1), (4, 1), (false, false)));
+    }
+
+    #[test]
+    fn widget_limit_fields_are_optional_in_toml() {
+        let w = HostedWidget { id: 3, provider: "a/.B".into(), rows: 2, min_rows: 1, at: None, cols: 2, page: "home".into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 };
+        let t = toml::to_string(&w).unwrap();
+        assert!(!t.contains("max_rows"), "{t}");
+        let back: HostedWidget = toml::from_str(&t).unwrap();
+        assert_eq!(back, w);
+        assert_eq!(w.limits(4, 5).max, (4, 5));
+    }
+}
+
+#[cfg(test)]
+mod spans_lock_tests {
+    use super::*;
+    #[test]
+    fn non_resizable_axis_is_locked() {
+        // resizeMode = horizontal only, no minResizeHeight: height locked at default.
+        let p = ProviderSize { min_w: 110, min_h: 110, resize_mode: 1, ..Default::default() };
+        let s = spans(&p, 4, 5, 80.0, 100.0);
+        assert_eq!((s.min.1, s.max.1, s.handles.1), (s.def.1, s.def.1, false));
+        assert!(s.handles.0);
+    }
+
+    // ---- Widgets and icons share rows (cell-based, Launcher3) ----
+
+    fn app(s: &str) -> Item {
+        Item::App(s.into())
+    }
+    fn cell(r: u32, c: u32, s: &str) -> Cell {
+        Cell { row: r, col: c, item: app(s) }
+    }
+
+    fn wid(id: i32, at: Pos, cols: u8, rows: u8) -> HostedWidget {
+        HostedWidget { id, provider: "a/.W".into(), rows, min_rows: 1, at: Some(at), cols, page: "home".into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 }
+    }
+
+    #[test]
+    fn icon_lands_beside_a_2x2_widget_in_its_rows() {
+        let w = wid(1, Pos { row: 0, col: 0 }, 2, 2);
+        let occ = with_widget_blocks(&[], &[w], 4, None);
+        // First free cell is col 2 of the widget's first row, not a new row.
+        assert_eq!(first_free(&occ, 4, 4), Some(Pos { row: 0, col: 2 }));
+        // An icon aimed at a covered cell snaps to the nearest free cell in the same rows.
+        assert_eq!(nearest_free(&occ, 4, 4, Pos { row: 1, col: 1 }), Some(Pos { row: 1, col: 2 }));
+    }
+
+    #[test]
+    fn widget_drops_into_a_row_with_icons_in_other_columns() {
+        let cells = vec![cell(0, 2, "a"), cell(0, 3, "b"), cell(1, 3, "c")];
+        let mut out = push_aside(&cells, &[], 4, 4, Pos { row: 0, col: 0 }, 2, 2).unwrap();
+        // Nothing was under the footprint: every icon stays where it was.
+        out.sort_by_key(|c| (c.row, c.col));
+        assert_eq!(out, cells);
+    }
+
+    #[test]
+    fn push_aside_moves_only_overlapping_cells() {
+        let cells = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(0, 2, "c"), cell(1, 1, "d"), cell(1, 3, "e")];
+        let out = push_aside(&cells, &[], 4, 4, Pos { row: 0, col: 1 }, 2, 2).unwrap();
+        let at = |n: &str| out.iter().find(|c| c.item == app(n)).unwrap().pos();
+        // Untouched: a (0,0) and e (1,3) keep their cells.
+        assert_eq!(at("a"), Pos { row: 0, col: 0 });
+        assert_eq!(at("e"), Pos { row: 1, col: 3 });
+        // Covered ones move to the nearest free cell outside the footprint.
+        for n in ["b", "c", "d"] {
+            let p = at(n);
+            assert!(!(p.row < 2 && (1..3).contains(&p.col)), "{n} at {p:?}");
+        }
+        assert_eq!(at("b"), Pos { row: 1, col: 0 });
+        assert_eq!(at("c"), Pos { row: 0, col: 3 });
+        let mut ps: Vec<Pos> = out.iter().map(Cell::pos).collect();
+        ps.sort();
+        ps.dedup();
+        assert_eq!(ps.len(), 5);
+    }
+
+    #[test]
+    fn fill_shift_counts_mixed_rows() {
+        // 2x2 widget at rows 0-1 cols 0-1, icons in cols 2-3 of row 1.
+        let w = wid(1, Pos { row: 0, col: 0 }, 2, 2);
+        let occ = with_widget_blocks(&[cell(1, 2, "a"), cell(1, 3, "b")], &[w], 4, None);
+        assert_eq!(fill_shift(&occ, 5), 3);
+        // A widget lower than the icons sets the shift.
+        let w2 = wid(2, Pos { row: 2, col: 2 }, 2, 2);
+        let occ = with_widget_blocks(&[cell(0, 0, "a")], &[w2], 4, None);
+        assert_eq!(fill_shift(&occ, 5), 1);
+    }
+
+    #[test]
+    fn reseat_pulls_widgets_in_and_fits_icons_cell_by_cell() {
+        // 5 cols: a 2x2 widget at col 3, icons at (0,0) (0,1) (1,2); go to 4 cols.
+        let mut ws = vec![wid(1, Pos { row: 0, col: 3 }, 2, 2)];
+        let cells = vec![cell(0, 0, "a"), cell(0, 1, "b"), cell(1, 2, "c")];
+        assert!(reseat_page(&mut ws, &cells, 4, 4).is_empty());
+        assert_eq!((ws[0].at, ws[0].cols), (Some(Pos { row: 0, col: 2 }), 2));
+        let out = fit_around(&cells, &ws, 4, 4).unwrap();
+        let at = |n: &str| out.iter().find(|c| c.item == app(n)).unwrap().pos();
+        assert_eq!(at("a"), Pos { row: 0, col: 0 });
+        assert_eq!(at("b"), Pos { row: 0, col: 1 });
+        // c was under the widget's new footprint: nearest free, same row.
+        assert_eq!(at("c"), Pos { row: 1, col: 1 });
+    }
+
+    fn no_overlap(ws: &[HostedWidget], cells: &[Cell], cols: u32, rows: u32) {
+        let mut seen = BTreeSet::new();
+        for w in ws {
+            let a = w.at.unwrap();
+            assert!(a.row + w.rows as u32 <= rows, "widget {} past the bottom: {a:?} h {}", w.id, w.rows);
+            for p in w.covered(cols) {
+                assert!(seen.insert(p), "widgets overlap at {p:?}");
+            }
+        }
+        for c in cells {
+            assert!(c.row < rows && c.col < cols, "icon off grid {c:?}");
+            assert!(seen.insert(c.pos()), "icon under a widget / doubled at {:?}", c.pos());
+        }
+    }
+
+    #[test]
+    fn relocated_widget_prefers_a_span_free_of_icons_near_its_row() {
+        // 5→3 cols: B (0,3) clamps onto A; row 1 is full of icons, so B goes
+        // to row 2 (icon-free, nearest), not onto the icons.
+        let mut ws = vec![wid(1, Pos { row: 0, col: 0 }, 2, 1), wid(2, Pos { row: 0, col: 3 }, 2, 1)];
+        let cells = vec![cell(1, 0, "a"), cell(1, 1, "b"), cell(1, 2, "c")];
+        assert!(reseat_page(&mut ws, &cells, 3, 4).is_empty());
+        assert_eq!(ws[0].at, Some(Pos { row: 0, col: 0 }));
+        assert_eq!((ws[1].at, ws[1].cols), (Some(Pos { row: 2, col: 1 }), 2));
+        let out = fit_around(&cells, &ws, 3, 4).unwrap();
+        // No icon had to move.
+        let mut o = out.clone();
+        o.sort_by_key(|c| (c.row, c.col));
+        assert_eq!(o, cells);
+        no_overlap(&ws, &out, 3, 4);
+    }
+
+    fn two_pages() -> Layout {
+        let mut l = Layout::default();
+        l.workspaces = vec![WorkspaceLayout { default: true, ..WorkspaceLayout::new("main", "Main", 0) }];
+        l.workspaces[0].pages = vec![Page::grid("home"), Page::grid("grid-2")];
+        l.workspaces[0].home_page = 0;
+        l.columns = 5;
+        l
+    }
+
+    fn on(mut w: HostedWidget, page: &str) -> HostedWidget {
+        w.page = page.into();
+        w
+    }
+
+    #[test]
+    fn regrid_refits_icons_on_pages_not_shown() {
+        // Page grid-2 (not shown): A (0,0) 2x1, B (0,3) 2x1, icons fill row 1.
+        let mut l = two_pages();
+        l.current_page = Some(0);
+        l.widgets = vec![on(wid(1, Pos { row: 0, col: 0 }, 2, 1), "grid-2"), on(wid(2, Pos { row: 0, col: 3 }, 2, 1), "grid-2")];
+        l.workspaces[0].pages[1].cells = vec![cell(1, 0, "a"), cell(1, 1, "b"), cell(1, 2, "c"), cell(2, 0, "d"), cell(2, 1, "e"), cell(2, 2, "f"), cell(3, 0, "g")];
+        let r = l.regrid(3, 4);
+        assert!(r.new_pages.is_empty() && r.moved_to_new_page.is_empty());
+        assert_eq!(l.columns, 3);
+        no_overlap(&l.widgets, &l.workspaces[0].pages[1].cells, 3, 4);
+        assert_eq!(l.workspaces[0].pages[1].cells.len(), 7);
+    }
+
+    #[test]
+    fn regrid_other_workspace_pages_too() {
+        let mut l = two_pages();
+        let mut w2 = WorkspaceLayout::new("work", "Work", 1);
+        w2.pages[1].cells = vec![cell(0, 2, "x"), cell(0, 3, "y")];
+        l.workspaces.push(w2);
+        let mut w = on(wid(7, Pos { row: 0, col: 3 }, 2, 1), "grid-1");
+        w.ws = Some("work".into());
+        l.widgets = vec![w];
+        l.regrid(4, 4);
+        // Widget pulled in to col 2 covers x/y's cells: they moved.
+        assert_eq!(l.widgets[0].at, Some(Pos { row: 0, col: 2 }));
+        no_overlap(&l.widgets, &l.workspaces[1].pages[1].cells, 4, 4);
+    }
+
+    #[test]
+    fn regrid_adopts_orphan_widgets_and_second_regrid_is_a_no_op() {
+        let mut l = two_pages();
+        l.current_page = Some(0);
+        // Page gone, and a workspace gone: both orphans, rows 2..4 of a 3-row grid.
+        let a = on(wid(1, Pos { row: 2, col: 0 }, 2, 2), "gone");
+        let mut b = on(wid(2, Pos { row: 0, col: 0 }, 2, 1), "grid-1");
+        b.ws = Some("deleted-ws".into());
+        l.widgets = vec![a, b];
+        let r = l.regrid(5, 3);
+        assert_eq!(r.adopted, vec![1, 2]);
+        for w in &l.widgets {
+            assert!(l.widget_on(w, 0, &l.grid_page_id(0)) || l.workspaces[0].pages.iter().any(|p| l.widget_on(w, 0, &p.id)));
+            let at = w.at.unwrap();
+            assert!(at.row + w.rows as u32 <= 3);
+        }
+        let before = l.clone();
+        let r2 = l.regrid(5, 3);
+        assert!(r2.adopted.is_empty() && r2.moved_to_new_page.is_empty() && r2.new_pages.is_empty());
+        assert_eq!(l, before);
+    }
+
+    #[test]
+    fn fit_widgets_past_bottom_runs_once() {
+        let mut l = two_pages();
+        l.current_page = Some(0);
+        l.widgets = vec![wid(1, Pos { row: 3, col: 0 }, 2, 2)];
+        assert!(l.fit_widgets_past_bottom(4).is_some());
+        assert_eq!(l.widgets[0].at, Some(Pos { row: 2, col: 0 }));
+        assert!(l.bottom_fitted);
+        l.widgets[0].at = Some(Pos { row: 3, col: 0 });
+        assert!(l.fit_widgets_past_bottom(2).is_none());
+        assert_eq!(l.widgets[0].at, Some(Pos { row: 3, col: 0 }));
+    }
+
+    #[test]
+    fn fit_widgets_past_bottom_nothing_past_reports_no_change() {
+        let mut l = two_pages();
+        l.widgets = vec![wid(1, Pos { row: 0, col: 0 }, 2, 2)];
+        let before = l.widgets.clone();
+        assert!(l.fit_widgets_past_bottom(4).is_none());
+        assert_eq!(l.widgets, before);
+        assert!(l.bottom_fitted);
+    }
+
+    #[test]
+    fn fit_widgets_past_bottom_full_page_overflows_right_losing_nothing() {
+        // 2x2 grid full of icons on both pages; a widget past the bottom is
+        // pulled in, the icons it covers overflow to the page on the right,
+        // whose own overflow goes to a new page after it: nothing is lost
+        // and nothing is left hidden.
+        let mut l = two_pages();
+        l.columns = 2;
+        let cells: Vec<Cell> = (0..4).map(|i| Cell { row: i / 2, col: i % 2, item: Item::App(format!("a{i}").as_str().into()) }).collect();
+        l.workspaces[0].pages[0].cells = cells.clone();
+        l.workspaces[0].pages[1].cells = cells.clone();
+        l.widgets = vec![wid(7, Pos { row: 2, col: 0 }, 2, 1)];
+        let before = pinned(&l);
+        let r = l.fit_widgets_past_bottom(2).expect("changed");
+        assert_eq!(pinned(&l), before);
+        assert_eq!(r.new_pages.len(), 1);
+        assert_eq!(l.workspaces[0].pages.len(), 3);
+        let at = l.widgets[0].at.unwrap();
+        assert!(at.row + 1 <= 2);
+        for (i, p) in l.workspaces[0].pages.iter().enumerate() {
+            let mine: Vec<HostedWidget> = l.widgets.iter().filter(|w| l.widget_on(w, 0, &p.id)).cloned().collect();
+            no_overlap(&mine, &p.cells, 2, 2);
+            assert!(p.cells.iter().all(|c| c.row < 2 && c.col < 2), "page {i}");
+        }
+        assert!(l.bottom_fitted);
+    }
+
+    #[test]
+    fn deferred_columns_set_now_regrid_later() {
+        let mut l = two_pages();
+        l.workspaces[0].pages[0].cells = (0..5).map(|i| Cell { row: 0, col: i, item: Item::App(format!("a{i}").as_str().into()) }).collect();
+        l.defer_columns(4);
+        assert_eq!((l.columns, l.regrid_from), (4, Some(5)));
+        // Survives a save/load round trip (app killed before portrait).
+        let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back.regrid_from, Some(5));
+        // The page has no widgets: it reflows, as a 5 → 4 change would.
+        l.regrid(4, 3);
+        assert_eq!(l.regrid_from, None);
+        assert_eq!(l.columns, 4);
+        assert!(l.workspaces[0].pages[0].cells.iter().all(|c| c.col < 4));
+        // Cancel backs a deferred change out.
+        l.defer_columns(6);
+        assert!(l.cancel_deferred_columns());
+        assert_eq!((l.columns, l.regrid_from), (4, None));
+        // Changing back to the old count clears the pending regrid.
+        l.defer_columns(6);
+        l.defer_columns(4);
+        assert_eq!((l.columns, l.regrid_from), (4, None));
+    }
+
+    #[test]
+    fn portrait_grid_rows_ignore_frame_and_follow_columns() {
+        let g = PortraitGrid { width: 412.0, height: 700.0, label_h: 20.0, labels: true, wordmark_rows: 1 };
+        let cell = g.cell_h(5);
+        assert_eq!(g.rows(5), (700.0 / cell).floor() as u32 - 1);
+        // More columns: smaller icons, never fewer rows.
+        assert!(g.rows(7) >= g.rows(5));
+        // Wordmark never takes every row.
+        let tiny = PortraitGrid { height: cell * 1.5, wordmark_rows: 3, ..g };
+        assert_eq!(tiny.rows(5), 1);
+        assert_eq!(PortraitGrid { height: 0.0, ..g }.rows(5), 0);
+    }
+
+    #[test]
+    fn reorder_span_ignores_cells_outside_the_grid() {
+        // 2x1 grid, one icon inside, three left out of bounds by a shrink:
+        // a 1x1 span pushing the icon still has the other cell free.
+        let icons = vec![
+            Cell { row: 0, col: 0, item: Item::App("a".into()) },
+            Cell { row: 5, col: 0, item: Item::App("b".into()) },
+            Cell { row: 5, col: 1, item: Item::App("c".into()) },
+        ];
+        // Before: the out-of-bounds icons ate the free count and this was None.
+        assert_eq!(reorder_span(&[], &icons, 2, 1, 1, 1, Pos { row: 0, col: 0 }), Some(Pos { row: 0, col: 1 }));
+        // An out-of-bounds widget block doesn't take a cell either.
+        let blocks = vec![Cell { row: 9, col: 9, item: Item::Folder(WIDGET_BLOCK.into()) }];
+        assert_eq!(reorder_span(&blocks, &icons, 2, 1, 1, 1, Pos { row: 0, col: 1 }), Some(Pos { row: 0, col: 1 }));
+    }
+
+    #[test]
+    fn orphan_widget_without_grid_page_is_reported() {
+        let mut l = two_pages();
+        l.workspaces[0].pages = vec![];
+        l.widgets = vec![on(wid(3, Pos { row: 0, col: 0 }, 1, 1), "gone")];
+        let mut out = Regrid::default();
+        l.adopt_orphan_widgets(&mut out);
+        assert_eq!(out.orphaned, vec![3]);
+        assert!(out.adopted.is_empty());
+    }
+
+    #[test]
+    fn reorder_span_prefers_near_spot_pushing_few_icons() {
+        // 4x4: widget block at (0,0) 2x1; rows 0-2 otherwise full of icons,
+        // row 3 empty. A 2x1 wanting (0,0): one row down pushing two icons
+        // beats the empty area three rows down.
+        let blocks = vec![cell(0, 0, "W"), cell(0, 1, "W")];
+        let grid = |skip: &dyn Fn(u32, u32) -> bool| -> Vec<Cell> { (0..4).flat_map(|r| (0..4).map(move |c| (r, c))).filter(|&(r, c)| r > 0 || c >= 2).filter(|&(r, c)| !skip(r, c)).map(|(r, c)| cell(r, c, "i")).collect() };
+        let icons = grid(&|r, _| r == 3);
+        assert_eq!(reorder_span(&blocks, &icons, 4, 4, 2, 1, Pos { row: 0, col: 0 }), Some(Pos { row: 1, col: 0 }));
+        // One free cell only: no span leaves room for the icons it pushes.
+        let full = grid(&|r, c| r == 2 && c == 3);
+        assert_eq!(reorder_span(&blocks, &full, 4, 4, 2, 1, Pos { row: 0, col: 0 }), None);
+    }
+
+    #[test]
+    fn widget_with_no_room_goes_to_a_new_page_never_overlapping() {
+        // One-row grid: A and B side by side at 4 cols; at 2 cols only A fits.
+        let mut l = two_pages();
+        l.widgets = vec![wid(1, Pos { row: 0, col: 0 }, 2, 1), wid(2, Pos { row: 0, col: 2 }, 2, 1)];
+        l.widgets[0].min_cols = 2;
+        l.widgets[1].min_cols = 2;
+        let r = l.regrid(2, 1);
+        assert_eq!(r.moved_to_new_page, vec![2]);
+        // The page on the right (grid-2) has room: no new page.
+        assert!(r.new_pages.is_empty());
+        let pid = "grid-2".to_string();
+        assert_eq!((l.widgets[1].page.as_str(), l.widgets[1].at), (pid.as_str(), Some(Pos { row: 0, col: 0 })));
+        assert_eq!(l.widgets[1].ws, None);
+        no_overlap(&l.widgets[..1], &[], 2, 1);
+    }
+
+    #[test]
+    fn chain_displacement_keeps_every_widget_apart() {
+        // Three 2x1 widgets in one row of 6; to 3 cols each collides with the
+        // one before it. Everything lands on the grid without overlap.
+        let mut ws = vec![wid(1, Pos { row: 0, col: 0 }, 2, 1), wid(2, Pos { row: 0, col: 2 }, 2, 1), wid(3, Pos { row: 0, col: 4 }, 2, 1)];
+        let cells = vec![cell(1, 0, "a"), cell(2, 2, "b")];
+        assert!(reseat_page(&mut ws, &cells, 3, 4).is_empty());
+        let out = fit_around(&cells, &ws, 3, 4).unwrap();
+        no_overlap(&ws, &out, 3, 4);
+    }
+
+    #[test]
+    fn no_widget_stays_past_the_bottom() {
+        // Rows shrank 6→4: a 1x2 widget at row 3 would end at row 5.
+        let mut l = two_pages();
+        l.widgets = vec![wid(1, Pos { row: 3, col: 0 }, 1, 2), on(wid(2, Pos { row: 2, col: 1 }, 2, 6), "grid-2")];
+        l.regrid(5, 4);
+        assert_eq!(l.widgets[0].at, Some(Pos { row: 2, col: 0 }));
+        // Taller than the grid: clamped to the grid's rows.
+        assert_eq!((l.widgets[1].at, l.widgets[1].rows), (Some(Pos { row: 0, col: 1 }), 4));
+        let mut ws = vec![wid(3, Pos { row: 3, col: 0 }, 1, 2)];
+        reseat_page(&mut ws, &[], 4, 4);
+        assert!(ws[0].at.unwrap().row + 2 <= 4);
+    }
+
+    fn pinned(l: &Layout) -> Vec<Item> {
+        let mut v: Vec<Item> = l.workspaces.iter().flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter().map(|c| c.item.clone()))).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn regrid_never_unpins_overflow_goes_to_the_page_on_the_right() {
+        // 5 icons in one row, 4x1 grid: e overflows onto grid-2 (page+1).
+        let mut l = two_pages();
+        l.workspaces[0].pages[0].cells = (0..5).map(|c| cell(0, c, &format!("a{c}"))).collect();
+        l.workspaces[0].pages[1].cells = vec![cell(0, 0, "x")];
+        let before = pinned(&l);
+        let r = l.regrid(4, 1);
+        assert!(r.new_pages.is_empty());
+        assert_eq!(pinned(&l), before);
+        assert_eq!(l.workspaces[0].pages[0].cells.len(), 4);
+        assert_eq!(l.workspaces[0].pages[1].cells, vec![cell(0, 0, "x"), cell(0, 1, "a4")]);
+        // Second run: nothing moves.
+        let after = l.clone();
+        let r = l.regrid(4, 1);
+        assert!(r.new_pages.is_empty() && r.moved_to_new_page.is_empty());
+        assert_eq!(l, after);
+    }
+
+    #[test]
+    fn regrid_inserts_a_new_page_right_after_a_full_source() {
+        // [home (5 icons), feed, grid-2 (full)] → 4x1: the overflow gets a
+        // new grid page right after home, before the feed page.
+        let mut l = two_pages();
+        l.workspaces[0].pages = vec![Page::grid("home"), Page { id: "feed-1".into(), kind: PAGE_FEED.into(), cells: vec![] }, Page::grid("grid-2")];
+        l.workspaces[0].pages[0].cells = (0..5).map(|c| cell(0, c, &format!("a{c}"))).collect();
+        l.workspaces[0].pages[2].cells = (0..4).map(|c| cell(0, c, &format!("b{c}"))).collect();
+        let before = pinned(&l);
+        let r = l.regrid(4, 1);
+        assert_eq!(pinned(&l), before);
+        let kinds: Vec<&str> = l.workspaces[0].pages.iter().map(|p| p.kind.as_str()).collect();
+        assert_eq!(kinds, vec![PAGE_GRID, PAGE_GRID, PAGE_FEED, PAGE_GRID]);
+        assert_eq!(r.new_pages, vec![(0, l.workspaces[0].pages[1].id.clone())]);
+        assert_eq!(l.workspaces[0].pages[1].cells, vec![cell(0, 0, "a4")]);
+        // A full page+1 passes its own overflow further right, never drops it.
+        let mut l = two_pages();
+        l.workspaces[0].pages[0].cells = (0..5).map(|c| cell(0, c, &format!("a{c}"))).collect();
+        l.workspaces[0].pages[1].cells = (0..4).map(|c| cell(0, c, &format!("b{c}"))).collect();
+        let before = pinned(&l);
+        l.regrid(4, 1);
+        assert_eq!(pinned(&l), before);
+        assert_eq!(l.workspaces[0].pages.len(), 3);
+        assert_eq!(l.workspaces[0].pages[2].cells, vec![cell(0, 0, "a4")]);
+    }
+
+    #[test]
+    fn regrid_overflow_in_another_workspace_stays_there() {
+        let mut l = two_pages();
+        let mut w2 = WorkspaceLayout::new("work", "Work", 1);
+        w2.pages[1].cells = (0..5).map(|c| cell(0, c, &format!("w{c}"))).collect();
+        l.workspaces.push(w2);
+        l.regrid(4, 1);
+        assert_eq!(l.workspaces[1].pages.len(), 3);
+        assert_eq!(l.workspaces[1].pages[2].cells, vec![cell(0, 0, "w4")]);
+        assert!(l.workspaces[0].pages.iter().all(|p| p.cells.is_empty()));
+    }
+
+    #[test]
+    fn tang_widgets_keep_following_the_grid_width() {
+        let mut l = two_pages();
+        l.columns = 4;
+        let mut t = wid(-1, Pos { row: 0, col: 0 }, 0, 1);
+        t.provider = TANG_WORDMARK.into();
+        l.widgets = vec![t, wid(1, Pos { row: 1, col: 0 }, 0, 1)];
+        l.pin_widget_cols();
+        assert_eq!(l.widgets[0].cols, 0, "Tang widget not frozen");
+        assert_eq!(l.widgets[1].cols, 4, "Android widget pinned");
+        l.regrid(5, 4);
+        assert_eq!(l.widgets[0].cols, 0);
+        assert_eq!(l.widgets[0].covered(5).len(), 5);
+        assert_eq!(l.widgets[1].covered(5).len(), 4);
+        l.regrid(4, 4);
+        assert_eq!((l.widgets[0].cols, l.widgets[0].covered(4).len()), (0, 4));
+    }
+
+    #[test]
+    fn folder_zone_is_near_the_icon_centre_only() {
+        // 64 px icon: within 35.2 px of its centre.
+        assert!(within_folder_distance((0.0, 0.0), 64.0));
+        assert!(within_folder_distance((24.0, 24.0), 64.0));
+        assert!(!within_folder_distance((30.0, 25.0), 64.0));
+        assert!(!within_folder_distance((40.0, 0.0), 64.0));
+    }
+
+    #[test]
+    fn strip_empty_pages_keeps_first_home_shown_and_widget_pages() {
+        let mut w = WorkspaceLayout::new("w", "W", 0); // [feed-1, grid-1], home = 1
+        for id in ["grid-2", "grid-3", "grid-4", "grid-5"] {
+            w.pages.push(Page::grid(id));
+        }
+        w.pages[1].cells.clear(); // first grid page, empty: kept
+        w.pages[3].cells = vec![cell(0, 0, "a")]; // grid-3 holds a pin
+        // grid-4 holds only a widget; grid-5 is shown.
+        let keep = w.strip_empty_pages(5, |id| id == "grid-4");
+        let ids: Vec<&str> = w.pages.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["feed-1", "grid-1", "grid-3", "grid-4", "grid-5"]);
+        assert_eq!(keep, 4);
+        assert_eq!(w.home_page, 1);
+    }
+
+    // ---- Rows anchored to the top (Launcher3 cellY), one-time migration ----
+
+    #[test]
+    fn anchor_top_bakes_the_old_fill_shift_into_rows() {
+        let mut l = two_pages();
+        l.top_anchored = false;
+        // home: icons in rows 0-1 of a 6-row grid drew at rows 4-5.
+        l.workspaces[0].pages[0].cells = vec![cell(0, 0, "a"), cell(1, 3, "b")];
+        // grid-2: a 2x2 widget at row 0 and an icon in row 2: drew at rows 3-5.
+        l.widgets = vec![on(wid(1, Pos { row: 0, col: 0 }, 2, 2), "grid-2")];
+        l.workspaces[0].pages[1].cells = vec![cell(2, 4, "c")];
+        // Another workspace's page too.
+        let mut w2 = WorkspaceLayout::new("work", "Work", 1);
+        w2.pages[1].cells = vec![cell(0, 1, "x")];
+        l.workspaces.push(w2);
+        assert!(l.anchor_top(6));
+        assert_eq!(l.workspaces[0].pages[0].cells, vec![cell(4, 0, "a"), cell(5, 3, "b")]);
+        assert_eq!(l.workspaces[0].pages[1].cells, vec![cell(5, 4, "c")]);
+        assert_eq!(l.widgets[0].at, Some(Pos { row: 3, col: 0 }));
+        assert_eq!(l.workspaces[1].pages[1].cells, vec![cell(5, 1, "x")]);
+        // Second load: nothing moves.
+        let before = l.clone();
+        assert!(!l.anchor_top(6));
+        assert_eq!(l, before);
+    }
+
+    #[test]
+    fn fresh_layouts_are_top_anchored_and_a_drop_stays_at_row_0() {
+        let mut l = Layout::default();
+        assert!(l.top_anchored);
+        assert!(!l.anchor_top(6));
+        let mut home = vec![];
+        let mut dock = Dock::default();
+        assert_eq!(drop_item(&mut home, &mut dock, 5, 6, app("a"), Source::External, Target::Home(Pos { row: 0, col: 2 })), Feedback::Confirm);
+        assert_eq!(home, vec![cell(0, 2, "a")]);
+    }
+
+    #[test]
+    fn anchor_top_waits_for_rows() {
+        let mut l = two_pages();
+        l.top_anchored = false;
+        assert!(!l.anchor_top(0));
+        assert!(!l.top_anchored);
+    }
+
+    /// Device layout.toml: wordmark (-1) and glance (-2) stored at cols = 5
+    /// on a 5-column grid, icons below. 5 -> 4 -> 6 must end full width.
+    #[test]
+    fn full_width_tang_widgets_survive_5_4_6() {
+        let mut l = two_pages();
+        l.columns = 5;
+        let mut wm = wid(-1, Pos { row: 0, col: 0 }, 5, 1);
+        wm.provider = TANG_WORDMARK.into();
+        let mut gl = wid(-2, Pos { row: 1, col: 0 }, 5, 1);
+        gl.provider = TANG_GLANCE.into();
+        gl.min_cols = 2;
+        let android = wid(3, Pos { row: 2, col: 0 }, 5, 1);
+        l.widgets = vec![wm, gl, android];
+        l.workspaces[0].pages[0].cells = (0..5).map(|c| cell(4, c, &format!("i{c}"))).collect();
+        // Load: full-width Tang widgets migrate to follow-grid; Android keeps 5.
+        assert!(l.pin_widget_cols());
+        assert_eq!((l.widgets[0].cols, l.widgets[1].cols, l.widgets[2].cols), (0, 0, 5));
+        // Already-migrated files are not rewritten.
+        assert!(!l.pin_widget_cols());
+        l.regrid(4, 6);
+        assert_eq!((l.widgets[0].cols, l.widgets[1].cols), (0, 0));
+        assert_eq!(l.widgets[0].span(4).0, 4);
+        assert_eq!(l.widgets[2].cols, 4, "Android widget clamped, Launcher3");
+        l.regrid(6, 6);
+        assert_eq!((l.widgets[0].span(6).0, l.widgets[1].span(6).0), (6, 6));
+        assert_eq!(l.widgets[2].cols, 4, "Android widget does not auto-widen");
+    }
+
+    /// Same file not migrated at load (regrid straight from stored cols = 5).
+    #[test]
+    fn regrid_migrates_full_width_tang_widgets_itself() {
+        let mut l = two_pages();
+        let mut gl = wid(-2, Pos { row: 0, col: 0 }, 5, 1);
+        gl.provider = TANG_GLANCE.into();
+        let mut narrow = wid(-1, Pos { row: 1, col: 0 }, 3, 1);
+        narrow.provider = TANG_WORDMARK.into();
+        l.widgets = vec![gl, narrow];
+        l.regrid(4, 6);
+        l.regrid(6, 6);
+        assert_eq!(l.widgets[0].span(6).0, 6);
+        assert_eq!(l.widgets[1].cols, 3, "a narrower Tang widget keeps its width");
+        // Deferred column change (regrid_from) is judged against the old grid.
+        let mut l = two_pages();
+        let mut gl = wid(-2, Pos { row: 0, col: 0 }, 5, 1);
+        gl.provider = TANG_GLANCE.into();
+        l.widgets = vec![gl];
+        l.defer_columns(4);
+        l.regrid(4, 6);
+        assert_eq!(l.widgets[0].cols, 0);
     }
 }

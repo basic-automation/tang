@@ -372,7 +372,7 @@ impl Preview {
             let mut row = div().flex();
             for k in 0..dock.icons_per_row {
                 let i = (r * dock.icons_per_row + k) as usize;
-                row = row.child(match dock.slots.get(i) {
+                row = row.child(match dock.get(i) {
                     Some(it) => self.tile(it, dock_icon, slot_w, false, Some(tang_ui::stagger(self.home_at, 32 + i)), window, cx),
                     None => div().w(px(slot_w)).into_any_element(),
                 });

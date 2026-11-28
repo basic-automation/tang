@@ -6,5 +6,6 @@ publish = false
 description = "Tang's retro component library: themed gpui building blocks."
 
 [dependencies]
+tang-motion = { path = "../motion", features = ["gpui"] }
 gpui = { package = "gpui-pre", version = "=0.3.6", default-features = false }
 launcher-theme = { path = "../theme" }

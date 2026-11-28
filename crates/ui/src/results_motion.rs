@@ -11,17 +11,14 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gpui::{sampled_easing, SpringConfig};
+use gpui::SpringConfig;
+use crate::motion_ext::sampled_easing;
 
-use crate::icon::motion::{HOLD_SPRING, RISE, STAGGER_MS};
+use crate::icon::motion::{HOLD_SPRING, RISE, SLIDE_SPRING, STAGGER_CAP, STAGGER_MS};
 use crate::pill::motion::FOCUS_SPRING;
 
 /// Card offset below its rest place when hidden (it rises from behind the pill).
 pub const CARD_DROP: f32 = 8.0;
-/// Pop-in stagger is capped at this many rows.
-pub const STAGGER_CAP: usize = 8;
-/// Re-rank slide spring (ζ ≈ 0.63, ~250 ms, a little overshoot).
-pub const SLIDE_SPRING: (f32, f32, f32) = (500.0, 28.0, 1.0);
 /// Key changes closer than this never slide (fast typing).
 pub const FAST_EDIT: Duration = Duration::from_millis(100);
 /// Moves farther than this many rows just appear.
@@ -142,7 +139,8 @@ impl ResultsMotion {
 
     /// Update from the current hit keys (best hit last, as drawn), once per render.
     pub fn update(&mut self, keys: &[RowKey], row_h: f32, now: Instant, scale: f32) {
-        self.scale = if scale.is_finite() { scale.max(0.0) } else { 1.0 };
+        // Reduce motion shortens, never cuts: 0 plays at the 0.25x floor.
+        self.scale = if scale.is_finite() { crate::menu::shorten(scale) } else { 1.0 };
         let reduce = self.scale == 0.0;
 
         // Card target: shown while there are hits, hidden when empty or once
@@ -413,17 +411,16 @@ mod tests {
     }
 
     #[test]
-    fn scale_zero_is_at_rest() {
+    fn scale_zero_shortens_never_cuts() {
         let t0 = Instant::now();
         let mut m = ResultsMotion::new(t0);
         m.update(&keys(&["b", "a"]), H, t0, 0.0);
-        assert_eq!(m.card(t0), (0.0, 1.0));
-        assert_eq!(m.row("b", t0), RowMotion { rise: 0.0, opacity: 1.0, dy: 0.0, settle_at: None });
-        m.update(&keys(&["a", "b"]), H, t0 + ms(1000), 0.0);
-        assert_eq!(m.row("a", t0 + ms(1000)).dy, 0.0);
-        assert!(!m.moving(t0));
+        // Still entering on the first frame (no pop), at rest a quarter-time later.
+        assert!(m.moving(t0));
+        assert!(m.row("b", t0).opacity < 1.0);
+        assert_eq!(m.row("b", t0 + ms(1000)).opacity, 1.0);
         m.update(&keys(&[]), H, t0 + ms(2000), 0.0);
-        assert_eq!(m.card(t0 + ms(2000)).1, 0.0);
+        assert_eq!(m.card(t0 + ms(3000)).1, 0.0);
     }
 
     #[test]

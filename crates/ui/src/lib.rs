@@ -8,10 +8,14 @@
 //! pill is inverted (`text` fill, `bg` label).
 
 pub mod chip_row;
+pub mod enter;
+pub mod flip;
+pub mod folder_motion;
 pub mod glyph;
 pub mod hint;
 pub mod icon;
 pub mod menu;
+pub mod motion_ext;
 pub mod pill;
 pub mod rec_row;
 pub mod results;
@@ -20,7 +24,7 @@ pub use rec_row::{rec_glyph, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRo
 pub use chip_row::{chip_row, ChipRowMotion};
 pub use hint::{hint, HintMotion};
 pub use glyph::{glyph, glyph_at, glyph_moment, Glyph};
-pub use icon::{animated_icon, animated_icon_ex, letter_face, stagger, IconMotion};
+pub use icon::{animated_icon, animated_icon_ex, letter_face, stagger, welcome_curve, IconMotion, TileFx};
 pub mod text;
 pub use text::{wall_text_pair, HALO_OFFSETS, font_scale, GLYPH_FAMILY, label_fits, label_text, measure, measure_cx, rem, rem_size, set_font_scale, Type, TypeExt};
 pub use pill::{animated_search_pill, keyboard_glyph, pill_error_message, pill_label, pill_progress, PillMotion, PillState};

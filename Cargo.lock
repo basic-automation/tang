@@ -3350,6 +3350,7 @@ dependencies = [
  "resvg",
  "smallvec 1.16.6",
  "tang-feed",
+ "tang-motion",
  "tang-palette",
  "tang-ui",
 ]
@@ -3375,9 +3376,11 @@ dependencies = [
 name = "launcher-core"
 version = "0.1.0"
 dependencies = [
+ "launcher-theme",
  "nucleo-matcher",
  "serde",
  "serde_json",
+ "tang-motion",
  "tempfile",
  "thiserror 2.0.21",
  "toml 0.8.23",
@@ -6319,6 +6322,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tang-motion"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "log",
+]
+
+[[package]]
 name = "tang-palette"
 version = "0.1.0"
 dependencies = [
@@ -6336,6 +6347,7 @@ version = "0.1.0"
 dependencies = [
  "gpui-pre",
  "launcher-theme",
+ "tang-motion",
 ]
 
 [[package]]

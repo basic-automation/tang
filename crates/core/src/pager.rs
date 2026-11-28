@@ -194,6 +194,31 @@ impl ChipHover {
     }
 }
 
+/// What a released page pan does (motion-polish item 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Settle onto the neighbour.
+    Commit,
+    /// Slide back to the page it started on.
+    Cancel,
+    /// No page that way: rubber-band back.
+    Edge,
+}
+
+/// Release decision, in this order: no neighbour → Edge; a fling past
+/// `fling` (px/s) commits when it points toward the neighbour; else commit
+/// past 40 %. `progress` is the un-rubber-banded fraction of a page dragged;
+/// `v_toward` the release velocity in px/s, positive toward the neighbour.
+pub fn decide(progress: f32, v_toward: f32, fling: f32, has_target: bool) -> Outcome {
+    if !has_target {
+        return Outcome::Edge;
+    }
+    if v_toward.abs() > fling {
+        return if v_toward > 0.0 { Outcome::Commit } else { Outcome::Cancel };
+    }
+    if progress > 0.4 { Outcome::Commit } else { Outcome::Cancel }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,5 +315,16 @@ mod tests {
             assert_eq!(PageKind::parse(k).as_str(), k);
         }
         assert_eq!(NEW_WORKSPACE_PAGES, [PageKind::Feed, PageKind::Grid]);
+    }
+
+    #[test]
+    fn release_decision_order() {
+        assert_eq!(decide(0.39, 0.0, 50.0, true), Outcome::Cancel);
+        assert_eq!(decide(0.41, 0.0, 50.0, true), Outcome::Commit);
+        assert_eq!(decide(0.05, 60.0, 50.0, true), Outcome::Commit);
+        assert_eq!(decide(0.6, -60.0, 50.0, true), Outcome::Cancel);
+        for (p, v) in [(0.0, 0.0), (0.9, 900.0), (0.2, -900.0)] {
+            assert_eq!(decide(p, v, 50.0, false), Outcome::Edge);
+        }
     }
 }

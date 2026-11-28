@@ -3,31 +3,61 @@
 //! special full-height pages; the workspace bar (name chips under the
 //! wordmark) switches workspaces.
 
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
 use gpui::{div, prelude::*, px, AnyElement, Context, ScrollWheelEvent, SharedString, TouchPhase};
-use launcher_core::pager::{self, Availability, PageKind, Swipe};
+use launcher_core::motion::Spring;
+use launcher_core::pager::{self, decide, Availability, Outcome, PageKind, Swipe};
+use tang_ui::icon::motion::{follow_lag, lead_index, rubber, EDGE_STRETCH, PAGE_SPRING, SETTLE_SPRING};
 use tang_ui::{c, ca, Type, TypeExt};
 
 use super::LauncherView;
 
-/// A horizontal pan in progress: its start position and accumulated dx/dy.
-#[derive(Default, Clone, Copy)]
-pub(super) struct HPan {
-    start: Option<gpui::Point<gpui::Pixels>>,
-    dx: f32,
-    dy: f32,
-    /// The pan already decided (swiped, or turned out vertical).
-    done: bool,
-    /// A decided horizontal pan ended here: its momentum (no Started) is swallowed briefly.
-    ended_h: Option<std::time::Instant>,
+/// Which way a pan locked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Axis {
+    H,
+    V,
 }
 
-/// Fraction of the width a pan must travel to flip a page.
-const FLIP: f32 = 0.18;
+/// A home pan in progress (motion-polish item 1): where it started, the
+/// accumulated dx/dy, its axis once past the slop, the last 100 ms of dx
+/// samples (release velocity) and `page_x` at the grab.
+#[derive(Default, Clone)]
+pub(super) struct HPan {
+    pub(super) start: Option<gpui::Point<gpui::Pixels>>,
+    dx: f32,
+    dy: f32,
+    pub(super) lock: Option<Axis>,
+    samples: VecDeque<(Instant, f32)>,
+    pub(super) base: f32,
+    /// A horizontal pan ended here: its momentum (no Started) is swallowed
+    /// until that momentum's Ended, or `page_x` settled + 300 ms (3 s cap).
+    ended_h: Option<Instant>,
+}
+
+/// Velocity window, like the drawer's.
+const V_WINDOW: Duration = Duration::from_millis(100);
+/// Release velocity clamp, pages/s.
+const MAX_PAGES_PER_S: f32 = 6.0;
 
 impl LauncherView {
+    /// +1 left-to-right; every page-motion sign goes through it (RTL: −1).
+    pub(super) fn page_dir(&self) -> f32 {
+        1.0
+    }
+
+    /// Momentum of an ended horizontal pan is still being swallowed.
+    fn swallowing(&self) -> bool {
+        let Some(t) = self.hpan.ended_h else { return false };
+        let settled_long = self.page_settled_at.is_some_and(|s| s.elapsed() >= Duration::from_millis(300));
+        t.elapsed() < Duration::from_secs(3) && !settled_long
+    }
+
     /// No horizontal pan (or its momentum) in progress.
     pub(super) fn hpan_idle(&self) -> bool {
-        self.hpan.start.is_none() && !self.hpan.ended_h.is_some_and(|t| t.elapsed().as_millis() < 3000)
+        self.hpan.start.is_none() && !self.swallowing()
     }
 
     pub(super) fn availability(&self) -> Availability {
@@ -60,7 +90,16 @@ impl LauncherView {
         self.query.is_empty() && !self.drawer_open() && !matches!(self.page_kind(), PageKind::Grid)
     }
 
-    /// Show page `id` of the current workspace.
+    /// Neighbour of the shown page that way (`Swipe::Left` = the next one).
+    pub(super) fn page_neighbour(&self, s: Swipe) -> Option<(String, PageKind)> {
+        let (pages, cur) = self.pager_state();
+        let pg = pager::Pager::new(self.current_ws(), cur);
+        let id = pg.swipe_target(&pages, self.availability(), s)?.to_string();
+        pages.into_iter().find(|(p, _)| *p == id)
+    }
+
+    /// Show page `id` of the current workspace (the commit point: leave
+    /// hooks and the snap haptic). The caller moves `page_x`.
     pub(super) fn go_page(&mut self, id: &str) {
         let (pages, cur) = self.pager_state();
         if cur == id {
@@ -79,6 +118,92 @@ impl LauncherView {
         }
     }
 
+    /// Go to page `id` with a PAGE settle when it is one visible slot away
+    /// (re-based so nothing jumps), else a snap. Accessibility scroll
+    /// actions, HOME and drag flips land here.
+    pub(super) fn go_page_animated(&mut self, id: &str) {
+        let slot = if self.page_neighbour(Swipe::Left).is_some_and(|(p, _)| p == id) {
+            Some(-1.0)
+        } else if self.page_neighbour(Swipe::Right).is_some_and(|(p, _)| p == id) {
+            Some(1.0)
+        } else {
+            None
+        };
+        let from_chrome = if self.special_page_shown() { 0.0 } else { 1.0 };
+        // Far-jump side: later pages come in from the far side of travel.
+        let far_dir = {
+            let (pages, cur) = self.pager_state();
+            let at = |x: &str| pages.iter().position(|(p, _)| p == x).unwrap_or(0) as f32;
+            (at(id) - at(&cur)).signum() * self.page_dir()
+        };
+        self.go_page(id);
+        match slot {
+            // The new page was drawn at slot `s`: re-base onto it and settle.
+            Some(s) => {
+                self.page_x.pos -= s * self.page_dir();
+                self.page_x.release(self.page_x.vel, 0.0);
+            }
+            None => {
+                // C3 far jump (§5.3): no snap; the target comes in from the
+                // side of travel with α (both ends drawn is a follow-up).
+                self.page_x = Spring::with(PAGE_SPRING, 0.0, 0.0, 0.0);
+                if far_dir != 0.0 {
+                    self.fx.far_jump(far_dir, from_chrome);
+                }
+            }
+        }
+        self.page_settled_at = None;
+    }
+
+    /// Drawn page offset in px: `page_x` slots, with the overshoot rubber-
+    /// banded on a side that has no page.
+    pub(super) fn page_offset_px(&self, vw: f32) -> f32 {
+        let o = self.page_x.pos * vw;
+        // o < 0 reveals the next page (Swipe::Left) when page_dir = 1.
+        let s = if o * self.page_dir() < 0.0 { Swipe::Left } else { Swipe::Right };
+        if o == 0.0 || self.page_neighbour(s).is_some() {
+            o
+        } else {
+            rubber(o, EDGE_STRETCH)
+        }
+    }
+
+    /// C1 (§5.3): α of the home chrome (pill, Tang widgets) during a page
+    /// swipe: 1 − the fraction travelled toward a special page from a grid
+    /// page, or the fraction toward a grid page from a special page. No
+    /// commit-point cut: it rides page_x.
+    pub(super) fn chrome_alpha(&self, vw: f32) -> f32 {
+        let special = self.special_page_shown();
+        let off = self.page_offset_px(vw);
+        if off == 0.0 || vw <= 0.0 {
+            return if special { 0.0 } else { 1.0 };
+        }
+        let s = if off * self.page_dir() < 0.0 { Swipe::Left } else { Swipe::Right };
+        let f = (off.abs() / vw).clamp(0.0, 1.0);
+        match self.page_neighbour(s) {
+            Some((_, k)) if (k == PageKind::Grid) == special => if special { f } else { 1.0 - f },
+            _ => if special { 0.0 } else { 1.0 },
+        }
+    }
+
+    /// A touch went down on home: a settling page stops dead under it.
+    pub(super) fn page_grab(&mut self) {
+        // Stops dead (vel 0) but keeps its target: a tap that never locks
+        // lets it resume settling from rest; a pan that locks holds it.
+        if !self.page_x.settled() {
+            self.page_x.vel = 0.0;
+            self.hpan.base = self.page_x.pos;
+            self.follow = None;
+        }
+    }
+
+    /// Workspace switch, Paused, rotation: no page motion survives.
+    pub(super) fn page_snap(&mut self) {
+        self.page_x = Spring::with(PAGE_SPRING, 0.0, 0.0, 0.0);
+        self.hpan = HPan::default();
+        self.follow = None;
+    }
+
     /// Feed scroll-wheel (touch pan) events from home / special pages.
     /// Returns true when the event belongs to a horizontal page swipe.
     pub(super) fn page_pan(&mut self, e: &ScrollWheelEvent, vw: f32) -> bool {
@@ -89,65 +214,148 @@ impl LauncherView {
         // so a pan is tracked by phase: it starts on Started (or the first
         // event after the last one ended) and lasts until Ended / Cancelled.
         let started = matches!(e.touch_phase, TouchPhase::Started);
-        log::debug!("page pan: {:?} dx {dx:.1} dy {dy:.1} start {:?} done {}", e.touch_phase, self.hpan.start.is_some(), self.hpan.done);
-        // After a decided horizontal pan lifts, its fling momentum keeps
-        // arriving (Moved…, then its own Ended, ~1 s on the 10a): swallow
-        // all of it until that Ended or a new touch (Started). 3 s cap.
-        if !started && self.hpan.start.is_none() && self.hpan.ended_h.is_some_and(|t| t.elapsed().as_millis() < 3000) {
+        log::debug!("page pan: {:?} dx {dx:.1} dy {dy:.1} live {} lock {:?}", e.touch_phase, self.hpan.start.is_some(), self.hpan.lock);
+        // After a horizontal pan lifts, its fling momentum keeps arriving
+        // (Moved…, then its own Ended): swallow it until that Ended, a new
+        // touch (Started), or the page has settled for 300 ms.
+        if !started && self.hpan.start.is_none() && self.swallowing() {
             if ended {
                 self.hpan.ended_h = None;
             }
             return true;
         }
         if started || self.hpan.start.is_none() {
-            self.hpan = HPan { start: Some(e.position), ..Default::default() };
+            // A new touch: grab a settling page where it is.
+            self.page_grab();
+            self.hpan = HPan { start: Some(e.position), base: self.page_x.pos, ..Default::default() };
         }
-        // Momentum after the pan decided keeps the same start: swallow it.
+        let slop = self.touch_slop;
+        let dir = self.page_dir();
+        let now = Instant::now();
         let p = &mut self.hpan;
-        if p.done {
-            let horizontal = p.dx.abs() > p.dy.abs();
-            if ended {
-                p.start = None;
-                if horizontal {
-                    p.ended_h = Some(std::time::Instant::now());
-                }
-            }
-            return horizontal;
-        }
         p.dx += dx;
         p.dy += dy;
-        if p.dy.abs() > p.dx.abs() && p.dy.abs() > 12.0 {
-            // Vertical: drawer / shade handle it.
-            p.done = true;
-            if ended {
-                p.start = None;
+        if p.lock.is_none() {
+            if p.dx.abs() > slop && p.dx.abs() > p.dy.abs() {
+                p.lock = Some(Axis::H);
+            } else if p.dy.abs() > slop && p.dy.abs() > p.dx.abs() {
+                p.lock = Some(Axis::V);
             }
+        }
+        match p.lock {
+            // Vertical: drawer / shade handle it; page_x untouched.
+            Some(Axis::V) => {
+                if ended {
+                    p.start = None;
+                }
+                false
+            }
+            None => {
+                if ended {
+                    p.start = None;
+                }
+                false
+            }
+            Some(Axis::H) => {
+                p.samples.push_back((now, dx));
+                while p.samples.front().is_some_and(|(at, _)| now.duration_since(*at) > V_WINDOW) {
+                    p.samples.pop_front();
+                }
+                // 1:1 under the finger (the slop travelled is included).
+                let x = p.base + dir * p.dx / vw.max(1.0);
+                self.page_x.hold(x);
+                self.page_settled_at = None;
+                if ended {
+                    self.page_release(vw);
+                }
+                true
+            }
+        }
+    }
+
+    /// Finger lifted on a horizontal pan: commit, cancel or edge-release.
+    fn page_release(&mut self, vw: f32) {
+        let now = Instant::now();
+        let dir = self.page_dir();
+        let p = &mut self.hpan;
+        let span = p.samples.front().map(|(at, _)| now.duration_since(*at).as_secs_f32()).unwrap_or(0.0).max(0.016);
+        let v = p.samples.iter().map(|(_, d)| d).sum::<f32>() / span;
+        let moved = p.dx * dir;
+        p.start = None;
+        p.ended_h = Some(now);
+        let base = p.base;
+        // Finger moving left (dx < 0) reveals the page on the right.
+        let s = if moved < 0.0 { Swipe::Left } else { Swipe::Right };
+        let target = self.page_neighbour(s);
+        let progress = (self.page_x.pos - base).abs();
+        let toward = if moved < 0.0 { -v } else { v };
+        let vel = (self.page_dir() * v / vw.max(1.0)).clamp(-MAX_PAGES_PER_S, MAX_PAGES_PER_S);
+        let out = decide(progress, toward, self.fling.max(50.0), target.is_some());
+        log::info!("page pan: {out:?} {s:?} (dx {:.0}, v {v:.0} px/s, progress {progress:.2})", self.hpan.dx);
+        match out {
+            Outcome::Commit => {
+                let (id, _) = target.unwrap();
+                let shift = if s == Swipe::Left { 1.0 } else { -1.0 };
+                self.go_page(&id);
+                // Re-base: the neighbour was drawn one slot over.
+                self.page_x.pos += shift;
+                self.page_x.release(vel, 0.0);
+                self.follow = Some((now, v));
+            }
+            Outcome::Cancel | Outcome::Edge => {
+                self.page_x.release(vel, 0.0);
+                if out == Outcome::Edge {
+                    self.edge_wobble = Some(now);
+                }
+            }
+        }
+        self.page_settled_at = None;
+    }
+
+    /// Per-frame page settle; returns whether it needs another frame.
+    pub(super) fn page_tick(&mut self, dt: f32, k: f32) -> bool {
+        let tracking = self.hpan.start.is_some() && self.hpan.lock == Some(Axis::H);
+        if tracking {
             return false;
         }
-        if p.dx.abs() < vw * FLIP {
-            if ended {
-                p.start = None;
+        if !self.page_x.settled() {
+            self.page_x.step(dt, k);
+            if self.page_x.settled() {
+                self.page_settled_at = Some(Instant::now());
             }
-            return p.dx.abs() > 12.0;
+            return true;
         }
-        if ended {
-            p.start = None;
-            p.ended_h = Some(std::time::Instant::now());
+        if self.page_settled_at.is_none() {
+            self.page_settled_at = Some(Instant::now());
         }
-        p.done = true;
-        // Finger moving left (dx < 0) reveals the page on the right.
-        let s = if p.dx < 0.0 { Swipe::Left } else { Swipe::Right };
-        log::info!("page pan: flip {s:?} (dx {:.0})", p.dx);
-        let (pages, cur) = self.pager_state();
-        let pg = pager::Pager::new(self.current_ws(), cur);
-        match pg.swipe_target(&pages, self.availability(), s) {
-            Some(id) => {
-                let id = id.to_string();
-                self.go_page(&id);
-            }
-            None => {}
+        // Keep frames for the momentum window's 300 ms tail.
+        self.swallowing()
+    }
+
+    /// Follow-through: column `col` (of `cols`) offset in dp, and whether it moves.
+    pub(super) fn follow_dx(&self, col: usize, cols: usize, vw: f32, k: f32) -> (f32, bool) {
+        let Some((at, v)) = self.follow else { return (0.0, false) };
+        let k = tang_ui::menu::shorten(k);
+        let travel = self.page_dir() * v.signum();
+        let lag = follow_lag(v, vw, lead_index(col, cols, travel), cols);
+        let (dur, ease) = tang_ui::motion_ext::sampled_easing(gpui::SpringConfig::new(SETTLE_SPRING.0, SETTLE_SPRING.1, SETTLE_SPRING.2), 0.001);
+        let t = at.elapsed().as_secs_f32() / k / dur.as_secs_f32();
+        if t >= 1.0 {
+            return (0.0, false);
         }
-        true
+        (-travel * lag * (1.0 - ease(t.max(0.0))), true)
+    }
+
+    /// Indicator wobble at an edge release: x offset of the shown page's dot.
+    pub(super) fn edge_wobble_dx(&self, k: f32) -> (f32, bool) {
+        let Some(at) = self.edge_wobble else { return (0.0, false) };
+        let k = tang_ui::menu::shorten(k);
+        let t = at.elapsed().as_secs_f32() / k / 0.28;
+        if t >= 1.0 {
+            return (0.0, false);
+        }
+        // n = 4 half-swings, a = 0.08 of the 20 dp dot slot, decaying.
+        (20.0 * 0.08 * (std::f32::consts::PI * 4.0 * t).sin() * (1.0 - t), true)
     }
 
     /// Workspace bar: name chips on one `surface` capsule under the wordmark;
@@ -168,6 +376,7 @@ impl LauncherView {
             .relative()
             .w_full()
             .child(div().id("ws-widget").w_full().overflow_x_scroll().child(div().min_w_full().flex().justify_center().child(b)))
+            // motion: static (edge fades follow the chip row layout)
             .when(est > width, |d| d.child(fade(90.0).left_0()).child(fade(270.0).right_0()))
             .into_any_element()
     }

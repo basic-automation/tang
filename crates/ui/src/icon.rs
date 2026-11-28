@@ -21,10 +21,11 @@
 //! reappears (after search, after the drawer). Everything respects
 //! [`gpui::App::reduce_motion`].
 
+use crate::motion_ext::sampled_easing;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, px, sampled_easing, AnimationExt, AnyElement, App, Div, ElementId, IntoElement, ParentElement, SharedString,
+    div, px, AnimationExt, AnyElement, App, Div, ElementId, IntoElement, ParentElement, SharedString,
     SpringAnimation, SpringConfig, Styled, Window,
 };
 use launcher_theme::Theme;
@@ -43,11 +44,50 @@ pub mod motion {
     pub const LIFT: f32 = 4.0;
     pub const RISE: f32 = 6.0;
     /// Appear stagger between neighbouring icons.
-    pub const STAGGER_MS: u64 = 24;
-    pub const HOLD_SPRING: (f32, f32, f32) = (600.0, 22.0, 1.0);
-    pub const LIFT_SPRING: (f32, f32, f32) = (400.0, 28.0, 1.0);
-    pub const LAUNCH_SPRING: (f32, f32, f32) = (300.0, 16.0, 1.0);
-    pub const SETTLE_SPRING: (f32, f32, f32) = (500.0, 18.0, 1.0);
+    pub const STAGGER_MS: u64 = tang_motion::Stagger::new(24, 8).step_ms as u64;
+    pub const HOLD_SPRING: (f32, f32, f32) = tang_motion::tokens::HOLD.tuple();
+    pub const LIFT_SPRING: (f32, f32, f32) = tang_motion::tokens::LIFT.tuple();
+    pub const LAUNCH_SPRING: (f32, f32, f32) = tang_motion::tokens::LAUNCH.tuple();
+    pub const SETTLE_SPRING: (f32, f32, f32) = tang_motion::tokens::SETTLE.tuple();
+    /// Page settle, page edge release, folder open (ζ ≈ 0.795, < 280 ms to 2%).
+    pub const PAGE_SPRING: (f32, f32, f32) = tang_motion::tokens::PAGE.tuple();
+    /// Alpha, scrim, colour: critically damped, never overshoots (~200 ms).
+    pub const FADE_SPRING: (f32, f32, f32) = tang_motion::tokens::FADE.tuple();
+    /// Exits and folder close: ≈ PAGE scaled 1.36× (< 210 ms to 2%).
+    pub const CLOSE_SPRING: (f32, f32, f32) = tang_motion::tokens::FOLDER_CLOSE.tuple();
+    /// Re-rank / scroll slide spring (ζ ≈ 0.63, ~250 ms, a little overshoot).
+    pub const SLIDE_SPRING: (f32, f32, f32) = tang_motion::tokens::SLIDE.tuple();
+    /// Staggers are capped at this many steps.
+    pub const STAGGER_CAP: usize = 8;
+
+    /// Page edge stretch asymptote, dp (32 + 16).
+    pub const EDGE_STRETCH: f32 = 48.0;
+    /// Page follow-through: the leading column lags at most this far, dp.
+    pub const FOLLOW_LAG: f32 = 6.0;
+
+    /// Rubber-band `x` dp of overshoot (either sign) toward the asymptote `d`.
+    /// Monotonic, 0 at 0, never reaches `d`; dragging back retraces it.
+    pub fn rubber(x: f32, d: f32) -> f32 {
+        let a = x.abs();
+        x.signum() * d * (1.0 - 1.0 / (a * 0.55 / d + 1.0))
+    }
+
+    /// Column index counted from the edge leading the motion (0 = leading).
+    /// `travel` is the content's direction on screen (< 0 = moving left),
+    /// already multiplied by the page direction (RTL flips it).
+    pub fn lead_index(col: usize, cols: usize, travel: f32) -> usize {
+        if travel < 0.0 { col } else { cols.saturating_sub(1).saturating_sub(col) }
+    }
+
+    /// Follow-through lag (dp, ≥ 0, applied against travel) of leading-index
+    /// column `j` of `cols` after a release at `v_px_s` on a `vw` wide pager.
+    pub fn follow_lag(v_px_s: f32, vw: f32, j: usize, cols: usize) -> f32 {
+        if cols < 2 || vw <= 0.0 {
+            return 0.0;
+        }
+        let lag = FOLLOW_LAG * (v_px_s.abs() / (4.0 * vw)).clamp(0.0, 1.0);
+        lag * (cols - 1).saturating_sub(j) as f32 / (cols - 1) as f32
+    }
 }
 use motion::*;
 
@@ -92,6 +132,11 @@ fn progress(at: Option<Instant>, dur: Duration, reduce: bool, moving: &mut bool)
     if reduce {
         return None;
     }
+    // Scheduled for later (welcome wiggle): nothing yet, keep frames coming.
+    if Instant::now() < at {
+        *moving = true;
+        return None;
+    }
     let k = Instant::now().saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32();
     if k >= 1.0 {
         return None;
@@ -111,9 +156,9 @@ pub fn animated_icon(
     size: f32,
     face: impl IntoElement,
     window: &mut Window,
-    cx: &App,
+    _cx: &App,
 ) -> AnyElement {
-    let (el, moving) = animated_icon_ex(t, id, m, size, face, cx.reduce_motion());
+    let (el, moving) = animated_icon_ex(t, id, m, size, face, crate::pill::reduce_motion());
     if moving {
         window.request_animation_frame();
     }
@@ -196,7 +241,123 @@ pub fn animated_icon_ex(t: &Theme, id: impl Into<ElementId>, m: IconMotion, size
     (el, moving)
 }
 
+/// Per-tile override a caller layers on a tile: translate, alpha and the
+/// icon face's scale (labels never scale). gpui can't scale a subtree, so
+/// the face is drawn at `size · face_scale`, centred in its box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileFx {
+    pub dx: f32,
+    pub dy: f32,
+    pub alpha: f32,
+    pub face_scale: f32,
+}
+
+impl Default for TileFx {
+    fn default() -> Self {
+        TileFx { dx: 0.0, dy: 0.0, alpha: 1.0, face_scale: 1.0 }
+    }
+}
+
+impl TileFx {
+    pub fn is_identity(&self) -> bool {
+        *self == TileFx::default()
+    }
+}
+
+/// Welcome back (motion-polish item 2): rows start this far down, dp.
+pub const WELCOME_DROP: f32 = 16.0;
+/// ... at this alpha (never lower: the pose is set under the app).
+pub const WELCOME_ALPHA: f32 = 0.85;
+/// ... with icon faces at this scale.
+pub const WELCOME_FACE: f32 = 0.94;
+
+/// A welcome row started at `start`: (dy dp, alpha, face scale, moving).
+/// Offset and face land on SETTLE (a ~4 dp happy overshoot), alpha on FADE.
+/// `k` is the motion scale: elapsed time is divided by it; 0 = at rest.
+pub fn welcome_curve(now: Instant, start: Instant, k: f32) -> (f32, f32, f32, bool) {
+    let k = crate::menu::shorten(k);
+    let t = now.saturating_duration_since(start).as_secs_f32() / k;
+    let (sd, settle) = sampled_easing(spring(SETTLE_SPRING), 0.001);
+    let (fd, fade) = sampled_easing(spring(FADE_SPRING), 0.001);
+    let at = |d: Duration, e: &dyn Fn(f32) -> f32| {
+        let x = t / d.as_secs_f32();
+        if x >= 1.0 { 1.0 } else { e(x.max(0.0)) }
+    };
+    let s = at(sd, &settle);
+    let f = at(fd, &fade).clamp(0.0, 1.0);
+    let moving = t < sd.as_secs_f32().max(fd.as_secs_f32());
+    (WELCOME_DROP * (1.0 - s), WELCOME_ALPHA + (1.0 - WELCOME_ALPHA) * f, WELCOME_FACE + (1.0 - WELCOME_FACE) * s, moving)
+}
+
 /// Staggered appear time for the `i`-th icon of a group that appeared at `start`.
 pub fn stagger(start: Instant, i: usize) -> Instant {
     start + Duration::from_millis(STAGGER_MS * i as u64)
+}
+
+#[cfg(test)]
+mod welcome_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn welcome_curve_shape() {
+        let s = Instant::now();
+        assert_eq!(welcome_curve(s, s, 1.0), (16.0, 0.85, 0.94, true));
+        let mut low: f32 = 0.0;
+        let mut end = (1.0, 0.0, 0.0, true);
+        for ms in 0..=1000 {
+            let v = welcome_curve(s + Duration::from_millis(ms), s, 1.0);
+            assert!((0.85..=1.0).contains(&v.1), "alpha {}", v.1);
+            low = low.min(v.0);
+            end = v;
+        }
+        assert!(low >= -4.5, "overshoot {low}");
+        assert!(low < 0.0, "SETTLE should land with a little overshoot");
+        assert_eq!(end, (0.0, 1.0, 1.0, false));
+        // Reduce motion shortens (0.25x floor), never cuts.
+        assert!(welcome_curve(s + Duration::from_millis(50), s, 0.0).3);
+        assert_eq!(welcome_curve(s + Duration::from_secs(2), s, 0.0), (0.0, 1.0, 1.0, false));
+        for ms in [30u64, 90, 200] {
+            let a = welcome_curve(s + Duration::from_millis(2 * ms), s, 2.0);
+            let b = welcome_curve(s + Duration::from_millis(ms), s, 1.0);
+            assert!((a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-4, "{ms}: {a:?} vs {b:?}");
+        }
+    }
+
+    #[test]
+    fn stagger_caps() {
+        let s = Instant::now();
+        assert_eq!(stagger(s, 9.min(motion::STAGGER_CAP)), stagger(s, 8));
+    }
+}
+
+#[cfg(test)]
+mod page_motion_tests {
+    use super::motion::*;
+
+    #[test]
+    fn rubber_band() {
+        assert_eq!(rubber(0.0, 48.0), 0.0);
+        let mut last = 0.0;
+        for x in (1..=10_000).step_by(7) {
+            let r = rubber(x as f32, 48.0);
+            assert!(r < 48.0 && r > last, "{x}: {r}");
+            last = r;
+        }
+        assert_eq!(rubber(-30.0, 48.0), -rubber(30.0, 48.0));
+    }
+
+    #[test]
+    fn follow_through_lag() {
+        let vw = 400.0;
+        for j in 0..5 {
+            assert!(follow_lag(9e9, vw, j, 5) <= 6.0);
+        }
+        assert_eq!(follow_lag(4.0 * vw, vw, 0, 5), 6.0);
+        assert_eq!(follow_lag(-4.0 * vw, vw, 4, 5), 0.0);
+        // Leading column flips with travel (page_dir = -1 mirrors it).
+        assert_eq!(lead_index(0, 5, -1.0), 0);
+        assert_eq!(lead_index(0, 5, 1.0), 4);
+        assert_eq!(lead_index(4, 5, -1.0 * -1.0), 0);
+    }
 }

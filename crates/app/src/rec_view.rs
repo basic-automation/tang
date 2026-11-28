@@ -43,9 +43,26 @@ pub(super) enum Focus {
     Note(String),
 }
 
+/// D10: a cheap per-recording key (no string clones per frame).
+fn rec_key(uri: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    uri.hash(&mut h);
+    h.finish()
+}
+
 #[derive(Default)]
 pub(super) struct Rec {
     pub open: bool,
+    /// D7: the last state message, drawn while it fades out.
+    state_last: std::cell::RefCell<(String, bool)>,
+    /// D8: the last selection, for the action bar's exit.
+    select_last: std::cell::RefCell<BTreeSet<String>>,
+    /// D11: the last note line, drawn while it closes.
+    note_last: std::cell::RefCell<(String, bool)>,
+    /// D10: row FLIP and the bounds its prepaint recorded.
+    flip: tang_ui::flip::Flip<u64>,
+    flip_rec: super::FlipRec<u64>,
     /// Filter chip row motion (spec R) and its scroll.
     chips: tang_ui::ChipRowMotion,
     chip_scroll: ScrollHandle,
@@ -68,7 +85,7 @@ pub(super) struct Rec {
     waves: HashMap<String, Vec<u8>>,
     /// Select mode: chosen uris.
     select: Option<BTreeSet<String>>,
-    menu: bool,
+    pub(super) menu: bool,
     /// A long press just started select mode on this row: swallow its click.
     swallow: Option<String>,
     notice: Option<String>,
@@ -94,6 +111,8 @@ pub(super) struct Rec {
     card: Rc<Cell<Option<(f32, f32)>>>,
     /// Review from Storage: (scroll wanted, first selected row's window y).
     reveal: Rc<Cell<(bool, Option<f32>)>>,
+    /// D11: the reveal's scroll glide (from, to, since).
+    reveal_anim: Cell<Option<(f32, f32, std::time::Instant)>>,
     /// Main search has probed access once.
     probed: bool,
     /// Java's outside-change observer is registered (screen up).
@@ -248,7 +267,7 @@ impl LauncherView {
             .flex_col()
             .text_color(c(t.text()))
             .child(self.rec_body(&t, bottom, cx))
-            .children(self.rec.menu.then(|| self.rec_menu_view(&t, top, cx)))
+            .children(self.fx.layer_one(&self.fx.rec_menu, self.fx.rec_menu.mounted().then(|| self.rec_menu_view(&t, top, cx))))
             .into_any_element()
     }
 
@@ -715,16 +734,25 @@ impl LauncherView {
             .flex_col()
             .text_color(c(t.text()))
             .child(body)
-            .children(self.rec.menu.then(|| self.rec_menu_view(&t, top, cx)))
+            .children(self.fx.layer_one(&self.fx.rec_menu, self.fx.rec_menu.mounted().then(|| self.rec_menu_view(&t, top, cx))))
             .into_any_element()
     }
 
     fn rec_body(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
-        match self.rec.page {
+        // A14: sub-pages push in from the right; returning to the list comes from the left (P1).
+        let key = self.rec.page as u8;
+        let dir = if self.rec.page == Page::List { -1 } else { 1 };
+        let (rm, ds) = (self.fx.rm(), self.fx.ds());
+        let l = self.fx.rec_page.look(&mut self.fx.a, &key, Some(tang_ui::enter::Pattern::Push { dir }), rm, ds);
+        let body = match self.rec.page {
             Page::Access => self.rec_access_view(t, bottom, cx),
             Page::Storage => self.rec_storage_view(t, bottom, cx),
             Page::List => self.rec_list_view(t, bottom, cx),
+        };
+        if l == tang_ui::enter::Look::default() {
+            return body;
         }
+        tang_ui::enter::wrap(div().relative().flex_1().min_h_0().flex().flex_col(), &l).child(body).into_any_element()
     }
 
     /// Back chevron, title (H2), dim subline, round ⋮. Hosted as a pager
@@ -738,11 +766,18 @@ impl LauncherView {
             .flex()
             .items_start()
             .flex_none()
-            .when(self.rec.hosted && !self.rec.open && self.rec.page == Page::List, |d| d.pl(px(20.0)))
-            .children((!(self.rec.hosted && !self.rec.open && self.rec.page == Page::List)).then(|| {
+                        // A15 (P8 dot + padding GROW): the back chevron pops in / out and the
+            // hosted 20 dp padding grows in its place.
+            .pl(px(20.0 * (1.0 - self.tog(190, 0, !(self.rec.hosted && !self.rec.open && self.rec.page == Page::List)).clamp(0.0, 1.0))))
+            .children({
+                let b = self.tog(190, 0, !(self.rec.hosted && !self.rec.open && self.rec.page == Page::List));
+                (b > 0.0).then_some(b)
+            }.map(|b| {
                 div()
                     .id("rec-back")
-                    .size(px(48.0))
+                    .size(px(48.0 * b.clamp(0.0, 1.0)))
+                    .opacity(b.clamp(0.0, 1.0))
+                    .overflow_hidden()
                     .flex_none()
                     .flex()
                     .items_center()
@@ -760,8 +795,9 @@ impl LauncherView {
                     .pt(px(6.0))
                     .flex()
                     .flex_col()
-                    .child(div().ty(Type::H2).font_weight(gpui::FontWeight::BOLD).text_color(c(t.text())).child(title.to_string()))
-                    .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::Details).text_color(c(t.text_dim())).child(sub)),
+                    .child(div().ty(Type::H2).font_weight(gpui::FontWeight::BOLD).text_color(c(t.text())).child(self.rolled(191, 0, &title.to_string())))
+                    // D8 (P5): header counts / sub-line roll.
+                    .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::Details).text_color(c(t.text_dim())).child(self.rolled(192, 0, &sub.to_string()))),
             )
             .child(
                 div()
@@ -840,12 +876,24 @@ impl LauncherView {
 
         // Review from Storage: bring the first pre-selected row to the top
         // once it has been painted (the row's canvas reports its y).
+        // D11: the reveal glides there (SLIDE) instead of jumping.
         if let (true, Some(y)) = self.rec.reveal.get() {
             self.rec.reveal.set((false, None));
             let top = f32::from(self.rec.scroll.bounds().top());
+            let from = f32::from(self.rec.scroll.offset().y);
+            let to = from - (y - top - 8.0).max(0.0);
+            self.rec.reveal_anim.set(Some((from, to, std::time::Instant::now())));
+        }
+        if let Some((from, to, at)) = self.rec.reveal_anim.get() {
+            let (e, moving) = tang_motion::sampled::since(tang_motion::tokens::SLIDE, at.elapsed().as_secs_f32(), self.motion_k_raw());
             let mut off = self.rec.scroll.offset();
-            off.y -= px((y - top - 8.0).max(0.0));
+            off.y = px(from + (to - from) * e);
             self.rec.scroll.set_offset(off);
+            if moving {
+                self.icons_moving.set(true);
+            } else {
+                self.rec.reveal_anim.set(None);
+            }
         }
 
         // Note editor open: lift the expanded card above the keyboard
@@ -895,11 +943,18 @@ impl LauncherView {
         } else {
             self.rec_header(t, "Call recordings", rc::header_subline(&self.rec.recs), cx).into_any_element()
         };
+        // D8 (P9): the select header and the normal header swap with a fade.
+        let hl = self.tog(200, 0, self.rec.select.is_some()).clamp(0.0, 1.0);
+        let ha = if self.rec.select.is_some() { hl } else { 1.0 - hl };
+        let header = div().opacity(ha).child(header).into_any_element();
 
         // Search field (inverted pill, hard shadow).
         let empty = self.rec.query.is_empty();
         let editing = self.rec.focus == Focus::Search;
-        let search = (!selecting).then(|| {
+        // D8 (P4): the search pill closes (slot GROW + α) on entering select
+        // mode and grows back on leaving it; the chips and list follow smoothly.
+        let search_lv = self.tog(225, 0, !selecting).clamp(0.0, 1.0);
+        let search = (search_lv > 0.0).then(|| {
             tang_ui::search_pill(t, empty)
                 .id("rec-search")
                 .mx(px(16.0))
@@ -933,7 +988,7 @@ impl LauncherView {
                     })) as Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)>
                 })
                 .collect();
-            let k = if cx.reduce_motion() { 0.0 } else { self.anim_scale };
+            let k = crate::ui::motion_k(self.anim_scale, tang_ui::pill::reduce_motion());
             let scroll = self.rec.chip_scroll.clone();
             div().pt(px(16.0)).pb(px(8.0)).flex_none().child(tang_ui::chip_row(t, "rec-chip", &mut self.rec.chips, &labels, &widths, sel, &[], &scroll, 16.0, k, taps, vec![]))
         };
@@ -972,10 +1027,19 @@ impl LauncherView {
                     }))),
             );
         }
-        if let Some(n) = self.rec.notice.clone() {
+        // D6: the notice banner rises in a growing slot (P8 in a P4 slot) and
+        // leaves the same way; its text is kept through the exit.
+        let rm = self.fx.rm();
+        if self.fx.rec_notice.sync(&mut self.fx.a, self.rec.notice.as_ref(), rm) {
+            self.icons_moving.set(true);
+        }
+        if let Some(n) = self.fx.rec_notice.drawn().cloned() {
+            let l = self.fx.rec_notice.look(&self.fx.a, self.fx.ds());
             list = list.child(
-                div()
+                tang_ui::enter::wrap(div(), &l)
                     .relative()
+                    .max_h(px(160.0 * l.height_k.clamp(0.0, 1.0)))
+                    .overflow_hidden()
                     .mx(px(16.0))
                     .mb(px(8.0))
                     .p(px(12.0))
@@ -1003,17 +1067,28 @@ impl LauncherView {
         } else {
             None
         };
+        // D7 (P9): loading / empty / error states crossfade (the message rolls)
+        // and the block fades out when rows arrive; D11: retry pops in (P8).
+        let sm = self.tog(194, 0, state_msg.is_some()).clamp(0.0, 1.0);
+        if let Some(m) = &state_msg {
+            *self.rec.state_last.borrow_mut() = m.clone();
+        }
+        let state_msg = if sm > 0.0 { Some(self.rec.state_last.borrow().clone()) } else { None };
         if let Some((msg, retry)) = state_msg {
+            let rt_lv = self.tog(196, 0, retry).clamp(0.0, 1.0);
+            let retry = rt_lv > 0.0;
             list = list.child(
                 div()
+                    .opacity(sm)
                     .px(px(24.0))
                     .py(px(24.0))
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
-                    .child(div().ty(Type::P).text_color(c(t.text_dim())).child(msg))
+                    .child(div().ty(Type::P).text_color(c(t.text_dim())).child(self.rolled(195, 0, &msg)))
                     .children(retry.then(|| {
                         div()
+                            .opacity(rt_lv)
                             .relative()
                             .h(px(32.0))
                             .px(px(16.0))
@@ -1033,16 +1108,65 @@ impl LauncherView {
             );
         }
 
+        // D10 (P4): filter / search / delete / new recordings: rows FLIP from
+        // their old place (bounds from prepaint), new ones grow in (search
+        // hits stagger), removed ones close their slot.
+        for (k, b) in self.rec.flip_rec.borrow_mut().drain(..) {
+            self.rec.flip.record(&k, b);
+        }
+        let keys: Vec<u64> = groups.iter().flat_map(|(_, idx)| idx.iter().map(|&i| rec_key(&self.rec.recs[i].uri))).collect();
+        let (rows, moving) = self.rec.flip.frame(&keys, std::time::Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
+        if moving {
+            self.icons_moving.set(true);
+        }
+        let fxs: std::collections::HashMap<u64, tang_ui::flip::RowFx> = rows.iter().map(|(k, f)| (*k, *f)).collect();
+        // Leaving rows draw (as closing slots) right after the row they followed.
+        let mut after: std::collections::HashMap<Option<u64>, Vec<(u64, tang_ui::flip::RowFx)>> = Default::default();
+        let mut prev = None;
+        for (k, f) in &rows {
+            if f.leaving {
+                after.entry(prev).or_default().push((*k, *f));
+            } else {
+                prev = Some(*k);
+            }
+        }
+        let closing = |list: gpui::Stateful<gpui::Div>, key: Option<u64>, flip: &tang_ui::flip::Flip<u64>| -> gpui::Stateful<gpui::Div> {
+            let mut list = list;
+            for (k, f) in after.get(&key).into_iter().flatten() {
+                list = list.child(div().flex_none().h(px(flip.height(k) * f.grow)));
+            }
+            list
+        };
+        list = closing(list, None, &self.rec.flip);
         for (day, idx) in groups {
             list = list.child(caps(&day, t));
             for i in idx {
-                list = list.child(self.rec_row_view(t, i, cx));
+                let key = rec_key(&self.rec.recs[i].uri);
+                let fx = fxs.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST);
+                let row = self.rec_row_view(t, i, cx);
+                let probe = super::flip_probe((self.rec.flip_rec.clone(), key), fx);
+                list = list.child(if fx.is_rest() {
+                    div().relative().child(row).child(probe)
+                } else {
+                    div().relative()
+                        // Clip only while the slot grows / closes (never during a pure move), from its measured height.
+                        .when(fx.grow < 1.0, |d| d.max_h(px({ let h = self.rec.flip.height(&key); if h > 0.0 { h } else { 400.0 } } * fx.grow)).overflow_hidden())
+                        .child(div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(row).child(probe))
+                });
+                list = closing(list, Some(key), &self.rec.flip);
             }
             list = list.child(div().h(px(8.0)).flex_none());
         }
         list = list.child(div().h(px(if selecting { 96.0 } else { 24.0 } + bottom)).flex_none());
 
-        let bar = self.rec.select.as_ref().map(|s| {
+        // D8 (P8 rise + P10): the action bar rises from the bottom and sinks
+        // with its last selection; the buttons dim while nothing is selected.
+        let bar_lv = self.tog(198, 0, self.rec.select.is_some()).clamp(0.0, 1.0);
+        if let Some(s) = &self.rec.select {
+            *self.rec.select_last.borrow_mut() = s.clone();
+        }
+        let sel_snapshot = (bar_lv > 0.0).then(|| self.rec.select.clone().unwrap_or_else(|| self.rec.select_last.borrow().clone()));
+        let bar = sel_snapshot.as_ref().map(|s| {
             let uris: Vec<String> = s.iter().cloned().collect();
             let mimes: Vec<String> = self.rec.recs.iter().filter(|r| s.contains(&r.uri)).map(|r| r.mime.clone()).collect();
             let mime = if mimes.iter().all(|m| Some(m) == mimes.first()) { mimes.first().cloned().unwrap_or_default() } else { "audio/*".into() };
@@ -1061,7 +1185,7 @@ impl LauncherView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(n == 0, |d| d.opacity(0.5))
+                    .opacity(1.0 - 0.5 * self.tog(199, 0, n == 0).clamp(0.0, 1.0))
                     .child(label)
             };
             div()
@@ -1078,6 +1202,8 @@ impl LauncherView {
                 .flex()
                 .gap(px(12.0))
                 .occlude()
+                .mb(px(-96.0 * (1.0 - bar_lv)))
+                .opacity(bar_lv)
                 .child(btn("rec-share", "Share", muted(t), c(t.text())).on_click(cx.listener(move |_v, _, _w, _cx| {
                     if !share_uris.is_empty() {
                         let u: Vec<&str> = share_uris.iter().map(String::as_str).collect();
@@ -1099,7 +1225,7 @@ impl LauncherView {
             .flex()
             .flex_col()
             .child(header)
-            .children(search)
+            .children(search.map(|el| if search_lv >= 1.0 { el.into_any_element() } else { div().flex_none().h(px(56.0 * search_lv)).overflow_hidden().opacity(search_lv).child(el).into_any_element() }))
             .child(chips)
             .child(list)
             .children(bar)
@@ -1160,12 +1286,19 @@ impl LauncherView {
         .absolute()
         .inset_0();
         let mut card = rec_row_card(t, st).relative().child(head);
+        // D9: the now-playing player opens out of its row and folds back (P4
+        // slot GROW + α), instead of appearing at once.
+        let pl = self.tog(193, rec_key(&r.uri), playing).clamp(0.0, 1.0);
+        if pl > 0.0 && !playing {
+            card = card.child(div().max_h(px(240.0 * pl)).overflow_hidden().opacity(pl).child(self.rec_player_view(t, r, cx)));
+        }
         if playing {
             let cell = self.rec.card.clone();
-            card = card.child(self.rec_player_view(t, r, cx)).child(
+            card = card.child(div().max_h(px(if pl >= 1.0 { 2000.0 } else { 240.0 * pl })).overflow_hidden().opacity(pl).child(self.rec_player_view(t, r, cx))).child(
                 canvas(|_, _, _| {}, move |b, _, _, _| cell.set(Some((b.origin.y.into(), b.bottom().into())))).absolute().inset_0(),
             );
         }
+        // motion: static (an invisible probe canvas)
         let reveal = (st == RecRowState::Selected).then(|| {
             let cell = self.rec.reveal.clone();
             canvas(
@@ -1376,8 +1509,16 @@ impl LauncherView {
             .child(scrub)
             .child(times)
             .child(actions)
-            .children(note_line.map(|(n, editing)| {
+            .children({
+                // D11 (P4): the note line grows in / closes; its text rolls.
+                let nl = self.tog(203, rec_key(&r.uri), note_line.is_some()).clamp(0.0, 1.0);
+                if let Some(x) = &note_line { *self.rec.note_last.borrow_mut() = x.clone(); }
+                (nl > 0.0).then(|| (note_line.clone().unwrap_or_else(|| self.rec.note_last.borrow().clone()), nl))
+            }.map(|((n, editing), nl)| {
                 div()
+                    .max_h(px(160.0 * nl))
+                    .overflow_hidden()
+                    .opacity(nl)
                     .mx(px(16.0))
                     .mb(px(16.0))
                     .px(px(12.0))
@@ -1478,10 +1619,13 @@ impl LauncherView {
                     .flex_col()
                     // First run has no list to go back to (render cr_access
                     // has no chevron); system Back still closes.
-                    .children(a.any().then(|| {
+                    .children((self.tog(201, 0, a.any()) > 0.0).then(|| {
+                        // A15: the access page's back chevron pops in / out (P8).
+                        let b = self.tog(201, 0, a.any()).clamp(0.0, 1.0);
                         div()
                             .id("rec-access-back")
-                            .size(px(48.0))
+                            .opacity(b)
+                            .size(px(48.0 * b))
                             .ml(px(4.0))
                             .flex()
                             .items_center()
@@ -1492,7 +1636,7 @@ impl LauncherView {
                                 cx.notify();
                             }))
                     }))
-                    .children((!a.any()).then(|| div().h(px(24.0))))
+                    .child(div().h(px(24.0 * (1.0 - self.tog(201, 0, a.any()).clamp(0.0, 1.0)))))
                     .child(div().px(px(24.0)).ty(Type::H2).font_weight(gpui::FontWeight::BOLD).child("Call recordings"))
                     .child(
                         div()
@@ -1649,11 +1793,14 @@ impl LauncherView {
                             .child(div().ty(Type::P).font_weight(gpui::FontWeight::SEMIBOLD).child(set.label()))
                             .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(d)),
                     )
-                    .children((!idx.is_empty()).then(|| {
+                    .children((self.tog(202, k as u64, !idx.is_empty()) > 0.0).then(|| {
+                        // D11 (P8): a cleanup set's Review button pops in / out.
+                        let b = self.tog(202, k as u64, !idx.is_empty()).clamp(0.0, 1.0);
                         div()
                             .relative()
+                            .opacity(b)
                             .h(px(32.0))
-                            .w(px(80.0))
+                            .w(px(80.0 * b))
                             .rounded(px(16.0))
                             .bg(muted(t))
                             .ty(Type::P)

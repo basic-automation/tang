@@ -1,0 +1,20 @@
+[package]
+name = "tang-motion"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Tang motion framework: frame-rate independent springs, tweens, presence and a per-window frame clock tuned for 120 Hz."
+
+[features]
+default = []
+# Animatable impls for gpui geometry (Point, Size, Bounds, Corners).
+gpui = ["dep:gpui"]
+# Frame counters and perfetto markers in release builds too.
+motion-stats = []
+
+[dependencies]
+log = "0.4"
+gpui = { package = "gpui-pre", version = "=0.3.6", default-features = false, optional = true }
+
+[dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.6", default-features = false }
