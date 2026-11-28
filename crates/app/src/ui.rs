@@ -513,16 +513,6 @@ enum SliderKey {
     DockIcons,
 }
 
-/// Columns change waiting on "Unpin N apps?".
-#[derive(Clone)]
-struct PendingColumns {
-    cols: u32,
-    overflow: lay::Overflow,
-    /// A whole-layout regrid (`Layout::regrid`): on confirm it is run again
-    /// on the layout as it is then (never a stored snapshot), unpinning what
-    /// still doesn't fit. `overflow.kept` is unused then.
-    regrid: bool,
-}
 
 /// Drawer profile tabs (shown only when there is a work profile or a private space).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -712,9 +702,6 @@ struct LauncherView {
     slider_done: Option<gpui::Point<gpui::Pixels>>,
     slider_pending: Option<(SliderKey, u32)>,
     slider_track: std::rc::Rc<std::cell::RefCell<HashMap<SliderKey, (f32, f32)>>>,
-    pending_cols: Option<PendingColumns>,
-    /// Grid size whose "doesn't fit" sheet was cancelled: don't ask again.
-    fit_dismissed: Option<(u32, u32)>,
     /// Stable inputs of the portrait grid from the last portrait frame
     /// (landscape shows fewer rows of the same layout); `None` until a
     /// portrait frame was laid out. Lasting layout changes take their rows
@@ -1032,8 +1019,6 @@ impl LauncherView {
             slider_done: None,
             slider_pending: None,
             slider_track: Default::default(),
-            pending_cols: None,
-            fit_dismissed: None,
             portrait: None,
             settings_scroll: ScrollHandle::new(),
             sheet: None,
@@ -1265,7 +1250,6 @@ impl LauncherView {
                     && !self.rec.open
                     && self.edit.screen.is_none()
                     && !self.shape_picker
-                    && self.pending_cols.is_none()
                     && self.drag.is_none()
                     && self.preview.is_none() =>
             {
@@ -1336,7 +1320,6 @@ impl LauncherView {
                 self.edit = Default::default();
                 self.rec_close();
                 self.shape_picker = false;
-                self.dismiss_cols();
                 if fx.closed_overlays {
                     self.close_drawer();
                 }
@@ -1359,8 +1342,6 @@ impl LauncherView {
                 } else if self.glance_menu.take().is_some() {
                 } else if self.rec_back() {
                 } else if self.feed_back() {
-                } else if self.pending_cols.is_some() {
-                    self.dismiss_cols();
                 } else if self.folder_rename.is_some() {
                     self.finish_folder_rename();
                 } else if self.folder_confirm_remove.take().is_some() {
@@ -2964,7 +2945,7 @@ impl LauncherView {
         // for read-only layouts. Portrait only (landscape is a temporary
         // view), and once per layout (`stack_placed`), so no per-frame work.
         let landscape = vw > avail + top;
-        if !self.layout.stack_placed && !self.layout.read_only && !landscape && self.pending_cols.is_none() && total_rows > 0 && self.layout.place_stacked_widgets(cols, total_rows) {
+        if !self.layout.stack_placed && !self.layout.read_only && !landscape && total_rows > 0 && self.layout.place_stacked_widgets(cols, total_rows) {
             log::info!("placed stacked widgets on the grid ({cols}×{total_rows})");
             self.layout_dirty = true;
         }
@@ -3039,13 +3020,13 @@ impl LauncherView {
         // A regrid or fit this frame changed the cells read above: the icon
         // fit below waits for the next frame's fresh view of them.
         let mut changed = false;
-        if settled && !self.layout.read_only && self.pending_cols.is_none() {
+        if settled && !self.layout.read_only {
             let cols_now = self.layout.columns;
             let prows = pg.rows(cols_now);
             if let Some(from) = self.layout.regrid_from {
                 log::info!("home: deferred column change {from} → {cols_now}, regrid for {prows} portrait rows");
                 changed = true;
-                self.regrid(cols_now, prows, false, cx);
+                self.regrid(cols_now, prows, cx);
             } else if self.layout.stack_placed && self.layout.anchor_top(prows) {
                 // One-time: older "fills upward" rows baked into absolute rows.
                 log::info!("home: rows anchored to the top ({prows} portrait rows)");
@@ -3060,7 +3041,9 @@ impl LauncherView {
                 self.layout_dirty = true;
             }
         }
-        if settled && !changed && !hidden.is_empty() && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
+        if settled && !changed && !hidden.is_empty() && !self.layout.read_only {
+            // Fewer rows than the pins use (labels, font scale): free cells
+            // first, then the page on the right (or a new one). Never unpins.
             match lay::fit_into(&blocked, cols, rows).map(|mut v| {
                 lay::strip_widget_blocks(&mut v);
                 v
@@ -3070,7 +3053,10 @@ impl LauncherView {
                     *self.layout.cells_mut(ws) = fitted;
                     self.layout_dirty = true;
                 }
-                Err(overflow) => self.pending_cols = Some(PendingColumns { cols, overflow, regrid: false }),
+                Err(_) => {
+                    log::info!("home: {} pins past row {rows}: overflow to the page on the right", hidden.len());
+                    self.regrid(self.layout.columns, pg.rows(self.layout.columns), cx);
+                }
             }
         }
         let k = self.motion_k(cx);
@@ -4767,7 +4753,6 @@ impl LauncherView {
             && self.widget_picker.is_none()
             && !self.settings_open
             && !self.shape_picker
-            && self.pending_cols.is_none()
             && self.pin_request.is_none()
             && self.widget_edit.is_none()
             && self.folder_open.is_none()
@@ -5620,34 +5605,22 @@ impl LauncherView {
         // widgets keep their spot (pulled in from the edges, else the
         // nearest free span, else a new page), icons stay put unless a
         // widget now covers them or they fell off the grid.
-        self.regrid(cols, pg.rows(cols), false, cx);
+        self.regrid(cols, pg.rows(cols), cx);
     }
 
-    /// Close the "doesn't fit" sheet without yanking: a deferred column
-    /// change it was asking about is backed out (saved on the next frame).
-    fn dismiss_cols(&mut self) {
-        if self.pending_cols.take().is_some_and(|p| p.regrid) && self.layout.cancel_deferred_columns() {
-            log::info!("columns: deferred change declined, back to {}", self.layout.columns);
-            self.layout_dirty = true;
+    /// Run `Layout::regrid`: nothing is unpinned; what doesn't fit moves
+    /// to the page on its right (or a new one there). Pins FLIP to their
+    /// new cells through the home cells' motion.
+    fn regrid(&mut self, cols: u32, rows: u32, cx: &mut Context<Self>) {
+        let r = self.layout.regrid(cols, rows);
+        if !r.adopted.is_empty() || !r.orphaned.is_empty() {
+            log::warn!("columns {cols}: orphan widgets adopted {:?}, left without a grid page {:?}", r.adopted, r.orphaned);
         }
-    }
-
-    /// Run `Layout::regrid`; pins that fit nowhere go through the confirm
-    /// sheet (which runs it again on confirm, on the layout as it is then).
-    fn regrid(&mut self, cols: u32, rows: u32, allow_drop: bool, cx: &mut Context<Self>) {
-        match self.layout.regrid(cols, rows, allow_drop) {
-            Ok(r) => {
-                if !r.adopted.is_empty() || !r.orphaned.is_empty() {
-                    log::warn!("columns {cols}: orphan widgets adopted {:?}, left without a grid page {:?}", r.adopted, r.orphaned);
-                }
-                if !r.moved_to_new_page.is_empty() {
-                    log::info!("columns {cols}: widgets {:?} moved to new pages {:?}", r.moved_to_new_page, r.new_pages);
-                    actions::toast("No room for that thang, so it got its own page. Bang!");
-                }
-                self.save_layout(cx);
-            }
-            Err(r) => self.pending_cols = Some(PendingColumns { cols, overflow: lay::Overflow { kept: vec![], dropped: r.dropped }, regrid: true }),
+        if !r.moved_to_new_page.is_empty() || !r.new_pages.is_empty() {
+            log::info!("columns {cols}: widgets {:?} moved right, new pages {:?}", r.moved_to_new_page, r.new_pages);
+            actions::toast("No room on that page, so the gang moved right. Bang!");
         }
+        self.save_layout(cx);
     }
 
     fn set_dock(&mut self, icons: u32, rows: u32, cx: &mut Context<Self>) {
@@ -6218,72 +6191,6 @@ impl LauncherView {
             )
             .child(div().mx_2().pt_1().ty(Type::Details).text_color(c(t.text_dim())).child(hint))
             .into_any_element()
-    }
-
-    fn confirm_columns_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = self.pending_cols.as_ref()?;
-        let t = self.themes.active();
-        let n = p.overflow.dropped.len();
-        let names: Vec<String> = p
-            .overflow
-            .dropped
-            .iter()
-            .filter_map(|it| match it {
-                Item::App(id) => self.by_id.get(id).map(|&i| self.apps[i].label.clone()),
-                Item::Folder(f) => Some(f.clone()),
-                Item::Shortcut(sc) => Some(sc.label.clone()),
-            })
-            .collect();
-        Some(
-            div()
-                .id("confirm-cols")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(ca(launcher_theme::Rgb(0), 0x80))
-                .flex()
-                .flex_col()
-                .justify_end()
-                .child(
-                    tang_ui::card(t)
-                        .m_3()
-                        .p_4()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(div().ty(Type::H3).text_color(c(t.text())).child(format!("Yank {n} app{} off home?", if n == 1 { "" } else { "s" })))
-                        .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("{} be hangin", names.join(", "))))
-                        .child(
-                            div().flex().justify_end().gap_2()
-                                .child(div().id("cols-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
-                                    if let Some(p) = v.pending_cols.as_ref() {
-                                        v.fit_dismissed = Some((p.cols, v.geo.rows));
-                                    }
-                                    v.dismiss_cols();
-                                    cx.notify();
-                                })))
-                                .child(
-                                    div().id("cols-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Yank 'em")
-                                        .on_click(cx.listener(|v, _, _w, cx| {
-                                            if let Some(p) = v.pending_cols.take() {
-                                                if p.regrid {
-                                                    if let Some(pg) = v.portrait.filter(|_| !v.layout.read_only) {
-                                                        v.regrid(p.cols, pg.rows(p.cols), true, cx);
-                                                    }
-                                                } else {
-                                                    let ws = v.layout.default_workspace();
-                                                    *v.layout.cells_mut(ws) = p.overflow.kept;
-                                                    v.layout.columns = p.cols;
-                                                    v.save_layout(cx);
-                                                }
-                                            }
-                                            cx.notify();
-                                        })),
-                                ),
-                        ),
-                )
-                .into_any_element(),
-        )
     }
 
     /// Crash-loop fallback: an alphabetical list that only launches apps.
@@ -9826,7 +9733,6 @@ impl Render for LauncherView {
         let ov_folder_menu = { let e = drawn!(self, folder_menu, folder_menu, self.folder_menu_view(vw, cx)); self.fx.layer(&self.fx.folder_menu, e, Layers::ScrimFirst) };
         let ov_folder_remove = { let e = drawn!(self, folder_confirm_remove, folder_remove, self.folder_remove_view(cx)); self.fx.layer_one(&self.fx.folder_remove, e) };
         let ov_shape = { let e = drawn_flag!(self, shape_picker, shape_picker, self.shape_picker_view(cx)); self.fx.layer_one(&self.fx.shape_picker, e) };
-        let ov_columns = { let e = drawn!(self, pending_cols, columns, self.confirm_columns_view(cx)); self.fx.layer_one(&self.fx.columns, e) };
         let ov_drop_bar = self.fx.layer(&self.fx.drop_bar, self.drop_bar_view(vw).into_iter().collect(), Layers::All);
         // A1 settings push from the right (§5.4); A13 recordings over it.
         let ov_settings = { let e = drawn_flag!(self, settings_open, settings, self.fx.settings.mounted().then(|| self.settings_view(vw, top, bottom, cx))); self.fx.layer(&self.fx.settings, e.into_iter().collect(), Layers::Push) };
@@ -10123,7 +10029,6 @@ impl Render for LauncherView {
             .children(ov_rec)
             .children(self.edit_view(vw, vh, top, bottom, cx))
             .children(ov_shape)
-            .children(ov_columns)
             .children(menu_els)
             .children(ov_drop_bar)
             .children(self.drop_hint(cx))

@@ -16,7 +16,7 @@ use tang_ui::enter::{wrap, Animator, Corner, Flag, Fx, Look, MotionEnv, Pattern}
 use tang_motion::{Dir, Transition};
 
 use super::edit_view::{Confirm, Edit};
-use super::{AppId, DropTarget, HomeMenu, IconPicker, LauncherView, PendingColumns, WeatherSheet};
+use super::{AppId, DropTarget, HomeMenu, IconPicker, LauncherView, WeatherSheet};
 
 type Pt = gpui::Point<gpui::Pixels>;
 
@@ -66,8 +66,6 @@ pub(crate) struct Motion {
     pub folder_remove: Fx<String>,
     // A4 shape picker (P2)
     pub shape_picker: Flag,
-    // A5 column confirm (P2)
-    pub columns: Fx<PendingColumns>,
     // B13 drop bar (P8 rise from the top)
     pub drop_bar: Fx<Vec<DropTarget>>,
     // B10 widget resize overlay (P3): (id, rect)
@@ -146,7 +144,6 @@ impl Motion {
             folder_menu: Fx::new(pop),
             folder_remove: Fx::new(Pattern::Sheet),
             shape_picker: Fx::new(Pattern::Sheet),
-            columns: Fx::new(Pattern::Sheet),
             drop_bar: Fx::new(Pattern::Custom(Transition::Slide(Dir::Down, 24.0))),
             preview: Fx::new(pop),
             widget_edit: Fx::new(pop),
@@ -362,7 +359,6 @@ impl LauncherView {
         busy |= m.folder_menu.sync(a, self.folder_menu.as_ref().filter(|_| self.drag.as_ref().map_or(true, |d| !d.lifted)), rm);
         busy |= m.folder_remove.sync(a, self.folder_confirm_remove.as_ref(), rm);
         busy |= m.shape_picker.sync_flag(a, self.shape_picker, rm);
-        busy |= m.columns.sync(a, self.pending_cols.as_ref(), rm);
         let bar = (self.drag.as_ref().is_some_and(|d| d.lifted) && !self.drop_targets.is_empty()).then_some(&self.drop_targets);
         busy |= m.drop_bar.sync(a, bar, rm);
         busy |= m.preview.sync(a, self.preview.as_ref(), rm);

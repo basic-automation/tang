@@ -2,7 +2,7 @@
 //! drop rules. Pure data, no Android: every rule in the roadmap's "Pixel shell"
 //! section that can be decided without a screen lives (and is tested) here.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -713,9 +713,8 @@ pub fn reseat_page(widgets: &mut [HostedWidget], icons: &[Cell], cols: u32, rows
 /// Result of [`Layout::regrid`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Regrid {
-    /// Pins that no longer fit anywhere (would be unpinned).
-    pub dropped: Vec<Item>,
-    /// Widgets that fit nowhere on their page and went to a new page.
+    /// Widgets that fit nowhere on their page and moved to the page on the
+    /// right (an existing one or a new one).
     pub moved_to_new_page: Vec<i32>,
     /// (workspace index, page id) of the pages added for them.
     pub new_pages: Vec<(usize, String)>,
@@ -1160,56 +1159,93 @@ impl Layout {
     /// Re-fit EVERY grid page of EVERY workspace for a `cols × rows` grid
     /// (Launcher3 grid migration): widgets are re-seated per page
     /// ([`reseat_page`]), then that page's icons are fitted around them
-    /// ([`fit_around`]). A widget with no room on its page goes to a new grid
-    /// page appended to its workspace. Pins that fit nowhere are listed in
-    /// `dropped`: with `allow_drop == false` nothing is changed then
-    /// (`Err`, for the confirm sheet); with `true` they are unpinned.
-    /// Sets `columns = cols` on success.
-    pub fn regrid(&mut self, cols: u32, rows: u32, allow_drop: bool) -> Result<Regrid, Regrid> {
+    /// ([`fit_around`]). Nothing is ever unpinned: what doesn't fit on a page
+    /// (icons and widgets) overflows to the page immediately to its right in
+    /// the same workspace, into its first free cells in reading order; when
+    /// that page is not a grid page (or there is none) a new grid page is
+    /// inserted right there. Sets `columns = cols`.
+    pub fn regrid(&mut self, cols: u32, rows: u32) -> Regrid {
         let (cols, rows) = (cols.max(1), rows.max(1));
-        let mut next = self.clone();
+        let reflow_cols = cols != self.regrid_from.unwrap_or(self.columns);
         let mut out = Regrid::default();
-        next.adopt_orphan_widgets(&mut out);
-        for ws in 0..next.workspaces.len() {
-            let mut homeless: Vec<usize> = Vec::new();
-            for pi in 0..next.workspaces[ws].pages.len() {
-                if !next.workspaces[ws].pages[pi].is_grid() {
+        self.adopt_orphan_widgets(&mut out);
+        for ws in 0..self.workspaces.len() {
+            let mut carry_icons: Vec<Item> = Vec::new();
+            let mut carry_w: Vec<usize> = Vec::new();
+            let mut pi = 0;
+            while pi < self.workspaces[ws].pages.len() {
+                if !self.workspaces[ws].pages[pi].is_grid() {
+                    pi += 1;
                     continue;
                 }
-                let pid = next.workspaces[ws].pages[pi].id.clone();
-                let idx: Vec<usize> = (0..next.widgets.len()).filter(|&i| next.widgets[i].at.is_some() && next.widget_on(&next.widgets[i], ws, &pid)).collect();
-                let mut ws_w: Vec<HostedWidget> = idx.iter().map(|&i| next.widgets[i].clone()).collect();
-                let unfit = reseat_page(&mut ws_w, &next.workspaces[ws].pages[pi].cells, cols, rows);
+                let pid = self.workspaces[ws].pages[pi].id.clone();
+                let idx: Vec<usize> = (0..self.widgets.len()).filter(|&i| self.widgets[i].at.is_some() && self.widget_on(&self.widgets[i], ws, &pid) && !carry_w.contains(&i)).collect();
+                let mut ws_w: Vec<HostedWidget> = idx.iter().map(|&i| self.widgets[i].clone()).collect();
+                let unfit = reseat_page(&mut ws_w, &self.workspaces[ws].pages[pi].cells, cols, rows);
+                let mut own_w: Vec<usize> = Vec::new();
                 for (k, &i) in idx.iter().enumerate() {
                     if unfit.contains(&ws_w[k].id) {
-                        homeless.push(i);
+                        own_w.push(i);
                     } else {
-                        next.widgets[i] = ws_w[k].clone();
+                        self.widgets[i] = ws_w[k].clone();
                     }
                 }
-                let seated: Vec<HostedWidget> = ws_w.into_iter().filter(|w| !unfit.contains(&w.id)).collect();
-                let cells = &next.workspaces[ws].pages[pi].cells;
+                let mut seated: Vec<HostedWidget> = ws_w.into_iter().filter(|w| !unfit.contains(&w.id)).collect();
+                let cells = &self.workspaces[ws].pages[pi].cells;
                 // A page with no widgets reflows in reading order on a column
                 // change (as before); otherwise pins stay put where they can.
-                let fitted = if seated.is_empty() && cols != self.regrid_from.unwrap_or(self.columns) { reflow(cells, cols, rows) } else { fit_around(cells, &seated, cols, rows) };
-                next.workspaces[ws].pages[pi].cells = match fitted {
-                    Ok(c) => c,
-                    Err(o) => {
-                        out.dropped.extend(o.dropped);
-                        o.kept
-                    }
+                let fitted = if seated.is_empty() && reflow_cols { reflow(cells, cols, rows) } else { fit_around(cells, &seated, cols, rows) };
+                let (mut cells, own_icons) = match fitted {
+                    Ok(c) => (c, vec![]),
+                    Err(o) => (o.kept, o.dropped),
                 };
+                // Overflow from the page on the left lands here first.
+                let mut next_w: Vec<usize> = Vec::new();
+                for i in std::mem::take(&mut carry_w) {
+                    let mut w = self.widgets[i].clone();
+                    let min_w = (w.min_cols as u32).clamp(1, cols);
+                    let want = if w.cols == 0 { cols } else { (w.cols as u32).clamp(min_w, cols) };
+                    let h = (w.rows as u32).clamp(1, rows);
+                    match find_span(&with_widget_blocks(&cells, &seated, cols, None), cols, rows, want, h) {
+                        Some(at) => {
+                            w.at = Some(at);
+                            if !(w.cols == 0 && want == cols) {
+                                w.cols = want.min(u8::MAX as u32) as u8;
+                            }
+                            w.rows = h.min(u8::MAX as u32) as u8;
+                            w.page = pid.clone();
+                            w.ws = self.widget_ws_tag(ws);
+                            out.moved_to_new_page.push(w.id);
+                            seated.push(w.clone());
+                            self.widgets[i] = w;
+                        }
+                        None => next_w.push(i),
+                    }
+                }
+                let mut next_icons: Vec<Item> = Vec::new();
+                for item in std::mem::take(&mut carry_icons) {
+                    match first_free(&with_widget_blocks(&cells, &seated, cols, None), cols, rows) {
+                        Some(p) => cells.push(Cell { row: p.row, col: p.col, item }),
+                        None => next_icons.push(item),
+                    }
+                }
+                self.workspaces[ws].pages[pi].cells = cells;
+                next_w.extend(own_w);
+                next_icons.extend(own_icons);
+                carry_w = next_w;
+                carry_icons = next_icons;
+                let more = !carry_w.is_empty() || !carry_icons.is_empty();
+                let right_is_grid = self.workspaces[ws].pages.get(pi + 1).is_some_and(Page::is_grid);
+                if more && !right_is_grid {
+                    let at = self.workspaces[ws].insert_grid_after(pi);
+                    out.new_pages.push((ws, self.workspaces[ws].pages[at].id.clone()));
+                }
+                pi += 1;
             }
-            // Widgets with no room: new grid pages after the last page.
-            next.seat_on_new_pages(ws, &homeless, cols, rows, &mut out);
         }
-        if !out.dropped.is_empty() && !allow_drop {
-            return Err(out);
-        }
-        next.columns = cols;
-        next.regrid_from = None;
-        *self = next;
-        Ok(out)
+        self.columns = cols;
+        self.regrid_from = None;
+        out
     }
 
     /// Record a column change whose regrid must wait for a portrait frame:
@@ -1234,48 +1270,6 @@ impl Layout {
                 true
             }
             None => false,
-        }
-    }
-
-    /// Put the placed widgets `idx` of workspace `ws` on new grid pages
-    /// appended to it (Launcher3: no room → its own page), packing them in
-    /// reading order. Listed in `out.moved_to_new_page` / `out.new_pages`.
-    fn seat_on_new_pages(&mut self, ws: usize, idx: &[usize], cols: u32, rows: u32, out: &mut Regrid) {
-        let next = self;
-        let mut page: Option<(String, Vec<HostedWidget>)> = None;
-        for &i in idx {
-            let mut w = next.widgets[i].clone();
-            let min_w = (w.min_cols as u32).clamp(1, cols);
-            let want = if w.cols == 0 { cols } else { (w.cols as u32).clamp(min_w, cols) };
-            let h = (w.rows as u32).clamp(1, rows);
-            let occ = |ws_: &[HostedWidget]| with_widget_blocks(&[], ws_, cols, None);
-            let fits = page.as_ref().and_then(|(_, on)| find_span(&occ(on), cols, rows, want, h));
-            let at = match fits {
-                Some(p) => p,
-                None => {
-                    if let Some((id, _)) = page.take() {
-                        out.new_pages.push((ws, id));
-                    }
-                    let id = next.workspaces[ws].new_page_id("grid");
-                    next.workspaces[ws].pages.push(Page::grid(&id));
-                    page = Some((id, vec![]));
-                    Pos { row: 0, col: 0 }
-                }
-            };
-            let (id, on) = page.as_mut().unwrap();
-            w.at = Some(at);
-            if !(w.cols == 0 && want == cols) {
-                w.cols = want.min(u8::MAX as u32) as u8;
-            }
-            w.rows = h.min(u8::MAX as u32) as u8;
-            w.page = id.clone();
-            w.ws = next.widget_ws_tag(ws);
-            out.moved_to_new_page.push(w.id);
-            on.push(w.clone());
-            next.widgets[i] = w;
-        }
-        if let Some((id, _)) = page {
-            out.new_pages.push((ws, id));
         }
     }
 
@@ -1328,24 +1322,7 @@ impl Layout {
             return None;
         }
         let cols = self.columns.max(1);
-        match self.regrid(cols, rows, false) {
-            Ok(r) => Some(r),
-            Err(_) => {
-                let mut out = Regrid::default();
-                let mut by_ws: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-                for (i, w) in self.widgets.iter().enumerate().filter(|(_, w)| past(w)) {
-                    let ws = match &w.ws {
-                        Some(id) => self.workspaces.iter().position(|x| &x.id == id).unwrap_or_else(|| self.default_workspace()),
-                        None => self.default_workspace(),
-                    };
-                    by_ws.entry(ws).or_default().push(i);
-                }
-                for (ws, idx) in by_ws {
-                    self.seat_on_new_pages(ws, &idx, cols, rows, &mut out);
-                }
-                Some(out)
-            }
-        }
+        Some(self.regrid(cols, rows))
     }
 
     /// One-time move to absolute rows (`top_anchored`). Older versions drew
@@ -2907,8 +2884,8 @@ mod spans_lock_tests {
         l.current_page = Some(0);
         l.widgets = vec![on(wid(1, Pos { row: 0, col: 0 }, 2, 1), "grid-2"), on(wid(2, Pos { row: 0, col: 3 }, 2, 1), "grid-2")];
         l.workspaces[0].pages[1].cells = vec![cell(1, 0, "a"), cell(1, 1, "b"), cell(1, 2, "c"), cell(2, 0, "d"), cell(2, 1, "e"), cell(2, 2, "f"), cell(3, 0, "g")];
-        let r = l.regrid(3, 4, false).unwrap();
-        assert!(r.dropped.is_empty() && r.moved_to_new_page.is_empty());
+        let r = l.regrid(3, 4);
+        assert!(r.new_pages.is_empty() && r.moved_to_new_page.is_empty());
         assert_eq!(l.columns, 3);
         no_overlap(&l.widgets, &l.workspaces[0].pages[1].cells, 3, 4);
         assert_eq!(l.workspaces[0].pages[1].cells.len(), 7);
@@ -2923,7 +2900,7 @@ mod spans_lock_tests {
         let mut w = on(wid(7, Pos { row: 0, col: 3 }, 2, 1), "grid-1");
         w.ws = Some("work".into());
         l.widgets = vec![w];
-        l.regrid(4, 4, false).unwrap();
+        l.regrid(4, 4);
         // Widget pulled in to col 2 covers x/y's cells: they moved.
         assert_eq!(l.widgets[0].at, Some(Pos { row: 0, col: 2 }));
         no_overlap(&l.widgets, &l.workspaces[1].pages[1].cells, 4, 4);
@@ -2938,7 +2915,7 @@ mod spans_lock_tests {
         let mut b = on(wid(2, Pos { row: 0, col: 0 }, 2, 1), "grid-1");
         b.ws = Some("deleted-ws".into());
         l.widgets = vec![a, b];
-        let r = l.regrid(5, 3, false).unwrap();
+        let r = l.regrid(5, 3);
         assert_eq!(r.adopted, vec![1, 2]);
         for w in &l.widgets {
             assert!(l.widget_on(w, 0, &l.grid_page_id(0)) || l.workspaces[0].pages.iter().any(|p| l.widget_on(w, 0, &p.id)));
@@ -2946,8 +2923,8 @@ mod spans_lock_tests {
             assert!(at.row + w.rows as u32 <= 3);
         }
         let before = l.clone();
-        let r2 = l.regrid(5, 3, false).unwrap();
-        assert!(r2.adopted.is_empty() && r2.moved_to_new_page.is_empty() && r2.dropped.is_empty());
+        let r2 = l.regrid(5, 3);
+        assert!(r2.adopted.is_empty() && r2.moved_to_new_page.is_empty() && r2.new_pages.is_empty());
         assert_eq!(l, before);
     }
 
@@ -2975,23 +2952,29 @@ mod spans_lock_tests {
     }
 
     #[test]
-    fn fit_widgets_past_bottom_full_page_moves_widget_to_new_page() {
-        // 2x2 grid full of icons; a widget past the bottom can't be pulled
-        // in without unpinning: it gets its own page, no icon is lost, and
-        // it is never left hidden.
+    fn fit_widgets_past_bottom_full_page_overflows_right_losing_nothing() {
+        // 2x2 grid full of icons on both pages; a widget past the bottom is
+        // pulled in, the icons it covers overflow to the page on the right,
+        // whose own overflow goes to a new page after it: nothing is lost
+        // and nothing is left hidden.
         let mut l = two_pages();
         l.columns = 2;
         let cells: Vec<Cell> = (0..4).map(|i| Cell { row: i / 2, col: i % 2, item: Item::App(format!("a{i}").as_str().into()) }).collect();
         l.workspaces[0].pages[0].cells = cells.clone();
         l.workspaces[0].pages[1].cells = cells.clone();
         l.widgets = vec![wid(7, Pos { row: 2, col: 0 }, 2, 1)];
+        let before = pinned(&l);
         let r = l.fit_widgets_past_bottom(2).expect("changed");
-        assert_eq!(r.moved_to_new_page, vec![7]);
+        assert_eq!(pinned(&l), before);
         assert_eq!(r.new_pages.len(), 1);
-        assert_eq!(l.widgets[0].page, r.new_pages[0].1);
-        assert_eq!(l.widgets[0].at, Some(Pos { row: 0, col: 0 }));
-        assert_eq!(l.workspaces[0].pages[0].cells, cells);
         assert_eq!(l.workspaces[0].pages.len(), 3);
+        let at = l.widgets[0].at.unwrap();
+        assert!(at.row + 1 <= 2);
+        for (i, p) in l.workspaces[0].pages.iter().enumerate() {
+            let mine: Vec<HostedWidget> = l.widgets.iter().filter(|w| l.widget_on(w, 0, &p.id)).cloned().collect();
+            no_overlap(&mine, &p.cells, 2, 2);
+            assert!(p.cells.iter().all(|c| c.row < 2 && c.col < 2), "page {i}");
+        }
         assert!(l.bottom_fitted);
     }
 
@@ -3005,7 +2988,7 @@ mod spans_lock_tests {
         let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
         assert_eq!(back.regrid_from, Some(5));
         // The page has no widgets: it reflows, as a 5 → 4 change would.
-        l.regrid(4, 3, false).unwrap();
+        l.regrid(4, 3);
         assert_eq!(l.regrid_from, None);
         assert_eq!(l.columns, 4);
         assert!(l.workspaces[0].pages[0].cells.iter().all(|c| c.col < 4));
@@ -3080,11 +3063,11 @@ mod spans_lock_tests {
         l.widgets = vec![wid(1, Pos { row: 0, col: 0 }, 2, 1), wid(2, Pos { row: 0, col: 2 }, 2, 1)];
         l.widgets[0].min_cols = 2;
         l.widgets[1].min_cols = 2;
-        let r = l.regrid(2, 1, false).unwrap();
+        let r = l.regrid(2, 1);
         assert_eq!(r.moved_to_new_page, vec![2]);
-        let (wsi, pid) = r.new_pages[0].clone();
-        assert_eq!(wsi, 0);
-        assert!(l.workspaces[0].pages.iter().any(|p| p.id == pid && p.is_grid()));
+        // The page on the right (grid-2) has room: no new page.
+        assert!(r.new_pages.is_empty());
+        let pid = "grid-2".to_string();
         assert_eq!((l.widgets[1].page.as_str(), l.widgets[1].at), (pid.as_str(), Some(Pos { row: 0, col: 0 })));
         assert_eq!(l.widgets[1].ws, None);
         no_overlap(&l.widgets[..1], &[], 2, 1);
@@ -3106,7 +3089,7 @@ mod spans_lock_tests {
         // Rows shrank 6→4: a 1x2 widget at row 3 would end at row 5.
         let mut l = two_pages();
         l.widgets = vec![wid(1, Pos { row: 3, col: 0 }, 1, 2), on(wid(2, Pos { row: 2, col: 1 }, 2, 6), "grid-2")];
-        l.regrid(5, 4, false).unwrap();
+        l.regrid(5, 4);
         assert_eq!(l.widgets[0].at, Some(Pos { row: 2, col: 0 }));
         // Taller than the grid: clamped to the grid's rows.
         assert_eq!((l.widgets[1].at, l.widgets[1].rows), (Some(Pos { row: 0, col: 1 }), 4));
@@ -3115,21 +3098,67 @@ mod spans_lock_tests {
         assert!(ws[0].at.unwrap().row + 2 <= 4);
     }
 
+    fn pinned(l: &Layout) -> Vec<Item> {
+        let mut v: Vec<Item> = l.workspaces.iter().flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter().map(|c| c.item.clone()))).collect();
+        v.sort();
+        v
+    }
+
     #[test]
-    fn refused_regrid_changes_nothing_and_confirm_uses_the_live_layout() {
-        // Pins that fit nowhere: Err, layout untouched (the sheet holds no snapshot).
+    fn regrid_never_unpins_overflow_goes_to_the_page_on_the_right() {
+        // 5 icons in one row, 4x1 grid: e overflows onto grid-2 (page+1).
         let mut l = two_pages();
         l.workspaces[0].pages[0].cells = (0..5).map(|c| cell(0, c, &format!("a{c}"))).collect();
-        let before = l.clone();
-        let r = l.regrid(4, 1, false).unwrap_err();
-        assert_eq!(r.dropped.len(), 1);
-        assert_eq!(l, before);
-        // A widget pinned while the sheet is open survives the confirm.
-        l.widgets.push(on(wid(9, Pos { row: 0, col: 0 }, 1, 1), "grid-2"));
-        let r = l.regrid(4, 1, true).unwrap();
-        assert_eq!(r.dropped.len(), 1);
-        assert!(l.widgets.iter().any(|w| w.id == 9));
+        l.workspaces[0].pages[1].cells = vec![cell(0, 0, "x")];
+        let before = pinned(&l);
+        let r = l.regrid(4, 1);
+        assert!(r.new_pages.is_empty());
+        assert_eq!(pinned(&l), before);
         assert_eq!(l.workspaces[0].pages[0].cells.len(), 4);
+        assert_eq!(l.workspaces[0].pages[1].cells, vec![cell(0, 0, "x"), cell(0, 1, "a4")]);
+        // Second run: nothing moves.
+        let after = l.clone();
+        let r = l.regrid(4, 1);
+        assert!(r.new_pages.is_empty() && r.moved_to_new_page.is_empty());
+        assert_eq!(l, after);
+    }
+
+    #[test]
+    fn regrid_inserts_a_new_page_right_after_a_full_source() {
+        // [home (5 icons), feed, grid-2 (full)] → 4x1: the overflow gets a
+        // new grid page right after home, before the feed page.
+        let mut l = two_pages();
+        l.workspaces[0].pages = vec![Page::grid("home"), Page { id: "feed-1".into(), kind: PAGE_FEED.into(), cells: vec![] }, Page::grid("grid-2")];
+        l.workspaces[0].pages[0].cells = (0..5).map(|c| cell(0, c, &format!("a{c}"))).collect();
+        l.workspaces[0].pages[2].cells = (0..4).map(|c| cell(0, c, &format!("b{c}"))).collect();
+        let before = pinned(&l);
+        let r = l.regrid(4, 1);
+        assert_eq!(pinned(&l), before);
+        let kinds: Vec<&str> = l.workspaces[0].pages.iter().map(|p| p.kind.as_str()).collect();
+        assert_eq!(kinds, vec![PAGE_GRID, PAGE_GRID, PAGE_FEED, PAGE_GRID]);
+        assert_eq!(r.new_pages, vec![(0, l.workspaces[0].pages[1].id.clone())]);
+        assert_eq!(l.workspaces[0].pages[1].cells, vec![cell(0, 0, "a4")]);
+        // A full page+1 passes its own overflow further right, never drops it.
+        let mut l = two_pages();
+        l.workspaces[0].pages[0].cells = (0..5).map(|c| cell(0, c, &format!("a{c}"))).collect();
+        l.workspaces[0].pages[1].cells = (0..4).map(|c| cell(0, c, &format!("b{c}"))).collect();
+        let before = pinned(&l);
+        l.regrid(4, 1);
+        assert_eq!(pinned(&l), before);
+        assert_eq!(l.workspaces[0].pages.len(), 3);
+        assert_eq!(l.workspaces[0].pages[2].cells, vec![cell(0, 0, "a4")]);
+    }
+
+    #[test]
+    fn regrid_overflow_in_another_workspace_stays_there() {
+        let mut l = two_pages();
+        let mut w2 = WorkspaceLayout::new("work", "Work", 1);
+        w2.pages[1].cells = (0..5).map(|c| cell(0, c, &format!("w{c}"))).collect();
+        l.workspaces.push(w2);
+        l.regrid(4, 1);
+        assert_eq!(l.workspaces[1].pages.len(), 3);
+        assert_eq!(l.workspaces[1].pages[2].cells, vec![cell(0, 0, "w4")]);
+        assert!(l.workspaces[0].pages.iter().all(|p| p.cells.is_empty()));
     }
 
     #[test]
@@ -3142,11 +3171,11 @@ mod spans_lock_tests {
         l.pin_widget_cols();
         assert_eq!(l.widgets[0].cols, 0, "Tang widget not frozen");
         assert_eq!(l.widgets[1].cols, 4, "Android widget pinned");
-        l.regrid(5, 4, false).unwrap();
+        l.regrid(5, 4);
         assert_eq!(l.widgets[0].cols, 0);
         assert_eq!(l.widgets[0].covered(5).len(), 5);
         assert_eq!(l.widgets[1].covered(5).len(), 4);
-        l.regrid(4, 4, false).unwrap();
+        l.regrid(4, 4);
         assert_eq!((l.widgets[0].cols, l.widgets[0].covered(4).len()), (0, 4));
     }
 
