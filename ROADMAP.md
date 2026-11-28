@@ -147,6 +147,97 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 
 **Exit:** a script and the embedding pass each rank a 500-item feed in < 1 s [proposed] on the 10a; turning smart topics off deletes the model and vectors.
 
+## Phase 7.6 — The Lowdown: your day, ranked
+**Goal:** when home opens, the Lowdown shows the one thang you need: the next event and when to leave, the day's shape in the morning, what's left mid-day, tomorrow at night, and reads related to your next meeting. A pure scorer in core picks it, Tang-voice templates word it, and the Phase 7.5 embedder (opt-in) adds matching. All on the phone; nothing wakes the phone.
+**Design:** `design/Tang.figcraft` → "The Lowdown — day" row: one artboard per state (morning brief, next up, leave-by, now, between, evening/tomorrow, all-day chip, empty day, 4×2 expanded, Day sheet, permission missing, smart off/downloading), captioned and recoloured per wallpaper.
+
+**Status (2026-11-28): proposed, not started.** Builds on Phase 6 (`crates/core/src/glance.rs`, `crates/android-bridge/src/glance.rs`, `LauncherBridge.glanceFacts`) and Phase 7.5 smart topics (`crates/feed/src/smart.rs`, `smart_ort.rs`, `smart_run` in `crates/android-bridge/src/feed.rs`, `SmartJob`).
+
+**Ground rules (decide before work starts)**
+- [ ] Wording is **templates over typed slots** (count, title, time, place, gap, temperature); nothing shown that isn't in `Facts`. Keeps Phase 7.5's "No generative model" item; reversing it is open question 1
+- [ ] Reminders live **on the Lowdown only**: no POST_NOTIFICATIONS, no AlarmManager, no wake locks; the calendar app keeps screen-off alerts. The glance battery gate (Phase 8 soak) still applies
+- [ ] Home resume does **no embedding**, only reads ranked/cached values; embedding runs only inside existing `smart_run` passes
+- [ ] Calendar denied, `feed = false`, smart topics missing or weather off → plain Phase 6 behaviour, no error or empty state
+
+**Moments**
+| Moment | Detected by (no timers) | Headline | Line 2 |
+|---|---|---|---|
+| Morning | first home resume after 05:00 (or after the alarm fired) | "3 thangs today, first at 9" | biggest gap · weather turn · alarm |
+| Before | next timed event ≤ 60 min (`EVENT_WINDOW_MIN`) | "Standup in 24 min" | time · place · "Leave by 8:40" · "2 reads for it" (smart) |
+| Now | event in progress | "Standup's on, go bang" | "then Design review at 11" |
+| Between | gap ≥ 45 min to next event | "Free till 2 — catch that hang" | next event · one Digest read (smart-ranked) |
+| Evening | after the evening hour (default 19:00), nothing left today | "Day's done — no more thangs" | "Tomorrow: 8:30 kickoff" · next alarm |
+| All-day | all-day events today/tomorrow | — | chip "All day: Mom's birthday" |
+| Empty | no events, no alarm | date (Phase 6) | weather · battery |
+
+**Core (pure, desktop-testable; `glance.rs` → `glance/` module)**
+- [ ] `Facts.event: Option<Event>` → `Facts.day: Vec<Event>` (today + tomorrow, timed and all-day, sorted). `Event` gains `end`, `all_day`, `calendar_id`, `self_status` (declined/cancelled dropped in core); `Facts::next()` keeps single-event callers working
+- [ ] `Candidate { kind, score, headline, line2, tap }`; kinds NextUp, Now, LeaveBy, DayBrief, Between, Tomorrow, AllDay, Clash, Related, Alarm, Battery, WeatherTurn, Date
+- [ ] `rank(&Facts, &Signals) -> Vec<Candidate>`; `compose()` takes the top for the headline and the next for line 2, then the existing `fit` width rules. Replaces the fixed `if` order in `compose()`; still no clock, no I/O
+- [ ] Score [proposed]: `base(kind) × urgency(t_until) × moment(time of day) − seen_penalty + sim_bonus`, constants in one tested table
+  - [ ] Urgency ramps inside 90 min, peaks at leave-by/start, 0 by 10 min in; alarm ≤ 12 h (`ALARM_WINDOW_MIN`); battery only charging or ≤ 20 %
+  - [ ] `seen_penalty`: shown 3+ opens unchanged without a tap → −50 % for 2 h
+  - [ ] `sim_bonus` ≤ 20 % and 0 when smart is off, so it never beats timing
+- [ ] Derived reminders, never stored: LeaveBy = start − buffer, only for events with a location (buffer setting off / 10 / 15 / 30 min; no maps API); Clash = overlapping accepted events; AllDay shown the evening before and on the day
+- [ ] Copy: "The Lowdown — day" section in `docs/copy/tang-copy.md`, -ang voice, fallbacks for 2×1 / 4×1 / 4×2
+- [ ] Tests `crates/core/tests/glance_day.rs`: ≥ 12 fixture days (empty, all-day only, back-to-back, overlapping, declined, spans midnight, DST, timezone change, 30 events, late night → tomorrow, alarm vs event, low battery mid-meeting); golden strings per size; no slot filled from outside `Facts`
+
+**Data (`LauncherBridge.glanceFacts`, parser in `crates/android-bridge/src/glance.rs`)**
+- [ ] Widen the `Instances` query to now → end of tomorrow, all-day included, ≤ 30 rows; add `END`, `ALL_DAY`, `CALENDAR_ID`, `EVENT_ID`, `SELF_ATTENDEE_STATUS`; parser takes repeated `event` lines. Still READ_CALENDAR asked once, read only while home is visible (existing `ContentObserver` + `TIME_TICK`)
+- [ ] Per-calendar include toggles (holidays and shared calendars are noise)
+- [ ] `WeatherJob` adds an hourly precipitation/max summary to `weather.json` ("Rain at 5"); same charging + unmetered schedule
+- [ ] On resume, write a small snapshot of today's events (title + location + key) to app-private storage; `smart_run` embeds from it, so background passes make **no calendar query**
+- [ ] Out of scope: `DESCRIPTION`, attendees, notification text, app usage, location (open questions 3, 5)
+
+**Reuse the Phase 7.5 smart stack (only when smart topics is installed and on)**
+- [ ] Move the model-agnostic parts of `crates/feed/src/smart.rs` into a new `crates/smart`: WordPiece tokenizer, `batch`/`pool`, `trait Embedder` (`embed(&mut self, …) -> Result<Vec<Vec<f32>>, String>`), `dot` + a generic `similar` over `(DocKey, &[f32])`, model `dir`/`installed`/`download`/`remove`, and `OrtEmbedder` (`smart_ort.rs`, feature `ort`). `tang-feed` re-exports and keeps `text_of(Entry)`, its `vectors` table and `embed_pending`; feed smart tests (`crates/feed/tests/smart.rs`) pass unchanged
+- [ ] `DocKey = Feed(feed_url, item) | Event(calendar_id, event_id, begin)`
+- [ ] One model, one download: stays in `files/feed/model` from the `smart-topics-v1` release; the Smart topics sheet still owns Download/Remove
+- [ ] Event vectors in `event_vectors(key, text_hash, v BLOB)` in `files/glance.db`; re-embed only on hash change; prune 24 h after the event ends. `smart::remove` and a revoked READ_CALENDAR (checked on resume) delete `glance.db`
+- [ ] `smart_run(files, why)` gains a Lowdown step before the feed step: ≤ 50 snapshot events, same `try_lock`, cached session and 180 s cap. No new job, JNI entry or alarm
+- [ ] Features (ranking/matching only):
+  - [ ] **Related reads:** `similar(event_vec, feed_vecs, 2, min 0.5 [proposed])` for events in the next 4 h → line-2 chip "2 reads for your 3pm"; tap opens the topic filter card (`crates/app/src/feed_smart.rs`)
+  - [ ] **Between pick:** Digest items ranked by cosine to today's events + For you score
+  - [ ] **Dedupe:** cosine ≥ 0.92 and start within ±5 min → one event across two calendars; feeds Clash
+  - [ ] **Topic weighting:** events near a `topics()` centroid get `sim_bonus`
+- [ ] Tests: stub `Embedder` for smart off / feed off / model missing → exactly template-only output; real-model test (`TANG_MODEL_DIR`) ranks a finance item above sports for "Q3 budget review"
+
+**UI (`crates/app/src/tang_widgets.rs`, glance render in `crates/app/src/ui.rs`)**
+- [ ] Nothing pops: candidate change cross-fades with a vertical slide, chips slide in from the trailing edge; end state only under reduce motion. Changes land on resume; while visible only NextUp → Now changes
+- [ ] 4×2: winner + runner-up + a strip of today's timeline blocks in theme roles; 2×1: headline only
+- [ ] Tap brief → **Day sheet** (animated bottom sheet): rest of today, alarm, hourly weather, each tappable. Event → `open(1, id)`, related → filter card, leave-by → event
+- [ ] Long-press menu (Size · Glance settings · Weather… · Remove) adds "Not this thang": mutes the candidate for that event/today, feeds `seen_penalty`
+- [ ] 120 Hz, ~0 drops: rank + compose off the UI thread; text laid out per facts change, never per frame
+
+**Settings (Glance settings → "Lowdown smarts" sheet, Phase 7.5 sheet style)**
+- [ ] Your day in the lowdown · Calendars to show · Mornin' brief · Evenin' look-ahead (hour) · Leave-by buffer · Smart picks (needs smart topics; jumps to that sheet when off) · Forget mutes
+- [ ] Privacy row: "Your day stays on this phone — no cloud thang"
+
+**Privacy & battery**
+- [ ] No new network calls, no new manifest permissions, no event text in any log
+- [ ] `glance-log.csv` (GlanceLog.java) gains `kind, score, rank, compose_us, outcome (shown/tapped/muted)`; `feed-log.csv` (`tang_feed::flog`) gains `cal_embedded, cal_ms` per pass
+- [ ] Budgets [proposed]: `rank()` + `compose()` < 1 ms for 30 events on the 10a; calendar query < 15 ms on resume, off the UI thread; event embedding ≤ 0.5 s per pass
+
+**Exit measurement:** `files/glance-log.csv` + `files/feed-log.csv` + `dumpsys batterystats --charged`, reported by an extended `scripts/glance-battery.sh`.
+
+**Exit:**
+- [ ] Golden tests pass on desktop; feed smart tests unchanged after the `crates/smart` move
+- [ ] 10a with a seeded test calendar: every moment at 2×1, 4×1 and 4×2, transitions animated, ~0 dropped frames in `gfxinfo`
+- [ ] Budgets above met on the 10a [proposed]
+- [ ] Smart on → related reads for a matching event; smart off → gone and `glance.db` deleted
+- [ ] Calendar denied, feed off, model missing → each gives Phase 6 output
+- [ ] 24 h off USB: 0 new Tang wakeups and wake locks; the week-long gate moves to the Phase 8 soak
+- [ ] On collapse, add `#### The Lowdown` to the Phase 8 regression suite (next to At a Glance & icons): 3 events after 05:00 → right brief count; event in 30 min with a place → "Leave by"; same event in two calendars → counted once; declined event → leaves animated; 20:30 with nothing left → tomorrow's first thang; "Not this thang" → stays gone; smart off → no chip, `glance.db` gone; READ_CALENDAR revoked → Allow state, vectors gone; reduce motion → end states only (P7.6)
+
+**Open questions (owner calls)**
+1. Keep "No generative model", or allow an opt-in small on-device LLM (same release, pinned SHA-256, charging only) that only **rephrases** a filled template, checked so every number/time/name matches a slot? Size/speed/battery go in `docs/perf.md` first
+2. Ever push screen-off reminders? Needs POST_NOTIFICATIONS + an alarm, which breaks the 0-wakeup gate
+3. Read event `DESCRIPTION` ("Grab the deck") or notification text ("3 from Sam before standup"), opt-in and in memory only? The listener is labelled "Notification dots"
+4. Land the `crates/smart` move before the ort → mummu switch, so the switch touches one crate?
+5. Fixed leave-by buffer for good, or allow a routing API (new network host)?
+6. Device-check the real `smart-topics-v1` release download before 7.6 starts?
+7. Let Rhai `score` scripts (`crates/feed/src/script.rs`) re-score Lowdown candidates, now or later?
+
 ## Phase 8 — Polish & release
 **Goal:** one coherent, accessible, privacy-clean v1.0. No new features; settings owned by Phases 4–7 stay defined there — Phase 8 only unifies their presentation.
 
