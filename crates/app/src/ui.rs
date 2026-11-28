@@ -461,6 +461,25 @@ struct PendingRemoval {
     token: u64,
 }
 
+/// An app dragged inside the open folder ring (Launcher3 `Folder.onDragOver`).
+struct FolderDrag {
+    /// Ring slot (index on the shown page) under the finger, and since when.
+    slot: Option<(usize, Instant)>,
+    /// Finger left the ring at (the folder closes after FOLDER_EXIT).
+    outside_since: Option<Instant>,
+    /// The folder icon's target when the drag opened it by hovering (M5).
+    opened_from: Option<lay::Target>,
+}
+
+/// Launcher3 `Folder.REORDER_DELAY`: rest on a slot before the apps shift.
+const FOLDER_REORDER_DELAY: Duration = Duration::from_millis(250);
+/// Launcher3 `Folder.ON_EXIT_CLOSE_DELAY`: the folder closes this long after the drag leaves it.
+const FOLDER_EXIT: Duration = Duration::from_millis(400);
+/// Launcher3 `FolderIcon.ON_OPEN_DELAY`: hover a folder icon this long and it opens.
+const FOLDER_OPEN_DELAY: Duration = Duration::from_millis(800);
+/// Ring slot slide when the folder's apps reorder.
+const FOLDER_SLIDE: Duration = Duration::from_millis(200);
+
 /// Launcher3 snackbar timeout before a removal is committed.
 const UNDO_TIMEOUT: Duration = Duration::from_millis(4000);
 /// Snackbar rise / fade.
@@ -689,6 +708,10 @@ struct LauncherView {
     icon_reorder: Option<IconReorder>,
     /// Removal waiting behind the Undo snackbar.
     pending_removal: Option<PendingRemoval>,
+    /// Drag inside / over the open folder ring.
+    folder_drag: Option<FolderDrag>,
+    /// Ring slide after an in-folder reorder: app → (from position, since).
+    folder_slide: std::cell::RefCell<HashMap<AppId, ((f32, f32), Instant)>>,
     /// Snackbar on its way out (since), so it fades instead of popping.
     snack_out: Option<Instant>,
     removal_token: u64,
@@ -1024,6 +1047,8 @@ impl LauncherView {
             folder_hover: None,
             icon_reorder: None,
             pending_removal: None,
+            folder_drag: None,
+            folder_slide: Default::default(),
             snack_out: None,
             removal_token: 0,
             drag_from_folder: None,
@@ -2665,7 +2690,19 @@ impl LauncherView {
             // From: preview slot k (< 4, first page) at mini scale; others the face centre, alpha 0.
             let preview = page == 0 && k < 4 && mini > 0.0 && face.is_some();
             let from = if preview { fm::preview_slot(face_c, k, face_icon) } else { face_c };
-            let to = (slot.pos.x + m.page_dir * 24.0 * (1.0 - page_q), slot.pos.y);
+            let mut to = (slot.pos.x + m.page_dir * 24.0 * (1.0 - page_q), slot.pos.y);
+            // In-folder reorder: slide from the old slot (no jump).
+            let slid = self.folder_slide.borrow().get(a).copied();
+            if let Some((from_p, at)) = slid {
+                let q = if k_motion <= 0.0 { 1.0 } else { (at.elapsed().as_secs_f32() / (FOLDER_SLIDE.as_secs_f32() * k_motion)).clamp(0.0, 1.0) };
+                if q >= 1.0 {
+                    self.folder_slide.borrow_mut().remove(a);
+                } else {
+                    let e = 1.0 - (1.0 - q) * (1.0 - q);
+                    to = (from_p.0 + (to.0 - from_p.0) * e, from_p.1 + (to.1 - from_p.1) * e);
+                    self.icons_moving.set(true);
+                }
+            }
             let pos = (from.0 + (to.0 - from.0) * pk, from.1 + (to.1 - from.1) * pk);
             let small = if mini > 0.0 { mini / icon } else { 0.3 };
             let mut scale = small + (1.0 - small) * pk.clamp(0.0, 1.0);
@@ -5108,10 +5145,11 @@ impl LauncherView {
             self.menu = None;
             self.folder_menu = None;
             if let Some(fid) = self.folder_open.clone() {
-                // An app lifted out of the open card: the card closes and the
-                // app leaves the folder if it lands.
-                self.close_folder();
+                // Launcher3: the folder stays open while the finger is in it
+                // (its apps reorder on a rest) and closes FOLDER_EXIT after the
+                // drag leaves; the app leaves the folder only if it lands outside.
                 self.drag_from_folder = Some(fid);
+                self.folder_drag = Some(FolderDrag { slot: None, outside_since: None, opened_from: None });
             }
             if self.drawer.pos > 0.0 || self.drawer.target > 0.0 {
                 // Dragged out of the drawer: drop onto home.
@@ -5125,6 +5163,10 @@ impl LauncherView {
             }
             self.buzz(actions::Haptic::LongPress);
             self.drop_targets = self.targets_for(&lift_item, &lift_from);
+        }
+        // Inside the open folder ring the folder owns the drag.
+        if self.folder_drag_move(p) {
+            return true;
         }
         // Launcher3 `Workspace.onDragOver`: near an app's or folder's icon
         // centre (`mMaxDistanceForFolderCreation`) a drop makes / joins a
@@ -5284,6 +5326,114 @@ impl LauncherView {
             Item::App(ref a) if self.by_id.contains_key(a) => Some((t, it)),
             _ => None,
         }
+    }
+
+    /// Open ring's cached layout: centre, slots and the page's first app index.
+    fn folder_ring_now(&self) -> Option<(launcher_core::radial::Point, Vec<launcher_core::radial::Slot>, usize)> {
+        self.folder_open.as_ref()?;
+        let m = self.folder_motion.as_ref().filter(|m| !m.closing)?;
+        let l = m.layout.borrow();
+        let (_, l) = l.as_ref()?;
+        let page = m.page.min(l.pages.saturating_sub(1));
+        Some((l.centre, l.slots.clone(), page * l.page_cap))
+    }
+
+    /// Drag over the open folder ring: track the slot under the finger and
+    /// the exit timer. True while the finger is inside (home ignores it).
+    fn folder_drag_move(&mut self, p: gpui::Point<gpui::Pixels>) -> bool {
+        if self.folder_drag.is_none() {
+            return false;
+        }
+        let Some((centre, slots, _)) = self.folder_ring_now() else {
+            self.folder_drag = None;
+            return false;
+        };
+        let (x, y): (f32, f32) = (p.x.into(), p.y.into());
+        let d2 = |a: &launcher_core::radial::Point| (a.x - x).powi(2) + (a.y - y).powi(2);
+        let outer = slots.iter().map(|s| ((s.pos.x - centre.x).powi(2) + (s.pos.y - centre.y).powi(2)).sqrt()).fold(0.0f32, f32::max) + 48.0;
+        let inside = d2(&centre).sqrt() <= outer;
+        let fd = self.folder_drag.as_mut().unwrap();
+        if !inside {
+            fd.outside_since.get_or_insert_with(Instant::now);
+            fd.slot = None;
+            return false;
+        }
+        fd.outside_since = None;
+        let near = slots.iter().enumerate().min_by(|a, b| d2(&a.1.pos).total_cmp(&d2(&b.1.pos))).map(|(i, _)| i);
+        if let Some(k) = near {
+            if fd.slot.is_none_or(|(s, _)| s != k) {
+                fd.slot = Some((k, Instant::now()));
+            }
+        }
+        self.folder_hover = None;
+        self.edge_hold = None;
+        true
+    }
+
+    /// Render tick for folder drags: hover-to-open (M5), in-folder reorder
+    /// after the rest, close after the exit delay. True = keep ticking.
+    fn folder_drag_tick(&mut self) -> bool {
+        let Some(d) = self.drag.as_ref().filter(|d| d.lifted) else {
+            self.folder_drag = None;
+            return false;
+        };
+        let item = d.item.clone();
+        // M5: a dragged app resting on a folder icon opens it.
+        if self.folder_drag.is_none() {
+            let Some((t, since)) = self.folder_hover.clone() else { return false };
+            let Some(Item::Folder(fid)) = self.item_at(&t) else { return false };
+            if !matches!(item, Item::App(_)) {
+                return false;
+            }
+            if since.elapsed() < FOLDER_OPEN_DELAY {
+                return true;
+            }
+            self.open_folder(&fid, None);
+            self.folder_hover = None;
+            self.folder_drag = Some(FolderDrag { slot: None, outside_since: None, opened_from: Some(t) });
+            return true;
+        }
+        let fd = self.folder_drag.as_ref().unwrap();
+        if fd.outside_since.is_some_and(|t| t.elapsed() >= FOLDER_EXIT) {
+            // Left the folder: it closes and the drag carries on over home.
+            self.close_folder();
+            self.folder_drag = None;
+            return false;
+        }
+        let Some((k, since)) = fd.slot else { return fd.outside_since.is_some() };
+        if since.elapsed() < FOLDER_REORDER_DELAY {
+            return true;
+        }
+        let (Item::App(app), Some(fid)) = (item, self.folder_open.clone()) else { return false };
+        let Some((_, slots, base)) = self.folder_ring_now() else { return false };
+        let Some(f) = self.layout.folder(&fid) else { return false };
+        let to = (base + k).min(f.apps.len().saturating_sub(if f.apps.contains(&app) { 1 } else { 0 }));
+        if f.apps.iter().position(|a| *a == app) == Some(to) || !f.apps.contains(&app) {
+            // Members shift in place; an app from outside joins on drop.
+            if let Some(fd) = self.folder_drag.as_mut() {
+                fd.slot = None;
+            }
+            return false;
+        }
+        // Record where every app on this page is drawn now, so the ring slides.
+        let old: Vec<AppId> = f.apps.clone();
+        let mut slide = self.folder_slide.borrow_mut();
+        let now = Instant::now();
+        for (i, a) in old.iter().enumerate() {
+            if let Some(sl) = i.checked_sub(base).and_then(|j| slots.get(j)) {
+                slide.insert(a.clone(), ((sl.pos.x, sl.pos.y), now));
+            }
+        }
+        drop(slide);
+        if let Some(f) = self.layout.folder_mut(&fid) {
+            f.apps.retain(|a| *a != app);
+            f.apps.insert(to.min(f.apps.len()), app);
+        }
+        if let Some(fd) = self.folder_drag.as_mut() {
+            fd.slot = None;
+        }
+        self.icons_moving.set(true);
+        false
     }
 
     /// Centre of the icon drawn in a home cell / dock slot (window px).
@@ -5530,8 +5680,25 @@ impl LauncherView {
             }
         };
         let from_folder = self.drag_from_folder.take();
-        let fdrop = self.folder_drop();
+        let mut fdrop = self.folder_drop();
         self.folder_hover = None;
+        if let Some(fd) = self.folder_drag.take() {
+            let inside = fd.outside_since.is_none() && self.folder_open.is_some();
+            if inside {
+                let fid = self.folder_open.clone().unwrap();
+                if from_folder.as_deref() == Some(fid.as_str()) {
+                    // Dropped back inside its own folder: the order it shows stays.
+                    self.drop_targets.clear();
+                    self.buzz(actions::Haptic::Confirm);
+                    self.save_layout(cx);
+                    return;
+                }
+                // Opened by hovering (M5): joins the folder like a drop on its icon.
+                if let Some(t) = fd.opened_from {
+                    fdrop = Some((t, Item::Folder(fid)));
+                }
+            }
+        }
         if let (Some((target, target_item)), Item::App(app)) = (fdrop, d.item.clone()) {
             // Make a folder (held over an app) or add to one.
             let ws = self.current_ws();
@@ -9369,6 +9536,9 @@ impl Render for LauncherView {
             }
         }
         if self.folder_hover.as_ref().is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(350)) {
+            window.request_animation_frame();
+        }
+        if self.folder_drag_tick() {
             window.request_animation_frame();
         }
         // Icon reorder alarm (Launcher3 REORDER_TIMEOUT): fires once per cell.
