@@ -15,6 +15,18 @@ Same model, same 500-article corpus (`scripts/embed-bench/corpus.txt`, dumped fr
 
 † ort fp32 + int8 ran in one process: 53.6 s CPU together, split here by their wall-time ratio.
 
+### Battery per pass, measured off USB (2026-11-28)
+`scripts/smart-battery.sh`: sysfs voltage x current at 5 Hz, screen locked, minus a 30 s idle baseline; SmartJob forced with `cmd jobscheduler run -f`.
+
+| Round | Embedded | Wall | CPU | Net energy | Net charge |
+|---|---|---|---|---|---|
+| 1 (after re-download) | 2000 | 28 s | 70 s | 143 J | **~9 mAh** (~0.2% of the 10a's battery) |
+| 2 | 2000 (again; see note) | 171 s | 442 s | not usable | baseline overlapped work |
+| 3 (nothing new) | 0 | 8 s | 0 s | ~0 | ~0 |
+
+- **A full 2000-article pass costs about 9 mAh, ~0.07 J per article.** A typical hourly pass (tens of new articles) is well under 1 mAh; an empty pass costs nothing measurable.
+- Round 2 is unexplained: it embedded 2000 again and ran 6x longer, and its baseline window (1.76 W) overlapped activity, so its net is invalid. [Guessing] The off/on toggle landed after round 1 and cleared the vectors, so round 2 re-embedded them alongside the download/UI work. Needs a re-run to confirm.
+
 ### Decision (user, 2026-11-28)
 **Use ort int8 for now; improve mummu and switch to it later.** ort (`load-dynamic` + Microsoft's onnxruntime-android, 4 threads, `model_qint8_arm64.onnx`) ships for smart topics. The runtime sits behind one `embed(texts) -> Vec<[f32; 384]>` boundary so mummu can replace it without touching the store or the UI. The switch criteria are in ROADMAP Phase 7.5.
 
