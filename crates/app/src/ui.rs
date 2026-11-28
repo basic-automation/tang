@@ -224,6 +224,12 @@ fn label_h() -> f32 {
     LABEL_H * tang_ui::font_scale()
 }
 const DOCK_GAP: f32 = 8.0;
+
+/// Height of one dock row: an unlabelled tile (icon box + its hard shadow).
+/// Fixed, so an empty or emptying row never collapses.
+fn dock_row_height(dock_icon: f32) -> f32 {
+    dock_icon + tang_ui::icon::motion::SHADOW
+}
 /// Room above the dock (between the home grid and the top dock row).
 const DOCK_PAD_TOP: f32 = 16.0;
 /// Room under the dock; with SEARCH_MT (8, the pill body's top margin) this
@@ -462,6 +468,9 @@ struct PendingRemoval {
     /// Snackbar shown since / dismissed at (exit animation).
     at: Instant,
     token: u64,
+    /// Last touch down / up anywhere while the bar was up: the countdown
+    /// restarts from it, and never runs out under a finger.
+    touched: Option<Instant>,
 }
 
 /// An app dragged inside the open folder ring (Launcher3 `Folder.onDragOver`).
@@ -490,7 +499,7 @@ const FOLDER_SLIDE: Duration = Duration::from_millis(200);
 const PAGE_TURN_REPEAT: Duration = Duration::from_millis(750);
 
 /// Launcher3 snackbar timeout before a removal is committed.
-const UNDO_TIMEOUT: Duration = Duration::from_millis(4000);
+const UNDO_TIMEOUT: Duration = launcher_core::shell::UNDO_TIMEOUT;
 /// Snackbar rise / fade.
 const SNACK_ANIM: Duration = Duration::from_millis(200);
 
@@ -1981,16 +1990,30 @@ impl LauncherView {
         }
         self.removal_token += 1;
         let token = self.removal_token;
-        self.pending_removal = Some(PendingRemoval { before, widgets, at: Instant::now(), token });
+        self.pending_removal = Some(PendingRemoval { before, widgets, at: Instant::now(), token, touched: None });
         self.snack_out = None;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(UNDO_TIMEOUT).await;
-            let _ = this.update(cx, |v, cx| {
-                if v.pending_removal.as_ref().is_some_and(|p| p.token == token) {
-                    v.commit_removal(cx);
-                    cx.notify();
+            let mut wait = UNDO_TIMEOUT;
+            loop {
+                cx.background_executor().timer(wait).await;
+                // Some(next wait) while this removal is still pending and its
+                // window has not run out; None once committed / undone / replaced.
+                let next = this.update(cx, |v, cx| {
+                    let p = v.pending_removal.as_ref().filter(|p| p.token == token)?;
+                    let now = Instant::now();
+                    if launcher_core::shell::undo_expired(p.at, p.touched, v.touch_down, now) {
+                        v.commit_removal(cx);
+                        cx.notify();
+                        return None;
+                    }
+                    let from = p.touched.map_or(p.at, |t| t.max(p.at));
+                    Some(UNDO_TIMEOUT.saturating_sub(now.saturating_duration_since(from)).max(Duration::from_millis(100)))
+                });
+                match next {
+                    Ok(Some(w)) => wait = w,
+                    _ => break,
                 }
-            });
+            }
         })
         .detach();
     }
@@ -2066,11 +2089,16 @@ impl LauncherView {
             .opacity(e)
             .child(div().ty(Type::P).text_color(c(t.text())).child("Gone with a bang"));
         if live {
-            bar = bar.child(
-                div().id("undo-snack-btn").px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Undo, dang!").on_click(cx.listener(|v, _, _w, cx| {
-                    v.undo_removal(cx);
-                })),
-            );
+            // The bar owns its touches: nothing under it (a tile's launch on
+            // mouse-up, a page dot, the pill) also takes the tap.
+            bar = bar
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div().id("undo-snack-btn").px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Undo, dang!").on_click(cx.listener(|v, _, _w, cx| {
+                        v.undo_removal(cx);
+                    })),
+                );
         }
         Some(bar.into_any_element())
     }
@@ -3350,8 +3378,12 @@ impl LauncherView {
         if self.dock_cells.frame(dock_scope, &dock_placed, (slot_w, dock_pitch), now_c, kc, rmc) {
             self.icons_moving.set(true);
         }
+        // Every dock row keeps a tile's height (icon + shadow) whether its
+        // slots are full, empty or mid-exit: the hotseat is a fixed grid on
+        // every page (Launcher3), so emptying it never shifts dots or grid.
+        let dock_row_h = dock_row_height(dock_icon);
         for r in 0..dock.rows {
-            let mut row = div().flex();
+            let mut row = div().flex().flex_none().h(px(dock_row_h));
             for k in 0..dock.icons_per_row {
                 let idx = (r * dock.icons_per_row + k) as usize;
                 let vis = (drows - 1 - r, k);
@@ -10191,6 +10223,9 @@ impl Render for LauncherView {
                 }
                 v.page_grab();
                 v.touch_down = true;
+                if let Some(p) = v.pending_removal.as_mut() {
+                    p.touched = Some(Instant::now());
+                }
                 // Input wins: a running welcome jumps to its end this frame.
                 if v.welcome.at.take().is_some() || v.welcome.posed && v.welcome.launched.is_none() {
                     v.welcome.posed = false;
@@ -10199,6 +10234,9 @@ impl Render for LauncherView {
             }))
             .capture_any_mouse_up(cx.listener(|v, _: &MouseUpEvent, _w, _cx| {
                 v.touch_down = false;
+                if let Some(p) = v.pending_removal.as_mut() {
+                    p.touched = Some(Instant::now());
+                }
             }))
             .flex()
             .flex_col()
@@ -10555,3 +10593,4 @@ mod motion_k_tests {
         assert_eq!(super::motion_k(1.0, false), 1.0);
     }
 }
+

@@ -116,6 +116,17 @@ pub fn welcome_ok(f: &WelcomeFacts) -> bool {
         && !f.edit_mode
 }
 
+/// Launcher3 snackbar timeout before a removal is committed.
+pub const UNDO_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(4000);
+
+/// Whether the Undo window of a removal shown at `shown` has run out:
+/// [`UNDO_TIMEOUT`] after the later of `shown` and the last touch, and
+/// never while a finger is down (a tap on Undo can't lose to the timer).
+pub fn undo_expired(shown: std::time::Instant, touched: Option<std::time::Instant>, touching: bool, now: std::time::Instant) -> bool {
+    let from = touched.map_or(shown, |t| t.max(shown));
+    !touching && now.saturating_duration_since(from) >= UNDO_TIMEOUT
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,5 +196,23 @@ mod tests {
         assert!(!welcome_ok(&WelcomeFacts { query_empty: false, ..ok }));
         assert!(!welcome_ok(&WelcomeFacts { since_launch: None, ..ok }));
         assert!(welcome_ok(&WelcomeFacts { keyboard_shown: true, ..ok }));
+    }
+
+    #[test]
+    fn undo_window_runs_from_the_last_touch_and_never_under_a_finger() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        // Untouched: Launcher3's 4 s from shown.
+        assert!(!undo_expired(t0, None, false, t0 + UNDO_TIMEOUT - ms(1)));
+        assert!(undo_expired(t0, None, false, t0 + UNDO_TIMEOUT));
+        // A touch at 3.5 s restarts the countdown from it.
+        let touched = Some(t0 + ms(3500));
+        assert!(!undo_expired(t0, touched, false, t0 + UNDO_TIMEOUT + ms(100)));
+        assert!(undo_expired(t0, touched, false, t0 + ms(3500) + UNDO_TIMEOUT));
+        // A finger down holds it open however long.
+        assert!(!undo_expired(t0, None, true, t0 + UNDO_TIMEOUT * 10));
+        // A touch older than the removal doesn't shorten its window.
+        assert!(!undo_expired(t0 + ms(1000), Some(t0), false, t0 + UNDO_TIMEOUT));
     }
 }
