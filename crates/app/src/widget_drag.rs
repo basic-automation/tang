@@ -8,10 +8,9 @@
 //! finger rests `REORDER_TIMEOUT`, the solution applies (items glide through
 //! the home cells' FLIP and wiggle). The same solution is used for the drop,
 //! which may land the widget smaller (down to its minimum size). No solution
-//! at all: the drop is refused with a toast and the ghost glides back. While a candidate fits, the
-//! page holds the pushed icons in *visual* rows (data row = visual row; the
-//! fill shift is pinned to 0, see `wdrag_floor`) so the snap never drifts;
-//! the drop normalises them back to data rows. Cancel / reject restore the
+//! at all: the drop is refused with a toast and the ghost glides back. Rows are absolute
+//! from the top (Launcher3 `cellY`), so a candidate's pushed icons sit
+//! exactly where they will land. Cancel / reject restore the
 //! snapshot (icons FLIP back) and the ghost fades out through `fx.wdrag`.
 
 use std::time::Instant;
@@ -151,8 +150,6 @@ pub(crate) struct Snap {
     page: String,
     cells: Vec<Cell>,
     ats: Vec<(i32, Option<Pos>)>,
-    /// Fill shift the page had when its rows went visual.
-    shift: u32,
 }
 
 pub(crate) struct WidgetDrag {
@@ -398,26 +395,19 @@ impl LauncherView {
         let cells = snap.map_or(&page.cells, |s| &s.cells);
         let at_of = |w: &lay::HostedWidget| snap.and_then(|s| s.ats.iter().find(|a| a.0 == w.id).map(|a| a.1)).unwrap_or(w.at);
         let mine: Vec<&lay::HostedWidget> = self.layout.widgets.iter().filter(|x| self.layout.widget_on(x, ws, &page.id)).collect();
-        let shift = match snap {
-            Some(s) => s.shift,
-            None => {
-                let ws_list: Vec<lay::HostedWidget> = mine.iter().map(|w| (*w).clone()).collect();
-                lay::fill_shift(&lay::with_widget_blocks(cells, &ws_list, cols, None), self.geo.rows)
-            }
-        };
         let mut pieces = Vec::with_capacity(cells.len() + mine.len());
         let mut refs = Vec::with_capacity(cells.len() + mine.len());
         for (i, c) in cells.iter().enumerate() {
-            pieces.push(Piece { at: Span::new(c.col as i32, (c.row + shift) as i32, 1, 1), movable: true });
+            pieces.push(Piece { at: Span::new(c.col as i32, c.row as i32, 1, 1), movable: true });
             refs.push(Ref::Cell(i));
         }
         for w in mine.iter().filter(|w| Some(w.id) != skip) {
             let Some(at) = at_of(w) else { continue };
             let (sw, sh) = w.span(cols);
-            pieces.push(Piece { at: Span::new(at.col as i32, (at.row + shift) as i32, sw as i32, sh as i32), movable: true });
+            pieces.push(Piece { at: Span::new(at.col as i32, at.row as i32, sw as i32, sh as i32), movable: true });
             refs.push(Ref::Widget(w.id));
         }
-        Some((pieces, refs, shift))
+        Some((pieces, refs, 0))
     }
 
     /// New nearest cell (Launcher3 `manageReorderOnDragOver`): solve once;
@@ -565,7 +555,6 @@ impl LauncherView {
     /// the drop normalises them back to data rows).
     fn wdrag_apply_plan(&mut self) {
         self.wdrag_restore();
-        let cols = self.geo.cols.max(1);
         let Some(d) = self.wdrag.as_ref() else { return };
         let Some(plan) = d.plan.clone() else { return };
         let (ws, pi, ..) = plan.key;
@@ -578,12 +567,8 @@ impl LauncherView {
         let Some(page) = self.layout.workspaces.get(ws).and_then(|x| x.pages.get(pi)) else { return };
         let page_id = page.id.clone();
         let mine: Vec<lay::HostedWidget> = self.layout.widgets.iter().filter(|x| self.layout.widget_on(x, ws, &page_id)).cloned().collect();
-        let shift = lay::fill_shift(&lay::with_widget_blocks(&page.cells, &mine, cols, None), self.geo.rows);
-        let snap = Snap { ws, page: page_id, cells: page.cells.clone(), ats: mine.iter().map(|x| (x.id, x.at)).collect(), shift };
+        let snap = Snap { ws, page: page_id, cells: page.cells.clone(), ats: mine.iter().map(|x| (x.id, x.at)).collect() };
         let mut cells = page.cells.clone();
-        for c in cells.iter_mut() {
-            c.row += shift;
-        }
         for (k, r) in plan.refs.iter().enumerate() {
             let to = sol.items[k];
             match *r {
@@ -603,9 +588,8 @@ impl LauncherView {
         for x in self.layout.widgets.iter_mut().filter(|x| ids.contains(&x.id)) {
             let k = plan.refs.iter().position(|r| *r == Ref::Widget(x.id));
             if let Some(a) = &mut x.at {
-                match k {
-                    Some(k) => *a = Pos { row: sol.items[k].y as u32, col: sol.items[k].x as u32 },
-                    None => a.row += shift,
+                if let Some(k) = k {
+                    *a = Pos { row: sol.items[k].y as u32, col: sol.items[k].x as u32 };
                 }
             }
         }
@@ -614,14 +598,6 @@ impl LauncherView {
             d.fits = true;
             d.cand = Some((ws, pi, sol.at.y as u32, sol.at.x as u32, sol.at.w as u32, sol.at.h as u32));
         }
-    }
-
-    /// While a candidate holds the page in visual rows, the fill shift is
-    /// pinned to 0 (a marker in the last row): `Some(row)` to add.
-    pub(super) fn wdrag_floor(&self, ws: usize, page: &str) -> Option<u32> {
-        let d = self.wdrag.as_ref()?;
-        let s = d.snap.as_ref()?;
-        if s.ws == ws && s.page == page && self.geo.rows > 0 { Some(self.geo.rows - 1) } else { None }
     }
 
     /// Page turn while held at the edge (render tick): the old page gets its
@@ -756,32 +732,17 @@ impl LauncherView {
                 }
             },
         }
-        self.normalize_page(ws, &page_id);
         self.buzz(actions::Haptic::Confirm);
         self.prune_drag_pages(ws, pi);
         self.save_layout(cx);
     }
 
-    /// Page `page` of `ws` back to data rows (top used row = 0).
-    fn normalize_page(&mut self, ws: usize, page: &str) {
-        let here: Vec<i32> = self.layout.widgets.iter().filter(|w| self.layout.widget_on(w, ws, page)).map(|w| w.id).collect();
-        let Some(p) = self.layout.workspaces.get_mut(ws).and_then(|w| w.pages.iter_mut().find(|p| p.id == page)) else { return };
-        let mut cells = std::mem::take(&mut p.cells);
-        let (mut mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.layout.widgets).into_iter().partition(|w| here.contains(&w.id));
-        lay::normalize_top_all(&mut cells, &mut mine);
-        self.layout.widgets = mine.into_iter().chain(others).collect();
-        if let Some(p) = self.layout.workspaces.get_mut(ws).and_then(|w| w.pages.iter_mut().find(|p| p.id == page)) {
-            p.cells = cells;
-        }
-    }
-
     /// Bind / configure said no to a dropped widget: its placeholder fades
     /// (fx.wdrag_pending), the icons slide back (home cells' FLIP), pages the
     /// drag opened are pruned and the source page shows again.
-    pub(super) fn undo_widget_drop(&mut self, pw: &PendingWidget, undo: &Snap) {
+    pub(super) fn undo_widget_drop(&mut self, pw: &PendingWidget, _undo: &Snap) {
         let (cols, rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
         unplace(&mut self.layout, pw, cols, rows);
-        self.normalize_page(undo.ws, &undo.page);
         self.drag_new_pages = pw.made.clone();
         self.back_to_drag_source(Some(pw.src.0), pw.src.1);
         self.layout_dirty = true;

@@ -355,8 +355,6 @@ struct Geo {
     top: f32,
     /// Left inset, window px.
     left: f32,
-    /// Visual rows above the first data row (fill-upward offset).
-    shift: u32,
     /// Top of the search pill; dock row 0 sits right above it.
     pill_top: f32,
     /// Bottom of the bottom dock row (pill_top minus the room under the dock).
@@ -2974,14 +2972,9 @@ impl LauncherView {
         let ws = self.current_ws();
         let cells: Vec<Cell> = self.layout.cells(ws).clone();
         self.home_dims = (cols, rows);
-        // Pixel-style: the grid fills upward, its last used row right above the dock.
-        let mut blocked = lay::with_widget_blocks(&cells, &self.layout.page_widgets(ws), cols, None);
-        // A lifted widget's live push-aside holds this page in visual rows.
-        if let Some(r) = self.wdrag_floor(ws, &page_id).filter(|r| *r < rows) {
-            blocked.push(Cell { row: r, col: 0, item: Item::Folder(lay::WIDGET_BLOCK.into()) });
-        }
-        let shift = lay::fill_shift(&blocked, rows);
-        let used = rows - shift;
+        // Launcher3: rows are absolute from the top (`cellY`), no gravity.
+        let blocked = lay::with_widget_blocks(&cells, &self.layout.page_widgets(ws), cols, None);
+        let used = rows;
         // Offsets from the home area's top-left; render adds the insets.
         // Window coordinates (insets included) so target_at works mid-build.
         self.geo = Geo {
@@ -2989,7 +2982,6 @@ impl LauncherView {
             grid_y0: stack_h + top,
             top,
             left,
-            shift,
             cell_w,
             cell_h,
             cols,
@@ -3000,12 +2992,12 @@ impl LauncherView {
             slot_w,
             dock_row_h: dock_icon + DOCK_GAP,
         };
-        // Placed app widgets: their slot in the grid (data row + fill shift).
+        // Placed app widgets: their slot in the grid.
         let full_top = self.geo.dock_top - rows as f32 * cell_h;
         for w in self.layout.widgets.iter().filter(|w| w.at.is_some() && self.layout.widget_on(w, cur_ws, &page_id)) {
             let at = w.at.unwrap();
             let (sw, sh) = w.span(cols);
-            let vrow = at.row + shift;
+            let vrow = at.row;
             if vrow + sh > rows {
                 continue;
             }
@@ -3040,6 +3032,11 @@ impl LauncherView {
                 log::info!("home: deferred column change {from} → {cols_now}, regrid for {prows} portrait rows");
                 changed = true;
                 self.regrid(cols_now, prows, false, cx);
+            } else if self.layout.stack_placed && self.layout.anchor_top(prows) {
+                // One-time: older "fills upward" rows baked into absolute rows.
+                log::info!("home: rows anchored to the top ({prows} portrait rows)");
+                changed = true;
+                self.layout_dirty = true;
             } else if let Some(r) = self.layout.fit_widgets_past_bottom(prows) {
                 log::info!("home: one-time fit of widgets past row {prows}: moved to new pages {:?} {:?}, adopted {:?}, orphaned {:?}", r.moved_to_new_page, r.new_pages, r.adopted, r.orphaned);
                 if !r.moved_to_new_page.is_empty() {
@@ -3074,7 +3071,7 @@ impl LauncherView {
             (ws, &page_id, cols, rows).hash(&mut h);
             h.finish()
         };
-        let placed: Vec<(Item, (u32, u32))> = cells.iter().map(|c| (c.item.clone(), (c.row + shift, c.col))).collect();
+        let placed: Vec<(Item, (u32, u32))> = cells.iter().map(|c| (c.item.clone(), (c.row, c.col))).collect();
         if self.home_cells.frame(scope, &placed, (cell_w, cell_h), now_c, kc, rmc) {
             self.icons_moving.set(true);
         }
@@ -3095,7 +3092,7 @@ impl LauncherView {
                         let el = self.tile(("home", (r * cols + col) as usize), &c.item, lay::Source::Home(lay::Pos { row: r, col }), icon * fx.scale, cell_w, labels, cx);
                         if fx.is_rest() { el } else { div().relative().left(px(fx.dx)).top(px(fx.dy + icon * (1.0 - fx.scale) / 2.0)).opacity(fx.alpha).child(el).into_any_element() }
                     }
-                    None => match self.home_cells.leaving_at((r + shift, col), now_c, kc, rmc) {
+                    None => match self.home_cells.leaving_at((r, col), now_c, kc, rmc) {
                         // Removed: drawn fading and shrinking in its old cell (no input).
                         Some((item, fx)) => div().w(px(cell_w)).relative().top(px(icon * (1.0 - fx.scale) / 2.0)).opacity(fx.alpha)
                             .child(self.tile(("home-out", (r * cols + col) as usize), &item, lay::Source::Home(lay::Pos { row: r, col }), icon * fx.scale, cell_w, labels, cx))
@@ -3288,7 +3285,7 @@ impl LauncherView {
         // Special pages rise but get no wiggle.
         let wiggle = wiggle.filter(|_| matches!(self.page_kind(), launcher_core::pager::PageKind::Grid));
         let row = match &wiggle {
-            Some(WiggleTarget::Cell(r)) => 1 + (*r + self.geo.shift) as usize,
+            Some(WiggleTarget::Cell(r)) => 1 + *r as usize,
             _ => self.welcome_dock_row,
         };
         let land = tang_ui::stagger(at, row.min(tang_ui::icon::motion::STAGGER_CAP)) + WIGGLE_AFTER;
@@ -3332,7 +3329,7 @@ impl LauncherView {
     /// Per-tile override for home and dock tiles (welcome face scale).
     fn tile_fx(&self, from: &lay::Source) -> tang_ui::TileFx {
         let i = match from {
-            lay::Source::Home(p) => 1 + (p.row + self.geo.shift) as usize,
+            lay::Source::Home(p) => 1 + p.row as usize,
             lay::Source::Dock(_) => self.welcome_dock_row,
             _ => return tang_ui::TileFx::default(),
         };
@@ -3360,12 +3357,10 @@ impl LauncherView {
         let Some(page) = self.layout.workspaces.get(ws).and_then(|w| w.pages.iter().find(|p| p.id == page_id)) else {
             return div().into_any_element();
         };
-        // Its placed widgets count for the fill shift and show as slots, so
-        // icons sharing their rows sit where they will once the page lands.
+        // Its placed widgets show as slots, so icons sharing their rows sit
+        // where they will once the page lands.
         let widgets: Vec<&lay::HostedWidget> = self.layout.widgets.iter().filter(|w| w.at.is_some() && self.layout.widget_on(w, ws, page_id)).collect();
-        let owned: Vec<lay::HostedWidget> = widgets.iter().map(|w| (*w).clone()).collect();
-        let blocked = lay::with_widget_blocks(&page.cells, &owned, cols, None);
-        let used = rows - lay::fill_shift(&blocked, rows);
+        let used = rows;
         let mut grid = div().relative().flex().flex_col().px_3();
         for w in &widgets {
             let at = w.at.unwrap();
@@ -4371,8 +4366,7 @@ impl LauncherView {
             EditOp::Width => cw = (cw + dc).clamp(min_w, max_w),
             EditOp::Height => ch = (ch + dr).clamp(min_h, max_h),
         }
-        // Visual bounds: data rows run from −shift to rows − 1 − shift.
-        row = row.clamp(-(g.shift as i32), g.rows as i32 - g.shift as i32 - ch);
+        row = row.clamp(0, (g.rows as i32 - ch).max(0));
         let changed = (cw, ch) != (cur_w, cur_h);
         let dir = if op == EditOp::Width { (1, 0) } else { (0, 1) };
         // Launcher3 `createAreaForResize`: a step that can't push its
@@ -4414,7 +4408,7 @@ impl LauncherView {
                 p.row += dr;
             }
         }
-        let bound = (self.geo.rows + dr).saturating_sub(self.geo.shift);
+        let bound = self.geo.rows + dr;
         let at = lay::Pos { row: (row + dr as i32) as u32, col };
         let mut pieces: Vec<Piece> = cells.iter().map(|c| Piece { at: Span::new(c.col as i32, c.row as i32, 1, 1), movable: true }).collect();
         let movers: Vec<usize> = (0..widgets.len()).filter(|&i| widgets[i].id != id && widgets[i].at.is_some()).collect();
@@ -4448,12 +4442,11 @@ impl LauncherView {
         let cols = self.geo.cols.max(1);
         let cur = self.layout.widgets.iter().find(|x| x.id == id).map(|x| x.span(cols));
         let dir = if cur.is_some_and(|c| c.0 != w) { (1, 0) } else { (0, 1) };
-        let Some((mut cells, mut widgets, others)) = self.edit_solve(id, row, col, w, h, dir) else {
+        let Some((cells, widgets, others)) = self.edit_solve(id, row, col, w, h, dir) else {
             self.buzz(actions::Haptic::Reject);
             return;
         };
         let ws = self.current_ws();
-        lay::normalize_top_all(&mut cells, &mut widgets);
         *self.layout.cells_mut(ws) = cells;
         self.layout.widgets = widgets.into_iter().chain(others).collect();
         self.layout_dirty = true;
@@ -4500,7 +4493,7 @@ impl LauncherView {
         let Some(&(_, r)) = self.widget_rects.iter().find(|(id, _)| *id == ed.id) else { return vec![pan_canvas] };
         let full_top = g.dock_top - g.rows as f32 * g.cell_h;
         let rect = match ed.cand {
-            Some((row, col, w, h)) => [g.x0 + col as f32 * g.cell_w, full_top + (row + g.shift as i32) as f32 * g.cell_h, w as f32 * g.cell_w, h as f32 * g.cell_h],
+            Some((row, col, w, h)) => [g.x0 + col as f32 * g.cell_w, full_top + row as f32 * g.cell_h, w as f32 * g.cell_w, h as f32 * g.cell_h],
             None => r,
         };
         // B10 (P8 ring move): the candidate rect springs between cells (LIFT).
@@ -4960,7 +4953,7 @@ impl LauncherView {
             return lay::Target::Dock(((r * self.layout.dock.icons_per_row + k) as usize).min(self.layout.dock.slots.len()));
         }
         if y >= g.grid_y0 && y < g.dock_top && g.rows > 0 {
-            // Visual row counted up from the dock; data row = visual − shift.
+            // Rows counted up from the dock (the grid ends on it).
             let from_bottom = ((g.dock_top - y) / g.cell_h).floor() as u32;
             let row = g.rows.saturating_sub(1 + from_bottom.min(g.rows - 1));
             let col = (((x - g.x0) / g.cell_w).floor().max(0.0) as u32).min(g.cols - 1);
@@ -5127,9 +5120,8 @@ impl LauncherView {
     fn item_at(&self, t: &lay::Target) -> Option<Item> {
         let ws = self.current_ws();
         match t {
-            lay::Target::Home(vp) if vp.row >= self.geo.shift => {
-                let pos = lay::Pos { row: vp.row - self.geo.shift, col: vp.col };
-                self.layout.cells(ws).iter().find(|c| c.pos() == pos).map(|c| c.item.clone())
+            lay::Target::Home(pos) => {
+                self.layout.cells(ws).iter().find(|c| c.pos() == *pos).map(|c| c.item.clone())
             }
             lay::Target::Dock(i) => self.layout.dock.slots.get(*i).cloned(),
             _ => None,
@@ -5139,7 +5131,7 @@ impl LauncherView {
     fn is_drag_source(&self, t: &lay::Target) -> bool {
         let Some(d) = &self.drag else { return false };
         match (t, &d.from) {
-            (lay::Target::Home(vp), lay::Source::Home(p)) => vp.row >= self.geo.shift && vp.row - self.geo.shift == p.row && vp.col == p.col,
+            (lay::Target::Home(vp), lay::Source::Home(p)) => vp.row == p.row && vp.col == p.col,
             (lay::Target::Dock(i), lay::Source::Dock(j)) => i == j,
             _ => false,
         }
@@ -5400,40 +5392,12 @@ impl LauncherView {
                 return;
             }
         }
-        let mut cells = std::mem::take(self.layout.cells_mut(ws));
-        let (mut from, mut to) = (from, to);
-        if let lay::Target::Home(vp) = to {
-            // Visual row → data row. Above the first used row: renumber
-            // everything down so the new row becomes row 0 (nothing moves on screen).
-            let shift = self.geo.shift;
-            if vp.row < shift {
-                let dr = shift - vp.row;
-                for c in cells.iter_mut() {
-                    c.row += dr;
-                }
-
-                let here: std::collections::HashSet<i32> = self.layout.page_widgets(ws).iter().map(|w| w.id).collect();
-                for w in self.layout.widgets.iter_mut().filter(|w| here.contains(&w.id)) {
-                    if let Some(p) = &mut w.at {
-                        p.row += dr;
-                    }
-                }
-                if let lay::Source::Home(p) = &mut from {
-                    p.row += dr;
-                }
-                to = lay::Target::Home(lay::Pos { row: 0, col: vp.col });
-            } else {
-                to = lay::Target::Home(lay::Pos { row: vp.row - shift, col: vp.col });
-            }
-        }
+        let cells = std::mem::take(self.layout.cells_mut(ws));
+        let (from, to) = (from, to);
         let mut cells = lay::with_widget_blocks(&cells, &self.layout.page_widgets(ws), cols, None);
         let fb = lay::drop_item(&mut cells, &mut self.layout.dock, cols, rows, d.item.clone(), from, to.clone());
         lay::strip_widget_blocks(&mut cells);
 
-        let here: std::collections::HashSet<i32> = self.layout.page_widgets(ws).iter().map(|w| w.id).collect();
-        let (mut mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.layout.widgets).into_iter().partition(|w| here.contains(&w.id));
-        lay::normalize_top_all(&mut cells, &mut mine);
-        self.layout.widgets = mine.into_iter().chain(others).collect();
         *self.layout.cells_mut(ws) = cells;
         log::info!("drop {:?} -> {to:?}: {fb:?}", d.item);
         let dropped = match &d.item { Item::App(a) => Some(a.clone()), _ => None };
@@ -7071,7 +7035,7 @@ impl LauncherView {
             }
             // Source keeps its dim placeholder.
             if let lay::Source::Home(p) = &d.from {
-                out.push(ring(g.x0 + p.col as f32 * g.cell_w, full_top + (p.row + g.shift) as f32 * g.cell_h, g.cell_w, g.cell_h, ca(t.text_dim(), 0xc0)));
+                out.push(ring(g.x0 + p.col as f32 * g.cell_w, full_top + p.row as f32 * g.cell_h, g.cell_w, g.cell_h, ca(t.text_dim(), 0xc0)));
             }
             return out;
         }
@@ -7084,11 +7048,7 @@ impl LauncherView {
                 if let lay::Source::Home(from) = &d.from {
                     cells.retain(|c| c.pos() != *from);
                 }
-                let spot = if p.row < g.shift {
-                    Some((p.row, p.col))
-                } else {
-                    lay::nearest_free(&cells, g.cols, g.rows, lay::Pos { row: p.row - g.shift, col: p.col }).map(|f| (f.row + g.shift, f.col))
-                };
+                let spot = lay::nearest_free(&cells, g.cols, g.rows, p).map(|f| (f.row, f.col));
                 match spot {
                     Some((r, cc)) => {
                         out.push(self.target_ring([g.x0 + cc as f32 * g.cell_w, full_top + r as f32 * g.cell_h, g.cell_w, g.cell_h], c(t.accent())));
@@ -7118,7 +7078,7 @@ impl LauncherView {
         // Source cell: text_dim outline, accent when a swap lands there.
         let src_col = if swap_to_source { c(t.accent()) } else { ca(t.text_dim(), 0xc0) };
         match &d.from {
-            lay::Source::Home(p) => out.push(ring(g.x0 + p.col as f32 * g.cell_w, full_top + (p.row + g.shift) as f32 * g.cell_h, g.cell_w, g.cell_h, src_col)),
+            lay::Source::Home(p) => out.push(ring(g.x0 + p.col as f32 * g.cell_w, full_top + p.row as f32 * g.cell_h, g.cell_w, g.cell_h, src_col)),
             lay::Source::Dock(i) => {
                 let (x, y, w, h) = dock_rect(*i);
                 out.push(ring(x, y, w, h, src_col));

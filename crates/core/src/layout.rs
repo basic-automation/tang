@@ -788,6 +788,10 @@ pub struct Layout {
     /// The one-time fit of widgets past the portrait grid's bottom row ran.
     #[serde(default)]
     pub bottom_fitted: bool,
+    /// The one-time move from "fills upward" (rows drawn shifted down onto
+    /// the dock) to absolute rows from the top (Launcher3 `cellY`) ran.
+    #[serde(default)]
+    pub top_anchored: bool,
     /// A column change made where the portrait grid was unknown (launched
     /// sideways): `columns` already holds the new value (settings shows it),
     /// this is the old one, and the regrid runs on the first settled
@@ -844,6 +848,7 @@ impl Layout {
             weather: Default::default(),
             stack_placed: false,
             bottom_fitted: false,
+            top_anchored: true,
             regrid_from: None,
         }
     }
@@ -1226,6 +1231,46 @@ impl Layout {
                 Some(out)
             }
         }
+    }
+
+    /// One-time move to absolute rows (`top_anchored`). Older versions drew
+    /// each grid page shifted down so its last used row sat on the dock and
+    /// stored rows compacted to the top. Bake that shift into every grid
+    /// page of every workspace (pins and placed widgets) so nothing moves on
+    /// screen; from then on rows are absolute from the top, like Launcher3.
+    /// `rows` = portrait grid rows ([`PortraitGrid::rows`]). True when the
+    /// layout changed (flag included), so the caller saves once.
+    pub fn anchor_top(&mut self, rows: u32) -> bool {
+        if self.top_anchored || rows == 0 {
+            return false;
+        }
+        self.top_anchored = true;
+        let cols = self.columns.max(1);
+        for ws in 0..self.workspaces.len() {
+            for pi in 0..self.workspaces[ws].pages.len() {
+                let page = &self.workspaces[ws].pages[pi];
+                if !page.is_grid() {
+                    continue;
+                }
+                let pid = page.id.clone();
+                let on: Vec<usize> = (0..self.widgets.len()).filter(|&i| self.widgets[i].at.is_some() && self.widget_on(&self.widgets[i], ws, &pid)).collect();
+                let placed: Vec<HostedWidget> = on.iter().map(|&i| self.widgets[i].clone()).collect();
+                let cells = &mut self.workspaces[ws].pages[pi].cells;
+                let down = fill_shift(&with_widget_blocks(cells, &placed, cols, None), rows);
+                if down == 0 || (cells.is_empty() && on.is_empty()) {
+                    continue;
+                }
+                for c in cells.iter_mut() {
+                    c.row += down;
+                }
+                for &i in &on {
+                    if let Some(p) = &mut self.widgets[i].at {
+                        p.row += down;
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Workspace id to record on a widget placed in `ws` (`None` for the default).
@@ -1644,36 +1689,13 @@ pub fn fit_into(cells: &[Cell], cols: u32, rows: u32) -> Result<Vec<Cell>, Overf
     }
 }
 
-/// Rows the home grid is shifted down by so its last used row sits directly
-/// above the dock ("fills upward"): `rows − used rows`.
+/// Legacy "fills upward" shift (`rows − used rows`): how far older
+/// versions drew a page down onto the dock. Only the one-time migrations
+/// ([`Layout::anchor_top`], stacked-widget placement) use it; rows are
+/// absolute from the top now, like Launcher3.
 pub fn fill_shift(cells: &[Cell], rows: u32) -> u32 {
     let used = cells.iter().map(|c| c.row + 1).max().unwrap_or(0);
     rows.saturating_sub(used)
-}
-
-/// Drop leading empty rows (row indices start at the first used row). With
-/// [`fill_shift`] the grid looks the same; the data just stays compact.
-pub fn normalize_top(cells: &mut [Cell]) {
-    if let Some(min) = cells.iter().map(|c| c.row).min() {
-        for c in cells.iter_mut() {
-            c.row -= min;
-        }
-    }
-}
-
-/// [`normalize_top`] over pins and placed widgets together.
-pub fn normalize_top_all(cells: &mut [Cell], widgets: &mut [HostedWidget]) {
-    let min = cells.iter().map(|c| c.row).chain(widgets.iter().filter_map(|w| w.at.map(|p| p.row))).min();
-    if let Some(min) = min.filter(|m| *m > 0) {
-        for c in cells.iter_mut() {
-            c.row -= min;
-        }
-        for w in widgets.iter_mut() {
-            if let Some(p) = &mut w.at {
-                p.row -= min;
-            }
-        }
-    }
 }
 
 /// First free cell in reading order.
@@ -2877,5 +2899,50 @@ mod spans_lock_tests {
         assert_eq!(l.widgets[1].covered(5).len(), 4);
         l.regrid(4, 4, false).unwrap();
         assert_eq!((l.widgets[0].cols, l.widgets[0].covered(4).len()), (0, 4));
+    }
+
+    // ---- Rows anchored to the top (Launcher3 cellY), one-time migration ----
+
+    #[test]
+    fn anchor_top_bakes_the_old_fill_shift_into_rows() {
+        let mut l = two_pages();
+        l.top_anchored = false;
+        // home: icons in rows 0-1 of a 6-row grid drew at rows 4-5.
+        l.workspaces[0].pages[0].cells = vec![cell(0, 0, "a"), cell(1, 3, "b")];
+        // grid-2: a 2x2 widget at row 0 and an icon in row 2: drew at rows 3-5.
+        l.widgets = vec![on(wid(1, Pos { row: 0, col: 0 }, 2, 2), "grid-2")];
+        l.workspaces[0].pages[1].cells = vec![cell(2, 4, "c")];
+        // Another workspace's page too.
+        let mut w2 = WorkspaceLayout::new("work", "Work", 1);
+        w2.pages[1].cells = vec![cell(0, 1, "x")];
+        l.workspaces.push(w2);
+        assert!(l.anchor_top(6));
+        assert_eq!(l.workspaces[0].pages[0].cells, vec![cell(4, 0, "a"), cell(5, 3, "b")]);
+        assert_eq!(l.workspaces[0].pages[1].cells, vec![cell(5, 4, "c")]);
+        assert_eq!(l.widgets[0].at, Some(Pos { row: 3, col: 0 }));
+        assert_eq!(l.workspaces[1].pages[1].cells, vec![cell(5, 1, "x")]);
+        // Second load: nothing moves.
+        let before = l.clone();
+        assert!(!l.anchor_top(6));
+        assert_eq!(l, before);
+    }
+
+    #[test]
+    fn fresh_layouts_are_top_anchored_and_a_drop_stays_at_row_0() {
+        let mut l = Layout::default();
+        assert!(l.top_anchored);
+        assert!(!l.anchor_top(6));
+        let mut home = vec![];
+        let mut dock = Dock::default();
+        assert_eq!(drop_item(&mut home, &mut dock, 5, 6, app("a"), Source::External, Target::Home(Pos { row: 0, col: 2 })), Feedback::Confirm);
+        assert_eq!(home, vec![cell(0, 2, "a")]);
+    }
+
+    #[test]
+    fn anchor_top_waits_for_rows() {
+        let mut l = two_pages();
+        l.top_anchored = false;
+        assert!(!l.anchor_top(0));
+        assert!(!l.top_anchored);
     }
 }
