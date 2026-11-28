@@ -1028,10 +1028,24 @@ impl Layout {
     /// over icons beside them. True when anything changed.
     pub fn pin_widget_cols(&mut self) -> bool {
         let cols = self.columns.clamp(1, u8::MAX as u32) as u8;
-        let mut changed = false;
+        let mut changed = self.follow_grid_tang_widgets(self.regrid_from.unwrap_or(self.columns));
         // Tang widgets keep 0: they follow the grid width (full width).
         for w in self.widgets.iter_mut().filter(|w| w.at.is_some() && w.cols == 0 && !w.is_tang()) {
             w.cols = cols;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Tang widgets stored at the full width of a `grid_cols` grid (older
+    /// files, or a resize/drop to full width) become `cols = 0`: they follow
+    /// the grid width from then on, so a narrower grid never freezes them
+    /// narrow and widening back fills the row again. Android widgets keep
+    /// their stored width (Launcher3). True when anything changed.
+    pub fn follow_grid_tang_widgets(&mut self, grid_cols: u32) -> bool {
+        let mut changed = false;
+        for w in self.widgets.iter_mut().filter(|w| w.is_tang() && w.cols != 0 && w.cols as u32 >= grid_cols.max(1)) {
+            w.cols = 0;
             changed = true;
         }
         changed
@@ -1049,6 +1063,9 @@ impl Layout {
         let (cols, rows) = (cols.max(1), rows.max(1));
         let mut next = self.clone();
         let mut out = Regrid::default();
+        // Full width in the old grid means "follow the grid" (a narrower
+        // Tang widget keeps the width it was given).
+        next.follow_grid_tang_widgets(self.regrid_from.unwrap_or(self.columns));
         next.adopt_orphan_widgets(&mut out);
         for ws in 0..next.workspaces.len() {
             let mut homeless: Vec<usize> = Vec::new();
@@ -2877,5 +2894,56 @@ mod spans_lock_tests {
         assert_eq!(l.widgets[1].covered(5).len(), 4);
         l.regrid(4, 4, false).unwrap();
         assert_eq!((l.widgets[0].cols, l.widgets[0].covered(4).len()), (0, 4));
+    }
+
+    /// Device layout.toml: wordmark (-1) and glance (-2) stored at cols = 5
+    /// on a 5-column grid, icons below. 5 -> 4 -> 6 must end full width.
+    #[test]
+    fn full_width_tang_widgets_survive_5_4_6() {
+        let mut l = two_pages();
+        l.columns = 5;
+        let mut wm = wid(-1, Pos { row: 0, col: 0 }, 5, 1);
+        wm.provider = TANG_WORDMARK.into();
+        let mut gl = wid(-2, Pos { row: 1, col: 0 }, 5, 1);
+        gl.provider = TANG_GLANCE.into();
+        gl.min_cols = 2;
+        let android = wid(3, Pos { row: 2, col: 0 }, 5, 1);
+        l.widgets = vec![wm, gl, android];
+        l.workspaces[0].pages[0].cells = (0..5).map(|c| cell(4, c, &format!("i{c}"))).collect();
+        // Load: full-width Tang widgets migrate to follow-grid; Android keeps 5.
+        assert!(l.pin_widget_cols());
+        assert_eq!((l.widgets[0].cols, l.widgets[1].cols, l.widgets[2].cols), (0, 0, 5));
+        // Already-migrated files are not rewritten.
+        assert!(!l.pin_widget_cols());
+        l.regrid(4, 6, false).unwrap();
+        assert_eq!((l.widgets[0].cols, l.widgets[1].cols), (0, 0));
+        assert_eq!(l.widgets[0].span(4).0, 4);
+        assert_eq!(l.widgets[2].cols, 4, "Android widget clamped, Launcher3");
+        l.regrid(6, 6, false).unwrap();
+        assert_eq!((l.widgets[0].span(6).0, l.widgets[1].span(6).0), (6, 6));
+        assert_eq!(l.widgets[2].cols, 4, "Android widget does not auto-widen");
+    }
+
+    /// Same file not migrated at load (regrid straight from stored cols = 5).
+    #[test]
+    fn regrid_migrates_full_width_tang_widgets_itself() {
+        let mut l = two_pages();
+        let mut gl = wid(-2, Pos { row: 0, col: 0 }, 5, 1);
+        gl.provider = TANG_GLANCE.into();
+        let mut narrow = wid(-1, Pos { row: 1, col: 0 }, 3, 1);
+        narrow.provider = TANG_WORDMARK.into();
+        l.widgets = vec![gl, narrow];
+        l.regrid(4, 6, false).unwrap();
+        l.regrid(6, 6, false).unwrap();
+        assert_eq!(l.widgets[0].span(6).0, 6);
+        assert_eq!(l.widgets[1].cols, 3, "a narrower Tang widget keeps its width");
+        // Deferred column change (regrid_from) is judged against the old grid.
+        let mut l = two_pages();
+        let mut gl = wid(-2, Pos { row: 0, col: 0 }, 5, 1);
+        gl.provider = TANG_GLANCE.into();
+        l.widgets = vec![gl];
+        l.defer_columns(4);
+        l.regrid(4, 6, false).unwrap();
+        assert_eq!(l.widgets[0].cols, 0);
     }
 }
