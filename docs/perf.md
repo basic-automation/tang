@@ -1,5 +1,33 @@
 # Performance measurements
 
+## Phase 7.5 — smart topics: embedding runtime bench on the 10a (2026-11-28)
+
+Same model, same 500-article corpus (`scripts/embed-bench/corpus.txt`, dumped from the fixture feeds), run as a standalone binary from `/data/local/tmp` over adb (no Tang install), Pixel 10a, 8 cores, on USB power (so battery drain can't be read directly; CPU time is given instead). Each row is a separate run with only that runtime.
+
+| Runtime | Threads | Model | Load | 500 articles | per article | CPU time (user + sys) | min cosine vs ort fp32 |
+|---|---|---|---|---|---|---|---|
+| **ort 1.22 (Microsoft `onnxruntime-android`)** | 4 | **int8 ONNX (arm64)** | 220 ms | **5.0 s** | 10.0 ms | ~17 s † | 0.973 |
+| ort | 4 | fp32 ONNX | 513 ms | 9.8 s | 19.6 ms | ~36 s † | reference |
+| ort | 8 | int8 / fp32 | | 7.5 s / 14.1 s | | 137 s (both) | |
+| candle 0.9 | 4 (rayon) | fp32 safetensors | 168 ms | 131.9 s | 264 ms | 236 s | 1.000 |
+| mummu 0.6.1 CPU (burn-flex) | 4 (rayon) | fp32 safetensors | 175 ms | 165.2 s | 330 ms | 278 s | 1.000 |
+| mummu 0.6.1 GPU (wgpu / Vulkan) | — | fp32 safetensors | 1.5 s | 160.3 s | 321 ms | (mixed run) | 1.000 |
+
+† ort fp32 + int8 ran in one process: 53.6 s CPU together, split here by their wall-time ratio.
+
+### Decision input
+- **ort int8 is the only candidate that's practical on the phone**: 5 s and ~17 CPU-seconds per 500 articles. A charging-only pass over a typical day's new articles (tens, not hundreds) costs well under a second of CPU. Cost: an **18.2 MB** `libonnxruntime.so` (arm64, uncompressed; from the 28.5 MB AAR) plus the 23 MB model download, and a third-party native library in the APK.
+- **candle and mummu are 26–33× slower on the 10a's ARM cores** than ort int8, although on the desktop mummu CPU (6.7 s) beat candle (9–10 s). [Guessing] Both lack tuned NEON/int8 matmul paths here, and their high system time (61–70 s) suggests thread contention. Neither has an int8 MiniLM path today.
+- **8 threads is worse than 4** for ort (the extra threads land on the slow cores). Use 4.
+- **The "< 1 s for 500" exit is not reachable for embedding** with any runtime here (best: 5.0 s). Embeddings are computed while charging and stored, so the exit should time ranking over stored vectors, plus a battery-per-pass gate for embedding. This changes the exit criteria; it's the user's call.
+
+### mummu notes (for the mummu repo)
+- Parity: once the tokenizer's fixed padding to 128 is masked, mummu's MiniLM matches ort fp32 at cosine 1.0000 on all 500 articles, and its own `real_minilm` Candle parity test passes on this checkpoint (max |Δ| 1.4e-7).
+- **It didn't build for aarch64**: `flex/kernels.rs` called the x86-only `row_dot_vnni` / `row_dot_vnni_mr` without a `cfg(target_arch = "x86_64")` guard. A 16-line guard (uncommitted in the mummu checkout) fixes it; the scalar fallback was already there.
+- **It can't share a binary with Tang yet**: cubecl pulls `rusqlite` 0.40 while `tang-feed` uses 0.32, and both link sqlite3. Using mummu in Tang would need a rusqlite bump.
+- The desktop GPU run hit an out-of-memory error at first, because another process already held 14 of 16 GB. It isn't counted against mummu.
+- One string per call (no batching), so the GPU path pays launch overhead for every article.
+
 ## Phase 7.5 — smart topics: embedding runtime bench (desktop, 2026-11-27)
 
 **Desktop only.** These numbers rank the runtimes against each other. They are not the 10a figures the roadmap asks for; those still need a run on the phone (speed, battery per pass, APK delta for aarch64).
@@ -26,7 +54,6 @@ Size: the "none" baseline (tokenizers only) is 3.75 MB stripped; the deltas are 
 - **candle** adds only ~2.5 MB, has no native dependency and gives results identical to ort fp32. But it has no int8 BERT path here: the download would be the 91 MB fp32 safetensors, or ~45 MB if converted to f16 (not tested).
 - **The "< 1 s for 500 articles" exit target can't be met by embedding** on the 10a with any of these: even ort int8 takes 1.07 s on a 16-core desktop. Embeddings are meant to be computed while charging and stored, though, so a pass only covers new articles, and ranking/"more like this" over stored vectors is a dot product (microseconds for 500). The exit should probably time ranking with stored vectors, plus a separate battery-per-pass gate for embedding.
 
-### Still to measure on the 10a
-- Per-article time and total for 500 with ort int8 (arm64 model) and candle fp32/f16.
-- APK size delta for aarch64 for each (ort's Android `.so`, candle's code).
-- Battery per embedding pass (batterystats before/after, charging rules aside).
+### Still to measure
+- Battery per embedding pass, measured off USB (the 10a runs above were on USB power).
+- APK delta for candle/mummu code on aarch64 (moot unless they get much faster).

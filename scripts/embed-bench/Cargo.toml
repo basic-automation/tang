@@ -6,15 +6,25 @@ edition = "2021"
 [workspace]
 
 [dependencies]
-tang-feed = { path = "../../crates/feed" }
 tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
-tract-onnx = "0.21"
-candle-core = "0.9"
-candle-nn = "0.9"
-candle-transformers = "0.9"
-ort = { version = "=2.0.0-rc.10", features = ["download-binaries"] }
+tract-onnx = { version = "0.21", optional = true }
+candle-core = { version = "0.9", optional = true }
+candle-nn = { version = "0.9", optional = true }
+candle-transformers = { version = "0.9", optional = true }
+ort = { version = "=2.0.0-rc.10", optional = true, default-features = false, features = ["ndarray"] }
 ndarray = "0.16"
 serde_json = "1"
+mummu = { path = "/mnt/deepmem/Development/mummu/crates/mummu", optional = true }
+pollster = "0.4"
+
+[features]
+default = ["ort-static", "candle", "tract", "mummu"]
+ort-static = ["ort/download-binaries", "ort/std"]
+# Android: libonnxruntime.so loaded at run time (ORT_DYLIB_PATH)
+ort-dyn = ["ort/load-dynamic", "ort/std"]
+candle = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers"]
+tract = ["dep:tract-onnx"]
+mummu = ["dep:mummu"]
 
 [profile.release]
 debug = false

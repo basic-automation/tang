@@ -5,19 +5,17 @@ use tokenizers::{PaddingParams, Tokenizer, TruncationParams};
 const MAX_LEN: usize = 128;
 const BATCH: usize = 16;
 
+/// Reads `corpus.txt` (one article per line) when `fx` is a file; parses the fixture feeds otherwise (feature `corpus`).
 fn corpus(fx: &str) -> Vec<String> {
-    let mut v = vec![];
-    for e in std::fs::read_dir(fx).unwrap() {
-        let p = e.unwrap().path();
-        let Ok(parsed) = tang_feed::parse::parse("https://x/feed", &std::fs::read(&p).unwrap()) else { continue };
-        for i in parsed.items { v.push(format!("{}. {}", i.title, i.summary.map(|s| tang_feed::parse::clean(&s)).unwrap_or_default())) }
+    if std::path::Path::new(fx).is_file() {
+        let v: Vec<String> = std::fs::read_to_string(fx).unwrap().lines().map(str::to_owned).collect();
+        eprintln!("corpus: {} lines from {fx}", v.len());
+        return v;
     }
-    let real = v.len();
-    let mut out = vec![];
-    while out.len() < 500 { out.push(v[out.len() % real].clone()) }
-    eprintln!("corpus: {real} unique articles, padded to 500");
-    out
+    corpus_feeds(fx)
 }
+
+fn corpus_feeds(_: &str) -> Vec<String> { panic!("pass corpus.txt") }
 
 fn tok(dir: &str) -> Tokenizer {
     let mut t = Tokenizer::from_file(format!("{dir}/tokenizer.json")).unwrap();
@@ -48,15 +46,16 @@ fn pool(hidden: &[f32], mask: &[i64], b: usize, seq: usize) -> Vec<Vec<f32>> {
 fn cos(a: &[f32], b: &[f32]) -> f32 { a.iter().zip(b).map(|(x, y)| x * y).sum() }
 
 fn report(name: &str, load: f64, total: f64, embs: &[Vec<f32>], reference: Option<&[Vec<f32>]>) {
-    let agree = reference.map(|r| embs.iter().zip(r).map(|(a, b)| cos(a, b)).fold(1f32, f32::min));
+    let agree = reference.filter(|r| !r.is_empty()).map(|r| embs.iter().zip(r).map(|(a, b)| cos(a, b)).fold(1f32, f32::min));
     println!("{name:<28} load {load:>7.0} ms   500 articles {total:>7.0} ms   {:>5.1} ms/article   min cos vs fp32 ort {}",
         total / 500.0, agree.map_or("—".into(), |a| format!("{a:.4}")));
 }
 
+#[cfg(any(feature = "ort-static", feature = "ort-dyn"))]
 fn run_ort(dir: &str, file: &str, texts: &[String], t: &Tokenizer) -> Vec<Vec<f32>> {
     use ort::{session::Session, value::Tensor};
     let t0 = Instant::now();
-    let mut s = Session::builder().unwrap().with_intra_threads(4).unwrap().commit_from_file(format!("{dir}/{file}")).unwrap();
+    let mut s = Session::builder().unwrap().with_intra_threads(std::env::var("EMBED_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(4)).unwrap().commit_from_file(format!("{dir}/{file}")).unwrap();
     let load = t0.elapsed().as_secs_f64() * 1e3;
     let t1 = Instant::now();
     let mut out = vec![];
@@ -74,6 +73,7 @@ fn run_ort(dir: &str, file: &str, texts: &[String], t: &Tokenizer) -> Vec<Vec<f3
 }
 
 /// tract with a concrete [20, 128] graph (fixed padding) so the optimiser can specialise.
+#[cfg(feature = "tract")]
 fn run_tract(dir: &str, file: &str, texts: &[String], reference: &[Vec<f32>]) {
     use tract_onnx::prelude::*;
     let (bb, ss) = (20usize, MAX_LEN);
@@ -101,6 +101,7 @@ fn run_tract(dir: &str, file: &str, texts: &[String], reference: &[Vec<f32>]) {
     report(&format!("tract {file} [20x128]"), load, t1.elapsed().as_secs_f64() * 1e3, &out, Some(reference));
 }
 
+#[cfg(feature = "tract")]
 fn run_tract_sym(dir: &str, file: &str, texts: &[String], t: &Tokenizer, reference: &[Vec<f32>]) {
     use tract_onnx::prelude::*;
     let t0 = Instant::now();
@@ -124,6 +125,7 @@ fn run_tract_sym(dir: &str, file: &str, texts: &[String], t: &Tokenizer, referen
     report(&format!("tract {file} dyn"), load, t1.elapsed().as_secs_f64() * 1e3, &out, Some(reference));
 }
 
+#[cfg(feature = "candle")]
 fn run_candle(dir: &str, texts: &[String], t: &Tokenizer, reference: &[Vec<f32>]) {
     use candle_core::{DType, Device, Tensor};
     use candle_transformers::models::bert::{BertModel, Config};
@@ -147,16 +149,61 @@ fn run_candle(dir: &str, texts: &[String], t: &Tokenizer, reference: &[Vec<f32>]
     report("candle safetensors f32", load, t1.elapsed().as_secs_f64() * 1e3, &out, Some(reference));
 }
 
+/// Mummu (Burn) MiniLM: one string per call, on burn-flex CPU or wgpu GPU.
+#[cfg(feature = "mummu")]
+fn run_mummu(dir: &str, texts: &[String], t: &Tokenizer, reference: &[Vec<f32>], gpu: bool) {
+    let dev = if gpu { mummu::backend::gpu_device() } else { mummu::backend::cpu_device() };
+    let t0 = Instant::now();
+    let m = match mummu::models::minilm::load_from_dir(std::path::Path::new(dir), &dev) { Ok(m) => m, Err(e) => { println!("mummu FAILED load: {e}"); return } };
+    let load = t0.elapsed().as_secs_f64() * 1e3;
+    let mut t1 = Instant::now();
+    let mut out = vec![];
+    for (i, txt) in texts.iter().enumerate() {
+        let e = t.encode(txt.as_str(), true).unwrap();
+        // tokenizer.json pads to 128; keep only real tokens (mummu pools with the mask anyway).
+        let real = e.get_attention_mask().iter().filter(|&&x| x == 1).count();
+        let ids = &e.get_ids()[..real];
+        let mask = vec![1.0f32; real];
+        match m.embed_ids(ids, &mask, &dev) { Ok(v) => out.push(v), Err(e) => { println!("mummu FAILED: {e}"); return } }
+        if i == 0 && gpu { t1 = Instant::now(); out.clear(); out.push(m.embed_ids(ids, &mask, &dev).unwrap()); } // first call compiles kernels
+    }
+    if !reference.is_empty() {
+        let mut c: Vec<(f32, usize)> = out.iter().zip(reference).enumerate().map(|(i, (a, b))| (cos(a, b), i)).collect();
+        c.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        let bad = c.iter().filter(|x| x.0 < 0.99).count();
+        println!("  mummu: {bad} of 500 below 0.99; worst: {:?}", &c[..5.min(c.len())].iter().map(|(v, i)| (format!("{v:.3}"), *i, t.encode(texts[*i].as_str(), true).unwrap().get_ids().len())).collect::<Vec<_>>());
+    }
+    report(if gpu { "mummu gpu (wgpu)" } else { "mummu cpu (burn-flex)" }, load, t1.elapsed().as_secs_f64() * 1e3, &out, Some(reference));
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (dir, fx) = (&a[1], &a[2]);
     let texts = corpus(fx);
+
+    if a.iter().any(|x| x == "--dump") { for l in &texts { println!("{}", l.replace('\n', " ")); } return; }
     let t = tok(dir);
-    let reference = run_ort(dir, "model.onnx", &texts, &t);
-    let q = run_ort(dir, "model_quint8_avx2.onnx", &texts, &t);
-    println!("  ort int8 min cos vs fp32: {:.4}", q.iter().zip(&reference).map(|(a, b)| cos(a, b)).fold(1f32, f32::min));
-    run_tract_sym(dir, "model.onnx", &texts, &t, &reference);
-    run_tract_sym(dir, "model_quint8_avx2.onnx", &texts, &t, &reference);
-    run_tract_sym(dir, "model_qint8_arm64.onnx", &texts, &t, &reference);
+    // threads: EMBED_THREADS (ort intra-op; candle via RAYON_NUM_THREADS)
+    #[allow(unused_mut, unused_assignments)]
+    let mut reference: Vec<Vec<f32>> = vec![];
+    #[cfg(any(feature = "ort-static", feature = "ort-dyn"))]
+    if std::env::var("SKIP_ORT").is_err() {
+        reference = run_ort(dir, "model.onnx", &texts, &t);
+        let qf = std::env::var("ORT_INT8").unwrap_or("model_quint8_avx2.onnx".into());
+        let q = run_ort(dir, &qf, &texts, &t);
+        println!("  ort int8 min cos vs fp32: {:.4}", q.iter().zip(&reference).map(|(a, b)| cos(a, b)).fold(1f32, f32::min));
+    }
+    #[cfg(feature = "tract")]
+    {
+        run_tract_sym(dir, "model.onnx", &texts, &t, &reference);
+    }
+    #[cfg(feature = "candle")]
     if std::env::var("SKIP_CANDLE").is_err() { run_candle(dir, &texts, &t, &reference); }
+    #[cfg(feature = "mummu")]
+    {
+        let mut t1 = Tokenizer::from_file(format!("{dir}/tokenizer.json")).unwrap();
+        t1.with_truncation(Some(TruncationParams { max_length: MAX_LEN, ..Default::default() })).unwrap();
+        if std::env::var("SKIP_MUMMU_CPU").is_err() { run_mummu(dir, &texts, &t1, &reference, false); }
+        if std::env::var("SKIP_GPU").is_err() { run_mummu(dir, &texts, &t1, &reference, true); }
+    }
 }
