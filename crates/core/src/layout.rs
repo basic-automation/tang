@@ -191,6 +191,15 @@ impl WorkspaceLayout {
         keep_id.and_then(|k| self.pages.iter().position(|p| p.id == k)).unwrap_or(0)
     }
 
+    /// Launcher3 `stripEmptyScreens` after a drag: every grid page holding no
+    /// pins and no widgets goes, except the first grid page, the home page
+    /// and `keep` (the page on screen). Returns `keep`'s new index.
+    pub fn strip_empty_pages(&mut self, keep: usize, has_widgets: impl Fn(&str) -> bool) -> usize {
+        let first = self.pages.iter().position(Page::is_grid).map(|i| self.pages[i].id.clone());
+        let candidates: Vec<String> = self.pages.iter().filter(|p| Some(&p.id) != first.as_ref()).map(|p| p.id.clone()).collect();
+        self.prune_pages(&candidates, keep, has_widgets)
+    }
+
     /// A fresh page id with this prefix ("grid-3").
     pub fn new_page_id(&self, prefix: &str) -> String {
         (1..).map(|n| format!("{prefix}-{n}")).find(|id| !self.pages.iter().any(|p| &p.id == id)).unwrap()
@@ -3186,6 +3195,22 @@ mod spans_lock_tests {
         assert!(within_folder_distance((24.0, 24.0), 64.0));
         assert!(!within_folder_distance((30.0, 25.0), 64.0));
         assert!(!within_folder_distance((40.0, 0.0), 64.0));
+    }
+
+    #[test]
+    fn strip_empty_pages_keeps_first_home_shown_and_widget_pages() {
+        let mut w = WorkspaceLayout::new("w", "W", 0); // [feed-1, grid-1], home = 1
+        for id in ["grid-2", "grid-3", "grid-4", "grid-5"] {
+            w.pages.push(Page::grid(id));
+        }
+        w.pages[1].cells.clear(); // first grid page, empty: kept
+        w.pages[3].cells = vec![cell(0, 0, "a")]; // grid-3 holds a pin
+        // grid-4 holds only a widget; grid-5 is shown.
+        let keep = w.strip_empty_pages(5, |id| id == "grid-4");
+        let ids: Vec<&str> = w.pages.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["feed-1", "grid-1", "grid-3", "grid-4", "grid-5"]);
+        assert_eq!(keep, 4);
+        assert_eq!(w.home_page, 1);
     }
 
     // ---- Rows anchored to the top (Launcher3 cellY), one-time migration ----

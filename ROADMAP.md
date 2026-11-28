@@ -214,6 +214,8 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Rest a dragged icon over another icon away from its centre for ~650 ms → the neighbours slide aside (animated); move away → they slide back; on a full page drag the top-left icon to the bottom-right → the others shift and it lands there (pixel-parity Stage 2)
 - [ ] Dock [A,B,C,D,E]: drag C to home → the dock reads A B _ D E, and dropping on the gap puts the app back in slot 3 (pixel-parity Stage 4)
 - [ ] Drop a shortcut outside the grid → it springs back and stays pinned (pixel-parity L1)
+- [ ] Move both icons off page 3 onto page 2 → page 3 and its dot go away when the drag ends; the first grid page is never removed even when empty, and a page holding only a widget stays (pixel-parity Stage 7, H8)
+- [ ] On a last page holding only a widget, drag an icon past the right edge → a new page opens (pixel-parity M10)
 - [ ] While dragging, use Remove, App info and Uninstall on the drop bar (cancel the dialog) → the targets ring and each action works (4.6)
 - [ ] Leave dock slots empty → they stay empty (no suggestions; dock behaves like the home grid)
 - [ ] Swipe down on home → the shade opens, and closing a sheet never pulls the shade down (4.6)

@@ -5261,7 +5261,9 @@ impl LauncherView {
         let Some(cur) = self.layout.grid_index(ws) else { return };
         let next = match self.layout.workspaces[ws].next_grid(cur, dir) {
             Some(n) => Some(n),
-            None if dir > 0 && !self.layout.cells(ws).is_empty() => {
+            // Launcher3 `addExtraEmptyScreenOnDrag`: unless the dragged item
+            // is this last page's only occupant (widgets count too).
+            None if dir > 0 && self.page_holds_more_than_drag(ws) => {
                 let i = self.layout.workspaces[ws].insert_grid_after(cur);
                 self.drag_new_pages.push((ws, self.layout.workspaces[ws].pages[i].id.clone()));
                 Some(i)
@@ -5282,6 +5284,16 @@ impl LauncherView {
             self.icon_reorder_revert();
             self.icon_reorder = None;
         }
+    }
+
+    /// The shown grid page holds something besides the lifted icon.
+    fn page_holds_more_than_drag(&self, ws: usize) -> bool {
+        let src = self.drag.as_ref().and_then(|d| match d.from {
+            lay::Source::Home(p) if self.drag_from_ws.is_none_or(|w| w == ws) && self.drag_from_page == self.layout.grid_index(ws) => Some(p),
+            _ => None,
+        });
+        let others = self.layout.cells(ws).iter().filter(|c| Some(c.pos()) != src).count();
+        others > 0 || !self.layout.page_widgets(ws).is_empty()
     }
 
     fn targets_for(&self, item: &Item, from: &lay::Source) -> Vec<DropTarget> {
@@ -5562,6 +5574,26 @@ impl LauncherView {
             } else if let Some(w) = self.layout.workspaces.get_mut(owner) {
                 let home = w.home_grid().unwrap_or(0);
                 w.prune_pages(&ids, home, has);
+            }
+        }
+        // Launcher3 `stripEmptyScreens`: any grid page the drag left empty
+        // goes too (not just ones it opened), in this workspace and the one
+        // the icon came from. Its dot shrinks away (page dots animate).
+        let mut wss = vec![ws];
+        if let Some(src) = self.drag_from_ws.filter(|s| *s != ws) {
+            wss.push(src);
+        }
+        for owner in wss {
+            let wpages: Vec<String> = self.layout.workspaces.get(owner).map_or(vec![], |w| w.pages.iter().map(|p| p.id.clone()).collect())
+                .into_iter().filter(|pid| widgets.iter().any(|w| self.layout.widget_on(w, owner, pid))).collect();
+            let has = |id: &str| wpages.iter().any(|p| p == id);
+            if owner == ws {
+                let cur = self.layout.current_page.unwrap_or(keep);
+                let k = self.layout.workspaces[ws].strip_empty_pages(cur, has);
+                self.layout.current_page = Some(k);
+            } else if let Some(w) = self.layout.workspaces.get_mut(owner) {
+                let home = w.home_grid().unwrap_or(0);
+                w.strip_empty_pages(home, has);
             }
         }
     }
