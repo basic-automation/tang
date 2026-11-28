@@ -164,6 +164,7 @@ pub mod window;
 // ── public re-exports ─────────────────────────────────────────────────────────
 
 pub use dispatcher::AndroidDispatcher;
+pub use frame_source::{frame_stamp, FrameStamp};
 pub use display::AndroidDisplay;
 pub use keyboard::*;
 pub use platform::{AndroidPlatform, SharedPlatform};

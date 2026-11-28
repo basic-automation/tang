@@ -42,17 +42,24 @@ impl LauncherView {
 
     /// Widgets picker "Tang" group → place a Tang widget on the shown page.
     pub(super) fn add_tang_widget(&mut self, provider: &str) {
-        let Some(&(_, _, cols, rows, _, _)) = lay::TANG_WIDGETS.iter().find(|w| w.0 == provider) else { return };
+        let Some(sp) = lay::tang_spans(provider, self.geo.cols.max(1)) else { return };
         let id = self.layout.next_tang_id();
-        self.place_new_widget(id, provider.to_string(), rows, cols);
+        if !self.place_new_widget(id, provider.to_string(), sp) {
+            return;
+        }
+        self.tang_widget_added(provider);
+        self.buzz(actions::Haptic::Confirm);
+        self.layout_dirty = true;
+    }
+
+    /// A Tang widget landed (tap-add or drop): the glance starts watching.
+    pub(super) fn tang_widget_added(&mut self, provider: &str) {
         if provider == lay::TANG_GLANCE && !self.layout.home.glance {
             self.layout.home.glance = true;
             launcher_android_bridge::glance::watch(true);
             launcher_android_bridge::glance::request_calendar();
             self.refresh_glance();
         }
-        self.buzz(actions::Haptic::Confirm);
-        self.layout_dirty = true;
     }
 
     /// One-time: the built-in wordmark row and glance slot become Tang
@@ -74,47 +81,76 @@ impl LauncherView {
         }
         for (k, (provider, rows)) in add.into_iter().enumerate() {
             let id = self.layout.next_tang_id();
-            self.layout.widgets.insert(k, HostedWidget { id, provider: provider.into(), rows, min_rows: 1, at: None, cols: 0, page: page.clone(), ws: None });
+            self.layout.widgets.insert(k, HostedWidget { id, provider: provider.into(), rows, min_rows: 1, at: None, cols: 0, page: page.clone(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 });
             log::info!("migrated built-in {provider} → Tang widget {id}");
             self.layout_dirty = true;
         }
     }
 
     /// Tang widgets on screen this frame, drawn at their slots (window px).
+    /// C21 (P4 grid + GROW): a new widget fades and rises in, a resized or
+    /// moved one springs its rect (GROW), a removed one fades out in place.
     pub(super) fn tang_widget_views(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let ids: Vec<i32> = self.widget_rects.iter().map(|(id, _)| *id).collect();
-        ids.into_iter().filter_map(|id| self.tang_widget_view(id, cx)).collect()
+        let now = std::time::Instant::now();
+        let (k, rm) = (self.motion_k_raw(), tang_ui::pill::reduce_motion());
+        let scope = (self.current_ws(), self.layout.grid_page_id(self.current_ws()));
+        let live: Vec<(i32, String, [f32; 4])> = self
+            .widget_rects
+            .iter()
+            .filter_map(|(id, r)| self.layout.widgets.iter().find(|w| w.id == *id && w.is_tang()).map(|w| (*id, w.provider.clone(), *r)))
+            .collect();
+        let shown = self.tang_rects.borrow_mut().frame(&scope, &live, now, k, rm);
+        if shown.iter().any(|s| s.moving) {
+            self.icons_moving.set(true);
+        }
+        shown.into_iter().filter_map(|s| self.tang_widget_at(s.id, &s.provider, s.rect, s.alpha, s.dy, s.leaving, cx)).collect()
     }
 
     /// One Tang widget at its slot (also redrawn above the menu scrim while
     /// its long-press menu is open).
     pub(super) fn tang_widget_view(&self, id: i32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let t = self.themes.active().clone();
         let &(_, r) = self.widget_rects.iter().find(|(w, _)| *w == id)?;
+        let w = self.layout.widgets.iter().find(|w| w.id == id && w.is_tang())?;
+        self.tang_widget_at(id, &w.provider.clone(), r, 1.0, 0.0, false, cx)
+    }
+
+    fn tang_widget_at(&self, id: i32, provider: &str, r: [f32; 4], alpha: f32, dy: f32, leaving: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = self.themes.active().clone();
+        // Lifted (moving to a new spot): its old slot fades back to a trace.
+        let lifted = self.wdrag.as_ref().is_some_and(|d| d.lifted && d.kind == super::widget_drag::WKind::Existing(id));
+        let alpha = alpha * (1.0 - 0.75 * self.tog(161, id as u64, lifted));
         {
             {
-                let w = self.layout.widgets.iter().find(|w| w.id == id && w.is_tang())?;
-                let content: AnyElement = match w.provider.as_str() {
-                    lay::TANG_WORDMARK => wordmark(&t, r[3], &self.wordmark_label(), r[2] + 24.0),
+                let content: AnyElement = match provider {
+                    lay::TANG_WORDMARK => wordmark(&t, r[3], &self.wordmark_label(), r[2]),
                     lay::TANG_WORKSPACES => self.workspace_chips(r[2], cx),
                     lay::TANG_GLANCE => self.glance_view(&t, r[2], r[3], cx),
                     _ => div().into_any_element(),
                 };
-                let on = (self.widget_menu.is_some() && self.widget_target == Some(id)) || self.widget_edit.as_ref().is_some_and(|e| e.id == id);
+                // C22: the selection ring fades with the widget menu's presence.
+                let ring = if self.widget_edit.as_ref().is_some_and(|e| e.id == id) {
+                    1.0
+                } else if self.widget_target == Some(id) && self.fx.widget_menu.mounted() {
+                    self.fx.widget_menu.progress(&self.fx.a).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let on = ring > 0.0;
                 Some(
                     div()
                         .absolute()
                         .left(px(r[0]))
-                        .top(px(r[1]))
+                        .top(px(r[1] + dy))
+                        .opacity(alpha)
                         .w(px(r[2]))
                         .h(px(r[3]))
                         .flex()
                         .flex_col()
                         .justify_center()
                         .overflow_hidden()
-                        .when(on, |d| d.rounded(px(20.0)).border_2().border_color(c(t.accent())))
+                        .when(on, |d| d.rounded(px(20.0)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), ring)))
                         .child(content)
-                        .child(self.tang_widget_press(id, cx))
+                        .child(if leaving { div().absolute().inset_0().occlude().into_any_element() } else { self.tang_widget_press(id, cx) })
                         .into_any_element(),
                 )
             }
@@ -134,10 +170,20 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
+                        // Second long-press on the widget already in edit: lift it.
+                        if v.widget_edit.as_ref().is_some_and(|ed| ed.id == id) && v.wdrag.is_none() && v.widget_picker.is_none() {
+                            v.arm_widget_lift(id, e.position);
+                            cx.notify();
+                            return true;
+                        }
+                        if v.widget_edit.is_some() || v.wdrag.is_some() || v.widget_picker.is_some() || v.edit_open() || v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.rec.open {
                             return false;
                         }
                         v.widget_long_press(id);
+                        // Held on: past the touch slop it lifts and moves like any widget.
+                        if v.widget_edit.is_some() {
+                            v.arm_widget_lift(id, e.position);
+                        }
                         cx.notify();
                         true
                     });
@@ -151,5 +197,106 @@ impl LauncherView {
         .absolute()
         .inset_0()
         .into_any_element()
+    }
+}
+
+/// C21: displayed rects of the Tang widgets (closed form, `&self`-friendly).
+#[derive(Default)]
+pub(super) struct TangRects {
+    scope: Option<(usize, String)>,
+    rows: Vec<TangRect>,
+}
+
+struct TangRect {
+    id: i32,
+    provider: String,
+    from: [f32; 4],
+    to: [f32; 4],
+    at: Option<std::time::Instant>,
+    enter_at: Option<std::time::Instant>,
+    leave_at: Option<std::time::Instant>,
+}
+
+pub(super) struct ShownWidget {
+    pub id: i32,
+    pub provider: String,
+    pub rect: [f32; 4],
+    pub alpha: f32,
+    pub dy: f32,
+    pub leaving: bool,
+    pub moving: bool,
+}
+
+impl TangRects {
+    pub fn frame(&mut self, scope: &(usize, String), live: &[(i32, String, [f32; 4])], now: std::time::Instant, k: f32, rm: bool) -> Vec<ShownWidget> {
+        use tang_motion::{sampled, tokens};
+        let k = k.max(tang_motion::env::MIN_TIME_SCALE);
+        let el = |t: std::time::Instant| now.saturating_duration_since(t).as_secs_f32();
+        if self.scope.as_ref() != Some(scope) {
+            // Another page / workspace: no motion.
+            self.scope = Some(scope.clone());
+            self.rows = live.iter().map(|(id, p, r)| TangRect { id: *id, provider: p.clone(), from: *r, to: *r, at: None, enter_at: None, leave_at: None }).collect();
+        }
+        let grow = |row: &TangRect| -> ([f32; 4], bool) {
+            let Some(at) = row.at else { return (row.to, false) };
+            let (e, mv) = if rm { ((el(at) / k / 0.12).min(1.0), el(at) / k < 0.12) } else { sampled::since(tokens::GROW, el(at), k) };
+            let l = |a: f32, b: f32| a + (b - a) * e;
+            ([l(row.from[0], row.to[0]), l(row.from[1], row.to[1]), l(row.from[2], row.to[2]), l(row.from[3], row.to[3])], mv)
+        };
+        for row in self.rows.iter_mut() {
+            if !live.iter().any(|(id, _, _)| *id == row.id) && row.leave_at.is_none() {
+                row.leave_at = Some(now);
+            }
+        }
+        for (id, p, r) in live {
+            match self.rows.iter().position(|row| row.id == *id) {
+                Some(i) => {
+                    let cur = grow(&self.rows[i]).0;
+                    let row = &mut self.rows[i];
+                    if row.leave_at.take().is_some() {
+                        row.enter_at = Some(now);
+                    }
+                    row.provider = p.clone();
+                    if row.to != *r {
+                        row.from = cur;
+                        row.to = *r;
+                        row.at = Some(now);
+                    }
+                }
+                None => self.rows.push(TangRect { id: *id, provider: p.clone(), from: *r, to: *r, at: None, enter_at: Some(now), leave_at: None }),
+            }
+        }
+        let mut out = Vec::with_capacity(self.rows.len());
+        self.rows.retain(|row| {
+            let (rect, mut moving) = grow(row);
+            let (mut alpha, mut dy, mut leaving) = (1.0, 0.0, false);
+            if let Some(t) = row.leave_at {
+                leaving = true;
+                let (c, mv) = if rm { ((el(t) / k / 0.08).min(1.0), el(t) / k < 0.08) } else { sampled::since(tokens::CLOSE.faster(0.5), el(t), k) };
+                alpha = 1.0 - c.clamp(0.0, 1.0);
+                dy = if rm { 0.0 } else { -8.0 * c };
+                if !mv {
+                    return false;
+                }
+                moving = true;
+            } else if let Some(t) = row.enter_at {
+                let (a, mv) = if rm { ((el(t) / k / 0.12).min(1.0), el(t) / k < 0.12) } else { sampled::since(tokens::FADE, el(t), k) };
+                alpha = a.clamp(0.0, 1.0);
+                dy = if rm { 0.0 } else { 8.0 * (1.0 - a) };
+                moving |= mv;
+            }
+            out.push(ShownWidget { id: row.id, provider: row.provider.clone(), rect, alpha, dy, leaving, moving });
+            true
+        });
+        for row in self.rows.iter_mut() {
+            if row.at.is_some_and(|t| el(t) / k > 1.0) {
+                row.at = None;
+                row.from = row.to;
+            }
+            if row.enter_at.is_some_and(|t| el(t) / k > 1.0) {
+                row.enter_at = None;
+            }
+        }
+        out
     }
 }

@@ -106,6 +106,16 @@ pub fn remove(id: i32) {
     });
 }
 
+/// Translate (px) and fade every widget frame; render-thread properties only
+/// (motion-entrances C23: native widgets ride page_x and the home swap).
+pub fn transform(dx: f32, alpha: f32) {
+    let _ = call_bridge("widgetsTransform", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("widgetsTransform"), jni::jni_sig!("(FF)V"), &[JValue::Float(dx), JValue::Float(alpha)])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+}
+
 pub fn set_visible(v: bool) {
     let _ = call_bridge("widgetsVisible", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("widgetsVisible"), jni::jni_sig!("(Z)V"), &[JValue::Bool(v)])

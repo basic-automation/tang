@@ -93,14 +93,6 @@ impl HasDisplayHandle for RawAndroidWindow {
 // Re-export for use with raw-window-handle and the frame-rate helper.
 use ndk::native_window::NativeWindow;
 
-type SetFrameRateFn = unsafe extern "C" fn(*mut ndk_sys::ANativeWindow, f32, i8) -> i32;
-type SetFrameRateWithChangeStrategyFn =
-    unsafe extern "C" fn(*mut ndk_sys::ANativeWindow, f32, i8, i8) -> i32;
-
-const DEFAULT_FRAME_RATE_COMPATIBILITY: i8 = 0;
-const ONLY_IF_SEAMLESS: i8 = 0;
-const HIGH_FRAME_RATE: f32 = 120.0;
-
 // Resolve an optional libandroid symbol at runtime.
 //
 // Linking API 30/31 frame-rate entry points directly would make the shared
@@ -112,31 +104,6 @@ fn load_libandroid_symbol(name: &[u8]) -> *mut c_void {
     unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr().cast()) }
 }
 
-fn load_set_frame_rate() -> Option<SetFrameRateFn> {
-    static SYMBOL: OnceLock<Option<SetFrameRateFn>> = OnceLock::new();
-    *SYMBOL.get_or_init(|| {
-        let symbol = load_libandroid_symbol(b"ANativeWindow_setFrameRate\0");
-        if symbol.is_null() {
-            None
-        } else {
-            Some(unsafe { std::mem::transmute::<*mut c_void, SetFrameRateFn>(symbol) })
-        }
-    })
-}
-
-fn load_set_frame_rate_with_change_strategy() -> Option<SetFrameRateWithChangeStrategyFn> {
-    static SYMBOL: OnceLock<Option<SetFrameRateWithChangeStrategyFn>> = OnceLock::new();
-    *SYMBOL.get_or_init(|| {
-        let symbol = load_libandroid_symbol(b"ANativeWindow_setFrameRateWithChangeStrategy\0");
-        if symbol.is_null() {
-            None
-        } else {
-            Some(unsafe {
-                std::mem::transmute::<*mut c_void, SetFrameRateWithChangeStrategyFn>(symbol)
-            })
-        }
-    })
-}
 
 type SetBuffersDataSpaceFn = unsafe extern "C" fn(*mut ndk_sys::ANativeWindow, i32) -> i32;
 
@@ -240,41 +207,9 @@ fn apply_dataspace(window: *mut ndk_sys::ANativeWindow) {
     }
 }
 
-/// Request 120 Hz refresh rate from the native window when the platform exposes the API.
-///
-/// The NDK entry points are resolved with `dlsym` so this library still loads
-/// on pre-API-30/31 devices where the symbols do not exist.
-fn request_high_frame_rate(window: &NativeWindow) {
-    let api_level = unsafe { ndk_sys::android_get_device_api_level() };
-    let native_window = window.ptr().as_ptr();
-
-    let status = if api_level >= 31 {
-        load_set_frame_rate_with_change_strategy().map(|set_frame_rate| unsafe {
-            set_frame_rate(
-                native_window,
-                HIGH_FRAME_RATE,
-                DEFAULT_FRAME_RATE_COMPATIBILITY,
-                ONLY_IF_SEAMLESS,
-            )
-        })
-    } else if api_level >= 30 {
-        load_set_frame_rate().map(|set_frame_rate| unsafe {
-            set_frame_rate(
-                native_window,
-                HIGH_FRAME_RATE,
-                DEFAULT_FRAME_RATE_COMPATIBILITY,
-            )
-        })
-    } else {
-        None
-    };
-
-    match status {
-        Some(0) => log::info!("Requested 120 Hz frame rate"),
-        Some(status) => log::warn!("ANativeWindow_setFrameRate* failed with status {status}"),
-        None => log::debug!("Skipping high frame rate request on API {api_level}"),
-    }
-}
+// Tang launcher patch: no frame-rate vote. The window used to call
+// ANativeWindow_setFrameRate*(120) on create; Android's adaptive refresh now
+// picks the rate (battery), and the frame loop measures whatever it is.
 
 // ── callback type aliases ─────────────────────────────────────────────────────
 
@@ -461,8 +396,6 @@ impl AndroidWindow {
         scale_factor: f32,
         transparent: bool,
     ) -> Result<Arc<Self>> {
-        request_high_frame_rate(&native_window);
-
         let width = native_window.width();
         let height = native_window.height();
 
@@ -554,8 +487,6 @@ impl AndroidWindow {
     /// Called when `APP_CMD_INIT_WINDOW` fires and a new `NativeWindow` is
     /// available (e.g. after returning from the background).
     pub fn init_window(&self, native_window: NativeWindow, gpu_context: GpuContext) -> Result<()> {
-        request_high_frame_rate(&native_window);
-
         let width = native_window.width();
         let height = native_window.height();
 
@@ -1044,6 +975,11 @@ impl AndroidWindow {
         }
     }
 
+    /// Whether the surface composites with pre-multiplied alpha (see-through).
+    pub fn is_transparent(&self) -> bool {
+        self.state.lock().transparent
+    }
+
     // ── geometry / scale ──────────────────────────────────────────────────────
 
     /// Physical size of the window in device pixels.
@@ -1463,7 +1399,15 @@ impl PlatformWindow for AndroidPlatformWindow {
     }
 
     fn background_appearance(&self) -> WindowBackgroundAppearance {
-        WindowBackgroundAppearance::Opaque
+        // Launcher patch: report the real surface mode. GPUI only picks subpixel
+        // glyphs for Opaque windows, and gpui_wgpu's subpixel pipeline writes colour
+        // only (no alpha), so on a see-through surface glyphs over dst alpha 0 were
+        // added onto whatever is behind the window (text went pale / white).
+        if self.window.is_transparent() {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        }
     }
 
     fn set_title(&mut self, title: &str) {
@@ -1472,8 +1416,9 @@ impl PlatformWindow for AndroidPlatformWindow {
         log::debug!("AndroidPlatformWindow::set_title({title})");
     }
 
-    fn set_background_appearance(&self, _background: WindowBackgroundAppearance) {
-        // Could toggle transparency on the renderer, but for now no-op.
+    fn set_background_appearance(&self, background: WindowBackgroundAppearance) {
+        self.window
+            .set_transparent(background != WindowBackgroundAppearance::Opaque);
     }
 
     fn minimize(&self) {

@@ -27,6 +27,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 |---|---|---|---|
 | Rename | Rename | button | crates/app/src/ui.rs:1607 |
 | FOLDER · {} · {} THE GANG | FOLDER · {} · {} APPS | heading | crates/app/src/ui.rs:1659 |
+| SWIPE FOR THE REST OF THE GANG | (new: radial folder with more than one page) | hint | crates/app/src/ui.rs RING_PAGES_HINT |
 | Open | Open | button | crates/app/src/ui.rs:1660 |
 | Rename | Rename | button | crates/app/src/ui.rs:1666 |
 | Break dat gang | Ungroup | button | crates/app/src/ui.rs:1675 |
@@ -333,9 +334,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Brang a desktop theme (colors.toml)… | Import desktop theme (colors.toml)… | button | p5_theme_picker |
 | Colours, wallpaper and icons, the whole thang | Colours, wallpaper and icons together | hint | tb_picker |
 | Brang an Omarchy theme folder… | Import Omarchy theme folder… | button | tb_picker |
-| Hang it on home | Set as home screen wallpaper | button | crates/app/src/edit_view.rs (pick-syswall-*) |
-| Hang it on the lock screen | Set as lock screen wallpaper | button | crates/app/src/edit_view.rs (pick-syswall-*) |
-| Hang it on home + lock | Set as home + lock screen wallpaper | button | crates/app/src/edit_view.rs (pick-syswall-*) |
+| Hang it on the lock screen | Set as lock screen wallpaper | button | crates/app/src/edit_view.rs (pick-syswall-lock) |
 
 ### Feed
 | New | Current | Kind | Where |

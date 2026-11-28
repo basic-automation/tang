@@ -133,43 +133,81 @@ public final class LauncherBridge {
 
     /**
      * Set the system wallpaper from ARGB pixels. which: 1 home, 2 lock, 3 both.
-     * Needs SET_WALLPAPER (normal permission). Only on explicit user request.
+     * Needs SET_WALLPAPER (normal permission). Home is kept in step with the
+     * theme in effect (called off the UI thread, deduped); lock only on request.
      */
     public static boolean setSystemWallpaper(int[] argb, int w, int h, int which) {
+        Bitmap bm = null;
         try {
-            Bitmap bm = Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888);
+            bm = Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888);
             int flags = ((which & 1) != 0 ? WallpaperManager.FLAG_SYSTEM : 0) | ((which & 2) != 0 ? WallpaperManager.FLAG_LOCK : 0);
             WallpaperManager.getInstance(ctx).setBitmap(bm, null, true, flags);
             return true;
-        } catch (Exception e) {
+        } catch (Exception | OutOfMemoryError e) {
             Log.w(TAG, "setSystemWallpaper: " + e);
             return false;
+        } finally {
+            if (bm != null) bm.recycle();
         }
     }
 
-    /**
-     * Phase 5: while a workspace slide runs, ask for the display's highest
-     * refresh rate so it doesn't switch modes mid-animation (Perfetto showed
-     * SurfaceFlinger jank exactly there); 0 = no preference. The user's
-     * peak-refresh setting (Smooth Display) still caps it.
-     */
-    public static void setAnimating(boolean on) {
-        android.app.Activity a = LauncherActivity.live();
-        if (a == null) return;
-        a.runOnUiThread(() -> {
+    /** Id of the current wallpaper on `which` (1 home, 2 lock), or -1. */
+    public static int getWallpaperId(int which) {
+        try {
+            int flag = which == 2 ? WallpaperManager.FLAG_LOCK : WallpaperManager.FLAG_SYSTEM;
+            return WallpaperManager.getInstance(ctx).getWallpaperId(flag);
+        } catch (Exception e) {
+            Log.w(TAG, "getWallpaperId: " + e);
+            return -1;
+        }
+    }
+
+    /** Copy the current home wallpaper to `path` (theme presets: adopt an
+     *  external change). The original file if readable, else the drawable
+     *  rendered at most 2560 px on the long side as PNG. False for a live
+     *  wallpaper or no access. */
+    public static boolean copySystemWallpaper(String path) {
+        WallpaperManager wm = WallpaperManager.getInstance(ctx);
+        java.io.File out = new java.io.File(path);
+        java.io.File tmp = new java.io.File(path + ".tmp");
+        try {
+            if (wm.getWallpaperInfo() != null) return false; // live wallpaper: no bitmap
+            if (out.getParentFile() != null) out.getParentFile().mkdirs();
+            try (android.os.ParcelFileDescriptor pfd = wm.getWallpaperFile(WallpaperManager.FLAG_SYSTEM)) {
+                if (pfd != null) {
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(pfd.getFileDescriptor());
+                         java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    }
+                    return tmp.renameTo(out);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "copySystemWallpaper file: " + e);
+            }
+            Drawable d = wm.getDrawable();
+            if (d == null) return false;
+            int w = Math.max(1, d.getIntrinsicWidth()), h = Math.max(1, d.getIntrinsicHeight());
+            float k = Math.min(1f, 2560f / Math.max(w, h));
+            int bw = Math.max(1, Math.round(w * k)), bh = Math.max(1, Math.round(h * k));
+            Bitmap bm = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
             try {
-                android.view.Window w = a.getWindow();
-                android.view.WindowManager.LayoutParams lp = w.getAttributes();
-                float want = 0f;
-                if (on) {
-                    for (android.view.Display.Mode m : a.getDisplay().getSupportedModes()) want = Math.max(want, m.getRefreshRate());
+                Canvas c = new Canvas(bm);
+                d.setBounds(0, 0, bw, bh);
+                d.draw(c);
+                try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
+                    if (!bm.compress(Bitmap.CompressFormat.PNG, 100, os)) return false;
                 }
-                if (lp.preferredRefreshRate != want) {
-                    lp.preferredRefreshRate = want;
-                    w.setAttributes(lp);
-                }
-            } catch (Exception e) { Log.w(TAG, "setAnimating: " + e); }
-        });
+            } finally {
+                bm.recycle();
+            }
+            return tmp.renameTo(out);
+        } catch (Exception | OutOfMemoryError e) {
+            Log.w(TAG, "copySystemWallpaper: " + e);
+            tmp.delete();
+            return false;
+        }
     }
 
     /** Dark status/nav bar icons on a light theme (Phase 5 bundles). */
@@ -1436,6 +1474,7 @@ public final class LauncherBridge {
     public static void widgetRetain(int[] ids) { WidgetHost.retain(ids); }
     public static void widgetRemove(int id) { WidgetHost.remove(id); }
     public static void widgetsVisible(boolean v) { WidgetHost.setVisible(v); }
+    public static void widgetsTransform(float dx, float alpha) { WidgetHost.transform(dx, alpha); }
 
     /** System wallpaper picker (Tang's theme follows the wallpaper). */
     public static void openWallpaper() {

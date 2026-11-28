@@ -94,10 +94,7 @@ impl HintMotion {
 
     /// The capsule at `now` for the current text's capsule width `width`.
     pub fn frame(&self, width: f32, now: Instant, k: f32) -> HintFrame {
-        if k <= 0.0 {
-            let gone = self.dismissed_at.is_some() || (self.toast && now >= self.shown_at + TOAST_HOLD);
-            return HintFrame { dx: 0.0, dy: 0.0, opacity: if gone { 0.0 } else { 1.0 }, width, labels: (0.0, 1.0), gone, moving: false };
-        }
+        let k = crate::menu::shorten(k);
         let mut moving = false;
         let (e, m) = spring_since(self.shown_at, now, LIFT_SPRING, k);
         moving |= m;
@@ -235,14 +232,16 @@ mod tests {
     }
 
     #[test]
-    fn reduce_motion_not_moving() {
+    fn reduce_motion_shortens_never_cuts() {
         let at = Instant::now();
         let mut m = HintMotion::new("a", at);
         m.set_text("bb", 10.0, at);
-        let f = m.frame(20.0, at, 0.0);
+        // A legacy 0 plays at the 0.25x floor: still moving on the first frame.
+        assert!(m.frame(20.0, at, 0.0).moving);
+        let f = m.frame(20.0, at + Duration::from_secs(2), 0.0);
         assert!(!f.moving);
-        assert_eq!((f.width, f.dy, f.opacity, f.labels), (20.0, 0.0, 1.0, (0.0, 1.0)));
-        m.refuse(at);
-        assert!(m.frame(20.0, at, 0.0).gone);
+        assert_eq!((f.width, f.opacity, f.labels), (20.0, 1.0, (0.0, 1.0)));
+        m.refuse(at + Duration::from_secs(2));
+        assert!(m.frame(20.0, at + Duration::from_secs(4), 0.0).gone);
     }
 }

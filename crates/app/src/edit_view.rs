@@ -46,6 +46,46 @@ pub(super) struct EditState {
     pub scroll: gpui::ScrollHandle,
     /// The name field being renamed, as last painted (window px).
     pub rename_probe: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// A11 (P4): workspace / page card FLIP + insert / remove, and the
+    /// bounds their prepaint recorded (a dropped card lands from the finger).
+    pub ws_flip: tang_ui::flip::Flip<u64>,
+    pub pg_flip: tang_ui::flip::Flip<u64>,
+    pub flip_rec: super::FlipRec<u64>,
+}
+
+fn renaming_of(v: &LauncherView, id: &str) -> bool {
+    v.edit.renaming.as_deref() == Some(id)
+}
+
+fn edit_key(s: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
+impl LauncherView {
+    /// A11: run a card list's FLIP; returns key -> look and the leaving keys.
+    fn edit_flip(&self, flip: &tang_ui::flip::Flip<u64>, keys: &[u64]) -> (std::collections::HashMap<u64, tang_ui::flip::RowFx>, Vec<(u64, tang_ui::flip::RowFx)>) {
+        for (k, b) in self.edit.flip_rec.borrow_mut().drain(..) {
+            flip.record(&k, b);
+        }
+        let (rows, moving) = flip.frame(keys, std::time::Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
+        if moving {
+            self.icons_moving.set(true);
+        }
+        let leaving = rows.iter().filter(|(_, f)| f.leaving).copied().collect();
+        (rows.into_iter().collect(), leaving)
+    }
+
+    fn edit_card_fx(&self, key: u64, fx: tang_ui::flip::RowFx, card: impl IntoElement) -> AnyElement {
+        let probe = super::flip_probe((self.edit.flip_rec.clone(), key), fx);
+        let card = div().relative().child(card).child(probe);
+        if fx.is_rest() {
+            return card.into_any_element();
+        }
+        div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(card).into_any_element()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -89,6 +129,7 @@ fn card_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                             }
                         }
                         TouchPhase::Ended => {
+                            // motion: static (the dropped card lands via the A11 FLIP from its drawn position)
                             if let Some(d) = v.edit.drag.take() {
                                 v.drop_card(d.from, d.over);
                             }
@@ -282,8 +323,10 @@ impl LauncherView {
     fn ws_preview(&self, i: usize) -> AnyElement {
         let t = self.themes.active();
         let w = &self.layout.workspaces[i];
-        let b = launcher_theme::bundle::resolve(&self.bundles.list, &w.theme, &self.config.theme);
-        let th = b.theme_at(self.state.bundle_bg.get(&b.id).copied().unwrap_or(0) as usize).cloned().unwrap_or_else(|| t.clone());
+        let th = match self.look_at(&launcher_core::look::ws_key(&w.id)).colors {
+            launcher_core::look::ColorSrc::Fixed { palette } => launcher_theme::Theme { name: "look".into(), palette },
+            launcher_core::look::ColorSrc::Wallpaper { .. } => self.bundles.wallpaper_theme.clone().unwrap_or_else(|| t.clone()),
+        };
         let cols = self.geo.cols.max(4);
         let rows = self.geo.rows.max(4).min(6);
         let (pw, ph) = (72.0, 120.0);
@@ -329,7 +372,9 @@ impl LauncherView {
         let mut out = vec![];
         self.edit.cards.borrow_mut().clear();
         self.reveal_rename(vh - bottom - 16.0);
-        if let Some(screen) = &self.edit.screen {
+        // A6: the edit screen rises as a full-height sheet (§5.5) and is
+        // drawn from its presence's snapshot through the exit.
+        if let Some(screen) = self.fx.edit.drawn() {
             let t = self.themes.active().clone();
             let body = match screen {
                 Edit::Workspaces => self.workspaces_editor(vw, cx),
@@ -369,20 +414,32 @@ impl LauncherView {
                                 cx.notify();
                             }))),
                     )
-                    .children(matches!(screen, Edit::Pages).then(|| self.workspace_bar(cx)).flatten())
-                    .child(div().id("edit-body").flex_1().min_h_0().when(self.edit.drag.is_none(), |d| d.overflow_y_scroll()).track_scroll(&self.edit.scroll).px_3().child(body))
+                    .children({
+                        // A7: the workspace bar drops in from the top on Pages (P8 rise).
+                        let lv = self.tog(54, 0, matches!(screen, Edit::Pages));
+                        (lv > 0.0).then(|| self.workspace_bar(cx)).flatten().map(|b| div().relative().top(px(-24.0 * (1.0 - lv))).opacity(lv.clamp(0.0, 1.0)).child(b))
+                    })
+                    .child({
+                        // A7: Workspaces <-> Pages body swap, lateral ±32 by tab order (P1).
+                        let lv = self.tog(55, 0, matches!(screen, Edit::Pages)).clamp(0.0, 1.0);
+                        let (dx, a) = if matches!(screen, Edit::Pages) { (32.0 * (1.0 - lv), lv) } else { (-32.0 * lv, 1.0 - lv) };
+                        div().id("edit-body").flex_1().min_h_0().when(self.edit.drag.is_none(), |d| d.overflow_y_scroll()).track_scroll(&self.edit.scroll).px_3().relative().left(px(dx)).opacity(a).child(body)
+                    })
                     .child(card_tracker(cx.entity().downgrade()).absolute().inset_0())
                     .into_any_element(),
             );
+            out = self.fx.layer(&self.fx.edit, out, super::fx_view::Layers::Push);
         }
-        if self.edit.add_page {
-            out.push(self.add_page_sheet(cx));
+        // A8 / A9 / A10: sheets over edit enter and exit through their
+        // presences (the snapshot is drawn while one exits).
+        if self.fx.edit_add.mounted() {
+            out.extend(self.fx.layer_one(&self.fx.edit_add, Some(self.add_page_sheet(cx))));
         }
-        if let Some(target) = &self.edit.picker {
-            out.push(self.theme_picker(target.clone(), cx));
+        if let Some(target) = self.fx.edit_picker.drawn() {
+            out.extend(self.fx.layer_one(&self.fx.edit_picker, Some(self.theme_picker(target.clone(), cx))));
         }
-        if let Some(cf) = &self.edit.confirm {
-            out.push(self.confirm_sheet(cf.clone(), cx));
+        if let Some(cf) = self.fx.edit_confirm.drawn() {
+            out.extend(self.fx.layer_one(&self.fx.edit_confirm, Some(self.confirm_sheet(cf.clone(), cx))));
         }
         out
     }
@@ -392,14 +449,28 @@ impl LauncherView {
         let order = self.layout.workspace_order();
         let n = order.len();
         let def = self.layout.default_workspace();
+        let wkeys: Vec<u64> = order.iter().map(|&i| edit_key(&self.layout.workspaces[i].id)).collect();
+        let (wfx, wleaving) = self.edit_flip(&self.edit.ws_flip, &wkeys);
         let cards = order.into_iter().enumerate().map(|(pos, i)| {
             let w = &self.layout.workspaces[i];
             let id = w.id.clone();
+            // A11 (P8 / P10): tags, move buttons and the rename ring come and go in place.
+            let tk = super::tkey(&id);
+            let (lv_ren, lv_def, lv_l, lv_r, lv_sd) = (self.tog(40, tk, renaming_of(self, &id)), self.tog(41, tk, i == def), self.tog(42, tk, pos > 0), self.tog(43, tk, pos + 1 < n), self.tog(44, tk, i != def));
             let renaming = self.edit.renaming.as_deref() == Some(id.as_str());
             let name: SharedString = if renaming { format!("{}▏", self.edit.rename_text).into() } else { w.name.clone().into() };
-            let theme_id = self.layout.workspace_theme(i, "default").to_string();
-            let theme_label: SharedString = if w.theme == "default" { "Same as default".into() } else { theme_id.clone().into() };
-            let bundle = launcher_theme::bundle::resolve(&self.bundles.list, &w.theme, &self.config.theme).clone();
+            let ws_look = self.look_at(&launcher_core::look::ws_key(&w.id));
+            let bundle = ws_look.preset_bundle(&self.bundles.list).cloned().unwrap_or_else(Bundle::wallpaper);
+            let look_bg = ws_look.preset.as_ref().map_or(0, |p| p.bg as usize);
+            let theme_label: SharedString = if self.look_inherits(&w.id) {
+                "Same as default".into()
+            } else {
+                match (&ws_look.preset, ws_look.is_modified(&self.bundles.list)) {
+                    (None, _) => "Your own thang".into(),
+                    (Some(_), true) => format!("{}, remixed", bundle.name).into(),
+                    (Some(_), false) => bundle.name.clone().into(),
+                }
+            };
             let (id_r, id_t, id_l, id_rgt, id_def, id_del) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
             let card = div()
                 .id(("ws-card", i))
@@ -420,6 +491,7 @@ impl LauncherView {
                             div()
                                 .id(("ws-name", i))
                                 .relative()
+                                // motion: static invisible bounds probe (lifts the rename field above the keyboard)
                                 .when(renaming, |d| {
                                     let probe = self.edit.rename_probe.clone();
                                     d.child(canvas(move |b, _, _| probe.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
@@ -438,7 +510,7 @@ impl LauncherView {
                                 .rounded(px(8.0))
                                 .ty(Type::H4)
                                 .text_color(c(t.text()))
-                                .when(renaming, |d| d.bg(c(popup::muted(&t))).border_2().border_color(c(t.accent())))
+                                .when(lv_ren > 0.0, |d| d.bg(tang_ui::enter::fade(c(popup::muted(&t)), lv_ren)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), lv_ren)))
                                 // A fresh rename shows the name selected (highlight fill).
                                 .child(div().when(renaming && self.edit.rename_fresh, |d| d.bg(c(t.highlight())).text_color(c(t.bg()))).child(name))
                                 .on_click(cx.listener(move |v, _, _w, cx| {
@@ -449,7 +521,7 @@ impl LauncherView {
                                     cx.notify();
                                 })),
                         )
-                        .when(i == def, |d| d.child(tang_ui::tag(&t, "default"))),
+                        .when(lv_def > 0.0, |d| d.child(div().opacity(lv_def.clamp(0.0, 1.0)).top(px(4.0 * (1.0 - lv_def))).relative().child(tang_ui::tag(&t, "default")))),
                 )
                 .child(
                     div()
@@ -469,13 +541,13 @@ impl LauncherView {
                                 .gap_x_2()
                                 .gap_y_1()
                                 .child(div().min_w_0().child(format!("Theme ›  {theme_label}")))
-                                .child(swatches(&bundle, self.state.bundle_bg.get(&bundle.id).copied().unwrap_or(0) as usize, &t))
+                                .child(swatches(&bundle, look_bg, &t))
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     v.edit.picker = Some(Some(id_t.clone()));
                                     cx.notify();
                                 })),
                         )
-                        .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("Icons: {}", bundle.icons.label()))),
+                        .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("Icons: {}", ws_look.icon_style().label()))),
                 )
                 // Wraps so every button stays inside the card at large font
                 // scales. 16 dp gaps (and 8 dp extra above) keep the 48 dp
@@ -488,22 +560,22 @@ impl LauncherView {
                         .flex_wrap()
                         .items_center()
                         .gap_4()
-                        .when(pos > 0, |d| {
-                            d.child(self.edit_btn_ax(SharedString::from(format!("ws-left-{i}")), "◀", ax::ws_action(ax::WsAction::Left, &w.name, ""), c(popup::muted(&t)), c(t.text())).on_click(cx.listener(move |v, _, _w, cx| {
+                        .when(lv_l > 0.0, |d| {
+                            d.child(self.edit_btn_ax(SharedString::from(format!("ws-left-{i}")), "◀", ax::ws_action(ax::WsAction::Left, &w.name, ""), c(popup::muted(&t)), c(t.text())).opacity(lv_l.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
                                 let _ = v.layout.move_workspace(&id_l, pos - 1);
                                 v.layout_dirty = true;
                                 cx.notify();
                             })))
                         })
-                        .when(pos + 1 < n, |d| {
-                            d.child(self.edit_btn_ax(SharedString::from(format!("ws-right-{i}")), "▶", ax::ws_action(ax::WsAction::Right, &w.name, ""), c(popup::muted(&t)), c(t.text())).on_click(cx.listener(move |v, _, _w, cx| {
+                        .when(lv_r > 0.0, |d| {
+                            d.child(self.edit_btn_ax(SharedString::from(format!("ws-right-{i}")), "▶", ax::ws_action(ax::WsAction::Right, &w.name, ""), c(popup::muted(&t)), c(t.text())).opacity(lv_r.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
                                 let _ = v.layout.move_workspace(&id_rgt, pos + 1);
                                 v.layout_dirty = true;
                                 cx.notify();
                             })))
                         })
-                        .when(i != def, |d| {
-                            d.child(self.edit_item_ax(SharedString::from(format!("ws-def-{i}")), "Set default", ax::ws_action(ax::WsAction::Default, &w.name, "")).on_click(cx.listener(move |v, _, _w, cx| {
+                        .when(lv_sd > 0.0, |d| {
+                            d.child(self.edit_item_ax(SharedString::from(format!("ws-def-{i}")), "Set default", ax::ws_action(ax::WsAction::Default, &w.name, "")).opacity(lv_sd.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
                                 let _ = v.layout.set_default_workspace(&id_def);
                                 v.layout_dirty = true;
                                 cx.notify();
@@ -515,13 +587,16 @@ impl LauncherView {
                             })))
                         }),
                 );
-            self.card_drag_style(pos, card)
+            let key = edit_key(&self.layout.workspaces[i].id);
+            self.edit_card_fx(key, wfx.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST), self.card_drag_style(pos, card))
         });
         div()
             .flex()
             .flex_col()
             .gap_3()
             .children(cards)
+            // Deleted workspaces close their slot (their data is gone).
+            .children(wleaving.iter().map(|(k, f)| div().flex_none().h(px(self.edit.ws_flip.height(k) * f.grow)).mt(px(-12.0 * (1.0 - f.grow)))))
             .child(self.edit_item_ax("ws-new", "+ New workspace", ax::NEW_WORKSPACE).h(px(48.0)).justify_center().on_click(cx.listener(|v, _, _w, cx| {
                 let n = v.layout.workspaces.len() + 1;
                 if let Ok(id) = v.layout.add_workspace(&format!("Workspace {n}")) {
@@ -543,7 +618,11 @@ impl LauncherView {
         let home = w.home_page as usize;
         let n = w.pages.len();
         let av = self.availability();
+        let pkeys: Vec<u64> = w.pages.iter().map(|p| edit_key(&p.id)).collect();
+        let (pfx, pleaving) = self.edit_flip(&self.edit.pg_flip, &pkeys);
         let cards = w.pages.iter().enumerate().map(|(i, p)| {
+            let key = edit_key(&p.id);
+            let (lv_dim, lv_nh, lv_pl, lv_pr, lv_home) = (self.tog(45, key, !av.shows(&PageKind::parse(&p.kind))), self.tog(46, key, i != home), self.tog(47, key, i > 0), self.tog(48, key, i + 1 < n), self.tog(49, key, i == home));
             let kind = PageKind::parse(&p.kind);
             let is_home = i == home;
             let label = match kind {
@@ -553,7 +632,7 @@ impl LauncherView {
                 PageKind::Unknown(ref k) => format!("{k} (newer Tang)"),
             };
             let (pid_x, pid_h, pid_l, pid_r) = (p.id.clone(), p.id.clone(), p.id.clone(), p.id.clone());
-            div()
+            (key, div()
                 .flex()
                 .flex_col()
                 .items_center()
@@ -568,15 +647,16 @@ impl LauncherView {
                         .h(px(CARD_H))
                         .rounded(px(14.0))
                         .bg(c(t.surface()))
-                        .when(!av.shows(&kind), |d| d.opacity(0.55))
+                        .opacity(1.0 - 0.45 * lv_dim.clamp(0.0, 1.0))
                         .p_2()
                         .flex()
                         .flex_col()
                         .justify_end()
                         .child(div().ty(Type::P).text_color(c(t.text())).child(label.clone()))
-                        .when(!is_home, |d| {
+                        .when(lv_nh > 0.0, |d| {
                             d.child(
                                 div()
+                                    .opacity(lv_nh.clamp(0.0, 1.0))
                                     .id(("page-x", i))
                                     .children(self.a11y.mark(format!("page-x/{i}"), ax::Role::Button, ax::page_action(ax::PageAction::Remove, i + 1), ax::flag::CLICKABLE))
                                     // 48 dp hit in the card's corner, wholly inside the card so
@@ -613,8 +693,8 @@ impl LauncherView {
                     div()
                         .flex()
                         .gap_4()
-                        .when(i > 0, |d| {
-                            d.child(self.edit_btn_ax(SharedString::from(format!("pg-l-{i}")), "◀", ax::page_action(ax::PageAction::Left, i + 1), c(popup::muted(&t)), c(t.text())).on_click(cx.listener(move |v, _, _w, cx| {
+                        .when(lv_pl > 0.0, |d| {
+                            d.child(self.edit_btn_ax(SharedString::from(format!("pg-l-{i}")), "◀", ax::page_action(ax::PageAction::Left, i + 1), c(popup::muted(&t)), c(t.text())).opacity(lv_pl.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
                                 let ws = v.current_ws();
                                 let _ = v.layout.move_page(ws, &pid_l, i - 1);
                                 v.layout_dirty = true;
@@ -626,8 +706,8 @@ impl LauncherView {
                                 SharedString::from(format!("pg-h-{i}")),
                                 if is_home { "⌂ home" } else { "⌂" },
                                 if is_home { ax::page_card(i + 1, n, &label, true) } else { ax::page_action(ax::PageAction::Home, i + 1) },
-                                if is_home { c(t.accent()) } else { c(popup::muted(&t)) },
-                                if is_home { c(t.bg()) } else { c(t.text()) },
+                                if lv_home > 0.0 { tang_ui::enter::fade(c(t.accent()), lv_home) } else { c(popup::muted(&t)) },
+                                if lv_home > 0.5 { c(t.bg()) } else { c(t.text()) },
                             )
                                 .on_click(cx.listener(move |v, _, _w, cx| {
                                     let ws = v.current_ws();
@@ -636,8 +716,8 @@ impl LauncherView {
                                     cx.notify();
                                 })),
                         )
-                        .when(i + 1 < n, |d| {
-                            d.child(self.edit_btn_ax(SharedString::from(format!("pg-r-{i}")), "▶", ax::page_action(ax::PageAction::Right, i + 1), c(popup::muted(&t)), c(t.text())).on_click(cx.listener(move |v, _, _w, cx| {
+                        .when(lv_pr > 0.0, |d| {
+                            d.child(self.edit_btn_ax(SharedString::from(format!("pg-r-{i}")), "▶", ax::page_action(ax::PageAction::Right, i + 1), c(popup::muted(&t)), c(t.text())).opacity(lv_pr.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
                                 let ws = v.current_ws();
                                 let _ = v.layout.move_page(ws, &pid_r, i + 1);
                                 v.layout_dirty = true;
@@ -645,8 +725,10 @@ impl LauncherView {
                             })))
                         }),
                 )
-                .into_any_element()
-        });
+                .into_any_element())
+        })
+        .map(|(key, el)| self.edit_card_fx(key, pfx.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST), el))
+        .collect::<Vec<_>>();
         let plus = div()
             .id("page-add")
             .relative()
@@ -668,7 +750,9 @@ impl LauncherView {
                 cx.notify();
             }))
             .into_any_element();
-        div().flex().flex_wrap().gap_3().justify_center().children(cards).child(plus).into_any_element()
+        // Removed pages close their slot (their data is gone).
+        let closing = pleaving.iter().map(|(_, f)| div().flex_none().w(px(CARD_W * f.grow)).h(px(CARD_H)));
+        div().flex().flex_wrap().gap_3().justify_center().children(cards).children(closing).child(plus).into_any_element()
     }
 
     pub(super) fn remove_page_now(&mut self, ws: usize, page: &str) {
@@ -736,7 +820,7 @@ impl LauncherView {
                 .p_3()
                 .rounded(px(12.0))
                 .bg(c(popup::muted(&t)))
-                .when(!enabled, |d| d.opacity(0.55))
+                .opacity(1.0 - 0.45 * self.tog(50, super::tkey(k.as_str()), !enabled).clamp(0.0, 1.0))
                 .flex()
                 .flex_col()
                 .child(div().text_color(c(t.text())).child(label))
@@ -769,47 +853,188 @@ impl LauncherView {
 
     fn theme_picker(&self, target: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
-        let current = match &target {
-            None => self.config.theme.clone(),
-            Some(ws) => self.layout.workspaces.iter().find(|w| &w.id == ws).map(|w| w.theme.clone()).unwrap_or_default(),
+        let key = self.look_key_for(target.as_deref());
+        let look = self.look_at(&key);
+        let inherits = target.as_deref().is_some_and(|ws| self.look_inherits(ws));
+        let modified = look.is_modified(&self.bundles.list);
+        let preset_name = look.preset.as_ref().map(|p| self.bundles.list.iter().find(|b| b.id == p.id).map_or_else(|| format!("{} (gone)", p.id), |b| b.name.clone()));
+        // Header: Applied · remixed · your own · riding the default (A: cross-fade + 4 dp slide).
+        let state = match (&preset_name, modified, inherits) {
+            (_, _, true) => 3u64,
+            (None, _, _) => 2,
+            (Some(_), true, _) => 1,
+            (Some(_), false, _) => 0,
         };
-        let mut rows: Vec<AnyElement> = vec![div().ty(Type::P).text_color(c(t.text_dim())).child("Colours, wallpaper and icons together").into_any_element()];
-        if target.is_none() {
-            // System wallpaper: home screen, lock screen or both
-            // (WallpaperManager FLAG_SYSTEM = 1, FLAG_LOCK = 2).
-            for (id, label, which) in [
-                ("pick-syswall-home", "Hang it on home", 1),
-                ("pick-syswall-lock", "Hang it on the lock screen", 2),
-                ("pick-syswall-both", "Hang it on home + lock", 3),
-            ] {
-                rows.push(
-                    self.edit_item_ax(id, label, ax::set_wallpaper(which as u32))
-                        .on_click(cx.listener(move |v, _, w, cx| {
-                            let (vw, vh): (f32, f32) = (w.viewport_size().width.into(), w.viewport_size().height.into());
-                            let k = w.scale_factor();
-                            v.set_system_wallpaper(which, (vw * k).round() as u32, (vh * k).round() as u32);
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                );
-            }
-        }
-        if target.is_some() {
-            let tg = target.clone();
+        let head = |s: u64, text: String, sub: Option<&str>| -> Option<AnyElement> {
+            let lv = self.tog(240, s, state == s).clamp(0.0, 1.0);
+            (lv > 0.0).then(|| {
+                div()
+                    .relative()
+                    .top(px(4.0 * (1.0 - lv)))
+                    .opacity(lv)
+                    .flex()
+                    .flex_col()
+                    .child(div().text_color(c(t.text())).child(text))
+                    // motion: static (subtitle inside the faded header)
+                    .when_some(sub.map(str::to_string), |d, sub| d.child(div().ty(Type::P).text_color(c(t.text_dim())).child(sub)))
+                    .into_any_element()
+            })
+        };
+        let pn = preset_name.clone().unwrap_or_default();
+        let mut rows: Vec<AnyElement> = vec![div().ty(Type::P).text_color(c(t.text_dim())).child("Themes are presets: slap one on, then remix the thang").into_any_element()];
+        rows.extend(head(0, pn.clone(), None));
+        rows.extend(head(1, format!("{pn}, remixed"), Some("You changed the thang, it's your own gang")));
+        rows.extend(head(2, "Your own thang".into(), None));
+        rows.extend(head(3, "Riding the default gang".into(), Some("Touch anything below and this workspace forks its own thang")));
+        // Re-apply / Forget preset come and go with Modified (fade + height).
+        let lv_mod = self.tog(241, super::tkey(&key), modified && !inherits).clamp(0.0, 1.0);
+        if lv_mod > 0.0 {
+            let (tg1, tg2) = (target.clone(), target.clone());
+            let id = look.preset.as_ref().map(|p| p.id.clone()).unwrap_or_default();
+            let gone = look.preset_bundle(&self.bundles.list).is_none();
             rows.push(
-                self.edit_item("pick-same", "Same as default")
-                    .when(current == "default", |d| d.border_2().border_color(c(t.accent())))
-                    .on_click(cx.listener(move |v, _, _w, cx| {
-                        v.pick_bundle(tg.clone(), "default");
+                div()
+                    .flex()
+                    .gap_2()
+                    .h(px(32.0 * lv_mod))
+                    .opacity(lv_mod)
+                    .when(!gone, |d| {
+                        d.child(self.edit_item("pick-reapply", "Slap the preset back, bang").on_click(cx.listener(move |v, _, _w, cx| {
+                            v.apply_preset(tg1.as_deref(), &id);
+                            v.save_if_dirty(cx);
+                            cx.notify();
+                        })))
+                    })
+                    .child(self.edit_item("pick-forget", "Ditch the preset gang").on_click(cx.listener(move |v, _, _w, cx| {
+                        v.forget_preset(tg2.as_deref());
+                        cx.notify();
+                    })))
+                    .into_any_element(),
+            );
+        }
+        let undo_at = self.look_undo.as_ref().filter(|(k, ..)| *k == key).map(|(_, _, at, _)| *at);
+        let undo_on = undo_at.is_some_and(|at| at.elapsed().as_secs() < 6);
+        // One timer per undo: redraw at the 6 s mark so the row fades out on time.
+        if let Some(at) = undo_at.filter(|at| undo_on && self.look_undo_armed.get() != Some(*at)) {
+            self.look_undo_armed.set(Some(at));
+            let left = std::time::Duration::from_secs(6).saturating_sub(at.elapsed()) + std::time::Duration::from_millis(20);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(left).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        let lv_undo = self.tog(242, super::tkey(&key), undo_on).clamp(0.0, 1.0);
+        if lv_undo > 0.0 {
+            rows.push(
+                div()
+                    .h(px(32.0 * lv_undo))
+                    .overflow_hidden()
+                    .opacity(lv_undo)
+                    .child(self.edit_item("pick-undo", "Undo: bring back my old thang").on_click(cx.listener(|v, _, _w, cx| {
+                        v.undo_adopt_colours(cx);
+                        cx.notify();
+                    })))
+                    .into_any_element(),
+            );
+        }
+
+        // The Look: wallpaper, colours and icons, each on its own.
+        rows.push(div().pt_2().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Look · each bit on its own, no gang-up").into_any_element());
+        let ring = |site: u16, k: &str, on: bool| tang_ui::enter::fade(c(t.accent()), self.tog(site, super::tkey(k), on).clamp(0.0, 1.0));
+        let wp = look.wallpaper.clone();
+        let (tg_a, tg_b, tg_c) = (target.clone(), target.clone(), target.clone());
+        let preset_wall = look.preset.as_ref().and_then(|p| {
+            let b = self.bundles.list.iter().find(|b| b.id == p.id)?;
+            // motion: static (a value, not a mount)
+            (!bundle_uses_system(b)).then(|| launcher_core::look::WallpaperSrc::Bundle { id: b.id.clone(), bg: launcher_core::look::clamp_bg(b, p.bg) })
+        });
+        let wall_label = match &wp {
+            launcher_core::look::WallpaperSrc::System => "the system's".to_string(),
+            launcher_core::look::WallpaperSrc::Bundle { id, bg } => format!("{id} #{}", bg + 1),
+            launcher_core::look::WallpaperSrc::File { .. } => "your own pic".to_string(),
+        };
+        rows.push(div().text_color(c(t.text())).child(format!("Wallpaper ›  {wall_label}")).into_any_element());
+        let mut wall_row = div().flex().flex_wrap().gap_2();
+        let pick_key = key.clone();
+        wall_row = wall_row.child(self.edit_item("look-wall-pick", "Pick from the system").on_click(cx.listener(move |v, _, _w, cx| {
+            // The pick comes back through the external-change path, adopted
+            // into the look being edited (not whatever is on screen).
+            v.look_pick = Some((pick_key.clone(), std::time::Instant::now()));
+            launcher_android_bridge::actions::open_wallpaper();
+            cx.notify();
+        })));
+        if let Some(pw) = preset_wall {
+            let on = wp == pw;
+            wall_row = wall_row.child(self.edit_item("look-wall-preset", "The preset's own").border_2().border_color(ring(243, &format!("{key}/preset"), on)).on_click(cx.listener(move |v, _, _w, cx| {
+                v.set_look_wallpaper(tg_a.as_deref(), pw.clone());
+                cx.notify();
+            })));
+        }
+        wall_row = wall_row.child(
+            self.edit_item("look-wall-system", "Leave it to the system gang")
+                .border_2()
+                .border_color(ring(243, &format!("{key}/system"), wp == launcher_core::look::WallpaperSrc::System))
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    v.set_look_wallpaper(tg_b.as_deref(), launcher_core::look::WallpaperSrc::System);
+                    cx.notify();
+                })),
+        );
+        rows.push(wall_row.into_any_element());
+        let from_wall = look.colors.is_wallpaper();
+        let tg_d = target.clone();
+        rows.push(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(div().text_color(c(t.text())).child("Colours ›"))
+                .child(self.edit_item("look-col-wall", "From the wallpaper (bang!)").border_2().border_color(ring(244, &format!("{key}/w"), from_wall)).on_click(cx.listener(move |v, _, _w, cx| {
+                    v.set_look_colours(tg_c.as_deref(), true);
+                    cx.notify();
+                })))
+                .child(self.edit_item("look-col-fixed", "Fixed (from the preset)").border_2().border_color(ring(244, &format!("{key}/f"), !from_wall)).on_click(cx.listener(move |v, _, _w, cx| {
+                    v.set_look_colours(tg_d.as_deref(), false);
+                    cx.notify();
+                })))
+                .into_any_element(),
+        );
+        rows.push(div().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child(format!("Icons ›  {} · swap 'em from Home › Icons, no harangue", look.icon_style().label())).into_any_element());
+
+        if target.is_none() {
+            // Home always follows the look (sync_system_wallpaper); the lock
+            // screen is opt-in (WallpaperManager FLAG_LOCK = 2).
+            rows.push(
+                self.edit_item_ax("pick-syswall-lock", "Hang it on the lock screen", ax::set_wallpaper(2))
+                    .on_click(cx.listener(move |v, _, w, cx| {
+                        let (vw, vh): (f32, f32) = (w.viewport_size().width.into(), w.viewport_size().height.into());
+                        let k = w.scale_factor();
+                        v.set_lock_wallpaper((vw * k).round() as u32, (vh * k).round() as u32, cx);
                         cx.notify();
                     }))
                     .into_any_element(),
             );
         }
+        rows.push(div().pt_2().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Presets").into_any_element());
+        if let Some(ws) = target.clone() {
+            rows.push(
+                self.edit_item("pick-same", "Same as default")
+                    .border_2().border_color(tang_ui::enter::fade(c(t.accent()), self.tog(51, 0, inherits).clamp(0.0, 1.0)))
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        v.inherit_default_look(&ws);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let current = if inherits { String::new() } else { look.preset.as_ref().map(|p| p.id.clone()).unwrap_or_default() };
         for (k, b) in self.bundles.list.iter().enumerate() {
             let on = b.id == current;
-            let (tg, id, id2) = (target.clone(), b.id.clone(), b.id.clone());
-            let thumb_th = b.theme_at(self.state.bundle_bg.get(&b.id).copied().unwrap_or(0) as usize).cloned().unwrap_or_else(|| t.clone());
+            let (tg, id) = (target.clone(), b.id.clone());
+            let bg = if on { look.preset.as_ref().map_or(0, |p| p.bg as usize) } else { 0 };
+            let thumb_th = b.theme_at(bg).cloned().unwrap_or_else(|| t.clone());
+            let lv_remix = self.tog(245, super::tkey(&b.id), on && modified);
+            let lv_upd = self.tog(246, super::tkey(&b.id), on && look.preset_updated(&self.bundles.list));
             rows.push(
                 div()
                     .id(("pick", k))
@@ -818,7 +1043,7 @@ impl LauncherView {
                     .p_2()
                     .rounded(px(14.0))
                     .bg(c(popup::muted(&t)))
-                    .when(on, |d| d.border_2().border_color(c(t.accent())))
+                    .border_2().border_color(tang_ui::enter::fade(c(t.accent()), (self.tog(52, super::tkey(&b.id), on) * (1.0 - 0.6 * lv_remix)).clamp(0.0, 1.0)))
                     .flex()
                     .items_center()
                     .gap_3()
@@ -832,20 +1057,31 @@ impl LauncherView {
                             .gap_1()
                             .child(div().text_color(c(t.text())).child(b.name.clone()))
                             .child(div().ty(Type::P).text_color(c(t.text_dim())).child(b.subtitle()))
-                            .child(div().flex().gap_2().items_center().child(swatches(b, self.state.bundle_bg.get(&b.id).copied().unwrap_or(0) as usize, &t)).child(tang_ui::tag(&t, b.icons.label().to_string()))),
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(swatches(b, bg, &t))
+                                    .child(tang_ui::tag(&t, b.icons.label().to_string()))
+                                    // B: remixed / update chips scale 0.8→1 + fade, reverse out.
+                                    .when(lv_remix > 0.0, |d| d.child(div().opacity(lv_remix.clamp(0.0, 1.0)).relative().top(px(3.0 * (1.0 - lv_remix))).child(tang_ui::tag(&t, "remixed"))))
+                                    .when(lv_upd > 0.0, |d| d.child(div().opacity(lv_upd.clamp(0.0, 1.0)).relative().top(px(3.0 * (1.0 - lv_upd))).child(tang_ui::tag(&t, "update")))),
+                            ),
                     )
-                    .when(b.can_cycle() && on, |d| {
-                        // Next background of this bundle (like Omarchy's cycling).
-                        d.child(self.edit_item(SharedString::from(format!("pick-next-{k}")), "Next background").on_click(cx.listener(move |v, _, _w, cx| {
+                    .when(self.tog(53, super::tkey(&b.id), b.can_cycle() && on) > 0.0, |d| {
+                        // Next background of this bundle (like Omarchy's cycling). A3: P8 in / out.
+                        let lv = self.tog(53, super::tkey(&b.id), b.can_cycle() && on).clamp(0.0, 1.0);
+                        let tg2 = target.clone();
+                        d.child(self.edit_item(SharedString::from(format!("pick-next-{k}")), "Next background").opacity(lv).on_click(cx.listener(move |v, _, _w, cx| {
                             cx.stop_propagation();
-                            if v.active_bundle().id == id2 {
-                                v.theme_next();
-                            }
+                            v.look_next_background(tg2.as_deref());
                             cx.notify();
                         })))
                     })
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.pick_bundle(tg.clone(), &id);
+                        v.save_if_dirty(cx);
                         cx.notify();
                     }))
                     .into_any_element(),
@@ -865,17 +1101,29 @@ impl LauncherView {
         self.sheet("theme-picker", "Themes", rows, cx)
     }
 
-    /// Picker selection applies instantly.
+    /// Picker card tap: stamp that preset on the target look (applies at
+    /// once; a remixed look is simply re-stamped).
     pub(super) fn pick_bundle(&mut self, target: Option<String>, id: &str) {
-        match target {
-            None => self.set_default_bundle(id),
-            Some(ws) => {
-                if let Some(w) = self.layout.workspaces.iter_mut().find(|w| w.id == ws) {
-                    w.theme = id.to_string();
-                    self.layout_dirty = true;
+        match (target.as_deref(), id) {
+            (Some(ws), "default") => self.inherit_default_look(ws),
+            (t, id) => {
+                let key = self.look_key_for(t);
+                let before = self.look_at(&key);
+                if before.is_modified(&self.bundles.list) {
+                    actions_toast("Preset slapped on. Undo if you want your old thang");
+                    self.look_undo = Some((key, before, std::time::Instant::now(), false));
                 }
-                self.apply_bundle();
+                self.apply_preset(t, id);
             }
+        }
+    }
+
+    /// Picker "Next background" on the target look.
+    fn look_next_background(&mut self, target: Option<&str>) {
+        let key = self.look_key_for(target);
+        let mut l = self.look_at(&key);
+        if l.next_background(&self.bundles.list) {
+            self.edit_look(&key, |x| *x = l);
         }
     }
 
@@ -902,6 +1150,14 @@ impl LauncherView {
                     match v.edit.confirm.take() {
                         Some(Confirm::DeleteWorkspace(id)) => {
                             if v.layout.delete_workspace(&id).is_ok() {
+                                // Its look goes with it: a new workspace of the
+                                // same name starts fresh on the default.
+                                let k = launcher_core::look::ws_key(&id);
+                                if v.state.looks.remove(&k).is_some() {
+                                    v.state_dirty = true;
+                                }
+                                let dir = v.looks_dir().join(&k);
+                                cx.background_executor().spawn(async move { let _ = std::fs::remove_dir_all(dir); }).detach();
                                 v.ws = v.layout.default_workspace();
                                 v.apply_bundle();
                                 v.layout_dirty = true;
@@ -931,4 +1187,12 @@ fn swatches(b: &Bundle, bg: usize, t: &launcher_theme::Theme) -> AnyElement {
         .gap_1()
         .children([th.accent(), th.palette.blue.to_rgb_in(g), th.palette.muted.to_rgb_in(g), th.highlight()].map(|col| div().size(px(12.0)).rounded(px(6.0)).bg(c(col)).border_1().border_color(c(t.text_dim()))))
         .into_any_element()
+}
+
+fn bundle_uses_system(b: &Bundle) -> bool {
+    launcher_theme::bundle::uses_palette_mode(b)
+}
+
+fn actions_toast(msg: &str) {
+    launcher_android_bridge::actions::toast(msg);
 }

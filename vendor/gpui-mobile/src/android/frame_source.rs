@@ -42,7 +42,7 @@ use std::{
     cell::RefCell,
     ptr,
     sync::{
-        atomic::{AtomicBool, AtomicPtr, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU64, Ordering},
         mpsc, OnceLock,
     },
     time::{Duration, Instant},
@@ -54,11 +54,78 @@ use crate::frame_pacer::FramePacer;
 /// this much latency instead of a frozen app.
 const IDLE_POLL_CAP: Duration = Duration::from_secs(1);
 
-/// The refresh interval the pacer assumes: a frame slower than this stops
-/// waiting for vsyncs, and the clock fallback spaces frames by it. 60 Hz is
-/// the common case; a faster display only makes an overrunning frame wait
-/// one extra vsync before pacing gives way.
-const REFRESH_INTERVAL: Duration = Duration::from_micros(16_667);
+/// The refresh interval the pacer starts from, until vsync deltas measure the
+/// real one (Tang launcher patch): 120 Hz, the tightest budget, so a frame
+/// that overruns at 120 Hz is served at once instead of waiting a vsync. The
+/// display's adaptive refresh picks the rate; nothing here votes for one.
+const REFRESH_INTERVAL: Duration = Duration::from_nanos(8_333_333);
+
+/// Choreographer `frameTimeNanos` of the latest vsync (CLOCK_MONOTONIC), and
+/// how many vsyncs have fired (Tang launcher patch).
+static VSYNC_NS: AtomicI64 = AtomicI64::new(0);
+static VSYNC_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Vsync timestamp of the frame being drawn (Tang launcher patch).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameStamp {
+    /// Choreographer `frameTimeNanos`, CLOCK_MONOTONIC.
+    pub vsync_ns: i64,
+    /// Measured refresh interval: median of the last 8 vsync-to-vsync deltas.
+    pub interval_ns: i64,
+    /// Increments once per vsync.
+    pub frame_index: u64,
+}
+
+/// Measures the refresh interval from consecutive vsync timestamps.
+struct IntervalMeter {
+    deltas: [i64; 8],
+    n: usize,
+    last: Option<(u64, i64)>,
+    interval_ns: i64,
+}
+
+impl IntervalMeter {
+    const fn new() -> Self {
+        Self { deltas: [0; 8], n: 0, last: None, interval_ns: REFRESH_INTERVAL.as_nanos() as i64 }
+    }
+
+    /// A vsync `seq` at `ns`. Only back-to-back vsyncs (seq + 1) measure the
+    /// interval, so an idle gap or a skipped callback never skews it.
+    fn vsync(&mut self, seq: u64, ns: i64) -> bool {
+        let mut changed = false;
+        if let Some((ls, lns)) = self.last {
+            let d = ns - lns;
+            if seq == ls + 1 && (4_000_000..=50_000_000).contains(&d) {
+                self.deltas[self.n % 8] = d;
+                self.n += 1;
+                let k = self.n.min(8);
+                let mut v = self.deltas;
+                v[..k].sort_unstable();
+                let median = v[k / 2];
+                changed = median != self.interval_ns;
+                self.interval_ns = median;
+            }
+        }
+        self.last = Some((seq, ns));
+        changed
+    }
+}
+
+thread_local! {
+    static METER: RefCell<IntervalMeter> = const { RefCell::new(IntervalMeter::new()) };
+}
+
+/// The vsync timestamp and measured refresh interval of the latest vsync the
+/// loop consumed, or `None` before the first vsync (no choreographer, tests).
+/// Call on the loop (main) thread, e.g. at the top of a view's `render`.
+pub fn frame_stamp() -> Option<FrameStamp> {
+    let seq = VSYNC_SEQ.load(Ordering::Acquire);
+    if seq == 0 {
+        return None;
+    }
+    let interval_ns = METER.with(|m| m.borrow().interval_ns);
+    Some(FrameStamp { vsync_ns: VSYNC_NS.load(Ordering::Acquire), interval_ns, frame_index: seq })
+}
 
 thread_local! {
     /// The loop thread's pacer, installed by [`install`].
@@ -169,9 +236,13 @@ fn vsync_thread(ready: mpsc::Sender<bool>) {
 }
 
 unsafe extern "C" fn on_vsync(
-    _frame_time_nanos: std::os::raw::c_long,
+    frame_time_nanos: std::os::raw::c_long,
     _data: *mut std::ffi::c_void,
 ) {
+    // Keep the vsync time (it used to be discarded): animation time is
+    // derived from it, not from `Instant::now()` during layout.
+    VSYNC_NS.store(frame_time_nanos as i64, Ordering::Release);
+    VSYNC_SEQ.fetch_add(1, Ordering::AcqRel);
     FRAME_DUE.store(true, Ordering::Release);
     wake_looper(&MAIN_LOOPER);
 }
@@ -191,6 +262,11 @@ fn with_pacer<R>(f: impl FnOnce(&FramePacer) -> R) -> Option<R> {
         let slot = slot.borrow();
         let pacer = slot.as_ref()?;
         if FRAME_DUE.swap(false, Ordering::AcqRel) {
+            let (seq, ns) = (VSYNC_SEQ.load(Ordering::Acquire), VSYNC_NS.load(Ordering::Acquire));
+            if METER.with(|m| m.borrow_mut().vsync(seq, ns)) {
+                let iv = METER.with(|m| m.borrow().interval_ns);
+                pacer.set_interval(Duration::from_nanos(iv as u64));
+            }
             pacer.on_vsync();
         }
         Some(f(pacer))
