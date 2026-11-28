@@ -41,7 +41,8 @@ cx=$((w / 2)); cy=$((h / 2))
 sx=${SHEET_X:-$((w * 80 / 100))}; sy=${SHEET_Y:-$((h * 60 / 100))}
 
 back() { adb shell input keyevent KEYCODE_BACK; sleep "${1:-0.8}"; }
-home_reset() { adb shell input keyevent KEYCODE_HOME; sleep 1.2; }
+# HOME while already on home opens Search-first (keyboard up): Back closes it.
+home_reset() { adb shell input keyevent KEYCODE_HOME; sleep 1.2; back 0.8; }
 
 # One repetition of a scenario. Returns 3 to mean "skipped".
 gesture() {
@@ -77,8 +78,12 @@ gesture() {
   esac
 }
 
+# Tang presents into its SurfaceView's BLAST layer. Newer builds list layers as
+# `RequestedLayerState{<name> parentId=... z=...}`: unwrap to the bare name.
 layer_name() {
-  adb shell dumpsys SurfaceFlinger --list | tr -d '\r' | grep -F "$pkg" | grep -v -i 'background\|bounds' | tail -n 1 || true
+  adb shell dumpsys SurfaceFlinger --list | tr -d '\r' \
+    | sed -E 's/^RequestedLayerState\{//; s/ (parentId|relativeParentId|z)=.*$//; s/\}$//' \
+    | grep -F "SurfaceView[$pkg/" | grep -F '(BLAST)' | tail -n 1 || true
 }
 
 # Measure one scenario; append a TSV row to $OUT/results.tsv.
@@ -90,32 +95,38 @@ measure() {
   layer=$(layer_name)
   [ -n "$layer" ] && adb shell dumpsys SurfaceFlinger --latency-clear "\"$layer\"" >/dev/null 2>&1 || true
 
+  # SurfaceFlinger keeps only ~1 s of presents per layer: clear before and dump
+  # after every repetition, then concatenate (a blank line restarts the gaps).
+  : >"$OUT/$sc.sf.raw"
   for _ in $(seq "$reps"); do
+    layer=$(layer_name)
+    [ -n "$layer" ] && adb shell dumpsys SurfaceFlinger --latency-clear "\"$layer\"" >/dev/null 2>&1 || true
     if ! gesture "$sc"; then
       printf '%s\tskipped\t-\t-\t-\t-\t-\t-\t-\t-\n' "$sc" >>"$OUT/results.tsv"; return 0
     fi
+    layer=$(layer_name)
+    [ -n "$layer" ] && { adb shell dumpsys SurfaceFlinger --latency "\"$layer\"" | tr -d '\r'; echo; } >>"$OUT/$sc.sf.raw"
   done
-  sleep 0.5
-
-  # The launcher layer may be recreated after Home; re-read its name.
   layer=$(layer_name)
   gfx=$(adb shell dumpsys gfxinfo "$pkg" framestats | tr -d '\r'); echo "$gfx" >"$OUT/$sc.gfxinfo.txt"
   total=$(awk -F': ' '/^Total frames rendered/{print $2; exit}' <<<"$gfx")
-  if [ -n "${total:-}" ] && [ "${total:-0}" -gt 0 ]; then
+  if [ -z "$layer" ] && [ -n "${total:-}" ] && [ "${total:-0}" -gt 0 ]; then
     src=gfxinfo
     janky=$(awk '/^Janky frames:/{print $3; exit}' <<<"$gfx")
     pct() { awk -v p="$1" -F': ' '$0 ~ "^"p"th percentile"{gsub("ms","",$2); print $2; exit}' <<<"$gfx"; }
     frames=$total; jpct=$(awk -v j="${janky:-0}" -v t="$total" 'BEGIN{printf "%.1f", 100*j/t}')
     p50=$(pct 50); p95=$(pct 95); p99=$(pct 99); missed=-; hz=-
-  elif [ -n "$layer" ]; then
+  elif [ -n "$layer" ]; then  # Tang's own frames (gfxinfo is only Java views)
     src=sf
-    adb shell dumpsys SurfaceFlinger --latency "\"$layer\"" | tr -d '\r' >"$OUT/$sc.sf.txt"
+    cp "$OUT/$sc.sf.raw" "$OUT/$sc.sf.txt"
     read -r frames jpct p50 p95 p99 missed hz < <(awk '
-      NR == 1 { period = $1; next }
+      NF == 1 { if (!period) period = $1; t[++m] = -1; next }
+      NF == 0 { t[++m] = -1; next }
       NF == 3 && $2 > 0 && $2 < 9e18 { t[++m] = $2 }
       END {
         n = 0; j = 0; missed = 0
         for (i = 2; i <= m; i++) {
+          if (t[i] < 0 || t[i-1] < 0) continue
           gap = t[i] - t[i-1]
           if (gap > 100e6) continue            # idle between bursts
           g[++n] = gap / 1e6
