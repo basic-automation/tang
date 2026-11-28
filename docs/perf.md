@@ -15,6 +15,9 @@ Same model, same 500-article corpus (`scripts/embed-bench/corpus.txt`, dumped fr
 
 † ort fp32 + int8 ran in one process: 53.6 s CPU together, split here by their wall-time ratio.
 
+### Decision (user, 2026-11-28)
+**Use ort int8 for now; improve mummu and switch to it later.** ort (`load-dynamic` + Microsoft's onnxruntime-android, 4 threads, `model_qint8_arm64.onnx`) ships for smart topics. The runtime sits behind one `embed(texts) -> Vec<[f32; 384]>` boundary so mummu can replace it without touching the store or the UI. The switch criteria are in ROADMAP Phase 7.5.
+
 ### Decision input
 - **ort int8 is the only candidate that's practical on the phone**: 5 s and ~17 CPU-seconds per 500 articles. A charging-only pass over a typical day's new articles (tens, not hundreds) costs well under a second of CPU. Cost: an **18.2 MB** `libonnxruntime.so` (arm64, uncompressed; from the 28.5 MB AAR) plus the 23 MB model download, and a third-party native library in the APK.
 - **candle and mummu are 26–33× slower on the 10a's ARM cores** than ort int8, although on the desktop mummu CPU (6.7 s) beat candle (9–10 s). [Guessing] Both lack tuned NEON/int8 matmul paths here, and their high system time (61–70 s) suggests thread contention. Neither has an int8 MiniLM path today.
