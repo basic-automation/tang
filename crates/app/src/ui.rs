@@ -1185,7 +1185,9 @@ impl LauncherView {
                             }
                         }
                     }
-                    v.commit_theme_stage(false);
+                    if v.commit_theme_stage(false) {
+                        v.save_if_dirty(cx);
+                    }
                     cx.notify();
                 });
                 if ok.is_err() {
@@ -7295,6 +7297,13 @@ impl LauncherView {
         }
     }
 
+    /// Flush look edits now (state is otherwise only saved on Pause).
+    pub(super) fn save_if_dirty(&mut self, cx: &mut Context<Self>) {
+        if self.state_dirty {
+            self.save_state(cx);
+        }
+    }
+
     fn save_state(&mut self, cx: &mut Context<Self>) {
         self.state_dirty = false;
         let state = self.state.clone();
@@ -8862,6 +8871,7 @@ impl Render for LauncherView {
             self.rebuild(false);
         }
         if self.commit_theme_stage(true) {
+            self.save_if_dirty(cx);
             window.request_animation_frame();
         }
         self.sync_icon_style();

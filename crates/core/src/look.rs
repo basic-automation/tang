@@ -346,6 +346,24 @@ mod tests {
     }
 
     #[test]
+    fn reapply_restores_remixed_preset_exactly() {
+        // Device case: Retro Stripe stamp, then an external wallpaper adopted
+        // (System wallpaper, colours from it) = remixed; a tap restores it.
+        let bs = bundles();
+        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
+        let mut l = Look::from_preset(rs, 2, None);
+        l.adopt_wallpaper(WallpaperSrc::System, None);
+        assert!(l.is_modified(&bs));
+        let bg = l.preset.as_ref().unwrap().bg;
+        l.apply_preset(rs, bg);
+        assert!(!l.is_modified(&bs));
+        assert!(!l.inherit);
+        assert_eq!(l.wallpaper, WallpaperSrc::Bundle { id: "retro-stripe".into(), bg: 2 });
+        assert_eq!(l.colors, ColorSrc::Fixed { palette: rs.theme_at(2).unwrap().palette.clone() });
+        assert_eq!(l, Look::from_preset(rs, 2, None));
+    }
+
+    #[test]
     fn auto_default_migrates_to_wallpaper_colours() {
         let mut cfg = Config::default();
         cfg.palette_mode = PaletteMode::Dark;

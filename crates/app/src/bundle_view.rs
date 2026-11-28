@@ -129,9 +129,12 @@ impl LauncherView {
         log::info!("workspace → {}", self.layout.workspaces[i].name);
     }
 
-    /// `state.looks` key for a picker target: None = the default look.
-    pub(super) fn look_key_for(target: Option<&str>) -> String {
-        target.map_or_else(|| look::DEFAULT_LOOK.to_string(), look::ws_key)
+    /// `state.looks` key for a Themes-sheet target: Some(ws) = that
+    /// workspace's look (opened from its editor); None = the look that owns
+    /// the shown workspace (home menu), so the sheet reads and writes what
+    /// is on screen. An inheriting workspace resolves to the default look.
+    pub(super) fn look_key_for(&self, target: Option<&str>) -> String {
+        target.map_or_else(|| self.owner_key(self.current_ws()), look::ws_key)
     }
 
     /// Key of the look that owns what workspace `i` shows (an inheriting
@@ -344,19 +347,20 @@ impl LauncherView {
 
     /// `>theme ‹id›` / picker / import: apply preset `id` to the default look.
     pub(super) fn set_default_bundle(&mut self, id: &str) {
-        self.apply_preset(None, id);
+        self.apply_preset_to(look::DEFAULT_LOOK, id);
     }
 
-    /// Stamp preset `id` on a look (None = default). Same preset, unmodified
-    /// = nothing to do; same preset, remixed = Re-apply (keeps its bg).
+    /// Stamp preset `id` on the sheet's look (see `look_key_for`). Always
+    /// (re-)applies, so a tap restores the exact preset; same preset keeps
+    /// its bg.
     pub(super) fn apply_preset(&mut self, target: Option<&str>, id: &str) {
-        let key = Self::look_key_for(target);
+        let key = self.look_key_for(target);
+        self.apply_preset_to(&key, id);
+    }
+
+    fn apply_preset_to(&mut self, key: &str, id: &str) {
+        let key = key.to_string();
         if self.theme_stage.as_ref().is_some_and(|s| s.bundle == id && s.target == key) {
-            return;
-        }
-        let cur = self.look_at(&key);
-        let own = self.state.looks.get(&key).is_some_and(|l| !l.inherit) || key == look::DEFAULT_LOOK;
-        if own && cur.preset.as_ref().is_some_and(|p| p.id == id) && !cur.is_modified(&self.bundles.list) {
             return;
         }
         if self.stage_bundle(&key, id) {
@@ -378,14 +382,14 @@ impl LauncherView {
 
     /// Picker "Forget preset": keep the look, drop the stamp ("Your own thang").
     pub(super) fn forget_preset(&mut self, target: Option<&str>) {
-        let key = Self::look_key_for(target);
+        let key = self.look_key_for(target);
         self.edit_look(&key, |l| l.preset = None);
     }
 
     /// Picker Colours row: from the wallpaper, or fixed from the preset (the
     /// stamped bundle's palette at its bg; else whatever is on screen now).
     pub(super) fn set_look_colours(&mut self, target: Option<&str>, from_wallpaper: bool) {
-        let key = Self::look_key_for(target);
+        let key = self.look_key_for(target);
         let l = self.look_at(&key);
         if l.colors.is_wallpaper() == from_wallpaper {
             return;
@@ -408,7 +412,7 @@ impl LauncherView {
     /// Picker Wallpaper row: hand the wallpaper back to the system (Tang
     /// stops setting it for this look).
     pub(super) fn set_look_wallpaper(&mut self, target: Option<&str>, src: look::WallpaperSrc) {
-        let key = Self::look_key_for(target);
+        let key = self.look_key_for(target);
         self.edit_look(&key, |l| l.wallpaper = src);
     }
 

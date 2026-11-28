@@ -725,7 +725,7 @@ impl LauncherView {
 
     fn theme_picker(&self, target: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
-        let key = LauncherView::look_key_for(target.as_deref());
+        let key = self.look_key_for(target.as_deref());
         let look = self.look_at(&key);
         let inherits = target.as_deref().is_some_and(|ws| self.look_inherits(ws));
         let modified = look.is_modified(&self.bundles.list);
@@ -773,6 +773,7 @@ impl LauncherView {
                     .when(!gone, |d| {
                         d.child(self.edit_item("pick-reapply", "Slap the preset back, bang").on_click(cx.listener(move |v, _, _w, cx| {
                             v.apply_preset(tg1.as_deref(), &id);
+                            v.save_if_dirty(cx);
                             cx.notify();
                         })))
                     })
@@ -950,6 +951,7 @@ impl LauncherView {
                     })
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.pick_bundle(tg.clone(), &id);
+                        v.save_if_dirty(cx);
                         cx.notify();
                     }))
                     .into_any_element(),
@@ -975,7 +977,7 @@ impl LauncherView {
         match (target.as_deref(), id) {
             (Some(ws), "default") => self.inherit_default_look(ws),
             (t, id) => {
-                let key = LauncherView::look_key_for(t);
+                let key = self.look_key_for(t);
                 let before = self.look_at(&key);
                 if before.is_modified(&self.bundles.list) {
                     actions_toast("Preset slapped on. Undo if you want your old thang");
@@ -988,7 +990,7 @@ impl LauncherView {
 
     /// Picker "Next background" on the target look.
     fn look_next_background(&mut self, target: Option<&str>) {
-        let key = LauncherView::look_key_for(target);
+        let key = self.look_key_for(target);
         let mut l = self.look_at(&key);
         if l.next_background(&self.bundles.list) {
             self.edit_look(&key, |x| *x = l);
