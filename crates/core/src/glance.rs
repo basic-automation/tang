@@ -168,11 +168,17 @@ pub fn fit(g: &Glance, cols: u32, rows: u32) -> Glance {
 /// ellipsizes to "S...": the weather segment (`WEATHER_CHROME` dp plus its
 /// text) gives way first, then the date takes its short form.
 pub fn fit_width(g: &Glance, cols: u32, rows: u32, avail: f32, char_w: f32) -> Glance {
+    fit_measured(g, cols, rows, avail, |s| s.chars().count() as f32 * char_w)
+}
+
+/// [`fit_width`] with `w` giving the drawn width (dp) of an H2 string —
+/// the UI passes the real text-system measure, so the weather stays
+/// whenever it truly fits.
+pub fn fit_measured(g: &Glance, cols: u32, rows: u32, avail: f32, mut w: impl FnMut(&str) -> f32) -> Glance {
     let mut out = fit(g, cols, rows);
     if out.headline.tap != Tap::Calendar {
         return out;
     }
-    let w = |s: &str| s.chars().count() as f32 * char_w;
     let head = w(&out.headline.text);
     if let Some(wx) = &out.weather {
         if head + WEATHER_CHROME + w(&wx.text) > avail {
@@ -224,6 +230,28 @@ mod tests {
         assert!(f.weather.is_none());
         // Narrower still: the short date, never an ellipsized long one.
         let f = fit_width(&g, 3, 1, 120.0, 14.4);
+        assert_eq!(f.headline.text, "Fri 23");
+    }
+
+    #[test]
+    fn fit_measured_keeps_weather_whenever_it_truly_fits() {
+        let w = Weather { temp: "12°".into(), glyph: WeatherGlyph::Cloud, age_min: 0 };
+        let g = compose(&Facts { weather: Some(w), ..base() });
+        // Narrow real glyphs (~10 dp/char): 11 + 3 chars + chrome = 181 dp.
+        // The 14.4 dp/char estimate would drop it at 220; the measure keeps it.
+        let m = |s: &str| s.chars().count() as f32 * 10.0;
+        assert!(fit_width(&g, 5, 1, 220.0, 14.4).weather.is_none());
+        let f = fit_measured(&g, 5, 1, 220.0, m);
+        assert!(f.weather.is_some());
+        assert_eq!(f.headline.text, "Fri, Nov 23");
+        // One dp short of head + chrome + weather: the weather goes, date whole.
+        let need = 110.0 + WEATHER_CHROME + 30.0;
+        let f = fit_measured(&g, 5, 1, need - 1.0, m);
+        assert!(f.weather.is_none());
+        assert_eq!(f.headline.text, "Fri, Nov 23");
+        assert!(fit_measured(&g, 5, 1, need, m).weather.is_some());
+        // Too narrow for the long date: the short one, never "S...".
+        let f = fit_measured(&g, 5, 1, 100.0, m);
         assert_eq!(f.headline.text, "Fri 23");
     }
 

@@ -258,6 +258,9 @@ pub fn launch(cx: &mut App) {
 /// The open long-press menu.
 struct Menu {
     id: AppId,
+    /// The long-pressed instance (home cell / dock slot); External from
+    /// the drawer and search, where Remove takes every pin.
+    from: lay::Source,
     /// Centre y (logical px) of the pressed row; the menu is anchored to it.
     y: f32,
     /// Centre x of a home / dock / drawer tile; None for full-width result rows.
@@ -643,6 +646,9 @@ struct LauncherView {
     soak_writer: persist::Writer,
     /// At a Glance lines (Phase 6); refreshed only while home is visible.
     glance: Option<launcher_core::glance::Glance>,
+    /// Drawn H2 width of glance strings, keyed by (text, rem bits): the
+    /// width fit measures each frame without reshaping.
+    glance_widths: std::cell::RefCell<HashMap<(String, u32), f32>>,
     /// Long-press menu on the glance, anchored at this point.
     glance_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Cached forecast from the weather job's file (only when weather is on).
@@ -1017,6 +1023,7 @@ impl LauncherView {
             soak,
             soak_writer: persist::Writer::default(),
             glance: None,
+            glance_widths: Default::default(),
             glance_menu: None,
             forecast: None,
             weather_sheet: None,
@@ -2205,6 +2212,7 @@ impl LauncherView {
                         if let Some(m) = &mut v.menu {
                             // Point at this tile, not the left edge of a result row.
                             m.x = Some(bounds.center().x.into());
+                            m.from = from.clone();
                         }
                         cx.notify();
                         true
@@ -3751,9 +3759,17 @@ impl LauncherView {
         // C18: the glance's first appearance fades and rises in (P8).
         let first = self.tog(81, 0, self.glance.is_some()).clamp(0.0, 1.0);
         let Some(g) = self.glance.as_ref().map(|g| {
-            // Line 1 room: slot minus the 10 dp side padding; H2 (24 sp
-            // Righteous) averages ~0.6 em a character.
-            launcher_core::glance::fit_width(g, cols, rows, slot_w - 20.0, 24.0 * 0.6)
+            // Line 1 room: slot minus the 10 dp side padding; H2 strings are
+            // measured by the text system (cached per string and rem size).
+            let ts = cx.text_system().clone();
+            let rem = f32::from(tang_ui::rem_size()).to_bits();
+            let mut memo = self.glance_widths.borrow_mut();
+            if memo.len() > 64 {
+                memo.clear();
+            }
+            launcher_core::glance::fit_measured(g, cols, rows, slot_w - 20.0, |s| {
+                *memo.entry((s.to_owned(), rem)).or_insert_with(|| tang_ui::measure_cx(&ts, s, Type::H2))
+            })
         }) else {
             return div().w(px(slot_w)).h(px(slot_h)).flex_none().into_any_element();
         };
@@ -7755,7 +7771,7 @@ impl LauncherView {
         }
         items.splice(at..at, pins);
         let hide_blocked = self.hide_blocked(&id);
-        self.menu = Some(Menu { id, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false, tab_from: 0.0, tab_retap: false, tab_changed_at: None, held: None, dropped: Default::default(), overscroll: 0.0, over_last: None, over_release: None, reject_at: None, hide_blocked, card: Default::default() });
+        self.menu = Some(Menu { id, from: lay::Source::External, y, x: None, items, shortcuts, icons, opened, layout: None, closing: None, perms_tab: false, scroll: ScrollHandle::new(), btn_down: None, btn_released: None, close_tap: false, tab_from: 0.0, tab_retap: false, tab_changed_at: None, held: None, dropped: Default::default(), overscroll: 0.0, over_last: None, over_release: None, reject_at: None, hide_blocked, card: Default::default() });
     }
 
     /// Hide would fail (config.toml unreadable, unparsable or unsafe to edit):
@@ -8678,7 +8694,7 @@ impl LauncherView {
                 ),
                 _ => continue,
             };
-            let (id, y, item) = (m.id.clone(), m.y, (*item).clone());
+            let (id, y, item, from) = (m.id.clone(), m.y, (*item).clone(), m.from.clone());
             let sid = match &item {
                 MenuItem::Shortcut(k) => m.shortcuts.get(*k).map(|s| s.id.clone()),
                 _ => None,
@@ -8788,6 +8804,19 @@ impl LauncherView {
                             return;
                         }
                         if matches!(item, MenuItem::AddHome | MenuItem::AddDock | MenuItem::Unpin) {
+                            if item == MenuItem::Unpin {
+                                // Launcher3 Remove: only the pressed instance, behind Undo
+                                // (same snackbar and exit motion as drag-to-Remove).
+                                let before = v.layout.clone();
+                                let ws = v.current_ws();
+                                if v.layout.remove_instance(ws, &id, &from) {
+                                    v.removed_with_undo(before, vec![], cx);
+                                    v.query.clear();
+                                    v.hide_keyboard();
+                                }
+                                cx.notify();
+                                return;
+                            }
                             let (cols, rows) = v.home_dims;
                             let ok = match item {
                                 MenuItem::AddHome => v.layout.pin_home(&id, cols.max(4), rows.max(1)),

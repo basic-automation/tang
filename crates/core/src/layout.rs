@@ -1655,6 +1655,39 @@ impl Layout {
         self.dock.remove_item(&it);
     }
 
+    /// The popup's Remove (Launcher3): drop only the long-pressed instance
+    /// — the cell at `Home(pos)` on the grid page shown in `ws`, or dock
+    /// slot `Dock(i)` — when it still holds `id`. From anywhere else
+    /// (drawer, search) there is no instance, so every pin goes (`unpin`).
+    /// False when nothing changed.
+    pub fn remove_instance(&mut self, ws: usize, id: &AppId, from: &Source) -> bool {
+        let it = Item::App(id.clone());
+        match from {
+            Source::Home(pos) => {
+                if ws >= self.workspaces.len() {
+                    return false;
+                }
+                let cells = self.cells_mut(ws);
+                let n = cells.len();
+                cells.retain(|c| !(c.pos() == *pos && c.item == it));
+                cells.len() != n
+            }
+            Source::Dock(i) => {
+                if self.dock.slots.get(*i).and_then(Option::as_ref) == Some(&it) {
+                    self.dock.take(*i);
+                    true
+                } else {
+                    false
+                }
+            }
+            Source::External => {
+                let had = self.on_home(id) || self.in_dock(id);
+                self.unpin(id);
+                had
+            }
+        }
+    }
+
     pub fn default_workspace(&self) -> usize {
         self.workspaces.iter().position(|w| w.default).unwrap_or(0)
     }
@@ -2164,6 +2197,31 @@ pub fn drop_item_at(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn remove_instance_takes_only_the_pressed_copy() {
+        let a = AppId("a".into());
+        let mut l = Layout::default();
+        let ws = l.default_workspace();
+        assert!(l.pin_home(&a, 4, 4));
+        assert!(l.pin_dock(&a));
+        let pos = l.cells(ws)[0].pos();
+        // Wrong slot / wrong cell: nothing changes.
+        assert!(!l.remove_instance(ws, &a, &Source::Dock(3)));
+        assert!(!l.remove_instance(ws, &a, &Source::Home(Pos { row: pos.row + 1, col: pos.col })));
+        // Home copy goes, dock copy stays.
+        assert!(l.remove_instance(ws, &a, &Source::Home(pos)));
+        assert!(!l.on_home(&a) && l.in_dock(&a));
+        // Dock copy by its slot.
+        assert!(l.pin_home(&a, 4, 4));
+        let slot = l.dock.slots.iter().position(|s| s.as_ref() == Some(&Item::App(a.clone()))).unwrap();
+        assert!(l.remove_instance(ws, &a, &Source::Dock(slot)));
+        assert!(l.on_home(&a) && !l.in_dock(&a));
+        // No instance (drawer): every pin goes.
+        assert!(l.pin_dock(&a));
+        assert!(l.remove_instance(ws, &a, &Source::External));
+        assert!(!l.on_home(&a) && !l.in_dock(&a));
+    }
     #[test]
     fn launch_bounds_prefer_the_nearest_icon() {
         let icons = [[10.0, 100.0, 48.0, 48.0], [10.0, 600.0, 48.0, 48.0]];
