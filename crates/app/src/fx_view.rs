@@ -359,7 +359,8 @@ impl LauncherView {
         busy |= m.folder_menu.sync(a, self.folder_menu.as_ref().filter(|_| self.drag.as_ref().map_or(true, |d| !d.lifted)), rm);
         busy |= m.folder_remove.sync(a, self.folder_confirm_remove.as_ref(), rm);
         busy |= m.shape_picker.sync_flag(a, self.shape_picker, rm);
-        let bar = (self.drag.as_ref().is_some_and(|d| d.lifted) && !self.drop_targets.is_empty()).then_some(&self.drop_targets);
+        let lifted = self.drag.as_ref().is_some_and(|d| d.lifted) || self.wdrag.as_ref().is_some_and(|d| d.lifted);
+        let bar = (lifted && !self.drop_targets.is_empty()).then_some(&self.drop_targets);
         busy |= m.drop_bar.sync(a, bar, rm);
         busy |= m.preview.sync(a, self.preview.as_ref(), rm);
         let we = self.widget_edit.as_ref().map(|_| self.we_last.get());

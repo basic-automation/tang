@@ -447,6 +447,25 @@ struct IconReorder {
     snap: Option<(usize, usize, Vec<Cell>, lay::Dock)>,
 }
 
+/// Launcher3 `prepareToUndoDelete`: a removal waits behind an Undo
+/// snackbar; the save and the widget host cleanup (`deleteAppWidgetId`)
+/// happen only when it times out, or when another removal or layout save
+/// replaces it.
+struct PendingRemoval {
+    /// The layout just before the removal (Undo puts it back).
+    before: lay::Layout,
+    /// Widgets whose host side is freed on commit: (id, provider).
+    widgets: Vec<(i32, String)>,
+    /// Snackbar shown since / dismissed at (exit animation).
+    at: Instant,
+    token: u64,
+}
+
+/// Launcher3 snackbar timeout before a removal is committed.
+const UNDO_TIMEOUT: Duration = Duration::from_millis(4000);
+/// Snackbar rise / fade.
+const SNACK_ANIM: Duration = Duration::from_millis(200);
+
 struct Drag {
     item: Item,
     from: lay::Source,
@@ -668,6 +687,11 @@ struct LauncherView {
     folder_hover: Option<(lay::Target, Instant)>,
     /// Icon reorder alarm / live preview (see [`IconReorder`]).
     icon_reorder: Option<IconReorder>,
+    /// Removal waiting behind the Undo snackbar.
+    pending_removal: Option<PendingRemoval>,
+    /// Snackbar on its way out (since), so it fades instead of popping.
+    snack_out: Option<Instant>,
+    removal_token: u64,
     /// App dragged out of an open folder.
     drag_from_folder: Option<String>,
     /// Grid page the lifted icon came from (a cross-page drop removes it there).
@@ -999,6 +1023,9 @@ impl LauncherView {
             folder_confirm_remove: None,
             folder_hover: None,
             icon_reorder: None,
+            pending_removal: None,
+            snack_out: None,
+            removal_token: 0,
             drag_from_folder: None,
             drag_from_page: None,
             edge_hold: None,
@@ -1883,6 +1910,11 @@ impl LauncherView {
     }
 
     fn save_layout(&mut self, cx: &mut Context<Self>) {
+        // Any other change commits a pending removal (its Undo would
+        // otherwise roll this change back too).
+        if let Some(p) = self.pending_removal.take() {
+            self.finish_removal(p);
+        }
         let mut layout = self.layout.clone();
         // A dropped widget still binding / configuring isn't saved (nor its
         // push-aside): a kill mid-configure must not leave a dead slot.
@@ -1892,6 +1924,108 @@ impl LauncherView {
         let path = self.paths.layout.clone();
         let (w, gen) = (self.layout_writer.clone(), self.layout_writer.ticket());
         cx.background_executor().spawn(async move { w.write(gen, "layout.toml", || layout.save(&path)) }).detach();
+    }
+
+    /// The layout was just changed by a removal (`before` = as it was):
+    /// show the Undo snackbar and defer the save and the widget host
+    /// cleanup until it times out.
+    pub(super) fn removed_with_undo(&mut self, before: lay::Layout, widgets: Vec<(i32, String)>, cx: &mut Context<Self>) {
+        if let Some(p) = self.pending_removal.take() {
+            // A second removal commits the first (one snackbar at a time).
+            self.finish_removal(p);
+            self.save_layout(cx);
+        }
+        self.removal_token += 1;
+        let token = self.removal_token;
+        self.pending_removal = Some(PendingRemoval { before, widgets, at: Instant::now(), token });
+        self.snack_out = None;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNDO_TIMEOUT).await;
+            let _ = this.update(cx, |v, cx| {
+                if v.pending_removal.as_ref().is_some_and(|p| p.token == token) {
+                    v.commit_removal(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Remove a placed widget behind the Undo snackbar.
+    pub(super) fn remove_widget_with_undo(&mut self, id: i32, cx: &mut Context<Self>) {
+        let before = self.layout.clone();
+        let prov = self.layout.widgets.iter().find(|w| w.id == id).map(|w| w.provider.clone()).unwrap_or_default();
+        self.layout.widgets.retain(|w| w.id != id);
+        self.removed_with_undo(before, vec![(id, prov)], cx);
+    }
+
+    /// Host-side cleanup of a removal (no save).
+    fn finish_removal(&mut self, p: PendingRemoval) {
+        for (id, prov) in p.widgets {
+            self.widget_removed(id, &prov);
+        }
+        self.snack_out = Some(Instant::now());
+    }
+
+    /// Snackbar timed out: the removal is final.
+    fn commit_removal(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = self.pending_removal.take() else { return };
+        self.finish_removal(p);
+        self.save_layout(cx);
+    }
+
+    /// Undo: everything comes back where it was (icons FLIP home).
+    fn undo_removal(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = self.pending_removal.take() else { return };
+        let page = self.layout.current_page;
+        self.layout = p.before;
+        self.layout.current_page = page;
+        self.snack_out = Some(Instant::now());
+        self.icons_moving.set(true);
+        self.buzz(actions::Haptic::Confirm);
+        cx.notify();
+    }
+
+    /// "Gone with a bang · Undo" above the dock: rises and fades in, fades out.
+    fn snackbar_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let now = Instant::now();
+        let rm = tang_ui::pill::reduce_motion();
+        let k = |since: Instant| if rm { 1.0 } else { (now.saturating_duration_since(since).as_secs_f32() / SNACK_ANIM.as_secs_f32()).clamp(0.0, 1.0) };
+        let (vis, live) = match (&self.pending_removal, self.snack_out) {
+            (Some(p), _) => (k(p.at), true),
+            (None, Some(out)) => (1.0 - k(out), false),
+            _ => return None,
+        };
+        if vis <= 0.0 {
+            return None;
+        }
+        if vis < 1.0 {
+            self.icons_moving.set(true);
+        }
+        let t = self.themes.active();
+        let g = self.geo;
+        let e = vis * vis * (3.0 - 2.0 * vis);
+        let mut bar = tang_ui::card(t)
+            .id("undo-snack")
+            .absolute()
+            .left(px(g.x0 + 8.0))
+            .right(px(g.x0 + 8.0))
+            .top(px(g.dock_top - 64.0 + 16.0 * (1.0 - e)))
+            .h(px(48.0))
+            .px_4()
+            .flex()
+            .items_center()
+            .justify_between()
+            .opacity(e)
+            .child(div().ty(Type::P).text_color(c(t.text())).child("Gone with a bang"));
+        if live {
+            bar = bar.child(
+                div().id("undo-snack-btn").px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Undo, dang!").on_click(cx.listener(|v, _, _w, cx| {
+                    v.undo_removal(cx);
+                })),
+            );
+        }
+        Some(bar.into_any_element())
     }
 
     /// One home / dock icon: tap launches, label per the grid rule.
@@ -4541,10 +4675,7 @@ impl LauncherView {
                     div().id("wedit-remove").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("Remove")
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_edit = None;
-                            let prov = v.layout.widgets.iter().find(|w| w.id == id).map(|w| w.provider.clone()).unwrap_or_default();
-                            v.layout.widgets.retain(|w| w.id != id);
-                            v.widget_removed(id, &prov);
-                            v.save_layout(cx);
+                            v.remove_widget_with_undo(id, cx);
                             cx.notify();
                         })),
                 )
@@ -4916,14 +5047,12 @@ impl LauncherView {
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_menu = None;
                             match target {
-                                None => v.layout.home.wordmark_rows = 0,
-                                Some(id) => {
-                                    let prov = v.layout.widgets.iter().find(|w| w.id == id).map(|w| w.provider.clone()).unwrap_or_default();
-                                    v.layout.widgets.retain(|w| w.id != id);
-                                    v.widget_removed(id, &prov);
+                                None => {
+                                    v.layout.home.wordmark_rows = 0;
+                                    v.save_layout(cx);
                                 }
+                                Some(id) => v.remove_widget_with_undo(id, cx),
                             }
-                            v.save_layout(cx);
                             cx.notify();
                         })),
                 )
@@ -5335,7 +5464,8 @@ impl LauncherView {
         let targets = self.fx.drop_bar.drawn()?;
         let t = self.themes.active();
         let (top, bottom) = self.bar_span();
-        let hover = self.drag.as_ref().filter(|d| d.lifted).and_then(|d| self.bar_target_at(d.pos, vw));
+        let pos = self.drag.as_ref().filter(|d| d.lifted).map(|d| d.pos).or(self.wdrag.as_ref().filter(|d| d.lifted).map(|d| d.pos));
+        let hover = pos.and_then(|p| self.bar_target_at(p, vw));
         Some(
             div()
                 .absolute()
@@ -5460,16 +5590,20 @@ impl LauncherView {
         if let Some(k) = self.bar_target_at(p, vw) {
             let ws = self.current_ws();
             match k {
-                DropTarget::Remove if cross => remove_at_source(self),
                 DropTarget::Remove => {
-                    match &d.from {
-                        lay::Source::Home(pos) => self.layout.cells_mut(ws).retain(|c| c.pos() != *pos),
-                        lay::Source::Dock(i) => {
-                            self.layout.dock.take(*i);
+                    let before = self.layout.clone();
+                    if cross {
+                        remove_at_source(self);
+                    } else {
+                        match &d.from {
+                            lay::Source::Home(pos) => self.layout.cells_mut(ws).retain(|c| c.pos() != *pos),
+                            lay::Source::Dock(i) => {
+                                self.layout.dock.take(*i);
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     }
-                    self.save_layout(cx);
+                    self.removed_with_undo(before, vec![], cx);
                 }
                 DropTarget::AppInfo | DropTarget::Uninstall => {
                     if let Item::App(id) = &d.item {
@@ -9766,6 +9900,7 @@ impl Render for LauncherView {
         let ov_folder_remove = { let e = drawn!(self, folder_confirm_remove, folder_remove, self.folder_remove_view(cx)); self.fx.layer_one(&self.fx.folder_remove, e) };
         let ov_shape = { let e = drawn_flag!(self, shape_picker, shape_picker, self.shape_picker_view(cx)); self.fx.layer_one(&self.fx.shape_picker, e) };
         let ov_drop_bar = self.fx.layer(&self.fx.drop_bar, self.drop_bar_view(vw).into_iter().collect(), Layers::All);
+        let ov_snack = self.snackbar_view(cx);
         // A1 settings push from the right (§5.4); A13 recordings over it.
         let ov_settings = { let e = drawn_flag!(self, settings_open, settings, self.fx.settings.mounted().then(|| self.settings_view(vw, top, bottom, cx))); self.fx.layer(&self.fx.settings, e.into_iter().collect(), Layers::Push) };
         let ov_rec = self.fx.layer(&self.fx.rec, rec_overlay.into_iter().collect(), Layers::Push);
@@ -10063,6 +10198,7 @@ impl Render for LauncherView {
             .children(ov_shape)
             .children(menu_els)
             .children(ov_drop_bar)
+            .children(ov_snack)
             .children(self.drop_hint(cx))
             .children(self.drag_overlay())
             .children(ov_wdrag)

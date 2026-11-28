@@ -216,6 +216,8 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Drop a shortcut outside the grid → it springs back and stays pinned (pixel-parity L1)
 - [ ] Move both icons off page 3 onto page 2 → page 3 and its dot go away when the drag ends; the first grid page is never removed even when empty, and a page holding only a widget stays (pixel-parity Stage 7, H8)
 - [ ] On a last page holding only a widget, drag an icon past the right edge → a new page opens (pixel-parity M10)
+- [ ] Drop an icon, a folder and a configured widget on Remove, and remove a widget from its menu and its edit chrome → each fades out and "Gone with a bang · Undo, dang!" rises above the dock; Undo puts it back in the exact cell (widget still bound, no reconfigure); after ~4 s the snackbar fades and the removal is saved; a second removal commits the first (pixel-parity Stage 6, H10/M12)
+- [ ] Lift a placed widget → the drop bar shows Remove; dropping it there removes it behind the Undo snackbar (pixel-parity H12)
 - [ ] While dragging, use Remove, App info and Uninstall on the drop bar (cancel the dialog) → the targets ring and each action works (4.6)
 - [ ] Leave dock slots empty → they stay empty (no suggestions; dock behaves like the home grid)
 - [ ] Swipe down on home → the shade opens, and closing a sheet never pulls the shade down (4.6)

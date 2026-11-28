@@ -320,6 +320,10 @@ impl LauncherView {
         self.home_menu = None;
         self.widget_menu = None;
         self.chip_hover = Default::default();
+        // Launcher3 `DeleteDropTarget`: a placed widget can be removed by
+        // dropping it on Remove at the top (picker drags have nothing to remove).
+        let placed = matches!(self.wdrag.as_ref().map(|d| &d.kind), Some(WKind::Existing(_)));
+        self.drop_targets = if placed { vec![super::DropTarget::Remove] } else { vec![] };
         self.buzz(actions::Haptic::LongPress);
     }
 
@@ -667,6 +671,25 @@ impl LauncherView {
             let m = &mut self.fx;
             m.wdrag.sync(&mut m.a, Some(&r), rm);
             *self.wdrag_exit.borrow_mut() = Some((r, r, Instant::now()));
+        }
+        // Dropped on Remove: the widget goes behind the Undo snackbar.
+        let vw = self.geo.x0 * 2.0 + self.geo.cell_w * self.geo.cols as f32;
+        let remove = p.filter(|_| self.wdrag.as_ref().is_some_and(|d| d.lifted)).and_then(|p| self.bar_target_at(p, vw)) == Some(super::DropTarget::Remove);
+        self.drop_targets.clear();
+        if remove {
+            self.edge_hold = None;
+            if let Some(mut d) = self.wdrag.take() {
+                if let Some(s) = d.snap.take() {
+                    self.restore_snap(&s);
+                }
+                self.wdrag_land = None;
+                self.buzz(actions::Haptic::Confirm);
+                self.back_to_drag_source(Some(d.src_ws), d.src_page);
+                if let WKind::Existing(id) = d.kind {
+                    self.remove_widget_with_undo(id, cx);
+                }
+            }
+            return;
         }
         let lands = p.is_some() && solvable && self.wdrag.as_ref().is_some_and(|d| d.fits && d.cand.is_some());
         self.wdrag_land = if lands { self.wdrag_cell_rect() } else { self.wdrag.as_ref().filter(|d| d.lifted && p.is_some()).and_then(|d| d.src_rect) };
