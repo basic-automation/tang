@@ -8,9 +8,9 @@
 #
 # Steps: reset `dumpsys gfxinfo` for the package, run the gesture, then read
 # `dumpsys gfxinfo dev.physics515.launcher framestats` and print total frames,
-# janky frames and janky %. Tang draws through wgpu/Vulkan, not HWUI, so gfxinfo
-# may count no frames; the script then falls back to SurfaceFlinger's present
-# timestamps for the launcher's layer (`dumpsys SurfaceFlinger --latency`), and a
+# janky frames and janky %. Those HWUI frames are only the Java views (native
+# widgets, sheets); Tang draws through wgpu/Vulkan, so the script always reads
+# SurfaceFlinger's present timestamps for Tang's SurfaceView BLAST layer
 # frame counts as janky when its present gap exceeds 1.5 refresh periods. It also
 # prints the app's own per-burst lines (debug builds: `tag=motion frames= dropped=
 # p95= p99=`) from logcat.
@@ -55,7 +55,11 @@ if [ "$gesture" = swipe ]; then X1=${2:?}; Y1=${3:?}; X2=${4:?}; Y2=${5:?}; MS=$
 
 adb logcat -c
 adb shell dumpsys gfxinfo "$pkg" reset >/dev/null
-layer=$(adb shell dumpsys SurfaceFlinger --list | tr -d '\r' | grep -F "$pkg" | grep -v -i 'background\|bounds' | tail -n 1 || true)
+# Tang presents into its SurfaceView's BLAST layer. Newer builds list layers as
+# `RequestedLayerState{<name> parentId=... z=...}`: unwrap to the bare name.
+layer=$(adb shell dumpsys SurfaceFlinger --list | tr -d '\r' \
+  | sed -E 's/^RequestedLayerState\{//; s/ (parentId|relativeParentId|z)=.*$//; s/\}$//' \
+  | grep -F "SurfaceView[$pkg/" | grep -F '(BLAST)' | tail -n 1 || true)
 [ -n "$layer" ] && adb shell dumpsys SurfaceFlinger --latency-clear "\"$layer\"" >/dev/null 2>&1 || true
 
 for _ in $(seq "$reps"); do run_gesture; done
@@ -68,10 +72,13 @@ echo "gesture: $gesture x$reps"
 if [ -n "${total:-}" ] && [ "${total:-0}" -gt 0 ]; then
   pct=$(awk -v j="${janky:-0}" -v t="$total" 'BEGIN{printf "%.1f", 100*j/t}')
   echo "gfxinfo: frames=$total janky=${janky:-0} janky%=$pct"
-  grep -E '^(50th|90th|95th|99th) percentile' <<<"$gfx" | sed 's/^/gfxinfo: /'
+  grep -m4 -E '^(50th|90th|95th|99th) percentile' <<<"$gfx" | sed 's/^/gfxinfo: /'
+  echo "gfxinfo: HWUI frames are the Java views (native widgets, sheets), not Tang's wgpu surface"
 else
-  echo "gfxinfo: no HWUI frames (Tang renders with wgpu); using SurfaceFlinger presents"
-  if [ -z "$layer" ]; then
+  echo "gfxinfo: no HWUI frames (Tang renders with wgpu)"
+fi
+# Tang's own frames: SurfaceFlinger presents on its BLAST layer, always.
+if [ -z "$layer" ]; then
     echo "surfaceflinger: launcher layer not found" >&2
   else
     adb shell dumpsys SurfaceFlinger --latency "\"$layer\"" | tr -d '\r' | awk '
@@ -88,6 +95,5 @@ else
         printf "surfaceflinger: layer refresh=%.0f Hz frames=%d janky=%d janky%%=%.1f missed_vsyncs=%d\n",
           1e9 / period, n, j, 100 * j / n, missed
       }'
-  fi
 fi
 adb logcat -d | grep -F 'tag=motion' | sed 's/^.*tag=motion/app: tag=motion/' || echo "app: no tag=motion lines (release build without motion-stats?)"
