@@ -1655,6 +1655,51 @@ impl Layout {
         self.dock.remove_item(&it);
     }
 
+    /// The popup's Remove (Launcher3): drop only the long-pressed
+    /// instance when it still holds `id` — the cell at `Home(pos)` on the
+    /// grid page shown in `ws`, dock slot `Dock(i)`, or the app's entry in
+    /// `Folder(f)` (a folder left with one app dissolves, as on drag-out).
+    /// `None` (drawer, search) has no instance: nothing is removed, and the
+    /// popup offers no Remove there. False when nothing changed.
+    pub fn remove_instance(&mut self, ws: usize, id: &AppId, at: &Instance) -> bool {
+        let it = Item::App(id.clone());
+        match at {
+            Instance::Home(pos) => {
+                if ws >= self.workspaces.len() {
+                    return false;
+                }
+                let cells = self.cells_mut(ws);
+                let n = cells.len();
+                cells.retain(|c| !(c.pos() == *pos && c.item == it));
+                cells.len() != n
+            }
+            Instance::Dock(i) => {
+                if self.dock.slots.get(*i).and_then(Option::as_ref) == Some(&it) {
+                    self.dock.take(*i);
+                    true
+                } else {
+                    false
+                }
+            }
+            Instance::Folder(f) => {
+                let Some(folder) = self.folder_mut(f) else { return false };
+                let n = folder.apps.len();
+                folder.apps.retain(|a| a != id);
+                let changed = folder.apps.len() != n;
+                if changed {
+                    self.dissolve_small_folders();
+                }
+                changed
+            }
+            Instance::None => false,
+        }
+    }
+
+    /// Whether `at` still holds `id` (the popup offers Remove only then).
+    pub fn holds_instance(&self, ws: usize, id: &AppId, at: &Instance) -> bool {
+        self.clone().remove_instance(ws, id, at)
+    }
+
     pub fn default_workspace(&self) -> usize {
         self.workspaces.iter().position(|w| w.default).unwrap_or(0)
     }
@@ -2033,6 +2078,17 @@ pub enum Source {
     External,
 }
 
+/// One placed copy of an app, as the long-press popup's Remove sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Instance {
+    Home(Pos),
+    Dock(usize),
+    /// Inside folder `id`.
+    Folder(String),
+    /// Drawer, search, suggestions: not a placed copy.
+    None,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Home(Pos),
@@ -2164,6 +2220,51 @@ pub fn drop_item_at(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remove_instance_takes_only_the_pressed_copy() {
+        let a = AppId("a".into());
+        let mut l = Layout::default();
+        let ws = l.default_workspace();
+        assert!(l.pin_home(&a, 4, 4));
+        assert!(l.pin_dock(&a));
+        let pos = l.cells(ws)[0].pos();
+        // Wrong slot / wrong cell: nothing changes.
+        assert!(!l.remove_instance(ws, &a, &Instance::Dock(3)));
+        assert!(!l.remove_instance(ws, &a, &Instance::Home(Pos { row: pos.row + 1, col: pos.col })));
+        assert!(l.holds_instance(ws, &a, &Instance::Home(pos)));
+        // Home copy goes, dock copy stays.
+        assert!(l.remove_instance(ws, &a, &Instance::Home(pos)));
+        assert!(!l.on_home(&a) && l.in_dock(&a));
+        // Dock copy by its slot.
+        assert!(l.pin_home(&a, 4, 4));
+        let slot = l.dock.slots.iter().position(|s| s.as_ref() == Some(&Item::App(a.clone()))).unwrap();
+        assert!(l.remove_instance(ws, &a, &Instance::Dock(slot)));
+        assert!(l.on_home(&a) && !l.in_dock(&a));
+        // No instance (drawer / search): nothing to remove.
+        assert!(!l.holds_instance(ws, &a, &Instance::None));
+        assert!(!l.remove_instance(ws, &a, &Instance::None));
+        assert!(l.on_home(&a));
+    }
+
+    #[test]
+    fn remove_instance_in_folder_leaves_other_copies_and_dissolves() {
+        let (a, b, c) = (AppId("a".into()), AppId("b".into()), AppId("c".into()));
+        let mut l = Layout::default();
+        let ws = l.default_workspace();
+        assert!(l.pin_home(&a, 4, 4));
+        let f = l.make_folder("F", vec![a.clone(), b.clone(), c.clone()]);
+        l.cells_mut(ws).push(Cell { row: 2, col: 2, item: Item::Folder(f.clone()) });
+        // Only the folder entry goes; the home copy of `a` stays.
+        assert!(l.remove_instance(ws, &a, &Instance::Folder(f.clone())));
+        assert_eq!(l.folder(&f).unwrap().apps, vec![b.clone(), c.clone()]);
+        assert!(l.on_home(&a));
+        assert!(!l.remove_instance(ws, &a, &Instance::Folder(f.clone())));
+        // Down to one app: the folder dissolves into it in place.
+        assert!(l.remove_instance(ws, &b, &Instance::Folder(f.clone())));
+        assert!(l.folder(&f).is_none());
+        assert!(l.cells(ws).iter().any(|x| x.pos() == Pos { row: 2, col: 2 } && x.item == Item::App(c.clone())));
+    }
+
     #[test]
     fn launch_bounds_prefer_the_nearest_icon() {
         let icons = [[10.0, 100.0, 48.0, 48.0], [10.0, 600.0, 48.0, 48.0]];
