@@ -39,6 +39,9 @@ public final class WeatherJob extends JobService {
             new File(c.getFilesDir(), "weather.json").delete();
             return;
         }
+        JobInfo pending = js.getPendingJob(JOB_ID);
+        if (pending != null && url.equals(prefs(c).getString("url", null))
+                && pending.getIntervalMillis() == Math.max(1, hours) * 3600_000L) return;
         prefs(c).edit().putString("url", url).apply();
         JobInfo job = new JobInfo.Builder(JOB_ID, new ComponentName(c, WeatherJob.class))
                 .setRequiresCharging(true)

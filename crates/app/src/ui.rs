@@ -951,6 +951,7 @@ impl LauncherView {
         let config = persist::load_config(&paths);
         let state = persist::load_state(&paths);
         let layout = persist::load_layout(&paths, &config);
+        reschedule_jobs(&layout);
         let mut guard: launcher_core::guard::Guard = launcher_core::config::load(&paths.guard).unwrap_or_default();
         let safe_mode = guard.on_start_after(now(), actions::last_exit_was_crash());
         let mut soak: launcher_core::soak::Soak = launcher_core::config::load(&paths.soak).unwrap_or_default();
@@ -10600,3 +10601,25 @@ mod motion_k_tests {
     }
 }
 
+
+/// Re-arm background jobs on every start. A package update or force-stop cancels
+/// all of the app's JobScheduler jobs, and the feed/smart ones were otherwise only
+/// scheduled once the Feed page opened. Each Java `configure` is a no-op when the
+/// job is already pending. Off the UI thread: the smart flag lives in feed.db.
+fn reschedule_jobs(layout: &Layout) {
+    let w = layout.weather.clone();
+    let feed = layout.home.feed;
+    std::thread::spawn(move || {
+        if w.enabled && w.has_place() {
+            launcher_android_bridge::glance::configure_weather(true, &launcher_core::weather::forecast_url(&w), w.refresh_h);
+        }
+        if !feed { return }
+        launcher_android_bridge::feed::configure_job(true);
+        let db = launcher_android_bridge::feed::dir(&actions::files_dir()).join("feed.db");
+        if let Ok(store) = tang_feed::store::Store::open(&db) {
+            if tang_feed::prefs::Prefs::load(&store).smart_topics {
+                launcher_android_bridge::feed::configure_smart_job(true);
+            }
+        }
+    });
+}
