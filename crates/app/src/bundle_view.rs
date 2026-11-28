@@ -600,7 +600,14 @@ impl LauncherView {
         // First hang over the user's own wallpaper: save it so a system look
         // can restore it later.
         let users_up = self.bundles.wall.want.as_deref().is_none_or(|k| k.starts_with(SYSTEM_KEY));
+        let was_adopted = self.bundles.wall.want.as_deref().is_some_and(|k| k.starts_with(SYSTEM_KEY));
         let Some(gen) = self.bundles.wall.request(&key) else { return };
+        if was_adopted {
+            // Leaving an adopted wallpaper for a Tang hang: drop the on-disk
+            // `system:` marker now, so a hang that never lands (refused,
+            // killed) can't make the next launch re-adopt over this pick.
+            let _ = std::fs::remove_file(self.paths.cache.join(WALL_KEY_FILE));
+        }
         let cur = self.bundles.wall.home_gen.clone();
         // motion: static (a value, not a mount)
         let save_user = (self.state.user_wallpaper.is_none() && users_up && !self.bundles.wall.copy_denied).then(|| self.looks_dir().join(USER_WALLPAPER));
