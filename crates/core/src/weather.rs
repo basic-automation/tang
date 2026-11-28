@@ -31,7 +31,7 @@ pub struct WeatherPrefs {
     pub lat: f64,
     pub lon: f64,
     pub units: Units,
-    /// Refresh interval in hours (job runs only while charging + unmetered).
+    /// Refresh interval in hours (background job: charging + unmetered; home also fetches on view when stale).
     pub refresh_h: u8,
 }
 
@@ -180,6 +180,22 @@ pub fn updated(f: &Forecast, now_utc: i64) -> String {
     if m < 1 { "Fresh as hell".into() } else if m < 60 { format!("Rang in {m} min ago") } else if m < 48 * 60 { format!("Rang in {} h ago", m / 60) } else { format!("Rang in {} d ago", m / 1440) }
 }
 
+/// Minimum spacing between fetch-on-view attempts (successful or not).
+pub const VIEW_FETCH_SPACING_S: i64 = 15 * 60;
+
+/// Fetch-on-view: home just became visible. Fetch when the cache is missing
+/// or older than `refresh_h`, but not more than once per
+/// [`VIEW_FETCH_SPACING_S`] (a failing network must not retry every resume).
+pub fn needs_view_fetch(fetched_at: Option<i64>, last_attempt: Option<i64>, now_utc: i64, refresh_h: u8) -> bool {
+    if last_attempt.is_some_and(|a| now_utc - a < VIEW_FETCH_SPACING_S && now_utc >= a) {
+        return false;
+    }
+    match fetched_at {
+        None => true,
+        Some(t) => now_utc - t >= refresh_h.max(1) as i64 * 3600,
+    }
+}
+
 /// Open-Meteo forecast URL: only coordinates and units leave the device.
 pub fn forecast_url(p: &WeatherPrefs) -> String {
     format!(
@@ -241,5 +257,29 @@ mod tests {
     fn prefs_default_off() {
         let p: WeatherPrefs = toml::from_str("").unwrap();
         assert!(!p.enabled && p.refresh_h == 2);
+    }
+
+    #[test]
+    fn view_fetch_staleness() {
+        let h = 3600;
+        // Missing cache: fetch.
+        assert!(needs_view_fetch(None, None, 10 * h, 2));
+        // Fresh: no fetch.
+        assert!(!needs_view_fetch(Some(9 * h), None, 10 * h, 2));
+        // Exactly refresh_h old: fetch.
+        assert!(needs_view_fetch(Some(8 * h), None, 10 * h, 2));
+        // The bug: 17 h old.
+        assert!(needs_view_fetch(Some(0), None, 17 * h, 2));
+        // Respects longer interval.
+        assert!(!needs_view_fetch(Some(5 * h), None, 10 * h, 6));
+        // Spacing: tried 5 min ago, still stale -> wait.
+        assert!(!needs_view_fetch(Some(0), Some(17 * h - 300), 17 * h, 2));
+        assert!(!needs_view_fetch(None, Some(17 * h - 300), 17 * h, 2));
+        // Spacing elapsed: try again.
+        assert!(needs_view_fetch(Some(0), Some(17 * h - VIEW_FETCH_SPACING_S), 17 * h, 2));
+        // Clock went backwards past the last attempt: do not get stuck.
+        assert!(needs_view_fetch(Some(0), Some(20 * h), 17 * h, 2));
+        // refresh_h 0 treated as 1 h.
+        assert!(!needs_view_fetch(Some(10 * h - 60), None, 10 * h, 0));
     }
 }

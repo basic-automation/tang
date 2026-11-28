@@ -106,6 +106,17 @@ mod jni_calls {
         .map_err(|e| log::error!("weatherConfigure: {e}"));
     }
 
+    /// Home is visible and the weather cache is stale: one background fetch on
+    /// any network (Java drops it if one is already in flight). No scheduling.
+    pub fn weather_fetch_on_view() {
+        let _ = call_bridge("weatherFetchOnView", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("weatherFetchOnView"), jni::jni_sig!("()V"), &[])
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+        .map_err(|e| log::error!("weatherFetchOnView: {e}"));
+    }
+
     pub fn open_weather_app() {
         let _ = call_bridge("openWeatherApp", |env, cls| {
             env.call_static_method(cls, jni::jni_str!("openWeatherApp"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string())

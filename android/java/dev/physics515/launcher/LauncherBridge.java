@@ -1669,6 +1669,11 @@ public final class LauncherBridge {
         if (on) handler.post(() -> WeatherJob.fetch(ctx));
     }
 
+    /** Home became visible and the weather cache is stale: one background fetch. Scheduling stays with configure. */
+    public static void weatherFetchOnView() {
+        WeatherJob.fetchAsync(ctx);
+    }
+
     /** The user's weather app: first launchable app whose package or label says "weather". */
     public static void openWeatherApp() {
         for (LauncherActivityInfo i : la.getActivityList(null, Process.myUserHandle())) {

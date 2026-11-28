@@ -1570,6 +1570,7 @@ impl LauncherView {
                 }
                 self.sf_dismissed = sh.search_first_dismissed;
                 self.recordings_prepare(cx);
+                self.weather_on_view();
                 self.finish_theme_imports();
                 match self.themes.reload_if_changed() {
                     Ok(true) => log::info!("theme reloaded"),
@@ -3710,6 +3711,31 @@ impl LauncherView {
             .into_any_element()
     }
 
+
+    /// Home became visible: fetch once if the weather cache is stale. Scheduling
+    /// is `reschedule_jobs` at start. The file read and JNI call run off the UI thread.
+    fn weather_on_view(&mut self) {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        static LAST_ATTEMPT: AtomicI64 = AtomicI64::new(i64::MIN);
+        let w = &self.layout.weather;
+        if !(w.enabled && w.has_place()) {
+            return;
+        }
+        let refresh_h = w.refresh_h;
+        std::thread::spawn(move || {
+            let now_s = now() as i64;
+            let fetched_at = std::fs::read_to_string(actions::files_dir().join("weather.json"))
+                .ok()
+                .and_then(|s| launcher_core::weather::parse_forecast(&s))
+                .map(|f| f.fetched_at);
+            let last = LAST_ATTEMPT.load(Ordering::Relaxed);
+            if !launcher_core::weather::needs_view_fetch(fetched_at, (last != i64::MIN).then_some(last), now_s, refresh_h) {
+                return;
+            }
+            LAST_ATTEMPT.store(now_s, Ordering::Relaxed);
+            launcher_android_bridge::glance::weather_fetch_on_view();
+        });
+    }
 
     fn refresh_glance(&mut self) {
         if !self.layout.home.glance {

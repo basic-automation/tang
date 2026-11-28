@@ -42,7 +42,9 @@ public final class WeatherJob extends JobService {
         JobInfo pending = js.getPendingJob(JOB_ID);
         if (pending != null && url.equals(prefs(c).getString("url", null))
                 && pending.getIntervalMillis() == Math.max(1, hours) * 3600_000L) return;
-        prefs(c).edit().putString("url", url).apply();
+        prefs(c).edit().putString("url", url).putInt("hours", Math.max(1, hours)).apply();
+        // Background path stays charging + unmetered (Phase 6 battery gate:
+        // no new wakeups). Freshness while the user looks is fetch-on-view.
         JobInfo job = new JobInfo.Builder(JOB_ID, new ComponentName(c, WeatherJob.class))
                 .setRequiresCharging(true)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
@@ -50,6 +52,25 @@ public final class WeatherJob extends JobService {
                 .setPersisted(true)
                 .build();
         js.schedule(job);
+        GlanceLog.log(c, "weather-job-scheduled");
+    }
+
+    /** After a package update: same configure path as start-up, from the saved prefs. */
+    static void reschedule(Context c) {
+        SharedPreferences p = prefs(c);
+        String url = p.getString("url", null);
+        if (url == null) return;
+        configure(c, true, url, p.getInt("hours", 2));
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean inFlight = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Fetch-on-view: one background fetch on any network; dropped if one is already running. */
+    static void fetchAsync(Context c) {
+        if (!inFlight.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            try { fetch(c); } finally { inFlight.set(false); }
+        }, "weather-view").start();
     }
 
     static String get(String url) throws Exception {
