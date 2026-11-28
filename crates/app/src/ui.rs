@@ -704,11 +704,11 @@ struct LauncherView {
     pending_cols: Option<PendingColumns>,
     /// Grid size whose "doesn't fit" sheet was cancelled: don't ask again.
     fit_dismissed: Option<(u32, u32)>,
-    /// Grid rows of the last portrait frame (landscape shows fewer rows of
-    /// the same layout); `None` until a portrait frame was laid out.
-    portrait_rows: Option<u32>,
-    /// A column change made before any portrait frame: regrid on the first.
-    cols_deferred: Option<u32>,
+    /// Stable inputs of the portrait grid from the last portrait frame
+    /// (landscape shows fewer rows of the same layout); `None` until a
+    /// portrait frame was laid out. Lasting layout changes take their rows
+    /// from this ([`lay::PortraitGrid::rows`]), never from a frame's rows.
+    portrait: Option<lay::PortraitGrid>,
     settings_scroll: ScrollHandle,
     sheet: Option<SheetTrack>,
     /// Momentum of a released sheet pan still arrives with this start position; ignore it.
@@ -1024,8 +1024,7 @@ impl LauncherView {
             slider_track: Default::default(),
             pending_cols: None,
             fit_dismissed: None,
-            portrait_rows: None,
-            cols_deferred: None,
+            portrait: None,
             settings_scroll: ScrollHandle::new(),
             sheet: None,
             sheet_ignore: None,
@@ -1328,7 +1327,7 @@ impl LauncherView {
                 self.edit = Default::default();
                 self.rec_close();
                 self.shape_picker = false;
-                self.pending_cols = None;
+                self.dismiss_cols();
                 if fx.closed_overlays {
                     self.close_drawer();
                 }
@@ -1352,7 +1351,7 @@ impl LauncherView {
                 } else if self.rec_back() {
                 } else if self.feed_back() {
                 } else if self.pending_cols.is_some() {
-                    self.pending_cols = None;
+                    self.dismiss_cols();
                 } else if self.folder_rename.is_some() {
                     self.finish_folder_rename();
                 } else if self.folder_confirm_remove.take().is_some() {
@@ -3025,21 +3024,35 @@ impl LauncherView {
         // past the bottom are clipped above (never regridded here: Launcher3
         // migrates the grid only when the grid setting changes; an older
         // layout's are fixed once, at load, by `fit_widgets_past_bottom`).
-        // Both wait for the row count to hold over two portrait frames
-        // (insets settled); each runs at most once, never per frame.
-        let settled = !landscape && rows > 0 && self.portrait_rows == Some(rows);
+        // Both wait for the portrait grid's stable inputs to hold over two
+        // frames (insets settled) and take rows from them, not from this
+        // frame (whose top region may hold transient rows); each runs at
+        // most once, never per frame.
+        let pg = lay::PortraitGrid { width: vw, height: avail - dock_h - glance_h, label_h: label_h(), labels: self.layout.home.labels, wordmark_rows: self.layout.home.wordmark_rows as u32 };
+        let settled = !landscape && rows > 0 && self.portrait == Some(pg);
         if !landscape && rows > 0 {
-            self.portrait_rows = Some(rows);
+            self.portrait = Some(pg);
         }
+        // A regrid or fit this frame changed the cells read above: the icon
+        // fit below waits for the next frame's fresh view of them.
+        let mut changed = false;
         if settled && !self.layout.read_only && self.pending_cols.is_none() {
-            if let Some(c) = self.cols_deferred.take() {
-                self.regrid(c, rows, false, cx);
-            } else if self.layout.fit_widgets_past_bottom(rows) {
-                log::info!("home: one-time fit of widgets past row {rows}");
+            let cols_now = self.layout.columns;
+            let prows = pg.rows(cols_now);
+            if let Some(from) = self.layout.regrid_from {
+                log::info!("home: deferred column change {from} → {cols_now}, regrid for {prows} portrait rows");
+                changed = true;
+                self.regrid(cols_now, prows, false, cx);
+            } else if let Some(r) = self.layout.fit_widgets_past_bottom(prows) {
+                log::info!("home: one-time fit of widgets past row {prows}: moved to new pages {:?} {:?}, adopted {:?}, orphaned {:?}", r.moved_to_new_page, r.new_pages, r.adopted, r.orphaned);
+                if !r.moved_to_new_page.is_empty() {
+                    actions::toast("No room for that thang, so it got its own page. Bang!");
+                }
+                changed = true;
                 self.layout_dirty = true;
             }
         }
-        if !landscape && !hidden.is_empty() && rows > 0 && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
+        if settled && !changed && !hidden.is_empty() && self.pending_cols.is_none() && self.fit_dismissed != Some((cols, rows)) {
             match lay::fit_into(&blocked, cols, rows).map(|mut v| {
                 lay::strip_widget_blocks(&mut v);
                 v
@@ -5564,19 +5577,32 @@ impl LauncherView {
         if self.layout.read_only {
             return;
         }
-        // Portrait grid rows: landscape shows fewer rows of the same layout
-        // and must never shrink or move anything. Unknown (launched sideways)
-        // = record the setting and regrid on the first portrait frame.
-        let Some(rows) = self.portrait_rows else {
-            self.cols_deferred = Some(cols);
-            cx.notify();
+        // Portrait grid rows for the NEW column count, from the portrait
+        // grid's stable inputs (landscape shows fewer rows of the same
+        // layout and must never shrink or move anything). Unknown (launched
+        // sideways): the setting changes and is saved now; the regrid waits
+        // for the first settled portrait frame (`regrid_from`, kept across
+        // an app kill).
+        let Some(pg) = self.portrait else {
+            log::info!("columns {} → {cols}: regrid deferred to the first portrait frame", self.layout.columns);
+            self.layout.defer_columns(cols);
+            self.save_layout(cx);
             return;
         };
         // Launcher3 grid migration over every grid page of every workspace:
         // widgets keep their spot (pulled in from the edges, else the
         // nearest free span, else a new page), icons stay put unless a
         // widget now covers them or they fell off the grid.
-        self.regrid(cols, rows, false, cx);
+        self.regrid(cols, pg.rows(cols), false, cx);
+    }
+
+    /// Close the "doesn't fit" sheet without yanking: a deferred column
+    /// change it was asking about is backed out (saved on the next frame).
+    fn dismiss_cols(&mut self) {
+        if self.pending_cols.take().is_some_and(|p| p.regrid) && self.layout.cancel_deferred_columns() {
+            log::info!("columns: deferred change declined, back to {}", self.layout.columns);
+            self.layout_dirty = true;
+        }
     }
 
     /// Run `Layout::regrid`; pins that fit nowhere go through the confirm
@@ -5584,6 +5610,9 @@ impl LauncherView {
     fn regrid(&mut self, cols: u32, rows: u32, allow_drop: bool, cx: &mut Context<Self>) {
         match self.layout.regrid(cols, rows, allow_drop) {
             Ok(r) => {
+                if !r.adopted.is_empty() || !r.orphaned.is_empty() {
+                    log::warn!("columns {cols}: orphan widgets adopted {:?}, left without a grid page {:?}", r.adopted, r.orphaned);
+                }
                 if !r.moved_to_new_page.is_empty() {
                     log::info!("columns {cols}: widgets {:?} moved to new pages {:?}", r.moved_to_new_page, r.new_pages);
                     actions::toast("No room for that thang, so it got its own page. Bang!");
@@ -6205,9 +6234,10 @@ impl LauncherView {
                         .child(
                             div().flex().justify_end().gap_2()
                                 .child(div().id("cols-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
-                                    if let Some(p) = v.pending_cols.take() {
+                                    if let Some(p) = v.pending_cols.as_ref() {
                                         v.fit_dismissed = Some((p.cols, v.geo.rows));
                                     }
+                                    v.dismiss_cols();
                                     cx.notify();
                                 })))
                                 .child(
@@ -6215,8 +6245,8 @@ impl LauncherView {
                                         .on_click(cx.listener(|v, _, _w, cx| {
                                             if let Some(p) = v.pending_cols.take() {
                                                 if p.regrid {
-                                                    if let Some(rows) = v.portrait_rows.filter(|_| !v.layout.read_only) {
-                                                        v.regrid(p.cols, rows, true, cx);
+                                                    if let Some(pg) = v.portrait.filter(|_| !v.layout.read_only) {
+                                                        v.regrid(p.cols, pg.rows(p.cols), true, cx);
                                                     }
                                                 } else {
                                                     let ws = v.layout.default_workspace();

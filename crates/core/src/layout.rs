@@ -2,7 +2,7 @@
 //! drop rules. Pure data, no Android: every rule in the roadmap's "Pixel shell"
 //! section that can be decided without a screen lives (and is tested) here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -513,8 +513,11 @@ pub fn reorder_span(widgets: &[Cell], icons: &[Cell], cols: u32, rows: u32, w: u
     if w == 0 || h == 0 || w > cols || h > rows {
         return None;
     }
-    let used: BTreeSet<Pos> = widgets.iter().map(Cell::pos).collect();
-    let icon_at: BTreeSet<Pos> = icons.iter().map(Cell::pos).filter(|p| !used.contains(p)).collect();
+    // Only cells inside the grid count (out-of-bounds pins and blocks
+    // neither take nor free a cell here).
+    let inside = |p: &Pos| p.row < rows && p.col < cols;
+    let used: BTreeSet<Pos> = widgets.iter().map(Cell::pos).filter(inside).collect();
+    let icon_at: BTreeSet<Pos> = icons.iter().map(Cell::pos).filter(|p| inside(p) && !used.contains(p)).collect();
     let free_total = (cols * rows) as i64 - used.len() as i64 - icon_at.len() as i64;
     (0..=rows - h)
         .flat_map(|r| (0..=cols - w).map(move |c| Pos { row: r, col: c }))
@@ -603,6 +606,9 @@ pub struct Regrid {
     pub new_pages: Vec<(usize, String)>,
     /// Widgets whose page or workspace was gone, moved to a grid page.
     pub adopted: Vec<i32>,
+    /// Widgets whose page is gone and whose workspace has no grid page to
+    /// adopt them (left as they are; the caller logs them).
+    pub orphaned: Vec<i32>,
 }
 
 /// Seat icons around a page's (re-seated) widgets on a `cols × rows` grid,
@@ -784,6 +790,12 @@ pub struct Layout {
     /// The one-time fit of widgets past the portrait grid's bottom row ran.
     #[serde(default)]
     pub bottom_fitted: bool,
+    /// A column change made where the portrait grid was unknown (launched
+    /// sideways): `columns` already holds the new value (settings shows it),
+    /// this is the old one, and the regrid runs on the first settled
+    /// portrait frame, also after an app kill.
+    #[serde(default)]
+    pub regrid_from: Option<u32>,
 }
 
 fn default_columns() -> u32 {
@@ -834,6 +846,7 @@ impl Layout {
             weather: Default::default(),
             stack_placed: false,
             bottom_fitted: false,
+            regrid_from: None,
         }
     }
 
@@ -1060,7 +1073,7 @@ impl Layout {
                 let cells = &next.workspaces[ws].pages[pi].cells;
                 // A page with no widgets reflows in reading order on a column
                 // change (as before); otherwise pins stay put where they can.
-                let fitted = if seated.is_empty() && cols != self.columns { reflow(cells, cols, rows) } else { fit_around(cells, &seated, cols, rows) };
+                let fitted = if seated.is_empty() && cols != self.regrid_from.unwrap_or(self.columns) { reflow(cells, cols, rows) } else { fit_around(cells, &seated, cols, rows) };
                 next.workspaces[ws].pages[pi].cells = match fitted {
                     Ok(c) => c,
                     Err(o) => {
@@ -1070,48 +1083,82 @@ impl Layout {
                 };
             }
             // Widgets with no room: new grid pages after the last page.
-            let mut page: Option<(String, Vec<HostedWidget>)> = None;
-            for i in homeless {
-                let mut w = next.widgets[i].clone();
-                let min_w = (w.min_cols as u32).clamp(1, cols);
-                let want = if w.cols == 0 { cols } else { (w.cols as u32).clamp(min_w, cols) };
-                let h = (w.rows as u32).clamp(1, rows);
-                let occ = |ws_: &[HostedWidget]| with_widget_blocks(&[], ws_, cols, None);
-                let fits = page.as_ref().and_then(|(_, on)| find_span(&occ(on), cols, rows, want, h));
-                let at = match fits {
-                    Some(p) => p,
-                    None => {
-                        if let Some((id, _)) = page.take() {
-                            out.new_pages.push((ws, id));
-                        }
-                        let id = next.workspaces[ws].new_page_id("grid");
-                        next.workspaces[ws].pages.push(Page::grid(&id));
-                        page = Some((id, vec![]));
-                        Pos { row: 0, col: 0 }
-                    }
-                };
-                let (id, on) = page.as_mut().unwrap();
-                w.at = Some(at);
-                if !(w.cols == 0 && want == cols) {
-                    w.cols = want.min(u8::MAX as u32) as u8;
-                }
-                w.rows = h.min(u8::MAX as u32) as u8;
-                w.page = id.clone();
-                w.ws = next.widget_ws_tag(ws);
-                out.moved_to_new_page.push(w.id);
-                on.push(w.clone());
-                next.widgets[i] = w;
-            }
-            if let Some((id, _)) = page {
-                out.new_pages.push((ws, id));
-            }
+            next.seat_on_new_pages(ws, &homeless, cols, rows, &mut out);
         }
         if !out.dropped.is_empty() && !allow_drop {
             return Err(out);
         }
         next.columns = cols;
+        next.regrid_from = None;
         *self = next;
         Ok(out)
+    }
+
+    /// Record a column change whose regrid must wait for a portrait frame:
+    /// `columns` takes `cols` now (and is saved), the old count is kept in
+    /// `regrid_from` until [`Layout::regrid`] runs.
+    pub fn defer_columns(&mut self, cols: u32) {
+        if cols == self.columns {
+            return;
+        }
+        self.regrid_from = Some(self.regrid_from.unwrap_or(self.columns));
+        self.columns = cols;
+        if self.regrid_from == Some(cols) {
+            self.regrid_from = None;
+        }
+    }
+
+    /// Back out a deferred column change (its regrid was declined).
+    pub fn cancel_deferred_columns(&mut self) -> bool {
+        match self.regrid_from.take() {
+            Some(c) => {
+                self.columns = c;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Put the placed widgets `idx` of workspace `ws` on new grid pages
+    /// appended to it (Launcher3: no room → its own page), packing them in
+    /// reading order. Listed in `out.moved_to_new_page` / `out.new_pages`.
+    fn seat_on_new_pages(&mut self, ws: usize, idx: &[usize], cols: u32, rows: u32, out: &mut Regrid) {
+        let next = self;
+        let mut page: Option<(String, Vec<HostedWidget>)> = None;
+        for &i in idx {
+            let mut w = next.widgets[i].clone();
+            let min_w = (w.min_cols as u32).clamp(1, cols);
+            let want = if w.cols == 0 { cols } else { (w.cols as u32).clamp(min_w, cols) };
+            let h = (w.rows as u32).clamp(1, rows);
+            let occ = |ws_: &[HostedWidget]| with_widget_blocks(&[], ws_, cols, None);
+            let fits = page.as_ref().and_then(|(_, on)| find_span(&occ(on), cols, rows, want, h));
+            let at = match fits {
+                Some(p) => p,
+                None => {
+                    if let Some((id, _)) = page.take() {
+                        out.new_pages.push((ws, id));
+                    }
+                    let id = next.workspaces[ws].new_page_id("grid");
+                    next.workspaces[ws].pages.push(Page::grid(&id));
+                    page = Some((id, vec![]));
+                    Pos { row: 0, col: 0 }
+                }
+            };
+            let (id, on) = page.as_mut().unwrap();
+            w.at = Some(at);
+            if !(w.cols == 0 && want == cols) {
+                w.cols = want.min(u8::MAX as u32) as u8;
+            }
+            w.rows = h.min(u8::MAX as u32) as u8;
+            w.page = id.clone();
+            w.ws = next.widget_ws_tag(ws);
+            out.moved_to_new_page.push(w.id);
+            on.push(w.clone());
+            next.widgets[i] = w;
+        }
+        if let Some((id, _)) = page {
+            out.new_pages.push((ws, id));
+        }
     }
 
     /// Placed widgets on no grid page (their page or workspace is gone, e.g.
@@ -1133,8 +1180,11 @@ impl Layout {
                 Some(id) => self.workspaces.iter().position(|x| &x.id == id).unwrap_or_else(|| self.default_workspace()),
                 None => self.default_workspace(),
             };
-            let Some(pi) = self.grid_index(ws) else { continue };
-            let Some(page) = self.workspaces.get(ws).and_then(|x| x.pages.get(pi)).filter(|p| p.is_grid()).map(|p| p.id.clone()) else { continue };
+            let page = self.grid_index(ws).and_then(|pi| self.workspaces.get(ws).and_then(|x| x.pages.get(pi))).filter(|p| p.is_grid()).map(|p| p.id.clone());
+            let Some(page) = page else {
+                out.orphaned.push(w.id);
+                continue;
+            };
             let tag = self.widget_ws_tag(ws);
             let w = &mut self.widgets[i];
             w.page = page;
@@ -1144,20 +1194,40 @@ impl Layout {
     }
 
     /// One-time load fix (`bottom_fitted`): a layout from an earlier version
-    /// can hold widgets running past the bottom row of the portrait grid.
-    /// Regrids once for `rows` (portrait grid rows) without unpinning
-    /// anything; if pins would drop it leaves the layout alone. Returns
-    /// true when the layout changed (the flag included), so the caller saves.
-    pub fn fit_widgets_past_bottom(&mut self, rows: u32) -> bool {
+    /// can hold widgets running past the bottom row of the portrait grid
+    /// (`rows`, from [`PortraitGrid::rows`]). Regrids once without unpinning
+    /// anything; if that would unpin icons, only the widgets past the bottom
+    /// move to new grid pages instead (Launcher3: no room → its own page), so
+    /// no widget is ever left out of view. `Some(report)` when the layout
+    /// changed (the caller saves and logs it), `None` when nothing moved.
+    pub fn fit_widgets_past_bottom(&mut self, rows: u32) -> Option<Regrid> {
         if self.bottom_fitted || rows == 0 {
-            return false;
+            return None;
         }
         self.bottom_fitted = true;
-        let past = self.widgets.iter().any(|w| w.at.is_some_and(|a| a.row + (w.rows as u32).max(1) > rows));
-        if past {
-            let _ = self.regrid(self.columns, rows, false);
+        let past = |w: &HostedWidget| w.at.is_some_and(|a| a.row + (w.rows as u32).max(1) > rows);
+        if !self.widgets.iter().any(past) {
+            return None;
         }
-        true
+        let cols = self.columns.max(1);
+        match self.regrid(cols, rows, false) {
+            Ok(r) => Some(r),
+            Err(_) => {
+                let mut out = Regrid::default();
+                let mut by_ws: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+                for (i, w) in self.widgets.iter().enumerate().filter(|(_, w)| past(w)) {
+                    let ws = match &w.ws {
+                        Some(id) => self.workspaces.iter().position(|x| &x.id == id).unwrap_or_else(|| self.default_workspace()),
+                        None => self.default_workspace(),
+                    };
+                    by_ws.entry(ws).or_default().push(i);
+                }
+                for (ws, idx) in by_ws {
+                    self.seat_on_new_pages(ws, &idx, cols, rows, &mut out);
+                }
+                Some(out)
+            }
+        }
     }
 
     /// Workspace id to record on a widget placed in `ws` (`None` for the default).
@@ -1417,6 +1487,40 @@ pub fn dock_icon(slot_w: f32) -> f32 {
 /// Fit for dock icons per row: same 24 dp + gap floor as the grid, min 3.
 pub fn fit_dock_icons(width_dp: f32) -> u32 {
     fit_columns(width_dp).max(MIN_DOCK_ICONS)
+}
+
+/// Stable inputs of the PORTRAIT home grid, for any lasting layout change
+/// (column change, one-time fits, the confirm sheet): never the current
+/// frame's rows, which shrink while the top region holds transient rows
+/// (stacked widgets) or landscape shows fewer rows of the same layout.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PortraitGrid {
+    /// Grid width in dp (portrait, side insets removed).
+    pub width: f32,
+    /// Height from the top inset to the dock's top, dp (portrait).
+    pub height: f32,
+    /// Label line height (font scale applied).
+    pub label_h: f32,
+    /// Labels setting.
+    pub labels: bool,
+    /// Rows the wordmark setting reserves at the top.
+    pub wordmark_rows: u32,
+}
+
+impl PortraitGrid {
+    /// Cell height for `cols` columns (same rule as home: icon, label, 8 dp).
+    pub fn cell_h(&self, cols: u32) -> f32 {
+        let cols = clamp_columns(cols, self.width);
+        let cell_w = cell_width(self.width, cols);
+        let icon = grid_icon_for(cell_w, cols);
+        icon + if self.labels && cell_w >= 40.0 { self.label_h + 4.0 } else { 0.0 } + 8.0
+    }
+
+    /// Canonical grid rows (below the wordmark) for `cols` columns.
+    pub fn rows(&self, cols: u32) -> u32 {
+        let total = home_rows(0.0, self.height, self.cell_h(cols));
+        total - self.wordmark_rows.min(total.saturating_sub(1))
+    }
 }
 
 /// Rows = floor((dock top − top-region bottom) / cell height).
@@ -2564,12 +2668,107 @@ mod spans_lock_tests {
         let mut l = two_pages();
         l.current_page = Some(0);
         l.widgets = vec![wid(1, Pos { row: 3, col: 0 }, 2, 2)];
-        assert!(l.fit_widgets_past_bottom(4));
+        assert!(l.fit_widgets_past_bottom(4).is_some());
         assert_eq!(l.widgets[0].at, Some(Pos { row: 2, col: 0 }));
         assert!(l.bottom_fitted);
         l.widgets[0].at = Some(Pos { row: 3, col: 0 });
-        assert!(!l.fit_widgets_past_bottom(2));
+        assert!(l.fit_widgets_past_bottom(2).is_none());
         assert_eq!(l.widgets[0].at, Some(Pos { row: 3, col: 0 }));
+    }
+
+    #[test]
+    fn fit_widgets_past_bottom_nothing_past_reports_no_change() {
+        let mut l = two_pages();
+        l.widgets = vec![wid(1, Pos { row: 0, col: 0 }, 2, 2)];
+        let before = l.widgets.clone();
+        assert!(l.fit_widgets_past_bottom(4).is_none());
+        assert_eq!(l.widgets, before);
+        assert!(l.bottom_fitted);
+    }
+
+    #[test]
+    fn fit_widgets_past_bottom_full_page_moves_widget_to_new_page() {
+        // 2x2 grid full of icons; a widget past the bottom can't be pulled
+        // in without unpinning: it gets its own page, no icon is lost, and
+        // it is never left hidden.
+        let mut l = two_pages();
+        l.columns = 2;
+        let cells: Vec<Cell> = (0..4).map(|i| Cell { row: i / 2, col: i % 2, item: Item::App(format!("a{i}").as_str().into()) }).collect();
+        l.workspaces[0].pages[0].cells = cells.clone();
+        l.workspaces[0].pages[1].cells = cells.clone();
+        l.widgets = vec![wid(7, Pos { row: 2, col: 0 }, 2, 1)];
+        let r = l.fit_widgets_past_bottom(2).expect("changed");
+        assert_eq!(r.moved_to_new_page, vec![7]);
+        assert_eq!(r.new_pages.len(), 1);
+        assert_eq!(l.widgets[0].page, r.new_pages[0].1);
+        assert_eq!(l.widgets[0].at, Some(Pos { row: 0, col: 0 }));
+        assert_eq!(l.workspaces[0].pages[0].cells, cells);
+        assert_eq!(l.workspaces[0].pages.len(), 3);
+        assert!(l.bottom_fitted);
+    }
+
+    #[test]
+    fn deferred_columns_set_now_regrid_later() {
+        let mut l = two_pages();
+        l.workspaces[0].pages[0].cells = (0..5).map(|i| Cell { row: 0, col: i, item: Item::App(format!("a{i}").as_str().into()) }).collect();
+        l.defer_columns(4);
+        assert_eq!((l.columns, l.regrid_from), (4, Some(5)));
+        // Survives a save/load round trip (app killed before portrait).
+        let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back.regrid_from, Some(5));
+        // The page has no widgets: it reflows, as a 5 → 4 change would.
+        l.regrid(4, 3, false).unwrap();
+        assert_eq!(l.regrid_from, None);
+        assert_eq!(l.columns, 4);
+        assert!(l.workspaces[0].pages[0].cells.iter().all(|c| c.col < 4));
+        // Cancel backs a deferred change out.
+        l.defer_columns(6);
+        assert!(l.cancel_deferred_columns());
+        assert_eq!((l.columns, l.regrid_from), (4, None));
+        // Changing back to the old count clears the pending regrid.
+        l.defer_columns(6);
+        l.defer_columns(4);
+        assert_eq!((l.columns, l.regrid_from), (4, None));
+    }
+
+    #[test]
+    fn portrait_grid_rows_ignore_frame_and_follow_columns() {
+        let g = PortraitGrid { width: 412.0, height: 700.0, label_h: 20.0, labels: true, wordmark_rows: 1 };
+        let cell = g.cell_h(5);
+        assert_eq!(g.rows(5), (700.0 / cell).floor() as u32 - 1);
+        // More columns: smaller icons, never fewer rows.
+        assert!(g.rows(7) >= g.rows(5));
+        // Wordmark never takes every row.
+        let tiny = PortraitGrid { height: cell * 1.5, wordmark_rows: 3, ..g };
+        assert_eq!(tiny.rows(5), 1);
+        assert_eq!(PortraitGrid { height: 0.0, ..g }.rows(5), 0);
+    }
+
+    #[test]
+    fn reorder_span_ignores_cells_outside_the_grid() {
+        // 2x1 grid, one icon inside, three left out of bounds by a shrink:
+        // a 1x1 span pushing the icon still has the other cell free.
+        let icons = vec![
+            Cell { row: 0, col: 0, item: Item::App("a".into()) },
+            Cell { row: 5, col: 0, item: Item::App("b".into()) },
+            Cell { row: 5, col: 1, item: Item::App("c".into()) },
+        ];
+        // Before: the out-of-bounds icons ate the free count and this was None.
+        assert_eq!(reorder_span(&[], &icons, 2, 1, 1, 1, Pos { row: 0, col: 0 }), Some(Pos { row: 0, col: 1 }));
+        // An out-of-bounds widget block doesn't take a cell either.
+        let blocks = vec![Cell { row: 9, col: 9, item: Item::Folder(WIDGET_BLOCK.into()) }];
+        assert_eq!(reorder_span(&blocks, &icons, 2, 1, 1, 1, Pos { row: 0, col: 1 }), Some(Pos { row: 0, col: 1 }));
+    }
+
+    #[test]
+    fn orphan_widget_without_grid_page_is_reported() {
+        let mut l = two_pages();
+        l.workspaces[0].pages = vec![];
+        l.widgets = vec![on(wid(3, Pos { row: 0, col: 0 }, 1, 1), "gone")];
+        let mut out = Regrid::default();
+        l.adopt_orphan_widgets(&mut out);
+        assert_eq!(out.orphaned, vec![3]);
+        assert!(out.adopted.is_empty());
     }
 
     #[test]
