@@ -678,6 +678,7 @@ impl LauncherView {
         self.drop_targets.clear();
         if remove {
             self.edge_hold = None;
+            // motion: exits via fx.wdrag (the ghost fades out over Remove)
             if let Some(mut d) = self.wdrag.take() {
                 if let Some(s) = d.snap.take() {
                     self.restore_snap(&s);
