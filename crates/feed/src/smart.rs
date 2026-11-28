@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 pub const DIM: usize = 384;
 pub const MAX_TOKENS: usize = 128;
 pub const BATCH: usize = 16;
-/// Articles per job pass at most (a day's new articles fit; a fresh library catches up over passes).
-pub const PASS_LIMIT: usize = 500;
+/// Articles per job pass at most: the 2000 the feed page loads take ~18 s on the 10a (500 in 4.6 s);
+/// older items catch up over later charges.
+pub const PASS_LIMIT: usize = 2000;
 
 pub const RELEASE: &str = "https://github.com/physics515/tang/releases/download/smart-topics-v1/";
 

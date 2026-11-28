@@ -34,7 +34,7 @@ pub fn job_refresh(files: &Path, ctx: &str) -> Result<usize, String> {
     Ok(r.new_items)
 }
 
-/// One embedding pass, capped at 500 articles / 3 minutes (a fresh library catches up over several charges).
+/// One embedding pass, capped at 2000 articles / 3 minutes (a fresh library catches up over several charges).
 fn smart_pass(e: &mut Engine, feed_dir: &Path) -> Result<tang_feed::smart::Pass, String> {
     use tang_feed::smart;
     let mut emb = tang_feed::smart_ort::OrtEmbedder::load(&smart::dir(feed_dir))?;
