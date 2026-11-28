@@ -4445,16 +4445,19 @@ impl LauncherView {
                 .rounded(px(16.0))
                 .border_2()
                 .border_color(c(t.accent()))
-                .bg(ca(t.surface(), 0xb0))
+                // Tang widgets draw live under the frame (Pixel: the selected
+                // widget stays as is, only the ring and handles are added).
+                .when(tang.is_none(), |d| d.bg(ca(t.surface(), 0xb0)))
                 .overflow_hidden()
                 .flex()
                 .items_center()
                 .justify_center()
                 .ty(Type::P)
                 .text_color(c(t.text()))
-                .child(match preview {
-                    Some(im) => img(im).w(px((rect[2] - 16.0).max(16.0))).h(px((rect[3] - 16.0).max(16.0))).into_any_element(),
-                    None => div().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(label).into_any_element(),
+                .child(match (tang, preview) {
+                    (Some(_), _) => div().into_any_element(),
+                    (None, Some(im)) => img(im).w(px((rect[2] - 16.0).max(16.0))).h(px((rect[3] - 16.0).max(16.0))).into_any_element(),
+                    (None, None) => div().font_family("Righteous").text_size(tang_ui::rem(16.0)).text_color(c(t.text())).child(label).into_any_element(),
                 })
                 .into_any_element(),
             // Handles per axis only where the widget can resize (Launcher3
@@ -8729,10 +8732,14 @@ pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32
     }
     // The longest word must fit the wrap width (layers reserve 3 steps on the right).
     // The edit caret is not a letter: tapping to edit must not shrink the text.
-    let longest = text.trim_end_matches('▏').split_whitespace().map(|w| w.chars().count()).max().unwrap_or(1).max(1) as f32;
+    let longest = text.trim_end_matches('▏').split_whitespace().map(shrikhand_em).fold(0.0f32, f32::max).max(0.5) + SHRIKHAND_OVERHANG_EM;
     let wrap_for = |s: f32| (width - 48.0 - 3.0 * step_for(s)).max(48.0);
-    if 0.9 * size * longest > wrap_for(size) {
-        size = lay::snap_size((wrap_for(size) / (0.9 * longest)).clamp(16.0, 128.0));
+    if size * longest > wrap_for(size) {
+        size = lay::snap_size((wrap_for(size) / longest).clamp(16.0, 128.0));
+        // snap_size may round up: step down until the word really fits.
+        while size > 16.0 && size * longest > wrap_for(size) {
+            size = lay::snap_size(size - 1.0);
+        }
     }
     let step = step_for(size);
     let line_h = size * 1.2;
@@ -8767,27 +8774,43 @@ pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32
     stack.into_any_element()
 }
 
-/// Estimated wrapped line count (greedy, by word) for centring; Shrikhand
-/// runs ≈ 0.9 em per glyph on device, so this errs toward one line too many.
+/// Shrikhand advance widths (per 1000 em) for ASCII 32..=126, read from
+/// assets/fonts/Shrikhand-Regular.ttf (hmtx). Other characters use 0.9 em.
+const SHRIKHAND_ADV: [u16; 95] = [200, 361, 426, 584, 655, 1316, 819, 259, 473, 517, 414, 657, 291, 569, 297, 450, 711, 452, 710, 722, 786, 676, 723, 650, 720, 735, 353, 353, 690, 700, 690, 682, 1065, 698, 761, 692, 772, 671, 631, 757, 834, 404, 590, 787, 651, 1035, 727, 733, 683, 733, 759, 689, 759, 788, 733, 1144, 809, 789, 734, 522, 552, 523, 615, 869, 258, 654, 677, 542, 655, 560, 416, 635, 710, 366, 335, 699, 366, 1048, 716, 656, 691, 682, 579, 593, 430, 686, 599, 927, 598, 620, 662, 495, 439, 495, 532];
+/// Most ink any Shrikhand glyph draws past its advance (the "g" tail etc.).
+const SHRIKHAND_OVERHANG_EM: f32 = 0.21;
+
+/// Width of `word` in em, from the font's real advances.
+fn shrikhand_em(word: &str) -> f32 {
+    word.chars()
+        .map(|ch| match ch as u32 {
+            c @ 32..=126 => SHRIKHAND_ADV[(c - 32) as usize] as f32 / 1000.0,
+            _ => 0.9,
+        })
+        .sum()
+}
+
+/// Wrapped line count (greedy, by word, measured advances) for centring and
+/// clamping. A word wider than the line breaks across lines.
 fn wordmark_lines(text: &str, size: f32, wrap_w: f32) -> usize {
-    let per_line = ((wrap_w / (0.9 * size)).floor() as usize).max(1);
-    let (mut lines, mut used) = (1usize, 0usize);
+    let line_em = (wrap_w / size - SHRIKHAND_OVERHANG_EM).max(0.5);
+    let space = SHRIKHAND_ADV[0] as f32 / 1000.0;
+    let (mut lines, mut used) = (1usize, 0.0f32);
     for word in text.split_whitespace() {
-        let mut n = word.chars().count();
-        let need = if used == 0 { n } else { used + 1 + n };
-        if need <= per_line {
+        let mut w = shrikhand_em(word);
+        let need = if used == 0.0 { w } else { used + space + w };
+        if need <= line_em {
             used = need;
             continue;
         }
-        if used > 0 {
+        if used > 0.0 {
             lines += 1;
         }
-        // A word longer than a line breaks across lines.
-        while n > per_line {
+        while w > line_em {
             lines += 1;
-            n -= per_line;
+            w -= line_em;
         }
-        used = n;
+        used = w;
     }
     lines
 }
