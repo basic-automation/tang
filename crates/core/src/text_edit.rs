@@ -1021,21 +1021,37 @@ mod tests {
                 let s = alphabet[rnd(alphabet.len())];
                 let len = t.text().len() + 3;
                 match rnd(16) {
-                    0 => drop(t.insert(s)),
-                    1 => drop(t.backspace()),
-                    2 => drop(t.delete_forward()),
+                    0 => {
+                        let _ = t.insert(s);
+                    }
+                    1 => {
+                        let _ = t.backspace();
+                    }
+                    2 => {
+                        let _ = t.delete_forward();
+                    }
                     3 => t.set_selection(rnd(len), rnd(len)),
                     4 => t.select_word_at(rnd(len)),
                     5 => t.move_caret([Move::Left, Move::Right, Move::WordLeft, Move::WordRight, Move::Up, Move::Down, Move::LineStart, Move::LineEnd][rnd(8)], rnd(2) == 0),
-                    6 => drop(t.paste(s)),
-                    7 => drop(t.cut()),
-                    8 => drop(t.set_marked(None, s, Some(0..rnd(4)))),
+                    6 => {
+                        let _ = t.paste(s);
+                    }
+                    7 => {
+                        let _ = t.cut();
+                    }
+                    8 => {
+                        let _ = t.set_marked(None, s, Some(0..rnd(4)));
+                    }
                     9 => t.unmark(),
-                    10 => drop(t.delete_surrounding(rnd(3), rnd(3))),
-                    11 => drop(t.delete_word_back()),
+                    10 => {
+                        let _ = t.delete_surrounding(rnd(3), rnd(3));
+                    }
+                    11 => {
+                        let _ = t.delete_word_back();
+                    }
                     12 => {
                         let a = rnd(len);
-                        drop(t.replace(a..a + rnd(4), s));
+                        let _ = t.replace(a..a + rnd(4), s);
                     }
                     13 => {
                         // A mirror that typed `s` at a random UTF-16 spot.
@@ -1043,10 +1059,12 @@ mod tests {
                         let at = snap(&m, rnd(len));
                         m.insert_str(at, s);
                         let u = m[..at + s.len()].encode_utf16().count();
-                        drop(t.apply_mirror(&m, (u, u), None));
+                        let _ = t.apply_mirror(&m, (u, u), None);
                     }
                     14 => t.select_all(),
-                    _ => drop(t.set_text(s)),
+                    _ => {
+                        let _ = t.set_text(s);
+                    }
                 }
                 t.check();
             }
