@@ -2858,7 +2858,7 @@ impl LauncherView {
             .px_3().py(px(4.0 * fl)).rounded(px(12.0))
             .bg(tang_ui::enter::fade(c(popup::muted(t)), fl)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), fl))
             .text_color(c(t.text())).overflow_hidden().whitespace_nowrap().flex().items_center()
-            .child(div().rounded(px(4.0)).bg(ca(t.accent(), if renaming && self.folder_rename_sel { 0.35 * fl } else { 0.0 })).child(f.name.clone()))
+            .child(div().rounded(px(4.0)).bg(ca(t.accent(), if renaming && self.folder_rename_sel { (90.0 * fl) as u8 } else { 0 })).child(f.name.clone()))
             .child(div().opacity(if renaming && !self.folder_rename_sel { fl } else { 0.0 }).child("▏"))
             .into_any_element();
         let rename_id = fid.clone();
