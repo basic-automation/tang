@@ -10178,6 +10178,16 @@ impl Render for LauncherView {
             // floating over sheet and scrim.
             let dots_a = launcher_core::motion::under_sheet_alpha(
                 (kind == launcher_core::pager::PageKind::Feed && self.fx.feed_sheet.mounted()).then(|| self.fx.feed_sheet.progress(&self.fx.a)));
+            // The article reader is a full sub-screen: the dots would sit on
+            // its last lines, so they fade out while it's open (and back).
+            let reading = kind == launcher_core::pager::PageKind::Feed && self.feed_reading();
+            let dots_a = dots_a * (1.0 - self.tog(248, 0, reading).clamp(0.0, 1.0));
+            // The feed page's reader push (fx.feed_screen) and this fade are
+            // set after the clock's frame request; without this, Back from
+            // the reader froze on the list's first (transparent) frame.
+            if self.fx.needs_frame() || self.icons_moving.get() {
+                window.request_animation_frame();
+            }
             let off = self.page_offset_px(vw);
             // C3: a far jump onto a special page slides it in from ±96 dp with α too.
             let (ja, jdx) = self.fx.jump_look();

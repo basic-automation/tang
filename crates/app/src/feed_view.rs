@@ -260,6 +260,11 @@ impl LauncherView {
         self.layout.home.feed
     }
 
+    /// The article reader is open (the feed page dots fade out over it).
+    pub(super) fn feed_reading(&self) -> bool {
+        self.feed.screen == Screen::Reader
+    }
+
     /// The pager arrived on a Feed page: load from the store, refresh feeds older
     /// than 15 min, schedule the charging + unmetered job.
     pub(super) fn feed_page_enter(&mut self, cx: &mut Context<Self>) {
