@@ -584,8 +584,7 @@ enum DrawerTab {
 /// What a pan in widget edit mode is doing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum EditOp {
-    Width,
-    Height,
+    Edge(launcher_core::reorder::ResizeEdge),
 }
 
 /// A placed app widget in edit mode (long-press): move / resize / remove.
@@ -4663,10 +4662,16 @@ impl LauncherView {
             let (x, y): (f32, f32) = (e.position.x.into(), e.position.y.into());
             let near = |hx: f32, hy: f32| (x - hx).abs() < 28.0 && (y - hy).abs() < 28.0;
             let handles = w.limits(g.cols.max(1), g.rows.max(1)).handles;
+            use launcher_core::reorder::ResizeEdge as Edge;
+            // Launcher3 AppWidgetResizeFrame: a handle on every resizable edge.
             let op = if handles.0 && near(r[0] + r[2] - 16.0, r[1] + r[3] / 2.0) {
-                EditOp::Width
+                EditOp::Edge(Edge::Right)
+            } else if handles.0 && near(r[0] + 16.0, r[1] + r[3] / 2.0) {
+                EditOp::Edge(Edge::Left)
             } else if handles.1 && near(r[0] + r[2] / 2.0, r[1] + r[3] - 16.0) {
-                EditOp::Height
+                EditOp::Edge(Edge::Bottom)
+            } else if handles.1 && near(r[0] + r[2] / 2.0, r[1] + 16.0) {
+                EditOp::Edge(Edge::Top)
             } else if x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3] {
                 // Move lifts the widget (widget_drag.rs): any page, icons slide aside.
                 let id = ed.id;
@@ -4689,24 +4694,19 @@ impl LauncherView {
         let (ax, ay, op) = (*ax, *ay, *op);
         // Launcher3 `AppWidgetResizeFrame`: the span steps only once the
         // handle is past RESIZE_THRESHOLD (0.66) of a cell beyond the steps
-        // already taken (hysteresis both ways).
+        // already taken (hysteresis both ways); the opposite edge stays put.
         let (cur_w, cur_h) = ed.cand.map_or((sw as i32, sh as i32), |c| (c.2 as i32, c.3 as i32));
-        let step = |f: f32| if f.abs() > 0.66 { f.round() as i32 } else { 0 };
-        let (dc, dr) = (step(ax / g.cell_w - (cur_w - sw as i32) as f32), step(ay / g.cell_h - (cur_h - sh as i32) as f32));
-        let (mut row, col, mut cw, mut ch) = (at.row as i32, at.col as i32, cur_w, cur_h);
+        let cand0 = ed.cand.map_or((at.col as i32, at.row as i32, cur_w, cur_h), |c| (c.1 as i32, c.0, c.2 as i32, c.3 as i32));
         let lim = w.limits(g.cols.max(1), g.rows.max(1));
         // A widget already past its limits may only move back toward them.
-        let max_h = (lim.max.1 as i32).max(sh as i32);
-        let max_w = (g.cols as i32 - col).min((lim.max.0 as i32).max(sw as i32)).max(1);
-        let min_w = (lim.min.0 as i32).min(max_w).max(1);
-        let min_h = (lim.min.1 as i32).min(max_h).max(1);
-        match op {
-            EditOp::Width => cw = (cw + dc).clamp(min_w, max_w),
-            EditOp::Height => ch = (ch + dr).clamp(min_h, max_h),
-        }
-        row = row.clamp(0, (g.rows as i32 - ch).max(0));
-        let changed = (cw, ch) != (cur_w, cur_h);
-        let dir = if op == EditOp::Width { (1, 0) } else { (0, 1) };
+        let max = ((lim.max.0 as i32).max(sw as i32), (lim.max.1 as i32).max(sh as i32));
+        let min = (lim.min.0 as i32, lim.min.1 as i32);
+        let EditOp::Edge(edge) = op;
+        let (col, row, cw, ch) = launcher_core::reorder::resize_step(edge, (at.col as i32, at.row as i32, sw as i32, sh as i32), cand0,
+            (ax / g.cell_w, ay / g.cell_h), min, max, (g.cols as i32, g.rows as i32));
+        let cur_col = cand0.0;
+        let changed = (cw, ch, col) != (cur_w, cur_h, cur_col);
+        let dir = edge.dir();
         // Launcher3 `createAreaForResize`: a step that can't push its
         // neighbours aside (in the handle's direction) doesn't happen.
         let ok = !changed || self.edit_solve(id_of_edit, row, col as u32, cw as u32, ch as u32, dir).is_some();
@@ -4714,7 +4714,7 @@ impl LauncherView {
         if ok {
             ed.cand = Some((row, col as u32, cw as u32, ch as u32));
         } else if ed.cand.is_none() {
-            ed.cand = Some((row, col as u32, cur_w as u32, cur_h as u32));
+            ed.cand = Some((cand0.1, cand0.0 as u32, cur_w as u32, cur_h as u32));
         }
         ed.last = Instant::now();
         if ended {
@@ -4879,7 +4879,9 @@ impl LauncherView {
             // `AppWidgetResizeFrame`: resizeMode, min < grid, max > 1, min < max).
             // motion: static (fixed per widget while edit is open; the edit chrome animates as a whole)
             if handles.0 { handle(rect[0] + rect[2] - 16.0, rect[1] + rect[3] / 2.0).into_any_element() } else { div().into_any_element() },
+            if handles.0 { handle(rect[0] + 16.0, rect[1] + rect[3] / 2.0).into_any_element() } else { div().into_any_element() },
             if handles.1 { handle(rect[0] + rect[2] / 2.0, rect[1] + rect[3] - 16.0).into_any_element() } else { div().into_any_element() },
+            if handles.1 { handle(rect[0] + rect[2] / 2.0, rect[1] + 16.0).into_any_element() } else { div().into_any_element() },
             div()
                 .absolute()
                 .left(px(rect[0]))
