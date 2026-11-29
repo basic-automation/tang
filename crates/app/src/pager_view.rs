@@ -37,6 +37,23 @@ pub(super) struct HPan {
     ended_h: Option<Instant>,
 }
 
+/// Landing on an edge page (nothing further that way, e.g. the Feed at the
+/// start): PAGE's stiffness, critically damped (ζ = 1), so the settle never
+/// carries past the page into the edge rubber band (the "extra pull").
+pub(super) const LAND_SPRING: (f32, f32, f32) = (PAGE_SPRING.0, 38.987, PAGE_SPRING.2);
+
+/// Release velocity for a landing at `pos` (slots, target 0): toward the
+/// target it is capped at ω·|pos| (ω = √(k/m) of LAND_SPRING), the most a
+/// critically damped spring takes without crossing; away from it, kept.
+pub(super) fn land_vel(pos: f32, vel: f32) -> f32 {
+    let w = (LAND_SPRING.0 / LAND_SPRING.2).sqrt();
+    if vel * pos < 0.0 && vel.abs() > w * pos.abs() {
+        -pos.signum() * w * pos.abs()
+    } else {
+        vel
+    }
+}
+
 /// Velocity window, like the drawer's.
 const V_WINDOW: Duration = Duration::from_millis(100);
 /// Release velocity clamp, pages/s.
@@ -141,7 +158,8 @@ impl LauncherView {
             // The new page was drawn at slot `s`: re-base onto it and settle.
             Some(s) => {
                 self.page_x.pos -= s * self.page_dir();
-                self.page_x.release(self.page_x.vel, 0.0);
+                let sw = if s < 0.0 { Swipe::Left } else { Swipe::Right };
+                self.page_land(self.page_x.vel, sw);
             }
             None => {
                 // C3 far jump (§5.3): no snap; the target comes in from the
@@ -299,10 +317,11 @@ impl LauncherView {
                 self.go_page(&id);
                 // Re-base: the neighbour was drawn one slot over.
                 self.page_x.pos += shift;
-                self.page_x.release(vel, 0.0);
+                self.page_land(vel, s);
                 self.follow = Some((now, v));
             }
             Outcome::Cancel | Outcome::Edge => {
+                self.page_x.cfg = PAGE_SPRING;
                 self.page_x.release(vel, 0.0);
                 if out == Outcome::Edge {
                     self.edge_wobble = Some(now);
@@ -312,6 +331,19 @@ impl LauncherView {
         self.page_settled_at = None;
     }
 
+    /// Settle onto the page just shown after travelling `s`: PAGE when there
+    /// is a page further that way, else LAND (no overshoot into the edge).
+    fn page_land(&mut self, vel: f32, s: Swipe) {
+        if self.page_neighbour(s).is_some() {
+            self.page_x.cfg = PAGE_SPRING;
+            self.page_x.release(vel, 0.0);
+        } else {
+            self.page_x.cfg = LAND_SPRING;
+            let v = land_vel(self.page_x.pos, vel);
+            self.page_x.release(v, 0.0);
+        }
+    }
+
     /// Per-frame page settle; returns whether it needs another frame.
     pub(super) fn page_tick(&mut self, dt: f32, k: f32) -> bool {
         let tracking = self.hpan.start.is_some() && self.hpan.lock == Some(Axis::H);
@@ -319,7 +351,15 @@ impl LauncherView {
             return false;
         }
         if !self.page_x.settled() {
+            let before = self.page_x.pos - self.page_x.target;
             self.page_x.step(dt, k);
+            // A landing never crosses into the edge (a slowed time scale
+            // can leave a hair of overshoot): it rests there instead.
+            let after = self.page_x.pos - self.page_x.target;
+            if self.page_x.cfg == LAND_SPRING && before * after < 0.0 {
+                self.page_x.pos = self.page_x.target;
+                self.page_x.vel = 0.0;
+            }
             if self.page_x.settled() {
                 self.page_settled_at = Some(Instant::now());
             }
@@ -437,5 +477,32 @@ impl LauncherView {
                 .child(div().p_1().rounded(px(18.0)).bg(ca(t.surface(), 0xe6)).flex().gap_1().children(chips))
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A committed fling onto an edge page (e.g. the Feed) lands without
+    /// crossing its rest position, so no edge rubber band shows.
+    #[test]
+    fn edge_landing_never_overshoots() {
+        for &(pos, vel) in &[(0.9f32, -12.0f32), (0.5, -6.0), (-0.7, 8.0), (0.2, -1.0), (0.4, 0.5)] {
+            let mut s = Spring::with(LAND_SPRING, pos, land_vel(pos, vel), 0.0);
+            for _ in 0..240 {
+                s.step(1.0 / 120.0, 1.0);
+                assert!(s.pos * pos.signum() >= -1e-4, "crossed: {} from {pos},{vel}", s.pos);
+            }
+            assert_eq!(s.pos, 0.0);
+        }
+        // The plain PAGE settle does overshoot (why the landing differs).
+        let mut s = Spring::with(PAGE_SPRING, 0.9, -12.0, 0.0);
+        let mut min = 0.0f32;
+        for _ in 0..240 {
+            s.step(1.0 / 120.0, 1.0);
+            min = min.min(s.pos);
+        }
+        assert!(min < -0.01, "PAGE min {min}");
     }
 }
