@@ -10244,7 +10244,11 @@ impl Render for LauncherView {
         }
         let home_look = self.fx.home.look(&self.fx.a, self.fx.ds());
         // C3: during a far jump the pill blends from the source page's chrome to the target's.
+        // While a folder or the wordmark owns the keyboard, the search pill
+        // fades out instead of riding up on the IME with a second caret.
+        let other_field = self.tog(247, 0, self.folder_rename.is_some() || self.editing_wordmark).clamp(0.0, 1.0);
         let chrome_a = self.fx.jump_chrome(self.chrome_alpha(vw));
+        let pill_a = chrome_a * (1.0 - other_field);
         let err_lv = self.tog(95, 0, self.pill_state() == tang_ui::PillState::Error);
         let (jump_a, jump_dx) = self.fx.jump_look();
         // C23: native widgets follow the grid page (offset, far jump) and home's α.
@@ -10449,11 +10453,11 @@ impl Render for LauncherView {
             // carries it up (its body follows min(rest, slot)).
             .children(special)
             // motion: static (the pill rides page_x with α = chrome_a: C1)
-            .when(chrome_a > 0.0, |d| d.child(
+            .when(pill_a > 0.0, |d| d.child(
                 div()
                     .id("search")
                     .absolute()
-                    .opacity(chrome_a)
+                    .opacity(pill_a)
                     .children(self.a11y.mark(
                         "search",
                         launcher_core::a11y::Role::EditText,
