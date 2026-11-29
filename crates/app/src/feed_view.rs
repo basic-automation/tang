@@ -2055,7 +2055,7 @@ impl LauncherView {
             .child(self.sheet_row(t, "fst-tags", "Your tags".into(), "Weights −3 … +3".into(), false).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::YourTags; cx.notify(); })))
             .child(self.sheet_row(t, "fst-clear", "Clear the gang".into(), "Every article goes bang; fresh ones fetched".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::ConfirmReset(Reset::Articles); cx.notify(); })))
-            .child(self.sheet_row(t, "fst-unlearn", "Forget my slang".into(), "Re-learn what you like from a blank page".into(), false)
+            .child(self.sheet_row(t, "fst-unlearn", "Forget my slang".into(), "Re-learn what you like, fresh bang".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::ConfirmReset(Reset::Learning); cx.notify(); })))
             .child(self.sheet_row(t, "fst-off", "Turn the feed page off".into(), "Feed slots are skipped; nothing runs in the background".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_set_enabled(false); cx.notify(); })))
