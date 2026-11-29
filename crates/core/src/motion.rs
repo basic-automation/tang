@@ -93,6 +93,23 @@ impl Spring {
     }
 }
 
+/// Landing on an edge page (nothing further that way, e.g. the Feed at the
+/// start of a workspace): PAGE's stiffness, critically damped (ζ = 1), so the
+/// settle never carries past the page into the edge rubber band.
+pub const LAND: Cfg = (380.0, 38.987, 1.0);
+
+/// Release velocity for a landing at `pos` (target 0): toward the target it
+/// is capped at ω·|pos| (ω = √(k/m) of [`LAND`]), the most a critically
+/// damped spring takes without crossing; away from the target it is kept.
+pub fn land_vel(pos: f32, vel: f32) -> f32 {
+    let w = (LAND.0 / LAND.2).sqrt();
+    if vel * pos < 0.0 && vel.abs() > w * pos.abs() {
+        -pos.signum() * w * pos.abs()
+    } else {
+        vel
+    }
+}
+
 /// Release decision: a fling past `fling` (px/s, from ViewConfiguration's
 /// scaled minimum fling velocity) wins by direction; otherwise open past 40 %.
 /// `progress` 0..1, `velocity` px/s with positive = toward open.
@@ -106,6 +123,28 @@ pub fn should_open(progress: f32, velocity: f32, fling: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A committed fling onto an edge page lands without crossing its rest
+    /// position (no edge rubber band); plain PAGE would overshoot.
+    #[test]
+    fn edge_landing_never_overshoots() {
+        assert!((zeta(LAND) - 1.0).abs() < 1e-3);
+        for &(pos, vel) in &[(0.9f32, -12.0f32), (0.5, -6.0), (-0.7, 8.0), (0.2, -1.0), (0.4, 0.5)] {
+            let mut s = Spring::with(LAND, pos, land_vel(pos, vel), 0.0);
+            for _ in 0..240 {
+                s.step(1.0 / 120.0, 1.0);
+                assert!(s.pos * pos.signum() >= -1e-4, "crossed: {} from {pos},{vel}", s.pos);
+            }
+            assert_eq!(s.pos, 0.0);
+        }
+        let mut s = Spring::with(tang_motion::tokens::PAGE.tuple(), 0.9, -12.0, 0.0);
+        let mut min = 0.0f32;
+        for _ in 0..240 {
+            s.step(1.0 / 120.0, 1.0);
+            min = min.min(s.pos);
+        }
+        assert!(min < -0.01, "PAGE min {min}");
+    }
 
     #[test]
     fn settles_on_target_without_large_overshoot() {
