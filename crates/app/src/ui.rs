@@ -727,6 +727,8 @@ struct LauncherView {
     drawer_tab: DrawerTab,
     /// Folder whose name is being edited (old name kept to revert an empty one).
     folder_rename: Option<(String, String)>,
+    /// The folder name is selected: the next key replaces it (Launcher3).
+    folder_rename_sel: bool,
     /// Long-pressed folder's menu (id, anchor).
     folder_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     folder_confirm_remove: Option<String>,
@@ -1077,6 +1079,7 @@ impl LauncherView {
             folder_motion: None,
             folder_faces: Default::default(),
             folder_rename: None,
+            folder_rename_sel: false,
             folder_menu: None,
             folder_confirm_remove: None,
             folder_hover: None,
@@ -2854,8 +2857,9 @@ impl LauncherView {
         let name: AnyElement = div()
             .px_3().py(px(4.0 * fl)).rounded(px(12.0))
             .bg(tang_ui::enter::fade(c(popup::muted(t)), fl)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), fl))
-            .text_color(c(t.text())).overflow_hidden().whitespace_nowrap()
-            .child(if renaming { format!("{}▏", f.name) } else { f.name.clone() })
+            .text_color(c(t.text())).overflow_hidden().whitespace_nowrap().flex().items_center()
+            .child(div().rounded(px(4.0)).bg(ca(t.accent(), if renaming && self.folder_rename_sel { 0.35 * fl } else { 0.0 })).child(f.name.clone()))
+            .child(div().opacity(if renaming && !self.folder_rename_sel { fl } else { 0.0 }).child("▏"))
             .into_any_element();
         let rename_id = fid.clone();
         let old = f.name.clone();
@@ -2871,6 +2875,7 @@ impl LauncherView {
                         div().id("folder-rename").relative().children(ax_rename).h(px(48.0)).px_3().flex().items_center().justify_center().rounded(px(24.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
                             .when(live, |d| d.on_click(cx.listener(move |v, _, _w, cx| {
                                 v.folder_rename = Some((rename_id.clone(), old.clone()));
+                                v.folder_rename_sel = true;
                                 v.show_keyboard();
                                 cx.notify();
                             }))),
@@ -3017,6 +3022,7 @@ impl LauncherView {
                     let old = v.layout.folder(&b).map(|f| f.name.clone()).unwrap_or_default();
                     v.open_folder(&b, None);
                     v.folder_rename = Some((b.clone(), old));
+                    v.folder_rename_sel = true;
                     v.show_keyboard();
                     cx.notify();
                 })))
@@ -8110,20 +8116,10 @@ impl LauncherView {
                 continue;
             }
             if let Some((fid, _)) = self.folder_rename.clone() {
-                match t.as_str() {
-                    "\x08" => {
-                        if let Some(f) = self.layout.folder_mut(&fid) {
-                            f.name.pop();
-                        }
-                    }
-                    "\n" => self.finish_folder_rename(),
-                    s => {
-                        if let Some(f) = self.layout.folder_mut(&fid) {
-                            if f.name.chars().count() < 24 {
-                                f.name.push_str(s);
-                            }
-                        }
-                    }
+                if t == "\n" {
+                    self.finish_folder_rename();
+                } else if let Some(f) = self.layout.folder_mut(&fid) {
+                    launcher_core::layout::rename_key(&mut f.name, &mut self.folder_rename_sel, &t);
                 }
                 continue;
             }

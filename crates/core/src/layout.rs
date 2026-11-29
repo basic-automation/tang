@@ -3707,3 +3707,51 @@ mod spans_lock_tests {
         assert_eq!(l.widgets[0].cols, 0);
     }
 }
+
+/// One key into a folder-name field. Like Launcher3, the whole name starts
+/// selected (`selected`), so the first typed key replaces it and the first
+/// backspace clears it; after that keys edit the end. Names cap at 24 chars.
+pub fn rename_key(name: &mut String, selected: &mut bool, key: &str) {
+    if key == "\x08" {
+        if std::mem::take(selected) { name.clear() } else { name.pop(); }
+        return;
+    }
+    if std::mem::take(selected) {
+        name.clear();
+    }
+    for ch in key.chars() {
+        if name.chars().count() >= 24 { break }
+        name.push(ch);
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::rename_key;
+
+    #[test]
+    fn first_key_replaces_the_selected_name() {
+        let (mut n, mut sel) = ("The Gang".to_string(), true);
+        rename_key(&mut n, &mut sel, "B");
+        rename_key(&mut n, &mut sel, "ang");
+        assert_eq!(n, "Bang");
+        assert!(!sel);
+    }
+
+    #[test]
+    fn first_backspace_clears_then_edits() {
+        let (mut n, mut sel) = ("The Gang".to_string(), true);
+        rename_key(&mut n, &mut sel, "\x08");
+        assert_eq!(n, "");
+        let (mut n, mut sel) = ("Gang".to_string(), false);
+        rename_key(&mut n, &mut sel, "\x08");
+        assert_eq!(n, "Gan");
+    }
+
+    #[test]
+    fn caps_at_24_chars() {
+        let (mut n, mut sel) = (String::new(), false);
+        rename_key(&mut n, &mut sel, &"x".repeat(30));
+        assert_eq!(n.chars().count(), 24);
+    }
+}
