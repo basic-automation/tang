@@ -24,6 +24,8 @@ pub struct Event {
     pub location: Option<String>,
     /// CalendarContract event id, for the tap.
     pub id: i64,
+    /// Source calendar colour (0xRRGGBB), drawn on the lowdown's calendar glyph.
+    pub colour: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -224,7 +226,7 @@ mod tests {
         Facts { now: at(12, 35), date: "Fri, Nov 23".into(), date_short: "Fri 23".into(), event: None, alarm: None, battery: None, weather: None }
     }
     fn ev(h: i64, m: i64) -> Event {
-        Event { title: "Standup".into(), start: at(h, m), time_range: "13:00 – 13:30".into(), location: Some("Room 3".into()), id: 7 }
+        Event { title: "Standup".into(), start: at(h, m), time_range: "13:00 – 13:30".into(), location: Some("Room 3".into()), id: 7, colour: None }
     }
 
     #[test]

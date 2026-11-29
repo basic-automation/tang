@@ -37,7 +37,7 @@ pub fn parse(s: &str) -> Facts {
             "event" if p.len() >= 5 => {
                 if let (Some(id), Some(st)) = (n(1), n(3)) {
                     let loc = p.get(5).map(|s| s.trim()).filter(|s| !s.is_empty()).map(str::to_string);
-                    f.event = Some(Event { id, title: p[2].to_string(), start: local(st, off), time_range: p[4].to_string(), location: loc });
+                    f.event = Some(Event { id, title: p[2].to_string(), start: local(st, off), time_range: p[4].to_string(), location: loc, colour: n(6).map(|c| c as u32 & 0xFF_FFFF) });
                 }
             }
             _ => {}

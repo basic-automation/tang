@@ -184,7 +184,7 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 
 **Data (`LauncherBridge.lowdownFacts`, parser in `crates/android-bridge/src/lowdown.rs`)**
 - [ ] Widen the `Instances` query to now → end of tomorrow, all-day included, ≤ 30 rows; add `END`, `ALL_DAY`, `CALENDAR_ID`, `EVENT_ID`, `SELF_ATTENDEE_STATUS`; parser takes repeated `event` lines. Still READ_CALENDAR asked once, read only while home is visible (existing `ContentObserver` + `TIME_TICK`)
-- [ ] Per-calendar include toggles (holidays and shared calendars are noise)
+- [x] Per-calendar include toggles (holidays and shared calendars are noise): Calendars sheet, `docs/design/calendars.md` (device + ICS links incl. Proton; title/time dedup in `launcher_core::calendar::merge`)
 - [ ] `WeatherJob` adds an hourly precipitation/max summary to `weather.json` ("Rain at 5"); same charging + unmetered schedule
 - [ ] On resume, write a small snapshot of today's events (title + location + key) to app-private storage; `smart_run` embeds from it, so background passes make **no calendar query**
 - [ ] Out of scope: `DESCRIPTION`, attendees, notification text, app usage, location (open questions 3, 5)

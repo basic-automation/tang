@@ -54,6 +54,9 @@ pub(crate) struct Motion {
     pub weather_details: Flag,
     // B7 weather sheet (P2)
     pub weather_sheet: Fx<WeatherSheet>,
+    pub calendars: Fx<super::calendars_view::CalSheet>,
+    // Calendars sheet pages (P1 push inside the sheet)
+    pub cal_page: OnChange<super::calendars_view::CalScreen>,
     // B8 icon picker (P2)
     pub icon_picker: Fx<IconPicker>,
     // A12 widget picker (P2 full height)
@@ -138,6 +141,8 @@ impl Motion {
             lowdown_menu: Fx::new(pop),
             weather_details: Fx::new(pop),
             weather_sheet: Fx::staggered(Pattern::Sheet),
+            calendars: Fx::staggered(Pattern::Sheet),
+            cal_page: OnChange::new(Pattern::Push { dir: 1 }),
             icon_picker: Fx::staggered(Pattern::Sheet),
             widget_picker: Fx::new(Pattern::Sheet),
             pin: Fx::new(Pattern::Sheet),
@@ -352,6 +357,8 @@ impl LauncherView {
         busy |= m.lowdown_menu.sync(a, self.lowdown_menu.as_ref(), rm);
         busy |= m.weather_details.sync_flag(a, self.weather_details && self.forecast.is_some(), rm);
         busy |= m.weather_sheet.sync(a, self.weather_sheet.as_ref(), rm);
+        busy |= m.calendars.sync(a, self.calendars.as_ref(), rm);
+        busy |= m.cal_page.moving();
         busy |= m.icon_picker.sync(a, self.icon_picker.as_ref(), rm);
         busy |= m.widget_picker.sync(a, self.widget_picker.as_ref(), rm);
         busy |= m.pin.sync(a, self.pin_request.as_ref(), rm);

@@ -28,6 +28,7 @@ pub mod theme;
 #[cfg(target_os = "android")]
 pub mod widgets;
 
+pub mod calendar;
 pub mod lowdown;
 pub mod feed;
 pub mod widget_providers;

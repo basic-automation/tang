@@ -2,6 +2,7 @@
 //! on the desktop.
 
 pub mod a11y;
+pub mod calendar;
 pub mod app;
 pub mod config;
 pub mod drawer;
