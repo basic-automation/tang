@@ -50,6 +50,9 @@ impl Store {
     pub fn in_memory() -> rusqlite::Result<Self> { Self::init(Connection::open_in_memory()?) }
 
     fn init(db: Connection) -> rusqlite::Result<Self> {
+        // FeedJob / SmartJob / the UI each hold their own connection: wait out a writer
+        // instead of failing with SQLITE_BUSY (e.g. a reset during a smart pass).
+        db.busy_timeout(std::time::Duration::from_secs(2))?;
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
              CREATE TABLE IF NOT EXISTS items(
@@ -177,6 +180,30 @@ impl Store {
         Ok(())
     }
 
+    /// Feed reset "Clear articles": drop every item, every fetch state (next fetch is
+    /// unconditional) and every vector, in one transaction. Keeps `kv` (prefs).
+    pub fn clear_articles(&mut self) -> rusqlite::Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute_batch("DELETE FROM items; DELETE FROM fetch_state; DELETE FROM vectors;")?;
+        tx.commit()
+    }
+
+    /// Feed reset "Reset learning": every per-item signal back to its default.
+    /// Keeps the articles and their vectors (content, not learning).
+    pub fn reset_signals(&mut self) -> rusqlite::Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute("UPDATE items SET read=0, opened=0, read_secs=0, depth=0, scrolled_past=0, shared=0,
+                    less_like=0, user_tags='', rejected_tags=''", [])?;
+        tx.commit()
+    }
+
+    /// Feed reset "Start over": every table emptied, `kv` (prefs) included, in one transaction.
+    pub fn start_over(&mut self) -> rusqlite::Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute_batch("DELETE FROM items; DELETE FROM fetch_state; DELETE FROM vectors; DELETE FROM kv;")?;
+        tx.commit()
+    }
+
     pub fn kv(&self, k: &str) -> rusqlite::Result<Option<String>> {
         self.db.query_row("SELECT v FROM kv WHERE k=?", [k], |r| r.get(0)).optional()
     }
@@ -224,3 +251,66 @@ impl Store {
 
 #[derive(Debug, Clone, Copy)]
 pub enum Flag { Shared, LessLike }
+
+#[cfg(test)]
+mod reset_tests {
+    use super::*;
+
+    fn item(k: &str) -> Item {
+        Item { feed_url: "f".into(), key: k.into(), title: k.into(), link: None, published: None, summary: None,
+               thumbnail: None, categories: vec![], content: None, words: 0 }
+    }
+    fn n(s: &Store, t: &str) -> i64 { s.db.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0)).unwrap() }
+
+    fn seeded() -> Store {
+        let mut s = Store::in_memory().unwrap();
+        s.upsert(&[item("a"), item("b")], 100).unwrap();
+        s.put_fetch_state("f", &FetchState::default()).unwrap();
+        s.put_vectors(&[("f".into(), "a".into(), vec![1.0, 2.0])]).unwrap();
+        s.set_kv("prefs", "{}").unwrap();
+        s.opened("f", "a").unwrap();
+        s.reading("f", "a", 12.0, 0.7).unwrap();
+        s.scrolled_past("f", "b", true).unwrap();
+        s.flag("f", "a", Flag::Shared).unwrap();
+        s.flag("f", "b", Flag::LessLike).unwrap();
+        s.set_tags("f", "a", &["x".into()], &["y".into()]).unwrap();
+        s
+    }
+
+    #[test]
+    fn clear_articles_empties_items_fetch_state_vectors_keeps_kv() {
+        let mut s = seeded();
+        s.clear_articles().unwrap();
+        assert_eq!((n(&s, "items"), n(&s, "fetch_state"), n(&s, "vectors")), (0, 0, 0));
+        assert_eq!(s.kv("prefs").unwrap().as_deref(), Some("{}"));
+    }
+
+    #[test]
+    fn reset_signals_zeroes_signals_keeps_articles_and_vectors() {
+        let mut s = seeded();
+        s.reset_signals().unwrap();
+        assert_eq!(n(&s, "items"), 2);
+        assert_eq!(s.vector_count().unwrap(), 1);
+        for k in ["a", "b"] {
+            let e = s.get("f", k).unwrap().unwrap();
+            assert!(!e.read && !e.opened && !e.scrolled_past && !e.shared && !e.less_like, "{k}: {e:?}");
+            assert_eq!((e.read_secs, e.depth), (0.0, 0.0));
+            assert!(e.user_tags.is_empty() && e.rejected_tags.is_empty());
+        }
+        assert_eq!(s.kv("prefs").unwrap().as_deref(), Some("{}"));
+    }
+
+    #[test]
+    fn start_over_matches_a_fresh_store() {
+        let mut s = seeded();
+        let mut p = crate::prefs::Prefs { smart_topics: true, mark_read_on_scroll: false, ..Default::default() };
+        p.scripts.insert("s".into(), "1".into());
+        p.save(&s).unwrap();
+        s.start_over().unwrap();
+        let fresh = Store::in_memory().unwrap();
+        for t in ["items", "fetch_state", "vectors", "kv"] { assert_eq!(n(&s, t), n(&fresh, t), "{t}") }
+        assert_eq!(n(&s, "kv"), 0);
+        assert_eq!(crate::prefs::Prefs::load(&s), crate::prefs::Prefs::default());
+        assert!(!crate::prefs::Prefs::load(&s).smart_topics);
+    }
+}

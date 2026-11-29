@@ -96,6 +96,12 @@ impl LauncherView {
         }).detach();
     }
 
+    /// Feed reset "Start over": cancel a download in flight and drop all smart UI state.
+    pub(super) fn feed_smart_forget(&mut self) {
+        if let Some(d) = self.feed.smart.dl.take() { d.cancel.store(true, Ordering::Relaxed) }
+        self.feed.smart = SmartUi::default();
+    }
+
     fn feed_smart_off(&mut self, cx: &mut Context<Self>) {
         if let Some(d) = self.feed.smart.dl.take() { d.cancel.store(true, Ordering::Relaxed) }
         self.feed.prefs.smart_topics = false;

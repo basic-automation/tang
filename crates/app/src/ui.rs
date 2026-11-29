@@ -10642,10 +10642,8 @@ fn reschedule_jobs(layout: &Layout) {
         if !feed { return }
         launcher_android_bridge::feed::configure_job(true);
         let db = launcher_android_bridge::feed::dir(&actions::files_dir()).join("feed.db");
-        if let Ok(store) = tang_feed::store::Store::open(&db) {
-            if tang_feed::prefs::Prefs::load(&store).smart_topics {
-                launcher_android_bridge::feed::configure_smart_job(true);
-            }
-        }
+        // Smart off (never opted in, turned off, or Feed reset "Start over"): cancel SmartJob.
+        let smart = tang_feed::store::Store::open(&db).is_ok_and(|s| tang_feed::prefs::Prefs::load(&s).smart_topics);
+        launcher_android_bridge::feed::configure_smart_job(smart);
     });
 }

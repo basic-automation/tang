@@ -38,6 +38,11 @@ impl ThumbCache {
         Ok(())
     }
     pub fn dir(&self) -> &Path { &self.dir }
+    /// Feed reset "Start over": every cached image deleted; the (empty) dir stays usable.
+    pub fn clear(&self) -> std::io::Result<()> {
+        if self.dir.exists() { std::fs::remove_dir_all(&self.dir)? }
+        std::fs::create_dir_all(&self.dir)
+    }
 }
 
 /// Thumbnails load only on unmetered networks, or while the −1 page is open.
