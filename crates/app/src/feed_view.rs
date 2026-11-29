@@ -17,7 +17,7 @@ use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, LongPressEvent
 use launcher_android_bridge::{actions, feed as br};
 use launcher_theme::Theme;
 use tang_feed::discover::{self, Found};
-use tang_feed::engine::{age_label, Engine, Report};
+use tang_feed::engine::{age_label, last_worked, status_line, Engine, Report};
 use tang_ui::{Type, TypeExt};
 use tang_feed::fetch::{HttpTransport, Outcome, Request, Transport};
 use tang_feed::flog::{self, Kind};
@@ -867,11 +867,7 @@ impl LauncherView {
     }
 
     fn feed_header(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let updated = match (self.feed.refreshing, self.feed.last_refreshed) {
-            (true, _) => "updating…".to_string(),
-            (_, Some(ts)) => format!("rang in {} ago", age_label(now_s(), ts)).replace("rang in now ago", "rang in just now"),
-            (_, None) => "not updated yet".into(),
-        };
+        let updated = status_line(now_s(), self.feed.refreshing, self.feed.last_refreshed);
         let ax_btn = |key: &str, text: &str| self.a11y.mark(key.to_string(), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE);
         let (ax_sort, ax_refresh, ax_add) = (ax_btn("feed-sort", launcher_core::a11y::FEED_SORT), ax_btn("feed-refresh", launcher_core::a11y::FEED_REFRESH), ax_btn("feed-add", launcher_core::a11y::FEED_ADD));
         let slop = (popup::ROW_HIT - BTN) / 2.0;
@@ -1083,8 +1079,9 @@ impl LauncherView {
         }
         if let Some(r) = &self.feed.report {
             if r.offline {
-                let ago = self.feed.last_refreshed.map_or("never".into(), |x| format!("{} ago", age_label(now_s(), x)));
-                out.push((feed_key("feed-offline"), card("feed-offline").child(rt(Type::H4, c(t.text()), "Offline · showin' the stash")).child(dm(Type::P, c(t.text_dim()), format!("Last rang in {ago}. Pull to retry when you're back online."))).into_any_element()));
+                let lw = last_worked(now_s(), self.feed.last_refreshed);
+                let ago = lw[..1].to_uppercase() + &lw[1..];
+                out.push((feed_key("feed-offline"), card("feed-offline").child(rt(Type::H4, c(t.text()), "Offline · showin' the stash")).child(dm(Type::P, c(t.text_dim()), format!("{ago}. Pull to retry when you're back online."))).into_any_element()));
             } else {
                 // Only the (≤ 3) feeds shown: status() of every feed per frame cost hundreds of queries.
                 let shown: Vec<(String, Option<i64>)> = r.errors.iter().take(3).map(|(u, _)| (u.clone(),
@@ -1092,7 +1089,7 @@ impl LauncherView {
                 let subs_now = self.feed_subs();
                 for (i, (url, err)) in r.errors.iter().take(3).enumerate() {
                     let name = subs_now.iter().find(|s| &s.url == url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(url));
-                    let last = shown.get(i).and_then(|x| x.1).map_or("never".into(), |x| format!("{} ago", age_label(now_s(), x)));
+                    let last = last_worked(now_s(), shown.get(i).and_then(|x| x.1));
                     let u = url.clone();
                     // Feed settings live behind ⋮ / long-press (user decision), not a button on the card.
                     let u2 = u.clone();
@@ -1102,7 +1099,7 @@ impl LauncherView {
                             .child(div().id(("feed-err-more", i)).size(px(28.0)).flex_none().flex().items_center().justify_center().rounded(px(14.0))
                                 .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
                                 .on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))))
-                        .child(dm(Type::P, c(t.text_dim()), format!("{err} · last worked {last} · tryin' again, slower each time")))
+                        .child(dm(Type::P, c(t.text_dim()), format!("{err} · {last} · tryin' again, slower each time")))
                         .child(self.feed_err_long_press(u2, cx))
                         .into_any_element()));
                 }

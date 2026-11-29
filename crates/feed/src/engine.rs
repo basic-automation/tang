@@ -197,6 +197,22 @@ pub fn age_label(now: i64, t: i64) -> String {
     match s { 0..=59 => "now".into(), 60..=3599 => format!("{} min", s / 60), 3600..=86_399 => format!("{} h", s / 3600), _ => format!("{} d", s / 86_400) }
 }
 
+/// Feed header status line, in the -ang voice.
+pub fn status_line(now: i64, refreshing: bool, last: Option<i64>) -> String {
+    match (refreshing, last) {
+        (true, _) => "fetchin' the gang…".into(),
+        (_, Some(t)) if now - t < 60 => "rang in just now".into(),
+        (_, Some(t)) => format!("rang in {} ago", age_label(now, t)),
+        (_, None) => "ain't rang yet".into(),
+    }
+}
+
+/// "last worked …" clause on a failing feed's card. `None` means no success on
+/// record (never fetched, or fetch state wiped by Clear the gang).
+pub fn last_worked(now: i64, last: Option<i64>) -> String {
+    match last { Some(t) => format!("last rang in {} ago", age_label(now, t)), None => "no clean bang on record".into() }
+}
+
 /// Fetch many requests on `workers` threads (feeds are small and mostly waiting on the network).
 /// Results come back in request order.
 pub fn fetch_parallel(t: &(dyn Transport + Sync), reqs: Vec<crate::fetch::Request>, workers: usize) -> Vec<(String, Outcome)> {
@@ -233,6 +249,20 @@ impl Engine {
 }
 
 pub const FETCH_WORKERS: usize = 6;
+
+#[cfg(test)]
+mod copy_tests {
+    use super::{last_worked, status_line};
+    #[test]
+    fn status_and_last_worked_rhyme_ang() {
+        for l in [status_line(100, true, None), status_line(100, false, None), status_line(100, false, Some(90)), status_line(10_000, false, Some(100)),
+                  last_worked(100, None), last_worked(10_000, Some(100))] {
+            assert!(l.contains("ang"), "{l}");
+        }
+        assert_eq!(status_line(100, false, Some(90)), "rang in just now");
+        assert_eq!(last_worked(1000, Some(400)), "last rang in 10 min ago");
+    }
+}
 
 #[cfg(test)]
 mod start_over_tests {
