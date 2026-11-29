@@ -50,6 +50,9 @@ impl Store {
     pub fn in_memory() -> rusqlite::Result<Self> { Self::init(Connection::open_in_memory()?) }
 
     fn init(db: Connection) -> rusqlite::Result<Self> {
+        // FeedJob / SmartJob / the UI each hold their own connection: wait out a writer
+        // instead of failing with SQLITE_BUSY (e.g. a reset during a smart pass).
+        db.busy_timeout(std::time::Duration::from_secs(2))?;
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
              CREATE TABLE IF NOT EXISTS items(
@@ -194,6 +197,13 @@ impl Store {
         tx.commit()
     }
 
+    /// Feed reset "Start over": every table emptied, `kv` (prefs) included, in one transaction.
+    pub fn start_over(&mut self) -> rusqlite::Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute_batch("DELETE FROM items; DELETE FROM fetch_state; DELETE FROM vectors; DELETE FROM kv;")?;
+        tx.commit()
+    }
+
     pub fn kv(&self, k: &str) -> rusqlite::Result<Option<String>> {
         self.db.query_row("SELECT v FROM kv WHERE k=?", [k], |r| r.get(0)).optional()
     }
@@ -288,5 +298,19 @@ mod reset_tests {
             assert!(e.user_tags.is_empty() && e.rejected_tags.is_empty());
         }
         assert_eq!(s.kv("prefs").unwrap().as_deref(), Some("{}"));
+    }
+
+    #[test]
+    fn start_over_matches_a_fresh_store() {
+        let mut s = seeded();
+        let mut p = crate::prefs::Prefs { smart_topics: true, mark_read_on_scroll: false, ..Default::default() };
+        p.scripts.insert("s".into(), "1".into());
+        p.save(&s).unwrap();
+        s.start_over().unwrap();
+        let fresh = Store::in_memory().unwrap();
+        for t in ["items", "fetch_state", "vectors", "kv"] { assert_eq!(n(&s, t), n(&fresh, t), "{t}") }
+        assert_eq!(n(&s, "kv"), 0);
+        assert_eq!(crate::prefs::Prefs::load(&s), crate::prefs::Prefs::default());
+        assert!(!crate::prefs::Prefs::load(&s).smart_topics);
     }
 }

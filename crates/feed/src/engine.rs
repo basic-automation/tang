@@ -94,6 +94,24 @@ impl Engine {
         Ok((added, http))
     }
 
+    /// Feed reset "Start over": as if the feed had never been used. No subscriptions
+    /// (feeds.toml deleted, like a fresh dir), every table emptied (`kv`/prefs included)
+    /// and the smart-topics model deleted. Caller holds the engine lock.
+    pub fn start_over(&mut self) -> Result<(), Error> {
+        self.subs = Subscriptions::default();
+        self.gen += 1;
+        self.store.start_over()?;
+        if let Some(d) = &self.dir {
+            match std::fs::remove_file(d.join(SUBS_FILE)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+            let m = crate::smart::dir(d);
+            if m.exists() { std::fs::remove_dir_all(m)? }
+        }
+        Ok(())
+    }
+
     pub fn remove(&mut self, url: &str) -> Result<(), Error> {
         self.subs.feeds.retain(|f| f.url != url);
         self.store.remove_feed(url)?;
@@ -215,3 +233,29 @@ impl Engine {
 }
 
 pub const FETCH_WORKERS: usize = 6;
+
+#[cfg(test)]
+mod start_over_tests {
+    use super::*;
+
+    #[test]
+    fn start_over_leaves_a_fresh_dir() {
+        let d = std::env::temp_dir().join(format!("tang-start-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        {
+            let mut e = Engine::open(&d).unwrap();
+            e.subs.feeds.push(Subscription::new("https://x/f", "x"));
+            e.save().unwrap();
+            crate::prefs::Prefs { smart_topics: true, ..Default::default() }.save(&e.store).unwrap();
+            std::fs::create_dir_all(crate::smart::dir(&d)).unwrap();
+            std::fs::write(crate::smart::dir(&d).join("tokenizer.json"), "{}").unwrap();
+            e.start_over().unwrap();
+            assert!(e.subs.feeds.is_empty());
+        }
+        assert!(!d.join(SUBS_FILE).exists() && !crate::smart::dir(&d).exists());
+        let e = Engine::open(&d).unwrap();
+        assert!(e.subs.feeds.is_empty() && e.subs.lists.is_empty());
+        assert_eq!(crate::prefs::Prefs::load(&e.store), crate::prefs::Prefs::default());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

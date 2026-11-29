@@ -99,9 +99,9 @@ pub(super) enum Screen {
     ConfirmReset(Reset),
 }
 
-/// The two feed resets in Feed settings (docs/design/feed-reset.md).
+/// The three feed resets in Feed settings (docs/design/feed-reset.md).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Reset { Articles, Learning }
+pub(super) enum Reset { Articles, Learning, StartOver }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Field {
@@ -201,6 +201,8 @@ pub(super) struct Feed {
     refresh_after_reload: bool,
     /// Clear articles landed mid-refresh: run a full refresh when the current one ends.
     pending_refresh: bool,
+    /// Start over landed mid-refresh: that refresh re-adds old items, so clear again when it ends.
+    pending_start_over: bool,
     subs_cache: std::cell::RefCell<Option<(u64, Arc<Vec<Subscription>>)>>,
     /// Paints of the list during a scroll gesture: (first, last, count). Counted in a paint hook,
     /// not in render — render no longer runs every frame while scrolling.
@@ -217,7 +219,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
+            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
         }
     }
 }
@@ -442,6 +444,7 @@ impl LauncherView {
                     }
                     Err(e) => log::error!("feed refresh: {e}"),
                 }
+                if std::mem::take(&mut v.feed.pending_start_over) { v.feed.pending_refresh = false; v.feed_start_over(cx); return }
                 v.feed_reload(cx);
                 if std::mem::take(&mut v.feed.pending_refresh) { v.feed_refresh(false, cx) }
             });
@@ -2057,6 +2060,8 @@ impl LauncherView {
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::ConfirmReset(Reset::Articles); cx.notify(); })))
             .child(self.sheet_row(t, "fst-unlearn", "Forget my slang".into(), "Re-learn what you like, fresh bang".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::ConfirmReset(Reset::Learning); cx.notify(); })))
+            .child(self.sheet_row(t, "fst-start-over", "Start over, whole shebang".into(), "Feeds, articles, likes and Smart topics all go bang".into(), false)
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::ConfirmReset(Reset::StartOver); cx.notify(); })))
             .child(self.sheet_row(t, "fst-off", "Turn the feed page off".into(), "Feed slots are skipped; nothing runs in the background".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_set_enabled(false); cx.notify(); })))
             .into_any_element()
@@ -2068,12 +2073,13 @@ impl LauncherView {
         let (title, sub, go) = match r {
             Reset::Articles => ("Clear the gang?", "Articles, fetch state and smart vectors go bang. Feeds, settings and what you like hang on.", "Clear 'em, bang"),
             Reset::Learning => ("Forget my slang?", "Read dots, signals, tag weights, sort weights and reading speed go bang. Articles, feeds, sort, scripts and Smart topics hang on.", "Forget it, bang"),
+            Reset::StartOver => ("Start the whole shebang over?", "Every feed, article, like, sort, script, rule, Smart topics model and cached image goes bang, like the feed never rang. The page itself hangs on.", "Wipe the whole gang, bang"),
         };
         div().flex().flex_col().gap_1()
             .child(self.sheet_title(t, title, sub))
             .child(div().id("frs-go").mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(t.danger())).flex().items_center().justify_center()
                 .child(dm(Type::P, c(t.bg()), go.to_string()))
-                .on_click(cx.listener(move |v, _, _w, cx| { match r { Reset::Articles => v.feed_clear_articles(cx), Reset::Learning => v.feed_reset_learning(cx) } })))
+                .on_click(cx.listener(move |v, _, _w, cx| { match r { Reset::Articles => v.feed_clear_articles(cx), Reset::Learning => v.feed_reset_learning(cx), Reset::StartOver => v.feed_start_over(cx) } })))
             .child(self.sheet_button(t, "frs-cancel", "Nah, hang on".into())
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Settings; cx.notify(); })))
             .into_any_element()
@@ -2112,12 +2118,59 @@ impl LauncherView {
             e.read = false; e.opened = false; e.read_secs = 0.0; e.depth = 0.0; e.scrolled_past = false;
             e.shared = false; e.less_like = false; e.user_tags.clear(); e.rejected_tags.clear();
         }
+        self.feed.gen += 1; // a reload in flight would bring the old read dots back
         self.feed.prefs.reset_learning();
         self.feed_save_prefs();
         self.feed_rerank();
         flog::event(&["reset", "learning"]);
         self.feed.screen = Screen::List;
         cx.notify();
+    }
+}
+
+impl LauncherView {
+    /// Start over (docs/design/feed-reset.md): the feed as if never used. Under the engine lock:
+    /// subscriptions, every table (kv/prefs included) and the smart model go; then the image
+    /// cache. In-memory state goes back to what a fresh `feed_engine` open yields, and
+    /// `reschedule_jobs` re-reads the now-default prefs (smart off → SmartJob cancelled;
+    /// FeedJob finds no feeds and does nothing). The feed page stays in the layout.
+    fn feed_start_over(&mut self, cx: &mut Context<Self>) {
+        let Some(eng) = self.feed.eng.clone() else { return };
+        if self.feed.refreshing { self.feed.pending_start_over = true }
+        self.feed_smart_forget();
+        self.feed.gen += 1;
+        self.feed.screen = Screen::List;
+        self.feed.prefs = Prefs::default();
+        self.feed.entries.clear();
+        self.feed.ranked.clear();
+        self.feed.digest = None;
+        self.feed.report = None;
+        self.feed.last_refreshed = None;
+        self.feed.status = None;
+        self.feed.script_fallback = None;
+        self.feed.tag = None;
+        self.feed.article = None;
+        self.feed.thumbs.clear();
+        self.feed.suggestions.clear();
+        *self.feed.subs_cache.borrow_mut() = None;
+        cx.notify();
+        let cache = self.feed.cache.clone();
+        let task = cx.background_executor().spawn(async move {
+            let r = eng.lock().unwrap().start_over().map_err(|e| e.to_string());
+            let c = cache.map_or(Ok(()), |c| c.clear().map_err(|e| e.to_string()));
+            r.and(c)
+        });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |v, cx| {
+                if let Err(e) = r { log::error!("feed start over: {e}") }
+                flog::event(&["reset", "start-over"]);
+                super::reschedule_jobs(&v.layout);
+                v.feed_reload(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 
