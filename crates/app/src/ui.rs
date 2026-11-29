@@ -5244,6 +5244,12 @@ impl LauncherView {
                             v.widget_menu = None;
                             v.open_weather_sheet();
                             cx.notify();
+                        })))
+                    .child(popup::row(t, "gl-calendars", popup::Row::new(popup::Glyph::Calendar, "Calendars…"))
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            v.widget_menu = None;
+                            v.open_calendars(cx);
+                            cx.notify();
                         }))))
                 // motion: static (menu rows fixed while the menu is open; the menu animates as a whole)
                 .when(is_wordmark, |d| d.child(

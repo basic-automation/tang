@@ -2242,6 +2242,7 @@ fn get_text(url: &str, kind: Kind) -> Result<String, String> {
     match HttpTransport::default().get(&req) {
         Outcome::Fresh { body, .. } => Ok(String::from_utf8_lossy(&body).into_owned()),
         Outcome::Status { code, .. } => Err(format!("HTTP {code}")),
+        Outcome::Blocked => Err(tang_feed::fetch::BLOCKED_MSG.into()),
         Outcome::Failed(e) => Err(e),
         Outcome::NotModified => Err("not modified".into()),
     }

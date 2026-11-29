@@ -219,9 +219,36 @@ pub fn decide(progress: f32, v_toward: f32, fling: f32, has_target: bool) -> Out
     if progress > 0.4 { Outcome::Commit } else { Outcome::Cancel }
 }
 
+/// Longest a released pan's fling momentum is swallowed without its Ended.
+pub const MOMENTUM_CAP: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether a scroll event is fling momentum of a horizontal pan that ended
+/// `since_end` ago, and so must not move the page. Momentum carries no
+/// `Started` and runs until its own Ended (a new touch stops it with a
+/// `Started`). It is swallowed for its whole run, not only until the page
+/// settles: the platform fling coasts for seconds, far longer than a
+/// landing, and a tail let through starts a fresh pan that drags the page
+/// (a late rubber-band pull at an edge page such as the feed).
+pub fn swallow_momentum(started: bool, pan_live: bool, since_end: Option<std::time::Duration>) -> bool {
+    !started && !pan_live && since_end.is_some_and(|t| t < MOMENTUM_CAP)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn momentum_swallowed_after_settle() {
+        use std::time::Duration;
+        // Landed long ago (well past 300 ms): the fling tail still never moves the page.
+        assert!(swallow_momentum(false, false, Some(Duration::from_millis(900))));
+        assert!(swallow_momentum(false, false, Some(Duration::from_millis(2900))));
+        // A new touch, a live pan, no ended pan, or past the cap: not momentum.
+        assert!(!swallow_momentum(true, false, Some(Duration::from_millis(900))));
+        assert!(!swallow_momentum(false, true, Some(Duration::from_millis(900))));
+        assert!(!swallow_momentum(false, false, None));
+        assert!(!swallow_momentum(false, false, Some(MOMENTUM_CAP)));
+    }
 
     const ALL: Availability = Availability { feed: true, recordings: true };
 
