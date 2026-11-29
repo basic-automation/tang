@@ -1,5 +1,10 @@
 //! Feed auto-discovery from a site URL: `<link rel="alternate">` first, then common paths.
-pub const COMMON_PATHS: &[&str] = &["/feed", "/rss", "/feed.xml", "/rss.xml", "/atom.xml", "/index.xml", "/feed.json", "/rss/"];
+pub const COMMON_PATHS: &[&str] = &[
+    "/feed", "/rss", "/feed.xml", "/rss.xml", "/atom.xml", "/index.xml", "/feed.json", "/rss/",
+    "/feed.atom", "/atom", "/index.atom", "/feed.rss", "/index.rss", "/feed/", "/atom/",
+    "/blog/feed", "/blog/rss.xml", "/blog/atom.xml", "/blog/index.xml", "/posts/index.xml",
+    "/?feed=rss2", "/feeds/posts/default", "/rss/index.xml",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found { pub url: String, pub title: Option<String> }
@@ -27,6 +32,61 @@ pub fn links_in_html(base: &str, html: &str) -> Vec<Found> {
         i = end;
     }
     out
+}
+
+/// Feed-looking `<a href>` links in a page (sites that only link their feed from an
+/// RSS icon in the body, e.g. `<a class="icon-rss" href="/feed.atom">`), resolved
+/// against `base`, same host only, most likely first. Callers must still verify
+/// each by fetching and parsing it.
+pub fn anchor_candidates(base: &str, html: &str) -> Vec<String> {
+    let lower = html.to_ascii_lowercase();
+    let host = |u: &str| u.split("://").nth(1).and_then(|r| r.split('/').next()).map(|h| h.trim_start_matches("www.").to_ascii_lowercase());
+    let base_host = host(base);
+    let mut scored: Vec<(u8, String)> = Vec::new();
+    let mut i = 0;
+    while let Some(p) = lower[i..].find("<a") {
+        let start = i + p;
+        let end = lower[start..].find('>').map_or(lower.len(), |e| start + e);
+        i = end.max(start + 2);
+        let tag = &html[start..end];
+        if !tag[2..].starts_with(|c: char| c.is_whitespace()) { continue }
+        let Some(h) = attr(tag, "href") else { continue };
+        let hl = h.to_ascii_lowercase();
+        let path = hl.split(['?', '#']).next().unwrap_or("");
+        let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+        let ext = [".atom", ".rss", ".rdf"].iter().any(|e| path.ends_with(e));
+        let named = matches!(last, "feed" | "rss" | "atom" | "feed.xml" | "rss.xml" | "atom.xml" | "index.xml" | "feed.json" | "rss2")
+            || hl.contains("feed=rss") || hl.contains("feed=atom");
+        let hinted = { let t = tag.to_ascii_lowercase(); (t.contains("rss") || t.contains("atom") || t.contains("feed")) && path.ends_with(".xml") };
+        let score = if ext { 3 } else if named { 2 } else if hinted { 1 } else { continue };
+        let url = resolve(base, &h);
+        if host(&url) != base_host || !url.starts_with("https://") && !url.starts_with("http://") { continue }
+        if !scored.iter().any(|(_, u)| *u == url) { scored.push((score, url)) }
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.into_iter().map(|(_, u)| u).take(6).collect()
+}
+
+/// The same site on its usual sibling hosts: bare ↔ `www.`, plus `blog.`.
+/// Roots only; the typed path is dropped.
+pub fn sibling_hosts(url: &str) -> Vec<String> {
+    let Some((scheme, rest)) = url.split_once("://") else { return vec![] };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    if host.is_empty() || host.parse::<std::net::IpAddr>().is_ok() { return vec![] }
+    let bare = host.strip_prefix("www.").unwrap_or(&host).to_string();
+    if !bare.contains('.') { return vec![] }
+    let mut out = vec![];
+    for h in [format!("blog.{bare}"), if host.starts_with("www.") { bare.clone() } else { format!("www.{bare}") }] {
+        if h != host && !host.starts_with("blog.") { out.push(format!("{scheme}://{h}/")) }
+    }
+    out
+}
+
+/// Site root of `url` (scheme + host + "/").
+pub fn root_of(url: &str) -> String {
+    let scheme_end = url.find("://").map_or(0, |i| i + 3);
+    let host_end = url[scheme_end..].find('/').map_or(url.len(), |i| scheme_end + i);
+    format!("{}/", &url[..host_end])
 }
 
 /// Candidate URLs for a site with no advertised feed.
