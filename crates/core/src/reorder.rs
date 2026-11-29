@@ -759,3 +759,27 @@ mod tests {
         }
     }
 }
+
+/// Centres of the four resize handles for a widget frame `[x, y, w, h]`,
+/// in `ResizeEdge` order (Left, Top, Right, Bottom). Like Launcher3's
+/// `AppWidgetResizeFrame` they sit on the frame border, not inset, so a
+/// one-row widget's top and bottom handles never overlap its content or
+/// each other.
+pub fn handle_points(r: [f32; 4]) -> [(f32, f32); 4] {
+    let (cx, cy) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    [(r[0], cy), (cx, r[1]), (r[0] + r[2], cy), (cx, r[1] + r[3])]
+}
+
+#[cfg(test)]
+mod handle_tests {
+    use super::handle_points;
+
+    #[test]
+    fn handles_sit_on_the_border_and_stay_apart_on_short_widgets() {
+        // A one-row widget ~50 dp tall, 24 dp handle dots.
+        let r = [16.0, 300.0, 380.0, 50.0];
+        let [l, t, rt, b] = handle_points(r);
+        assert_eq!((l.0, t.1, rt.0, b.1), (16.0, 300.0, 396.0, 350.0));
+        assert!(b.1 - t.1 >= 24.0 * 2.0, "top/bottom dots overlap");
+    }
+}

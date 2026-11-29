@@ -1578,6 +1578,16 @@ impl Layout {
         }
     }
 
+    /// A folder app dropped on Remove (Launcher3 drag-out of a folder): it
+    /// leaves the folder (back to the drawer only); a folder left with one
+    /// app turns back into that app, as on any other drag out.
+    pub fn take_from_folder(&mut self, id: &str, app: &AppId) {
+        if let Some(f) = self.folder_mut(id) {
+            f.apps.retain(|a| a != app);
+        }
+        self.dissolve_small_folders();
+    }
+
     /// "Remove folder…": its tile goes, its apps return to the drawer only.
     pub fn remove_folder(&mut self, id: &str) {
         self.replace_folder_item(id, None);
@@ -2254,6 +2264,16 @@ mod tests {
         assert!(!back.widgets.iter().any(|w| w.provider == TANG_LOWDOWN_OLD));
         assert!(!back.home.lowdown);
         assert!(!toml::to_string(&back).unwrap().contains("glance"));
+    }
+    #[test]
+    fn take_from_folder_removes_the_app_and_dissolves_a_pair() {
+        let (a, b, c) = (AppId("a".into()), AppId("b".into()), AppId("c".into()));
+        let mut l = Layout::default();
+        let f = l.make_folder("Gang", vec![a.clone(), b.clone(), c.clone()]);
+        l.take_from_folder(&f, &a);
+        assert_eq!(l.folder(&f).unwrap().apps, vec![b.clone(), c.clone()]);
+        l.take_from_folder(&f, &b);
+        assert!(l.folder(&f).is_none(), "a one-app folder dissolves");
     }
     #[test]
     fn remove_instance_takes_only_the_pressed_copy() {

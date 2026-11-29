@@ -4669,13 +4669,14 @@ impl LauncherView {
             let handles = w.limits(g.cols.max(1), g.rows.max(1)).handles;
             use launcher_core::reorder::ResizeEdge as Edge;
             // Launcher3 AppWidgetResizeFrame: a handle on every resizable edge.
-            let op = if handles.0 && near(r[0] + r[2] - 16.0, r[1] + r[3] / 2.0) {
+            let [hl, ht, hr, hb] = launcher_core::reorder::handle_points([r[0], r[1], r[2], r[3]]);
+            let op = if handles.0 && near(hr.0, hr.1) {
                 EditOp::Edge(Edge::Right)
-            } else if handles.0 && near(r[0] + 16.0, r[1] + r[3] / 2.0) {
+            } else if handles.0 && near(hl.0, hl.1) {
                 EditOp::Edge(Edge::Left)
-            } else if handles.1 && near(r[0] + r[2] / 2.0, r[1] + r[3] - 16.0) {
+            } else if handles.1 && near(hb.0, hb.1) {
                 EditOp::Edge(Edge::Bottom)
-            } else if handles.1 && near(r[0] + r[2] / 2.0, r[1] + 16.0) {
+            } else if handles.1 && near(ht.0, ht.1) {
                 EditOp::Edge(Edge::Top)
             } else if x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3] {
                 // Move lifts the widget (widget_drag.rs): any page, icons slide aside.
@@ -4849,10 +4850,13 @@ impl LauncherView {
         };
         let preview = self.layout.widgets.iter().find(|w| w.id == ed.id).and_then(|w| self.widget_previews.get(&w.provider).cloned());
         let handles = self.layout.widgets.iter().find(|w| w.id == ed.id).map_or((true, true), |w| w.limits(g.cols.max(1), g.rows.max(1)).handles);
-        // Handles sit just inside the widget's edges (24 dp, 48 dp hit area
-        // via edit_pan's 28 dp radius), clear of the screen edge.
+        // Handles sit on the frame border (Launcher3; 24 dp, 48 dp hit area
+        // via edit_pan's 28 dp radius); widget rects keep ≥16 dp from the
+        // screen edge, so a dot is never clipped.
         let handle = |x: f32, y: f32| div().absolute().left(px(x - 12.0)).top(px(y - 12.0)).size(px(24.0)).rounded(px(12.0)).bg(c(t.accent())).border_2().border_color(c(t.text()));
-        let bar_y = if rect[1] > 64.0 { rect[1] - 48.0 } else { rect[1] + rect[3] + 8.0 };
+        let hp = launcher_core::reorder::handle_points([rect[0], rect[1], rect[2], rect[3]]);
+        // The bar clears the top/bottom handle dot (12 dp radius on the border).
+        let bar_y = if rect[1] > 76.0 { rect[1] - 60.0 } else { rect[1] + rect[3] + 20.0 };
         let id = ed.id;
         vec![
             pan_canvas,
@@ -4883,10 +4887,10 @@ impl LauncherView {
             // Handles per axis only where the widget can resize (Launcher3
             // `AppWidgetResizeFrame`: resizeMode, min < grid, max > 1, min < max).
             // motion: static (fixed per widget while edit is open; the edit chrome animates as a whole)
-            if handles.0 { handle(rect[0] + rect[2] - 16.0, rect[1] + rect[3] / 2.0).into_any_element() } else { div().into_any_element() },
-            if handles.0 { handle(rect[0] + 16.0, rect[1] + rect[3] / 2.0).into_any_element() } else { div().into_any_element() },
-            if handles.1 { handle(rect[0] + rect[2] / 2.0, rect[1] + rect[3] - 16.0).into_any_element() } else { div().into_any_element() },
-            if handles.1 { handle(rect[0] + rect[2] / 2.0, rect[1] + 16.0).into_any_element() } else { div().into_any_element() },
+            if handles.0 { handle(hp[2].0, hp[2].1).into_any_element() } else { div().into_any_element() },
+            if handles.0 { handle(hp[0].0, hp[0].1).into_any_element() } else { div().into_any_element() },
+            if handles.1 { handle(hp[3].0, hp[3].1).into_any_element() } else { div().into_any_element() },
+            if handles.1 { handle(hp[1].0, hp[1].1).into_any_element() } else { div().into_any_element() },
             div()
                 .absolute()
                 .left(px(rect[0]))
@@ -5758,7 +5762,8 @@ impl LauncherView {
 
     fn targets_for(&self, item: &Item, from: &lay::Source) -> Vec<DropTarget> {
         let mut v = vec![];
-        if !matches!(from, lay::Source::External) {
+        // Launcher3: Remove for anything placed, folder apps included.
+        if !matches!(from, lay::Source::External) || self.drag_from_folder.is_some() {
             v.push(DropTarget::Remove);
         }
         if let Item::App(id) = item {
@@ -5954,6 +5959,9 @@ impl LauncherView {
                             }
                             _ => {}
                         }
+                    }
+                    if let (Some(src), Item::App(a)) = (&from_folder, &d.item) {
+                        self.layout.take_from_folder(src, a);
                     }
                     self.removed_with_undo(before, vec![], cx);
                 }
