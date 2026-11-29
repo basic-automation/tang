@@ -184,6 +184,10 @@ pub(super) struct Feed {
     show_images: bool,
     pull: f32,
     seen_past: usize,
+    /// Card size picked in settings, applied once the list has faded out.
+    density_next: Option<Density>,
+    /// End of the built card window (thumbnails load only near it).
+    near_hi: usize,
     rename_target: Option<String>,
     rules_status: String,
     rules_test: Option<String>,
@@ -221,7 +225,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
+            pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
         }
     }
 }
@@ -476,14 +480,32 @@ impl LauncherView {
     }
 
     /// Card index range to build: one screen above to about two below the viewport.
-    fn feed_window(&self) -> (usize, usize) {
-        window_range(-f32::from(self.feed.scroll.offset().y), &self.feed_tops())
+    fn feed_window(&self, tops: &[f32]) -> (usize, usize) {
+        window_range(-f32::from(self.feed.scroll.offset().y), tops)
     }
 
     /// Only cards within about two screens of the viewport may load thumbnails
     /// (the list draws every card; 500 items must not mean 500 image requests).
     fn feed_near_view(&self, i: usize) -> bool {
-        i < self.feed_window().1 + 4
+        i < self.feed.near_hi + 4
+    }
+
+    /// Swap the card size behind a faded-out list, keeping the card at the
+    /// top of the screen at the top and not marking anything read that the
+    /// new heights merely moved above the offset.
+    fn feed_apply_density(&mut self, d: Density) {
+        let old = self.feed_tops();
+        let off = -f32::from(self.feed.scroll.offset().y);
+        let i = old[1..].partition_point(|y| y - GAP <= off);
+        let frac = (off - old.get(i).copied().unwrap_or(0.0)).max(0.0);
+        self.feed.prefs.density = d;
+        self.feed_save_prefs();
+        let new = self.feed_tops();
+        let h = new.get(i + 1).zip(new.get(i)).map_or(0.0, |(b, a)| b - a);
+        let y = new.get(i).copied().unwrap_or(0.0) + frac.min(h);
+        self.feed.scroll.set_offset(gpui::point(px(0.0), px(-y)));
+        let past = new[1..].partition_point(|t| 8.0 + t <= y);
+        self.feed.seen_past = self.feed.seen_past.max(past);
     }
 
     fn feed_thumb(&mut self, url: &str, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
@@ -951,7 +973,8 @@ impl LauncherView {
             .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
                 // Redraw the launcher only when something visible changes: the scroll itself
                 // repaints without it (a notify per event cost ~10 fps on the 10a).
-                let before = (v.feed_window(), v.feed.pull > 8.0, v.feed.seen_past);
+                let tops = v.feed_tops();
+                let before = (v.feed_window(&tops), v.feed.pull > 8.0, v.feed.seen_past);
                 match e.touch_phase {
                     TouchPhase::Started => { v.feed.scroll_t0 = Some((None, Instant::now(), 0)); v.feed.paints.set((None, None, 0)); let _ = flog::frame_summary(); }
                     // fps over the frames actually painted during the gesture: (frames − 1) / (last − first).
@@ -968,8 +991,8 @@ impl LauncherView {
                     if v.feed.pull > PULL_TRIGGER { v.feed_refresh(false, cx) }
                     v.feed.pull = 0.0;
                 }
-                v.feed_scrolled_past(cx);
-                if (v.feed_window(), v.feed.pull > 8.0, v.feed.seen_past) != before || v.feed.pull > PULL_TRIGGER {
+                v.feed_scrolled_past(&tops, cx);
+                if (v.feed_window(&tops), v.feed.pull > 8.0, v.feed.seen_past) != before || v.feed.pull > PULL_TRIGGER {
                     cx.notify();
                 }
             }));
@@ -978,10 +1001,12 @@ impl LauncherView {
         // A fling or momentum scroll moves the offset without wheel events: if
         // the painted offset no longer matches the built window, rebuild it
         // (otherwise the bottom spacer shows as blank past the last built card).
-        let (tops_now, built) = (self.feed_tops(), self.feed_window());
-        let (scroll, this) = (self.feed.scroll.clone(), cx.entity().downgrade());
+        // Filled below from the drawn rows (leaving ones included), so the check
+        // matches the window actually built.
+        let win: std::rc::Rc<std::cell::RefCell<Option<(Vec<f32>, (usize, usize))>>> = Default::default();
+        let (scroll, this, win_p) = (self.feed.scroll.clone(), cx.entity().downgrade(), win.clone());
         col = col.child(canvas(|_, _, _| {}, move |_, _, _, app| {
-            if window_range(-f32::from(scroll.offset().y), &tops_now) != built {
+            if win_p.borrow().as_ref().is_some_and(|(ty, built)| window_range(-f32::from(scroll.offset().y), ty) != *built) {
                 let this = this.clone();
                 app.defer(move |app| { let _ = this.update(app, |_, cx| cx.notify()); });
             }
@@ -1028,7 +1053,15 @@ impl LauncherView {
             col = col.child(div().opacity(dg).top(px(8.0 * (1.0 - dg))).relative().child(self.feed_digest_card(t, slot, &groups, cx)));
             return col.into_any_element();
         }
-        let list_a = 1.0 - dg;
+        // Card size switch: fade the list out, swap sizes, fade back in.
+        let dz = self.tog(184, 0, self.feed.density_next.is_some()).clamp(0.0, 1.0);
+        if dz >= 0.999 {
+            if let Some(d) = self.feed.density_next.take() {
+                self.feed_apply_density(d);
+                cx.notify();
+            }
+        }
+        let list_a = (1.0 - dg) * (1.0 - dz);
         // Each card's height is known up front (its style is fixed by whether it
         // has a thumbnail URL), so prefix sums place every card and only those near
         // the viewport are built; spacers keep the scroll extent (665 cards per
@@ -1054,6 +1087,8 @@ impl LauncherView {
         }
         let m = rows.len();
         let (lo, hi) = window_range(-f32::from(self.feed.scroll.offset().y), &ty);
+        self.feed.near_hi = hi;
+        *win.borrow_mut() = Some((ty.clone(), (lo, hi)));
         if lo > 0 { col = col.child(div().flex_none().h(px(ty[lo] - GAP))) }
         for (d, (k, fx)) in rows[lo..hi].iter().enumerate() {
             let d = lo + d;
@@ -1133,12 +1168,11 @@ impl LauncherView {
     }
 
     /// Mark read on scroll past (card heights are known, so positions are too).
-    fn feed_scrolled_past(&mut self, cx: &mut Context<Self>) {
+    fn feed_scrolled_past(&mut self, ty: &[f32], cx: &mut Context<Self>) {
         if !self.feed.prefs.mark_read_on_scroll || self.feed.digest.is_some() {
             return;
         }
         let off = -f32::from(self.feed.scroll.offset().y);
-        let ty = self.feed_tops();
         let past = ty[1..].partition_point(|y| 8.0 + y <= off);
         for i in self.feed.seen_past..past {
             if self.feed.ranked[i].entry.read { continue }
@@ -1251,7 +1285,12 @@ impl LauncherView {
         let mut card = div().id(("feed-hero", i)).relative().children(ax_card).h(px(card_h_at(kind, tang_ui::font_scale()))).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 4.0, 4.0)).overflow_hidden().flex().flex_col();
         if photo {
+            // Until (or unless) the photo arrives the band shows the source's
+            // letter, so a failed fetch reads as a cover, not a broken hole.
+            let src = Self::feed_source(&r, subs);
             card = card.child(div().relative().h(px(HERO_IMG_H)).flex_none().overflow_hidden().rounded_t(px(20.0)).bg(c(popup::muted(t)))
+                    .flex().items_center().justify_center()
+                    .when(lv < 1.0, |d| d.child(div().opacity(1.0 - lv).child(tang_ui::letter_face(t, 56.0, &src))))
                     .children(image.map(|im| img(im).absolute().top_0().left_0().w_full().h(px(HERO_IMG_H)).object_fit(gpui::ObjectFit::Cover).opacity(lv))))
                 .child(div().h(px(2.0)).flex_none().bg(c(t.text())));
         }
@@ -2070,13 +2109,15 @@ impl LauncherView {
             .child(self.sheet_title(t, "Feed settings", "Stored on this phone only."))
             .child(self.sheet_row(t, "fst-scroll", "Mark read on scroll past".into(), String::new(), false).child(self.toggle_view("feed-mark-read", mr))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.mark_read_on_scroll = !v.feed.prefs.mark_read_on_scroll; v.feed_save_prefs(); cx.notify(); })))
-            .child(self.sheet_row(t, "fst-density", "Card size, mang".into(), match self.feed.prefs.density {
+            .child(self.sheet_row(t, "fst-density", "Card size, mang".into(), match self.feed.density_next.unwrap_or(self.feed.prefs.density) {
                     Density::Big => "Big pics · photos go bang".into(),
                     Density::Compact => "Compact · tiny thumbs, tight gang".into(),
                 }, false)
                 .on_click(cx.listener(|v, _, _w, cx| {
-                    v.feed.prefs.density = match v.feed.prefs.density { Density::Big => Density::Compact, Density::Compact => Density::Big };
-                    v.feed_save_prefs();
+                    // Applied in feed_list once the list has faded out (no jump).
+                    let cur = v.feed.density_next.unwrap_or(v.feed.prefs.density);
+                    let next = match cur { Density::Big => Density::Compact, Density::Compact => Density::Big };
+                    v.feed.density_next = (next != v.feed.prefs.density).then_some(next);
                     cx.notify();
                 })))
             .child(self.sheet_row(t, "fst-speed", "Reading speed".into(), speed, false))
