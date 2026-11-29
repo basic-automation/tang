@@ -3384,6 +3384,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml 0.8.23",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -6346,6 +6347,7 @@ name = "tang-ui"
 version = "0.1.0"
 dependencies = [
  "gpui-pre",
+ "launcher-core",
  "launcher-theme",
  "tang-motion",
 ]

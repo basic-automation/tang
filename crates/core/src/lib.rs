@@ -25,6 +25,7 @@ pub mod command;
 pub mod pager;
 pub mod radial;
 pub mod reorder;
+pub mod text_edit;
 pub mod weather;
 
 pub use app::{package_tokens, App, AppId, Grant, Keyword, NeedsPlay, Perm, Role, Source};
