@@ -7,7 +7,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gpui::{div, prelude::*, px, AnyElement, Context, ScrollWheelEvent, SharedString, TouchPhase};
-use launcher_core::motion::Spring;
+use launcher_core::motion::{land_vel, Spring, LAND};
+const LAND_SPRING: launcher_core::motion::Cfg = LAND;
 use launcher_core::pager::{self, decide, Availability, Outcome, PageKind, Swipe};
 use tang_ui::icon::motion::{follow_lag, lead_index, rubber, EDGE_STRETCH, PAGE_SPRING, SETTLE_SPRING};
 use tang_ui::{c, ca, Type, TypeExt};
@@ -35,23 +36,6 @@ pub(super) struct HPan {
     /// A horizontal pan ended here: its momentum (no Started) is swallowed
     /// until that momentum's Ended, or `page_x` settled + 300 ms (3 s cap).
     ended_h: Option<Instant>,
-}
-
-/// Landing on an edge page (nothing further that way, e.g. the Feed at the
-/// start): PAGE's stiffness, critically damped (ζ = 1), so the settle never
-/// carries past the page into the edge rubber band (the "extra pull").
-pub(super) const LAND_SPRING: (f32, f32, f32) = (PAGE_SPRING.0, 38.987, PAGE_SPRING.2);
-
-/// Release velocity for a landing at `pos` (slots, target 0): toward the
-/// target it is capped at ω·|pos| (ω = √(k/m) of LAND_SPRING), the most a
-/// critically damped spring takes without crossing; away from it, kept.
-pub(super) fn land_vel(pos: f32, vel: f32) -> f32 {
-    let w = (LAND_SPRING.0 / LAND_SPRING.2).sqrt();
-    if vel * pos < 0.0 && vel.abs() > w * pos.abs() {
-        -pos.signum() * w * pos.abs()
-    } else {
-        vel
-    }
 }
 
 /// Velocity window, like the drawer's.
@@ -480,29 +464,3 @@ impl LauncherView {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A committed fling onto an edge page (e.g. the Feed) lands without
-    /// crossing its rest position, so no edge rubber band shows.
-    #[test]
-    fn edge_landing_never_overshoots() {
-        for &(pos, vel) in &[(0.9f32, -12.0f32), (0.5, -6.0), (-0.7, 8.0), (0.2, -1.0), (0.4, 0.5)] {
-            let mut s = Spring::with(LAND_SPRING, pos, land_vel(pos, vel), 0.0);
-            for _ in 0..240 {
-                s.step(1.0 / 120.0, 1.0);
-                assert!(s.pos * pos.signum() >= -1e-4, "crossed: {} from {pos},{vel}", s.pos);
-            }
-            assert_eq!(s.pos, 0.0);
-        }
-        // The plain PAGE settle does overshoot (why the landing differs).
-        let mut s = Spring::with(PAGE_SPRING, 0.9, -12.0, 0.0);
-        let mut min = 0.0f32;
-        for _ in 0..240 {
-            s.step(1.0 / 120.0, 1.0);
-            min = min.min(s.pos);
-        }
-        assert!(min < -0.01, "PAGE min {min}");
-    }
-}
