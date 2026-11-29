@@ -20,11 +20,90 @@ pub struct Prefs {
     pub scripts: std::collections::BTreeMap<String, String>,
     /// Smart topics opted in (the model is downloaded; the charging job embeds).
     pub smart_topics: bool,
+    /// Reader font, theme and layout (config; kept by Reset learning).
+    pub reading: Reading,
+}
+
+/// Reader font (docs/design/feed-reading.md). Unknown values load as `Tang` (see `lenient`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadFont {
+    #[default]
+    Tang,
+    Serif,
+    Sans,
+    Hyperlegible,
+    Dyslexic,
+}
+
+/// Reader theme; `Wallpaper` follows the wallpaper theme. Unknown values load as it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadTheme {
+    #[default]
+    Wallpaper,
+    Paper,
+    Sepia,
+    Dusk,
+    Night,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Leading {
+    Compact,
+    #[default]
+    Normal,
+    Airy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Width {
+    Narrow,
+    #[default]
+    Normal,
+    Wide,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reading {
+    #[serde(deserialize_with = "lenient")]
+    pub font: ReadFont,
+    /// Feed card title + snippet use the reading font too.
+    pub cards_use_font: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub theme: ReadTheme,
+    /// Size step 0..=4 → [`Reading::SIZES`].
+    pub size: u8,
+    #[serde(deserialize_with = "lenient")]
+    pub leading: Leading,
+    #[serde(deserialize_with = "lenient")]
+    pub width: Width,
+}
+
+/// Unknown values (a newer build's font, say) load as the field's default instead
+/// of failing the whole prefs blob.
+fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).unwrap_or_default())
+}
+
+impl Default for Reading {
+    fn default() -> Self { Self { font: ReadFont::Tang, cards_use_font: true, theme: ReadTheme::Wallpaper, size: 1, leading: Leading::Normal, width: Width::Normal } }
+}
+
+impl Reading {
+    pub const SIZES: [f32; 5] = [14.0, 16.0, 18.0, 20.0, 22.0];
+    /// Body size in dp at font scale 1 (out-of-range steps clamp).
+    pub fn size_dp(&self) -> f32 { Self::SIZES[(self.size as usize).min(Self::SIZES.len() - 1)] }
+    pub fn line_height(&self) -> f32 { match self.leading { Leading::Compact => 1.35, Leading::Normal => 1.5, Leading::Airy => 1.7 } }
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { algorithm: Algorithm::Latest, weights: Weights::default(), tag_weights: TagWeights::default(), speed: Speed::default(), mark_read_on_scroll: true, rules: Default::default(), scripts: Default::default(), smart_topics: false }
+        Self { algorithm: Algorithm::Latest, weights: Weights::default(), tag_weights: TagWeights::default(), speed: Speed::default(), mark_read_on_scroll: true, rules: Default::default(), scripts: Default::default(), smart_topics: false, reading: Reading::default() }
     }
 }
 
@@ -45,6 +124,7 @@ impl Prefs {
     /// | rules               | config  | kept                     |
     /// | scripts             | config  | kept                     |
     /// | smart_topics        | config  | kept                     |
+    /// | reading             | config  | kept                     |
     ///
     /// Per-item signals live in `items` columns (`Store::reset_signals`), and
     /// vectors are content embeddings, so neither is touched here.
@@ -63,6 +143,7 @@ mod tests {
     #[test]
     fn reset_learning_keeps_config() {
         let mut p = Prefs { algorithm: Algorithm::ForYou, mark_read_on_scroll: false, smart_topics: true, ..Default::default() };
+        p.reading = Reading { font: ReadFont::Dyslexic, theme: ReadTheme::Night, size: 4, leading: Leading::Airy, width: Width::Wide, cards_use_font: false };
         p.scripts.insert("s".into(), "1".into());
         p.rules.insert("r".into(), "x".into());
         p.tag_weights.step("rust", 2);
@@ -77,5 +158,24 @@ mod tests {
         assert_eq!(p.tag_weights, TagWeights::default());
         assert!(p.speed.samples.is_empty());
         assert_eq!(p.weights, Weights::default());
+        assert_eq!(p.reading, keep.reading);
+    }
+
+    #[test]
+    fn reading_round_trips_and_old_blobs_load() {
+        let mut p = Prefs::default();
+        p.reading = Reading { font: ReadFont::Hyperlegible, theme: ReadTheme::Sepia, size: 3, leading: Leading::Compact, width: Width::Narrow, cards_use_font: false };
+        let back: Prefs = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back, p);
+        // A blob from before `reading` existed loads with defaults.
+        let old: Prefs = serde_json::from_str(r#"{"mark_read_on_scroll":false}"#).unwrap();
+        assert_eq!(old.reading, Reading::default());
+        assert!(!old.mark_read_on_scroll);
+        // Unknown values (a newer build's font) fall back per field, not the whole blob.
+        let fut: Prefs = serde_json::from_str(r#"{"smart_topics":true,"reading":{"font":"comic","theme":"neon","leading":"x","width":"y","size":9}}"#).unwrap();
+        assert!(fut.smart_topics);
+        assert_eq!((fut.reading.font, fut.reading.theme, fut.reading.leading, fut.reading.width), (ReadFont::Tang, ReadTheme::Wallpaper, Leading::Normal, Width::Normal));
+        assert_eq!(fut.reading.size_dp(), 22.0);
+        assert_eq!(Reading::default().size_dp(), 16.0);
     }
 }

@@ -6345,9 +6345,11 @@ dependencies = [
 name = "tang-ui"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "gpui-pre",
  "launcher-theme",
  "tang-motion",
+ "ttf-parser",
 ]
 
 [[package]]

@@ -305,6 +305,8 @@ mod reset_tests {
         let mut s = seeded();
         let mut p = crate::prefs::Prefs { smart_topics: true, mark_read_on_scroll: false, ..Default::default() };
         p.scripts.insert("s".into(), "1".into());
+        p.reading.font = crate::prefs::ReadFont::Serif;
+        p.reading.theme = crate::prefs::ReadTheme::Night;
         p.save(&s).unwrap();
         s.start_over().unwrap();
         let fresh = Store::in_memory().unwrap();
@@ -312,5 +314,6 @@ mod reset_tests {
         assert_eq!(n(&s, "kv"), 0);
         assert_eq!(crate::prefs::Prefs::load(&s), crate::prefs::Prefs::default());
         assert!(!crate::prefs::Prefs::load(&s).smart_topics);
+        assert_eq!(crate::prefs::Prefs::load(&s).reading, crate::prefs::Reading::default());
     }
 }
