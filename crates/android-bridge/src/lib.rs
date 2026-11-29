@@ -29,6 +29,8 @@ pub mod theme;
 pub mod widgets;
 
 pub mod calendar;
+pub mod clipboard;
+pub mod ime;
 pub mod lowdown;
 pub mod feed;
 pub mod widget_providers;

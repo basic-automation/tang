@@ -1368,6 +1368,42 @@ public final class LauncherBridge {
     public static void haptic() { LauncherActivity.haptic(); }
     public static void hapticKind(int kind) { LauncherActivity.haptic(kind); }
 
+    // ── Text fields (docs/design/text-fields.md §5.3, §8) ──
+
+    /** Rust -> Java: make the IME mirror equal the focused field. */
+    public static void imeSync(String text, int selStart, int selEnd, int compStart, int compEnd,
+                               int ackSeq, boolean textChanged, boolean force) {
+        LauncherActivity.imeSync(text, selStart, selEnd, compStart, compEnd, ackSeq, textChanged, force);
+    }
+
+    /** Put plain text on the system clipboard. */
+    public static void clipSet(String text, String label) {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) return;
+        try { cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text)); } catch (Exception ignored) {}
+    }
+
+    /** Primary clip as text, or null. Android 10+ only answers the focused app. */
+    public static String clipGet() {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null || !cm.hasPrimaryClip()) return null;
+        try {
+            android.content.ClipData c = cm.getPrimaryClip();
+            if (c == null || c.getItemCount() == 0) return null;
+            CharSequence t = c.getItemAt(0).coerceToText(ctx);
+            return t == null ? null : t.toString();
+        } catch (Exception e) { return null; }
+    }
+
+    public static boolean clipHas() {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null || !cm.hasPrimaryClip()) return false;
+        android.content.ClipDescription d = cm.getPrimaryClipDescription();
+        return d != null && (d.hasMimeType("text/*") || d.hasMimeType("text/plain"));
+    }
+
+    public static int sdkInt() { return android.os.Build.VERSION.SDK_INT; }
+
     /** System font size (Settings → Display → Font size): Configuration.fontScale. */
     public static float fontScale() {
         return ctx.getResources().getConfiguration().fontScale;

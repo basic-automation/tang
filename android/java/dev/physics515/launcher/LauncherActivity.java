@@ -321,10 +321,32 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         });
     }
 
+    /** Rust -> Java mirror sync (LauncherBridge.imeSync, text-fields.md §5.3). */
+    static void imeSync(String text, int selStart, int selEnd, int compStart, int compEnd,
+                        int ackSeq, boolean textChanged, boolean force) {
+        LauncherActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            if (a.input != null) a.input.sync(text, selStart, selEnd, compStart, compEnd, ackSeq, textChanged, force);
+        });
+    }
+
+    /**
+     * The IME's view of the focused Tang field: an exact mirror of its text,
+     * selection and composing span (docs/design/text-fields.md §5). It is never
+     * cleared after a commit, so Gboard's suggestions, autocorrect, cursor swipe
+     * and backspace all act at the caret. After every IME batch (or hardware
+     * key edit, or selection move) it reports a full snapshot to Rust with a
+     * sequence number; Rust echoes back only when its state differs.
+     */
     private final class InputProxy extends EditText {
         private long session;
         private int depth;
-        private boolean marked;
+        private boolean suppress;
+        private int seq;
+        private String lastText;
+        private int lastA = -1, lastB = -1, lastCs = -1, lastCe = -1;
+        private InputConnection ic;
 
         InputProxy() {
             super(LauncherActivity.this);
@@ -332,49 +354,91 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
                 public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 public void onTextChanged(CharSequence s, int start, int before, int count) {}
                 public void afterTextChanged(Editable text) {
-                    // Hardware keyboards edit the widget directly, outside its
-                    // InputConnection. IME mutations are batched by depth below.
-                    if (depth == 0) { depth++; endEdit(); }
+                    // Hardware keyboards edit the widget directly, outside the
+                    // InputConnection; IME mutations are batched by depth.
+                    if (depth == 0) report(1);
                 }
             });
         }
 
-        @Override public boolean onKeyDown(int code, KeyEvent event) {
-            if (code == KeyEvent.KEYCODE_DEL && getText().length() == 0 && !marked) {
-                nativeIme(session, 3, "", 1, 0);
+        @Override protected void onSelectionChanged(int selStart, int selEnd) {
+            super.onSelectionChanged(selStart, selEnd);
+            if (depth == 0) report(5);
+        }
+
+        @Override public boolean onTextContextMenuItem(int id) {
+            if (id == android.R.id.cut || id == android.R.id.copy || id == android.R.id.paste
+                    || id == android.R.id.selectAll) {
+                // Rust owns the clipboard work so both paths match.
+                nativeIme(session, 8, "", id, 0, -1, -1, ++seq);
                 return true;
             }
-            return super.onKeyDown(code, event);
+            return super.onTextContextMenuItem(id);
         }
 
         void reset(long nextSession) {
+            suppress = true;
             depth++;
             getText().clear();
-            marked = false;
-            session = nextSession;
             depth = 0;
+            suppress = false;
+            session = nextSession;
+            lastText = "";
+            lastA = lastB = 0;
+            lastCs = lastCe = -1;
         }
 
-        private void endEdit() {
-            if (--depth != 0) return;
-            Editable text = getText();
-            boolean composing = BaseInputConnection.getComposingSpanStart(text) >= 0;
-            if (composing || marked || text.length() > 0) {
-                nativeIme(session, composing ? 0 : 1, text.toString(),
-                        Math.max(0, Selection.getSelectionStart(text)),
-                        Math.max(0, Selection.getSelectionEnd(text)));
-                marked = composing;
-                if (!composing) {
-                    depth++;
-                    text.clear();
-                    depth--;
+        void sync(String text, int s, int e, int cs, int ce, int ackSeq, boolean textChanged, boolean force) {
+            // The IME is mid-burst; Rust will apply those ops and catch up.
+            if (!force && ackSeq < seq) return;
+            suppress = true;
+            depth++;
+            try {
+                Editable ed = getText();
+                if (!ed.toString().equals(text)) ed.replace(0, ed.length(), text);
+                int n = ed.length();
+                Selection.setSelection(ed, Math.max(0, Math.min(s, n)), Math.max(0, Math.min(e, n)));
+                if (ic != null) {
+                    if (cs >= 0 && ce > cs && ce <= n) ic.setComposingRegion(cs, ce);
+                    else ic.finishComposingText();
+                } else {
+                    BaseInputConnection.removeComposingSpans(ed);
                 }
+            } finally {
+                depth--;
+                suppress = false;
             }
+            Editable ed = getText();
+            lastText = ed.toString();
+            lastA = Selection.getSelectionStart(ed);
+            lastB = Selection.getSelectionEnd(ed);
+            lastCs = BaseInputConnection.getComposingSpanStart(ed);
+            lastCe = BaseInputConnection.getComposingSpanEnd(ed);
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (textChanged || force) imm.restartInput(this);
+            else imm.updateSelection(this, lastA, lastB, lastCs, lastCe);
+        }
+
+        private void endEdit(int kind) {
+            if (--depth != 0) return;
+            report(kind);
+        }
+
+        /** Send the mirror's state if it changed since the last report. */
+        private void report(int kind) {
+            if (suppress) return;
+            Editable ed = getText();
+            String t = ed.toString();
+            int a = Selection.getSelectionStart(ed), b = Selection.getSelectionEnd(ed);
+            int cs = BaseInputConnection.getComposingSpanStart(ed), ce = BaseInputConnection.getComposingSpanEnd(ed);
+            if (t.equals(lastText) && a == lastA && b == lastB && cs == lastCs && ce == lastCe) return;
+            lastText = t; lastA = a; lastB = b; lastCs = cs; lastCe = ce;
+            nativeIme(session, kind, t, Math.max(0, a), Math.max(0, b), cs, ce, ++seq);
         }
 
         @Override public boolean onKeyPreIme(int code, KeyEvent event) {
             if (code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
-                nativeIme(session, 4, "", 0, 0);
+                nativeIme(session, 4, "", 0, 0, -1, -1, ++seq);
             }
             return super.onKeyPreIme(code, event);
         }
@@ -383,90 +447,82 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
             InputConnection connection = super.onCreateInputConnection(info);
             if (connection == null) return null;
             final long connectionSession = session;
-            return new InputConnectionWrapper(connection, false) {
+            ic = new InputConnectionWrapper(connection, false) {
+                private boolean live() { return connectionSession == session; }
                 @Override public boolean beginBatchEdit() {
-                    if (connectionSession != session) return false;
+                    if (!live()) return false;
                     depth++;
                     return super.beginBatchEdit();
                 }
                 @Override public boolean endBatchEdit() {
-                    if (connectionSession != session) return false;
+                    if (!live()) return false;
                     boolean result = super.endBatchEdit();
-                    if (depth > 0) endEdit();
+                    if (depth > 0) endEdit(1);
                     return result;
                 }
                 @Override public boolean setComposingText(CharSequence text, int cursor) {
-                    if (connectionSession != session) return false;
+                    if (!live()) return false;
                     depth++;
-                    try { return super.setComposingText(text, cursor); }
-                    finally { endEdit(); }
+                    try { return super.setComposingText(text, cursor); } finally { endEdit(0); }
                 }
                 @Override public boolean setComposingRegion(int start, int end) {
-                    if (connectionSession != session) return false;
+                    if (!live()) return false;
                     depth++;
-                    try { return super.setComposingRegion(start, end); }
-                    finally { endEdit(); }
+                    try { return super.setComposingRegion(start, end); } finally { endEdit(0); }
                 }
                 @Override public boolean finishComposingText() {
-                    if (connectionSession != session) return false;
+                    if (!live()) return false;
                     depth++;
-                    try { return super.finishComposingText(); }
-                    finally { endEdit(); }
+                    try { return super.finishComposingText(); } finally { endEdit(6); }
                 }
                 @Override public boolean commitText(CharSequence text, int cursor) {
-                    if (connectionSession != session) return false;
+                    if (!live()) return false;
                     depth++;
-                    try { return super.commitText(text, cursor); }
-                    finally { endEdit(); }
+                    try { return super.commitText(text, cursor); } finally { endEdit(1); }
                 }
                 @Override public boolean setSelection(int start, int end) {
-                    if (connectionSession != session) return false;
+                    if (!live()) return false;
                     depth++;
-                    try { return super.setSelection(start, end); }
-                    finally { endEdit(); }
+                    try { return super.setSelection(start, end); } finally { endEdit(5); }
                 }
                 @Override public boolean deleteSurroundingText(int before, int after) {
-                    if (connectionSession != session) return false;
-                    if (getText().length() == 0 && !marked) {
-                        nativeIme(session, 2, "", before, after);
-                        return true;
-                    }
+                    if (!live()) return false;
                     depth++;
-                    try { return super.deleteSurroundingText(before, after); }
-                    finally { endEdit(); }
+                    try { return super.deleteSurroundingText(before, after); } finally { endEdit(2); }
                 }
                 @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
-                    if (connectionSession != session) return false;
-                    if (getText().length() == 0 && !marked) {
-                        nativeIme(session, 3, "", before, after);
-                        return true;
-                    }
+                    if (!live()) return false;
                     depth++;
-                    try { return super.deleteSurroundingTextInCodePoints(before, after); }
-                    finally { endEdit(); }
+                    try { return super.deleteSurroundingTextInCodePoints(before, after); } finally { endEdit(3); }
                 }
                 @Override public boolean sendKeyEvent(KeyEvent event) {
-                    if (connectionSession != session) return false;
-                    if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
-                        if (event.getAction() == KeyEvent.ACTION_DOWN) deleteSurroundingText(1, 0);
-                        return true;
-                    }
+                    if (!live()) return false;
                     if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
                         if (event.getAction() == KeyEvent.ACTION_DOWN) commitText("\n", 1);
                         return true;
                     }
+                    // DEL and DPAD (Gboard swipe on some versions) edit or move
+                    // the mirror; the watcher / onSelectionChanged report it.
                     return super.sendKeyEvent(event);
                 }
-                @Override public boolean performEditorAction(int action) {
-                    if (connectionSession != session) return false;
-                    if (action == EditorInfo.IME_ACTION_DONE) {
-                        finishComposingText();
-                        nativeIme(session, 4, "", 0, 0);
+                @Override public boolean performContextMenuAction(int id) {
+                    if (!live()) return false;
+                    if (id == android.R.id.cut || id == android.R.id.copy || id == android.R.id.paste
+                            || id == android.R.id.selectAll) {
+                        nativeIme(session, 8, "", id, 0, -1, -1, ++seq);
                         return true;
                     }
-                    return commitText("\n", 1);
+                    return super.performContextMenuAction(id);
+                }
+                @Override public boolean performEditorAction(int action) {
+                    if (!live()) return false;
+                    finishComposingText();
+                    if (action == EditorInfo.IME_ACTION_DONE) nativeIme(session, 4, "", 0, 0, -1, -1, ++seq);
+                    else nativeIme(session, 7, "", action, 0, -1, -1, ++seq);
+                    return true;
                 }
             };
+            return ic;
         }
     }
 
@@ -480,7 +536,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     private static native void nativePaused();
     private static native boolean nativeMotion(int action, int index, float[] xy);
     private static native void nativeKey(int code, int action, int meta);
-    private static native void nativeIme(long session, int kind, String text, int start, int end);
+    private static native void nativeIme(long session, int kind, String text, int a, int b, int compStart, int compEnd, int seq);
     private static native void nativeInsets(int top, int bottom, int left, int right, int ime);
     private static native void nativeHome();
     private static native void nativeBack();
