@@ -34,10 +34,12 @@ pub(super) struct CalSheet {
 
 fn files() -> std::path::PathBuf { actions::files_dir() }
 
-fn ago(at: i64) -> String {
-    if at <= 0 { return "Not synced yet".into() }
-    let m = (now() as i64 - at).max(0) / 60;
-    match m { 0..=1 => "Synced just now".into(), 2..=59 => format!("Synced {m} min ago"), _ => format!("Synced {} h ago", m / 60) }
+fn ago(at: i64) -> String { ago_at(at, now() as i64) }
+
+fn ago_at(at: i64, now: i64) -> String {
+    if at <= 0 { return "Ain't synced yet, no bang".into() }
+    let m = (now - at).max(0) / 60;
+    match m { 0..=1 => "Synced just now, bang".into(), 2..=59 => format!("Synced {m} min ago, bang"), _ => format!("Synced {} h ago, bang", m / 60) }
 }
 
 impl LauncherView {
@@ -246,10 +248,10 @@ impl LauncherView {
                 }
                 body = body.child(label("ON THIS PHONE"));
                 if !s.granted {
-                    body = body.child(row("cal-allow".into(), None, "Let Tang peek at your calendars".into(), "Read-only. Google, Outlook, Samsung, DAVx⁵ — the whole shebang.".into(), "Allow".into())
+                    body = body.child(row("cal-allow".into(), None, "Let Tang peek at your calendars".into(), "Read-only. Google, Outlook, Samsung, DAVx⁵ — the whole shebang.".into(), "Let 'em hang".into())
                         .on_click(cx.listener(|v, _, _w, cx| { bcal::request_permission(); v.cal_reload(cx); cx.notify(); })));
                 } else if dev.is_empty() {
-                    body = body.child(row("cal-nodev".into(), None, "Nothin' synced on this phone".into(), "Add an account in Android Settings, or use DAVx⁵".into(), String::new()));
+                    body = body.child(row("cal-nodev".into(), None, "Nothin' synced on this phone".into(), "Add an account in Android Settings, or bring DAVx⁵ to the gang".into(), String::new()));
                 }
                 for (i, x) in dev.iter().enumerate() {
                     let id = x.id.clone();
@@ -272,9 +274,9 @@ impl LauncherView {
                         .child(div().id(("cal-more", i)).size(px(44.0)).flex().items_center().justify_center().ty(Type::H3).text_color(c(t.text())).child("⋮")
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(id2.clone())); cx.notify(); }))));
                 }
-                body = body.child(row("cal-add".into(), None, "Add a calendar".into(), "Proton, Google, Outlook, iCloud, Fastmail, Nextcloud, any ICS".into(), "+".into())
+                body = body.child(row("cal-add".into(), None, "Add a calendar to the gang".into(), "Proton, Google, Outlook, iCloud, Fastmail, Nextcloud, any ICS".into(), "+".into())
                     .on_click(cx.listener(|v, _, _w, cx| { v.cal_go(CalScreen::Pick); cx.notify(); })));
-                body = body.child(row("cal-refresh".into(), None, "Refresh links".into(), format!("Every {} h on Wi-Fi, never when the battery's low", s.prefs.refresh_h), "Change".into())
+                body = body.child(row("cal-refresh".into(), None, "Refresh the links, bang".into(), format!("Every {} h on Wi-Fi, never when the battery's hangin' low", s.prefs.refresh_h), "Change".into())
                     .on_click(cx.listener(|v, _, _w, cx| {
                         if let Some(s) = v.calendars.as_mut() {
                             let i = REFRESH_CHOICES.iter().position(|h| *h == s.prefs.refresh_h).map_or(1, |i| (i + 1) % REFRESH_CHOICES.len());
@@ -286,10 +288,10 @@ impl LauncherView {
                 body = body.child(div().px_5().pt_2().ty(Type::Details).text_color(c(t.text_dim())).child("Your calendars stay on this phone. Links are locked in the Keystore — no cloud thang."));
             }
             CalScreen::Pick => {
-                body = body.child(head("Add a calendar".into(), "Pick your gang.", true));
+                body = body.child(head("Add a calendar to the gang".into(), "Pick your gang.", true));
                 for (i, p) in Provider::ALL.iter().enumerate() {
                     let p = *p;
-                    let how = match p.path() { CPath::Device => "Already synced on your phone", CPath::DavOrLink => "DAVx⁵ or a share link", CPath::Link => "Paste a share link" };
+                    let how = match p.path() { CPath::Device => "Already synced on this phone thang", CPath::DavOrLink => "DAVx⁵ or a share link, your bang", CPath::Link => "Paste a share link, bang" };
                     body = body.child(row(("cal-pick", i).into(), None, p.label().into(), how.into(), "›".into())
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Provider(p)); cx.notify(); })));
                 }
@@ -303,7 +305,7 @@ impl LauncherView {
                         .on_click(cx.listener(|_v, _, _w, cx| { launcher_android_bridge::feed::open_url("https://www.davx5.com/download", true); cx.notify(); })));
                 }
                 if p.path() == CPath::Device {
-                    body = body.child(row("cal-acct".into(), None, "Back to the gang list".into(), "Your synced calendars are listed there".into(), "›".into())
+                    body = body.child(row("cal-acct".into(), None, "Back to the gang list".into(), "Your synced calendars hang out there".into(), "›".into())
                         .on_click(cx.listener(|v, _, _w, cx| { v.cal_go(CalScreen::List); cx.notify(); })));
                 } else {
                     let field = |id: &'static str, f: CalField, ph: &'static str, val: &str| {
@@ -321,7 +323,7 @@ impl LauncherView {
                         format!("{host}/••••••")
                     };
                     body = body.child(field("cal-url", CalField::Url, "https:// or webcal:// link", &masked))
-                        .child(field("cal-name", CalField::Name, "Name (optional)", &s.name))
+                        .child(field("cal-name", CalField::Name, "Name it (optional, no pang)", &s.name))
                         .child(div().id("cal-hook").mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(if s.busy { popup::muted(t) } else { t.accent() }))
                             .flex().items_center().justify_center().ty(Type::H4).text_color(c(t.bg())).child(if s.busy { "Hangin' on…" } else { "Hook it up" })
                             .on_click(cx.listener(move |v, _, _w, cx| { if !v.calendars.as_ref().is_some_and(|s| s.busy) { v.cal_add(p, cx); } cx.notify(); })));
@@ -330,12 +332,12 @@ impl LauncherView {
             CalScreen::Link(id) => {
                 let Some(x) = s.prefs.sources.iter().find(|x| &x.id == id).cloned() else { return vec![] };
                 let st = s.status.get(id).cloned().unwrap_or_default();
-                body = body.child(head(x.name.clone(), "Link settings", true))
+                body = body.child(head(x.name.clone(), "Link settings, how it hangs", true))
                     .child(div().px_5().pb_2().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{} · {}", ago(st.1), if st.0.is_empty() || st.0 == "ok" { "all good".into() } else { st.0.clone() })));
                 let (a, b) = (id.clone(), id.clone());
-                body = body.child(row("cal-now".into(), Some(x.colour), "Refresh now".into(), "One fetch, any network".into(), "↻".into())
+                body = body.child(row("cal-now".into(), Some(x.colour), "Refresh it now, bang".into(), "One fetch, any network gang".into(), "↻".into())
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_refresh(a.clone(), cx); cx.notify(); })))
-                    .child(row("cal-kick".into(), None, if s.confirm { "Tap again: kick it out".into() } else { "Kick it out".into() }, "Deletes the link, its key and its cached events".into(), String::new())
+                    .child(row("cal-kick".into(), None, if s.confirm { "Tap again: kick it out".into() } else { "Kick it out".into() }, "Link, key and cached events all go bang".into(), String::new())
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             let go = v.calendars.as_ref().is_some_and(|s| s.confirm);
                             if go { v.cal_remove(b.clone()) } else if let Some(s) = v.calendars.as_mut() { s.confirm = true }
@@ -356,5 +358,18 @@ impl LauncherView {
                 .into_any_element(),
             card.into_any_element(),
         ]
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::ago_at;
+    #[test]
+    fn ago_lines_rhyme_ang() {
+        for (at, now) in [(0, 100), (1000, 1030), (1000, 1600), (1000, 8200)] {
+            let l = ago_at(at, now);
+            assert!(l.contains("ang"), "{l}");
+        }
+        assert_eq!(ago_at(1000, 1600), "Synced 10 min ago, bang");
     }
 }
