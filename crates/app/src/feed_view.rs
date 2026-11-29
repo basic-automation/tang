@@ -1291,7 +1291,7 @@ impl LauncherView {
             card = card.child(div().relative().h(px(HERO_IMG_H)).flex_none().overflow_hidden().rounded_t(px(20.0)).bg(c(popup::muted(t)))
                     .flex().items_center().justify_center()
                     .when(lv < 1.0, |d| d.child(div().opacity(1.0 - lv).child(tang_ui::letter_face(t, 56.0, &src))))
-                    .children(image.map(|im| img(im).absolute().top_0().left_0().w_full().h(px(HERO_IMG_H)).object_fit(gpui::ObjectFit::Cover).opacity(lv))))
+                    .children(image.map(|im| img(im).absolute().top_0().left_0().w_full().h(px(HERO_IMG_H)).rounded_t(px(20.0)).object_fit(gpui::ObjectFit::Cover).opacity(lv))))
                 .child(div().h(px(2.0)).flex_none().bg(c(t.text())));
         }
         card = card
@@ -1319,7 +1319,7 @@ impl LauncherView {
             // D3 (P6): a thumbnail arriving fades in; the ⋯ button crossfades to its new spot (D4 P8).
             .children(image.map(|im| div().flex().flex_col().items_end().gap(px(2.0)).opacity(lv_in)
                 .child(self.feed_more_btn(t, i, cx))
-                .child(div().w(px(THUMB_W)).h(px(THUMB_H)).flex_none().rounded(px(10.0)).overflow_hidden().child(img(im).w(px(THUMB_W)).h(px(THUMB_H)).object_fit(gpui::ObjectFit::Cover)))))
+                .child(div().w(px(THUMB_W)).h(px(THUMB_H)).flex_none().rounded(px(10.0)).overflow_hidden().child(img(im).w(px(THUMB_W)).h(px(THUMB_H)).rounded(px(10.0)).object_fit(gpui::ObjectFit::Cover)))))
             .child(self.feed_long_press(i, cx))
             .on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_item(i, cx); cx.notify(); }))
             .into_any_element()
@@ -1467,7 +1467,7 @@ impl LauncherView {
     fn feed_reader_image(&mut self, t: &Theme, id: &'static str, src: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         if self.feed.show_images || self.feed.thumbs.contains_key(&src) {
             if let Some(im) = self.feed_thumb(&src, cx) {
-                return div().id(id).w_full().rounded(px(12.0)).overflow_hidden().child(img(im).w_full().h(px(200.0)).object_fit(gpui::ObjectFit::Cover));
+                return div().id(id).w_full().rounded(px(12.0)).overflow_hidden().child(img(im).w_full().h(px(200.0)).rounded(px(12.0)).object_fit(gpui::ObjectFit::Cover));
             }
         }
         div().id(id).h(px(48.0)).rounded(px(12.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
