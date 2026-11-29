@@ -34,7 +34,8 @@ pub(super) struct HPan {
     samples: VecDeque<(Instant, f32)>,
     pub(super) base: f32,
     /// A horizontal pan ended here: its momentum (no Started) is swallowed
-    /// until that momentum's Ended, or `page_x` settled + 300 ms (3 s cap).
+    /// by `page_pan` until that momentum's Ended or a new touch (3 s cap);
+    /// `hpan_idle` / frame requests only count it until settled + 300 ms.
     ended_h: Option<Instant>,
 }
 
@@ -218,9 +219,11 @@ impl LauncherView {
         let started = matches!(e.touch_phase, TouchPhase::Started);
         log::debug!("page pan: {:?} dx {dx:.1} dy {dy:.1} live {} lock {:?}", e.touch_phase, self.hpan.start.is_some(), self.hpan.lock);
         // After a horizontal pan lifts, its fling momentum keeps arriving
-        // (Moved…, then its own Ended): swallow it until that Ended, a new
-        // touch (Started), or the page has settled for 300 ms.
-        if !started && self.hpan.start.is_none() && self.swallowing() {
+        // (Moved…, then its own Ended): swallow it until that Ended or a new
+        // touch (Started), for its whole run, not just until the page
+        // settles: a tail let through starts a fresh pan and drags the page
+        // (the feed's late rubber-band pull right after landing).
+        if pager::swallow_momentum(started, self.hpan.start.is_some(), self.hpan.ended_h.map(|t| t.elapsed())) {
             if ended {
                 self.hpan.ended_h = None;
             }
