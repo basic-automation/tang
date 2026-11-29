@@ -2800,14 +2800,12 @@ impl LauncherView {
                 // Inner ring: a small label radially outward, ~9 characters.
                 let name = self.by_id.get(a).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
                 let short: String = if name.chars().count() > 9 { name.chars().take(8).collect::<String>() + "…" } else { name };
-                // Anchor the label box's near edge just outside the icon (and its
-                // shadow), outward along θ: the box centre moves by its own half-size.
-                let (sx, cy) = (slot.theta.sin(), slot.theta.cos());
-                let d = icon / 2.0 + 6.0;
+                // Radially outward past the icon; mirrored (or below) when the
+                // screen edge would push it back over the icon.
                 let (lw, lh) = (80.0, 16.0);
-                let (lx, ly) = (pos.0 + sx * (d + lw / 2.0 * sx.abs().powf(2.0)), pos.1 - cy * (d + lh / 2.0 + 2.0));
+                let (bx, by) = launcher_core::radial::label_box(pos, slot.theta, icon, lw, lh, vw);
                 labels.push(
-                    div().absolute().left(px((lx - lw / 2.0).clamp(4.0, vw - 4.0 - lw))).top(px(ly - lh / 2.0)).w(px(lw)).flex().justify_center()
+                    div().absolute().left(px(bx)).top(px(by)).w(px(lw)).flex().justify_center()
                         .opacity(alpha * pk.clamp(0.0, 1.0))
                         .child(tang_ui::label_text(SharedString::from(short), 11.0, t.text(), t.bg()))
                         .into_any_element(),

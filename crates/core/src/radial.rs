@@ -287,6 +287,29 @@ fn candidates(c0: Point, s: &SafeRect, h: f32, cap: f32) -> Vec<Point> {
 /// Lay out page `page` of an `n`-app folder pressed at `press`.
 /// `dock`: the folder lives in the dock (bigger shift allowance; the caller's
 /// safe rect then includes the dock band).
+/// Top-left of an inner-ring label box (`lw`×`lh`) for an icon of size `icon`
+/// centred at `pos`, slot angle `theta` (0 = up, clockwise). It sits radially
+/// outward just past the icon; if keeping it on screen (`vw`, 4 dp margin)
+/// would push it back over the icon, it mirrors to the icon's other side, and
+/// failing that drops below the icon.
+pub fn label_box(pos: (f32, f32), theta: f32, icon: f32, lw: f32, lh: f32, vw: f32) -> (f32, f32) {
+    let (sx, cy) = (theta.sin(), theta.cos());
+    let d = icon / 2.0 + 6.0;
+    let ly = pos.1 - cy * (d + lh / 2.0 + 2.0) - lh / 2.0;
+    let place = |sx: f32| pos.0 + sx * (d + lw / 2.0 * sx.abs().powf(2.0)) - lw / 2.0;
+    let clamp = |x: f32| x.clamp(4.0, (vw - 4.0 - lw).max(4.0));
+    let half = icon / 2.0;
+    // Overlap only matters when the box is level with the icon.
+    let level = (ly + lh > pos.1 - half) && (ly < pos.1 + half);
+    let hits = |x: f32| level && x < pos.0 + half && x + lw > pos.0 - half;
+    let want = place(sx);
+    let x = clamp(want);
+    if !hits(x) || !hits(want) && (x - want).abs() < 0.5 { return (x, ly) }
+    let m = clamp(place(-sx));
+    if !hits(m) { return (m, ly) }
+    (clamp(pos.0 - lw / 2.0), pos.1 + half + 4.0)
+}
+
 pub fn radial_layout(press: Point, n: usize, page: usize, safe: SafeRect, spec: &RadialSpec, dock: bool, rtl: bool) -> RadialLayout {
     let h = spec.icon / 2.0;
     let rings = spec.rings();
@@ -511,5 +534,29 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod label_box_tests {
+    use super::label_box;
+    #[test]
+    fn edge_label_never_covers_its_icon() {
+        let (icon, lw, lh, vw) = (56.0, 80.0, 16.0, 411.0);
+        // Icon hard against the right edge, label wants to go further right (θ = 90°).
+        let pos = (vw - 30.0, 600.0);
+        let (x, _) = label_box(pos, std::f32::consts::FRAC_PI_2, icon, lw, lh, vw);
+        assert!(x + lw <= pos.0 - icon / 2.0, "label at {x} overlaps icon at {}", pos.0);
+        // Room on its own side: unchanged outward placement.
+        let pos = (200.0, 600.0);
+        let (x, _) = label_box(pos, std::f32::consts::FRAC_PI_2, icon, lw, lh, vw);
+        assert!(x >= pos.0 + icon / 2.0);
+        // Left edge mirrors to the right.
+        let pos = (30.0, 600.0);
+        let (x, _) = label_box(pos, -std::f32::consts::FRAC_PI_2, icon, lw, lh, vw);
+        assert!(x >= pos.0 + icon / 2.0);
+        // Straight up: above the icon, no horizontal overlap check needed.
+        let (_, y) = label_box((200.0, 600.0), 0.0, icon, lw, lh, vw);
+        assert!(y + lh <= 600.0 - icon / 2.0);
     }
 }
