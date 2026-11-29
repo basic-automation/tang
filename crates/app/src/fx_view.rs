@@ -48,8 +48,8 @@ pub(crate) struct Motion {
     pub home_menu: Fx<HomeMenu>,
     // B2 widget menu (P3)
     pub widget_menu: Fx<Pt>,
-    // B3 glance menu (P3)
-    pub glance_menu: Fx<Pt>,
+    // B3 lowdown menu (P3)
+    pub lowdown_menu: Fx<Pt>,
     // B6 weather details (P3)
     pub weather_details: Flag,
     // B7 weather sheet (P2)
@@ -135,7 +135,7 @@ impl Motion {
             env: MotionEnv::default(),
             home_menu: Fx::staggered(pop),
             widget_menu: Fx::new(pop),
-            glance_menu: Fx::new(pop),
+            lowdown_menu: Fx::new(pop),
             weather_details: Fx::new(pop),
             weather_sheet: Fx::staggered(Pattern::Sheet),
             icon_picker: Fx::staggered(Pattern::Sheet),
@@ -349,7 +349,7 @@ impl LauncherView {
         let mut busy = false;
         busy |= m.home_menu.sync(a, self.home_menu.as_ref(), rm);
         busy |= m.widget_menu.sync(a, self.widget_menu.as_ref(), rm);
-        busy |= m.glance_menu.sync(a, self.glance_menu.as_ref(), rm);
+        busy |= m.lowdown_menu.sync(a, self.lowdown_menu.as_ref(), rm);
         busy |= m.weather_details.sync_flag(a, self.weather_details && self.forecast.is_some(), rm);
         busy |= m.weather_sheet.sync(a, self.weather_sheet.as_ref(), rm);
         busy |= m.icon_picker.sync(a, self.icon_picker.as_ref(), rm);

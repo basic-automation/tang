@@ -99,7 +99,7 @@ PAGES = {
     "Density": ["density", "desktop"],
     "Folders": ["folders", "radialfolder"],
     "Workspaces & themes": ["phase5", "bundles", "pages", "tangwidgets"],
-    "Glance & icons": ["phase6"],
+    "Lowdown & icons": ["phase6"],
     "Feed": ["phase7", "ranking"],
     "GrapheneOS": ["recordings"],
     "Cover": ["wallpapers"],
@@ -224,8 +224,8 @@ DOCS = {
                    ["—"], ["text"], "Mock only · Android draws it"),
     "Workspace bar": ("Switches between workspaces. Workspaces are not swipeable; you change them here. Each workspace can carry its own theme.",
                       ["Current: Work, Home, Play"], ["text (current)", "surface", "dim"], "Planned · Phase 5 (workspaces)"),
-    "Glance": ("At a Glance line on Home: plain text and a few icons, no card or gradient. Shows the date and weather, or the next event when one is close.",
-               ["Kind: Date, Event"], ["text", "dim", "accent (icons)"], "Planned · Phase 6 (glance)"),
+    "Lowdown": ("The Lowdown line on Home: plain text and a few icons, no card or gradient. Shows the date and weather, or the next event when one is close.",
+               ["Kind: Date, Event"], ["text", "dim", "accent (icons)"], "Planned · Phase 6 (lowdown)"),
     "Folder tile": ("A folder on Home or in the dock: a 2×2 preview of its apps. Large has a label; Small is the dock size.",
                     ["Size: Large, Small"], ["surface", "accent", "text"], "Planned · Phase 4 (folders)"),
     "Feed card": ("An article in the Feed. Hero leads the feed with a picture; Compact is every card after it; Text only is a compact card for a story with no picture. Read cards dim their title; Pressed is the long-press state that opens the card menu.",
@@ -477,8 +477,8 @@ def components(pid):
                            + [("Kind=Hint, Selected=True, State=Default", lambda b, f: (b.rect(f, 0, 0, 240, 32, t["text"], 16), b.text(f, "Dock's full · swap with the Camera thang", 0, 8, K.BODY, 12, t["bg"], w=240, align="center")), 240, 32)]))
     groups.append(("Status bar", [("Default", lambda b, f: status_bar(b, f, t), W, 40)]))
     groups.append(("Workspace bar", [(f"Current={w}", (lambda i=i: lambda b, f: K.ws_chips(b, f, t, 8, i))(), W, 44) for i, w in enumerate(K.WS)]))
-    groups.append(("Glance", [("Kind=Date", lambda b, f: K.glance(b, f, t, 10, K.GL_FULL, weather="14°"), W, 76),
-                              ("Kind=Event", lambda b, f: K.glance(b, f, t, 10, [(K.g_cal, "13:00 – 13:30 · Room 3", None)], headline="Standup in 25 min", weather="14°"), W, 76)]))
+    groups.append(("Lowdown", [("Kind=Date", lambda b, f: K.lowdown(b, f, t, 10, K.GL_FULL, weather="14°"), W, 76),
+                              ("Kind=Event", lambda b, f: K.lowdown(b, f, t, 10, [(K.g_cal, "13:00 – 13:30 · Room 3", None)], headline="Standup in 25 min", weather="14°"), W, 76)]))
     groups.append(("Folder tile", [("Size=Large", lambda b, f: K.folder_tile(b, f, t, 34, 6, 54, "Social", K.SOCIAL, label=True), 70, 96),
                                    ("Size=Small", lambda b, f: K.folder_tile(b, f, t, 20, 10, 26, "Social", K.SOCIAL, label=False), 44, 44)]))
     def art(i, unread=None, img=None):
@@ -613,7 +613,7 @@ def components(pid):
 def themed_previews(sets, pid):
     """Instances of a few components in other Theme modes, to show the tokens at work."""
     L.cmd("page.select", {"id": pid})
-    show = [s for s in sets if s[0] in ("Search pill", "Results", "Glance", "Feed card", "Recording row", "Workspace bar", "Chip", "Toggle")]
+    show = [s for s in sets if s[0] in ("Search pill", "Results", "Lowdown", "Feed card", "Recording row", "Workspace bar", "Chip", "Toggle")]
     x0 = 2000
     for j, mode in enumerate(("Topo", "Tokyo Night", "Gruvbox", "Rosé Pine Dawn")):
         fx = x0 + j * 480

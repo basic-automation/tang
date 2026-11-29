@@ -1,10 +1,10 @@
-//! Weather for the glance (Phase 6): opt-in prefs, Open-Meteo forecast and
-//! geocoding JSON, and what the glance / details sheet show. Pure: the Java
+//! Weather for the lowdown (Phase 6): opt-in prefs, Open-Meteo forecast and
+//! geocoding JSON, and what the lowdown / details sheet show. Pure: the Java
 //! side does the network (charging + unmetered job) and writes the raw JSON.
 
 use serde::{Deserialize, Serialize};
 
-use crate::glance::{Weather, WeatherGlyph};
+use crate::lowdown::{Weather, WeatherGlyph};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -169,8 +169,8 @@ pub fn deg(t: f64) -> String {
     format!("{}°", t.round() as i64)
 }
 
-/// The glance's inline weather from a cached forecast; `now_utc` in unix s.
-pub fn glance_weather(f: &Forecast, now_utc: i64) -> Weather {
+/// The lowdown's inline weather from a cached forecast; `now_utc` in unix s.
+pub fn lowdown_weather(f: &Forecast, now_utc: i64) -> Weather {
     Weather { temp: deg(f.temp), glyph: glyph_for(f.code), age_min: ((now_utc - f.fetched_at).max(0) / 60) as u32 }
 }
 
@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(f.hours[1].label, "15:00");
         assert_eq!(f.hours[1].glyph, WeatherGlyph::Rain);
         assert_eq!(condition(f.code), "Obscured");
-        let w = glance_weather(&f, 1000 + 4 * 3600);
+        let w = lowdown_weather(&f, 1000 + 4 * 3600);
         assert_eq!((w.temp.as_str(), w.age_min), ("14°", 240));
         assert_eq!(updated(&f, 1000 + 12 * 60), "Rang in 12 min ago");
     }

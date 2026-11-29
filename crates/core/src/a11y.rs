@@ -292,9 +292,9 @@ pub fn set_wallpaper(which: u32) -> &'static str {
     }
 }
 
-/// At a Glance segment: its visible text, plus "weather" for the forecast
+/// The Lowdown segment: its visible text, plus "weather" for the forecast
 /// segment (its glyph carries the meaning otherwise).
-pub fn glance(text: &str, weather: bool) -> String {
+pub fn lowdown(text: &str, weather: bool) -> String {
     if weather { format!("Weather, {text}") } else { text.to_string() }
 }
 
@@ -419,8 +419,8 @@ mod tests {
         assert_eq!(pill("ma", false, true, false), "Searching");
         assert_eq!(page(2, 4, None), "Page 2 of 4");
         assert_eq!(workspace("Work", 2, 3), "Work, workspace, 2 of 3");
-        assert_eq!(glance("18°", true), "Weather, 18°");
-        assert_eq!(glance("Lunch at 12:00", false), "Lunch at 12:00");
+        assert_eq!(lowdown("18°", true), "Weather, 18°");
+        assert_eq!(lowdown("Lunch at 12:00", false), "Lunch at 12:00");
         assert_eq!(FEED_REFRESH, "Refresh feed");
     }
 }

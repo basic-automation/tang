@@ -53,7 +53,7 @@ pub fn label_text(text: impl Into<SharedString>, size: f32, color: Rgb, shadow: 
         .child(div().relative().text_color(c(color)).child(text))
 }
 
-/// Text drawn straight on the wallpaper (wordmark, glance): Tang cannot see
+/// Text drawn straight on the wallpaper (wordmark, lowdown): Tang cannot see
 /// the pixels behind it, and the system's dark/light hint describes the whole
 /// wallpaper, not the strip under the text (a cream sky over dark stripes
 /// reports "dark"). So the text carries its own backdrop: a halo of

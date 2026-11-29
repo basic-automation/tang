@@ -1,7 +1,7 @@
 # Launcher — Plan
 
 A GrapheneOS home-screen launcher in Rust. Omarchy's look, search-first flow and
-workspaces; Pixel Launcher's dock, swipe-up drawer, search bar, At a Glance and
+workspaces; Pixel Launcher's dock, swipe-up drawer, search bar, The Lowdown and
 icon theming. Test device: Pixel 10a.
 
 ## Hard constraints
@@ -13,7 +13,7 @@ icon theming. Test device: Pixel 10a.
 - Gesture-nav Recents/overview and app open/close animations belong to the
   system launcher (GrapheneOS Launcher3/QuickStep). Out of scope unless we ship
   a custom OS build.
-- No Google services: At a Glance is built from local sources only (clock,
+- No Google services: The Lowdown is built from local sources only (clock,
   calendar provider, battery, optional open weather API).
 - Widgets (`AppWidgetHost` / RemoteViews) are not drawable by a Rust renderer.
   Deferred past v1.
@@ -61,7 +61,7 @@ Fail → switch `ui/` to Slint; `core`/`theme` unchanged.
 3. **Pixel shell** — home page, dock, search bar, swipe-up drawer with
    spring animation, long-press app menu (app info, uninstall, shortcuts).
 4. **Workspaces** — horizontal swipe between named app sets; edit mode.
-5. **At a Glance + icon theming** — date/next event/battery/weather;
+5. **The Lowdown + icon theming** — date/next event/battery/weather;
    monochrome themed icons from adaptive icons.
 6. **Polish** — haptics, accessibility, settings screen, backup/export config.
 7. **Later** — widgets, notification dots.

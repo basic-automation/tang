@@ -846,7 +846,7 @@ impl LauncherView {
             lay::TANG_WORDMARK => super::wordmark(&t, r[3], &self.wordmark_label(), r[2]),
             lay::TANG_WORKSPACES => self.workspace_chips(r[2], cx),
             // Pixel lifts the widget itself, not a name card (the label also sat over the live slot).
-            lay::TANG_GLANCE => self.glance_view(&t, r[2], r[3], cx),
+            lay::TANG_LOWDOWN => self.lowdown_view(&t, r[2], r[3], cx),
             p => match self.widget_previews.get(p) {
                 Some(im) => img(im.clone()).w(px((r[2] - 16.0).max(16.0))).h(px((r[3] - 16.0).max(16.0))).into_any_element(),
                 None => div().ty(Type::P).text_color(c(t.text())).child(self.package_label(p.split('/').next().unwrap_or(""))).into_any_element(),

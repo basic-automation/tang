@@ -11,4 +11,4 @@ Requires FigCraft running with a control channel: `flatpak run ai.storyteller.fi
 and the fonts Shrikhand, Righteous, DM Mono installed.
 
     python3 lib.py foundations
-    python3 polish.py components "Search & popup" "Home, dock & drawer" "Density" "Folders" "Workspaces & themes" "Glance & icons" "Feed" "GrapheneOS" "Cover"
+    python3 polish.py components "Search & popup" "Home, dock & drawer" "Density" "Folders" "Workspaces & themes" "Lowdown & icons" "Feed" "GrapheneOS" "Cover"

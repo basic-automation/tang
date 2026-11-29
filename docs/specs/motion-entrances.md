@@ -96,7 +96,7 @@ For rows and cards added or removed.
 - **Stagger:** 24 ms cap 8 for batch insert, 12 ms cap 4 for batch remove.
 
 ### P5 Crossfade with shift (value change)
-For text and number changes, labels, the wordmark, glance values, age labels and counts.
+For text and number changes, labels, the wordmark, lowdown values, age labels and counts.
 - Old value α→0 and ty −8 (`CLOSE.faster(0.5)`). New value α 0→1 and ty +8→0 (FADE). Because of corollary 7, the new text starts once the old α < 0.05 (sequenced), or both are drawn inside an `overflow_hidden` box where they never overlap vertically (a roll). Numbers going up roll up, numbers going down roll down.
 - **Width:** no text measurement exists in the view code. [Certain] Numbers, clocks and counts use a fixed-width box (tabular digits). Variable labels spring `max_w` (GROW) inside `overflow_hidden`, from the old cap to a generous new cap. The width never snaps.
 - **Selection indicator:** one rect tweens x/w (SLIDE). The accent colour tweens (FADE).
@@ -221,10 +221,10 @@ ID = group. Anchors are `file::fn` (ui.rs unless stated).
 |---|---|---|---|
 | B1 | Home long-press menu (`home_menu_view`) | P3 + P7 | Anchored at the touch. Workspace chip P10. Chip/feed/rec rows P4. |
 | B2 | Widget menu and accent ring (`widget_menu_view`) | P3 | Notch grows with the wrapper. Ring P8. |
-| B3 | Glance menu (`glance_menu_view`) | P3 | — |
+| B3 | Lowdown menu (`lowdown_menu_view`) | P3 | — |
 | B4 | Folder menu and early return on drag lift (`folder_card_view` menu) | P3 | On drag lift: `CLOSE.faster(0.5)` (~100 ms). The drag stays 1:1 and draws **above** the fading menu. |
 | B5 | Folder remove confirm (`folder_card_view`) | P2 + P7 | Scrim 0x80. Via `folder_motion.rs`. |
-| B6 | Weather details (`weather_details_view`) | P3 from the glance weather segment | If `forecast` is None, shimmer placeholder then P9. |
+| B6 | Weather details (`weather_details_view`) | P3 from the lowdown weather segment | If `forecast` is None, shimmer placeholder then P9. |
 | B7 | Weather sheet and edit toggles (`weather_sheet_view`) | P2; rows P4/P9 | Details→sheet: P9, details CLOSE, sheet rises with 64 ms overlap. |
 | B8 | Icon picker, loading→grid, coverage text (`icon_picker_view`) | P2; P9; P5 | Grid icons stagger (cap 8). |
 | B9 | Pin-widget sheet (`pin_widget_view`) | P2 | — |
@@ -260,11 +260,11 @@ ID = group. Anchors are `file::fn` (ui.rs unless stated).
 | C15 | App installed/removed on home (`home_view`, package events) | P4 grid | Install: LAUNCH pop plus a 1-shot sparkle ring. Remove: scale out, neighbours FLIP. |
 | C16 | Notification / uncovered dots (`cell_view`) | P8 dot | — |
 | C17 | Paused-app dimming (`cell_view`) | P10 | — |
-| C18 | Glance first appear/toggle (`glance_view`) | P4 slot + P8 | — |
-| C19 | Glance values, line2, weather segment, `fit()` variant (`glance_view`) | P5; P4; P8; P9 | Clock values roll in fixed-width boxes. |
+| C18 | Lowdown first appear/toggle (`lowdown_view`) | P4 slot + P8 | — |
+| C19 | Lowdown values, line2, weather segment, `fit()` variant (`lowdown_view`) | P5; P4; P8; P9 | Clock values roll in fixed-width boxes. |
 | C20 | Wordmark text/date change and fit (`wordmark_view`, `tang_widgets.rs`) | P5 + `max_w` GROW | Per-character roll optional. |
 | C21 | Tang widgets add/remove/resize and big gate (`tang_widgets.rs`) | P4 grid; rect GROW; gate P9 | Gate follows §5.2. |
-| C22 | Widget/glance/wordmark selection border | P8 ring | — |
+| C22 | Widget/lowdown/wordmark selection border | P8 ring | — |
 | C23 | Android widget host spacers and frames (`sync_widgets`) | Spacer GROW; frames per §5.3 | Native frames need a bridge call (§5.3). |
 | C24 | Folder footer "N apps" and folder app removal | Count P5; removal P4 grid | Via `folder_motion.rs`. |
 | C25 | Theme/wallpaper recolour | P10 palette lerp (cached) | Gap #18. |

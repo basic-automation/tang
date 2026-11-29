@@ -61,7 +61,7 @@ public final class LauncherBridge {
     static native void nativeAppsChanged();
     static native void nativePackageRemoved(String pkg, long serial);
     static native void nativeThemeChanged();
-    static native void nativeGlanceChanged();
+    static native void nativeLowdownChanged();
 
     /** Night mode of the activity's latest Configuration (set by LauncherActivity). */
     private static volatile boolean night;
@@ -1543,22 +1543,22 @@ public final class LauncherBridge {
     /** Last resort if a native relaunch guard trips: let HOME restart us. */
     public static void killProcess() { Process.killProcess(Process.myPid()); }
 
-    // ── At a Glance (Phase 6) ───────────────────────────────────────────────
-    // Receivers live only while home is visible (glanceWatch(true) on resume,
+    // ── The Lowdown (Phase 6) ───────────────────────────────────────────────
+    // Receivers live only while home is visible (lowdownWatch(true) on resume,
     // false on pause): nothing runs with the screen off.
 
-    private static BroadcastReceiver glanceRx;
+    private static BroadcastReceiver lowdownRx;
     private static android.database.ContentObserver calObs;
 
-    public static synchronized void glanceWatch(boolean on) {
+    public static synchronized void lowdownWatch(boolean on) {
         if (ctx == null) return;
-        GlanceLog.log(ctx, on ? "watch-on" : "watch-off");
+        LowdownLog.log(ctx, on ? "watch-on" : "watch-off");
         if (!on) {
-            if (glanceRx != null) { try { ctx.unregisterReceiver(glanceRx); } catch (Exception e) {} glanceRx = null; }
+            if (lowdownRx != null) { try { ctx.unregisterReceiver(lowdownRx); } catch (Exception e) {} lowdownRx = null; }
             if (calObs != null) { ctx.getContentResolver().unregisterContentObserver(calObs); calObs = null; }
             return;
         }
-        if (glanceRx != null) return;
+        if (lowdownRx != null) return;
         IntentFilter f = new IntentFilter();
         f.addAction(Intent.ACTION_TIME_TICK);
         f.addAction(Intent.ACTION_TIME_CHANGED);
@@ -1566,18 +1566,18 @@ public final class LauncherBridge {
         f.addAction(Intent.ACTION_DATE_CHANGED);
         f.addAction(Intent.ACTION_BATTERY_CHANGED);
         f.addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
-        glanceRx = new BroadcastReceiver() {
+        lowdownRx = new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
-                GlanceLog.log(c, "rx:" + i.getAction());
-                nativeGlanceChanged();
+                LowdownLog.log(c, "rx:" + i.getAction());
+                nativeLowdownChanged();
             }
         };
-        ctx.registerReceiver(glanceRx, f, null, handler, Context.RECEIVER_EXPORTED);
+        ctx.registerReceiver(lowdownRx, f, null, handler, Context.RECEIVER_EXPORTED);
         if (hasCalendar()) {
             calObs = new android.database.ContentObserver(handler) {
                 @Override public void onChange(boolean self) {
-                    GlanceLog.log(ctx, "calendar-changed");
-                    nativeGlanceChanged();
+                    LowdownLog.log(ctx, "calendar-changed");
+                    nativeLowdownChanged();
                 }
             };
             ctx.getContentResolver().registerContentObserver(android.provider.CalendarContract.CONTENT_URI, true, calObs);
@@ -1592,8 +1592,8 @@ public final class LauncherBridge {
 
     private static String clean(String s) { return s == null ? "" : s.replace('\t', ' ').replace('\n', ' '); }
 
-    /** Tab-separated lines: now, date, bat, alarm, event (see crates/android-bridge/src/glance.rs). */
-    public static String glanceFacts() {
+    /** Tab-separated lines: now, date, bat, alarm, event (see crates/android-bridge/src/lowdown.rs). */
+    public static String lowdownFacts() {
         StringBuilder b = new StringBuilder();
         long now = System.currentTimeMillis();
         java.util.TimeZone tz = java.util.TimeZone.getDefault();
@@ -1637,8 +1637,8 @@ public final class LauncherBridge {
         return b.toString();
     }
 
-    /** Glance taps: 0 calendar (today), 1 event id, 2 battery, 3 alarms. */
-    public static void glanceOpen(int kind, long id) {
+    /** Lowdown taps: 0 calendar (today), 1 event id, 2 battery, 3 alarms. */
+    public static void lowdownOpen(int kind, long id) {
         Intent i;
         switch (kind) {
             case 1: i = new Intent(Intent.ACTION_VIEW, android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, id)); break;
@@ -1650,7 +1650,7 @@ public final class LauncherBridge {
                 i = new Intent(Intent.ACTION_VIEW, ub.build());
         }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try { ctx.startActivity(i); } catch (ActivityNotFoundException e) { Log.w(TAG, "glanceOpen " + kind + ": " + e); }
+        try { ctx.startActivity(i); } catch (ActivityNotFoundException e) { Log.w(TAG, "lowdownOpen " + kind + ": " + e); }
     }
 
     // ── weather (opt-in) ────────────────────────────────────────────────────

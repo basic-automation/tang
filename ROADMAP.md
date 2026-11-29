@@ -36,7 +36,7 @@ GrapheneOS's own features are reachable from Tang's search. Settings search cove
 Call recordings: Tang reads the GrapheneOS Phone app's `Recordings/CallRecordings` files (plus Samsung, OnePlus/Oppo and Xiaomi folders [Likely/Guessing, desktop-tested]; Google's Phone app stores privately and is unsupported) and shows them grouped by day with filters, search, notes, an in-place player with waveform scrub and speed, multi-select share, Move to trash only through Android's own consent dialog, Storage & cleanup review sets, and recordings in main search. On GrapheneOS, "Allow all audio" is the access path because the system picker refuses that folder. The page is available automatically on GrapheneOS and elsewhere only once recordings are found; it is hosted by the Phase 5 pager as a page type (`recordings_page`). Exit verified on the 10a: every catalog entry opens or falls back with 0 crashes, `offline` returns exactly the apps without Network, and the recordings flow passed with synthetic files while real recordings stayed untouched. Merged into main at 3814d87.
 
 ## Phase 3.7 — Retro design system (`tang-ui`) ✅
-Every surface now shares one retro look derived from the wallpaper: all colours come from theme roles, every size follows the power-of-two rule, and type is in rems that follow the system font size. `tang-ui` holds the shared components: card, search pill (Live / Loading / Error / Disabled / Read-only), letter tile, tag, hard shadow, app icon (system shape or Home settings override), label text, menu row, round button, toggle, context menu, results list, recording row, `chip_row` and `hint`, plus the 7-style type ramp in the bundled Shrikhand, Righteous and DM Mono (DM Mono is the window default; Label tracking and DM Mono Medium are recorded as not possible on the gpui-mobile fork). The search pill is inverted, shared by search and the drawer filter, and animates focus, presses, typed characters, the noodle caret and a head shake on no match. The long-press menu is Pixel-style with Actions and Permissions tabs; folder, home and widget menus use the same rows. Results are condensed (M) and animated (N); round buttons, toggles, the menu (Q: notch grow, tab slide without overlap, shortcut lift that pins only when dragged out, 8 dp overscroll, disabled shake) and chips / drag hint (R) have motion, all end-state-only under reduce motion. Accessibility: 48 dp hits and nodes on result rows, menu rows, tabs, edit screens, Feed header and At a Glance; labels on page dots, folder tiles, workspace chips, menus, editors, Feed cards, chips, reader and the A–Z rail; spoken labels match visible Tang text. Grid labels follow full → first word → none at every font scale; menu rows and titles may ellipsize. The app launch passes a scale-up from the icon, but Android 16 plays its own launch transition for third-party homes (recorded as a platform limit). Workspace rename now replaces the prefilled name.
+Every surface now shares one retro look derived from the wallpaper: all colours come from theme roles, every size follows the power-of-two rule, and type is in rems that follow the system font size. `tang-ui` holds the shared components: card, search pill (Live / Loading / Error / Disabled / Read-only), letter tile, tag, hard shadow, app icon (system shape or Home settings override), label text, menu row, round button, toggle, context menu, results list, recording row, `chip_row` and `hint`, plus the 7-style type ramp in the bundled Shrikhand, Righteous and DM Mono (DM Mono is the window default; Label tracking and DM Mono Medium are recorded as not possible on the gpui-mobile fork). The search pill is inverted, shared by search and the drawer filter, and animates focus, presses, typed characters, the noodle caret and a head shake on no match. The long-press menu is Pixel-style with Actions and Permissions tabs; folder, home and widget menus use the same rows. Results are condensed (M) and animated (N); round buttons, toggles, the menu (Q: notch grow, tab slide without overlap, shortcut lift that pins only when dragged out, 8 dp overscroll, disabled shake) and chips / drag hint (R) have motion, all end-state-only under reduce motion. Accessibility: 48 dp hits and nodes on result rows, menu rows, tabs, edit screens, Feed header and The Lowdown; labels on page dots, folder tiles, workspace chips, menus, editors, Feed cards, chips, reader and the A–Z rail; spoken labels match visible Tang text. Grid labels follow full → first word → none at every font scale; menu rows and titles may ellipsize. The app launch passes a scale-up from the icon, but Android 16 plays its own launch transition for third-party homes (recorded as a platform limit). Workspace rename now replaces the prefilled name.
 
 Device-verified on the 10a at font scale 1.0 and 2.0 in light and dark (main 8786111 and the p37-close close-out, merged): caret static at animator scale 0, live font changes, menu tabs and long-press, Recordings and Feed chips, drag hint, folder header, workspace switching (chips, `>ws`, HOME, relaunch), edit screens, Feed at 2.0, no crashes. Remaining gaps and their checks moved to Phase 8 → Accessibility.
 
@@ -48,18 +48,18 @@ Running it on the phone found and fixed a render-thread panic from `request_anim
 ## Phase 4.6 — Pixel Launcher parity ✅
 Tang matches Pixel Launcher wherever a third-party launcher can (device-checked on the 10a, 2026-11-24). Apps and Chrome can pin shortcuts and widgets via `PinItemRequest` (Tang's own confirm sheet). Notification dots show on home, dock and drawer, with the newest notification in the popup. The drawer has Personal / Work / Private tabs with Pause / Turn on work apps and a private-space lock (the Private tab is untested: there is no private space on the 10a). "Pause app" appears where an app-usage handler exists. Tang hosts any Android widget, placed freely with column spans and an edit mode for moving and resizing (the handles stay clear of the Back-gesture edge). The popup has a Widgets entry with previews. Home rotation is a toggle. (Dock suggestions were later removed by user decision: the dock behaves exactly like the home grid; empty slots stay empty.) User decision: pages are built after all (layout schema 2, page dots, edge-flip drag between pages; Phase 5 owns the pager).
 
-Elsewhere: themed icons and At a Glance → Phase 6; Discover feed → Phase 7; search beyond apps → Phase 8. Not possible for a third-party launcher: recents / overview and the gesture-nav home animation. The 7-day exit gate moved to Phase 8 (daily-driver soak).
+Elsewhere: themed icons and The Lowdown → Phase 6; Discover feed → Phase 7; search beyond apps → Phase 8. Not possible for a third-party launcher: recents / overview and the gesture-nav home animation. The 7-day exit gate moved to Phase 8 (daily-driver soak).
 
 ## Phase 4.5 — Folders ✅
 Folders live on home and the dock; the drawer stays flat (device-checked on the 10a, 2026-11-24). To make a folder, release a dragged app near another app's icon centre (within 0.55 × the icon size, no wait, like Launcher3; a hint pill and an accent ring show); farther out the drag reorders instead. The tile shows a 2×2 preview, or the initial plus a count badge when small. It opens as a centred card that scrolls past 4 rows, with in-place rename. Apps drag out onto home or the dock. Long-press gives Open / Rename / Ungroup / Remove folder… (with a confirm). A folder left with one app dissolves. Home search shows "in ‹folder›", and default names come from the apps' shared category. The core is tested, including the 4→12→4 column and 5→3→5 dock invariant. Simplifications: the folder menu is its own card. Since pixel-parity the ring stays open while you drag inside it (apps reorder on a 250 ms rest), closes 400 ms after the drag leaves, and opens when a dragged app rests on its icon for 800 ms (Launcher3 timings). The "used daily for 7 days" gate moved to Phase 8 (daily-driver soak).
 
 ## Phase 5 — Omarchy layer ✅
-Tang has workspaces, theme bundles and a command palette (p5-ui-wip → main 7598cd4 … 79ae2f4, device-checked on the 10a, 2026-11-24). A workspace is a Pixel-style page set: any number of grid pages plus Feed and Recordings pages in any slot, page dots, one swipe = one page. New workspaces start as Feed | Grid. Layout schema 2 keeps pages, cells, widgets and per-workspace themes, and survives `adb reboot`. Workspaces switch only by chip: the Workspaces widget, the home long-press menu, `>ws`, or holding a dragged icon over a chip. Each page's wallpaper slides with it while the shared chrome cross-fades. Home edit mode edits workspaces and pages: mini previews, theme pill, add / remove / set home / set default / delete with confirm, and drag-reorder. A theme bundle is colours + wallpaper + icon style. Built in: Wallpaper (auto) (the default, derived from the system wallpaper), Retro Stripe with six cycling backgrounds, Outrun, and the Omarchy themes, which get generated ridge wallpapers. Omarchy theme folders import via SAF, WCAG-adjusted, with tinted icons. The picker can also hang a bundle's wallpaper on the system home screen, lock screen or both. Search-first mode opens the keyboard with a Frequent row on HOME. `>` (ABC) or `#` (T9) turns the home pill into a command palette: theme, settings, ws, dock, cols. The wordmark, the Workspaces switcher and At a Glance became Tang-drawn widgets (user decision).
+Tang has workspaces, theme bundles and a command palette (p5-ui-wip → main 7598cd4 … 79ae2f4, device-checked on the 10a, 2026-11-24). A workspace is a Pixel-style page set: any number of grid pages plus Feed and Recordings pages in any slot, page dots, one swipe = one page. New workspaces start as Feed | Grid. Layout schema 2 keeps pages, cells, widgets and per-workspace themes, and survives `adb reboot`. Workspaces switch only by chip: the Workspaces widget, the home long-press menu, `>ws`, or holding a dragged icon over a chip. Each page's wallpaper slides with it while the shared chrome cross-fades. Home edit mode edits workspaces and pages: mini previews, theme pill, add / remove / set home / set default / delete with confirm, and drag-reorder. A theme bundle is colours + wallpaper + icon style. Built in: Wallpaper (auto) (the default, derived from the system wallpaper), Retro Stripe with six cycling backgrounds, Outrun, and the Omarchy themes, which get generated ridge wallpapers. Omarchy theme folders import via SAF, WCAG-adjusted, with tinted icons. The picker can also hang a bundle's wallpaper on the system home screen, lock screen or both. Search-first mode opens the keyboard with a Frequent row on HOME. `>` (ABC) or `#` (T9) turns the home pill into a command palette: theme, settings, ws, dock, cols. The wordmark, the Workspaces switcher and The Lowdown became Tang-drawn widgets (user decision).
 
 Exit gate: **PASS**. Reboot keeps everything. Themed workspace switches drop ≤ 2 frames at 120 Hz (10 runs: 0 0 1 2 0 0 0 0 0 0, worst 14.7 ms) after two fixes: a fixed 120 Hz refresh vote while a slide runs (Perfetto blamed SurfaceFlinger mode switches) and generated ridges rasterised once and pre-warmed instead of drawn as paths every frame. A default-theme switch changes colours, wallpaper and icons in one frame, verified frame by frame in a screen recording. The new icon style renders while the old set stays up, then everything commits together (1 s cap). Running it on the phone also found and fixed: IME Back never reaching Tang, a double page flip from fling momentum, the shade pulled after closing sheets, edit-mode card drags that never moved (the long press must be claimed with `prevent_default`), and a pink, drifting menu close. Moved on: spec Q/R motion → Phase 3 (`q-motion`).
 
-## Phase 6 — At a Glance + icon theming ✅
-Home has a Google-style At a Glance and themed icons (67621a1 … 49d2e2c, device-checked on the 10a). The glance is a Tang-drawn widget (`tang:glance`, Phase 5's widget host, added from Widgets → TANG): plain text on the wallpaper, a headline that is the date or an event within the hour ("Standup in 24 min") with weather after a divider, and at 2 rows a quiet line with the event's time and place, the next alarm within 12 h, and battery only when low or charging. Sizes trim it (no weather under 4 cells, short date at 2). Its data comes only while home is visible: time tick, a calendar `ContentObserver` (`READ_CALENDAR` asked once), next-alarm and battery broadcasts, all unregistered on pause. Taps open the calendar, the event, battery settings, the clock or the weather sheet; long-press gives the widget menu (Size · Glance settings · Weather… · Remove) with caret, glyphs and the glance bright above a scrim. Weather is opt-in: typed city resolved once via Open-Meteo geocoding, then only coordinates + units are sent; a JobScheduler job (instead of WorkManager: no AndroidX here) refreshes every 2/4/6 h only while charging + unmetered; a details sheet shows current, feels/high/low, a 6-hour strip and the update age. Icons: Original, Tinted (API 33 monochrome layer in `accent` on a `surface` tile, letter fallback) and ADW/Nova icon packs with coverage, drawn on whichever of `surface`/`bg` contrasts with the pack's ink, uncovered apps falling back to Tinted with a dot; an Icons picker sheet applies a style instantly to the current bundle. Righteous and DM Mono are bundled (OFL).
+## Phase 6 — The Lowdown + icon theming ✅
+Home has a Google-style The Lowdown and themed icons (67621a1 … 49d2e2c, device-checked on the 10a). The lowdown is a Tang-drawn widget (`tang:lowdown`, Phase 5's widget host, added from Widgets → TANG): plain text on the wallpaper, a headline that is the date or an event within the hour ("Standup in 24 min") with weather after a divider, and at 2 rows a quiet line with the event's time and place, the next alarm within 12 h, and battery only when low or charging. Sizes trim it (no weather under 4 cells, short date at 2). Its data comes only while home is visible: time tick, a calendar `ContentObserver` (`READ_CALENDAR` asked once), next-alarm and battery broadcasts, all unregistered on pause. Taps open the calendar, the event, battery settings, the clock or the weather sheet; long-press gives the widget menu (Size · Lowdown settings · Weather… · Remove) with caret, glyphs and the lowdown bright above a scrim. Weather is opt-in: typed city resolved once via Open-Meteo geocoding, then only coordinates + units are sent; a JobScheduler job (instead of WorkManager: no AndroidX here) refreshes every 2/4/6 h only while charging + unmetered; a details sheet shows current, feels/high/low, a 6-hour strip and the update age. Icons: Original, Tinted (API 33 monochrome layer in `accent` on a `surface` tile, letter fallback) and ADW/Nova icon packs with coverage, drawn on whichever of `surface`/`bg` contrasts with the pack's ink, uncovered apps falling back to Tinted with a dot; an Icons picker sheet applies a style instantly to the current bundle. Righteous and DM Mono are bundled (OFL).
 
 Running it on the phone found and fixed a weather fetch race (Turn on's fetch and the first job wrote one temp file and corrupted the cache), sheets whose swipe-down fell through to the notification shade (with Phase 5), Arcticons' white lines vanishing on a light surface tile, Back not closing the sheets, glyphs drawn at a fixed 18 dp in larger boxes, and blank picker previews after schema 2. Two items moved on: the battery exit test is now a Phase 8 daily-driver gate (the 10a is a daily driver, so it is measured during normal use, not 24 h idle), and the battery → settings and alarm → clock taps are checked there too.
 
@@ -75,14 +75,14 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 - [x] OPML import/export (OPML outline groups ↔ tags); round-trip test: import → export is byte-equivalent outline structure
 - [x] Unit tests on a fixture set of ≥ 20 real-world feeds (malformed dates, relative links, missing GUIDs, HTML in titles)
 
-**Network & battery** (same rules as the glance)
+**Network & battery** (same rules as the lowdown)
 - [x] HTTPS only (`ureq` + rustls, system CA store); HTTP feeds refused with a visible reason; fixed generic User-Agent, no cookies, no referrer, no analytics, no third-party proxies or favicon services
 - [x] Conditional GET (ETag/Last-Modified); per-feed exponential backoff (honour `Retry-After`/`ttl`, cap 24 h); 5 MB response cap; per-fetch timeout 15 s
 - [x] Refresh on −1 open (only feeds older than 15 min) + periodic WorkManager job (via Java shell) constrained to charging AND unmetered, ≥ 2 h interval; no alarms, no wake locks, no foreground service; never wakes the device otherwise
 - [x] Images: thumbnails fetched only on unmetered (or when the −1 page is open), cached on disk with a size cap (default 50 MB, LRU)
 
 **−1 page UI** (Tang design system)
-- [x] Global page (one feed, outside workspaces), opened by a right swipe on empty home or the top region (wordmark, glance, workspace bar) — swipes that start on an icon belong to the drag / dense-preview state machine; left swipe / Back returns to the workspace you came from, HOME follows the HOME contract; respects reduce-motion
+- [x] Global page (one feed, outside workspaces), opened by a right swipe on empty home or the top region (wordmark, lowdown, workspace bar) — swipes that start on an icon belong to the drag / dense-preview state machine; left swipe / Back returns to the workspace you came from, HOME follows the HOME contract; respects reduce-motion
 - [x] Pinned header (wordmark-style title in Shrikhand, tag filter, refresh glyph, last-updated age in DM Mono) over a scrolling list
 - [x] Layout modelled on Pixel's Discover page: one large hero card (image on top, source · age, title) followed by compact cards (title left, thumbnail right, ⋮ menu); titles up to 3 lines in cards
 - [x] Item = `tang-ui` card: theme `surface` fill, 2 dp `text` outline, blur-free `accent` offset shadow; title in Righteous up to 3 lines in cards (ellipsis on the 3rd), one line elsewhere, source · age in DM Mono `text_dim`, optional thumbnail (fixed aspect, cropped); unread marked by an `accent` dot and `text` titles, read items in `text_dim`
@@ -122,8 +122,8 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 - [x] Manage feeds: feeds grouped by tag with status (age · muted · error + last success); lists with their source and sync state
 - [x] Manage screen: header "N feeds · M lists"; per-feed ⋮ (remove, rename, re-tag); muted feeds in `text_dim`, errored feeds in `accent2`; list rows "N feeds from this list" / "in sync · N feeds"
 - [x] Remove, rename, re-tag; per-feed: mute, refresh interval floor, open-in default
-- [x] Removable like the glance: `feed = false` disables the −1 page entirely (no swipe target, no scheduled work, store untouched); toggle in Home settings and Feed settings
-  - [x] Long-press home menu shows "Add: Feed page" while it is off (same pattern as the glance / wordmark Add rows)
+- [x] Removable like the lowdown: `feed = false` disables the −1 page entirely (no swipe target, no scheduled work, store untouched); toggle in Home settings and Feed settings
+  - [x] Long-press home menu shows "Add: Feed page" while it is off (same pattern as the lowdown / wordmark Add rows)
 
 **Exit measurement:** `files/feed-log.csv` on the phone (`crates/feed/src/flog.rs`: every HTTP request with host + kind + ui/job, page-open latency with item/feed counts, scroll fps per gesture, reads, OPML imports, Browse-lists window, job runs with screen/charging/unmetered at start). `scripts/feed-report.sh start` marks the start; `scripts/feed-report.sh report` evaluates the Phase 7 exit tests and the Phase 8 feed gates (also reading `feeds.toml`, `dumpsys batterystats --charged` and logcat crash-loop fallbacks) and prints PASS / ---- per test.
 
@@ -151,11 +151,11 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 **Goal:** when home opens, the Lowdown shows the one thang you need: the next event and when to leave, the day's shape in the morning, what's left mid-day, tomorrow at night, and reads related to your next meeting. A pure scorer in core picks it, Tang-voice templates word it, and the Phase 7.5 embedder (opt-in) adds matching. All on the phone; nothing wakes the phone.
 **Design:** `design/Tang.figcraft` → "The Lowdown — day" row: one artboard per state (morning brief, next up, leave-by, now, between, evening/tomorrow, all-day chip, empty day, 4×2 expanded, Day sheet, permission missing, smart off/downloading), captioned and recoloured per wallpaper.
 
-**Status (2026-11-28): proposed, not started.** Builds on Phase 6 (`crates/core/src/glance.rs`, `crates/android-bridge/src/glance.rs`, `LauncherBridge.glanceFacts`) and Phase 7.5 smart topics (`crates/feed/src/smart.rs`, `smart_ort.rs`, `smart_run` in `crates/android-bridge/src/feed.rs`, `SmartJob`).
+**Status (2026-11-28): proposed, not started.** Builds on Phase 6 (`crates/core/src/lowdown.rs`, `crates/android-bridge/src/lowdown.rs`, `LauncherBridge.lowdownFacts`) and Phase 7.5 smart topics (`crates/feed/src/smart.rs`, `smart_ort.rs`, `smart_run` in `crates/android-bridge/src/feed.rs`, `SmartJob`).
 
 **Ground rules (decide before work starts)**
 - [ ] Wording is **templates over typed slots** (count, title, time, place, gap, temperature); nothing shown that isn't in `Facts`. Keeps Phase 7.5's "No generative model" item; reversing it is open question 1
-- [ ] Reminders live **on the Lowdown only**: no POST_NOTIFICATIONS, no AlarmManager, no wake locks; the calendar app keeps screen-off alerts. The glance battery gate (Phase 8 soak) still applies
+- [ ] Reminders live **on the Lowdown only**: no POST_NOTIFICATIONS, no AlarmManager, no wake locks; the calendar app keeps screen-off alerts. The lowdown battery gate (Phase 8 soak) still applies
 - [ ] Home resume does **no embedding**, only reads ranked/cached values; embedding runs only inside existing `smart_run` passes
 - [ ] Calendar denied, `feed = false`, smart topics missing or weather off → plain Phase 6 behaviour, no error or empty state
 
@@ -170,7 +170,7 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 | All-day | all-day events today/tomorrow | — | chip "All day: Mom's birthday" |
 | Empty | no events, no alarm | date (Phase 6) | weather · battery |
 
-**Core (pure, desktop-testable; `glance.rs` → `glance/` module)**
+**Core (pure, desktop-testable; `lowdown.rs` → `lowdown/` module)**
 - [ ] `Facts.event: Option<Event>` → `Facts.day: Vec<Event>` (today + tomorrow, timed and all-day, sorted). `Event` gains `end`, `all_day`, `calendar_id`, `self_status` (declined/cancelled dropped in core); `Facts::next()` keeps single-event callers working
 - [ ] `Candidate { kind, score, headline, line2, tap }`; kinds NextUp, Now, LeaveBy, DayBrief, Between, Tomorrow, AllDay, Clash, Related, Alarm, Battery, WeatherTurn, Date
 - [ ] `rank(&Facts, &Signals) -> Vec<Candidate>`; `compose()` takes the top for the headline and the next for line 2, then the existing `fit` width rules. Replaces the fixed `if` order in `compose()`; still no clock, no I/O
@@ -180,9 +180,9 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
   - [ ] `sim_bonus` ≤ 20 % and 0 when smart is off, so it never beats timing
 - [ ] Derived reminders, never stored: LeaveBy = start − buffer, only for events with a location (buffer setting off / 10 / 15 / 30 min; no maps API); Clash = overlapping accepted events; AllDay shown the evening before and on the day
 - [ ] Copy: "The Lowdown — day" section in `docs/copy/tang-copy.md`, -ang voice, fallbacks for 2×1 / 4×1 / 4×2
-- [ ] Tests `crates/core/tests/glance_day.rs`: ≥ 12 fixture days (empty, all-day only, back-to-back, overlapping, declined, spans midnight, DST, timezone change, 30 events, late night → tomorrow, alarm vs event, low battery mid-meeting); golden strings per size; no slot filled from outside `Facts`
+- [ ] Tests `crates/core/tests/lowdown_day.rs`: ≥ 12 fixture days (empty, all-day only, back-to-back, overlapping, declined, spans midnight, DST, timezone change, 30 events, late night → tomorrow, alarm vs event, low battery mid-meeting); golden strings per size; no slot filled from outside `Facts`
 
-**Data (`LauncherBridge.glanceFacts`, parser in `crates/android-bridge/src/glance.rs`)**
+**Data (`LauncherBridge.lowdownFacts`, parser in `crates/android-bridge/src/lowdown.rs`)**
 - [ ] Widen the `Instances` query to now → end of tomorrow, all-day included, ≤ 30 rows; add `END`, `ALL_DAY`, `CALENDAR_ID`, `EVENT_ID`, `SELF_ATTENDEE_STATUS`; parser takes repeated `event` lines. Still READ_CALENDAR asked once, read only while home is visible (existing `ContentObserver` + `TIME_TICK`)
 - [ ] Per-calendar include toggles (holidays and shared calendars are noise)
 - [ ] `WeatherJob` adds an hourly precipitation/max summary to `weather.json` ("Rain at 5"); same charging + unmetered schedule
@@ -193,7 +193,7 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 - [ ] Move the model-agnostic parts of `crates/feed/src/smart.rs` into a new `crates/smart`: WordPiece tokenizer, `batch`/`pool`, `trait Embedder` (`embed(&mut self, …) -> Result<Vec<Vec<f32>>, String>`), `dot` + a generic `similar` over `(DocKey, &[f32])`, model `dir`/`installed`/`download`/`remove`, and `OrtEmbedder` (`smart_ort.rs`, feature `ort`). `tang-feed` re-exports and keeps `text_of(Entry)`, its `vectors` table and `embed_pending`; feed smart tests (`crates/feed/tests/smart.rs`) pass unchanged
 - [ ] `DocKey = Feed(feed_url, item) | Event(calendar_id, event_id, begin)`
 - [ ] One model, one download: stays in `files/feed/model` from the `smart-topics-v1` release; the Smart topics sheet still owns Download/Remove
-- [ ] Event vectors in `event_vectors(key, text_hash, v BLOB)` in `files/glance.db`; re-embed only on hash change; prune 24 h after the event ends. `smart::remove` and a revoked READ_CALENDAR (checked on resume) delete `glance.db`
+- [ ] Event vectors in `event_vectors(key, text_hash, v BLOB)` in `files/lowdown.db`; re-embed only on hash change; prune 24 h after the event ends. `smart::remove` and a revoked READ_CALENDAR (checked on resume) delete `lowdown.db`
 - [ ] `smart_run(files, why)` gains a Lowdown step before the feed step: ≤ 50 snapshot events, same `try_lock`, cached session and 180 s cap. No new job, JNI entry or alarm
 - [ ] Features (ranking/matching only):
   - [ ] **Related reads:** `similar(event_vec, feed_vecs, 2, min 0.5 [proposed])` for events in the next 4 h → line-2 chip "2 reads for your 3pm"; tap opens the topic filter card (`crates/app/src/feed_smart.rs`)
@@ -202,32 +202,32 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
   - [ ] **Topic weighting:** events near a `topics()` centroid get `sim_bonus`
 - [ ] Tests: stub `Embedder` for smart off / feed off / model missing → exactly template-only output; real-model test (`TANG_MODEL_DIR`) ranks a finance item above sports for "Q3 budget review"
 
-**UI (`crates/app/src/tang_widgets.rs`, glance render in `crates/app/src/ui.rs`)**
+**UI (`crates/app/src/tang_widgets.rs`, lowdown render in `crates/app/src/ui.rs`)**
 - [ ] Nothing pops: candidate change cross-fades with a vertical slide, chips slide in from the trailing edge; end state only under reduce motion. Changes land on resume; while visible only NextUp → Now changes
 - [ ] 4×2: winner + runner-up + a strip of today's timeline blocks in theme roles; 2×1: headline only
 - [ ] Tap brief → **Day sheet** (animated bottom sheet): rest of today, alarm, hourly weather, each tappable. Event → `open(1, id)`, related → filter card, leave-by → event
-- [ ] Long-press menu (Size · Glance settings · Weather… · Remove) adds "Not this thang": mutes the candidate for that event/today, feeds `seen_penalty`
+- [ ] Long-press menu (Size · Lowdown settings · Weather… · Remove) adds "Not this thang": mutes the candidate for that event/today, feeds `seen_penalty`
 - [ ] 120 Hz, ~0 drops: rank + compose off the UI thread; text laid out per facts change, never per frame
 
-**Settings (Glance settings → "Lowdown smarts" sheet, Phase 7.5 sheet style)**
+**Settings (Lowdown settings → "Lowdown smarts" sheet, Phase 7.5 sheet style)**
 - [ ] Your day in the lowdown · Calendars to show · Mornin' brief · Evenin' look-ahead (hour) · Leave-by buffer · Smart picks (needs smart topics; jumps to that sheet when off) · Forget mutes
 - [ ] Privacy row: "Your day stays on this phone — no cloud thang"
 
 **Privacy & battery**
 - [ ] No new network calls, no new manifest permissions, no event text in any log
-- [ ] `glance-log.csv` (GlanceLog.java) gains `kind, score, rank, compose_us, outcome (shown/tapped/muted)`; `feed-log.csv` (`tang_feed::flog`) gains `cal_embedded, cal_ms` per pass
+- [ ] `lowdown-log.csv` (LowdownLog.java) gains `kind, score, rank, compose_us, outcome (shown/tapped/muted)`; `feed-log.csv` (`tang_feed::flog`) gains `cal_embedded, cal_ms` per pass
 - [ ] Budgets [proposed]: `rank()` + `compose()` < 1 ms for 30 events on the 10a; calendar query < 15 ms on resume, off the UI thread; event embedding ≤ 0.5 s per pass
 
-**Exit measurement:** `files/glance-log.csv` + `files/feed-log.csv` + `dumpsys batterystats --charged`, reported by an extended `scripts/glance-battery.sh`.
+**Exit measurement:** `files/lowdown-log.csv` + `files/feed-log.csv` + `dumpsys batterystats --charged`, reported by an extended `scripts/lowdown-battery.sh`.
 
 **Exit:**
 - [ ] Golden tests pass on desktop; feed smart tests unchanged after the `crates/smart` move
 - [ ] 10a with a seeded test calendar: every moment at 2×1, 4×1 and 4×2, transitions animated, ~0 dropped frames in `gfxinfo`
 - [ ] Budgets above met on the 10a [proposed]
-- [ ] Smart on → related reads for a matching event; smart off → gone and `glance.db` deleted
+- [ ] Smart on → related reads for a matching event; smart off → gone and `lowdown.db` deleted
 - [ ] Calendar denied, feed off, model missing → each gives Phase 6 output
 - [ ] 24 h off USB: 0 new Tang wakeups and wake locks; the week-long gate moves to the Phase 8 soak
-- [ ] On collapse, add `#### The Lowdown` to the Phase 8 regression suite (next to At a Glance & icons): 3 events after 05:00 → right brief count; event in 30 min with a place → "Leave by"; same event in two calendars → counted once; declined event → leaves animated; 20:30 with nothing left → tomorrow's first thang; "Not this thang" → stays gone; smart off → no chip, `glance.db` gone; READ_CALENDAR revoked → Allow state, vectors gone; reduce motion → end states only (P7.6)
+- [ ] On collapse, add `#### The Lowdown` to the Phase 8 regression suite (next to The Lowdown & icons): 3 events after 05:00 → right brief count; event in 30 min with a place → "Leave by"; same event in two calendars → counted once; declined event → leaves animated; 20:30 with nothing left → tomorrow's first thang; "Not this thang" → stays gone; smart off → no chip, `lowdown.db` gone; READ_CALENDAR revoked → Allow state, vectors gone; reduce motion → end states only (P7.6)
 
 **Open questions (owner calls)**
 1. Keep "No generative model", or allow an opt-in small on-device LLM (same release, pinned SHA-256, charging only) that only **rephrases** a filled template, checked so every number/time/name matches a slot? Size/speed/battery go in `docs/perf.md` first
@@ -245,12 +245,12 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 - [ ] Search beyond apps: contacts (`READ_CONTACTS`-gated source, its own min query length), web suggestions
 
 **Unified settings**
-- [ ] One searchable settings screen gathering the existing Phase 4–7 settings (home, dock, theme bundles, workspaces, glance, feed); pinned header with search field, scrolling sectioned list of `tang-ui` rows (titles one line with ellipsis)
+- [ ] One searchable settings screen gathering the existing Phase 4–7 settings (home, dock, theme bundles, workspaces, lowdown, feed); pinned header with search field, scrolling sectioned list of `tang-ui` rows (titles one line with ellipsis)
 - [ ] Settings search reuses the Phase 3.6 catalog matcher; `>settings ‹page›` (Phase 5) jumps to the same pages
 - [ ] Reached from long-press empty home (Phase 4 entry) and from each feature's own long-press menu (deep-links to its section)
 
 **Accessibility**
-- [ ] TalkBack labels for every icon-only tab/button (popup tabs, dock, feed header glyphs, glance segments)
+- [ ] TalkBack labels for every icon-only tab/button (popup tabs, dock, feed header glyphs, lowdown segments)
 - [ ] 48 dp minimum hit areas everywhere (audit list checked in)
 - [ ] Label rule (grid: full → first word → none; titles: one line + ellipsis) and popup overflow re-checked at system font scale 1.0, 1.3 and 2.0, with every built-in theme bundle
 - [ ] Contrast: `text` on `bg`/`surface` ≥ 4.5:1 and `text_dim` ≥ 3:1 for every built-in theme bundle and Monet-derived theme (automated test)
@@ -429,14 +429,14 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Launch with an old config and a schema-1 layout → migrates to schema 2 with no data loss; restore current files (P5)
 - [ ] After closing sheets → IME Back reaches Tang, no double page flip, no shade pull, edit-card drags move (P5)
 
-#### At a Glance & icons
-- [ ] Add At a Glance from Widgets › TANG, then move, resize, remove and restart → behaves like any widget, `tang:glance` entry survives (P6)
+#### The Lowdown & icons
+- [ ] Add The Lowdown from Widgets › TANG, then move, resize, remove and restart → behaves like any widget, `tang:lowdown` entry survives (P6)
 - [ ] Add the wordmark widget and switch bundle → its shadow layers recolour with the cross-fade (P6)
-- [ ] Resize the glance to 4×1, 2–3×1 and 4×2 → weather, short date and line 2 rules hold; plain text with a halo only (P6)
+- [ ] Resize the lowdown to 4×1, 2–3×1 and 4×2 → weather, short date and line 2 rules hold; plain text with a halo only (P6)
 - [ ] Create an event under 1 h away, at max font → "X in N min" on one line with an ellipsis; delete the event afterwards (P6)
 - [ ] Set an alarm, plug in the charger and add an event (2 rows) → time/place, alarm and "Charging · NN %" lines; undo afterwards (P6)
 - [ ] Tap date, event and weather → calendar, event, weather sheet (P6). Battery and alarm taps are still open Phase 8 items; add them here once they pass
-- [ ] Long-press the glance → scrim, ring, "AT A GLANCE" menu with Size, settings, Weather and Remove; Back closes it (P6)
+- [ ] Long-press the lowdown → scrim, ring, "THE LOWDOWN" menu with Size, settings, Weather and Remove; Back closes it (P6)
 - [ ] Change an event while hidden, then return → updates only while visible, and READ_CALENDAR is asked only once (P6)
 - [ ] Open Weather… → nothing fetched before Turn on, only coordinates sent, no stray `.tmp` byte (P6)
 - [ ] Tap the weather → details sheet with its age; swiping it down or Back closes it without pulling the shade (P6)
@@ -445,7 +445,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Open the Icons picker → previews, coverage bars, instant apply, Back or swipe closes it (P6)
 - [ ] Cycle Icon shape and revert → follows the system mask with hard shadow, applies to letter tiles too (3.7)
 - [ ] Toggle the home and drawer label settings → separate control, home rows tighten, the dock never shows labels (3.7)
-- [ ] (open item, not yet passed) Run the day-long `glance-battery.sh` soak → no screen-off work, 0 wakeups and wake locks, weather only on charger + unmetered (P6)
+- [ ] (open item, not yet passed) Run the day-long `lowdown-battery.sh` soak → no screen-off work, 0 wakeups and wake locks, weather only on charger + unmetered (P6)
 
 #### Feed
 - [ ] Back up feed.db and run `feed-report.sh start` before Feed checks (P7)
@@ -508,8 +508,8 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 - [x] Soak logger (`crates/core/src/soak.rs`, tested) and report (`scripts/soak-report.sh`)
 - [ ] **Daily driver:** 7 consecutive days on the 10a. On each day Tang is the default home at every check, with zero crash-loop-guard fallbacks. Counting since 2026-11-24, the first build with the logger (installed build 69c20b7 = main + Phases 5–6 + soak).
 - [ ] **Folders:** ≥ 3 distinct folders used on each of 7 consecutive days.
-- [ ] **Glance battery (moved from Phase 6):** over a day of normal use with the glance on, Tang's glance log (`files/glance-log.csv`, screen state per event) shows no glance work with the screen off, `dumpsys batterystats --charged` shows 0 Tang wakeup alarms and 0 Tang wake locks, and the weather job runs only while charging + unmetered. Judge with `scripts/glance-battery.sh report` (logging started 2026-11-24 15:28 with `start`).
-- [ ] **Glance taps (moved from Phase 6):** on the device, the battery line opens battery settings and the alarm line opens the clock app (date, event and weather taps are already checked).
+- [ ] **Lowdown battery (moved from Phase 6):** over a day of normal use with the lowdown on, Tang's lowdown log (`files/lowdown-log.csv`, screen state per event) shows no lowdown work with the screen off, `dumpsys batterystats --charged` shows 0 Tang wakeup alarms and 0 Tang wake locks, and the weather job runs only while charging + unmetered. Judge with `scripts/lowdown-battery.sh report` (logging started 2026-11-24 15:28 with `start`).
+- [ ] **Lowdown taps (moved from Phase 6):** on the device, the battery line opens battery settings and the alarm line opens the clock app (date, event and weather taps are already checked).
 - [ ] **Feed (moved from Phase 7):** evidence is `files/feed-log.csv`, judged by `scripts/feed-report.sh report` (start the clock with `scripts/feed-report.sh start`).
   - [ ] A week of reading news from the −1 page instead of another app (≥ 20 feeds subscribed; ≥ 7 distinct days with an article read)
   - [ ] Battery stats over 24 h show zero Tang wake-ups/alarms and background work only while charging (plugged in) + unmetered

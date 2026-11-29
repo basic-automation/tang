@@ -19,7 +19,7 @@ import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
 
 /**
- * Glance weather (Phase 6). Periodic JobScheduler job, constrained to
+ * Lowdown weather (Phase 6). Periodic JobScheduler job, constrained to
  * charging AND unmetered: never wakes the device, no alarms, no wake locks.
  * The URL (built and tested in Rust) carries only coordinates and units.
  * Writes files/weather.json = {"fetched_at": s, "forecast": body}.
@@ -52,7 +52,7 @@ public final class WeatherJob extends JobService {
                 .setPersisted(true)
                 .build();
         js.schedule(job);
-        GlanceLog.log(c, "weather-job-scheduled");
+        LowdownLog.log(c, "weather-job-scheduled");
     }
 
     /** After a package update: same configure path as start-up, from the saved prefs. */
@@ -98,7 +98,7 @@ public final class WeatherJob extends JobService {
     static synchronized boolean fetch(Context c) {
         String url = prefs(c).getString("url", null);
         if (url == null || !url.startsWith("https://")) return false;
-        GlanceLog.log(c, "weather-fetch-start");
+        LowdownLog.log(c, "weather-fetch-start");
         try {
             String body = get(url);
             String file = "{\"fetched_at\": " + (System.currentTimeMillis() / 1000) + ", \"forecast\": " + body + "}";
@@ -107,18 +107,18 @@ public final class WeatherJob extends JobService {
             File tmp = File.createTempFile("weather", ".tmp", c.getFilesDir());
             try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(file.getBytes(StandardCharsets.UTF_8)); }
             if (!tmp.renameTo(new File(c.getFilesDir(), "weather.json"))) { tmp.delete(); return false; }
-            try { LauncherBridge.nativeGlanceChanged(); } catch (Throwable t) { /* job process without the UI */ }
-            GlanceLog.log(c, "weather-fetch-ok");
+            try { LauncherBridge.nativeLowdownChanged(); } catch (Throwable t) { /* job process without the UI */ }
+            LowdownLog.log(c, "weather-fetch-ok");
             return true;
         } catch (Exception e) {
             Log.w(TAG, "weather: " + e);
-            GlanceLog.log(c, "weather-fetch-fail");
+            LowdownLog.log(c, "weather-fetch-fail");
             return false;
         }
     }
 
     @Override public boolean onStartJob(JobParameters p) {
-        GlanceLog.log(this, "job-start");
+        LowdownLog.log(this, "job-start");
         new Thread(() -> jobFinished(p, !fetch(this)), "weather").start();
         return true;
     }

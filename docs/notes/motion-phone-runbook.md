@@ -23,7 +23,7 @@ installing (this is the user's call, not a session's):
 # message the other Tang sessions: "phone: taking"
 B=~/tang-backup-$(date +%F-%H%M); mkdir -p $B
 for f in layout config state guard soak; do adb shell run-as dev.physics515.launcher cat files/$f.toml > $B/$f.toml; done
-adb shell run-as dev.physics515.launcher cat files/glance-log.csv > $B/glance-log.csv
+adb shell run-as dev.physics515.launcher cat files/lowdown-log.csv > $B/lowdown-log.csv
 adb shell settings get global animator_duration_scale   # note it; expect 1.0
 ```
 

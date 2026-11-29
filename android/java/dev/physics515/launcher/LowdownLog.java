@@ -7,28 +7,28 @@ import java.io.File;
 import java.io.FileWriter;
 
 /**
- * Phase 6 exit-test log: one CSV line per glance / weather event,
+ * Phase 6 exit-test log: one CSV line per lowdown / weather event,
  * "unix_ms,screen_on,event". Lets a normal day of use show whether Tang ever
- * does glance or weather work with the screen off (scripts/glance-battery.sh
+ * does lowdown or weather work with the screen off (scripts/lowdown-battery.sh
  * pulls it with dumpsys batterystats). Capped at 256 KB (oldest half dropped).
  */
-final class GlanceLog {
+final class LowdownLog {
     private static final long CAP = 256 * 1024;
 
-    private GlanceLog() {}
+    private LowdownLog() {}
 
     static synchronized void log(Context c, String event) {
         if (c == null) return;
         try {
             PowerManager pm = c.getSystemService(PowerManager.class);
             boolean on = pm != null && pm.isInteractive();
-            File f = new File(c.getFilesDir(), "glance-log.csv");
+            File f = new File(c.getFilesDir(), "lowdown-log.csv");
             if (f.length() > CAP) trim(f);
             try (FileWriter w = new FileWriter(f, true)) {
                 w.write(System.currentTimeMillis() + "," + (on ? 1 : 0) + "," + event.replace(',', ';') + "\n");
             }
         } catch (Exception ignored) {
-            // Logging must never break the glance.
+            // Logging must never break the lowdown.
         }
     }
 

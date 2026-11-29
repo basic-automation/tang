@@ -1,4 +1,4 @@
-//! At a Glance (Phase 6): what the two glance lines say, from facts the
+//! The Lowdown (Phase 6): what the two lowdown lines say, from facts the
 //! platform layer gathers while home is visible. Pure; no clock, no I/O.
 
 /// Minutes since local midnight is enough resolution; days are counted from
@@ -46,13 +46,13 @@ pub struct Weather {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeatherGlyph { Clear, Cloud, Rain, Snow, Fog, Storm }
 
-/// Everything the glance knows right now.
+/// Everything the lowdown knows right now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Facts {
     pub now: Instant,
     /// Preformatted "Fri, Nov 23".
     pub date: String,
-    /// Preformatted short date for narrow glances, "Fri 23".
+    /// Preformatted short date for narrow lowdowns, "Fri 23".
     pub date_short: String,
     /// Next event, if any (the platform passes the soonest not-yet-ended one).
     pub event: Option<Event>,
@@ -94,15 +94,15 @@ pub struct Span {
 /// Line 1 (headline + optional weather) and line 2 (quiet spans). Each line
 /// is drawn on one line with ellipsis by the UI; order here is priority.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Glance {
+pub struct Lowdown {
     pub headline: Span,
-    /// Short date, used as the headline when the glance is 2 cells wide.
+    /// Short date, used as the headline when the lowdown is 2 cells wide.
     pub date_short: String,
     pub weather: Option<Span>,
     pub details: Vec<Span>,
 }
 
-pub fn compose(f: &Facts) -> Glance {
+pub fn compose(f: &Facts) -> Lowdown {
     let soon = f.event.as_ref().filter(|e| {
         let m = f.now.minutes_until(e.start);
         (0..=EVENT_WINDOW_MIN).contains(&m)
@@ -143,13 +143,13 @@ pub fn compose(f: &Facts) -> Glance {
             details.push(Span { glyph: Some(Glyph::Battery), text: format!("{} %", b.percent), tap: Tap::Battery });
         }
     }
-    Glance { headline, weather, details, date_short: f.date_short.clone() }
+    Lowdown { headline, weather, details, date_short: f.date_short.clone() }
 }
 
-/// What a glance widget of `cols` × `rows` grid cells shows (Design: default
+/// What a lowdown widget of `cols` × `rows` grid cells shows (Design: default
 /// 4×1, min 2×1, max 4×2). One row: headline (+ weather from 4 cells wide);
 /// 2 cells wide, a date headline shortens. Two or more rows add the quiet line.
-pub fn fit(g: &Glance, cols: u32, rows: u32) -> Glance {
+pub fn fit(g: &Lowdown, cols: u32, rows: u32) -> Lowdown {
     let mut out = g.clone();
     if rows < 2 {
         out.details.clear();
@@ -167,7 +167,7 @@ pub fn fit(g: &Glance, cols: u32, rows: u32) -> Glance {
 /// headline character (Righteous H2 averages ~0.6 em). A date headline never
 /// ellipsizes to "S...": the weather segment (`WEATHER_CHROME` dp plus its
 /// text) gives way first, then the date takes its short form.
-pub fn fit_width(g: &Glance, cols: u32, rows: u32, avail: f32, char_w: f32) -> Glance {
+pub fn fit_width(g: &Lowdown, cols: u32, rows: u32, avail: f32, char_w: f32) -> Lowdown {
     fit_room(g, cols, rows, avail, |s| s.chars().count() as f32 * char_w)
 }
 
@@ -176,16 +176,16 @@ pub fn fit_width(g: &Glance, cols: u32, rows: u32, avail: f32, char_w: f32) -> G
 /// whenever it truly fits. `avail` is the padded slot; the long-press
 /// ring's border (`RING_BORDER` each side) always comes off it, and each
 /// measured width is rounded up plus `FIT_SLACK` for shaping / snapping.
-pub fn fit_measured(g: &Glance, cols: u32, rows: u32, avail: f32, mut w: impl FnMut(&str) -> f32) -> Glance {
+pub fn fit_measured(g: &Lowdown, cols: u32, rows: u32, avail: f32, mut w: impl FnMut(&str) -> f32) -> Lowdown {
     fit_room(g, cols, rows, avail - 2.0 * RING_BORDER, |s| w(s).ceil() + FIT_SLACK)
 }
 
-/// The glance ring's border (dp per side) while its menu is open.
+/// The lowdown ring's border (dp per side) while its menu is open.
 pub const RING_BORDER: f32 = 2.0;
 /// Safety margin (dp) added to each measured H2 width.
 pub const FIT_SLACK: f32 = 2.0;
 
-fn fit_room(g: &Glance, cols: u32, rows: u32, avail: f32, mut w: impl FnMut(&str) -> f32) -> Glance {
+fn fit_room(g: &Lowdown, cols: u32, rows: u32, avail: f32, mut w: impl FnMut(&str) -> f32) -> Lowdown {
     let mut out = fit(g, cols, rows);
     if out.headline.tap != Tap::Calendar {
         return out;

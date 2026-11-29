@@ -489,13 +489,16 @@ impl HostedWidget {
 /// like Android widgets, with a negative id (no AppWidgetHost behind them).
 pub const TANG_WORDMARK: &str = "tang:wordmark";
 pub const TANG_WORKSPACES: &str = "tang:workspaces";
-pub const TANG_GLANCE: &str = "tang:glance";
+pub const TANG_LOWDOWN: &str = "tang:lowdown";
+/// Pre-rename provider id of [`TANG_LOWDOWN`] (migration alias: saved
+/// layouts still carry it; [`Layout::load`] rewrites it).
+const TANG_LOWDOWN_OLD: &str = "tang:glance";
 
 /// (provider, label, default cols, default rows, min cols, max rows).
 pub const TANG_WIDGETS: [(&str, &str, u8, u8, u8, u8); 3] = [
     (TANG_WORDMARK, "Tang wordmark", 4, 1, 2, 3),
     (TANG_WORKSPACES, "Workspaces", 4, 1, 2, 1),
-    (TANG_GLANCE, "The Lowdown", 4, 1, 2, 2),
+    (TANG_LOWDOWN, "The Lowdown", 4, 1, 2, 2),
 ];
 
 impl HostedWidget {
@@ -861,8 +864,9 @@ pub struct HomePrefs {
     pub wordmark_rows: u8,
     /// Pixel "Allow Home screen rotation" (off = portrait only).
     pub allow_rotation: bool,
-    /// At a Glance under the wordmark (Phase 6); `glance = false` hides it.
-    pub glance: bool,
+    /// The Lowdown under the wordmark (Phase 6); `lowdown = false` hides it.
+    #[serde(alias = "glance")] // migration alias: pre-rename layout.toml key
+    pub lowdown: bool,
     /// −1 feed pages (Phase 7); `feed = false` skips every Feed slot, schedules
     /// no background work and leaves the feed store untouched.
     pub feed: bool,
@@ -877,7 +881,7 @@ pub const WORDMARK_ROWS: std::ops::RangeInclusive<u8> = 1..=3;
 
 impl Default for HomePrefs {
     fn default() -> Self {
-        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, glance: true, feed: true, labels: false, drawer_labels: true }
+        HomePrefs { haptics: true, swipe_drawer: true, rail: true, icon_shape: 0, add_new_apps: true, swipe_down_notifications: true, wordmark_rows: 2, allow_rotation: false, lowdown: true, feed: true, labels: false, drawer_labels: true }
     }
 }
 
@@ -914,7 +918,7 @@ pub struct Layout {
     /// the theme bundle once Phase 5 bundles land; empty = original.
     #[serde(default)]
     pub icon_style: String,
-    /// Glance weather (Phase 6): opt-in, off by default.
+    /// Lowdown weather (Phase 6): opt-in, off by default.
     #[serde(default)]
     pub weather: crate::weather::WeatherPrefs,
     /// The one-time move of stacked (`at: None`) widgets onto the grid ran.
@@ -996,6 +1000,7 @@ impl Layout {
         }
         let mut l: Layout = config::load(path)?;
         l.read_only = l.schema > SCHEMA;
+        l.alias_old_ids();
         if !l.read_only {
             l.wordmark_text = l.wordmark_text.trim().to_string();
         }
@@ -1014,6 +1019,16 @@ impl Layout {
             l.pin_widget_cols();
         }
         Ok(l)
+    }
+
+    /// Map pre-rename ids to their current names (in memory; a read-only
+    /// layout is never written back).
+    fn alias_old_ids(&mut self) {
+        for w in &mut self.widgets {
+            if w.provider == TANG_LOWDOWN_OLD {
+                w.provider = TANG_LOWDOWN.into();
+            }
+        }
     }
 
     /// Atomic write. A read-only layout is silently kept as it is on disk.
@@ -2220,6 +2235,26 @@ pub fn drop_item_at(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn load_maps_old_lowdown_ids() {
+        // migration alias test: pre-rename widget id and home pref key.
+        let dir = std::env::temp_dir().join(format!("tang-lowdown-alias-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("layout.toml");
+        let mut l = Layout::default();
+        l.widgets.push(HostedWidget { id: -2, provider: TANG_LOWDOWN.into(), rows: 1, min_rows: 1, at: None, cols: 4, page: "home".into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 });
+        l.home.lowdown = false;
+        let text = toml::to_string(&l).unwrap().replace(TANG_LOWDOWN, TANG_LOWDOWN_OLD).replace("lowdown = false", "glance = false");
+        assert!(text.contains("tang:glance") && text.contains("glance = false"));
+        std::fs::write(&path, text).unwrap();
+        let back = Layout::load(&path, &Config::default()).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(back.widgets.iter().any(|w| w.provider == TANG_LOWDOWN));
+        assert!(!back.widgets.iter().any(|w| w.provider == TANG_LOWDOWN_OLD));
+        assert!(!back.home.lowdown);
+        assert!(!toml::to_string(&back).unwrap().contains("glance"));
+    }
     #[test]
     fn remove_instance_takes_only_the_pressed_copy() {
         let a = AppId("a".into());
@@ -2329,7 +2364,7 @@ mod tests {
         cells.push(Cell { row: 1, col: 3, item: Item::App("b".into()) });
         let w = |id: i32, p: &str, rows: u8, at: Option<Pos>, cols: u8| HostedWidget { id, provider: p.into(), rows, min_rows: 1, at, cols, page: page.clone(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 };
         l.widgets.push(w(-1, TANG_WORDMARK, 2, None, 0));
-        l.widgets.push(w(-2, TANG_GLANCE, 1, None, 0));
+        l.widgets.push(w(-2, TANG_LOWDOWN, 1, None, 0));
         l.widgets.push(w(7, "a/.B", 1, Some(Pos { row: 2, col: 0 }), 2));
         // 10 grid rows, 4 cols: stack 3 rows on top; pins + placed widget
         // used 3 rows, drawn above the dock (shift 4) → rows 7..=9 now.
@@ -2360,13 +2395,13 @@ mod tests {
         l.cells_mut(0).clear();
         l.cells_mut(0).push(Cell { row: 0, col: 0, item: Item::App("a".into()) });
         let w = |id: i32, p: &str, rows: u8, pg: &str| HostedWidget { id, provider: p.into(), rows, min_rows: rows, at: None, cols: 0, page: pg.into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 };
-        // Glance stored at 3 rows (over its cap of 2); then an app widget that
+        // Lowdown stored at 3 rows (over its cap of 2); then an app widget that
         // only partly fits; then one with no room; one on another page.
-        l.widgets.push(w(-1, TANG_GLANCE, 3, &page));
+        l.widgets.push(w(-1, TANG_LOWDOWN, 3, &page));
         l.widgets.push(w(5, "a/.B", 4, &page));
         l.widgets.push(w(6, "a/.C", 2, &page));
         l.widgets.push(w(7, "a/.D", 1, "elsewhere"));
-        // 6 rows: glance 2, app widget 3 (keeps one row), the last stays stacked.
+        // 6 rows: lowdown 2, app widget 3 (keeps one row), the last stays stacked.
         assert!(l.place_stacked_widgets(4, 6));
         assert_eq!((l.widgets[0].at, l.widgets[0].rows, l.widgets[0].min_rows), (Some(Pos { row: 0, col: 0 }), 2, 2));
         assert_eq!((l.widgets[1].at, l.widgets[1].rows), (Some(Pos { row: 2, col: 0 }), 3));
@@ -3063,7 +3098,7 @@ mod tests {
         assert!(l.workspaces[0].pages[2].is_grid());
         // A placed widget fills page 3 too: the next call makes page 4.
         let id = l.workspaces[0].pages[2].id.clone();
-        l.widgets.push(HostedWidget { id: -1, provider: TANG_GLANCE.into(), rows: 2, min_rows: 1, at: Some(Pos { row: 0, col: 0 }), cols: 2, page: id, ws: None, min_cols: 0, max_cols: 0, max_rows: 0 });
+        l.widgets.push(HostedWidget { id: -1, provider: TANG_LOWDOWN.into(), rows: 2, min_rows: 1, at: Some(Pos { row: 0, col: 0 }), cols: 2, page: id, ws: None, min_cols: 0, max_cols: 0, max_rows: 0 });
         assert_eq!(l.find_widget_home(0, 2, 2, 1, 2, 2).map(|x| (x.0, x.2)), Some((3, true)));
     }
 
@@ -3621,7 +3656,7 @@ mod spans_lock_tests {
         assert!(!l.top_anchored);
     }
 
-    /// Device layout.toml: wordmark (-1) and glance (-2) stored at cols = 5
+    /// Device layout.toml: wordmark (-1) and lowdown (-2) stored at cols = 5
     /// on a 5-column grid, icons below. 5 -> 4 -> 6 must end full width.
     #[test]
     fn full_width_tang_widgets_survive_5_4_6() {
@@ -3630,7 +3665,7 @@ mod spans_lock_tests {
         let mut wm = wid(-1, Pos { row: 0, col: 0 }, 5, 1);
         wm.provider = TANG_WORDMARK.into();
         let mut gl = wid(-2, Pos { row: 1, col: 0 }, 5, 1);
-        gl.provider = TANG_GLANCE.into();
+        gl.provider = TANG_LOWDOWN.into();
         gl.min_cols = 2;
         let android = wid(3, Pos { row: 2, col: 0 }, 5, 1);
         l.widgets = vec![wm, gl, android];
@@ -3654,7 +3689,7 @@ mod spans_lock_tests {
     fn regrid_migrates_full_width_tang_widgets_itself() {
         let mut l = two_pages();
         let mut gl = wid(-2, Pos { row: 0, col: 0 }, 5, 1);
-        gl.provider = TANG_GLANCE.into();
+        gl.provider = TANG_LOWDOWN.into();
         let mut narrow = wid(-1, Pos { row: 1, col: 0 }, 3, 1);
         narrow.provider = TANG_WORDMARK.into();
         l.widgets = vec![gl, narrow];
@@ -3665,7 +3700,7 @@ mod spans_lock_tests {
         // Deferred column change (regrid_from) is judged against the old grid.
         let mut l = two_pages();
         let mut gl = wid(-2, Pos { row: 0, col: 0 }, 5, 1);
-        gl.provider = TANG_GLANCE.into();
+        gl.provider = TANG_LOWDOWN.into();
         l.widgets = vec![gl];
         l.defer_columns(4);
         l.regrid(4, 6);

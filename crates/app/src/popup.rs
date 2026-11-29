@@ -25,9 +25,9 @@ pub fn perm_glyph(p: launcher_core::Perm, granted: bool) -> Glyph {
     }
 }
 
-/// Glyph for a glance / forecast weather kind.
-pub fn weather_glyph(g: launcher_core::glance::WeatherGlyph) -> Glyph {
-    use launcher_core::glance::WeatherGlyph as W;
+/// Glyph for a lowdown / forecast weather kind.
+pub fn weather_glyph(g: launcher_core::lowdown::WeatherGlyph) -> Glyph {
+    use launcher_core::lowdown::WeatherGlyph as W;
     match g {
         W::Clear => Glyph::Sun,
         W::Cloud => Glyph::Cloud,

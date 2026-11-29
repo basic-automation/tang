@@ -9,7 +9,7 @@
     <!-- A home launcher must see every launchable app and, for search
          metadata, which apps handle which intents/types/hosts. That is the
          core function of the app, which is what QUERY_ALL_PACKAGES is for.
-         Network is used only by opt-in glance weather (see below). -->
+         Network is used only by opt-in lowdown weather (see below). -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- Theme bundles: "Also set as system wallpaper" (on demand only). -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
@@ -17,7 +17,7 @@
     <!-- Swipe down on home pulls down the notification shade (normal permission). -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
-    <!-- Glance weather only (opt-in, off by default): Open-Meteo, coordinates + units. -->
+    <!-- Lowdown weather only (opt-in, off by default): Open-Meteo, coordinates + units. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

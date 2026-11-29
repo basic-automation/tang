@@ -644,7 +644,7 @@ mod tests {
 
     #[test]
     fn contained_piece_pushes_down_not_up() {
-        // Glance (4x1, row 3) fully under a 4x3 wordmark drop at rows 2-4,
+        // Lowdown (4x1, row 3) fully under a 4x3 wordmark drop at rows 2-4,
         // finger a hair below centre: it goes to row 5, not up.
         let items = [Piece { at: Span::new(0, 3, 4, 1), movable: true }];
         for cy in [3.45, 3.5, 3.55] {

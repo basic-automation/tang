@@ -29,7 +29,7 @@ The rule for every line: **nothing appears or disappears in one frame.** Text fa
   - the drop bar slides down and up (B13);
   - the hint capsule fades (B19).
 - [ ] Toggle the wordmark off and on: its row grows and closes. Its text rolls on change (C20). Edit it: the ring fades (C10).
-- [ ] Glance: values roll on change, the weather segment and line 2 come and go, and the first appearance rises (C18, C19).
+- [ ] Lowdown: values roll on change, the weather segment and line 2 come and go, and the first appearance rises (C18, C19).
 
 ## 2. Search (3 min)
 
@@ -52,7 +52,7 @@ The rule for every line: **nothing appears or disappears in one frame.** Text fa
 ## 4. Overlays (4 min). For each: open, then close by tap-outside, by Back and by HOME
 
 - [ ] Home long-press menu (B1). **Dismiss it, then tap an app immediately: it launches** (no eaten tap).
-- [ ] Widget menu and its ring (B2, C22). Glance menu and its ring (B3).
+- [ ] Widget menu and its ring (B2, C22). Lowdown menu and its ring (B3).
 - [ ] Weather details (B6), then the weather sheet: hourly values roll (B7, C28).
 - [ ] Icon picker: coverage bars fade in (B8). Widget picker: previews fade in (A12, C29). Pin sheet via an external "Add to home" (B9).
 - [ ] Folder (radial, spec 3R):

@@ -838,7 +838,7 @@ def rb_glyphs(b, name, x, y):
     theme_tag(b, f, t, f"{name} · round button · glyphs")
 
 
-# ---- Tang widgets: wordmark, workspaces, At a Glance as ordinary (Tang-drawn) widgets ----
+# ---- Tang widgets: wordmark, workspaces, The Lowdown as ordinary (Tang-drawn) widgets ----
 TW_X, TW_Y, TW_CW, TW_CH = 16, 120, 95, 96      # 4-column home grid, 96 dp rows
 
 def tw_slot(b, f, t, col, row, cw, ch, sel=False, name="widget"):
@@ -867,19 +867,19 @@ def tw_chips(b, s, t, w, h, sel=0, ws=None):
     if x > w - 8:   # more chips than fit: scrolls; a fade on the overflowing edge says so
         for k in range(4): b.rect(s, w - 8 - 6 * (k + 1), y - 4, 6, 36, t["surface"], opacity=0.25 * (k + 1))
 
-def tw_glance(b, s, t, w, h):
+def tw_lowdown(b, s, t, w, h):
     if w < 3 * TW_CW:     # narrow: weather drops first, date shortens
         stext(b, s, t, "Fri 23", 8, (h - 28) / 2, SUBF, 22); return
     weather = "14°" if w >= 3.5 * TW_CW else None
     yy = 20 if h <= TW_CH else 40
-    glance(b, s, t, yy, [(g_cal, "Fri, Nov 23", None)] + ([(g_alarm, "Standup 09:30 · Room 4", None)] if h > TW_CH else []),
+    lowdown(b, s, t, yy, [(g_cal, "Fri, Nov 23", None)] + ([(g_alarm, "Standup 09:30 · Room 4", None)] if h > TW_CH else []),
            x0=8, w=w - 16, weather=weather)
 
 def tw_home(b, name, x, y, layout, tag, note_=None):
     t = THEMES[name]; f = wallpaper(b, name, x, y)
     for kind, col, row, cw, ch, sel in layout:
         s, w, h = tw_slot(b, f, t, col, row, cw, ch, sel, name=f"Tang widget · {kind} {cw}×{ch}")
-        {"wordmark": tw_wordmark, "workspaces": tw_chips, "glance": tw_glance}[kind](b, s, t, w, h)
+        {"wordmark": tw_wordmark, "workspaces": tw_chips, "lowdown": tw_lowdown}[kind](b, s, t, w, h)
     if note_: note(b, f, t, 16, H - 300, W - 32, note_, 3)
     pill(b, f, t, SEARCH_Y4); gbar(b, f, t); theme_tag(b, f, t, f"{name} · Tang widgets · {tag}")
 
@@ -893,10 +893,10 @@ def tw_picker(b, name, x, y):
     gy = sy + 76
     b.text(f, "Tang", 24, gy, SUBF, 18, t["text"]); b.text(f, "drawn by Tang · wearin' your theme", 24, gy + 24, BODY, 10, t["dim"])
     ty = gy + 52
-    for kind, cw, info in (("wordmark", 4, "4×1 · min 2×1 · resize both"), ("workspaces", 4, "4×1 · min 2×1 · resize ↔"), ("glance", 4, "The Lowdown · 4×1 · min 2×1 · max 4×2")):
+    for kind, cw, info in (("wordmark", 4, "4×1 · min 2×1 · resize both"), ("workspaces", 4, "4×1 · min 2×1 · resize ↔"), ("lowdown", 4, "The Lowdown · 4×1 · min 2×1 · max 4×2")):
         tile = b.frame(f"preview · {kind}", 24, ty, W - 48, 84, t["muted"], parent=f, clip=True)
         s = b.frame("live", 0, 0, W - 48, 84, "#00000000", parent=tile, clip=True)
-        {"wordmark": tw_wordmark, "workspaces": tw_chips, "glance": tw_glance}[kind](b, s, t, W - 48, 84)
+        {"wordmark": tw_wordmark, "workspaces": tw_chips, "lowdown": tw_lowdown}[kind](b, s, t, W - 48, 84)
         b.text(f, info, 24, ty + 90, BODY, 10, t["text"])
         ty += 124
     b.path(f, [(24, ty), (W - 24, ty)], t["dim"], 1)
@@ -910,7 +910,7 @@ def tw_spec(b, x, y):
     lines = ["TANG WIDGETS (Phase 5 defaults; the user may correct)",
              "Wordmark · default 4×1 · min 2×1 · resize both · layered accent/accent2/muted/text; size = min(84·h/96, (w−24)/3)",
              "Workspaces · default 4×1 · min 2×1 · resize horizontal only · one row of chips, current inverted; scrolls when they don't fit (edge fade), never truncates",
-             "At a Glance · default 4×1 · min 2×1 · max 4×2 · 1 row: date · weather; under 3 cells drop weather, date → 'Fri 23'; 2 rows: + next event/alarm (Details)",
+             "The Lowdown · default 4×1 · min 2×1 · max 4×2 · 1 row: date · weather; under 3 cells drop weather, date → 'Fri 23'; 2 rows: + next event/alarm (Details)",
              "All three: Widgets picker 'Tang' group (first), live previews; place/move/resize/remove like any widget, any page, any workspace; drawn by Tang so the theme cross-fade applies",
              "Long-press: the standard widget menu (Resize, Remove)"]
     yy = 40
@@ -3021,7 +3021,7 @@ def tb_spec(b, x, y):
         b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
         yy += 15 + 16 * (1 + len(d) // 50) + 14
 
-# ================= Phase 6: At a Glance + icon theming =================
+# ================= Phase 6: The Lowdown + icon theming =================
 def g_cal(b, f, x, y, c, k=1.0):
     b.rect(f, x + 3 * k, y + 5 * k, 18 * k, 16 * k, "none", 3 * k, stroke=c, sw=1.6)
     b.path(f, [(x + 3 * k, y + 10 * k), (x + 21 * k, y + 10 * k)], c, 1.6)
@@ -3047,14 +3047,14 @@ def g_cloud(b, f, x, y, c, k=1.0):
 
 
 def stext(b, f, t, s_, x, y, font, size, col=None, w=None):
-    """Text with a blur-free offset shadow so it reads on any wallpaper (Tang's take on Pixel's glance shadow)."""
+    """Text with a blur-free offset shadow so it reads on any wallpaper (Tang's take on Pixel's lowdown shadow)."""
     col = col or t["text"]; sh = t["bg"]
     if w: tt(b, f, s_, x + 2, y + 2, w, font, size, sh); return tt(b, f, s_, x, y, w, font, size, col)
     b.text(f, s_, x + 2, y + 2, font, size, sh); return b.text(f, s_, x, y, font, size, col)
 
 
-def glance(b, f, t, y, items, x0=24, w=None, sel=None, headline=None, weather=None):
-    """Pixel-style At a Glance: plain text on the wallpaper, no chips.
+def lowdown(b, f, t, y, items, x0=24, w=None, sel=None, headline=None, weather=None):
+    """Pixel-style The Lowdown: plain text on the wallpaper, no chips.
     Line 1 (headline): date, or a contextual item (upcoming event); weather inline after it.
     Line 2: one quieter line of the remaining items (glyph + text), ellipsized."""
     w = w or W - 48
@@ -3081,10 +3081,10 @@ def glance(b, f, t, y, items, x0=24, w=None, sel=None, headline=None, weather=No
 GL_FULL = [(g_cal, "Fri, Nov 23", None), (g_alarm, "07:00", None), (g_bat, "98 %", None)]
 
 
-def p6_home(b, name, x, y, items=GL_FULL, tag="glance", weather=False, headline=None):
+def p6_home(b, name, x, y, items=GL_FULL, tag="lowdown", weather=False, headline=None):
     t = THEMES[name]; f = wallpaper(b, name, x, y)
     wordmark(b, f, t, 24, 70)
-    glance(b, f, t, 196, items, weather=("14°" if weather else None), headline=headline)
+    lowdown(b, f, t, 196, items, weather=("14°" if weather else None), headline=headline)
     bundle_home(b, f, t, HOME8, "letter")
     dock_n(b, f, t, 5); pill(b, f, t, SEARCH_Y4)
     gbar(b, f, t); theme_tag(b, f, t, f"{name} · {tag}")
@@ -3093,27 +3093,27 @@ def p6_home(b, name, x, y, items=GL_FULL, tag="glance", weather=False, headline=
 
 def p6_overflow(b, x, y):
     t, f = p6_home(b, "Topo", x, y, items=[(g_cal, "13:00 – 14:30 · Room 4B, platform floor", 300)],
-                   headline="Quarterly planning review with the design and platform teams", tag="glance · overflow", weather=True)
+                   headline="Quarterly planning review with the design and platform teams", tag="lowdown · overflow", weather=True)
     hint(b, f, t, W / 2, 290, "Headline and line 2: one line each, ellipsis")
 
 
 def p6_event(b, x, y):
-    t, f = p6_home(b, "Chevron", x, y, items=[(g_cal, "13:00 – 13:30 · Room 3", None)], headline="Standup in 25 min", tag="glance · upcoming event", weather=True)
+    t, f = p6_home(b, "Chevron", x, y, items=[(g_cal, "13:00 – 13:30 · Room 3", None)], headline="Standup in 25 min", tag="lowdown · upcoming event", weather=True)
     hint(b, f, t, W / 2, 290, "Event within 1 h becomes the headline")
 
 
 def p6_charging(b, x, y):
-    t, f = p6_home(b, "Topo", x, y, items=[(g_cal, "Fri, Nov 23", None), (g_bat, "Chargin' · 64 % · full by 15:10", None)], tag="glance · charging")
+    t, f = p6_home(b, "Topo", x, y, items=[(g_cal, "Fri, Nov 23", None), (g_bat, "Chargin' · 64 % · full by 15:10", None)], tag="lowdown · charging")
     hint(b, f, t, W / 2, 290, "Battery shows only when low or charging")
 
 
 def p6_empty(b, x, y):
-    t, f = p6_home(b, "Chevron", x, y, items=[(g_cal, "Fri, Nov 23", None)], tag="glance · quiet")
+    t, f = p6_home(b, "Chevron", x, y, items=[(g_cal, "Fri, Nov 23", None)], tag="lowdown · quiet")
     hint(b, f, t, W / 2, 290, "Nothing to say → just the date (+ weather if on)")
 
 
 def p6_taps(b, x, y):
-    t, f = p6_home(b, "Chevron", x, y, tag="glance · taps", weather=True)
+    t, f = p6_home(b, "Chevron", x, y, tag="lowdown · taps", weather=True)
     rows = [("date", "Calendar app (today)"), ("event", "Opens the event"), ("battery", "Battery settings"), ("alarm", "Clock app (alarms)"), ("weather", "Weather details sheet")]
     b.rect(f, 24, 300, W - 48, 22 + len(rows) * 26, t["surface"], 16, stroke=t["text"], shadow=(t["accent"], 3, 3))
     for i, (a, d) in enumerate(rows):
@@ -3123,10 +3123,10 @@ def p6_taps(b, x, y):
 def p6_longpress(b, x, y):
     t = THEMES["Topo"]; f = wallpaper(b, "Topo", x, y)
     wordmark(b, f, t, 24, 70)
-    bottom = glance(b, f, t, 196, GL_FULL, weather="14°")
+    bottom = lowdown(b, f, t, 196, GL_FULL, weather="14°")
     bundle_home(b, f, t, HOME8, "letter"); dock_n(b, f, t, 5); pill(b, f, t, SEARCH_Y4)
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55, name="scrim")
-    glance(b, f, t, 196, GL_FULL, weather="14°")
+    lowdown(b, f, t, 196, GL_FULL, weather="14°")
     b.rect(f, 14, 186, W - 28, bottom - 186 + 10, "none", 16, stroke=t["accent"], sw=2)
     PX, PW = 24, 230; PY = bottom + 18
     rows = [("Tweak that thang", g_cal), ("Weather…", g_cloud), ("Yank that thang", None)]
@@ -3140,7 +3140,7 @@ def p6_longpress(b, x, y):
         else: ICONS["trash"](b, f, PX + 12, yy + 6, t["text"])
         tt(b, f, lab, PX + 44, yy + 9, PW - 58, SUBF, 15, t["accent"] if lab.startswith("Yank") else t["text"])
     haptic(b, f, t, 16, PY + PH + 16, "LONG_PRESS")
-    gbar(b, f, t); theme_tag(b, f, t, "Topo · long-press glance")
+    gbar(b, f, t); theme_tag(b, f, t, "Topo · long-press lowdown")
 
 
 def p6_edit_menu(b, x, y):
@@ -3185,7 +3185,7 @@ def p6_weather_optin(b, x, y):
 
 
 def p6_weather_sheet(b, x, y):
-    """Tap the glance weather → this sheet (Context menu card style, bottom sheet).
+    """Tap the lowdown weather → this sheet (Context menu card style, bottom sheet).
     Sizes on the size rule; text on the ramp (H1 / H4 / P / Details)."""
     t, f = p6_home(b, "Chevron", x, y, tag="weather sheet", weather=True)
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55)                                  # scrim, tap closes
@@ -3221,7 +3221,7 @@ def p6_icon_style(b, x, y, style, name="Topo"):
     if name in THEMES: f = wallpaper(b, name, x, y)
     else:
         f = b.frame(f"icons {style}", x, y, W, H, t["bg"], clip=True); wp_omarchy(b, f, t)
-    wordmark(b, f, t, 24, 70); glance(b, f, t, 196, GL_FULL, weather="14°")
+    wordmark(b, f, t, 24, 70); lowdown(b, f, t, 196, GL_FULL, weather="14°")
     if style == "pack":
         for i, a in enumerate(HOME8):
             cx = 12 + CELL_W * (i % 4 + 0.5); tp = DOCK_Y - 14 - 2 * CELL_H + (i // 4) * CELL_H
@@ -3270,15 +3270,15 @@ def p6_pack_picker(b, x, y):
 
 def p6_spec(b, x, y):
     f = b.frame("Phase 6 spec", x, y, 412, 892, P["paper"])
-    b.text(f, "Phase 6 — At a Glance + icons", 24, 26, SUBF, 21, P["navy"], w=364)
+    b.text(f, "Phase 6 — The Lowdown + icons", 24, 26, SUBF, 21, P["navy"], w=364)
     rules = [
-        ("Glance", "Modelled on Google's At a Glance: plain text on the wallpaper (no chips, no card), left-aligned under the wordmark. Just text and a few icons; only a thin text shadow in bg for legibility, no background or gradient. Line 1 = headline: the date, or an upcoming event (within 1 h: 'Standup in 25 min'); weather inline after a divider. Line 2 = one quiet line: event time/place, next alarm (within 12 h), battery only when low or charging. Each line ellipsizes; nothing wraps."),
+        ("Lowdown", "Modelled on Google's The Lowdown: plain text on the wallpaper (no chips, no card), left-aligned under the wordmark. Just text and a few icons; only a thin text shadow in bg for legibility, no background or gradient. Line 1 = headline: the date, or an upcoming event (within 1 h: 'Standup in 25 min'); weather inline after a divider. Line 2 = one quiet line: event time/place, next alarm (within 12 h), battery only when low or charging. Each line ellipsizes; nothing wraps."),
         ("Taps", "Date → calendar app (today); event → that event (CalendarContract URI); battery → battery settings; alarm → clock app; weather → details sheet."),
-        ("Remove / add", "Long-press the glance → Glance settings · Weather… · Remove glance. Re-add from the home edit menu (long-press empty home). `glance = false` in config hides it."),
+        ("Remove / add", "Long-press the lowdown → Lowdown settings · Weather… · Remove lowdown. Re-add from the home edit menu (long-press empty home). `lowdown = false` in config hides it."),
         ("Updates (no wake-ups)", "Only while home is visible: ACTION_TIME_TICK for the clock; CalendarProvider ContentObserver (READ_CALENDAR, asked on first enable); AlarmManager.getNextAlarmClock() + NEXT_ALARM_CLOCK_CHANGED; battery from the sticky ACTION_BATTERY_CHANGED on resume and its broadcast while visible. Nothing runs when the screen is off."),
-        ("Weather", "Opt-in sheet: typed city (no GPS), Open-Meteo (keyless), WorkManager every 2 h on charging/unmetered only, cached; the glance shows the cached value and its age when stale."),
+        ("Weather", "Opt-in sheet: typed city (no GPS), Open-Meteo (keyless), WorkManager every 2 h on charging/unmetered only, cached; the lowdown shows the cached value and its age when stale."),
         ("Icons", "Icon style per theme bundle: Original; Tinted = adaptive icon's monochrome layer (API 33) on a surface tile in accent, letter glyph fallback; Icon pack = ADW/Nova appfilter, uncovered apps fall back to Tinted (marked)."),
-        ("Exit", "Battery stats show no Tang wake-ups or background work from the glance over a day; weather work only on charging/unmetered."),
+        ("Exit", "Battery stats show no Tang wake-ups or background work from the lowdown over a day; weather work only on charging/unmetered."),
     ]
     yy = 72
     for h_, d in rules:
@@ -3384,14 +3384,14 @@ def p7_swipe(b, x, y):
     split = 250
     home = b.frame("home sliding right", split, 0, W, H, t["bg"], parent=f, clip=True)
     sub = b.frame("wp", 0, 0, W, H, t["bg"], parent=home, clip=True); wp_chevron(b, sub)
-    wordmark(b, home, t, 24, 70); glance(b, home, t, 196, GL_FULL)
+    wordmark(b, home, t, 24, 70); lowdown(b, home, t, 196, GL_FULL)
     feedf = b.frame("feed sliding in", split - W, 0, W, H, t["bg"], parent=f, clip=True)
     feed_page(b, feedf, t)
     b.rect(f, split - 2, 0, 3, H, t["text"], opacity=0.35)
     b.ell(f, split + 60, 470, 22, t["text"], opacity=0.25)
     b.path(f, [(split + 30, 470), (split + 120, 470)], t["accent"], 3)
     b.path(f, [(split + 108, 462), (split + 120, 470), (split + 108, 478)], t["accent"], 3)
-    hint(b, f, t, W / 2, 620, "Right swipe on empty home or the glance")
+    hint(b, f, t, W / 2, 620, "Right swipe on empty home or the lowdown")
     theme_tag(b, f, t, "swipe to −1 feed")
 
 
@@ -3603,7 +3603,7 @@ def p7_spec(b, x, y):
     b.text(f, "Phase 7 — Feed (−1 page)", 24, 26, SUBF, 21, P["navy"], w=364)
     rules = [
         ("Layout", "Modelled on Pixel's Discover page: pinned header (title, last updated, refresh, add) + tag chips; a large hero card with image, then compact cards (title left, thumbnail right). tang-ui cards; colours from the current workspace's theme."),
-        ("Open / close", "Right swipe on empty home or the glance slides the feed in from the left; left swipe / Back returns; HOME follows the HOME contract. Swipes starting on icons never open it."),
+        ("Open / close", "Right swipe on empty home or the lowdown slides the feed in from the left; left swipe / Back returns; HOME follows the HOME contract. Swipes starting on icons never open it."),
         ("Items", "Unread = accent dot + text colour; read = text_dim. Titles wrap to 3 lines in cards, one line elsewhere; source · age in DM Mono. Long-press: Mark unread · Open in browser · Share · Mute feed."),
         ("Add", "+ opens: Add a feed by URL (auto-discovers feeds on a site, preview, tag) · Browse curated lists · Add a list from Git · Import OPML."),
         ("Curated lists", "Built-in sources are GitHub repos of OPML (e.g. plenaryapp/awesome-rss-feeds, kilimchoi/engineering-blogs). Categories → select feeds → add with a tag. Fetched from raw.githubusercontent.com only while the sheet is open."),
@@ -4164,14 +4164,14 @@ if __name__ == "__main__":
         rb_ripple(b, "Topo", X0 + 2 * GAP, Y)
     elif sec == "tangwidgets":
         Y = 16400
-        label(b, "Tang widgets — wordmark, workspaces, At a Glance (picker, default, narrow, tall)", X0, Y - 60)
+        label(b, "Tang widgets — wordmark, workspaces, The Lowdown (picker, default, narrow, tall)", X0, Y - 60)
         tw_picker(b, "Chevron", X0, Y)
-        tw_home(b, "Chevron", X0 + GAP, Y, [("wordmark", 0, 0, 4, 1, False), ("workspaces", 0, 1, 4, 1, False), ("glance", 0, 2, 4, 1, False)], "defaults (4×1 each)",
+        tw_home(b, "Chevron", X0 + GAP, Y, [("wordmark", 0, 0, 4, 1, False), ("workspaces", 0, 1, 4, 1, False), ("lowdown", 0, 2, 4, 1, False)], "defaults (4×1 each)",
                 "Today's home, rebuilt from three ordinary widgets: each can move, resize or go.")
-        tw_home(b, "Chevron", X0 + 2 * GAP, Y, [("wordmark", 0, 0, 2, 1, False), ("glance", 2, 0, 2, 1, True), ("workspaces", 0, 1, 2, 1, False)], "minimum 2×1",
-                "At 2×1 the wordmark shrinks to fit, the glance drops weather and shortens the date, the chips scroll (edge fade). Selected widget shows resize handles.")
-        tw_home(b, "Topo", X0 + 3 * GAP, Y, [("wordmark", 0, 0, 4, 2, False), ("glance", 0, 2, 4, 2, True)], "tall 4×2",
-                "Wordmark scales with height. Glance at 4×2 adds the next event or alarm. Workspaces stays 1 row tall (horizontal resize only).")
+        tw_home(b, "Chevron", X0 + 2 * GAP, Y, [("wordmark", 0, 0, 2, 1, False), ("lowdown", 2, 0, 2, 1, True), ("workspaces", 0, 1, 2, 1, False)], "minimum 2×1",
+                "At 2×1 the wordmark shrinks to fit, the lowdown drops weather and shortens the date, the chips scroll (edge fade). Selected widget shows resize handles.")
+        tw_home(b, "Topo", X0 + 3 * GAP, Y, [("wordmark", 0, 0, 4, 2, False), ("lowdown", 0, 2, 4, 2, True)], "tall 4×2",
+                "Wordmark scales with height. Lowdown at 4×2 adds the next event or alarm. Workspaces stays 1 row tall (horizontal resize only).")
         tw_spec(b, X0 + 4 * GAP, Y)
     elif sec == "togglemotion":
         Y = 5500
@@ -4220,9 +4220,9 @@ if __name__ == "__main__":
         tb_spec(b, X0 + 6 * GAP, Y)
     elif sec == "phase6":
         Y = 11240
-        label(b, "Phase 6 — At a Glance + icon theming", X0, Y - 60)
+        label(b, "Phase 6 — The Lowdown + icon theming", X0, Y - 60)
         p6_home(b, "Chevron", X0, Y)
-        p6_home(b, "Topo", X0 + GAP, Y, tag="glance + weather", weather=True)
+        p6_home(b, "Topo", X0 + GAP, Y, tag="lowdown + weather", weather=True)
         p6_event(b, X0 + 2 * GAP, Y)
         p6_charging(b, X0 + 3 * GAP, Y)
         p6_overflow(b, X0 + 4 * GAP, Y)

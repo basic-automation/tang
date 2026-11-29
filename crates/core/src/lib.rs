@@ -5,7 +5,7 @@ pub mod a11y;
 pub mod app;
 pub mod config;
 pub mod drawer;
-pub mod glance;
+pub mod lowdown;
 pub mod guard;
 pub mod icon_pack;
 pub mod motion;

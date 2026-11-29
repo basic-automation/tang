@@ -36,7 +36,7 @@
   "file": "scripts/check-pops.sh",
   "line": 67,
   "defect": "Lint can be fooled: any `.when/.then` whose `.child(` is on a later line (the normal rustfmt shape `.when(cond, |d| {\\n d.child(..)`) gets marked `ok=1` by the 'no child on the line, so style-only' rule. The whitelist regex also contains `lv_?[a-z0-9_]*`, which matches any 'lv' substring (resolve, involve, solve), plus a bare `Fx`/`flip`/`roll(` anywhere in the 3 lines above.",
-  "scenario": "`.when(self.layout.workspaces.len() > 1, |d| {` (ui.rs:5129), `.when(!self.layout.home.feed, |d| {` (ui.rs:5168), `.when(is_glance, |d| d` (ui.rs:4425) and `(!selecting).then(|| {` (rec_view.rs:954) all mount children and all pass. A new unanimated multi-line `.when` passes `--enforce` with 0 findings, which is the current summary.",
+  "scenario": "`.when(self.layout.workspaces.len() > 1, |d| {` (ui.rs:5129), `.when(!self.layout.home.feed, |d| {` (ui.rs:5168), `.when(is_lowdown, |d| d` (ui.rs:4425) and `(!selecting).then(|| {` (rec_view.rs:954) all mount children and all pass. A new unanimated multi-line `.when` passes `--enforce` with 0 findings, which is the current summary.",
   "severity": "high",
   "verdict": {
    "refuted": false,

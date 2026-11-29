@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Phase 6 exit test on a phone in daily use (no idle day needed).
 #
-#   scripts/glance-battery.sh start   mark the start (stored on the phone)
-#   scripts/glance-battery.sh report  summary since the mark
+#   scripts/lowdown-battery.sh start   mark the start (stored on the phone)
+#   scripts/lowdown-battery.sh report  summary since the mark
 #
 # Two sources:
-#  1. Tang's own glance log (files/glance-log.csv: unix_ms,screen_on,event)
-#     — every glance receiver, calendar change, weather job and fetch, with
+#  1. Tang's own lowdown log (files/lowdown-log.csv: unix_ms,screen_on,event)
+#     — every lowdown receiver, calendar change, weather job and fetch, with
 #     the screen state at that moment.
 #  2. Android's batterystats for Tang since the last full charge
 #     (--charged): wakeup alarms, wake locks and jobs, with constraints.
-# Pass: no glance/receiver events with the screen off, 0 Tang wakeup alarms,
+# Pass: no lowdown/receiver events with the screen off, 0 Tang wakeup alarms,
 # 0 Tang partial wake locks of its own, and weather jobs only while charging.
 set -euo pipefail
 PKG=dev.physics515.launcher
@@ -19,15 +19,15 @@ adb_() { adb "$@"; }
 case "${1:-}" in
   start)
     now=$(date +%s%3N)
-    adb_ shell "run-as $PKG sh -c 'echo $now > files/glance-log.start'"
+    adb_ shell "run-as $PKG sh -c 'echo $now > files/lowdown-log.start'"
     echo "Marked start at $(date -d @"${now:0:10}"). Use the phone normally; run '$0 report' later."
     ;;
   report)
-    start=$(adb_ shell "run-as $PKG cat files/glance-log.start" 2>/dev/null | tr -d '\r' || true)
+    start=$(adb_ shell "run-as $PKG cat files/lowdown-log.start" 2>/dev/null | tr -d '\r' || true)
     [[ -n $start ]] || { echo "no start mark; run '$0 start' first" >&2; exit 1; }
-    log=$(adb_ shell "run-as $PKG cat files/glance-log.csv" 2>/dev/null | tr -d '\r' || true)
+    log=$(adb_ shell "run-as $PKG cat files/lowdown-log.csv" 2>/dev/null | tr -d '\r' || true)
     hours=$(( ( $(date +%s%3N) - start ) / 3600000 ))
-    echo "== Tang glance log since $(date -d @"${start:0:10}") (~${hours} h)"
+    echo "== Tang lowdown log since $(date -d @"${start:0:10}") (~${hours} h)"
     awk -F, -v s="$start" '$1 >= s { n++; if ($2 == 0) { off++; offe[$3]++ } else on[$3]++ }
       END {
         printf "events: %d total, %d with the screen off\n", n, off
@@ -46,9 +46,9 @@ case "${1:-}" in
 
     echo
     if (( bad == 0 && wake == 0 )); then
-      echo "PASS: no glance work with the screen off, 0 Tang wakeup alarms"
+      echo "PASS: no lowdown work with the screen off, 0 Tang wakeup alarms"
     else
-      echo "CHECK: $bad screen-off glance events, $wake Tang wakeup alarms (see above)"
+      echo "CHECK: $bad screen-off lowdown events, $wake Tang wakeup alarms (see above)"
     fi
     echo "Weather job runs must show charging + unmetered: dumpsys jobscheduler | grep -A20 WeatherJob"
     ;;

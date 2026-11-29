@@ -339,112 +339,112 @@
   "new": "Dang, that widget wouldn't.",
   "current": "Couldn't add that widget",
   "kind": "toast",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:2775"
  },
  {
   "new": "Not a dang widget that dang would.",
   "current": "No widgets installed.",
   "kind": "empty-state",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:2782"
  },
  {
   "new": "Widget Gang",
   "current": "Widgets",
   "kind": "heading",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:2804"
  },
  {
   "new": "That's that thang",
   "current": "Done",
   "kind": "button",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:3007"
  },
  {
   "new": "The Lowdown",
   "current": "AT A GLANCE",
   "kind": "heading",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:2674"
  },
  {
   "new": "Tweak that thang",
   "current": "Glance settings",
   "kind": "button",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:2675"
  },
  {
   "new": "Weather…",
   "current": "Weather…",
   "kind": "button",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:2680"
  },
  {
   "new": "Yank that thang",
   "current": "Remove glance",
   "kind": "destructive",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:2685"
  },
  {
   "new": "Chargin' · {} %",
   "current": "Charging · {} %",
   "kind": "label",
-  "screen": "Widgets, glance and wordmark",
-  "where": "crates/core/src/glance.rs:136"
+  "screen": "Widgets, lowdown and wordmark",
+  "where": "crates/core/src/lowdown.rs:136"
  },
  {
   "new": "TANG BANG",
   "current": "TANG WORDMARK",
   "kind": "heading",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:3192"
  },
  {
   "new": "How big a bang",
   "current": "Size",
   "kind": "label",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:3227"
  },
  {
   "new": "Change that slang",
   "current": "Edit text",
   "kind": "button",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:3253"
  },
  {
   "new": "Tang",
   "current": "Tang",
   "kind": "label",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:3257"
  },
  {
   "new": "Widget Gang",
   "current": "Widgets",
   "kind": "heading",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "tw_picker"
  },
  {
   "new": "drawn by Tang · wearin' your theme",
   "current": "drawn by Tang · live in this theme",
   "kind": "hint",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "tw_picker"
  },
  {
   "new": "4×1 · min 2×1 · resize both / resize ↔ / The Lowdown · 4×1 · min 2×1 · max 4×2",
   "current": "4×1 · min 2×1 · resize both / resize ↔ / At a Glance · 4×1 · min 2×1 · max 4×2",
   "kind": "label",
-  "screen": "Widgets, glance and wordmark",
+  "screen": "Widgets, lowdown and wordmark",
   "where": "tw_picker"
  },
  {

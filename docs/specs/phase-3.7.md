@@ -991,7 +991,7 @@ Design: Components → Toggle (adds Pressed and Pending states, 2 dp shadow) and
 
 **Drag.** While `drag_x` is Some, p follows the finger (track travel 16 dp = 1.0), rubber-banding past either end: overshoot o → 4 · tanh(o / 4) dp. On release, flip to the nearer side (p ≥ 0.5 → on) with the flip motion from the current p.
 
-**Pending.** For toggles whose change is asynchronous (a runtime permission dialog, weather opt-in, calendar access for the glance, returning from a permission's system page): when no answer arrives 150 ms after the tap, the knob holds at p = 0.7 (ink to match) and breathes: x offset `sin(2π · t / 1.2 s)` dp. Confirmed → the flip finishes from 0.7. Refused (`refused_at`) → flip back to 0, then `head_shake` at half travel. Synchronous prefs never enter Pending (they answer within a frame).
+**Pending.** For toggles whose change is asynchronous (a runtime permission dialog, weather opt-in, calendar access for the lowdown, returning from a permission's system page): when no answer arrives 150 ms after the tap, the knob holds at p = 0.7 (ink to match) and breathes: x offset `sin(2π · t / 1.2 s)` dp. Confirmed → the flip finishes from 0.7. Refused (`refused_at`) → flip back to 0, then `head_shake` at half travel. Synchronous prefs never enter Pending (they answer within a frame).
 
 **Focus.** 2 dp accent ring with a 2 dp gap fades in on the focus spring (400, 28, 1).
 

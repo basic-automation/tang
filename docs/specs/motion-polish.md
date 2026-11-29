@@ -213,7 +213,7 @@ On a special page (Feed, Recordings) the rise applies to the page content, no wi
 
 Armed: `at = now + WELCOME_DELAY` (0 ms, **(measure)**), resolve `wiggle` (home cell on the shown page, dock, or the folder containing it; from search or drawer only if also on home). Not armed: `posed = false` before the first paint, so rows show at rest with no jump. `launched` clears either way.
 
-**Motion** (decorative one-shots from `at`, elapsed ÷ `motion_k`; rows top to bottom: wordmark/glance 0, grid rows 1…, dock last):
+**Motion** (decorative one-shots from `at`, elapsed ÷ `motion_k`; rows top to bottom: wordmark/lowdown 0, grid rows 1…, dock last):
 - **Offset:** +16 dp → 0 on `sampled_easing(SETTLE_SPRING)` from `stagger(at, i.min(STAGGER_CAP))`. ζ ≈ 0.40, so it overshoots ~4 dp: the happy landing.
 - **Alpha:** 0.85 → 1.0 on `sampled_easing(FADE_SPRING)` from the same start. Never below 0.85.
 - **Icon face scale:** 0.94 → 1.0 per icon on SETTLE. Labels don't scale.

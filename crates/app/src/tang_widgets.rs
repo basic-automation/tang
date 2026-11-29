@@ -1,5 +1,5 @@
 //! Phase 5: Tang-drawn widgets. The wordmark, the workspace switcher and At
-//! a Glance are widgets like any other (Widgets picker, placed / moved /
+//! the Lowdown are widgets like any other (Widgets picker, placed / moved /
 //! resized / removed, any page of any workspace), but Tang draws them, so they
 //! keep the exact look and the live theme cross-fade. They live in
 //! `Layout.widgets` with a negative id and a `tang:` provider; there is no
@@ -28,15 +28,15 @@ impl LauncherView {
     }
 
     /// Remove a widget's host side: Android ones free their AppWidgetHost id;
-    /// Tang ones have none (the glance stops watching when its last one goes).
+    /// Tang ones have none (the lowdown stops watching when its last one goes).
     pub(super) fn widget_removed(&mut self, id: i32, provider: &str) {
         if id >= 0 {
             launcher_android_bridge::widgets::remove(id);
         }
-        if provider == lay::TANG_GLANCE && !self.layout.widgets.iter().any(|w| w.provider == lay::TANG_GLANCE) {
-            self.layout.home.glance = false;
-            launcher_android_bridge::glance::watch(false);
-            self.refresh_glance();
+        if provider == lay::TANG_LOWDOWN && !self.layout.widgets.iter().any(|w| w.provider == lay::TANG_LOWDOWN) {
+            self.layout.home.lowdown = false;
+            launcher_android_bridge::lowdown::watch(false);
+            self.refresh_lowdown();
         }
     }
 
@@ -52,17 +52,17 @@ impl LauncherView {
         self.layout_dirty = true;
     }
 
-    /// A Tang widget landed (tap-add or drop): the glance starts watching.
+    /// A Tang widget landed (tap-add or drop): the lowdown starts watching.
     pub(super) fn tang_widget_added(&mut self, provider: &str) {
-        if provider == lay::TANG_GLANCE && !self.layout.home.glance {
-            self.layout.home.glance = true;
-            launcher_android_bridge::glance::watch(true);
-            launcher_android_bridge::glance::request_calendar();
-            self.refresh_glance();
+        if provider == lay::TANG_LOWDOWN && !self.layout.home.lowdown {
+            self.layout.home.lowdown = true;
+            launcher_android_bridge::lowdown::watch(true);
+            launcher_android_bridge::lowdown::request_calendar();
+            self.refresh_lowdown();
         }
     }
 
-    /// One-time: the built-in wordmark row and glance slot become Tang
+    /// One-time: the built-in wordmark row and lowdown slot become Tang
     /// widgets in the same spots (top region of the default workspace).
     pub(super) fn migrate_tang_widgets(&mut self) {
         if self.layout.read_only {
@@ -76,8 +76,8 @@ impl LauncherView {
             add.push((lay::TANG_WORDMARK, rows));
             self.layout.home.wordmark_rows = 0;
         }
-        if self.layout.home.glance && !self.layout.widgets.iter().any(|w| w.provider == lay::TANG_GLANCE) {
-            add.push((lay::TANG_GLANCE, 1));
+        if self.layout.home.lowdown && !self.layout.widgets.iter().any(|w| w.provider == lay::TANG_LOWDOWN) {
+            add.push((lay::TANG_LOWDOWN, 1));
         }
         for (k, (provider, rows)) in add.into_iter().enumerate() {
             let id = self.layout.next_tang_id();
@@ -124,7 +124,7 @@ impl LauncherView {
                 let content: AnyElement = match provider {
                     lay::TANG_WORDMARK => wordmark(&t, r[3], &self.wordmark_label(), r[2]),
                     lay::TANG_WORKSPACES => self.workspace_chips(r[2], cx),
-                    lay::TANG_GLANCE => self.glance_view(&t, r[2], r[3], cx),
+                    lay::TANG_LOWDOWN => self.lowdown_view(&t, r[2], r[3], cx),
                     _ => div().into_any_element(),
                 };
                 // C22: the selection ring fades with the widget menu's presence.

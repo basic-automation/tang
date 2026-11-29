@@ -1,7 +1,7 @@
-//! At a Glance facts from `LauncherBridge.glanceFacts()` (tab-separated
+//! The Lowdown facts from `LauncherBridge.lowdownFacts()` (tab-separated
 //! lines). The parser is platform-free so it runs under `cargo test`.
 
-use launcher_core::glance::{Battery, Event, Facts, Instant};
+use launcher_core::lowdown::{Battery, Event, Facts, Instant};
 
 /// Parse the bridge's lines. `now` is turned into local wall-clock seconds
 /// (UTC millis / 1000 + zone offset) so the core can format clock times.
@@ -51,26 +51,26 @@ mod jni_calls {
     use crate::refs::{call_bridge, jstring};
     use jni::objects::JValue;
 
-    /// Current facts; `None` on a JNI failure (the glance keeps its last state).
-    pub fn facts() -> Option<launcher_core::glance::Facts> {
-        call_bridge("glanceFacts", |env, cls| {
+    /// Current facts; `None` on a JNI failure (the lowdown keeps its last state).
+    pub fn facts() -> Option<launcher_core::lowdown::Facts> {
+        call_bridge("lowdownFacts", |env, cls| {
             let v = env
-                .call_static_method(cls, jni::jni_str!("glanceFacts"), jni::jni_sig!("()Ljava/lang/String;"), &[])
+                .call_static_method(cls, jni::jni_str!("lowdownFacts"), jni::jni_sig!("()Ljava/lang/String;"), &[])
                 .and_then(|v| v.l())
                 .map_err(|e| e.to_string())?;
             Ok(jstring(env, v))
         })
         .map(|s| super::parse(&s))
-        .map_err(|e| log::error!("glanceFacts: {e}"))
+        .map_err(|e| log::error!("lowdownFacts: {e}"))
         .ok()
     }
 
     /// Receivers on while home is visible, off otherwise.
     pub fn watch(on: bool) {
-        let _ = call_bridge("glanceWatch", |env, cls| {
-            env.call_static_method(cls, jni::jni_str!("glanceWatch"), jni::jni_sig!("(Z)V"), &[JValue::Bool(on)]).map(|_| ()).map_err(|e| e.to_string())
+        let _ = call_bridge("lowdownWatch", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("lowdownWatch"), jni::jni_sig!("(Z)V"), &[JValue::Bool(on)]).map(|_| ()).map_err(|e| e.to_string())
         })
-        .map_err(|e| log::error!("glanceWatch: {e}"));
+        .map_err(|e| log::error!("lowdownWatch: {e}"));
     }
 
     /// Open-Meteo geocoding body for `city` ("" on failure). Blocking: call
@@ -134,12 +134,12 @@ mod jni_calls {
 
     /// 0 calendar, 1 event `id`, 2 battery, 3 alarms.
     pub fn open(kind: i32, id: i64) {
-        let _ = call_bridge("glanceOpen", |env, cls| {
-            env.call_static_method(cls, jni::jni_str!("glanceOpen"), jni::jni_sig!("(IJ)V"), &[JValue::Int(kind), JValue::Long(id)])
+        let _ = call_bridge("lowdownOpen", |env, cls| {
+            env.call_static_method(cls, jni::jni_str!("lowdownOpen"), jni::jni_sig!("(IJ)V"), &[JValue::Int(kind), JValue::Long(id)])
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         })
-        .map_err(|e| log::error!("glanceOpen: {e}"));
+        .map_err(|e| log::error!("lowdownOpen: {e}"));
     }
 }
 #[cfg(target_os = "android")]
@@ -163,7 +163,7 @@ mod tests {
         assert_eq!(f.battery, Some(Battery { percent: 64, charging: true, full_in_min: Some(155) }));
         assert_eq!(f.now.minutes_until(f.event.as_ref().unwrap().start), 25);
         assert_eq!(f.event.unwrap().location.as_deref(), Some("Room 3"));
-        assert_eq!(launcher_core::glance::hhmm(f.now), "13:35");
+        assert_eq!(launcher_core::lowdown::hhmm(f.now), "13:35");
     }
 
     #[test]

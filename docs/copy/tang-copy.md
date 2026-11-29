@@ -67,7 +67,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | The app snatched its shortcut back. Rude. | The app withdrew the shortcut | toast | crates/app/src/ui.rs:3068 |
 | The app snatched its widget back. Rude as hell. | The app withdrew the widget | toast | crates/app/src/ui.rs:3088 |
 
-### Widgets, glance and wordmark
+### Widgets, lowdown and wordmark
 | New | Current | Kind | Where |
 |---|---|---|---|
 | Dang, that widget wouldn't. | Couldn't add that widget | toast | crates/app/src/ui.rs:2775 |
@@ -78,7 +78,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Tweak that thang | Glance settings | button | crates/app/src/ui.rs:2675 |
 | Weather… | Weather… | button | crates/app/src/ui.rs:2680 |
 | Yank that thang | Remove glance | destructive | crates/app/src/ui.rs:2685 |
-| Chargin' · {} % | Charging · {} % | label | crates/core/src/glance.rs:136 |
+| Chargin' · {} % | Charging · {} % | label | crates/core/src/lowdown.rs:136 |
 | TANG BANG | TANG WORDMARK | heading | crates/app/src/ui.rs:3192 |
 | How big a bang | Size | label | crates/app/src/ui.rs:3227 |
 | Change that slang | Edit text | button | crates/app/src/ui.rs:3253 |

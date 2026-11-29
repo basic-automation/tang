@@ -556,7 +556,7 @@ struct WeatherSheet {
     status: Option<&'static str>,
 }
 
-/// Long-press on empty home: Add: At a Glance / Add: Tang wordmark (only
+/// Long-press on empty home: Add: The Lowdown / Add: Tang wordmark (only
 /// when removed) · Widgets · Wallpaper & theme · Icon shape · Home settings.
 #[derive(Clone)]
 struct HomeMenu {
@@ -653,13 +653,13 @@ struct LauncherView {
     /// Daily-driver soak log (soak.toml): what the soak gates are judged on.
     soak: launcher_core::soak::Soak,
     soak_writer: persist::Writer,
-    /// At a Glance lines (Phase 6); refreshed only while home is visible.
-    glance: Option<launcher_core::glance::Glance>,
-    /// Drawn H2 width of glance strings, keyed by (text, rem bits): the
+    /// The Lowdown lines (Phase 6); refreshed only while home is visible.
+    lowdown: Option<launcher_core::lowdown::Lowdown>,
+    /// Drawn H2 width of lowdown strings, keyed by (text, rem bits): the
     /// width fit measures each frame without reshaping.
-    glance_widths: std::cell::RefCell<(u32, HashMap<String, f32>)>,
-    /// Long-press menu on the glance, anchored at this point.
-    glance_menu: Option<gpui::Point<gpui::Pixels>>,
+    lowdown_widths: std::cell::RefCell<(u32, HashMap<String, f32>)>,
+    /// Long-press menu on the lowdown, anchored at this point.
+    lowdown_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Cached forecast from the weather job's file (only when weather is on).
     forecast: Option<launcher_core::weather::Forecast>,
     weather_sheet: Option<WeatherSheet>,
@@ -1032,9 +1032,9 @@ impl LauncherView {
             home_menu: None,
             soak,
             soak_writer: persist::Writer::default(),
-            glance: None,
-            glance_widths: Default::default(),
-            glance_menu: None,
+            lowdown: None,
+            lowdown_widths: Default::default(),
+            lowdown_menu: None,
             forecast: None,
             weather_sheet: None,
             weather_details: false,
@@ -1417,7 +1417,7 @@ impl LauncherView {
                 } else if self.weather_sheet.take().is_some() {
                     self.hide_keyboard();
                 } else if std::mem::take(&mut self.weather_details) {
-                } else if self.glance_menu.take().is_some() {
+                } else if self.lowdown_menu.take().is_some() {
                 } else if self.rec_back() {
                 } else if self.feed_back() {
                 } else if self.folder_rename.is_some() {
@@ -1540,7 +1540,7 @@ impl LauncherView {
                 })
                 .detach();
             }
-            BridgeEvent::GlanceChanged => self.refresh_glance(),
+            BridgeEvent::LowdownChanged => self.refresh_lowdown(),
             BridgeEvent::A11yChanged => cx.notify(),
             BridgeEvent::Resumed => {
                 // Soak: was Tang still the default home when the user came back?
@@ -1548,11 +1548,11 @@ impl LauncherView {
                 self.soak_note(if is_default { "home-check default" } else { "home-check NOT-DEFAULT" }, |s, d| s.home_check(d, is_default), cx);
                 // The activity may not have existed at startup: apply each resume.
                 actions::set_allow_rotation(self.layout.home.allow_rotation);
-                launcher_android_bridge::glance::watch(self.layout.home.glance);
-                if self.layout.home.glance {
-                    launcher_android_bridge::glance::request_calendar();
+                launcher_android_bridge::lowdown::watch(self.layout.home.lowdown);
+                if self.layout.home.lowdown {
+                    launcher_android_bridge::lowdown::request_calendar();
                 }
-                self.refresh_glance();
+                self.refresh_lowdown();
                 self.anim_scale = actions::animator_scale();
                 popup::ANIM_SCALE.store(self.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
                 sync_reduce_motion(self.anim_scale, cx);
@@ -1601,8 +1601,8 @@ impl LauncherView {
                 .detach();
             }
             BridgeEvent::Paused => {
-                launcher_android_bridge::glance::watch(false);
-                self.glance_menu = None;
+                launcher_android_bridge::lowdown::watch(false);
+                self.lowdown_menu = None;
                 self.menu = None;
                 // Private call audio must not keep playing behind the lock
                 // screen or another app.
@@ -3166,9 +3166,9 @@ impl LauncherView {
         let dock_h = dock.rows as f32 * (dock_icon + DOCK_GAP) + DOCK_PAD_TOP + DOCK_PAD_BOTTOM + chevron_h;
         // The grid runs from the status bar to the dock; the Tang wordmark is
         // a widget occupying its top rows (removable, 1–3 rows tall).
-        // The glance and wordmark are Tang widgets now (tang_widgets.rs).
-        let glance_h = 0.0;
-        let total_rows = lay::home_rows(0.0, avail - dock_h - glance_h, cell_h);
+        // The lowdown and wordmark are Tang widgets now (tang_widgets.rs).
+        let lowdown_h = 0.0;
+        let total_rows = lay::home_rows(0.0, avail - dock_h - lowdown_h, cell_h);
         let wm_rows = (self.layout.home.wordmark_rows as u32).min(total_rows.saturating_sub(1));
         let wm_h = wm_rows as f32 * cell_h;
         // Older layouts kept some widgets unplaced (a stack above the grid):
@@ -3244,7 +3244,7 @@ impl LauncherView {
         // frames (insets settled) and take rows from them, not from this
         // frame (whose top region may hold transient rows); each runs at
         // most once, never per frame.
-        let pg = lay::PortraitGrid { width: vw, height: avail - dock_h - glance_h, label_h: label_h(), labels: self.layout.home.labels, wordmark_rows: self.layout.home.wordmark_rows as u32 };
+        let pg = lay::PortraitGrid { width: vw, height: avail - dock_h - lowdown_h, label_h: label_h(), labels: self.layout.home.labels, wordmark_rows: self.layout.home.wordmark_rows as u32 };
         let settled = !landscape && rows > 0 && self.portrait == Some(pg);
         if !landscape && rows > 0 {
             self.portrait = Some(pg);
@@ -3434,7 +3434,7 @@ impl LauncherView {
                         if v.widget_edit.is_some() || v.wdrag.is_some() || v.widget_picker.is_some() || v.pending_widget.is_some() || v.widget_menu.is_some() {
                             return true;
                         }
-                        // A press that started on a Tang widget (glance, wordmark) whose
+                        // A press that started on a Tang widget (lowdown, wordmark) whose
                         // own overlay did not claim it still picks that widget up: the
                         // desktop menu never opens over a widget.
                         let p = e.start_position;
@@ -3733,13 +3733,13 @@ impl LauncherView {
                 return;
             }
             LAST_ATTEMPT.store(now_s, Ordering::Relaxed);
-            launcher_android_bridge::glance::weather_fetch_on_view();
+            launcher_android_bridge::lowdown::weather_fetch_on_view();
         });
     }
 
-    fn refresh_glance(&mut self) {
-        if !self.layout.home.glance {
-            self.glance = None;
+    fn refresh_lowdown(&mut self) {
+        if !self.layout.home.lowdown {
+            self.lowdown = None;
             return;
         }
         self.forecast = if self.layout.weather.enabled {
@@ -3747,26 +3747,26 @@ impl LauncherView {
         } else {
             None
         };
-        if let Some(mut f) = launcher_android_bridge::glance::facts() {
-            f.weather = self.forecast.as_ref().map(|w| launcher_core::weather::glance_weather(w, now() as i64));
-            self.glance = Some(launcher_core::glance::compose(&f));
+        if let Some(mut f) = launcher_android_bridge::lowdown::facts() {
+            f.weather = self.forecast.as_ref().map(|w| launcher_core::weather::lowdown_weather(w, now() as i64));
+            self.lowdown = Some(launcher_core::lowdown::compose(&f));
         }
     }
 
-    /// At a Glance: plain text on the wallpaper under the wordmark, left at
+    /// The Lowdown: plain text on the wallpaper under the wordmark, left at
     /// 24 dp; headline (+ inline weather) and one quiet line, each one line
     /// with ellipsis. Only a 1 dp `bg` copy behind the text for legibility.
-    /// The glance in a `w` × `h` px slot (a placed tang:glance widget): the
-    /// cell size picks the variant (launcher_core::glance::fit).
-    #[allow(dead_code)] // called by Phase 5 tang:glance widget slots
-    fn glance_view(&self, t: &launcher_theme::Theme, w: f32, h: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// The lowdown in a `w` × `h` px slot (a placed tang:lowdown widget): the
+    /// cell size picks the variant (launcher_core::lowdown::fit).
+    #[allow(dead_code)] // called by Phase 5 tang:lowdown widget slots
+    fn lowdown_view(&self, t: &launcher_theme::Theme, w: f32, h: f32, cx: &mut Context<Self>) -> AnyElement {
         let cols = (w / self.geo.cell_w.max(1.0)).round().max(1.0) as u32;
         let rows = (h / self.geo.cell_h.max(1.0)).round().max(1.0) as u32;
-        self.glance_view_cells(t, w, h, cols, rows, cx)
+        self.lowdown_view_cells(t, w, h, cols, rows, cx)
     }
 
-    fn glance_view_cells(&self, t: &launcher_theme::Theme, slot_w: f32, slot_h: f32, cols: u32, rows: u32, cx: &mut Context<Self>) -> AnyElement {
-        use launcher_core::glance::{Glyph as G, Tap};
+    fn lowdown_view_cells(&self, t: &launcher_theme::Theme, slot_w: f32, slot_h: f32, cols: u32, rows: u32, cx: &mut Context<Self>) -> AnyElement {
+        use launcher_core::lowdown::{Glyph as G, Tap};
         let entity = cx.entity().downgrade();
         let press = canvas(
             |_, _, _| {},
@@ -3778,11 +3778,11 @@ impl LauncherView {
                     }
                     let Some(entity) = entity.upgrade() else { return };
                     let took = entity.update(cx, |v, cx| {
-                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.glance_menu.is_some() || v.widget_edit.is_some() || v.wdrag.is_some() || v.widget_picker.is_some() {
+                        if v.menu_open() || v.drag.is_some() || v.drawer_open() || v.home_menu.is_some() || v.widget_menu.is_some() || v.lowdown_menu.is_some() || v.widget_edit.is_some() || v.wdrag.is_some() || v.widget_picker.is_some() {
                             return false;
                         }
                         v.buzz(actions::Haptic::LongPress);
-                        v.glance_menu = Some(gpui::point(px(24.0), bounds.bottom()));
+                        v.lowdown_menu = Some(gpui::point(px(24.0), bounds.bottom()));
                         cx.notify();
                         true
                     });
@@ -3813,7 +3813,7 @@ impl LauncherView {
         // Legibility on any wallpaper region: a 2 dp halo in the theme's
         // `bg` around the `text` fill (tang_ui::wall_text_pair).
         let (fill, halo) = tang_ui::wall_text_pair(t.text(), t.bg());
-        // C19 (P5): every glance value rolls when it changes (sequenced).
+        // C19 (P5): every lowdown value rolls when it changes (sequenced).
         let text_el = |id: (&'static str, usize), text: String, ty: Type| {
             let r = self.roll(80, tkey(id), text);
             let text = r.text;
@@ -3823,19 +3823,19 @@ impl LauncherView {
             }
             el.child(div().relative().top(px(r.dy)).opacity(r.alpha).text_color(c(fill)).child(text))
         };
-        // C18: the glance's first appearance fades and rises in (P8).
-        let first = self.tog(81, 0, self.glance.is_some()).clamp(0.0, 1.0);
-        let Some(g) = self.glance.as_ref().map(|g| {
+        // C18: the lowdown's first appearance fades and rises in (P8).
+        let first = self.tog(81, 0, self.lowdown.is_some()).clamp(0.0, 1.0);
+        let Some(g) = self.lowdown.as_ref().map(|g| {
             // Line 1 room: slot minus the 10 dp side padding (fit_measured
             // takes the ring border and a margin off); H2 strings are measured
             // by the text system, cached per string at this rem size.
             let ts = cx.text_system().clone();
             let rem = f32::from(tang_ui::rem_size()).to_bits();
-            let mut memo = self.glance_widths.borrow_mut();
+            let mut memo = self.lowdown_widths.borrow_mut();
             if memo.0 != rem || memo.1.len() > 64 {
                 *memo = (rem, HashMap::new());
             }
-            launcher_core::glance::fit_measured(g, cols, rows, slot_w - 20.0, |s| {
+            launcher_core::lowdown::fit_measured(g, cols, rows, slot_w - 20.0, |s| {
                 if let Some(&w) = memo.1.get(s) {
                     return w;
                 }
@@ -3853,11 +3853,11 @@ impl LauncherView {
         let ax_role = |tappable: bool| if tappable { AxRole::Button } else { AxRole::View };
         // The date line is ~40 dp of H2 text: an 8 dp slop each side (pulled back
         // by negative margins, so nothing moves) gives it a >= 48 dp hit and node.
-        let mut head = div().id("glance-head-hit").relative().flex_shrink(1.0).min_w_0().py(px(8.0)).my(px(-8.0))
-            .child(text_el(("glance-head", 0), h.text.clone(), Type::H2))
-            .children(self.a11y.mark("glance/head", ax_role(tap(&h.tap).is_some()), launcher_core::a11y::glance(&h.text, false), ax_flags(tap(&h.tap).is_some())));
+        let mut head = div().id("lowdown-head-hit").relative().flex_shrink(1.0).min_w_0().py(px(8.0)).my(px(-8.0))
+            .child(text_el(("lowdown-head", 0), h.text.clone(), Type::H2))
+            .children(self.a11y.mark("lowdown/head", ax_role(tap(&h.tap).is_some()), launcher_core::a11y::lowdown(&h.text, false), ax_flags(tap(&h.tap).is_some())));
         if let Some(k) = tap(&h.tap) {
-            head = head.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
+            head = head.on_click(cx.listener(move |v, _, _w, cx| v.lowdown_tap(k, cx)));
         }
         line1 = line1.child(head);
         // C19: the weather segment comes and goes in place (P8).
@@ -3866,27 +3866,27 @@ impl LauncherView {
             line1 = line1
                 .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
                 .child(
-                    div().id("glance-wx").relative().flex().items_center().gap_2().flex_none().opacity(wx)
-                        .children(self.a11y.mark("glance/weather", AxRole::Button, launcher_core::a11y::glance(&w.text, true), ax_flags(true)))
+                    div().id("lowdown-wx").relative().flex().items_center().gap_2().flex_none().opacity(wx)
+                        .children(self.a11y.mark("lowdown/weather", AxRole::Button, launcher_core::a11y::lowdown(&w.text, true), ax_flags(true)))
                         .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
-                        .child(text_el(("glance-weather", 0), w.text.clone(), Type::H2).flex_none())
-                        .on_click(cx.listener(|v, _, _w, cx| v.glance_tap((9, 0), cx))),
+                        .child(text_el(("lowdown-weather", 0), w.text.clone(), Type::H2).flex_none())
+                        .on_click(cx.listener(|v, _, _w, cx| v.lowdown_tap((9, 0), cx))),
                 );
         }
         let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
         for (i, sp) in g.details.iter().enumerate() {
-            let mut item = div().id(("glance-d", i)).relative().flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
-                .children(self.a11y.mark(format!("glance/d/{i}"), ax_role(tap(&sp.tap).is_some()), launcher_core::a11y::glance(&sp.text, false), ax_flags(tap(&sp.tap).is_some())))
+            let mut item = div().id(("lowdown-d", i)).relative().flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
+                .children(self.a11y.mark(format!("lowdown/d/{i}"), ax_role(tap(&sp.tap).is_some()), launcher_core::a11y::lowdown(&sp.text, false), ax_flags(tap(&sp.tap).is_some())))
                 // motion: static (row glyph is fixed per sheet row; the sheet animates as a whole)
                 .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, glyph_of(gl), c(t.text())))))
-                .child(text_el(("glance-dt", i), sp.text.clone(), Type::P));
+                .child(text_el(("lowdown-dt", i), sp.text.clone(), Type::P));
             if let Some(k) = tap(&sp.tap) {
-                item = item.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
+                item = item.on_click(cx.listener(move |v, _, _w, cx| v.lowdown_tap(k, cx)));
             }
             line2 = line2.child(item);
         }
-        // C22: the selection ring fades with the glance menu's presence.
-        let ring = if self.fx.glance_menu.mounted() { self.fx.glance_menu.progress(&self.fx.a).clamp(0.0, 1.0) } else { 0.0 };
+        // C22: the selection ring fades with the lowdown menu's presence.
+        let ring = if self.fx.lowdown_menu.mounted() { self.fx.lowdown_menu.progress(&self.fx.a).clamp(0.0, 1.0) } else { 0.0 };
         let on = ring > 0.0;
         let lv_l2 = self.tog(83, 0, !g.details.is_empty()).clamp(0.0, 1.0);
         div()
@@ -3935,8 +3935,8 @@ impl LauncherView {
         }))
     }
 
-    /// Glance taps: platform targets, or the weather sheets (9).
-    fn glance_tap(&mut self, k: (i32, i64), cx: &mut Context<Self>) {
+    /// Lowdown taps: platform targets, or the weather sheets (9).
+    fn lowdown_tap(&mut self, k: (i32, i64), cx: &mut Context<Self>) {
         if k.0 == 9 {
             if self.forecast.is_some() {
                 self.weather_details = true;
@@ -3945,7 +3945,7 @@ impl LauncherView {
             }
             cx.notify();
         } else {
-            launcher_android_bridge::glance::open(k.0, k.1);
+            launcher_android_bridge::lowdown::open(k.0, k.1);
         }
     }
 
@@ -3958,7 +3958,7 @@ impl LauncherView {
     /// Resolve a typed city to coordinates once (the name goes to the
     /// geocoder; the forecast only ever gets coordinates).
     fn geocode(&mut self, q: String, cx: &mut Context<Self>) {
-        let task = cx.background_executor().spawn(async move { launcher_core::weather::parse_places(&launcher_android_bridge::glance::geocode(&q)) });
+        let task = cx.background_executor().spawn(async move { launcher_core::weather::parse_places(&launcher_android_bridge::lowdown::geocode(&q)) });
         cx.spawn(async move |this, cx| {
             let places = task.await;
             let _ = this.update(cx, |v, cx| {
@@ -3983,10 +3983,10 @@ impl LauncherView {
 
     fn set_weather(&mut self, prefs: launcher_core::weather::WeatherPrefs, cx: &mut Context<Self>) {
         let on = prefs.enabled && prefs.has_place();
-        launcher_android_bridge::glance::configure_weather(on, &launcher_core::weather::forecast_url(&prefs), prefs.refresh_h);
+        launcher_android_bridge::lowdown::configure_weather(on, &launcher_core::weather::forecast_url(&prefs), prefs.refresh_h);
         self.layout.weather = prefs;
         self.save_layout(cx);
-        self.refresh_glance();
+        self.refresh_lowdown();
     }
 
     /// Weather opt-in / settings sheet (design p6_weather_optin).
@@ -4182,7 +4182,7 @@ impl LauncherView {
             .child(strip)
             .child(link("wd-app", "Open weather app", "Your weather thang".into()).on_click(cx.listener(|v, _, _w, cx| {
                 v.weather_details = false;
-                launcher_android_bridge::glance::open_weather_app();
+                launcher_android_bridge::lowdown::open_weather_app();
                 cx.notify();
             })))
             .child(link("wd-settings", "Tweak that thang", format!("{} · Open-Meteo · every {} h", p.place, p.refresh_h)).on_click(cx.listener(|v, _, _w, cx| {
@@ -4370,8 +4370,8 @@ impl LauncherView {
         ]
     }
 
-    fn glance_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(at) = self.glance_menu else { return vec![] };
+    fn lowdown_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(at) = self.lowdown_menu else { return vec![] };
         let t = self.themes.active();
         let w = 230.0_f32.min(vw - 48.0);
         let (x, y) = (f32::from(at.x), f32::from(at.y) + 18.0);
@@ -4383,18 +4383,18 @@ impl LauncherView {
         };
         vec![
             div()
-                .id("glance-menu-scrim")
+                .id("lowdown-menu-scrim")
                 .absolute()
                 .inset_0()
                 .occlude()
                 .bg(ca(t.bg(), 0x8c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
-                    v.glance_menu = None;
+                    v.lowdown_menu = None;
                     cx.notify();
                 }))
                 .into_any_element(),
             tang_ui::card(t)
-                .id("glance-menu")
+                .id("lowdown-menu")
                 .absolute()
                 .left(px(x))
                 .top(px(y))
@@ -4405,20 +4405,20 @@ impl LauncherView {
                 .flex_col()
                 .child(div().px(px(14.0)).pb_1().ty(Type::Label).text_color(c(t.text_dim())).child("The Lowdown"))
                 .child(row("gm-settings", popup::Glyph::Calendar, "Tweak that thang", false).on_click(cx.listener(|v, _, _w, cx| {
-                    v.glance_menu = None;
+                    v.lowdown_menu = None;
                     v.settings_open = true;
                     cx.notify();
                 })))
                 .child(row("gm-weather", popup::Glyph::Cloud, "Weather…", false).on_click(cx.listener(|v, _, _w, cx| {
-                    v.glance_menu = None;
+                    v.lowdown_menu = None;
                     v.open_weather_sheet();
                     cx.notify();
                 })))
                 .child(row("gm-remove", popup::Glyph::Uninstall, "Yank that thang", true).on_click(cx.listener(|v, _, _w, cx| {
-                    v.glance_menu = None;
-                    v.layout.home.glance = false;
-                    v.glance = None;
-                    launcher_android_bridge::glance::watch(false);
+                    v.lowdown_menu = None;
+                    v.layout.home.lowdown = false;
+                    v.lowdown = None;
+                    launcher_android_bridge::lowdown::watch(false);
                     v.save_layout(cx);
                     cx.notify();
                 })))
@@ -4857,9 +4857,9 @@ impl LauncherView {
                             cx.notify();
                         })),
                 )
-                // Tang-only settings (wordmark text, glance) live behind ⋮.
+                // Tang-only settings (wordmark text, lowdown) live behind ⋮.
                 // motion: static (fixed per widget while edit is open; the edit chrome animates as a whole)
-                .when(tang.is_some_and(|x| x.0 == lay::TANG_WORDMARK || x.0 == lay::TANG_GLANCE), |d| d.child(
+                .when(tang.is_some_and(|x| x.0 == lay::TANG_WORDMARK || x.0 == lay::TANG_LOWDOWN), |d| d.child(
                     div().id("wedit-more").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).flex().flex_col().gap(px(2.0)).items_center().justify_center()
                         .children((0..3).map(|_| div().size(px(4.0)).rounded_full().bg(c(t.bg()))))
                         .on_click(cx.listener(move |v, _, _w, cx| {
@@ -5119,7 +5119,7 @@ impl LauncherView {
         let prov = target.and_then(|id| self.layout.widgets.iter().find(|w| w.id == id)).map(|w| w.provider.clone()).unwrap_or_default();
         let tang = lay::TANG_WIDGETS.iter().find(|x| x.0 == prov).copied();
         let is_wordmark = target.is_none() || prov == lay::TANG_WORDMARK;
-        let is_glance = prov == lay::TANG_GLANCE;
+        let is_lowdown = prov == lay::TANG_LOWDOWN;
         let placed = target.is_some_and(|id| self.layout.widgets.iter().any(|w| w.id == id && w.at.is_some()));
         let (cur, range, title) = match target {
             None => (self.layout.home.wordmark_rows, *lay::WORDMARK_ROWS.start()..=*lay::WORDMARK_ROWS.end(), "TANG BANG".to_string()),
@@ -5194,7 +5194,7 @@ impl LauncherView {
                         )),
                 ))
                 // motion: static (menu rows fixed while the menu is open; the menu animates as a whole)
-                .when(is_glance, |d| d
+                .when(is_lowdown, |d| d
                     .child(popup::row(t, "gl-settings", popup::Row::new(popup::Glyph::Calendar, "Tweak that thang"))
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_menu = None;
@@ -9380,7 +9380,7 @@ fn glyph_px(size: f32, g: popup::Glyph, color: gpui::Rgba) -> impl IntoElement {
     popup::glyph_at(g, color, size)
 }
 
-/// Space between the wordmark widget's box and the glance (Design, Phase 6).
+/// Space between the wordmark widget's box and the lowdown (Design, Phase 6).
 
 
 /// Shrikhand ink in a 1.2 em line box (hhea 1026 / −432 per 1000): the cap
@@ -10209,7 +10209,7 @@ impl Render for LauncherView {
         use fx_view::{drawn, drawn_flag, Layers};
         let ov_home_menu = { let e = drawn!(self, home_menu, home_menu, self.home_menu_view(vw, cx)); self.fx.layer(&self.fx.home_menu, e, Layers::ScrimFirst) };
         let ov_widget_menu = { let e = drawn!(self, widget_menu, widget_menu, self.widget_menu_view(vw, cx)); self.fx.layer(&self.fx.widget_menu, e, Layers::ScrimFirst) };
-        let ov_glance_menu = { let e = drawn!(self, glance_menu, glance_menu, self.glance_menu_view(vw, cx)); self.fx.layer(&self.fx.glance_menu, e, Layers::ScrimFirst) };
+        let ov_lowdown_menu = { let e = drawn!(self, lowdown_menu, lowdown_menu, self.lowdown_menu_view(vw, cx)); self.fx.layer(&self.fx.lowdown_menu, e, Layers::ScrimFirst) };
         let ov_weather_details = { let e = drawn_flag!(self, weather_details, weather_details, self.weather_details_view(vw, cx)); self.fx.layer(&self.fx.weather_details, e, Layers::ScrimFirst) };
         let ov_weather_sheet = { let e = drawn!(self, weather_sheet, weather_sheet, self.weather_sheet_view(vw, cx)); self.fx.layer(&self.fx.weather_sheet, e, Layers::ScrimFirst) };
         let ov_icon_picker = { let e = drawn!(self, icon_picker, icon_picker, self.icon_picker_view(vw, cx)); self.fx.layer(&self.fx.icon_picker, e, Layers::ScrimFirst) };
@@ -10313,7 +10313,7 @@ impl Render for LauncherView {
                     .child(el)
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
                         let overlay = v.drag.is_some() || v.menu_open() || v.home_menu.is_some() || v.edit_open()
-                            || v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some();
+                            || v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.lowdown_menu.is_some();
                         match e.touch_phase {
                             TouchPhase::Started => v.home_pan_live = !overlay,
                             TouchPhase::Ended | TouchPhase::Cancelled => {
@@ -10341,7 +10341,7 @@ impl Render for LauncherView {
                                 return;
                             }
                         }
-                        if v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some() {
+                        if v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.lowdown_menu.is_some() {
                             return;
                         }
                         // Page swipes come after the swallow / open-sheet checks (Phase 6).
@@ -10511,7 +10511,7 @@ impl Render for LauncherView {
             })
             .children(ov_home_menu)
             .children(ov_widget_menu)
-            .children(ov_glance_menu)
+            .children(ov_lowdown_menu)
             .children(ov_weather_details)
             .children(ov_weather_sheet)
             .children(ov_icon_picker)
@@ -10637,7 +10637,7 @@ fn reschedule_jobs(layout: &Layout) {
     let feed = layout.home.feed;
     std::thread::spawn(move || {
         if w.enabled && w.has_place() {
-            launcher_android_bridge::glance::configure_weather(true, &launcher_core::weather::forecast_url(&w), w.refresh_h);
+            launcher_android_bridge::lowdown::configure_weather(true, &launcher_core::weather::forecast_url(&w), w.refresh_h);
         }
         if !feed { return }
         launcher_android_bridge::feed::configure_job(true);
