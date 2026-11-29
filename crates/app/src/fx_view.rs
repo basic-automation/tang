@@ -330,7 +330,7 @@ impl LauncherView {
     /// Home grid, dock and Tang widgets are on screen (not hidden by typing,
     /// the keyboard, safe mode or the drawer): §5.2's search swap reads it.
     pub(crate) fn home_drawn(&self) -> bool {
-        self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some())
+        self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some())
     }
 
     /// Sync every presence from state, then tick. Returns values still moving.

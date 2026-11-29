@@ -17,7 +17,7 @@ impl LauncherView {
         if self.drawer_open() {
             return None;
         }
-        command::command_text(&self.query, self.kb_mode == KeyboardMode::T9)
+        command::command_text(self.search.text(), self.kb_mode == KeyboardMode::T9)
     }
 
     pub(super) fn palette_rows(&self) -> Vec<Row> {
@@ -40,11 +40,11 @@ impl LauncherView {
         let lead = if self.kb_mode == KeyboardMode::T9 { '#' } else { '>' };
         match a {
             Action::Complete(name) => {
-                self.query = format!("{lead}{name} ");
+                self.search.set_text(&format!("{lead}{name} "));
                 return;
             }
             Action::Search(text) => {
-                self.query = text;
+                self.search.set_text(&text);
                 return;
             }
             Action::Theme(id) => self.set_default_bundle(&id),
@@ -65,9 +65,9 @@ impl LauncherView {
             }
             Action::Cols(n) => self.set_columns(n, cx),
         }
-        log::info!("palette: ran {:?}", self.query);
-        self.query.clear();
-        self.hide_keyboard();
+        log::info!("palette: ran {:?}", self.search.text());
+        self.search.set_text("");
+        self.blur_field();
     }
 
     /// Palette rows for the results card, best (first) row nearest the pill.

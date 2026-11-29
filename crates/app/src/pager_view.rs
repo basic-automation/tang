@@ -89,7 +89,7 @@ impl LauncherView {
 
     /// A special (non-grid) page is on screen: no pill, no dock.
     pub(super) fn special_page_shown(&self) -> bool {
-        self.query.is_empty() && !self.drawer_open() && !matches!(self.page_kind(), PageKind::Grid)
+        self.search.text().is_empty() && !self.drawer_open() && !matches!(self.page_kind(), PageKind::Grid)
     }
 
     /// Neighbour of the shown page that way (`Swipe::Left` = the next one).

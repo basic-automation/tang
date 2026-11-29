@@ -18,7 +18,7 @@ use launcher_core::recordings::{self as rc, Direction, Filter, Recording, Review
 use launcher_theme::Theme;
 use tang_ui::{c, ca, hard_shadow, rec_glyph, Type, TypeExt, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRowData, RecRowState};
 
-use super::LauncherView;
+use super::{text_input, FocusedField, LauncherView, TextFieldState};
 use crate::popup;
 
 /// Average glyph advance used to split the action row by label length.
@@ -51,6 +51,13 @@ fn rec_key(uri: &str) -> u64 {
     h.finish()
 }
 
+impl Rec {
+    /// Drop the field focus (the keyboard is handled by the caller).
+    pub(super) fn clear_focus(&mut self) {
+        self.focus = Focus::None;
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Rec {
     pub open: bool,
@@ -74,9 +81,9 @@ pub(super) struct Rec {
     load_gen: u64,
     error: Option<String>,
     filter: Filter,
-    query: String,
+    pub(super) query: TextFieldState,
     focus: Focus,
-    note_buf: String,
+    pub(super) note_buf: TextFieldState,
     /// Expanded (playing or paused) row: uri.
     playing: Option<String>,
     pos: Position,
@@ -89,7 +96,7 @@ pub(super) struct Rec {
     /// A long press just started select mode on this row: swallow its click.
     swallow: Option<String>,
     notice: Option<String>,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
     phone_settings: Option<bool>,
     /// Opened from Settings: the final Back returns there.
     from_settings: bool,
@@ -309,7 +316,7 @@ impl LauncherView {
         if self.rec.phone_settings.is_none() {
             self.rec.phone_settings = Some(br::has_phone_settings());
         }
-        self.hide_keyboard();
+        self.blur_field();
         self.rec_reload(cx);
         self.rec_sync_watch();
     }
@@ -335,13 +342,13 @@ impl LauncherView {
         self.rec.poll_gen += 1;
         if self.rec.focus != Focus::None {
             self.rec.focus = Focus::None;
-            self.hide_keyboard();
+            self.blur_field();
         }
         self.rec.open = false;
         self.rec.select = None;
         self.rec.menu = false;
         self.rec.notice = None;
-        self.rec.query.clear();
+        self.rec.query.set_text("");
         self.rec_sync_watch();
     }
 
@@ -353,7 +360,7 @@ impl LauncherView {
         }
         if self.rec.focus != Focus::None {
             self.rec.focus = Focus::None;
-            self.hide_keyboard();
+            self.blur_field();
         } else if self.rec.menu {
             self.rec.menu = false;
         } else if self.rec.select.take().is_some() {
@@ -589,60 +596,48 @@ impl LauncherView {
         }
     }
 
-    /// Keyboard text for the screen's search field or note. True if consumed.
-    pub(super) fn rec_input(&mut self, s: &str, cx: &mut Context<Self>) -> bool {
-        if !self.rec_active() {
-            return false;
-        }
-        match self.rec.focus.clone() {
-            Focus::None => false,
-            Focus::Search => {
-                match s {
-                    "\x08" => {
-                        self.rec.query.pop();
+    /// Enter in the search field (close it) or the note (save it).
+    pub(super) fn rec_submit(&mut self, f: FocusedField, cx: &mut Context<Self>) {
+        if f == FocusedField::RecNote {
+            if let Focus::Note(name) = self.rec.focus.clone() {
+                if rc::set_note(&mut self.state.rec_notes, &name, self.rec.note_buf.text()) {
+                    let note = self.state.rec_notes.get(&name).cloned();
+                    if let Some(r) = self.rec.recs.iter_mut().find(|r| r.display_name == name) {
+                        r.note = note;
                     }
-                    "\n" => {
-                        self.rec.focus = Focus::None;
-                        self.hide_keyboard();
-                    }
-                    s => self.rec.query.push_str(s),
+                    self.save_state(cx);
                 }
-                self.rec.scroll.set_offset(gpui::Point::default());
-                true
-            }
-            Focus::Note(name) => {
-                match s {
-                    "\x08" => {
-                        self.rec.note_buf.pop();
-                    }
-                    "\n" => {
-                        if rc::set_note(&mut self.state.rec_notes, &name, &self.rec.note_buf) {
-                            let note = self.state.rec_notes.get(&name).cloned();
-                            if let Some(r) = self.rec.recs.iter_mut().find(|r| r.display_name == name) {
-                                r.note = note;
-                            }
-                            self.save_state(cx);
-                        }
-                        self.rec.focus = Focus::None;
-                        self.hide_keyboard();
-                    }
-                    s => self.rec.note_buf.push_str(s),
-                }
-                true
             }
         }
+        self.rec.focus = Focus::None;
+        self.blur_field();
+    }
+
+    pub(super) fn rec_focus_search(&mut self) {
+        self.rec_focus(Focus::Search);
     }
 
     fn rec_focus(&mut self, f: Focus) {
+        let field = match &f {
+            Focus::Note(_) => FocusedField::RecNote,
+            _ => FocusedField::RecSearch,
+        };
+        if field == FocusedField::RecSearch && self.rec.query.edit.max_chars() == usize::MAX {
+            let q = self.rec.query.text().to_string();
+            self.rec.query = text_input::single(&q, text_input::cap::REC);
+        }
         self.rec.focus = f;
-        self.show_keyboard();
+        if matches!(self.rec.focus, Focus::None) {
+            return;
+        }
+        self.focus_field(field);
     }
 
     // ---------- main search ----------
 
     /// Recording rows (and the "Call recordings" entry) for the main search.
     pub(super) fn rec_result_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let q = self.query.trim().to_string();
+        let q = self.search.text().trim().to_string();
         if q.is_empty() || self.drawer_open() {
             return vec![];
         }
@@ -694,7 +689,7 @@ impl LauncherView {
                 out.push(
                     row(("rec-hit", i).into(), r.title().to_string(), rc::search_subtitle(r, now), RecGlyph::Play)
                         .on_click(cx.listener(move |v, _, _w, cx| {
-                            v.query.clear();
+                            v.search.set_text("");
                             v.rec_open(cx);
                             v.rec_play(&uri, cx);
                             cx.notify();
@@ -708,7 +703,7 @@ impl LauncherView {
             out.push(
                 row("rec-entry".into(), "Call recordings".into(), sub, RecGlyph::Play)
                     .on_click(cx.listener(|v, _, _w, cx| {
-                        v.query.clear();
+                        v.search.set_text("");
                         v.rec_open(cx);
                         cx.notify();
                     }))
@@ -870,7 +865,7 @@ impl LauncherView {
 
     fn rec_list_view(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
         let now = now_local();
-        let sel = rc::select(&self.rec.recs, self.rec.filter, &self.rec.query);
+        let sel = rc::select(&self.rec.recs, self.rec.filter, self.rec.query.text());
         let groups = rc::group_by_day(&self.rec.recs, &sel, now);
         let selecting = self.rec.select.is_some();
 
@@ -949,7 +944,7 @@ impl LauncherView {
         let header = div().opacity(ha).child(header).into_any_element();
 
         // Search field (inverted pill, hard shadow).
-        let empty = self.rec.query.is_empty();
+        let empty = self.rec.query.text().is_empty();
         let editing = self.rec.focus == Focus::Search;
         // D8 (P4): the search pill closes (slot GROW + α) on entering select
         // mode and grows back on leaving it; the chips and list follow smoothly.
@@ -962,13 +957,18 @@ impl LauncherView {
                 .h(px(48.0))
                 .flex_none()
                 .ty(Type::P)
-                .child(if empty && !editing {
-                    "Find a name, number or note…".to_string()
+                .child(if editing {
+                    let style = tang_ui::text_field::TextFieldStyle::on(t, t.bg(), t.bg());
+                    div().w_full().child(self.text_field_el("rec-search-field", FocusedField::RecSearch, &style, "Find a name, number or note…", cx)).into_any_element()
+                } else if empty {
+                    "Find a name, number or note…".into_any_element()
                 } else {
-                    format!("{}{}", self.rec.query, if editing { "▏" } else { "" })
+                    self.rec.query.text().to_string().into_any_element()
                 })
                 .on_click(cx.listener(|v, _, _w, cx| {
-                    v.rec_focus(Focus::Search);
+                    if v.rec.focus != Focus::Search {
+                        v.rec_focus(Focus::Search);
+                    }
                     cx.notify();
                 }))
         });
@@ -1491,7 +1491,7 @@ impl LauncherView {
                             br::open(&uri, &mime);
                         }
                         3 => {
-                            v.rec.note_buf = note.clone().unwrap_or_default();
+                            v.rec.note_buf = text_input::single(&note.clone().unwrap_or_default(), text_input::cap::REC);
                             v.rec_focus(Focus::Note(name.clone()));
                         }
                         _ => v.rec_trash(vec![uri.clone()]),
@@ -1499,8 +1499,13 @@ impl LauncherView {
                     cx.notify();
                 })))
         }));
+        // motion: static (the note line itself grows in via tog 203)
+        let mut note_field = matches!(&self.rec.focus, Focus::Note(n) if *n == r.display_name).then(|| {
+            let style = tang_ui::text_field::TextFieldStyle::from_theme(t);
+            self.text_field_el("rec-note-field", FocusedField::RecNote, &style, "Jot sumthang, Enter saves it", cx)
+        });
         let note_line = match &self.rec.focus {
-            Focus::Note(n) if *n == r.display_name => Some((format!("{}▏", self.rec.note_buf), true)),
+            Focus::Note(n) if *n == r.display_name => Some((self.rec.note_buf.text().to_string(), true)),
             _ => r.note.clone().map(|n| (n, false)),
         };
         div()
@@ -1526,7 +1531,10 @@ impl LauncherView {
                     .rounded(px(12.0))
                     .bg(if editing { muted(t) } else { ca(t.text(), 0x10) })
                     .ty(Type::P)
-                    .child(if editing && n == "▏" { "Jot sumthang, Enter saves it▏".to_string() } else { n })
+                    .child(match note_field.take() {
+                        Some(f) if editing => f,
+                        _ => n.into_any_element(),
+                    })
             }))
     }
 
@@ -1536,7 +1544,7 @@ impl LauncherView {
             br::stop();
         }
         self.rec.filter = Filter::All;
-        self.rec.query.clear();
+        self.rec.query.set_text("");
         self.rec.page = Page::List;
         self.rec.select = Some(idx.iter().map(|&i| self.rec.recs[i].uri.clone()).collect());
         self.rec.scroll.set_offset(gpui::Point::default());
