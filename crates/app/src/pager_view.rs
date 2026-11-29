@@ -7,7 +7,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gpui::{div, prelude::*, px, AnyElement, Context, ScrollWheelEvent, SharedString, TouchPhase};
-use launcher_core::motion::Spring;
+use launcher_core::motion::{land_vel, Spring, LAND};
+const LAND_SPRING: launcher_core::motion::Cfg = LAND;
 use launcher_core::pager::{self, decide, Availability, Outcome, PageKind, Swipe};
 use tang_ui::icon::motion::{follow_lag, lead_index, rubber, EDGE_STRETCH, PAGE_SPRING, SETTLE_SPRING};
 use tang_ui::{c, ca, Type, TypeExt};
@@ -141,7 +142,8 @@ impl LauncherView {
             // The new page was drawn at slot `s`: re-base onto it and settle.
             Some(s) => {
                 self.page_x.pos -= s * self.page_dir();
-                self.page_x.release(self.page_x.vel, 0.0);
+                let sw = if s < 0.0 { Swipe::Left } else { Swipe::Right };
+                self.page_land(self.page_x.vel, sw);
             }
             None => {
                 // C3 far jump (§5.3): no snap; the target comes in from the
@@ -299,10 +301,11 @@ impl LauncherView {
                 self.go_page(&id);
                 // Re-base: the neighbour was drawn one slot over.
                 self.page_x.pos += shift;
-                self.page_x.release(vel, 0.0);
+                self.page_land(vel, s);
                 self.follow = Some((now, v));
             }
             Outcome::Cancel | Outcome::Edge => {
+                self.page_x.cfg = PAGE_SPRING;
                 self.page_x.release(vel, 0.0);
                 if out == Outcome::Edge {
                     self.edge_wobble = Some(now);
@@ -312,6 +315,19 @@ impl LauncherView {
         self.page_settled_at = None;
     }
 
+    /// Settle onto the page just shown after travelling `s`: PAGE when there
+    /// is a page further that way, else LAND (no overshoot into the edge).
+    fn page_land(&mut self, vel: f32, s: Swipe) {
+        if self.page_neighbour(s).is_some() {
+            self.page_x.cfg = PAGE_SPRING;
+            self.page_x.release(vel, 0.0);
+        } else {
+            self.page_x.cfg = LAND_SPRING;
+            let v = land_vel(self.page_x.pos, vel);
+            self.page_x.release(v, 0.0);
+        }
+    }
+
     /// Per-frame page settle; returns whether it needs another frame.
     pub(super) fn page_tick(&mut self, dt: f32, k: f32) -> bool {
         let tracking = self.hpan.start.is_some() && self.hpan.lock == Some(Axis::H);
@@ -319,7 +335,15 @@ impl LauncherView {
             return false;
         }
         if !self.page_x.settled() {
+            let before = self.page_x.pos - self.page_x.target;
             self.page_x.step(dt, k);
+            // A landing never crosses into the edge (a slowed time scale
+            // can leave a hair of overshoot): it rests there instead.
+            let after = self.page_x.pos - self.page_x.target;
+            if self.page_x.cfg == LAND_SPRING && before * after < 0.0 {
+                self.page_x.pos = self.page_x.target;
+                self.page_x.vel = 0.0;
+            }
             if self.page_x.settled() {
                 self.page_settled_at = Some(Instant::now());
             }
@@ -439,3 +463,4 @@ impl LauncherView {
         )
     }
 }
+
