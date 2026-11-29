@@ -39,9 +39,15 @@ pub enum Outcome {
     NotModified,
     /// Non-success status, with Retry-After seconds when given.
     Status { code: u16, retry_after: Option<i64> },
+    /// The site answered with a bot challenge (Cloudflare `cf-mitigated: challenge`):
+    /// only a browser gets through, so retrying soon is pointless.
+    Blocked,
     /// Transport failure, timeout, or body over the cap.
     Failed(String),
 }
+
+/// Shown on a feed whose site sits behind a bot challenge.
+pub const BLOCKED_MSG: &str = "site's bouncer won't let feed readers hang";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refused {
@@ -84,6 +90,7 @@ impl FetchState {
             }
             Outcome::NotModified => { self.ok(now, ttl_secs); None }
             Outcome::Status { code, retry_after } => { self.fail(now, format!("HTTP {code}"), retry_after); None }
+            Outcome::Blocked => { self.fail(now, BLOCKED_MSG.into(), Some(MAX_BACKOFF_SECS)); None }
             Outcome::Failed(e) => { self.fail(now, e, None); None }
         }
     }
@@ -106,6 +113,9 @@ impl FetchState {
 
 /// `Retry-After`: delta-seconds only (HTTP-dates fall back to exponential backoff).
 pub fn parse_retry_after(v: &str) -> Option<i64> { v.trim().parse::<i64>().ok().filter(|s| *s >= 0) }
+
+/// Cloudflare marks challenge responses with `cf-mitigated: challenge`.
+pub fn is_challenge(cf_mitigated: Option<&str>) -> bool { cf_mitigated.is_some_and(|v| v.trim().eq_ignore_ascii_case("challenge")) }
 
 pub trait Transport { fn get(&self, req: &Request) -> Outcome; }
 
@@ -151,7 +161,7 @@ pub(crate) fn root_certs() -> ureq::tls::RootCerts {
 impl Transport for HttpTransport {
     fn get(&self, req: &Request) -> Outcome {
         let o = self.get_inner(req);
-        let res = match &o { Outcome::Fresh { .. } => "200".to_string(), Outcome::NotModified => "304".into(), Outcome::Status { code, .. } => code.to_string(), Outcome::Failed(_) => "fail".into() };
+        let res = match &o { Outcome::Fresh { .. } => "200".to_string(), Outcome::NotModified => "304".into(), Outcome::Status { code, .. } => code.to_string(), Outcome::Blocked => "blocked".into(), Outcome::Failed(_) => "fail".into() };
         crate::flog::event(&["net", &crate::flog::host(&req.url), req.kind.as_str(), &res]);
         o
     }
@@ -167,6 +177,7 @@ impl HttpTransport {
         let h = |n: &str| resp.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
         let retry_after = h("retry-after").as_deref().and_then(parse_retry_after);
         let code = resp.status().as_u16();
+        if code != 200 && code != 304 && is_challenge(h("cf-mitigated").as_deref()) { return Outcome::Blocked }
         match code {
             304 => Outcome::NotModified,
             200 => {

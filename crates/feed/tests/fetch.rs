@@ -66,3 +66,14 @@ fn flog_src_is_per_thread() {
     assert!(s.contains(",job,net,w.com"), "{s}");
     assert!(s.contains(",job,job,start") && s.contains(",ui,open"), "{s}");
 }
+
+#[test]
+fn bot_challenge_says_why_and_backs_off_max() {
+    use tang_feed::fetch::{is_challenge, BLOCKED_MSG, MAX_BACKOFF_SECS};
+    assert!(is_challenge(Some("challenge")) && is_challenge(Some(" Challenge ")));
+    assert!(!is_challenge(None) && !is_challenge(Some("managed")));
+    let mut s = FetchState::default();
+    assert!(s.apply(100, Outcome::Blocked, None).is_none());
+    assert_eq!(s.last_error.as_deref(), Some(BLOCKED_MSG));
+    assert_eq!(s.not_before, 100 + MAX_BACKOFF_SECS);
+}
