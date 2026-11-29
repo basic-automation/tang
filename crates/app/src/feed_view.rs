@@ -2251,8 +2251,19 @@ fn fetch_opml_all(urls: &[String]) -> Result<Vec<Subscription>, String> {
     if all.is_empty() { Err(err.unwrap_or_else(|| "empty list".into())) } else { Ok(all) }
 }
 
-/// Feed URL or site URL → candidate feeds with their first items.
+/// Feed URL or site URL → candidate feeds with their first items. When the
+/// address itself is down or has no feed, the site's `blog.` / `www.` hosts are
+/// tried too (codinghorror.com 522s; blog.codinghorror.com has the feed).
 fn discover_feeds(url: &str) -> Result<Vec<Candidate>, String> {
+    let first = discover_feeds_at(url);
+    if matches!(&first, Ok(v) if !v.is_empty()) { return first }
+    for alt in discover::sibling_hosts(url) {
+        if let Ok(v) = discover_feeds_at(&alt) { if !v.is_empty() { return Ok(v) } }
+    }
+    first
+}
+
+fn discover_feeds_at(url: &str) -> Result<Vec<Candidate>, String> {
     let preview = |u: &str| -> Result<(String, Vec<String>), String> {
         let body = get_text(u, Kind::Discover)?;
         let p = tang_feed::parse::parse(u, body.as_bytes()).map_err(|e| e.to_string())?;
@@ -2265,8 +2276,25 @@ fn discover_feeds(url: &str) -> Result<Vec<Candidate>, String> {
     }
     let mut found = discover::links_in_html(url, &body);
     if found.is_empty() {
-        for u in discover::common_candidates(url) {
-            if let Ok((title, pv)) = preview(&u) { return Ok(vec![Candidate { found: Found { url: u, title: Some(title).filter(|t| !t.is_empty()) }, preview: pv, error: None }]) }
+        // No <link rel=alternate>: feed links in the body (RSS icons), then common
+        // paths under the page and under the site root. Probed in parallel; the
+        // first candidate in priority order that parses as a feed wins.
+        let mut cands = discover::anchor_candidates(url, &body);
+        let root = discover::root_of(url);
+        for base in [url.to_string(), root.clone()] {
+            for u in discover::common_candidates(&base) { if !cands.contains(&u) { cands.push(u) } }
+        }
+        if root.trim_end_matches('/') != url.trim_end_matches('/') {
+            if let Ok(rb) = get_text(&root, Kind::Discover) { found = discover::links_in_html(&root, &rb) }
+        }
+        if found.is_empty() {
+            let hit = std::thread::scope(|s| {
+                let hs: Vec<_> = cands.iter().map(|u| s.spawn(|| preview(u).ok())).collect();
+                hs.into_iter().zip(cands.iter()).find_map(|(h, u)| h.join().ok().flatten().map(|r| (u.clone(), r)))
+            });
+            if let Some((u, (title, pv))) = hit {
+                return Ok(vec![Candidate { found: Found { url: u, title: Some(title).filter(|t| !t.is_empty()) }, preview: pv, error: None }]);
+            }
         }
     }
     found.truncate(6);

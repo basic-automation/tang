@@ -3,7 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 pub const USER_AGENT: &str = "Mozilla/5.0 (Linux; Android) FeedReader";
-pub const MAX_BYTES: u64 = 5 * 1024 * 1024;
+/// Full-text feeds run big (danluu.com/atom.xml is ~6.6 MB with every post inline).
+pub const MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// Shown when a feed is over `MAX_BYTES`.
+pub const TOO_BIG_MSG: &str = "feed's too big to hang (over 16 MB)";
 pub const TIMEOUT_SECS: u64 = 15;
 pub const MAX_BACKOFF_SECS: i64 = 24 * 3600;
 /// Opening the −1 page refreshes only feeds older than this.
@@ -110,7 +113,7 @@ pub fn parse_retry_after(v: &str) -> Option<i64> { v.trim().parse::<i64>().ok().
 pub trait Transport { fn get(&self, req: &Request) -> Outcome; }
 
 /// ureq + rustls with the platform (system) CA store. No cookies (no jar), no Referer,
-/// fixed generic User-Agent, redirects only to HTTPS, 15 s timeout, 5 MB body cap.
+/// fixed generic User-Agent, redirects only to HTTPS, 15 s timeout, 16 MB body cap.
 pub struct HttpTransport { agent: ureq::Agent }
 
 impl Default for HttpTransport {
@@ -173,6 +176,7 @@ impl HttpTransport {
                 let (etag, last_modified) = (h("etag"), h("last-modified"));
                 match resp.body_mut().with_config().limit(MAX_BYTES).read_to_vec() {
                     Ok(body) => Outcome::Fresh { body, etag, last_modified, retry_after },
+                    Err(ureq::Error::BodyExceedsLimit(_)) => Outcome::Failed(TOO_BIG_MSG.into()),
                     Err(e) => Outcome::Failed(e.to_string()),
                 }
             }
