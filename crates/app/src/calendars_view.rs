@@ -220,7 +220,7 @@ impl LauncherView {
                 .child(div().flex_1().min_w_0().flex().flex_col()
                     .child(div().ty(Type::H4).text_color(c(t.text())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
                     .child(div().ty(Type::Details).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(sub)))
-                .child(div().ty(Type::Details).text_color(c(t.accent())).child(trail))
+                .child(div().flex_none().whitespace_nowrap().ty(Type::Details).text_color(c(t.accent())).child(trail))
         };
         let label = |txt: &'static str| div().px_5().pt_3().pb_1().ty(Type::Label).text_color(c(t.text_dim())).child(txt);
         // Status line: always present (text only changes), so nothing mounts.
@@ -267,9 +267,9 @@ impl LauncherView {
                         format!("{} · {}", ago(st.1), n)
                     };
                     body = body.child(div().flex().items_center()
-                        .child(row(("cal-link", i).into(), Some(x.colour), x.name.clone(), sub, if x.enabled { "In the gang".into() } else { "Benched".into() }).flex_1()
+                        .child(row(("cal-link", i).into(), Some(x.colour), x.name.clone(), sub, if x.enabled { "In the gang".into() } else { "Benched".into() }).flex_1().min_w_0()
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_toggle(id.clone()); cx.notify(); })))
-                        .child(div().id(("cal-more", i)).size(px(44.0)).flex().items_center().justify_center().ty(Type::H3).text_color(c(t.text())).child("⋮")
+                        .child(div().id(("cal-more", i)).flex_none().size(px(44.0)).flex().items_center().justify_center().flex_col().gap(px(4.0)).children((0..3).map(|_| div().size(px(5.0)).rounded(px(2.5)).bg(c(t.text()))))
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(id2.clone())); cx.notify(); }))));
                 }
                 body = body.child(row("cal-add".into(), None, "Add a calendar".into(), "Proton, Google, Outlook, iCloud, Fastmail, Nextcloud, any ICS".into(), "+".into())
@@ -330,10 +330,10 @@ impl LauncherView {
             CalScreen::Link(id) => {
                 let Some(x) = s.prefs.sources.iter().find(|x| &x.id == id).cloned() else { return vec![] };
                 let st = s.status.get(id).cloned().unwrap_or_default();
-                body = body.child(head(x.name.clone(), "Link settings", true))
+                body = body.child(head(x.name.clone(), "Tweak this thang", true))
                     .child(div().px_5().pb_2().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{} · {}", ago(st.1), if st.0.is_empty() || st.0 == "ok" { "all good".into() } else { st.0.clone() })));
                 let (a, b) = (id.clone(), id.clone());
-                body = body.child(row("cal-now".into(), Some(x.colour), "Refresh now".into(), "One fetch, any network".into(), "↻".into())
+                body = body.child(row("cal-now".into(), Some(x.colour), "Refresh now".into(), "One fetch, any network".into(), "Bang".into())
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_refresh(a.clone(), cx); cx.notify(); })))
                     .child(row("cal-kick".into(), None, if s.confirm { "Tap again: kick it out".into() } else { "Kick it out".into() }, "Deletes the link, its key and its cached events".into(), String::new())
                         .on_click(cx.listener(move |v, _, _w, cx| {
