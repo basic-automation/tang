@@ -7271,7 +7271,7 @@ impl LauncherView {
                                         .rounded(px(18.0))
                                         .bg(c(t.accent()))
                                         .text_color(c(t.bg()))
-                                        .child("Search the web ↗")
+                                        .child("Ask the web ↗")
                                         .on_click(cx.listener(move |v, _, _w, cx| {
                                             actions::web_search(&filter_q);
                                             v.hide_keyboard();
@@ -10036,6 +10036,44 @@ impl Render for LauncherView {
                 .opacity(fade_a)
                 .children(FADE_ALPHAS.iter().map(move |&a| div().h(px(FADE_BAND)).bg(ca(s, a))))
         });
+        // No hits for a typed query: the same "nothang matches" card as the
+        // drawer filter, with the web fallback (Pixel always offers one), so
+        // the pill never sits over an empty screen. Fades with tog 249 (P9).
+        let no_hits = !self.query.trim().is_empty() && shown.is_empty() && rec_rows.is_empty();
+        let empty_a = self.tog(249, 0, no_hits).clamp(0.0, 1.0);
+        let empty_card = (empty_a > 0.0).then(|| {
+            let q = self.query.clone();
+            tang_ui::card(&t)
+                .bg(c(t.surface()))
+                .mx_4()
+                .mb_2()
+                .p_4()
+                .opacity(empty_a)
+                .relative()
+                .top(px(8.0 * (1.0 - empty_a)))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .text_color(c(t.text()))
+                .child(format!("Nothang matches “{}”", self.query.trim()))
+                .child(div().ty(Type::P).text_color(c(t.text_dim())).child("Check T9 mode, or ask the web."))
+                .child(
+                    div()
+                        .id("results-web")
+                        .self_start()
+                        .px_4()
+                        .py_2()
+                        .rounded(px(18.0))
+                        .bg(c(t.accent()))
+                        .text_color(c(t.bg()))
+                        .child("Ask the web ↗")
+                        .on_click(cx.listener(move |v, _, _w, cx| {
+                            actions::web_search(&q);
+                            v.hide_keyboard();
+                            cx.notify();
+                        })),
+                )
+        });
         let results = div()
             .id("results")
             .flex_1()
@@ -10064,6 +10102,7 @@ impl Render for LauncherView {
                     })),
             )
             .children(frequent)
+            .children(empty_card)
             // motion: static (results_motion keeps the rows drawn while the card sinks: card_dy / card_op)
             .when(!shown.is_empty() || !rec_rows.is_empty(), |d| {
                 d.child(
