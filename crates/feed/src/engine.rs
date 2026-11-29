@@ -197,6 +197,17 @@ pub fn age_label(now: i64, t: i64) -> String {
     match s { 0..=59 => "now".into(), 60..=3599 => format!("{} min", s / 60), 3600..=86_399 => format!("{} h", s / 3600), _ => format!("{} d", s / 86_400) }
 }
 
+/// Read through `m` from a UI frame without stalling it: fresh when the lock
+/// is free, else the last cached value (a background reload / refresh can hold
+/// the engine lock for hundreds of ms). Blocks only while nothing is cached.
+pub fn read_or_cached<T, R: Clone>(m: &std::sync::Mutex<T>, cache: &mut Option<R>, f: impl FnOnce(&T) -> R) -> R {
+    match m.try_lock() {
+        Ok(g) => { let r = f(&g); *cache = Some(r.clone()); r }
+        Err(std::sync::TryLockError::WouldBlock) if cache.is_some() => cache.clone().unwrap(),
+        Err(_) => { let r = f(&m.lock().unwrap_or_else(|p| p.into_inner())); *cache = Some(r.clone()); r }
+    }
+}
+
 /// Feed header status line, in the -ang voice.
 pub fn status_line(now: i64, refreshing: bool, last: Option<i64>) -> String {
     match (refreshing, last) {
@@ -249,6 +260,25 @@ impl Engine {
 }
 
 pub const FETCH_WORKERS: usize = 6;
+
+#[cfg(test)]
+mod read_or_cached_tests {
+    use super::read_or_cached;
+    use std::sync::Mutex;
+    #[test]
+    fn busy_lock_serves_cache_free_lock_refreshes() {
+        let m = Mutex::new(1);
+        let mut c = None;
+        assert_eq!(read_or_cached(&m, &mut c, |v| *v), 1);
+        *m.lock().unwrap() = 2;
+        {
+            let _held = m.lock().unwrap();
+            // Held elsewhere (a background reload): the frame gets the cache, no wait.
+            assert_eq!(read_or_cached(&m, &mut c, |v| *v), 1);
+        }
+        assert_eq!(read_or_cached(&m, &mut c, |v| *v), 2);
+    }
+}
 
 #[cfg(test)]
 mod copy_tests {

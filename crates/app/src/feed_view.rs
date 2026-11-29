@@ -17,7 +17,7 @@ use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, LongPressEvent
 use launcher_android_bridge::{actions, feed as br};
 use launcher_theme::Theme;
 use tang_feed::discover::{self, Found};
-use tang_feed::engine::{age_label, last_worked, status_line, Engine, Report};
+use tang_feed::engine::{age_label, last_worked, read_or_cached, status_line, Engine, Report};
 use tang_ui::{Type, TypeExt};
 use tang_feed::fetch::{HttpTransport, Outcome, Request, Transport};
 use tang_feed::flog::{self, Kind};
@@ -204,6 +204,10 @@ pub(super) struct Feed {
     /// Start over landed mid-refresh: that refresh re-adds old items, so clear again when it ends.
     pending_start_over: bool,
     subs_cache: std::cell::RefCell<Option<(u64, Arc<Vec<Subscription>>)>>,
+    /// Last seen fetch_state.last_success per failing feed (render reads it when the engine is busy).
+    err_last: std::cell::RefCell<std::collections::HashMap<String, Option<i64>>>,
+    /// Last Feed-settings snapshot (status, feeds, lists), same reason.
+    manage_cache: std::cell::RefCell<Option<(Vec<tang_feed::engine::FeedStatus>, Vec<Subscription>, Vec<ListSource>)>>,
     /// Paints of the list during a scroll gesture: (first, last, count). Counted in a paint hook,
     /// not in render — render no longer runs every frame while scrolling.
     paints: Rc<Cell<(Option<Instant>, Option<Instant>, u32)>>,
@@ -219,7 +223,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
+            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
         }
     }
 }
@@ -263,6 +267,7 @@ impl LauncherView {
             return;
         }
         br::configure_job(true);
+        let _ = self.feed_subs(); // prime the cache while the lock is free
         // Refresh only once the stored list is up, so the open isn't stuck behind the engine lock.
         self.feed.refresh_after_reload = true;
         self.feed_reload(cx);
@@ -383,9 +388,14 @@ impl LauncherView {
     /// Subscriptions, cached until the engine saves a change (was cloned under the lock several times per frame).
     fn feed_subs(&self) -> Arc<Vec<Subscription>> {
         let Some(eng) = &self.feed.eng else { return Arc::new(vec![]) };
-        let e = eng.lock().unwrap();
         let mut c = self.feed.subs_cache.borrow_mut();
-        if c.as_ref().map_or(true, |(g, _)| *g != e.gen) { *c = Some((e.gen, Arc::new(e.subs.feeds.clone()))) }
+        // Never wait on the engine lock in a frame: a reload / refresh holding it
+        // stalled the home ⇄ feed swipe ~200 ms. Busy → last cached list.
+        match eng.try_lock() {
+            Ok(e) => { if c.as_ref().map_or(true, |(g, _)| *g != e.gen) { *c = Some((e.gen, Arc::new(e.subs.feeds.clone()))) } }
+            Err(_) if c.is_some() => {}
+            Err(_) => { let e = eng.lock().unwrap(); *c = Some((e.gen, Arc::new(e.subs.feeds.clone()))) }
+        }
         c.as_ref().unwrap().1.clone()
     }
 
@@ -1085,7 +1095,13 @@ impl LauncherView {
             } else {
                 // Only the (≤ 3) feeds shown: status() of every feed per frame cost hundreds of queries.
                 let shown: Vec<(String, Option<i64>)> = r.errors.iter().take(3).map(|(u, _)| (u.clone(),
-                    self.feed.eng.as_ref().and_then(|e| e.lock().unwrap().store.fetch_state(u).ok()).and_then(|s| s.last_success))).collect();
+                    self.feed.eng.as_ref().and_then(|e| {
+                        let mut cache = self.feed.err_last.borrow_mut();
+                        let mut slot = cache.get(u).copied();
+                        let r = read_or_cached(e, &mut slot, |e| e.store.fetch_state(u).ok().and_then(|s| s.last_success));
+                        cache.insert(u.clone(), r);
+                        r
+                    }))).collect();
                 let subs_now = self.feed_subs();
                 for (i, (url, err)) in r.errors.iter().take(3).enumerate() {
                     let name = subs_now.iter().find(|s| &s.url == url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(url));
@@ -1624,7 +1640,7 @@ impl LauncherView {
 
     fn feed_sheet_manage(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (status, subs, lists_) = match &self.feed.eng {
-            Some(e) => { let e = e.lock().unwrap(); (e.status().unwrap_or_default(), e.subs.feeds.clone(), e.subs.lists.clone()) }
+            Some(e) => read_or_cached(e, &mut self.feed.manage_cache.borrow_mut(), |e| (e.status().unwrap_or_default(), e.subs.feeds.clone(), e.subs.lists.clone())),
             None => (vec![], vec![], vec![]),
         };
         let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Your feed gang", &format!("{} feed{} · {} list{}", subs.len(), if subs.len() == 1 { "" } else { "s" }, lists_.len(), if lists_.len() == 1 { "" } else { "s" })));
