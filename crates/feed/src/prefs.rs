@@ -20,11 +20,23 @@ pub struct Prefs {
     pub scripts: std::collections::BTreeMap<String, String>,
     /// Smart topics opted in (the model is downloaded; the charging job embeds).
     pub smart_topics: bool,
+    /// Card style in the list: big photo cards (default) or compact side thumbnails.
+    pub density: Density,
+}
+
+/// How the feed list draws its cards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Density {
+    /// Items with a thumbnail get the large photo card; the rest a text card.
+    #[default]
+    Big,
+    /// Every item gets the small side-thumbnail card.
+    Compact,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { algorithm: Algorithm::Latest, weights: Weights::default(), tag_weights: TagWeights::default(), speed: Speed::default(), mark_read_on_scroll: true, rules: Default::default(), scripts: Default::default(), smart_topics: false }
+        Self { algorithm: Algorithm::Latest, weights: Weights::default(), tag_weights: TagWeights::default(), speed: Speed::default(), mark_read_on_scroll: true, rules: Default::default(), scripts: Default::default(), smart_topics: false, density: Density::Big }
     }
 }
 
@@ -45,6 +57,7 @@ impl Prefs {
     /// | rules               | config  | kept                     |
     /// | scripts             | config  | kept                     |
     /// | smart_topics        | config  | kept                     |
+    /// | density             | config  | kept                     |
     ///
     /// Per-item signals live in `items` columns (`Store::reset_signals`), and
     /// vectors are content embeddings, so neither is touched here.
@@ -62,7 +75,7 @@ mod tests {
 
     #[test]
     fn reset_learning_keeps_config() {
-        let mut p = Prefs { algorithm: Algorithm::ForYou, mark_read_on_scroll: false, smart_topics: true, ..Default::default() };
+        let mut p = Prefs { algorithm: Algorithm::ForYou, mark_read_on_scroll: false, smart_topics: true, density: Density::Compact, ..Default::default() };
         p.scripts.insert("s".into(), "1".into());
         p.rules.insert("r".into(), "x".into());
         p.tag_weights.step("rust", 2);
@@ -74,8 +87,19 @@ mod tests {
         assert_eq!(p.scripts, keep.scripts);
         assert_eq!(p.rules, keep.rules);
         assert!(!p.mark_read_on_scroll && p.smart_topics);
+        assert_eq!(p.density, Density::Compact);
         assert_eq!(p.tag_weights, TagWeights::default());
         assert!(p.speed.samples.is_empty());
         assert_eq!(p.weights, Weights::default());
+    }
+
+    #[test]
+    fn old_prefs_load_with_big_density() {
+        let p: Prefs = serde_json::from_str(r#"{"mark_read_on_scroll":false}"#).unwrap();
+        assert_eq!(p.density, Density::Big);
+        assert!(!p.mark_read_on_scroll);
+        let c = Prefs { density: Density::Compact, ..Default::default() };
+        let back: Prefs = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.density, Density::Compact);
     }
 }
