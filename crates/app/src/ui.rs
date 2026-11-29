@@ -10162,6 +10162,11 @@ impl Render for LauncherView {
                 self.recordings_page(top, bottom + dots_h, window, cx)
             };
             let dots = self.page_dots(&t, cx);
+            // Feed bottom sheets draw inside `page`; the dots pill sits above it in
+            // z, so fade it out with the sheet (and back in as it leaves) instead of
+            // floating over sheet and scrim.
+            let dots_a = launcher_core::motion::under_sheet_alpha(
+                (kind == launcher_core::pager::PageKind::Feed && self.fx.feed_sheet.mounted()).then(|| self.fx.feed_sheet.progress(&self.fx.a)));
             let off = self.page_offset_px(vw);
             // C3: a far jump onto a special page slides it in from ±96 dp with α too.
             let (ja, jdx) = self.fx.jump_look();
@@ -10172,7 +10177,7 @@ impl Render for LauncherView {
                 .opacity(ja)
                 .child(div().absolute().inset_0().left(px(off + jdx)).right(px(-off - jdx)).child(page))
                 .child(
-                    div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center().child(
+                    div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center().opacity(dots_a).child(
                         div().px_3().py_2().rounded(px(16.0)).bg(ca(t.surface(), 0xe6)).child(dots),
                     ),
                 )

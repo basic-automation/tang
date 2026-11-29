@@ -318,3 +318,24 @@ mod tests {
         assert!(!should_open(0.3, 100.0, 400.0));
     }
 }
+
+/// Opacity for chrome that must sit under a bottom sheet (e.g. the page-dots
+/// pill under feed sheets): fully shown with no sheet, gone by the time the
+/// sheet is half in, so it never draws over sheet or scrim.
+pub fn under_sheet_alpha(sheet_progress: Option<f32>) -> f32 {
+    match sheet_progress { None => 1.0, Some(p) => (1.0 - p.clamp(0.0, 1.0) * 2.0).max(0.0) }
+}
+
+#[cfg(test)]
+mod under_sheet_tests {
+    use super::under_sheet_alpha;
+    #[test]
+    fn dots_fade_out_under_sheet() {
+        assert_eq!(under_sheet_alpha(None), 1.0);
+        assert_eq!(under_sheet_alpha(Some(0.0)), 1.0);
+        assert!((under_sheet_alpha(Some(0.25)) - 0.5).abs() < 1e-6);
+        assert_eq!(under_sheet_alpha(Some(0.5)), 0.0);
+        assert_eq!(under_sheet_alpha(Some(1.0)), 0.0);
+        assert_eq!(under_sheet_alpha(Some(1.3)), 0.0);
+    }
+}
