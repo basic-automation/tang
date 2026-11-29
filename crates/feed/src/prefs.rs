@@ -32,5 +32,50 @@ const KEY: &str = "prefs";
 
 impl Prefs {
     pub fn load(s: &Store) -> Self { s.kv(KEY).ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default() }
+    /// Feed reset "Reset learning". Audit of everything stored in `kv` (2026-11-28):
+    /// the only kv key is `prefs` (this struct). Its fields:
+    ///
+    /// | field               | kind    | on reset                 |
+    /// |---------------------|---------|--------------------------|
+    /// | weights             | learned | `Weights::default()`     |
+    /// | tag_weights         | learned | emptied                  |
+    /// | speed               | learned | `speed.reset()`          |
+    /// | algorithm           | config  | kept                     |
+    /// | mark_read_on_scroll | config  | kept                     |
+    /// | rules               | config  | kept                     |
+    /// | scripts             | config  | kept                     |
+    /// | smart_topics        | config  | kept                     |
+    ///
+    /// Per-item signals live in `items` columns (`Store::reset_signals`), and
+    /// vectors are content embeddings, so neither is touched here.
+    pub fn reset_learning(&mut self) {
+        self.weights = Weights::default();
+        self.tag_weights = TagWeights::default();
+        self.speed.reset();
+    }
     pub fn save(&self, s: &Store) -> rusqlite::Result<()> { s.set_kv(KEY, &serde_json::to_string(self).unwrap()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_learning_keeps_config() {
+        let mut p = Prefs { algorithm: Algorithm::ForYou, mark_read_on_scroll: false, smart_topics: true, ..Default::default() };
+        p.scripts.insert("s".into(), "1".into());
+        p.rules.insert("r".into(), "x".into());
+        p.tag_weights.step("rust", 2);
+        p.speed.samples.push(400.0);
+        p.weights.recency = 3.0;
+        let keep = p.clone();
+        p.reset_learning();
+        assert_eq!(p.algorithm, keep.algorithm);
+        assert_eq!(p.scripts, keep.scripts);
+        assert_eq!(p.rules, keep.rules);
+        assert!(!p.mark_read_on_scroll && p.smart_topics);
+        assert_eq!(p.tag_weights, TagWeights::default());
+        assert!(p.speed.samples.is_empty());
+        assert_eq!(p.weights, Weights::default());
+    }
 }
