@@ -2384,6 +2384,8 @@ fn fetch_opml_all(urls: &[String]) -> Result<Vec<Subscription>, String> {
 fn discover_feeds(url: &str) -> Result<Vec<Candidate>, String> {
     let first = discover_feeds_at(url);
     if matches!(&first, Ok(v) if !v.is_empty()) { return first }
+    // A bot challenge covers the whole site; its siblings only burn a minute.
+    if matches!(&first, Err(e) if e == tang_feed::fetch::BLOCKED_MSG) { return first }
     for alt in discover::sibling_hosts(url) {
         if let Ok(v) = discover_feeds_at(&alt) { if !v.is_empty() { return Ok(v) } }
     }
@@ -2399,7 +2401,8 @@ fn discover_feeds_at(url: &str) -> Result<Vec<Candidate>, String> {
     let body = get_text(url, Kind::Discover)?;
     // The URL itself is a feed.
     if let Ok(p) = tang_feed::parse::parse(url, body.as_bytes()) {
-        return Ok(vec![Candidate { found: Found { url: url.to_string(), title: Some(p.title) }, preview: p.items.iter().take(3).map(|i| i.title.clone()).collect(), error: None }]);
+        let title = if p.title.trim().is_empty() { host_of(url) } else { p.title };
+        return Ok(vec![Candidate { found: Found { url: url.to_string(), title: Some(title) }, preview: p.items.iter().take(3).map(|i| i.title.clone()).collect(), error: None }]);
     }
     let mut found = discover::links_in_html(url, &body);
     if found.is_empty() {
