@@ -4527,7 +4527,8 @@ impl LauncherView {
             let preview: AnyElement = match provider {
                 lay::TANG_WORDMARK => wordmark(&t, 64.0, &self.wordmark_label(), 120.0),
                 lay::TANG_WORKSPACES => self.workspace_chips(96.0, cx),
-                _ => div().ty(Type::Details).text_color(c(t.text())).child("Tue, Nov 24 · 18°").into_any_element(),
+                _ => div().w_full().px_2().ty(Type::Details).text_color(c(t.text())).text_center().truncate()
+                    .child(launcher_core::lowdown::preview_line(self.lowdown.as_ref())).into_any_element(),
             };
             body = body.child(
                 div().id(("tang-widget", k)).relative().min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()

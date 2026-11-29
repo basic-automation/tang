@@ -212,6 +212,15 @@ fn age(min: u32) -> String {
 }
 
 /// 24 h wall clock of a local-time instant.
+/// One-line sample for the widget picker: today's short date (headline when
+/// there is none) and the weather, e.g. "Sat, Nov 28 · 64°". `None` → the
+/// lowdown hasn't composed yet.
+pub fn preview_line(g: Option<&Lowdown>) -> String {
+    let Some(g) = g else { return "The lowdown, hangin' tight".into() };
+    let date = if g.date_short.is_empty() { g.headline.text.clone() } else { g.date_short.clone() };
+    match &g.weather { Some(w) if !w.text.is_empty() => format!("{date} · {}", w.text), _ => date }
+}
+
 pub fn hhmm(t: Instant) -> String {
     let m = t.secs.div_euclid(60).rem_euclid(1440);
     format!("{:02}:{:02}", m / 60, m % 60)
@@ -335,5 +344,21 @@ mod tests {
         let w = |a| Some(Weather { temp: "14°".into(), glyph: WeatherGlyph::Cloud, age_min: a });
         assert_eq!(compose(&Facts { weather: w(30), ..base() }).weather.unwrap().text, "14°");
         assert_eq!(compose(&Facts { weather: w(300), ..base() }).weather.unwrap().text, "14° · 5 h ago");
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    fn g(date: &str, w: Option<&str>) -> Lowdown {
+        Lowdown { headline: Span { glyph: None, text: "Saturday, November 28".into(), tap: Tap::Calendar }, date_short: date.into(),
+                  weather: w.map(|t| Span { glyph: None, text: t.into(), tap: Tap::Weather }), details: vec![] }
+    }
+    #[test]
+    fn preview_is_live_not_hardcoded() {
+        assert_eq!(preview_line(Some(&g("Sat, Nov 28", Some("64°")))), "Sat, Nov 28 · 64°");
+        assert_eq!(preview_line(Some(&g("Sat, Nov 28", None))), "Sat, Nov 28");
+        assert_eq!(preview_line(Some(&g("", None))), "Saturday, November 28");
+        assert!(preview_line(None).contains("ang"));
     }
 }
