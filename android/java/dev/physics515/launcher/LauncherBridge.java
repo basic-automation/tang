@@ -1622,15 +1622,15 @@ public final class LauncherBridge {
             android.content.ContentUris.appendId(ub, now + 24L * 3600 * 1000);
             String[] cols = { android.provider.CalendarContract.Instances.EVENT_ID, android.provider.CalendarContract.Instances.TITLE,
                     android.provider.CalendarContract.Instances.BEGIN, android.provider.CalendarContract.Instances.END,
-                    android.provider.CalendarContract.Instances.EVENT_LOCATION };
+                    android.provider.CalendarContract.Instances.EVENT_LOCATION, android.provider.CalendarContract.Instances.CALENDAR_COLOR };
             try (android.database.Cursor c = ctx.getContentResolver().query(ub.build(), cols,
-                    android.provider.CalendarContract.Instances.ALL_DAY + "=0 AND " + android.provider.CalendarContract.Instances.END + ">?",
+                    android.provider.CalendarContract.Instances.ALL_DAY + "=0 AND " + android.provider.CalendarContract.Instances.END + ">?" + calHiddenClause(),
                     new String[] { Long.toString(now) }, android.provider.CalendarContract.Instances.BEGIN + " ASC")) {
                 if (c != null && c.moveToFirst()) {
                     long st = c.getLong(2), en = c.getLong(3);
                     b.append("event\t").append(c.getLong(0)).append('\t').append(clean(c.getString(1))).append('\t').append(st).append('\t')
                      .append(tf.format(new java.util.Date(st))).append(" – ").append(tf.format(new java.util.Date(en))).append('\t')
-                     .append(clean(c.getString(4))).append('\n');
+                     .append(clean(c.getString(4))).append('\t').append(c.getInt(5) & 0xFFFFFF).append('\n');
                 }
             } catch (Exception e) { Log.w(TAG, "calendar: " + e); }
         }
@@ -1641,7 +1641,9 @@ public final class LauncherBridge {
     public static void glanceOpen(int kind, long id) {
         Intent i;
         switch (kind) {
-            case 1: i = new Intent(Intent.ACTION_VIEW, android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, id)); break;
+            case 1:
+                if (id <= 0) { glanceOpen(0, 0); return; } // ICS events have no CalendarContract row
+                i = new Intent(Intent.ACTION_VIEW, android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, id)); break;
             case 2: i = new Intent(Intent.ACTION_POWER_USAGE_SUMMARY); break;
             case 3: i = new Intent(AlarmClock.ACTION_SHOW_ALARMS); break;
             default:
@@ -1651,6 +1653,83 @@ public final class LauncherBridge {
         }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try { ctx.startActivity(i); } catch (ActivityNotFoundException e) { Log.w(TAG, "glanceOpen " + kind + ": " + e); }
+    }
+
+    // ── calendars (docs/design/calendars.md) ────────────────────────────────
+
+    /** Device calendars Tang leaves out of the glance (ids, set from Rust). */
+    private static volatile String calHidden = "";
+
+    private static String calHiddenClause() { return calHidden.isEmpty() ? "" : " AND " + android.provider.CalendarContract.Instances.CALENDAR_ID + " NOT IN (" + calHidden + ")"; }
+
+    /** Comma-separated numeric ids only (anything else is dropped). */
+    public static void calSetHidden(String csv) {
+        StringBuilder b = new StringBuilder();
+        for (String s : csv.split(",")) { s = s.trim(); if (s.matches("\\d{1,18}")) { if (b.length() > 0) b.append(','); b.append(s); } }
+        calHidden = b.toString();
+    }
+
+    /** Device calendars: "id\tname\taccount\tcolour\taccountType" lines ("" without permission). */
+    public static String calList() {
+        if (!hasCalendar()) return "";
+        StringBuilder b = new StringBuilder();
+        String[] cols = { android.provider.CalendarContract.Calendars._ID, android.provider.CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+                android.provider.CalendarContract.Calendars.ACCOUNT_NAME, android.provider.CalendarContract.Calendars.CALENDAR_COLOR,
+                android.provider.CalendarContract.Calendars.ACCOUNT_TYPE };
+        try (android.database.Cursor c = ctx.getContentResolver().query(android.provider.CalendarContract.Calendars.CONTENT_URI, cols,
+                android.provider.CalendarContract.Calendars.VISIBLE + "=1", null, android.provider.CalendarContract.Calendars._ID + " ASC")) {
+            while (c != null && c.moveToNext()) {
+                b.append(c.getLong(0)).append('\t').append(clean(c.getString(1))).append('\t').append(clean(c.getString(2))).append('\t')
+                 .append(c.getInt(3) & 0xFFFFFF).append('\t').append(clean(c.getString(4))).append('\n');
+            }
+        } catch (Exception e) { Log.w(TAG, "calList: " + e); }
+        return b.toString();
+    }
+
+    /** Ask for READ_CALENDAR from an explicit tap; already denied for good → app settings. */
+    public static void calRequestPermission() {
+        android.app.Activity a = LauncherActivity.live();
+        if (a == null || hasCalendar()) return;
+        a.runOnUiThread(() -> {
+            if (a.getSharedPreferences("glance", Context.MODE_PRIVATE).getBoolean("asked_calendar", false)
+                    && !a.shouldShowRequestPermissionRationale(android.Manifest.permission.READ_CALENDAR)) {
+                Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try { a.startActivity(i); } catch (ActivityNotFoundException e) { Log.w(TAG, "calPerm: " + e); }
+                return;
+            }
+            a.getSharedPreferences("glance", Context.MODE_PRIVATE).edit().putBoolean("asked_calendar", true).apply();
+            a.requestPermissions(new String[] { android.Manifest.permission.READ_CALENDAR }, 61);
+        });
+    }
+
+    /** Store a link in the Keystore box. Blocking (Keystore): call off the UI thread. */
+    public static boolean calPut(String id, String url) { return CalendarJob.put(ctx, id, url); }
+    public static void calRemove(String id) { CalendarJob.remove(ctx, id); }
+    /** Blocking fetch of one link ("" = all); -1 fail, 0 unchanged, 1 new. */
+    public static int calFetchNow(String id) { int r = id.isEmpty() ? (CalendarJob.fetchAll(ctx, null) ? 1 : -1) : CalendarJob.fetch(ctx, id); return r; }
+    public static void calFetchOnView() { CalendarJob.fetchAsync(ctx, null); }
+    public static void calConfigure(int hours) { CalendarJob.configure(ctx, hours); }
+    public static String calStatus() { return CalendarJob.status(ctx); }
+
+    public static String calLocalZone() { return java.util.TimeZone.getDefault().getID(); }
+
+    /** java.time transitions for `tzid` over [fromS, toS]: "utc_s\toffset_s" lines; "" if unknown. */
+    public static String calZone(String tzid, long fromS, long toS) {
+        try {
+            java.time.ZoneId z = java.time.ZoneId.of(tzid);
+            java.time.zone.ZoneRules r = z.getRules();
+            StringBuilder b = new StringBuilder();
+            java.time.Instant t = java.time.Instant.ofEpochSecond(fromS);
+            b.append(fromS).append('\t').append(r.getOffset(t).getTotalSeconds()).append('\n');
+            for (int n = 0; n < 8; n++) {
+                java.time.zone.ZoneOffsetTransition tr = r.nextTransition(t);
+                if (tr == null || tr.getInstant().getEpochSecond() > toS) break;
+                t = tr.getInstant();
+                b.append(t.getEpochSecond()).append('\t').append(tr.getOffsetAfter().getTotalSeconds()).append('\n');
+            }
+            return b.toString();
+        } catch (Exception e) { return ""; }
     }
 
     // ── weather (opt-in) ────────────────────────────────────────────────────

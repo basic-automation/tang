@@ -41,6 +41,8 @@ mod tang_widgets;
 mod fx_view;
 #[path = "widget_drag.rs"]
 mod widget_drag;
+#[path = "calendars_view.rs"]
+mod calendars_view;
 
 use crate::persist::{self, Paths};
 
@@ -664,6 +666,12 @@ struct LauncherView {
     forecast: Option<launcher_core::weather::Forecast>,
     weather_sheet: Option<WeatherSheet>,
     weather_details: bool,
+    /// Calendars sheet (docs/design/calendars.md).
+    calendars: Option<calendars_view::CalSheet>,
+    /// Colour of the lowdown's event source (rolls with the event).
+    lowdown_colour: Option<u32>,
+    /// Last calendars page depth (push direction).
+    cal_depth: u8,
     /// (style, accent, surface) last sent to the icon renderer.
     icon_style_applied: Option<(String, u32, u32, u32)>,
     /// A default-theme switch waiting for its icons (one-frame switch):
@@ -1038,6 +1046,9 @@ impl LauncherView {
             forecast: None,
             weather_sheet: None,
             weather_details: false,
+            calendars: None,
+            lowdown_colour: None,
+            cal_depth: 0,
             icon_style_applied: None,
             theme_stage: None,
             pack_covers: Default::default(),
@@ -1414,6 +1425,7 @@ impl LauncherView {
                 } else if self.edit_back() {
                 } else if self.close_menu() {
                 } else if self.icon_picker.take().is_some() {
+                } else if self.cal_back() {
                 } else if self.weather_sheet.take().is_some() {
                     self.hide_keyboard();
                 } else if std::mem::take(&mut self.weather_details) {
@@ -3749,6 +3761,16 @@ impl LauncherView {
         };
         if let Some(mut f) = launcher_android_bridge::glance::facts() {
             f.weather = self.forecast.as_ref().map(|w| launcher_core::weather::glance_weather(w, now() as i64));
+            // ICS calendars (docs/design/calendars.md): merged in the background,
+            // read here; the same event on the device wins.
+            let ics = launcher_android_bridge::calendar::latest();
+            if !ics.is_empty() {
+                let n = now() as i64;
+                let off = ((f.now.secs - n) as f64 / 900.0).round() as i32 * 900;
+                f.event = launcher_android_bridge::calendar::pick_next(f.event.take(), launcher_core::calendar::next_event(&ics, n, off));
+            }
+            launcher_android_bridge::calendar::refresh_async(actions::files_dir());
+            self.lowdown_colour = f.event.as_ref().and_then(|e| e.colour);
             self.glance = Some(launcher_core::glance::compose(&f));
         }
     }
@@ -3878,7 +3900,17 @@ impl LauncherView {
             let mut item = div().id(("glance-d", i)).relative().flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
                 .children(self.a11y.mark(format!("glance/d/{i}"), ax_role(tap(&sp.tap).is_some()), launcher_core::a11y::glance(&sp.text, false), ax_flags(tap(&sp.tap).is_some())))
                 // motion: static (row glyph is fixed per sheet row; the sheet animates as a whole)
-                .when_some(sp.glyph, |d, gl| d.child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, glyph_of(gl), c(t.text())))))
+                .when_some(sp.glyph, |d, gl| {
+                    // The event's calendar colour rolls with the event (sequenced: old fades out, new fades in).
+                    let (col, a) = match (gl, matches!(sp.tap, Tap::Event(_))) {
+                        (G::Calendar, true) => {
+                            let r = self.roll(82, i as u64, self.lowdown_colour.map(|c| format!("{c:06x}")).unwrap_or_default());
+                            (u32::from_str_radix(&r.text, 16).map(gpui::rgb).unwrap_or(c(t.text())), r.alpha)
+                        }
+                        _ => (c(t.text()), 1.0),
+                    };
+                    d.child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().opacity(a).child(glyph_px(16.0, glyph_of(gl), col)))
+                })
                 .child(text_el(("glance-dt", i), sp.text.clone(), Type::P));
             if let Some(k) = tap(&sp.tap) {
                 item = item.on_click(cx.listener(move |v, _, _w, cx| v.glance_tap(k, cx)));
@@ -4412,6 +4444,11 @@ impl LauncherView {
                 .child(row("gm-weather", popup::Glyph::Cloud, "Weather…", false).on_click(cx.listener(|v, _, _w, cx| {
                     v.glance_menu = None;
                     v.open_weather_sheet();
+                    cx.notify();
+                })))
+                .child(row("gm-calendars", popup::Glyph::Calendar, "Calendars…", false).on_click(cx.listener(|v, _, _w, cx| {
+                    v.glance_menu = None;
+                    v.open_calendars(cx);
                     cx.notify();
                 })))
                 .child(row("gm-remove", popup::Glyph::Uninstall, "Yank that thang", true).on_click(cx.listener(|v, _, _w, cx| {
@@ -8038,6 +8075,9 @@ impl LauncherView {
         let width: f32 = window.viewport_size().width.into();
         let pending: Vec<String> = PENDING.lock().unwrap().drain(..).collect();
         for t in pending {
+            if self.cal_input(&t) {
+                continue;
+            }
             if let Some(ws) = self.weather_sheet.as_mut().filter(|w| w.editing) {
                 match t.as_str() {
                     "\x08" => {
@@ -10212,6 +10252,7 @@ impl Render for LauncherView {
         let ov_glance_menu = { let e = drawn!(self, glance_menu, glance_menu, self.glance_menu_view(vw, cx)); self.fx.layer(&self.fx.glance_menu, e, Layers::ScrimFirst) };
         let ov_weather_details = { let e = drawn_flag!(self, weather_details, weather_details, self.weather_details_view(vw, cx)); self.fx.layer(&self.fx.weather_details, e, Layers::ScrimFirst) };
         let ov_weather_sheet = { let e = drawn!(self, weather_sheet, weather_sheet, self.weather_sheet_view(vw, cx)); self.fx.layer(&self.fx.weather_sheet, e, Layers::ScrimFirst) };
+        let ov_calendars = { let e = drawn!(self, calendars, calendars, self.calendars_view(vw, vh, cx)); self.fx.layer(&self.fx.calendars, e, Layers::ScrimFirst) };
         let ov_icon_picker = { let e = drawn!(self, icon_picker, icon_picker, self.icon_picker_view(vw, cx)); self.fx.layer(&self.fx.icon_picker, e, Layers::ScrimFirst) };
         let ov_widget_picker = { let e = drawn!(self, widget_picker, widget_picker, self.widget_picker_view(top, bottom, cx)); self.fx.layer_one(&self.fx.widget_picker, e) };
         let ov_pin = { let e = drawn!(self, pin_request, pin, self.pin_sheet_view(cx)); self.fx.layer_one(&self.fx.pin, e) };
@@ -10313,7 +10354,7 @@ impl Render for LauncherView {
                     .child(el)
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
                         let overlay = v.drag.is_some() || v.menu_open() || v.home_menu.is_some() || v.edit_open()
-                            || v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some();
+                            || v.weather_details || v.weather_sheet.is_some() || v.calendars.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some();
                         match e.touch_phase {
                             TouchPhase::Started => v.home_pan_live = !overlay,
                             TouchPhase::Ended | TouchPhase::Cancelled => {
@@ -10341,7 +10382,7 @@ impl Render for LauncherView {
                                 return;
                             }
                         }
-                        if v.weather_details || v.weather_sheet.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some() {
+                        if v.weather_details || v.weather_sheet.is_some() || v.calendars.is_some() || v.icon_picker.is_some() || v.glance_menu.is_some() {
                             return;
                         }
                         // Page swipes come after the swallow / open-sheet checks (Phase 6).
@@ -10514,6 +10555,7 @@ impl Render for LauncherView {
             .children(ov_glance_menu)
             .children(ov_weather_details)
             .children(ov_weather_sheet)
+            .children(ov_calendars)
             .children(ov_icon_picker)
             .children(ov_widget_picker)
             .children(ov_pin)
@@ -10635,7 +10677,13 @@ mod motion_k_tests {
 fn reschedule_jobs(layout: &Layout) {
     let w = layout.weather.clone();
     let feed = layout.home.feed;
+    // Benched device calendars must be out before the first glance query.
+    let cal = launcher_core::calendar::CalendarPrefs::load(&launcher_android_bridge::calendar::prefs_path(&actions::files_dir()));
+    launcher_android_bridge::calendar::set_hidden(&launcher_android_bridge::calendar::hidden_csv(&cal));
     std::thread::spawn(move || {
+        if cal.links().next().is_some() {
+            launcher_android_bridge::calendar::configure(cal.refresh_h);
+        }
         if w.enabled && w.has_place() {
             launcher_android_bridge::glance::configure_weather(true, &launcher_core::weather::forecast_url(&w), w.refresh_h);
         }

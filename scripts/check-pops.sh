@@ -27,7 +27,7 @@ ENFORCE=0
 # Rules that fail under --enforce (step 8 turns them all on).
 ENFORCED="${POPS_ENFORCED:-raf rmcut gpuirm take when}"
 
-OVERLAYS='home_menu|glance_menu|weather_sheet|icon_picker|widget_menu|widget_picker|pin_request|widget_edit|folder_open|folder_menu|folder_confirm_remove|pending_cols|menu|preview|sheet_swipe|drag|wdrag|pending_widget'
+OVERLAYS='home_menu|glance_menu|weather_sheet|calendars|icon_picker|widget_menu|widget_picker|pin_request|widget_edit|folder_open|folder_menu|folder_confirm_remove|pending_cols|menu|preview|sheet_swipe|drag|wdrag|pending_widget'
 declare -A COUNT
 total_fail=0
 ALLOW=scripts/check-pops.allow
