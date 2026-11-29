@@ -154,3 +154,25 @@ fn thumbnails_decode_and_shrink() {
     }
     assert!(tang_feed::thumbs::decode(b"<html>not an image</html>").is_none());
 }
+
+#[test]
+fn finds_feeds_linked_only_from_body_anchors() {
+    use tang_feed::discover;
+    let html = r#"<nav><a href = '/about'>About</a> <a class = 'icon icon-rss' href = '/feed.atom' title = 'feed'>x</a>
+        <a href="https://other.com/feed.atom">them</a> <a href="/tags/feed">tag</a> <abbr>no</abbr></nav>"#;
+    let c = discover::anchor_candidates("https://martinfowler.com/", html);
+    assert_eq!(c.first().map(String::as_str), Some("https://martinfowler.com/feed.atom"));
+    assert!(!c.iter().any(|u| u.contains("other.com")));
+    assert!(!c.iter().any(|u| u.ends_with("/about")));
+    assert!(discover::common_candidates("https://x.com/").contains(&"https://x.com/feed.atom".to_string()));
+    assert_eq!(discover::root_of("https://x.com/blog/post?a=1"), "https://x.com/");
+}
+
+#[test]
+fn sibling_hosts_cover_blog_and_www() {
+    use tang_feed::discover::sibling_hosts;
+    assert_eq!(sibling_hosts("https://codinghorror.com"), vec!["https://blog.codinghorror.com/", "https://www.codinghorror.com/"]);
+    assert_eq!(sibling_hosts("https://www.x.com/a"), vec!["https://blog.x.com/", "https://x.com/"]);
+    assert!(sibling_hosts("https://blog.x.com/").is_empty());
+    assert!(sibling_hosts("https://127.0.0.1/").is_empty());
+}

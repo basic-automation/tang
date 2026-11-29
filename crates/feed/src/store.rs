@@ -303,7 +303,7 @@ mod reset_tests {
     #[test]
     fn start_over_matches_a_fresh_store() {
         let mut s = seeded();
-        let mut p = crate::prefs::Prefs { smart_topics: true, mark_read_on_scroll: false, ..Default::default() };
+        let mut p = crate::prefs::Prefs { smart_topics: true, mark_read_on_scroll: false, density: crate::prefs::Density::Compact, ..Default::default() };
         p.scripts.insert("s".into(), "1".into());
         p.save(&s).unwrap();
         s.start_over().unwrap();

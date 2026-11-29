@@ -23,7 +23,7 @@ use tang_feed::fetch::{HttpTransport, Outcome, Request, Transport};
 use tang_feed::flog::{self, Kind};
 use tang_feed::lists::{self, Host};
 use tang_feed::model::{ListSource, OpenIn, Subscription};
-use tang_feed::prefs::Prefs;
+use tang_feed::prefs::{Density, Prefs};
 use tang_feed::rank::{self, Algorithm, Ctx, Output, Ranked, Weights};
 use tang_feed::reader::{self, Article, Block, Inline};
 use tang_feed::rules::{self, RuleSet};
@@ -56,6 +56,8 @@ const TEXT_LINE: f32 = 1.3;
 /// Title lines the hero and compact cards clamp to (with an ellipsis).
 const HERO_LINES: usize = 2;
 const COMPACT_LINES: usize = 3;
+/// Title lines on a compact card with no thumbnail (sized to its text, no blank tail).
+const COMPACT_TEXT_LINES: usize = 2;
 /// The card meta row: the 28 dp ⋮ ring or a Details line, whichever is taller.
 fn meta_row(s: f32) -> f32 { 28f32.max(10.0 * s * TEXT_LINE) }
 const PULL_TRIGGER: f32 = 72.0;
@@ -182,6 +184,10 @@ pub(super) struct Feed {
     show_images: bool,
     pull: f32,
     seen_past: usize,
+    /// Card size picked in settings, applied once the list has faded out.
+    density_next: Option<Density>,
+    /// End of the built card window (thumbnails load only near it).
+    near_hi: usize,
     rename_target: Option<String>,
     rules_status: String,
     rules_test: Option<String>,
@@ -223,7 +229,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
+            pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
         }
     }
 }
@@ -471,18 +477,45 @@ impl LauncherView {
 
     // ---------- thumbnails ----------
 
+    /// Card style for ranked item `i`: picked from whether it HAS a thumbnail
+    /// URL (not whether it loaded), so heights never jump when images land.
+    fn feed_kind(&self, i: usize) -> CardKind {
+        card_kind(self.feed.prefs.density, has_thumb(&self.feed.ranked[i].entry.item))
+    }
+
+    /// Prefix sums of the ranked cards' heights (see `card_tops`).
+    fn feed_tops(&self) -> Vec<f32> {
+        let (d, s) = (self.feed.prefs.density, tang_ui::font_scale());
+        card_tops(self.feed.ranked.iter().map(|r| card_h_at(card_kind(d, has_thumb(&r.entry.item)), s)))
+    }
+
     /// Card index range to build: one screen above to about two below the viewport.
-    fn feed_window(&self, n: usize) -> (usize, usize) {
-        let off = -f32::from(self.feed.scroll.offset().y);
-        window_range(off, n, hero_h(true), compact_h())
+    fn feed_window(&self, tops: &[f32]) -> (usize, usize) {
+        window_range(-f32::from(self.feed.scroll.offset().y), tops)
     }
 
     /// Only cards within about two screens of the viewport may load thumbnails
     /// (the list draws every card; 500 items must not mean 500 image requests).
     fn feed_near_view(&self, i: usize) -> bool {
+        i < self.feed.near_hi + 4
+    }
+
+    /// Swap the card size behind a faded-out list, keeping the card at the
+    /// top of the screen at the top and not marking anything read that the
+    /// new heights merely moved above the offset.
+    fn feed_apply_density(&mut self, d: Density) {
+        let old = self.feed_tops();
         let off = -f32::from(self.feed.scroll.offset().y);
-        let first = ((off - hero_h(true)) / (compact_h() + GAP)).max(0.0) as usize;
-        i <= first + 14
+        let i = old[1..].partition_point(|y| y - GAP <= off);
+        let frac = (off - old.get(i).copied().unwrap_or(0.0)).max(0.0);
+        self.feed.prefs.density = d;
+        self.feed_save_prefs();
+        let new = self.feed_tops();
+        let h = new.get(i + 1).zip(new.get(i)).map_or(0.0, |(b, a)| b - a);
+        let y = new.get(i).copied().unwrap_or(0.0) + frac.min(h);
+        self.feed.scroll.set_offset(gpui::point(px(0.0), px(-y)));
+        let past = new[1..].partition_point(|t| 8.0 + t <= y);
+        self.feed.seen_past = self.feed.seen_past.max(past);
     }
 
     fn feed_thumb(&mut self, url: &str, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
@@ -946,7 +979,8 @@ impl LauncherView {
             .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, _w, cx| {
                 // Redraw the launcher only when something visible changes: the scroll itself
                 // repaints without it (a notify per event cost ~10 fps on the 10a).
-                let before = (v.feed_window(v.feed.ranked.len()), v.feed.pull > 8.0, v.feed.seen_past);
+                let tops = v.feed_tops();
+                let before = (v.feed_window(&tops), v.feed.pull > 8.0, v.feed.seen_past);
                 match e.touch_phase {
                     TouchPhase::Started => { v.feed.scroll_t0 = Some((None, Instant::now(), 0)); v.feed.paints.set((None, None, 0)); let _ = flog::frame_summary(); }
                     // fps over the frames actually painted during the gesture: (frames − 1) / (last − first).
@@ -963,8 +997,8 @@ impl LauncherView {
                     if v.feed.pull > PULL_TRIGGER { v.feed_refresh(false, cx) }
                     v.feed.pull = 0.0;
                 }
-                v.feed_scrolled_past(cx);
-                if (v.feed_window(v.feed.ranked.len()), v.feed.pull > 8.0, v.feed.seen_past) != before || v.feed.pull > PULL_TRIGGER {
+                v.feed_scrolled_past(&tops, cx);
+                if (v.feed_window(&tops), v.feed.pull > 8.0, v.feed.seen_past) != before || v.feed.pull > PULL_TRIGGER {
                     cx.notify();
                 }
             }));
@@ -973,10 +1007,12 @@ impl LauncherView {
         // A fling or momentum scroll moves the offset without wheel events: if
         // the painted offset no longer matches the built window, rebuild it
         // (otherwise the bottom spacer shows as blank past the last built card).
-        let (n_cards, built) = (self.feed.ranked.len(), self.feed_window(self.feed.ranked.len()));
-        let (scroll, this) = (self.feed.scroll.clone(), cx.entity().downgrade());
+        // Filled below from the drawn rows (leaving ones included), so the check
+        // matches the window actually built.
+        let win: std::rc::Rc<std::cell::RefCell<Option<(Vec<f32>, (usize, usize))>>> = Default::default();
+        let (scroll, this, win_p) = (self.feed.scroll.clone(), cx.entity().downgrade(), win.clone());
         col = col.child(canvas(|_, _, _| {}, move |_, _, _, app| {
-            if window_range(-f32::from(scroll.offset().y), n_cards, hero_h(true), compact_h()) != built {
+            if win_p.borrow().as_ref().is_some_and(|(ty, built)| window_range(-f32::from(scroll.offset().y), ty) != *built) {
                 let this = this.clone();
                 app.defer(move |app| { let _ = this.update(app, |_, cx| cx.notify()); });
             }
@@ -1023,15 +1059,21 @@ impl LauncherView {
             col = col.child(div().opacity(dg).top(px(8.0 * (1.0 - dg))).relative().child(self.feed_digest_card(t, slot, &groups, cx)));
             return col.into_any_element();
         }
-        let list_a = 1.0 - dg;
-        // Cards have fixed heights, so only those near the viewport are built; spacers keep
-        // the scroll extent (665 cards per frame dropped a scroll gesture to 8 fps on the 10a).
-        let n = self.feed.ranked.len();
-        let (lo, hi) = self.feed_window(n);
-        let hero = hero_h(self.feed.ranked.first().and_then(|r| r.entry.item.thumbnail.as_deref()).and_then(|u| self.feed.thumbs.get(u)).is_some_and(|x| x.is_some()));
-        let ch = compact_h();
-        let y_of = |i: usize| if i == 0 { 0.0 } else { hero + GAP + (i - 1) as f32 * (ch + GAP) };
-        // D1 (P4): refresh / re-rank FLIPs cards from their old slot (fixed
+        // Card size switch: fade the list out, swap sizes, fade back in.
+        let dz = self.tog(184, 0, self.feed.density_next.is_some()).clamp(0.0, 1.0);
+        if dz >= 0.999 {
+            if let Some(d) = self.feed.density_next.take() {
+                self.feed_apply_density(d);
+                cx.notify();
+            }
+        }
+        let list_a = (1.0 - dg) * (1.0 - dz);
+        // Each card's height is known up front (its style is fixed by whether it
+        // has a thumbnail URL), so prefix sums place every card and only those near
+        // the viewport are built; spacers keep the scroll extent (665 cards per
+        // frame dropped a scroll gesture to 8 fps on the 10a).
+        let (density, fs) = (self.feed.prefs.density, tang_ui::font_scale());
+        // D1 (P4): refresh / re-rank FLIPs cards from their old slot (known
         // heights: positions are known, no measuring), new items grow in from
         // the top with a stagger, dropped ones close their slot.
         let keys: Vec<u64> = self.feed.ranked.iter().map(|r| feed_key(&r.entry.item.key)).collect();
@@ -1040,28 +1082,39 @@ impl LauncherView {
             self.icons_moving.set(true);
         }
         let index: std::collections::HashMap<u64, usize> = keys.iter().enumerate().map(|(i, k)| (*k, i)).collect();
+        // Leaving rows keep the height they last had.
+        let hs: Vec<f32> = rows.iter().map(|(k, _)| match index.get(k) {
+            Some(&i) => card_h_at(card_kind(density, has_thumb(&self.feed.ranked[i].entry.item)), fs),
+            None => self.feed.flip.height(k),
+        }).collect();
+        let ty = card_tops(hs.iter().copied());
         for (d, (k, _)) in rows.iter().enumerate() {
-            self.feed.flip.record(k, [0.0, y_of(d), 0.0, if d == 0 { hero } else { ch }]);
+            self.feed.flip.record(k, [0.0, ty[d], 0.0, hs[d]]);
         }
         let m = rows.len();
-        let (lo, hi) = (lo.min(m), hi.min(m).max(lo.min(m)));
-        if lo > 0 { col = col.child(div().flex_none().h(px(y_of(lo) - GAP))) }
+        let (lo, hi) = window_range(-f32::from(self.feed.scroll.offset().y), &ty);
+        self.feed.near_hi = hi;
+        *win.borrow_mut() = Some((ty.clone(), (lo, hi)));
+        if lo > 0 { col = col.child(div().flex_none().h(px(ty[lo] - GAP))) }
         for (d, (k, fx)) in rows[lo..hi].iter().enumerate() {
             let d = lo + d;
-            let h = if d == 0 { hero } else { ch };
+            let h = hs[d];
             let Some(&i) = index.get(k).filter(|_| !fx.leaving) else {
                 // Dropped: its slot closes (GROW) — the entry is gone from the ranking.
                 col = col.child(div().flex_none().h(px((h * fx.grow).max(0.0) - GAP * (1.0 - fx.grow))));
                 continue;
             };
-            let el = if i == 0 { self.feed_hero(t, i, &subs, cx) } else { self.feed_compact(t, i, &subs, cx) };
+            let el = match self.feed_kind(i) {
+                CardKind::Photo | CardKind::Text => self.feed_big(t, i, &subs, cx),
+                CardKind::Thumb | CardKind::Line => self.feed_compact(t, i, &subs, cx),
+            };
             let el = if list_a < 1.0 { div().opacity(list_a).child(el).into_any_element() } else { el };
             col = col.child(if fx.is_rest() { el } else {
                 div().flex_none().when(fx.grow < 1.0, |d| d.max_h(px(h * fx.grow)).overflow_hidden())
                     .child(div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(el)).into_any_element()
             });
         }
-        if hi < m { col = col.child(div().flex_none().h(px(y_of(m) - y_of(hi) - GAP))) }
+        if hi < m { col = col.child(div().flex_none().h(px(ty[m] - ty[hi] - GAP))) }
         col.into_any_element()
     }
 
@@ -1127,18 +1180,13 @@ impl LauncherView {
         out
     }
 
-    /// Mark read on scroll past (cards have fixed heights, so positions are known).
-    fn feed_scrolled_past(&mut self, cx: &mut Context<Self>) {
+    /// Mark read on scroll past (card heights are known, so positions are too).
+    fn feed_scrolled_past(&mut self, ty: &[f32], cx: &mut Context<Self>) {
         if !self.feed.prefs.mark_read_on_scroll || self.feed.digest.is_some() {
             return;
         }
         let off = -f32::from(self.feed.scroll.offset().y);
-        let mut y = 8.0;
-        let mut past = 0;
-        for i in 0..self.feed.ranked.len() {
-            y += if i == 0 { hero_h(self.feed.ranked[0].entry.item.thumbnail.as_deref().and_then(|u| self.feed.thumbs.get(u)).is_some_and(|x| x.is_some())) } else { compact_h() } + GAP;
-            if y <= off { past = i + 1 } else { break }
-        }
+        let past = ty[1..].partition_point(|y| 8.0 + y <= off);
         for i in self.feed.seen_past..past {
             if self.feed.ranked[i].entry.read { continue }
             self.feed.ranked[i].entry.read = true;
@@ -1235,20 +1283,29 @@ impl LauncherView {
         }).absolute().inset_0()
     }
 
-    fn feed_hero(&mut self, t: &Theme, i: usize, subs: &[Subscription], cx: &mut Context<Self>) -> AnyElement {
+    /// "Big pics" card: a photo card (fixed image band; the placeholder shows
+    /// until the thumbnail fades in) or, with no thumbnail, a text-only card.
+    fn feed_big(&mut self, t: &Theme, i: usize, subs: &[Subscription], cx: &mut Context<Self>) -> AnyElement {
         let r = self.feed.ranked[i].clone();
-        let image = r.entry.item.thumbnail.clone().filter(|_| self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
+        let kind = self.feed_kind(i);
+        let photo = kind == CardKind::Photo;
+        let image = r.entry.item.thumbnail.clone().filter(|_| photo && self.feed_near_view(i)).and_then(|u| self.feed_thumb(&u, cx));
         let title_col = if r.entry.read { t.text_dim() } else { t.text() };
         let ax_card = self.feed_card_mark(format!("feed-card/{i}"), &r, subs);
-        // D3 (P6, slot GROW): the hero thumbnail fades in as its slot opens;
-        // a failed one never opens it.
+        // D3 (P6): the photo fades in over its placeholder band; the band's
+        // height never changes, so nothing below moves.
         let lv = self.tog(160, feed_key(&r.entry.item.key), image.is_some()).clamp(0.0, 1.0);
-        let h = hero_h(false) + (hero_h(true) - hero_h(false)) * lv;
-        let mut card = div().id(("feed-hero", i)).relative().children(ax_card).h(px(h)).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+        let mut card = div().id(("feed-hero", i)).relative().children(ax_card).h(px(card_h_at(kind, tang_ui::font_scale()))).flex_none().rounded(px(22.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 4.0, 4.0)).overflow_hidden().flex().flex_col();
-        if let Some(im) = image {
-            card = card.child(div().h(px(HERO_IMG_H * lv)).flex_none().overflow_hidden().rounded_t(px(20.0)).child(img(im).w_full().h(px(HERO_IMG_H)).object_fit(gpui::ObjectFit::Cover).opacity(lv)))
-                .child(div().h(px(2.0)).bg(tang_ui::enter::fade(c(t.text()), lv)));
+        if photo {
+            // Until (or unless) the photo arrives the band shows the source's
+            // letter, so a failed fetch reads as a cover, not a broken hole.
+            let src = Self::feed_source(&r, subs);
+            card = card.child(div().relative().h(px(HERO_IMG_H)).flex_none().overflow_hidden().rounded_t(px(20.0)).bg(c(popup::muted(t)))
+                    .flex().items_center().justify_center()
+                    .when(lv < 1.0, |d| d.child(div().opacity(1.0 - lv).child(tang_ui::letter_face(t, 56.0, &src))))
+                    .children(image.map(|im| img(im).absolute().top_0().left_0().w_full().h(px(HERO_IMG_H)).rounded_t(px(20.0)).object_fit(gpui::ObjectFit::Cover).opacity(lv))))
+                .child(div().h(px(2.0)).flex_none().bg(c(t.text())));
         }
         card = card
             .child(div().p(px(14.0)).flex().flex_col().gap(px(8.0))
@@ -1265,15 +1322,17 @@ impl LauncherView {
         let lv_in = self.tog(161, feed_key(&r.entry.item.key), image.is_some()).clamp(0.0, 1.0);
         let title_col = if r.entry.read { t.text_dim() } else { t.text() };
         let ax_card = self.feed_card_mark(format!("feed-card/{i}"), &r, subs);
-        div().id(("feed-item", i)).relative().children(ax_card).h(px(compact_h())).flex_none().rounded(px(18.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
+        let kind = self.feed_kind(i);
+        let lines = if kind == CardKind::Line { COMPACT_TEXT_LINES } else { COMPACT_LINES };
+        div().id(("feed-item", i)).relative().children(ax_card).h(px(card_h_at(kind, tang_ui::font_scale()))).flex_none().rounded(px(18.0)).bg(c(t.surface())).border_2().border_color(c(t.text()))
             .shadow(hard_shadow(t.accent(), 3.0, 3.0)).flex().gap(px(10.0)).pl(px(14.0)).pr(px(14.0)).pt(px(12.0))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(6.0))
                 .child(div().flex().items_center().child(div().flex_1().min_w_0().child(self.feed_meta(t, &r, subs))).when(lv_in < 1.0, |d| d.child(div().opacity(1.0 - lv_in).child(self.feed_more_btn(t, i, cx)))))
-                .child(rt(Type::H4, c(title_col), r.entry.item.title.clone()).line_height(gpui::relative(TEXT_LINE)).line_clamp(COMPACT_LINES).text_ellipsis()))
+                .child(rt(Type::H4, c(title_col), r.entry.item.title.clone()).line_height(gpui::relative(TEXT_LINE)).line_clamp(lines).text_ellipsis()))
             // D3 (P6): a thumbnail arriving fades in; the ⋯ button crossfades to its new spot (D4 P8).
             .children(image.map(|im| div().flex().flex_col().items_end().gap(px(2.0)).opacity(lv_in)
                 .child(self.feed_more_btn(t, i, cx))
-                .child(div().w(px(THUMB_W)).h(px(THUMB_H)).flex_none().rounded(px(10.0)).overflow_hidden().child(img(im).w(px(THUMB_W)).h(px(THUMB_H)).object_fit(gpui::ObjectFit::Cover)))))
+                .child(div().w(px(THUMB_W)).h(px(THUMB_H)).flex_none().rounded(px(10.0)).overflow_hidden().child(img(im).w(px(THUMB_W)).h(px(THUMB_H)).rounded(px(10.0)).object_fit(gpui::ObjectFit::Cover)))))
             .child(self.feed_long_press(i, cx))
             .on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_item(i, cx); cx.notify(); }))
             .into_any_element()
@@ -1421,7 +1480,7 @@ impl LauncherView {
     fn feed_reader_image(&mut self, t: &Theme, id: &'static str, src: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         if self.feed.show_images || self.feed.thumbs.contains_key(&src) {
             if let Some(im) = self.feed_thumb(&src, cx) {
-                return div().id(id).w_full().rounded(px(12.0)).overflow_hidden().child(img(im).w_full().h(px(200.0)).object_fit(gpui::ObjectFit::Cover));
+                return div().id(id).w_full().rounded(px(12.0)).overflow_hidden().child(img(im).w_full().h(px(200.0)).rounded(px(12.0)).object_fit(gpui::ObjectFit::Cover));
             }
         }
         div().id(id).h(px(48.0)).rounded(px(12.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
@@ -2063,6 +2122,17 @@ impl LauncherView {
             .child(self.sheet_title(t, "Feed settings", "Stored on this phone only."))
             .child(self.sheet_row(t, "fst-scroll", "Mark read on scroll past".into(), String::new(), false).child(self.toggle_view("feed-mark-read", mr))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.mark_read_on_scroll = !v.feed.prefs.mark_read_on_scroll; v.feed_save_prefs(); cx.notify(); })))
+            .child(self.sheet_row(t, "fst-density", "Card size, mang".into(), match self.feed.density_next.unwrap_or(self.feed.prefs.density) {
+                    Density::Big => "Big pics · photos go bang".into(),
+                    Density::Compact => "Compact · tiny thumbs, tight gang".into(),
+                }, false)
+                .on_click(cx.listener(|v, _, _w, cx| {
+                    // Applied in feed_list once the list has faded out (no jump).
+                    let cur = v.feed.density_next.unwrap_or(v.feed.prefs.density);
+                    let next = match cur { Density::Big => Density::Compact, Density::Compact => Density::Big };
+                    v.feed.density_next = (next != v.feed.prefs.density).then_some(next);
+                    cx.notify();
+                })))
             .child(self.sheet_row(t, "fst-speed", "Reading speed".into(), speed, false))
             .child(self.sheet_row(t, "fst-reset", "Reset reading speed".into(), "Back to 230 wpm".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.speed.reset(); v.feed_save_prefs(); cx.notify(); })))
@@ -2187,28 +2257,84 @@ impl LauncherView {
     }
 }
 
-/// Cards `lo..hi` to build at scroll offset `off`. `lo` never passes `hi`
-/// (a top spacer past the last card grew the extent: blank screens below).
-fn window_range(off: f32, n: usize, hero: f32, ch: f32) -> (usize, usize) {
-    let first = ((off - hero) / (ch + GAP)).max(0.0) as usize;
+/// Which card an item gets. Picked from the density and whether the item has
+/// a thumbnail URL, never from load state, so a card's height is fixed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CardKind {
+    /// Big pics, with a thumbnail: image band over the text.
+    Photo,
+    /// Big pics, no thumbnail: text only, no empty image area.
+    Text,
+    /// Compact, with a thumbnail: small side thumbnail.
+    Thumb,
+    /// Compact, no thumbnail: shorter, sized to two title lines.
+    Line,
+}
+
+fn card_kind(d: Density, thumb: bool) -> CardKind {
+    match (d, thumb) {
+        (Density::Big, true) => CardKind::Photo,
+        (Density::Big, false) => CardKind::Text,
+        (Density::Compact, true) => CardKind::Thumb,
+        (Density::Compact, false) => CardKind::Line,
+    }
+}
+
+/// An item "has a photo" when its thumbnail URL is one we would fetch.
+fn has_thumb(item: &tang_feed::Item) -> bool {
+    item.thumbnail.as_deref().is_some_and(|u| u.starts_with("https://"))
+}
+
+/// Card height for `k` at font scale `s`.
+fn card_h_at(k: CardKind, s: f32) -> f32 {
+    match k {
+        CardKind::Photo => hero_h_at(true, s),
+        CardKind::Text => hero_h_at(false, s),
+        CardKind::Thumb => compact_h_at(s),
+        CardKind::Line => compact_text_h_at(s),
+    }
+}
+
+/// Prefix sums: `tops[i]` is card `i`'s top, `tops[n]` the list end plus one
+/// GAP (cards are separated by GAP), so `tops.len() == n + 1`.
+fn card_tops(hs: impl IntoIterator<Item = f32>) -> Vec<f32> {
+    let mut out = vec![0.0];
+    let mut y = 0.0;
+    for h in hs {
+        y += h + GAP;
+        out.push(y);
+    }
+    out
+}
+
+/// Cards `lo..hi` to build at scroll offset `off` over prefix sums `tops`
+/// (binary search for the first card whose bottom is below `off`). `lo`
+/// never passes `hi` (a top spacer past the last card grew the extent:
+/// blank screens below).
+fn window_range(off: f32, tops: &[f32]) -> (usize, usize) {
+    let n = tops.len().saturating_sub(1);
+    let first = tops[1..].partition_point(|y| y - GAP <= off);
     let hi = (first + 10).min(n);
     (first.saturating_sub(2).min(hi.saturating_sub(10)), hi)
 }
 
-/// Hero height: 286 with its image, text-only otherwise (no empty image block).
-fn hero_h(has_image: bool) -> f32 { hero_h_at(has_image, tang_ui::font_scale()) }
-
 /// Hero card height at font scale `s`: the image band stays fixed, the text
-/// band (meta row + HERO_LINES H3 title lines) grows with rem.
+/// band (meta row + HERO_LINES H3 title lines) grows with rem. Text-only
+/// cards drop the band (no empty image block).
 fn hero_h_at(has_image: bool, s: f32) -> f32 {
     let text = |s: f32| meta_row(s) + HERO_LINES as f32 * 18.0 * s * TEXT_LINE;
     let h = HERO_H + (text(s) - text(1.0)).max(0.0);
     if has_image { h } else { h - HERO_IMG_H - 2.0 }
 }
 
+/// Compact card with no thumbnail: 12 dp top + meta row + 6 dp gap + two H4
+/// title lines + 12 dp bottom (no blank tail under a short title).
+fn compact_text_h_at(s: f32) -> f32 {
+    12.0 + meta_row(s) + 6.0 + COMPACT_TEXT_LINES as f32 * 16.0 * s * TEXT_LINE + 12.0
+}
+
 /// Compact card height at font scale `s`: meta line + three H4 title lines grow
 /// with rem (the thumbnail column is fixed and already shorter).
-fn compact_h() -> f32 { compact_h_at(tang_ui::font_scale()) }
 
 fn compact_h_at(s: f32) -> f32 {
     let text = |s: f32| meta_row(s) + COMPACT_LINES as f32 * 16.0 * s * TEXT_LINE;
@@ -2265,8 +2391,19 @@ fn fetch_opml_all(urls: &[String]) -> Result<Vec<Subscription>, String> {
     if all.is_empty() { Err(err.unwrap_or_else(|| "empty list".into())) } else { Ok(all) }
 }
 
-/// Feed URL or site URL → candidate feeds with their first items.
+/// Feed URL or site URL → candidate feeds with their first items. When the
+/// address itself is down or has no feed, the site's `blog.` / `www.` hosts are
+/// tried too (codinghorror.com 522s; blog.codinghorror.com has the feed).
 fn discover_feeds(url: &str) -> Result<Vec<Candidate>, String> {
+    let first = discover_feeds_at(url);
+    if matches!(&first, Ok(v) if !v.is_empty()) { return first }
+    for alt in discover::sibling_hosts(url) {
+        if let Ok(v) = discover_feeds_at(&alt) { if !v.is_empty() { return Ok(v) } }
+    }
+    first
+}
+
+fn discover_feeds_at(url: &str) -> Result<Vec<Candidate>, String> {
     let preview = |u: &str| -> Result<(String, Vec<String>), String> {
         let body = get_text(u, Kind::Discover)?;
         let p = tang_feed::parse::parse(u, body.as_bytes()).map_err(|e| e.to_string())?;
@@ -2279,8 +2416,25 @@ fn discover_feeds(url: &str) -> Result<Vec<Candidate>, String> {
     }
     let mut found = discover::links_in_html(url, &body);
     if found.is_empty() {
-        for u in discover::common_candidates(url) {
-            if let Ok((title, pv)) = preview(&u) { return Ok(vec![Candidate { found: Found { url: u, title: Some(title).filter(|t| !t.is_empty()) }, preview: pv, error: None }]) }
+        // No <link rel=alternate>: feed links in the body (RSS icons), then common
+        // paths under the page and under the site root. Probed in parallel; the
+        // first candidate in priority order that parses as a feed wins.
+        let mut cands = discover::anchor_candidates(url, &body);
+        let root = discover::root_of(url);
+        for base in [url.to_string(), root.clone()] {
+            for u in discover::common_candidates(&base) { if !cands.contains(&u) { cands.push(u) } }
+        }
+        if root.trim_end_matches('/') != url.trim_end_matches('/') {
+            if let Ok(rb) = get_text(&root, Kind::Discover) { found = discover::links_in_html(&root, &rb) }
+        }
+        if found.is_empty() {
+            let hit = std::thread::scope(|s| {
+                let hs: Vec<_> = cands.iter().map(|u| s.spawn(|| preview(u).ok())).collect();
+                hs.into_iter().zip(cands.iter()).find_map(|(h, u)| h.join().ok().flatten().map(|r| (u.clone(), r)))
+            });
+            if let Some((u, (title, pv))) = hit {
+                return Ok(vec![Candidate { found: Found { url: u, title: Some(title).filter(|t| !t.is_empty()) }, preview: pv, error: None }]);
+            }
         }
     }
     found.truncate(6);
@@ -2317,15 +2471,59 @@ mod rem_tests {
 
     #[test]
     fn window_never_starts_past_its_end() {
-        let (hero, ch) = (286.0, 120.0);
         for n in [0usize, 1, 5, 30] {
+            let tops = card_tops((0..n).map(|i| if i % 3 == 0 { 286.0 } else { 120.0 }));
             for off in [0.0, 500.0, 5_000.0, 50_000.0] {
-                let (lo, hi) = window_range(off, n, hero, ch);
+                let (lo, hi) = window_range(off, &tops);
                 assert!(lo <= hi && hi <= n, "n={n} off={off} → {lo}..{hi}");
             }
         }
         // Scrolled far past the end: the last cards are still built.
-        assert_eq!(window_range(50_000.0, 30, hero, ch), (20, 30));
+        let tops = card_tops([120.0; 30]);
+        assert_eq!(window_range(50_000.0, &tops), (20, 30));
+    }
+
+    #[test]
+    fn tops_are_prefix_sums_with_gaps() {
+        let tops = card_tops([100.0, 286.0, 50.0]);
+        assert_eq!(tops, vec![0.0, 100.0 + GAP, 386.0 + 2.0 * GAP, 436.0 + 3.0 * GAP]);
+        assert_eq!(card_tops(std::iter::empty()), vec![0.0]);
+    }
+
+    #[test]
+    fn window_follows_mixed_heights() {
+        // Photo, text, photo, then many text cards.
+        let hs = [286.0, 110.0, 286.0].into_iter().chain(std::iter::repeat(110.0).take(40));
+        let tops = card_tops(hs);
+        assert_eq!(window_range(0.0, &tops), (0, 10));
+        // Inside card 2 (top = 410): first visible is 2, so build from 0.
+        assert_eq!(window_range(tops[2] + 5.0, &tops).0, 0);
+        // At card 20's top exactly, card 19's bottom is above: first = 20.
+        let (lo, hi) = window_range(tops[20], &tops);
+        assert_eq!((lo, hi), (18, 30));
+        // One dp into the gap after card 19 still counts card 19 as gone.
+        assert_eq!(window_range(tops[20] - GAP + 0.5, &tops), (18, 30));
+        // Matches a linear scan for every offset.
+        for o in (0..8000).step_by(37) {
+            let off = o as f32;
+            let first = (0..43).find(|&i| tops[i + 1] - GAP > off).unwrap_or(43);
+            let hi = (first + 10).min(43);
+            assert_eq!(window_range(off, &tops), (first.saturating_sub(2).min(hi.saturating_sub(10)), hi), "off={off}");
+        }
+    }
+
+    #[test]
+    fn kinds_pick_by_thumbnail_and_density() {
+        assert_eq!(card_kind(Density::Big, true), CardKind::Photo);
+        assert_eq!(card_kind(Density::Big, false), CardKind::Text);
+        assert_eq!(card_kind(Density::Compact, true), CardKind::Thumb);
+        assert_eq!(card_kind(Density::Compact, false), CardKind::Line);
+        for s in [1.0, 1.3, 2.0] {
+            assert!(card_h_at(CardKind::Photo, s) > card_h_at(CardKind::Text, s));
+            assert!(card_h_at(CardKind::Thumb, s) > card_h_at(CardKind::Line, s));
+            // The text-only compact card fits its padding, meta and two lines.
+            assert!(card_h_at(CardKind::Line, s) >= 12.0 + meta_row(s) + 6.0 + 2.0 * 16.0 * s * TEXT_LINE + 12.0);
+        }
     }
 
     #[test]
