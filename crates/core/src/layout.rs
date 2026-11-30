@@ -509,7 +509,6 @@ impl HostedWidget {
 }
 
 impl Layout {
-    /// Next free id for a Tang-drawn widget (-1, -2, …).
     /// Android widget ids bound to Tang's host that this layout no longer
     /// references (restored backup, removal saved while the app was dead):
     /// they'd stay bound forever. Never `pending` (mid-bind / configure),
@@ -521,6 +520,7 @@ impl Layout {
         bound.iter().copied().filter(|&id| id >= 0 && Some(id) != pending && !self.widgets.iter().any(|w| w.id == id)).collect()
     }
 
+    /// Next free id for a Tang-drawn widget (-1, -2, …).
     pub fn next_tang_id(&self) -> i32 {
         self.widgets.iter().map(|w| w.id).filter(|&i| i < 0).min().unwrap_or(0) - 1
     }

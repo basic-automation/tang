@@ -5192,7 +5192,9 @@ impl LauncherView {
         // Once per run, with the layout loaded and no widget mid-add / drag:
         // free host ids layout.toml no longer lists (restored backup, removal
         // saved while the app was dead), or they stay bound forever.
-        if !self.widgets_reconciled && pending.is_none() && self.wdrag.is_none() {
+        // Not during an Undo window either: the removed widget's id is out of
+        // `layout.widgets` but Undo would bring it back (freed = dead frame).
+        if !self.widgets_reconciled && pending.is_none() && self.wdrag.is_none() && self.pending_removal.is_none() {
             if let Some(bound) = launcher_android_bridge::widgets::bound_ids() {
                 self.widgets_reconciled = true;
                 for id in self.layout.leaked_widget_ids(&bound, pending) {
