@@ -213,7 +213,14 @@ pub(crate) fn dim(a: &str, name: &str) -> Option<u32> {
 /// that the text stack cannot draw, so emoji would show as tofu boxes; dropping them
 /// here keeps the reader's text and the read-aloud script (same `plain_text`) aligned.
 fn collapse(s: &str) -> String {
-    let s: String = s.chars().filter(|&c| !is_emoji(c)).collect();
+    // Symbols in U+2600..27BF (✓ ★ ♥ ➜) draw from text fonts, so only drop them when an
+    // emoji-presentation selector follows; ZWJ is invisible on its own and Indic text needs it.
+    let v: Vec<char> = s.chars().collect();
+    let s: String = v.iter().enumerate().filter(|&(i, &c)| match c as u32 {
+        0x2600..=0x27BF => v.get(i + 1) != Some(&'\u{FE0F}'),
+        0x200D => true,
+        _ => !is_emoji(c),
+    }).map(|(_, &c)| c).collect();
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

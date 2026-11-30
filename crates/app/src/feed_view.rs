@@ -1802,8 +1802,8 @@ impl LauncherView {
     /// changes height: the picture fades in inside it (letterboxed when its real shape
     /// differs), so the text below never moves. Loading, failed and tap-to-load are
     /// separate states; a failed image retries on a tap.
-    /// Inline images never draw wider than their natural size (`tag_w` CSS px ≈ dp before
-    /// load, then the decoded pixels ÷ window scale): small ones (avatars, icons) sit
+    /// Inline images never draw wider than their natural size (decoded pixels, or the
+    /// tag's `width` before load, ÷ window scale): small ones (avatars, icons) sit
     /// centred at their own size instead of being blown up blurry across the column.
     fn feed_reader_image(&mut self, k: ReadColors, id: &'static str, src: String, ratio: Option<f32>, tag_w: Option<u32>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let auto = thumbs::auto_load_inline(self.feed_unmetered());
@@ -3091,10 +3091,10 @@ mod para_segment_tests {
 }
 
 /// Widest an inline image may draw, in dp: its decoded pixel width ÷ `scale` once
-/// loaded, else the tag's width attribute (CSS px ≈ dp). None = no cap (fill column).
+/// loaded, else the tag's width attribute read as the same pixels (so the common case,
+/// tag = file size, doesn't jump width/height when the image decodes). None = no cap.
 fn image_cap_dp(tag_w: Option<u32>, natural_px: Option<f32>, scale: f32) -> Option<f32> {
-    natural_px.filter(|w| *w > 0.0).map(|w| w / scale.max(1.0))
-        .or_else(|| tag_w.filter(|w| *w > 0).map(|w| w as f32))
+    natural_px.filter(|w| *w > 0.0).or_else(|| tag_w.filter(|w| *w > 0).map(|w| w as f32)).map(|w| w / scale.max(1.0))
 }
 
 #[cfg(test)]
@@ -3105,7 +3105,7 @@ mod image_cap_tests {
         // 96 px avatar on a 2.6x phone: ~37 dp, not the full column.
         assert!((image_cap_dp(None, Some(96.0), 2.6).unwrap() - 36.92).abs() < 0.01);
         // Before decode, the tag's width stands in.
-        assert_eq!(image_cap_dp(Some(48), None, 2.6), Some(48.0));
+        assert!((image_cap_dp(Some(96), None, 2.6).unwrap() - 36.92).abs() < 0.01);
         // Decoded size wins over a (possibly wrong) tag.
         assert!((image_cap_dp(Some(48), Some(2600.0), 2.6).unwrap() - 1000.0).abs() < 0.01);
         assert_eq!(image_cap_dp(None, None, 2.6), None);

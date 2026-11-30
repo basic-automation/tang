@@ -11,4 +11,7 @@ fn emoji_are_dropped_from_reader_text_and_links() {
     assert_eq!(t, "Join the Cantina now gang.");
     // An emoji-only link leaves no empty link behind.
     assert_eq!(a.blocks.len(), 1, "{:?}", a.blocks);
+    // Text-font symbols survive; emoji-presentation ones go.
+    let b = extract("https://x.test/", "<article><p>Done \u{2713} \u{2605}\u{2605} ok \u{2764}\u{FE0F} gang.</p></article>");
+    assert_eq!(plain_text(&b.blocks[0]).unwrap(), "Done \u{2713} \u{2605}\u{2605} ok gang.");
 }
