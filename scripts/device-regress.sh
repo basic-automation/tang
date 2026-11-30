@@ -157,6 +157,55 @@ else
   bad "Wrangle workspaces opens" "no row"
 fi
 
+# ---------- widget edit: diagonal move, added page survives (2026-11-30 fixes) ----------
+# Needs an app widget on the home page; the files restore at the end undoes both.
+widget_xy=$(adb exec-out run-as $PKG cat files/layout.toml | python3 -c '
+import sys,tomllib
+d=tomllib.loads(sys.stdin.read())
+ws=[w for w in d.get("widget",[]) if not str(w.get("provider","")).startswith("tang:") and w.get("at") and w.get("page","home")=="home"]
+print(f"{ws[0][\"id\"]} {ws[0][\"at\"][\"row\"]} {ws[0][\"at\"][\"col\"]}" if ws else "")' 2>/dev/null)
+if [[ -n $widget_xy ]]; then
+  read -r wid wrow wcol <<<"$widget_xy"
+  home; dump
+  wpos=$(python3 - "$OUT/ui.xml" <<'PY'
+import re,sys,xml.etree.ElementTree as ET
+# The hosted widget is a non-Tang view (its package) under the SurfaceView: pick
+# the biggest clickable non-Tang node below the status bar.
+best=None
+for n in ET.parse(sys.argv[1]).getroot().iter('node'):
+    if n.get('package') in ('dev.physics515.tang','com.android.systemui'): continue
+    l,t,r,b=map(int,re.findall(r'\d+',n.get('bounds')))
+    if t>200 and (r-l)*(b-t)>(best[0] if best else 0): best=((r-l)*(b-t),(l+r)//2,(t+b)//2)
+print(f"{best[1]} {best[2]}" if best else "")
+PY
+)
+  if [[ -n $wpos ]]; then
+    read -r wx wy <<<"$wpos"
+    long_press_at $wx $wy; wait_s 1.2
+    check "widget long-press opens edit mode" on_screen "That's that thang"
+    sh "input motionevent DOWN $wx $wy; for i in 1 2 3 4 5 6 7 8 9 10; do input motionevent MOVE \$(($wx+i*15)) \$(($wy-i*25)); done; input motionevent UP \$(($wx+150)) \$(($wy-250))"; wait_s 2
+    now=$(adb exec-out run-as $PKG cat files/layout.toml | python3 -c "import sys,tomllib; w=[w for w in tomllib.loads(sys.stdin.read())['widget'] if w['id']==$wid][0]; print(w['at']['row'], w['at']['col'])")
+    check "diagonal drag moves the widget in both axes" bash -c "read r c <<<'$now'; [[ \$r != $wrow && \$c != $wcol ]]"
+    tap_label "That's that thang"; wait_s 1
+    # Added page survives a later widget edit.
+    before=$(adb exec-out run-as $PKG cat files/layout.toml | grep -c '^kind = "grid"')
+    home; long_press_at 540 1500; wait_s 1.2
+    if tap_label "Wrangle pages"; then
+      wait_s 1.2; tap_label "Add page"; wait_s 1; tap_label "Icon grid"; wait_s 1.2
+      sh input keyevent KEYCODE_BACK; wait_s 0.6; sh input keyevent KEYCODE_BACK; wait_s 1
+      home; long_press_at $wx $wy; wait_s 1.2; tap_label "That's that thang"; wait_s 1.5
+      after=$(adb exec-out run-as $PKG cat files/layout.toml | grep -c '^kind = "grid"')
+      check "a page added in Wrangle pages survives a widget edit" bash -c "[[ $after -gt $before ]]"
+    else
+      bad "Wrangle pages opens" "no row"
+    fi
+  else
+    bad "widget found on screen" "no widget node"
+  fi
+else
+  echo "SKIP  widget edit checks (no app widget on home)"
+fi
+
 # ---------- a11y tree sanity (home) ----------
 home; dump
 check "every clickable home node has a label" python3 - "$OUT/ui.xml" <<'EOF'
