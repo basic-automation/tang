@@ -5376,6 +5376,16 @@ impl LauncherView {
                             cx.notify();
                         })),
                 ))
+                // Deep link into the unified settings screen (Phase 8).
+                .when(is_wordmark || prov == lay::TANG_WORKSPACES, |d| {
+                    let sec = if is_wordmark { TSection::Look } else { TSection::Workspaces };
+                    d.child(popup::row(t, "wm-settings", popup::Row::new(popup::Glyph::Bolt, "Tweak that thang"))
+                        .on_click(cx.listener(move |v, _, _w, cx| {
+                            v.widget_menu = None;
+                            v.open_settings(Some(sec));
+                            cx.notify();
+                        })))
+                })
                 .child(
                     popup::row(t, "wm-remove", popup::Row::new(popup::Glyph::Uninstall, "Ditch that thang").danger())
                         .on_click(cx.listener(move |v, _, _w, cx| {
