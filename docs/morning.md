@@ -3,7 +3,9 @@
 Branch `morning-desktop` (= `morning` + desktop runner + desktop-found fixes), worktree `~/Projects/tang-worktrees/morning-desktop` (on the SSD).
 APKs: `/mnt/deepmem/Development/launcher/tang-backups/morning-apk/launcher-<sha>.apk`. The newest file is the one to install.
 
-## Install this: `launcher-1d4554e.apk`
+## Install this: `launcher-18df6f4.apk`
+1d4554e plus two crash fixes from desktop fuzzing (seeds 0–160): Add feed with a non-ASCII char in the scheme (0721c2d), and tapping outside the workspace-rename field (18df6f4).
+
 Same as 54d25ca plus a read-aloud crash fix (sentence splitter panicked on `?.`-style runs; found by the desktop feed-reader script on 2026-11-30).
 
 All checks pass on `54d25ca`:
@@ -40,7 +42,7 @@ Older APKs in the same folder: `812905b` (all branches, before desktop testing),
 - Default seed layout puts icons under the wordmark on a FRESH install (not the user's layout). Check a clean install.
 
 ## Morning phone checklist (in order)
-1. Back up the files, then install `launcher-1d4554e.apk`. Desktop testing already covered the UI, so focus on what only the phone can show.
+1. Back up the files, then install `launcher-18df6f4.apk`. Desktop testing already covered the UI, so focus on what only the phone can show.
 2. Search pill: the text isn't clipped and the placeholder shows. Long-press and double-tap select. Copy and paste.
 3. Reader: Aa overlays the article. Try the fonts, including OpenDyslexic spacing. Check the byline and inline images.
 4. Read this thang: play, pause, the notification, headphone unplug, and follow-scroll.
