@@ -165,6 +165,14 @@ pub const CLOSE_MENU: &str = "Close menu";
 /// Scrim behind an open folder card.
 pub const CLOSE_FOLDER: &str = "Close folder";
 pub const CLOSE_SHEET: &str = "Close sheet";
+/// Widget Gang picker: back button, group headers and provider rows.
+pub const WIDGET_PICKER_BACK: &str = "Back, close Widget Gang";
+pub fn widget_group(app: &str) -> String {
+    format!("{app} widgets")
+}
+pub fn widget_provider(label: &str, cols: u32, rows: u32) -> String {
+    format!("{label}, {cols} by {rows}, add to home")
+}
 pub const READ_SIZE_DOWN: &str = "Smaller text";
 pub const READ_SIZE_UP: &str = "Bigger text";
 
@@ -348,6 +356,12 @@ pub fn pill(query: &str, drawer: bool, loading: bool, error: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn widget_picker_labels() {
+        assert_eq!(widget_group("Clock"), "Clock widgets");
+        assert_eq!(widget_provider("Alarm", 4, 2), "Alarm, 4 by 2, add to home");
+    }
 
     #[test]
     fn home_menu_rows_speak_in_the_ang_voice() {
