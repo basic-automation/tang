@@ -7430,7 +7430,9 @@ impl LauncherView {
             .into_any_element()
     }
 
-    /// Dense-grid preview follows the finger between apps; lift opens.
+    /// Dense-grid preview follows the finger between apps; lift opens the
+    /// app's popup there. A long-press never launches: lifting early used to
+    /// start whatever app sat under the finger.
     fn preview_at(&mut self, p: gpui::Point<gpui::Pixels>, lift: bool, cancel: bool, cx: &mut Context<Self>) {
         if cancel {
             self.preview = None;
@@ -7445,7 +7447,13 @@ impl LauncherView {
         }
         if lift {
             self.preview = None;
-            launch_from(self, &now, p, cx);
+            let b = self.tile_bounds.borrow().iter().rev().find(|(_, t, a)| *t == now && *a == now_at).map(|(b, _, _)| *b);
+            if let Some(b) = b {
+                self.open_menu(now, now_at, b.center().y.into(), cx);
+                if let Some(m) = &mut self.menu {
+                    m.x = Some(b.center().x.into());
+                }
+            }
         } else {
             self.preview = Some((now, now_at, p));
         }
