@@ -83,7 +83,7 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 - [x] One searchable settings screen gathering the existing Phase 4–7 settings (home, dock, gestures, theme bundles, workspaces, lowdown, default home, hidden apps); pinned header with search field, scrolling sectioned list of `tang-ui` rows (titles one line with ellipsis)
 - [x] Settings search reuses the Phase 3.6 catalog matcher; `>settings ‹page›` (Phase 5) jumps to the same pages
 - [x] Reached from long-press empty home (Phase 4 entry) and from each feature's own long-press menu (deep-links to its section)
-- [ ] Custom pages (Feed, Recordings, any future page type) are not in the unified screen: each page instance has its own settings, reached from that page and keyed by page id (two Feed pages can differ). Today Feed settings are global per type — move them per page
+- [x] Custom pages (Feed, Recordings, any future page type) are not in the unified screen: each page instance has its own settings, reached from that page and keyed by page id (two Feed pages can differ). Feed: kv `prefs:‹page id›`, a page never saved inherits the old global `prefs`; the charging embed job follows the page changed last
 
 **Accessibility**
 - [ ] TalkBack labels for every icon-only tab/button (popup tabs, dock, feed header glyphs, lowdown segments)

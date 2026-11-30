@@ -163,6 +163,8 @@ pub(super) struct Feed {
     chip_labels: Vec<gpui::SharedString>,
     chip_scroll: ScrollHandle,
     prefs: Prefs,
+    /// Feed page whose settings `prefs` holds (each Feed page has its own).
+    prefs_page: String,
     entries: Vec<Entry>,
     ranked: Vec<Ranked>,
     /// D1: card FLIP / insert / remove.
@@ -265,7 +267,7 @@ const SWAP_WAIT: f32 = 1.5;
 impl Default for Feed {
     fn default() -> Self {
         Self {
-            eng: None, prefs: Prefs::default(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
+            eng: None, prefs: Prefs::default(), prefs_page: String::new(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, scale: 1.0, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
@@ -356,8 +358,13 @@ impl LauncherView {
         self.feed.hosted = true;
         self.feed.seen_past = 0;
         self.feed.open_t0 = Some(Instant::now());
-        if self.feed_engine().is_none() {
-            return;
+        let Some(eng) = self.feed_engine() else { return };
+        // Another Feed page than last time: switch to its own settings.
+        let page = self.pager_state().1;
+        if page != self.feed.prefs_page {
+            self.feed.prefs = Prefs::load_for(&eng.lock().unwrap().store, &page);
+            self.feed.prefs_page = page;
+            self.feed.gen += 1;
         }
         br::configure_job(true);
         let _ = self.feed_subs(); // prime the cache while the lock is free
@@ -426,7 +433,8 @@ impl LauncherView {
             flog::init(files.join("feed-log.csv"), "ui");
             match Engine::open(&br::dir(&files)) {
                 Ok(e) => {
-                    self.feed.prefs = Prefs::load(&e.store);
+                    self.feed.prefs_page = self.pager_state().1;
+                    self.feed.prefs = Prefs::load_for(&e.store, &self.feed.prefs_page);
                     if self.feed.prefs.smart_topics { br::configure_smart_job(true) }
                     self.feed.eng = Some(Arc::new(Mutex::new(e)));
                     let cache_dir = files.parent().map(|p| p.join("cache")).unwrap_or(files.clone()).join("feed-thumbs");
@@ -443,7 +451,15 @@ impl LauncherView {
 
     fn feed_save_prefs(&self) {
         if let Some(e) = &self.feed.eng {
-            let _ = self.feed.prefs.save(&e.lock().unwrap().store);
+            let e = e.lock().unwrap();
+            let _ = self.feed.prefs.save_for(&e.store, &self.feed.prefs_page);
+            // The charging embed job is device-wide: it follows the global
+            // flag, which mirrors the page changed last.
+            let mut g = Prefs::load(&e.store);
+            if g.smart_topics != self.feed.prefs.smart_topics {
+                g.smart_topics = self.feed.prefs.smart_topics;
+                let _ = g.save(&e.store);
+            }
         }
     }
 

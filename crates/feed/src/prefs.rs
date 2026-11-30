@@ -130,7 +130,7 @@ const KEY: &str = "prefs";
 impl Prefs {
     pub fn load(s: &Store) -> Self { s.kv(KEY).ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default() }
     /// Feed reset "Reset learning". Audit of everything stored in `kv` (2026-11-28):
-    /// the only kv key is `prefs` (this struct). Its fields:
+    /// the kv keys are `prefs` (pre per-page) and `prefs:‹page id›` (this struct). Its fields:
     ///
     /// | field               | kind    | on reset                 |
     /// |---------------------|---------|--------------------------|
@@ -156,6 +156,37 @@ impl Prefs {
         self.speed.reset();
     }
     pub fn save(&self, s: &Store) -> rusqlite::Result<()> { s.set_kv(KEY, &serde_json::to_string(self).unwrap()) }
+
+    /// Each Feed page has its own settings (two Feed pages can differ): kv
+    /// `prefs:‹page id›`. A page never saved yet starts from the old global
+    /// `prefs` (pre per-page builds), else defaults.
+    pub fn load_for(s: &Store, page: &str) -> Self {
+        s.kv(&page_key(page)).ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_else(|| Self::load(s))
+    }
+    pub fn save_for(&self, s: &Store, page: &str) -> rusqlite::Result<()> { s.set_kv(&page_key(page), &serde_json::to_string(self).unwrap()) }
+}
+
+fn page_key(page: &str) -> String { format!("{KEY}:{page}") }
+
+#[cfg(test)]
+mod per_page_tests {
+    use super::*;
+
+    #[test]
+    fn pages_differ_and_inherit_global() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("f.db")).unwrap();
+        let mut g = Prefs::default();
+        g.mark_read_on_scroll = !g.mark_read_on_scroll;
+        g.save(&s).unwrap();
+        // Unsaved page inherits the old global prefs.
+        assert_eq!(Prefs::load_for(&s, "p1"), g);
+        let mut a = g.clone();
+        a.read_rate = 1.5;
+        a.save_for(&s, "p1").unwrap();
+        assert_eq!(Prefs::load_for(&s, "p1").read_rate, 1.5);
+        assert_eq!(Prefs::load_for(&s, "p2"), g);
+    }
 }
 
 #[cfg(test)]
