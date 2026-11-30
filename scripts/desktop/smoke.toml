@@ -1,0 +1,40 @@
+# Smoke run: home → swipe to the feed → back → drawer → search "vana" → launch.
+# scripts/desktop.sh --script scripts/desktop/smoke.toml
+[[step]]
+wait = 600
+shot = "home"
+
+[[step]]
+drag = [60, 500, 380, 500]
+ms = 200
+wait = 900
+shot = "feed"
+
+[[step]]
+drag = [380, 500, 60, 500]
+ms = 200
+wait = 900
+
+[[step]]
+drag = [205, 800, 205, 250]
+ms = 160
+wait = 900
+shot = "drawer"
+
+[[step]]
+key = "home"
+wait = 900
+
+[[step]]
+tap = [205, 880]
+wait = 700
+
+[[step]]
+type = "vana"
+wait = 900
+shot = "search"
+
+[[step]]
+key = "enter"
+wait = 600
+expect_log = "launch app.vanadium.browser"

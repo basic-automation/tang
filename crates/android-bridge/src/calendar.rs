@@ -288,3 +288,33 @@ mod tests {
         std::fs::remove_dir_all(&tmp).ok();
     }
 }
+
+/// Desktop: no device calendars; ICS links in `files/calendars` still merge (UTC).
+#[cfg(not(target_os = "android"))]
+mod desktop {
+    pub fn granted() -> bool { false }
+    pub fn list() -> Vec<super::DeviceCal> { vec![] }
+    pub fn status() -> std::collections::HashMap<String, (String, i64)> { Default::default() }
+    pub fn set_hidden(_csv: &str) {}
+    pub fn request_permission() { crate::host::record("calendar permission"); }
+    pub fn put(_id: &str, _url: &str) -> bool { true }
+    pub fn remove(_id: &str) {}
+    pub fn fetch_now(_id: &str) -> i32 { 0 }
+    pub fn fetch_on_view() {}
+    pub fn configure(_hours: u8) {}
+    pub fn zone(_tzid: &str, _from: i64, _to: i64) -> String { String::new() }
+    pub fn refresh_async(files: std::path::PathBuf) {
+        std::thread::Builder::new().name("calendar".into()).spawn(move || {
+            let prefs = launcher_core::calendar::CalendarPrefs::load(&super::prefs_path(&files));
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+            let (from, to) = super::window(now);
+            let (m, _) = super::ics_day(&files, &prefs, now, local(from, to), zone);
+            if super::set_latest(m) { crate::events::send(crate::events::BridgeEvent::LowdownChanged) }
+        }).ok();
+    }
+    pub fn local(_from: i64, _to: i64) -> launcher_core::calendar::zones::HostTable {
+        super::parse_zone("")
+    }
+}
+#[cfg(not(target_os = "android"))]
+pub use desktop::*;

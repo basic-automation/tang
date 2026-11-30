@@ -2474,8 +2474,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-linux"
 version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aab655cda1d6dcd549ac869e8678babc84cf573ab6794a1fe1a39c6c70c60b48"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3363,12 +3361,14 @@ dependencies = [
  "async-channel",
  "gpui-mobile",
  "gpui-pre",
+ "image",
  "jni",
  "launcher-core",
  "log",
  "ndk",
  "serde",
  "tang-feed",
+ "tang-palette",
  "toml 0.8.23",
 ]
 
@@ -6301,6 +6301,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "tang-desktop"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "gpui-pre-platform",
+ "image",
+ "launcher-android-bridge",
+ "launcher-core",
+ "launcher-theme",
+ "log",
+ "resvg",
+ "serde",
+ "serde_json",
+ "smallvec 1.16.6",
+ "tang-feed",
+ "tang-mobile-shim",
+ "tang-motion",
+ "tang-palette",
+ "tang-ui",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "tang-feed"
 version = "0.1.0"
 dependencies = [
@@ -6319,6 +6342,14 @@ dependencies = [
  "toml 0.8.23",
  "unicode-normalization",
  "ureq",
+]
+
+[[package]]
+name = "tang-mobile-shim"
+version = "0.1.0"
+dependencies = [
+ "launcher-android-bridge",
+ "log",
 ]
 
 [[package]]

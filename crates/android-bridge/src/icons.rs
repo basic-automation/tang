@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
 use async_channel::{Receiver, Sender};
+#[cfg(target_os = "android")]
 use jni::objects::JValue;
 use launcher_core::AppId;
 
@@ -106,6 +107,7 @@ impl IconWorker {
     }
 }
 
+#[cfg(target_os = "android")]
 fn run(q: Arc<Queue>, dir: PathBuf, tx: Sender<(AppId, IconRgba)>) {
     // One attach for the thread's whole life.
     let r = gpui_mobile::android::jni::with_env(|env| {
@@ -151,6 +153,7 @@ fn run(q: Arc<Queue>, dir: PathBuf, tx: Sender<(AppId, IconRgba)>) {
     }
 }
 
+#[cfg(target_os = "android")]
 fn render(env: &mut jni::Env, key: &IconKey, buf: &mut Vec<u8>) -> Result<bool, String> {
     let Some(cls) = crate::refs::BRIDGE_CLASS.get() else { return Err("no bridge class".into()) };
     let len = (key.px * key.px * 4) as usize;
@@ -176,6 +179,33 @@ fn render(env: &mut jni::Env, key: &IconKey, buf: &mut Vec<u8>) -> Result<bool, 
         r?.z()
     })
     .map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "android"))]
+fn run(q: Arc<Queue>, _dir: PathBuf, tx: Sender<(AppId, IconRgba)>) {
+    loop {
+        let key = {
+            let mut g = q.jobs.lock().unwrap();
+            loop {
+                if let Some(k) = g.0.pop_front() {
+                    g.1.remove(&k);
+                    break k;
+                }
+                g = q.cv.wait(g).unwrap();
+            }
+        };
+        let mut icon = crate::host::icon(&key.pkg, key.px);
+        icon.stamp = key.stamp();
+        if tx.send_blocking((key.id, icon)).is_err() {
+            return;
+        }
+    }
+}
+
+/// Host: a placeholder icon (see [`crate::host::icon`]).
+#[cfg(not(target_os = "android"))]
+pub fn synth(key: &str, px: u32) -> IconRgba {
+    crate::host::icon(key, px)
 }
 
 /// Android bitmaps are premultiplied RGBA; GPUI wants straight BGRA.

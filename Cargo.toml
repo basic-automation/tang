@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/motion", "crates/app", "crates/spike", "crates/core", "crates/theme", "crates/palette", "crates/preview", "crates/android-bridge", "crates/ui", "crates/feed"]
+members = ["crates/motion", "crates/app", "crates/spike", "crates/core", "crates/theme", "crates/palette", "crates/preview", "crates/android-bridge", "crates/ui", "crates/feed", "crates/desktop", "crates/desktop/shim"]
 exclude = ["vendor"]
 
 [profile.release]
@@ -11,3 +11,19 @@ strip = true
 # transparent (pre-multiplied alpha) window so the wallpaper shows through.
 [patch."https://github.com/itsbalamurali/gpui-mobile"]
 gpui-mobile = { path = "vendor/gpui-mobile" }
+
+# Vendored gpui-pre-linux 0.3.6 with one Tang patch (src/linux/touch_emu.rs):
+# GPUI_MOUSE_AS_TOUCH=1 turns the left mouse button into a finger for the
+# desktop runner (crates/desktop). Desktop-only; the phone never links it.
+[patch.crates-io]
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+
+# scripts/desktop.sh: our crates unoptimised (fast incremental rebuilds),
+# dependencies (gpui, wgpu, image, ort…) optimised so the window runs smoothly.
+[profile.desktop]
+inherits = "dev"
+debug = "line-tables-only"
+
+[profile.desktop.package."*"]
+opt-level = 3
+debug = false
