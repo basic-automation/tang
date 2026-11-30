@@ -60,7 +60,7 @@ pub enum Refused {
 
 /// Feeds served over plain HTTP are refused with a visible reason.
 pub fn check_url(url: &str) -> Result<(), Refused> {
-    if url.len() > 8 && url[..8].eq_ignore_ascii_case("https://") { Ok(()) } else { Err(Refused::NotHttps) }
+    if url.len() > 8 && url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) { Ok(()) } else { Err(Refused::NotHttps) }
 }
 
 impl Request {
