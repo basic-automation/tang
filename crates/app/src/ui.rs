@@ -10008,10 +10008,10 @@ impl Render for LauncherView {
         // No hits for a typed query: the same "nothang matches" card as the
         // drawer filter, with the web fallback (Pixel always offers one), so
         // the pill never sits over an empty screen. Fades with tog 249 (P9).
-        let no_hits = !self.query.trim().is_empty() && shown.is_empty() && rec_rows.is_empty();
+        let no_hits = !self.search.text().trim().is_empty() && shown.is_empty() && rec_rows.is_empty();
         let empty_a = self.tog(249, 0, no_hits).clamp(0.0, 1.0);
         let empty_card = (empty_a > 0.0).then(|| {
-            let q = self.query.clone();
+            let q = self.search.text().to_string();
             tang_ui::card(&t)
                 .bg(c(t.surface()))
                 .mx_4()
@@ -10024,7 +10024,7 @@ impl Render for LauncherView {
                 .flex_col()
                 .gap_2()
                 .text_color(c(t.text()))
-                .child(format!("Nothang matches “{}”", self.query.trim()))
+                .child(format!("Nothang matches “{}”", self.search.text().trim()))
                 .child(div().ty(Type::P).text_color(c(t.text_dim())).child("Check T9 mode, or ask the web."))
                 .child(
                     div()
@@ -10038,7 +10038,7 @@ impl Render for LauncherView {
                         .child("Ask the web ↗")
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             actions::web_search(&q);
-                            v.hide_keyboard();
+                            v.blur_field();
                             cx.notify();
                         })),
                 )

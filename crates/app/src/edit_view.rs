@@ -393,7 +393,7 @@ impl LauncherView {
                             // whole 48 dp target on screen at any font scale.
                             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::H2).text_color(c(t.text())).child(title))
                             .child(self.edit_item("edit-done", launcher_core::a11y::EDIT_DONE).flex_none().on_click(cx.listener(|v, _, _w, cx| {
-                                v.commit_ws_rename();
+                                v.workspace_rename_submit();
                                 v.edit.screen = None;
                                 v.layout_dirty = true;
                                 cx.notify();
