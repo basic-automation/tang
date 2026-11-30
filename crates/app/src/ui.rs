@@ -5086,7 +5086,7 @@ impl LauncherView {
                         )
                         .child(
                             div().flex().justify_end().gap_2()
-                                .child(div().id("pin-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
+                                .child(div().id("pin-cancel").px_4().py_2().text_color(c(t.text())).child("Nah, hang on").on_click(cx.listener(|v, _, _w, cx| {
                                     v.answer_pin(false, cx);
                                     cx.notify();
                                 })))
@@ -6178,12 +6178,16 @@ impl LauncherView {
         }
     }
 
-    fn home_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn home_menu_view(&self, vw: f32, vh: f32, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(m) = &self.home_menu else { return vec![] };
         let t = self.themes.active();
         let w = 256.0;
         let x = (f32::from(m.at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
-        let y = (f32::from(m.at.y) - 128.0).max(40.0);
+        // Keep the whole card above the gesture bar: 8 fixed rows, plus Feed
+        // when it's off and the workspace chips when there are several.
+        let rows = 8 + usize::from(!self.layout.home.feed) + usize::from(self.layout.workspaces.len() > 1);
+        let h = rows as f32 * popup::ROW_HIT + 8.0;
+        let y = (f32::from(m.at.y) - 128.0).min(vh - bottom - h - 12.0).max(40.0);
         use launcher_core::a11y::{self as ax, flag as axf, Role as AxRole};
         // The row's spoken label is its visible text (one constant for both).
         let item = |id: &'static str, g: popup::Glyph, label: &'static str| {
@@ -10316,7 +10320,7 @@ impl Render for LauncherView {
         // Overlays (motion-entrances step 3): each drawn through its presence,
         // so it enters and exits (HOME / Back clear state; the Fx plays the exit).
         use fx_view::{drawn, drawn_flag, Layers};
-        let ov_home_menu = { let e = drawn!(self, home_menu, home_menu, self.home_menu_view(vw, cx)); self.fx.layer(&self.fx.home_menu, e, Layers::ScrimFirst) };
+        let ov_home_menu = { let e = drawn!(self, home_menu, home_menu, self.home_menu_view(vw, vh, bottom, cx)); self.fx.layer(&self.fx.home_menu, e, Layers::ScrimFirst) };
         let ov_widget_menu = { let e = drawn!(self, widget_menu, widget_menu, self.widget_menu_view(vw, cx)); self.fx.layer(&self.fx.widget_menu, e, Layers::ScrimFirst) };
         let ov_lowdown_menu = { let e = drawn!(self, lowdown_menu, lowdown_menu, self.lowdown_menu_view(vw, cx)); self.fx.layer(&self.fx.lowdown_menu, e, Layers::ScrimFirst) };
         let ov_weather_details = { let e = drawn_flag!(self, weather_details, weather_details, self.weather_details_view(vw, cx)); self.fx.layer(&self.fx.weather_details, e, Layers::ScrimFirst) };
@@ -10351,6 +10355,13 @@ impl Render for LauncherView {
         let ov_preview = { let e = drawn!(self, preview, preview, self.preview_view(vw)); self.fx.layer(&self.fx.preview, e, Layers::All) };
         // Lifted widget: ghost 1:1 under the finger + footprint; enters / fades via fx.wdrag.
         let ov_wdrag = { let e = self.wdrag_view(cx); if self.wdrag.is_some() { self.fx.layer(&self.fx.wdrag, e, Layers::All) } else { e } };
+        // Edit screens run their own FLIPs and toggle fades while building, so
+        // ask for the next frame here: a removed page card otherwise freezes
+        // half-closed until the next touch.
+        let ov_edit = self.edit_view(vw, vh, top, bottom, cx);
+        if self.fx.needs_frame() || self.icons_moving.get() {
+            window.request_animation_frame();
+        }
         div()
             .id("root")
             .relative()
@@ -10634,7 +10645,7 @@ impl Render for LauncherView {
             .children(ov_widget_edit)
             .children(ov_settings)
             .children(ov_rec)
-            .children(self.edit_view(vw, vh, top, bottom, cx))
+            .children(ov_edit)
             .children(ov_shape)
             .children(menu_els)
             .children(ov_drop_bar)

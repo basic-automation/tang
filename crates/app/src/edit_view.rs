@@ -408,9 +408,9 @@ impl LauncherView {
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            // The title gives way (ellipsizes) so Done keeps its
+                            // The title wraps (never clips) and Done keeps its
                             // whole 48 dp target on screen at any font scale.
-                            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::H2).text_color(c(t.text())).child(title))
+                            .child(div().flex_1().min_w_0().ty(Type::H2).text_color(c(t.text())).child(title))
                             .child(self.edit_item("edit-done", launcher_core::a11y::EDIT_DONE).flex_none().on_click(cx.listener(|v, _, _w, cx| {
                                 v.commit_ws_rename();
                                 v.edit.screen = None;
@@ -585,7 +585,7 @@ impl LauncherView {
                                 cx.notify();
                             })))
                             // The default workspace has no trash until another is default.
-                            .child(self.edit_item_ax(SharedString::from(format!("ws-del-{i}")), "Delete…", ax::ws_action(ax::WsAction::Delete, &w.name, "")).text_color(c(t.accent())).on_click(cx.listener(move |v, _, _w, cx| {
+                            .child(self.edit_item_ax(SharedString::from(format!("ws-del-{i}")), "Ditch…", ax::ws_action(ax::WsAction::Delete, &w.name, "")).text_color(c(t.accent())).on_click(cx.listener(move |v, _, _w, cx| {
                                 v.edit.confirm = Some(Confirm::DeleteWorkspace(id_del.clone()));
                                 cx.notify();
                             })))
@@ -843,16 +843,16 @@ impl LauncherView {
                 .into_any_element()
         };
         let rows = vec![
-            row(PageKind::Grid, "Icon grid", "Another page of apps, folders and widgets", None),
-            row(PageKind::Feed, "Feed", "Your RSS feed, newest stories first", None),
+            row(PageKind::Grid, "Icon grid", "A blank grid. Drop apps, folders and widgets on that thang.", None),
+            row(PageKind::Feed, "Feed", "Your RSS and Atom feeds, Discover-style, minus the creep.", None),
             row(
                 PageKind::Recordings,
                 "Recordings",
-                "Call recordings, playable in place",
-                Some("Unavailable: no call recordings found yet. Turn on call recording in Phone → Settings."),
+                "Your calls on tape, played right there, bang",
+                Some("Can't yet: no calls on tape. Turn on call recording in Phone → Settings."),
             ),
         ];
-        self.sheet("add-page", "Add a page", rows, cx)
+        self.sheet("add-page", "Brang in a page", rows, cx)
     }
 
     fn theme_picker(&self, target: Option<String>, cx: &mut Context<Self>) -> AnyElement {
@@ -1140,9 +1140,9 @@ impl LauncherView {
         let (title, body) = match &cf {
             Confirm::DeleteWorkspace(id) => {
                 let name = self.layout.workspaces.iter().find(|w| &w.id == id).map(|w| w.name.clone()).unwrap_or_default();
-                (format!("Delete {name}?"), "Its apps return to the drawer.".to_string())
+                (format!("Ditch {name}?"), "Its apps hang back in the drawer.".to_string())
             }
-            Confirm::RemovePage(_, _, n) => ("Remove this page?".to_string(), format!("{n} apps and folders move to the drawer. Widgets on it are removed.")),
+            Confirm::RemovePage(_, _, n) => ("Ditch this page?".to_string(), format!("{n} apps and folders hang back in the drawer. Widgets on it get the boot.")),
         };
         let rows = vec![
             div().text_color(c(t.text_dim())).child(body).into_any_element(),
@@ -1150,7 +1150,7 @@ impl LauncherView {
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(self.edit_item("cf-cancel", "Cancel").on_click(cx.listener(|v, _, _w, cx| {
+                .child(self.edit_item("cf-cancel", "Nah, hang on").on_click(cx.listener(|v, _, _w, cx| {
                     v.edit.confirm = None;
                     cx.notify();
                 })))
