@@ -16,6 +16,8 @@ Same model, same 500-article corpus (`scripts/embed-bench/corpus.txt`, dumped fr
 † ort fp32 + int8 ran in one process: 53.6 s CPU together, split here by their wall-time ratio.
 
 ### Battery per pass, measured off USB (2026-11-28)
+**Measured 2026-11-30** (10a, off USB, screen locked, ort int8): round 1 embedded 253 articles in 11 s → 52.95 J window, 1.73 W baseline, **34 J ≈ 2.2 mAh net** (14.8 s CPU); rounds 2–3 (nothing to embed) ~3.5 J ≈ 0.2 mAh each.
+
 `scripts/smart-battery.sh`: sysfs voltage x current at 5 Hz, screen locked, minus a 30 s idle baseline; SmartJob forced with `cmd jobscheduler run -f`.
 
 | Round | Embedded | Wall | CPU | Net energy | Net charge |
