@@ -8,6 +8,7 @@ pub mod flog;
 pub mod thumbs;
 pub mod parse;
 pub mod prefs;
+pub mod preview;
 pub mod lists;
 pub mod rank;
 pub mod reader;

@@ -31,7 +31,7 @@ use tang_feed::script::{self, Script};
 use tang_feed::signals::ReadClock;
 use tang_feed::store::{Entry, Flag};
 use tang_feed::thumbs::{self, ThumbCache};
-use tang_feed::{opml, tags};
+use tang_feed::{opml, preview, tags};
 use tang_ui::{c, ca, hard_shadow, rec_glyph, RecGlyph};
 
 use super::LauncherView;
@@ -181,7 +181,18 @@ pub(super) struct Feed {
     lists: Vec<ListView>,
     git: GitPick,
     article: Option<(Entry, Option<Result<Article, String>>, ReadClock)>,
+    /// The reader's images were tapped to load (metered networks).
     show_images: bool,
+    /// Reader / card image URLs whose fetch or decode failed (a tap retries).
+    thumb_fail: std::collections::HashSet<String>,
+    /// Last unmetered answer and when it was read (re-read every few seconds, not once per article).
+    net: Cell<(Option<Instant>, bool)>,
+    /// Items whose card preview was looked up (or is being looked up) this session.
+    preview_asked: std::collections::HashSet<u64>,
+    preview_in_flight: usize,
+    /// Cards that gained a photo after they were laid out: true grows in place,
+    /// false swapped instantly (the card was above the viewport; scroll compensated).
+    grown: HashMap<u64, bool>,
     pull: f32,
     seen_past: usize,
     /// Card size picked in settings, applied once the list has faded out.
@@ -224,7 +235,7 @@ impl Default for Feed {
             eng: None, prefs: Prefs::default(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
-            picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
+            picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false, thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
             pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
         }
     }
@@ -473,10 +484,90 @@ impl LauncherView {
         card_kind(self.feed.prefs.density, has_thumb(&self.feed.ranked[i].entry.item))
     }
 
+    /// Card height for `item`. A card whose photo was resolved after layout grows
+    /// from its text height to its photo height (the only height change a card has).
+    fn feed_card_h(&self, item: &tang_feed::Item) -> f32 {
+        let (d, s) = (self.feed.prefs.density, tang_ui::font_scale());
+        let full = card_h_at(card_kind(d, has_thumb(item)), s);
+        let k = feed_key(&item.key);
+        match self.feed.grown.get(&k) {
+            Some(true) if has_thumb(item) => {
+                let from = card_h_at(card_kind(d, false), s);
+                from + (full - from) * self.appear_lv(192, k)
+            }
+            _ => full,
+        }
+    }
+
     /// Prefix sums of the ranked cards' heights (see `card_tops`).
     fn feed_tops(&self) -> Vec<f32> {
-        let (d, s) = (self.feed.prefs.density, tang_ui::font_scale());
-        card_tops(self.feed.ranked.iter().map(|r| card_h_at(card_kind(d, has_thumb(&r.entry.item)), s)))
+        card_tops(self.feed.ranked.iter().map(|r| self.feed_card_h(&r.entry.item)))
+    }
+
+    /// Unmetered right now (JNI), re-read at most every 5 s.
+    fn feed_unmetered(&self) -> bool {
+        let (at, v) = self.feed.net.get();
+        if at.is_some_and(|t| t.elapsed().as_secs_f32() < 5.0) { return v }
+        let v = br::unmetered();
+        self.feed.net.set((Some(Instant::now()), v));
+        v
+    }
+
+    /// Look up card photos for aggregator items near the viewport (`lo..hi`) that
+    /// have none: unmetered only, at most `preview::MAX_IN_FLIGHT` pages at once,
+    /// each item asked once (the store keeps the answer, "none found" included).
+    fn feed_previews(&mut self, lo: usize, hi: usize, cx: &mut Context<Self>) {
+        if self.feed.preview_in_flight >= preview::MAX_IN_FLIGHT || self.feed.eng.is_none() { return }
+        let want: Vec<(u64, String, String, String)> = self.feed.ranked.iter().take(hi).skip(lo)
+            .filter(|r| !has_thumb(&r.entry.item))
+            .filter_map(|r| { let l = r.entry.item.link.clone()?; Some((feed_key(&r.entry.item.key), r.entry.item.feed_url.clone(), r.entry.item.key.clone(), l)) })
+            .filter(|(k, f, _, l)| !self.feed.preview_asked.contains(k) && l.starts_with("https://") && preview::off_feed(f, l))
+            .take(preview::MAX_IN_FLIGHT - self.feed.preview_in_flight).collect();
+        if want.is_empty() || !preview::may_resolve(self.feed_unmetered()) { return }
+        for (k, feed, key, link) in want {
+            self.feed.preview_asked.insert(k);
+            self.feed.preview_in_flight += 1;
+            let eng = self.feed.eng.clone().unwrap();
+            let (f2, k2) = (feed.clone(), key.clone());
+            let task = cx.background_executor().spawn(async move {
+                if let Ok(Some(known)) = eng.lock().unwrap().store.preview(&feed, &key) { return known }
+                let found = match HttpTransport::with_timeout(preview::PAGE_TIMEOUT_SECS).get_prefix(&link, Kind::Preview, preview::PAGE_CAP_BYTES) {
+                    Ok(b) => preview::find(&link, &String::from_utf8_lossy(&b)),
+                    // A failed fetch is not "none found": it may be asked again next session.
+                    Err(_) => return None,
+                };
+                let _ = eng.lock().unwrap().store.set_preview(&feed, &key, found.as_deref(), now_s());
+                found
+            });
+            cx.spawn(async move |this, cx| {
+                let url = task.await;
+                let _ = this.update(cx, |v, cx| {
+                    v.feed.preview_in_flight = v.feed.preview_in_flight.saturating_sub(1);
+                    if let Some(u) = url { v.feed_set_preview(&f2, &k2, u) }
+                    cx.notify();
+                });
+            }).detach();
+        }
+    }
+
+    /// An item gained a card photo: the card grows into its photo form in place,
+    /// or, when it starts above the viewport, swaps at once with the scroll moved
+    /// by the same amount so nothing on screen shifts.
+    fn feed_set_preview(&mut self, feed: &str, key: &str, url: String) {
+        if !preview::acceptable(&url) { return }
+        let same = |it: &tang_feed::Item| it.feed_url == feed && it.key == key && it.thumbnail.is_none();
+        for e in self.feed.entries.iter_mut().filter(|e| same(&e.item)) { e.item.thumbnail = Some(url.clone()) }
+        let Some(i) = self.feed.ranked.iter().position(|r| same(&r.entry.item)) else { return };
+        let old = self.feed_tops();
+        let off = -f32::from(self.feed.scroll.offset().y);
+        self.feed.ranked[i].entry.item.thumbnail = Some(url);
+        let k = feed_key(key);
+        let above = self.feed.screen == Screen::List && old[i] < off;
+        self.feed.grown.insert(k, !above);
+        if above {
+            let d = self.feed_card_h(&self.feed.ranked[i].entry.item) - (old[i + 1] - old[i] - GAP);
+            self.feed.scroll.set_offset(gpui::point(px(0.0), px(-(off + d))));
+        }
     }
 
     /// Card index range to build: one screen above to about two below the viewport.
@@ -513,7 +604,11 @@ impl LauncherView {
             return t.clone();
         }
         // The page is open, so thumbnails may load on any network (roadmap rule).
-        if !thumbs::may_fetch_thumbs(br::unmetered(), self.feed.hosted) || !url.starts_with("https://") {
+        if !url.starts_with("https://") {
+            self.feed.thumb_fail.insert(url.to_string());
+            return None;
+        }
+        if !thumbs::may_fetch_thumbs(self.feed_unmetered(), self.feed.hosted) {
             return None;
         }
         self.feed.thumbs.insert(url.to_string(), None);
@@ -538,6 +633,7 @@ impl LauncherView {
         cx.spawn(async move |this, cx| {
             let im = task.await;
             let _ = this.update(cx, |v, cx| {
+                if im.is_none() { v.feed.thumb_fail.insert(key.clone()); }
                 v.feed.thumbs.insert(key, im);
                 cx.notify();
             });
@@ -807,18 +903,26 @@ impl LauncherView {
         }
         let mut clock = ReadClock::new();
         clock.visible(Instant::now().elapsed().as_secs_f64() + mono());
-        self.feed.show_images = br::unmetered();
+        self.feed.show_images = false;
         let content = r.entry.item.content.clone().filter(|_| r.entry.item.words >= 150);
+        let fetched_page = content.is_none();
+        // The page is fetched anyway: an aggregator item with no photo takes its preview from it.
+        let want_preview = fetched_page && !has_thumb(&r.entry.item) && preview::off_feed(&r.entry.item.feed_url, &link);
+        let (eng, pf, pk) = (self.feed.eng.clone(), r.entry.item.feed_url.clone(), r.entry.item.key.clone());
+        if want_preview { self.feed.preview_asked.insert(feed_key(&pk)); }
         self.feed.article = Some((r.entry.clone(), None, clock));
         self.feed.screen = Screen::Reader;
         self.feed.sheet_scroll = ScrollHandle::new();
         let task = cx.background_executor().spawn(async move {
             let html = match content { Some(c) => c, None => get_text(&link, Kind::Article)? };
-            Ok::<_, String>(reader::extract(&link, &html))
+            let found = if want_preview { Some(preview::find(&link, &html)) } else { None };
+            if let (Some(f), Some(eng)) = (&found, &eng) { let _ = eng.lock().unwrap().store.set_preview(&pf, &pk, f.as_deref(), now_s()); }
+            Ok::<_, String>((reader::extract(&link, &html), found.flatten(), pf, pk))
         });
         cx.spawn(async move |this, cx| {
             let a = task.await;
             let _ = this.update(cx, |v, cx| {
+                let a = a.map(|(a, found, f, k)| { if let Some(u) = found { v.feed_set_preview(&f, &k, u) } a });
                 if let Some(x) = v.feed.article.as_mut() { x.1 = Some(a) }
                 cx.notify();
             });
@@ -1066,7 +1170,6 @@ impl LauncherView {
         // has a thumbnail URL), so prefix sums place every card and only those near
         // the viewport are built; spacers keep the scroll extent (665 cards per
         // frame dropped a scroll gesture to 8 fps on the 10a).
-        let (density, fs) = (self.feed.prefs.density, tang_ui::font_scale());
         // D1 (P4): refresh / re-rank FLIPs cards from their old slot (known
         // heights: positions are known, no measuring), new items grow in from
         // the top with a stagger, dropped ones close their slot.
@@ -1078,7 +1181,7 @@ impl LauncherView {
         let index: std::collections::HashMap<u64, usize> = keys.iter().enumerate().map(|(i, k)| (*k, i)).collect();
         // Leaving rows keep the height they last had.
         let hs: Vec<f32> = rows.iter().map(|(k, _)| match index.get(k) {
-            Some(&i) => card_h_at(card_kind(density, has_thumb(&self.feed.ranked[i].entry.item)), fs),
+            Some(&i) => self.feed_card_h(&self.feed.ranked[i].entry.item),
             None => self.feed.flip.height(k),
         }).collect();
         let ty = card_tops(hs.iter().copied());
@@ -1088,6 +1191,7 @@ impl LauncherView {
         let m = rows.len();
         let (lo, hi) = window_range(-f32::from(self.feed.scroll.offset().y), &ty);
         self.feed.near_hi = hi;
+        self.feed_previews(lo, hi.min(self.feed.ranked.len()), cx);
         *win.borrow_mut() = Some((ty.clone(), (lo, hi)));
         if lo > 0 { col = col.child(div().flex_none().h(px(ty[lo] - GAP))) }
         for (d, (k, fx)) in rows[lo..hi].iter().enumerate() {
@@ -1103,6 +1207,9 @@ impl LauncherView {
                 CardKind::Thumb | CardKind::Line => self.feed_compact(t, i, &subs, cx),
             };
             let el = if list_a < 1.0 { div().opacity(list_a).child(el).into_any_element() } else { el };
+            // A card growing into its photo form: clipped to its current height.
+            let full = card_h_at(self.feed_kind(i), tang_ui::font_scale());
+            let el = if h < full - 0.5 { div().flex_none().h(px(h)).overflow_hidden().child(el).into_any_element() } else { el };
             col = col.child(if fx.is_rest() { el } else {
                 div().flex_none().when(fx.grow < 1.0, |d| d.max_h(px(h * fx.grow)).overflow_hidden())
                     .child(div().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).child(el)).into_any_element()
@@ -1415,7 +1522,7 @@ impl LauncherView {
             }
             Some(Ok(a)) => {
                 if let Some(h) = a.hero.clone().or(e.item.thumbnail.clone()) {
-                    body = body.child(self.feed_reader_image(t, "feed-hero-img", h, cx));
+                    body = body.child(self.feed_reader_image(t, "feed-hero-img", h, None, cx));
                 }
                 // motion: static (reader meta, fixed while the reader is open)
                 body = body.child(rt(Type::H2, c(t.text()), e.item.title.clone()).relative()
@@ -1455,7 +1562,10 @@ impl LauncherView {
                                 .when(matches!(b, Block::Quote(_)), |d| d.pl_3().border_l_2().border_color(c(t.accent()))))
                         }
                         Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), s.clone()))),
-                        Block::Image { src, .. } => body.child(self.feed_reader_image(t, "feed-img", src.clone(), cx).id(("feed-img", bi))),
+                        Block::Image { src, w, h, .. } => {
+                            let ratio = (*w).zip(*h).filter(|(w, h)| *w > 0 && *h > 0).map(|(w, h)| w as f32 / h as f32);
+                            body.child(self.feed_reader_image(t, "feed-img", src.clone(), ratio, cx).id(("feed-img", bi)))
+                        }
                     };
                 }
             }
@@ -1463,16 +1573,34 @@ impl LauncherView {
         div().size_full().flex().flex_col().child(chrome).child(body).into_any_element()
     }
 
-    /// Images in the reader are optional: loaded automatically only on unmetered, else tap to load.
-    fn feed_reader_image(&mut self, t: &Theme, id: &'static str, src: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        if self.feed.show_images || self.feed.thumbs.contains_key(&src) {
-            if let Some(im) = self.feed_thumb(&src, cx) {
-                return div().id(id).w_full().rounded(px(12.0)).overflow_hidden().child(img(im).w_full().h(px(200.0)).rounded(px(12.0)).object_fit(gpui::ObjectFit::Cover));
-            }
-        }
-        div().id(id).h(px(48.0)).rounded(px(12.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
-            .child(dm(Type::Details, c(t.text_dim()), "Tap to load image"))
-            .on_click(cx.listener(move |v, _, _w, cx| { v.feed.show_images = true; let _ = v.feed_thumb(&src, cx); cx.notify(); }))
+    /// Reader images: loaded by themselves on unmetered networks, else on a tap. The box is
+    /// reserved up front at the tag's aspect ratio (16:9 when it gives none) and never
+    /// changes height: the picture fades in inside it (letterboxed when its real shape
+    /// differs), so the text below never moves. Loading, failed and tap-to-load are
+    /// separate states; a failed image retries on a tap.
+    fn feed_reader_image(&mut self, t: &Theme, id: &'static str, src: String, ratio: Option<f32>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let auto = thumbs::auto_load_inline(self.feed_unmetered());
+        let asked = self.feed.thumbs.contains_key(&src);
+        let failed = self.feed.thumb_fail.contains(&src);
+        let mut im = self.feed.thumbs.get(&src).cloned().flatten();
+        let st = thumbs::img_state(im.is_some(), failed, asked, auto, self.feed.show_images);
+        if st == thumbs::ImgState::Loading && !asked { im = self.feed_thumb(&src, cx) }
+        let lv = self.tog(193, feed_key(&src), im.is_some()).clamp(0.0, 1.0);
+        let label = match st {
+            thumbs::ImgState::Failed => Some("Image went bang · tap to try again, gang"),
+            thumbs::ImgState::TapToLoad => Some("Tap to load image, hang"),
+            _ => None,
+        };
+        let fit = if ratio.is_some() { gpui::ObjectFit::Cover } else { gpui::ObjectFit::Contain };
+        div().id(id).relative().w_full().flex_none().aspect_ratio(ratio.unwrap_or(16.0 / 9.0).clamp(0.5, 3.0)).rounded(px(12.0)).overflow_hidden().bg(c(popup::muted(t)))
+            .children(label.map(|l| div().absolute().inset_0().flex().items_center().justify_center().opacity(1.0 - lv).child(dm(Type::Details, c(t.text_dim()), l))))
+            .children(im.map(|im| img(im).absolute().top_0().left_0().size_full().rounded(px(12.0)).object_fit(fit).opacity(lv)))
+            .on_click(cx.listener(move |v, _, _w, cx| {
+                if v.feed.thumb_fail.remove(&src) { v.feed.thumbs.remove(&src); }
+                v.feed.show_images = true;
+                let _ = v.feed_thumb(&src, cx);
+                cx.notify();
+            }))
     }
 
     // ---------- sheets ----------
@@ -2221,6 +2349,9 @@ impl LauncherView {
         self.feed.tag = None;
         self.feed.article = None;
         self.feed.thumbs.clear();
+        self.feed.thumb_fail.clear();
+        self.feed.grown.clear();
+        self.feed.preview_asked.clear();
         self.feed.suggestions.clear();
         *self.feed.subs_cache.borrow_mut() = None;
         cx.notify();

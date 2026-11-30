@@ -48,6 +48,20 @@ impl ThumbCache {
 /// Thumbnails load only on unmetered networks, or while the −1 page is open.
 pub fn may_fetch_thumbs(unmetered: bool, page_open: bool) -> bool { unmetered || page_open }
 
+/// Reader images load by themselves only on unmetered networks; on metered
+/// ones each waits for a tap. (Read the network state fresh, not once per article.)
+pub fn auto_load_inline(unmetered: bool) -> bool { unmetered }
+
+/// Where a reader image is: drawn, on its way, failed (tap retries), or waiting for a tap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImgState { Loaded, Loading, Failed, TapToLoad }
+
+/// `loaded`/`failed`/`asked` describe the URL's fetch; `auto` is `auto_load_inline` now;
+/// `tapped` is a tap on this image (or "load images" for the article).
+pub fn img_state(loaded: bool, failed: bool, asked: bool, auto: bool, tapped: bool) -> ImgState {
+    if loaded { ImgState::Loaded } else if failed { ImgState::Failed } else if asked || auto || tapped { ImgState::Loading } else { ImgState::TapToLoad }
+}
+
 /// Largest thumbnail width kept in memory.
 pub const MAX_W: u32 = 640;
 
@@ -58,4 +72,28 @@ pub fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let mut buf = im.to_rgba8();
     for p in buf.pixels_mut() { p.0.swap(0, 2) }
     Some((buf.width(), buf.height(), buf.into_raw()))
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    #[test]
+    fn metered_gate() {
+        assert!(auto_load_inline(true));
+        assert!(!auto_load_inline(false));
+        assert!(may_fetch_thumbs(false, true) && may_fetch_thumbs(true, false) && !may_fetch_thumbs(false, false));
+    }
+
+    #[test]
+    fn loading_is_not_tap_to_load() {
+        // Unmetered: a fresh image is loading, never a "tap to load" pill.
+        assert_eq!(img_state(false, false, false, true, false), ImgState::Loading);
+        // Metered: waits for a tap; once tapped it loads.
+        assert_eq!(img_state(false, false, false, false, false), ImgState::TapToLoad);
+        assert_eq!(img_state(false, false, false, false, true), ImgState::Loading);
+        // A failure is its own state on any network, and loaded wins.
+        assert_eq!(img_state(false, true, true, true, false), ImgState::Failed);
+        assert_eq!(img_state(true, false, true, false, false), ImgState::Loaded);
+    }
 }

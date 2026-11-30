@@ -74,3 +74,15 @@ fn old_items_do_not_churn() {
     s.prune(now, 500, tang_feed::store::DEFAULT_MAX_AGE_SECS).unwrap();
     assert_eq!(s.upsert(&[old, fresh], now).unwrap(), 0, "second fetch brings nothing new");
 }
+
+#[test]
+fn item_without_media_takes_first_real_img_from_content() {
+    let rss = br#"<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+      <item><title>a</title><link>https://e.com/a</link><guid>a</guid>
+        <description><![CDATA[<img src="https://e.com/pixel.gif" width="1" height="1"><p>x</p><img src="/pics/real.jpg">]]></description></item>
+      <item><title>b</title><link>https://news.ycombinator.com/item?id=1</link><guid>b</guid><description>Comments</description></item>
+    </channel></rss>"#;
+    let p = tang_feed::parse::parse("https://e.com/feed", rss).unwrap();
+    assert_eq!(p.items[0].thumbnail.as_deref(), Some("https://e.com/pics/real.jpg"));
+    assert_eq!(p.items[1].thumbnail, None);
+}

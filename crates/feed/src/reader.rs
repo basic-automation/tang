@@ -12,7 +12,9 @@ pub enum Block {
     Quote(Vec<Inline>),
     Bullet(Vec<Inline>),
     Code(String),
-    Image { src: String, alt: String },
+    /// `w`/`h` from the tag's width/height attributes (CSS px), when given: the reader
+    /// reserves the box at that aspect ratio before the bytes land.
+    Image { src: String, alt: String, w: Option<u32>, h: Option<u32> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,9 +28,9 @@ const DROP: &[&str] = &["script", "style", "noscript", "nav", "header", "footer"
 
 /// Lightweight tag tokenizer.
 #[derive(Debug)]
-enum Tok<'a> { Open(String, &'a str), Close(String), Text(&'a str) }
+pub(crate) enum Tok<'a> { Open(String, &'a str), Close(String), Text(&'a str) }
 
-fn tokenize(h: &str) -> Vec<Tok<'_>> {
+pub(crate) fn tokenize(h: &str) -> Vec<Tok<'_>> {
     let mut out = vec![];
     let b = h.as_bytes();
     let mut i = 0;
@@ -52,7 +54,7 @@ fn tokenize(h: &str) -> Vec<Tok<'_>> {
     out
 }
 
-fn attr(a: &str, name: &str) -> Option<String> {
+pub(crate) fn attr(a: &str, name: &str) -> Option<String> {
     let l = a.to_ascii_lowercase();
     let mut from = 0;
     while let Some(p) = l[from..].find(name) {
@@ -94,7 +96,7 @@ pub fn decode(s: &str) -> String {
 }
 
 /// Pick the content root: <article>, else <main>, else the element with the most <p> text.
-fn content_slice(h: &str) -> &str {
+pub(crate) fn content_slice(h: &str) -> &str {
     let l = h.to_ascii_lowercase();
     for tag in ["article", "main"] {
         if let Some(s) = l.find(&format!("<{tag}")) {
@@ -140,9 +142,12 @@ pub fn extract(base_url: &str, html: &str) -> Article {
                     "a" => { if let Some(h) = attr(a, "href") { if !h.starts_with("javascript:") { link = Some((resolve(base_url, &h), String::new())) } } }
                     "img" => {
                         let src = attr(a, "src").or_else(|| attr(a, "data-src"));
-                        if let Some(s) = src.filter(|s| !s.starts_with("data:")) {
+                        let (w, h) = (dim(a, "width"), dim(a, "height"));
+                        // 1×1 beacons and spacers are not pictures.
+                        let pixel = w.is_some_and(|w| w <= 2) || h.is_some_and(|h| h <= 2);
+                        if let Some(s) = src.filter(|s| !s.starts_with("data:") && !pixel) {
                             flush(&mut blocks, &mut cur, kind);
-                            blocks.push(Block::Image { src: resolve(base_url, &s), alt: attr(a, "alt").unwrap_or_default() });
+                            blocks.push(Block::Image { src: resolve(base_url, &s), alt: attr(a, "alt").unwrap_or_default(), w, h });
                         }
                     }
                     _ => {}
@@ -190,9 +195,16 @@ fn normalise(v: &mut Vec<Inline>) {
     *v = out;
 }
 
+/// A width/height attribute as whole px ("640", "640px"); percentages and junk are None.
+pub(crate) fn dim(a: &str, name: &str) -> Option<u32> {
+    let v = attr(a, name)?;
+    let v = v.trim().trim_end_matches("px").trim();
+    v.parse::<f32>().ok().filter(|x| x.is_finite() && *x > 0.0).map(|x| x.round() as u32)
+}
+
 fn collapse(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
 
-fn meta(html: &str, prop: &str) -> Option<String> {
+pub(crate) fn meta(html: &str, prop: &str) -> Option<String> {
     for t in tokenize(html) {
         if let Tok::Open(n, a) = &t { if n == "meta" && attr(a, "property").or_else(|| attr(a, "name")).as_deref() == Some(prop) { return attr(a, "content") } }
         if let Tok::Open(n, _) = &t { if n == "body" { break } }

@@ -68,7 +68,9 @@ impl Store {
              CREATE INDEX IF NOT EXISTS items_pub ON items(published DESC);
              CREATE TABLE IF NOT EXISTS fetch_state(feed_url TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS vectors(feed_url TEXT NOT NULL, key TEXT NOT NULL, v BLOB NOT NULL, PRIMARY KEY(feed_url, key));",
+             CREATE TABLE IF NOT EXISTS vectors(feed_url TEXT NOT NULL, key TEXT NOT NULL, v BLOB NOT NULL, PRIMARY KEY(feed_url, key));
+             CREATE TABLE IF NOT EXISTS previews(feed_url TEXT NOT NULL, key TEXT NOT NULL, url TEXT, checked INTEGER NOT NULL,
+               PRIMARY KEY(feed_url, key));",
         )?;
         Ok(Self { db })
     }
@@ -137,9 +139,12 @@ impl Store {
         Ok(())
     }
 
-    /// Newest first (undated items sort by fetch time).
+    /// Newest first (undated items sort by fetch time). An item with no thumbnail of its
+    /// own carries its resolved page preview (see `set_preview`) as its thumbnail.
     pub fn all(&self, limit: usize) -> rusqlite::Result<Vec<Entry>> {
-        let mut st = self.db.prepare(&format!("SELECT {COLS} FROM items ORDER BY COALESCE(published, fetched) DESC LIMIT ?"))?;
+        let cols = COLS.split(',').map(|c| match c.trim() { "thumbnail" => "COALESCE(i.thumbnail, p.url)".to_string(), c => format!("i.{c}") }).collect::<Vec<_>>().join(",");
+        let mut st = self.db.prepare(&format!("SELECT {cols} FROM items i LEFT JOIN previews p ON p.feed_url=i.feed_url AND p.key=i.key
+            ORDER BY COALESCE(i.published, i.fetched) DESC LIMIT ?"))?;
         let rows = st.query_map([limit as i64], entry)?;
         rows.collect()
     }
@@ -152,6 +157,7 @@ impl Store {
         self.db.execute("DELETE FROM items WHERE feed_url=?", [feed_url])?;
         self.db.execute("DELETE FROM fetch_state WHERE feed_url=?", [feed_url])?;
         self.db.execute("DELETE FROM vectors WHERE feed_url=?", [feed_url])?;
+        self.db.execute("DELETE FROM previews WHERE feed_url=?", [feed_url])?;
         Ok(())
     }
 
@@ -167,6 +173,7 @@ impl Store {
             [max_per_feed as i64],
         )?;
         self.db.execute("DELETE FROM vectors WHERE NOT EXISTS (SELECT 1 FROM items i WHERE i.feed_url=vectors.feed_url AND i.key=vectors.key)", [])?;
+        self.db.execute("DELETE FROM previews WHERE NOT EXISTS (SELECT 1 FROM items i WHERE i.feed_url=previews.feed_url AND i.key=previews.key)", [])?;
         Ok(())
     }
 
@@ -184,7 +191,7 @@ impl Store {
     /// unconditional) and every vector, in one transaction. Keeps `kv` (prefs).
     pub fn clear_articles(&mut self) -> rusqlite::Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute_batch("DELETE FROM items; DELETE FROM fetch_state; DELETE FROM vectors;")?;
+        tx.execute_batch("DELETE FROM items; DELETE FROM fetch_state; DELETE FROM vectors; DELETE FROM previews;")?;
         tx.commit()
     }
 
@@ -200,7 +207,7 @@ impl Store {
     /// Feed reset "Start over": every table emptied, `kv` (prefs) included, in one transaction.
     pub fn start_over(&mut self) -> rusqlite::Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute_batch("DELETE FROM items; DELETE FROM fetch_state; DELETE FROM vectors; DELETE FROM kv;")?;
+        tx.execute_batch("DELETE FROM items; DELETE FROM fetch_state; DELETE FROM vectors; DELETE FROM previews; DELETE FROM kv;")?;
         tx.commit()
     }
 
@@ -209,6 +216,20 @@ impl Store {
     }
     pub fn set_kv(&self, k: &str, v: &str) -> rusqlite::Result<()> {
         self.db.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", [k, v])?;
+        Ok(())
+    }
+}
+
+/// Card preview images resolved from an item's linked page (aggregator items).
+impl Store {
+    /// `None`: never looked. `Some(None)`: looked, nothing usable (don't refetch).
+    /// `Some(Some(url))`: the preview image.
+    pub fn preview(&self, feed_url: &str, key: &str) -> rusqlite::Result<Option<Option<String>>> {
+        self.db.query_row("SELECT url FROM previews WHERE feed_url=? AND key=?", [feed_url, key], |r| r.get::<_, Option<String>>(0)).optional()
+    }
+    /// Record what a page lookup found (`None` = the "none found" marker).
+    pub fn set_preview(&self, feed_url: &str, key: &str, url: Option<&str>, now: i64) -> rusqlite::Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO previews VALUES(?,?,?,?)", params![feed_url, key, url, now])?;
         Ok(())
     }
 }
@@ -312,5 +333,48 @@ mod reset_tests {
         assert_eq!(n(&s, "kv"), 0);
         assert_eq!(crate::prefs::Prefs::load(&s), crate::prefs::Prefs::default());
         assert!(!crate::prefs::Prefs::load(&s).smart_topics);
+    }
+
+    #[test]
+    fn preview_cache_and_none_marker() {
+        let mut s = Store::in_memory().unwrap();
+        s.upsert(&[item("a"), item("b")], 1_000).unwrap();
+        assert_eq!(s.preview("f", "a").unwrap(), None, "never looked");
+        s.set_preview("f", "a", Some("https://e.com/a.jpg"), 1).unwrap();
+        s.set_preview("f", "b", None, 1).unwrap();
+        assert_eq!(s.preview("f", "a").unwrap(), Some(Some("https://e.com/a.jpg".into())));
+        assert_eq!(s.preview("f", "b").unwrap(), Some(None), "none marker sticks");
+        let all = s.all(10).unwrap();
+        let th = |k: &str| all.iter().find(|e| e.item.key == k).unwrap().item.thumbnail.clone();
+        assert_eq!(th("a").as_deref(), Some("https://e.com/a.jpg"));
+        assert_eq!(th("b"), None);
+        // The feed's own thumbnail beats a resolved preview.
+        let mut own = item("a");
+        own.thumbnail = Some("https://f/own.jpg".into());
+        s.upsert(&[own], 1_001).unwrap();
+        assert_eq!(s.all(10).unwrap().iter().find(|e| e.item.key == "a").unwrap().item.thumbnail.as_deref(), Some("https://f/own.jpg"));
+        s.clear_articles().unwrap();
+        assert_eq!(n(&s, "previews"), 0);
+    }
+
+    #[test]
+    fn previews_table_migrates_an_old_db() {
+        let dir = std::env::temp_dir().join(format!("tang-prev-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("old.db");
+        let _ = std::fs::remove_file(&path);
+        {
+            // A store from before previews existed: no `previews` table.
+            let s = Store::open(&path).unwrap();
+            s.db.execute_batch("DROP TABLE previews;").unwrap();
+            let mut s = s;
+            s.upsert(&[item("a")], 1_000).unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.all(10).unwrap().len(), 1, "items kept");
+        assert_eq!(s.preview("f", "a").unwrap(), None);
+        s.set_preview("f", "a", None, 1).unwrap();
+        assert_eq!(n(&s, "previews"), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
