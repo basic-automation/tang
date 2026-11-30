@@ -1185,7 +1185,7 @@ impl LauncherView {
         // text rolls between states, and it closes when done.
         let pl = self.tog(180, 0, self.feed.pull > 8.0 || self.feed.refreshing).clamp(0.0, 1.0);
         if pl > 0.0 {
-            let label = if self.feed.refreshing { "Refreshing…" } else if self.feed.pull > PULL_TRIGGER { "Release to refresh" } else { "Pull to refresh" };
+            let label = if self.feed.refreshing { "Fetching the gang…" } else if self.feed.pull > PULL_TRIGGER { "Let go, bang" } else { "Pull for fresh slang" };
             col = col.child(div().flex().justify_center().max_h(px(24.0 * pl)).overflow_hidden().opacity(pl)
                 .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(self.rolled(181, 0, label))));
         }
