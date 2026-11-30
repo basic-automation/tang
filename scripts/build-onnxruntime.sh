@@ -8,13 +8,16 @@
 # Needs: git, cmake ≥ 3.28, python3, ANDROID_HOME, ANDROID_NDK_HOME.
 # Minimal build: CPU execution provider only, no telemetry, release, shared lib.
 set -euo pipefail
+# NOTE 2026-11-30: github.com/microsoft/onnxruntime returns 404 (repo gone,
+# no redirect). Point ORT_REPO at a trusted source before using this.
+ORT_REPO="${ORT_REPO:-https://github.com/microsoft/onnxruntime.git}"
 ORT_TAG=v1.22.0
 OUT="${1:-$HOME/.cache/tang/onnxruntime-src}"
 : "${ANDROID_HOME:?set ANDROID_HOME}" "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME}"
 mkdir -p "$OUT"
 SRC="$OUT/onnxruntime"
 if [[ ! -d $SRC/.git ]]; then
-  git clone --depth 1 --branch "$ORT_TAG" --recursive --shallow-submodules https://github.com/microsoft/onnxruntime.git "$SRC"
+  git clone --depth 1 --branch "$ORT_TAG" --recursive --shallow-submodules "$ORT_REPO" "$SRC"
 fi
 cd "$SRC"
 gen=(--cmake_generator "Unix Makefiles"); command -v ninja >/dev/null && gen=(--cmake_generator Ninja)
