@@ -60,7 +60,7 @@ pub enum Refused {
 
 /// Feeds served over plain HTTP are refused with a visible reason.
 pub fn check_url(url: &str) -> Result<(), Refused> {
-    if url.len() > 8 && url[..8].eq_ignore_ascii_case("https://") { Ok(()) } else { Err(Refused::NotHttps) }
+    if url.len() > 8 && url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) { Ok(()) } else { Err(Refused::NotHttps) }
 }
 
 impl Request {
@@ -127,12 +127,17 @@ pub trait Transport { fn get(&self, req: &Request) -> Outcome; }
 pub struct HttpTransport { agent: ureq::Agent }
 
 impl Default for HttpTransport {
-    fn default() -> Self {
+    fn default() -> Self { Self::with_timeout(TIMEOUT_SECS) }
+}
+
+impl HttpTransport {
+    /// Same policy as `default()` with a different whole-request timeout.
+    pub fn with_timeout(secs: u64) -> Self {
         use ureq::tls::TlsConfig;
         let agent = ureq::Agent::config_builder()
             .https_only(true)
             .user_agent(USER_AGENT)
-            .timeout_global(Some(std::time::Duration::from_secs(TIMEOUT_SECS)))
+            .timeout_global(Some(std::time::Duration::from_secs(secs)))
             .http_status_as_error(false)
             .save_redirect_history(false)
             .tls_config(TlsConfig::builder().root_certs(root_certs()).build())
@@ -171,6 +176,23 @@ impl Transport for HttpTransport {
 }
 
 impl HttpTransport {
+    /// GET `url` and keep at most `cap` body bytes (a page's `<head>` for its preview
+    /// image; the rest is never read). 200 only; anything else is an error.
+    pub fn get_prefix(&self, url: &str, kind: crate::flog::Kind, cap: u64) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        let res = (|| {
+            check_url(url).map_err(|e| e.to_string())?;
+            let mut resp = self.agent.get(url).call().map_err(|e| e.to_string())?;
+            let code = resp.status().as_u16();
+            if code != 200 { return Err(code.to_string()) }
+            let mut out = vec![];
+            resp.body_mut().with_config().limit(u64::MAX).reader().take(cap).read_to_end(&mut out).map_err(|e| e.to_string())?;
+            Ok(out)
+        })();
+        crate::flog::event(&["net", &crate::flog::host(url), kind.as_str(), if res.is_ok() { "200" } else { "fail" }]);
+        res
+    }
+
     fn get_inner(&self, req: &Request) -> Outcome {
         if check_url(&req.url).is_err() { return Outcome::Failed(Refused::NotHttps.to_string()) }
         let mut r = self.agent.get(&req.url);

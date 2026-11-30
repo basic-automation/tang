@@ -173,3 +173,24 @@ mod tests {
         assert_eq!(f.event.unwrap().location, None);
     }
 }
+
+/// Desktop: the clock and a fixed battery; no weather, alarms or calendar.
+#[cfg(not(target_os = "android"))]
+mod desktop {
+    pub fn facts() -> Option<launcher_core::lowdown::Facts> {
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        let s = std::fs::read_to_string(crate::host::data_dir().join("lowdown.txt")).unwrap_or_default();
+        let mut lines = format!("now\t{ms}\t0\n");
+        lines.push_str(&s);
+        Some(super::parse(&lines))
+    }
+    pub fn watch(_on: bool) {}
+    pub fn geocode(_city: &str) -> String { String::new() }
+    pub fn configure_weather(_on: bool, _url: &str, _hours: u8) {}
+    pub fn weather_fetch_on_view() {}
+    pub fn open_weather_app() { crate::host::record("open weather app"); }
+    pub fn request_calendar() { crate::host::record("request calendar permission"); }
+    pub fn open(kind: i32, id: i64) { crate::host::record(format!("lowdown open {kind} {id}")); }
+}
+#[cfg(not(target_os = "android"))]
+pub use desktop::*;

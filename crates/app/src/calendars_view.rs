@@ -14,8 +14,8 @@ impl CalScreen {
     fn depth(&self) -> u8 { match self { CalScreen::List => 0, CalScreen::Pick | CalScreen::Link(_) => 1, CalScreen::Provider(_) => 2 } }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum CalField { Url, Name }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CalField { Url, Name }
 
 #[derive(Clone)]
 pub(super) struct CalSheet {
@@ -24,12 +24,15 @@ pub(super) struct CalSheet {
     pub granted: bool,
     pub status: HashMap<String, (String, i64)>,
     pub counts: HashMap<String, (usize, Option<String>)>,
-    pub url: String,
-    pub name: String,
+    pub url: TextFieldState,
+    pub name: TextFieldState,
     pub focus: Option<CalField>,
     pub msg: String,
     pub busy: bool,
     pub confirm: bool,
+    /// Providers with a visible device calendar (from ACCOUNT_TYPE); None
+    /// until the first background read lands, so the picker never guesses.
+    pub synced: Option<Vec<Provider>>,
 }
 
 fn files() -> std::path::PathBuf { actions::files_dir() }
@@ -45,7 +48,7 @@ fn ago_at(at: i64, now: i64) -> String {
 impl LauncherView {
     pub(super) fn open_calendars(&mut self, cx: &mut Context<Self>) {
         let prefs = CalendarPrefs::load(&bcal::prefs_path(&files()));
-        self.calendars = Some(CalSheet { screen: CalScreen::List, prefs, granted: true, status: HashMap::new(), counts: HashMap::new(), url: String::new(), name: String::new(), focus: None, msg: String::new(), busy: false, confirm: false });
+        self.calendars = Some(CalSheet { screen: CalScreen::List, prefs, granted: true, status: HashMap::new(), counts: HashMap::new(), url: text_input::single("", text_input::cap::CALENDAR), name: text_input::single("", text_input::cap::CALENDAR), focus: None, msg: String::new(), busy: false, confirm: false, synced: None });
         self.cal_reload(cx);
     }
 
@@ -60,12 +63,14 @@ impl LauncherView {
             let n = now() as i64;
             let (from, to) = bcal::window(n);
             let (_, counts) = bcal::ics_day(&f, &prefs, n, bcal::local(from - 86_400, to + 86_400), bcal::zone);
-            (prefs, granted, bcal::status(), counts)
+            let mut synced: Vec<Provider> = list.iter().filter_map(|d| Provider::from_account_type(&d.account_type)).collect();
+            synced.sort_by_key(|p| *p as u8); synced.dedup();
+            (prefs, granted, bcal::status(), counts, synced)
         });
         cx.spawn(async move |this, cx| {
-            let (prefs, granted, status, counts) = task.await;
+            let (prefs, granted, status, counts, synced) = task.await;
             let _ = this.update(cx, |v, cx| {
-                if let Some(s) = v.calendars.as_mut() { s.prefs = prefs; s.granted = granted; s.status = status; s.counts = counts; }
+                if let Some(s) = v.calendars.as_mut() { s.prefs = prefs; s.granted = granted; s.status = status; s.counts = counts; s.synced = Some(synced); }
                 cx.notify();
             });
         }).detach();
@@ -87,50 +92,35 @@ impl LauncherView {
             s.confirm = false;
             s.focus = None;
         }
-        self.hide_keyboard();
+        self.blur_field();
     }
 
     /// Back inside the sheet: sub-page → list; list → close. True if handled.
     pub(super) fn cal_back(&mut self) -> bool {
         let Some(s) = self.calendars.as_ref() else { return false };
         match s.screen.clone() {
-            CalScreen::List => { self.calendars = None; self.hide_keyboard(); } // motion: exits via fx.calendars
+            CalScreen::List => { self.calendars = None; self.blur_field(); } // motion: exits via fx.calendars
             CalScreen::Provider(_) => self.cal_go(CalScreen::Pick),
             _ => self.cal_go(CalScreen::List),
         }
         true
     }
 
-    fn cal_focus(&mut self, f: CalField) {
+    pub(super) fn cal_focus(&mut self, f: CalField) {
         if let Some(s) = self.calendars.as_mut() { s.focus = Some(f) }
-        self.keyboard = true;
-        gpui_mobile::set_text_input_callback(Some(Box::new(|t: &str| PENDING.lock().unwrap().push(t.to_string()))));
-        gpui_mobile::show_keyboard_with_type(gpui_mobile::KeyboardType::Default);
-    }
-
-    /// Keyboard text for the focused field. True if consumed.
-    pub(super) fn cal_input(&mut self, t: &str) -> bool {
-        let Some(s) = self.calendars.as_mut() else { return false };
-        let Some(f) = s.focus else { return false };
-        let buf = match f { CalField::Url => &mut s.url, CalField::Name => &mut s.name };
-        match t {
-            "\x08" => { buf.pop(); }
-            "\n" => { s.focus = None; self.hide_keyboard(); }
-            x => if buf.chars().count() < 2048 { buf.push_str(x) },
-        }
-        true
+        self.focus_field(FocusedField::Calendar(f));
     }
 
     fn cal_add(&mut self, p: Provider, cx: &mut Context<Self>) {
         let Some(s) = self.calendars.as_mut() else { return };
-        let url = match cal::normalize_url(&s.url) { Ok(u) => u, Err(e) => { s.msg = e.into(); return } };
+        let url = match cal::normalize_url(s.url.text()) { Ok(u) => u, Err(e) => { s.msg = e.into(); return } };
         s.busy = true;
         s.msg = "Fetchin' that thang…".into();
         s.focus = None;
         let id = s.prefs.new_link_id();
         let colour = LINK_COLOURS[s.prefs.links().count() % LINK_COLOURS.len()];
-        let typed = s.name.trim().to_string();
-        self.hide_keyboard();
+        let typed = s.name.text().trim().to_string();
+        self.blur_field();
         let task = cx.background_executor().spawn(async move {
             if !bcal::put(&id, &url) { return Err("Couldn't lock the link in the Keystore. Dang.".to_string()) }
             if bcal::fetch_now(&id) < 0 {
@@ -153,8 +143,8 @@ impl LauncherView {
                         Ok((id, feed_name, n)) => {
                             let name = if !typed.is_empty() { typed } else { feed_name.unwrap_or_else(|| p.label().to_string()) };
                             s.prefs.sources.push(Source { id, name, colour, enabled: true, kind: SourceKind::Ics { provider: p } });
-                            s.url.clear();
-                            s.name.clear();
+                            s.url.set_text("");
+                            s.name.set_text("");
                             s.msg = format!("Hooked up! {}", cal::count_line(n));
                             s.screen = CalScreen::List;
                             v.cal_save();
@@ -275,7 +265,7 @@ impl LauncherView {
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(id2.clone())); cx.notify(); }))));
                 }
                 body = body.child(row("cal-add".into(), None, "Add a calendar to the gang".into(), "Proton, Google, Outlook, iCloud, Fastmail, Nextcloud, any ICS".into(), "+".into())
-                    .on_click(cx.listener(|v, _, _w, cx| { v.cal_go(CalScreen::Pick); cx.notify(); })));
+                    .on_click(cx.listener(|v, _, _w, cx| { v.cal_go(CalScreen::Pick); v.cal_reload(cx); cx.notify(); })));
                 body = body.child(row("cal-refresh".into(), None, "Refresh the links, bang".into(), format!("Every {} h on Wi-Fi, never when the battery's hangin' low", s.prefs.refresh_h), "Change".into())
                     .on_click(cx.listener(|v, _, _w, cx| {
                         if let Some(s) = v.calendars.as_mut() {
@@ -291,7 +281,7 @@ impl LauncherView {
                 body = body.child(head("Add a calendar to the gang".into(), "Pick your gang.", true));
                 for (i, p) in Provider::ALL.iter().enumerate() {
                     let p = *p;
-                    let how = match p.path() { CPath::Device => "Already synced on this phone thang", CPath::DavOrLink => "DAVx⁵ or a share link, your bang", CPath::Link => "Paste a share link, bang" };
+                    let how = p.pick_hint(s.granted, s.synced.as_deref());
                     body = body.child(row(("cal-pick", i).into(), None, p.label().into(), how.into(), "›".into())
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Provider(p)); cx.notify(); })));
                 }
@@ -308,22 +298,28 @@ impl LauncherView {
                     body = body.child(row("cal-acct".into(), None, "Back to the gang list".into(), "Your synced calendars hang out there".into(), "›".into())
                         .on_click(cx.listener(|v, _, _w, cx| { v.cal_go(CalScreen::List); cx.notify(); })));
                 } else {
-                    let field = |id: &'static str, f: CalField, ph: &'static str, val: &str| {
+                    let style = tang_ui::text_field::TextFieldStyle::from_theme(t);
+                    let mut field = |id: &'static str, f: CalField, ph: &'static str, shown: Option<String>| {
                         let on = s.focus == Some(f);
-                        let shown = if on { format!("{val}▏") } else if val.is_empty() { ph.to_string() } else { val.to_string() };
+                        let inner: AnyElement = match shown {
+                            // The link is a secret: show only its host once typed.
+                            Some(m) if !on => m.into_any_element(),
+                            _ => self.text_field_el(SharedString::from(format!("{id}-field")), FocusedField::Calendar(f), &style, ph, cx),
+                        };
                         div().id(id).mx_5().min_h(px(44.0)).px_3().py_2().rounded(px(12.0)).bg(c(popup::muted(t))).border_2()
                             .border_color(c(if on { t.accent() } else { t.text_dim() }))
-                            .ty(Type::P).text_color(c(if val.is_empty() && !on { t.text_dim() } else { t.text() }))
-                            .overflow_hidden().text_ellipsis().child(shown)
-                            .on_click(cx.listener(move |v, _, _w, cx| { v.cal_focus(f); cx.notify(); }))
+                            .ty(Type::P).text_color(c(t.text()))
+                            .overflow_hidden().child(inner)
+                            .on_click(cx.listener(move |v, _, _w, cx| { if v.calendars.as_ref().is_some_and(|s| s.focus != Some(f)) { v.cal_focus(f); } cx.notify(); }))
                     };
-                    // The link is a secret: show only its host once typed.
-                    let masked = if s.url.is_empty() || s.focus == Some(CalField::Url) { s.url.clone() } else {
-                        let host = s.url.split("://").nth(1).unwrap_or(&s.url).split('/').next().unwrap_or("");
+                    let url = s.url.text();
+                    // motion: static (a string value, not a mounted child)
+                    let masked = (!url.is_empty()).then(|| {
+                        let host = url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or("");
                         format!("{host}/••••••")
-                    };
-                    body = body.child(field("cal-url", CalField::Url, "https:// or webcal:// link", &masked))
-                        .child(field("cal-name", CalField::Name, "Name it (optional, no pang)", &s.name))
+                    });
+                    body = body.child(field("cal-url", CalField::Url, "https:// or webcal:// link", masked))
+                        .child(field("cal-name", CalField::Name, "Name it (optional, no pang)", None))
                         .child(div().id("cal-hook").mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(if s.busy { popup::muted(t) } else { t.accent() }))
                             .flex().items_center().justify_center().ty(Type::H4).text_color(c(t.bg())).child(if s.busy { "Hangin' on…" } else { "Hook it up" })
                             .on_click(cx.listener(move |v, _, _w, cx| { if !v.calendars.as_ref().is_some_and(|s| s.busy) { v.cal_add(p, cx); } cx.notify(); })));
@@ -352,7 +348,7 @@ impl LauncherView {
             div().id("calendars-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x80))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.calendars = None; // motion: exits via fx.calendars
-                    v.hide_keyboard();
+                    v.blur_field();
                     cx.notify();
                 }))
                 .into_any_element(),

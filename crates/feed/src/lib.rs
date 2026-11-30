@@ -8,6 +8,7 @@ pub mod flog;
 pub mod thumbs;
 pub mod parse;
 pub mod prefs;
+pub mod preview;
 pub mod lists;
 pub mod rank;
 pub mod reader;
@@ -15,6 +16,7 @@ pub mod rules;
 pub mod script;
 pub mod signals;
 pub mod smart;
+pub mod speak;
 #[cfg(feature = "ort")]
 pub mod smart_ort;
 pub mod tags;

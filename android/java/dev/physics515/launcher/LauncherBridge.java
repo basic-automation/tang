@@ -74,6 +74,7 @@ public final class LauncherBridge {
         pm = ctx.getPackageManager();
         Recordings.attach(ctx);
         ThemeImport.attach(ctx);
+        ReadAloud.attach(ctx);
         HandlerThread t = new HandlerThread("launcher-bridge");
         t.start();
         handler = new Handler(t.getLooper());
@@ -225,6 +226,14 @@ public final class LauncherBridge {
     }
 
     /** Theme picker "Import…" (SAF folder picker). */
+    // Read this thang (ReadAloud.java). All return at once; work runs on the read-aloud thread.
+    public static boolean speakStart(String chunks, int from, float rate, String voice, String title, String artist) { return ReadAloud.start(chunks, from, rate, voice, title, artist); }
+    public static void speakPause() { ReadAloud.pause(); }
+    public static void speakResume() { ReadAloud.resume(); }
+    public static void speakStop() { ReadAloud.stop(); }
+    public static String speakPoll() { return ReadAloud.poll(); }
+    public static String speakVoices() { return ReadAloud.voices(); }
+
     public static boolean themeImportPick() { return ThemeImport.pick(); }
     static void themeImportReady() { nativeThemeChanged(); }
 
@@ -1368,6 +1377,69 @@ public final class LauncherBridge {
     public static void haptic() { LauncherActivity.haptic(); }
     public static void hapticKind(int kind) { LauncherActivity.haptic(kind); }
 
+    // ── Text fields (docs/design/text-fields.md §5.3, §8) ──
+
+    /** Rust -> Java: make the IME mirror equal the focused field. */
+    public static void imeSync(String text, int selStart, int selEnd, int compStart, int compEnd,
+                               int gen, boolean textChanged, boolean restart) {
+        LauncherActivity.imeSync(text, selStart, selEnd, compStart, compEnd, gen, textChanged, restart);
+    }
+
+    /** Put plain text on the system clipboard. */
+    public static void clipSet(String text, String label) {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) return;
+        try { cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text)); clipCache = 1; } catch (Exception ignored) {}
+    }
+
+    /** Primary clip as text, or null. Android 10+ only answers the focused app. */
+    public static String clipGet() {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null || !cm.hasPrimaryClip()) return null;
+        try {
+            android.content.ClipData c = cm.getPrimaryClip();
+            if (c == null || c.getItemCount() == 0) return null;
+            CharSequence t = c.getItemAt(0).coerceToText(ctx);
+            return t == null ? null : t.toString();
+        } catch (Exception e) { return null; }
+    }
+
+    /**
+     * Whether the clip is text, from a cache so the toolbar never makes a
+     * Binder call on the gesture path. Kept fresh by a primary-clip listener
+     * (fires while Tang is focused) and refreshed when the window regains
+     * focus (the clip may have changed while another app was in front).
+     */
+    private static volatile int clipCache = -1; // -1 unknown, 0 no, 1 yes
+    private static boolean clipListening;
+
+    public static boolean clipHas() {
+        int c = clipCache;
+        if (c >= 0) return c == 1;
+        return clipRefresh();
+    }
+
+    /** Recompute the cache (UI thread on focus gain; once lazily). */
+    static boolean clipRefresh() {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) { clipCache = 0; return false; }
+        synchronized (LauncherBridge.class) {
+            if (!clipListening) {
+                clipListening = true;
+                try { cm.addPrimaryClipChangedListener(LauncherBridge::clipRefresh); } catch (Exception ignored) {}
+            }
+        }
+        boolean has;
+        try {
+            android.content.ClipDescription d = cm.hasPrimaryClip() ? cm.getPrimaryClipDescription() : null;
+            has = d != null && (d.hasMimeType("text/*") || d.hasMimeType("text/plain"));
+        } catch (Exception e) { has = false; }
+        clipCache = has ? 1 : 0;
+        return has;
+    }
+
+    public static int sdkInt() { return android.os.Build.VERSION.SDK_INT; }
+
     /** System font size (Settings → Display → Font size): Configuration.fontScale. */
     public static float fontScale() {
         return ctx.getResources().getConfiguration().fontScale;
@@ -1795,10 +1867,26 @@ public final class LauncherBridge {
         catch (Exception e) { return false; }
     }
 
+    /** Unmetered right now. Behind a VPN the active network is the tunnel, which often
+     *  reports metered (VpnService defaults to metered); then the Wi-Fi / Ethernet it rides
+     *  on decides. Any error answers metered (the cautious side). */
+    @SuppressWarnings("deprecation")
     public static boolean feedUnmetered() {
-        android.net.ConnectivityManager cm = ctx.getSystemService(android.net.ConnectivityManager.class);
-        android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
-        return nc != null && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        try {
+            android.net.ConnectivityManager cm = ctx.getSystemService(android.net.ConnectivityManager.class);
+            android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            if (nc == null) return false;
+            if (nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return true;
+            if (!nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return false;
+            for (android.net.Network n : cm.getAllNetworks()) {
+                android.net.NetworkCapabilities c = cm.getNetworkCapabilities(n);
+                if (c == null || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue;
+                boolean local = c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET);
+                if (local && c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        && c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return true;
+            }
+            return false;
+        } catch (Exception e) { return false; }
     }
 
     static final int FEED_PICK = 7002;

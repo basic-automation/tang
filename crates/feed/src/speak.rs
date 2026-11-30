@@ -1,0 +1,465 @@
+//! Read this thang: text prep for read-aloud (docs/design/read-aloud.md §4).
+//! Pure, engine-agnostic: turns a reader `Article` into a `Script` of short
+//! sentence chunks, each pointing back into its block so the reader can
+//! highlight it. No audio, no threads here.
+use crate::reader::{Article, Block, Inline};
+
+/// Spoken in place of a skipped code block.
+pub const CODE_CUE: &str = "Code here, skip that thang.";
+/// Longest chunk handed to one synthesis call (bytes).
+pub const MAX_CHUNK: usize = 300;
+
+/// Where a chunk came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Title,
+    Byline,
+    /// Index into `Article::blocks`.
+    Block(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chunk {
+    pub source: Source,
+    /// Byte range into the source's plain text (`plain_text`), for the highlight hook.
+    pub start: usize,
+    pub end: usize,
+    /// What the engine speaks.
+    pub text: String,
+    /// Longer pause after (headings, title, byline).
+    pub pause_after: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Script {
+    pub chunks: Vec<Chunk>,
+    /// Hash of all spoken text; a resume position is only valid for the same hash.
+    pub hash: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    pub read_code: bool,
+}
+impl Default for Options {
+    fn default() -> Self { Options { read_code: false } }
+}
+
+/// Plain text of a block as the reader shows it (links read as their text only).
+pub fn plain_text(b: &Block) -> Option<String> {
+    match b {
+        Block::Heading(_, t) | Block::Code(t) => Some(t.clone()),
+        Block::Para(v) | Block::Quote(v) | Block::Bullet(v) => Some(
+            v.iter().map(|i| match i { Inline::Text(t) => t.as_str(), Inline::Link { text, .. } => text.as_str() }).collect(),
+        ),
+        Block::Image { .. } => None,
+    }
+}
+
+pub fn build_script(title: Option<&str>, byline: Option<&str>, a: &Article, opts: Options) -> Script {
+    let mut chunks = Vec::new();
+    let title = title.or(a.title.as_deref());
+    if let Some(t) = title { push_text(&mut chunks, Source::Title, t, true); }
+    if let Some(b) = byline.map(str::trim).filter(|b| !b.is_empty()) {
+        let spoken = clean(&format!("by {b}"));
+        if !spoken.is_empty() { chunks.push(Chunk { source: Source::Byline, start: 0, end: b.len(), text: spoken, pause_after: true }); }
+    }
+    for (i, b) in a.blocks.iter().enumerate() {
+        match b {
+            Block::Image { .. } => {}
+            Block::Code(t) if !opts.read_code => {
+                // One cue per run of code blocks.
+                if !matches!(chunks.last(), Some(Chunk { text, .. }) if text == CODE_CUE) {
+                    chunks.push(Chunk { source: Source::Block(i), start: 0, end: t.len(), text: CODE_CUE.into(), pause_after: false });
+                }
+            }
+            Block::Heading(_, t) => push_text(&mut chunks, Source::Block(i), t, true),
+            _ => if let Some(t) = plain_text(b) { push_text(&mut chunks, Source::Block(i), &t, false) },
+        }
+    }
+    let hash = chunks.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, c| {
+        c.text.bytes().chain(std::iter::once(0)).fold(h, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    });
+    Script { chunks, hash }
+}
+
+fn push_text(out: &mut Vec<Chunk>, source: Source, text: &str, pause: bool) {
+    let parts = split_sentences(text);
+    let n = parts.len();
+    for (k, (s, e)) in parts.into_iter().enumerate() {
+        let spoken = clean(&text[s..e]);
+        if spoken.is_empty() { continue; }
+        out.push(Chunk { source, start: s, end: e, text: spoken, pause_after: pause && k + 1 == n });
+    }
+}
+
+/// Collapse whitespace, drop footnote markers like `[3]` and emoji.
+pub fn clean(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    let mut space = false;
+    while let Some(c) = chars.next() {
+        if c == '[' {
+            let rest: String = chars.clone().take(5).collect();
+            if let Some(close) = rest.find(']') {
+                if close > 0 && rest[..close].chars().all(|d| d.is_ascii_digit()) {
+                    for _ in 0..=rest[..close].chars().count() { chars.next(); }
+                    continue;
+                }
+            }
+        }
+        if is_emoji(c) { continue; }
+        if c.is_whitespace() { space = !out.is_empty(); continue; }
+        if space { out.push(' '); space = false; }
+        out.push(c);
+    }
+    out
+}
+
+fn is_emoji(c: char) -> bool {
+    matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0xFE0F | 0x200D)
+}
+
+const ABBREV: &[&str] = &[
+    "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e", "u.s", "u.k", "inc", "ltd", "co", "no", "fig", "approx", "mt",
+];
+
+/// Split into sentence byte ranges (trimmed), each at most `MAX_CHUNK` bytes.
+pub fn split_sentences(text: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let b = text.as_bytes();
+    let mut start = 0;
+    let idx: Vec<(usize, char)> = text.char_indices().collect();
+    for (k, &(i, c)) in idx.iter().enumerate() {
+        let end_mark = matches!(c, '.' | '!' | '?' | '…' | '。' | '！' | '？');
+        // A mark already swallowed by the previous sentence's closing run
+        // (`?.`, `!".`) sits before `start`: nothing to cut there.
+        if !end_mark || i < start { continue; }
+        let mut j = k + 1;
+        // Closing quotes/brackets and repeated marks stay with the sentence.
+        while j < idx.len() && matches!(idx[j].1, '"' | '\'' | '”' | '’' | ')' | ']' | '.' | '!' | '?') { j += 1; }
+        let cut = if j < idx.len() { idx[j].0 } else { text.len() };
+        let cjk = matches!(c, '。' | '！' | '？');
+        if !cjk {
+            if j >= idx.len() { continue; }
+            if !idx[j].1.is_whitespace() { continue; } // 3.14, example.com
+            let next = idx[j..].iter().map(|x| x.1).find(|c| !c.is_whitespace());
+            match next { Some(n) if n.is_uppercase() || n.is_ascii_digit() || matches!(n, '"' | '“' | '\'' | '‘' | '(') => {} _ => continue }
+            if c == '.' && is_abbrev(&text[start..i]) { continue; }
+        }
+        push_range(text, start, cut, &mut out);
+        start = cut;
+    }
+    push_range(text, start, b.len(), &mut out);
+    out
+}
+
+fn is_abbrev(before: &str) -> bool {
+    let w = before.rsplit(|c: char| c.is_whitespace() || c == '(').next().unwrap_or("");
+    let w = w.to_lowercase();
+    ABBREV.contains(&w.as_str()) || (w.chars().count() == 1 && w.chars().all(char::is_alphabetic))
+}
+
+fn push_range(text: &str, s: usize, e: usize, out: &mut Vec<(usize, usize)>) {
+    let seg = &text[s..e];
+    let lead = seg.len() - seg.trim_start().len();
+    let (s, e) = (s + lead, s + seg.trim_end().len());
+    if s >= e { return; }
+    let (mut s, e) = (s, e);
+    while e - s > MAX_CHUNK {
+        let window = &text[s..floor_char(text, s + MAX_CHUNK)];
+        let cut = [';', ',', ' '].iter().find_map(|d| window.rfind(*d).filter(|&p| p > MAX_CHUNK / 3)).map(|p| p + 1).unwrap_or(window.len());
+        let piece = text[s..s + cut].trim_end();
+        if !piece.is_empty() { out.push((s, s + piece.len())); }
+        s += cut;
+        s += text[s..e].len() - text[s..e].trim_start().len();
+    }
+    if s < e { out.push((s, e)); }
+}
+
+fn floor_char(t: &str, mut i: usize) -> usize {
+    while !t.is_char_boundary(i) { i -= 1; }
+    i
+}
+
+/// Saved place in one article.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Resume { pub hash: u64, pub index: usize }
+
+/// Chunk to start from: the saved one if the article text is unchanged, else the top.
+pub fn resume_index(script: &Script, saved: Option<Resume>) -> usize {
+    match saved {
+        Some(r) if r.hash == script.hash && r.index < script.chunks.len() => r.index,
+        _ => 0,
+    }
+}
+
+// ---------------------------------------------------------------- resume store
+
+const RESUME_KEY: &str = "speak_resume";
+/// Saved places kept at most (oldest dropped first).
+pub const RESUME_CAP: usize = 200;
+
+/// Per-article saved places, kv `speak_resume` as JSON `[[key, hash, index], ...]`, newest last.
+pub fn load_resume(store: &crate::store::Store, key: &str) -> Option<Resume> {
+    resume_list(store).into_iter().rev().find(|(k, _, _)| k == key).map(|(_, hash, index)| Resume { hash, index })
+}
+
+/// Save (or with `None`, clear: the article finished) one article's place.
+pub fn save_resume(store: &crate::store::Store, key: &str, r: Option<Resume>) -> rusqlite::Result<()> {
+    let mut v = resume_list(store);
+    v.retain(|(k, _, _)| k != key);
+    if let Some(r) = r { v.push((key.to_string(), r.hash, r.index)); }
+    let drop = v.len().saturating_sub(RESUME_CAP);
+    v.drain(..drop);
+    store.set_kv(RESUME_KEY, &serde_json::to_string(&v).unwrap())
+}
+
+fn resume_list(store: &crate::store::Store) -> Vec<(String, u64, usize)> {
+    store.kv(RESUME_KEY).ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------- player
+
+/// Speed steps the mini player cycles through.
+pub const RATES: &[f32] = &[0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+
+pub fn next_rate(r: f32) -> f32 {
+    RATES.iter().copied().find(|&x| x > r + 0.01).unwrap_or(RATES[0])
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State { Idle, Playing, Paused, Done }
+
+/// What the engine should do after a player transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cmd {
+    /// (Re)start the engine at this chunk (it queues everything after it too).
+    PlayFrom(usize),
+    Pause,
+    Resume,
+    Stop,
+    None,
+}
+
+/// Engine-agnostic read-aloud queue: owns the chunk index, so highlight, skip and resume
+/// live in one tested place. The engine (Java `ReadAloud`) only reports which chunk it is on.
+#[derive(Debug, Clone)]
+pub struct Player { pub len: usize, pub index: usize, pub state: State }
+
+impl Player {
+    pub fn new(len: usize, from: usize) -> Self { Player { len, index: from.min(len.saturating_sub(1)), state: State::Idle } }
+    pub fn play(&mut self) -> Cmd {
+        match self.state {
+            _ if self.len == 0 => Cmd::None,
+            State::Paused => { self.state = State::Playing; Cmd::Resume }
+            State::Playing => Cmd::None,
+            State::Done => { self.index = 0; self.state = State::Playing; Cmd::PlayFrom(0) }
+            State::Idle => { self.state = State::Playing; Cmd::PlayFrom(self.index) }
+        }
+    }
+    pub fn pause(&mut self) -> Cmd {
+        if self.state == State::Playing { self.state = State::Paused; Cmd::Pause } else { Cmd::None }
+    }
+    pub fn toggle(&mut self) -> Cmd { if self.state == State::Playing { self.pause() } else { self.play() } }
+    /// ±n chunks, clamped; keeps paused players paused (they restart from there on play).
+    pub fn skip(&mut self, by: isize) -> Cmd {
+        if self.len == 0 { return Cmd::None }
+        let to = (self.index as isize + by).clamp(0, self.len as isize - 1) as usize;
+        if to == self.index && self.state != State::Done { return Cmd::None }
+        self.index = to;
+        match self.state {
+            State::Playing => Cmd::PlayFrom(to),
+            State::Paused | State::Idle => { self.state = State::Idle; Cmd::None }
+            State::Done => { self.state = State::Playing; Cmd::PlayFrom(to) }
+        }
+    }
+    /// Speed changed mid-read: replay the current chunk at the new rate.
+    pub fn rate_changed(&mut self) -> Cmd { if self.state == State::Playing { Cmd::PlayFrom(self.index) } else { Cmd::None } }
+    /// Engine report: now speaking `i`.
+    pub fn on_chunk(&mut self, i: usize) { if i < self.len { self.index = i } }
+    /// Engine report: the queue ran out.
+    pub fn on_done(&mut self) { self.state = State::Done }
+    pub fn stop(&mut self) -> Cmd { self.state = State::Idle; Cmd::Stop }
+    /// Place to save: `None` once finished.
+    pub fn resume(&self, hash: u64) -> Option<Resume> {
+        (self.state != State::Done && self.index > 0).then_some(Resume { hash, index: self.index })
+    }
+}
+
+// ---------------------------------------------------------------- Tang voice download
+
+/// Pinned release for the neural voice (Kokoro-82M int8 via sherpa-onnx, design §2).
+pub const VOICE_RELEASE: &str = "https://github.com/physics515/tang-models/releases/download/read-aloud-v1/";
+
+/// TODO(read-aloud §10 step 1/4): empty until the spike pins sherpa-onnx (built against ORT 1.22)
+/// + Kokoro int8 + voices.bin + tokens/espeak data, and the project licence is chosen (espeak-ng
+/// is GPL-3.0). Until then `voice_available()` is false and the settings row says it's not ready;
+/// the download, progress, cancel, checksum and delete plumbing below is already live.
+pub const VOICE_FILES: &[crate::smart::ModelFile] = &[];
+
+pub fn voice_available() -> bool { !VOICE_FILES.is_empty() }
+pub fn voice_dir(feed_dir: &std::path::Path) -> std::path::PathBuf { feed_dir.join("voice") }
+pub fn voice_bytes() -> u64 { VOICE_FILES.iter().map(|f| f.bytes).sum() }
+pub fn voice_installed(feed_dir: &std::path::Path) -> bool {
+    let d = voice_dir(feed_dir);
+    voice_available() && VOICE_FILES.iter().all(|f| std::fs::metadata(d.join(f.name)).map(|m| m.len() == f.bytes).unwrap_or(false))
+}
+pub fn voice_download(feed_dir: &std::path::Path, progress: &dyn Fn(u64, u64), cancel: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    if !voice_available() { return Err("The Tang voice isn't ready to hang yet".into()) }
+    crate::smart::fetch_files(VOICE_RELEASE, &voice_dir(feed_dir), VOICE_FILES, progress, cancel)
+}
+pub fn voice_remove(feed_dir: &std::path::Path) -> Result<(), String> {
+    let d = voice_dir(feed_dir);
+    if d.exists() { std::fs::remove_dir_all(&d).map_err(|e| e.to_string())? }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sents(t: &str) -> Vec<&str> { split_sentences(t).into_iter().map(|(s, e)| &t[s..e]).collect() }
+
+    #[test]
+    fn mark_runs_dont_panic() {
+        // Regression: a `.` swallowed by the previous `?`'s closing run used to
+        // slice text[start..i] backwards (crashed read-aloud on an HN article).
+        assert_eq!(sents("Really?. Yes. Wow!\". Then \"ok?\". Done."), vec!["Really?.", "Yes.", "Wow!\".", "Then \"ok?\".", "Done."]);
+        for t in ["a?. B", "a!.. B", "x?\". Y", "?.", ". . .", "e.g.. Z"] { let _ = split_sentences(t); }
+    }
+    #[test]
+    fn splits_basic() {
+        assert_eq!(sents("Hello there. How are you? Fine!"), vec!["Hello there.", "How are you?", "Fine!"]);
+    }
+    #[test]
+    fn keeps_abbrev_decimals_urls() {
+        assert_eq!(sents("Dr. Smith paid 3.14 dollars at example.com today. Then left."), vec!["Dr. Smith paid 3.14 dollars at example.com today.", "Then left."]);
+        assert_eq!(sents("Use e.g. Rust. Or the U.S. Army. Ok."), vec!["Use e.g. Rust.", "Or the U.S. Army.", "Ok."]);
+        assert_eq!(sents("Ask J. Doe now. Yes."), vec!["Ask J. Doe now.", "Yes."]);
+    }
+    #[test]
+    fn quotes_stay_with_sentence() {
+        assert_eq!(sents("He said \"go.\" Then \"Stop!\" she said."), vec!["He said \"go.\"", "Then \"Stop!\" she said."]);
+    }
+    #[test]
+    fn lowercase_after_period_does_not_split() {
+        assert_eq!(sents("It was 5 p.m. and late."), vec!["It was 5 p.m. and late."]);
+    }
+    #[test]
+    fn cjk_splits() {
+        assert_eq!(sents("你好。世界！"), vec!["你好。", "世界！"]);
+    }
+    #[test]
+    fn caps_long_runs() {
+        let long = "word, ".repeat(120);
+        let parts = split_sentences(&long);
+        assert!(parts.len() > 1);
+        for (s, e) in parts { assert!(e - s <= MAX_CHUNK, "{}", e - s); assert!(long.is_char_boundary(s) && long.is_char_boundary(e)); }
+        let multibyte = "é".repeat(400);
+        for (s, e) in split_sentences(&multibyte) { assert!(e - s <= MAX_CHUNK); }
+    }
+    #[test]
+    fn clean_strips() {
+        assert_eq!(clean("  Hi\n\tthere[3] 🎉 ok "), "Hi there ok");
+        assert_eq!(clean("array[i] stays"), "array[i] stays");
+    }
+
+    fn article() -> Article {
+        Article {
+            title: Some("Fallback".into()),
+            hero: None,
+            byline: None,
+            words: 0,
+            blocks: vec![
+                Block::Heading(2, "Intro".into()),
+                Block::Para(vec![Inline::Text("Read ".into()), Inline::Link { text: "this".into(), href: "https://x.y".into() }, Inline::Text(". Then more.".into())]),
+                Block::Image { src: "a.png".into(), alt: "alt".into(), w: None, h: None },
+                Block::Code("fn main() {}".into()),
+                Block::Code("let x = 1;".into()),
+                Block::Bullet(vec![Inline::Text("Point.".into())]),
+            ],
+        }
+    }
+
+    #[test]
+    fn script_order_and_mapping() {
+        let s = build_script(Some("Big News"), Some("Ann Lee"), &article(), Options::default());
+        let texts: Vec<&str> = s.chunks.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, vec!["Big News", "by Ann Lee", "Intro", "Read this.", "Then more.", CODE_CUE, "Point."]);
+        assert_eq!(s.chunks[0].source, Source::Title);
+        assert!(s.chunks[2].pause_after);
+        let c = &s.chunks[4];
+        assert_eq!(c.source, Source::Block(1));
+        assert_eq!(&plain_text(&article().blocks[1]).unwrap()[c.start..c.end], "Then more.");
+        assert!(!texts.iter().any(|t| t.contains("https") || t.contains("alt")));
+    }
+    #[test]
+    fn reads_code_when_asked_and_title_fallback() {
+        let s = build_script(None, None, &article(), Options { read_code: true });
+        assert_eq!(s.chunks[0].text, "Fallback");
+        assert!(s.chunks.iter().any(|c| c.text == "fn main() {}"));
+        assert!(!s.chunks.iter().any(|c| c.text == CODE_CUE));
+    }
+    #[test]
+    fn hash_stable_and_resume() {
+        let a = build_script(Some("T"), None, &article(), Options::default());
+        let b = build_script(Some("T"), None, &article(), Options::default());
+        assert_eq!(a.hash, b.hash);
+        assert_eq!(resume_index(&a, Some(Resume { hash: a.hash, index: 3 })), 3);
+        assert_eq!(resume_index(&a, Some(Resume { hash: a.hash, index: 999 })), 0);
+        let changed = build_script(Some("T2"), None, &article(), Options::default());
+        assert_ne!(changed.hash, a.hash);
+        assert_eq!(resume_index(&changed, Some(Resume { hash: a.hash, index: 3 })), 0);
+        assert_eq!(resume_index(&a, None), 0);
+    }
+    #[test]
+    fn player_transitions() {
+        let mut p = Player::new(5, 2);
+        assert_eq!(p.play(), Cmd::PlayFrom(2));
+        assert_eq!(p.play(), Cmd::None);
+        assert_eq!(p.skip(1), Cmd::PlayFrom(3));
+        assert_eq!(p.skip(10), Cmd::PlayFrom(4));
+        assert_eq!(p.skip(1), Cmd::None);
+        assert_eq!(p.toggle(), Cmd::Pause);
+        assert_eq!(p.toggle(), Cmd::Resume);
+        assert_eq!(p.pause(), Cmd::Pause);
+        assert_eq!(p.skip(-10), Cmd::None);
+        assert_eq!((p.index, p.state), (0, State::Idle));
+        assert_eq!(p.play(), Cmd::PlayFrom(0));
+        p.on_chunk(3);
+        assert_eq!(p.rate_changed(), Cmd::PlayFrom(3));
+        assert_eq!(p.resume(7), Some(Resume { hash: 7, index: 3 }));
+        p.on_done();
+        assert_eq!(p.resume(7), None);
+        assert_eq!(p.play(), Cmd::PlayFrom(0));
+        assert_eq!(p.stop(), Cmd::Stop);
+        assert_eq!(Player::new(0, 0).play(), Cmd::None);
+    }
+    #[test]
+    fn rates_cycle() {
+        assert_eq!(next_rate(1.0), 1.25);
+        assert_eq!(next_rate(2.0), 0.75);
+        assert_eq!(next_rate(1.1), 1.25);
+    }
+    #[test]
+    fn resume_store_roundtrip_and_cap() {
+        let d = tempfile::tempdir().unwrap();
+        let s = crate::store::Store::open(&d.path().join("f.db")).unwrap();
+        assert_eq!(load_resume(&s, "a"), None);
+        save_resume(&s, "a", Some(Resume { hash: 1, index: 4 })).unwrap();
+        assert_eq!(load_resume(&s, "a"), Some(Resume { hash: 1, index: 4 }));
+        save_resume(&s, "a", None).unwrap();
+        assert_eq!(load_resume(&s, "a"), None);
+        for i in 0..RESUME_CAP + 5 { save_resume(&s, &i.to_string(), Some(Resume { hash: 0, index: i })).unwrap(); }
+        assert_eq!(load_resume(&s, "0"), None);
+        assert!(load_resume(&s, &(RESUME_CAP + 4).to_string()).is_some());
+    }
+    #[test]
+    fn voice_not_offered_until_pinned() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!voice_installed(d.path()));
+        assert!(voice_download(d.path(), &|_, _| {}, &Default::default()).is_err());
+        voice_remove(d.path()).unwrap();
+    }
+}

@@ -532,6 +532,20 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] With a temporary work profile: pause, `am stop-user`, then remove it → work tag, tabs and launch work; paused apps dim and ask to unpause; apps vanish on removal; leave no profile behind (P3/4.6)
 - [ ] Private space (skip on the 10a, which has none) → apps listed under the private profile, hidden or dimmed when locked (P3)
 
+#### Text fields (docs/design/text-fields.md §9.2)
+- [ ] Tap mid-word in the calendar URL → the caret lands at the tapped glyph and Gboard's suggestions reflect that word
+- [ ] Gboard spacebar swipe → the caret moves both ways; Backspace then deletes at the caret
+- [ ] Autocorrect a mid-string typo → only that word changes
+- [ ] Long-press a word → word selected, haptic, handles and toolbar animate in; toolbar shows "Yank / Snag / The whole gang", plus "Hang it" when the clipboard has text
+- [ ] Drag both handles so they cross → the selection stays valid and the toolbar returns on release
+- [ ] Snag, then paste in Messages; copy in Chrome, then "Hang it" in the search pill → both directions work (no doubled "Copied" toast on Android 13+)
+- [ ] Double-tap a word → it is selected
+- [ ] Rules editor → multi-line caret up/down; long-press on line 30 auto-scrolls while dragging a handle; paste 50 lines → cap enforced with the clang toast
+- [ ] Emoji family plus a flag → Backspace removes whole clusters; the caret never lands inside one
+- [ ] Perf: `dumpsys gfxinfo` / Perfetto trace_processor during blink, handle drag and typing in the 8000-char editor → ~0 janky frames at the device rate
+- [ ] Nothing pops: record at 120 fps and step through focus, blur, toolbar and handles
+- [ ] Hardware keyboard (if available) → shift+arrows select, ctrl-c / ctrl-v work
+
 ### Daily-driver soak (moved from Phases 4.5 / 4.6)
 Goal: prove Tang can be the only home screen. These are time-based gates, so they run on the user's phone while other phases continue; started early (2026-11-24) so it is done by release.
 

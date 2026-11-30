@@ -9,3 +9,11 @@ description = "Tang's retro component library: themed gpui building blocks."
 tang-motion = { path = "../motion", features = ["gpui"] }
 gpui = { package = "gpui-pre", version = "=0.3.6", default-features = false }
 launcher-theme = { path = "../theme" }
+launcher-core = { path = "../core" }
+flate2 = "1"
+
+[build-dependencies]
+flate2 = "1"
+
+[dev-dependencies]
+ttf-parser = "0.25"

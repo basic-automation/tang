@@ -189,15 +189,22 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeKey(
     guard("key", || host::key(code, action, meta))
 }
 
+/// IME mirror snapshots and actions (docs/design/text-fields.md §5.2). They
+/// bypass gpui-mobile's text_input path into the app-owned queue
+/// ([`crate::ime`]), which keeps full fidelity (selection, composing span, seq).
 #[no_mangle]
+#[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeIme(
     _env: *mut c_void,
     _cls: *mut c_void,
-    session: i64,
+    _session: i64,
     kind: i32,
     text: *mut c_void,
-    start: i32,
-    end: i32,
+    a: i32,
+    b: i32,
+    comp_start: i32,
+    comp_end: i32,
+    seq: i32,
 ) {
     guard("ime", || {
         let text = gjni::with_env(|env| {
@@ -207,7 +214,8 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeIme(
             Ok(s)
         })
         .unwrap_or_default();
-        host::ime_event(session as u64, kind, text, start.max(0) as usize, end.max(0) as usize);
+        crate::ime::push(crate::ime::ImeEvent { kind, text, a, b, comp: (comp_start, comp_end), seq });
+        gpui_mobile::mark_text_input_dirty();
     })
 }
 

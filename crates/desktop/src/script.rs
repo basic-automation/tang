@@ -1,0 +1,306 @@
+//! `--script steps.toml`: drive the UI with synthetic touches and keys, take
+//! screenshots, assert on what Tang asked "Android" to do. Coordinates are
+//! logical px (dp) from the window's top-left, like `adb shell input` / 2.625.
+//!
+//! ```toml
+//! [[step]]
+//! tap = [205, 870]           # also: long_press = [x, y]
+//! [[step]]
+//! drag = [205, 700, 205, 200] # finger path; ms = 300 by default (fling: ms = 80)
+//! ms = 120
+//! [[step]]
+//! type = "vana"              # into whichever field has the IME up
+//! key = "enter"              # back | home | enter | backspace | hide_ime
+//! [[step]]
+//! wait = 800                 # ms to settle before the shot (default 400)
+//! shot = "search"            # → <shots>/NN-search.png
+//! expect_log = "launch app.vanadium.browser"  # fails the run when missing
+//! ```
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gpui::{point, px, AnyWindowHandle, App, AsyncApp, PlatformInput, TouchEvent, TouchId, TouchPhase, Window};
+use launcher_android_bridge::events::{self, BridgeEvent};
+use serde::Deserialize;
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub tap: Option<Target>,
+    pub long_press: Option<Target>,
+    /// Two quick taps (30 ms down, 60 ms apart): the field's double-tap.
+    pub double_tap: Option<Target>,
+    pub drag: Option<[f32; 4]>,
+    pub ms: Option<u64>,
+    /// Hold the finger still this long before a `drag` moves (long-press drag).
+    pub hold: Option<u64>,
+    #[serde(rename = "type")]
+    pub text: Option<String>,
+    pub key: Option<String>,
+    pub wait: Option<u64>,
+    pub shot: Option<String>,
+    pub expect_log: Option<String>,
+    /// Fail unless an on-screen node's label contains this (a11y tree).
+    pub expect_text: Option<String>,
+    /// Fail if an on-screen node's label contains this.
+    pub expect_no_text: Option<String>,
+    /// `["layout.toml", "needle"]`: fail unless files/<path> contains needle
+    /// (what Tang persisted; read after the step's wait).
+    pub expect_file: Option<[String; 2]>,
+    /// Log every on-screen node (label + dp rect), to write targets.
+    #[serde(default)]
+    pub dump: bool,
+}
+
+/// `[x, y]` in dp, or an element's accessibility label (substring,
+/// case-insensitive, topmost match): follows the element wherever it is
+/// (the search pill rides up on the IME). `"label@0.2"`: 20 % in from its left.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Target {
+    At([f32; 2]),
+    Label(String),
+}
+
+impl Target {
+    fn resolve(&self) -> Option<[f32; 2]> {
+        match self {
+            Target::At(p) => Some(*p),
+            // `"?any:N"`: the (N mod count)-th on-screen node, for fuzzing
+            // (scripts/desktop/fuzz.py): walks whatever UI is up.
+            Target::Label(l) if l.starts_with("?any:") => {
+                let k: usize = l[5..].parse().ok()?;
+                let ns: Vec<_> = launcher_android_bridge::a11y::nodes()
+                    .into_iter()
+                    .filter(|n| n.rect[2] > n.rect[0] && n.rect[3] > n.rect[1])
+                    .collect();
+                let n = ns.get(k % ns.len().max(1))?;
+                let [l, t, r, b] = n.rect;
+                log::info!("script: any → {:?} [{l:.0},{t:.0},{r:.0},{b:.0}]", n.text);
+                Some([(l + r) / 2.0, (t + b) / 2.0])
+            }
+            Target::Label(l) => {
+                let (name, fx) = match l.rsplit_once('@') {
+                    Some((n, f)) if f.parse::<f32>().is_ok() => (n, f.parse::<f32>().unwrap()),
+                    _ => (l.as_str(), 0.5),
+                };
+                let n = launcher_android_bridge::a11y::find(name)?;
+                let [l, t, r, b] = n.rect;
+                Some([l + (r - l) * fx, (t + b) / 2.0])
+            }
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Script {
+    #[serde(default)]
+    step: Vec<Step>,
+}
+
+pub fn shot_path(dir: &Path, name: &str) -> PathBuf {
+    let _ = std::fs::create_dir_all(dir);
+    let n = std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0);
+    dir.join(format!("{n:02}-{name}.png"))
+}
+
+/// Save the next frame GPUI presents (patched gpui-pre-wgpu readback; works
+/// with the window hidden behind others, no compositor access needed).
+pub fn screenshot(window: &mut Window, out: &Path) -> bool {
+    let out = out.to_path_buf();
+    gpui_wgpu::frame_capture::request(Box::new(move |w, h, rgba| {
+        match image::RgbaImage::from_raw(w, h, rgba).map(|img| img.save(&out)) {
+            Some(Ok(())) => log::info!("screenshot {} ({w}x{h})", out.display()),
+            Some(Err(e)) => log::error!("screenshot {}: {e}", out.display()),
+            None => log::error!("screenshot: bad buffer"),
+        }
+    }));
+    window.refresh();
+    true
+}
+
+static NEXT_TOUCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 40);
+
+fn touch(h: AnyWindowHandle, cx: &mut AsyncApp, id: u64, phase: TouchPhase, x: f32, y: f32) {
+    // A real cursor moves there first; GPUI's click / hover hit-testing
+    // follows the pointer position, which touches alone don't update.
+    if phase != TouchPhase::Moved {
+        let mv = gpui::MouseMoveEvent { position: point(px(x), px(y)), pressed_button: None, modifiers: Default::default() };
+        let _ = with_window(cx, h, |_, window, cx| {
+            window.dispatch_event(PlatformInput::MouseMove(mv), cx);
+        });
+    }
+    let ev = TouchEvent { id: TouchId(id), phase, position: point(px(x), px(y)), predicted_position: None, force: None };
+    let _ = with_window(cx, h, |_, window, cx| {
+        window.dispatch_event(PlatformInput::Touch(ev), cx);
+        window.refresh();
+    });
+}
+
+fn with_window<R>(cx: &mut AsyncApp, h: AnyWindowHandle, f: impl FnOnce(gpui::AnyView, &mut Window, &mut App) -> R) -> Option<R> {
+    cx.update(|cx| h.update(cx, f).ok())
+}
+
+async fn sleep(cx: &mut AsyncApp, ms: u64) {
+    cx.background_executor().timer(Duration::from_millis(ms)).await;
+}
+
+async fn path(h: AnyWindowHandle, cx: &mut AsyncApp, pts: [f32; 4], ms: u64, hold_ms: u64) {
+    let id = NEXT_TOUCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let [x0, y0, x1, y1] = pts;
+    touch(h, cx, id, TouchPhase::Started, x0, y0);
+    if hold_ms > 0 {
+        sleep(cx, hold_ms).await;
+    }
+    // ~120 Hz samples, like the 10a's touch rate.
+    let n = (ms / 8).max(1);
+    for i in 1..=n {
+        let t = i as f32 / n as f32;
+        sleep(cx, 8).await;
+        touch(h, cx, id, TouchPhase::Moved, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+    }
+    touch(h, cx, id, TouchPhase::Ended, x1, y1);
+}
+
+pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &mut App) {
+    let script: Script = match std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|s| toml::from_str(&s).map_err(|e| e.to_string())) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("script {}: {e}", file.display());
+            std::process::exit(2);
+        }
+    };
+    cx.spawn(async move |cx| {
+        log::info!("script: {} steps", script.step.len());
+        // Let the first frames, icons and the palette land.
+        sleep(cx, 1500).await;
+        let mut failed = 0;
+        for (i, s) in script.step.iter().enumerate() {
+            log::debug!("step {i}: {s:?}");
+            for (t, hold, n) in [(&s.tap, 60, 1), (&s.long_press, s.ms.unwrap_or(700), 1), (&s.double_tap, 30, 2)] {
+                let Some(t) = t else { continue };
+                match t.resolve() {
+                    Some([x, y]) => {
+                        for k in 0..n {
+                            if k > 0 {
+                                sleep(cx, 60).await;
+                            }
+                            path(h, cx, [x, y, x, y], 0, hold).await;
+                        }
+                    }
+                    None if matches!(t, Target::Label(l) if l.starts_with("?any:")) => log::info!("step {i}: any: no nodes"),
+                    None => {
+                        log::error!("step {i}: FAIL no element {t:?} on screen");
+                        failed += 1;
+                    }
+                }
+            }
+            if let Some(d) = s.drag {
+                path(h, cx, d, s.ms.unwrap_or(300), s.hold.unwrap_or(0)).await;
+            }
+            if let Some(t) = &s.text {
+                for ch in t.chars() {
+                    let _ = cx.update(|_| gpui_mobile::commit_text(&ch.to_string()));
+                    let _ = with_window(cx, h, |_, w, _| w.refresh());
+                    sleep(cx, 40).await;
+                }
+            }
+            if let Some(k) = s.key.as_deref() {
+                match k {
+                    "back" => {
+                        if !gpui_mobile::ime_back() {
+                            events::send(BridgeEvent::Back);
+                        }
+                    }
+                    "back_system" => events::send(BridgeEvent::Back),
+                    "home" => events::send(BridgeEvent::Home),
+                    "enter" => drop(cx.update(|_| gpui_mobile::commit_text("\n"))),
+                    "backspace" => drop(cx.update(|_| gpui_mobile::commit_text("\x08"))),
+                    "hide_ime" => gpui_mobile::hide_keyboard(),
+                    k @ ("left" | "right" | "home_caret" | "end" | "delete" | "select_all" | "copy" | "cut" | "paste" | "shift_left" | "shift_right") => {
+                        let (key, ctrl, shift) = match k {
+                            "select_all" => ("a", true, false),
+                            "copy" => ("c", true, false),
+                            "cut" => ("x", true, false),
+                            "paste" => ("v", true, false),
+                            "home_caret" => ("home", false, false),
+                            "shift_left" => ("left", false, true),
+                            "shift_right" => ("right", false, true),
+                            k => (k, false, false),
+                        };
+                        let _ = cx.update(|_| gpui_mobile::ime_edit_key(key, ctrl, shift));
+                    }
+                    other => log::error!("step {i}: unknown key {other}"),
+                }
+                let _ = with_window(cx, h, |_, w, _| w.refresh());
+            }
+            sleep(cx, s.wait.unwrap_or(400)).await;
+            if let Some(name) = &s.shot {
+                let p = shot_path(&shots, name);
+                let _ = with_window(cx, h, |_, w, _| {
+                    screenshot(w, &p);
+                });
+                // The frame is read back on the next draw.
+                for _ in 0..50 {
+                    sleep(cx, 20).await;
+                    if p.exists() {
+                        break;
+                    }
+                }
+                if !p.exists() {
+                    log::error!("step {i}: FAIL screenshot {} not written", p.display());
+                    failed += 1;
+                }
+            }
+            if s.dump {
+                for n in launcher_android_bridge::a11y::nodes() {
+                    let [l, t, r, b] = n.rect;
+                    eprintln!("  node {:?} [{l:.0},{t:.0} {r:.0},{b:.0}]", n.text);
+                }
+            }
+            if let Some(want) = &s.expect_text {
+                if launcher_android_bridge::a11y::find(want).is_some() {
+                    log::info!("step {i}: ok, on screen {want:?}");
+                } else {
+                    let seen: Vec<String> = launcher_android_bridge::a11y::nodes().into_iter().map(|n| n.text).collect();
+                    log::error!("step {i}: FAIL {want:?} not on screen; nodes: {seen:?}");
+                    failed += 1;
+                }
+            }
+            if let Some(bad) = &s.expect_no_text {
+                if launcher_android_bridge::a11y::find(bad).is_some() {
+                    log::error!("step {i}: FAIL {bad:?} is on screen");
+                    failed += 1;
+                }
+            }
+            if let Some([f, needle]) = &s.expect_file {
+                let p = launcher_android_bridge::actions::files_dir().join(f);
+                if std::fs::read_to_string(&p).is_ok_and(|t| t.contains(needle.as_str())) {
+                    log::info!("step {i}: ok, {f} has {needle:?}");
+                } else {
+                    log::error!("step {i}: FAIL {} lacks {needle:?}", p.display());
+                    failed += 1;
+                }
+            }
+            if let Some(want) = &s.expect_log {
+                let log = launcher_android_bridge::host::LOG.lock().unwrap().clone();
+                if log.iter().any(|l| l.contains(want.as_str())) {
+                    log::info!("step {i}: ok, saw {want:?}");
+                } else {
+                    log::error!("step {i}: FAIL expected {want:?} in host log {log:?}");
+                    failed += 1;
+                }
+            }
+        }
+        if failed > 0 {
+            eprintln!("script: {failed} expectation(s) failed");
+        } else {
+            eprintln!("script: ok ({} steps)", script.step.len());
+        }
+        if exit {
+            std::process::exit(if failed > 0 { 1 } else { 0 });
+        }
+    })
+    .detach();
+}

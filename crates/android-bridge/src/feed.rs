@@ -64,7 +64,7 @@ mod desktop {
     pub fn configure_smart_job(_on: bool) {}
     /// Desktop: treated as plugged in, so passes run on demand.
     pub fn charging() -> bool { true }
-    pub fn open_url(url: &str, _vanadium: bool) -> bool { log::info!("open {url}"); true }
+    pub fn open_url(url: &str, _vanadium: bool) -> bool { crate::host::record(format!("open url {url}")); true }
     pub fn share_text(_subject: &str, _text: &str) -> bool { true }
     pub fn unmetered() -> bool { true }
     pub fn pick_document(_tag: &str) {}

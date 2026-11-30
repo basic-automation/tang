@@ -1,0 +1,18 @@
+# Morning checklist: drag in the dense 12-column grid (fuzz: drag in dense
+# grids). Long-press the lone app, drag it up-left, drop; it must land on a
+# new cell, still be on screen, and the layout must persist the move.
+#   scripts/desktop.sh --headless --from-backup tang-backups/2026-11-29-merge/final-pre.tar \
+#     --script scripts/desktop/dense-drag.toml
+[[step]]
+wait = 800
+shot = "before"
+expect_file = ["layout.toml", "row = 18\ncol = 10"]
+[[step]]
+drag = [348, 626, 120, 420]
+hold = 700
+ms = 600
+wait = 1500
+shot = "after"
+expect_text = "Pocketcasts"
+[[step]]
+expect_file = ["layout.toml", "row = 12\ncol = 3"]

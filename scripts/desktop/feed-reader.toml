@@ -1,0 +1,53 @@
+# Morning checklist: feed (photo cards, HN images, author byline) and reader
+# (Aa sheet, OpenDyslexic, read-aloud player). Needs a phone files/ copy with a
+# feed page left of home and HN in it:
+#   scripts/desktop.sh --headless --from-backup tang-backups/2026-11-29-merge/final-pre.tar \
+#     --script scripts/desktop/feed-reader.toml
+# Shots show your feeds: keep them out of the repo.
+[[step]]
+wait = 800
+shot = "home"
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 3500
+shot = "feed"
+expect_text = "Refresh feed"
+[[step]]
+drag = [205, 700, 205, 200]
+ms = 400
+wait = 2500
+shot = "feed-scrolled"
+expect_text = "Hacker News"
+[[step]]
+# The first Hacker News card on screen.
+tap = ", Hacker News"
+wait = 3500
+shot = "reader"
+expect_text = "Read this thang"
+[[step]]
+tap = "Reading settings"
+wait = 1500
+shot = "aa"
+expect_text = "Read your way, gang"
+expect_no_text = "Read this thang"
+
+[[step]]
+drag = [205, 800, 205, 350]
+ms = 400
+wait = 4000
+shot = "aa-scrolled"
+[[step]]
+tap = "OpenDyslexic"
+wait = 1200
+shot = "aa-opendyslexic"
+[[step]]
+key = "back"
+wait = 1200
+shot = "reader-opendyslexic"
+expect_log = "reader face Dyslexic"
+[[step]]
+tap = "Read this thang"
+wait = 2500
+shot = "read-aloud"
+expect_text = "Hang up"

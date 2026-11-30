@@ -12,11 +12,20 @@ pub enum Block {
     Quote(Vec<Inline>),
     Bullet(Vec<Inline>),
     Code(String),
-    Image { src: String, alt: String },
+    /// `w`/`h` from the tag's width/height attributes (CSS px), when given: the reader
+    /// reserves the box at that aspect ratio before the bytes land.
+    Image { src: String, alt: String, w: Option<u32>, h: Option<u32> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Article { pub title: Option<String>, pub hero: Option<String>, pub blocks: Vec<Block>, pub words: u32 }
+pub struct Article {
+    pub title: Option<String>,
+    pub hero: Option<String>,
+    pub blocks: Vec<Block>,
+    pub words: u32,
+    /// The page's own byline (JSON-LD, meta, rel=author, byline classes), sanitised.
+    pub byline: Option<String>,
+}
 
 impl Article {
     pub fn minutes(&self, wpm: f64) -> u32 { ((self.words as f64 / wpm).round() as u32).max(1) }
@@ -26,9 +35,9 @@ const DROP: &[&str] = &["script", "style", "noscript", "nav", "header", "footer"
 
 /// Lightweight tag tokenizer.
 #[derive(Debug)]
-enum Tok<'a> { Open(String, &'a str), Close(String), Text(&'a str) }
+pub(crate) enum Tok<'a> { Open(String, &'a str), Close(String), Text(&'a str) }
 
-fn tokenize(h: &str) -> Vec<Tok<'_>> {
+pub(crate) fn tokenize(h: &str) -> Vec<Tok<'_>> {
     let mut out = vec![];
     let b = h.as_bytes();
     let mut i = 0;
@@ -52,7 +61,7 @@ fn tokenize(h: &str) -> Vec<Tok<'_>> {
     out
 }
 
-fn attr(a: &str, name: &str) -> Option<String> {
+pub(crate) fn attr(a: &str, name: &str) -> Option<String> {
     let l = a.to_ascii_lowercase();
     let mut from = 0;
     while let Some(p) = l[from..].find(name) {
@@ -94,7 +103,7 @@ pub fn decode(s: &str) -> String {
 }
 
 /// Pick the content root: <article>, else <main>, else the element with the most <p> text.
-fn content_slice(h: &str) -> &str {
+pub(crate) fn content_slice(h: &str) -> &str {
     let l = h.to_ascii_lowercase();
     for tag in ["article", "main"] {
         if let Some(s) = l.find(&format!("<{tag}")) {
@@ -140,9 +149,12 @@ pub fn extract(base_url: &str, html: &str) -> Article {
                     "a" => { if let Some(h) = attr(a, "href") { if !h.starts_with("javascript:") { link = Some((resolve(base_url, &h), String::new())) } } }
                     "img" => {
                         let src = attr(a, "src").or_else(|| attr(a, "data-src"));
-                        if let Some(s) = src.filter(|s| !s.starts_with("data:")) {
+                        let (w, h) = (dim(a, "width"), dim(a, "height"));
+                        // 1×1 beacons and spacers are not pictures.
+                        let pixel = w.is_some_and(|w| w <= 2) || h.is_some_and(|h| h <= 2);
+                        if let Some(s) = src.filter(|s| !s.starts_with("data:") && !pixel) {
                             flush(&mut blocks, &mut cur, kind);
-                            blocks.push(Block::Image { src: resolve(base_url, &s), alt: attr(a, "alt").unwrap_or_default() });
+                            blocks.push(Block::Image { src: resolve(base_url, &s), alt: attr(a, "alt").unwrap_or_default(), w, h });
                         }
                     }
                     _ => {}
@@ -172,7 +184,7 @@ pub fn extract(base_url: &str, html: &str) -> Article {
     let words = blocks.iter().map(|b| match b { Block::Heading(_, t) | Block::Code(t) => t.split_whitespace().count(),
         Block::Para(v) | Block::Quote(v) | Block::Bullet(v) => v.iter().map(|i| match i { Inline::Text(t) => t.split_whitespace().count(), Inline::Link { text, .. } => text.split_whitespace().count() }).sum(),
         Block::Image { .. } => 0 }).sum::<usize>() as u32;
-    Article { title, hero, blocks, words }
+    Article { title, hero, blocks, words, byline: byline(html) }
 }
 
 fn normalise(v: &mut Vec<Inline>) {
@@ -190,12 +202,137 @@ fn normalise(v: &mut Vec<Inline>) {
     *v = out;
 }
 
+/// A width/height attribute as whole px ("640", "640px"); percentages and junk are None.
+pub(crate) fn dim(a: &str, name: &str) -> Option<u32> {
+    let v = attr(a, name)?;
+    let v = v.trim().trim_end_matches("px").trim();
+    v.parse::<f32>().ok().filter(|x| x.is_finite() && *x > 0.0).map(|x| x.round() as u32)
+}
+
 fn collapse(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
 
-fn meta(html: &str, prop: &str) -> Option<String> {
+pub(crate) fn meta(html: &str, prop: &str) -> Option<String> {
     for t in tokenize(html) {
         if let Tok::Open(n, a) = &t { if n == "meta" && attr(a, "property").or_else(|| attr(a, "name")).as_deref() == Some(prop) { return attr(a, "content") } }
         if let Tok::Open(n, _) = &t { if n == "body" { break } }
     }
     None
+}
+
+/// The article's author as the page states it, in order: JSON-LD `author.name`, `meta[name=author]`,
+/// `meta[property=article:author]` (names only, not profile URLs), `rel=author` link text, byline classes.
+pub fn byline(html: &str) -> Option<String> {
+    ld_author(html)
+        .or_else(|| meta_attr(html, "name", "author").and_then(|v| sanitize_author(&v)))
+        .or_else(|| meta_attr(html, "property", "article:author").and_then(|v| sanitize_author(&v)))
+        .or_else(|| tagged_text(html, |n, a| n == "a" && attr(a, "rel").is_some_and(|r| r.split_whitespace().any(|x| x.eq_ignore_ascii_case("author")))))
+        .or_else(|| tagged_text(html, |_, a| attr(a, "class").is_some_and(|c| c.split_whitespace().any(|x| BYLINE_CLASSES.contains(&x.to_ascii_lowercase().as_str()))))
+            .or_else(|| tagged_text(html, |_, a| attr(a, "itemprop").as_deref() == Some("author"))))
+}
+
+const BYLINE_CLASSES: &[&str] = &["byline", "byline-name", "author", "author-name", "post-author", "article-author", "entry-author", "p-author", "c-byline__author", "byline__author"];
+
+fn meta_attr(html: &str, key: &str, val: &str) -> Option<String> {
+    tokenize(html).into_iter().find_map(|t| match t {
+        Tok::Open(n, a) if n == "meta" && attr(a, key).is_some_and(|v| v.eq_ignore_ascii_case(val)) => attr(a, "content"),
+        _ => None,
+    })
+}
+
+/// Text of the first element matching `pick` whose text is a plausible name.
+fn tagged_text(html: &str, pick: impl Fn(&str, &str) -> bool) -> Option<String> {
+    let toks = tokenize(html);
+    for (i, t) in toks.iter().enumerate() {
+        let Tok::Open(n, a) = t else { continue };
+        if n == "meta" || n == "link" || !pick(n, a) { continue }
+        let (mut depth, mut txt, mut skip) = (0i32, String::new(), 0usize);
+        for t in &toks[i + 1..] {
+            match t {
+                Tok::Open(m, a) if !a.trim_end().ends_with('/') && !matches!(m.as_str(), "br" | "img" | "meta" | "link" | "input" | "hr") => {
+                    if matches!(m.as_str(), "script" | "style" | "time" | "svg") { skip += 1 }
+                    if m == n { depth += 1 }
+                }
+                Tok::Close(m) => {
+                    if matches!(m.as_str(), "script" | "style" | "time" | "svg") { skip = skip.saturating_sub(1) }
+                    if m == n { if depth == 0 { break } depth -= 1 }
+                }
+                Tok::Text(s) if skip == 0 => { txt.push(' '); txt.push_str(&decode(s)) }
+                _ => {}
+            }
+            if txt.len() > 400 { break }
+        }
+        // "By Jane Doe | Nov 3" → "Jane Doe"
+        let first = txt.split(['|', '·', '•', '\n']).map(str::trim).find(|s| !s.is_empty()).unwrap_or("");
+        if let Some(n) = sanitize_author(first) { return Some(n) }
+    }
+    None
+}
+
+fn ld_author(html: &str) -> Option<String> {
+    let l = html.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(p) = l[from..].find("application/ld+json") {
+        let at = from + p;
+        let s = l[at..].find('>').map(|x| at + x + 1)?;
+        let e = l[s..].find("</script").map_or(l.len(), |x| s + x);
+        from = e;
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(html[s..e].trim()) else { continue };
+        if let Some(n) = ld_find(&v, 0) { return Some(n) }
+    }
+    None
+}
+
+fn ld_find(v: &serde_json::Value, depth: u8) -> Option<String> {
+    use serde_json::Value as V;
+    if depth > 6 { return None }
+    match v {
+        V::Array(a) => a.iter().find_map(|x| ld_find(x, depth + 1)),
+        V::Object(o) => o.get("author").and_then(ld_names)
+            .or_else(|| o.get("@graph").and_then(|g| ld_find(g, depth + 1)))
+            .or_else(|| o.get("mainEntity").and_then(|g| ld_find(g, depth + 1))),
+        _ => None,
+    }
+}
+
+/// `author` may be a string, a Person/Organization, or a list of them.
+fn ld_names(v: &serde_json::Value) -> Option<String> {
+    use serde_json::Value as V;
+    let one = |x: &V| match x { V::String(s) => sanitize_author(s), V::Object(o) => o.get("name").and_then(V::as_str).and_then(sanitize_author), _ => None };
+    match v {
+        V::Array(a) => {
+            let mut names: Vec<String> = vec![];
+            for n in a.iter().filter_map(one) { if !names.contains(&n) { names.push(n) } }
+            join_names(names)
+        }
+        x => one(x),
+    }
+}
+
+/// "A", "A & B", "A, B & C"; more than three → "A, B & others".
+pub fn join_names(names: Vec<String>) -> Option<String> {
+    match names.len() {
+        0 => None,
+        1 => names.into_iter().next(),
+        2 | 3 => { let (last, rest) = names.split_last().unwrap(); Some(format!("{} & {last}", rest.join(", "))) }
+        _ => Some(format!("{}, {} & others", names[0], names[1])),
+    }
+}
+
+const MAX_AUTHOR: usize = 80;
+const JUNK_AUTHORS: &[&str] = &["admin", "administrator", "unknown", "anonymous", "author", "authors", "editor", "editors", "staff", "null", "none", "undefined", "by", "posted by", "written by"];
+
+/// Trim, collapse whitespace, strip "By "; None for URLs, emails, @handles, numbers or boilerplate.
+pub fn sanitize_author(raw: &str) -> Option<String> {
+    let mut s = collapse(&decode(raw));
+    for pre in ["by:", "by ", "written by ", "posted by ", "words by ", "author:"] {
+        if s.get(..pre.len()).is_some_and(|h| h.eq_ignore_ascii_case(pre)) { s = s[pre.len()..].trim().to_string() }
+    }
+    let s = s.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':' | '-' | '–' | '—' | '|')).to_string();
+    let l = s.to_ascii_lowercase();
+    let junk = s.is_empty() || s.chars().count() > MAX_AUTHOR
+        || l.contains("://") || l.starts_with("www.") || s.contains('@') || s.contains('/') || s.contains('{') || s.contains('<')
+        || !s.chars().any(char::is_alphabetic)
+        || JUNK_AUTHORS.contains(&l.as_str())
+        || s.split_whitespace().count() > 8;
+    (!junk).then_some(s)
 }

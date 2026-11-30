@@ -2280,5 +2280,61 @@
   "kind": "hint",
   "screen": "Radial folder",
   "where": "rf_pages"
+ },
+ {
+  "new": "Yank",
+  "current": "Cut",
+  "kind": "button",
+  "screen": "Text fields",
+  "where": "crates/ui/src/text_field.rs toolbar_label"
+ },
+ {
+  "new": "Snag",
+  "current": "Copy",
+  "kind": "button",
+  "screen": "Text fields",
+  "where": "crates/ui/src/text_field.rs toolbar_label"
+ },
+ {
+  "new": "Hang it",
+  "current": "Paste",
+  "kind": "button",
+  "screen": "Text fields",
+  "where": "crates/ui/src/text_field.rs toolbar_label"
+ },
+ {
+  "new": "The whole gang",
+  "current": "Select all",
+  "kind": "button",
+  "screen": "Text fields",
+  "where": "crates/ui/src/text_field.rs toolbar_label"
+ },
+ {
+  "new": "Yanked it, bang!",
+  "current": "(new: after Cut)",
+  "kind": "toast",
+  "screen": "Text fields",
+  "where": "crates/ui/src/text_field.rs toast::CUT"
+ },
+ {
+  "new": "Snagged, the clipboard sang!",
+  "current": "(new: after Copy; skipped on Android 13+)",
+  "kind": "toast",
+  "screen": "Text fields",
+  "where": "crates/ui/src/text_field.rs toast::COPY"
+ },
+ {
+  "new": "Clipboard's empty, dang.",
+  "current": "(new: Paste guard)",
+  "kind": "toast",
+  "screen": "Text fields",
+  "where": "crates/ui/src/text_field.rs toast::EMPTY_CLIP"
+ },
+ {
+  "new": "Too long, it went clang. Trimmed it, mang.",
+  "current": "(new: over the cap)",
+  "kind": "toast",
+  "screen": "Text fields",
+  "where": "crates/ui/src/text_field.rs toast::TRIMMED"
  }
 ]

@@ -39,6 +39,61 @@ final class WidgetHost {
     private static final HashMap<Integer, Frame> views = new HashMap<>();
     private static int pendingId = -1;
     private static boolean visible = true;
+    /**
+     * Page motion last sent by Rust (C23). A frame's screen x is ALWAYS
+     * baseX + curDx: position and page offset are kept apart and combined
+     * only in apply(), the one place that writes translation/alpha.
+     * (setX(l) used to store l in translationX, which transform() then
+     * overwrote with dx: widgets jumped to x = dx / 0 after a swipe, and a
+     * fresh frame refused touches until then because translationX != 0.)
+     */
+    private static float curDx = 0f, curAlpha = 1f;
+    /** Ops posted from Rust, applied together in one UI-thread pass. */
+    private static final java.util.ArrayList<Runnable> pending = new java.util.ArrayList<>();
+    private static boolean flushPosted = false;
+    /** `adb shell setprop log.tag.TangWidgets DEBUG` logs requested vs actual position. */
+    private static boolean debug() { return Log.isLoggable(TAG, Log.DEBUG); }
+
+    /**
+     * Queue a UI-thread op. Ops Rust sends in one render (transform, retain,
+     * place) land in the same flush, so no frame is drawn between them.
+     */
+    private static void post(Runnable r) {
+        boolean schedule;
+        synchronized (pending) {
+            pending.add(r);
+            schedule = !flushPosted;
+            flushPosted = true;
+        }
+        if (schedule) new Handler(Looper.getMainLooper()).post(WidgetHost::flush);
+    }
+
+    private static void flush() {
+        java.util.ArrayList<Runnable> ops;
+        synchronized (pending) {
+            ops = new java.util.ArrayList<>(pending);
+            pending.clear();
+            flushPosted = false;
+        }
+        for (Runnable r : ops) r.run();
+        if (debug()) {
+            for (Frame f : views.values()) {
+                Log.d(TAG, "pos id=" + f.id + " want=(" + (f.baseX + curDx) + "," + f.baseY + ") base=(" + f.baseX + "," + f.baseY
+                        + ") dx=" + curDx + " a=" + curAlpha + " actual=(" + f.getX() + "," + f.getY() + ") left=" + f.getLeft()
+                        + " size=" + f.getWidth() + "x" + f.getHeight() + " touch=" + takesTouches());
+            }
+        }
+    }
+
+    /** The only writer of a frame's translation and alpha. */
+    private static void apply(Frame f) {
+        f.setTranslationX(f.baseX + curDx);
+        f.setTranslationY(f.baseY);
+        f.setAlpha(curAlpha);
+    }
+
+    /** At rest (no page offset, fully shown): widgets take their touches. */
+    private static boolean takesTouches() { return Math.abs(curDx) < 0.5f && curAlpha >= 0.99f; }
     /** Pointer that went down on a widget: the whole gesture stays with it. */
     private static boolean gestureOnWidget = false;
 
@@ -177,7 +232,7 @@ final class WidgetHost {
     /** Lay widget `id` at (l, t, w, h) physical px; dp size for the provider's options. */
     static void place(int id, int l, int t, int w, int h, int wDp, int hDp) {
         if (activity == null) return;
-        activity.runOnUiThread(() -> {
+        post(() -> {
             Frame f = views.get(id);
             if (f == null) {
                 AppWidgetProviderInfo info = mgr.getAppWidgetInfo(id);
@@ -185,7 +240,8 @@ final class WidgetHost {
                 AppWidgetHostView v = host.createView(activity.getApplicationContext(), id, info);
                 f = new Frame(activity, id, v);
                 views.put(id, f);
-                root.addView(f, new FrameLayout.LayoutParams(w, h));
+                // Top-start at (0,0): layout never positions the frame, apply() does.
+                root.addView(f, new FrameLayout.LayoutParams(w, h, android.view.Gravity.TOP | android.view.Gravity.START));
             }
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) f.getLayoutParams();
             boolean fresh = f.sentW != wDp || f.sentH != hDp;
@@ -212,8 +268,9 @@ final class WidgetHost {
                 }
             }
             if (fresh) { f.view.requestLayout(); f.view.invalidate(); }
-            f.setX(l);
-            f.setY(t);
+            f.baseX = l;
+            f.baseY = t;
+            apply(f);
             f.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
         });
     }
@@ -221,7 +278,7 @@ final class WidgetHost {
     /** Drop views Rust no longer places (keeps ids bound). */
     static void retain(int[] ids) {
         if (activity == null) return;
-        activity.runOnUiThread(() -> {
+        post(() -> {
             java.util.HashSet<Integer> keep = new java.util.HashSet<>();
             for (int i : ids) keep.add(i);
             for (Integer id : new java.util.ArrayList<>(views.keySet())) {
@@ -232,7 +289,7 @@ final class WidgetHost {
 
     static void remove(int id) {
         if (activity == null) return;
-        activity.runOnUiThread(() -> {
+        post(() -> {
             Frame f = views.remove(id);
             if (f != null) root.removeView(f);
             try { host.deleteAppWidgetId(id); } catch (Exception ignored) {}
@@ -243,7 +300,7 @@ final class WidgetHost {
     static void setVisible(boolean v) {
         if (activity == null) return;
         visible = v;
-        activity.runOnUiThread(() -> {
+        post(() -> {
             for (Frame f : views.values()) {
                 f.setVisibility(v ? View.VISIBLE : View.INVISIBLE);
                 // A widget resized while hidden must lay out and draw again.
@@ -259,11 +316,10 @@ final class WidgetHost {
      */
     static void transform(float dx, float alpha) {
         if (activity == null) return;
-        activity.runOnUiThread(() -> {
-            for (Frame f : views.values()) {
-                f.setTranslationX(dx);
-                f.setAlpha(alpha);
-            }
+        post(() -> {
+            curDx = dx;
+            curAlpha = alpha;
+            for (Frame f : views.values()) apply(f);
         });
     }
 
@@ -272,11 +328,11 @@ final class WidgetHost {
         int a = e.getActionMasked();
         if (a == MotionEvent.ACTION_DOWN) {
             gestureOnWidget = false;
-            if (visible) {
+            if (visible && takesTouches()) {
                 for (Frame f : views.values()) {
                     // A frame mid-fade (home's search swap, a page swipe) takes no
                     // touches: GPUI's results / pages are already on top of it.
-                    if (f.getVisibility() == View.VISIBLE && f.getAlpha() >= 0.99f && f.getTranslationX() == 0f && e.getX() >= f.getX() && e.getX() < f.getX() + f.getWidth()
+                    if (f.getVisibility() == View.VISIBLE && e.getX() >= f.getX() && e.getX() < f.getX() + f.getWidth()
                             && e.getY() >= f.getY() && e.getY() < f.getY() + f.getHeight()) {
                         gestureOnWidget = true;
                         break;
@@ -294,6 +350,8 @@ final class WidgetHost {
         final int id;
         final AppWidgetHostView view;
         int sentW = -1, sentH = -1;
+        /** Grid position (physical px) from Rust; the page offset is added in apply(). */
+        float baseX, baseY;
         private final Handler h = new Handler(Looper.getMainLooper());
         private float downX, downY;
         private boolean fired;

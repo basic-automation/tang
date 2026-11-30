@@ -9,7 +9,7 @@ use launcher_core::pager::PageKind;
 use launcher_theme::bundle::{Backdrop, Bundle};
 use tang_ui::{c, ca, Type, TypeExt};
 
-use super::{popup, LauncherView};
+use super::{popup, text_input, FocusedField, LauncherView, TextFieldState};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Edit {
@@ -31,10 +31,8 @@ pub(super) struct EditState {
     pub confirm: Option<Confirm>,
     /// Workspace whose name the keyboard edits.
     pub renaming: Option<String>,
-    pub rename_text: String,
-    /// The name is "selected" as when a rename starts: the first key replaces
-    /// it and Backspace clears it (no appending to a prefilled name).
-    pub rename_fresh: bool,
+    /// The name being edited; it starts fully selected (real select-all).
+    pub rename_text: TextFieldState,
     pub add_page: bool,
     /// Theme picker open, for `None` = the default bundle, or a workspace id.
     pub picker: Option<Option<String>>,
@@ -189,7 +187,7 @@ impl LauncherView {
             return true;
         }
         if self.edit.renaming.take().is_some() {
-            self.hide_keyboard();
+            self.blur_field();
             return true;
         }
         if self.edit.picker.take().is_some() || self.edit.screen.take().is_some() {
@@ -199,39 +197,22 @@ impl LauncherView {
         false
     }
 
-    /// Commit an in-progress workspace rename (empty reverts:
-    /// rename_workspace refuses it) and drop the keyboard. Enter and Done
-    /// both land here, so Done never leaves the IME up over home.
-    fn commit_ws_rename(&mut self) {
-        let Some(id) = self.edit.renaming.take() else { return };
-        let _ = self.layout.rename_workspace(&id, &self.edit.rename_text);
-        self.edit.rename_fresh = false;
-        self.layout_dirty = true;
-        self.hide_keyboard();
+    /// Start renaming workspace `id`: its name selected, keyboard up.
+    pub(super) fn start_workspace_rename(&mut self, id: String) {
+        let name = self.layout.workspaces.iter().find(|w| w.id == id).map(|w| w.name.clone()).unwrap_or_default();
+        self.edit.rename_text = text_input::single(&name, text_input::cap::WORKSPACE);
+        self.edit.rename_text.edit.select_all();
+        self.edit.rename_text.show_handles(true);
+        self.edit.renaming = Some(id);
+        self.focus_field(FocusedField::WorkspaceRename);
     }
 
-    /// Keyboard input while renaming a workspace. Returns true if consumed.
-    pub(super) fn edit_input(&mut self, s: &str) -> bool {
-        if self.edit.renaming.is_none() { return false }
-        match s {
-            "\x08" => {
-                if std::mem::take(&mut self.edit.rename_fresh) {
-                    self.edit.rename_text.clear();
-                } else {
-                    self.edit.rename_text.pop();
-                }
-            }
-            "\n" => self.commit_ws_rename(),
-            t => {
-                if std::mem::take(&mut self.edit.rename_fresh) {
-                    self.edit.rename_text.clear();
-                }
-                if self.edit.rename_text.chars().count() < 20 {
-                    self.edit.rename_text.push_str(t);
-                }
-            }
-        }
-        true
+    /// Enter / blur while renaming: commit (an empty name reverts).
+    pub(super) fn workspace_rename_submit(&mut self) {
+        let Some(id) = self.edit.renaming.take() else { return };
+        let _ = self.layout.rename_workspace(&id, self.edit.rename_text.text());
+        self.layout_dirty = true;
+        self.blur_field();
     }
 
     /// A pill control; its accessibility label is the visible `label`.
@@ -408,11 +389,11 @@ impl LauncherView {
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            // The title gives way (ellipsizes) so Done keeps its
+                            // The title wraps (never clips) and Done keeps its
                             // whole 48 dp target on screen at any font scale.
-                            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::H2).text_color(c(t.text())).child(title))
+                            .child(div().flex_1().min_w_0().ty(Type::H2).text_color(c(t.text())).child(title))
                             .child(self.edit_item("edit-done", launcher_core::a11y::EDIT_DONE).flex_none().on_click(cx.listener(|v, _, _w, cx| {
-                                v.commit_ws_rename();
+                                v.workspace_rename_submit();
                                 v.edit.screen = None;
                                 v.layout_dirty = true;
                                 cx.notify();
@@ -462,7 +443,11 @@ impl LauncherView {
             let tk = super::tkey(&id);
             let (lv_ren, lv_def, lv_l, lv_r, lv_sd) = (self.tog(40, tk, renaming_of(self, &id)), self.tog(41, tk, i == def), self.tog(42, tk, pos > 0), self.tog(43, tk, pos + 1 < n), self.tog(44, tk, i != def));
             let renaming = self.edit.renaming.as_deref() == Some(id.as_str());
-            let name: SharedString = if renaming { format!("{}▏", self.edit.rename_text).into() } else { w.name.clone().into() };
+            let name: AnyElement = if renaming {
+                self.text_field_el(SharedString::from(format!("ws-name-field/{i}")), FocusedField::WorkspaceRename, &tang_ui::text_field::TextFieldStyle::from_theme(&t), "Name", cx)
+            } else {
+                SharedString::from(w.name.clone()).into_any_element()
+            };
             let ws_look = self.look_at(&launcher_core::look::ws_key(&w.id));
             let bundle = ws_look.preset_bundle(&self.bundles.list).cloned().unwrap_or_else(Bundle::wallpaper);
             let look_bg = ws_look.preset.as_ref().map_or(0, |p| p.bg as usize);
@@ -501,7 +486,7 @@ impl LauncherView {
                                     d.child(canvas(move |b, _, _| probe.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
                                 })
                                 .children(if renaming {
-                                    self.a11y.mark(format!("ws-name/{i}"), ax::Role::EditText, self.edit.rename_text.clone(), ax::flag::EDITABLE | ax::flag::FOCUSED)
+                                    self.a11y.mark(format!("ws-name/{i}"), ax::Role::EditText, self.edit.rename_text.text().to_string(), ax::flag::EDITABLE | ax::flag::FOCUSED)
                                 } else {
                                     self.a11y.mark(format!("ws-name/{i}"), ax::Role::Button, ax::ws_action(ax::WsAction::Rename, &w.name, ""), ax::flag::CLICKABLE)
                                 })
@@ -515,13 +500,12 @@ impl LauncherView {
                                 .ty(Type::H4)
                                 .text_color(c(t.text()))
                                 .when(lv_ren > 0.0, |d| d.bg(tang_ui::enter::fade(c(popup::muted(&t)), lv_ren)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), lv_ren)))
-                                // A fresh rename shows the name selected (highlight fill).
-                                .child(div().when(renaming && self.edit.rename_fresh, |d| d.bg(c(t.highlight())).text_color(c(t.bg()))).child(name))
+                                // A rename starts with the name selected (real selection).
+                                .child(div().min_w(px(48.0)).child(name))
                                 .on_click(cx.listener(move |v, _, _w, cx| {
-                                    v.edit.rename_text = v.layout.workspaces.iter().find(|w| w.id == id_r).map(|w| w.name.clone()).unwrap_or_default();
-                                    v.edit.renaming = Some(id_r.clone());
-                                    v.edit.rename_fresh = true;
-                                    v.show_keyboard();
+                                    if v.edit.renaming.as_deref() != Some(id_r.as_str()) {
+                                        v.start_workspace_rename(id_r.clone());
+                                    }
                                     cx.notify();
                                 })),
                         )
@@ -585,7 +569,7 @@ impl LauncherView {
                                 cx.notify();
                             })))
                             // The default workspace has no trash until another is default.
-                            .child(self.edit_item_ax(SharedString::from(format!("ws-del-{i}")), "Delete…", ax::ws_action(ax::WsAction::Delete, &w.name, "")).text_color(c(t.accent())).on_click(cx.listener(move |v, _, _w, cx| {
+                            .child(self.edit_item_ax(SharedString::from(format!("ws-del-{i}")), "Ditch…", ax::ws_action(ax::WsAction::Delete, &w.name, "")).text_color(c(t.accent())).on_click(cx.listener(move |v, _, _w, cx| {
                                 v.edit.confirm = Some(Confirm::DeleteWorkspace(id_del.clone()));
                                 cx.notify();
                             })))
@@ -604,10 +588,7 @@ impl LauncherView {
             .child(self.edit_item_ax("ws-new", "+ New workspace", ax::NEW_WORKSPACE).h(px(48.0)).justify_center().on_click(cx.listener(|v, _, _w, cx| {
                 let n = v.layout.workspaces.len() + 1;
                 if let Ok(id) = v.layout.add_workspace(&format!("Gang {n}")) {
-                    v.edit.rename_text = v.layout.workspaces.iter().find(|w| w.id == id).map(|w| w.name.clone()).unwrap_or_default();
-                    v.edit.renaming = Some(id);
-                    v.edit.rename_fresh = true;
-                    v.show_keyboard();
+                    v.start_workspace_rename(id);
                 }
                 v.layout_dirty = true;
                 cx.notify();
@@ -843,16 +824,16 @@ impl LauncherView {
                 .into_any_element()
         };
         let rows = vec![
-            row(PageKind::Grid, "Icon grid", "Another page of apps, folders and widgets", None),
-            row(PageKind::Feed, "Feed", "Your RSS feed, newest stories first", None),
+            row(PageKind::Grid, "Icon grid", "A blank grid. Drop apps, folders and widgets on that thang.", None),
+            row(PageKind::Feed, "Feed", "Your RSS and Atom feeds, Discover-style, minus the creep.", None),
             row(
                 PageKind::Recordings,
                 "Recordings",
-                "Call recordings, playable in place",
-                Some("Unavailable: no call recordings found yet. Turn on call recording in Phone → Settings."),
+                "Your calls on tape, played right there, bang",
+                Some("Can't yet: no calls on tape. Turn on call recording in Phone → Settings."),
             ),
         ];
-        self.sheet("add-page", "Add a page", rows, cx)
+        self.sheet("add-page", "Brang in a page", rows, cx)
     }
 
     fn theme_picker(&self, target: Option<String>, cx: &mut Context<Self>) -> AnyElement {
@@ -1140,9 +1121,9 @@ impl LauncherView {
         let (title, body) = match &cf {
             Confirm::DeleteWorkspace(id) => {
                 let name = self.layout.workspaces.iter().find(|w| &w.id == id).map(|w| w.name.clone()).unwrap_or_default();
-                (format!("Delete {name}?"), "Its apps return to the drawer.".to_string())
+                (format!("Ditch {name}?"), "Its apps hang back in the drawer.".to_string())
             }
-            Confirm::RemovePage(_, _, n) => ("Remove this page?".to_string(), format!("{n} apps and folders move to the drawer. Widgets on it are removed.")),
+            Confirm::RemovePage(_, _, n) => ("Ditch this page?".to_string(), format!("{n} apps and folders hang back in the drawer. Widgets on it get the boot.")),
         };
         let rows = vec![
             div().text_color(c(t.text_dim())).child(body).into_any_element(),
@@ -1150,7 +1131,7 @@ impl LauncherView {
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(self.edit_item("cf-cancel", "Cancel").on_click(cx.listener(|v, _, _w, cx| {
+                .child(self.edit_item("cf-cancel", "Nah, hang on").on_click(cx.listener(|v, _, _w, cx| {
                     v.edit.confirm = None;
                     cx.notify();
                 })))

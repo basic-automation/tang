@@ -1,0 +1,54 @@
+# Morning checklist, text fields in the search pill: placeholder shows, the
+# first glyph isn't clipped, typing, long-press selects a word, double-tap
+# selects, select all + copy + paste, backspace at the caret.
+# Targets are a11y labels (the pill is labelled by its placeholder, then by
+# its text), so they follow the pill up onto the IME.
+[[step]]
+wait = 700
+shot = "pill-placeholder"
+expect_text = "Find a thang"
+
+[[step]]
+tap = "Find a thang"
+wait = 600
+
+[[step]]
+type = "tang gang"
+wait = 900
+shot = "pill-typed"
+
+[[step]]
+long_press = "tang gang@0.06"
+wait = 900
+shot = "pill-longpress"
+
+[[step]]
+double_tap = "tang gang@0.18"
+wait = 900
+shot = "pill-doubletap"
+
+[[step]]
+key = "select_all"
+wait = 400
+[[step]]
+key = "copy"
+wait = 300
+[[step]]
+key = "end"
+wait = 200
+[[step]]
+type = " "
+[[step]]
+key = "paste"
+wait = 900
+shot = "pill-paste"
+expect_text = "tang gang tang gang"
+
+[[step]]
+tap = "tang gang@0.3"
+wait = 600
+[[step]]
+key = "backspace"
+wait = 500
+shot = "pill-backspace"
+expect_text = "tang gang ang gang"

@@ -164,6 +164,9 @@ pub fn menu_pane(label: &str) -> String {
 pub const CLOSE_MENU: &str = "Close menu";
 /// Scrim behind an open folder card.
 pub const CLOSE_FOLDER: &str = "Close folder";
+pub const CLOSE_SHEET: &str = "Close sheet";
+pub const READ_SIZE_DOWN: &str = "Smaller text";
+pub const READ_SIZE_UP: &str = "Bigger text";
 
 /// Workspace bar chip: "<name>, workspace, N of M" (selection is a flag).
 pub fn workspace(name: &str, n: usize, of: usize) -> String {
@@ -178,6 +181,8 @@ pub const FEED_ADD: &str = "Add feed";
 /// Feed reader chrome.
 pub const FEED_READER_BACK: &str = "Back to feed";
 pub const FEED_READER_OPEN: &str = "Open in Vanadium";
+/// Reader Aa button (reading font / theme / size sheet).
+pub const FEED_READER_AA: &str = "Reading settings, make it your thang";
 /// A feed card's ⋮ menu pane title.
 pub fn feed_menu_pane(title: &str) -> String {
     format!("Options for {title}")
@@ -185,7 +190,23 @@ pub fn feed_menu_pane(title: &str) -> String {
 
 /// A feed card: its title, then where it came from.
 pub fn feed_card(title: &str, source: &str) -> String {
-    if source.is_empty() { title.to_string() } else { format!("{title}, {source}") }
+    feed_card_by(title, source, None)
+}
+/// A feed card with its author: "Title, by Jane Doe, source".
+pub fn feed_card_by(title: &str, source: &str, author: Option<&str>) -> String {
+    let mut s = title.to_string();
+    if let Some(a) = author.filter(|a| !a.is_empty()) { s.push_str(", by "); s.push_str(a) }
+    if !source.is_empty() { s.push_str(", "); s.push_str(source) }
+    s
+}
+/// The reader's meta line: "Lobsters · Jane Doe's thang · 4 h · 27 min read".
+pub fn feed_reader_meta(source: &str, author: Option<&str>, age: &str, minutes: u32) -> String {
+    let mut parts: Vec<String> = vec![];
+    if !source.is_empty() { parts.push(source.to_string()) }
+    if let Some(a) = author.filter(|a| !a.is_empty()) { parts.push(format!("{a}'s thang")) }
+    parts.push(age.to_string());
+    parts.push(format!("{minutes} min read"));
+    parts.join(" · ")
 }
 /// A feed card's overflow (⋮) button.
 pub fn feed_more(title: &str) -> String {
@@ -332,6 +353,9 @@ mod tests {
     fn feed_card_labels() {
         assert_eq!(feed_card("Rust 2.0", "blog.rust-lang.org"), "Rust 2.0, blog.rust-lang.org");
         assert_eq!(feed_card("Rust 2.0", ""), "Rust 2.0");
+        assert_eq!(feed_card_by("Rust 2.0", "Lobsters", Some("Jane Doe")), "Rust 2.0, by Jane Doe, Lobsters");
+        assert_eq!(feed_reader_meta("Lobsters", Some("Jane Doe"), "4 h", 27), "Lobsters · Jane Doe's thang · 4 h · 27 min read");
+        assert_eq!(feed_reader_meta("Lobsters", None, "4 h", 27), "Lobsters · 4 h · 27 min read");
         assert_eq!(feed_more("Rust 2.0"), "More options for Rust 2.0");
     }
 
@@ -424,3 +448,10 @@ mod tests {
         assert_eq!(FEED_REFRESH, "Refresh feed");
     }
 }
+
+/// Text-field toolbar screen-reader labels: plain Android terms, not the
+/// -ang button copy (docs/design/text-fields.md §6.7).
+pub const TF_CUT: &str = "Cut";
+pub const TF_COPY: &str = "Copy";
+pub const TF_PASTE: &str = "Paste";
+pub const TF_SELECT_ALL: &str = "Select all";

@@ -1,0 +1,25 @@
+# Morning checklist: place a Tang widget from Widget Gang; it lands under the
+# finger, is editable right after placing, and the edit bar stays on screen.
+# (Real app widgets and their drift need the phone: no AppWidgetHost here.)
+#   scripts/desktop.sh --headless --from-backup tang-backups/2026-11-29-merge/final-pre.tar \
+#     --script scripts/desktop/widgets.toml
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Widget Gang"
+wait = 1500
+shot = "widget-gang"
+# Widget Gang rows have no a11y nodes yet: dp coordinates (Workspaces row).
+[[step]]
+drag = [60, 227, 205, 520]
+hold = 700
+ms = 600
+wait = 2000
+shot = "placed"
+expect_text = "Home, workspace"
+expect_file = ["layout.toml", "provider = \"tang:workspaces\""]
+[[step]]
+long_press = "Home, workspace"
+wait = 2500
+shot = "edit-right-after"

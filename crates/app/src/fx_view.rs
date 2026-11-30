@@ -106,6 +106,11 @@ pub(crate) struct Motion {
     // A16 / A17 feed: reader push / list pop, sub-screen sheets (P2)
     pub feed_screen: OnChange<bool>,
     pub feed_sheet: Fx<super::feed_view::Screen>,
+    // Read this thang: mini player (P8 rise), the sentence highlight crossfade (P9: the old
+    // sentence fades out while the new one fades in) and the player's play/pause text (P5)
+    pub feed_speak: Flag,
+    pub feed_speak_hl: tang_ui::enter::Swap<Option<usize>>,
+    pub feed_speak_lbl: tang_ui::enter::Swap<bool>,
     // C33 slider readouts (P5 roll; thumb stays 1:1): [Cols, DockIcons]
     pub slider: [tang_ui::enter::Swap<u32>; 2],
     // C20 wordmark text (P5, sequenced)
@@ -123,6 +128,8 @@ impl Motion {
         let jump = a.spring(1.0f32, tang_motion::tokens::PAGE, tang_motion::Unit::Progress);
         let slider = [tang_ui::enter::Swap::text(&mut a, 0), tang_ui::enter::Swap::text(&mut a, 0)];
         let wordmark = tang_ui::enter::Swap::text(&mut a, String::new());
+        let feed_speak_hl = tang_ui::enter::Swap::new(&mut a, None);
+        let feed_speak_lbl = tang_ui::enter::Swap::text(&mut a, false);
         Motion {
             jump,
             jump_dir: 1.0,
@@ -130,6 +137,9 @@ impl Motion {
             rec_card: Fx::new(Pattern::Toast),
             feed_screen: OnChange::new(Pattern::Push { dir: 1 }),
             feed_sheet: Fx::new(Pattern::Sheet),
+            feed_speak: Fx::new(Pattern::Toast),
+            feed_speak_hl,
+            feed_speak_lbl,
             rec_page: OnChange::new(Pattern::Push { dir: 1 }),
             rec_notice: Fx::new(Pattern::Item),
             slider,
@@ -330,7 +340,7 @@ impl LauncherView {
     /// Home grid, dock and Tang widgets are on screen (not hidden by typing,
     /// the keyboard, safe mode or the drawer): §5.2's search swap reads it.
     pub(crate) fn home_drawn(&self) -> bool {
-        self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some())
+        self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some())
     }
 
     /// Sync every presence from state, then tick. Returns values still moving.
@@ -349,6 +359,8 @@ impl LauncherView {
         let wd = self.wdrag_ghost();
         let wd_cell = self.wdrag_cell_rect().map(|r| (r, self.wdrag.as_ref().is_some_and(|d| d.fits)));
         let wd_pending = self.pending_rect();
+        let speak_hl = self.feed_speak_index();
+        let speak_playing = self.feed_speak_playing();
         let m = &mut self.fx;
         let a = &mut m.a;
         let mut busy = false;
@@ -387,6 +399,10 @@ impl LauncherView {
         busy |= m.home.sync_flag(a, home, rm);
         let sheet = (!matches!(self.feed.screen, super::feed_view::Screen::List | super::feed_view::Screen::Reader)).then_some(&self.feed.screen);
         busy |= m.feed_sheet.sync(a, sheet, rm);
+        busy |= m.feed_speak.sync_flag(a, self.feed.speak.active() && self.feed.screen == super::feed_view::Screen::Reader, rm);
+        m.feed_speak_hl.set(a, speak_hl, rm);
+        m.feed_speak_lbl.set(a, speak_playing, rm);
+        busy |= m.feed_speak_hl.moving(a) || m.feed_speak_lbl.moving(a);
         // C33 / C20: values roll (P5, sequenced text).
         let cols = match self.slider_pending { Some((super::SliderKey::Cols, v)) => v, _ => self.layout.columns };
         let dock = match self.slider_pending { Some((super::SliderKey::DockIcons, v)) => v, _ => self.layout.dock.icons_per_row };

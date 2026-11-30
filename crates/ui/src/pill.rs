@@ -614,9 +614,10 @@ pub fn animated_search_pill(
         .text_color(if empty { ca(t.bg(), 0xb8) } else { c(t.bg()) })
         // 8 dp of the 16 dp inset lives inside the clip, so the empty-state caret
         // (drawn left of the text) is not clipped.
-        // Row-reverse with a growing spacer: a short query sits at the left as
-        // before; a long one overflows to the left, so it clips at its start
-        // and the caret (at the end) stays visible.
+        // The label (the shared text field) gets the whole row: it keeps the
+        // caret in view by scrolling itself, so it must not be content-sized
+        // (a content-sized field clipped its first glyph and had no room for
+        // the placeholder).
         .child(
             div()
                 .flex_1()
@@ -624,10 +625,8 @@ pub fn animated_search_pill(
                 .pl(px(8.))
                 .overflow_hidden()
                 .flex()
-                .flex_row_reverse()
                 .items_center()
-                .child(div().flex_1())
-                .child(div().flex_none().child(label)),
+                .child(div().flex_1().min_w_0().child(label)),
         )
         .child(key)
         .when(state == PillState::Loading, |b| b.child(pill_progress(t, None, m.reduce_motion)))

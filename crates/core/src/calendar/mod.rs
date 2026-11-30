@@ -49,6 +49,29 @@ impl Provider {
             Provider::Proton | Provider::Other => Path::Link,
         }
     }
+    /// Which provider an Android account type (CalendarContract ACCOUNT_TYPE)
+    /// belongs to, for the device-synced path. None for anything else
+    /// (DAVx⁵, local, unknown).
+    pub fn from_account_type(t: &str) -> Option<Provider> {
+        let t = t.trim().to_ascii_lowercase();
+        if t == "com.google" || t.starts_with("com.google.") && !t.contains("exchange") { return Some(Provider::Google) }
+        if t.contains("exchange") || t.starts_with("com.microsoft.") || t.split('.').any(|seg| seg == "eas") || t.contains("outlook") { return Some(Provider::Microsoft) }
+        if t.starts_with("com.osp.app.signin") || t.starts_with("com.samsung.") { return Some(Provider::Samsung) }
+        None
+    }
+    /// The picker's one-line hint, from what the phone actually syncs.
+    /// `granted`: calendar permission; `synced`: providers with at least one
+    /// visible device calendar, or None while the first read is in flight.
+    pub fn pick_hint(self, granted: bool, synced: Option<&[Provider]>) -> &'static str {
+        match self.path() {
+            Path::Device if !granted => "Needs calendar permission first, then it hangs",
+            Path::Device if synced.is_none() => "Checkin' this phone's accounts, hang",
+            Path::Device if synced.is_some_and(|s| s.contains(&self)) => "Already synced on this phone thang",
+            Path::Device => "Not synced yet — add the account in Settings, bang",
+            Path::DavOrLink => "DAVx⁵ or a share link, your bang",
+            Path::Link => "Paste a share link, bang",
+        }
+    }
     /// Steps shown on the provider sheet (Tang voice).
     pub fn how(self) -> &'static str {
         match self {
@@ -165,4 +188,32 @@ pub fn ics_instances(source: &str, text: &str, zones: &zones::Zones, from_utc: i
 /// Count line for a source row ("12 thangs this week").
 pub fn count_line(n: usize) -> String {
     match n { 0 => "Nothin' this week — quiet gang".into(), 1 => "1 thang this week".into(), n => format!("{n} thangs this week") }
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::*;
+    #[test]
+    fn account_types_map() {
+        assert_eq!(Provider::from_account_type("com.google"), Some(Provider::Google));
+        assert_eq!(Provider::from_account_type("com.google.android.gm.exchange"), Some(Provider::Microsoft));
+        assert_eq!(Provider::from_account_type("com.microsoft.office.outlook"), Some(Provider::Microsoft));
+        assert_eq!(Provider::from_account_type("com.osp.app.signin"), Some(Provider::Samsung));
+        assert_eq!(Provider::from_account_type("bitfire.at.davdroid"), None);
+        assert_eq!(Provider::from_account_type("LOCAL"), None);
+        assert_eq!(Provider::from_account_type(""), None);
+        assert_eq!(Provider::from_account_type("com.android.eas"), Some(Provider::Microsoft));
+        assert_eq!(Provider::from_account_type("com.example.easysync"), None);
+        assert_eq!(Provider::Google.pick_hint(true, None), "Checkin' this phone's accounts, hang");
+    }
+    #[test]
+    fn hint_follows_device_state() {
+        let g = Provider::Google;
+        assert_eq!(g.pick_hint(true, Some(&[Provider::Google])), "Already synced on this phone thang");
+        assert!(g.pick_hint(true, Some(&[])).starts_with("Not synced"));
+        assert!(g.pick_hint(true, Some(&[Provider::Samsung])).starts_with("Not synced"));
+        assert!(g.pick_hint(false, Some(&[Provider::Google])).starts_with("Needs calendar permission"));
+        assert_eq!(Provider::Proton.pick_hint(false, Some(&[])), "Paste a share link, bang");
+        assert_eq!(Provider::Icloud.pick_hint(true, Some(&[])), "DAVx⁵ or a share link, your bang");
+    }
 }

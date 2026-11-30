@@ -11,7 +11,7 @@ fn reader_extracts_article() {
     assert_eq!(a.hero.as_deref(), Some("https://b.com/hero.jpg"));
     assert_eq!(a.blocks[0], Block::Heading(1, "Heading".into()));
     assert_eq!(a.blocks[1], Block::Para(vec![Inline::Text("Hello ".into()), Inline::Link { text: "link".into(), href: "https://b.com/x".into() }, Inline::Text(" & world.".into())]));
-    assert_eq!(a.blocks[2], Block::Image { src: "https://b.com/posts/a.png".into(), alt: "pic".into() });
+    assert_eq!(a.blocks[2], Block::Image { src: "https://b.com/posts/a.png".into(), alt: "pic".into(), w: None, h: None });
     assert!(matches!(&a.blocks[3], Block::Quote(_)));
     assert!(matches!(&a.blocks[4], Block::Bullet(_)) && matches!(&a.blocks[5], Block::Bullet(_)));
     assert_eq!(a.blocks[6], Block::Code("fn main() {}".into()));

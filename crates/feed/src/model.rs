@@ -53,6 +53,8 @@ pub struct Item {
     pub content: Option<String>,
     /// Word count of content (or summary) — the read-ratio denominator.
     pub words: u32,
+    /// Who wrote it (feed author, never an aggregator's submitter); None when unknown.
+    pub author: Option<String>,
 }
 
 /// A followed OPML list (built-in curated repo or the user's own Git/OPML URL).
