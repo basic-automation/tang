@@ -575,7 +575,7 @@ struct WeatherSheet {
 }
 
 /// Long-press on empty home: Add: The Lowdown / Add: Tang wordmark (only
-/// when removed) · Widgets · Wallpaper & theme · Icon shape · Home settings.
+/// when removed) · Widgets · Wallpaper Thang · Shape that thang · Home settings.
 #[derive(Clone)]
 struct HomeMenu {
     at: gpui::Point<gpui::Pixels>,
@@ -6516,7 +6516,7 @@ impl LauncherView {
                 v.save_layout(cx);
                 cx.notify();
             })))
-            .child(row("set-shape", "Icon shape".into(), ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop"][prefs.icon_shape.min(5) as usize].into()).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-shape", launcher_core::a11y::HM_SHAPE.into(), ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop"][prefs.icon_shape.min(5) as usize].into()).on_click(cx.listener(|v, _, _w, cx| {
                 v.shape_picker = true;
                 cx.notify();
             })))
@@ -6937,7 +6937,7 @@ impl LauncherView {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(div().px_2().text_color(c(t.text())).child("Icon shape"))
+                        .child(div().px_2().text_color(c(t.text())).child(launcher_core::a11y::HM_SHAPE))
                         .child(div().flex().flex_wrap().justify_center().children(opts)),
                 )
                 .into_any_element(),
