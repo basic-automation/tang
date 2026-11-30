@@ -107,6 +107,9 @@ Ready-made scripts in `scripts/desktop/`:
 | `widgets.toml` | backup | place a Tang widget from Widget Gang, edit right after placing, edit bar on screen |
 | `folder-page.toml` | backup | a folder survives adding + removing a page |
 | `dense-drag.toml` | backup | long-press-drag an app in the 12-column grid, persisted |
+| `feed-fling-home.toml` | backup | a feed fling's momentum doesn't open the drawer after HOME; a quick fling on home still does |
+
+`scripts/desktop/fuzz.py --seeds 1-50` runs randomised step scripts (taps on random on-screen elements via `"?any:N"`, swipes, edge pulls, long-presses, typing, keys), each on a fresh copy of the backup, and flags panics, a stuck surface after Back ×4 + Home, and a broken `layout.toml`. `--every` screenshots every step to replay a failing seed.
 
 "backup" means `--from-backup tang-backups/2026-11-29-merge/final-pre.tar`.
 Use a throwaway `TANG_DATA_DIR` per run if a script edits the layout.

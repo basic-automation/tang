@@ -10517,6 +10517,12 @@ impl Render for LauncherView {
                         if !v.layout.home.swipe_drawer {
                             return;
                         }
+                        // Momentum (no finger) may carry a drawer pull on, never
+                        // start one: a feed fling's tail lands here once HOME has
+                        // brought the grid back, and would open the drawer.
+                        if v.sheet.is_none() && !v.home_pan_live {
+                            return;
+                        }
                         let vh: f32 = w.viewport_size().height.into();
                         let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
                         if v.sheet.is_none() && v.sheet_ignore != Some(e.position) && dy > 0.0 && v.layout.home.swipe_down_notifications {

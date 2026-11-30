@@ -1,0 +1,29 @@
+# Fuzz seed 210: a feed fling's momentum must not open the drawer once HOME
+# brings the grid back; a quick fling on home still opens it.
+#   scripts/desktop.sh --headless --from-backup tang-backups/2026-11-29-merge/final-pre.tar \
+#     --script scripts/desktop/feed-fling-home.toml
+[[step]]
+wait = 800
+[[step]]
+drag = [100, 500, 380, 500]
+ms = 120
+wait = 1200
+[[step]]
+tap = "Page 1 of 2"
+wait = 300
+[[step]]
+drag = [217, 807, 217, 407]
+ms = 80
+wait = 600
+[[step]]
+key = "home"
+wait = 1500
+shot = "home"
+expect_text = "Find a thang"
+expect_no_text = "Filter apps"
+[[step]]
+drag = [205, 600, 205, 250]
+ms = 80
+wait = 1000
+shot = "drawer"
+expect_text = "Filter apps"
