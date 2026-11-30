@@ -48,8 +48,10 @@ if [[ $RELEASE_APK == 1 ]]; then
   INSTALL=0
 fi
 
-# Project-local target dir: the global one has a space in its path.
-export CARGO_TARGET_DIR="$PWD/target"
+# Target dir on the SSD (the checkout sits on the /mnt/deepmem RAID), one per
+# checkout so worktrees don't clobber each other. No spaces: the global
+# ~/Projects/Cargo Target has one, which this build can't take.
+export CARGO_TARGET_DIR="${TANG_TARGET_DIR:-$HOME/Projects/tang-target/$(basename "$PWD")}"
 OUT="$CARGO_TARGET_DIR/apk"
 rm -rf "$OUT" && mkdir -p "$OUT/lib/arm64-v8a"
 
