@@ -1858,10 +1858,26 @@ public final class LauncherBridge {
         catch (Exception e) { return false; }
     }
 
+    /** Unmetered right now. Behind a VPN the active network is the tunnel, which often
+     *  reports metered (VpnService defaults to metered); then the Wi-Fi / Ethernet it rides
+     *  on decides. Any error answers metered (the cautious side). */
+    @SuppressWarnings("deprecation")
     public static boolean feedUnmetered() {
-        android.net.ConnectivityManager cm = ctx.getSystemService(android.net.ConnectivityManager.class);
-        android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
-        return nc != null && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        try {
+            android.net.ConnectivityManager cm = ctx.getSystemService(android.net.ConnectivityManager.class);
+            android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            if (nc == null) return false;
+            if (nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return true;
+            if (!nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return false;
+            for (android.net.Network n : cm.getAllNetworks()) {
+                android.net.NetworkCapabilities c = cm.getNetworkCapabilities(n);
+                if (c == null || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue;
+                boolean local = c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET);
+                if (local && c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        && c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return true;
+            }
+            return false;
+        } catch (Exception e) { return false; }
     }
 
     static final int FEED_PICK = 7002;

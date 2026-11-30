@@ -40,6 +40,9 @@ pub fn parse(feed_url: &str, bytes: &[u8]) -> Result<Parsed, ParseError> {
                 .next();
             let content = e.content.and_then(|c| c.body);
             let summary = e.summary.map(|s| s.content);
+            // No media element: the first real picture in the item's own HTML (never a tracker or icon).
+            let base = link.as_deref().unwrap_or(feed_url);
+            let thumbnail = thumbnail.or_else(|| content.as_deref().into_iter().chain(summary.as_deref()).find_map(|h| crate::preview::first_img(base, h)));
             let words = content.as_deref().or(summary.as_deref()).map_or(0, |t| clean(t).split_whitespace().count() as u32);
             let categories = e.categories.iter().map(|c| c.label.clone().unwrap_or_else(|| c.term.clone())).map(|c| clean(&c)).filter(|c| !c.is_empty()).collect();
             Item {
