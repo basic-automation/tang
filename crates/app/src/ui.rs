@@ -6889,7 +6889,7 @@ impl LauncherView {
             .child(
                 div().h(px(48.0)).px_2().flex().items_center().gap_2().flex_none()
                     .child(
-                        div().id("settings-back").relative().children(self.a11y.mark("settings-back", tang_core::a11y::Role::Button, tang_core::a11y::FEED_READER_BACK.replace("feed", "home"), tang_core::a11y::flag::CLICKABLE)).size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
+                        div().id("settings-back").flex_none().relative().children(self.a11y.mark("settings-back", tang_core::a11y::Role::Button, tang_core::a11y::FEED_READER_BACK.replace("feed", "home"), tang_core::a11y::flag::CLICKABLE)).size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 v.settings_open = false;
                                 if v.focused == Some(FocusedField::SettingsSearch) { v.blur_field(); }
@@ -7498,7 +7498,9 @@ impl LauncherView {
     /// The drawer sheet: filter pill, A–Z grid, rail. `p` = open progress.
     fn drawer_view(&mut self, vw: f32, vh: f32, top: f32, bottom: f32, left: f32, right: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
-        let gw = vw - left - right - RAIL_W;
+        // The sheet's 2 dp border on both sides takes width too: without it the
+        // last column ran 4 dp under the rail (font 2.0 audit).
+        let gw = vw - left - right - RAIL_W - 4.0;
         let cols = lay::clamp_columns(self.layout.columns, gw + 24.0);
         let cell_w = (gw - 12.0) / cols as f32;
         let icon = lay::grid_icon(cell_w);
