@@ -241,6 +241,11 @@ impl WgpuContext {
             .contains(wgpu::Features::DUAL_SOURCE_BLENDING);
 
         let mut required_features = wgpu::Features::empty();
+        // Tang patch: a persistent VkPipelineCache (see wgpu_renderer
+        // create_pipelines) when the driver offers one.
+        if adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
+            required_features |= wgpu::Features::PIPELINE_CACHE;
+        }
         if dual_source_blending {
             required_features |= wgpu::Features::DUAL_SOURCE_BLENDING;
         } else {
@@ -288,8 +293,14 @@ impl WgpuContext {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn instance(display: Box<dyn wgpu::wgt::WgpuHasDisplayHandle>) -> wgpu::Instance {
+        // Tang patch: Android (GrapheneOS = Pixels, all Vulkan) skips the GL
+        // backend: no EGL init at startup, no idle GL context holding memory.
+        #[cfg(target_os = "android")]
+        let backends = wgpu::Backends::VULKAN;
+        #[cfg(not(target_os = "android"))]
+        let backends = wgpu::Backends::VULKAN | wgpu::Backends::GL;
         wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
+            backends,
             flags: wgpu::InstanceFlags::default(),
             backend_options: wgpu::BackendOptions::default(),
             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),

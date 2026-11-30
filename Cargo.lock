@@ -2320,6 +2320,7 @@ dependencies = [
  "jni",
  "libc",
  "log",
+ "memmap2",
  "ndk",
  "ndk-context",
  "ndk-sys",

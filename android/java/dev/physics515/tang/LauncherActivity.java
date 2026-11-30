@@ -35,7 +35,13 @@ import android.window.OnBackInvokedDispatcher;
  * lifecycle/input forwarding. All logic lives in Rust.
  */
 public class LauncherActivity extends Activity implements SurfaceHolder.Callback {
-    static { System.loadLibrary("tang"); }
+    /** Startup timing (perf work, Phase 8): uptime ms at class load. */
+    static final long T_CLASS = android.os.SystemClock.uptimeMillis();
+    static {
+        long t = android.os.SystemClock.uptimeMillis();
+        System.loadLibrary("tang");
+        android.util.Log.i("TangStart", "loadLibrary " + (android.os.SystemClock.uptimeMillis() - t) + " ms");
+    }
 
     private InputProxy input;
     private SurfaceView surface;
@@ -45,6 +51,8 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     private static LauncherActivity current;
 
     @Override protected void onCreate(Bundle state) {
+        long t0 = android.os.SystemClock.uptimeMillis();
+        android.util.Log.i("TangStart", "onCreate +" + (t0 - android.os.Process.getStartUptimeMillis()) + " ms after process start");
         super.onCreate(null);
         lastConfig = new Configuration(getResources().getConfiguration());
         Window w = getWindow();
@@ -82,7 +90,10 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         LauncherBridge.attach(getApplicationContext());
         current = this;
         LauncherBridge.configurationChanged(getResources().getConfiguration());
+        long tn = android.os.SystemClock.uptimeMillis();
+        android.util.Log.i("TangStart", "onCreate java " + (tn - t0) + " ms");
         nativeOnCreate(this);
+        android.util.Log.i("TangStart", "nativeOnCreate " + (android.os.SystemClock.uptimeMillis() - tn) + " ms");
         // The notification listener may have been bound before the library
         // loaded; let it deliver now.
         NotifListener.launcherReady();
@@ -94,6 +105,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
 
     // ── surface ──
     @Override public void surfaceCreated(SurfaceHolder h) {
+        android.util.Log.i("TangStart", "surfaceCreated +" + (android.os.SystemClock.uptimeMillis() - android.os.Process.getStartUptimeMillis()) + " ms after process start");
         if (current != this) return;
         nativeSurface(h.getSurface(), getResources().getDisplayMetrics().density);
     }

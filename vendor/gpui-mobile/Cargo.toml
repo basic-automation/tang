@@ -92,6 +92,8 @@ font-kit = { package = "zed-font-kit", version = "0.14.1-zed" }
 # ── Android ──────────────────────────────────────────────────────────────────
 
 [target.'cfg(target_os = "android")'.dependencies]
+# Tang patch: system fonts are mmapped (shared clean pages), not read into the heap.
+memmap2 = "0.9"
 # JNI / NDK bindings
 jni         = "0.22"
 libc        = "0.2"

@@ -67,6 +67,10 @@ pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeOnCreate(
         }
         if n == 0 {
             gjni::install_panic_hook();
+            // Compiled GPU pipelines persist here (vendored gpui-pre-wgpu patch):
+            // later cold starts skip most shader compilation.
+            // SAFETY: before any other thread reads the environment.
+            unsafe { std::env::set_var("GPUI_PIPELINE_CACHE", crate::actions::cache_dir().join("gpui-pipelines.bin")) };
             host::set_transparent(true);
             host::start(|cx| unsafe { launcher_ui_launch(cx) });
         } else {

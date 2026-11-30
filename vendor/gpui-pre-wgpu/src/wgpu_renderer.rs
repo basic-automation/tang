@@ -820,6 +820,24 @@ impl WgpuRenderer {
         let dual_source_blending =
             dual_source_blending && device_has_feature && !uses_webgl_instance_data;
 
+        // Tang patch: compile against a pipeline cache persisted at
+        // $GPUI_PIPELINE_CACHE (the app's cache dir). A missing, stale or
+        // corrupt file just compiles from scratch (`fallback: true`).
+        let cache_path = std::env::var_os("GPUI_PIPELINE_CACHE").map(std::path::PathBuf::from);
+        let pipeline_cache = cache_path
+            .as_ref()
+            .filter(|_| device.features().contains(wgpu::Features::PIPELINE_CACHE))
+            .map(|p| {
+                let data = std::fs::read(p).ok();
+                log::info!("pipeline cache: {} bytes from {}", data.as_ref().map_or(0, |d| d.len()), p.display());
+                unsafe {
+                    device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                        label: Some("gpui_pipeline_cache"),
+                        data: data.as_deref(),
+                        fallback: true,
+                    })
+                }
+            });
         let shader_source = if uses_webgl_instance_data {
             WEBGL_SHADERS
         } else {
@@ -901,7 +919,7 @@ impl WgpuRenderer {
                     alpha_to_coverage_enabled: false,
                 },
                 multiview_mask: None,
-                cache: None,
+                cache: pipeline_cache.as_ref(),
             })
         };
 
@@ -1064,6 +1082,14 @@ impl WgpuRenderer {
             &shader_module,
         );
 
+        if let (Some(cache), Some(path)) = (pipeline_cache.as_ref(), cache_path.as_ref()) {
+            if let Some(data) = cache.get_data() {
+                let tmp = path.with_extension("tmp");
+                if std::fs::write(&tmp, &data).and_then(|_| std::fs::rename(&tmp, path)).is_ok() {
+                    log::info!("pipeline cache: saved {} bytes", data.len());
+                }
+            }
+        }
         WgpuPipelines {
             quads,
             shadows,
@@ -1348,8 +1374,13 @@ impl WgpuRenderer {
             }
         };
 
-        // Now that we know the surface is healthy, ensure intermediate textures exist
-        self.ensure_intermediate_textures();
+        // Now that we know the surface is healthy, ensure intermediate textures exist.
+        // Tang patch: only for frames that draw paths. The intermediate plus
+        // the 4x MSAA texture are ~50 MB at phone resolution; a UI that never
+        // draws a path never pays for them.
+        if !scene.paths.is_empty() {
+            self.ensure_intermediate_textures();
+        }
 
         let frame_view = frame
             .texture
