@@ -220,6 +220,8 @@ pub(super) struct Feed {
     gen: u64,
     picking: bool,
     kb: f32,
+    /// Window scale (px per dp), for natural-size image caps.
+    scale: f32,
     /// Exit-test log state: page-enter time, scroll gesture (start, frames), Browse window open.
     open_t0: Option<Instant>,
     refresh_after_reload: bool,
@@ -265,7 +267,7 @@ impl Default for Feed {
         Self {
             eng: None, prefs: Prefs::default(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
-            menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
+            menu: None, scale: 1.0, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
             pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_drawn: None, read_fade: None, read_swap: None, clearing: false, speak: Default::default(),
         }
@@ -287,6 +289,19 @@ fn read_text(face: Face, size: f32, lh: f32, bold: bool, col: gpui::Rgba, s: imp
 /// Reader headings: Tang keeps its Righteous ramp; other faces use their Bold.
 fn read_heading(face: Face, size: f32, tang: Type, col: gpui::Rgba, s: impl Into<gpui::SharedString>) -> gpui::Div {
     if face == Face::Tang { rt(tang, col, s) } else { read_text(face, size, 1.25, true, col, s) }
+}
+/// A heading (or the title) with the read-aloud highlight over its spoken ranges.
+fn read_heading_hl(face: Face, size: f32, tang: Type, col: gpui::Rgba, s: String, spoken: &[(std::ops::Range<usize>, f32)], fill: impl Fn(f32) -> gpui::Hsla) -> gpui::Div {
+    let hl = heading_spans(&s, spoken).into_iter().map(|(r, al)| (r, gpui::HighlightStyle { background_color: Some(fill(al)), ..Default::default() })).collect::<Vec<_>>();
+    if hl.is_empty() { return read_heading(face, size, tang, col, s) }
+    let text = gpui::StyledText::new(s).with_highlights(hl);
+    if face == Face::Tang { div().ty(tang).text_color(col).child(text) } else { read_style(div(), face, size, 1.25, true).text_color(col).child(text) }
+}
+/// Spoken ranges clamped to `s`, on char boundaries, visible (α > 0).
+fn heading_spans(s: &str, spoken: &[(std::ops::Range<usize>, f32)]) -> Vec<(std::ops::Range<usize>, f32)> {
+    spoken.iter().map(|(r, al)| (r.start.min(s.len())..r.end.min(s.len()), *al))
+        .filter(|(r, al)| !r.is_empty() && s.is_char_boundary(r.start) && s.is_char_boundary(r.end) && *al > 0.0)
+        .collect()
 }
 /// Keeps frames coming while the reading theme cross-fades.
 fn fade_frame() -> AnyElement {
@@ -1020,6 +1035,7 @@ impl LauncherView {
             self.feed_page_enter(cx);
         }
         self.feed.kb = self.bottom_inset(window.scale_factor());
+        self.feed.scale = window.scale_factor();
         let browsing = matches!(self.feed.screen, Screen::Browse | Screen::ListDetail(_) | Screen::AddGit);
         if browsing != self.feed.browse_logged {
             self.feed.browse_logged = browsing;
@@ -1185,7 +1201,7 @@ impl LauncherView {
         // text rolls between states, and it closes when done.
         let pl = self.tog(180, 0, self.feed.pull > 8.0 || self.feed.refreshing).clamp(0.0, 1.0);
         if pl > 0.0 {
-            let label = if self.feed.refreshing { "Refreshing…" } else if self.feed.pull > PULL_TRIGGER { "Release to refresh" } else { "Pull to refresh" };
+            let label = if self.feed.refreshing { "Fetching the gang…" } else if self.feed.pull > PULL_TRIGGER { "Let go, bang" } else { "Pull for fresh slang" };
             col = col.child(div().flex().justify_center().max_h(px(24.0 * pl)).overflow_hidden().opacity(pl)
                 .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(self.rolled(181, 0, label))));
         }
@@ -1582,7 +1598,10 @@ impl LauncherView {
             .child(div().id("feed-reader-back").size(px(48.0)).flex().items_center().justify_center().relative().child(rec_glyph(RecGlyph::Back, c(k.text), 24.0))
                 .children(self.a11y.mark("feed-reader-back", ax::Role::Button, ax::FEED_READER_BACK, ax::flag::CLICKABLE))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_close_article(); v.feed.screen = Screen::List; cx.notify(); })))
-            .child(div().flex_1().min_w_0().child(dm(Type::P, c(k.text), name.clone()).overflow_hidden().whitespace_nowrap().text_ellipsis()))
+            // Spacer. The feed name used to sit here, but Aa + Read this thang + Open in
+            // Vanadium leave it ~0 dp, so it ellipsized to a lone stray "." glyph; the name
+            // already leads the meta line under the title.
+            .child(div().flex_1().min_w_0())
             // Reading font / theme / size sheet; 48 dp target.
             .child(div().id("feed-reader-aa").size(px(48.0)).flex().items_center().justify_center().relative()
                 .children(self.a11y.mark("feed-reader-aa", ax::Role::Button, ax::FEED_READER_AA, ax::flag::CLICKABLE))
@@ -1596,6 +1615,7 @@ impl LauncherView {
                     .child(dm(Type::P, c(k.text), "Open in Vanadium")))
                 .on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&link, true); })));
         let mut body = div().id("feed-reader").opacity(alpha).flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll).mb(px(bottom)).px(px(side)).pb(px(24.0 + self.feed_speak_pad())).flex().flex_col().gap(px(gap));
+        let mut following = false;
         match &art {
             None => body = body.child(read_text(face, rd.size_dp(), lh, false, c(k.dim), "Loading…").relative().children(self.a11y.mark("feed-reader-loading", ax::Role::View, "Loading…", 0))),
             Some(Err(err)) => {
@@ -1605,12 +1625,14 @@ impl LauncherView {
             Some(Ok(a)) => {
                 let hero = a.hero.clone().or(e.item.thumbnail.clone());
                 // Read aloud follows the sentence: block 0 sits after [hero], title, meta.
-                self.feed_speak_follow(hero.is_some() as usize + 2);
+                following = self.feed_speak_follow(hero.is_some() as usize + 2);
                 if let Some(h) = hero {
-                    body = body.child(self.feed_reader_image(k, "feed-hero-img", h, None, cx));
+                    body = body.child(self.feed_reader_image(k, "feed-hero-img", h, None, None, cx));
                 }
                 // motion: static (reader meta, fixed while the reader is open)
-                body = body.child(read_heading(face, rd.size_dp() * 1.4, Type::H2, c(k.text), e.item.title.clone()).relative()
+                let hl_fill = |al: f32| -> gpui::Hsla { tang_ui::enter::fade(ca(t.accent(), 0x40), al).into() };
+                let title_sp = self.feed_speak_ranges_of(tang_feed::speak::Source::Title);
+                body = body.child(read_heading_hl(face, rd.size_dp() * 1.4, Type::H2, c(k.text), e.item.title.clone(), &title_sp, hl_fill).relative()
                         .children(self.a11y.mark("feed-reader-title", ax::Role::View, e.item.title.clone(), ax::flag::HEADING)))
                     .child({
                         // Feed author first (aggregators never store their submitter), else the page's byline.
@@ -1620,7 +1642,7 @@ impl LauncherView {
                 let mut links = 0usize;
                 for (bi, b) in a.blocks.iter().enumerate() {
                     body = match b {
-                        Block::Heading(l, s) => { let l = *l; body.child(read_heading(face, rd.size_dp() * if l <= 2 { 1.25 } else { 1.1 }, if l <= 2 { Type::H2 } else { Type::H4 }, c(k.text), s.clone()).relative()
+                        Block::Heading(l, s) => { let l = *l; let sp = self.feed_speak_ranges(bi); body.child(read_heading_hl(face, rd.size_dp() * if l <= 2 { 1.25 } else { 1.1 }, if l <= 2 { Type::H2 } else { Type::H4 }, c(k.text), s.clone(), &sp, hl_fill).relative()
                             .children(self.a11y.mark(format!("feed-reader-h/{bi}"), ax::Role::View, s.clone(), ax::flag::HEADING))) }
                         Block::Para(v) | Block::Bullet(v) | Block::Quote(v) => {
                             // Links are tappable in place (accent + underline); they open in Vanadium.
@@ -1645,15 +1667,25 @@ impl LauncherView {
                             let ax_txt = self.a11y.mark(format!("feed-reader-p/{bi}"), ax::Role::View, txt.clone(), 0);
                             // Read-aloud highlight hook: the sentence being read crossfades with the last one.
                             let lead = if matches!(b, Block::Bullet(_)) { "• ".len() } else { 0 };
-                            let mut hl: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> = ranges.iter().cloned().map(|r| (r, style)).collect();
-                            for (r, al) in self.feed_speak_ranges(bi) {
-                                let r = (r.start + lead).min(txt.len())..(r.end + lead).min(txt.len());
-                                if r.is_empty() || !txt.is_char_boundary(r.start) || !txt.is_char_boundary(r.end) || al <= 0.0 { continue }
-                                let bg = tang_ui::enter::fade(ca(t.accent(), 0x40), al);
-                                hl.retain(|(x, _)| x.end <= r.start || x.start >= r.end);
-                                hl.push((r, gpui::HighlightStyle { background_color: Some(bg.into()), ..Default::default() }));
-                            }
-                            hl.sort_by_key(|(x, _)| x.start);
+                            // Spoken text over a link keeps the underline and inverts (link-coloured
+                            // fill, page-coloured letters) so the highlight shows on red links too.
+                            let spoken: Vec<_> = self.feed_speak_ranges(bi).into_iter()
+                                .map(|(r, al)| ((r.start + lead).min(txt.len())..(r.end + lead).min(txt.len()), al))
+                                .filter(|(r, al)| !r.is_empty() && txt.is_char_boundary(r.start) && txt.is_char_boundary(r.end) && *al > 0.0)
+                                .collect();
+                            let hl: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> = para_segments(&ranges, &spoken).into_iter().map(|(r, link, al)| {
+                                let st = match (link, al) {
+                                    (true, None) => style,
+                                    (true, Some(al)) => gpui::HighlightStyle {
+                                        color: Some(mix(c(k.link), c(k.bg), al).into()),
+                                        background_color: Some(tang_ui::enter::fade(c(k.link), al).into()),
+                                        ..style
+                                    },
+                                    (false, Some(al)) => gpui::HighlightStyle { background_color: Some(tang_ui::enter::fade(ca(t.accent(), 0x40), al).into()), ..Default::default() },
+                                    (false, None) => gpui::HighlightStyle::default(),
+                                };
+                                (r, st)
+                            }).collect();
                             let styled = gpui::StyledText::new(txt).with_highlights(hl);
                             links += 1;
                             let text = gpui::InteractiveText::new(("feed-para", links), styled)
@@ -1665,7 +1697,7 @@ impl LauncherView {
                         Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(k.code)).child(dm(Type::Details, c(k.text), s.clone()))),
                         Block::Image { src, w, h, .. } => {
                             let ratio = (*w).zip(*h).filter(|(w, h)| *w > 0 && *h > 0).map(|(w, h)| w as f32 / h as f32);
-                            body.child(self.feed_reader_image(k, "feed-img", src.clone(), ratio, cx).id(("feed-img", bi)))
+                            body.child(self.feed_reader_image(k, "feed-img", src.clone(), ratio, *w, cx).id(("feed-img", bi)))
                         }
                     };
                 }
@@ -1673,7 +1705,7 @@ impl LauncherView {
         }
         let player = self.feed_speak_player(t, bottom, cx);
         // motion: static (invisible frame driver while the reading theme cross-fades)
-        div().size_full().relative().flex().flex_col().bg(c(k.bg)).child(chrome).child(body).children(fading.then(fade_frame)).children(player).into_any_element()
+        div().size_full().relative().flex().flex_col().bg(c(k.bg)).child(chrome).child(body).children((fading || following).then(fade_frame)).children(player).into_any_element()
     }
 
     /// The face to draw the reader in now: the chosen one once it is registered, else DM Mono.
@@ -1786,7 +1818,10 @@ impl LauncherView {
     /// changes height: the picture fades in inside it (letterboxed when its real shape
     /// differs), so the text below never moves. Loading, failed and tap-to-load are
     /// separate states; a failed image retries on a tap.
-    fn feed_reader_image(&mut self, k: ReadColors, id: &'static str, src: String, ratio: Option<f32>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// Inline images never draw wider than their natural size (decoded pixels, or the
+    /// tag's `width` before load, ÷ window scale): small ones (avatars, icons) sit
+    /// centred at their own size instead of being blown up blurry across the column.
+    fn feed_reader_image(&mut self, k: ReadColors, id: &'static str, src: String, ratio: Option<f32>, tag_w: Option<u32>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let auto = thumbs::auto_load_inline(self.feed_unmetered());
         let asked = self.feed.thumbs.contains_key(&src);
         let failed = self.feed.thumb_fail.contains(&src);
@@ -1799,8 +1834,12 @@ impl LauncherView {
             thumbs::ImgState::TapToLoad => Some("Tap to load image, hang"),
             _ => None,
         };
+        let natural = im.as_ref().map(|im| { let z = im.size(0); (z.width.0 as f32, z.height.0 as f32) }).filter(|(w, h)| *w > 0.0 && *h > 0.0);
+        let cap = image_cap_dp(tag_w, natural.map(|n| n.0), self.feed.scale);
+        // A capped (small) image takes its own shape once decoded, so it isn't letterboxed.
+        let ratio = ratio.or_else(|| cap.and(natural).map(|(w, h)| w / h));
         let fit = if ratio.is_some() { gpui::ObjectFit::Cover } else { gpui::ObjectFit::Contain };
-        div().id(id).relative().w_full().flex_none().aspect_ratio(ratio.unwrap_or(16.0 / 9.0).clamp(0.5, 3.0)).rounded(px(12.0)).overflow_hidden().bg(c(k.code))
+        div().id(id).relative().w_full().when_some(cap, |d, w| d.max_w(px(w)).mx_auto()).flex_none().aspect_ratio(ratio.unwrap_or(16.0 / 9.0).clamp(0.5, 3.0)).rounded(px(12.0)).overflow_hidden().bg(c(k.code))
             .children(label.map(|l| div().absolute().inset_0().flex().items_center().justify_center().opacity(1.0 - lv).child(dm(Type::Details, c(k.dim), l))))
             .children(im.map(|im| img(im).absolute().top_0().left_0().size_full().rounded(px(12.0)).object_fit(fit).opacity(lv)))
             .on_click(cx.listener(move |v, _, _w, cx| {
@@ -1863,25 +1902,39 @@ impl LauncherView {
             .child(rt(Type::H2, c(t.text()), title.to_string())).when(!sub.is_empty(), |d| d.child(dm(Type::Details, c(t.text_dim()), sub.to_string())))
     }
 
-    /// A leading "\u{1} " / "\u{2} " in `title` draws a checked / empty box (DM Mono has no ☑).
+    /// A leading "\u{1} " / "\u{2} " in `title` draws a checked / empty box (DM Mono has no ☑);
+    /// "\u{3} " / "\u{4} " draws a filled / empty radio dot for single-choice groups.
     fn sheet_row(&self, t: &Theme, id: impl Into<gpui::ElementId>, title: String, sub: String, on: bool) -> gpui::Stateful<gpui::Div> {
-        let check = title.strip_prefix("\u{1} ").map(|x| (true, x.to_string())).or_else(|| title.strip_prefix("\u{2} ").map(|x| (false, x.to_string())));
-        let (boxed, title) = match check { Some((b, x)) => (Some(b), x), None => (None, title) };
+        let (marker, title) = row_marker(title);
         use launcher_core::a11y as ax;
-        let (role, flags) = match boxed {
-            Some(b) => (ax::Role::Toggle, ax::flag::CLICKABLE | ax::flag::CHECKABLE | if b { ax::flag::CHECKED } else { 0 }),
+        let (role, flags) = match marker {
+            Some(RowMarker::Check(b)) => (ax::Role::Toggle, ax::flag::CLICKABLE | ax::flag::CHECKABLE | if b { ax::flag::CHECKED } else { 0 }),
+            Some(RowMarker::Radio(b)) => (ax::Role::Button, ax::flag::CLICKABLE | ax::flag::CHECKABLE | if b { ax::flag::CHECKED | ax::flag::SELECTED } else { 0 }),
             None => (ax::Role::Button, ax::flag::CLICKABLE | if on { ax::flag::SELECTED } else { 0 }),
         };
         let label = if sub.is_empty() { title.clone() } else { format!("{title}, {sub}") };
         let mark = self.a11y.mark(format!("feed-sheet-row/{title}"), role, label, flags);
+        let tk = super::tkey(&title);
+        let indicator = marker.map(|m| {
+            let b = matches!(m, RowMarker::Check(true) | RowMarker::Radio(true));
+            let p = self.tog(172, tk, b).clamp(0.0, 1.0);
+            match m {
+                RowMarker::Check(_) =>
+                    div().size(px(22.0)).flex_none().rounded(px(6.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
+                        .bg(tang_ui::enter::fade(c(t.accent()), p))
+                        .when(p > 0.0, |d| d.child(div().opacity(p).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0 * p.max(0.3))))),
+                // Radio: round ring; the dot grows in / shrinks out (nothing pops).
+                RowMarker::Radio(_) => div().size(px(22.0)).flex_none().rounded_full().border_2().border_color(c(if b { t.accent() } else { t.text() })).flex().items_center().justify_center()
+                    .when(p > 0.0, |d| { let lv = p; d.child(div().size(px(10.0 * lv)).rounded_full().opacity(lv).bg(c(t.accent()))) }),
+            }
+        });
         div().id(id).relative()
             .children(mark)
             .px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| d.bg(c(popup::muted(t))))
-            .children(boxed.map(|b| div().size(px(22.0)).flex_none().rounded(px(6.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
-                .bg(tang_ui::enter::fade(c(t.accent()), self.tog(172, super::tkey(&title), b).clamp(0.0, 1.0)))
-                .when(self.tog(172, super::tkey(&title), b) > 0.0, |d| d.child(div().opacity(self.tog(172, super::tkey(&title), b).clamp(0.0, 1.0)).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0 * self.tog(172, super::tkey(&title), b).max(0.3)))))))
+            .children(indicator)
             .child(div().flex_1().min_w_0().flex().flex_col()
                 .child(rt(Type::H4, c(if on { t.accent() } else { t.text() }), title))
+                // motion: static (row subtitle fixed per row; sheets animate as a whole)
                 .when(!sub.is_empty(), |d| d.child(dm(Type::Details, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis())))
     }
 
@@ -2520,7 +2573,7 @@ impl LauncherView {
             // motion: static (invisible frame driver while the reading theme cross-fades)
             .children(fading.then(fade_frame));
         let head = |s: &'static str| div().px_5().pt_3().pb_1().child(dm(Type::Label, c(t.text_dim()), s));
-        let mark = |on: bool, s: &str| format!("{} {s}", if on { '\u{1}' } else { '\u{2}' });
+        let mark = |on: bool, s: &str| format!("{} {s}", if on { '\u{3}' } else { '\u{4}' });
         let mut col = div().flex().flex_col().gap_1()
             .child(self.sheet_title(t, "Read your way, gang", "Only the reader changes; the launcher keeps its tang."))
             .child(sample)
@@ -2982,5 +3035,105 @@ mod rem_tests {
             let compact_need = 12.0 + meta_row(s) + 6.0 + COMPACT_LINES as f32 * 16.0 * s * TEXT_LINE + 12.0;
             assert!(compact_h_at(s) >= compact_need, "compact at {s}: {} < {compact_need}", compact_h_at(s));
         }
+    }
+}
+
+/// The leading indicator a sheet row draws: on/off checkbox or single-choice radio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowMarker { Check(bool), Radio(bool) }
+
+/// Split a sheet-row title's marker prefix ("\u{1}"/"\u{2}" check, "\u{3}"/"\u{4}" radio).
+fn row_marker(title: String) -> (Option<RowMarker>, String) {
+    for (p, m) in [("\u{1} ", RowMarker::Check(true)), ("\u{2} ", RowMarker::Check(false)), ("\u{3} ", RowMarker::Radio(true)), ("\u{4} ", RowMarker::Radio(false))] {
+        if let Some(x) = title.strip_prefix(p) { return (Some(m), x.to_string()); }
+    }
+    (None, title)
+}
+
+#[cfg(test)]
+mod row_marker_tests {
+    use super::*;
+    #[test]
+    fn radio_and_check_prefixes() {
+        assert_eq!(row_marker("\u{3} Paper hang".into()), (Some(RowMarker::Radio(true)), "Paper hang".into()));
+        assert_eq!(row_marker("\u{4} Slim".into()), (Some(RowMarker::Radio(false)), "Slim".into()));
+        assert_eq!(row_marker("\u{1} Gang".into()), (Some(RowMarker::Check(true)), "Gang".into()));
+        assert_eq!(row_marker("\u{2} Gang".into()), (Some(RowMarker::Check(false)), "Gang".into()));
+        assert_eq!(row_marker("Plain".into()), (None, "Plain".into()));
+    }
+}
+
+/// Linear blend from `a` to `b` by `t` (0..=1).
+fn mix(a: gpui::Rgba, b: gpui::Rgba, t: f32) -> gpui::Rgba {
+    let t = t.clamp(0.0, 1.0);
+    gpui::Rgba { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t }
+}
+
+/// Split a paragraph into non-overlapping styled segments: each is (range, inside a
+/// link, read-aloud alpha). Unstyled gaps are left out. Overlaps keep both marks so a
+/// spoken sentence inside a link still highlights.
+fn para_segments(links: &[std::ops::Range<usize>], spoken: &[(std::ops::Range<usize>, f32)]) -> Vec<(std::ops::Range<usize>, bool, Option<f32>)> {
+    let mut cuts: Vec<usize> = links.iter().flat_map(|r| [r.start, r.end]).chain(spoken.iter().flat_map(|(r, _)| [r.start, r.end])).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out: Vec<(std::ops::Range<usize>, bool, Option<f32>)> = vec![];
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let link = links.iter().any(|r| r.start <= a && b <= r.end);
+        let al = spoken.iter().filter(|(r, _)| r.start <= a && b <= r.end).map(|(_, al)| *al).fold(None, |m: Option<f32>, x| Some(m.map_or(x, |m| m.max(x))));
+        if !link && al.is_none() { continue }
+        match out.last_mut() {
+            Some((r, l, x)) if r.end == a && *l == link && *x == al => r.end = b,
+            _ => out.push((a..b, link, al)),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod para_segment_tests {
+    use super::*;
+    #[test]
+    fn spoken_sentence_inside_a_link_keeps_both_marks() {
+        // link 4..20, sentence 0..12
+        let s = para_segments(&[4..20], &[(0..12, 1.0)]);
+        assert_eq!(s, vec![(0..4, false, Some(1.0)), (4..12, true, Some(1.0)), (12..20, true, None)]);
+    }
+    #[test]
+    fn sentence_wholly_within_link_and_plain_links() {
+        assert_eq!(para_segments(&[0..30], &[(5..10, 0.5)]), vec![(0..5, true, None), (5..10, true, Some(0.5)), (10..30, true, None)]);
+        assert_eq!(para_segments(&[2..4, 6..8], &[]), vec![(2..4, true, None), (6..8, true, None)]);
+    }
+
+    #[test]
+    fn heading_spans_clamp_and_skip_invisible() {
+        // Headings / the title highlight like paragraphs (they had no hook before).
+        assert_eq!(heading_spans("Share", &[(0..5, 1.0)]), vec![(0..5, 1.0)]);
+        assert_eq!(heading_spans("Share", &[(0..9, 0.5)]), vec![(0..5, 0.5)]);
+        assert!(heading_spans("Share", &[(0..5, 0.0)]).is_empty());
+        assert!(heading_spans("é", &[(0..1, 1.0)]).is_empty());
+    }
+}
+
+/// Widest an inline image may draw, in dp: its decoded pixel width ÷ `scale` once
+/// loaded, else the tag's width attribute read as the same pixels (so the common case,
+/// tag = file size, doesn't jump width/height when the image decodes). None = no cap.
+fn image_cap_dp(tag_w: Option<u32>, natural_px: Option<f32>, scale: f32) -> Option<f32> {
+    natural_px.filter(|w| *w > 0.0).or_else(|| tag_w.filter(|w| *w > 0).map(|w| w as f32)).map(|w| w / scale.max(1.0))
+}
+
+#[cfg(test)]
+mod image_cap_tests {
+    use super::image_cap_dp;
+    #[test]
+    fn small_images_keep_their_natural_dp_width() {
+        // 96 px avatar on a 2.6x phone: ~37 dp, not the full column.
+        assert!((image_cap_dp(None, Some(96.0), 2.6).unwrap() - 36.92).abs() < 0.01);
+        // Before decode, the tag's width stands in.
+        assert!((image_cap_dp(Some(96), None, 2.6).unwrap() - 36.92).abs() < 0.01);
+        // Decoded size wins over a (possibly wrong) tag.
+        assert!((image_cap_dp(Some(48), Some(2600.0), 2.6).unwrap() - 1000.0).abs() < 0.01);
+        assert_eq!(image_cap_dp(None, None, 2.6), None);
+        assert_eq!(image_cap_dp(Some(0), Some(0.0), 2.6), None);
     }
 }

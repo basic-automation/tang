@@ -1,7 +1,7 @@
 # Calendars: the whole gang (design)
 
 Status: implemented on `claude/calendars-60a972` (2026-11-28). Supplies the calendar
-source for ROADMAP Phase 7.6 "The Lowdown: your day, ranked".
+source for ROADMAP Phase 9 "The Lowdown: your day, ranked".
 
 ## Goal
 
@@ -82,7 +82,7 @@ Instance { source: String, uid: String, title, location: Option<String>,
 4. the kept copy prefers a Device source (tap opens the real event), else the first
    enabled source in user order; `also_in` lists the others for the Day sheet.
 
-Phase 7.6's planned cosine dedup (≥ 0.92) layers on top of (b) for smart-on phones.
+Phase 9's planned cosine dedup (≥ 0.92) layers on top of (b) for smart-on phones.
 
 ## Sync and refresh
 
@@ -155,7 +155,7 @@ cross-fade inside the sheet. Nothing pops.
 
 ## One surface: the lowdown
 
-The "The Lowdown" strip (Phase 6) and "The Lowdown" (Phase 7.6) are **one surface**; the
+The "The Lowdown" strip (Phase 6) and "The Lowdown" (Phase 9) are **one surface**; the
 lowdown is the lowdown renamed. A separate branch renames the internals (`lowdown.rs` →
 `lowdown.rs`, `TANG_LOWDOWN` → `TANG_LOWDOWN`, JNI `lowdownFacts`/`lowdownWatch`/`lowdownOpen`
 → `lowdown*`). This work calls it "lowdown" everywhere new and keeps its edits to the
@@ -173,27 +173,27 @@ calendar** (device + links), its calendar glyph drawn in the **source calendar's
 Event text already rolls on change (C19, sequenced); the colour rides a sibling roll (site
 82), so the old colour fades out and the new one fades in: no pops.
 
-Places that still treat them as separate (for the rename branch / Phase 7.6 owner):
-- ROADMAP Phase 7.6 speaks of "lowdown" (`lowdown.rs` → `lowdown/` module, `lowdownFacts`,
+Places that still treat them as separate (for the rename branch / Phase 9 owner):
+- ROADMAP Phase 9 speaks of "lowdown" (`lowdown.rs` → `lowdown/` module, `lowdownFacts`,
   `lowdown-log.csv`, `lowdown.db`, "Lowdown settings → Lowdown smarts") as if the Lowdown were
   a layer on top of the lowdown; it should read as one surface named lowdown.
-- Phase 7.6's "UI" item names `crates/app/src/tang_widgets.rs` + "lowdown render in ui.rs"
+- Phase 9's "UI" item names `crates/app/src/tang_widgets.rs` + "lowdown render in ui.rs"
   separately; both draw the same lowdown.
 - Code: `lowdown_menu`, `lowdown_view*`, `refresh_lowdown`, `LowdownLog.java`,
   `scripts/lowdown-battery.sh`, `launcher_core::lowdown` — all one surface, left for the
   rename branch. The menu header already reads "The Lowdown".
 
-## How it plugs into Phase 7.6
+## How it plugs into Phase 9
 
-Phase 7.6 widens `Facts.event` to `Facts.day: Vec<Event>` and asks for per-calendar
+Phase 9 widens `Facts.event` to `Facts.day: Vec<Event>` and asks for per-calendar
 include toggles. This work supplies:
 
 - `calendar::merge` output as the day source; today `next_event(&merged, now)` feeds the
   single `Facts.event` (earlier of the device event and the ICS one), so linked calendars
   already show on the lowdown.
-- The per-calendar toggles 7.6 lists under "Data", for both Device and ICS sources.
+- The per-calendar toggles Phase 9 lists under "Data", for both Device and ICS sources.
 - Dedup "same event in two calendars → counted once" at the title/time level, before the
   smart cosine dedup.
-- `Instance.source` + `uid` + start become 7.6's `DocKey::Event` (ICS events use the source
+- `Instance.source` + `uid` + start become Phase 9's `DocKey::Event` (ICS events use the source
   id string and the UID).
 - ICS events tap through to the calendar app's day view (no CalendarContract row to open).

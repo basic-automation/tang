@@ -1536,6 +1536,7 @@ public final class LauncherBridge {
     }
     public static int widgetAllocate() { return WidgetHost.allocate(); }
     public static void widgetFree(int id) { WidgetHost.free(id); }
+    public static int[] widgetBoundIds() { return WidgetHost.boundIds(); }
 
     // ── app widgets (WidgetHost) ──
     static native void nativeWidgetReady(int id, boolean ok);

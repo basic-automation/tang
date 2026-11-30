@@ -176,11 +176,18 @@ impl LauncherView {
     /// block's plain text, α). The outgoing sentence fades out while the new one fades in
     /// (`fx.feed_speak_hl` crossfade), so nothing blinks or pops.
     pub(super) fn feed_speak_ranges(&self, bi: usize) -> Vec<(std::ops::Range<usize>, f32)> {
+        self.feed_speak_ranges_of(Source::Block(bi))
+    }
+
+    /// Spoken byte ranges (and crossfade α) inside one script source: the title, a heading or a
+    /// paragraph. Headings and the title highlight too (they used to have no hook, so a heading
+    /// or the title being read showed nothing while the player counted on).
+    pub(super) fn feed_speak_ranges_of(&self, src: Source) -> Vec<(std::ops::Range<usize>, f32)> {
         let Some(e) = self.feed.article.as_ref().map(|a| &a.0) else { return vec![] };
         let Some(s) = self.feed.speak.script.as_ref().filter(|_| self.speak_is_this(e)) else { return vec![] };
         // motion: static (byte ranges, not children; α comes from fx.feed_speak_hl)
         self.fx.feed_speak_hl.items(&self.fx.a, self.fx.ds())
-            .filter_map(|(i, l)| { let ch = s.chunks.get(i?)?; (ch.source == Source::Block(bi)).then(|| (ch.start..ch.end, l.alpha.clamp(0.0, 1.0))) })
+            .filter_map(|(i, l)| { let ch = s.chunks.get(i?)?; (ch.source == src).then(|| (ch.start..ch.end, l.alpha.clamp(0.0, 1.0))) })
             .collect()
     }
 
@@ -204,7 +211,9 @@ impl LauncherView {
     /// is outside the part of the reader the player doesn't cover, glide the scroll so it sits a
     /// quarter of the way down. `first` = child index of block 0 in the reader body. Call each
     /// reader render; it steps its own spring and asks for frames while it moves.
-    pub(super) fn feed_speak_follow(&mut self, first: usize) {
+    /// Returns true while the glide is moving: the caller keeps frames coming (a paused
+    /// player has no poll renders, so without that the glide stalled after one step).
+    pub(super) fn feed_speak_follow(&mut self, first: usize) -> bool {
         let sc = self.feed.sheet_scroll.clone();
         if let Some(i) = self.feed_speak_index().filter(|i| self.feed.speak.followed != Some(*i)) {
             self.feed.speak.followed = Some(i);
@@ -216,9 +225,12 @@ impl LauncherView {
                 let view = sc.bounds();
                 let (top, h) = (f32::from(view.top()), f32::from(view.size.height));
                 let bot = top + h - PLAYER_H - 12.0;
-                let y = f32::from(b.top()) + f32::from(b.size.height) * (ch.start as f32 / len as f32);
-                if y >= top + 16.0 && y <= bot - 40.0 { return None }
                 let from = f32::from(sc.offset().y);
+                // child_bounds are layout bounds: where the block sits at scroll offset 0. Add the
+                // offset for its place on screen (without it the target overshot by the scroll so
+                // far: right at the top of an article, further off the longer you read).
+                let y = follow_screen_y(f32::from(b.top()), f32::from(b.size.height), ch.start, len, from);
+                if y >= top + 16.0 && y <= bot - 40.0 { return None }
                 let max = f32::from(sc.max_offset().y).abs();
                 let to = (from - (y - top - h * 0.25)).clamp(-max, 0.0);
                 ((to - from).abs() > 1.0).then_some((from, to))
@@ -231,8 +243,10 @@ impl LauncherView {
             let mut off = sc.offset();
             off.y = px(from + (to - from) * e);
             sc.set_offset(off);
-            if moving { self.icons_moving.set(true) } else { self.feed.speak.follow = None }
+            if moving { self.icons_moving.set(true); return true }
+            self.feed.speak.follow = None;
         }
+        false
     }
 
     /// Header button: the same pill and text whatever the state (the player shows the state).
@@ -379,5 +393,25 @@ impl LauncherView {
             }).is_err();
             if gone || fin.is_some() { break }
         }).detach();
+    }
+}
+
+/// Screen y of a chunk inside a block of the scrolling reader: `top`/`height` are the block's
+/// layout bounds (offset 0), `offset` the scroll offset (≤ 0), `start`/`len` its byte span.
+fn follow_screen_y(top: f32, height: f32, start: usize, len: usize, offset: f32) -> f32 {
+    top + offset + height * (start as f32 / len.max(1) as f32)
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::follow_screen_y;
+    #[test]
+    fn screen_y_adds_the_scroll_offset() {
+        // A block laid out at 2000 px, scrolled 1500 px down, sits at 500 on screen.
+        assert_eq!(follow_screen_y(2000.0, 100.0, 0, 10, -1500.0), 500.0);
+        // Halfway through the block's text is halfway down the block.
+        assert_eq!(follow_screen_y(2000.0, 100.0, 5, 10, -1500.0), 550.0);
+        // At the top of the article (offset 0) the old and new maths agree.
+        assert_eq!(follow_screen_y(400.0, 40.0, 0, 4, 0.0), 400.0);
     }
 }

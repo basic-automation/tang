@@ -116,9 +116,7 @@ pub fn clean(s: &str) -> String {
     out
 }
 
-fn is_emoji(c: char) -> bool {
-    matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0xFE0F | 0x200D)
-}
+use crate::reader::is_emoji;
 
 const ABBREV: &[&str] = &[
     "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e", "u.s", "u.k", "inc", "ltd", "co", "no", "fig", "approx", "mt",
@@ -245,13 +243,20 @@ pub enum Cmd {
 /// Engine-agnostic read-aloud queue: owns the chunk index, so highlight, skip and resume
 /// live in one tested place. The engine (Java `ReadAloud`) only reports which chunk it is on.
 #[derive(Debug, Clone)]
-pub struct Player { pub len: usize, pub index: usize, pub state: State }
+pub struct Player {
+    pub len: usize,
+    pub index: usize,
+    pub state: State,
+    /// Skipped while paused: the engine still holds the old chunk, so play restarts here.
+    pub seek: bool,
+}
 
 impl Player {
-    pub fn new(len: usize, from: usize) -> Self { Player { len, index: from.min(len.saturating_sub(1)), state: State::Idle } }
+    pub fn new(len: usize, from: usize) -> Self { Player { len, index: from.min(len.saturating_sub(1)), state: State::Idle, seek: false } }
     pub fn play(&mut self) -> Cmd {
         match self.state {
             _ if self.len == 0 => Cmd::None,
+            State::Paused if self.seek => { self.seek = false; self.state = State::Playing; Cmd::PlayFrom(self.index) }
             State::Paused => { self.state = State::Playing; Cmd::Resume }
             State::Playing => Cmd::None,
             State::Done => { self.index = 0; self.state = State::Playing; Cmd::PlayFrom(0) }
@@ -262,7 +267,8 @@ impl Player {
         if self.state == State::Playing { self.state = State::Paused; Cmd::Pause } else { Cmd::None }
     }
     pub fn toggle(&mut self) -> Cmd { if self.state == State::Playing { self.pause() } else { self.play() } }
-    /// ±n chunks, clamped; keeps paused players paused (they restart from there on play).
+    /// ±n chunks, clamped; keeps paused players paused (and the player on screen: Idle would
+    /// hide it), restarting from the new chunk on play.
     pub fn skip(&mut self, by: isize) -> Cmd {
         if self.len == 0 { return Cmd::None }
         let to = (self.index as isize + by).clamp(0, self.len as isize - 1) as usize;
@@ -270,7 +276,8 @@ impl Player {
         self.index = to;
         match self.state {
             State::Playing => Cmd::PlayFrom(to),
-            State::Paused | State::Idle => { self.state = State::Idle; Cmd::None }
+            State::Paused => { self.seek = true; Cmd::None }
+            State::Idle => Cmd::None,
             State::Done => { self.state = State::Playing; Cmd::PlayFrom(to) }
         }
     }
@@ -280,7 +287,7 @@ impl Player {
     pub fn on_chunk(&mut self, i: usize) { if i < self.len { self.index = i } }
     /// Engine report: the queue ran out.
     pub fn on_done(&mut self) { self.state = State::Done }
-    pub fn stop(&mut self) -> Cmd { self.state = State::Idle; Cmd::Stop }
+    pub fn stop(&mut self) -> Cmd { self.state = State::Idle; self.seek = false; Cmd::Stop }
     /// Place to save: `None` once finished.
     pub fn resume(&self, hash: u64) -> Option<Resume> {
         (self.state != State::Done && self.index > 0).then_some(Resume { hash, index: self.index })
@@ -424,9 +431,12 @@ mod tests {
         assert_eq!(p.toggle(), Cmd::Pause);
         assert_eq!(p.toggle(), Cmd::Resume);
         assert_eq!(p.pause(), Cmd::Pause);
+        // Skipping while paused stays paused (the mini player stays up) and play starts there.
         assert_eq!(p.skip(-10), Cmd::None);
-        assert_eq!((p.index, p.state), (0, State::Idle));
+        assert_eq!((p.index, p.state), (0, State::Paused));
         assert_eq!(p.play(), Cmd::PlayFrom(0));
+        assert_eq!(p.pause(), Cmd::Pause);
+        assert_eq!(p.toggle(), Cmd::Resume);
         p.on_chunk(3);
         assert_eq!(p.rate_changed(), Cmd::PlayFrom(3));
         assert_eq!(p.resume(7), Some(Resume { hash: 7, index: 3 }));

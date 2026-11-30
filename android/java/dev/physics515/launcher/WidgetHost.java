@@ -48,6 +48,12 @@ final class WidgetHost {
      * fresh frame refused touches until then because translationX != 0.)
      */
     private static float curDx = 0f, curAlpha = 1f;
+    /**
+     * setVisible() fades (nothing pops): 1 = shown, 0 = hidden. Multiplied
+     * into the page-motion alpha in apply(); frames go INVISIBLE at 0.
+     */
+    private static float shownFrac = 1f;
+    private static android.animation.ValueAnimator shownAnim;
     /** Ops posted from Rust, applied together in one UI-thread pass. */
     private static final java.util.ArrayList<Runnable> pending = new java.util.ArrayList<>();
     private static boolean flushPosted = false;
@@ -80,7 +86,9 @@ final class WidgetHost {
             for (Frame f : views.values()) {
                 Log.d(TAG, "pos id=" + f.id + " want=(" + (f.baseX + curDx) + "," + f.baseY + ") base=(" + f.baseX + "," + f.baseY
                         + ") dx=" + curDx + " a=" + curAlpha + " actual=(" + f.getX() + "," + f.getY() + ") left=" + f.getLeft()
-                        + " size=" + f.getWidth() + "x" + f.getHeight() + " touch=" + takesTouches());
+                        + " size=" + f.getWidth() + "x" + f.getHeight() + " touch=" + takesTouches()
+                        + " shown=" + shownFrac + " vis=" + f.getVisibility() + " alpha=" + f.getAlpha() + " viewVis=" + f.view.getVisibility()
+                        + " attached=" + f.isAttachedToWindow() + " parent=" + (f.getParent() != null));
             }
         }
     }
@@ -89,11 +97,19 @@ final class WidgetHost {
     private static void apply(Frame f) {
         f.setTranslationX(f.baseX + curDx);
         f.setTranslationY(f.baseY);
-        f.setAlpha(curAlpha);
+        f.setAlpha(curAlpha * shownFrac);
+        int want = shownFrac > 0f ? View.VISIBLE : View.INVISIBLE;
+        if (f.getVisibility() != want) {
+            f.setVisibility(want);
+            // Layout/draw requests made while INVISIBLE are dropped: a widget
+            // (resized or updated while hidden) must lay out and draw again
+            // the moment it shows, or the host view stays blank.
+            if (want == View.VISIBLE) { f.requestLayout(); f.invalidate(); f.view.requestLayout(); f.view.invalidate(); }
+        }
     }
 
     /** At rest (no page offset, fully shown): widgets take their touches. */
-    private static boolean takesTouches() { return Math.abs(curDx) < 0.5f && curAlpha >= 0.99f; }
+    private static boolean takesTouches() { return Math.abs(curDx) < 0.5f && curAlpha >= 0.99f && shownFrac >= 0.99f; }
     /** Pointer that went down on a widget: the whole gesture stays with it. */
     private static boolean gestureOnWidget = false;
 
@@ -111,7 +127,7 @@ final class WidgetHost {
     static void stop() { try { if (host != null) host.stopListening(); } catch (Exception e) { Log.w(TAG, "stopListening", e); } }
 
     /** Installed providers, one per line: provider \t label \t package \t minW dp \t minH dp \t configurable \t user serial
-     *  \t minResizeW dp \t minResizeH dp \t maxResizeW dp \t maxResizeH dp \t targetCellW \t targetCellH \t resizeMode. */
+     *  \t minResizeW dp \t minResizeH dp \t maxResizeW dp \t maxResizeH dp \t targetCellW \t targetCellH \t resizeMode \t app label (PackageManager). */
     static String providers(Context ctx) {
         StringBuilder sb = new StringBuilder();
         android.os.UserManager um = ctx.getSystemService(android.os.UserManager.class);
@@ -135,10 +151,20 @@ final class WidgetHost {
                   .append(android.os.Build.VERSION.SDK_INT >= 31 ? Math.round(p.maxResizeHeight / density) : 0).append('\t')
                   .append(android.os.Build.VERSION.SDK_INT >= 31 ? p.targetCellWidth : 0).append('\t')
                   .append(android.os.Build.VERSION.SDK_INT >= 31 ? p.targetCellHeight : 0).append('\t')
-                  .append(p.resizeMode).append('\n');
+                  .append(p.resizeMode).append('\t')
+                  .append(appLabel(ctx, p.provider.getPackageName())).append('\n');
             }
         }
         return sb.toString();
+    }
+
+    /** PackageManager application label for `pkg`, or "" (Rust builds a readable fallback). */
+    private static String appLabel(Context ctx, String pkg) {
+        try {
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            CharSequence l = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+            return l == null ? "" : l.toString().replace('\t', ' ').replace('\n', ' ');
+        } catch (Exception e) { return ""; }
     }
 
     /** Draw a provider's preview (or its icon) into `out` as w×h RGBA, fitted and centred. */
@@ -176,6 +202,20 @@ final class WidgetHost {
 
     /** Allocate an id for a pin request (the system binds it on accept). */
     static int allocate() { return host != null ? host.allocateAppWidgetId() : -1; }
+
+    /**
+     * Ids bound to Tang's host, minus one mid-bind / configure (pendingId):
+     * Rust deletes the ones layout.toml no longer references (leaked ids).
+     */
+    static int[] boundIds() {
+        if (host == null) return null; // not attached yet: Rust asks again
+        int[] all;
+        try { all = host.getAppWidgetIds(); } catch (Exception e) { return null; }
+        int p = pendingId, n = 0;
+        int[] out = new int[all.length];
+        for (int id : all) if (id != p) out[n++] = id;
+        return java.util.Arrays.copyOf(out, n);
+    }
 
     static void free(int id) { try { if (host != null) host.deleteAppWidgetId(id); } catch (Exception ignored) {} }
 
@@ -301,11 +341,25 @@ final class WidgetHost {
         if (activity == null) return;
         visible = v;
         post(() -> {
-            for (Frame f : views.values()) {
-                f.setVisibility(v ? View.VISIBLE : View.INVISIBLE);
-                // A widget resized while hidden must lay out and draw again.
-                if (v) { f.requestLayout(); f.invalidate(); f.view.requestLayout(); f.view.invalidate(); }
-            }
+            if (shownAnim != null) shownAnim.cancel();
+            float to = v ? 1f : 0f;
+            if (shownFrac == to) { for (Frame f : views.values()) apply(f); return; }
+            // Fade with the sheet/scrim that covers (or uncovers) home; follows
+            // the system animator scale (0 = instant), like every Tang motion.
+            shownAnim = android.animation.ValueAnimator.ofFloat(shownFrac, to);
+            shownAnim.setDuration(v ? 180 : 120);
+            shownAnim.setInterpolator(new android.view.animation.DecelerateInterpolator());
+            shownAnim.addUpdateListener(a -> {
+                shownFrac = (float) a.getAnimatedValue();
+                for (Frame f : views.values()) apply(f);
+            });
+            shownAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) {
+                    shownFrac = to;
+                    for (Frame f : views.values()) apply(f);
+                }
+            });
+            shownAnim.start();
         });
     }
 
