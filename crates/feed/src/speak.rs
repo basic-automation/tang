@@ -360,11 +360,12 @@ mod tests {
         Article {
             title: Some("Fallback".into()),
             hero: None,
+            byline: None,
             words: 0,
             blocks: vec![
                 Block::Heading(2, "Intro".into()),
                 Block::Para(vec![Inline::Text("Read ".into()), Inline::Link { text: "this".into(), href: "https://x.y".into() }, Inline::Text(". Then more.".into())]),
-                Block::Image { src: "a.png".into(), alt: "alt".into() },
+                Block::Image { src: "a.png".into(), alt: "alt".into(), w: None, h: None },
                 Block::Code("fn main() {}".into()),
                 Block::Code("let x = 1;".into()),
                 Block::Bullet(vec![Inline::Text("Point.".into())]),
