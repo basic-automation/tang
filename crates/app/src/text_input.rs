@@ -38,6 +38,7 @@ pub(crate) enum FocusedField {
     WorkspaceRename,
     RecSearch,
     RecNote,
+    SettingsSearch,
     Feed(FeedField),
     Calendar(CalField),
 }
@@ -72,6 +73,7 @@ impl LauncherView {
             FocusedField::WorkspaceRename => Some(&self.edit.rename_text),
             FocusedField::RecSearch => Some(&self.rec.query),
             FocusedField::RecNote => Some(&self.rec.note_buf),
+            FocusedField::SettingsSearch => Some(&self.settings_query),
             FocusedField::Feed(_) => Some(&self.feed.input),
             FocusedField::Calendar(c) => self.calendars.as_ref().map(|s| match c {
                 CalField::Url => &s.url,
@@ -89,6 +91,7 @@ impl LauncherView {
             FocusedField::WorkspaceRename => Some(&mut self.edit.rename_text),
             FocusedField::RecSearch => Some(&mut self.rec.query),
             FocusedField::RecNote => Some(&mut self.rec.note_buf),
+            FocusedField::SettingsSearch => Some(&mut self.settings_query),
             FocusedField::Feed(_) => Some(&mut self.feed.input),
             FocusedField::Calendar(c) => self.calendars.as_mut().map(|s| match c {
                 CalField::Url => &mut s.url,
@@ -350,6 +353,7 @@ impl LauncherView {
                 }
             }
             FocusedField::RecSearch => self.rec.scroll.set_offset(gpui::Point::default()),
+            FocusedField::SettingsSearch => self.settings_scroll.set_offset(gpui::Point::default()),
             FocusedField::Feed(FeedField::Rules) => self.feed_rules_changed(),
             _ => {}
         }
@@ -366,6 +370,7 @@ impl LauncherView {
             FocusedField::WorkspaceRename => self.workspace_rename_submit(),
             FocusedField::RecSearch | FocusedField::RecNote => self.rec_submit(f, cx),
             FocusedField::Feed(FeedField::Rules) => {}
+            FocusedField::SettingsSearch => self.blur_field(),
             FocusedField::Feed(ff) => {
                 self.feed.focus = None;
                 self.blur_field();
@@ -399,7 +404,7 @@ impl LauncherView {
                     ws.editing = false;
                 }
             }
-            FocusedField::Search => {}
+            FocusedField::Search | FocusedField::SettingsSearch => {}
         }
         cx.notify();
     }

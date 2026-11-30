@@ -19,6 +19,7 @@ pub mod profiles;
 pub mod recordings;
 pub mod search;
 pub mod settings;
+pub mod tang_settings;
 pub mod usage;
 pub mod workspace;
 pub mod command;
