@@ -4171,7 +4171,7 @@ impl LauncherView {
             })));
         // Forms must submit with a button too, not only the ✓ key.
         // Grows in / folds away with the editing state (nothing pops).
-        let lv = self.tog(83, 0, ws.editing).clamp(0.0, 1.0);
+        let lv = self.tog(84, 0, ws.editing).clamp(0.0, 1.0);
         if lv > 0.0 {
             card = card.child(
                 div().id("ws-lookup").max_h(px(56.0 * lv)).overflow_hidden().opacity(lv).relative().children(self.a11y.mark("ws-lookup", tang_core::a11y::Role::Button, "Look it up", tang_core::a11y::flag::CLICKABLE))
