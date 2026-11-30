@@ -101,6 +101,23 @@ mod tests {
         assert_eq!(labels, ["Amazon", "Bitwarden", "signal", "1Password", "Ébène"]);
     }
 
+    /// Host micro-benchmark for the drawer's per-frame cost before the app
+    /// memoized it (docs/perf/jank-notes.md D1). Run with
+    /// `cargo test -p launcher-core --release drawer::tests::bench_entries -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_entries() {
+        let labels: Vec<String> = (0..300).map(|i| format!("App Number {:03} Ünïcode", (i * 7919) % 300)).collect();
+        let a = apps(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+        let n = 2000;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(entries(&a, "", true, |_| false));
+        }
+        let per = t.elapsed() / n;
+        println!("entries(300 apps): {per:?} per call (one drawer frame before the memo)");
+    }
+
     #[test]
     fn filter_by_name_and_t9() {
         assert!(matches("Organic Maps", "map", true));
