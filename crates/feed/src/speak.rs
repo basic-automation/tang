@@ -116,9 +116,7 @@ pub fn clean(s: &str) -> String {
     out
 }
 
-fn is_emoji(c: char) -> bool {
-    matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0xFE0F | 0x200D)
-}
+use crate::reader::is_emoji;
 
 const ABBREV: &[&str] = &[
     "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e", "u.s", "u.k", "inc", "ltd", "co", "no", "fig", "approx", "mt",

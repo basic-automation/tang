@@ -164,7 +164,7 @@ pub fn extract(base_url: &str, html: &str) -> Article {
                 if DROP.contains(&n.as_str()) { drop_depth = drop_depth.saturating_sub(1); continue }
                 if drop_depth > 0 { continue }
                 match n.as_str() {
-                    "a" => if let Some((href, text)) = link.take() { if !text.trim().is_empty() { cur.push(Inline::Link { text: collapse(&text), href }) } },
+                    "a" => if let Some((href, text)) = link.take() { let text = collapse(&text); if !text.is_empty() { cur.push(Inline::Link { text, href }) } },
                     "pre" => { pre = false; if !pre_buf.trim().is_empty() { blocks.push(Block::Code(decode(pre_buf.trim_matches('\n')))) } }
                     "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "li" | "div" | "section" => { flush(&mut blocks, &mut cur, kind); kind = None }
                     _ => {}
@@ -209,7 +209,18 @@ pub(crate) fn dim(a: &str, name: &str) -> Option<u32> {
     v.parse::<f32>().ok().filter(|x| x.is_finite() && *x > 0.0).map(|x| x.round() as u32)
 }
 
-fn collapse(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
+/// Collapse whitespace and drop emoji. Android 13+ ships only a COLR v1 emoji face
+/// that the text stack cannot draw, so emoji would show as tofu boxes; dropping them
+/// here keeps the reader's text and the read-aloud script (same `plain_text`) aligned.
+fn collapse(s: &str) -> String {
+    let s: String = s.chars().filter(|&c| !is_emoji(c)).collect();
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Pictographs, dingbats and their joiners / presentation selectors.
+pub fn is_emoji(c: char) -> bool {
+    matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0xFE0F | 0x200D | 0xE0020..=0xE007F)
+}
 
 pub(crate) fn meta(html: &str, prop: &str) -> Option<String> {
     for t in tokenize(html) {
