@@ -208,6 +208,8 @@ impl WgpuAtlasTextures {
         });
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // Tang perf diagnostics: every atlas page allocated.
+        log::info!("atlas page: {:?} {}x{} (wanted {}x{})", kind, size.width.0, size.height.0, min_size.width.0, min_size.height.0);
 
         let texture_list = &mut self.storage[kind];
         let index = texture_list.free_list.pop();

@@ -119,3 +119,36 @@ switching.
 Two clean builds in separate target dirs (`scripts/run.sh --no-install`)
 give byte-identical `libtang.so` (f05e8bb4780f…), `libonnxruntime.so`
 (999ecfdb5b5a…, the pinned upstream file) and `classes.dex`.
+
+### After the first perf pass (2026-11-30, d4429e1 + diagnostics)
+
+Patches to the vendored GPUI: system fonts mmapped instead of read into the
+heap, persistent Vulkan pipeline cache (`cache/gpui-pipelines.bin`), path
+textures allocated only for frames with paths, Vulkan-only instance on
+Android.
+
+| | Before | After |
+|---|---|---|
+| Adapter pick → first window | ~273 ms | ~65 ms (pipeline cache hit) |
+| Process start → Tang view ready (real content), median of 8 | ~1200 ms | **848 ms** |
+| `Displayed` (system's first-window draw) | 870 ms | ~880 ms (unchanged: GrapheneOS process start) |
+| Idle PSS | 348 MB | **279–281 MB** |
+| of which fonts | ~45 MB heap | 0.3 MB (`.ttf mmap`) |
+
+**Why 300 ms / 120 MB are out of reach as written.** GrapheneOS spawns
+apps without a shared preloaded zygote: ~360 ms of system work plus
+~290 ms of runtime boot pass before `onCreate`, for any app. Graphics alone
+is ~159 MB: 73.5 MB of window buffers (≈7 full-screen 10.5 MB gralloc
+buffers: the GPUI SurfaceView's swapchain and BLAST queue, plus the
+activity window that hosts app widgets) and ~85 MB of Vulkan memory, of
+which ~52 MB are GPUI's full-screen path intermediate + 4x MSAA textures.
+Tang's glyphs are vector paths, so those textures are live on home.
+
+**Measured option, not applied (needs a decision):** Mali offers no 2x MSAA
+for the surface format; 1x drops Vulkan memory 85 → 44 MB and idle PSS to
+~234 MB, but diagonal / curved glyph strokes alias visibly (zoomed). Better
+long-term fix: rasterize glyphs once into the atlas as images so no path
+textures are needed.
+
+Remaining native ("Unknown") ~55 MB is unprofiled; heapprofd on a
+debuggable build is the next step.

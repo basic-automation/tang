@@ -1217,6 +1217,7 @@ impl WgpuRenderer {
         let path_sample_count = self.rendering_params.path_sample_count;
         let resources = self.resources_mut();
 
+        log::info!("path textures: {}x{} x{} samples", width, height, path_sample_count);
         let (t, v) = Self::create_path_intermediate(&resources.device, format, width, height);
         resources.path_intermediate_texture = Some(t);
         resources.path_intermediate_view = Some(v);
@@ -2248,6 +2249,9 @@ impl RenderingParameters {
         use std::env;
 
         let format_features = adapter.get_texture_format_features(surface_format);
+        // Tang note: Mali offers no 2x for the surface format, so the only
+        // memory option is 1x (saves ~41 MB on the 10a but glyph diagonals
+        // alias). Kept at 4x pending a user decision (docs/perf.md).
         let path_sample_count = [4, 2, 1]
             .into_iter()
             .find(|&n| format_features.flags.sample_count_supported(n))
