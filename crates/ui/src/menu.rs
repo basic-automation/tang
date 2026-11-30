@@ -28,8 +28,8 @@ pub const RADIUS: f32 = 20.0;
 pub const BORDER: f32 = 2.0;
 pub const SHADOW: f32 = 4.0;
 pub const HEADER_H: f32 = 24.0;
-/// List row: 40 dp visual, 48 dp hit (4 dp slop above and below).
-pub const ROW_H: f32 = 40.0;
+/// List row: 48 dp visual and hit (no slop; raised from 40 dp, user decision 2026-11-30).
+pub const ROW_H: f32 = 48.0;
 pub const ROW_HIT: f32 = 48.0;
 pub const SHORTCUT_ICON: f32 = 24.0;
 /// Round system-action button: 36 dp sticker in a 48 dp target.
@@ -1191,20 +1191,20 @@ mod tests {
 
     #[test]
     fn row_geometry() {
-        // 40 dp visual in a 48 dp hit, 4 dp slop each side, at font scale 1.
+        // 48 dp visual = 48 dp hit, no slop, at font scale 1.
         assert_eq!(row_heights(1.0, false), (ROW_H, ROW_HIT));
         assert_eq!(row_heights(1.0, true), (ROW_H, ROW_HIT));
-        assert_eq!(ROW_SLOP, 4.0);
+        assert_eq!(ROW_SLOP, 0.0);
         // Bigger fonts grow the band; the slop stays.
-        for (scale, sub) in [(3.0, false), (2.0, true)] {
+        for (scale, sub) in [(4.0, false), (3.0, true)] {
             let (v, hit) = row_heights(scale, sub);
-            assert!(v > ROW_H);
+            assert!(v > ROW_H, "{scale} {sub}: {v}");
             assert_eq!(hit - v, 2.0 * ROW_SLOP);
         }
-        assert!(row_heights(2.0, true).0 > row_heights(2.0, false).0);
+        assert!(row_heights(3.0, true).0 > row_heights(3.0, false).0);
         // Popup rows use the same band height.
         assert_eq!(row_heights(1.5, false).0, action_row_height(1.5));
-        for s in [ROW_PAD_X, ROW_GAP, ROW_SLOP] {
+        for s in [ROW_PAD_X, ROW_GAP] {
             assert!(s.is_finite() && s > 0.0);
         }
     }

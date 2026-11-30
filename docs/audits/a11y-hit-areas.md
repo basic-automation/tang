@@ -24,7 +24,7 @@ labels), so they are checked in code, not by this audit.
 | Unified settings | ok | ok |
 | Drawer | ok except A–Z rail (exception 1) | same |
 | Search results | ok | ok |
-| App long-press popup | rows 40–44 dp, tab strip 2 dp (open item 2) | same |
+| App long-press popup | ok | ok |
 
 ## Fixed in this pass
 
@@ -44,11 +44,12 @@ labels), so they are checked in code, not by this audit.
    wide, so icon nodes are 26 dp. Below 40 dp cells labels hide (label
    rule); hit areas follow the user's column choice.
 
-## Open (needs a decision)
+## Decided
 
-- **Condensed 40 dp rows (decision M):** popup action rows (40–44 dp) and
-  search result rows (40 dp). Either raise them to 48 dp or record M as an
-  exception here. The popup's 2 dp overlap with its tab strip goes away with
-  either choice (first-row slop).
-- Lowdown weather segment and folder tiles measured 32 dp / 32×24 dp on the
-  12-column phone backup only; fine at default columns.
+- **Condensed rows raised to 48 dp** (user, 2026-11-30): popup action and
+  permission rows (`menu::ROW_H`) and search result rows (`results::ROW`)
+  are 48 dp at font 1.0 and grow with the font. Popup tab hits keep 48 dp
+  but end at the strip's bottom edge, so they no longer reach into the first
+  row.
+- Rows partly scrolled out of a list report their visible (clipped) part;
+  the audit flags those as small, which is expected at a scroll edge.

@@ -89,14 +89,14 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 
 **Accessibility**
 - [ ] TalkBack labels for every icon-only tab/button (popup tabs, dock, feed header glyphs, lowdown segments)
-- [ ] 48 dp minimum hit areas everywhere (audit list checked in: `docs/audits/a11y-hit-areas.md`, automated by `scripts/desktop/a11y-audit.toml`; all surfaces pass at 1.0/2.0 except the 40 dp condensed rows awaiting decision M and the documented rail/dense-grid exceptions)
+- [ ] 48 dp minimum hit areas everywhere (audit list checked in: `docs/audits/a11y-hit-areas.md`, automated by `scripts/desktop/a11y-audit.toml`; all surfaces pass at 1.0/2.0 except the documented rail/dense-grid exceptions; 10a uiautomator pass pending)
 - [ ] Label rule (grid: full → first word → none; titles: one line + ellipsis) and popup overflow re-checked at system font scale 1.0, 1.3 and 2.0, with every built-in theme bundle
 - [x] Contrast: `text` on `bg`/`surface` ≥ 4.5:1 and `text_dim` ≥ 3:1 for every built-in theme bundle and Monet-derived theme (automated test: `every_builtin_bundle_meets_text_contrast`, palette `aa_for_many_seeds`; built-ins now get `enforce_contrast` on load, which lifted `text_dim` on 7 Omarchy bundles)
 - [x] Reduce-motion: animator duration scale 0 disables swipe/page/popup animations (state changes instant) — desktop `TANG_ANIMATOR_SCALE=0`: menu/drawer/popup frames 97 → 23, the rest 2–3-frame state flips and 1:1 finger tracking; 10a check in the suite
 - [ ] Carried from 3.7 (found on the 10a at p37-close feb79e8):
   - [ ] Wordmark and date drawn on the wallpaper reach ~1.25:1 on a cream wallpaper (the halo is cream too); pick text/halo by measured contrast against the wallpaper region — design decision needed. Check: contrast ≥ 3:1 on the retro-stripe and a dark wallpaper, light and dark palettes
   - [ ] Drawer A–Z rail: a swipe down starting on the rail must close the drawer; at font 2.0 the right icon column must not run under the rail; in dark at 2.0 a rail jump must not hide the target row under the filter pill. Check: swipe from the rail, tap M at 1.0/2.0 light/dark
-  - [ ] Search result rows are 40 dp at font 1.0 (condensed rows, user decision M) — re-decide against the 48 dp rule. Check: uiautomator row nodes ≥ 126 px or the exception documented
+  - [x] Search result rows are 40 dp at font 1.0 (condensed rows, user decision M) — re-decide against the 48 dp rule. Check: uiautomator row nodes ≥ 126 px or the exception documented — raised to 48 dp (user, 2026-11-30); popup rows too
   - [ ] A11y tree: popup action/permission row nodes overlap neighbours by ~24 px and the tab strip by 5 px; Feed cards stay reachable behind the ⋮ menu; the home folder node and page node stay reachable behind the drawer; a partly scrolled Feed card overlaps the chip row by 7 px. Check: uiautomator dumps with no overlapping clickables and nothing reachable behind an open menu/drawer
   - [ ] Unlabelled controls: Feed error cards and their ⋮, reader "Tap to load image" buttons and links. Check: every clickable has a label — labelled in code (error card + ⋮ with a 48 dp hit, image placeholders, paragraphs name their links); uiautomator check on the 10a pending
   - [ ] Feed scrolling marks items read during testing — device checks need a feed.db backup/restore step

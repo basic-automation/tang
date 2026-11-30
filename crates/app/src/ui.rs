@@ -9512,13 +9512,16 @@ impl LauncherView {
         let tab = |n: usize, glyph: popup::Glyph, selected: bool| {
             // 48 dp tall hit overlay over the 24 dp segment.
             let pad = (48.0 - seg_h) / 2.0;
+            // Still 48 dp, but ending at the strip's bottom edge so it never
+            // reaches into the first row's target (it may rise into the header).
+            let below = (pad - popup::TAB_INSET).max(0.0);
             let hit = div()
                 .id(("menu-tab-hit", n))
                 .absolute()
                 .left_0()
                 .right_0()
-                .top(px(-pad))
-                .bottom(px(-pad))
+                .top(px(-pad - below))
+                .bottom(px(-pad + below))
                 // The node reports the 48 dp hit, not the 20 dp segment (J).
                 .children(self.a11y.mark(
                     format!("menu-tab/{n}"),

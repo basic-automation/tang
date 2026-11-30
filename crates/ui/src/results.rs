@@ -10,7 +10,7 @@ pub mod metrics {
     /// Icon side at font scale 1 (1.5 rem: the H4 name's line box).
     pub const ICON: f32 = 24.0;
     /// Row height floor (2.5 rem at scale 1).
-    pub const ROW: f32 = 40.0;
+    pub const ROW: f32 = 48.0;
     /// Left inset before the icon.
     pub const INSET: f32 = 12.0;
     /// Icon → text gap and name → companion gap.
@@ -50,7 +50,7 @@ pub fn icon_size() -> f32 {
     ICON * font_scale()
 }
 
-/// Row height in dp: `max(40 dp, rem(40))`.
+/// Row height in dp: `max(48 dp, rem(48))` (48 dp touch target, user decision 2026-11-30).
 pub fn row_height() -> f32 {
     row_height_at(font_scale())
 }
@@ -134,10 +134,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_follow_the_font_scale_with_a_40_floor() {
-        assert_eq!(row_height_at(1.0), 40.0);
-        assert_eq!(row_height_at(0.85), 40.0);
-        assert_eq!(row_height_at(1.3), 52.0);
+    fn rows_follow_the_font_scale_with_a_48_floor() {
+        assert_eq!(row_height_at(1.0), 48.0);
+        assert_eq!(row_height_at(0.85), 48.0);
+        assert!((row_height_at(1.3) - 62.4).abs() < 1e-4);
     }
 
     #[test]
