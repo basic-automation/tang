@@ -1,16 +1,18 @@
-# Morning build — status (updated 2026-11-30 00:10)
+# Morning build — status (updated 2026-11-30 00:55)
 
-Branch `morning`, worktree `~/Projects/tang-worktrees/morning` (on the SSD).
+Branch `morning-desktop` (= `morning` + desktop runner + desktop-found fixes), worktree `~/Projects/tang-worktrees/morning-desktop` (on the SSD).
 APKs: `/mnt/deepmem/Development/launcher/tang-backups/morning-apk/launcher-<sha>.apk`. The newest file is the one to install.
 
-## Install this: `launcher-812905b.apk`
-Everything is merged, and every check passes on the final commit:
-- `cargo ndk check --release`: pass.
-- `cargo test --workspace`: pass. The commit after the APK only fixes test initialisers, so the app code is identical.
-- `check-pops`: 0 new.
+## Install this: `launcher-54d25ca.apk`
+All checks pass on `54d25ca`:
+- `cargo ndk check`: pass.
+- `cargo test --workspace`: pass (35 suites).
+- `check-pops --enforce`: 0 new.
 - APK built.
 
-Older APKs in the same folder: `bcbb016` (baseline), `2dc6891` (+ bylines, open-fuzz fixes), `75b74d3` (+ four test-all fixes).
+It is `812905b` plus the desktop runner and the fixes it found: the widget edit bar running off screen, TalkBack on every feed sheet (Aa included) and the read-aloud player, and the host IME made opt-in.
+
+Older APKs in the same folder: `812905b` (all branches, before desktop testing), `bcbb016` (baseline), `2dc6891` (+ bylines, open-fuzz fixes), `75b74d3` (+ four test-all fixes).
 
 ## What's in it
 | Branch | What it adds |
@@ -25,10 +27,18 @@ Older APKs in the same folder: `bcbb016` (baseline), `2dc6891` (+ bylines, open-
 
 ## Known gaps
 - Read aloud highlights whole sentences, not each word as it is spoken. The neural "Tang voice" download is not built yet.
-- Desktop runner: not ready yet (session `desktop-dev`), so there are no desktop results yet.
+- Desktop results (`scripts/desktop.sh --headless --script scripts/desktop/<x>.toml`):
+  - Text fields: pass. Placeholder, no clipped glyph, typing, long-press and double-tap select, copy and paste, backspace at the caret.
+  - Feed: pass. Photo cards, HN images, bylines.
+  - Reader: pass. Aa over the article, OpenDyslexic applied (asserted from the log), read-aloud player UI.
+  - Tang widgets: pass. Placing, editing right after placing, the edit bar on screen.
+  - Folder survives page removal: pass.
+  - Drag in the dense 12-column grid: pass.
+- Still a11y gaps: the Widget Gang picker has no TalkBack nodes; Wrangle pages mislabels a page's "home" toggle.
+- Default seed layout puts icons under the wordmark on a FRESH install (not the user's layout). Check a clean install.
 
 ## Morning phone checklist (in order)
-1. Back up the files, then install `launcher-812905b.apk`.
+1. Back up the files, then install `launcher-54d25ca.apk`. Desktop testing already covered the UI, so focus on what only the phone can show.
 2. Search pill: the text isn't clipped and the placeholder shows. Long-press and double-tap select. Copy and paste.
 3. Reader: Aa overlays the article. Try the fonts, including OpenDyslexic spacing. Check the byline and inline images.
 4. Read this thang: play, pause, the notification, headphone unplug, and follow-scroll.
