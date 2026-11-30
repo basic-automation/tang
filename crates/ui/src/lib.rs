@@ -28,7 +28,7 @@ pub use glyph::{glyph, glyph_at, glyph_moment, Glyph};
 pub use icon::{animated_icon, animated_icon_ex, letter_face, stagger, welcome_curve, IconMotion, TileFx};
 pub mod text;
 pub mod reading;
-pub use text::{wall_text_pair, HALO_OFFSETS, font_scale, GLYPH_FAMILY, label_fits, label_text, measure, measure_cx, rem, rem_size, set_font_scale, Type, TypeExt};
+pub use text::{wall_text_pair, wall_text_pair_on, set_wall_sample, wall_sample, HALO_OFFSETS, font_scale, GLYPH_FAMILY, label_fits, label_text, measure, measure_cx, rem, rem_size, set_font_scale, Type, TypeExt};
 pub use pill::{animated_search_pill, keyboard_glyph, pill_error_message, pill_label, pill_progress, PillMotion, PillState};
 
 use gpui::{div, point, px, rgb, rgba, BoxShadow, Div, Hsla, ParentElement, Rgba, SharedString, Styled};

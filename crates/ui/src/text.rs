@@ -53,18 +53,47 @@ pub fn label_text(text: impl Into<SharedString>, size: f32, color: Rgb, shadow: 
         .child(div().relative().text_color(c(color)).child(text))
 }
 
-/// Text drawn straight on the wallpaper (wordmark, lowdown): Tang cannot see
-/// the pixels behind it, and the system's dark/light hint describes the whole
-/// wallpaper, not the strip under the text (a cream sky over dark stripes
-/// reports "dark"). So the text carries its own backdrop: a halo of
-/// [`HALO_OFFSETS`] copies in a colour that contrasts with the fill, making
-/// every glyph edge legible on any wallpaper region.
+/// Average colour of the wallpaper strip behind the home's top text
+/// (wordmark, date), measured from the wallpaper image when it changes.
+/// `None` until measured (or for a live wallpaper).
+static WALL_TOP: std::sync::Mutex<Option<Rgb>> = std::sync::Mutex::new(None);
+
+/// Record the measured wallpaper strip (see [`WALL_TOP`]).
+pub fn set_wall_sample(c: Option<Rgb>) {
+    *WALL_TOP.lock().unwrap() = c;
+}
+
+pub fn wall_sample() -> Option<Rgb> {
+    *WALL_TOP.lock().unwrap()
+}
+
+/// Text drawn straight on the wallpaper (wordmark, lowdown). The system's
+/// dark/light hint describes the whole wallpaper, not the strip under the
+/// text (a cream sky over dark stripes reports "dark"), so Tang measures that
+/// strip ([`set_wall_sample`]) and the text also carries its own backdrop: a
+/// halo of [`HALO_OFFSETS`] copies in a colour that contrasts with the fill.
 ///
-/// Returns `(fill, halo)`: the theme's `text` on its `bg` when that pair meets
-/// 4.5:1 (generated palettes always do), else `text` on whichever of black /
-/// white contrasts more.
+/// Returns `(fill, halo)`. With a measured strip: of the theme's `text` and
+/// `bg`, the one that contrasts more with the strip is the fill and the other
+/// the halo (cream wallpaper + light text → dark fill, cream halo). Without
+/// one: `text` on `bg` when that pair meets 4.5:1, else `text` on whichever
+/// of black / white contrasts more.
 pub fn wall_text_pair(text: Rgb, bg: Rgb) -> (Rgb, Rgb) {
+    wall_text_pair_on(text, bg, wall_sample())
+}
+
+pub fn wall_text_pair_on(text: Rgb, bg: Rgb, wall: Option<Rgb>) -> (Rgb, Rgb) {
     use launcher_theme::contrast_ratio;
+    if let Some(w) = wall {
+        let (fill, halo) = if contrast_ratio(bg, w) > contrast_ratio(text, w) { (bg, text) } else { (text, bg) };
+        if contrast_ratio(fill, halo) >= 4.5 {
+            return (fill, halo);
+        }
+        // A palette whose text/bg pair is weak: black or white fill, whichever
+        // stands out on the strip, ringed by the other.
+        let (black, white) = (Rgb(0x000000), Rgb(0xffffff));
+        return if contrast_ratio(black, w) >= contrast_ratio(white, w) { (black, white) } else { (white, black) };
+    }
     if contrast_ratio(text, bg) >= 4.5 {
         return (text, bg);
     }
@@ -285,5 +314,31 @@ mod tests {
     fn label_fit_counts_the_shadow() {
         assert!(label_fits(63.0, 64.0));
         assert!(!label_fits(63.5, 64.0));
+    }
+}
+
+#[cfg(test)]
+mod wall_tests {
+    use super::*;
+    use launcher_theme::contrast_ratio;
+
+    #[test]
+    fn cream_wallpaper_gets_a_dark_fill() {
+        // Dark palette (cream text, navy bg) over a cream sky: was ~1.25:1.
+        let (text, bg, cream) = (Rgb(0xf6eef5), Rgb(0x141c26), Rgb(0xf3ead7));
+        let (fill, halo) = wall_text_pair_on(text, bg, Some(cream));
+        assert_eq!((fill, halo), (bg, text));
+        assert!(contrast_ratio(fill, cream) >= 3.0);
+        // Dark wallpaper keeps the light fill.
+        let (fill, _) = wall_text_pair_on(text, bg, Some(Rgb(0x10131a)));
+        assert_eq!(fill, text);
+        // Unmeasured: old rule.
+        assert_eq!(wall_text_pair_on(text, bg, None), (text, bg));
+    }
+
+    #[test]
+    fn weak_palette_falls_back_to_black_or_white() {
+        let (fill, halo) = wall_text_pair_on(Rgb(0x808080), Rgb(0x8a8a8a), Some(Rgb(0xf3ead7)));
+        assert_eq!((fill, halo), (Rgb(0x000000), Rgb(0xffffff)));
     }
 }

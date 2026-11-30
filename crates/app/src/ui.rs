@@ -698,6 +698,9 @@ struct LauncherView {
     config_picking: bool,
     contacts: contacts_view::ContactsState,
     web: web_view::WebState,
+    /// Wallpaper id the top-strip sample was measured for; re-check when dirty.
+    wall_sampled: Option<i32>,
+    wall_sample_dirty: bool,
     /// Colour of the lowdown's event source (rolls with the event).
     lowdown_colour: Option<u32>,
     /// Last calendars page depth (push direction).
@@ -1101,6 +1104,8 @@ impl LauncherView {
             config_picking: false,
             contacts: Default::default(),
             web: Default::default(),
+            wall_sampled: None,
+            wall_sample_dirty: true,
             lowdown_colour: None,
             cal_depth: 0,
             icon_style_applied: None,
@@ -1590,6 +1595,7 @@ impl LauncherView {
                 }
             }
             BridgeEvent::ThemeChanged => {
+                self.wall_sample_dirty = true;
                 // Every configuration change lands here (fontScale is in the
                 // manifest's configChanges, so the activity is not recreated):
                 // re-read the system font size; rem follows it on the next frame.
@@ -1622,6 +1628,7 @@ impl LauncherView {
             BridgeEvent::LowdownChanged => self.refresh_lowdown(),
             BridgeEvent::A11yChanged => cx.notify(),
             BridgeEvent::Resumed => {
+                self.wall_sample_dirty = true;
                 // Soak: was Tang still the default home when the user came back?
                 let is_default = actions::is_default_home();
                 self.soak_note(if is_default { "home-check default" } else { "home-check NOT-DEFAULT" }, |s, d| s.home_check(d, is_default), cx);
@@ -6452,6 +6459,50 @@ impl LauncherView {
         ]
     }
 
+    /// Measure the wallpaper strip behind the top text (wordmark, date) when
+    /// the wallpaper changed: copy it off the UI thread, average the top 30 %
+    /// (centre 60 % of the width), hand it to `tang_ui::wall_text_pair`.
+    fn wall_sample_refresh(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.wall_sample_dirty) {
+            return;
+        }
+        let id = launcher_android_bridge::theme::wallpaper_id(1);
+        if id.is_some() && id == self.wall_sampled {
+            return;
+        }
+        self.wall_sampled = id;
+        let path = self.paths.cache.join("wall-sample.img");
+        let task = cx.background_executor().spawn(async move {
+            if !launcher_android_bridge::theme::copy_system_wallpaper(&path.to_string_lossy()) {
+                return None;
+            }
+            let img = image::ImageReader::open(&path).ok()?.with_guessed_format().ok()?.decode().ok()?.thumbnail(256, 256).to_rgb8();
+            let _ = std::fs::remove_file(&path);
+            let (w, h) = img.dimensions();
+            let (x0, x1, y1) = (w / 5, w - w / 5, (h * 3 / 10).max(1));
+            let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
+            for y in 0..y1 {
+                for x in x0..x1.max(x0 + 1).min(w) {
+                    let p = img.get_pixel(x, y);
+                    r += p[0] as u64;
+                    g += p[1] as u64;
+                    b += p[2] as u64;
+                    n += 1;
+                }
+            }
+            (n > 0).then(|| launcher_theme::Rgb((((r / n) as u32) << 16) | (((g / n) as u32) << 8) | (b / n) as u32))
+        });
+        cx.spawn(async move |this, cx| {
+            let sample = task.await;
+            let _ = this.update(cx, |_, cx| {
+                log::info!("wallpaper top strip: {}", sample.map_or("unmeasured".to_string(), |c| format!("#{:06x}", c.0)));
+                tang_ui::set_wall_sample(sample);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Open the unified settings screen, optionally deep-linked to one
     /// section (feature long-press menus, `>settings ‹page›`).
     pub(crate) fn open_settings(&mut self, section: Option<TSection>) {
@@ -10592,6 +10643,7 @@ impl Render for LauncherView {
         let ov_weather_sheet = { let e = drawn!(self, weather_sheet, weather_sheet, self.weather_sheet_view(vw, cx)); self.fx.layer(&self.fx.weather_sheet, e, Layers::ScrimFirst) };
         let ov_calendars = { let e = drawn!(self, calendars, calendars, self.calendars_view(vw, vh, cx)); self.fx.layer(&self.fx.calendars, e, Layers::ScrimFirst) };
         self.config_poll_pick();
+        self.wall_sample_refresh(cx);
         let ov_import = { let e = drawn!(self, config_import, config_import, self.config_import_view(vw, cx)); self.fx.layer(&self.fx.config_import, e, Layers::ScrimFirst) };
         let ov_icon_picker = { let e = drawn!(self, icon_picker, icon_picker, self.icon_picker_view(vw, cx)); self.fx.layer(&self.fx.icon_picker, e, Layers::ScrimFirst) };
         let ov_widget_picker = { let e = drawn!(self, widget_picker, widget_picker, self.widget_picker_view(top, bottom, cx)); self.fx.layer_one(&self.fx.widget_picker, e) };
