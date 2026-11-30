@@ -33,6 +33,8 @@ pub struct Step {
     pub double_tap: Option<Target>,
     pub drag: Option<[f32; 4]>,
     pub ms: Option<u64>,
+    /// Hold the finger still this long before a `drag` moves (long-press drag).
+    pub hold: Option<u64>,
     #[serde(rename = "type")]
     pub text: Option<String>,
     pub key: Option<String>,
@@ -43,6 +45,9 @@ pub struct Step {
     pub expect_text: Option<String>,
     /// Fail if an on-screen node's label contains this.
     pub expect_no_text: Option<String>,
+    /// `["layout.toml", "needle"]`: fail unless files/<path> contains needle
+    /// (what Tang persisted; read after the step's wait).
+    pub expect_file: Option<[String; 2]>,
     /// Log every on-screen node (label + dp rect), to write targets.
     #[serde(default)]
     pub dump: bool,
@@ -178,7 +183,7 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
                 }
             }
             if let Some(d) = s.drag {
-                path(h, cx, d, s.ms.unwrap_or(300), 0).await;
+                path(h, cx, d, s.ms.unwrap_or(300), s.hold.unwrap_or(0)).await;
             }
             if let Some(t) = &s.text {
                 for ch in t.chars() {
@@ -252,6 +257,15 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
             if let Some(bad) = &s.expect_no_text {
                 if launcher_android_bridge::a11y::find(bad).is_some() {
                     log::error!("step {i}: FAIL {bad:?} is on screen");
+                    failed += 1;
+                }
+            }
+            if let Some([f, needle]) = &s.expect_file {
+                let p = launcher_android_bridge::actions::files_dir().join(f);
+                if std::fs::read_to_string(&p).is_ok_and(|t| t.contains(needle.as_str())) {
+                    log::info!("step {i}: ok, {f} has {needle:?}");
+                } else {
+                    log::error!("step {i}: FAIL {} lacks {needle:?}", p.display());
                     failed += 1;
                 }
             }

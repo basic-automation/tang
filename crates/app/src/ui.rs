@@ -276,6 +276,9 @@ pub(crate) fn root_view(cx: &mut App) -> gpui::AnyView {
     cx.new(LauncherView::new).into()
 }
 
+/// Screen-edge margin of the widget edit bar (and its gap to the spacer).
+const WEDIT_BAR_MARGIN: f32 = 8.0;
+
 /// The open long-press menu.
 struct Menu {
     id: AppId,
@@ -4923,14 +4926,19 @@ impl LauncherView {
             if handles.0 { handle(hp[0].0, hp[0].1).into_any_element() } else { div().into_any_element() },
             if handles.1 { handle(hp[3].0, hp[3].1).into_any_element() } else { div().into_any_element() },
             if handles.1 { handle(hp[1].0, hp[1].1).into_any_element() } else { div().into_any_element() },
+            // The bar starts at the widget's left edge but stays on screen:
+            // the leading spacer shrinks first (a widget right of centre
+            // otherwise pushed "That's that thang" off the edge).
             div()
                 .absolute()
-                .left(px(rect[0]))
+                .left(px(WEDIT_BAR_MARGIN))
+                .right(px(WEDIT_BAR_MARGIN))
                 .top(px(bar_y))
                 .flex()
                 .gap_2()
+                .child(div().flex_shrink(1.0).min_w_0().w(px((rect[0] - 2.0 * WEDIT_BAR_MARGIN).max(0.0))))
                 .child(
-                    div().id("wedit-remove").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("Ditch that thang")
+                    div().id("wedit-remove").flex_none().px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("Ditch that thang")
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_edit = None;
                             v.remove_widget_with_undo(id, cx);
@@ -4940,7 +4948,7 @@ impl LauncherView {
                 // Tang-only settings (wordmark text, lowdown) live behind ⋮.
                 // motion: static (fixed per widget while edit is open; the edit chrome animates as a whole)
                 .when(tang.is_some_and(|x| x.0 == lay::TANG_WORDMARK || x.0 == lay::TANG_LOWDOWN), |d| d.child(
-                    div().id("wedit-more").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).flex().flex_col().gap(px(2.0)).items_center().justify_center()
+                    div().id("wedit-more").flex_none().px_3().py_2().rounded(px(16.0)).bg(c(t.text())).flex().flex_col().gap(px(2.0)).items_center().justify_center()
                         .children((0..3).map(|_| div().size(px(4.0)).rounded_full().bg(c(t.bg()))))
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_edit = None;
@@ -4950,7 +4958,7 @@ impl LauncherView {
                         })),
                 ))
                 .child(
-                    div().id("wedit-done").px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("That's that thang")
+                    div().id("wedit-done").flex_none().px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("That's that thang")
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_edit = None;
                             cx.notify();

@@ -1,0 +1,30 @@
+# Morning checklist: a folder survives removing a page (fuzz c91f561: removing
+# a page drops only the folders that page held). Needs a layout with a folder:
+#   scripts/desktop.sh --headless --from-backup tang-backups/2026-11-29-merge/final-pre.tar \
+#     --script scripts/desktop/folder-page.toml
+[[step]]
+expect_file = ["layout.toml", "[[folder]]"]
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Wrangle pages"
+wait = 1200
+[[step]]
+tap = "Add page"
+wait = 1500
+[[step]]
+tap = "Icon grid, A blank grid"
+wait = 1500
+shot = "page-added"
+expect_text = "Remove page 3"
+[[step]]
+tap = "Remove page 3"
+wait = 1200
+shot = "page-removed"
+expect_no_text = "Page 3 of"
+[[step]]
+tap = "That's that thang"
+wait = 1500
+shot = "home-after"
+expect_file = ["layout.toml", "[[folder]]"]
