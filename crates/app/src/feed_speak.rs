@@ -1,0 +1,377 @@
+//! Read this thang (docs/design/read-aloud.md): the reader's play control, the mini player,
+//! the highlight hook and the "Read aloud" group in Feed settings.
+//!
+//! Text prep, the queue and resume live in `tang_feed::speak` (tested); the engine is
+//! `ReadAloud.java` (phone voice, MediaSession, focus, foreground service) behind
+//! `launcher_android_bridge::speak`. Nothing here synthesises: script building and polling run
+//! on the background executor and the UI thread only mirrors the chunk index (120 Hz rule).
+use super::*;
+use launcher_android_bridge::speak as eng;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use tang_feed::speak::{self as sp, Cmd, Player, Source, State};
+
+#[derive(Default)]
+pub(crate) struct SpeakUi {
+    /// Article being read: (feed_url, item key).
+    key: Option<(String, String)>,
+    title: String,
+    pub(super) script: Option<Arc<sp::Script>>,
+    player: Option<Player>,
+    polling: bool,
+    err: Option<String>,
+    voices: Vec<(String, String)>,
+    dl: Option<Arc<Dl>>,
+    dl_err: Option<String>,
+    /// Chunk the reader last scrolled to follow, and the running follow-scroll (from, to, at).
+    followed: Option<usize>,
+    follow: Option<(f32, f32, Instant)>,
+}
+
+/// Mini player height (two rows) and its gap above the nav inset; the reader pads by this.
+pub(super) const PLAYER_H: f32 = 108.0;
+
+/// Engine commands run in order on one worker thread: Play (a JNI call that copies the
+/// script) stays off the frame, and a quick Stop can never overtake the Play before it.
+fn send(f: impl FnOnce() + Send + 'static) {
+    static Q: std::sync::OnceLock<Mutex<mpsc::Sender<Box<dyn FnOnce() + Send>>>> = std::sync::OnceLock::new();
+    let q = Q.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        std::thread::Builder::new().name("speak-cmd".into()).spawn(move || { for f in rx { f() } }).ok();
+        Mutex::new(tx)
+    });
+    let _ = q.lock().unwrap().send(Box::new(f));
+}
+
+struct Dl { done: AtomicU64, cancel: AtomicBool, result: Mutex<Option<Result<(), String>>> }
+
+fn feed_dir() -> std::path::PathBuf { br::dir(&actions::files_dir()) }
+fn resume_key(feed_url: &str, key: &str) -> String { format!("{feed_url}\u{1f}{key}") }
+fn rate_label(r: f32) -> String { format!("{}x", (r * 100.0).round() / 100.0) }
+
+impl SpeakUi {
+    /// The mini player is up (reading or paused, not finished/stopped).
+    pub(crate) fn active(&self) -> bool { self.player.as_ref().is_some_and(|p| matches!(p.state, State::Playing | State::Paused)) }
+}
+
+impl LauncherView {
+    fn speak_is_this(&self, e: &Entry) -> bool {
+        self.feed.speak.key.as_ref().is_some_and(|(f, k)| *f == e.item.feed_url && *k == e.item.key)
+    }
+
+    /// Header "Read this thang": play/pause this article, or start it (from its saved place).
+    pub(super) fn feed_speak_tap(&mut self, cx: &mut Context<Self>) {
+        let Some((e, Some(Ok(a)), _)) = self.feed.article.as_ref().map(|x| (x.0.clone(), x.1.clone(), ())) else { return };
+        if self.speak_is_this(&e) && self.feed.speak.player.as_ref().is_some_and(|p| p.state != State::Done) {
+            self.feed_speak_cmd(|p| p.toggle(), cx);
+            return;
+        }
+        self.feed_speak_stop();
+        let opts = sp::Options { read_code: self.feed.prefs.read_code };
+        let eng_store = self.feed.eng.clone();
+        let rkey = resume_key(&e.item.feed_url, &e.item.key);
+        let title = e.item.title.clone();
+        self.feed.speak.key = Some((e.item.feed_url.clone(), e.item.key.clone()));
+        self.feed.speak.title = title.clone();
+        self.feed.speak.err = None;
+        let task = cx.background_executor().spawn(async move {
+            // TODO(feed-author): pass the byline once that branch lands.
+            let s = sp::build_script(Some(&title), None, &a, opts);
+            let saved = eng_store.and_then(|e| sp::load_resume(&e.lock().unwrap().store, &rkey));
+            let from = sp::resume_index(&s, saved);
+            (Arc::new(s), from)
+        });
+        cx.spawn(async move |this, cx| {
+            let (s, from) = task.await;
+            let _ = this.update(cx, |v, cx| {
+                if !v.feed.speak.key.as_ref().is_some_and(|(f, k)| *f == e.item.feed_url && *k == e.item.key) { return }
+                v.feed.speak.script = Some(s.clone());
+                v.feed.speak.player = Some(Player::new(s.chunks.len(), from));
+                flog::event(&["speak", "start", &from.to_string()]);
+                v.feed_speak_cmd(|p| p.play(), cx);
+            });
+        }).detach();
+    }
+
+    /// Apply a player transition and send its engine command.
+    fn feed_speak_cmd(&mut self, f: impl FnOnce(&mut Player) -> Cmd, cx: &mut Context<Self>) {
+        let Some(p) = self.feed.speak.player.as_mut() else { return };
+        let cmd = f(p);
+        match cmd {
+            Cmd::PlayFrom(i) => {
+                let Some(s) = self.feed.speak.script.clone() else { return };
+                let chunks: Vec<String> = s.chunks.iter().map(|c| c.text.clone()).collect();
+                let name = self.feed.speak.key.as_ref().map(|(f, _)| self.feed_subs().iter().find(|s| s.url == *f).map(|s| s.title.clone()).unwrap_or_else(|| host_of(f))).unwrap_or_default();
+                let (rate, voice, title) = (self.feed.prefs.read_rate, self.feed.prefs.read_voice.clone(), self.feed.speak.title.clone());
+                send(move || { eng::start(&chunks, i, rate, &voice, &title, &name); });
+            }
+            Cmd::Pause => { send(eng::pause); self.feed_speak_save(); }
+            Cmd::Resume => send(eng::resume),
+            Cmd::Stop => { send(eng::stop); self.feed_speak_save(); }
+            Cmd::None => {}
+        }
+        self.feed_speak_poll(cx);
+        cx.notify();
+    }
+
+    /// Mirror the engine's chunk index: ~8 Hz while reading so the highlight keeps up with the
+    /// voice, every 2 s while paused (only to notice a resume from the notification / headset).
+    /// Renders only when something moved.
+    fn feed_speak_poll(&mut self, cx: &mut Context<Self>) {
+        if self.feed.speak.polling || !self.feed.speak.active() { return }
+        self.feed.speak.polling = true;
+        cx.spawn(async move |this, cx| loop {
+            let paused = this.update(cx, |v, _| v.feed.speak.player.as_ref().is_some_and(|p| p.state == State::Paused)).unwrap_or(false);
+            cx.background_executor().timer(Duration::from_millis(if paused { 2000 } else { 120 })).await;
+            let st = cx.background_executor().spawn(async { eng::poll() }).await;
+            let keep = this.update(cx, |v, cx| {
+                let Some(p) = v.feed.speak.player.as_mut() else { v.feed.speak.polling = false; return false };
+                let before = (p.index, p.state);
+                match st.state {
+                    eng::PLAYING => p.on_chunk(st.index),
+                    eng::DONE if p.state == State::Playing => { p.on_done(); v.feed_speak_save(); flog::event(&["speak", "done"]); }
+                    eng::ERROR if p.state == State::Playing => {
+                        p.stop();
+                        v.feed.speak.err = Some("No offline voice on this phone, dang. Add one in Android's text-to-speech settings.".into());
+                    }
+                    // The notification / headset / focus loss paused or stopped it.
+                    eng::PAUSED if p.state == State::Playing => { p.on_chunk(st.index); let _ = p.pause(); v.feed_speak_save(); }
+                    eng::IDLE if p.state == State::Playing => { p.on_chunk(st.index); let _ = p.stop(); v.feed_speak_save(); }
+                    _ => {}
+                }
+                let p = v.feed.speak.player.as_ref().unwrap();
+                if (p.index, p.state) != before { cx.notify() }
+                let go = v.feed.speak.active();
+                if !go { v.feed.speak.polling = false }
+                go
+            }).unwrap_or(false);
+            if !keep { break }
+        }).detach();
+    }
+
+    fn feed_speak_save(&self) {
+        let (Some((f, k)), Some(s), Some(p), Some(e)) = (self.feed.speak.key.clone(), self.feed.speak.script.clone(), self.feed.speak.player.clone(), self.feed.eng.clone()) else { return };
+        let r = p.resume(s.hash);
+        std::thread::spawn(move || { let _ = sp::save_resume(&e.lock().unwrap().store, &resume_key(&f, &k), r); });
+    }
+
+    /// Stop reading (saves the place). Exits via the mini player's presence.
+    pub(super) fn feed_speak_stop(&mut self) {
+        if let Some(p) = self.feed.speak.player.as_mut() {
+            if p.state != State::Idle { let _ = p.stop(); send(eng::stop); }
+        }
+        self.feed_speak_save();
+        self.feed.speak.player = None;
+    }
+
+    /// Feed reset "Start over": stop, cancel a voice download, drop state.
+    pub(super) fn feed_speak_forget(&mut self) {
+        self.feed_speak_stop();
+        if let Some(d) = self.feed.speak.dl.take() { d.cancel.store(true, Ordering::Relaxed) }
+        self.feed.speak = SpeakUi::default();
+    }
+
+    /// Highlight hook for the reader: the sentences drawn in block `bi` as (byte range into the
+    /// block's plain text, α). The outgoing sentence fades out while the new one fades in
+    /// (`fx.feed_speak_hl` crossfade), so nothing blinks or pops.
+    pub(super) fn feed_speak_ranges(&self, bi: usize) -> Vec<(std::ops::Range<usize>, f32)> {
+        let Some(e) = self.feed.article.as_ref().map(|a| &a.0) else { return vec![] };
+        let Some(s) = self.feed.speak.script.as_ref().filter(|_| self.speak_is_this(e)) else { return vec![] };
+        // motion: static (byte ranges, not children; α comes from fx.feed_speak_hl)
+        self.fx.feed_speak_hl.items(&self.fx.a, self.fx.ds())
+            .filter_map(|(i, l)| { let ch = s.chunks.get(i?)?; (ch.source == Source::Block(bi)).then(|| (ch.start..ch.end, l.alpha.clamp(0.0, 1.0))) })
+            .collect()
+    }
+
+    /// Chunk index the highlight follows (the crossfade key; None fades it out).
+    pub(crate) fn feed_speak_index(&self) -> Option<usize> {
+        // motion: static (an index, not a child)
+        self.feed.speak.active().then(|| self.feed.speak.player.as_ref().map(|p| p.index)).flatten()
+    }
+
+    /// Reading (not paused): keys the player's play / pause text roll.
+    pub(crate) fn feed_speak_playing(&self) -> bool {
+        self.feed.speak.player.as_ref().is_some_and(|p| p.state == State::Playing)
+    }
+
+    /// Reader bottom padding so the docked player never covers the end of the article.
+    pub(super) fn feed_speak_pad(&self) -> f32 {
+        if self.fx.feed_speak.mounted() { PLAYER_H + 12.0 } else { 0.0 }
+    }
+
+    /// Keep the sentence being read on screen: when the chunk changes and its (estimated) line
+    /// is outside the part of the reader the player doesn't cover, glide the scroll so it sits a
+    /// quarter of the way down. `first` = child index of block 0 in the reader body. Call each
+    /// reader render; it steps its own spring and asks for frames while it moves.
+    pub(super) fn feed_speak_follow(&mut self, first: usize) {
+        let sc = self.feed.sheet_scroll.clone();
+        if let Some(i) = self.feed_speak_index().filter(|i| self.feed.speak.followed != Some(*i)) {
+            self.feed.speak.followed = Some(i);
+            let target = self.feed.speak.script.as_ref().and_then(|s| {
+                let ch = s.chunks.get(i)?;
+                let Source::Block(bi) = ch.source else { return None };
+                let len = s.chunks.iter().filter(|c| c.source == ch.source).map(|c| c.end).max().unwrap_or(1).max(1);
+                let b = sc.bounds_for_item(first + bi)?;
+                let view = sc.bounds();
+                let (top, h) = (f32::from(view.top()), f32::from(view.size.height));
+                let bot = top + h - PLAYER_H - 12.0;
+                let y = f32::from(b.top()) + f32::from(b.size.height) * (ch.start as f32 / len as f32);
+                if y >= top + 16.0 && y <= bot - 40.0 { return None }
+                let from = f32::from(sc.offset().y);
+                let max = f32::from(sc.max_offset().y).abs();
+                let to = (from - (y - top - h * 0.25)).clamp(-max, 0.0);
+                ((to - from).abs() > 1.0).then_some((from, to))
+            });
+            if let Some((from, to)) = target { self.feed.speak.follow = Some((from, to, Instant::now())) }
+        }
+        if self.feed.speak.follow.is_some() && self.feed_speak_index().is_none() { self.feed.speak.follow = None }
+        if let Some((from, to, at)) = self.feed.speak.follow {
+            let (e, moving) = tang_motion::sampled::since(tang_motion::tokens::SLIDE, at.elapsed().as_secs_f32(), self.motion_k_raw());
+            let mut off = sc.offset();
+            off.y = px(from + (to - from) * e);
+            sc.set_offset(off);
+            if moving { self.icons_moving.set(true) } else { self.feed.speak.follow = None }
+        }
+    }
+
+    /// Header button: the same pill and text whatever the state (the player shows the state).
+    pub(super) fn feed_speak_button(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use launcher_core::a11y as ax;
+        let ready = matches!(self.feed.article.as_ref().map(|a| &a.1), Some(Some(Ok(_))));
+        div().id("feed-reader-speak").h(px(48.0)).flex().items_center().relative()
+            .children(self.a11y.mark("feed-reader-speak", ax::Role::Button, "Read this thang", ax::flag::CLICKABLE))
+            .child(div().h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(if ready { t.text() } else { t.text_dim() })).flex().items_center()
+                .child(dm(Type::P, c(if ready { t.text() } else { t.text_dim() }), "Read this thang")))
+            .on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_tap(cx); cx.notify(); }))
+            .into_any_element()
+    }
+
+    /// Mini player docked at the bottom of the reader; enters / exits through `fx.feed_speak`.
+    /// Two rows: status · speed · hang up, then back / play-pause / next. The play-pause and
+    /// status text roll through `fx.feed_speak_lbl` (P5), never swapping in one frame.
+    pub(super) fn feed_speak_player(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.fx.feed_speak.mounted() { return None }
+        let l = self.fx.feed_speak.look(&self.fx.a, self.fx.ds());
+        let (&shown, ll) = self.fx.feed_speak_lbl.sequenced(&self.fx.a, self.fx.ds());
+        let (idx, len) = self.feed.speak.player.as_ref().map_or((0, 0), |p| (p.index, p.len));
+        let btn = |id: &'static str, label: String| div().id(id).h(px(40.0)).min_w(px(40.0)).px_3().rounded(px(20.0)).flex().items_center().justify_center()
+            .active(|d| d.bg(c(popup::muted(t)))).child(dm(Type::P, c(t.text()), label));
+        let status = tang_ui::enter::wrap(div().child(dm(Type::Details, c(t.text_dim()), if shown { "Readin' the thang" } else { "Paused, hang on" })), &ll);
+        let toggle = tang_ui::enter::wrap(div().child(dm(Type::P, c(t.text()), if shown { "Pause the twang" } else { "Play the twang" })), &ll);
+        let el = div().id("feed-speak-player").absolute().left(px(SIDE)).right(px(SIDE)).bottom(px(bottom + 12.0)).h(px(PLAYER_H)).occlude()
+            .rounded(px(24.0)).border_2().border_color(c(t.text())).bg(c(t.surface())).px_2().py_1().flex().flex_col().justify_center().gap_1()
+            .child(div().pl_2().flex().items_center().gap_1()
+                .child(div().flex_1().min_w_0().flex().items_center().gap_1().overflow_hidden()
+                    .child(status)
+                    .child(dm(Type::Details, c(t.text_dim()), format!("· {} of {}", idx + 1, len)).whitespace_nowrap()))
+                .child(btn("fsp-rate", rate_label(self.feed.prefs.read_rate)).on_click(cx.listener(|v, _, _w, cx| {
+                    v.feed.prefs.read_rate = sp::next_rate(v.feed.prefs.read_rate);
+                    v.feed_save_prefs();
+                    v.feed_speak_cmd(|p| p.rate_changed(), cx);
+                })))
+                .child(btn("fsp-close", "Hang up".into()).on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_stop(); cx.notify(); }))))
+            .child(div().flex().items_center().justify_between()
+                .child(btn("fsp-prev", "Back, mang".into()).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(-1), cx))))
+                .child(div().id("fsp-toggle").h(px(40.0)).px_3().rounded(px(20.0)).flex().items_center().justify_center()
+                    .active(|d| d.bg(c(popup::muted(t)))).child(toggle)
+                    .on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.toggle(), cx))))
+                .child(btn("fsp-next", "Next, bang".into()).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(1), cx)))));
+        Some(tang_ui::enter::wrap(el, &l).into_any_element())
+    }
+
+    // ---------------------------------------------------------------- Feed settings → Read aloud
+
+    pub(super) fn feed_speak_settings_open(&mut self, cx: &mut Context<Self>) {
+        self.feed.screen = Screen::ReadAloud;
+        let task = cx.background_executor().spawn(async { eng::voices() });
+        cx.spawn(async move |this, cx| {
+            let v = task.await;
+            let _ = this.update(cx, |me, cx| { me.feed.speak.voices = v; cx.notify(); });
+        }).detach();
+    }
+
+    pub(super) fn feed_speak_settings_sub(&self) -> String {
+        let voice = if sp::voice_installed(&feed_dir()) { "Tang voice" } else { "Phone twang" };
+        format!("{voice} · {}", rate_label(self.feed.prefs.read_rate))
+    }
+
+    pub(super) fn feed_sheet_read_aloud(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let p = &self.feed.prefs;
+        let voices = self.feed.speak.voices.clone();
+        let voice_label = if p.read_voice.is_empty() { "Phone's own twang".to_string() } else { voices.iter().find(|(id, _)| *id == p.read_voice).map(|(_, l)| l.clone()).unwrap_or_else(|| p.read_voice.clone()) };
+        let mut d = div().flex().flex_col().gap_1()
+            .child(self.sheet_title(t, "Read this thang", "Out loud, on this phone only, no cloud twang."))
+            .child(self.sheet_row(t, "fra-voice", "Voice of the gang".into(), if voices.is_empty() { format!("{voice_label} · loadin' the gang…") } else { format!("{voice_label} · tap for the next") }, false)
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    // Cycle: default → each offline voice → default.
+                    let cur = v.feed.prefs.read_voice.clone();
+                    let ids: Vec<String> = std::iter::once(String::new()).chain(voices.iter().map(|(id, _)| id.clone())).collect();
+                    let at = ids.iter().position(|x| *x == cur).unwrap_or(0);
+                    v.feed.prefs.read_voice = ids[(at + 1) % ids.len()].clone();
+                    v.feed_save_prefs();
+                    v.feed_speak_cmd(|p| p.rate_changed(), cx);
+                })))
+            .child(self.sheet_row(t, "fra-rate", "Speed of the twang".into(), format!("{} · the player changes this same one", rate_label(p.read_rate)), false)
+                .on_click(cx.listener(|v, _, _w, cx| {
+                    v.feed.prefs.read_rate = sp::next_rate(v.feed.prefs.read_rate);
+                    v.feed_save_prefs();
+                    v.feed_speak_cmd(|p| p.rate_changed(), cx);
+                })))
+            .child(self.sheet_row(t, "fra-code", "Read code blocks, clang".into(), "Off: skip 'em with a quick cue, no clang".into(), false).child(self.toggle_view("feed-read-code", p.read_code))
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.read_code = !v.feed.prefs.read_code; v.feed_save_prefs(); cx.notify(); })));
+        if let Some(e) = self.feed.speak.err.clone().or(self.feed.speak.dl_err.clone()) {
+            d = d.child(div().px_5().child(dm(Type::P, c(t.danger()), e)));
+        }
+        // Tang voice (neural, opt-in download). Plumbing is live; the files aren't pinned yet.
+        if !sp::voice_available() {
+            return d.child(self.sheet_row(t, "fra-tang", "Tang voice".into(), "Neural voice download · not ready to hang yet".into(), false)).into_any_element();
+        }
+        let total = sp::voice_bytes();
+        let mb = |b: u64| format!("{:.0} MB", b as f64 / 1e6);
+        if let Some(dl) = self.feed.speak.dl.clone() {
+            let done = dl.done.load(Ordering::Relaxed);
+            let frac = (done as f32 / total.max(1) as f32).clamp(0.0, 1.0);
+            return d.child(div().px_5().pt_2().flex().flex_col().gap_1()
+                    .child(dm(Type::Details, c(t.text_dim()), format!("Downloadin' {} of {}", mb(done), mb(total))))
+                    .child(div().h(px(6.0)).w_full().rounded(px(3.0)).bg(c(popup::muted(t))).child(div().h_full().w(gpui::relative(frac)).rounded(px(3.0)).bg(c(t.accent())))))
+                .child(self.sheet_row(t, "fra-cancel", "Cancel the bang".into(), String::new(), false)
+                    .on_click(cx.listener(|v, _, _w, cx| { if let Some(d) = &v.feed.speak.dl { d.cancel.store(true, Ordering::Relaxed) } cx.notify(); })))
+                .into_any_element();
+        }
+        if sp::voice_installed(&feed_dir()) {
+            d.child(self.sheet_row(t, "fra-tang-del", "Delete the Tang voice".into(), format!("Installed, {} · back to the phone voice", mb(total)), false)
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed.speak.dl_err = sp::voice_remove(&feed_dir()).err(); cx.notify(); })))
+                .into_any_element()
+        } else {
+            d.child(self.sheet_button(t, "fra-tang-get", format!("Get the Tang voice ({}, Wi-Fi only)", mb(total)))
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_download(cx); cx.notify(); })))
+                .into_any_element()
+        }
+    }
+
+    fn feed_speak_download(&mut self, cx: &mut Context<Self>) {
+        if self.feed.speak.dl.is_some() { return }
+        if !br::unmetered() { self.feed.speak.dl_err = Some("Wi-Fi only for this one, mang. Metered data stays unbanged.".into()); return }
+        let dl = Arc::new(Dl { done: AtomicU64::new(0), cancel: AtomicBool::new(false), result: Mutex::new(None) });
+        self.feed.speak.dl = Some(dl.clone());
+        self.feed.speak.dl_err = None;
+        let d2 = dl.clone();
+        std::thread::Builder::new().name("voice-dl".into()).spawn(move || {
+            let r = sp::voice_download(&feed_dir(), &|done, _| d2.done.store(done, Ordering::Relaxed), &d2.cancel);
+            *d2.result.lock().unwrap() = Some(r);
+        }).ok();
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            let fin = dl.result.lock().unwrap().take();
+            let gone = this.update(cx, |me, cx| {
+                if let Some(r) = fin.clone() {
+                    me.feed.speak.dl = None;
+                    if let Err(e) = r { me.feed.speak.dl_err = Some(format!("That went bang: {e}")) } else { flog::event(&["speak", "voice-installed"]) }
+                }
+                cx.notify();
+            }).is_err();
+            if gone || fin.is_some() { break }
+        }).detach();
+    }
+}

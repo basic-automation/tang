@@ -31,6 +31,7 @@ pub mod widgets;
 pub mod calendar;
 pub mod lowdown;
 pub mod feed;
+pub mod speak;
 pub mod widget_providers;
 
 pub mod raw;

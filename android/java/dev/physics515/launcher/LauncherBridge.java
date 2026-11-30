@@ -74,6 +74,7 @@ public final class LauncherBridge {
         pm = ctx.getPackageManager();
         Recordings.attach(ctx);
         ThemeImport.attach(ctx);
+        ReadAloud.attach(ctx);
         HandlerThread t = new HandlerThread("launcher-bridge");
         t.start();
         handler = new Handler(t.getLooper());
@@ -225,6 +226,14 @@ public final class LauncherBridge {
     }
 
     /** Theme picker "Import…" (SAF folder picker). */
+    // Read this thang (ReadAloud.java). All return at once; work runs on the read-aloud thread.
+    public static boolean speakStart(String chunks, int from, float rate, String voice, String title, String artist) { return ReadAloud.start(chunks, from, rate, voice, title, artist); }
+    public static void speakPause() { ReadAloud.pause(); }
+    public static void speakResume() { ReadAloud.resume(); }
+    public static void speakStop() { ReadAloud.stop(); }
+    public static String speakPoll() { return ReadAloud.poll(); }
+    public static String speakVoices() { return ReadAloud.voices(); }
+
     public static boolean themeImportPick() { return ThemeImport.pick(); }
     static void themeImportReady() { nativeThemeChanged(); }
 

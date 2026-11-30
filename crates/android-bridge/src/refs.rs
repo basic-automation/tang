@@ -58,6 +58,12 @@ pub(crate) fn jstring(env: &mut Env, obj: JObject) -> String {
 /// Every static method Rust calls, resolved once at startup so a signature
 /// drift shows up in logcat immediately instead of on first use.
 pub const METHODS: &[(&str, &str)] = &[
+    ("speakStart", "(Ljava/lang/String;IFLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z"),
+    ("speakPause", "()V"),
+    ("speakResume", "()V"),
+    ("speakStop", "()V"),
+    ("speakPoll", "()Ljava/lang/String;"),
+    ("speakVoices", "()Ljava/lang/String;"),
     ("listApps", "()Ljava/lang/String;"),
     ("metadata", "()Ljava/lang/String;"),
     ("iconInto", "(JLjava/lang/String;Ljava/lang/String;ILjava/nio/ByteBuffer;)Z"),

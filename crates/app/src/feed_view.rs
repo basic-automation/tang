@@ -38,6 +38,8 @@ use super::LauncherView;
 
 #[path = "feed_smart.rs"]
 mod smart;
+#[path = "feed_speak.rs"]
+mod speak;
 use crate::popup;
 
 // Design numbers (build.py feed_header / hero_card / compact_card).
@@ -95,6 +97,8 @@ pub(super) enum Screen {
     Settings,
     /// Smart topics opt-in / status (Phase 7.5).
     Smart,
+    /// Read aloud group (voice, speed, code blocks, Tang voice download).
+    ReadAloud,
     /// "More like this" for ranked item i.
     Similar(usize),
     /// Feed reset confirm (from Settings).
@@ -220,6 +224,7 @@ pub(super) struct Feed {
     scroll_t0: Option<(Option<Instant>, Instant, u32)>,
     browse_logged: bool,
     smart: smart::SmartUi,
+    pub(super) speak: speak::SpeakUi,
 }
 
 impl Default for Feed {
@@ -229,7 +234,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
+            pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), speak: Default::default(),
         }
     }
 }
@@ -328,7 +333,7 @@ impl LauncherView {
             Screen::Weights | Screen::Rules(_) | Screen::Script(_) => Screen::Sort,
             Screen::Why(_) | Screen::Tags(_) if self.feed.article.is_some() => Screen::Reader,
             Screen::FeedMenu(_) => Screen::Manage,
-            Screen::YourTags | Screen::Smart | Screen::ConfirmReset(_) => Screen::Settings,
+            Screen::YourTags | Screen::Smart | Screen::ReadAloud | Screen::ConfirmReset(_) => Screen::Settings,
             Screen::Similar(_) if self.feed.article.is_some() => Screen::Reader,
             _ => Screen::List,
         };
@@ -1418,13 +1423,14 @@ impl LauncherView {
                 .children(self.a11y.mark("feed-reader-back", ax::Role::Button, ax::FEED_READER_BACK, ax::flag::CLICKABLE))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_close_article(); v.feed.screen = Screen::List; cx.notify(); })))
             .child(div().flex_1().min_w_0().child(dm(Type::P, c(t.text()), name.clone()).overflow_hidden().whitespace_nowrap().text_ellipsis()))
+            .child(self.feed_speak_button(t, cx))
             // 48 dp touch target around the 32 dp pill.
             .child(div().id("feed-reader-vanadium").h(px(48.0)).flex().items_center().relative()
                 .children(self.a11y.mark("feed-reader-open", ax::Role::Button, ax::FEED_READER_OPEN, ax::flag::CLICKABLE))
                 .child(div().h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(t.text())).flex().items_center()
                     .child(dm(Type::P, c(t.text()), "Open in Vanadium")))
                 .on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&link, true); })));
-        let mut body = div().id("feed-reader").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll).mb(px(bottom)).px(px(SIDE + 4.0)).pb(px(24.0)).flex().flex_col().gap(px(12.0));
+        let mut body = div().id("feed-reader").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll).mb(px(bottom)).px(px(SIDE + 4.0)).pb(px(24.0 + self.feed_speak_pad())).flex().flex_col().gap(px(12.0));
         match &art {
             None => body = body.child(dm(Type::P, c(t.text_dim()), "Loading…").relative().children(self.a11y.mark("feed-reader-loading", ax::Role::View, "Loading…", 0))),
             Some(Err(err)) => {
@@ -1432,7 +1438,10 @@ impl LauncherView {
                 body = body.child(tang_ui::card(t).p_4().relative().children(self.a11y.mark("feed-reader-error", ax::Role::View, msg.clone(), 0)).child(dm(Type::P, c(t.text()), msg)))
             }
             Some(Ok(a)) => {
-                if let Some(h) = a.hero.clone().or(e.item.thumbnail.clone()) {
+                let hero = a.hero.clone().or(e.item.thumbnail.clone());
+                // Read aloud follows the sentence: block 0 sits after [hero], title, meta.
+                self.feed_speak_follow(hero.is_some() as usize + 2);
+                if let Some(h) = hero {
                     body = body.child(self.feed_reader_image(t, "feed-hero-img", h, cx));
                 }
                 // motion: static (reader meta, fixed while the reader is open)
@@ -1465,7 +1474,18 @@ impl LauncherView {
                                 ..Default::default()
                             };
                             let ax_txt = self.a11y.mark(format!("feed-reader-p/{bi}"), ax::Role::View, txt.clone(), 0);
-                            let styled = gpui::StyledText::new(txt).with_highlights(ranges.iter().cloned().map(|r| (r, style)));
+                            // Read-aloud highlight hook: the sentence being read crossfades with the last one.
+                            let lead = if matches!(b, Block::Bullet(_)) { "• ".len() } else { 0 };
+                            let mut hl: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> = ranges.iter().cloned().map(|r| (r, style)).collect();
+                            for (r, al) in self.feed_speak_ranges(bi) {
+                                let r = (r.start + lead).min(txt.len())..(r.end + lead).min(txt.len());
+                                if r.is_empty() || !txt.is_char_boundary(r.start) || !txt.is_char_boundary(r.end) || al <= 0.0 { continue }
+                                let bg = tang_ui::enter::fade(ca(t.accent(), 0x40), al);
+                                hl.retain(|(x, _)| x.end <= r.start || x.start >= r.end);
+                                hl.push((r, gpui::HighlightStyle { background_color: Some(bg.into()), ..Default::default() }));
+                            }
+                            hl.sort_by_key(|(x, _)| x.start);
+                            let styled = gpui::StyledText::new(txt).with_highlights(hl);
                             links += 1;
                             let text = gpui::InteractiveText::new(("feed-para", links), styled)
                                 .on_click(ranges, move |ix, _w, _cx| { if let Some(h) = hrefs.get(ix) { br::open_url(h, true); } });
@@ -1478,7 +1498,8 @@ impl LauncherView {
                 }
             }
         }
-        div().size_full().flex().flex_col().child(chrome).child(body).into_any_element()
+        let player = self.feed_speak_player(t, bottom, cx);
+        div().size_full().relative().flex().flex_col().child(chrome).child(body).children(player).into_any_element()
     }
 
     /// Images in the reader are optional: loaded automatically only on unmetered, else tap to load.
@@ -1513,6 +1534,7 @@ impl LauncherView {
             Screen::YourTags => self.feed_sheet_your_tags(t, cx),
             Screen::Settings => self.feed_sheet_settings(t, cx),
             Screen::Smart => self.feed_sheet_smart(t, cx),
+            Screen::ReadAloud => self.feed_sheet_read_aloud(t, cx),
             Screen::Similar(i) => self.feed_sheet_similar(t, i, cx),
             Screen::ConfirmReset(r) => self.feed_sheet_confirm_reset(t, r, cx),
             Screen::List | Screen::Reader => return vec![],
@@ -2143,6 +2165,8 @@ impl LauncherView {
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.speed.reset(); v.feed_save_prefs(); cx.notify(); })))
             .child(self.sheet_row(t, "fst-smart", "Smart topics".into(), if self.feed_smart_on() { "On · topics and More like this".into() } else { "Off · opt-in model download".into() }, false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_smart_open(cx); cx.notify(); })))
+            .child(self.sheet_row(t, "fst-read-aloud", "Read this thang".into(), self.feed_speak_settings_sub(), false)
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_settings_open(cx); cx.notify(); })))
             .child(self.sheet_row(t, "fst-tags", "Your tags".into(), "Weights −3 … +3".into(), false).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::YourTags; cx.notify(); })))
             .child(self.sheet_row(t, "fst-clear", "Clear the gang".into(), "Every article goes bang; fresh ones fetched".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::ConfirmReset(Reset::Articles); cx.notify(); })))
@@ -2226,6 +2250,7 @@ impl LauncherView {
         let Some(eng) = self.feed.eng.clone() else { return };
         if self.feed.refreshing { self.feed.pending_start_over = true }
         self.feed_smart_forget();
+        self.feed_speak_forget();
         self.feed.gen += 1;
         self.feed.screen = Screen::List;
         self.feed.prefs = Prefs::default();
