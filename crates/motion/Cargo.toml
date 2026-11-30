@@ -2,6 +2,7 @@
 name = "tang-motion"
 version = "0.1.0"
 edition = "2021"
+license = "MIT OR Apache-2.0"
 publish = false
 description = "Tang motion framework: frame-rate independent springs, tweens, presence and a per-window frame clock tuned for 120 Hz."
 

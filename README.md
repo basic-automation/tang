@@ -99,4 +99,11 @@ directly. See `docs/dev/` for the toolchain and `ROADMAP.md` for what's next.
 
 ## License
 
-Not chosen yet. F-Droid and Accrescent need an OSI license before submission.
+Tang is dual-licensed under either of
+
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+
+at your option. Unless you say otherwise, any contribution you submit is
+dual-licensed the same way. Vendored GPUI (`vendor/`) is used under its
+Apache-2.0 option; a few dependencies are MPL-2.0 (file-level copyleft).
