@@ -220,6 +220,8 @@ pub(super) struct Feed {
     gen: u64,
     picking: bool,
     kb: f32,
+    /// Window scale (px per dp), for natural-size image caps.
+    scale: f32,
     /// Exit-test log state: page-enter time, scroll gesture (start, frames), Browse window open.
     open_t0: Option<Instant>,
     refresh_after_reload: bool,
@@ -265,7 +267,7 @@ impl Default for Feed {
         Self {
             eng: None, prefs: Prefs::default(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
-            menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
+            menu: None, scale: 1.0, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
             pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_drawn: None, read_fade: None, read_swap: None, clearing: false, speak: Default::default(),
         }
@@ -1020,6 +1022,7 @@ impl LauncherView {
             self.feed_page_enter(cx);
         }
         self.feed.kb = self.bottom_inset(window.scale_factor());
+        self.feed.scale = window.scale_factor();
         let browsing = matches!(self.feed.screen, Screen::Browse | Screen::ListDetail(_) | Screen::AddGit);
         if browsing != self.feed.browse_logged {
             self.feed.browse_logged = browsing;
@@ -1610,7 +1613,7 @@ impl LauncherView {
                 // Read aloud follows the sentence: block 0 sits after [hero], title, meta.
                 self.feed_speak_follow(hero.is_some() as usize + 2);
                 if let Some(h) = hero {
-                    body = body.child(self.feed_reader_image(k, "feed-hero-img", h, None, cx));
+                    body = body.child(self.feed_reader_image(k, "feed-hero-img", h, None, None, cx));
                 }
                 // motion: static (reader meta, fixed while the reader is open)
                 body = body.child(read_heading(face, rd.size_dp() * 1.4, Type::H2, c(k.text), e.item.title.clone()).relative()
@@ -1678,7 +1681,7 @@ impl LauncherView {
                         Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(k.code)).child(dm(Type::Details, c(k.text), s.clone()))),
                         Block::Image { src, w, h, .. } => {
                             let ratio = (*w).zip(*h).filter(|(w, h)| *w > 0 && *h > 0).map(|(w, h)| w as f32 / h as f32);
-                            body.child(self.feed_reader_image(k, "feed-img", src.clone(), ratio, cx).id(("feed-img", bi)))
+                            body.child(self.feed_reader_image(k, "feed-img", src.clone(), ratio, *w, cx).id(("feed-img", bi)))
                         }
                     };
                 }
@@ -1799,7 +1802,10 @@ impl LauncherView {
     /// changes height: the picture fades in inside it (letterboxed when its real shape
     /// differs), so the text below never moves. Loading, failed and tap-to-load are
     /// separate states; a failed image retries on a tap.
-    fn feed_reader_image(&mut self, k: ReadColors, id: &'static str, src: String, ratio: Option<f32>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// Inline images never draw wider than their natural size (`tag_w` CSS px ≈ dp before
+    /// load, then the decoded pixels ÷ window scale): small ones (avatars, icons) sit
+    /// centred at their own size instead of being blown up blurry across the column.
+    fn feed_reader_image(&mut self, k: ReadColors, id: &'static str, src: String, ratio: Option<f32>, tag_w: Option<u32>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let auto = thumbs::auto_load_inline(self.feed_unmetered());
         let asked = self.feed.thumbs.contains_key(&src);
         let failed = self.feed.thumb_fail.contains(&src);
@@ -1812,8 +1818,12 @@ impl LauncherView {
             thumbs::ImgState::TapToLoad => Some("Tap to load image, hang"),
             _ => None,
         };
+        let natural = im.as_ref().map(|im| { let z = im.size(0); (z.width.0 as f32, z.height.0 as f32) }).filter(|(w, h)| *w > 0.0 && *h > 0.0);
+        let cap = image_cap_dp(tag_w, natural.map(|n| n.0), self.feed.scale);
+        // A capped (small) image takes its own shape once decoded, so it isn't letterboxed.
+        let ratio = ratio.or_else(|| cap.and(natural).map(|(w, h)| w / h));
         let fit = if ratio.is_some() { gpui::ObjectFit::Cover } else { gpui::ObjectFit::Contain };
-        div().id(id).relative().w_full().flex_none().aspect_ratio(ratio.unwrap_or(16.0 / 9.0).clamp(0.5, 3.0)).rounded(px(12.0)).overflow_hidden().bg(c(k.code))
+        div().id(id).relative().w_full().when_some(cap, |d, w| d.max_w(px(w)).mx_auto()).flex_none().aspect_ratio(ratio.unwrap_or(16.0 / 9.0).clamp(0.5, 3.0)).rounded(px(12.0)).overflow_hidden().bg(c(k.code))
             .children(label.map(|l| div().absolute().inset_0().flex().items_center().justify_center().opacity(1.0 - lv).child(dm(Type::Details, c(k.dim), l))))
             .children(im.map(|im| img(im).absolute().top_0().left_0().size_full().rounded(px(12.0)).object_fit(fit).opacity(lv)))
             .on_click(cx.listener(move |v, _, _w, cx| {
@@ -3077,5 +3087,28 @@ mod para_segment_tests {
     fn sentence_wholly_within_link_and_plain_links() {
         assert_eq!(para_segments(&[0..30], &[(5..10, 0.5)]), vec![(0..5, true, None), (5..10, true, Some(0.5)), (10..30, true, None)]);
         assert_eq!(para_segments(&[2..4, 6..8], &[]), vec![(2..4, true, None), (6..8, true, None)]);
+    }
+}
+
+/// Widest an inline image may draw, in dp: its decoded pixel width ÷ `scale` once
+/// loaded, else the tag's width attribute (CSS px ≈ dp). None = no cap (fill column).
+fn image_cap_dp(tag_w: Option<u32>, natural_px: Option<f32>, scale: f32) -> Option<f32> {
+    natural_px.filter(|w| *w > 0.0).map(|w| w / scale.max(1.0))
+        .or_else(|| tag_w.filter(|w| *w > 0).map(|w| w as f32))
+}
+
+#[cfg(test)]
+mod image_cap_tests {
+    use super::image_cap_dp;
+    #[test]
+    fn small_images_keep_their_natural_dp_width() {
+        // 96 px avatar on a 2.6x phone: ~37 dp, not the full column.
+        assert!((image_cap_dp(None, Some(96.0), 2.6).unwrap() - 36.92).abs() < 0.01);
+        // Before decode, the tag's width stands in.
+        assert_eq!(image_cap_dp(Some(48), None, 2.6), Some(48.0));
+        // Decoded size wins over a (possibly wrong) tag.
+        assert!((image_cap_dp(Some(48), Some(2600.0), 2.6).unwrap() - 1000.0).abs() < 0.01);
+        assert_eq!(image_cap_dp(None, None, 2.6), None);
+        assert_eq!(image_cap_dp(Some(0), Some(0.0), 2.6), None);
     }
 }
