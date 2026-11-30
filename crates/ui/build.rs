@@ -9,8 +9,8 @@ const FONTS: &[&str] = &[
     "Inter-Bold.ttf",
     "AtkinsonHyperlegibleNext-Regular.ttf",
     "AtkinsonHyperlegibleNext-Bold.ttf",
-    "OpenDyslexic-Regular.otf",
-    "OpenDyslexic-Bold.otf",
+    "OpenDyslexic-Regular.ttf",
+    "OpenDyslexic-Bold.ttf",
 ];
 
 fn main() {

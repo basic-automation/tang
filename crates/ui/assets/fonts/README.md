@@ -9,7 +9,7 @@ face only the first time the reader uses it (`tang_ui::reading::Face::font_data`
 | Literata-Regular.ttf / -Bold.ttf | Literata | github.com/googlefonts/literata release 3.103 (`fonts/ttf/`) | 57 384 / 60 292 |
 | Inter-Regular.ttf / -Bold.ttf | Inter | github.com/rsms/inter release v4.1 (`extras/ttf/`) | 73 484 / 74 492 |
 | AtkinsonHyperlegibleNext-Regular.ttf / -Bold.ttf | Atkinson Hyperlegible Next | github.com/googlefonts/atkinson-hyperlegible-next `main` (`fonts/ttf/`) | 34 844 / 35 380 |
-| OpenDyslexic-Regular.otf / -Bold.otf | OpenDyslexic | github.com/antijingoist/opendyslexic `master` (`compiled/`) | 175 872 / 184 472 |
+| OpenDyslexic-Regular.ttf / -Bold.ttf | OpenDyslexic v2.001 | github.com/antijingoist/open-dyslexic `master` @ 2a0133f (`ttf/`) | 138 312 / 142 508 |
 
 Literata, Inter and Atkinson are subset (no hinting, Latin only):
 
@@ -25,7 +25,10 @@ families and fall back exactly as they do under DM Mono. To restore Greek/Cyrill
 
 OpenDyslexic is shipped **unmodified**: its licence declares the Reserved Font Name
 "OpenDyslexic", and the OFL forbids a modified version (a subset) from using that name.
-Upstream only publishes OTF (CFF) for it.
+Why v2.001 TTF and not the newer 0.91.x OTF from github.com/antijingoist/opendyslexic: that CFF
+build pads every letter with 0.153 em of side bearing each side and a 0.85 em space, so it set
+as "R e a d   y o u r" in every renderer (FreeType too, not just ours). The v2.001 glyf build by
+the same author has ~0.07 em bearings. `reading::tests::sample_advances_are_sane_per_em` guards it.
 
 Licences: OFL-Literata.txt, OFL-Inter.txt (upstream LICENSE.txt), OFL-AtkinsonHyperlegibleNext.txt,
 OFL-OpenDyslexic.txt.

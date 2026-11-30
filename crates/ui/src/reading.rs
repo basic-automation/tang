@@ -62,8 +62,8 @@ static INTER_R: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/Inter-Regular.
 static INTER_B: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/Inter-Bold.ttf.gz"));
 static ATKINSON_R: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/AtkinsonHyperlegibleNext-Regular.ttf.gz"));
 static ATKINSON_B: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/AtkinsonHyperlegibleNext-Bold.ttf.gz"));
-static DYSLEXIC_R: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/OpenDyslexic-Regular.otf.gz"));
-static DYSLEXIC_B: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/OpenDyslexic-Bold.otf.gz"));
+static DYSLEXIC_R: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/OpenDyslexic-Regular.ttf.gz"));
+static DYSLEXIC_B: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/OpenDyslexic-Bold.ttf.gz"));
 
 /// Reading theme preset. `Wallpaper` follows the wallpaper theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -193,6 +193,38 @@ mod tests {
                 let fam = face.names().into_iter().find(|n| n.name_id == ttf_parser::name_id::FAMILY && n.is_unicode()).and_then(|n| n.to_string());
                 assert_eq!(fam.as_deref(), Some(f.family()), "{f:?}");
                 assert!(face.glyph_index('g').is_some() && face.glyph_index('é').is_some());
+            }
+        }
+    }
+
+    /// Advances of a sample line, per em, straight from each face's hmtx (what cosmic-text /
+    /// harfrust lay out glyph for glyph). Catches a broken build: units-per-em mismatch, zeroed or
+    /// garbage hmtx, or padded side bearings. The upstream OpenDyslexic 0.91 CFF build pads every
+    /// letter with 0.153 em each side and a 0.85 em space ("R e a d   y o u r"); the v2.001 TTF
+    /// we ship sits at ~0.07 em per side and a 0.39 em space.
+    #[test]
+    fn sample_advances_are_sane_per_em() {
+        let sample = "Read your way";
+        for f in Face::ALL.into_iter().filter(|f| *f != Face::Tang) {
+            for d in f.font_data() {
+                let face = ttf_parser::Face::parse(&d, 0).expect("parses");
+                let em = face.units_per_em() as f32;
+                assert!((256.0..=4096.0).contains(&em), "{f:?} upem {em}");
+                let mut total = 0.0;
+                for ch in sample.chars() {
+                    let g = face.glyph_index(ch).unwrap_or_else(|| panic!("{f:?} lacks {ch:?}"));
+                    let adv = face.glyph_hor_advance(g).expect("hmtx") as f32 / em;
+                    let lim = if ch == ' ' { 0.15..=0.6 } else { 0.3..=1.1 };
+                    assert!(lim.contains(&adv), "{f:?} {ch:?} advance {adv} em");
+                    if let Some(bb) = face.glyph_bounding_box(g) {
+                        let ink = (bb.x_max - bb.x_min) as f32 / em;
+                        let lsb = face.glyph_hor_side_bearing(g).unwrap_or(0) as f32 / em;
+                        assert!(ink <= adv + 0.05 && lsb.abs() <= 0.12 && adv - ink - lsb <= 0.12 && adv - ink <= 0.22, "{f:?} {ch:?} adv {adv} ink {ink} lsb {lsb}");
+                    }
+                    total += adv;
+                }
+                let per = total / sample.chars().count() as f32;
+                assert!((0.4..=0.9).contains(&per), "{f:?} mean advance {per} em");
             }
         }
     }
