@@ -103,11 +103,16 @@ pub struct Page {
     /// Pins of a grid page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<Cell>,
+    /// Added by the user (Wrangle pages) and never held anything yet: the
+    /// after-drag empty-page cleanup leaves it alone. Cleared once a pin
+    /// lands on it (then Launcher3's rule applies).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fresh: bool,
 }
 
 impl Page {
     pub fn grid(id: &str) -> Self {
-        Page { id: id.into(), kind: PAGE_GRID.into(), cells: vec![] }
+        Page { id: id.into(), kind: PAGE_GRID.into(), cells: vec![], fresh: false }
     }
     pub fn is_grid(&self) -> bool {
         self.kind == PAGE_GRID
@@ -124,7 +129,7 @@ impl WorkspaceLayout {
             default: false,
             theme: default_theme(),
             cells: vec![],
-            pages: vec![Page { id: "feed-1".into(), kind: PAGE_FEED.into(), cells: vec![] }, Page::grid("grid-1")],
+            pages: vec![Page { id: "feed-1".into(), kind: PAGE_FEED.into(), cells: vec![], fresh: false }, Page::grid("grid-1")],
             home_page: 1,
         }
     }
@@ -132,7 +137,7 @@ impl WorkspaceLayout {
     /// Schema 1 → 2: the one grid becomes page "home".
     fn upgrade(&mut self) {
         if self.pages.is_empty() {
-            self.pages.push(Page { id: "home".into(), kind: PAGE_GRID.into(), cells: std::mem::take(&mut self.cells) });
+            self.pages.push(Page { id: "home".into(), kind: PAGE_GRID.into(), cells: std::mem::take(&mut self.cells), fresh: false });
             self.home_page = 0;
         }
     }
@@ -177,10 +182,16 @@ impl WorkspaceLayout {
     pub fn prune_pages(&mut self, candidates: &[String], keep: usize, has_widgets: impl Fn(&str) -> bool) -> usize {
         let home_id = self.pages.get(self.home_page as usize).map(|p| p.id.clone());
         let keep_id = self.pages.get(keep).map(|p| p.id.clone());
+        for p in &mut self.pages {
+            if !p.cells.is_empty() {
+                p.fresh = false;
+            }
+        }
         self.pages.retain(|p| {
             !(candidates.contains(&p.id)
                 && p.is_grid()
                 && p.cells.is_empty()
+                && !p.fresh
                 && Some(&p.id) != home_id.as_ref()
                 && Some(&p.id) != keep_id.as_ref()
                 && !has_widgets(&p.id))
@@ -986,7 +997,7 @@ impl Layout {
                 default: true,
                 theme: default_theme(),
                 cells: vec![],
-                pages: vec![Page { id: "home".into(), kind: PAGE_GRID.into(), cells }],
+                pages: vec![Page { id: "home".into(), kind: PAGE_GRID.into(), cells, fresh: false }],
                 home_page: 0,
             }],
             dock: Dock { icons_per_row: icons, rows: 1, slots: dock_slots.into_iter().map(Some).collect() },
@@ -3009,7 +3020,7 @@ mod tests {
         assert_eq!(w.pages.iter().map(|p| p.kind.as_str()).collect::<Vec<_>>(), [PAGE_FEED, PAGE_GRID]);
         assert_eq!(w.home_grid(), Some(1));
         assert_eq!(w.new_page_id("feed"), "feed-2");
-        w.pages.push(Page { id: "x-1".into(), kind: "hologram".into(), cells: vec![] });
+        w.pages.push(Page { id: "x-1".into(), kind: "hologram".into(), cells: vec![], fresh: false });
         let mut l = Layout::migrate(&Config::default());
         l.workspaces.push(w);
         let text = toml::to_string_pretty(&l).unwrap();
@@ -3038,7 +3049,7 @@ mod tests {
         assert_eq!(w.next_grid(1, -1), None);
         let g2 = w.insert_grid_after(1);
         assert_eq!((g2, w.pages[2].id.as_str()), (2, "grid-2"));
-        w.pages.insert(2, Page { id: "rec-1".into(), kind: PAGE_RECORDINGS.into(), cells: vec![] });
+        w.pages.insert(2, Page { id: "rec-1".into(), kind: PAGE_RECORDINGS.into(), cells: vec![], fresh: false });
         assert_eq!(w.next_grid(1, 1), Some(3));
         assert_eq!(w.next_grid(3, -1), Some(1));
         // grid-2 (drag-made, empty): pruned unless kept; others never.
@@ -3674,7 +3685,7 @@ mod spans_lock_tests {
         // [home (5 icons), feed, grid-2 (full)] → 4x1: the overflow gets a
         // new grid page right after home, before the feed page.
         let mut l = two_pages();
-        l.workspaces[0].pages = vec![Page::grid("home"), Page { id: "feed-1".into(), kind: PAGE_FEED.into(), cells: vec![] }, Page::grid("grid-2")];
+        l.workspaces[0].pages = vec![Page::grid("home"), Page { id: "feed-1".into(), kind: PAGE_FEED.into(), cells: vec![], fresh: false }, Page::grid("grid-2")];
         l.workspaces[0].pages[0].cells = (0..5).map(|c| cell(0, c, &format!("a{c}"))).collect();
         l.workspaces[0].pages[2].cells = (0..4).map(|c| cell(0, c, &format!("b{c}"))).collect();
         let before = pinned(&l);
@@ -3732,6 +3743,20 @@ mod spans_lock_tests {
         assert!(within_folder_distance((24.0, 24.0), 64.0));
         assert!(!within_folder_distance((30.0, 25.0), 64.0));
         assert!(!within_folder_distance((40.0, 0.0), 64.0));
+    }
+
+    #[test]
+    fn strip_keeps_a_page_the_user_just_added_until_it_was_used() {
+        let mut w = WorkspaceLayout { id: "w".into(), name: "W".into(), order: 0, default: true, theme: "default".into(), cells: vec![], pages: vec![Page::grid("home"), Page::grid("grid-1")], home_page: 0 };
+        w.pages[1].fresh = true;
+        w.strip_empty_pages(0, |_| false);
+        assert_eq!(w.pages.len(), 2, "fresh empty page survives a drag's cleanup");
+        w.pages[1].cells.push(Cell { row: 0, col: 0, item: Item::App(AppId("a/.A".into())) });
+        w.strip_empty_pages(0, |_| false);
+        assert!(!w.pages[1].fresh, "used once, no longer fresh");
+        w.pages[1].cells.clear();
+        w.strip_empty_pages(0, |_| false);
+        assert_eq!(w.pages.len(), 1, "then emptied by a drag: stripped like Launcher3");
     }
 
     #[test]

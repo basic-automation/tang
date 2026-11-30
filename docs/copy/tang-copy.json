@@ -1057,7 +1057,7 @@
   "where": "p6_longpress"
  },
  {
-  "new": "Find a thang… / Filter apps…",
+  "new": "Find dat thang… / Filter apps…",
   "current": "Search apps… / Filter apps…",
   "kind": "hint",
   "screen": "Drawer and search",
@@ -1183,7 +1183,7 @@
   "where": "drawer2"
  },
  {
-  "new": "Find a thang…",
+  "new": "Find dat thang…",
   "current": "Search apps…",
   "kind": "hint",
   "screen": "Drawer and search",

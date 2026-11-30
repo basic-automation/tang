@@ -4738,6 +4738,15 @@ impl LauncherView {
         )
     }
 
+    /// Edit mode: does a touch at `p` start on the edited widget or one of
+    /// its resize handles (28 dp reach, as `edit_pan` uses)?
+    fn edit_touch_hits(&self, p: gpui::Point<gpui::Pixels>) -> bool {
+        let Some(ed) = self.widget_edit.as_ref() else { return false };
+        let Some(&(_, r)) = self.widget_rects.iter().find(|(id, _)| *id == ed.id) else { return false };
+        let (x, y): (f32, f32) = (p.x.into(), p.y.into());
+        x >= r[0] - 28.0 && x <= r[0] + r[2] + 28.0 && y >= r[1] - 28.0 && y <= r[1] + r[3] + 28.0
+    }
+
     /// One pan step in widget edit mode.
     fn edit_pan(&mut self, e: &ScrollWheelEvent) -> bool {
         let g = self.geo;
@@ -4924,6 +4933,42 @@ impl LauncherView {
         let pan_canvas = {
             // Pans anywhere: the edit decides by where they start.
                 canvas(|_, _, _| {}, move |_, _, window, _| {
+                    // A touch that starts on the widget or a handle is claimed as
+                    // a free 2-D drag: GPUI's pans lock to their first axis, which
+                    // made moving / resizing diagonally impossible.
+                    {
+                        let entity = entity.clone();
+                        let last: std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>> = Default::default();
+                        window.on_mouse_event(move |e: &gpui::TouchDragEvent, phase, window, cx| {
+                            if !phase.bubble() {
+                                return;
+                            }
+                            let Some(entity) = entity.upgrade() else { return };
+                            if e.phase == TouchPhase::Started {
+                                let on = entity.read(cx).edit_touch_hits(e.start_position);
+                                if on {
+                                    last.set(Some(e.start_position));
+                                    window.prevent_default();
+                                }
+                                return;
+                            }
+                            let Some(prev) = last.get() else { return };
+                            let ended = matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                            last.set(if ended { None } else { Some(e.position) });
+                            let step = ScrollWheelEvent {
+                                position: e.start_position,
+                                delta: gpui::ScrollDelta::Pixels(e.position - prev),
+                                modifiers: Default::default(),
+                                touch_phase: if ended { e.phase } else { TouchPhase::Moved },
+                            };
+                            entity.update(cx, |v, cx| {
+                                if v.edit_pan(&step) {
+                                    cx.notify();
+                                }
+                            });
+                            cx.stop_propagation();
+                        });
+                    }
                     let entity = entity.clone();
                     window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _w, cx| {
                         if !phase.bubble() {
@@ -10980,7 +11025,11 @@ impl Render for LauncherView {
             .when(chrome_a > 0.0 && self.drawer.pos <= 0.001 && self.drawer.target <= 0.0 && self.sheet.is_none() && self.fx.home.mounted(), |d| {
                 // C1: Tang widgets ride page_x with the pill's α; C21 gate: they
                 // leave and return with home in the search swap (§5.2).
-                let w = self.tang_widget_views(cx);
+                // The shown page's Tang widgets ride page_x like its icons;
+                // a neighbouring grid page's slide in with it.
+                let off = self.page_offset_px(vw);
+                let mut w: Vec<AnyElement> = self.tang_widget_views(cx).into_iter().map(|e| if off == 0.0 { e } else { div().absolute().inset_0().left(px(off)).child(e).into_any_element() }).collect();
+                w.extend(self.tang_widget_neighbours(vw, cx));
                 let a = chrome_a * home_look.alpha;
                 if a >= 1.0 && home_look.dy == 0.0 { d.children(w) } else { d.children(w.into_iter().map(|e| div().absolute().top(px(home_look.dy)).left_0().size_full().opacity(a).child(e))) }
             })

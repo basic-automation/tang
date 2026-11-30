@@ -60,7 +60,7 @@ isn't written.
 **Targets** are either `[x, y]` in **dp from the window's top-left** (physical
 px from an `adb` screenshot ÷ 2.625), or an element's **accessibility label**:
 a case-insensitive substring, topmost match. A label follows its element, so
-`tap = "Find a thang"` still hits the pill after it rides up on the IME.
+`tap = "Find dat thang"` still hits the pill after it rides up on the IME.
 `"label@0.2"` is 20 % in from the element's left edge (for picking a spot in
 the text). A text field is labelled by its placeholder while empty, then by
 its text. Use `dump = true` to print every node and its rect when writing a
@@ -68,7 +68,7 @@ script.
 
 ```toml
 [[step]]
-tap = "Find a thang"             # or [205, 880]; long_press = …; double_tap = …
+tap = "Find dat thang"             # or [205, 880]; long_press = …; double_tap = …
 [[step]]
 type = "tang gang"               # into the focused field, through the IME mirror
 [[step]]

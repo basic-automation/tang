@@ -57,8 +57,8 @@ check "Home key lands on Tang" bash -c "adb shell dumpsys activity activities | 
 
 # ---------- home / search ----------
 home
-check "search pill present" on_screen "Find a thang"
-tap_label "Find a thang"; wait_s 1
+check "search pill present" on_screen "Find dat thang"
+tap_label "Find dat thang"; wait_s 1
 type_text "sett"; wait_s 1.5; shot search-sett
 check "fuzzy search finds Settings" on_screen "Settings"
 clear_field; type_text "zzqxv"; wait_s 1.2
@@ -67,7 +67,7 @@ clear_field; home
 check "Home clears the query" bash -c '! adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1 || ! adb shell cat /sdcard/u.xml | grep -q "zzqxv"'
 
 # T9: switch to keypad, type 7388 (sett)
-tap_label "Find a thang"; wait_s 1
+tap_label "Find dat thang"; wait_s 1
 tap_label "Switch to number keypad"; wait_s 0.8
 type_text "7388"; wait_s 1.5; shot search-t9
 check "T9 7388 finds Settings" on_screen "Settings"
@@ -76,7 +76,7 @@ tap_label "Switch to letter keyboard"; wait_s 0.5
 home
 
 # command palette
-tap_label "Find a thang"; wait_s 1
+tap_label "Find dat thang"; wait_s 1
 type_text ">settings dock"; wait_s 1.2; shot palette
 check ">settings dock offers the Tang section" on_screen "DOCK"
 clear_field; type_text ">zzz"; wait_s 1
@@ -168,7 +168,7 @@ EOF
 # ---------- robustness ----------
 sh am force-stop $PKG; wait_s 4
 check "home relaunches after force-stop" bash -c "[[ -n \$(adb shell pidof $PKG) ]]"
-check "layout survives restart (search pill back)" on_screen "Find a thang"
+check "layout survives restart (search pill back)" on_screen "Find dat thang"
 check "no crashes or panics during the run" no_crash
 
 # ---------- restore ----------

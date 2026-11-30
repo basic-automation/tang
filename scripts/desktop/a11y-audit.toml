@@ -35,7 +35,7 @@ key = "home"
 wait = 900
 
 [[step]]
-tap = "Find a thang"
+tap = "Find dat thang"
 wait = 600
 
 [[step]]

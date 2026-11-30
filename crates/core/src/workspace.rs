@@ -154,7 +154,8 @@ impl Layout {
     pub fn add_page(&mut self, ws: usize, kind: &PageKind) -> Result<String, WsError> {
         let w = self.workspaces.get_mut(ws).ok_or(WsError::NotFound)?;
         let id = w.new_page_id(kind.as_str());
-        w.pages.push(Page { id: id.clone(), kind: kind.as_str().into(), cells: vec![] });
+        // A page the user adds stays even while empty, until it was used (`fresh`).
+        w.pages.push(Page { id: id.clone(), kind: kind.as_str().into(), cells: vec![], fresh: true });
         Ok(id)
     }
 
