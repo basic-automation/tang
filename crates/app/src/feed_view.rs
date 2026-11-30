@@ -1863,23 +1863,36 @@ impl LauncherView {
             .child(rt(Type::H2, c(t.text()), title.to_string())).when(!sub.is_empty(), |d| d.child(dm(Type::Details, c(t.text_dim()), sub.to_string())))
     }
 
-    /// A leading "\u{1} " / "\u{2} " in `title` draws a checked / empty box (DM Mono has no ☑).
+    /// A leading "\u{1} " / "\u{2} " in `title` draws a checked / empty box (DM Mono has no ☑);
+    /// "\u{3} " / "\u{4} " draws a filled / empty radio dot for single-choice groups.
     fn sheet_row(&self, t: &Theme, id: impl Into<gpui::ElementId>, title: String, sub: String, on: bool) -> gpui::Stateful<gpui::Div> {
-        let check = title.strip_prefix("\u{1} ").map(|x| (true, x.to_string())).or_else(|| title.strip_prefix("\u{2} ").map(|x| (false, x.to_string())));
-        let (boxed, title) = match check { Some((b, x)) => (Some(b), x), None => (None, title) };
+        let (marker, title) = row_marker(title);
         use launcher_core::a11y as ax;
-        let (role, flags) = match boxed {
-            Some(b) => (ax::Role::Toggle, ax::flag::CLICKABLE | ax::flag::CHECKABLE | if b { ax::flag::CHECKED } else { 0 }),
+        let (role, flags) = match marker {
+            Some(RowMarker::Check(b)) => (ax::Role::Toggle, ax::flag::CLICKABLE | ax::flag::CHECKABLE | if b { ax::flag::CHECKED } else { 0 }),
+            Some(RowMarker::Radio(b)) => (ax::Role::Button, ax::flag::CLICKABLE | ax::flag::CHECKABLE | if b { ax::flag::CHECKED | ax::flag::SELECTED } else { 0 }),
             None => (ax::Role::Button, ax::flag::CLICKABLE | if on { ax::flag::SELECTED } else { 0 }),
         };
         let label = if sub.is_empty() { title.clone() } else { format!("{title}, {sub}") };
         let mark = self.a11y.mark(format!("feed-sheet-row/{title}"), role, label, flags);
+        let tk = super::tkey(&title);
+        let indicator = marker.map(|m| {
+            let b = matches!(m, RowMarker::Check(true) | RowMarker::Radio(true));
+            let p = self.tog(172, tk, b).clamp(0.0, 1.0);
+            match m {
+                RowMarker::Check(_) =>
+                    div().size(px(22.0)).flex_none().rounded(px(6.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
+                        .bg(tang_ui::enter::fade(c(t.accent()), p))
+                        .when(p > 0.0, |d| d.child(div().opacity(p).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0 * p.max(0.3))))),
+                // Radio: round ring; the dot grows in / shrinks out (nothing pops).
+                RowMarker::Radio(_) => div().size(px(22.0)).flex_none().rounded_full().border_2().border_color(c(if b { t.accent() } else { t.text() })).flex().items_center().justify_center()
+                    .when(p > 0.0, |d| d.child(div().size(px(10.0 * p)).rounded_full().opacity(p).bg(c(t.accent())))),
+            }
+        });
         div().id(id).relative()
             .children(mark)
             .px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| d.bg(c(popup::muted(t))))
-            .children(boxed.map(|b| div().size(px(22.0)).flex_none().rounded(px(6.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
-                .bg(tang_ui::enter::fade(c(t.accent()), self.tog(172, super::tkey(&title), b).clamp(0.0, 1.0)))
-                .when(self.tog(172, super::tkey(&title), b) > 0.0, |d| d.child(div().opacity(self.tog(172, super::tkey(&title), b).clamp(0.0, 1.0)).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0 * self.tog(172, super::tkey(&title), b).max(0.3)))))))
+            .children(indicator)
             .child(div().flex_1().min_w_0().flex().flex_col()
                 .child(rt(Type::H4, c(if on { t.accent() } else { t.text() }), title))
                 .when(!sub.is_empty(), |d| d.child(dm(Type::Details, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis())))
@@ -2520,7 +2533,7 @@ impl LauncherView {
             // motion: static (invisible frame driver while the reading theme cross-fades)
             .children(fading.then(fade_frame));
         let head = |s: &'static str| div().px_5().pt_3().pb_1().child(dm(Type::Label, c(t.text_dim()), s));
-        let mark = |on: bool, s: &str| format!("{} {s}", if on { '\u{1}' } else { '\u{2}' });
+        let mark = |on: bool, s: &str| format!("{} {s}", if on { '\u{3}' } else { '\u{4}' });
         let mut col = div().flex().flex_col().gap_1()
             .child(self.sheet_title(t, "Read your way, gang", "Only the reader changes; the launcher keeps its tang."))
             .child(sample)
@@ -2984,3 +2997,29 @@ mod rem_tests {
         }
     }
 }
+
+/// The leading indicator a sheet row draws: on/off checkbox or single-choice radio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowMarker { Check(bool), Radio(bool) }
+
+/// Split a sheet-row title's marker prefix ("\u{1}"/"\u{2}" check, "\u{3}"/"\u{4}" radio).
+fn row_marker(title: String) -> (Option<RowMarker>, String) {
+    for (p, m) in [("\u{1} ", RowMarker::Check(true)), ("\u{2} ", RowMarker::Check(false)), ("\u{3} ", RowMarker::Radio(true)), ("\u{4} ", RowMarker::Radio(false))] {
+        if let Some(x) = title.strip_prefix(p) { return (Some(m), x.to_string()); }
+    }
+    (None, title)
+}
+
+#[cfg(test)]
+mod row_marker_tests {
+    use super::*;
+    #[test]
+    fn radio_and_check_prefixes() {
+        assert_eq!(row_marker("\u{3} Paper hang".into()), (Some(RowMarker::Radio(true)), "Paper hang".into()));
+        assert_eq!(row_marker("\u{4} Slim".into()), (Some(RowMarker::Radio(false)), "Slim".into()));
+        assert_eq!(row_marker("\u{1} Gang".into()), (Some(RowMarker::Check(true)), "Gang".into()));
+        assert_eq!(row_marker("\u{2} Gang".into()), (Some(RowMarker::Check(false)), "Gang".into()));
+        assert_eq!(row_marker("Plain".into()), (None, "Plain".into()));
+    }
+}
+
