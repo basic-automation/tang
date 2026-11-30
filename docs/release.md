@@ -42,3 +42,18 @@ losing it means users can't update without uninstalling.
 A release-signed APK has a different signature from the dev build, so it cannot be
 `adb install -r`'d over a dev install. Installing it means uninstalling the dev build first,
 which wipes `files/` (config.toml, state.toml). Back those up with `run-as` first.
+
+
+## F-Droid build
+
+F-Droid signs APKs itself and builds everything from source:
+
+```sh
+scripts/build-onnxruntime.sh "$PWD/build/ort"          # ONNX Runtime 1.22, arm64, from source
+TANG_ORT_SO="$PWD/build/ort/libonnxruntime.so" scripts/run.sh --unsigned-apk
+```
+
+`--unsigned-apk` builds the release profile without `debuggable`, aligns,
+and writes `apk/tang-unsigned.apk` (no keys, no install). `TANG_ORT_SO`
+replaces the default checksum-pinned upstream `libonnxruntime.so`. The draft
+fdroiddata metadata is `fdroid/dev.physics515.tang.yml`.

@@ -23,12 +23,14 @@ else
   # Phase 1 spike: NativeActivity + vendored GpuiInputActivity.
   JAVA_DIR=android/java-spike; MANIFEST=android/AndroidManifest-spike.xml; COMPONENT="$PKG/dev.gpui.mobile.GpuiInputActivity"
 fi
-INSTALL=1; PROFILE=release; RELEASE_APK=0
+INSTALL=1; PROFILE=release; RELEASE_APK=0; UNSIGNED_APK=0
 for a in "$@"; do
   case $a in
     --no-install) INSTALL=0 ;;
     --debug) PROFILE=debug ;;
     --release-apk) RELEASE_APK=1 ;;
+    # Non-debuggable, unsigned, aligned (F-Droid signs it): target/.../apk/tang-unsigned.apk
+    --unsigned-apk) UNSIGNED_APK=1; INSTALL=0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
 done
@@ -64,7 +66,10 @@ cp "$CARGO_TARGET_DIR/aarch64-linux-android/$PROFILE/lib$CRATE.so" "$OUT/lib/arm
 # Microsoft's onnxruntime-android AAR, same bytes the app used to fetch.
 ORT_SHA=999ecfdb5b5a13e4097487773b6d71ce8a075408a237daab072e8f5e817bd78e
 ORT_SO="${TANG_ORT_SO:-$HOME/.cache/tang/onnxruntime-1.22-arm64/libonnxruntime.so}"
-if ! echo "$ORT_SHA  $ORT_SO" | sha256sum -c --status 2>/dev/null; then
+if [[ -n ${TANG_ORT_SO:-} ]]; then
+  # A from-source build (scripts/build-onnxruntime.sh, F-Droid): use as is.
+  [[ -f $ORT_SO ]] || { echo "TANG_ORT_SO=$ORT_SO does not exist" >&2; exit 1; }
+elif ! echo "$ORT_SHA  $ORT_SO" | sha256sum -c --status 2>/dev/null; then
   mkdir -p "$(dirname "$ORT_SO")"
   curl -fsSL -o "$ORT_SO.part" "https://github.com/physics515/tang-models/releases/download/smart-topics-v1/libonnxruntime.so"
   echo "$ORT_SHA  $ORT_SO.part" | sha256sum -c --status || { echo "libonnxruntime.so checksum mismatch" >&2; rm -f "$ORT_SO.part"; exit 1; }
@@ -74,7 +79,7 @@ cp "$ORT_SO" "$OUT/lib/arm64-v8a/libonnxruntime.so"
 
 # Dev builds get android:debuggable="true" injected by aapt2 (run-as keeps
 # working); the manifest file itself never carries it.
-dbg=(--debug-mode); [[ $RELEASE_APK == 1 ]] && dbg=()
+dbg=(--debug-mode); [[ $RELEASE_APK == 1 || $UNSIGNED_APK == 1 ]] && dbg=()
 # Bundled assets (theme bundle wallpapers…) → AssetManager.open("bundles/…").
 assets=(); [ -d android/assets ] && assets=(-A android/assets)
 "$BT/aapt2" link "${dbg[@]}" "${assets[@]}" -o "$OUT/unaligned.apk" --manifest "$MANIFEST" -I "$PLATFORM"
@@ -85,6 +90,16 @@ javac --release 11 -nowarn -cp "$PLATFORM" -d "$OUT/classes" $(find "$JAVA_DIR" 
 cp "$OUT/dex/classes.dex" "$OUT/"
 (cd "$OUT" && zip -q -0 unaligned.apk lib/arm64-v8a/libtang.so lib/arm64-v8a/libonnxruntime.so && zip -q unaligned.apk classes.dex)
 "$BT/zipalign" -f -P 16 4 "$OUT/unaligned.apk" "$OUT/aligned.apk"
+
+if [[ $UNSIGNED_APK == 1 ]]; then
+  [[ $PROFILE == release ]] || { echo "--unsigned-apk cannot be combined with --debug" >&2; exit 2; }
+  if "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$OUT/aligned.apk" | grep -q debuggable; then
+    echo "error: unsigned APK manifest contains debuggable" >&2; exit 1
+  fi
+  mv "$OUT/aligned.apk" "$OUT/tang-unsigned.apk"
+  echo "Unsigned APK: $OUT/tang-unsigned.apk"
+  exit 0
+fi
 
 if [[ $RELEASE_APK == 1 ]]; then
   kp=TANG_KS_PASS; [[ -n ${TANG_KEY_PASS:-} ]] && kp=TANG_KEY_PASS
