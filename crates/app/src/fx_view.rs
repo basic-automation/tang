@@ -55,6 +55,8 @@ pub(crate) struct Motion {
     // B7 weather sheet (P2)
     pub weather_sheet: Fx<WeatherSheet>,
     pub calendars: Fx<super::calendars_view::CalSheet>,
+    // Config import diff sheet (P2)
+    pub config_import: Fx<super::backup_view::ImportSheet>,
     // Calendars sheet pages (P1 push inside the sheet)
     pub cal_page: OnChange<super::calendars_view::CalScreen>,
     // B8 icon picker (P2)
@@ -152,6 +154,7 @@ impl Motion {
             weather_details: Fx::new(pop),
             weather_sheet: Fx::staggered(Pattern::Sheet),
             calendars: Fx::staggered(Pattern::Sheet),
+            config_import: Fx::staggered(Pattern::Sheet),
             cal_page: OnChange::new(Pattern::Push { dir: 1 }),
             icon_picker: Fx::staggered(Pattern::Sheet),
             widget_picker: Fx::new(Pattern::Sheet),
@@ -370,6 +373,7 @@ impl LauncherView {
         busy |= m.weather_details.sync_flag(a, self.weather_details && self.forecast.is_some(), rm);
         busy |= m.weather_sheet.sync(a, self.weather_sheet.as_ref(), rm);
         busy |= m.calendars.sync(a, self.calendars.as_ref(), rm);
+        busy |= m.config_import.sync(a, self.config_import.as_ref(), rm);
         busy |= m.cal_page.moving();
         busy |= m.icon_picker.sync(a, self.icon_picker.as_ref(), rm);
         busy |= m.widget_picker.sync(a, self.widget_picker.as_ref(), rm);

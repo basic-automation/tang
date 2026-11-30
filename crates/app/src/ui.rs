@@ -44,6 +44,8 @@ mod fx_view;
 mod widget_drag;
 #[path = "calendars_view.rs"]
 mod calendars_view;
+#[path = "backup_view.rs"]
+mod backup_view;
 
 #[path = "text_input.rs"]
 pub(crate) mod text_input;
@@ -684,6 +686,9 @@ struct LauncherView {
     weather_details: bool,
     /// Calendars sheet (docs/design/calendars.md).
     calendars: Option<calendars_view::CalSheet>,
+    /// Config import: diff sheet; a SAF pick is out.
+    config_import: Option<backup_view::ImportSheet>,
+    config_picking: bool,
     /// Colour of the lowdown's event source (rolls with the event).
     lowdown_colour: Option<u32>,
     /// Last calendars page depth (push direction).
@@ -1081,6 +1086,8 @@ impl LauncherView {
             weather_sheet: None,
             weather_details: false,
             calendars: None,
+            config_import: None,
+            config_picking: false,
             lowdown_colour: None,
             cal_depth: 0,
             icon_style_applied: None,
@@ -1466,6 +1473,7 @@ impl LauncherView {
                 } else if self.edit_back() {
                 } else if self.close_menu() {
                 } else if self.icon_picker.take().is_some() {
+                } else if self.config_import.take().is_some() {
                 } else if self.cal_back() {
                 } else if self.weather_sheet.take().is_some() {
                     self.blur_field();
@@ -6668,6 +6676,14 @@ impl LauncherView {
                         cx.notify();
                     })),
             )
+            .child(row("set-export", "Export settings".into(), "Share…".into()).on_click(cx.listener(|v, _, _w, cx| {
+                v.config_export();
+                cx.notify();
+            })))
+            .child(row("set-import", "Import settings".into(), "Pick…".into()).on_click(cx.listener(|v, _, _w, cx| {
+                v.config_import_pick();
+                cx.notify();
+            })))
             .child(header(TSection::Hidden));
         let hidden = if show("set-hidden") { hidden } else { vec![] };
         let hidden_empty_line = show("set-hidden");
@@ -10520,6 +10536,8 @@ impl Render for LauncherView {
         let ov_weather_details = { let e = drawn_flag!(self, weather_details, weather_details, self.weather_details_view(vw, cx)); self.fx.layer(&self.fx.weather_details, e, Layers::ScrimFirst) };
         let ov_weather_sheet = { let e = drawn!(self, weather_sheet, weather_sheet, self.weather_sheet_view(vw, cx)); self.fx.layer(&self.fx.weather_sheet, e, Layers::ScrimFirst) };
         let ov_calendars = { let e = drawn!(self, calendars, calendars, self.calendars_view(vw, vh, cx)); self.fx.layer(&self.fx.calendars, e, Layers::ScrimFirst) };
+        self.config_poll_pick();
+        let ov_import = { let e = drawn!(self, config_import, config_import, self.config_import_view(vw, cx)); self.fx.layer(&self.fx.config_import, e, Layers::ScrimFirst) };
         let ov_icon_picker = { let e = drawn!(self, icon_picker, icon_picker, self.icon_picker_view(vw, cx)); self.fx.layer(&self.fx.icon_picker, e, Layers::ScrimFirst) };
         let ov_widget_picker = { let e = drawn!(self, widget_picker, widget_picker, self.widget_picker_view(top, bottom, cx)); self.fx.layer_one(&self.fx.widget_picker, e) };
         let ov_pin = { let e = drawn!(self, pin_request, pin, self.pin_sheet_view(cx)); self.fx.layer_one(&self.fx.pin, e) };
@@ -10844,6 +10862,8 @@ impl Render for LauncherView {
             .children(ov_folder_remove)
             .children(ov_widget_edit)
             .children(ov_settings)
+            // Above settings: it is opened from there.
+            .children(ov_import)
             .children(ov_rec)
             .children(ov_edit)
             .children(ov_shape)

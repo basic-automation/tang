@@ -449,6 +449,15 @@ impl LauncherView {
         self.feed.eng.clone()
     }
 
+    /// feeds.toml was replaced (config import): drop the engine so the next
+    /// visit reopens it from disk.
+    pub(super) fn feed_reopen(&mut self) {
+        self.feed_page_leave();
+        self.feed.eng = None;
+        *self.feed.subs_cache.borrow_mut() = None;
+        self.feed.prefs_page.clear();
+    }
+
     fn feed_save_prefs(&self) {
         if let Some(e) = &self.feed.eng {
             let e = e.lock().unwrap();

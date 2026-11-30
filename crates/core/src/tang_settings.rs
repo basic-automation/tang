@@ -115,6 +115,8 @@ pub const ROWS: &[Row] = &[
     r("set-lowdown", Section::Lowdown, "Lowdown calendars", &["calendar", "events", "lowdown", "glance", "agenda"]),
     r("set-feed", Section::Workspaces, "Feed pages", &["feed", "rss", "news", "-1 screen", "pages"]),
     r("set-default", Section::System, "Set Tang as default home", &["default", "home app", "launcher", "role"]),
+    r("set-export", Section::System, "Export settings", &["backup", "export", "save", "share", "config"]),
+    r("set-import", Section::System, "Import settings", &["restore", "import", "load", "config"]),
     r("set-hidden", Section::Hidden, "Hidden apps", &["hide", "unhide", "hidden"]),
 ];
 

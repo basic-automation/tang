@@ -100,7 +100,7 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
   - [ ] Feed scrolling marks items read during testing — device checks need a feed.db backup/restore step
 
 **Config & data**
-- [ ] Config export/import (single file: config TOML + feed subscriptions/OPML + per-workspace theme bundles; no item cache); import validates and shows a diff before applying
+- [x] Config export/import (single file: config TOML + feed subscriptions/OPML + per-workspace theme bundles; no item cache); import validates and shows a diff before applying — `core::backup` (`tang-config.toml`: config.toml, feeds.toml, workspace → preset, user bundles), Settings › Export/Import; desktop round trip checked, SAF pick not yet checked on the 10a
 
 **Performance**
 - [ ] Cold start to first interactive frame < 300 ms on the 10a (`am start -W` TotalTime, 10-run median, documented in `docs/perf.md`)
