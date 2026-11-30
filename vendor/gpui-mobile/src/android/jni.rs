@@ -324,8 +324,12 @@ pub fn set_host_activity(env: &mut jni::Env<'_>, activity: &JObject<'_>) -> Resu
         old
     };
     slot.current = Some(global);
+    ACTIVITY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     Ok(())
 }
+
+/// Bumped each time a new Activity registers (see [`set_host_activity`]).
+static ACTIVITY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Set when the `current` Activity reported `onDestroy` before its replacement arrived.
 static HOST_CURRENT_DESTROYED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1341,15 +1345,36 @@ pub fn set_system_chrome(style: &crate::SystemChromeStyle) {
 /// the IME with it — while GPUI still considers the same field focused and therefore
 /// never asks for the keyboard again. Remembering the request lets a new Activity put
 /// the IME back; see [`restore_keyboard`].
-static SHOWN_KEYBOARD: std::sync::Mutex<Option<crate::KeyboardType>> = std::sync::Mutex::new(None);
+///
+/// Stored with the Activity generation it was shown on: only a *new* Activity lost
+/// the IME. A plain resume re-attaches a surface too, but there the IME was hidden
+/// by the system when the user left (no hide reached us), and re-showing it would
+/// pop the keyboard on every return to the app.
+static SHOWN_KEYBOARD: std::sync::Mutex<Option<(crate::KeyboardType, u64)>> = std::sync::Mutex::new(None);
+
+/// Restore only across an Activity recreation, never on a resume of the same one.
+fn should_restore(shown_on: u64, current: u64) -> bool {
+    shown_on != current
+}
 
 /// Re-request the keyboard on the current Activity if one was showing.
 ///
 /// Called by [`super::host`] once a recreated Activity's surface is attached. A fresh
 /// IME session is started, which is what we want: the proxy is a new object.
 pub(crate) fn restore_keyboard() {
-    let keyboard_type = *SHOWN_KEYBOARD.lock().expect("poisoned");
-    if let Some(keyboard_type) = keyboard_type {
+    let now = ACTIVITY_GEN.load(std::sync::atomic::Ordering::SeqCst);
+    let shown = {
+        let mut slot = SHOWN_KEYBOARD.lock().expect("poisoned");
+        match *slot {
+            Some((t, g)) if should_restore(g, now) => Some(t),
+            // Same Activity resumed: the system hid the IME when we left. Forget it.
+            _ => {
+                *slot = None;
+                None
+            }
+        }
+    };
+    if let Some(keyboard_type) = shown {
         log::info!("restore_keyboard: re-showing {keyboard_type:?} on the new Activity");
         show_keyboard_android(keyboard_type);
     }
@@ -1360,7 +1385,8 @@ pub(crate) fn restore_keyboard() {
 /// Unlike NativeActivity's key-event-only connection, its InputConnection
 /// supports composing text, commits and Unicode surrounding-text deletion.
 pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
-    *SHOWN_KEYBOARD.lock().expect("poisoned") = Some(keyboard_type);
+    *SHOWN_KEYBOARD.lock().expect("poisoned") =
+        Some((keyboard_type, ACTIVITY_GEN.load(std::sync::atomic::Ordering::SeqCst)));
     let kind = match keyboard_type {
         crate::KeyboardType::Default => 0,
         crate::KeyboardType::EmailAddress => 1,
@@ -1597,5 +1623,18 @@ mod tests {
     #[test]
     fn platform_returns_none_before_init() {
         assert!(platform().is_none());
+    }
+}
+
+#[cfg(test)]
+mod keyboard_restore_tests {
+    use super::should_restore;
+    #[test]
+    fn resume_of_same_activity_does_not_restore() {
+        assert!(!should_restore(3, 3));
+    }
+    #[test]
+    fn recreated_activity_restores() {
+        assert!(should_restore(3, 4));
     }
 }
