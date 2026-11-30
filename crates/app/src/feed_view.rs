@@ -7,7 +7,7 @@
 //! state + drawing. Network and SQLite work runs on the background executor
 //! behind one `Mutex<Engine>`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -181,8 +181,8 @@ pub(super) struct Feed {
     lists: Vec<ListView>,
     git: GitPick,
     article: Option<(Entry, Option<Result<Article, String>>, ReadClock)>,
-    /// The reader's images were tapped to load (metered networks).
-    show_images: bool,
+    /// Reader image URLs tapped to load (metered networks): each image waits for its own tap.
+    show_images: HashSet<String>,
     /// Reader / card image URLs whose fetch or decode failed (a tap retries).
     thumb_fail: std::collections::HashSet<String>,
     /// Last unmetered answer and when it was read (re-read every few seconds, not once per article).
@@ -235,7 +235,7 @@ impl Default for Feed {
             eng: None, prefs: Prefs::default(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
-            picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false, thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
+            picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
             pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
         }
     }
@@ -551,7 +551,7 @@ impl LauncherView {
     }
 
     /// An item gained a card photo: the card grows into its photo form in place,
-    /// or, when it starts above the viewport, swaps at once with the scroll moved
+    /// or, when it lies wholly above the viewport, swaps at once with the scroll moved
     /// by the same amount so nothing on screen shifts.
     fn feed_set_preview(&mut self, feed: &str, key: &str, url: String) {
         if !preview::acceptable(&url) { return }
@@ -562,7 +562,7 @@ impl LauncherView {
         let off = -f32::from(self.feed.scroll.offset().y);
         self.feed.ranked[i].entry.item.thumbnail = Some(url);
         let k = feed_key(key);
-        let above = self.feed.screen == Screen::List && old[i] < off;
+        let above = self.feed.screen == Screen::List && old[i + 1] - GAP <= off;
         self.feed.grown.insert(k, !above);
         if above {
             let d = self.feed_card_h(&self.feed.ranked[i].entry.item) - (old[i + 1] - old[i] - GAP);
@@ -903,7 +903,7 @@ impl LauncherView {
         }
         let mut clock = ReadClock::new();
         clock.visible(Instant::now().elapsed().as_secs_f64() + mono());
-        self.feed.show_images = false;
+        self.feed.show_images.clear();
         let content = r.entry.item.content.clone().filter(|_| r.entry.item.words >= 150);
         let fetched_page = content.is_none();
         // The page is fetched anyway: an aggregator item with no photo takes its preview from it.
@@ -1583,7 +1583,7 @@ impl LauncherView {
         let asked = self.feed.thumbs.contains_key(&src);
         let failed = self.feed.thumb_fail.contains(&src);
         let mut im = self.feed.thumbs.get(&src).cloned().flatten();
-        let st = thumbs::img_state(im.is_some(), failed, asked, auto, self.feed.show_images);
+        let st = thumbs::img_state(im.is_some(), failed, asked, auto, self.feed.show_images.contains(&src));
         if st == thumbs::ImgState::Loading && !asked { im = self.feed_thumb(&src, cx) }
         let lv = self.tog(193, feed_key(&src), im.is_some()).clamp(0.0, 1.0);
         let label = match st {
@@ -1597,7 +1597,7 @@ impl LauncherView {
             .children(im.map(|im| img(im).absolute().top_0().left_0().size_full().rounded(px(12.0)).object_fit(fit).opacity(lv)))
             .on_click(cx.listener(move |v, _, _w, cx| {
                 if v.feed.thumb_fail.remove(&src) { v.feed.thumbs.remove(&src); }
-                v.feed.show_images = true;
+                v.feed.show_images.insert(src.clone());
                 let _ = v.feed_thumb(&src, cx);
                 cx.notify();
             }))
