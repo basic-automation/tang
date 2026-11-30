@@ -30,6 +30,9 @@ pub(super) struct CalSheet {
     pub msg: String,
     pub busy: bool,
     pub confirm: bool,
+    /// Providers with a visible device calendar (from ACCOUNT_TYPE); None
+    /// until the first background read lands, so the picker never guesses.
+    pub synced: Option<Vec<Provider>>,
 }
 
 fn files() -> std::path::PathBuf { actions::files_dir() }
@@ -60,12 +63,14 @@ impl LauncherView {
             let n = now() as i64;
             let (from, to) = bcal::window(n);
             let (_, counts) = bcal::ics_day(&f, &prefs, n, bcal::local(from - 86_400, to + 86_400), bcal::zone);
-            (prefs, granted, bcal::status(), counts)
+            let mut synced: Vec<Provider> = list.iter().filter_map(|d| Provider::from_account_type(&d.account_type)).collect();
+            synced.sort_by_key(|p| *p as u8); synced.dedup();
+            (prefs, granted, bcal::status(), counts, synced)
         });
         cx.spawn(async move |this, cx| {
-            let (prefs, granted, status, counts) = task.await;
+            let (prefs, granted, status, counts, synced) = task.await;
             let _ = this.update(cx, |v, cx| {
-                if let Some(s) = v.calendars.as_mut() { s.prefs = prefs; s.granted = granted; s.status = status; s.counts = counts; }
+                if let Some(s) = v.calendars.as_mut() { s.prefs = prefs; s.granted = granted; s.status = status; s.counts = counts; s.synced = Some(synced); }
                 cx.notify();
             });
         }).detach();
@@ -260,7 +265,7 @@ impl LauncherView {
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(id2.clone())); cx.notify(); }))));
                 }
                 body = body.child(row("cal-add".into(), None, "Add a calendar to the gang".into(), "Proton, Google, Outlook, iCloud, Fastmail, Nextcloud, any ICS".into(), "+".into())
-                    .on_click(cx.listener(|v, _, _w, cx| { v.cal_go(CalScreen::Pick); cx.notify(); })));
+                    .on_click(cx.listener(|v, _, _w, cx| { v.cal_go(CalScreen::Pick); v.cal_reload(cx); cx.notify(); })));
                 body = body.child(row("cal-refresh".into(), None, "Refresh the links, bang".into(), format!("Every {} h on Wi-Fi, never when the battery's hangin' low", s.prefs.refresh_h), "Change".into())
                     .on_click(cx.listener(|v, _, _w, cx| {
                         if let Some(s) = v.calendars.as_mut() {
@@ -276,7 +281,7 @@ impl LauncherView {
                 body = body.child(head("Add a calendar to the gang".into(), "Pick your gang.", true));
                 for (i, p) in Provider::ALL.iter().enumerate() {
                     let p = *p;
-                    let how = match p.path() { CPath::Device => "Already synced on this phone thang", CPath::DavOrLink => "DAVx⁵ or a share link, your bang", CPath::Link => "Paste a share link, bang" };
+                    let how = p.pick_hint(s.granted, s.synced.as_deref());
                     body = body.child(row(("cal-pick", i).into(), None, p.label().into(), how.into(), "›".into())
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Provider(p)); cx.notify(); })));
                 }
