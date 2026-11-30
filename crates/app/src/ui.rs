@@ -7477,6 +7477,7 @@ impl LauncherView {
         let tiles_from = (self.icon_bounds.clone(), self.drawer_tiles_from.clone());
         let sheet = div()
             .id("drawer")
+            // motion: static (invisible a11y probes, nothing drawn)
             .when(settled && self.a11y.on(), |d| d
                 .child(canvas(|_, _, _| {}, move |_, _, _, _| tiles_from.1.set(Some(tiles_from.0.borrow().len()))).absolute().size_0())
                 .children(self.a11y.mark(format!("{}drawer", crate::a11y::COVER), launcher_core::a11y::Role::Pane, "App drawer", launcher_core::a11y::flag::DISMISSABLE)))
