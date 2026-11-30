@@ -575,7 +575,7 @@ struct WeatherSheet {
 }
 
 /// Long-press on empty home: Add: The Lowdown / Add: Tang wordmark (only
-/// when removed) · Widgets · Wallpaper & theme · Icon shape · Home settings.
+/// when removed) · Widgets · Wallpaper Thang · Shape that thang · Home settings.
 #[derive(Clone)]
 struct HomeMenu {
     at: gpui::Point<gpui::Pixels>,
@@ -4514,6 +4514,13 @@ impl LauncherView {
         self.apps.iter().find(|a| a.id.package() == pkg).map(|a| a.label.clone()).unwrap_or_else(|| pkg.to_string())
     }
 
+    /// Widget picker group header: app label, PackageManager label, or a
+    /// readable name — never the raw package id.
+    fn provider_group_label(&self, p: &launcher_android_bridge::widget_providers::Provider) -> String {
+        let launch = self.apps.iter().find(|a| a.id.package() == p.package).map(|a| a.label.as_str());
+        launcher_android_bridge::widget_providers::group_label(launch, &p.app_label, &p.package)
+    }
+
     /// Open the widget picker (optionally on one app's widgets) and load
     /// previews in the background.
     fn open_widget_picker(&mut self, pkg: Option<String>, cx: &mut Context<Self>) {
@@ -4521,7 +4528,7 @@ impl LauncherView {
         if let Some(p) = &pkg {
             list.retain(|w| &w.package == p);
         }
-        list.sort_by_cached_key(|p| (self.package_label(&p.package).to_lowercase(), p.label.to_lowercase()));
+        list.sort_by_cached_key(|p| (self.provider_group_label(p).to_lowercase(), p.package.clone(), p.label.to_lowercase()));
         let todo: Vec<(String, u64)> = list.iter().filter(|p| !self.widget_previews.contains_key(&p.provider)).map(|p| (p.provider.clone(), p.serial)).collect();
         self.widget_picker = Some(list);
         self.widget_picker_pkg = pkg;
@@ -4551,11 +4558,12 @@ impl LauncherView {
     /// Widget picker: every installed provider, grouped by app.
     fn widget_picker_view(&self, top: f32, bottom: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let list = self.widget_picker.as_ref()?;
+        use launcher_core::a11y::{self as ax, flag as axf, Role as AxRole};
         let t = self.themes.active().clone();
         let cell_h = self.geo.cell_h.max(48.0);
         let mut body = div().id("widget-list").flex_1().min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&self.widget_picker_scroll);
         // Tang's own widgets first: drawn by Tang, placed like any widget.
-        body = body.child(div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child("TANG"));
+        body = body.child(div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).relative().child("TANG").children(self.a11y.mark("wp-group/tang", AxRole::View, ax::widget_group("Tang"), axf::HEADING)));
         for (k, &(provider, label, cols, rows, _, _)) in lay::TANG_WIDGETS.iter().enumerate() {
             let Some(tsp) = lay::tang_spans(provider, self.geo.cols.max(1)) else { continue };
             if self.widget_picker_pkg.is_some() {
@@ -4579,6 +4587,7 @@ impl LauncherView {
                             // Placed full-width (cols = 0): show the grid's real width.
                             .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{}×{rows}", self.layout.columns.max(cols as u32)))),
                     )
+                    .children(self.a11y.mark(format!("wp-tang/{k}"), AxRole::Button, ax::widget_provider(label, self.layout.columns.max(cols as u32), rows as u32), axf::CLICKABLE | axf::LONG_CLICKABLE))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.widget_picker = None;
                         v.add_tang_widget(provider);
@@ -4590,7 +4599,8 @@ impl LauncherView {
         for (n, p) in list.iter().enumerate() {
             if p.package != last_pkg {
                 last_pkg = p.package.clone();
-                body = body.child(div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child(self.package_label(&p.package).to_uppercase()));
+                let g = self.provider_group_label(p);
+                body = body.child(div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).relative().child(g.to_uppercase()).children(self.a11y.mark(format!("wp-group/{n}"), AxRole::View, ax::widget_group(&g), axf::HEADING)));
             }
             let sp = self.provider_spans(p, cell_h);
             let (provider, serial) = (p.provider.clone(), p.serial);
@@ -4613,6 +4623,7 @@ impl LauncherView {
                             .child(div().text_color(c(t.text())).child(p.label.clone()))
                             .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{}×{}", sp.def.0, sp.def.1))),
                     )
+                    .children(self.a11y.mark(format!("wp-provider/{n}"), AxRole::Button, ax::widget_provider(&p.label, sp.def.0 as u32, sp.def.1 as u32), axf::CLICKABLE | axf::LONG_CLICKABLE))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         if v.pending_widget.is_some() || v.wdrag.is_some() {
                             return;
@@ -4643,13 +4654,14 @@ impl LauncherView {
                 .child(
                     div().h(px(48.0)).px_2().flex().items_center().gap_2().flex_none()
                         .child(
-                            div().id("widgets-back").size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
+                            div().id("widgets-back").relative().size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
+                                .children(self.a11y.mark("widgets-back", AxRole::Button, ax::WIDGET_PICKER_BACK, axf::CLICKABLE | axf::DISMISSABLE))
                                 .on_click(cx.listener(|v, _, _w, cx| {
                                     v.widget_picker = None;
                                     cx.notify();
                                 })),
                         )
-                        .child(div().ty(Type::H2).text_color(c(t.text())).child(launcher_core::a11y::HM_WIDGETS)),
+                        .child(div().relative().ty(Type::H2).text_color(c(t.text())).child(launcher_core::a11y::HM_WIDGETS).children(self.a11y.mark("widgets-title", AxRole::View, launcher_core::a11y::HM_WIDGETS, axf::HEADING))),
                 )
                 .child(body)
                 .into_any_element(),
@@ -6509,7 +6521,7 @@ impl LauncherView {
                 v.save_layout(cx);
                 cx.notify();
             })))
-            .child(row("set-shape", "Icon shape".into(), ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop"][prefs.icon_shape.min(5) as usize].into()).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-shape", launcher_core::a11y::HM_SHAPE.into(), ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop"][prefs.icon_shape.min(5) as usize].into()).on_click(cx.listener(|v, _, _w, cx| {
                 v.shape_picker = true;
                 cx.notify();
             })))
@@ -6930,7 +6942,7 @@ impl LauncherView {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(div().px_2().text_color(c(t.text())).child("Icon shape"))
+                        .child(div().px_2().text_color(c(t.text())).child(launcher_core::a11y::HM_SHAPE))
                         .child(div().flex().flex_wrap().justify_center().children(opts)),
                 )
                 .into_any_element(),
