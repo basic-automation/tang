@@ -264,15 +264,17 @@ Running it on the phone found and fixed a weather fetch race (Turn on's fetch an
 
 **UI**
 - [ ] Reader header button "Read this thang"; mini player: play/pause, back/forward a sentence (long-press ±15 s), speed 0.75–2.0×, voice picker; everything animates in and out (nothing pops)
-- [ ] Current sentence highlighted in the reading theme's accent; auto-scroll keeps it in view, pauses auto-scroll while the user scrolls, "Back to the voice" chip to return
+- [ ] **Highlight as it speaks** (user, 2026-11-29): the word being spoken is highlighted in the reading theme's accent, moving word by word in step with the audio, over a softer band on the current sentence; the highlight eases between words (no hard jumps, nothing pops) and holds the device rate with no dropped frames, also at 2×
+- [ ] Word timing: System voice from `UtteranceProgressListener.onRangeStart` (API 26+); Tang voice from the model's per-phoneme durations mapped back to word ranges; if timings are missing for a chunk, fall back to sentence-only highlight for that chunk; drift between highlight and audio stays under ~80 ms
+- [ ] Auto-scroll keeps the highlighted line in view (gently, not every word), pauses while the user scrolls, "Back to the voice" chip to return
 - [ ] Feed settings → "Read this thang": voice (System / Tang voice + which), speed default, download/delete, storage used — one home for these settings (see `docs/audits/settings-menus.md`)
 - [ ] TalkBack: player controls labelled; don't fight TalkBack's own speech (pause one when the other starts)
 
 **Tests**
-- [ ] Host: chunking/sentence boundaries, text prep on real article HTML fixtures, resume model, download state machine (fake transport)
-- [ ] Device: system voice end-to-end; Tang voice after side-loading the model; screen-off playback 10 min; call interrupts and resumes; headphones unplug pauses; highlight stays in sync at 2× with no dropped frames
+- [ ] Host: chunking/sentence boundaries, phoneme-duration → word-range mapping, text prep on real article HTML fixtures, resume model, download state machine (fake transport)
+- [ ] Device: system voice end-to-end; Tang voice after side-loading the model; screen-off playback 10 min; call interrupts and resumes; headphones unplug pauses; word highlight stays within ~80 ms of the audio at 1× and 2× with no dropped frames
 
-**Exit:** tap "Read this thang" on a 10-minute article on the 10a: audio starts in < 700 ms, plays through with the screen off, highlight stays on the spoken sentence, and battery cost per 10 min is recorded.
+**Exit:** tap "Read this thang" on a 10-minute article on the 10a: audio starts in < 700 ms, plays through with the screen off, the highlight follows each spoken word, and battery cost per 10 min is recorded.
 
 ## Phase 8 — Polish & release
 **Goal:** one coherent, accessible, privacy-clean v1.0. No new features; settings owned by Phases 4–7 stay defined there — Phase 8 only unifies their presentation.
