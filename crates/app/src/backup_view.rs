@@ -178,6 +178,7 @@ impl LauncherView {
                             v.config_import = None;
                             cx.notify();
                         })))
+                        // motion: static (fixed for the sheet's life; the sheet animates as a whole)
                         .when(can_apply, |d| d.child(button("cfg-apply", "Hang it on", true).on_click(cx.listener(|v, _, _w, cx| v.config_import_apply(cx))))),
                 )
                 .into_any_element(),

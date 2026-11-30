@@ -5385,6 +5385,7 @@ impl LauncherView {
                         })),
                 ))
                 // Deep link into the unified settings screen (Phase 8).
+                // motion: static (menu rows fixed while the menu is open; the menu animates as a whole)
                 .when(is_wordmark || prov == lay::TANG_WORKSPACES, |d| {
                     let sec = if is_wordmark { TSection::Look } else { TSection::Workspaces };
                     d.child(popup::row(t, "wm-settings", popup::Row::new(popup::Glyph::Bolt, "Tweak that thang"))
