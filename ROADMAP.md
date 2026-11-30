@@ -90,7 +90,7 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 - [ ] 48 dp minimum hit areas everywhere (audit list checked in)
 - [ ] Label rule (grid: full → first word → none; titles: one line + ellipsis) and popup overflow re-checked at system font scale 1.0, 1.3 and 2.0, with every built-in theme bundle
 - [x] Contrast: `text` on `bg`/`surface` ≥ 4.5:1 and `text_dim` ≥ 3:1 for every built-in theme bundle and Monet-derived theme (automated test: `every_builtin_bundle_meets_text_contrast`, palette `aa_for_many_seeds`; built-ins now get `enforce_contrast` on load, which lifted `text_dim` on 7 Omarchy bundles)
-- [ ] Reduce-motion: animator duration scale 0 disables swipe/page/popup animations (state changes instant)
+- [x] Reduce-motion: animator duration scale 0 disables swipe/page/popup animations (state changes instant) — desktop `TANG_ANIMATOR_SCALE=0`: menu/drawer/popup frames 97 → 23, the rest 2–3-frame state flips and 1:1 finger tracking; 10a check in the suite
 - [ ] Carried from 3.7 (found on the 10a at p37-close feb79e8):
   - [ ] Wordmark and date drawn on the wallpaper reach ~1.25:1 on a cream wallpaper (the halo is cream too); pick text/halo by measured contrast against the wallpaper region — design decision needed. Check: contrast ≥ 3:1 on the retro-stripe and a dark wallpaper, light and dark palettes
   - [ ] Drawer A–Z rail: a swipe down starting on the rail must close the drawer; at font 2.0 the right icon column must not run under the rail; in dark at 2.0 a rail jump must not hide the target row under the filter pill. Check: swipe from the rail, tap M at 1.0/2.0 light/dark
