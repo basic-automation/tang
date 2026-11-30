@@ -31,7 +31,16 @@ impl Entry {
 }
 
 const COLS: &str = "feed_url,key,title,link,published,summary,thumbnail,categories,content,words,
-  fetched,read,opened,read_secs,depth,scrolled_past,shared,less_like,user_tags,rejected_tags";
+  fetched,read,opened,read_secs,depth,scrolled_past,shared,less_like,user_tags,rejected_tags,author";
+
+/// Columns added after the first schema; ALTER them onto older databases.
+fn migrate(db: &Connection) -> rusqlite::Result<()> {
+    let have: Vec<String> = db.prepare("PRAGMA table_info(items)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
+    for (col, ty) in [("author", "TEXT")] {
+        if !have.iter().any(|c| c == col) { db.execute_batch(&format!("ALTER TABLE items ADD COLUMN {col} {ty}"))? }
+    }
+    Ok(())
+}
 
 fn split(s: String) -> Vec<String> { s.split('\u{1f}').filter(|x| !x.is_empty()).map(str::to_string).collect() }
 fn join(v: &[String]) -> String { v.join("\u{1f}") }
@@ -39,7 +48,7 @@ fn join(v: &[String]) -> String { v.join("\u{1f}") }
 fn entry(r: &Row) -> rusqlite::Result<Entry> {
     Ok(Entry {
         item: Item { feed_url: r.get(0)?, key: r.get(1)?, title: r.get(2)?, link: r.get(3)?, published: r.get(4)?,
-                     summary: r.get(5)?, thumbnail: r.get(6)?, categories: split(r.get(7)?), content: r.get(8)?, words: r.get(9)? },
+                     summary: r.get(5)?, thumbnail: r.get(6)?, categories: split(r.get(7)?), content: r.get(8)?, words: r.get(9)?, author: r.get(20)? },
         fetched: r.get(10)?, read: r.get(11)?, opened: r.get(12)?, read_secs: r.get(13)?, depth: r.get(14)?,
         scrolled_past: r.get(15)?, shared: r.get(16)?, less_like: r.get(17)?, user_tags: split(r.get(18)?), rejected_tags: split(r.get(19)?),
     })
@@ -64,12 +73,14 @@ impl Store {
                scrolled_past INTEGER NOT NULL DEFAULT 0, shared INTEGER NOT NULL DEFAULT 0,
                less_like INTEGER NOT NULL DEFAULT 0,
                user_tags TEXT NOT NULL DEFAULT '', rejected_tags TEXT NOT NULL DEFAULT '',
+               author TEXT,
                PRIMARY KEY(feed_url, key));
              CREATE INDEX IF NOT EXISTS items_pub ON items(published DESC);
              CREATE TABLE IF NOT EXISTS fetch_state(feed_url TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS vectors(feed_url TEXT NOT NULL, key TEXT NOT NULL, v BLOB NOT NULL, PRIMARY KEY(feed_url, key));",
         )?;
+        migrate(&db)?;
         Ok(Self { db })
     }
 
@@ -80,11 +91,11 @@ impl Store {
         {
             let mut exists = tx.prepare("SELECT 1 FROM items WHERE feed_url=? AND key=?")?;
             let mut st = tx.prepare(
-                "INSERT INTO items(feed_url,key,title,link,published,summary,thumbnail,categories,content,words,fetched)
-                 VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                "INSERT INTO items(feed_url,key,title,link,published,summary,thumbnail,categories,content,words,fetched,author)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(feed_url,key) DO UPDATE SET title=excluded.title, link=excluded.link,
                    summary=excluded.summary, thumbnail=excluded.thumbnail, categories=excluded.categories,
-                   content=excluded.content, words=excluded.words",
+                   content=excluded.content, words=excluded.words, author=excluded.author",
             )?;
             let cutoff = now - DEFAULT_MAX_AGE_SECS;
             for i in items {
@@ -92,7 +103,7 @@ impl Store {
                 if i.published.is_some_and(|p| p < cutoff) { continue }
                 if !exists.exists(params![i.feed_url, i.key])? { n += 1 }
                 st.execute(params![i.feed_url, i.key, i.title, i.link, i.published, i.summary, i.thumbnail,
-                                   join(&i.categories), i.content, i.words, now])?;
+                                   join(&i.categories), i.content, i.words, now, i.author])?;
             }
         }
         tx.commit()?;
@@ -258,7 +269,36 @@ mod reset_tests {
 
     fn item(k: &str) -> Item {
         Item { feed_url: "f".into(), key: k.into(), title: k.into(), link: None, published: None, summary: None,
-               thumbnail: None, categories: vec![], content: None, words: 0 }
+               thumbnail: None, categories: vec![], content: None, words: 0, author: None }
+    }
+
+    #[test]
+    fn old_schema_gains_author_column_and_keeps_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("feed.db");
+        {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch("CREATE TABLE items(
+               feed_url TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL,
+               link TEXT, published INTEGER, summary TEXT, thumbnail TEXT,
+               categories TEXT NOT NULL DEFAULT '', content TEXT, words INTEGER NOT NULL DEFAULT 0,
+               fetched INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0, opened INTEGER NOT NULL DEFAULT 0,
+               read_secs REAL NOT NULL DEFAULT 0, depth REAL NOT NULL DEFAULT 0,
+               scrolled_past INTEGER NOT NULL DEFAULT 0, shared INTEGER NOT NULL DEFAULT 0,
+               less_like INTEGER NOT NULL DEFAULT 0,
+               user_tags TEXT NOT NULL DEFAULT '', rejected_tags TEXT NOT NULL DEFAULT '',
+               PRIMARY KEY(feed_url, key));
+             INSERT INTO items(feed_url,key,title,fetched,read) VALUES('f','old','Old',5,1);").unwrap();
+        }
+        let mut s = Store::open(&path).unwrap();
+        let old = s.get("f", "old").unwrap().unwrap();
+        assert_eq!((old.item.author, old.read), (None, true));
+        s.upsert(&[Item { author: Some("Jane Doe".into()), ..item("new") }], 10).unwrap();
+        assert_eq!(s.get("f", "new").unwrap().unwrap().item.author.as_deref(), Some("Jane Doe"));
+        drop(s);
+        // Reopening an already-migrated DB is a no-op.
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.get("f", "new").unwrap().unwrap().item.author.as_deref(), Some("Jane Doe"));
     }
     fn n(s: &Store, t: &str) -> i64 { s.db.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0)).unwrap() }
 

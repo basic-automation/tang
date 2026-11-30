@@ -1190,7 +1190,7 @@ impl LauncherView {
     /// the ⋮ node painted inside the card stays on top of it.
     fn feed_card_mark(&self, key: String, r: &Ranked, subs: &[Subscription]) -> Option<AnyElement> {
         use launcher_core::a11y as ax;
-        self.a11y.mark(key, ax::Role::Button, ax::feed_card(&r.entry.item.title, &Self::feed_source(r, subs)), ax::flag::CLICKABLE | ax::flag::LONG_CLICKABLE)
+        self.a11y.mark(key, ax::Role::Button, ax::feed_card_by(&r.entry.item.title, &Self::feed_source(r, subs), r.entry.item.author.as_deref()), ax::flag::CLICKABLE | ax::flag::LONG_CLICKABLE)
     }
 
     fn feed_meta(&self, t: &Theme, r: &Ranked, subs: &[Subscription]) -> gpui::Div {
@@ -1420,7 +1420,11 @@ impl LauncherView {
                 // motion: static (reader meta, fixed while the reader is open)
                 body = body.child(rt(Type::H2, c(t.text()), e.item.title.clone()).relative()
                         .children(self.a11y.mark("feed-reader-title", ax::Role::View, e.item.title.clone(), ax::flag::HEADING)))
-                    .child(dm(Type::Details, c(t.text_dim()), format!("{name} · {} · {} min read", age_label(now_s(), e.when()), a.minutes(wpm))));
+                    .child({
+                        // Feed author first (aggregators never store their submitter), else the page's byline.
+                        let meta = ax::feed_reader_meta(&name, e.item.author.as_deref().or(a.byline.as_deref()), &age_label(now_s(), e.when()), a.minutes(wpm));
+                        dm(Type::Details, c(t.text_dim()), meta.clone()).relative().children(self.a11y.mark("feed-reader-meta", ax::Role::View, meta, 0))
+                    });
                 let mut links = 0usize;
                 for (bi, b) in a.blocks.iter().enumerate() {
                     body = match b {

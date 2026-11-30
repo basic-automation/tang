@@ -90,7 +90,7 @@ fn open_500_items_fast() {
     let mut e = Engine::open(dir.path()).unwrap();
     let items: Vec<Item> = (0..500).map(|i| Item { feed_url: format!("https://f{}/x", i % 25), key: format!("k{i}"), title: format!("Title number {i} about rust and phones"),
         link: Some(format!("https://f/{i}")), published: Some(1_700_000_000 - i * 600), summary: Some("summary text ".repeat(20)), thumbnail: None,
-        categories: vec!["tech".into()], content: Some("<p>body</p>".repeat(50)), words: 800 }).collect();
+        categories: vec!["tech".into()], content: Some("<p>body</p>".repeat(50)), words: 800, author: None }).collect();
     e.store.upsert(&items, 1_700_000_000).unwrap();
     drop(e);
     let t0 = std::time::Instant::now();
