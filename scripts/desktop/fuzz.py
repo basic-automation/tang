@@ -23,7 +23,8 @@ def gen(seed, n):
     steps = []
     acts = [
         ("tap", 22), ("long_press", 12), ("double_tap", 4), ("drag_icon", 10),
-        ("swipe", 12), ("edge", 6), ("type", 5), ("key", 8), ("label", 12), ("wait", 3),
+        ("swipe", 12), ("edge", 6), ("type", 5), ("key", 8), ("label", 4), ("wait", 3),
+        ("any", 30), ("any_long", 8),
     ]
     names, weights = zip(*acts)
     labels = ["Wrangle", "Add page", "Brang", "Ditch", "Remove", "Edit", "Feed", "Settings",
@@ -47,6 +48,8 @@ def gen(seed, n):
             s["drag"] = [round(v) for v in s["drag"]]; s["ms"] = r.choice([80, 250])
         elif a == "type": s["type"] = r.choice(TEXT)
         elif a == "key": s["key"] = r.choice(["back", "home", "enter", "backspace", "select_all", "paste", "hide_ime", "left", "shift_left"])
+        elif a == "any": s["tap"] = f"?any:{r.randrange(10**6)}"
+        elif a == "any_long": s["long_press"] = f"?any:{r.randrange(10**6)}"
         elif a == "label":
             # a11y label targets: an unknown label is a script miss, so guard with a coordinate fallback
             s["tap"] = rnd_pt(r); s["_label"] = r.choice(labels)

@@ -67,6 +67,19 @@ impl Target {
     fn resolve(&self) -> Option<[f32; 2]> {
         match self {
             Target::At(p) => Some(*p),
+            // `"?any:N"`: the (N mod count)-th on-screen node, for fuzzing
+            // (scripts/desktop/fuzz.py): walks whatever UI is up.
+            Target::Label(l) if l.starts_with("?any:") => {
+                let k: usize = l[5..].parse().ok()?;
+                let ns: Vec<_> = launcher_android_bridge::a11y::nodes()
+                    .into_iter()
+                    .filter(|n| n.rect[2] > n.rect[0] && n.rect[3] > n.rect[1])
+                    .collect();
+                let n = ns.get(k % ns.len().max(1))?;
+                let [l, t, r, b] = n.rect;
+                log::info!("script: any → {:?} [{l:.0},{t:.0},{r:.0},{b:.0}]", n.text);
+                Some([(l + r) / 2.0, (t + b) / 2.0])
+            }
             Target::Label(l) => {
                 let (name, fx) = match l.rsplit_once('@') {
                     Some((n, f)) if f.parse::<f32>().is_ok() => (n, f.parse::<f32>().unwrap()),
@@ -176,6 +189,7 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
                             path(h, cx, [x, y, x, y], 0, hold).await;
                         }
                     }
+                    None if matches!(t, Target::Label(l) if l.starts_with("?any:")) => log::info!("step {i}: any: no nodes"),
                     None => {
                         log::error!("step {i}: FAIL no element {t:?} on screen");
                         failed += 1;
