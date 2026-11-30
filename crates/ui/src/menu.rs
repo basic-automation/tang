@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, div, linear_color_stop, linear_gradient, point, px, AnyElement, Div, ElementId, Hsla,
-    InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba,
+    InteractiveElement, IntoElement, ParentElement, PathBuilder, Rgba,
     SharedString, SpringConfig, Stateful, StatefulInteractiveElement, Styled,
 };
 use tang_theme::{Rgb, Theme};
@@ -610,24 +610,22 @@ pub fn notch(fill: Rgba, outline: Rgba, down: bool) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
-            let (o, w, h) = (b.origin, b.size.width, b.size.height);
-            let p = |x: Pixels, y: Pixels| -> Point<Pixels> { point(o.x + x, o.y + y) };
-            let (base, tip) = if down { (px(0.), h) } else { (h, px(0.)) };
-            let mut f = PathBuilder::fill();
-            f.move_to(p(px(0.), base));
-            f.line_to(p(w / 2., tip));
-            f.line_to(p(w, base));
-            f.close();
-            if let Ok(path) = f.build() {
-                window.paint_path(path, fill);
-            }
-            let mut s = PathBuilder::stroke(px(BORDER));
-            s.move_to(p(px(0.), base));
-            s.line_to(p(w / 2., tip));
-            s.line_to(p(w, base));
-            if let Ok(path) = s.build() {
-                window.paint_path(path, outline);
-            }
+            // Cached sprites (crate::pen): no GPU path while a menu is open.
+            let tri = |w: f32, h: f32, stroke: Option<f32>| {
+                let p = |x: f32, y: f32| point(px(x), px(y));
+                let (base, tip) = if down { (0.0, h) } else { (h, 0.0) };
+                let mut pb = match stroke { Some(sw) => crate::pen::PathBuilder::stroke(px(sw)), None => crate::pen::PathBuilder::fill() };
+                pb.move_to(p(0.0, base));
+                pb.line_to(p(w / 2.0, tip));
+                pb.line_to(p(w, base));
+                if stroke.is_none() {
+                    pb.close();
+                }
+                vec![pb]
+            };
+            let dir = if down { "down" } else { "up" };
+            crate::pen::paint_cached(window, b, crate::pen::id(&format!("notch-fill-{dir}")), fill, |w, h, _| tri(w, h, None));
+            crate::pen::paint_cached(window, b, crate::pen::id(&format!("notch-line-{dir}")), outline, |w, h, sf| tri(w, h, Some(BORDER * sf)));
         },
     )
     .w(px(NOTCH * 2.0))
@@ -796,6 +794,21 @@ fn wave_disc(color: Rgba, t: Option<f32>) -> gpui::Canvas<()> {
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
+            // A plain circle is a cached sprite; only the waving ripple draws a GPU path.
+            if t.is_none() {
+                crate::pen::paint_cached(window, b, crate::pen::id("disc"), color, |w, h, _| {
+                    let r = w.min(h) / 2.0;
+                    let mut pb = crate::pen::PathBuilder::fill();
+                    for k in 0..=WAVE_SEGMENTS {
+                        let th = std::f32::consts::TAU * k as f32 / WAVE_SEGMENTS as f32;
+                        let pt = point(px(r + r * th.cos()), px(r + r * th.sin()));
+                        if k == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
+                    }
+                    pb.close();
+                    vec![pb]
+                });
+                return;
+            }
             let r = f32::from(b.size.width.min(b.size.height)) / 2.0;
             let (cx, cy) = (b.origin.x + px(r), b.origin.y + px(r));
             let mut pb = PathBuilder::fill();

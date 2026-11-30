@@ -211,6 +211,9 @@ pub struct WgpuRenderer {
     #[allow(dead_code)]
     compositor_gpu: Option<CompositorGpuHint>,
     resources: Option<WgpuResources>,
+    /// Tang patch: frames drawn since the last one with paths; past
+    /// FREE_PATH_TEXTURES_AFTER the path textures are released.
+    frames_without_paths: u32,
     surface_config: wgpu::SurfaceConfiguration,
     atlas: Arc<WgpuAtlas>,
     path_globals_offset: u64,
@@ -591,6 +594,7 @@ impl WgpuRenderer {
         };
 
         Ok(Self {
+            frames_without_paths: 0,
             context: gpu_context,
             compositor_gpu,
             resources: Some(resources),
@@ -1380,7 +1384,18 @@ impl WgpuRenderer {
         // the 4x MSAA texture are ~50 MB at phone resolution; a UI that never
         // draws a path never pays for them.
         if !scene.paths.is_empty() {
+            self.frames_without_paths = 0;
             self.ensure_intermediate_textures();
+        } else {
+            // ...and hands them back on the second frame without any: an
+            // idle UI draws no more frames, so a longer countdown would never
+            // finish. Recreating them for the next animation is cheap.
+            const FREE_PATH_TEXTURES_AFTER: u32 = 2;
+            self.frames_without_paths = self.frames_without_paths.saturating_add(1);
+            if self.frames_without_paths == FREE_PATH_TEXTURES_AFTER && self.resources().path_intermediate_texture.is_some() {
+                log::info!("path textures: released after {FREE_PATH_TEXTURES_AFTER} frames without paths");
+                self.resources_mut().invalidate_intermediate_textures();
+            }
         }
 
         let frame_view = frame

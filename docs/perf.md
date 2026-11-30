@@ -152,3 +152,22 @@ textures are needed.
 
 Remaining native ("Unknown") ~55 MB is unprofiled; heapprofd on a
 debuggable build is the next step.
+
+### Glyphs as cached sprites (2026-11-30)
+
+Tang's stroke glyphs (`tang_ui::glyph`, `rec_row`), the gear, the swipe-up
+chevron, the popup notch and plain discs are rasterized once on the CPU
+(tiny-skia, `tang_ui::pen`) into cached premultiplied BGRA sprites, keyed by
+drawing, pixel size and colour, and painted through GPUI's image atlas. Only
+brief animations (glyph moments, ripples) still draw GPU paths, and GPUI now
+releases its path intermediate + 4x MSAA textures on the second frame without
+paths (an idle UI stops drawing, so a longer countdown never finished).
+
+| 10a, idle home after opening the home menu and an app popup | Before | After |
+|---|---|---|
+| GL mtrack (Vulkan memory) | 85.5 MB | 27.2 MB |
+| TOTAL PSS (settled) | 281 MB | **219 MB** |
+| Process start → view ready, median of 6 | 848 ms | 862 ms (noise: 838–940) |
+
+Glyph edges stay antialiased (4x decision kept; the sprites are
+antialiased by tiny-skia).

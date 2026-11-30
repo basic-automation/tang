@@ -6379,9 +6379,13 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "gpui-pre",
+ "image",
+ "lyon_geom",
+ "smallvec 1.16.6",
  "tang-core",
  "tang-motion",
  "tang-theme",
+ "tiny-skia",
  "ttf-parser",
 ]
 

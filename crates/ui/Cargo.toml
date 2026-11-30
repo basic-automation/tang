@@ -12,6 +12,11 @@ gpui = { package = "gpui-pre", version = "=0.3.6", default-features = false }
 tang-theme = { path = "../theme" }
 tang-core = { path = "../core" }
 flate2 = "1"
+# Glyphs at rest are rasterized on the CPU into cached sprites (pen.rs).
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+lyon_geom = "1"
+image = { version = "0.25", default-features = false }
+smallvec = "1"
 
 [build-dependencies]
 flate2 = "1"

@@ -12,6 +12,7 @@ pub mod enter;
 pub mod flip;
 pub mod folder_motion;
 pub mod glyph;
+pub mod pen;
 pub mod hint;
 pub mod icon;
 pub mod menu;

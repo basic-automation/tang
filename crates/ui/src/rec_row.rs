@@ -6,7 +6,8 @@
 //! The card and its 64 dp head are separate so the app can append the
 //! expanded player under the head.
 
-use gpui::{canvas, div, point, px, Div, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, Styled};
+use crate::pen::{self, PathBuilder};
+use gpui::{canvas, div, point, px, Div, IntoElement, ParentElement, Pixels, Point, Rgba, Styled};
 use tang_theme::{output_gamut, Theme};
 
 use crate::{c, hard_shadow, Type, TypeExt};
@@ -216,8 +217,27 @@ pub fn rec_glyph(g: RecGlyph, color: Rgba, size: f32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
-            let s = b.size.width.min(b.size.height) / 24.0;
-            let o = b.origin;
+            // Always at rest: a cached CPU-rasterized sprite (see crate::pen).
+            let sf = window.scale_factor();
+            let side = f32::from(b.size.width.min(b.size.height));
+            let n = (side * sf).round().max(1.0) as u32;
+            // Key space apart from `Glyph` ids.
+            let key: pen::Key = (1000 + g as u64, n, 0, pen::color_bytes(color));
+            let img = pen::cached(key, || pen::rasterize(&rec_glyph_paths(g, point(px(0.0), px(0.0)), px(n as f32 / 24.0)), n, n, color));
+            if let Some(img) = img {
+                let bounds = gpui::Bounds::new(b.origin, gpui::size(px(side), px(side)));
+                let _ = window.paint_image(bounds, bounds, gpui::Corners::default(), img, 0, false);
+            }
+        },
+    )
+    .size(px(size))
+    .flex_none()
+}
+
+/// The glyph's paths in a box at `o` with `s` px per grid unit.
+fn rec_glyph_paths(g: RecGlyph, o: Point<Pixels>, s: Pixels) -> Vec<PathBuilder> {
+    {
+        {
             let p = |x: f32, y: f32| -> Point<Pixels> { point(o.x + s * x, o.y + s * y) };
             let stroke = |w: f32| PathBuilder::stroke(s * w);
             let mut paths: Vec<PathBuilder> = vec![];
@@ -319,13 +339,7 @@ pub fn rec_glyph(g: RecGlyph, color: Rgba, size: f32) -> impl IntoElement {
                     }
                 }
             }
-            for pb in paths {
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, color);
-                }
-            }
-        },
-    )
-    .size(px(size))
-    .flex_none()
+            paths
+        }
+    }
 }

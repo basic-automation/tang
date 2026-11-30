@@ -3,7 +3,8 @@
 //! (Phase 3.7 O): [`glyph_moment`] draws a glyph mid-moment, `bump` being
 //! `sin(π·p)` (out and back once) and `p` the moment's progress.
 
-use gpui::{canvas, point, px, PathBuilder, Pixels, Point, Rgba, Styled};
+use crate::pen::{self, PathBuilder};
+use gpui::{canvas, point, px, Pixels, Point, Rgba, Styled};
 
 /// Default glyph size in the context menu (dp).
 pub const GLYPH: f32 = 18.0;
@@ -84,8 +85,39 @@ pub fn glyph_moment(g: Glyph, color: Rgba, size: f32, bump: f32, prog: f32) -> i
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
+            // At rest: a cached sprite rasterized on the CPU (no GPU path,
+            // so no full-screen path textures); mid-moment: GPU paths.
+            let rest = bump == 0.0 && prog >= 1.0;
+            if rest {
+                let sf = window.scale_factor();
+                let side = f32::from(b.size.width.min(b.size.height));
+                let n = (side * sf).round().max(1.0) as u32;
+                let key: pen::Key = (g as u64, n, 0, pen::color_bytes(color));
+                let img = pen::cached(key, || {
+                    let paths = glyph_paths(g, point(px(0.0), px(0.0)), px(n as f32 / 24.0), bump, prog);
+                    pen::rasterize(&paths, n, n, color)
+                });
+                if let Some(img) = img {
+                    let bounds = gpui::Bounds::new(b.origin, gpui::size(px(side), px(side)));
+                    let _ = window.paint_image(bounds, bounds, gpui::Corners::default(), img, 0, false);
+                }
+                return;
+            }
             let s = b.size.width.min(b.size.height) / 24.0;
-            let o = b.origin;
+            for pb in glyph_paths(g, b.origin, s, bump, prog) {
+                if let Ok(path) = pb.to_gpui().build() {
+                    window.paint_path(path, color);
+                }
+            }
+        },
+    )
+    .size(px(size))
+}
+
+/// The glyph's paths in a box at `o` with `s` px per grid unit.
+fn glyph_paths(g: Glyph, o: Point<Pixels>, s: Pixels, bump: f32, prog: f32) -> Vec<PathBuilder> {
+    {
+        {
             let p = |x: f32, y: f32| -> Point<Pixels> { point(o.x + s * x, o.y + s * y) };
             let w = s * 2.0;
             // Full circle centred (x, y), radius r, in 24-unit glyph space.
@@ -507,12 +539,7 @@ pub fn glyph_moment(g: Glyph, color: Rgba, size: f32, bump: f32, prog: f32) -> i
                     paths.push(a);
                 }
             }
-            for pb in paths {
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, color);
-                }
-            }
-        },
-    )
-    .size(px(size))
+            paths
+        }
+    }
 }

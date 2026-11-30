@@ -11003,59 +11003,53 @@ impl Render for LauncherView {
 }
 
 /// Settings gear: a ring with eight teeth, stroked like `popup::glyph`.
+/// A cached CPU-rasterized sprite (no GPU path; see `tang_ui::pen`).
 fn gear_glyph(color: gpui::Rgba, size: f32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
-            let s = b.size.width.min(b.size.height) / 24.0;
-            let o = b.origin;
-            let p = |x: f32, y: f32| gpui::point(o.x + s * x, o.y + s * y);
-            let mut ring = gpui::PathBuilder::stroke(s * 2.0);
-            ring.move_to(p(12., 6.5));
-            ring.arc_to(p(5.5, 5.5) - o, px(0.), false, true, p(12., 17.5));
-            ring.arc_to(p(5.5, 5.5) - o, px(0.), false, true, p(12., 6.5));
-            let mut hub = gpui::PathBuilder::stroke(s * 2.0);
-            hub.move_to(p(12., 10.));
-            hub.arc_to(p(2., 2.) - o, px(0.), false, true, p(12., 14.));
-            hub.arc_to(p(2., 2.) - o, px(0.), false, true, p(12., 10.));
-            let mut teeth = gpui::PathBuilder::stroke(s * 2.6);
-            for k in 0..8 {
-                let a = k as f32 * std::f32::consts::FRAC_PI_4;
-                let (dx, dy) = (a.cos(), a.sin());
-                teeth.move_to(p(12. + 5.5 * dx, 12. + 5.5 * dy));
-                teeth.line_to(p(12. + 8.5 * dx, 12. + 8.5 * dy));
-            }
-            for pb in [ring, hub, teeth] {
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, color);
+            tang_ui::pen::paint_cached(window, b, tang_ui::pen::id("gear"), color, |w, h, _| {
+                use tang_ui::pen::PathBuilder;
+                let s = px(w.min(h) / 24.0);
+                let o = gpui::point(px(0.0), px(0.0));
+                let p = |x: f32, y: f32| gpui::point(o.x + s * x, o.y + s * y);
+                let mut ring = PathBuilder::stroke(s * 2.0);
+                ring.move_to(p(12., 6.5));
+                ring.arc_to(p(5.5, 5.5) - o, px(0.), false, true, p(12., 17.5));
+                ring.arc_to(p(5.5, 5.5) - o, px(0.), false, true, p(12., 6.5));
+                let mut hub = PathBuilder::stroke(s * 2.0);
+                hub.move_to(p(12., 10.));
+                hub.arc_to(p(2., 2.) - o, px(0.), false, true, p(12., 14.));
+                hub.arc_to(p(2., 2.) - o, px(0.), false, true, p(12., 10.));
+                let mut teeth = PathBuilder::stroke(s * 2.6);
+                for k in 0..8 {
+                    let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                    let (dx, dy) = (a.cos(), a.sin());
+                    teeth.move_to(p(12. + 5.5 * dx, 12. + 5.5 * dy));
+                    teeth.line_to(p(12. + 8.5 * dx, 12. + 8.5 * dy));
                 }
-            }
+                vec![ring, hub, teeth]
+            });
         },
     )
     .size(px(size))
 }
 
-/// Small stroked chevron (swipe-up hint / generic arrow).
+/// Small stroked chevron (swipe-up hint / generic arrow): a cached sprite.
 fn chevron(color: gpui::Rgba, up: bool) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
-            let (x, y): (f32, f32) = (b.origin.x.into(), b.origin.y.into());
-            let (w, h): (f32, f32) = (b.size.width.into(), b.size.height.into());
-            let (cxp, top, bot) = (x + w / 2.0, y + h * 0.3, y + h * 0.7);
-            let mut p = gpui::PathBuilder::stroke(px(2.0));
-            if up {
-                p.move_to(gpui::point(px(cxp - 8.0), px(bot)));
-                p.line_to(gpui::point(px(cxp), px(top)));
-                p.line_to(gpui::point(px(cxp + 8.0), px(bot)));
-            } else {
-                p.move_to(gpui::point(px(cxp - 8.0), px(top)));
-                p.line_to(gpui::point(px(cxp), px(bot)));
-                p.line_to(gpui::point(px(cxp + 8.0), px(top)));
-            }
-            if let Ok(path) = p.build() {
-                window.paint_path(path, color);
-            }
+            tang_ui::pen::paint_cached(window, b, tang_ui::pen::id(if up { "chevron-up" } else { "chevron-down" }), color, |w, h, sf| {
+                let (cxp, top, bot) = (w / 2.0, h * 0.3, h * 0.7);
+                let pt = |x: f32, y: f32| gpui::point(px(x), px(y));
+                let mut p = tang_ui::pen::PathBuilder::stroke(px(2.0 * sf));
+                let (a, m) = if up { (bot, top) } else { (top, bot) };
+                p.move_to(pt(cxp - 8.0 * sf, a));
+                p.line_to(pt(cxp, m));
+                p.line_to(pt(cxp + 8.0 * sf, a));
+                vec![p]
+            });
         },
     )
     .w(px(32.0))
