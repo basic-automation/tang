@@ -48,6 +48,12 @@ final class WidgetHost {
      * fresh frame refused touches until then because translationX != 0.)
      */
     private static float curDx = 0f, curAlpha = 1f;
+    /**
+     * setVisible() fades (nothing pops): 1 = shown, 0 = hidden. Multiplied
+     * into the page-motion alpha in apply(); frames go INVISIBLE at 0.
+     */
+    private static float shownFrac = 1f;
+    private static android.animation.ValueAnimator shownAnim;
     /** Ops posted from Rust, applied together in one UI-thread pass. */
     private static final java.util.ArrayList<Runnable> pending = new java.util.ArrayList<>();
     private static boolean flushPosted = false;
@@ -80,7 +86,9 @@ final class WidgetHost {
             for (Frame f : views.values()) {
                 Log.d(TAG, "pos id=" + f.id + " want=(" + (f.baseX + curDx) + "," + f.baseY + ") base=(" + f.baseX + "," + f.baseY
                         + ") dx=" + curDx + " a=" + curAlpha + " actual=(" + f.getX() + "," + f.getY() + ") left=" + f.getLeft()
-                        + " size=" + f.getWidth() + "x" + f.getHeight() + " touch=" + takesTouches());
+                        + " size=" + f.getWidth() + "x" + f.getHeight() + " touch=" + takesTouches()
+                        + " shown=" + shownFrac + " vis=" + f.getVisibility() + " alpha=" + f.getAlpha() + " viewVis=" + f.view.getVisibility()
+                        + " attached=" + f.isAttachedToWindow() + " parent=" + (f.getParent() != null));
             }
         }
     }
@@ -89,11 +97,19 @@ final class WidgetHost {
     private static void apply(Frame f) {
         f.setTranslationX(f.baseX + curDx);
         f.setTranslationY(f.baseY);
-        f.setAlpha(curAlpha);
+        f.setAlpha(curAlpha * shownFrac);
+        int want = shownFrac > 0f ? View.VISIBLE : View.INVISIBLE;
+        if (f.getVisibility() != want) {
+            f.setVisibility(want);
+            // Layout/draw requests made while INVISIBLE are dropped: a widget
+            // (resized or updated while hidden) must lay out and draw again
+            // the moment it shows, or the host view stays blank.
+            if (want == View.VISIBLE) { f.requestLayout(); f.invalidate(); f.view.requestLayout(); f.view.invalidate(); }
+        }
     }
 
     /** At rest (no page offset, fully shown): widgets take their touches. */
-    private static boolean takesTouches() { return Math.abs(curDx) < 0.5f && curAlpha >= 0.99f; }
+    private static boolean takesTouches() { return Math.abs(curDx) < 0.5f && curAlpha >= 0.99f && shownFrac >= 0.99f; }
     /** Pointer that went down on a widget: the whole gesture stays with it. */
     private static boolean gestureOnWidget = false;
 
@@ -301,11 +317,25 @@ final class WidgetHost {
         if (activity == null) return;
         visible = v;
         post(() -> {
-            for (Frame f : views.values()) {
-                f.setVisibility(v ? View.VISIBLE : View.INVISIBLE);
-                // A widget resized while hidden must lay out and draw again.
-                if (v) { f.requestLayout(); f.invalidate(); f.view.requestLayout(); f.view.invalidate(); }
-            }
+            if (shownAnim != null) shownAnim.cancel();
+            float to = v ? 1f : 0f;
+            if (shownFrac == to) { for (Frame f : views.values()) apply(f); return; }
+            // Fade with the sheet/scrim that covers (or uncovers) home; follows
+            // the system animator scale (0 = instant), like every Tang motion.
+            shownAnim = android.animation.ValueAnimator.ofFloat(shownFrac, to);
+            shownAnim.setDuration(v ? 180 : 120);
+            shownAnim.setInterpolator(new android.view.animation.DecelerateInterpolator());
+            shownAnim.addUpdateListener(a -> {
+                shownFrac = (float) a.getAnimatedValue();
+                for (Frame f : views.values()) apply(f);
+            });
+            shownAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) {
+                    shownFrac = to;
+                    for (Frame f : views.values()) apply(f);
+                }
+            });
+            shownAnim.start();
         });
     }
 

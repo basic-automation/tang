@@ -5156,6 +5156,18 @@ impl LauncherView {
             && self.folder_menu.is_none()
             && self.folder_confirm_remove.is_none()
             && self.preview.is_none()
+            // Every sheet / scrim GPUI draws over home: native widget views sit
+            // above the GPUI surface, so anything that covers home must hide
+            // them (they fade, WidgetHost.setVisible) or they float on top.
+            && self.edit.screen.is_none()
+            && !self.edit.add_page
+            && self.edit.picker.is_none()
+            && self.edit.confirm.is_none()
+            && self.weather_sheet.is_none()
+            && !self.weather_details
+            && self.calendars.is_none()
+            && self.icon_picker.is_none()
+            && self.lowdown_menu.is_none()
             && !self.drag.as_ref().is_some_and(|d| d.lifted)
             && !self.wdrag.as_ref().is_some_and(|d| d.lifted);
         // A dropped widget still binding / configuring has no view yet.
