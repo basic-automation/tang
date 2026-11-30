@@ -6333,8 +6333,8 @@ impl LauncherView {
                 .items_center()
                 .gap_3()
                 .active(|d| d.bg(c(popup::muted(&t))))
-                .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(title))
-                .child(div().text_color(c(t.text_dim())).child(value))
+                .child(div().flex_1().min_w_0().text_color(c(t.text())).child(title))
+                .child(div().flex_none().text_color(c(t.text_dim())).child(value))
         };
         let toggle = |b: bool| if b { "On".to_string() } else { "Off".to_string() };
         let hidden = self.config.search.hidden.clone();
@@ -6361,7 +6361,11 @@ impl LauncherView {
                     .child(div().flex().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
                         (1u32..=3).map(|n| {
                             let on = dock.rows == n;
+                            // GPUI doesn't clip children to the border's radius:
+                            // round the end segments to its 10 dp inner corner.
                             div().id(("dock-rows", n as usize)).w(px(48.0)).h(px(36.0)).flex().items_center().justify_center()
+                                .when(n == 1, |d| d.rounded_l(px(10.0)))
+                                .when(n == 3, |d| d.rounded_r(px(10.0)))
                                 .bg(tang_ui::enter::fade(c(t.accent()), self.tog(60, n as u64, on).clamp(0.0, 1.0)))
                                 // A3: the selected segment crossfades (P5/P10); text flips at half-way.
                                 .text_color(c(if self.tog(60, n as u64, on) > 0.5 { t.bg() } else { t.text() }))
