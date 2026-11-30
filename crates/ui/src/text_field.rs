@@ -1229,8 +1229,14 @@ pub mod gesture {
             assert!(!g.is_dragging());
             assert!(g.step(Input::Up, &ctx(false, Selection::caret(3), 2, 60.0, t0), text).is_empty());
             assert_eq!(g.g, Gesture::Idle);
-            // Focused + horizontal: caret drag.
+            // Focused + horizontal, but started away from the caret: still a
+            // swipe (pager), not a caret drag.
             g.step(Input::Down { handle: None }, &ctx(true, Selection::caret(3), 1, 10.0, t0), text);
+            assert!(g.step(Input::Move, &ctx(true, Selection::caret(3), 2, 60.0, t0), text).is_empty());
+            assert_eq!(g.g, Gesture::PassThrough);
+            g.step(Input::Up, &ctx(true, Selection::caret(3), 2, 60.0, t0), text);
+            // Focused + horizontal, started on the caret: caret drag.
+            g.step(Input::Down { handle: None }, &ctx(true, Selection::caret(3), 3, 10.0, t0), text);
             let fx = g.step(Input::Move, &ctx(true, Selection::caret(3), 2, 60.0, t0), text);
             assert_eq!(fx, vec![Effect::HideToolbar, Effect::SetCaret(2)]);
             assert!(g.is_dragging());
