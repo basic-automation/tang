@@ -663,6 +663,9 @@ struct LauncherView {
     tile_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId, lay::Instance)>>>,
     /// App tile icons painted this frame: the menu's anchor and its redraw above the scrim.
     icon_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId)>>>,
+    /// `icon_bounds` clipped to what is visible, same order (a11y only).
+    icon_clip: std::rc::Rc<std::cell::RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
+    icon_clip_anchor: Vec<gpui::Bounds<gpui::Pixels>>,
     /// `icon_bounds` from the previous frame (read while this one renders).
     icon_anchor: Vec<(gpui::Bounds<gpui::Pixels>, AppId)>,
     /// Index in `icon_bounds` where the open drawer's tiles start (painted this frame).
@@ -1083,6 +1086,8 @@ impl LauncherView {
             suggest_rows: 0,
             tile_bounds: Default::default(),
             icon_bounds: Default::default(),
+            icon_clip: Default::default(),
+            icon_clip_anchor: Vec::new(),
             icon_anchor: Vec::new(),
             drawer_tiles_from: Default::default(),
             drawer_anchor_from: None,
@@ -1387,9 +1392,14 @@ impl LauncherView {
     /// last, go over its cover and the home tiles behind it are dropped.
     fn a11y_tiles(&self) -> (Vec<tang_core::a11y::Node>, Vec<tang_core::a11y::Node>) {
         use tang_core::a11y::{self as ax, flag, Node, Role};
-        let node = |(b, id): &(gpui::Bounds<gpui::Pixels>, AppId)| {
+        let node = |(i, (b, id)): (usize, &(gpui::Bounds<gpui::Pixels>, AppId))| {
             let a = &self.apps[*self.by_id.get(id)?];
-            let rect = [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()];
+            let b = self.icon_clip_anchor.get(i).unwrap_or(b);
+            let rect: [f32; 4] = [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()];
+            // Scrolled out of its list (clipped to nothing): not reachable.
+            if rect[2] < 1.0 || rect[3] < 1.0 {
+                return None;
+            }
             Some(Node::new(format!("tile/{}", id.0), rect, Role::Image, ax::app(&a.label, a.work, a.private, a.paused), flag::CLICKABLE | flag::LONG_CLICKABLE))
         };
         let folder = self.folder_open.as_ref().and_then(|f| self.layout.folder(f));
@@ -1411,12 +1421,12 @@ impl LauncherView {
                 // Folder tiles are painted after the home ones: take the trailing run.
                 let n = self.icon_anchor.iter().rev().take_while(|(_, id)| f.apps.contains(id)).count();
                 let start = self.icon_anchor.len() - n;
-                (Vec::new(), self.icon_anchor[start..].iter().filter_map(node).collect())
+                (Vec::new(), self.icon_anchor.iter().enumerate().skip(start).filter_map(node).collect())
             }
             // Settled open drawer: only its own tiles, above its cover.
             _ => match self.drawer_anchor_from.filter(|&i| i <= self.icon_anchor.len() && self.drawer_open()) {
-                Some(i) => (Vec::new(), self.icon_anchor[i..].iter().filter_map(node).collect()),
-                None => (self.icon_anchor.iter().filter_map(node).collect(), Vec::new()),
+                Some(i) => (Vec::new(), self.icon_anchor.iter().enumerate().skip(i).filter_map(node).collect()),
+                None => (self.icon_anchor.iter().enumerate().filter_map(node).collect(), Vec::new()),
             },
         }
     }
@@ -2246,7 +2256,7 @@ impl LauncherView {
             let r = &self.raw[i];
             !self.pack_covers.contains(&(r.pkg.clone(), r.cls.clone()))
         };
-        let icon_painted = (self.icon_bounds.clone(), id.clone());
+        let icon_painted = (self.icon_bounds.clone(), id.clone(), self.icon_clip.clone());
         // Welcome burst: the ripple's waving disc behind the launched icon.
         let burst = self.welcome_burst(id).map(|bt| {
             self.icons_moving.set(true);
@@ -2260,7 +2270,11 @@ impl LauncherView {
         });
         let pad = (box_icon - icon) / 2.0;
         let img_el = div().relative().children(burst).child(div().pl(px(pad)).pt(px(pad)).w(px(box_icon + tang_ui::icon::motion::SHADOW)).h(px(box_icon + tang_ui::icon::motion::SHADOW)).child(img_el))
-            .child(canvas(|_, _, _| {}, move |b, _, _, _| icon_painted.0.borrow_mut().push((b, icon_painted.1.clone()))).absolute().inset_0())
+            .child(canvas(|_, _, _| {}, move |b, _, window, _| {
+                icon_painted.0.borrow_mut().push((b, icon_painted.1.clone()));
+                // What is visible of it (scroll clip) for TalkBack.
+                icon_painted.2.borrow_mut().push(b.intersect(&window.content_mask().bounds));
+            }).absolute().inset_0())
             // C16 (P8 dot): both dots pop in (LAUNCH) and shrink out (CLOSE x0.5)
             // around their spot; first sight is at rest.
             .children({
@@ -10150,6 +10164,7 @@ impl Render for LauncherView {
         self.tile_bounds.borrow_mut().clear();
         self.chip_bounds.borrow_mut().clear();
         self.icon_anchor = std::mem::take(&mut *self.icon_bounds.borrow_mut());
+        self.icon_clip_anchor = std::mem::take(&mut *self.icon_clip.borrow_mut());
         // Last paint's split (None if the drawer wasn't painted settled).
         self.drawer_anchor_from = self.drawer_tiles_from.take();
         // TalkBack nodes (K): tiles from their anchors, the rest as marked last frame.

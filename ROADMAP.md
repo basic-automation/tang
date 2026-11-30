@@ -105,11 +105,11 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 - [x] Config export/import (single file: config TOML + feed subscriptions/OPML + per-workspace theme bundles; no item cache); import validates and shows a diff before applying — `core::backup` (`tang-config.toml`: config.toml, feeds.toml, workspace → preset, user bundles), Settings › Export/Import; desktop round trip checked, SAF pick not yet checked on the 10a
 
 **Performance**
-- [ ] Cold start to first interactive frame < 300 ms on the 10a (`am start -W` TotalTime, 10-run median, documented in `docs/perf.md`)
-- [ ] Memory budget measured and documented: idle home PSS < 120 MB, feed open < 160 MB [proposed: set from the Phase 3 baseline + 20 %]; no growth over 1 h of workspace/−1 switching
+- [ ] Cold start to first interactive frame < 300 ms on the 10a (`am start -W` TotalTime, 10-run median, documented in `docs/perf.md`) — **measured 869.5 ms median (fails)**: `am start -W` reads 0 for a home app, so measured via force-stop → `Displayed`; 690 ms is before Tang's code runs (34.6 MB libtang.so). Next: shrink/split the lib, measure relocations, defer pre-frame work
+- [ ] Memory budget measured and documented: idle home PSS < 120 MB, feed open < 160 MB [proposed: set from the Phase 3 baseline + 20 %]; no growth over 1 h of workspace/−1 switching — **idle PSS 348 MB (fails)**: Graphics 165 MB, native 108 MB; feed-open and 1 h growth not measured yet
 
 **Release**
-- [ ] Release signing (env-keystore signing done: `docs/release.md`); reproducible build check
+- [ ] Release signing (env-keystore signing done: `docs/release.md`); reproducible build check — reproducible: two clean builds byte-identical (`docs/perf.md`)
 - [ ] F-Droid / Accrescent-ready build: no proprietary deps, no Google Play Services, no trackers (Exodus scan clean), minimal permissions listed and justified in README
   - [x] Permissions listed and justified in README; no Play Services / Firebase / analytics crates in the tree
   - [x] ONNX Runtime ships in the APK (user, 2026-11-30): `scripts/run.sh` packs the pinned, SHA-checked 1.22 arm64 `libonnxruntime.so`; the app loads it by soname and only downloads the model + tokenizer (data, not code). APK 52.9 MB

@@ -74,3 +74,48 @@ Size: the "none" baseline (tokenizers only) is 3.75 MB stripped; the deltas are 
 ### Still to measure
 - Battery per embedding pass, measured off USB (the 10a runs above were on USB power).
 - APK delta for candle/mummu code on aarch64 (moot unless they get much faster).
+
+## Phase 8 launch and memory (10a, 2026-11-30, main @ 6df89a2 + a11y tile clip)
+
+Release build, `dev.physics515.tang`, default home, fresh layout, retro-stripe
+system wallpaper, Smooth Display on.
+
+### Cold start: fails the < 300 ms gate
+
+`am start -W` reports 0 ms for a home app (the system relaunches home the
+moment it is force-stopped, so the intent lands on a running instance).
+Measured instead: `am force-stop`, then ActivityTaskManager's
+`Displayed dev.physics515.tang/.LauncherActivity +N ms` for the relaunch.
+
+| Run | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ms | 905 | 869 | 876 | 848 | 865 | 870 | 864 | 857 | 874 | 879 |
+
+**Median 869.5 ms.** Breakdown of one run: process start → client surface
+690 ms (zygote fork, loading the 34.6 MB `libtang.so`, activity create),
+then Tang's view is ready 75 ms after Rust starts. Most of the budget goes
+before Tang's own code runs: the next steps are shrinking/splitting
+`libtang.so` (LTO, `opt-level = "s"` for cold code, stripping) and measuring
+relocation time, then deferring work that runs before the first frame.
+
+### Memory: fails the idle < 120 MB gate
+
+`dumpsys meminfo dev.physics515.tang`, idle home, 3 samples: TOTAL PSS
+348.1–349.3 MB (RSS 480 MB).
+
+| Category | PSS |
+|---|---|
+| Graphics (GPU buffers: swapchain, icon atlases, wallpaper texture) | 164.6 MB |
+| Private Other (native allocations) | 107.8 MB |
+| Java heap | 27.6 MB |
+| Code | 23.8 MB |
+| System | 22.7 MB |
+
+Not measured yet: feed-open PSS and growth over 1 h of workspace / −1
+switching.
+
+### Reproducible build: passes
+
+Two clean builds in separate target dirs (`scripts/run.sh --no-install`)
+give byte-identical `libtang.so` (f05e8bb4780f…), `libonnxruntime.so`
+(999ecfdb5b5a…, the pinned upstream file) and `classes.dex`.
