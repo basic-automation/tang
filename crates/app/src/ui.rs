@@ -4541,9 +4541,10 @@ impl LauncherView {
                     .child(widget_drag::picker_lift(cx.entity().downgrade(), provider.to_string(), 0, true, tsp))
                     .child(div().w(px(96.0)).h(px(64.0)).flex_none().rounded(px(12.0)).bg(ca(t.bg(), 0x60)).overflow_hidden().flex().items_center().justify_center().child(preview))
                     .child(
-                        div().flex_1().overflow_hidden().flex().flex_col()
+                        div().flex_1().min_w_0().flex().flex_col()
                             .child(div().text_color(c(t.text())).child(label))
-                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{cols}×{rows}"))),
+                            // Placed full-width (cols = 0): show the grid's real width.
+                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{}×{rows}", self.layout.columns.max(cols as u32)))),
                     )
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.widget_picker = None;
@@ -4574,9 +4575,10 @@ impl LauncherView {
                             })),
                     )
                     .child(
-                        div().flex_1().overflow_hidden().flex().flex_col()
-                            .child(div().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(p.label.clone()))
-                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{} × {}", sp.def.0, sp.def.1))),
+                        // Long provider names wrap instead of clipping mid-word.
+                        div().flex_1().min_w_0().flex().flex_col()
+                            .child(div().text_color(c(t.text())).child(p.label.clone()))
+                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{}×{}", sp.def.0, sp.def.1))),
                     )
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         if v.pending_widget.is_some() || v.wdrag.is_some() {
