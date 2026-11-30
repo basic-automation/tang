@@ -859,6 +859,13 @@ struct LauncherView {
     /// C21: Tang widget rects (add / remove / resize).
     tang_rects: std::cell::RefCell<tang_widgets::TangRects>,
     drawer_pitch: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
+    /// Perf (jank-notes D1): the drawer's filtered A–Z order, keyed by a
+    /// hash of everything `drawer_entries` reads, so a quiet frame skips the
+    /// per-app lowercase + sort (it only re-hashes, allocation-free).
+    drawer_entries_memo: std::cell::RefCell<Option<(u64, Vec<usize>)>>,
+    /// Perf (jank-notes D2): grid label fit per (label, cell width, font
+    /// scale) hash, so tiles don't re-measure every label each frame.
+    label_memo: std::cell::RefCell<HashMap<u64, (String, Option<String>)>>,
     icon_px: u32,
     worker: IconHandle,
 
@@ -1136,6 +1143,8 @@ impl LauncherView {
             icon_arrived: HashMap::new(),
             drawer_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, true).with_stagger(tang_motion::Stagger::new(24, 2)),
             drawer_pitch: Default::default(),
+            drawer_entries_memo: Default::default(),
+            label_memo: Default::default(),
             home_cells: Default::default(),
             dock_cells: Default::default(),
             palette_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false),
@@ -2209,16 +2218,7 @@ impl LauncherView {
                 })
             }).into_any_element();
         // Measured in the face and size label_text draws (P); never ellipsized.
-        let ts = cx.text_system().clone();
-        let fits = |s: &str| tang_ui::label_fits(tang_ui::measure_cx(&ts, s, Type::P), cell_w);
-        let text = if label {
-            match lay::grid_label(&app.label, cell_w, fits) {
-                Label::Full(s) | Label::FirstWord(s) => Some(s),
-                Label::None => None,
-            }
-        } else {
-            None
-        };
+        let text = if label { self.grid_label_memo(&app.label, cell_w, cx) } else { None };
         let id = id.clone();
         // Same touch long-press as result rows: opens the popup on this tile.
         let entity = cx.entity().downgrade();
@@ -6904,7 +6904,7 @@ impl LauncherView {
         // searches every profile, like Pixel).
         let tabs = self.drawer_tabs().len() > 1 && self.query.is_empty();
         let tab = self.drawer_tab;
-        drw::entries(&self.apps, &self.query, cfg.t9, |a| {
+        let hide = |a: &LApp| {
             cfg.is_hidden(&a.id)
                 || a.locked_away()
                 || (tabs
@@ -6913,7 +6913,59 @@ impl LauncherView {
                         DrawerTab::Work => !a.work,
                         DrawerTab::Private => !a.private,
                     })
-        })
+        };
+        // Everything the result depends on: query, T9, and per app its id,
+        // label and whether it is hidden (which folds in tab and profile).
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            self.query.hash(&mut h);
+            cfg.t9.hash(&mut h);
+            self.apps.len().hash(&mut h);
+            for a in &self.apps {
+                a.id.0.hash(&mut h);
+                a.label.hash(&mut h);
+                hide(a).hash(&mut h);
+            }
+            h.finish()
+        };
+        if let Some((k, v)) = self.drawer_entries_memo.borrow().as_ref() {
+            if *k == key {
+                return v.clone();
+            }
+        }
+        let v = drw::entries(&self.apps, &self.query, cfg.t9, hide);
+        *self.drawer_entries_memo.borrow_mut() = Some((key, v.clone()));
+        v
+    }
+
+    /// Grid label for `name` in a `cell_w` cell (memoized; see `label_memo`).
+    fn grid_label_memo(&self, name: &str, cell_w: f32, cx: &mut Context<Self>) -> Option<String> {
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            name.hash(&mut h);
+            cell_w.to_bits().hash(&mut h);
+            tang_ui::font_scale().to_bits().hash(&mut h);
+            h.finish()
+        };
+        if let Some((n, out)) = self.label_memo.borrow().get(&key) {
+            if n == name {
+                return out.clone();
+            }
+        }
+        let ts = cx.text_system().clone();
+        let fits = |s: &str| tang_ui::label_fits(tang_ui::measure_cx(&ts, s, Type::P), cell_w);
+        let out = match lay::grid_label(name, cell_w, fits) {
+            Label::Full(s) | Label::FirstWord(s) => Some(s),
+            Label::None => None,
+        };
+        let mut m = self.label_memo.borrow_mut();
+        if m.len() > 4096 {
+            m.clear();
+        }
+        m.insert(key, (name.to_string(), out.clone()));
+        out
     }
 
     /// Which profile tabs exist: Personal always, Work with a work profile,
