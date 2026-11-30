@@ -1001,7 +1001,15 @@ pub mod gesture {
             let mut fx = Vec::new();
             let g = std::mem::take(&mut self.g);
             self.g = match (g, input) {
-                (_, Input::Down { handle: Some(h) }) if c.focused => {
+                // A tap shows the caret handle right under the text, so the
+                // second tap of a double-tap lands on it: inside the double-tap
+                // window it is a plain press (a drag from it still moves the
+                // caret via Pressed → DraggingCaret).
+                (_, Input::Down { handle: Some(h) })
+                    if c.focused
+                        && !(h == Handle::Caret
+                            && self.last_tap.is_some_and(|(at, _)| c.now.saturating_duration_since(at) < Duration::from_millis(DOUBLE_TAP_MS))) =>
+                {
                     let r = c.sel.range();
                     let fixed = match h {
                         Handle::Start => r.end,
@@ -1163,6 +1171,25 @@ pub mod gesture {
             g.step(Input::Down { handle: None }, &ctx(true, Selection::caret(7), 7, 70.0, t1), text);
             let fx = g.step(Input::Up, &ctx(true, Selection::caret(7), 7, 70.0, t1), text);
             assert_eq!(fx, vec![Effect::SelectWord(7), Effect::ShowHandles(true), Effect::ShowToolbar]);
+        }
+
+        #[test]
+        fn double_tap_on_the_caret_handle_selects_word() {
+            // Phone regression: the first tap shows the caret handle under the
+            // text and the second tap hits it; it used to open the caret menu.
+            let t0 = Instant::now();
+            let mut g = GestureState::default();
+            let text = "tang gang";
+            g.step(Input::Down { handle: None }, &ctx(true, Selection::caret(9), 2, 20.0, t0), text);
+            g.step(Input::Up, &ctx(true, Selection::caret(9), 2, 20.0, t0), text);
+            let t1 = t0 + Duration::from_millis(170);
+            g.step(Input::Down { handle: Some(Handle::Caret) }, &ctx(true, Selection::caret(2), 2, 20.0, t1), text);
+            let fx = g.step(Input::Up, &ctx(true, Selection::caret(2), 2, 20.0, t1), text);
+            assert_eq!(fx, vec![Effect::SelectWord(2), Effect::ShowHandles(true), Effect::ShowToolbar]);
+            // Later, a press on the caret handle is a handle drag again.
+            let t2 = t1 + Duration::from_millis(900);
+            g.step(Input::Down { handle: Some(Handle::Caret) }, &ctx(true, Selection::caret(2), 2, 20.0, t2), text);
+            assert!(matches!(g.g, Gesture::DraggingHandle { .. }));
         }
 
         #[test]
