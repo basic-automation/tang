@@ -132,7 +132,15 @@ pub fn wallpaper_colors(wall: Colors) -> Colors {
         bg = mix(wall.bg, away, k);
     }
     let code = mix(bg, wall.text, 0.08);
-    Colors { bg, code, ..wall }
+    // The accent was picked for the wallpaper, not this backdrop: walk it toward the body
+    // text (which clears 7:1 here) until links clear DIM_MIN too.
+    let mut link = wall.link;
+    let mut j = 0.0;
+    while j < 1.0 && contrast_ratio(link, bg) < DIM_MIN {
+        j += 0.05;
+        link = mix(wall.link, wall.text, j);
+    }
+    Colors { bg, code, link, ..wall }
 }
 
 #[cfg(test)]
@@ -157,7 +165,14 @@ mod tests {
             let wall = Colors { bg: t.bg(), text: t.text(), dim: t.text_dim(), link: t.accent(), code: t.surface() };
             let k = Palette::Wallpaper.colors(wall);
             assert!(contrast_ratio(k.text, k.bg) >= BODY_MIN, "{name}: {}", contrast_ratio(k.text, k.bg));
+            assert!(contrast_ratio(k.dim, k.bg) >= DIM_MIN, "{name} dim");
+            assert!(contrast_ratio(k.link, k.bg) >= DIM_MIN, "{name} link {}", contrast_ratio(k.link, k.bg));
+            assert!(contrast_ratio(k.text, k.code) >= DIM_MIN, "{name} code");
         }
+        // A pale accent on a light page is darkened until links read.
+        let pale = Colors { bg: Rgb(0xF2F2F2), text: Rgb(0x202020), dim: Rgb(0x555555), link: Rgb(0xFFE8A0), code: Rgb(0xE0E0E0) };
+        let k = wallpaper_colors(pale);
+        assert!(contrast_ratio(k.link, k.bg) >= DIM_MIN, "pale link {}", contrast_ratio(k.link, k.bg));
         // A deliberately weak pair is pushed to 7:1 too.
         let weak = Colors { bg: Rgb(0x777777), text: Rgb(0xEEEEEE), dim: Rgb(0xCCCCCC), link: Rgb(0xFFFF00), code: Rgb(0x666666) };
         let k = wallpaper_colors(weak);

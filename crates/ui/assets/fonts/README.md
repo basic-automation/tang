@@ -16,6 +16,13 @@ Literata, Inter and Atkinson are subset (no hinting, Latin only):
     pyftsubset IN.ttf --unicodes="U+0000-024F,U+2000-206F,U+20AC,U+2122,U+2190-2193" \
       --layout-features="kern,liga,calt" --no-hinting --desubroutinize --name-IDs='*' --output-file=OUT.ttf
 
+Trade-off: the subset keeps Latin, Latin-1/Extended-A/B and general punctuation only. Upstream
+Inter and Literata also cover Greek and Cyrillic; those were cut to hold the reading faces under
+the ~0.5 MB APK budget. A Greek or Cyrillic article in Serif or Sans therefore falls back to a
+system face for those letters (mixed type inside a paragraph). CJK and emoji were never in these
+families and fall back exactly as they do under DM Mono. To restore Greek/Cyrillic, add
+`U+0370-03FF,U+0400-04FF` to `--unicodes` (roughly +25-35 KB per file before gzip).
+
 OpenDyslexic is shipped **unmodified**: its licence declares the Reserved Font Name
 "OpenDyslexic", and the OFL forbids a modified version (a subset) from using that name.
 Upstream only publishes OTF (CFF) for it.

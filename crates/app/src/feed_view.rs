@@ -213,11 +213,22 @@ pub(super) struct Feed {
     scroll_t0: Option<(Option<Instant>, Instant, u32)>,
     browse_logged: bool,
     smart: smart::SmartUi,
-    /// Reading faces already handed to the text system (registered on first use).
-    read_faces: std::collections::HashSet<Face>,
+    /// Reading faces: inflated off the UI thread and registered on first use.
+    read_faces: HashMap<Face, FaceLoad>,
     /// Reading-theme cross-fade: colours at the change and when it started.
     read_fade: Option<(ReadColors, Instant)>,
+    /// Font / size / spacing / margin change: fade the text out, apply `Some(prefs)`, fade back in (`None`).
+    read_swap: Option<(Instant, Option<tang_feed::prefs::Reading>)>,
 }
+
+/// Load state of a reading face; the reader draws in DM Mono until it is `Ready`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FaceLoad { Loading, Ready, Failed }
+
+/// Reading-text swap: fade out, then (once the new face is ready, at most `SWAP_WAIT`) fade in.
+const SWAP_OUT: f32 = 0.09;
+const SWAP_IN: f32 = 0.14;
+const SWAP_WAIT: f32 = 1.5;
 
 impl Default for Feed {
     fn default() -> Self {
@@ -226,7 +237,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_fade: None,
+            pull: 0.0, seen_past: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_fade: None, read_swap: None,
         }
     }
 }
@@ -1366,8 +1377,10 @@ impl LauncherView {
         let name = subs.iter().find(|s| s.url == e.item.feed_url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(&e.item.feed_url));
         let link = e.item.link.clone().unwrap_or_default();
         let wpm = self.feed.prefs.speed.wpm();
+        let (alpha, swapping) = self.feed_read_swap();
         let face = self.feed_read_face(cx);
         let (k, fading) = self.feed_read_colors(t);
+        let fading = fading || swapping;
         let rd = self.feed.prefs.reading;
         let lh = rd.line_height();
         let gap = rd.size_dp() * lh * 0.75 * tang_ui::font_scale();
@@ -1380,7 +1393,7 @@ impl LauncherView {
             .child(div().flex_1().min_w_0().child(dm(Type::P, c(k.text), name.clone()).overflow_hidden().whitespace_nowrap().text_ellipsis()))
             // Reading font / theme / size sheet; 48 dp target.
             .child(div().id("feed-reader-aa").size(px(48.0)).flex().items_center().justify_center().relative()
-                .children(self.a11y.mark("feed-reader-aa", ax::Role::Button, "Reading settings", ax::flag::CLICKABLE))
+                .children(self.a11y.mark("feed-reader-aa", ax::Role::Button, ax::FEED_READER_AA, ax::flag::CLICKABLE))
                 .child(rt(Type::H4, c(k.text), "Aa"))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Reading; cx.notify(); })))
             // 48 dp touch target around the 32 dp pill.
@@ -1389,7 +1402,7 @@ impl LauncherView {
                 .child(div().h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(k.text)).flex().items_center()
                     .child(dm(Type::P, c(k.text), "Open in Vanadium")))
                 .on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&link, true); })));
-        let mut body = div().id("feed-reader").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll).mb(px(bottom)).px(px(side)).pb(px(24.0)).flex().flex_col().gap(px(gap));
+        let mut body = div().id("feed-reader").opacity(alpha).flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll).mb(px(bottom)).px(px(side)).pb(px(24.0)).flex().flex_col().gap(px(gap));
         match &art {
             None => body = body.child(read_text(face, rd.size_dp(), lh, false, c(k.dim), "Loading…").relative().children(self.a11y.mark("feed-reader-loading", ax::Role::View, "Loading…", 0))),
             Some(Err(err)) => {
@@ -1398,7 +1411,7 @@ impl LauncherView {
             }
             Some(Ok(a)) => {
                 if let Some(h) = a.hero.clone().or(e.item.thumbnail.clone()) {
-                    body = body.child(self.feed_reader_image(t, "feed-hero-img", h, cx));
+                    body = body.child(self.feed_reader_image(k, "feed-hero-img", h, cx));
                 }
                 // motion: static (reader meta, fixed while the reader is open)
                 body = body.child(read_heading(face, rd.size_dp() * 1.4, Type::H2, c(k.text), e.item.title.clone()).relative()
@@ -1439,7 +1452,7 @@ impl LauncherView {
                                 .pl(px(if quote { 12.0 } else { 0.0 })).border_l(px(if quote { 2.0 } else { 0.0 })).border_color(c(k.link)))
                         }
                         Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(k.code)).child(dm(Type::Details, c(k.text), s.clone()))),
-                        Block::Image { src, .. } => body.child(self.feed_reader_image(t, "feed-img", src.clone(), cx).id(("feed-img", bi))),
+                        Block::Image { src, .. } => body.child(self.feed_reader_image(k, "feed-img", src.clone(), cx).id(("feed-img", bi))),
                     };
                 }
             }
@@ -1448,14 +1461,75 @@ impl LauncherView {
         div().size_full().flex().flex_col().bg(c(k.bg)).child(chrome).child(body).children(fading.then(fade_frame)).into_any_element()
     }
 
-    /// The reading face for the current prefs, registered with the text system on first use.
+    /// The face to draw the reader in now: the chosen one once it is registered, else DM Mono.
+    /// A face's first use inflates it off the UI thread; registering happens on a later frame.
     fn feed_read_face(&mut self, cx: &mut Context<Self>) -> Face {
         let f = face_of(self.feed.prefs.reading.font);
-        if f != Face::Tang && self.feed.read_faces.insert(f) {
-            let data = f.font_data().into_iter().map(std::borrow::Cow::Owned).collect();
-            if let Err(e) = cx.text_system().add_fonts(data) { log::error!("load reading font {f:?}: {e:#}"); }
+        self.feed_load_face(f, cx);
+        if f == Face::Tang || self.feed.read_faces.get(&f) == Some(&FaceLoad::Ready) { f } else { Face::Tang }
+    }
+
+    /// Start loading `f` if it has never been tried. A failed face is not marked loaded:
+    /// it stays `Failed` (logged once) and the reader shows DM Mono, never an unknown family.
+    fn feed_load_face(&mut self, f: Face, cx: &mut Context<Self>) {
+        if f == Face::Tang || self.feed.read_faces.contains_key(&f) { return }
+        self.feed.read_faces.insert(f, FaceLoad::Loading);
+        let task = cx.background_executor().spawn(async move { f.font_data() });
+        cx.spawn(async move |this, cx| {
+            let data = task.await;
+            let _ = this.update(cx, |v, cx| {
+                let n = data.len();
+                let ok = n == 2 && match cx.text_system().add_fonts(data.into_iter().map(std::borrow::Cow::Owned).collect()) {
+                    Ok(()) => true,
+                    Err(e) => { log::error!("load reading font {f:?}: {e:#}"); false }
+                };
+                if n != 2 { log::error!("load reading font {f:?}: {n} of 2 files inflated"); }
+                v.feed.read_faces.insert(f, if ok { FaceLoad::Ready } else { FaceLoad::Failed });
+                // Reader already showing DM Mono in place of this face: fade across to it.
+                if ok && face_of(v.feed.prefs.reading.font) == f && v.feed.read_swap.is_none() && matches!(v.feed.screen, Screen::Reader | Screen::Reading) {
+                    let cur = v.feed.prefs.reading;
+                    v.feed_set_reading(cur, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Change font / size / spacing / margins: the text fades out, the change lands, it fades in.
+    fn feed_set_reading(&mut self, new: tang_feed::prefs::Reading, cx: &mut Context<Self>) {
+        self.feed_load_face(face_of(new.font), cx);
+        let (alpha, _) = self.feed_read_swap();
+        // Continue from the opacity shown now so a quick second tap never jumps.
+        let back = std::time::Duration::from_secs_f32((1.0 - alpha) * SWAP_OUT);
+        let t0 = Instant::now().checked_sub(back).unwrap_or_else(Instant::now);
+        self.feed.read_swap = Some((t0, Some(new)));
+    }
+
+    /// Reading-text opacity this frame; `true` while a swap runs (keeps the frame driver on).
+    fn feed_read_swap(&mut self) -> (f32, bool) {
+        let Some((t0, pending)) = self.feed.read_swap else { return (1.0, false) };
+        let el = t0.elapsed().as_secs_f32();
+        match pending {
+            Some(new) => {
+                if el < SWAP_OUT { return (1.0 - el / SWAP_OUT, true) }
+                let f = face_of(new.font);
+                if el < SWAP_WAIT && self.feed.read_faces.get(&f) == Some(&FaceLoad::Loading) { return (0.0, true) }
+                // The theme has its own cross-fade; keep whatever it is now.
+                let next = tang_feed::prefs::Reading { theme: self.feed.prefs.reading.theme, ..new };
+                if self.feed.prefs.reading != next {
+                    self.feed.prefs.reading = next;
+                    self.feed_save_prefs();
+                }
+                self.feed.read_swap = Some((Instant::now(), None));
+                (0.0, true)
+            }
+            None => {
+                if el >= SWAP_IN { self.feed.read_swap = None; return (1.0, false) }
+                let p = el / SWAP_IN;
+                (1.0 - (1.0 - p) * (1.0 - p), true)
+            }
         }
-        f
     }
 
     /// Target reader colours for the current reading theme (wallpaper colours held to 7:1).
@@ -1488,14 +1562,14 @@ impl LauncherView {
     }
 
     /// Images in the reader are optional: loaded automatically only on unmetered, else tap to load.
-    fn feed_reader_image(&mut self, t: &Theme, id: &'static str, src: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn feed_reader_image(&mut self, k: ReadColors, id: &'static str, src: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         if self.feed.show_images || self.feed.thumbs.contains_key(&src) {
             if let Some(im) = self.feed_thumb(&src, cx) {
                 return div().id(id).w_full().rounded(px(12.0)).overflow_hidden().child(img(im).w_full().h(px(200.0)).object_fit(gpui::ObjectFit::Cover));
             }
         }
-        div().id(id).h(px(48.0)).rounded(px(12.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
-            .child(dm(Type::Details, c(t.text_dim()), "Tap to load image"))
+        div().id(id).h(px(48.0)).rounded(px(12.0)).bg(c(k.code)).flex().items_center().justify_center()
+            .child(dm(Type::Details, c(k.dim), "Tap to load image"))
             .on_click(cx.listener(move |v, _, _w, cx| { v.feed.show_images = true; let _ = v.feed_thumb(&src, cx); cx.notify(); }))
     }
 
@@ -2158,13 +2232,19 @@ impl LauncherView {
     /// Reading sheet: a live sample in the chosen face / theme / size, then the choices.
     /// The sheet itself stays in Tang chrome; only the sample takes the reading theme.
     fn feed_sheet_reading(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (alpha, swapping) = self.feed_read_swap();
         let face = self.feed_read_face(cx);
         let (k, fading) = self.feed_read_colors(t);
-        let rd = self.feed.prefs.reading;
+        let fading = fading || swapping;
+        // Rows show the choice being swapped to, not the one fading out.
+        let rd = match self.feed.read_swap { Some((_, Some(n))) => n, _ => self.feed.prefs.reading };
+        let cur = self.feed.prefs.reading;
+        let sz = cur.size_dp();
         let sample = div().id("frd-sample").mx_5().mb_2().p_4().rounded(px(16.0)).border_2().border_color(c(t.text())).bg(c(k.bg)).flex().flex_col().gap_1()
-            .child(read_heading(face, rd.size_dp() * 1.25, Type::H4, c(k.text), "Read your way"))
-            .child(read_text(face, rd.size_dp(), rd.line_height(), false, c(k.text), "The quick feed went bang; the lazy reader sprang."))
-            .child(read_text(face, rd.size_dp() * 0.8, 1.4, false, c(k.link), "A link that rang"))
+            .child(div().opacity(alpha).flex().flex_col().gap_1()
+                .child(read_heading(face, sz * 1.25, Type::H4, c(k.text), "Read your way"))
+                .child(read_text(face, sz, cur.line_height(), false, c(k.text), "The quick feed went bang; the lazy reader sprang."))
+                .child(read_text(face, sz * 0.8, 1.4, false, c(k.link), "A link that rang")))
             // motion: static (invisible frame driver while the reading theme cross-fades)
             .children(fading.then(fade_frame));
         let head = |s: &'static str| div().px_5().pt_3().pb_1().child(dm(Type::Label, c(t.text_dim()), s));
@@ -2186,24 +2266,29 @@ impl LauncherView {
             (ReadFont::Dyslexic, "OpenDyslexic, no letter wrang", "Weighted bottoms keep letters hanging"),
         ] {
             col = col.child(self.sheet_row(t, ("frd-font", f as usize), mark(rd.font == f, label), sub.into(), false)
-                .on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.reading.font = f; v.feed_save_prefs(); cx.notify(); })));
+                .on_click(cx.listener(move |v, _, _w, cx| { let mut r = v.feed_reading_next(); r.font = f; v.feed_set_reading(r, cx); cx.notify(); })));
         }
         let step = |id: &'static str, glyph: &'static str| div().id(id).size(px(44.0)).flex_none().rounded(px(22.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rt(Type::H4, c(t.text()), glyph));
         col = col.child(self.sheet_row(t, "frd-size", "Size — bigger bang".into(), format!("{:.0} dp", rd.size_dp()), false)
             .child(div().flex().gap_2()
-                .child(step("frd-size-down", "−").on_click(cx.listener(|v, _, _w, cx| { let r = &mut v.feed.prefs.reading; r.size = r.size.min(4).saturating_sub(1); v.feed_save_prefs(); cx.notify(); })))
-                .child(step("frd-size-up", "+").on_click(cx.listener(|v, _, _w, cx| { let r = &mut v.feed.prefs.reading; r.size = (r.size + 1).min(4); v.feed_save_prefs(); cx.notify(); })))));
+                .child(step("frd-size-down", "−").on_click(cx.listener(|v, _, _w, cx| { let mut r = v.feed_reading_next(); r.size = r.size.min(4).saturating_sub(1); v.feed_set_reading(r, cx); cx.notify(); })))
+                .child(step("frd-size-up", "+").on_click(cx.listener(|v, _, _w, cx| { let mut r = v.feed_reading_next(); r.size = (r.size + 1).min(4); v.feed_set_reading(r, cx); cx.notify(); })))));
         col = col.child(head("Breathing room"));
         for (l, label) in [(Leading::Compact, "Snug"), (Leading::Normal, "Sprang"), (Leading::Airy, "Airy-fang")] {
             col = col.child(self.sheet_row(t, ("frd-lead", l as usize), mark(rd.leading == l, label), String::new(), false)
-                .on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.reading.leading = l; v.feed_save_prefs(); cx.notify(); })));
+                .on_click(cx.listener(move |v, _, _w, cx| { let mut r = v.feed_reading_next(); r.leading = l; v.feed_set_reading(r, cx); cx.notify(); })));
         }
         col = col.child(head("Margins"));
         for (w, label) in [(Width::Narrow, "Slim"), (Width::Normal, "Mid"), (Width::Wide, "Wide-swang")] {
             col = col.child(self.sheet_row(t, ("frd-width", w as usize), mark(rd.width == w, label), String::new(), false)
-                .on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.reading.width = w; v.feed_save_prefs(); cx.notify(); })));
+                .on_click(cx.listener(move |v, _, _w, cx| { let mut r = v.feed_reading_next(); r.width = w; v.feed_set_reading(r, cx); cx.notify(); })));
         }
         col.into_any_element()
+    }
+
+    /// Reading prefs a new tap builds on: a swap still pending, else the live ones.
+    fn feed_reading_next(&self) -> tang_feed::prefs::Reading {
+        match self.feed.read_swap { Some((_, Some(n))) => n, _ => self.feed.prefs.reading }
     }
 
     fn feed_sheet_confirm_reset(&mut self, t: &Theme, r: Reset, cx: &mut Context<Self>) -> AnyElement {
