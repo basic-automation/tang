@@ -498,7 +498,81 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 
 **Exit:** tap "Read this thang" on a 10-minute article on the 10a: audio starts in < 700 ms, plays through with the screen off, the highlight follows each spoken word, and battery cost per 10 min is recorded.
 
-## Later
-- Android AppWidgets (`AppWidgetHost` via native views over the Rust surface); Tang's own widgets are Phase 6
-- Notification dots
-- Custom GrapheneOS build making this the system launcher (gestures/Recents)
+## Phase 11 — App widgets, finished
+**Goal:** any Android app widget behaves like part of Tang: it sits under every sheet and scrim, moves and fades with its page, and is as reachable for TalkBack as Tang's own widgets.
+
+**Status (2026-11-30): the base shipped in Phases 4 / 4.6** (`AppWidgetHost` hosting real Views over the GPUI surface: picker with previews, bind dialog, configure activity, column spans, edit mode, `PinItemRequest`; `android/java/dev/physics515/launcher/WidgetHost.java`, `crates/android-bridge/src/widgets.rs`, `crates/app/src/widget_drag.rs`). This phase is what the morning phone round (2026-11-30) found left over.
+
+**Layering**
+- [ ] Native widget Views draw above the GPUI surface, so every overlay must hide them by hand (`sync_widgets` list; Wrangle pages, weather, calendars, icon picker and the Lowdown menu were missing until 3899610). Replace the list with one rule: any sheet, scrim or menu that covers home hides widgets, enforced by a test that walks every overlay flag
+- [ ] Under a scrim, show a snapshot instead of nothing: capture each widget View to a bitmap when an overlay opens and draw it in GPUI under the dim, so the widget dims with home rather than vanishing
+- [ ] Page swipes and the home ↔ search swap: widgets already ride the page offset and fade (C23); check they never lag a frame behind GPUI at 120 Hz (Perfetto trace)
+
+**Picker and setup**
+- [ ] Widget previews load lazily and show blank for a moment the first time; cache rendered previews per provider + version
+- [ ] A configure activity that won't finish (AccuWeather "Create Widget" with no location) leaves the user stuck there; Back must cancel cleanly (it does) and Tang should say what happened in the -ang voice
+- [ ] TalkBack: hide home's nodes from the accessibility tree while the full-screen picker is open (home was still reachable behind it, 2026-11-30)
+- [ ] Android 12+ sizing: honour `targetCellWidth/Height`, `maxResizeWidth/Height` and `reconfigurable`; offer "Reconfigure" in the widget menu where supported
+
+**Robustness**
+- [ ] Leaked AppWidget ids are freed on start (58dbd84 + e4ceafe); add the regression check to the Phase 8 suite
+- [ ] Provider updates, app uninstall and app updates: a widget whose provider disappears fades out with the Undo snackbar, never a blank frame
+- [ ] Widgets in folders' and workspaces' edge cases: moving a widget across pages and workspaces keeps its id bound (no reconfigure)
+
+**Tests**
+- [ ] Host: overlay → widgets-hidden rule covers every overlay flag; leaked-id reconciliation; layout round-trip with widgets on every page type
+- [ ] Device: open each sheet over a placed clock widget → nothing draws above the sheet; swipe pages ×20 with widgets at columns 0, 5 and the right edge → no drift; uninstall a widget's app → it leaves cleanly
+
+**Exit:** a week of daily use on the 10a with three third-party widgets (clock, calendar, weather) placed off column 0: no widget ever draws over a sheet, drifts, goes blank or needs reconfiguring.
+
+## Phase 12 — Notifications on home
+**Goal:** notification dots grow into a quiet, glanceable notification surface on home: what's new, from whom, without opening the shade, and nothing leaves the phone.
+
+**Status (2026-11-30): dots shipped in Phase 4.6** (`NotifListener.java`, dots on home, dock and drawer, newest notification in the long-press popup, events in `crates/android-bridge/src/events.rs`). Not started beyond that.
+
+**Dots**
+- [ ] Dot colour from the app icon's dominant colour (Pixel-style), contrast-checked against the wallpaper theme
+- [ ] Optional count ("3") for apps with several notifications; a folder shows a dot when any app inside has one
+- [ ] Respect the per-app "Allow notification dot" system setting and conversation priority; silent notifications never dot
+
+**Popup and actions**
+- [ ] Long-press popup lists every notification for the app (not only the newest), swipe to dismiss, tap to open
+- [ ] Notification actions (reply, mark read, archive) run from the popup through the notification's own `PendingIntent`s; inline reply uses Tang's text field
+- [ ] Animations: dots and rows enter and leave (nothing pops); dismiss slides out
+
+**Privacy and settings**
+- [ ] Notification text is read only in memory, never stored or logged; only counts and package names persist
+- [ ] One home for these settings (Home Shebang → Notifications), per `docs/audits/settings-menus.md`
+- [ ] Resolve Phase 9 open question 3 (may the Lowdown read notification text?) before anything else reads it
+
+**Tests**
+- [ ] Host: dot / count model from a stream of post / remove events, folder aggregation, silent and conversation rules
+- [ ] Device: post, update and remove notifications from a test app → dots, counts and popup rows track within one frame; reply from the popup reaches the app; revoke notification access → dots fade out and the popup says how to turn them back on
+
+**Exit:** with notification access granted, the 10a shows correct dots and counts for a day of real use, and replying to a message from the home popup works without opening the app.
+
+## Phase 13 — Tang as the GrapheneOS system launcher
+**Goal:** a custom GrapheneOS build where Tang is the system launcher, so it gets what a third-party home app can't: Recents / overview, the gesture-nav home and back animations, and its own launch and close transitions.
+
+**Status (2026-11-30): not started.** Today Tang is a regular app holding `ROLE_HOME`; the limits are recorded in Phases 4 / 4.6 (Recents, the gesture-nav home animation, Android 16's own launch transition for third-party homes) and in the README notes.
+
+**Build**
+- [ ] Reproducible GrapheneOS build for the 10a with Tang as a prebuilt privileged app (`privapp-permissions` allowlist), signed with the build's platform key; the stock launcher stays available as a fallback
+- [ ] Keep the regular APK working: the system build only adds capabilities behind feature checks, so the Play-free sideload path never breaks
+- [ ] Updates: Tang updates ship with the OS build (or as a signed APK update the system accepts); document the flow in `docs/release.md`
+
+**Recents and gestures**
+- [ ] Recents provider (the Quickstep role): task list and thumbnails from the system, swipe-up-and-hold to overview, swipe between tasks on the gesture bar, clear all
+- [ ] Gesture-nav home animation: the app window shrinks into its icon (or the widget it came from), driven by the RecentsAnimation / remote-transition APIs
+- [ ] Launch and close transitions from the icon, replacing Android's default for third-party homes
+- [ ] Back to home predictive animation
+
+**Safety**
+- [ ] Crash-loop guard as today: three crashes fall back to the stock launcher, not a boot loop
+- [ ] Privileged permissions are only the ones Recents and transitions need; everything else stays as unprivileged as the APK
+- [ ] GrapheneOS hardening stays on (hardened malloc, exploit protection) and nothing weakens the verified-boot chain
+
+**Tests**
+- [ ] Device: flash the build on a spare device first, then the 10a; Recents, home gesture, launch/close and back animations at 120 Hz with no dropped frames; crash-loop fallback; OTA update keeps the layout
+
+**Exit:** the 10a runs the custom build for a week with Tang as system launcher: Recents and every gesture animation work, nothing falls back to the stock launcher, and the regular APK still installs and runs on stock GrapheneOS.
