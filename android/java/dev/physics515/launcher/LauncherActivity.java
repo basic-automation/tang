@@ -121,6 +121,12 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         if (!WidgetHost.onActivityResult(req, res, data) && !Recordings.onActivityResult(req, res, data) && !ThemeImport.onActivityResult(req, res, data) && !LauncherBridge.feedOnActivityResult(req, res, data)) super.onActivityResult(req, res, data);
     }
     @Override protected void onResume() { super.onResume(); nativeResumed(); }
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Clip reads only answer the focused app; refresh the toolbar's cache
+        // here, off the gesture path.
+        if (hasFocus) LauncherBridge.clipRefresh();
+    }
     @Override protected void onPause() { nativePaused(); super.onPause(); }
     @Override protected void onDestroy() {
         if (!isChangingConfigurations()) Recordings.stop();
@@ -323,11 +329,11 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
 
     /** Rust -> Java mirror sync (LauncherBridge.imeSync, text-fields.md §5.3). */
     static void imeSync(String text, int selStart, int selEnd, int compStart, int compEnd,
-                        int ackSeq, boolean textChanged, boolean force) {
+                        int gen, boolean textChanged, boolean restart) {
         LauncherActivity a = current;
         if (a == null) return;
         a.runOnUiThread(() -> {
-            if (a.input != null) a.input.sync(text, selStart, selEnd, compStart, compEnd, ackSeq, textChanged, force);
+            if (a.input != null) a.input.sync(text, selStart, selEnd, compStart, compEnd, gen, textChanged, restart);
         });
     }
 
@@ -388,9 +394,10 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
             lastCs = lastCe = -1;
         }
 
-        void sync(String text, int s, int e, int cs, int ce, int ackSeq, boolean textChanged, boolean force) {
-            // The IME is mid-burst; Rust will apply those ops and catch up.
-            if (!force && ackSeq < seq) return;
+        void sync(String text, int s, int e, int cs, int ce, int gen, boolean textChanged, boolean restart) {
+            // Rust's state always wins: it already applied every report it
+            // drained, and drops the ones still queued from before this sync
+            // once it sees the kind-9 confirmation below.
             suppress = true;
             depth++;
             try {
@@ -415,8 +422,9 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
             lastCs = BaseInputConnection.getComposingSpanStart(ed);
             lastCe = BaseInputConnection.getComposingSpanEnd(ed);
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (textChanged || force) imm.restartInput(this);
+            if (textChanged || restart) imm.restartInput(this);
             else imm.updateSelection(this, lastA, lastB, lastCs, lastCe);
+            nativeIme(session, 9, "", gen, 0, -1, -1, ++seq);
         }
 
         private void endEdit(int kind) {

@@ -138,13 +138,16 @@ impl LauncherView {
     }
 
     /// Push the focused field to the Java mirror (§5.3).
-    pub(crate) fn ime_sync(&mut self, text_changed: bool, force: bool) {
+    /// Java always applies it (`restart` also restarts input); snapshots it
+    /// took before applying are dropped by `ime::drain`.
+    pub(crate) fn ime_sync(&mut self, text_changed: bool, restart: bool) {
         let Some(s) = self.focused_edit_mut() else { return };
         let e = &s.edit;
         let sel = e.selection();
         let (a, b) = (e.byte_to_utf16(sel.anchor) as i32, e.byte_to_utf16(sel.head) as i32);
         let comp = e.marked().map_or((-1, -1), |m| (e.byte_to_utf16(m.start) as i32, e.byte_to_utf16(m.end) as i32));
-        ime::sync(e.text(), (a.min(b), a.max(b)), comp, s.ack_seq, text_changed, force);
+        // Anchor/head order kept, so a reversed selection survives the trip.
+        ime::sync(e.text(), (a, b), comp, text_changed, restart);
         s.synced_rev = s.edit.rev();
     }
 
@@ -181,7 +184,6 @@ impl LauncherView {
                     let Some(s) = self.field_state_mut(f) else { continue };
                     let rev = s.edit.rev();
                     let r = s.edit.apply_mirror(&ev.text, (ev.a.max(0) as usize, ev.b.max(0) as usize), ev.composing());
-                    s.ack_seq = ev.seq;
                     let changed = s.edit.rev() != rev;
                     if changed {
                         s.on_ime_edit();

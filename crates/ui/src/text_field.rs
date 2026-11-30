@@ -156,8 +156,6 @@ pub struct TextFieldState {
     anim: Rc<RefCell<RenderAnim>>,
     scroll_x: Rc<Cell<f32>>,
     wake: Rc<Cell<Option<Instant>>>,
-    /// Last applied Java seq (ack for ime_sync).
-    pub ack_seq: i32,
     /// Text revision the IME mirror last agreed with.
     pub synced_rev: u64,
 }
@@ -181,6 +179,8 @@ struct Geo {
     start: Point<Pixels>,
     end: Point<Pixels>,
     toolbar: Bounds<Pixels>,
+    /// Window width, for clamping the toolbar on screen.
+    view_w: f32,
 }
 
 impl Default for TextFieldState {
@@ -205,7 +205,6 @@ impl TextFieldState {
             anim: Rc::new(RefCell::new(RenderAnim { empty_since: (text.is_empty(), None), ..Default::default() })),
             scroll_x: Rc::default(),
             wake: Rc::default(),
-            ack_seq: 0,
             synced_rev: 0,
         }
     }
@@ -556,6 +555,7 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
             let (ps, pe, ph) = (pos(r.start), pos(r.end), pos(sel.head));
             let mut g = geo.get();
             g.bounds = bounds;
+            g.view_w = f32::from(window.viewport_size().width);
             g.line_h = lh;
             g.start = ps;
             g.end = pe;
@@ -675,9 +675,8 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
             if moving {
                 window.request_animation_frame();
             } else if focused {
-                let since = Instant::now().saturating_duration_since(Instant::now());
-                let _ = since;
-                let due = Instant::now() + next_blink_ramp(Duration::ZERO).min(Duration::from_millis(1000));
+                let now = Instant::now();
+                let due = now + next_blink_ramp(now.saturating_duration_since(last_activity)).min(Duration::from_millis(1000));
                 if wake.get().is_none_or(|w| w <= Instant::now()) {
                     wake.set(Some(due));
                     let wake2 = wake.clone();
@@ -700,13 +699,18 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
                     (p.x - c.x).abs() < px(HANDLE_HIT / 2.) && (p.y - c.y).abs() < px(HANDLE_HIT / 2.)
                 };
                 if r.is_empty() {
-                    near(ph, 0.0).then_some(Handle::Caret)
-                } else if near(pe, hs / 2.) {
-                    Some(Handle::End)
-                } else if near(ps, -hs / 2.) {
-                    Some(Handle::Start)
-                } else {
-                    None
+                    return near(ph, 0.0).then_some(Handle::Caret);
+                }
+                // Short words overlap the two hit boxes: take the nearer centre.
+                let d2 = |tip: Point<Pixels>, dx: f32| {
+                    let (x, y) = (f32::from(p.x - tip.x) - dx, f32::from(p.y - tip.y) - (lh + hs / 2.));
+                    x * x + y * y
+                };
+                match (near(ps, -hs / 2.), near(pe, hs / 2.)) {
+                    (true, true) => Some(if d2(ps, -hs / 2.) < d2(pe, hs / 2.) { Handle::Start } else { Handle::End }),
+                    (true, false) => Some(Handle::Start),
+                    (false, true) => Some(Handle::End),
+                    _ => None,
                 }
             };
             let visible = bounds.intersect(&window.content_mask().bounds);
@@ -817,14 +821,20 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
         let bar_h = 48.0;
         let flip = f32::from(g.start.y) - bar_h - 8.0 < 56.0;
         let rise = 4.0 * (1.0 - bar_p);
-        let y = if flip { top_rel + g.line_h + HANDLE + 8.0 + rise } else { top_rel - bar_h - 8.0 + rise };
+        // Enters moving away from the text: up when above, down when flipped below.
+        let y = if flip { top_rel + g.line_h + HANDLE + 8.0 - rise } else { top_rel - bar_h - 8.0 + rise };
+        // Centre on the selection with the bar's real width (last frame's
+        // measure; a generous guess before it is known), 16 dp from both edges.
+        let bar_w = if g.toolbar.size.width > px(0.) { f32::from(g.toolbar.size.width) } else { 360.0 };
+        let (lo, hi) = (16.0 - f32::from(g.bounds.left()), g.view_w - 16.0 - bar_w - f32::from(g.bounds.left()));
+        let bar_left = (mid_x - bar_w / 2.0).min(hi).max(lo);
         let geo3 = st.geo.clone();
         let items = st.toolbar.items.clone();
         let bar = div()
             .id(("tf-bar", 0usize))
             .absolute()
             .top(px(y))
-            .left(px((mid_x - 120.0).max(-f32::from(g.bounds.left()) + 16.0)))
+            .left(px(bar_left))
             .flex()
             .flex_row()
             .items_center()
@@ -874,6 +884,11 @@ pub mod gesture {
     use launcher_core::text_edit::{Selection, TextEdit};
 
     use super::{DOUBLE_TAP_MS, TOUCH_SLOP};
+
+    /// The press landed on the caret (within one grapheme of it).
+    fn near_caret(text: &str, idx: usize, head: usize) -> bool {
+        idx == head || TextEdit::prev_grapheme(text, head) == idx || TextEdit::next_grapheme(text, head) == idx
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Handle {
@@ -974,7 +989,9 @@ pub mod gesture {
                     let (dx, dy) = ((c.x - x).abs(), (c.y - y).abs());
                     if dx.max(dy) <= TOUCH_SLOP {
                         Gesture::Pressed { x, y, t0, idx }
-                    } else if !c.focused || (c.multi_line && dy > dx) || dy > dx {
+                    } else if !c.focused || dy > dx || !(c.sel.is_empty() && near_caret(text, idx, c.sel.head)) {
+                        // Only a drag that starts on the caret moves it; any
+                        // other swipe (page change, scroll) passes through.
                         Gesture::PassThrough
                     } else {
                         fx.extend([HideToolbar, SetCaret(c.idx)]);
@@ -1079,6 +1096,21 @@ pub mod gesture {
             let fx = g.step(Input::Up, &ctx(true, Selection::caret(3), 8, 80.0, t1), text);
             assert!(fx.contains(&Effect::SetCaret(8)) && fx.contains(&Effect::ImeSync));
             assert_eq!(g.g, Gesture::Idle);
+        }
+
+        #[test]
+        fn sideways_swipe_passes_through_unless_it_starts_on_the_caret() {
+            let t0 = Instant::now();
+            let text = "hello world";
+            let mut g = GestureState::default();
+            g.step(Input::Down { handle: None }, &ctx(true, Selection::caret(11), 2, 20.0, t0), text);
+            g.step(Input::Move, &ctx(true, Selection::caret(11), 6, 60.0, t0), text);
+            assert_eq!(g.g, Gesture::PassThrough, "page swipe from mid-text");
+            let mut g = GestureState::default();
+            g.step(Input::Down { handle: None }, &ctx(true, Selection::caret(3), 3, 30.0, t0), text);
+            let fx = g.step(Input::Move, &ctx(true, Selection::caret(3), 6, 60.0, t0), text);
+            assert_eq!(g.g, Gesture::DraggingCaret);
+            assert!(fx.contains(&Effect::SetCaret(6)));
         }
 
         #[test]

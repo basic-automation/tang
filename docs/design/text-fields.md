@@ -276,13 +276,13 @@ Changes in `LauncherActivity.java`:
   - `NO_SUGGESTIONS` stays off so autocorrect works.
   - Passed via `show_keyboard_with_type`, extended with a flags int.
 
-### 5.3 Rust → Java (`LauncherBridge.imeSync(text, selStart, selEnd, compStart, compEnd, ackSeq)`)
+### 5.3 Rust → Java (`LauncherBridge.imeSync(text, selStart, selEnd, compStart, compEnd, gen, textChanged, restart)`)
 A new static Java method, called through the existing `LauncherBridge` JNI env in `android-bridge/src/actions.rs` (`pub fn ime_sync(...)`).
 
 - Called **when focus changes** (full text) and **after any Rust-originated change**: tap-to-place, handle drag, toolbar cut/paste/select-all, cap trim, programmatic clear.
 - Java applies it with a `suppress` flag, so the mirror's own watchers do not echo it back. It does `editable.replace(0, len, text)` only if the text differs, then `setSelection`, then `setComposingRegion` or `finishComposingText`. After that it calls `imm.updateSelection(view, selStart, selEnd, compStart, compEnd)`. **This call is what makes Gboard's suggestion strip and cursor-swipe follow the caret.**
 - If the text changed under the IME (cut/paste/cap trim), call `imm.restartInput(view)` instead of `updateSelection`.
-- `ackSeq` echoes the last Java `seq` that Rust has applied. Java drops any `imeSync` whose `ackSeq` is older than ops it has sent since, because the IME is mid-burst and Rust will catch up. This is the only race guard needed, because both sides apply the same deterministic ops.
+- `gen` is a Rust sync generation. Java always applies the sync (Rust's state wins; it has already applied every report it drained) and then reports kind 9 with `a = gen`. Until Rust has seen kind 9 for its latest `gen`, `ime::drain` drops queued snapshots: they were taken from a mirror the sync overwrote, and applying them would revert the Rust edit (cut, paste, caret tap). An earlier `ackSeq`/`seq` guard dropped Rust's syncs instead and lost caret moves and pastes whenever the per-field ack lagged Java's global counter. Selection is sent as (anchor, head), possibly reversed.
 
 ### 5.4 Sequence examples
 **Gboard spacebar swipe left 3:** IME → `setSelection(5,5)` → Java mirror → kind 5 (5,5,seq 41). Rust converts UTF-16 to bytes and calls `set_caret`. The caret animates. Rust state equals the mirror, so there is no echo.

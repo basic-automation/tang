@@ -1372,15 +1372,15 @@ public final class LauncherBridge {
 
     /** Rust -> Java: make the IME mirror equal the focused field. */
     public static void imeSync(String text, int selStart, int selEnd, int compStart, int compEnd,
-                               int ackSeq, boolean textChanged, boolean force) {
-        LauncherActivity.imeSync(text, selStart, selEnd, compStart, compEnd, ackSeq, textChanged, force);
+                               int gen, boolean textChanged, boolean restart) {
+        LauncherActivity.imeSync(text, selStart, selEnd, compStart, compEnd, gen, textChanged, restart);
     }
 
     /** Put plain text on the system clipboard. */
     public static void clipSet(String text, String label) {
         android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm == null) return;
-        try { cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text)); } catch (Exception ignored) {}
+        try { cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text)); clipCache = 1; } catch (Exception ignored) {}
     }
 
     /** Primary clip as text, or null. Android 10+ only answers the focused app. */
@@ -1395,11 +1395,38 @@ public final class LauncherBridge {
         } catch (Exception e) { return null; }
     }
 
+    /**
+     * Whether the clip is text, from a cache so the toolbar never makes a
+     * Binder call on the gesture path. Kept fresh by a primary-clip listener
+     * (fires while Tang is focused) and refreshed when the window regains
+     * focus (the clip may have changed while another app was in front).
+     */
+    private static volatile int clipCache = -1; // -1 unknown, 0 no, 1 yes
+    private static boolean clipListening;
+
     public static boolean clipHas() {
+        int c = clipCache;
+        if (c >= 0) return c == 1;
+        return clipRefresh();
+    }
+
+    /** Recompute the cache (UI thread on focus gain; once lazily). */
+    static boolean clipRefresh() {
         android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm == null || !cm.hasPrimaryClip()) return false;
-        android.content.ClipDescription d = cm.getPrimaryClipDescription();
-        return d != null && (d.hasMimeType("text/*") || d.hasMimeType("text/plain"));
+        if (cm == null) { clipCache = 0; return false; }
+        synchronized (LauncherBridge.class) {
+            if (!clipListening) {
+                clipListening = true;
+                try { cm.addPrimaryClipChangedListener(LauncherBridge::clipRefresh); } catch (Exception ignored) {}
+            }
+        }
+        boolean has;
+        try {
+            android.content.ClipDescription d = cm.hasPrimaryClip() ? cm.getPrimaryClipDescription() : null;
+            has = d != null && (d.hasMimeType("text/*") || d.hasMimeType("text/plain"));
+        } catch (Exception e) { has = false; }
+        clipCache = has ? 1 : 0;
+        return has;
     }
 
     public static int sdkInt() { return android.os.Build.VERSION.SDK_INT; }
