@@ -251,7 +251,8 @@ pub fn list(user_dir: Option<&Path>) -> (Vec<Bundle>, Vec<Error>) {
     let mut errs = vec![];
     out.push(retro_stripe());
     for n in builtin_names().filter(|n| !n.starts_with("retro-stripe-")) {
-        let theme = builtin(n).expect("builtin parses");
+        let mut theme = builtin(n).expect("builtin parses");
+        enforce_contrast(&mut theme);
         out.push(Bundle { id: n.into(), name: title(n), icons: IconStyle::Original, backdrop: Backdrop::Generated, theme: Some(theme), builtin: true });
     }
     out.sort_by_key(|b| rank(&b.id));
@@ -300,6 +301,8 @@ pub fn uses_palette_mode(b: &Bundle) -> bool {
 /// WCAG AA ratios the import enforces (text on bg/surface, accent on bg).
 pub const MIN_TEXT: f64 = 4.5;
 pub const MIN_ACCENT: f64 = 3.0;
+/// Dim text (`text_dim`) on bg/surface.
+pub const MIN_DIM: f64 = 3.0;
 
 /// Fix an imported palette so text and accent clear AA on background and
 /// surface, moving only lightness (away from the background). Returns the
@@ -313,6 +316,7 @@ pub fn enforce_contrast(t: &mut Theme) -> Vec<&'static str> {
         ("bright_foreground", &mut p.bright_foreground, MIN_TEXT),
         ("foreground", &mut p.foreground, MIN_TEXT),
         ("accent", &mut p.accent, MIN_ACCENT),
+        ("dark_foreground", &mut p.dark_foreground, MIN_DIM),
     ] {
         let worst = |c: crate::Oklch| bgs.iter().map(|b| contrast_ratio(c.to_rgb_in(Gamut::Srgb), b.to_rgb_in(Gamut::Srgb))).fold(f64::INFINITY, f64::min);
         if worst(*c) >= min {
@@ -471,6 +475,27 @@ mod tests {
         assert!(contrast_ratio(th.text(), th.bg()) >= MIN_TEXT - 0.05);
     }
 
+    /// Phase 8 a11y gate: every built-in bundle (each background's theme
+    /// too) as drawn: `text` on `bg`/`surface` ≥ 4.5:1, `text_dim` ≥ 3:1.
+    #[test]
+    fn every_builtin_bundle_meets_text_contrast() {
+        let (bundles, _) = list(None);
+        let mut bad = vec![];
+        for b in bundles.iter().filter(|b| b.id != WALLPAPER) {
+            let n = match &b.backdrop { Backdrop::Images(v) => v.len().max(1), _ => 1 };
+            for i in 0..n {
+                let Some(th) = b.theme_at(i) else { continue };
+                for (role, c, min) in [("text", th.text(), MIN_TEXT), ("text_dim", th.text_dim(), MIN_DIM)] {
+                    for (bn, bg) in [("bg", th.bg()), ("surface", th.surface())] {
+                        let r = contrast_ratio(c, bg);
+                        if r < min { bad.push(format!("{}[{i}] {role}/{bn} = {r:.2}", b.id)); }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "contrast failures:\n{}", bad.join("\n"));
+    }
+
     #[test]
     fn retro_stripe_and_outrun_pass_aa() {
         for n in builtin_names().filter(|n| n.starts_with("retro-stripe") || *n == "outrun") {
@@ -518,9 +543,11 @@ mod tests {
 
     #[test]
     fn good_palette_is_untouched() {
+        // Once fixed, a palette that passes is left exactly as it is.
         let mut t = builtin("tokyo-night").unwrap();
+        assert_eq!(enforce_contrast(&mut t), vec!["dark_foreground"]);
         let before = t.clone();
-        enforce_contrast(&mut t);
+        assert!(enforce_contrast(&mut t).is_empty());
         assert_eq!(t, before);
     }
 }
