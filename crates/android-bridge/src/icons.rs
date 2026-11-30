@@ -2,10 +2,14 @@
 //! Disk cache: `cache/icons/{hash}.bgra` = 16-byte header (w, h, version, 0)
 //! + straight-alpha BGRA, which is what GPUI's `RenderImage` wants.
 
+#[cfg(target_os = "android")]
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashSet, VecDeque};
+#[cfg(target_os = "android")]
 use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "android")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 
 use async_channel::{Receiver, Sender};

@@ -1,0 +1,25 @@
+# Feed + reader, against a phone files/ copy that has a feed page left of home:
+#   scripts/desktop.sh --headless --from-backup tang-backups/<dir>/files.tar \
+#     --script scripts/desktop/feed-reader.toml
+# Shots of personal data stay in --shots (default target/desktop-shots): never commit them.
+[[step]]
+wait = 800
+shot = "home"
+
+# Swipe right: the feed page. Let the fling settle before tapping, or the tap
+# only stops the momentum (as on the phone).
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 3000
+shot = "feed"
+
+[[step]]
+tap = [205, 800]
+wait = 2500
+shot = "reader"
+
+[[step]]
+key = "back"
+wait = 900
+shot = "feed-again"
