@@ -132,7 +132,9 @@ pub fn split_sentences(text: &str) -> Vec<(usize, usize)> {
     let idx: Vec<(usize, char)> = text.char_indices().collect();
     for (k, &(i, c)) in idx.iter().enumerate() {
         let end_mark = matches!(c, '.' | '!' | '?' | '…' | '。' | '！' | '？');
-        if !end_mark { continue; }
+        // A mark already swallowed by the previous sentence's closing run
+        // (`?.`, `!".`) sits before `start`: nothing to cut there.
+        if !end_mark || i < start { continue; }
         let mut j = k + 1;
         // Closing quotes/brackets and repeated marks stay with the sentence.
         while j < idx.len() && matches!(idx[j].1, '"' | '\'' | '”' | '’' | ')' | ']' | '.' | '!' | '?') { j += 1; }
@@ -319,6 +321,13 @@ mod tests {
 
     fn sents(t: &str) -> Vec<&str> { split_sentences(t).into_iter().map(|(s, e)| &t[s..e]).collect() }
 
+    #[test]
+    fn mark_runs_dont_panic() {
+        // Regression: a `.` swallowed by the previous `?`'s closing run used to
+        // slice text[start..i] backwards (crashed read-aloud on an HN article).
+        assert_eq!(sents("Really?. Yes. Wow!\". Then \"ok?\". Done."), vec!["Really?.", "Yes.", "Wow!\".", "Then \"ok?\".", "Done."]);
+        for t in ["a?. B", "a!.. B", "x?\". Y", "?.", ". . .", "e.g.. Z"] { let _ = split_sentences(t); }
+    }
     #[test]
     fn splits_basic() {
         assert_eq!(sents("Hello there. How are you? Fine!"), vec!["Hello there.", "How are you?", "Fine!"]);

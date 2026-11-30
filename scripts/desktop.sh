@@ -14,6 +14,9 @@
 # Env: TANG_NIGHT=0|1, TANG_ANIMATOR_SCALE, TANG_FONT_SCALE, RUST_LOG.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Own target dir per checkout: a shared one hands back stale workspace crates
+# from other checkouts (same crate name, no path in the hash).
+export CARGO_TARGET_DIR="${TANG_DESKTOP_TARGET_DIR:-$HOME/Projects/tang-target/$(basename "$PWD")-host}"
 ROOT=$PWD
 
 # This box: the systemd rustc wrapper times out under load; keep jobs modest
