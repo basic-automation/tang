@@ -1,0 +1,32 @@
+[package]
+name = "tang-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Runs the real Tang UI (crates/app sources) in a phone-sized desktop window over host shims. See docs/dev/desktop.md."
+
+[[bin]]
+name = "tang-desktop"
+path = "src/main.rs"
+
+[dependencies]
+# Same deps as crates/app, with the desktop GPUI platform and the shim
+# standing in for gpui-mobile (the app sources say `gpui_mobile::…`).
+launcher-core = { path = "../core" }
+launcher-theme = { path = "../theme" }
+tang-palette = { path = "../palette", features = ["desktop"] }
+launcher-android-bridge = { path = "../android-bridge" }
+tang-feed = { path = "../feed", features = ["ort"] }
+tang-ui = { path = "../ui" }
+tang-motion = { path = "../motion", features = ["gpui"] }
+gpui = { package = "gpui-pre", version = "=0.3.6" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.6", features = ["wayland", "x11"] }
+gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.6" }
+gpui_mobile = { package = "tang-mobile-shim", path = "shim" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+smallvec = "1.6"
+resvg = { version = "0.46", default-features = false }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"

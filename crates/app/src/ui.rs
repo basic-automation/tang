@@ -265,6 +265,17 @@ pub fn launch(cx: &mut App) {
     }
 }
 
+/// The launcher root view, for the desktop runner (`crates/desktop`), which
+/// opens its own phone-sized window with the fake wallpaper behind it.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn root_view(cx: &mut App) -> gpui::AnyView {
+    let fonts = [SHRIKHAND, RIGHTEOUS, DM_MONO].map(std::borrow::Cow::Borrowed).to_vec();
+    if let Err(e) = cx.text_system().add_fonts(fonts) {
+        log::error!("load fonts: {e:#}");
+    }
+    cx.new(LauncherView::new).into()
+}
+
 /// The open long-press menu.
 struct Menu {
     id: AppId,

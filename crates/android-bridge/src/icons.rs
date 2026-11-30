@@ -9,11 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
 use async_channel::{Receiver, Sender};
+#[cfg(target_os = "android")]
 use jni::objects::JValue;
 use launcher_core::AppId;
 
 use crate::RawApp;
 
+#[cfg(target_os = "android")]
 const VERSION: u32 = 1;
 
 /// Icon shape (see `LauncherBridge.setIconShape`); part of the cache key.
@@ -43,6 +45,7 @@ impl IconKey {
     pub fn stamp(&self) -> IconStamp {
         (self.updated_ms, self.flags)
     }
+    #[cfg(target_os = "android")]
     fn file(&self, dir: &Path) -> PathBuf {
         let mut h = DefaultHasher::new();
         (self.serial, &self.pkg, &self.cls, self.updated_ms, self.flags, self.px, VERSION, SHAPE.load(std::sync::atomic::Ordering::Relaxed), STYLE.load(std::sync::atomic::Ordering::Relaxed)).hash(&mut h);
@@ -106,6 +109,7 @@ impl IconWorker {
     }
 }
 
+#[cfg(target_os = "android")]
 fn run(q: Arc<Queue>, dir: PathBuf, tx: Sender<(AppId, IconRgba)>) {
     // One attach for the thread's whole life.
     let r = gpui_mobile::android::jni::with_env(|env| {
@@ -151,6 +155,7 @@ fn run(q: Arc<Queue>, dir: PathBuf, tx: Sender<(AppId, IconRgba)>) {
     }
 }
 
+#[cfg(target_os = "android")]
 fn render(env: &mut jni::Env, key: &IconKey, buf: &mut Vec<u8>) -> Result<bool, String> {
     let Some(cls) = crate::refs::BRIDGE_CLASS.get() else { return Err("no bridge class".into()) };
     let len = (key.px * key.px * 4) as usize;
@@ -178,6 +183,33 @@ fn render(env: &mut jni::Env, key: &IconKey, buf: &mut Vec<u8>) -> Result<bool, 
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(target_os = "android"))]
+fn run(q: Arc<Queue>, _dir: PathBuf, tx: Sender<(AppId, IconRgba)>) {
+    loop {
+        let key = {
+            let mut g = q.jobs.lock().unwrap();
+            loop {
+                if let Some(k) = g.0.pop_front() {
+                    g.1.remove(&k);
+                    break k;
+                }
+                g = q.cv.wait(g).unwrap();
+            }
+        };
+        let mut icon = crate::host::icon(&key.pkg, key.px);
+        icon.stamp = key.stamp();
+        if tx.send_blocking((key.id, icon)).is_err() {
+            return;
+        }
+    }
+}
+
+/// Host: a placeholder icon (see [`crate::host::icon`]).
+#[cfg(not(target_os = "android"))]
+pub fn synth(key: &str, px: u32) -> IconRgba {
+    crate::host::icon(key, px)
+}
+
 /// Android bitmaps are premultiplied RGBA; GPUI wants straight BGRA.
 pub fn rgba_premul_to_bgra(px: &mut [u8]) {
     for p in px.chunks_exact_mut(4) {
@@ -191,6 +223,7 @@ pub fn rgba_premul_to_bgra(px: &mut [u8]) {
     }
 }
 
+#[cfg(target_os = "android")]
 fn read_cached(file: &Path) -> Option<IconRgba> {
     let data = std::fs::read(file).ok()?;
     if data.len() < 16 {
@@ -205,6 +238,7 @@ fn read_cached(file: &Path) -> Option<IconRgba> {
     Some(IconRgba { w, h, bgra: data[16..].to_vec(), stamp: (0, 0) })
 }
 
+#[cfg(target_os = "android")]
 fn write_cached(file: &Path, icon: &IconRgba) {
     let mut out = Vec::with_capacity(16 + icon.bgra.len());
     for v in [icon.w, icon.h, VERSION, 0] {
