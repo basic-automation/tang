@@ -72,9 +72,11 @@ fn people(ps: &[feed_rs::model::Person]) -> Option<String> {
 fn person(p: &feed_rs::model::Person) -> Option<String> {
     let n = clean(&p.name);
     // RSS "jane@example.com (Jane Doe)" — feed-rs puts RSS <author> text in `email`.
+    // Only when the text outside the parens is an address; "Jane Doe (Reuters)" stays a name.
     for s in [Some(n.as_str()), p.email.as_deref()].into_iter().flatten() {
         if let (Some(o), Some(c)) = (s.find('('), s.rfind(')')) {
-            if o < c { if let Some(x) = crate::reader::sanitize_author(&s[o + 1..c]) { return Some(x) } }
+            let outside_is_email = s[..o].contains('@') || s[c + 1..].contains('@');
+            if o < c && outside_is_email { if let Some(x) = crate::reader::sanitize_author(&s[o + 1..c]) { return Some(x) } }
         }
     }
     if let Some(x) = crate::reader::sanitize_author(&n) { return Some(x) }
@@ -99,17 +101,22 @@ fn host(u: &str) -> Option<String> {
     (!h.is_empty()).then(|| h.trim_start_matches("www.").to_string())
 }
 
+/// Second-level labels that sit under a ccTLD as a public suffix ("co.uk", "com.au").
+const CC_SECOND: &[&str] = &["co", "com", "net", "org", "gov", "edu", "ac", "gob", "ne", "or", "go", "nic", "ltd", "plc", "sch", "mil"];
+
 /// Rough registrable domain: last two labels, three for "co.uk"-style suffixes.
 fn site_key(u: &str) -> Option<String> {
     let h = host(u)?;
     let l: Vec<&str> = h.split('.').collect();
-    let n = if l.len() >= 3 && l[l.len() - 1].len() == 2 && l[l.len() - 2].len() <= 3 { 3 } else { 2 };
+    let n = if l.len() >= 3 && l[l.len() - 1].len() == 2 && CC_SECOND.contains(&l[l.len() - 2]) { 3 } else { 2 };
     Some(l[l.len().saturating_sub(n)..].join("."))
 }
 
 /// An item that links to a different site than both the feed and the feed's homepage.
 pub fn is_aggregated(link: &str, feed_url: &str, site: Option<&str>) -> bool {
     let Some(k) = site_key(link) else { return false };
+    // FeedBurner rewrites item links through its own redirector; that is the feed's own item.
+    if host(link).is_some_and(|h| h == "feedproxy.google.com" || h.ends_with("feedburner.com")) { return false }
     Some(&k) != site_key(feed_url).as_ref() && site.is_none_or(|s| Some(&k) != site_key(s).as_ref())
 }
 

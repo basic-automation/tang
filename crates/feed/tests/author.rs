@@ -24,9 +24,10 @@ fn rss_author_email_and_dc_creator() {
       <item><title>b</title><link>https://ex.com/b</link><dc:creator><![CDATA[ By  John   Roe ]]></dc:creator></item>
       <item><title>c</title><link>https://ex.com/c</link><author>noreply@ex.com</author></item>
       <item><title>d</title><link>https://ex.com/d</link><author>mary.major@ex.com</author></item>
+      <item><title>e</title><link>https://ex.com/e</link><dc:creator>Jane Doe (Reuters)</dc:creator></item>
     </channel></rss>"#;
     let a: Vec<_> = parse("https://ex.com/feed", x).unwrap().items.into_iter().map(|i| i.author).collect();
-    assert_eq!(a, vec![Some("Jane Doe".into()), Some("John Roe".into()), None, Some("Mary Major".into())]);
+    assert_eq!(a, vec![Some("Jane Doe".into()), Some("John Roe".into()), None, Some("Mary Major".into()), Some("Jane Doe (Reuters)".into())]);
 }
 
 #[test]
@@ -53,6 +54,9 @@ fn aggregators_never_show_the_submitter() {
     assert!(!is_aggregated("https://www.example.com/p", "https://feeds.feedburner.com/ex", Some("https://example.com/")));
     assert!(!is_aggregated("https://www.bbc.co.uk/news/x", "https://feeds.bbci.co.uk/news/rss.xml", Some("https://www.bbc.co.uk/news")));
     assert!(!is_aggregated("https://blog.ex.com/p", "https://ex.com/feed", None));
+    assert!(!is_aggregated("https://news.bbc.de/x", "https://bbc.de/feed", None));
+    assert!(!is_aggregated("https://blog.ex.io/p", "https://ex.io/feed", None));
+    assert!(!is_aggregated("https://feedproxy.google.com/~r/ex/~3/abc/", "https://feeds.feedburner.com/ex", Some("https://example.com")));
 }
 
 #[test]

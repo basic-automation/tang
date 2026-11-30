@@ -194,11 +194,11 @@ pub fn feed_card_by(title: &str, source: &str, author: Option<&str>) -> String {
     if !source.is_empty() { s.push_str(", "); s.push_str(source) }
     s
 }
-/// The reader's meta line: "Lobsters · by Jane Doe · 4 h · 27 min read".
+/// The reader's meta line: "Lobsters · Jane Doe's thang · 4 h · 27 min read".
 pub fn feed_reader_meta(source: &str, author: Option<&str>, age: &str, minutes: u32) -> String {
     let mut parts: Vec<String> = vec![];
     if !source.is_empty() { parts.push(source.to_string()) }
-    if let Some(a) = author.filter(|a| !a.is_empty()) { parts.push(format!("by {a}")) }
+    if let Some(a) = author.filter(|a| !a.is_empty()) { parts.push(format!("{a}'s thang")) }
     parts.push(age.to_string());
     parts.push(format!("{minutes} min read"));
     parts.join(" · ")
@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(feed_card("Rust 2.0", "blog.rust-lang.org"), "Rust 2.0, blog.rust-lang.org");
         assert_eq!(feed_card("Rust 2.0", ""), "Rust 2.0");
         assert_eq!(feed_card_by("Rust 2.0", "Lobsters", Some("Jane Doe")), "Rust 2.0, by Jane Doe, Lobsters");
-        assert_eq!(feed_reader_meta("Lobsters", Some("Jane Doe"), "4 h", 27), "Lobsters · by Jane Doe · 4 h · 27 min read");
+        assert_eq!(feed_reader_meta("Lobsters", Some("Jane Doe"), "4 h", 27), "Lobsters · Jane Doe's thang · 4 h · 27 min read");
         assert_eq!(feed_reader_meta("Lobsters", None, "4 h", 27), "Lobsters · 4 h · 27 min read");
         assert_eq!(feed_more("Rust 2.0"), "More options for Rust 2.0");
     }
