@@ -147,13 +147,14 @@ impl LauncherView {
         }
         let can_apply = s.incoming.is_some() && !s.lines.is_empty();
         let button = |id: &'static str, label: &'static str, primary: bool| {
-            div().id(id).min_h(px(48.0)).px_4().flex().items_center().justify_center().rounded(px(24.0))
+            div().id(id).relative().children(self.a11y.mark(id, launcher_core::a11y::Role::Button, label, launcher_core::a11y::flag::CLICKABLE)).min_h(px(48.0)).px_4().flex().items_center().justify_center().rounded(px(24.0))
                 .when(primary, |d| d.bg(c(t.accent())).text_color(c(t.bg())))
                 .when(!primary, |d| d.text_color(c(t.text())))
                 .child(label)
         };
         vec![
             div().id("cfg-import-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
+                .children(self.a11y.mark(format!("{}cfg-import", crate::a11y::COVER), launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_SHEET, launcher_core::a11y::flag::DISMISSABLE))
                 .on_click(cx.listener(|v, _, _w, cx| {
                     v.config_import = None;
                     cx.notify();

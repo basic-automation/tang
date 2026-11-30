@@ -53,10 +53,10 @@ pub fn host(url: &str) -> String {
 
 /// Why a request is made; recorded with its host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind { Feed, Article, Thumb, List, Discover, Preview }
+pub enum Kind { Feed, Article, Thumb, List, Discover, Preview, Suggest }
 impl Kind {
     pub fn as_str(self) -> &'static str {
-        match self { Kind::Feed => "feed", Kind::Article => "article", Kind::Thumb => "thumb", Kind::List => "list", Kind::Discover => "discover", Kind::Preview => "preview" }
+        match self { Kind::Feed => "feed", Kind::Article => "article", Kind::Thumb => "thumb", Kind::List => "list", Kind::Discover => "discover", Kind::Preview => "preview", Kind::Suggest => "suggest" }
     }
 }
 

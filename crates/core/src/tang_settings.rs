@@ -108,6 +108,7 @@ pub const ROWS: &[Row] = &[
     r("set-rail", Section::Gestures, "A–Z rail in drawer", &["alphabet", "az", "scrubber", "drawer"]),
     r("set-dots", Section::Gestures, "Notification dots", &["badges", "dots", "notification access"]),
     r("set-contacts", Section::Gestures, "Find your gang too", &["contacts", "people", "search"]),
+    r("set-web", Section::Gestures, "Web suggestangs (DuckDuckGo)", &["web", "suggestions", "duckduckgo", "internet", "search"]),
     r("set-searchfirst", Section::Gestures, "Search-first", &["keyboard", "search on home", "frequent"]),
     r("set-theme", Section::Look, "Theme thang", &["theme", "colors", "colours", "palette", "wallpaper", "omarchy", "dark", "light"]),
     r("set-icons", Section::Look, "Icon style", &["icons", "icon pack", "tinted", "original"]),

@@ -264,6 +264,9 @@ pub struct SearchConfig {
     /// Shortest query that searches contacts (names are short and common:
     /// one letter would flood the list).
     pub contacts_min_chars: usize,
+    /// Send what's typed to DuckDuckGo for suggestions. Off until the user
+    /// opts in through the explicit sheet (see `web_suggest`).
+    pub web_suggestions: bool,
 }
 
 impl Default for SearchConfig {
@@ -285,6 +288,7 @@ impl Default for SearchConfig {
             settings_weight: 0.85,
             contacts: false,
             contacts_min_chars: 2,
+            web_suggestions: false,
         }
     }
 }

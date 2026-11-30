@@ -22,6 +22,7 @@ pub mod settings;
 pub mod tang_settings;
 pub mod backup;
 pub mod contacts;
+pub mod web_suggest;
 pub mod usage;
 pub mod workspace;
 pub mod command;

@@ -58,12 +58,17 @@ network only for things you set up:
 - **Weather, opt-in.** Open-Meteo forecast and place lookup (no key, no
   account).
 - **Calendar links you add.** ICS URLs, stored in the Android Keystore.
+- **Web suggestions, opt-in, off by default.** If you turn on "Web
+  suggestangs", Tang first shows a plain-language sheet. What you type in the
+  home search (3+ letters, never keypad digits or commands) then goes to
+  DuckDuckGo's autocomplete, along with your IP address. Turn it off and it
+  stops at once.
 - **Model downloads, opt-in.** The smart-topics model and read-aloud voices
   come from this project's GitHub releases. Everything they do runs on the
   phone.
 
-Search, contacts, call recordings, calendars and reading habits never leave
-the phone. "Search the web" opens your browser and doesn't send anything
+Contacts, call recordings, calendars, app usage and reading habits never
+leave the phone, and with web suggestions off neither does anything you type. "Search the web" opens your browser and doesn't send anything
 itself.
 
 ## Permissions

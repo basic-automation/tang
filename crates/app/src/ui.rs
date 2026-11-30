@@ -48,6 +48,8 @@ mod calendars_view;
 mod backup_view;
 #[path = "contacts_view.rs"]
 mod contacts_view;
+#[path = "web_view.rs"]
+mod web_view;
 
 #[path = "text_input.rs"]
 pub(crate) mod text_input;
@@ -695,6 +697,7 @@ struct LauncherView {
     config_import: Option<backup_view::ImportSheet>,
     config_picking: bool,
     contacts: contacts_view::ContactsState,
+    web: web_view::WebState,
     /// Colour of the lowdown's event source (rolls with the event).
     lowdown_colour: Option<u32>,
     /// Last calendars page depth (push direction).
@@ -1097,6 +1100,7 @@ impl LauncherView {
             config_import: None,
             config_picking: false,
             contacts: Default::default(),
+            web: Default::default(),
             lowdown_colour: None,
             cal_depth: 0,
             icon_style_applied: None,
@@ -1486,6 +1490,7 @@ impl LauncherView {
                 } else if self.edit_back() {
                 } else if self.close_menu() {
                 } else if self.icon_picker.take().is_some() {
+                } else if std::mem::take(&mut self.web.consent) {
                 } else if self.config_import.take().is_some() {
                 } else if self.cal_back() {
                 } else if self.weather_sheet.take().is_some() {
@@ -6636,6 +6641,10 @@ impl LauncherView {
                 v.set_contacts_search(on);
                 cx.notify();
             })))
+            .child(row("set-web", "Web suggestangs (DuckDuckGo)".into(), toggle(self.config.search.web_suggestions)).on_click(cx.listener(|v, _, _w, cx| {
+                v.web_suggest_toggle();
+                cx.notify();
+            })))
             .child(row("set-searchfirst", "Search-first".into(), toggle(self.config.search_on_home)).on_click(cx.listener(|v, _, _w, cx| {
                 // HOME / resume open the keyboard with the Frequent row; dock hides.
                 v.config.search_on_home = !v.config.search_on_home;
@@ -6763,6 +6772,7 @@ impl LauncherView {
             )
             .child(self.settings_search_bar(&t, cx))
             .child(list)
+            .children(self.web_consent_view(cx))
             .into_any_element()
     }
 
@@ -10190,6 +10200,7 @@ impl Render for LauncherView {
         let (mut rec_rows, mut near_rows) = (vec![], vec![]);
         if contacts_first { near_rows = contact_rows } else { rec_rows = contact_rows }
         rec_rows.extend(self.rec_result_rows(cx));
+        rec_rows.splice(0..0, self.web_result_rows(cx));
         let palette = self.palette_rows();
         let in_palette = self.palette_text().is_some();
         let hits = if in_palette { vec![] } else { hits };

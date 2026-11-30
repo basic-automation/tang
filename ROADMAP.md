@@ -77,9 +77,9 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 **Goal:** one coherent, accessible, privacy-clean v1.0. No new features; settings owned by Phases 4–7 stay defined there — Phase 8 only unifies their presentation.
 
 **Search (moved from Phase 4.6; the one feature exception here)**
-- [ ] Search beyond apps: contacts (`READ_CONTACTS`-gated source, its own min query length), web suggestions
+- [x] Search beyond apps: contacts (`READ_CONTACTS`-gated source, its own min query length), web suggestions
   - [x] Contacts: Settings › "Contacts in search" (off by default; turning it on asks READ_CONTACTS), `search.contacts_min_chars` = 2, rows nearest the pill when they outscore every app/settings hit; desktop-tested with `TANG_DEMO_CONTACTS=1`, 10a check pending
-  - [ ] Web suggestions: needs a decision — any provider sees what you type, which breaks the README privacy line (network only for your feeds + opt-in Open-Meteo)
+  - [x] Web suggestions: off by default (user, 2026-11-30); turning on shows an explicit sheet naming DuckDuckGo and what is sent; 3+ chars, never T9 digits or commands, 250 ms debounce; rows open a web search. README privacy updated. Desktop-tested
 
 **Unified settings**
 - [x] One searchable settings screen gathering the existing Phase 4–7 settings (home, dock, gestures, theme bundles, workspaces, lowdown, default home, hidden apps); pinned header with search field, scrolling sectioned list of `tang-ui` rows (titles one line with ellipsis)
