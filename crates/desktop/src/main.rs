@@ -116,6 +116,7 @@ fn main() {
     unsafe {
         std::env::set_var("GPUI_MOUSE_AS_TOUCH", "1");
         std::env::set_var("GPUI_FRAME_CAPTURE", "1");
+        std::env::set_var("TANG_HOST_IME", "1");
     }
     *host::DENSITY.lock().unwrap() = opts.density;
     log::info!("tang-desktop: data dir {}", host::data_dir().display());

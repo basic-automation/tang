@@ -177,7 +177,17 @@ pub mod host {
         s[..b.min(s.len())].encode_utf16().count() as i32
     }
 
+    /// The mirror runs only in the desktop runner (`TANG_HOST_IME=1`); unit
+    /// tests drive the queue themselves, as Java would.
+    fn enabled() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var("TANG_HOST_IME").is_ok_and(|v| v == "1"))
+    }
+
     pub(super) fn apply_sync(text: &str, sel: (i32, i32), comp: (i32, i32), gen: i32) {
+        if !enabled() {
+            return;
+        }
         let mut m = M.lock().unwrap();
         m.text = text.to_string();
         m.sel = sel;
