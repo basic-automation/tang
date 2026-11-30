@@ -29,22 +29,25 @@ expect_text = "Read this thang"
 tap = "Reading settings"
 wait = 1500
 shot = "aa"
+expect_text = "Read your way, gang"
+expect_no_text = "Read this thang"
 
 [[step]]
 drag = [205, 800, 205, 350]
 ms = 400
 wait = 4000
 shot = "aa-scrolled"
-# The Aa sheet's rows aren't in the a11y tree yet: dp coordinates.
 [[step]]
-tap = [150, 355]
+tap = "OpenDyslexic"
 wait = 1200
 shot = "aa-opendyslexic"
 [[step]]
 key = "back"
 wait = 1200
 shot = "reader-opendyslexic"
+expect_log = "reader face Dyslexic"
 [[step]]
 tap = "Read this thang"
 wait = 2500
 shot = "read-aloud"
+expect_text = "Hang up"

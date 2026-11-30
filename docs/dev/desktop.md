@@ -47,41 +47,86 @@ The window is 1080×2424 at the 10a's density (2.625), i.e. 411×923 dp,
 floated at that size on Hyprland.
 
 - **Left mouse = one finger.** Press, drag and release go through GPUI's own gesture recogniser, the one the phone uses, so tap, long-press (400 ms), pan and fling all behave as on the device.
-- **Keyboard = the soft keyboard**, while a field has it up. Showing it reports a 300 dp IME inset, as Gboard does.
+- **Keyboard = the soft keyboard**, while a field has it up. Showing it reports a 300 dp IME inset, as Gboard does. Editing keys work as on a hardware keyboard (see Text fields below).
 - **Esc** = Back (hides the IME first), **Ctrl+H** / **Home** = Home.
 - **Ctrl+V** pastes into the focused field. **F12** saves a screenshot.
 
 ## Scripted runs (agents)
 
-A script is TOML steps; coordinates are **dp from the window's top-left**
-(physical px from an `adb` screenshot ÷ 2.625).
+A script is a list of TOML steps. Each step runs: action, then `wait`, then
+`shot`, then its checks. The run exits 1 if any check fails or a screenshot
+isn't written.
+
+**Targets** are either `[x, y]` in **dp from the window's top-left** (physical
+px from an `adb` screenshot ÷ 2.625), or an element's **accessibility label**:
+a case-insensitive substring, topmost match. A label follows its element, so
+`tap = "Find a thang"` still hits the pill after it rides up on the IME.
+`"label@0.2"` is 20 % in from the element's left edge (for picking a spot in
+the text). A text field is labelled by its placeholder while empty, then by
+its text. Use `dump = true` to print every node and its rect when writing a
+script.
 
 ```toml
 [[step]]
-tap = [205, 880]             # or long_press = [x, y] (ms = hold, default 700)
+tap = "Find a thang"             # or [205, 880]; long_press = …; double_tap = …
 [[step]]
-drag = [205, 500, 205, 150]  # finger path, ms = 300 default; ms = 80 is a fling
-ms = 300
+type = "tang gang"               # into the focused field, through the IME mirror
 [[step]]
-type = "vana"                # into whichever field has the IME up
-key = "enter"                # back | home | enter | backspace | hide_ime
+long_press = "tang gang@0.06"    # ms = hold (default 700)
 [[step]]
-wait = 800                   # settle before the shot (default 400 ms)
-shot = "search"              # → <shots>/NN-search.png
-expect_log = "launch app.vanadium.browser"   # fail the run if Tang didn't ask for it
+drag = [348, 626, 120, 420]      # finger path; ms = 300 default (80 = fling)
+hold = 700                       # still first: a long-press drag (icons, widgets)
+ms = 600
+[[step]]
+key = "select_all"               # back | home | enter | backspace | delete | left | right |
+                                 # shift_left | shift_right | home_caret | end |
+                                 # select_all | copy | cut | paste | hide_ime | back_system
+[[step]]
+wait = 800                       # settle before the shot (default 400 ms)
+shot = "search"                  # → <shots>/NN-search.png
+expect_text = "tang gang tang gang"           # a node's label contains it
+expect_no_text = "Page 3 of"                  # … or must not
+expect_log = "launch app.vanadium.browser"    # Tang asked "Android" for this
+expect_file = ["layout.toml", "row = 12\ncol = 3"]   # files/<path> contains it
+dump = true
 ```
 
-- Each step runs: action, then `wait`, then `shot`, then `expect_log`.
-- `expect_log` matches the host log. That log records everything Tang asks "Android" to do: `launch pkg/cls`, `toast …`, `open url …`, `setting …`, `widget add …`, `set system wallpaper …`, and so on.
-- The run exits 1 when an expectation fails or a screenshot isn't written.
+- `expect_log` matches the host log. That log records everything Tang asks "Android" to do: `launch pkg/cls`, `toast …`, `open url …`, `setting …`, `widget add …`, `set system wallpaper …`.
+- `key = "back"` behaves like the phone's Back: with a field's IME up the IME takes it (DONE/BACK), otherwise Tang gets Back. `back_system` always sends Back to Tang.
 - Screenshots are a GPU readback of the presented frame. That's a patch in `vendor/gpui-pre-wgpu`, so it needs no compositor access, and with `--headless` it also works while the screen is off.
+- `scripts/desktop/sheet.py SHOTS_DIR [out.png]` makes a labelled contact sheet.
+- The a11y tree is captured only for `--script` runs (`TANG_A11Y=1`). Surfaces that add no nodes can't be targeted by label: today that's the Aa sheet, the read-aloud player and the Widget Gang picker. Use coordinates there.
 
-Ready-made scripts are in `scripts/desktop/`:
+Ready-made scripts in `scripts/desktop/`:
 
-- `smoke.toml`: home, then search "vana", Enter launches, then the drawer.
-- `feed-reader.toml`: from a backup, swipe to the feed, open an article in the reader, then Back.
+| Script | Data | Checks |
+|---|---|---|
+| `smoke.toml` | fresh | home, search "vana", Enter launches, drawer |
+| `text-fields.toml` | fresh | placeholder, typing, long-press / double-tap select, select all + copy + paste, backspace at caret |
+| `feed-reader.toml` | backup | feed, HN photo cards, reader, Aa sheet, OpenDyslexic, read-aloud player |
+| `widgets.toml` | backup | place a Tang widget from Widget Gang, edit right after placing, edit bar on screen |
+| `folder-page.toml` | backup | a folder survives adding + removing a page |
+| `dense-drag.toml` | backup | long-press-drag an app in the 12-column grid, persisted |
 
-Agent loop: edit, run `scripts/desktop.sh --headless --script …`, read the PNGs and the exit code, and repeat. Go to the phone only for what the limits below list.
+"backup" means `--from-backup tang-backups/2026-11-29-merge/final-pre.tar`.
+Use a throwaway `TANG_DATA_DIR` per run if a script edits the layout.
+
+Agent loop: edit → `scripts/desktop.sh --headless --script …` → read the PNGs
+and the exit code → repeat. Go to the phone only for what the limits below list.
+
+### Text fields (IME)
+
+Morning's editor (`crates/app/src/text_input.rs`) talks to a Java mirror
+through `ime::sync` / `ime::drain`. On the desktop, `ime::host` (in
+`android-bridge/src/ime.rs`) is that mirror:
+
+- it applies Rust's syncs and acks each one (kind 9);
+- typed text replaces the selection (kind 1);
+- Backspace / Delete delete (kind 2); arrows, Home and End move the caret, Shift extends (kind 5);
+- Enter submits (kind 7); Esc / Back is DONE/BACK (kind 4);
+- Ctrl+A/C/X/V are the context-menu items (kind 8).
+
+Older fields still on `set_text_input_callback` get plain text through the shim.
 
 ## Measured loop (2026-11-30, this box under load)
 

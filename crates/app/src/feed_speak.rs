@@ -255,14 +255,18 @@ impl LauncherView {
         let l = self.fx.feed_speak.look(&self.fx.a, self.fx.ds());
         let (&shown, ll) = self.fx.feed_speak_lbl.sequenced(&self.fx.a, self.fx.ds());
         let (idx, len) = self.feed.speak.player.as_ref().map_or((0, 0), |p| (p.index, p.len));
-        let btn = |id: &'static str, label: String| div().id(id).h(px(40.0)).min_w(px(40.0)).px_3().rounded(px(20.0)).flex().items_center().justify_center()
+        use launcher_core::a11y as ax;
+        let btn = |id: &'static str, label: String| div().id(id).relative()
+            .children(self.a11y.mark(id, ax::Role::Button, label.clone(), ax::flag::CLICKABLE))
+            .h(px(40.0)).min_w(px(40.0)).px_3().rounded(px(20.0)).flex().items_center().justify_center()
             .active(|d| d.bg(c(popup::muted(t)))).child(dm(Type::P, c(t.text()), label));
         let status = tang_ui::enter::wrap(div().child(dm(Type::Details, c(t.text_dim()), if shown { "Readin' the thang" } else { "Paused, hang on" })), &ll);
         let toggle = tang_ui::enter::wrap(div().child(dm(Type::P, c(t.text()), if shown { "Pause the twang" } else { "Play the twang" })), &ll);
         let el = div().id("feed-speak-player").absolute().left(px(SIDE)).right(px(SIDE)).bottom(px(bottom + 12.0)).h(px(PLAYER_H)).occlude()
             .rounded(px(24.0)).border_2().border_color(c(t.text())).bg(c(t.surface())).px_2().py_1().flex().flex_col().justify_center().gap_1()
             .child(div().pl_2().flex().items_center().gap_1()
-                .child(div().flex_1().min_w_0().flex().items_center().gap_1().overflow_hidden()
+                .child(div().flex_1().min_w_0().relative().flex().items_center().gap_1().overflow_hidden()
+                    .children(self.a11y.mark("fsp-status", ax::Role::View, format!("{}, {} of {}", if shown { "Readin' the thang" } else { "Paused, hang on" }, idx + 1, len), 0))
                     .child(status)
                     .child(dm(Type::Details, c(t.text_dim()), format!("· {} of {}", idx + 1, len)).whitespace_nowrap()))
                 .child(btn("fsp-rate", rate_label(self.feed.prefs.read_rate)).on_click(cx.listener(|v, _, _w, cx| {
@@ -273,7 +277,9 @@ impl LauncherView {
                 .child(btn("fsp-close", "Hang up".into()).on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_stop(); cx.notify(); }))))
             .child(div().flex().items_center().justify_between()
                 .child(btn("fsp-prev", "Back, mang".into()).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(-1), cx))))
-                .child(div().id("fsp-toggle").h(px(40.0)).px_3().rounded(px(20.0)).flex().items_center().justify_center()
+                .child(div().id("fsp-toggle").relative()
+                    .children(self.a11y.mark("fsp-toggle", ax::Role::Button, if shown { "Pause the twang" } else { "Play the twang" }, ax::flag::CLICKABLE))
+                    .h(px(40.0)).px_3().rounded(px(20.0)).flex().items_center().justify_center()
                     .active(|d| d.bg(c(popup::muted(t)))).child(toggle)
                     .on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.toggle(), cx))))
                 .child(btn("fsp-next", "Next, bang".into()).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(1), cx)))));

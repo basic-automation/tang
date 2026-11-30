@@ -242,6 +242,8 @@ pub(super) struct Feed {
     smart: smart::SmartUi,
     /// Reading faces: inflated off the UI thread and registered on first use.
     read_faces: HashMap<Face, FaceLoad>,
+    /// The face the reader last drew in (logged on change: "reader face …").
+    read_drawn: Option<Face>,
     /// Reading-theme cross-fade: colours at the change and when it started.
     read_fade: Option<(ReadColors, Instant)>,
     /// Font / size / spacing / margin change: fade the text out, apply `Some(prefs)`, fade back in (`None`).
@@ -265,7 +267,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
-            pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_fade: None, read_swap: None, clearing: false, speak: Default::default(),
+            pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_drawn: None, read_fade: None, read_swap: None, clearing: false, speak: Default::default(),
         }
     }
 }
@@ -1679,7 +1681,12 @@ impl LauncherView {
     fn feed_read_face(&mut self, cx: &mut Context<Self>) -> Face {
         let f = face_of(self.feed.prefs.reading.font);
         self.feed_load_face(f, cx);
-        if f == Face::Tang || self.feed.read_faces.get(&f) == Some(&FaceLoad::Ready) { f } else { Face::Tang }
+        let drawn = if f == Face::Tang || self.feed.read_faces.get(&f) == Some(&FaceLoad::Ready) { f } else { Face::Tang };
+        if self.feed.read_drawn != Some(drawn) {
+            self.feed.read_drawn = Some(drawn);
+            log::info!("reader face {drawn:?} (chosen {f:?})");
+        }
+        drawn
     }
 
     /// Start loading `f` if it has never been tried. A failed face is not marked loaded:
@@ -1836,7 +1843,9 @@ impl LauncherView {
             .child(div().pt_2().pb_2().flex().justify_center().child(div().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim()))))
             .child(div().id("feed-sheet-body").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_1().child(content));
         vec![
+            // COVER: nodes painted before the sheet (the reader, the list) are hidden from TalkBack.
             div().id("feed-sheet-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
+                .children(self.a11y.mark(format!("{}feed-sheet", crate::a11y::COVER), launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_SHEET, launcher_core::a11y::flag::DISMISSABLE))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     if v.feed.focus.take().is_some() { v.blur_field(); }
                     v.feed.screen = if v.feed.article.is_some() { Screen::Reader } else { Screen::List };
@@ -1848,14 +1857,24 @@ impl LauncherView {
 
     fn sheet_title(&self, t: &Theme, title: &str, sub: &str) -> gpui::Div {
         // motion: static (sheet title / subtitle fixed per sheet; sheets animate as a whole)
-        div().px_5().pb_2().flex().flex_col().gap_1().child(rt(Type::H2, c(t.text()), title.to_string())).when(!sub.is_empty(), |d| d.child(dm(Type::Details, c(t.text_dim()), sub.to_string())))
+        use launcher_core::a11y as ax;
+        div().px_5().pb_2().relative().flex().flex_col().gap_1()
+            .children(self.a11y.mark(format!("feed-sheet-title/{title}"), ax::Role::View, title.to_string(), ax::flag::HEADING))
+            .child(rt(Type::H2, c(t.text()), title.to_string())).when(!sub.is_empty(), |d| d.child(dm(Type::Details, c(t.text_dim()), sub.to_string())))
     }
 
     /// A leading "\u{1} " / "\u{2} " in `title` draws a checked / empty box (DM Mono has no ☑).
     fn sheet_row(&self, t: &Theme, id: impl Into<gpui::ElementId>, title: String, sub: String, on: bool) -> gpui::Stateful<gpui::Div> {
         let check = title.strip_prefix("\u{1} ").map(|x| (true, x.to_string())).or_else(|| title.strip_prefix("\u{2} ").map(|x| (false, x.to_string())));
         let (boxed, title) = match check { Some((b, x)) => (Some(b), x), None => (None, title) };
-        div().id(id).px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| d.bg(c(popup::muted(t))))
+        use launcher_core::a11y as ax;
+        let (role, flags) = match boxed {
+            Some(b) => (ax::Role::Toggle, ax::flag::CLICKABLE | ax::flag::CHECKABLE | if b { ax::flag::CHECKED } else { 0 }),
+            None => (ax::Role::Button, ax::flag::CLICKABLE | if on { ax::flag::SELECTED } else { 0 }),
+        };
+        let label = if sub.is_empty() { title.clone() } else { format!("{title}, {sub}") };
+        let mark = self.a11y.mark(format!("feed-sheet-row/{title}"), role, label, flags);
+        div().id(id).relative().children(mark).px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| d.bg(c(popup::muted(t))))
             .children(boxed.map(|b| div().size(px(22.0)).flex_none().rounded(px(6.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
                 .bg(tang_ui::enter::fade(c(t.accent()), self.tog(172, super::tkey(&title), b).clamp(0.0, 1.0)))
                 .when(self.tog(172, super::tkey(&title), b) > 0.0, |d| d.child(div().opacity(self.tog(172, super::tkey(&title), b).clamp(0.0, 1.0)).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0 * self.tog(172, super::tkey(&title), b).max(0.3)))))))
@@ -1865,7 +1884,8 @@ impl LauncherView {
     }
 
     fn sheet_button(&self, t: &Theme, id: &'static str, label: String) -> gpui::Stateful<gpui::Div> {
-        div().id(id).mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(t.text())).flex().items_center().justify_center().child(dm(Type::P, c(t.bg()), label))
+        let mark = self.a11y.mark(id, launcher_core::a11y::Role::Button, label.clone(), launcher_core::a11y::flag::CLICKABLE);
+        div().id(id).relative().children(mark).mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(t.text())).flex().items_center().justify_center().child(dm(Type::P, c(t.bg()), label))
     }
 
     fn field(&self, t: &Theme, id: &'static str, f: Field, placeholder: &str, value: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -2518,7 +2538,9 @@ impl LauncherView {
             col = col.child(self.sheet_row(t, ("frd-font", f as usize), mark(rd.font == f, label), sub.into(), false)
                 .on_click(cx.listener(move |v, _, _w, cx| { let mut r = v.feed_reading_next(); r.font = f; v.feed_set_reading(r, cx); cx.notify(); })));
         }
-        let step = |id: &'static str, glyph: &'static str| div().id(id).size(px(44.0)).flex_none().rounded(px(22.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rt(Type::H4, c(t.text()), glyph));
+        let step = |id: &'static str, glyph: &'static str| div().id(id).relative()
+            .children(self.a11y.mark(id, launcher_core::a11y::Role::Button, if glyph == "+" { launcher_core::a11y::READ_SIZE_UP } else { launcher_core::a11y::READ_SIZE_DOWN }, launcher_core::a11y::flag::CLICKABLE))
+            .size(px(44.0)).flex_none().rounded(px(22.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rt(Type::H4, c(t.text()), glyph));
         col = col.child(self.sheet_row(t, "frd-size", "Size — bigger bang".into(), format!("{:.0} dp", rd.size_dp()), false)
             .child(div().flex().gap_2()
                 .child(step("frd-size-down", "−").on_click(cx.listener(|v, _, _w, cx| { let mut r = v.feed_reading_next(); r.size = r.size.min(4).saturating_sub(1); v.feed_set_reading(r, cx); cx.notify(); })))

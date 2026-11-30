@@ -51,3 +51,4 @@ wait = 600
 key = "backspace"
 wait = 500
 shot = "pill-backspace"
+expect_text = "tang gang ang gang"

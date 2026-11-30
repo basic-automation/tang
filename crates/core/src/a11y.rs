@@ -164,6 +164,9 @@ pub fn menu_pane(label: &str) -> String {
 pub const CLOSE_MENU: &str = "Close menu";
 /// Scrim behind an open folder card.
 pub const CLOSE_FOLDER: &str = "Close folder";
+pub const CLOSE_SHEET: &str = "Close sheet";
+pub const READ_SIZE_DOWN: &str = "Smaller text";
+pub const READ_SIZE_UP: &str = "Bigger text";
 
 /// Workspace bar chip: "<name>, workspace, N of M" (selection is a flag).
 pub fn workspace(name: &str, n: usize, of: usize) -> String {
