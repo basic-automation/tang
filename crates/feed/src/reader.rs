@@ -181,10 +181,55 @@ pub fn extract(base_url: &str, html: &str) -> Article {
     flush(&mut blocks, &mut cur, kind);
     // normalise whitespace inside inlines
     for b in &mut blocks { if let Block::Para(v) | Block::Quote(v) | Block::Bullet(v) = b { normalise(v) } }
+    drop_chrome(&mut blocks, title.as_deref());
     let words = blocks.iter().map(|b| match b { Block::Heading(_, t) | Block::Code(t) => t.split_whitespace().count(),
         Block::Para(v) | Block::Quote(v) | Block::Bullet(v) => v.iter().map(|i| match i { Inline::Text(t) => t.split_whitespace().count(), Inline::Link { text, .. } => text.split_whitespace().count() }).sum(),
         Block::Image { .. } => 0 }).sum::<usize>() as u32;
     Article { title, hero, blocks, words, byline: byline(html) }
+}
+
+/// Site chrome that survives the tag filter (share bars, "Read later", a repeated title):
+/// the reader shows it as text and read-aloud speaks it. Only short blocks that are wholly a
+/// known chrome phrase go, and a copy of the page title before the body starts; quotes, code,
+/// images and anything longer always stay.
+const CHROME: &[&str] = &[
+    "home", "share", "share this", "share this article", "share on facebook", "share on twitter", "share on x",
+    "copied", "copy link", "link copied", "comments", "comment", "read later", "save", "save for later", "saved",
+    "print", "email", "tweet", "facebook", "twitter", "x", "linkedin", "reddit", "whatsapp", "follow", "following",
+    "subscribe", "sign in", "log in", "sign up", "newsletter", "menu", "search", "advertisement", "skip to content",
+    "skip to main content", "close", "listen", "listen to this article", "more", "related", "back to top",
+];
+
+fn chrome_text(b: &Block) -> Option<String> {
+    let t = match b {
+        Block::Heading(_, t) => t.clone(),
+        Block::Para(v) | Block::Bullet(v) => v.iter().map(|i| match i { Inline::Text(t) => t.as_str(), Inline::Link { text, .. } => text.as_str() }).collect(),
+        Block::Quote(_) | Block::Code(_) | Block::Image { .. } => return None,
+    };
+    Some(t)
+}
+
+fn norm_chrome(t: &str) -> String {
+    t.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn drop_chrome(blocks: &mut Vec<Block>, title: Option<&str>) {
+    let title = title.map(norm_chrome).filter(|t| t.len() >= 8);
+    // Where the body starts: the first block with a real sentence's worth of words.
+    let body = blocks.iter().position(|b| chrome_text(b).is_some_and(|t| t.split_whitespace().count() >= 12)).unwrap_or(blocks.len());
+    let mut i = 0usize;
+    blocks.retain(|b| {
+        let at = i;
+        i += 1;
+        let Some(t) = chrome_text(b) else { return true };
+        let n = norm_chrome(&t);
+        if n.is_empty() { return true }
+        let short = t.split_whitespace().count() <= 4 && n.len() <= 32;
+        if short && CHROME.contains(&n.as_str()) { return false }
+        // The page's own title repeated above the body (<title> may add " | Site").
+        if at < body && title.as_ref().is_some_and(|tt| n.len() >= 8 && tt.starts_with(&n)) { return false }
+        true
+    });
 }
 
 fn normalise(v: &mut Vec<Inline>) {
