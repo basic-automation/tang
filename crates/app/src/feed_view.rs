@@ -1856,10 +1856,10 @@ impl LauncherView {
     }
 
     fn sheet_title(&self, t: &Theme, title: &str, sub: &str) -> gpui::Div {
-        // motion: static (sheet title / subtitle fixed per sheet; sheets animate as a whole)
         use launcher_core::a11y as ax;
         div().px_5().pb_2().relative().flex().flex_col().gap_1()
             .children(self.a11y.mark(format!("feed-sheet-title/{title}"), ax::Role::View, title.to_string(), ax::flag::HEADING))
+            // motion: static (sheet title / subtitle fixed per sheet; sheets animate as a whole)
             .child(rt(Type::H2, c(t.text()), title.to_string())).when(!sub.is_empty(), |d| d.child(dm(Type::Details, c(t.text_dim()), sub.to_string())))
     }
 
@@ -1874,7 +1874,9 @@ impl LauncherView {
         };
         let label = if sub.is_empty() { title.clone() } else { format!("{title}, {sub}") };
         let mark = self.a11y.mark(format!("feed-sheet-row/{title}"), role, label, flags);
-        div().id(id).relative().children(mark).px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| d.bg(c(popup::muted(t))))
+        div().id(id).relative()
+            .children(mark)
+            .px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t)))).when(on, |d| d.bg(c(popup::muted(t))))
             .children(boxed.map(|b| div().size(px(22.0)).flex_none().rounded(px(6.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
                 .bg(tang_ui::enter::fade(c(t.accent()), self.tog(172, super::tkey(&title), b).clamp(0.0, 1.0)))
                 .when(self.tog(172, super::tkey(&title), b) > 0.0, |d| d.child(div().opacity(self.tog(172, super::tkey(&title), b).clamp(0.0, 1.0)).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0 * self.tog(172, super::tkey(&title), b).max(0.3)))))))
