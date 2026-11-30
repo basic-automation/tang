@@ -302,7 +302,14 @@ impl LauncherView {
 
     /// The article reader is open (the feed page dots fade out over it).
     pub(super) fn feed_reading(&self) -> bool {
-        self.feed.screen == Screen::Reader
+        self.feed_reader_shown()
+    }
+
+    /// The reader stays drawn under any sheet opened over an open article (Aa,
+    /// Why, Tags, Similar), so changes preview on the real text and closing the
+    /// sheet lands back at the same scroll.
+    fn feed_reader_shown(&self) -> bool {
+        self.feed.article.is_some() && self.feed.screen != Screen::List
     }
 
     /// The pager arrived on a Feed page: load from the store, refresh feeds older
@@ -918,7 +925,7 @@ impl LauncherView {
         let t = self.themes.active().clone();
         let mut root = div().id("feed-page").size_full().relative().bg(c(t.bg())).pt(px(top)).flex().flex_col().text_color(c(t.text()));
         // A16: the reader pushes in from the right; Back brings the list in from the left (P1).
-        let reading = self.feed.screen == Screen::Reader;
+        let reading = self.feed_reader_shown();
         let (rm, ds) = (self.fx.rm(), self.fx.ds());
         let dir = if reading { 1 } else { -1 };
         let l = self.fx.feed_screen.look(&mut self.fx.a, &reading, Some(tang_ui::enter::Pattern::Push { dir }), rm, ds);
