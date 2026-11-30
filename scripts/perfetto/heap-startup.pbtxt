@@ -1,0 +1,18 @@
+# Native heap of Tang from process start (heapprofd). Start the trace, then
+# `adb shell am force-stop dev.physics515.tang`: the system relaunches home
+# and heapprofd profiles it from its first allocation. Needs a debuggable
+# (dev) build. Analyse with trace_processor (see docs/perf.md).
+duration_ms: 25000
+buffers { size_kb: 65536 fill_policy: DISCARD }
+data_sources {
+  config {
+    name: "android.heapprofd"
+    heapprofd_config {
+      sampling_interval_bytes: 4096
+      process_cmdline: "dev.physics515.tang"
+      shmem_size_bytes: 8388608
+      block_client: true
+      continuous_dump_config { dump_phase_ms: 20000 dump_interval_ms: 0 }
+    }
+  }
+}
