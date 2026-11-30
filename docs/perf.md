@@ -171,3 +171,16 @@ paths (an idle UI stops drawing, so a longer countdown never finished).
 
 Glyph edges stay antialiased (4x decision kept; the sprites are
 antialiased by tiny-skia).
+
+
+### Native heap (heapprofd, symbolized, 2026-11-30)
+
+`scripts/perfetto/heap-startup.pbtxt`, dev build with symbols. Live sampled
+native heap ~28 MB after the wgpu-hal command-buffer patch (was 57 MB with
+35 MB in Mali's `vkAllocateCommandBuffers`). What remains: GPUI surface and
+renderer setup ~8 MB, drawing ~5.5 MB (command buffers 4.7 MB), window
+creation ~4 MB, Android `Resources` built per app while reading labels
+~6.6 MB (a GC hint after listing frees part of it). Tang's own logic does not
+show up. The rest of meminfo's ~47 MB "Unknown" is not malloc (anonymous
+mappings, hardened_malloc metadata). Idle PSS across runs: 215–233 MB, the
+swing mostly in shared "System" pages.

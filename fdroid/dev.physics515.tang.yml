@@ -1,5 +1,6 @@
 # Draft fdroiddata metadata (metadata/dev.physics515.tang.yml). Builds Tang
-# and ONNX Runtime from source; no Gradle (scripts/run.sh drives cargo-ndk,
+# and ONNX Runtime from source (Debian's onnxruntime 1.23.2+dfsg source
+# package, SHA-256 pinned: upstream GitHub has returned 404 since ~2026-11-18); no Gradle (scripts/run.sh drives cargo-ndk,
 # aapt2, d8 and apksigner directly), so the build uses `build:` lines.
 Categories:
   - Theming
@@ -23,7 +24,7 @@ Builds:
     commit: v1.0.0
     sudo:
       - apt-get update
-      - apt-get install -y cmake python3 zip
+      - apt-get install -y cmake python3 zip curl xz-utils
     output: target/apk/tang-unsigned.apk
     srclibs:
       - rustup@1.28.2

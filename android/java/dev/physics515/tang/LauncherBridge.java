@@ -564,7 +564,13 @@ public final class LauncherBridge {
                 out.add(appLabel);
             }
         }
-        return join(out);
+        String joined = join(out);
+        // Reading every app's label builds a Resources (native AssetManager +
+        // ApkAssets) per package; they sit in ResourcesManager's weak cache
+        // until a GC (~6.6 MB native on the 10a, heapprofd 2026-11-30). Hint
+        // one off the UI thread so they go now instead of whenever.
+        new Thread(() -> { Runtime.getRuntime().gc(); System.runFinalization(); }, "tang-labels-gc").start();
+        return joined;
     }
 
     /** Fields joined by U+001F: one JNI string instead of thousands of local refs. */

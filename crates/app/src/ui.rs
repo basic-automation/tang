@@ -6487,8 +6487,12 @@ impl LauncherView {
         self.wall_sampled = id;
         let path = self.paths.cache.join("wall-sample.img");
         let task = cx.background_executor().spawn(async move {
+            // Android hands out the wallpaper image only with storage access
+            // Tang doesn't hold: fall back to the wallpaper's primary colour
+            // (WallpaperColors, no permission), a whole-image estimate.
+            let primary = || tang_android_bridge::theme::wallpaper_seeds().ok().and_then(|s| s[0]).map(|c| tang_theme::Rgb(c & 0xffffff));
             if !tang_android_bridge::theme::copy_system_wallpaper(&path.to_string_lossy()) {
-                return None;
+                return primary();
             }
             let img = image::ImageReader::open(&path).ok()?.with_guessed_format().ok()?.decode().ok()?.thumbnail(256, 256).to_rgb8();
             let _ = std::fs::remove_file(&path);

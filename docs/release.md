@@ -49,7 +49,7 @@ which wipes `files/` (config.toml, state.toml). Back those up with `run-as` firs
 F-Droid signs APKs itself and builds everything from source:
 
 ```sh
-scripts/build-onnxruntime.sh "$PWD/build/ort"          # ONNX Runtime 1.22, arm64, from source
+scripts/build-onnxruntime.sh "$PWD/build/ort"          # ONNX Runtime 1.23.2 (Debian source pkg), arm64
 TANG_ORT_SO="$PWD/build/ort/libonnxruntime.so" scripts/run.sh --unsigned-apk
 ```
 
