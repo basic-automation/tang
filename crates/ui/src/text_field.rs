@@ -770,7 +770,10 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
                 if !phase.bubble() || e.button != MouseButton::Left {
                     return;
                 }
-                if let Some(d) = gs_u.borrow_mut().outside_down.take() {
+                // Take first: the handler may blur this field, which borrows the
+                // gesture again (an `if let` scrutinee's borrow lives through the block).
+                let outside = gs_u.borrow_mut().outside_down.take();
+                if let Some(d) = outside {
                     let moved = (e.position.x - d.x).abs() > px(TOUCH_SLOP) || (e.position.y - d.y).abs() > px(TOUCH_SLOP);
                     if !moved {
                         on2(FieldEvent::OutsideTap, window, cx);
