@@ -937,6 +937,9 @@ pub struct Layout {
     /// portrait frame, also after an app kill.
     #[serde(default)]
     pub regrid_from: Option<u32>,
+    /// The orphaned-folder rescue ran this session (not saved).
+    #[serde(skip)]
+    pub orphans_checked: bool,
 }
 
 fn default_columns() -> u32 {
@@ -989,6 +992,7 @@ impl Layout {
             bottom_fitted: false,
             top_anchored: true,
             regrid_from: None,
+            orphans_checked: false,
         }
     }
 
@@ -1567,6 +1571,59 @@ impl Layout {
             Some(it) => self.dock.items_mut().filter(|s| **s == f).for_each(|s| *s = it.clone()),
             None => self.dock.remove_item(&f),
         }
+    }
+
+    /// Folders no grid cell or dock slot places (left by an old page-removal
+    /// bug, or a hand-edited / restored layout.toml): invisible forever.
+    pub fn orphan_folders(&self) -> Vec<String> {
+        let placed: BTreeSet<&str> = self
+            .dock
+            .items()
+            .chain(self.workspaces.iter().flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter().map(|c| &c.item))))
+            .filter_map(|it| match it {
+                Item::Folder(f) => Some(f.as_str()),
+                _ => None,
+            })
+            .collect();
+        self.folders.iter().filter(|f| !placed.contains(f.id.as_str())).map(|f| f.id.clone()).collect()
+    }
+
+    /// Put every orphaned folder back on screen instead of deleting it: the
+    /// first free cell (around widgets) of the default workspace's home grid,
+    /// else of its other grid pages, else of any workspace's grid. A folder
+    /// with no room anywhere stays in the data (logged by the caller via the
+    /// returned leftovers). Returns (rescued, still orphaned).
+    pub fn rescue_orphan_folders(&mut self, cols: u32, rows: u32) -> (Vec<String>, Vec<String>) {
+        let mut rescued = Vec::new();
+        let mut left = Vec::new();
+        if self.read_only || cols == 0 || rows == 0 {
+            return (rescued, self.orphan_folders());
+        }
+        let dws = self.default_workspace();
+        let mut order: Vec<(usize, usize)> = Vec::new();
+        let ws_order = std::iter::once(dws).chain((0..self.workspaces.len()).filter(|&w| w != dws));
+        for ws in ws_order {
+            let Some(w) = self.workspaces.get(ws) else { continue };
+            let home = w.home_grid();
+            order.extend(home.map(|h| (ws, h)));
+            order.extend((0..w.pages.len()).filter(|&i| Some(i) != home && w.pages[i].is_grid()).map(|i| (ws, i)));
+        }
+        for id in self.orphan_folders() {
+            let spot = order.iter().find_map(|&(ws, pi)| {
+                let page = &self.workspaces[ws].pages[pi];
+                let widgets: Vec<HostedWidget> = self.widgets.iter().filter(|x| self.widget_on(x, ws, &page.id)).cloned().collect();
+                let occ = with_widget_blocks(&page.cells, &widgets, cols, None);
+                first_free(&occ, cols, rows).map(|p| (ws, pi, p))
+            });
+            match spot {
+                Some((ws, pi, p)) => {
+                    self.workspaces[ws].pages[pi].cells.push(Cell { row: p.row, col: p.col, item: Item::Folder(id.clone()) });
+                    rescued.push(id);
+                }
+                None => left.push(id),
+            }
+        }
+        (rescued, left)
     }
 
     /// Folders left with one app dissolve into it; empty ones disappear.
@@ -2963,6 +3020,28 @@ mod tests {
         assert_eq!(w.prune_pages(&made, 1, |_| false), 1);
         assert_eq!(w.pages.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["feed-1", "grid-1", "rec-1", "grid-3"]);
         assert_eq!((user_page, w.home_page), (4, 1));
+    }
+
+    #[test]
+    fn orphaned_folders_are_rescued_onto_home_not_deleted() {
+        let mut l = Layout::migrate(&Config::default());
+        let gang = l.make_folder("The Gang", vec!["yt/Music".into(), "yt/YT".into()]);
+        let placed = l.make_folder("Placed", vec!["a/A".into(), "b/B".into()]);
+        l.cells_mut(0).push(Cell { row: 0, col: 0, item: Item::Folder(placed.clone()) });
+        l.cells_mut(0).push(Cell { row: 0, col: 1, item: Item::App("c/C".into()) });
+        assert_eq!(l.orphan_folders(), vec![gang.clone()]);
+        let (rescued, left) = l.rescue_orphan_folders(4, 2);
+        assert_eq!((rescued, left), (vec![gang.clone()], vec![]));
+        let c = l.cells(0).iter().find(|c| c.item == Item::Folder(gang.clone())).unwrap();
+        assert_eq!((c.row, c.col), (0, 2), "first free cell of home");
+        assert!(l.orphan_folders().is_empty());
+        assert_eq!(l.folder(&gang).unwrap().apps.len(), 2);
+        // No room anywhere: kept in the data, reported as still orphaned.
+        let lost = l.make_folder("Lost", vec!["d/D".into(), "e/E".into()]);
+        let (r, left) = l.rescue_orphan_folders(3, 1);
+        assert!(r.is_empty());
+        assert_eq!(left, vec![lost.clone()]);
+        assert!(l.folder(&lost).is_some());
     }
 
     #[test]

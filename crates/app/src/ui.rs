@@ -3219,6 +3219,20 @@ impl LauncherView {
             log::info!("placed stacked widgets on the grid ({cols}×{total_rows})");
             self.layout_dirty = true;
         }
+        // A [[folder]] no cell or dock slot places is invisible forever
+        // (old page-removal bug, restored backups): rescue it onto the home
+        // grid once per session rather than dropping it.
+        if !self.layout.orphans_checked && !self.layout.read_only && !landscape && total_rows > 0 {
+            self.layout.orphans_checked = true;
+            let (rescued, left) = self.layout.rescue_orphan_folders(cols, total_rows);
+            if !rescued.is_empty() {
+                log::info!("rescued orphaned folders onto the grid: {rescued:?}");
+                self.layout_dirty = true;
+            }
+            if !left.is_empty() {
+                log::warn!("orphaned folders with no free cell, kept in layout: {left:?}");
+            }
+        }
         // Android widgets stack under the wordmark, full grid width.
         let mut top_rows = wm_rows;
         let mut wrects: Vec<(i32, [f32; 4])> = Vec::new();
