@@ -86,6 +86,7 @@ def main():
     ap.add_argument("--steps", type=int, default=40)
     ap.add_argument("--backup", default="/mnt/deepmem/Development/launcher/tang-backups/2026-11-29-merge/final-pre.tar")
     ap.add_argument("--out", default="/tmp/tang-fuzz")
+    ap.add_argument("--every", action="store_true", help="screenshot every step (repro)")
     ap.add_argument("--labels", action="store_true", help="use a11y label targets (a miss fails the step)")
     a = ap.parse_args()
     lo, _, hi = a.seeds.partition("-"); seeds = range(int(lo), int(hi or lo) + 1)
@@ -99,7 +100,10 @@ def main():
     for sd in seeds:
         d = out / f"s{sd}"; shutil.rmtree(d, ignore_errors=True); d.mkdir()
         shutil.copytree(base / "files", d / "data/files")
-        emit(gen(sd, a.steps), d / "script.toml", a.labels)
+        steps = gen(sd, a.steps)
+        if a.every:
+            for i, st in enumerate(steps): st.setdefault("shot", f"s{i}")
+        emit(steps, d / "script.toml", a.labels)
         env = dict(os.environ, TANG_DATA_DIR=str(d / "data"), RUSTC_WRAPPER="")
         cmd = [str(ROOT / "scripts/desktop.sh"), "--headless", "--script", str(d / "script.toml"), "--shots", str(d / "shots")]
         try:
