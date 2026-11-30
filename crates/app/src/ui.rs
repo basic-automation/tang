@@ -6549,6 +6549,8 @@ impl LauncherView {
         let ph = "Find a settang…";
         let pill = tang_ui::search_pill(t, empty)
             .id("settings-search")
+            .relative()
+            .children(self.a11y.mark("settings-search", tang_core::a11y::Role::EditText, if empty { ph.to_string() } else { self.settings_query.text().to_string() }, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if editing { tang_core::a11y::flag::FOCUSED } else { 0 }))
             .mx(px(16.0))
             .mt(px(4.0))
             .h(px(48.0))
@@ -6567,7 +6569,7 @@ impl LauncherView {
                 cx.notify();
             }));
         let chip = self.settings_section.filter(|_| empty).map(|s| {
-            div().id("settings-section-chip").mx(px(16.0)).mt_2().min_h(px(48.0)).flex().items_center()
+            div().id("settings-section-chip").relative().children(self.a11y.mark("settings-section-chip", tang_core::a11y::Role::Button, format!("Showing {}, show all settings", s.header()), tang_core::a11y::flag::CLICKABLE)).mx(px(16.0)).mt_2().min_h(px(48.0)).flex().items_center()
                 .child(div().px_3().py_2().rounded(px(16.0)).bg(c(popup::muted(t))).text_color(c(t.text())).child(format!("{} · show all ✕", s.header())))
                 .on_click(cx.listener(|v, _, _w, cx| {
                     v.settings_section = None;
@@ -6598,8 +6600,12 @@ impl LauncherView {
         let sec_lv = |s: TSection| self.tog(65, s as u64, sec_shown(s)).clamp(0.0, 1.0);
         let header = |s: TSection| div().flex_none().px_4().pt(px(16.0 * sec_lv(s))).pb(px(4.0 * sec_lv(s))).when(sec_lv(s) < 1.0, |d| d.max_h(px(40.0 * sec_lv(s))).overflow_hidden().opacity(sec_lv(s))).ty(Type::Label).text_color(c(t.accent())).child(Type::Label.text(s.header()));
         let row = |id: &'static str, title: String, value: String| {
+            // TalkBack: the row's title and value, one button.
+            let ax = self.a11y.mark(id, tang_core::a11y::Role::Button, format!("{title}, {value}"), tang_core::a11y::flag::CLICKABLE);
             div()
                 .id(id)
+                .relative()
+                .children(ax)
                 .min_h(px(48.0))
                 .px_4()
                 .flex()
@@ -6658,7 +6664,7 @@ impl LauncherView {
                             let on = dock.rows == n;
                             // GPUI doesn't clip children to the border's radius:
                             // round the end segments to its 10 dp inner corner.
-                            div().id(("dock-rows", n as usize)).w(px(48.0)).h(px(36.0)).flex().items_center().justify_center()
+                            div().id(("dock-rows", n as usize)).relative().children(self.a11y.mark(format!("dock-rows/{n}"), tang_core::a11y::Role::Button, format!("Dock rows {n}"), tang_core::a11y::flag::CLICKABLE | if dock.rows == n { tang_core::a11y::flag::SELECTED } else { 0 })).w(px(48.0)).h(px(48.0)).flex().items_center().justify_center()
                                 .when(n == 1, |d| d.rounded_l(px(10.0)))
                                 .when(n == 3, |d| d.rounded_r(px(10.0)))
                                 .bg(tang_ui::enter::fade(c(t.accent()), self.tog(60, n as u64, on).clamp(0.0, 1.0)))
@@ -6824,6 +6830,8 @@ impl LauncherView {
             .absolute()
             .inset_0()
             .occlude()
+            // TalkBack: home behind the settings screen is out of reach.
+            .children(self.a11y.mark(format!("{}settings", crate::a11y::COVER), tang_core::a11y::Role::Pane, tang_core::a11y::HM_SETTINGS, tang_core::a11y::flag::DISMISSABLE))
             .bg(c(t.surface()))
             .pt(px(top))
             .flex()
@@ -6831,7 +6839,7 @@ impl LauncherView {
             .child(
                 div().h(px(48.0)).px_2().flex().items_center().gap_2().flex_none()
                     .child(
-                        div().id("settings-back").size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
+                        div().id("settings-back").relative().children(self.a11y.mark("settings-back", tang_core::a11y::Role::Button, tang_core::a11y::FEED_READER_BACK.replace("feed", "home"), tang_core::a11y::flag::CLICKABLE)).size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 v.settings_open = false;
                                 if v.focused == Some(FocusedField::SettingsSearch) { v.blur_field(); }
@@ -6955,6 +6963,7 @@ impl LauncherView {
                 div()
                     .id(("slider", key as usize))
                     .relative()
+                    .children(self.a11y.mark(format!("slider/{}", key as usize), tang_core::a11y::Role::View, format!("{title}, {shown}{}", if shown == max { " (Fit)" } else { "" }), 0))
                     .h(px(32.0))
                     .mx_2()
                     .child({

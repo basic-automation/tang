@@ -126,6 +126,8 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 
 ### Regression suite (gathered from archived phases)
 
+**Automated device run (`scripts/device-regress.sh`, 10a, main @ this commit, 2026-11-30): 27/27 pass** — home role and Home key, search pill, fuzzy and T9 search, no-match, Home clears the query, `>settings dock`, `>zzz` → No command, drawer open/rail/Back, home menu, unified settings + search + Back, app popup + Permissions tab + Back, labelled home nodes, Widget Gang labels and no package-id headers, workspace rename + tap outside (no RefCell panic), relaunch after force-stop, layout survives restart, no crashes. Found and fixed on the way: the settings screen's search field, rows, sliders, back arrow and dock-rows segments had no TalkBack labels, home stayed reachable behind settings, and palette rows were unlabelled. The checks below stay unticked until a person runs them (permission dialogs, pickers, test APKs, widgets, real feeds, read-aloud voices, the system wallpaper).
+
 Run the full suite before each release. After any change, run the areas that change touches. Device runs follow the phone-sharing protocol: claim the 10a first and release it when done. Back up config.toml, layout.toml, state.toml, feeds.toml, feed.db and weather.json first, then restore them afterwards. Never change the wallpaper. Use the palette setting or a theme switch to see light and dark. Restore the animator, window and transition scales to 1.0 and the font scale to 1.0. Revoke every permission a test granted. Remove temporary profiles and test APKs. Leave `stayon usb` on. Unless a check says otherwise, run it at font scale 1.0 and 2.0, in light and dark.
 
 #### Setup & safety rules

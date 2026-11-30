@@ -62,8 +62,14 @@ pub fn a11y_audit(nodes: &[tang_android_bridge::a11y::Node]) -> Vec<String> {
     const CLICK: u16 = tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::LONG_CLICKABLE;
     let click: Vec<_> = nodes.iter().filter(|n| n.flags & CLICK != 0).collect();
     let mut out = vec![];
+    // A row cut off at the bottom of the screen (a list scrolled past the
+    // edge) reports only its visible sliver: not a sizing problem.
+    let screen_bottom = nodes.iter().map(|n| n.rect[3]).fold(0.0f32, f32::max);
     for n in &click {
         let [l, t, r, b] = n.rect;
+        if r - l >= 47.5 && b >= screen_bottom - 1.0 && b - t < 47.5 {
+            continue;
+        }
         // Documented exception (docs/audits/a11y-hit-areas.md): the A–Z rail's
         // 27 letters share the screen height; nodes are 48 dp wide.
         if n.text.starts_with("Jump to ") && r - l >= 47.5 {

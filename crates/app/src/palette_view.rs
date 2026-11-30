@@ -104,8 +104,11 @@ impl LauncherView {
                 let r = &rows[k];
                 let swatches = r.swatches.as_ref().and_then(|id| self.bundles.list.iter().find(|b| &b.id == id)).and_then(|b| b.theme_at(0).cloned());
                 let action = r.action.clone();
+                let spoken = if r.desc.is_empty() { r.title.clone() } else { format!("{}, {}", r.title, r.desc) };
                 div()
                     .id(SharedString::from(format!("cmd-{k}")))
+                    .relative()
+                    .children(self.a11y.mark(format!("cmd/{k}"), tang_core::a11y::Role::Button, spoken, if r.action.is_some() { tang_core::a11y::flag::CLICKABLE } else { 0 }))
                     .flex_none()
                     .h(px(row_h()))
                     .px_3()
