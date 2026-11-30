@@ -131,6 +131,14 @@ pub fn wallpaper_colors(wall: Colors) -> Colors {
         k += 0.05;
         bg = mix(wall.bg, away, k);
     }
+    // A backdrop pushed all the way to black/white can still leave a dark dim (Tokyo
+    // Night): walk dim toward the body text until it clears DIM_MIN as well.
+    let mut dim = wall.dim;
+    let mut d = 0.0;
+    while d < 1.0 && contrast_ratio(dim, bg) < DIM_MIN {
+        d += 0.05;
+        dim = mix(wall.dim, wall.text, d);
+    }
     let code = mix(bg, wall.text, 0.08);
     // The accent was picked for the wallpaper, not this backdrop: walk it toward the body
     // text (which clears 7:1 here) until links clear DIM_MIN too.
@@ -140,7 +148,7 @@ pub fn wallpaper_colors(wall: Colors) -> Colors {
         j += 0.05;
         link = mix(wall.link, wall.text, j);
     }
-    Colors { bg, code, link, ..wall }
+    Colors { bg, dim, code, link, ..wall }
 }
 
 #[cfg(test)]
