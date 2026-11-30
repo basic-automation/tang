@@ -1899,7 +1899,7 @@ impl LauncherView {
                         .when(p > 0.0, |d| d.child(div().opacity(p).child(rec_glyph(RecGlyph::Check, c(t.bg()), 16.0 * p.max(0.3))))),
                 // Radio: round ring; the dot grows in / shrinks out (nothing pops).
                 RowMarker::Radio(_) => div().size(px(22.0)).flex_none().rounded_full().border_2().border_color(c(if b { t.accent() } else { t.text() })).flex().items_center().justify_center()
-                    .when(p > 0.0, |d| d.child(div().size(px(10.0 * p)).rounded_full().opacity(p).bg(c(t.accent())))),
+                    .when(p > 0.0, |d| { let lv = p; d.child(div().size(px(10.0 * lv)).rounded_full().opacity(lv).bg(c(t.accent()))) }),
             }
         });
         div().id(id).relative()
@@ -1908,6 +1908,7 @@ impl LauncherView {
             .children(indicator)
             .child(div().flex_1().min_w_0().flex().flex_col()
                 .child(rt(Type::H4, c(if on { t.accent() } else { t.text() }), title))
+                // motion: static (row subtitle fixed per row; sheets animate as a whole)
                 .when(!sub.is_empty(), |d| d.child(dm(Type::Details, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis())))
     }
 
