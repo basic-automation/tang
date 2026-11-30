@@ -1067,9 +1067,12 @@ impl Layout {
         }
         let n = self.dock.capacity();
         self.dock.slots = ranked.iter().take(n).cloned().map(|a| Some(Item::App(a))).collect();
+        // Placed widgets (the wordmark, the lowdown) own their cells: seed around them.
+        let page = self.grid_page_id(ws);
+        let widgets: Vec<HostedWidget> = self.widgets.iter().filter(|w| w.at.is_some() && self.widget_on(w, ws, &page)).cloned().collect();
         let cells = self.cells_mut(ws);
         for id in ranked.iter().skip(n).take((cols * rows.min(2)) as usize) {
-            let Some(p) = first_free(cells, cols, rows) else { break };
+            let Some(p) = first_free(&with_widget_blocks(cells, &widgets, cols, None), cols, rows) else { break };
             cells.push(Cell { row: p.row, col: p.col, item: Item::App(id.clone()) });
         }
         true
@@ -2750,6 +2753,21 @@ mod tests {
         let f = drop_item(&mut home, &mut dock, 4, 4, app("n"), Source::External, Target::Home(Pos { row: 3, col: 2 }));
         assert_eq!(f, Feedback::Confirm);
         assert_eq!(home, vec![cell(1, 1, "x"), cell(3, 2, "n")]);
+    }
+
+    #[test]
+    fn seed_never_pins_under_placed_widgets() {
+        let mut l = Layout::default();
+        let ranked: Vec<AppId> = (0..20).map(|i| AppId(format!("p{i}/.A"))).collect();
+        assert!(l.seed(&ranked, 5, 6));
+        let ws = l.default_workspace();
+        let page = l.grid_page_id(ws);
+        let widgets: Vec<HostedWidget> = l.widgets.iter().filter(|w| w.at.is_some() && l.widget_on(w, ws, &page)).cloned().collect();
+        let covered: Vec<Pos> = widgets.iter().flat_map(|w| w.covered(5)).collect();
+        for c in l.cells(ws) {
+            assert!(!covered.contains(&c.pos()), "pin at {:?} under a widget ({covered:?})", c.pos());
+        }
+        assert!(!l.cells(ws).is_empty());
     }
 
     #[test]
