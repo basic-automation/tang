@@ -1,30 +1,11 @@
-# Smoke run: home → swipe to the feed → back → drawer → search "vana" → launch.
-# scripts/desktop.sh --script scripts/desktop/smoke.toml
+# Smoke run on a fresh data dir: home → search "vana" → launch → drawer.
+#   scripts/desktop.sh --headless --script scripts/desktop/smoke.toml
+# Coordinates are dp from the window's top-left (411×923, Pixel 10a).
 [[step]]
 wait = 600
 shot = "home"
 
-[[step]]
-drag = [60, 500, 380, 500]
-ms = 200
-wait = 900
-shot = "feed"
-
-[[step]]
-drag = [380, 500, 60, 500]
-ms = 200
-wait = 900
-
-[[step]]
-drag = [205, 800, 205, 250]
-ms = 160
-wait = 900
-shot = "drawer"
-
-[[step]]
-key = "home"
-wait = 900
-
+# Tap the search pill: the "IME" comes up and keystrokes type into it.
 [[step]]
 tap = [205, 880]
 wait = 700
@@ -38,3 +19,20 @@ shot = "search"
 key = "enter"
 wait = 600
 expect_log = "launch app.vanadium.browser"
+
+[[step]]
+key = "home"
+wait = 1000
+
+# Swipe up from mid-screen opens the drawer (start off the dock: a press
+# there is an icon long-press / drag).
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1000
+shot = "drawer"
+
+[[step]]
+tap = [48, 185]
+wait = 500
+expect_log = "launch app.vanadium.browser/"

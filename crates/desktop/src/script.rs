@@ -69,6 +69,14 @@ pub fn screenshot(window: &mut Window, out: &Path) -> bool {
 static NEXT_TOUCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 40);
 
 fn touch(h: AnyWindowHandle, cx: &mut AsyncApp, id: u64, phase: TouchPhase, x: f32, y: f32) {
+    // A real cursor moves there first; GPUI's click / hover hit-testing
+    // follows the pointer position, which touches alone don't update.
+    if phase != TouchPhase::Moved {
+        let mv = gpui::MouseMoveEvent { position: point(px(x), px(y)), pressed_button: None, modifiers: Default::default() };
+        let _ = with_window(cx, h, |_, window, cx| {
+            window.dispatch_event(PlatformInput::MouseMove(mv), cx);
+        });
+    }
     let ev = TouchEvent { id: TouchId(id), phase, position: point(px(x), px(y)), predicted_position: None, force: None };
     let _ = with_window(cx, h, |_, window, cx| {
         window.dispatch_event(PlatformInput::Touch(ev), cx);
