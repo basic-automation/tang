@@ -127,7 +127,7 @@ final class WidgetHost {
     static void stop() { try { if (host != null) host.stopListening(); } catch (Exception e) { Log.w(TAG, "stopListening", e); } }
 
     /** Installed providers, one per line: provider \t label \t package \t minW dp \t minH dp \t configurable \t user serial
-     *  \t minResizeW dp \t minResizeH dp \t maxResizeW dp \t maxResizeH dp \t targetCellW \t targetCellH \t resizeMode. */
+     *  \t minResizeW dp \t minResizeH dp \t maxResizeW dp \t maxResizeH dp \t targetCellW \t targetCellH \t resizeMode \t app label (PackageManager). */
     static String providers(Context ctx) {
         StringBuilder sb = new StringBuilder();
         android.os.UserManager um = ctx.getSystemService(android.os.UserManager.class);
@@ -151,10 +151,20 @@ final class WidgetHost {
                   .append(android.os.Build.VERSION.SDK_INT >= 31 ? Math.round(p.maxResizeHeight / density) : 0).append('\t')
                   .append(android.os.Build.VERSION.SDK_INT >= 31 ? p.targetCellWidth : 0).append('\t')
                   .append(android.os.Build.VERSION.SDK_INT >= 31 ? p.targetCellHeight : 0).append('\t')
-                  .append(p.resizeMode).append('\n');
+                  .append(p.resizeMode).append('\t')
+                  .append(appLabel(ctx, p.provider.getPackageName())).append('\n');
             }
         }
         return sb.toString();
+    }
+
+    /** PackageManager application label for `pkg`, or "" (Rust builds a readable fallback). */
+    private static String appLabel(Context ctx, String pkg) {
+        try {
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            CharSequence l = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+            return l == null ? "" : l.toString().replace('\t', ' ').replace('\n', ' ');
+        } catch (Exception e) { return ""; }
     }
 
     /** Draw a provider's preview (or its icon) into `out` as w×h RGBA, fitted and centred. */

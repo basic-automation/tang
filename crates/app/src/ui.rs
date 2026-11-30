@@ -4514,6 +4514,13 @@ impl LauncherView {
         self.apps.iter().find(|a| a.id.package() == pkg).map(|a| a.label.clone()).unwrap_or_else(|| pkg.to_string())
     }
 
+    /// Widget picker group header: app label, PackageManager label, or a
+    /// readable name — never the raw package id.
+    fn provider_group_label(&self, p: &launcher_android_bridge::widget_providers::Provider) -> String {
+        let launch = self.apps.iter().find(|a| a.id.package() == p.package).map(|a| a.label.as_str());
+        launcher_android_bridge::widget_providers::group_label(launch, &p.app_label, &p.package)
+    }
+
     /// Open the widget picker (optionally on one app's widgets) and load
     /// previews in the background.
     fn open_widget_picker(&mut self, pkg: Option<String>, cx: &mut Context<Self>) {
@@ -4521,7 +4528,7 @@ impl LauncherView {
         if let Some(p) = &pkg {
             list.retain(|w| &w.package == p);
         }
-        list.sort_by_cached_key(|p| (self.package_label(&p.package).to_lowercase(), p.label.to_lowercase()));
+        list.sort_by_cached_key(|p| (self.provider_group_label(p).to_lowercase(), p.package.clone(), p.label.to_lowercase()));
         let todo: Vec<(String, u64)> = list.iter().filter(|p| !self.widget_previews.contains_key(&p.provider)).map(|p| (p.provider.clone(), p.serial)).collect();
         self.widget_picker = Some(list);
         self.widget_picker_pkg = pkg;
@@ -4590,7 +4597,7 @@ impl LauncherView {
         for (n, p) in list.iter().enumerate() {
             if p.package != last_pkg {
                 last_pkg = p.package.clone();
-                body = body.child(div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child(self.package_label(&p.package).to_uppercase()));
+                body = body.child(div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child(self.provider_group_label(p).to_uppercase()));
             }
             let sp = self.provider_spans(p, cell_h);
             let (provider, serial) = (p.provider.clone(), p.serial);

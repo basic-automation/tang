@@ -20,6 +20,41 @@ pub struct Provider {
     pub target_cols: u32,
     pub target_rows: u32,
     pub resize_mode: u32,
+    /// PackageManager application label for `package` (older bridges omit it).
+    pub app_label: String,
+}
+
+/// Header for a provider group: the launchable app's label, else the
+/// PackageManager application label, else a readable name built from the
+/// package id. Never the raw package id.
+pub fn group_label(launch_label: Option<&str>, app_label: &str, package: &str) -> String {
+    let ok = |s: &str| !s.trim().is_empty() && s.trim() != package;
+    if let Some(l) = launch_label.filter(|l| ok(l)) {
+        return l.trim().to_string();
+    }
+    if ok(app_label) {
+        return app_label.trim().to_string();
+    }
+    readable_package(package)
+}
+
+/// "com.android.systemui" -> "Systemui"; "com.google.android.apps.photos" -> "Photos".
+fn readable_package(package: &str) -> String {
+    const NOISE: &[&str] = &["com", "org", "net", "dev", "io", "android", "google", "apps", "app"];
+    let seg = package
+        .rsplit('.')
+        .find(|s| !s.is_empty() && !NOISE.contains(&s.to_ascii_lowercase().as_str()))
+        .or_else(|| package.rsplit('.').find(|s| !s.is_empty()))
+        .unwrap_or("App");
+    let words: Vec<String> = seg
+        .split(['_', '-'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+        })
+        .collect();
+    if words.is_empty() { "App".to_string() } else { words.join(" ") }
 }
 
 fn n(f: &[&str], i: usize) -> u32 {
@@ -46,6 +81,7 @@ pub fn parse_providers(s: &str) -> Vec<Provider> {
                 target_cols: n(&f, 11),
                 target_rows: n(&f, 12),
                 resize_mode: n(&f, 13),
+                app_label: f.get(14).map(|x| x.trim().to_string()).unwrap_or_default(),
             })
         })
         .collect()
@@ -54,6 +90,22 @@ pub fn parse_providers(s: &str) -> Vec<Provider> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_label_prefers_launch_then_app_label_then_readable() {
+        assert_eq!(group_label(Some("Clock"), "Clock app", "com.x.clock"), "Clock");
+        assert_eq!(group_label(None, "System UI", "com.android.systemui"), "System UI");
+        assert_eq!(group_label(None, "com.android.multiuser", "com.android.multiuser"), "Multiuser");
+        assert_eq!(group_label(Some(""), "", "com.android.systemui"), "Systemui");
+        assert_eq!(group_label(None, "", "com.google.android.apps.photos"), "Photos");
+        assert_eq!(group_label(None, "", "org.foo.my_notes"), "My Notes");
+    }
+
+    #[test]
+    fn parses_app_label_column() {
+        let s = "a/.B\tB\tcom.a\t1\t1\t0\t0\t0\t0\t0\t0\t0\t0\t0\tSystem UI\n";
+        assert_eq!(parse_providers(s)[0].app_label, "System UI");
+    }
 
     #[test]
     fn parses_provider_lines() {
