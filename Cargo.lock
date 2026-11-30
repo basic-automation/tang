@@ -3384,6 +3384,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml 0.8.23",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -6347,6 +6348,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "gpui-pre",
+ "launcher-core",
  "launcher-theme",
  "tang-motion",
  "ttf-parser",

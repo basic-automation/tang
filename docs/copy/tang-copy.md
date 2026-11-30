@@ -393,3 +393,16 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | New | Current | Kind | Where |
 |---|---|---|---|
 | SWIPE FOR THE REST OF THE GANG | — (new) | hint | rf_pages |
+
+### Text fields (docs/design/text-fields.md §6.7)
+| New | Current | Kind | Where |
+|---|---|---|---|
+| Yank | Cut | button | crates/ui/src/text_field.rs toolbar_label |
+| Snag | Copy | button | crates/ui/src/text_field.rs toolbar_label |
+| Hang it | Paste | button | crates/ui/src/text_field.rs toolbar_label |
+| The whole gang | Select all | button | crates/ui/src/text_field.rs toolbar_label |
+| Yanked it, bang! | (new: after Cut) | toast | crates/ui/src/text_field.rs toast::CUT |
+| Snagged, the clipboard sang! | (new: after Copy; skipped on Android 13+) | toast | crates/ui/src/text_field.rs toast::COPY |
+| Clipboard's empty, dang. | (new: Paste guard) | toast | crates/ui/src/text_field.rs toast::EMPTY_CLIP |
+| Too long, it went clang. Trimmed it, mang. | (new: over the cap) | toast | crates/ui/src/text_field.rs toast::TRIMMED |
+| Cut / Copy / Paste / Select all *(screen-reader labels stay plain)* | — | a11y | crates/core/src/a11y.rs TF_* |

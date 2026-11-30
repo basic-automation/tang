@@ -111,6 +111,11 @@ pub const METHODS: &[(&str, &str)] = &[
     ("setSystemWallpaper", "([IIII)Z"),
     ("themeImportPick", "()Z"),
     ("setLightBars", "(Z)V"),
+    ("imeSync", "(Ljava/lang/String;IIIIIZZ)V"),
+    ("clipSet", "(Ljava/lang/String;Ljava/lang/String;)V"),
+    ("clipGet", "()Ljava/lang/String;"),
+    ("clipHas", "()Z"),
+    ("sdkInt", "()I"),
 ];
 
 pub(crate) fn self_test(env: &mut Env) {

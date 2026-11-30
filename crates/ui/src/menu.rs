@@ -978,8 +978,8 @@ pub struct ToggleMotion {
 }
 
 const TRAVEL: f32 = SWITCH_W - KNOB - 2.0 * ((SWITCH_H - KNOB) / 2.0);
-pub const PENDING_AFTER: Duration = Duration::from_millis(150);
-pub const PENDING_P: f32 = 0.7;
+pub const WAIT_AFTER: Duration = Duration::from_millis(150);
+pub const WAIT_P: f32 = 0.7;
 const RUBBER: f32 = 2.0;
 
 /// Knob width (dp) during a flip: widest mid-travel, exactly 16 outside it.
@@ -1046,14 +1046,14 @@ pub fn toggle_ex(t: &Theme, id: impl Into<gpui::ElementId>, m: ToggleMotion, k: 
     let (p, ripple_t) = if let Some(dx) = m.drag_x {
         (toggle_drag_p(m.from_p, dx), None)
     } else if let Some(r) = m.refused_at {
-        flip_from = PENDING_P;
-        (ease_from(PENDING_P, 0.0, r, &mut moving), None)
+        flip_from = WAIT_P;
+        (ease_from(WAIT_P, 0.0, r, &mut moving), None)
     } else if let (Some(s), None) = (m.pending_since, m.changed_at) {
         let el = now.saturating_duration_since(s);
-        if el >= PENDING_AFTER {
+        if el >= WAIT_AFTER {
             moving = true;
             breathe = (std::f32::consts::TAU * el.as_secs_f32() / 1.2).sin();
-            (PENDING_P, None)
+            (WAIT_P, None)
         } else {
             (m.from_p, None)
         }

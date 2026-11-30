@@ -10,7 +10,7 @@ use launcher_android_bridge::actions;
 use launcher_core::layout::{self as lay, HostedWidget};
 use tang_ui::c;
 
-use super::{wordmark, LauncherView, WidgetEdit};
+use super::{LauncherView, WidgetEdit};
 
 impl LauncherView {
     /// Long-press on a widget (Tang-drawn or an Android Frame): placed ones
@@ -122,7 +122,7 @@ impl LauncherView {
         {
             {
                 let content: AnyElement = match provider {
-                    lay::TANG_WORDMARK => wordmark(&t, r[3], &self.wordmark_label(), r[2]),
+                    lay::TANG_WORDMARK => super::wordmark_ex(&t, r[3], &self.wordmark_label(), r[2], self.wordmark_field_el(cx)),
                     lay::TANG_WORKSPACES => self.workspace_chips(r[2], cx),
                     lay::TANG_LOWDOWN => self.lowdown_view(&t, r[2], r[3], cx),
                     _ => div().into_any_element(),

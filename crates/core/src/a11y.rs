@@ -426,3 +426,10 @@ mod tests {
         assert_eq!(FEED_REFRESH, "Refresh feed");
     }
 }
+
+/// Text-field toolbar screen-reader labels: plain Android terms, not the
+/// -ang button copy (docs/design/text-fields.md §6.7).
+pub const TF_CUT: &str = "Cut";
+pub const TF_COPY: &str = "Copy";
+pub const TF_PASTE: &str = "Paste";
+pub const TF_SELECT_ALL: &str = "Select all";

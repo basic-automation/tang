@@ -2,7 +2,7 @@
 //! from the search box at the bottom (layout from crates/preview).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
@@ -44,10 +44,12 @@ mod widget_drag;
 #[path = "calendars_view.rs"]
 mod calendars_view;
 
-use crate::persist::{self, Paths};
+#[path = "text_input.rs"]
+pub(crate) mod text_input;
+pub(crate) use text_input::FocusedField;
+pub(crate) use tang_ui::text_field::TextFieldState;
 
-/// Text from the soft keyboard, drained on the next render.
-static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+use crate::persist::{self, Paths};
 
 /// Safe-mode list rows (not search results).
 const SAFE_ROW_H: f32 = 48.0;
@@ -551,7 +553,7 @@ struct IconPicker {
 struct WeatherSheet {
     draft: launcher_core::weather::WeatherPrefs,
     /// Typed city while the Location row is being edited.
-    query: String,
+    query: TextFieldState,
     editing: bool,
     places: Vec<launcher_core::weather::Place>,
     /// "Looking up…", "No match", …
@@ -862,19 +864,23 @@ struct LauncherView {
     icon_px: u32,
     worker: IconHandle,
 
-    query: String,
+    /// The search pill's field (home search, palette, drawer filter).
+    search: TextFieldState,
+    /// The query as of the last change (for the miss shake).
+    search_before: String,
+    /// The one focused text field (text-fields.md §7).
+    focused: Option<FocusedField>,
+    /// Wordmark and folder-name edit buffers (written back on change).
+    wordmark_field: TextFieldState,
+    folder_field: TextFieldState,
     /// Results scroller; snapped to the bottom (best hit) whenever the query changes.
     scroll: ScrollHandle,
     /// (query, available height) the scroller was last anchored for.
     scrolled_for: Option<(String, i32)>,
     keyboard: bool,
     kb_mode: KeyboardMode,
-    /// Search pill motion (tang_ui::pill): moment counters, per-character
-    /// typing times, and the last edit (for the noodle caret).
+    /// Search pill motion (tang_ui::pill): moment counters.
     pill: tang_ui::PillMotion,
-    typed_at: Vec<Instant>,
-    shown_query: String,
-    last_edit: Option<(Instant, String)>,
     /// Physical px: top, bottom, left, right, ime.
     insets: [f32; 5],
     apps_dirty: bool,
@@ -1160,15 +1166,16 @@ impl LauncherView {
             tang_rects: Default::default(),
             icon_px: 0,
             worker,
-            query: String::new(),
+            search: text_input::single("", text_input::cap::SEARCH),
+            search_before: String::new(),
+            focused: None,
+            wordmark_field: text_input::single("", text_input::cap::WORDMARK),
+            folder_field: text_input::single("", text_input::cap::FOLDER),
             scroll: ScrollHandle::new(),
             scrolled_for: None,
             keyboard: false,
             kb_mode,
             pill: tang_ui::PillMotion::default(),
-            typed_at: Vec::new(),
-            shown_query: String::new(),
-            last_edit: None,
             insets: *events::INSETS.lock().unwrap(),
             apps_dirty: true,
             listed_at: None,
@@ -1369,7 +1376,7 @@ impl LauncherView {
                 let mut shell = Shell {
                     popup_open: self.menu.is_some(),
                     drawer_open: self.drawer_open(),
-                    query: std::mem::take(&mut self.query),
+                    query: { let q = self.search.text().to_string(); self.search.set_text(""); q },
                     keyboard_shown: self.keyboard,
                     search_first_dismissed: self.sf_dismissed,
                     ..Default::default()
@@ -1414,10 +1421,10 @@ impl LauncherView {
                 if fx.closed_overlays {
                     self.close_drawer();
                 }
-                self.query = shell.query;
+                self.search.set_text(&shell.query);
                 match fx.keyboard {
                     Some(true) => self.show_keyboard(),
-                    Some(false) => self.hide_keyboard(),
+                    Some(false) => self.blur_field(),
                     None => {}
                 }
             }
@@ -1429,7 +1436,7 @@ impl LauncherView {
                 } else if self.icon_picker.take().is_some() {
                 } else if self.cal_back() {
                 } else if self.weather_sheet.take().is_some() {
-                    self.hide_keyboard();
+                    self.blur_field();
                 } else if std::mem::take(&mut self.weather_details) {
                 } else if self.lowdown_menu.take().is_some() {
                 } else if self.rec_back() {
@@ -1454,20 +1461,20 @@ impl LauncherView {
                     self.finish_wordmark_edit();
                 } else if self.widget_menu.take().is_some() || self.home_menu.take().is_some() {
                 } else if self.drawer_open() {
-                    if !self.query.is_empty() {
-                        self.query.clear();
+                    if !self.search.text().is_empty() {
+                        self.search.set_text("");
                     } else {
                         self.close_drawer();
-                        self.hide_keyboard();
+                        self.blur_field();
                     }
-                } else if !self.query.is_empty() {
-                    self.query.clear();
+                } else if !self.search.text().is_empty() {
+                    self.search.set_text("");
                 } else if self.keyboard {
                     // Search-first: Back hides it for the rest of this visit.
                     let mut sh = Shell { keyboard_shown: true, ..Default::default() };
                     sh.on_back_keyboard(self.config.search_on_home);
                     self.sf_dismissed = sh.search_first_dismissed;
-                    self.hide_keyboard();
+                    self.blur_field();
                 }
             }
             BridgeEvent::WidgetReady(id, ok) => {
@@ -1579,7 +1586,7 @@ impl LauncherView {
                 self.arm_welcome(cx);
                 // A new visit: Search-first opens the keyboard + Frequent row again.
                 let mut sh = Shell { keyboard_shown: self.keyboard, search_first_dismissed: self.sf_dismissed, ..Default::default() };
-                if sh.on_resume(self.config.search_on_home) == Some(true) && self.query.is_empty() && !self.drawer_open() {
+                if sh.on_resume(self.config.search_on_home) == Some(true) && self.search.text().is_empty() && !self.drawer_open() {
                     self.show_keyboard();
                 }
                 self.sf_dismissed = sh.search_first_dismissed;
@@ -1666,7 +1673,7 @@ impl LauncherView {
                 }
                 if was_up && v[4] <= 0.0 && self.keyboard && !self.editing_wordmark && self.edit.renaming.is_none() && self.folder_rename.is_none() {
                     self.keyboard = false;
-                    if self.config.search_on_home && self.query.is_empty() {
+                    if self.config.search_on_home && self.search.text().is_empty() {
                         self.sf_dismissed = true;
                     }
                 }
@@ -1701,7 +1708,7 @@ impl LauncherView {
                 self.config = c;
                 // Search may have gone inert: close the keyboard, drop focus.
                 if !self.pill_state().accepts_input() {
-                    self.hide_keyboard();
+                    self.blur_field();
                     self.pill.focused = false;
                 }
                 if let Some(id) = preset {
@@ -2857,9 +2864,12 @@ impl LauncherView {
         let name: AnyElement = div()
             .px_3().py(px(4.0 * fl)).rounded(px(12.0))
             .bg(tang_ui::enter::fade(c(popup::muted(t)), fl)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), fl))
-            .text_color(c(t.text())).overflow_hidden().whitespace_nowrap().flex().items_center()
-            .child(div().rounded(px(4.0)).bg(ca(t.accent(), if renaming && self.folder_rename_sel { (90.0 * fl) as u8 } else { 0 })).child(f.name.clone()))
-            .child(div().opacity(if renaming && !self.folder_rename_sel { fl } else { 0.0 }).child("▏"))
+            .text_color(c(t.text())).overflow_hidden().whitespace_nowrap()
+            .child(if renaming {
+                self.text_field_el("folder-name-field", FocusedField::FolderRename, &tang_ui::text_field::TextFieldStyle::from_theme(t), "Name", cx)
+            } else {
+                f.name.clone().into_any_element()
+            })
             .into_any_element();
         let rename_id = fid.clone();
         let old = f.name.clone();
@@ -2874,9 +2884,7 @@ impl LauncherView {
                     .child(
                         div().id("folder-rename").relative().children(ax_rename).h(px(48.0)).px_3().flex().items_center().justify_center().rounded(px(24.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
                             .when(live, |d| d.on_click(cx.listener(move |v, _, _w, cx| {
-                                v.folder_rename = Some((rename_id.clone(), old.clone()));
-                                v.folder_rename_sel = true;
-                                v.show_keyboard();
+                                v.start_folder_rename(rename_id.clone(), old.clone());
                                 cx.notify();
                             }))),
                     ),
@@ -2964,6 +2972,15 @@ impl LauncherView {
         out
     }
 
+    /// Start renaming a folder: its name pre-selected (Android rename convention).
+    fn start_folder_rename(&mut self, id: String, old: String) {
+        self.folder_field = text_input::single(&old, text_input::cap::FOLDER);
+        self.folder_field.edit.select_all();
+        self.folder_field.show_handles(true);
+        self.folder_rename = Some((id, old));
+        self.focus_field(FocusedField::FolderRename);
+    }
+
     /// Commit (or revert an empty) folder name.
     fn finish_folder_rename(&mut self) {
         if let Some((id, old)) = self.folder_rename.take() {
@@ -2972,7 +2989,7 @@ impl LauncherView {
                     f.name = old;
                 }
             }
-            self.hide_keyboard();
+            self.blur_field();
             self.layout_dirty = true;
         }
     }
@@ -3021,9 +3038,7 @@ impl LauncherView {
                     v.drag = None;
                     let old = v.layout.folder(&b).map(|f| f.name.clone()).unwrap_or_default();
                     v.open_folder(&b, None);
-                    v.folder_rename = Some((b.clone(), old));
-                    v.folder_rename_sel = true;
-                    v.show_keyboard();
+                    v.start_folder_rename(b.clone(), old);
                     cx.notify();
                 })))
                 .child(row("fm-ungroup", popup::Glyph::Widgets, ax::FM_UNGROUP, false).on_click(cx.listener(move |v, _, _w, cx| {
@@ -3531,7 +3546,7 @@ impl LauncherView {
             screen_off_since_launch: w.screen_off_since_launch,
             touch_down: self.touch_down,
             drawer_open: self.drawer.pos > 0.001 || self.drawer.target > 0.0,
-            query_empty: self.query.is_empty(),
+            query_empty: self.search.text().is_empty(),
             popup_open: self.menu.is_some() || self.home_menu.is_some() || self.folder_menu.is_some(),
             folder_open: self.folder_open.is_some(),
             edit_mode: self.edit_open(),
@@ -3987,7 +4002,7 @@ impl LauncherView {
     fn open_weather_sheet(&mut self) {
         let draft = self.layout.weather.clone();
         self.weather_details = false;
-        self.weather_sheet = Some(WeatherSheet { query: draft.place.clone(), draft, editing: false, places: vec![], status: None });
+        self.weather_sheet = Some(WeatherSheet { query: text_input::single(&draft.place, text_input::cap::WEATHER), draft, editing: false, places: vec![], status: None });
     }
 
     /// Resolve a typed city to coordinates once (the name goes to the
@@ -4003,7 +4018,7 @@ impl LauncherView {
                             ws.draft.place = p.name.clone();
                             ws.draft.lat = p.lat;
                             ws.draft.lon = p.lon;
-                            ws.query = p.name.clone();
+                            ws.query.set_text(&p.name);
                             ws.status = None;
                         }
                         None => ws.status = Some("Who the what? Check the spelling, or try a town next door."),
@@ -4030,7 +4045,7 @@ impl LauncherView {
         let Some(ws) = &self.weather_sheet else { return vec![] };
         let t = self.themes.active();
         let was_on = self.layout.weather.enabled;
-        let row = |id: &'static str, label: &'static str, value: String, sub: &'static str| {
+        let row = |id: &'static str, label: &'static str, value: AnyElement, sub: &'static str| {
             div().id(id).px_5().py_2().flex().flex_col().gap_1().active(|d| d.bg(c(popup::muted(t))))
                 .child(
                     div().flex().items_center().gap_3()
@@ -4044,7 +4059,9 @@ impl LauncherView {
                 // motion: static (row subtitle is fixed per row)
                 .when(!sub.is_empty(), |d| d.child(div().ty(Type::Details).text_color(c(t.text_dim())).child(sub)))
         };
-        let loc_value = if ws.editing { format!("{}▏", ws.query) } else if ws.draft.has_place() { ws.draft.place.clone() } else { "Where ya at?".into() };
+        let loc_value: AnyElement = if ws.editing {
+            self.text_field_el("ws-loc-field", FocusedField::WeatherLocation, &tang_ui::text_field::TextFieldStyle::from_theme(t), "Where ya at?", cx)
+        } else if ws.draft.has_place() { div().child(ws.draft.place.clone()).into_any_element() } else { div().child("Where ya at?").into_any_element() };
         let ready = ws.draft.has_place();
         let w = (vw - 32.0).min(480.0);
         let mut card = tang_ui::card(t)
@@ -4065,14 +4082,9 @@ impl LauncherView {
             )
             .child(div().px_5().pb_2().ty(Type::P).text_color(c(t.text_dim())).child("Off till you say so. No GPS, no account, no tracking."))
             .child(row("ws-loc", "Location", loc_value, "Your city stays on this phone. Only its coordinates go out.").on_click(cx.listener(|v, _, _w, cx| {
-                if let Some(ws) = v.weather_sheet.as_mut() {
-                    ws.editing = true;
-                    ws.query.clear();
-                    ws.status = None;
+                if !v.weather_sheet.as_ref().is_some_and(|w| w.editing) {
+                    v.weather_focus();
                 }
-                v.keyboard = true;
-                gpui_mobile::set_text_input_callback(Some(Box::new(|t: &str| PENDING.lock().unwrap().push(t.to_string()))));
-                gpui_mobile::show_keyboard_with_type(gpui_mobile::KeyboardType::Default);
                 cx.notify();
             })));
         if let Some(st) = ws.status {
@@ -4099,15 +4111,15 @@ impl LauncherView {
             }
         }
         card = card
-            .child(row("ws-provider", "Provider", "Open-Meteo".into(), "Keyless open API. Sends lat, lon, units. Nothang that's you."))
-            .child(row("ws-refresh", "Refresh", format!("Every {} h, unmetered", ws.draft.refresh_h), "Only while chargin' on unmetered. Never wakes your phone.").on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("ws-provider", "Provider", div().child("Open-Meteo").into_any_element(), "Keyless open API. Sends lat, lon, units. Nothang that's you."))
+            .child(row("ws-refresh", "Refresh", div().child(format!("Every {} h, unmetered", ws.draft.refresh_h)).into_any_element(), "Only while chargin' on unmetered. Never wakes your phone.").on_click(cx.listener(|v, _, _w, cx| {
                 if let Some(ws) = v.weather_sheet.as_mut() {
                     let i = REFRESH_CHOICES.iter().position(|h| *h == ws.draft.refresh_h).map_or(0, |i| (i + 1) % REFRESH_CHOICES.len());
                     ws.draft.refresh_h = REFRESH_CHOICES[i];
                 }
                 cx.notify();
             })))
-            .child(row("ws-units", "Units", ws.draft.units.label().into(), "").on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("ws-units", "Units", div().child(ws.draft.units.label()).into_any_element(), "").on_click(cx.listener(|v, _, _w, cx| {
                 if let Some(ws) = v.weather_sheet.as_mut() {
                     ws.draft.units = if ws.draft.units == Units::Celsius { Units::Fahrenheit } else { Units::Celsius };
                 }
@@ -4121,7 +4133,7 @@ impl LauncherView {
                             .child(if was_on { "Stop that thang" } else { "Not now" })
                             .on_click(cx.listener(move |v, _, _w, cx| {
                                 v.weather_sheet = None;
-                                v.hide_keyboard();
+                                v.blur_field();
                                 if was_on {
                                     let mut p = v.layout.weather.clone();
                                     p.enabled = false;
@@ -4142,7 +4154,7 @@ impl LauncherView {
                                 let mut p = ws.draft.clone();
                                 p.enabled = true;
                                 v.weather_sheet = None;
-                                v.hide_keyboard();
+                                v.blur_field();
                                 v.set_weather(p, cx);
                                 cx.notify();
                             })),
@@ -4157,7 +4169,7 @@ impl LauncherView {
                 .bg(ca(t.bg(), 0x80))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.weather_sheet = None;
-                    v.hide_keyboard();
+                    v.blur_field();
                     cx.notify();
                 }))
                 .into_any_element(),
@@ -4468,9 +4480,22 @@ impl LauncherView {
 
     fn wordmark_label(&self) -> String {
         // Trailing IME spaces stay visible only while typing.
-        let raw = if self.editing_wordmark { self.layout.wordmark_text.trim_start() } else { self.layout.wordmark_text.trim() };
-        let s = if raw.is_empty() { "Tang" } else { raw };
-        if self.editing_wordmark { format!("{s}▏") } else { s.to_string() }
+        if self.editing_wordmark {
+            return self.wordmark_field.text().to_string();
+        }
+        let raw = self.layout.wordmark_text.trim();
+        if raw.is_empty() { "Tang".into() } else { raw.to_string() }
+    }
+
+    /// The wordmark's top layer while editing: the live field.
+    fn wordmark_field_el(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.editing_wordmark {
+            return None;
+        }
+        let t = self.themes.active();
+        let (fill, _) = tang_ui::wall_text_pair(t.text(), t.bg());
+        let style = tang_ui::text_field::TextFieldStyle::on(t, fill, popup::muted(t));
+        Some(self.text_field_el("wm-field", FocusedField::Wordmark, &style, "Tang", cx))
     }
 
     fn geo_width(&self) -> f32 {
@@ -5269,8 +5294,9 @@ impl LauncherView {
                             if v.layout.wordmark_text.is_empty() {
                                 v.layout.wordmark_text = "Tang".into();
                             }
+                            v.wordmark_field = text_input::single(&v.layout.wordmark_text, text_input::cap::WORDMARK);
                             v.editing_wordmark = true;
-                            v.show_keyboard();
+                            v.focus_field(FocusedField::Wordmark);
                             cx.notify();
                         })),
                 ))
@@ -5349,12 +5375,12 @@ impl LauncherView {
             if self.drawer.pos > 0.0 || self.drawer.target > 0.0 {
                 // Dragged out of the drawer: drop onto home.
                 self.drawer = Spring::new(0.0, 0.0, 0.0);
-                self.query.clear();
+                self.search.set_text("");
             }
-            if !self.query.is_empty() || self.keyboard {
+            if !self.search.text().is_empty() || self.keyboard {
                 // Dragged out of search results: show home to drop onto.
-                self.query.clear();
-                self.hide_keyboard();
+                self.search.set_text("");
+                self.blur_field();
             }
             self.buzz(actions::Haptic::LongPress);
             self.drop_targets = self.targets_for(&lift_item, &lift_from);
@@ -6892,9 +6918,9 @@ impl LauncherView {
         let cfg = &self.config.search;
         // Tabs split the list by profile once there's more than one (filtering
         // searches every profile, like Pixel).
-        let tabs = self.drawer_tabs().len() > 1 && self.query.is_empty();
+        let tabs = self.drawer_tabs().len() > 1 && self.search.text().is_empty();
         let tab = self.drawer_tab;
-        drw::entries(&self.apps, &self.query, cfg.t9, |a| {
+        drw::entries(&self.apps, self.search.text(), cfg.t9, |a| {
             cfg.is_hidden(&a.id)
                 || a.locked_away()
                 || (tabs
@@ -6922,7 +6948,7 @@ impl LauncherView {
     /// Tab bar + the selected tab's profile control (Pause work apps / Lock).
     fn drawer_tabs_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tabs = self.drawer_tabs();
-        if tabs.len() < 2 || !self.query.is_empty() {
+        if tabs.len() < 2 || !self.search.text().is_empty() {
             return None;
         }
         let t = self.themes.active();
@@ -7089,10 +7115,10 @@ impl LauncherView {
             self.worker.request(keys, true);
         }
         let first_of: std::collections::HashMap<usize, char> = sections.iter().map(|(c, k)| (*k, *c)).collect();
-        let filtering = !self.query.is_empty();
+        let filtering = !self.search.text().is_empty();
         let match_count = entries.len();
         let mut rows: Vec<AnyElement> = Vec::new();
-        if self.query.is_empty() {
+        if self.search.text().is_empty() {
             // Pixel's suggested-apps row: most used right now.
             let now = now();
             let mut top: Vec<usize> = entries.iter().copied().filter(|&i| self.state.usage.score(&self.apps[i].id, now) > 0.0).collect();
@@ -7184,7 +7210,7 @@ impl LauncherView {
         let scrub_letter = self.scrub.as_ref().map(|s| s.letter);
         let fade = |a: u8| ca(t.surface(), a);
         let empty = entries.is_empty();
-        let filter_q = self.query.clone();
+        let filter_q = self.search.text().to_string();
         let sections_rail = sections.clone();
         let sections_tap = sections.clone();
         let cols_u = cols as usize;
@@ -7274,7 +7300,7 @@ impl LauncherView {
                                         .child("Ask the web ↗")
                                         .on_click(cx.listener(move |v, _, _w, cx| {
                                             actions::web_search(&filter_q);
-                                            v.hide_keyboard();
+                                            v.blur_field();
                                             cx.notify();
                                         })),
                                 ),
@@ -7412,7 +7438,7 @@ impl LauncherView {
                     .bg(ca(t.bg(), scrim))
                     .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                         v.close_drawer();
-                        v.hide_keyboard();
+                        v.blur_field();
                         cx.notify();
                     })),
             )
@@ -7760,10 +7786,10 @@ impl LauncherView {
     }
 
     fn hits(&self) -> Vec<AnyHit> {
-        if self.query.trim().is_empty() {
+        if self.search.text().trim().is_empty() {
             return vec![];
         }
-        let mut h = search_all_with(&self.apps, &self.query, &self.state.usage, now(), &self.config.search, self.profile_facts);
+        let mut h = search_all_with(&self.apps, self.search.text(), &self.state.usage, now(), &self.config.search, self.profile_facts);
         h.truncate(self.config.search.max_results);
         h
     }
@@ -7781,13 +7807,10 @@ impl LauncherView {
         tang_ui::PillState::resolve(false, disabled, self.list_error && empty, self.listing && empty)
     }
 
+    /// Keyboard for the focused field, else the search pill.
     fn show_keyboard(&mut self) {
-        self.keyboard = true;
-        gpui_mobile::set_text_input_callback(Some(Box::new(|t: &str| PENDING.lock().unwrap().push(t.to_string()))));
-        gpui_mobile::show_keyboard_with_type(match self.kb_mode {
-            KeyboardMode::Text => gpui_mobile::KeyboardType::Default,
-            KeyboardMode::T9 => gpui_mobile::KeyboardType::Phone,
-        });
+        let f = self.focused.unwrap_or(FocusedField::Search);
+        self.focus_field(f);
     }
 
     /// Switch text keyboard <-> phone keypad; remembered in state.toml.
@@ -7953,9 +7976,9 @@ impl LauncherView {
 
     /// A touch on the empty space above the results: clear the pill and go home.
     fn dismiss_search(&mut self) {
-        self.query.clear();
+        self.search.set_text("");
         self.close_menu();
-        self.hide_keyboard();
+        self.blur_field();
         if self.config.search_on_home {
             self.sf_dismissed = true;
         }
@@ -7978,18 +8001,10 @@ impl LauncherView {
     fn finish_wordmark_edit(&mut self) {
         if self.editing_wordmark {
             self.editing_wordmark = false;
-            self.layout.wordmark_text = self.layout.wordmark_text.trim().to_string();
+            self.layout.wordmark_text = self.wordmark_field.text().trim().to_string();
             self.layout_dirty = true;
         }
-        self.hide_keyboard();
-    }
-
-    fn hide_keyboard(&mut self) {
-        self.editing_wordmark = false;
-        if self.keyboard {
-            self.keyboard = false;
-            gpui_mobile::hide_keyboard();
-        }
+        self.blur_field();
     }
 
     /// Flush look edits now (state is otherwise only saved on Pause).
@@ -8060,13 +8075,13 @@ impl LauncherView {
             }
             // The results card sinks once the icon's launch press has landed.
             self.results_motion.launched(Instant::now());
-            self.query.clear();
+            self.search.set_text("");
             self.pill.launch_seq += 1;
             self.menu = None;
-            self.hide_keyboard();
+            self.blur_field();
             if self.drawer_open() {
                 self.drawer = Spring::new(0.0, 0.0, 0.0);
-                self.query.clear();
+                self.search.set_text("");
             }
         } else {
             log::warn!("launch {} failed", id.0);
@@ -8091,162 +8106,113 @@ impl LauncherView {
         bottom.max(ime)
     }
 
-    fn drain_input(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// The search text changed: menu, key pulse, miss shake, scroll reset.
+    fn search_changed(&mut self, _window: &Window) {
+        let q = self.search.text().to_string();
+        let before = std::mem::replace(&mut self.search_before, q.clone());
+        if self.drawer_open() {
+            if q != before {
+                self.pill.key_seq += 1;
+                // Shake once, on the key that leaves the drawer empty.
+                if !q.is_empty() && self.drawer_entries().is_empty() {
+                    let cfg = &self.config.search;
+                    if before.is_empty() || !drw::entries(&self.apps, &before, cfg.t9, |a| cfg.is_hidden(&a.id)).is_empty() {
+                        if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
+                    }
+                }
+            }
+            self.drawer_scroll.set_offset(gpui::Point::default());
+            return;
+        }
+        self.close_menu();
+        if q != before && !q.is_empty() {
+            self.pill.key_seq += 1;
+            // Shake once, on the key that leaves nothing to show.
+            if self.hits().is_empty() {
+                let had = before.is_empty() || {
+                    let now_q = std::mem::replace(&mut self.search, text_input::single(&before, text_input::cap::SEARCH));
+                    let had = !self.hits().is_empty();
+                    self.search = now_q;
+                    had
+                };
+                if had {
+                    if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
+                }
+            }
+        } else if q != before {
+            self.pill.key_seq += 1;
+        }
+    }
+
+    /// Enter in the search pill: launch / run the first entry.
+    fn search_submit(&mut self, window: &Window, cx: &mut Context<Self>) {
         let scale = window.scale_factor();
         let width: f32 = window.viewport_size().width.into();
-        let pending: Vec<String> = PENDING.lock().unwrap().drain(..).collect();
-        for t in pending {
-            if self.cal_input(&t) {
-                continue;
+        let q = self.search.text().to_string();
+        if self.drawer_open() {
+            if !q.is_empty() && self.drawer_entries().is_empty() {
+                if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
             }
-            if let Some(ws) = self.weather_sheet.as_mut().filter(|w| w.editing) {
-                match t.as_str() {
-                    "\x08" => {
-                        ws.query.pop();
-                    }
-                    "\n" => {
-                        ws.editing = false;
-                        let q = ws.query.trim().to_string();
-                        if !q.is_empty() {
-                            ws.status = Some("Looking up…");
-                        }
-                        self.hide_keyboard();
-                        if !q.is_empty() {
-                            self.geocode(q, cx);
-                        }
-                    }
-                    s => {
-                        if ws.query.chars().count() < 48 {
-                            ws.query.push_str(s);
-                        }
-                    }
-                }
-                continue;
+            if let Some(&i) = self.drawer_entries().first() {
+                let id = self.apps[i].id.clone();
+                let y = self.first_row_y(window);
+                self.launch_id(&id, y, scale, width, cx);
             }
-            if let Some((fid, _)) = self.folder_rename.clone() {
-                if t == "\n" {
-                    self.finish_folder_rename();
-                } else if let Some(f) = self.layout.folder_mut(&fid) {
-                    launcher_core::layout::rename_key(&mut f.name, &mut self.folder_rename_sel, &t);
-                }
-                continue;
+            return;
+        }
+        if self.palette_text().is_some() {
+            match self.palette_rows().into_iter().find_map(|r| r.action) {
+                Some(a) => self.run_palette(a, cx),
+                None => self.pill.miss_seq += 1,
             }
-            if self.rec_input(&t, cx) {
-                continue;
+            return;
+        }
+        if !q.is_empty() && self.hits().is_empty() {
+            if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
+        }
+        let first = self.hits().first().cloned();
+        // The Tang "Call recordings" entry opens like a tap (rec_view.rs).
+        if launcher_core::recordings::entry_on_enter(&q, first.is_some()) {
+            self.search.set_text("");
+            self.rec_open(cx);
+            cx.notify();
+            return;
+        }
+        match first.as_ref() {
+            Some(AnyHit::App(h)) => {
+                let id = self.apps[h.index].id.clone();
+                let y = self.first_row_y(window);
+                self.launch_id(&id, y, scale, width, cx);
             }
-            if self.feed_input(&t, cx) {
-                continue;
+            Some(AnyHit::Setting(h)) => {
+                let id = settings_catalog().entries[h.index].id.clone();
+                self.launch_setting(&id);
             }
-            if self.edit_input(&t) {
-                continue;
-            }
-            if self.editing_wordmark {
-                // Typing edits the wordmark widget in place; Enter finishes.
-                match t.as_str() {
-                    "\x08" => {
-                        self.layout.wordmark_text.pop();
-                    }
-                    "\n" => self.finish_wordmark_edit(),
-                    s => {
-                        if self.layout.wordmark_text.chars().count() < 16 {
-                            self.layout.wordmark_text.push_str(s);
-                        }
-                    }
-                }
-                self.layout_dirty = true;
-                continue;
-            }
-            if self.drawer_open() {
-                let before = self.query.clone();
-                match t.as_str() {
-                    "\x08" => {
-                        self.query.pop();
-                    }
-                    "\n" => {
-                        if !self.query.is_empty() && self.drawer_entries().is_empty() {
-                            if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
-                        }
-                        if let Some(&i) = self.drawer_entries().first() {
-                            let id = self.apps[i].id.clone();
-                            let y = self.first_row_y(window);
-                            self.launch_id(&id, y, scale, width, cx);
-                        }
-                    }
-                    s => self.query.push_str(s),
-                }
-                if self.query != before {
-                    self.pill.key_seq += 1;
-                    // Shake once, on the key that leaves the drawer empty.
-                    if !self.query.is_empty() && self.drawer_entries().is_empty() {
-                        let cfg = &self.config.search;
-                        if before.is_empty() || !drw::entries(&self.apps, &before, cfg.t9, |a| cfg.is_hidden(&a.id)).is_empty() {
-                            if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
-                        }
-                    }
-                }
-                self.drawer_scroll.set_offset(gpui::Point::default());
-                continue;
-            }
-            let before = self.query.clone();
-            match t.as_str() {
-                "\x08" => {
-                    self.query.pop();
-                    self.close_menu();
-                }
-                "\n" if self.palette_text().is_some() => {
-                    match self.palette_rows().into_iter().find_map(|r| r.action) {
-                        Some(a) => self.run_palette(a, cx),
-                        None => self.pill.miss_seq += 1,
-                    }
-                }
-                "\n" => {
-                    if !self.query.is_empty() && self.hits().is_empty() {
-                        if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
-                    }
-                    let first = self.hits().first().cloned();
-                    // The Tang "Call recordings" entry opens like a tap (rec_view.rs).
-                    if !self.drawer_open() && launcher_core::recordings::entry_on_enter(&self.query, first.is_some()) {
-                        self.query.clear();
-                        self.rec_open(cx);
-                        cx.notify();
-                        continue;
-                    }
-                    match first.as_ref() {
-                        Some(AnyHit::App(h)) => {
-                            let id = self.apps[h.index].id.clone();
-                            let y = self.first_row_y(window);
-                            self.launch_id(&id, y, scale, width, cx);
-                        }
-                        Some(AnyHit::Setting(h)) => {
-                            let id = settings_catalog().entries[h.index].id.clone();
-                            self.launch_setting(&id);
-                        }
-                        Some(AnyHit::Action(h)) => self.run_profile_action(h.action),
-                        None => {}
-                    }
-                }
-                s => {
-                    self.query.push_str(s);
-                    self.close_menu();
-                }
-            }
-            if self.query != before && !self.query.is_empty() {
-                self.pill.key_seq += 1;
-                // Shake once, on the key that leaves nothing to show.
-                if self.hits().is_empty() {
-                    let had = before.is_empty() || {
-                        let now_q = std::mem::replace(&mut self.query, before.clone());
-                        let had = !self.hits().is_empty();
-                        self.query = now_q;
-                        had
-                    };
-                    if had {
-                        if self.pill_state().may_miss() { self.pill.miss_seq += 1; }
-                    }
-                }
-            } else if self.query != before {
-                self.pill.key_seq += 1;
-            }
+            Some(AnyHit::Action(h)) => self.run_profile_action(h.action),
+            None => {}
+        }
+    }
+
+    /// Weather Location row: edit the city.
+    fn weather_focus(&mut self) {
+        if let Some(ws) = self.weather_sheet.as_mut() {
+            ws.editing = true;
+            ws.query = text_input::single("", text_input::cap::WEATHER);
+            ws.status = None;
+        }
+        self.focus_field(FocusedField::WeatherLocation);
+    }
+
+    fn weather_submit(&mut self, cx: &mut Context<Self>) {
+        let Some(ws) = self.weather_sheet.as_mut() else { return };
+        ws.editing = false;
+        let q = ws.query.text().trim().to_string();
+        if !q.is_empty() {
+            ws.status = Some("Looking up…");
+        }
+        self.blur_field();
+        if !q.is_empty() {
+            self.geocode(q, cx);
         }
     }
 
@@ -8317,10 +8283,10 @@ impl LauncherView {
     }
 
     fn request_visible_icons(&mut self, hits: &[AnyHit]) {
-        if self.icon_px == 0 || self.last_icon_query.as_deref() == Some(self.query.as_str()) {
+        if self.icon_px == 0 || self.last_icon_query.as_deref() == Some(self.search.text()) {
             return;
         }
-        self.last_icon_query = Some(self.query.clone());
+        self.last_icon_query = Some(self.search.text().to_string());
         let keys: Vec<IconKey> = hits
             .iter()
             .filter_map(|h| match h {
@@ -8518,10 +8484,10 @@ impl LauncherView {
         match actions::launch_setting(id) {
             Some(opened) => {
                 log::info!("launch setting {id} -> {opened}");
-                self.query.clear();
+                self.search.set_text("");
                 self.menu = None;
                 self.press = None;
-                self.hide_keyboard();
+                self.blur_field();
             }
             None => log::warn!("launch setting {id} failed"),
         }
@@ -8546,10 +8512,10 @@ impl LauncherView {
                     }
                     self.apps_dirty = true;
                 }
-                self.query.clear();
+                self.search.set_text("");
                 self.menu = None;
                 self.press = None;
-                self.hide_keyboard();
+                self.blur_field();
             }
             ProfileAction::EndSession => {
                 log::info!("end session: no unprivileged logout API; opening user settings");
@@ -8940,8 +8906,8 @@ impl LauncherView {
                                     if v.folder_open.as_ref().is_some_and(|f| v.layout.folder(f).is_none()) {
                                         v.close_folder();
                                     }
-                                    v.query.clear();
-                                    v.hide_keyboard();
+                                    v.search.set_text("");
+                                    v.blur_field();
                                 }
                                 cx.notify();
                                 return;
@@ -8957,8 +8923,8 @@ impl LauncherView {
                             };
                             if ok {
                                 v.save_layout(cx);
-                                v.query.clear();
-                                v.hide_keyboard();
+                                v.search.set_text("");
+                                v.blur_field();
                             } else {
                                 log::info!("pin {}: no room", id.0);
                             }
@@ -8977,9 +8943,9 @@ impl LauncherView {
                                 if actions::start_shortcut(&r, sid, bounds) {
                                     v.state.usage.record(&id, now());
                                     v.save_state(cx);
-                                    v.query.clear();
+                                    v.search.set_text("");
                                     v.menu = None;
-                                    v.hide_keyboard();
+                                    v.blur_field();
                                 }
                             }
                         }
@@ -9440,6 +9406,11 @@ const WM_INK_TOP_EM: f32 = 0.231;
 const WM_INK_EM: f32 = 1.097 - WM_INK_TOP_EM;
 
 pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
+    wordmark_ex(t, h, text, width, None)
+}
+
+/// The wordmark, with `field` (the live edit field) as its top layer.
+pub(crate) fn wordmark_ex(t: &launcher_theme::Theme, h: f32, text: &str, width: f32, field: Option<AnyElement>) -> AnyElement {
     // The widget's size (1, 2, 3 rows) picks the font size; the text never
     // shrinks to fit. It wraps at the width and whole lines that don't fit
     // the height are hidden (user decision 2026-11-26: "fixed size, clip").
@@ -9454,7 +9425,7 @@ pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32
     }
     // The longest word must fit the wrap width (layers reserve 3 steps on the right).
     // The edit caret is not a letter: tapping to edit must not shrink the text.
-    let longest = text.trim_end_matches('▏').split_whitespace().map(shrikhand_em).fold(0.0f32, f32::max).max(0.5) + SHRIKHAND_OVERHANG_EM;
+    let longest = text.split_whitespace().map(shrikhand_em).fold(0.0f32, f32::max).max(0.5) + SHRIKHAND_OVERHANG_EM;
     let wrap_for = |s: f32| (width - 48.0 - 3.0 * step_for(s)).max(48.0);
     if size * longest > wrap_for(size) {
         size = lay::snap_size((wrap_for(size) / longest).clamp(16.0, 128.0));
@@ -9490,17 +9461,24 @@ pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32
             .line_height(px(line_h))
             .text_color(c(col))
             .line_clamp(lines)
-            .child(text.to_string())
     };
     // Legibility on any wallpaper region: one halo (theme `bg`) behind the
     // whole layered stack, so the outline of the wordmark always meets 4.5:1.
     for (off, _) in layers {
         for (dx, dy) in tang_ui::HALO_OFFSETS {
-            stack = stack.child(layer(off, dx, dy, halo));
+            stack = stack.child(layer(off, dx, dy, halo).child(text.to_string()));
         }
     }
+    let mut field = field;
     for (off, col) in layers {
-        stack = stack.child(layer(off, 0.0, 0.0, col));
+        stack = match (off == 0.0, field.take()) {
+            // Editing: the top layer is the field (same font, size, wrap).
+            (true, Some(f)) => stack.child(layer(off, 0.0, 0.0, col).child(f)),
+            (_, f) => {
+                field = f;
+                stack.child(layer(off, 0.0, 0.0, col).child(text.to_string()))
+            }
+        };
     }
     stack.into_any_element()
 }
@@ -9717,7 +9695,7 @@ impl Render for LauncherView {
         }
         self.preview_hold(window, cx);
         // App widget Views follow last frame's layout (one frame behind is invisible in practice).
-        if (!(self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some())) && !self.fx.home.mounted()) || self.safe_mode {
+        if (!(self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some())) && !self.fx.home.mounted()) || self.safe_mode {
             // Home isn't drawn this frame: hide the widget Views (C23: not
             // while home is still fading out of the search swap; they fade with it).
             self.sync_widgets(scale, false);
@@ -9832,10 +9810,10 @@ impl Render for LauncherView {
             window.request_animation_frame();
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
-        self.drain_input(window, cx);
+        self.drain_ime(window, cx);
         let hits = self.hits();
         self.request_visible_icons(&hits);
-        if self.config.search_on_home && self.keyboard && self.query.is_empty() && self.icon_px > 0 {
+        if self.config.search_on_home && self.keyboard && self.search.text().is_empty() && self.icon_px > 0 {
             let keys: Vec<IconKey> = self
                 .frequent_ids()
                 .iter()
@@ -9874,15 +9852,6 @@ impl Render for LauncherView {
             }
         }
         let bottom = self.bottom_inset(scale);
-        // Pill typing state: one timestamp per character; remember the last edit.
-        let n = self.query.chars().count();
-        self.typed_at.truncate(n);
-        while self.typed_at.len() < n {
-            self.typed_at.push(Instant::now());
-        }
-        if self.query != self.shown_query {
-            self.last_edit = Some((Instant::now(), std::mem::replace(&mut self.shown_query, self.query.clone())));
-        }
         // Re-read the animator scale when the pill gains focus and then at most
         // once a second while it stays focused: scales changed while Tang is in
         // the foreground otherwise go unseen until the next resume. A blinking
@@ -9917,7 +9886,7 @@ impl Render for LauncherView {
             let [_, b, _, _, _] = self.insets.map(|v| v / scale);
             vh - top - b - SEARCH_MB - SEARCH_H - SEARCH_MT
         };
-        let anchor = (self.query.clone(), avail.round() as i32);
+        let anchor = (self.search.text().to_string(), avail.round() as i32);
         if self.scrolled_for.as_ref() != Some(&anchor) {
             self.scrolled_for = Some(anchor);
             self.scroll.scroll_to_bottom();
@@ -9935,7 +9904,7 @@ impl Render for LauncherView {
         let rec_rows = if in_palette { self.palette_view(&palette, cx) } else { rec_rows };
         // C5: the frequent card rises in / sinks out on its own level; a fresh
         // showing restarts the icons' stagger.
-        let freq_on = self.config.search_on_home && self.query.is_empty() && self.keyboard && !self.drawer_open();
+        let freq_on = self.config.search_on_home && self.search.text().is_empty() && self.keyboard && !self.drawer_open();
         let freq_lv = self.tog(130, 0, freq_on);
         if freq_on && self.frequent_lv.get() <= 0.0 {
             self.frequent_epoch.set(self.frequent_epoch.get().wrapping_add(1));
@@ -10157,18 +10126,13 @@ impl Render for LauncherView {
         // One pill: it filters the drawer while the drawer is open.
         let filtering = self.drawer_open();
         let pill_state = self.pill_state();
-        let label = tang_ui::pill_label(
-            &t,
-            &self.query,
-            &self.typed_at,
-            launcher_core::a11y::pill_hint(filtering),
-            self.pill.focused && pill_state.accepts_input(),
-            self.pill.key_seq,
-            self.last_edit.as_ref().map(|(at, q)| (*at, q.as_str())),
-            window,
-            cx,
-        )
-        .into_any_element();
+        // The pill's text is the shared field with the noodle caret (§6.1).
+        let search_on = self.focused == Some(FocusedField::Search) && self.pill.focused && pill_state.accepts_input();
+        self.search.set_focused(search_on);
+        let label = {
+            let style = tang_ui::text_field::TextFieldStyle::on(&t, t.bg(), t.bg()).noodle(t.bg());
+            div().w_full().child(self.text_field_el("pill-field", FocusedField::Search, &style, launcher_core::a11y::pill_hint(filtering), cx)).into_any_element()
+        };
         // Long-press popup: animate, and drop it once the close finishes.
         let vw: f32 = window.viewport_size().width.into();
         let area = avail.round() as i32;
@@ -10201,7 +10165,7 @@ impl Render for LauncherView {
         self.sync_system_wallpaper((vw * scale).round() as u32, (vh * scale).round() as u32, cx);
         // Special pages (Recordings; Feed in Phase 7): full height down to the
         // floating page dots, no dock or pill.
-        let on_home = self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus()) && !self.drawer_open();
+        let on_home = self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus()) && !self.drawer_open();
         let kind = self.page_kind();
         // motion: static (special pages ride page_x and the far jump (jump_look))
         let special = (on_home && matches!(kind, launcher_core::pager::PageKind::Recordings | launcher_core::pager::PageKind::Feed)).then(|| {
@@ -10389,7 +10353,7 @@ impl Render for LauncherView {
             .pr(px(right))
             .child(if special.is_some() {
                 div().flex_1().into_any_element()
-            } else if self.query.is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some()) {
+            } else if self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some()) {
                 // Typing (or the keyboard up) hides home + dock so results
                 // grow straight up from the pill.
                 let el = self.home_view(vw - left - right, home_avail, (left, top), cx);
@@ -10518,7 +10482,7 @@ impl Render for LauncherView {
                     .children(self.a11y.mark(
                         "search",
                         launcher_core::a11y::Role::EditText,
-                        launcher_core::a11y::pill(&self.query, filtering, pill_state == tang_ui::PillState::Loading, pill_state == tang_ui::PillState::Error),
+                        launcher_core::a11y::pill(self.search.text(), filtering, pill_state == tang_ui::PillState::Loading, pill_state == tang_ui::PillState::Error),
                         {
                             use launcher_core::a11y::flag::*;
                             let st = pill_state;
@@ -10534,7 +10498,7 @@ impl Render for LauncherView {
                     .child(tang_ui::animated_search_pill(
                         &t,
                         tang_ui::PillMotion { state: pill_state, reduce_motion: tang_ui::pill::reduce_motion(), ..self.pill },
-                        self.query.is_empty(),
+                        self.search.text().is_empty(),
                         SEARCH_H,
                         label,
                         // Keyboard toggle: text <-> phone keypad (T9). Hit box at

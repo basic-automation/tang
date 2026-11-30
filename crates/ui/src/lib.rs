@@ -20,6 +20,7 @@ pub mod pill;
 pub mod rec_row;
 pub mod results;
 pub mod results_motion;
+pub mod text_field;
 pub use rec_row::{rec_glyph, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRowData, RecRowState};
 pub use chip_row::{chip_row, ChipRowMotion};
 pub use hint::{hint, HintMotion};

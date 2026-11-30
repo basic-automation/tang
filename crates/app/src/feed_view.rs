@@ -35,7 +35,7 @@ use tang_feed::thumbs::{self, ThumbCache};
 use tang_feed::{opml, tags};
 use tang_ui::{c, ca, hard_shadow, rec_glyph, RecGlyph};
 
-use super::LauncherView;
+use super::{text_input, FocusedField, LauncherView, TextFieldState};
 
 #[path = "feed_smart.rs"]
 mod smart;
@@ -109,7 +109,7 @@ pub(super) enum Screen {
 pub(super) enum Reset { Articles, Learning, StartOver }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Field {
+pub(crate) enum Field {
     Url,
     Git,
     Tag,
@@ -175,8 +175,8 @@ pub(super) struct Feed {
     pub(super) menu: Option<usize>,
     thumbs: HashMap<String, Option<Arc<RenderImage>>>,
     cache: Option<Arc<ThumbCache>>,
-    focus: Option<Field>,
-    input: String,
+    pub(super) focus: Option<Field>,
+    pub(super) input: TextFieldState,
     status: Option<String>,
     candidates: Vec<Candidate>,
     picked: BTreeSet<String>,
@@ -245,7 +245,7 @@ impl Default for Feed {
         Self {
             eng: None, prefs: Prefs::default(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
-            menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
+            menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
             pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_fade: None, read_swap: None,
         }
@@ -334,7 +334,7 @@ impl LauncherView {
         self.feed.menu = None;
         self.feed.screen = Screen::List;
         if self.feed.focus.take().is_some() {
-            self.hide_keyboard();
+            self.blur_field();
         }
     }
 
@@ -354,7 +354,7 @@ impl LauncherView {
             return false;
         }
         if self.feed.focus.take().is_some() {
-            self.hide_keyboard();
+            self.blur_field();
             return true;
         }
         if self.feed.menu.take().is_some() {
@@ -605,39 +605,31 @@ impl LauncherView {
 
     // ---------- input ----------
 
-    /// Keyboard text for the feed's fields; false when the feed has no focus.
-    pub(super) fn feed_input(&mut self, s: &str, cx: &mut Context<Self>) -> bool {
-        let Some(f) = self.feed.focus else { return false };
-        match s {
-            "\x08" => { self.feed.input.pop(); }
-            "\n" if f != Field::Rules => {
-                self.feed.focus = None;
-                self.hide_keyboard();
-                self.feed_submit(f, cx);
-            }
-            s => {
-                if self.feed.input.chars().count() < if f == Field::Rules { 8000 } else { 300 } {
-                    self.feed.input.push_str(s);
-                }
-            }
-        }
-        if f == Field::Rules {
-            self.feed.rules_status = if matches!(self.feed.screen, Screen::Script(_)) { script::status_line(&self.feed.input) } else { rules::status_line(&self.feed.input) };
-        }
-        cx.notify();
-        true
+    /// The rules / script editor changed: re-check it.
+    pub(super) fn feed_rules_changed(&mut self) {
+        let src = self.feed.input.text();
+        self.feed.rules_status = if matches!(self.feed.screen, Screen::Script(_)) { script::status_line(src) } else { rules::status_line(src) };
     }
 
-    fn feed_focus(&mut self, f: Field, initial: String) {
+    /// Focus a feed field. Single-line fields get a fresh state holding
+    /// `initial`; the rules / script editor keeps its document.
+    pub(super) fn feed_focus(&mut self, f: Field, initial: String) {
+        if self.feed.focus == Some(f) && self.focused == Some(FocusedField::Feed(f)) {
+            return;
+        }
         self.feed.focus = Some(f);
-        self.feed.input = initial;
-        self.keyboard = true;
-        gpui_mobile::set_text_input_callback(Some(Box::new(|t: &str| super::PENDING.lock().unwrap().push(t.to_string()))));
-        gpui_mobile::show_keyboard_with_type(gpui_mobile::KeyboardType::Default);
+        if f == Field::Rules {
+            if self.feed.input.edit.mode() != launcher_core::text_edit::Mode::MultiLine {
+                self.feed.input = text_input::multi(&initial, text_input::cap::FEED_EDITOR);
+            }
+        } else {
+            self.feed.input = text_input::single(&initial, text_input::cap::FEED);
+        }
+        self.focus_field(FocusedField::Feed(f));
     }
 
-    fn feed_submit(&mut self, f: Field, cx: &mut Context<Self>) {
-        let text = self.feed.input.trim().to_string();
+    pub(super) fn feed_submit(&mut self, f: Field, cx: &mut Context<Self>) {
+        let text = self.feed.input.text().trim().to_string();
         match f {
             Field::Url if !text.is_empty() => self.feed_discover(text, cx),
             Field::Git if !text.is_empty() => self.feed_git_list(text, cx),
@@ -1683,7 +1675,7 @@ impl LauncherView {
         vec![
             div().id("feed-sheet-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
-                    if v.feed.focus.take().is_some() { v.hide_keyboard(); }
+                    if v.feed.focus.take().is_some() { v.blur_field(); }
                     v.feed.screen = if v.feed.article.is_some() { Screen::Reader } else { Screen::List };
                     cx.notify();
                 })).into_any_element(),
@@ -1713,11 +1705,17 @@ impl LauncherView {
         div().id(id).mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(t.text())).flex().items_center().justify_center().child(dm(Type::P, c(t.bg()), label))
     }
 
-    fn field(&self, t: &Theme, id: &'static str, f: Field, placeholder: &str, value: String) -> gpui::Stateful<gpui::Div> {
+    fn field(&self, t: &Theme, id: &'static str, f: Field, placeholder: &str, value: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let focused = self.feed.focus == Some(f);
-        let shown = if focused { format!("{}▏", self.feed.input) } else if value.is_empty() { placeholder.to_string() } else { value.clone() };
+        let inner: AnyElement = if focused {
+            let style = tang_ui::text_field::TextFieldStyle::from_theme(t);
+            div().ty(Type::P).text_color(c(t.text())).child(self.text_field_el(gpui::SharedString::from(format!("{id}-field")), FocusedField::Feed(f), &style, placeholder.to_string(), cx)).into_any_element()
+        } else {
+            let shown = if value.is_empty() { placeholder.to_string() } else { value.clone() };
+            dm(Type::P, c(if value.is_empty() { t.text_dim() } else { t.text() }), shown).into_any_element()
+        };
         div().id(id).mx_5().min_h(px(44.0)).px_3().py_2().rounded(px(12.0)).bg(c(popup::muted(t))).border_2().border_color(c(if focused { t.accent() } else { t.text_dim() }))
-            .child(dm(Type::P, c(if value.is_empty() && !focused { t.text_dim() } else { t.text() }), shown))
+            .child(inner)
     }
 
     fn feed_sheet_add(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -1741,17 +1739,17 @@ impl LauncherView {
     fn feed_tag_field(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let tag = self.feed.add_tag.clone();
         div().flex().flex_col().gap_1().child(div().px_5().child(dm(Type::Details, c(t.text_dim()), "TAG")))
-            .child(self.field(t, "fa-tag", Field::Tag, "Pick a tag (optional)", if self.feed.focus == Some(Field::Tag) { String::new() } else { tag.clone() })
+            .child(self.field(t, "fa-tag", Field::Tag, "Pick a tag (optional)", if self.feed.focus == Some(Field::Tag) { String::new() } else { tag.clone() }, cx)
                 .on_click(cx.listener(move |v, _, _w, cx| { let cur = v.feed.add_tag.clone(); v.feed_focus(Field::Tag, cur); cx.notify(); })))
             .into_any_element()
     }
 
     fn feed_sheet_url(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let typed = if self.feed.focus == Some(Field::Url) { String::new() } else { self.feed.input.clone() };
+        let typed = if self.feed.focus == Some(Field::Url) { String::new() } else { self.feed.input.text().to_string() };
         let mut d = div().flex().flex_col().gap_1()
             .child(self.sheet_title(t, "Add a feed by URL", "Site or feed address. HTTPS only. No sketchy shit."))
-            .child(self.field(t, "fu-field", Field::Url, "example.com or https://…/feed.xml", typed)
-                .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Url, cur); cx.notify(); })));
+            .child(self.field(t, "fu-field", Field::Url, "example.com or https://…/feed.xml", typed, cx)
+                .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Url, cur); cx.notify(); })));
         // D5 (P8 + P5): the discover status line rises in and rolls on change.
         if let Some(s) = self.feed.status.clone() { d = d.child(div().px_5().ty(Type::Details).text_color(c(t.accent())).child(self.rolled(175, 0, &s))) }
         for (i, cand) in self.feed.candidates.clone().into_iter().enumerate() {
@@ -1840,11 +1838,11 @@ impl LauncherView {
     }
 
     fn feed_sheet_git(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let typed = if self.feed.focus == Some(Field::Git) { String::new() } else { self.feed.input.clone() };
+        let typed = if self.feed.focus == Some(Field::Git) { String::new() } else { self.feed.input.text().to_string() };
         let mut d = div().flex().flex_col().gap_1()
             .child(self.sheet_title(t, "Add a list from Git", "Any HTTPS Git host or a direct .opml URL. Read only when you browse lists."))
-            .child(self.field(t, "fg-field", Field::Git, "https://codeberg.org/you/feeds", typed)
-                .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Git, cur); cx.notify(); })));
+            .child(self.field(t, "fg-field", Field::Git, "https://codeberg.org/you/feeds", typed, cx)
+                .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Git, cur); cx.notify(); })));
         if let Some(s) = self.feed.git.status.clone() { d = d.child(div().px_5().ty(Type::Details).text_color(c(t.accent())).child(self.rolled(176, 0, &s))) }
         for (i, (path, subs, on)) in self.feed.git.files.clone().into_iter().enumerate() {
             let sub = subs.as_ref().map_or("couldn't read".to_string(), |s| lists::summarize(s));
@@ -1919,7 +1917,7 @@ impl LauncherView {
             .children({
                 // D5 (P4): the inline field grows in / closes under its row.
                 let lv = self.tog(173, super::tkey("Rename"), self.feed.focus == Some(Field::Rename)).clamp(0.0, 1.0);
-                (lv > 0.0).then(|| div().max_h(px(64.0 * lv)).overflow_hidden().opacity(lv).child(self.field(t, "ff-rename-field", Field::Rename, "Name", String::new())))
+                (lv > 0.0).then(|| div().max_h(px(64.0 * lv)).overflow_hidden().opacity(lv).child(self.field(t, "ff-rename-field", Field::Rename, "Name", String::new(), cx)))
             })
             .child(edit("ff-tag", "Re-tag".into(), if s.tags.is_empty() { "untagged · comma-separated".into() } else { s.tags.join(", ") }, false).on_click(cx.listener(move |v, _, _w, cx| {
                 let cur = v.feed_subs().iter().find(|s| s.url == u2).map(|s| s.tags.join(", ")).unwrap_or_default();
@@ -1928,7 +1926,7 @@ impl LauncherView {
             .children({
                 // D5 (P4): the inline field grows in / closes under its row.
                 let lv = self.tog(173, super::tkey("Retag"), self.feed.focus == Some(Field::Retag)).clamp(0.0, 1.0);
-                (lv > 0.0).then(|| div().max_h(px(64.0 * lv)).overflow_hidden().opacity(lv).child(self.field(t, "ff-tag-field", Field::Retag, "tech, news", String::new())))
+                (lv > 0.0).then(|| div().max_h(px(64.0 * lv)).overflow_hidden().opacity(lv).child(self.field(t, "ff-tag-field", Field::Retag, "tech, news", String::new(), cx)))
             })
             .child(edit("ff-mute", if s.muted { "Unmute".into() } else { "Shush".into() }, "Shushed feeds don't refresh or show".into(), false).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u3, |s| s.muted = !s.muted); }
@@ -1969,7 +1967,7 @@ impl LauncherView {
                         cx.stop_propagation();
                         match &a3 {
                             Algorithm::Script(n) => v.feed_open_script(n.clone()),
-                            Algorithm::Rules(n) => { let src = v.feed.prefs.rules.get(n).cloned().unwrap_or_default(); v.feed.rules_status = rules::status_line(&src); v.feed.rules_test = None; v.feed.input = src; v.feed.screen = Screen::Rules(n.clone()); }
+                            Algorithm::Rules(n) => { let src = v.feed.prefs.rules.get(n).cloned().unwrap_or_default(); v.feed.rules_status = rules::status_line(&src); v.feed.rules_test = None; v.feed.input = text_input::multi(&src, text_input::cap::FEED_EDITOR); v.feed.screen = Screen::Rules(n.clone()); }
                             _ => v.feed.screen = Screen::Weights,
                         }
                         cx.notify();
@@ -1980,12 +1978,12 @@ impl LauncherView {
         d.child(self.sheet_row(t, "fs-new", "+ New rules file".into(), "Start from For you".into(), false).on_click(cx.listener(|v, _, _w, cx| {
             let n = (1..).map(|i| format!("Rules {i}")).find(|n| !v.feed.prefs.rules.contains_key(n)).unwrap();
             let src = "base = \"for_you\"\n\n[[rule]]\nif = { tag = \"example\" }\nadd = 0.5\n".to_string();
-            v.feed.rules_status = rules::status_line(&src); v.feed.rules_test = None; v.feed.input = src; v.feed.screen = Screen::Rules(n); cx.notify();
+            v.feed.rules_status = rules::status_line(&src); v.feed.rules_test = None; v.feed.input = text_input::multi(&src, text_input::cap::FEED_EDITOR); v.feed.screen = Screen::Rules(n); cx.notify();
         })))
         .child(self.sheet_row(t, "fs-new-script", "+ New script".into(), "Rhai · fn score(a, me) · your code, your rang".into(), false).on_click(cx.listener(|v, _, _w, cx| {
             let n = (1..).map(|i| format!("Script {i}")).find(|n| !v.feed.prefs.scripts.contains_key(n)).unwrap();
-            v.feed.input = script::TEMPLATE.to_string();
-            v.feed.rules_status = script::status_line(&v.feed.input); v.feed.rules_test = None; v.feed.screen = Screen::Script(n); cx.notify();
+            v.feed.input = text_input::multi(script::TEMPLATE, text_input::cap::FEED_EDITOR);
+            v.feed.rules_status = script::status_line(v.feed.input.text()); v.feed.rules_test = None; v.feed.screen = Screen::Script(n); cx.notify();
         })))
         .child(self.sheet_row(t, "fs-import", "Brang one in…".into(), "A rules .toml or script .rhai file".into(), false).on_click(cx.listener(|_v, _, _w, _cx| {
             _v.feed.picking = true;
@@ -1996,21 +1994,21 @@ impl LauncherView {
 
     fn feed_open_script(&mut self, n: String) {
         let src = self.feed.prefs.scripts.get(&n).cloned().unwrap_or_default();
-        self.feed.rules_status = script::status_line(&src); self.feed.rules_test = None; self.feed.input = src; self.feed.screen = Screen::Script(n);
+        self.feed.rules_status = script::status_line(&src); self.feed.rules_test = None; self.feed.input = text_input::multi(&src, text_input::cap::FEED_EDITOR); self.feed.screen = Screen::Script(n);
     }
 
     /// A rules file (or a Rhai script, told apart by `fn score`) picked through the document picker.
     pub(super) fn feed_rules_picked(&mut self, text: &str, cx: &mut Context<Self>) {
         if text.contains("fn score") {
             let n = (1..).map(|i| format!("Imported script {i}")).find(|n| !self.feed.prefs.scripts.contains_key(n)).unwrap();
-            self.feed.input = text.to_string();
+            self.feed.input = text_input::multi(text, text_input::cap::FEED_EDITOR);
             self.feed.rules_status = script::status_line(text); self.feed.rules_test = None;
             self.feed.screen = Screen::Script(n);
             cx.notify();
             return;
         }
         let n = (1..).map(|i| format!("Imported {i}")).find(|n| !self.feed.prefs.rules.contains_key(n)).unwrap();
-        self.feed.input = text.to_string();
+        self.feed.input = text_input::multi(text, text_input::cap::FEED_EDITOR);
         self.feed.rules_status = rules::status_line(text);
         self.feed.screen = Screen::Rules(n);
         cx.notify();
@@ -2068,19 +2066,24 @@ impl LauncherView {
             .into_any_element()
     }
 
-    /// Line-numbered editor shared by rules and scripts; the status line's error line is marked.
-    fn feed_code_view(&self, t: &Theme) -> gpui::Div {
-        let src = &self.feed.input;
+    /// Line-numbered editor shared by rules and scripts; the status line's
+    /// error line is marked. The text is the shared multi-line field (mono,
+    /// unwrapped, so numbers line up with its lines).
+    fn feed_code_view(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let src = self.feed.input.text();
         let bad = self.feed.rules_status.strip_prefix("line ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok());
-        let mut lines = div().mx_5().p_3().rounded(px(12.0)).bg(c(popup::muted(t))).border_2()
-            .border_color(c(if self.feed.focus == Some(Field::Rules) { t.accent() } else { t.text_dim() })).flex().flex_col();
         let total = src.split('\n').count();
-        for (i, l) in src.split('\n').enumerate() {
-            let caret = self.feed.focus == Some(Field::Rules) && i + 1 == total;
+        let mut nums = div().flex().flex_col().flex_none();
+        for i in 0..total {
             let num = if bad == Some(i + 1) { t.danger() } else { t.text_dim() };
-            lines = lines.child(div().flex().gap_2().child(dm(Type::Details, c(num), format!("{:>2}", i + 1))).child(dm(Type::Details, c(t.text()), if caret { format!("{l}▏") } else { l.to_string() })));
+            nums = nums.child(dm(Type::Details, c(num), format!("{:>2}", i + 1)));
         }
-        lines
+        let style = tang_ui::text_field::TextFieldStyle::from_theme(t).mono(true);
+        let text = div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().ty(Type::Details).text_color(c(t.text()))
+            .child(self.text_field_el("feed-editor-field", FocusedField::Feed(Field::Rules), &style, "", cx));
+        div().mx_5().p_3().rounded(px(12.0)).bg(c(popup::muted(t))).border_2()
+            .border_color(c(if self.feed.focus == Some(Field::Rules) { t.accent() } else { t.text_dim() })).flex().gap_2()
+            .child(nums).child(text)
     }
 
     fn feed_sheet_script(&mut self, t: &Theme, name: String, cx: &mut Context<Self>) -> AnyElement {
@@ -2088,7 +2091,7 @@ impl LauncherView {
         let (n2, n3) = (name.clone(), name.clone());
         div().flex().flex_col().gap_2()
             .child(self.sheet_title(t, &name, "Rhai · fn score(a, me) → number, or () to hide. No network, no files, no clock but hour(). 50,000 ops per article."))
-            .child(self.feed_code_view(t).id("fsc-editor").on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
+            .child(self.feed_code_view(t, cx).id("fsc-editor").on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
             .child(div().px_5().child(dm(Type::Details, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
             .children(self.feed.rules_test.clone().map(|s| tang_ui::card(t).mx_5().p_3().child(dm(Type::Details, c(t.text()), s))))
             .child(div().flex()
@@ -2099,7 +2102,7 @@ impl LauncherView {
                         Some(e) => {
                             let subs = v.feed_subs(); let p = &v.feed.prefs;
                             let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: 0, tag_filter: None };
-                            match Script::compile(&v.feed.input, local_hour()).and_then(|sc| sc.trial(&e, &v.feed.entries, &ctx)) {
+                            match Script::compile(v.feed.input.text(), local_hour()).and_then(|sc| sc.trial(&e, &v.feed.entries, &ctx)) {
                                 Ok(tr) => format!("“{}”\nscore {} · {:.2} ms · {} / {} ops", e.item.title,
                                     tr.score.map_or("() → hidden".into(), |s| format!("{s:.3}")), tr.time.as_secs_f64() * 1000.0, tr.ops, script::MAX_OPS),
                                 Err(err) => err.to_string(),
@@ -2111,7 +2114,7 @@ impl LauncherView {
                 .child(self.sheet_button(t, "fsc-run", "Run on feed".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
                     let subs = v.feed_subs(); let p = &v.feed.prefs;
                     let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: 0, tag_filter: None };
-                    v.feed.rules_test = Some(match Script::compile(&v.feed.input, local_hour()) {
+                    v.feed.rules_test = Some(match Script::compile(v.feed.input.text(), local_hour()) {
                         Err(e) => e.to_string(),
                         Ok(sc) => { let r = sc.rank(&v.feed.entries, &ctx);
                             match r.fallback {
@@ -2123,33 +2126,27 @@ impl LauncherView {
                     cx.notify();
                 }))))
             .child(self.sheet_button(t, "fsc-use", "Use script".into()).on_click(cx.listener(move |v, _, _w, cx| {
-                if Script::compile(&v.feed.input, local_hour()).is_ok() {
-                    v.feed.prefs.scripts.insert(n2.clone(), v.feed.input.clone());
+                if Script::compile(v.feed.input.text(), local_hour()).is_ok() {
+                    v.feed.prefs.scripts.insert(n2.clone(), v.feed.input.text().to_string());
                     v.feed.prefs.algorithm = Algorithm::Script(n2.clone());
                     v.feed_save_prefs(); v.feed_rerank();
-                    if v.feed.focus.take().is_some() { v.hide_keyboard(); }
+                    if v.feed.focus.take().is_some() { v.blur_field(); }
                     v.feed.screen = Screen::List;
                 }
                 cx.notify();
             })))
-            .child(self.sheet_row(t, "fsc-share", "Share as a file".into(), String::new(), false).on_click(cx.listener(move |v, _, _w, _cx| { br::share_text(&format!("{n3}.rhai"), &v.feed.input); })))
+            .child(self.sheet_row(t, "fsc-share", "Share as a file".into(), String::new(), false).on_click(cx.listener(move |v, _, _w, _cx| { br::share_text(&format!("{n3}.rhai"), v.feed.input.text()); })))
             .into_any_element()
     }
 
     fn feed_sheet_rules(&mut self, t: &Theme, name: String, cx: &mut Context<Self>) -> AnyElement {
-        let src = self.feed.input.clone();
-        let mut lines = div().mx_5().p_3().rounded(px(12.0)).bg(c(popup::muted(t))).border_2()
-            .border_color(c(if self.feed.focus == Some(Field::Rules) { t.accent() } else { t.text_dim() })).flex().flex_col();
-        let n_lines = src.lines().count().max(1);
-        for (i, l) in src.split('\n').enumerate() {
-            let caret = self.feed.focus == Some(Field::Rules) && i + 1 == src.split('\n').count();
-            lines = lines.child(div().flex().gap_2().child(dm(Type::Details, c(t.text_dim()), format!("{:>2}", i + 1))).child(dm(Type::Details, c(t.text()), if caret { format!("{l}▏") } else { l.to_string() })));
-        }
+        let n_lines = self.feed.input.text().lines().count().max(1);
+        let lines = self.feed_code_view(t, cx);
         let ok = self.feed.rules_status.starts_with('✓');
         let n2 = name.clone();
         div().flex().flex_col().gap_2()
             .child(self.sheet_title(t, &name, "TOML, applied top to bottom. if = { tag | source | age_lt | read_ratio_feed_gt } → add | mul | hide"))
-            .child(lines.id("fr-editor").on_click(cx.listener(move |v, _, _w, cx| { let cur = v.feed.input.clone(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
+            .child(lines.id("fr-editor").on_click(cx.listener(move |v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Rules, cur); cx.notify(); })))
             .child(div().px_5().child(dm(Type::Details, c(if ok { t.accent() } else { t.danger() }), self.feed.rules_status.clone())))
             .children({
                 // D5 (P4 + P5): the rules test result grows in and rolls when re-run.
@@ -2160,7 +2157,7 @@ impl LauncherView {
             })
             .child(div().px_5().child(dm(Type::Label, c(t.text_dim()), format!("{n_lines} lines"))))
             .child(div().flex().child(self.sheet_button(t, "fr-test", "Take that thang for a spin".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
-                match RuleSet::parse(&v.feed.input) {
+                match RuleSet::parse(v.feed.input.text()) {
                     Ok(rs) => {
                         let subs = v.feed_subs(); let p = &v.feed.prefs;
                         let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: 0, tag_filter: None };
@@ -2171,16 +2168,16 @@ impl LauncherView {
                 cx.notify();
             })))
             .child(self.sheet_button(t, "fr-save", "Save".into()).flex_1().on_click(cx.listener(move |v, _, _w, cx| {
-                if RuleSet::parse(&v.feed.input).is_ok() {
-                    v.feed.prefs.rules.insert(n2.clone(), v.feed.input.clone());
+                if RuleSet::parse(v.feed.input.text()).is_ok() {
+                    v.feed.prefs.rules.insert(n2.clone(), v.feed.input.text().to_string());
                     v.feed.prefs.algorithm = Algorithm::Rules(n2.clone());
                     v.feed_save_prefs(); v.feed_rerank();
-                    if v.feed.focus.take().is_some() { v.hide_keyboard(); }
+                    if v.feed.focus.take().is_some() { v.blur_field(); }
                     v.feed.screen = Screen::List;
                 }
                 cx.notify();
             }))))
-            .child(self.sheet_row(t, "fr-share", "Share as a file".into(), String::new(), false).on_click(cx.listener(move |v, _, _w, _cx| { br::share_text(&format!("{name}.toml"), &v.feed.input); })))
+            .child(self.sheet_row(t, "fr-share", "Share as a file".into(), String::new(), false).on_click(cx.listener(move |v, _, _w, _cx| { br::share_text(&format!("{name}.toml"), v.feed.input.text()); })))
             .into_any_element()
     }
 
@@ -2250,7 +2247,7 @@ impl LauncherView {
             .child(div().px_5().child(dm(Type::Details, c(t.text_dim()), "YOURS"))).child(yours)
             .child(div().px_5().child(dm(Type::Details, c(t.text_dim()), "FROM THE FEED"))).child(feed)
             .child(div().px_5().child(dm(Type::Details, c(t.text_dim()), "SUGGESTED"))).child(sugg)
-            .child(self.field(t, "ft-add", Field::NewTag, "+ add a tag…", String::new()).on_click(cx.listener(|v, _, _w, cx| { v.feed_focus(Field::NewTag, String::new()); cx.notify(); })))
+            .child(self.field(t, "ft-add", Field::NewTag, "+ add a tag…", String::new(), cx).on_click(cx.listener(|v, _, _w, cx| { v.feed_focus(Field::NewTag, String::new()); cx.notify(); })))
             .child(div().px_5().child(dm(Type::Details, c(t.text_dim()), progress)))
             .child(self.sheet_row(t, "ft-your", "Your tags".into(), "Weights −3 … +3".into(), false).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::YourTags; cx.notify(); })))
             .into_any_element()
