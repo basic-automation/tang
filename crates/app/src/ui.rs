@@ -6631,7 +6631,7 @@ impl LauncherView {
                 actions::open_notification_access();
                 cx.notify();
             })))
-            .child(row("set-contacts", "Contacts in search".into(), toggle(self.config.search.contacts)).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-contacts", "Find your gang too".into(), toggle(self.config.search.contacts)).on_click(cx.listener(|v, _, _w, cx| {
                 let on = !v.config.search.contacts;
                 v.set_contacts_search(on);
                 cx.notify();
@@ -6646,19 +6646,19 @@ impl LauncherView {
                 cx.notify();
             })))
             .child(header(TSection::Workspaces))
-            .child(row("set-workspaces", "Edit workspaces".into(), "›".into()).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-workspaces", "Wrangle workspaces".into(), "›".into()).on_click(cx.listener(|v, _, _w, cx| {
                 v.settings_open = false;
                 v.edit.screen = Some(edit_view::Edit::Workspaces);
                 cx.notify();
             })))
-            .child(row("set-feed", "Feed pages".into(), toggle(prefs.feed)).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-feed", "Feed pages hangin' around".into(), toggle(prefs.feed)).on_click(cx.listener(|v, _, _w, cx| {
                 let on = !v.layout.home.feed;
                 v.feed_set_enabled(on);
                 v.save_layout(cx);
                 cx.notify();
             })))
             .child(header(TSection::Lowdown))
-            .child(row("set-lowdown", "Lowdown calendars".into(), "›".into()).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-lowdown", "Calendar gang".into(), "›".into()).on_click(cx.listener(|v, _, _w, cx| {
                 v.settings_open = false;
                 v.open_calendars(cx);
                 cx.notify();
@@ -6669,7 +6669,7 @@ impl LauncherView {
                 cx.notify();
             })))
             .child(header(TSection::Look))
-            .child(row("set-theme", "Theme bundle".into(), self.themes.active().name.clone()).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-theme", "Theme thang".into(), self.themes.active().name.clone()).on_click(cx.listener(|v, _, _w, cx| {
                 v.settings_open = false;
                 v.edit.picker = Some(None);
                 cx.notify();
@@ -6695,11 +6695,11 @@ impl LauncherView {
                         cx.notify();
                     })),
             )
-            .child(row("set-export", "Export settings".into(), "Share…".into()).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-export", "Sling your settangs out".into(), "Sling it…".into()).on_click(cx.listener(|v, _, _w, cx| {
                 v.config_export();
                 cx.notify();
             })))
-            .child(row("set-import", "Import settings".into(), "Pick…".into()).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-import", "Haul settangs in".into(), "Grab it…".into()).on_click(cx.listener(|v, _, _w, cx| {
                 v.config_import_pick();
                 cx.notify();
             })))

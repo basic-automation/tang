@@ -224,7 +224,7 @@ pub fn feed_error(name: &str, why: &str) -> String {
 
 /// The error card's ⋮ (that feed's settings).
 pub fn feed_error_more(name: &str) -> String {
-    format!("Settings for {name}")
+    format!("Settangs for {name}")
 }
 
 /// A reader paragraph with links: TalkBack hears which words are links.

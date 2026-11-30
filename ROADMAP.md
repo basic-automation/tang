@@ -111,7 +111,11 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 **Release**
 - [ ] Release signing (env-keystore signing done: `docs/release.md`); reproducible build check
 - [ ] F-Droid / Accrescent-ready build: no proprietary deps, no Google Play Services, no trackers (Exodus scan clean), minimal permissions listed and justified in README
-- [ ] README: features, screenshots per theme bundle, GrapheneOS notes (default home via `ROLE_HOME`, what an unprivileged launcher can't do), privacy statement (only network: user-subscribed feeds + opt-in Open-Meteo)
+  - [x] Permissions listed and justified in README; no Play Services / Firebase / analytics crates in the tree
+  - [ ] **Blocker (decision):** smart topics download `libonnxruntime.so` (and models) from GitHub releases at runtime. F-Droid forbids downloading executable code; options: build ORT from source into the APK, drop smart topics from the F-Droid flavour, or ship Accrescent only
+  - [ ] Exodus scan of the release APK
+  - [ ] No license yet: F-Droid and Accrescent need an OSI license
+- [x] README: features, screenshots per theme bundle, GrapheneOS notes (default home via `ROLE_HOME`, what an unprivileged launcher can't do), privacy statement (only network: user-subscribed feeds + opt-in Open-Meteo) — `README.md`; the privacy list also names calendar links, GitHub Discover lists and the opt-in model downloads, which the code really uses
 - [ ] Rename "launcher" → Tang across package/crate names done before tag
 
 **Exit:**

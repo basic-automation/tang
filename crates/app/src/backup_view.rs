@@ -54,7 +54,7 @@ impl LauncherView {
         let _ = std::fs::write(self.files().join(backup::FILE_NAME), &text);
         log::info!("config export: {} bytes", text.len());
         if !br::share_text(backup::FILE_NAME, &text) {
-            actions::toast("Couldn't share that thang. Dang.");
+            actions::toast("Couldn't sling that thang. Dang.");
         }
     }
 
@@ -137,7 +137,7 @@ impl LauncherView {
         let Some(s) = self.config_import.as_ref() else { return vec![] };
         let t = self.themes.active().clone();
         let w = (vw - 32.0).min(480.0);
-        let title = if s.error.is_some() { "That file's no good" } else if s.lines.is_empty() { "Nothing to change" } else { "Hang these on?" };
+        let title = if s.error.is_some() { "That file's a dud, dang" } else if s.lines.is_empty() { "Same old thang, nothin' to change" } else { "Hang these on?" };
         let mut list = div().id("cfg-import-list").max_h(px(360.0)).overflow_y_scroll().flex().flex_col();
         if let Some(e) = &s.error {
             list = list.child(div().px_4().py_2().ty(Type::P).text_color(c(t.text())).child(e.clone()));

@@ -71,7 +71,7 @@ impl LauncherView {
                 div()
                     .id(("contact-hit", i))
                     .relative()
-                    .children(self.a11y.mark(format!("contact/{}", ct.id), launcher_core::a11y::Role::Button, format!("{}, contact", ct.name), launcher_core::a11y::flag::CLICKABLE))
+                    .children(self.a11y.mark(format!("contact/{}", ct.id), launcher_core::a11y::Role::Button, format!("{}, from your gang", ct.name), launcher_core::a11y::flag::CLICKABLE))
                     // Condensed result row (3.7 M), like the recordings rows.
                     .flex_none()
                     .h(px(tang_ui::results::row_height()))
@@ -86,7 +86,7 @@ impl LauncherView {
                     .child(
                         div().flex_1().min_w_0().flex().flex_col()
                             .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::H4).text_color(c(t.text())).child(ct.name.clone()))
-                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child("Contact")),
+                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child("Your gang")),
                     )
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         if bc::open(&ct) {
