@@ -225,9 +225,12 @@ impl LauncherView {
                 let view = sc.bounds();
                 let (top, h) = (f32::from(view.top()), f32::from(view.size.height));
                 let bot = top + h - PLAYER_H - 12.0;
-                let y = f32::from(b.top()) + f32::from(b.size.height) * (ch.start as f32 / len as f32);
-                if y >= top + 16.0 && y <= bot - 40.0 { return None }
                 let from = f32::from(sc.offset().y);
+                // child_bounds are layout bounds: where the block sits at scroll offset 0. Add the
+                // offset for its place on screen (without it the target overshot by the scroll so
+                // far: right at the top of an article, further off the longer you read).
+                let y = follow_screen_y(f32::from(b.top()), f32::from(b.size.height), ch.start, len, from);
+                if y >= top + 16.0 && y <= bot - 40.0 { return None }
                 let max = f32::from(sc.max_offset().y).abs();
                 let to = (from - (y - top - h * 0.25)).clamp(-max, 0.0);
                 ((to - from).abs() > 1.0).then_some((from, to))
@@ -390,5 +393,25 @@ impl LauncherView {
             }).is_err();
             if gone || fin.is_some() { break }
         }).detach();
+    }
+}
+
+/// Screen y of a chunk inside a block of the scrolling reader: `top`/`height` are the block's
+/// layout bounds (offset 0), `offset` the scroll offset (≤ 0), `start`/`len` its byte span.
+fn follow_screen_y(top: f32, height: f32, start: usize, len: usize, offset: f32) -> f32 {
+    top + offset + height * (start as f32 / len.max(1) as f32)
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::follow_screen_y;
+    #[test]
+    fn screen_y_adds_the_scroll_offset() {
+        // A block laid out at 2000 px, scrolled 1500 px down, sits at 500 on screen.
+        assert_eq!(follow_screen_y(2000.0, 100.0, 0, 10, -1500.0), 500.0);
+        // Halfway through the block's text is halfway down the block.
+        assert_eq!(follow_screen_y(2000.0, 100.0, 5, 10, -1500.0), 550.0);
+        // At the top of the article (offset 0) the old and new maths agree.
+        assert_eq!(follow_screen_y(400.0, 40.0, 0, 4, 0.0), 400.0);
     }
 }
