@@ -178,6 +178,8 @@ pub const FEED_ADD: &str = "Add feed";
 /// Feed reader chrome.
 pub const FEED_READER_BACK: &str = "Back to feed";
 pub const FEED_READER_OPEN: &str = "Open in Vanadium";
+/// Reader Aa button (reading font / theme / size sheet).
+pub const FEED_READER_AA: &str = "Reading settings, make it your thang";
 /// A feed card's ⋮ menu pane title.
 pub fn feed_menu_pane(title: &str) -> String {
     format!("Options for {title}")
