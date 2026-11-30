@@ -189,7 +189,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 ### Drawer and search
 | New | Current | Kind | Where |
 |---|---|---|---|
-| Find dat thang… / Filter apps… | Search apps… / Filter apps… | hint | crates/app/src/ui.rs:6591 |
+| Find that thang… / Filter apps… | Search apps… / Filter apps… | hint | crates/app/src/ui.rs:6591 |
 | Nothang matches. Not a damn app. | No apps match | empty-state | crates/app/src/ui.rs:4818 |
 | Check T9 mode, or ask the web. | Check T9 mode, or search the web for it. | hint | crates/app/src/ui.rs:4819 |
 | Ask the web ↗ | Search the web ↗ | button | crates/app/src/ui.rs:4828 |
@@ -207,7 +207,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Give Tang another go | Try the normal home | button | crates/app/src/ui.rs:4377 |
 | Nothang matches “…” / Check T9 mode, or ask the web. | No apps match “…” / Check T9 mode, or search the web for it. | empty-state | drawer2 |
 | Ask the web ↗ | Search the web ↗ | button | drawer2 |
-| Find dat thang… | Search apps… | hint | pill_body |
+| Find that thang… | Search apps… | hint | pill_body |
 | THE REGULARS | FREQUENT | label | p5_search_first |
 | >theme ‹name› / Swap the twang quick; >settings ‹page› / Jump to a Settings page (wifi, battery…) | >theme ‹name› / Switch theme instantly; >settings ‹page› / Open a Settings page (wifi, battery…) | hint | p5_palette (call sites 3918-3920) |
 | ❯ find a thang or >command▏ | ❯ search or >command▏ | hint | p5_minimal |

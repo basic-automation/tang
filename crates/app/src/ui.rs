@@ -671,6 +671,8 @@ struct LauncherView {
     /// Index in `icon_bounds` where the open drawer's tiles start (painted this frame).
     drawer_tiles_from: std::rc::Rc<std::cell::Cell<Option<usize>>>,
     drawer_anchor_from: Option<usize>,
+    /// Widget edit mode: last position of the claimed 2-D touch drag.
+    edit_touch_last: std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>>,
     /// TalkBack virtual nodes (3.7 K).
     a11y: crate::a11y::A11y,
     /// Result-row icons painted this frame (visible part): launch-animation sources (I).
@@ -1091,6 +1093,7 @@ impl LauncherView {
             icon_anchor: Vec::new(),
             drawer_tiles_from: Default::default(),
             drawer_anchor_from: None,
+            edit_touch_last: Default::default(),
             a11y: Default::default(),
             row_icons: Default::default(),
             row_icon_anchor: Vec::new(),
@@ -4930,6 +4933,7 @@ impl LauncherView {
         let t = self.themes.active();
         let g = self.geo;
         let entity = cx.entity().downgrade();
+        let last_touch = self.edit_touch_last.clone();
         let pan_canvas = {
             // Pans anywhere: the edit decides by where they start.
                 canvas(|_, _, _| {}, move |_, _, window, _| {
@@ -4938,7 +4942,8 @@ impl LauncherView {
                     // made moving / resizing diagonally impossible.
                     {
                         let entity = entity.clone();
-                        let last: std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>> = Default::default();
+                        // Survives re-renders: this listener is re-registered every paint.
+                        let last = last_touch.clone();
                         window.on_mouse_event(move |e: &gpui::TouchDragEvent, phase, window, cx| {
                             if !phase.bubble() {
                                 return;

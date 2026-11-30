@@ -6,10 +6,10 @@
 [[step]]
 wait = 700
 shot = "pill-placeholder"
-expect_text = "Find dat thang"
+expect_text = "Find that thang"
 
 [[step]]
-tap = "Find dat thang"
+tap = "Find that thang"
 wait = 600
 
 [[step]]

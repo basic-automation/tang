@@ -279,7 +279,7 @@ def home(b, name, x, y):
     t = THEMES[name]
     f = wallpaper(b, name, x, y)
     wordmark(b, f, t, 24, 70)
-    search_pill(b, f, t, "Find dat thang…")
+    search_pill(b, f, t, "Find that thang…")
     theme_tag(b, f, t, name)
     return f
 
@@ -1372,7 +1372,7 @@ def drawer_sheet(b, f, t, top, query=None, scrolled_letter=None, alpha=0.97):
     if query:
         b.text(f, query + "▏", 36, sy + 13, BODY, 16, t["bg"])
     else:
-        b.text(f, "Find dat thang…", 36, sy + 13, BODY, 16, t["dim"] if t["mode"] == "dark" else t["muted"])
+        b.text(f, "Find that thang…", 36, sy + 13, BODY, 16, t["dim"] if t["mode"] == "dark" else t["muted"])
     return sy + 48 + 14
 
 
@@ -1561,7 +1561,7 @@ PILL_H, PILL_R, PILL_TEXT, PILL_INSET, KEY_INSET = 48, 24, 16, 16, 20
 FS = 1.0
 
 
-def pill_body(b, f, t, x0, y, w, q=None, kb="T9", hint="Find dat thang…"):
+def pill_body(b, f, t, x0, y, w, q=None, kb="T9", hint="Find that thang…"):
     """The pill body + its 4 dp hard shadow. q None = placeholder; kb names the key shown."""
     b.rect(f, x0, y, w, PILL_H, t["text"], PILL_R, shadow=(t["accent"], 4, 4))
     ty = y + (PILL_H - 20 * FS) / 2
@@ -1582,7 +1582,7 @@ def pill_body(b, f, t, x0, y, w, q=None, kb="T9", hint="Find dat thang…"):
         b.rect(f, kx + 6, ky + 12, 12, 1.6, c, 0.8)
 
 
-def pill(b, f, t, y, q=None, x0=16, w=None, kb="T9", hint="Find dat thang…"):
+def pill(b, f, t, y, q=None, x0=16, w=None, kb="T9", hint="Find that thang…"):
     pill_body(b, f, t, x0, y, w or W - 32, q=q, kb=kb, hint=hint)
 
 

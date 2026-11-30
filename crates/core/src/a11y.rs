@@ -254,7 +254,7 @@ pub const HM_SHAPE: &str = "Shape that thang";
 pub const HM_SETTINGS: &str = "Home Shebang";
 
 /// Search pill hints, shown with a trailing "…" (`pill_hint`) and spoken bare.
-macro_rules! pill_search { () => { "Find dat thang" } }
+macro_rules! pill_search { () => { "Find that thang" } }
 macro_rules! pill_filter { () => { "Filter apps" } }
 pub const PILL_SEARCH: &str = pill_search!();
 pub const PILL_FILTER: &str = pill_filter!();
@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn visible_text_labels_match_what_is_shown() {
-        assert_eq!(pill("", false, false, false), "Find dat thang");
+        assert_eq!(pill("", false, false, false), "Find that thang");
         for d in [false, true] {
             assert_eq!(pill_hint(d).trim_end_matches('…'), pill("", d, false, false));
         }

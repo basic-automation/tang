@@ -28,7 +28,7 @@ def gen(seed, n):
     ]
     names, weights = zip(*acts)
     labels = ["Wrangle", "Add page", "Brang", "Ditch", "Remove", "Edit", "Feed", "Settings",
-              "Widget", "Folder", "Aa", "Read", "Listen", "Find dat thang", "Nah", "Done",
+              "Widget", "Folder", "Aa", "Read", "Listen", "Find that thang", "Nah", "Done",
               "Move", "Rename", "Wallpaper", "Theme", "Columns", "Rows", "Hide"]
     for _ in range(n):
         a = r.choices(names, weights)[0]
@@ -56,7 +56,7 @@ def gen(seed, n):
         s["wait"] = r.choice([150, 300, 600, 1200]) if a != "wait" else 2000
         steps.append(s)
     steps += [{"key": "back_system", "wait": 500} for _ in range(4)]
-    steps += [{"key": "home", "wait": 1500, "shot": "end", "expect_text": "Find dat thang"}]
+    steps += [{"key": "home", "wait": 1500, "shot": "end", "expect_text": "Find that thang"}]
     return steps
 
 def toml_val(v):
@@ -114,7 +114,7 @@ def main():
         (d / "run.log").write_text(log)
         why = []
         fails_ = [l for l in log.splitlines() if "FAIL" in l]
-        feed_home = len(fails_) == 1 and '"Find dat thang" not on screen' in fails_[0] and '"Sort feed"' in fails_[0] \
+        feed_home = len(fails_) == 1 and '"Find that thang" not on screen' in fails_[0] and '"Sort feed"' in fails_[0] \
             and not any(k in fails_[0] for k in ('"Nah', '"Ditch', '"Done"'))
         if rc != 0 and not (rc == 1 and feed_home): why.append(f"rc={rc}")
         if "panicked" in log: why.append("panic: " + next(l for l in log.splitlines() if "panicked" in l)[:200])
