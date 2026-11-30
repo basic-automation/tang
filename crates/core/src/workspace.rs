@@ -2,7 +2,7 @@
 //! Edit-mode operations (add, rename, reorder, set default, delete) and `>ws`
 //! target resolution. Pure data on [`Layout`]; the UI animates the result.
 
-use crate::layout::{Item, Layout, Page, WorkspaceLayout};
+use crate::layout::{Cell, Item, Layout, Page, WorkspaceLayout};
 use crate::pager::PageKind;
 
 /// Why an edit-mode operation was refused.
@@ -119,7 +119,8 @@ impl Layout {
         let gone_id = self.workspaces[i].id.clone();
         self.widgets.retain(|w| w.ws.as_deref() != Some(gone_id.as_str()));
         let gone = self.workspaces.remove(i);
-        self.drop_orphan_folders();
+        let held = folders_in(gone.pages.iter().flat_map(|p| p.cells.iter()));
+        self.drop_orphan_folders(&held);
         self.renumber();
         Ok(gone)
     }
@@ -170,7 +171,7 @@ impl Layout {
         if i == w.home_page as usize {
             return Err(WsError::IsHomePage);
         }
-        w.pages.remove(i);
+        let held = folders_in(w.pages.remove(i).cells.iter());
         if (w.home_page as usize) > i {
             w.home_page -= 1;
         }
@@ -186,7 +187,7 @@ impl Layout {
             }
             !hit
         });
-        self.drop_orphan_folders();
+        self.drop_orphan_folders(&held);
         Ok(gone)
     }
 
@@ -220,12 +221,15 @@ impl Layout {
         Ok(())
     }
 
-    fn drop_orphan_folders(&mut self) {
+    /// Drop the folders in `held` (what a removed page / workspace placed)
+    /// that nothing else places any more. Folders the removal never held
+    /// stay, even when unplaced: they aren't the removal's to delete.
+    fn drop_orphan_folders(&mut self, held: &[String]) {
         let used = |f: &str, l: &Layout| {
             let it = Item::Folder(f.to_string());
             l.dock.contains(&it) || (0..l.workspaces.len()).any(|w| l.all_cells(w).any(|c| c.item == it))
         };
-        let keep: Vec<bool> = self.folders.iter().map(|f| used(&f.id, self)).collect();
+        let keep: Vec<bool> = self.folders.iter().map(|f| !held.contains(&f.id) || used(&f.id, self)).collect();
         let mut k = keep.into_iter();
         self.folders.retain(|_| k.next().unwrap_or(true));
     }
@@ -244,10 +248,15 @@ impl Layout {
     }
 }
 
+/// Folder ids placed in `cells`.
+fn folders_in<'a>(cells: impl Iterator<Item = &'a Cell>) -> Vec<String> {
+    cells.filter_map(|c| match &c.item { Item::Folder(f) => Some(f.clone()), _ => None }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::{Cell, Folder};
+    use crate::layout::Folder;
 
     fn three() -> Layout {
         let mut l = Layout::default();
@@ -370,6 +379,26 @@ mod tests {
         l.dock.slots.push(Some(Item::Folder("f2".into())));
         l.delete_workspace("play").unwrap();
         assert_eq!(l.folders.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["f2"]);
+    }
+
+    #[test]
+    fn removing_an_empty_page_keeps_unplaced_folders() {
+        // A folder nothing places (left over from an older layout) is not the
+        // removed page's to drop: only folders that page held may go.
+        let mut l = three();
+        l.folders = vec![
+            Folder { id: "f1".into(), name: "Loose".into(), apps: vec!["a".into()] },
+            Folder { id: "f2".into(), name: "OnPage".into(), apps: vec!["b".into()] },
+        ];
+        let w = l.default_workspace();
+        let g = l.add_page(w, &PageKind::Grid).unwrap();
+        let pi = l.workspaces[w].pages.iter().position(|p| p.id == g).unwrap();
+        l.workspaces[w].pages[pi].cells.push(Cell { row: 0, col: 0, item: Item::Folder("f2".into()) });
+        l.remove_page(w, &g).unwrap();
+        assert_eq!(l.folders.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["f1"]);
+        let e = l.add_page(w, &PageKind::Grid).unwrap();
+        l.remove_page(w, &e).unwrap();
+        assert_eq!(l.folders.len(), 1, "an empty page's removal touches no folder");
     }
 
     #[test]

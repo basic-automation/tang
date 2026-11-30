@@ -2232,7 +2232,6 @@ impl LauncherView {
         let lp_id = id.clone();
         let dragged = self.drag.as_ref().is_some_and(|d| d.lifted && d.from == from);
         let painted = self.tile_bounds.clone();
-        let dense = cell_w < 40.0 && !matches!(from, lay::Source::Dock(_));
         // The copy the popup's Remove takes: this cell / slot / folder entry.
         let inst = match (&from, key.0) {
             (lay::Source::Home(p), _) => lay::Instance::Home(*p),
@@ -2259,14 +2258,9 @@ impl LauncherView {
                             // Home under the drawer: raw listeners ignore occlusion.
                             return false;
                         }
-                        if dense {
-                            // Dense grid: preview bubble instead of the popup.
-                            v.buzz(actions::Haptic::LongPress);
-                            v.preview = Some((id.clone(), inst.clone(), e.position));
-                            v.preview_since = Instant::now();
-                            cx.notify();
-                            return true;
-                        }
+                        // Dense grids get the same popup + armed drag as any
+                        // grid: the preview bubble took over long-press, so apps
+                        // could no longer be dragged.
                         v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false, lifted_at: None });
                         v.open_menu(id.clone(), inst.clone(), bounds.center().y.into(), cx);
                         if let Some(m) = &mut v.menu {
@@ -4566,9 +4560,10 @@ impl LauncherView {
                     .child(widget_drag::picker_lift(cx.entity().downgrade(), provider.to_string(), 0, true, tsp))
                     .child(div().w(px(96.0)).h(px(64.0)).flex_none().rounded(px(12.0)).bg(ca(t.bg(), 0x60)).overflow_hidden().flex().items_center().justify_center().child(preview))
                     .child(
-                        div().flex_1().overflow_hidden().flex().flex_col()
+                        div().flex_1().min_w_0().flex().flex_col()
                             .child(div().text_color(c(t.text())).child(label))
-                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{cols}×{rows}"))),
+                            // Placed full-width (cols = 0): show the grid's real width.
+                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{}×{rows}", self.layout.columns.max(cols as u32)))),
                     )
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.widget_picker = None;
@@ -4599,9 +4594,10 @@ impl LauncherView {
                             })),
                     )
                     .child(
-                        div().flex_1().overflow_hidden().flex().flex_col()
-                            .child(div().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(p.label.clone()))
-                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{} × {}", sp.def.0, sp.def.1))),
+                        // Long provider names wrap instead of clipping mid-word.
+                        div().flex_1().min_w_0().flex().flex_col()
+                            .child(div().text_color(c(t.text())).child(p.label.clone()))
+                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{}×{}", sp.def.0, sp.def.1))),
                     )
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         if v.pending_widget.is_some() || v.wdrag.is_some() {
@@ -5111,7 +5107,7 @@ impl LauncherView {
                         )
                         .child(
                             div().flex().justify_end().gap_2()
-                                .child(div().id("pin-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
+                                .child(div().id("pin-cancel").px_4().py_2().text_color(c(t.text())).child("Nah, hang on").on_click(cx.listener(|v, _, _w, cx| {
                                     v.answer_pin(false, cx);
                                     cx.notify();
                                 })))
@@ -6204,12 +6200,16 @@ impl LauncherView {
         }
     }
 
-    fn home_menu_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn home_menu_view(&self, vw: f32, vh: f32, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(m) = &self.home_menu else { return vec![] };
         let t = self.themes.active();
         let w = 256.0;
         let x = (f32::from(m.at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
-        let y = (f32::from(m.at.y) - 128.0).max(40.0);
+        // Keep the whole card above the gesture bar: 8 fixed rows, plus Feed
+        // when it's off and the workspace chips when there are several.
+        let rows = 8 + usize::from(!self.layout.home.feed) + usize::from(self.layout.workspaces.len() > 1);
+        let h = rows as f32 * popup::ROW_HIT + 8.0;
+        let y = (f32::from(m.at.y) - 128.0).min(vh - bottom - h - 12.0).max(40.0);
         use launcher_core::a11y::{self as ax, flag as axf, Role as AxRole};
         // The row's spoken label is its visible text (one constant for both).
         let item = |id: &'static str, g: popup::Glyph, label: &'static str| {
@@ -6355,8 +6355,8 @@ impl LauncherView {
                 .items_center()
                 .gap_3()
                 .active(|d| d.bg(c(popup::muted(&t))))
-                .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(title))
-                .child(div().text_color(c(t.text_dim())).child(value))
+                .child(div().flex_1().min_w_0().text_color(c(t.text())).child(title))
+                .child(div().flex_none().text_color(c(t.text_dim())).child(value))
         };
         let toggle = |b: bool| if b { "On".to_string() } else { "Off".to_string() };
         let hidden = self.config.search.hidden.clone();
@@ -6383,7 +6383,11 @@ impl LauncherView {
                     .child(div().flex().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
                         (1u32..=3).map(|n| {
                             let on = dock.rows == n;
+                            // GPUI doesn't clip children to the border's radius:
+                            // round the end segments to its 10 dp inner corner.
                             div().id(("dock-rows", n as usize)).w(px(48.0)).h(px(36.0)).flex().items_center().justify_center()
+                                .when(n == 1, |d| d.rounded_l(px(10.0)))
+                                .when(n == 3, |d| d.rounded_r(px(10.0)))
                                 .bg(tang_ui::enter::fade(c(t.accent()), self.tog(60, n as u64, on).clamp(0.0, 1.0)))
                                 // A3: the selected segment crossfades (P5/P10); text flips at half-way.
                                 .text_color(c(if self.tog(60, n as u64, on) > 0.5 { t.bg() } else { t.text() }))
@@ -7446,7 +7450,9 @@ impl LauncherView {
             .into_any_element()
     }
 
-    /// Dense-grid preview follows the finger between apps; lift opens.
+    /// Dense-grid preview follows the finger between apps; lift opens the
+    /// app's popup there. A long-press never launches: lifting early used to
+    /// start whatever app sat under the finger.
     fn preview_at(&mut self, p: gpui::Point<gpui::Pixels>, lift: bool, cancel: bool, cx: &mut Context<Self>) {
         if cancel {
             self.preview = None;
@@ -7461,7 +7467,13 @@ impl LauncherView {
         }
         if lift {
             self.preview = None;
-            launch_from(self, &now, p, cx);
+            let b = self.tile_bounds.borrow().iter().rev().find(|(_, t, a)| *t == now && *a == now_at).map(|(b, _, _)| *b);
+            if let Some(b) = b {
+                self.open_menu(now, now_at, b.center().y.into(), cx);
+                if let Some(m) = &mut self.menu {
+                    m.x = Some(b.center().x.into());
+                }
+            }
         } else {
             self.preview = Some((now, now_at, p));
         }
@@ -10280,7 +10292,7 @@ impl Render for LauncherView {
         // Overlays (motion-entrances step 3): each drawn through its presence,
         // so it enters and exits (HOME / Back clear state; the Fx plays the exit).
         use fx_view::{drawn, drawn_flag, Layers};
-        let ov_home_menu = { let e = drawn!(self, home_menu, home_menu, self.home_menu_view(vw, cx)); self.fx.layer(&self.fx.home_menu, e, Layers::ScrimFirst) };
+        let ov_home_menu = { let e = drawn!(self, home_menu, home_menu, self.home_menu_view(vw, vh, bottom, cx)); self.fx.layer(&self.fx.home_menu, e, Layers::ScrimFirst) };
         let ov_widget_menu = { let e = drawn!(self, widget_menu, widget_menu, self.widget_menu_view(vw, cx)); self.fx.layer(&self.fx.widget_menu, e, Layers::ScrimFirst) };
         let ov_lowdown_menu = { let e = drawn!(self, lowdown_menu, lowdown_menu, self.lowdown_menu_view(vw, cx)); self.fx.layer(&self.fx.lowdown_menu, e, Layers::ScrimFirst) };
         let ov_weather_details = { let e = drawn_flag!(self, weather_details, weather_details, self.weather_details_view(vw, cx)); self.fx.layer(&self.fx.weather_details, e, Layers::ScrimFirst) };
@@ -10315,6 +10327,13 @@ impl Render for LauncherView {
         let ov_preview = { let e = drawn!(self, preview, preview, self.preview_view(vw)); self.fx.layer(&self.fx.preview, e, Layers::All) };
         // Lifted widget: ghost 1:1 under the finger + footprint; enters / fades via fx.wdrag.
         let ov_wdrag = { let e = self.wdrag_view(cx); if self.wdrag.is_some() { self.fx.layer(&self.fx.wdrag, e, Layers::All) } else { e } };
+        // Edit screens run their own FLIPs and toggle fades while building, so
+        // ask for the next frame here: a removed page card otherwise freezes
+        // half-closed until the next touch.
+        let ov_edit = self.edit_view(vw, vh, top, bottom, cx);
+        if self.fx.needs_frame() || self.icons_moving.get() {
+            window.request_animation_frame();
+        }
         div()
             .id("root")
             .relative()
@@ -10598,7 +10617,7 @@ impl Render for LauncherView {
             .children(ov_widget_edit)
             .children(ov_settings)
             .children(ov_rec)
-            .children(self.edit_view(vw, vh, top, bottom, cx))
+            .children(ov_edit)
             .children(ov_shape)
             .children(menu_els)
             .children(ov_drop_bar)
