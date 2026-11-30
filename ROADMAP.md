@@ -114,7 +114,7 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
   - [x] Permissions listed and justified in README; no Play Services / Firebase / analytics crates in the tree
   - [x] ONNX Runtime ships in the APK (user, 2026-11-30): `scripts/run.sh` packs the pinned, SHA-checked 1.22 arm64 `libonnxruntime.so`; the app loads it by soname and only downloads the model + tokenizer (data, not code). APK 52.9 MB
   - [ ] F-Droid recipe: build ONNX Runtime from source in the fdroiddata metadata (their build server won't take the prebuilt .so)
-  - [ ] Exodus scan of the release APK
+  - [x] Exodus-style scan of the release APK (2026-11-30): all 106 dex classes are `dev/physics515/tang`, no third-party SDKs; native libs contain no tracker hosts (the only hits are a shader's `amplitude` and the reader's tracker-image blocklist). A run on exodus-privacy.eu.org itself happens at submission
   - [x] License: MIT OR Apache-2.0 (user, 2026-11-30); deps checked: no copyleft-only crates (vendored GPUI under its Apache option, a few MPL-2.0)
 - [x] README: features, screenshots per theme bundle, GrapheneOS notes (default home via `ROLE_HOME`, what an unprivileged launcher can't do), privacy statement (only network: user-subscribed feeds + opt-in Open-Meteo) — `README.md`; the privacy list also names calendar links, GitHub Discover lists and the opt-in model downloads, which the code really uses
 - [x] Rename "launcher" → Tang across package/crate names done before tag — package `dev.physics515.tang`, crates `tang` / `tang-core` / `tang-theme` / `tang-android-bridge`, `libtang.so`, log tag `tang`. Fresh install (user, 2026-11-30): the old `dev.physics515.launcher` data does not carry over

@@ -64,6 +64,11 @@ pub fn a11y_audit(nodes: &[tang_android_bridge::a11y::Node]) -> Vec<String> {
     let mut out = vec![];
     for n in &click {
         let [l, t, r, b] = n.rect;
+        // Documented exception (docs/audits/a11y-hit-areas.md): the A–Z rail's
+        // 27 letters share the screen height; nodes are 48 dp wide.
+        if n.text.starts_with("Jump to ") && r - l >= 47.5 {
+            continue;
+        }
         if r - l < 47.5 || b - t < 47.5 {
             out.push(format!("small {:?} {:.0}×{:.0} dp", n.text, r - l, b - t));
         }
