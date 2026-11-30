@@ -15,6 +15,7 @@ use launcher_core::AppId;
 
 use crate::RawApp;
 
+#[cfg(target_os = "android")]
 const VERSION: u32 = 1;
 
 /// Icon shape (see `LauncherBridge.setIconShape`); part of the cache key.
@@ -44,6 +45,7 @@ impl IconKey {
     pub fn stamp(&self) -> IconStamp {
         (self.updated_ms, self.flags)
     }
+    #[cfg(target_os = "android")]
     fn file(&self, dir: &Path) -> PathBuf {
         let mut h = DefaultHasher::new();
         (self.serial, &self.pkg, &self.cls, self.updated_ms, self.flags, self.px, VERSION, SHAPE.load(std::sync::atomic::Ordering::Relaxed), STYLE.load(std::sync::atomic::Ordering::Relaxed)).hash(&mut h);
@@ -221,6 +223,7 @@ pub fn rgba_premul_to_bgra(px: &mut [u8]) {
     }
 }
 
+#[cfg(target_os = "android")]
 fn read_cached(file: &Path) -> Option<IconRgba> {
     let data = std::fs::read(file).ok()?;
     if data.len() < 16 {
@@ -235,6 +238,7 @@ fn read_cached(file: &Path) -> Option<IconRgba> {
     Some(IconRgba { w, h, bgra: data[16..].to_vec(), stamp: (0, 0) })
 }
 
+#[cfg(target_os = "android")]
 fn write_cached(file: &Path, icon: &IconRgba) {
     let mut out = Vec::with_capacity(16 + icon.bgra.len());
     for v in [icon.w, icon.h, VERSION, 0] {

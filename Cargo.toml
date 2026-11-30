@@ -17,6 +17,9 @@ gpui-mobile = { path = "vendor/gpui-mobile" }
 # desktop runner (crates/desktop). Desktop-only; the phone never links it.
 [patch.crates-io]
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+# Vendored gpui-pre-wgpu 0.3.6 + src/frame_capture.rs: GPUI_FRAME_CAPTURE=1 frame
+# readback for desktop screenshots. Compiled out on Android/iOS.
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 
 # scripts/desktop.sh: our crates unoptimised (fast incremental rebuilds),
 # dependencies (gpui, wgpu, image, ort…) optimised so the window runs smoothly.

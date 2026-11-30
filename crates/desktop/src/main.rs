@@ -109,7 +109,10 @@ fn key_to_ime(k: &gpui::Keystroke) -> Option<String> {
 fn main() {
     let opts = parse_args();
     logger::init();
-    unsafe { std::env::set_var("GPUI_MOUSE_AS_TOUCH", "1") };
+    unsafe {
+        std::env::set_var("GPUI_MOUSE_AS_TOUCH", "1");
+        std::env::set_var("GPUI_FRAME_CAPTURE", "1");
+    }
     *host::DENSITY.lock().unwrap() = opts.density;
     log::info!("tang-desktop: data dir {}", host::data_dir().display());
 
@@ -126,7 +129,10 @@ fn main() {
                     ..Default::default()
                 },
                 |window, cx| {
+                    // The UI works in logical px = dp; the shims report "physical"
+                    // px at the window's real scale so dp conversions round-trip.
                     *gpui_mobile::android::jni::SCALE.lock().unwrap() = window.scale_factor();
+                    *host::DENSITY.lock().unwrap() = window.scale_factor();
                     let launcher = ui::root_view(cx);
                     cx.new(|_| {
                         let mut r = Root { launcher, wallpaper: None, gen: u64::MAX };
@@ -139,7 +145,9 @@ fn main() {
 
         // What LauncherActivity sends on start: insets (physical px) and resume.
         let safe = *gpui_mobile::android::jni::SAFE.lock().unwrap();
-        let ins = [safe.top * opts.density, safe.bottom * opts.density, 0.0, 0.0, 0.0];
+        let d = host::density();
+        let ins = [safe.top * d, safe.bottom * d, 0.0, 0.0, 0.0];
+        hyprland_float(w, h);
         *INSETS.lock().unwrap() = ins;
         events::send(BridgeEvent::Insets(ins));
         events::send(BridgeEvent::Resumed);
@@ -201,4 +209,37 @@ fn main() {
 
 fn opts_shots() -> PathBuf {
     std::env::var_os("TANG_SHOTS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("target/desktop-shots"))
+}
+
+/// Tiling compositors would stretch the phone to a tile: float our own
+/// window at phone size (Hyprland only; runtime dispatch, no config change).
+fn hyprland_float(w: f32, h: f32) {
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+        return;
+    }
+    let pid = std::process::id();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        let target = format!("pid:{pid}");
+        let ws = std::env::var("TANG_HYPR_WORKSPACE").ok();
+        // Hyprland ≥0.55 Lua dispatchers, then the classic syntax.
+        let mut lua = vec![
+            format!("hl.dsp.window.float({{ action = \"enable\", window = \"{target}\" }})"),
+            format!("hl.dsp.window.resize({{ x = {}, y = {}, window = \"{target}\" }})", w.round(), h.round()),
+        ];
+        let mut classic = vec![format!("setfloating {target}"), format!("resizewindowpixel exact {} {},{target}", w.round(), h.round())];
+        // `scripts/desktop.sh --headless`: park on the virtual output's workspace.
+        if let Some(ws) = ws {
+            lua.push(format!("hl.dsp.window.move({{ workspace = \"{ws}\", follow = false, window = \"{target}\" }})"));
+            classic.push(format!("movetoworkspacesilent {ws},{target}"));
+        }
+        let ok = |args: &[&str]| {
+            std::process::Command::new("hyprctl").args(args).output().is_ok_and(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).contains("error"))
+        };
+        for (l, c) in lua.iter().zip(&classic) {
+            if !ok(&["dispatch", l]) && !ok(&["dispatch", c]) {
+                log::warn!("hyprctl: could not {c}");
+            }
+        }
+    });
 }

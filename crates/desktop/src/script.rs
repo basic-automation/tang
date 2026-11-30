@@ -51,37 +51,33 @@ pub fn shot_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{n:02}-{name}.png"))
 }
 
-/// Capture the window from the compositor (`grim` + `hyprctl` geometry).
-/// GPUI's Linux renderer has no readback; the window must be on screen.
-pub fn screenshot(_window: &mut Window, out: &Path) -> bool {
-    let geo = std::process::Command::new("hyprctl").args(["clients", "-j"]).output().ok().and_then(|o| {
-        let v: serde_json::Value = serde_json::from_slice(&o.stdout).ok()?;
-        let me = std::process::id() as i64;
-        v.as_array()?.iter().find(|c| c["pid"].as_i64() == Some(me) || c["class"] == "tang-desktop").map(|c| {
-            format!("{},{} {}x{}", c["at"][0], c["at"][1], c["size"][0], c["size"][1])
-        })
-    });
-    let Some(geo) = geo else {
-        log::error!("screenshot: window not found via hyprctl");
-        return false;
-    };
-    let ok = std::process::Command::new("grim").args(["-g", &geo]).arg(out).status().is_ok_and(|s| s.success());
-    if ok {
-        log::info!("screenshot {}", out.display());
-    } else {
-        log::error!("screenshot: grim failed for {geo}");
-    }
-    ok
+/// Save the next frame GPUI presents (patched gpui-pre-wgpu readback; works
+/// with the window hidden behind others, no compositor access needed).
+pub fn screenshot(window: &mut Window, out: &Path) -> bool {
+    let out = out.to_path_buf();
+    gpui_wgpu::frame_capture::request(Box::new(move |w, h, rgba| {
+        match image::RgbaImage::from_raw(w, h, rgba).map(|img| img.save(&out)) {
+            Some(Ok(())) => log::info!("screenshot {} ({w}x{h})", out.display()),
+            Some(Err(e)) => log::error!("screenshot {}: {e}", out.display()),
+            None => log::error!("screenshot: bad buffer"),
+        }
+    }));
+    window.refresh();
+    true
 }
 
 static NEXT_TOUCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 40);
 
 fn touch(h: AnyWindowHandle, cx: &mut AsyncApp, id: u64, phase: TouchPhase, x: f32, y: f32) {
     let ev = TouchEvent { id: TouchId(id), phase, position: point(px(x), px(y)), predicted_position: None, force: None };
-    let _ = cx.update_window(h, |_, window, cx| {
+    let _ = with_window(cx, h, |_, window, cx| {
         window.dispatch_event(PlatformInput::Touch(ev), cx);
         window.refresh();
     });
+}
+
+fn with_window<R>(cx: &mut AsyncApp, h: AnyWindowHandle, f: impl FnOnce(gpui::AnyView, &mut Window, &mut App) -> R) -> Option<R> {
+    cx.update(|cx| h.update(cx, f).ok())
 }
 
 async fn sleep(cx: &mut AsyncApp, ms: u64) {
@@ -114,6 +110,7 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
         }
     };
     cx.spawn(async move |cx| {
+        log::info!("script: {} steps", script.step.len());
         // Let the first frames, icons and the palette land.
         sleep(cx, 1500).await;
         let mut failed = 0;
@@ -131,7 +128,7 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
             if let Some(t) = &s.text {
                 for ch in t.chars() {
                     let _ = cx.update(|_| gpui_mobile::commit_text(&ch.to_string()));
-                    let _ = cx.update_window(h, |_, w, _| w.refresh());
+                    let _ = with_window(cx, h, |_, w, _| w.refresh());
                     sleep(cx, 40).await;
                 }
             }
@@ -144,14 +141,25 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
                     "hide_ime" => gpui_mobile::hide_keyboard(),
                     other => log::error!("step {i}: unknown key {other}"),
                 }
-                let _ = cx.update_window(h, |_, w, _| w.refresh());
+                let _ = with_window(cx, h, |_, w, _| w.refresh());
             }
             sleep(cx, s.wait.unwrap_or(400)).await;
             if let Some(name) = &s.shot {
                 let p = shot_path(&shots, name);
-                let _ = cx.update_window(h, |_, w, _| {
+                let _ = with_window(cx, h, |_, w, _| {
                     screenshot(w, &p);
                 });
+                // The frame is read back on the next draw.
+                for _ in 0..50 {
+                    sleep(cx, 20).await;
+                    if p.exists() {
+                        break;
+                    }
+                }
+                if !p.exists() {
+                    log::error!("step {i}: FAIL screenshot {} not written", p.display());
+                    failed += 1;
+                }
             }
             if let Some(want) = &s.expect_log {
                 let log = launcher_android_bridge::host::LOG.lock().unwrap().clone();

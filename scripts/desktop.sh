@@ -8,6 +8,8 @@
 #     --data DIR         dev data dir (default ~/.local/share/tang-desktop)
 #     --script F.toml    run scripted steps (taps, drags, typing, shots), then exit
 #     --shots DIR        where --script / F12 screenshots go (target/desktop-shots)
+#     --headless         (Hyprland) run on a temporary virtual output, so it renders
+#                        with the monitors off / screen locked; removed on exit
 #     --build-only       compile, don't launch
 # Env: TANG_NIGHT=0|1, TANG_ANIMATOR_SCALE, TANG_FONT_SCALE, RUST_LOG.
 set -euo pipefail
@@ -17,27 +19,28 @@ ROOT=$PWD
 # This box: the systemd rustc wrapper times out under load; keep jobs modest
 # and the target dir private so phone builds don't fight over locks.
 export RUSTC_WRAPPER=
-export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}"
 if [[ -z ${CARGO_TARGET_DIR:-} ]]; then
-  if [[ -d "/mnt/deepmem/Development/Cargo Target" ]]; then
-    export CARGO_TARGET_DIR="/mnt/deepmem/Development/Cargo Target/desktop-dev"
+  if [[ -d "$HOME/Projects/tang-target" ]]; then
+    export CARGO_TARGET_DIR="$HOME/Projects/tang-target/desktop"
   else
     export CARGO_TARGET_DIR="$ROOT/target/desktop"
   fi
 fi
 BIN="$CARGO_TARGET_DIR/desktop/tang-desktop"
 
-WATCH=0; BUILD_ONLY=0; BACKUP=""; ARGS=()
+WATCH=0; BUILD_ONLY=0; HEADLESS=0; BACKUP=""; ARGS=()
 while (($#)); do
   case $1 in
     --watch) WATCH=1 ;;
     --build-only) BUILD_ONLY=1 ;;
+    --headless) HEADLESS=1 ;;
     --from-backup) BACKUP=$2; shift ;;
     --data) export TANG_DATA_DIR=$2; shift ;;
     --script|--shots|--density) ARGS+=("$1" "$2"); shift ;;
     --night|--day|--stay) ARGS+=("$1") ;;
     --) shift; ARGS+=("$@"); break ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -69,9 +72,22 @@ build() {
 
 if ((BUILD_ONLY)); then build; exit; fi
 
+if ((HEADLESS)); then
+  [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] || { echo "--headless needs Hyprland" >&2; exit 2; }
+  OUT="TANG-DEV-$$"
+  hyprctl output create headless "$OUT" >/dev/null
+  trap 'hyprctl output remove "$OUT" >/dev/null 2>&1 || true' EXIT
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    TANG_HYPR_WORKSPACE=$(hyprctl monitors -j | python3 -c "import json,sys;print(next((m['activeWorkspace']['id'] for m in json.load(sys.stdin) if m['name']=='$OUT'),''))")
+    [[ -n $TANG_HYPR_WORKSPACE ]] && break; sleep 0.2
+  done
+  export TANG_HYPR_WORKSPACE
+fi
+
 if ((!WATCH)); then
   build
-  exec "$BIN" "${ARGS[@]}"
+  "$BIN" "${ARGS[@]}"
+  exit
 fi
 
 command -v inotifywait >/dev/null || { echo "--watch needs inotifywait (inotify-tools)" >&2; exit 2; }

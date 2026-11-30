@@ -21,6 +21,7 @@ tang-ui = { path = "../ui" }
 tang-motion = { path = "../motion", features = ["gpui"] }
 gpui = { package = "gpui-pre", version = "=0.3.6" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.6", features = ["wayland", "x11"] }
+gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.6" }
 gpui_mobile = { package = "tang-mobile-shim", path = "shim" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 smallvec = "1.6"
