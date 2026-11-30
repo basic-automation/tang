@@ -6,6 +6,7 @@ mod a11y;
 mod persist;
 mod popup;
 mod ui;
+mod widget_geom;
 
 // Keep the JNI natives reachable so they are exported from liblauncher.so.
 pub use launcher_android_bridge::entry::*;
