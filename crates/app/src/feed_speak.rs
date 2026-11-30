@@ -176,11 +176,18 @@ impl LauncherView {
     /// block's plain text, α). The outgoing sentence fades out while the new one fades in
     /// (`fx.feed_speak_hl` crossfade), so nothing blinks or pops.
     pub(super) fn feed_speak_ranges(&self, bi: usize) -> Vec<(std::ops::Range<usize>, f32)> {
+        self.feed_speak_ranges_of(Source::Block(bi))
+    }
+
+    /// Spoken byte ranges (and crossfade α) inside one script source: the title, a heading or a
+    /// paragraph. Headings and the title highlight too (they used to have no hook, so a heading
+    /// or the title being read showed nothing while the player counted on).
+    pub(super) fn feed_speak_ranges_of(&self, src: Source) -> Vec<(std::ops::Range<usize>, f32)> {
         let Some(e) = self.feed.article.as_ref().map(|a| &a.0) else { return vec![] };
         let Some(s) = self.feed.speak.script.as_ref().filter(|_| self.speak_is_this(e)) else { return vec![] };
         // motion: static (byte ranges, not children; α comes from fx.feed_speak_hl)
         self.fx.feed_speak_hl.items(&self.fx.a, self.fx.ds())
-            .filter_map(|(i, l)| { let ch = s.chunks.get(i?)?; (ch.source == Source::Block(bi)).then(|| (ch.start..ch.end, l.alpha.clamp(0.0, 1.0))) })
+            .filter_map(|(i, l)| { let ch = s.chunks.get(i?)?; (ch.source == src).then(|| (ch.start..ch.end, l.alpha.clamp(0.0, 1.0))) })
             .collect()
     }
 

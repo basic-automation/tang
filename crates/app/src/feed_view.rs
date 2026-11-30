@@ -290,6 +290,19 @@ fn read_text(face: Face, size: f32, lh: f32, bold: bool, col: gpui::Rgba, s: imp
 fn read_heading(face: Face, size: f32, tang: Type, col: gpui::Rgba, s: impl Into<gpui::SharedString>) -> gpui::Div {
     if face == Face::Tang { rt(tang, col, s) } else { read_text(face, size, 1.25, true, col, s) }
 }
+/// A heading (or the title) with the read-aloud highlight over its spoken ranges.
+fn read_heading_hl(face: Face, size: f32, tang: Type, col: gpui::Rgba, s: String, spoken: &[(std::ops::Range<usize>, f32)], fill: impl Fn(f32) -> gpui::Hsla) -> gpui::Div {
+    let hl = heading_spans(&s, spoken).into_iter().map(|(r, al)| (r, gpui::HighlightStyle { background_color: Some(fill(al)), ..Default::default() })).collect::<Vec<_>>();
+    if hl.is_empty() { return read_heading(face, size, tang, col, s) }
+    let text = gpui::StyledText::new(s).with_highlights(hl);
+    if face == Face::Tang { div().ty(tang).text_color(col).child(text) } else { read_style(div(), face, size, 1.25, true).text_color(col).child(text) }
+}
+/// Spoken ranges clamped to `s`, on char boundaries, visible (α > 0).
+fn heading_spans(s: &str, spoken: &[(std::ops::Range<usize>, f32)]) -> Vec<(std::ops::Range<usize>, f32)> {
+    spoken.iter().map(|(r, al)| (r.start.min(s.len())..r.end.min(s.len()), *al))
+        .filter(|(r, al)| !r.is_empty() && s.is_char_boundary(r.start) && s.is_char_boundary(r.end) && *al > 0.0)
+        .collect()
+}
 /// Keeps frames coming while the reading theme cross-fades.
 fn fade_frame() -> AnyElement {
     canvas(|_, window, _| window.request_animation_frame(), |_, _, _, _| {}).absolute().size_0().into_any_element()
@@ -1616,7 +1629,9 @@ impl LauncherView {
                     body = body.child(self.feed_reader_image(k, "feed-hero-img", h, None, None, cx));
                 }
                 // motion: static (reader meta, fixed while the reader is open)
-                body = body.child(read_heading(face, rd.size_dp() * 1.4, Type::H2, c(k.text), e.item.title.clone()).relative()
+                let hl_fill = |al: f32| -> gpui::Hsla { tang_ui::enter::fade(ca(t.accent(), 0x40), al).into() };
+                let title_sp = self.feed_speak_ranges_of(tang_feed::speak::Source::Title);
+                body = body.child(read_heading_hl(face, rd.size_dp() * 1.4, Type::H2, c(k.text), e.item.title.clone(), &title_sp, hl_fill).relative()
                         .children(self.a11y.mark("feed-reader-title", ax::Role::View, e.item.title.clone(), ax::flag::HEADING)))
                     .child({
                         // Feed author first (aggregators never store their submitter), else the page's byline.
@@ -1626,7 +1641,7 @@ impl LauncherView {
                 let mut links = 0usize;
                 for (bi, b) in a.blocks.iter().enumerate() {
                     body = match b {
-                        Block::Heading(l, s) => { let l = *l; body.child(read_heading(face, rd.size_dp() * if l <= 2 { 1.25 } else { 1.1 }, if l <= 2 { Type::H2 } else { Type::H4 }, c(k.text), s.clone()).relative()
+                        Block::Heading(l, s) => { let l = *l; let sp = self.feed_speak_ranges(bi); body.child(read_heading_hl(face, rd.size_dp() * if l <= 2 { 1.25 } else { 1.1 }, if l <= 2 { Type::H2 } else { Type::H4 }, c(k.text), s.clone(), &sp, hl_fill).relative()
                             .children(self.a11y.mark(format!("feed-reader-h/{bi}"), ax::Role::View, s.clone(), ax::flag::HEADING))) }
                         Block::Para(v) | Block::Bullet(v) | Block::Quote(v) => {
                             // Links are tappable in place (accent + underline); they open in Vanadium.
@@ -3087,6 +3102,15 @@ mod para_segment_tests {
     fn sentence_wholly_within_link_and_plain_links() {
         assert_eq!(para_segments(&[0..30], &[(5..10, 0.5)]), vec![(0..5, true, None), (5..10, true, Some(0.5)), (10..30, true, None)]);
         assert_eq!(para_segments(&[2..4, 6..8], &[]), vec![(2..4, true, None), (6..8, true, None)]);
+    }
+
+    #[test]
+    fn heading_spans_clamp_and_skip_invisible() {
+        // Headings / the title highlight like paragraphs (they had no hook before).
+        assert_eq!(heading_spans("Share", &[(0..5, 1.0)]), vec![(0..5, 1.0)]);
+        assert_eq!(heading_spans("Share", &[(0..9, 0.5)]), vec![(0..5, 0.5)]);
+        assert!(heading_spans("Share", &[(0..5, 0.0)]).is_empty());
+        assert!(heading_spans("é", &[(0..1, 1.0)]).is_empty());
     }
 }
 
