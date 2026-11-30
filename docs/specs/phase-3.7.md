@@ -91,7 +91,7 @@ Status: **all sections ready to implement** (2026-11-24).
 
 ### B. Popup overflow: pinned chrome, scrolling list with fade + thumb, placement, notch flip, minimum height
 
-**Component:** tang-ui menu.rs (ContextMenu layout + scroll list); placement stays in launcher_core::menu::place (crates/core/src/menu.rs)
+**Component:** tang-ui menu.rs (ContextMenu layout + scroll list); placement stays in tang_core::menu::place (crates/core/src/menu.rs)
 
 #### Layout
 - The card is a flex column with three pinned parts:
@@ -633,10 +633,10 @@ Source of values: design/tools/lib.py:104-105 TYPE (H1 DISP 34, H2/H3/H4 SUBF 24
 
 ### H — Grid and popup-shortcut labels fitted by measured width (full -> first word -> none, never an ellipsis)
 
-**Component:** tang_ui::text (new measure fn, reuse pill.rs text_width logic), launcher_core::layout::grid_label (unchanged), crates/app/src/ui.rs (home/drawer/folder tile fits closures, popup shortcut rows), crates/android-bridge RawShortcut
+**Component:** tang_ui::text (new measure fn, reuse pill.rs text_width logic), tang_core::layout::grid_label (unchanged), crates/app/src/ui.rs (home/drawer/folder tile fits closures, popup shortcut rows), crates/android-bridge RawShortcut
 
 #### Today
-- [Certain] `launcher_core::layout::grid_label(name, cell_w, fits)` (crates/core/src/layout.rs:461): `cell_w < 40` -> None; `fits(name)` -> Full; else first whitespace word if different and fits -> FirstWord; else None. Keep as is (pure, tested).
+- [Certain] `tang_core::layout::grid_label(name, cell_w, fits)` (crates/core/src/layout.rs:461): `cell_w < 40` -> None; `fits(name)` -> Full; else first whitespace word if different and fits -> FirstWord; else None. Keep as is (pure, tested).
 - [Certain] Both call sites estimate width: `let fits = |s| s.chars().count() as f32 * 0.6 * LABEL_TEXT * tang_ui::font_scale() <= cell_w;` at crates/app/src/ui.rs:1110 (app tiles) and :1216 (shortcut tiles).
 - [Certain] Popup shortcut rows: `max_chars = ((width - 2*popup::PAD - 24 - popup::SHORTCUT_ICON - 12) / 7.5) as usize` (ui.rs:4135) then `s.display_label(max_chars)` (ui.rs:4163, android-bridge raw.rs:83: long label if its char count <= max_chars else short label).
 - [Certain] Measurement precedent: `pill.rs:256 text_width` shapes with `window.text_system().shape_line(text, size, &[run], None)` and reads `line.width`.
@@ -692,7 +692,7 @@ Unit test grid_label with a fake measuring closure (exists). Desktop preview at 
 
 ### I. App launch animation from the icon's bounds
 
-**Component:** crates/android-bridge/src/actions.rs launch + android/java/dev/physics515/launcher/LauncherBridge.java launch; bounds computed in crates/app/src/ui.rs (launch path ~3745); press motion tang_ui::animated_icon_ex (crates/ui/src/icon.rs)
+**Component:** crates/android-bridge/src/actions.rs launch + android/java/dev/physics515/tang/LauncherBridge.java launch; bounds computed in crates/app/src/ui.rs (launch path ~3745); press motion tang_ui::animated_icon_ex (crates/ui/src/icon.rs)
 
 **Today [Certain]:** `ui.rs:3746-3747` sends the *row* as bounds: `[0, top, width*scale, top+ROW_H*scale]` centred on the tap y, for every launch path (results, home, dock, drawer). `LauncherBridge.launch` (java:689-699) calls `la.startMainActivity(component, user, new Rect(l,t,r,b), null)`: the Rect only becomes `Intent.sourceBounds`; the options Bundle is `null`, so no launch animation is requested and the system default plays.
 
@@ -734,7 +734,7 @@ Unit test grid_label with a fake measuring closure (exists). Desktop preview at 
 <details><summary>Sources</summary>
 
 - crates/app/src/ui.rs:3746-3751 (row bounds, launch moment)
-- android/java/dev/physics515/launcher/LauncherBridge.java:689-699 (startMainActivity with null options)
+- android/java/dev/physics515/tang/LauncherBridge.java:689-699 (startMainActivity with null options)
 - crates/android-bridge/src/actions.rs:88-115
 - crates/ui/src/icon.rs:8-11,40-50 (LAUNCH=SHADOW=2 dp, LAUNCH_SPRING 300/16/1)
 - ROADMAP.md:77 (32 dp result icons), :84 (icon motion)
@@ -854,7 +854,7 @@ All sizes obey the size rule (12, 18, 36, 48).
 <details><summary>Sources</summary>
 
 - crates/core/src/menu.rs:32-66 (MenuFacts, menu_items)
-- android/java/dev/physics515/launcher/LauncherBridge.java:743-753 (uninstall ACTION_DELETE), :830-839 (canUninstall excludes FLAG_SYSTEM)
+- android/java/dev/physics515/tang/LauncherBridge.java:743-753 (uninstall ACTION_DELETE), :830-839 (canUninstall excludes FLAG_SYSTEM)
 - crates/android-bridge/src/actions.rs:210-252
 - crates/app/src/popup.rs:143-151 (Glyph enum), :22-23
 - ROADMAP.md:78 (round 36 dp action buttons Info/Hide/Uninstall)
@@ -892,7 +892,7 @@ All sizes obey the size rule (12, 18, 36, 48).
 
 **1. Card rise / sink**
 - Shown when the list goes empty → non-empty: card target 1; hidden when it goes non-empty → empty (query cleared, no match) or right after a launch: target 0.
-- Curve: the pill's focus spring `(400, 28, 1)` (`tang_ui::pill::motion::FOCUS_SPRING`) as a timed curve, `(dur, ease) = sampled_easing(spring(FOCUS_SPRING), 0.001)`, the same way `tang_ui::icon` times its appear (not `launcher_core::motion::Spring`, whose stiffness and damping are fixed). `v = card_from + (target − card_from) × ease(k)` with `k = (now − card_since) / (dur × scale)`, target 1 shown / 0 hidden; on a target change set `card_from` = the current `v` and `card_since = now`. Offset = `8 dp × (1 − v)` downward (it rises out from behind the pill), opacity = `v` clamped 0…1. The card is drawn **under** the pill (z-order), so it appears to come from behind it.
+- Curve: the pill's focus spring `(400, 28, 1)` (`tang_ui::pill::motion::FOCUS_SPRING`) as a timed curve, `(dur, ease) = sampled_easing(spring(FOCUS_SPRING), 0.001)`, the same way `tang_ui::icon` times its appear (not `tang_core::motion::Spring`, whose stiffness and damping are fixed). `v = card_from + (target − card_from) × ease(k)` with `k = (now − card_since) / (dur × scale)`, target 1 shown / 0 hidden; on a target change set `card_from` = the current `v` and `card_since = now`. Offset = `8 dp × (1 − v)` downward (it rises out from behind the pill), opacity = `v` clamped 0…1. The card is drawn **under** the pill (z-order), so it appears to come from behind it.
 - While sinking, keep drawing the last non-empty rows until opacity < 0.01, then drop them.
 - After a launch, start the sink 120 ms after `launch_at` (once the icon's launch press has landed).
 

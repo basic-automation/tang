@@ -4,8 +4,8 @@
 //! push inside it (OnChange); the empty state bobs (still under reduce motion).
 use super::*;
 use gpui::AnimationExt;
-use launcher_android_bridge::calendar as bcal;
-use launcher_core::calendar::{self as cal, CalendarPrefs, Path as CPath, Provider, Source, SourceKind, LINK_COLOURS, REFRESH_CHOICES};
+use tang_android_bridge::calendar as bcal;
+use tang_core::calendar::{self as cal, CalendarPrefs, Path as CPath, Provider, Source, SourceKind, LINK_COLOURS, REFRESH_CHOICES};
 
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum CalScreen { List, Pick, Provider(Provider), Link(String) }
@@ -292,7 +292,7 @@ impl LauncherView {
                     .child(div().px_5().pb_2().ty(Type::P).text_color(c(t.text())).child(p.how()));
                 if p.path() == CPath::DavOrLink {
                     body = body.child(row("cal-davx".into(), None, "Get DAVx⁵ (full two-way sync)".into(), "Free, open source. Your calendars then show up under On this phone.".into(), "Open".into())
-                        .on_click(cx.listener(|_v, _, _w, cx| { launcher_android_bridge::feed::open_url("https://www.davx5.com/download", true); cx.notify(); })));
+                        .on_click(cx.listener(|_v, _, _w, cx| { tang_android_bridge::feed::open_url("https://www.davx5.com/download", true); cx.notify(); })));
                 }
                 if p.path() == CPath::Device {
                     body = body.child(row("cal-acct".into(), None, "Back to the gang list".into(), "Your synced calendars hang out there".into(), "›".into())

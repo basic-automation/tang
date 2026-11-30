@@ -1,4 +1,4 @@
-package dev.physics515.launcher;
+package dev.physics515.tang;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -38,10 +38,10 @@ final class ReadAloud {
     private static final String TAG = "ReadAloud";
     static final String CHANNEL = "read_aloud";
     static final int NOTIF_ID = 0x7a6;
-    static final String ACT_TOGGLE = "dev.physics515.launcher.readaloud.TOGGLE";
-    static final String ACT_NEXT = "dev.physics515.launcher.readaloud.NEXT";
-    static final String ACT_PREV = "dev.physics515.launcher.readaloud.PREV";
-    static final String ACT_STOP = "dev.physics515.launcher.readaloud.STOP";
+    static final String ACT_TOGGLE = "dev.physics515.tang.readaloud.TOGGLE";
+    static final String ACT_NEXT = "dev.physics515.tang.readaloud.NEXT";
+    static final String ACT_PREV = "dev.physics515.tang.readaloud.PREV";
+    static final String ACT_STOP = "dev.physics515.tang.readaloud.STOP";
 
     static final int IDLE = 0, PLAYING = 1, PAUSED = 2, DONE = 3, ERROR = 4;
     /** Paused this long → stop (service and notification go away). */

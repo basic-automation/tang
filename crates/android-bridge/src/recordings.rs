@@ -1,6 +1,6 @@
 //! Call recordings: thin JNI wrappers over `Recordings.java` (via the
 //! `LauncherBridge.rec*` delegators). Parsing, grouping, filters and cleanup
-//! sets live in `launcher_core::recordings`.
+//! sets live in `tang_core::recordings`.
 //!
 //! Threading: [`list`] is slow (provider queries, plus a metadata probe per
 //! SAF file not yet cached) — call it off the GPUI thread. Waveforms decode
@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use jni::objects::JValue;
-use launcher_core::recordings::{decode, Recording, SEP};
+use tang_core::recordings::{decode, Recording, SEP};
 
 use crate::refs::{call_bridge, jstring, Result};
 

@@ -16,7 +16,7 @@ The Omarchy workstation can build and install a native Android app without Gradl
 Two costs were accepted with the decision: soft-keyboard input needs a vendored Java `NativeActivity` subclass (`GpuiInputActivity`), so the app is "Rust plus a thin Java shell" rather than pure Rust; and gpui-mobile panicked when Android re-created the activity inside the same process. That relaunch issue later led to vendoring and patching gpui-mobile in Phase 3 and remains tracked there.
 
 ## Phase 2 — Core (desktop-testable) ✅
-The launcher's brain lives in platform-free crates that test on the desktop (e189af6). `launcher-core` holds the app model, fuzzy search ranked by match quality plus frecency (Helix's `nucleo-matcher`), T9 keypad search ("744" → Signal), and `config.toml` / `state.toml` persistence with atomic writes. `launcher-theme` reads Omarchy's `colors.toml` format unchanged, bundles eight stock Omarchy palettes, picks up `~/.config/omarchy/themes` and live-reloads the active theme.
+The launcher's brain lives in platform-free crates that test on the desktop (e189af6). `tang-core` holds the app model, fuzzy search ranked by match quality plus frecency (Helix's `nucleo-matcher`), T9 keypad search ("744" → Signal), and `config.toml` / `state.toml` persistence with atomic writes. `tang-theme` reads Omarchy's `colors.toml` format unchanged, bundles eight stock Omarchy palettes, picks up `~/.config/omarchy/themes` and live-reloads the active theme.
 
 A desktop GPUI preview (`cargo run -p preview`, configured by `preview.toml`) shows the bottom search box over a fake app list, so search and theming can be tuned without a phone. The numeric-keypad toggle listed here shipped later with the Phase 3.7 search pill (b3b91c2). Search has since grown sourced keywords, weights and damping in Phase 3, all still covered by the desktop test suite.
 
@@ -112,11 +112,12 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 - [ ] Release signing (env-keystore signing done: `docs/release.md`); reproducible build check
 - [ ] F-Droid / Accrescent-ready build: no proprietary deps, no Google Play Services, no trackers (Exodus scan clean), minimal permissions listed and justified in README
   - [x] Permissions listed and justified in README; no Play Services / Firebase / analytics crates in the tree
-  - [ ] **Blocker (decision):** smart topics download `libonnxruntime.so` (and models) from GitHub releases at runtime. F-Droid forbids downloading executable code; options: build ORT from source into the APK, drop smart topics from the F-Droid flavour, or ship Accrescent only
+  - [x] ONNX Runtime ships in the APK (user, 2026-11-30): `scripts/run.sh` packs the pinned, SHA-checked 1.22 arm64 `libonnxruntime.so`; the app loads it by soname and only downloads the model + tokenizer (data, not code). APK 52.9 MB
+  - [ ] F-Droid recipe: build ONNX Runtime from source in the fdroiddata metadata (their build server won't take the prebuilt .so)
   - [ ] Exodus scan of the release APK
   - [x] License: MIT OR Apache-2.0 (user, 2026-11-30); deps checked: no copyleft-only crates (vendored GPUI under its Apache option, a few MPL-2.0)
 - [x] README: features, screenshots per theme bundle, GrapheneOS notes (default home via `ROLE_HOME`, what an unprivileged launcher can't do), privacy statement (only network: user-subscribed feeds + opt-in Open-Meteo) — `README.md`; the privacy list also names calendar links, GitHub Discover lists and the opt-in model downloads, which the code really uses
-- [ ] Rename "launcher" → Tang across package/crate names done before tag
+- [x] Rename "launcher" → Tang across package/crate names done before tag — package `dev.physics515.tang`, crates `tang` / `tang-core` / `tang-theme` / `tang-android-bridge`, `libtang.so`, log tag `tang`. Fresh install (user, 2026-11-30): the old `dev.physics515.launcher` data does not carry over
 
 **Exit:**
 - [ ] All boxes above checked; accessibility audit at font scale 2.0 has zero clipped/overlapping labels
@@ -364,7 +365,7 @@ Evidence is recorded automatically: Tang writes `files/soak.toml`, one record pe
 - the distinct folders used (opened, or an app launched from one);
 - the number of app launches.
 
-To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (read-only) and judges it with `launcher_core::soak`, the same code the app records with. It prints a per-day table, the best streak for each gate and recent breaks. A day with no record breaks a streak.
+To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (read-only) and judges it with `tang_core::soak`, the same code the app records with. It prints a per-day table, the best streak for each gate and recent breaks. A day with no record breaks a streak.
 
 - [x] Soak logger (`crates/core/src/soak.rs`, tested) and report (`scripts/soak-report.sh`)
 - [ ] **Daily driver:** 7 consecutive days on the 10a. On each day Tang is the default home at every check, with zero crash-loop-guard fallbacks. Counting since 2026-11-24, the first build with the logger (installed build 69c20b7 = main + Phases 5–6 + soak).
@@ -413,7 +414,7 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 
 **Data (`LauncherBridge.lowdownFacts`, parser in `crates/android-bridge/src/lowdown.rs`)**
 - [ ] Widen the `Instances` query to now → end of tomorrow, all-day included, ≤ 30 rows; add `END`, `ALL_DAY`, `CALENDAR_ID`, `EVENT_ID`, `SELF_ATTENDEE_STATUS`; parser takes repeated `event` lines. Still READ_CALENDAR asked once, read only while home is visible (existing `ContentObserver` + `TIME_TICK`)
-- [x] Per-calendar include toggles (holidays and shared calendars are noise): Calendars sheet, `docs/design/calendars.md` (device + ICS links incl. Proton; title/time dedup in `launcher_core::calendar::merge`)
+- [x] Per-calendar include toggles (holidays and shared calendars are noise): Calendars sheet, `docs/design/calendars.md` (device + ICS links incl. Proton; title/time dedup in `tang_core::calendar::merge`)
 - [ ] `WeatherJob` adds an hourly precipitation/max summary to `weather.json` ("Rain at 5"); same charging + unmetered schedule
 - [ ] On resume, write a small snapshot of today's events (title + location + key) to app-private storage; `smart_run` embeds from it, so background passes make **no calendar query**
 - [ ] Out of scope: `DESCRIPTION`, attendees, notification text, app usage, location (open questions 3, 5)
@@ -508,7 +509,7 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 ## Phase 11 — App widgets, finished
 **Goal:** any Android app widget behaves like part of Tang: it sits under every sheet and scrim, moves and fades with its page, and is as reachable for TalkBack as Tang's own widgets.
 
-**Status (2026-11-30): the base shipped in Phases 4 / 4.6** (`AppWidgetHost` hosting real Views over the GPUI surface: picker with previews, bind dialog, configure activity, column spans, edit mode, `PinItemRequest`; `android/java/dev/physics515/launcher/WidgetHost.java`, `crates/android-bridge/src/widgets.rs`, `crates/app/src/widget_drag.rs`). This phase is what the morning phone round (2026-11-30) found left over.
+**Status (2026-11-30): the base shipped in Phases 4 / 4.6** (`AppWidgetHost` hosting real Views over the GPUI surface: picker with previews, bind dialog, configure activity, column spans, edit mode, `PinItemRequest`; `android/java/dev/physics515/tang/WidgetHost.java`, `crates/android-bridge/src/widgets.rs`, `crates/app/src/widget_drag.rs`). This phase is what the morning phone round (2026-11-30) found left over.
 
 **Layering**
 - [ ] Native widget Views draw above the GPUI surface, so every overlay must hide them by hand (`sync_widgets` list; Wrangle pages, weather, calendars, icon picker and the Lowdown menu were missing until 3899610). Replace the list with one rule: any sheet, scrim or menu that covers home hides widgets, enforced by a test that walks every overlay flag

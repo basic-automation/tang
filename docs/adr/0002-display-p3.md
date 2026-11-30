@@ -48,13 +48,13 @@ wide gamut (`Display.isWideColorGamut() == true`, and SurfaceFlinger lists
   - The API is `gpui_mobile::request_display_p3(bool)` /
     `display_p3_state() -> Option<bool>`.
 - **Colours.**
-  - `launcher_theme::set_output_gamut(Gamut)` picks the encoding for the
+  - `tang_theme::set_output_gamut(Gamut)` picks the encoding for the
     `Theme` roles (`bg`, `surface`, `text`, …) and for
     `Oklch::to_rgb_in(gamut)`.
   - Hex theme colours look the same in both modes, because they are only
     re-encoded. OKLCH colours beyond sRGB now show.
 - **Icons.** Icons are sRGB bitmaps. In P3 mode `to_render_image` re-encodes
-  their pixels with `launcher_theme::srgb8_to_p3_in_place`, using LUT decode,
+  their pixels with `tang_theme::srgb8_to_p3_in_place`, using LUT decode,
   a 3x3 matrix in linear light and a 4096-entry encode LUT. The on-disk
   icon cache stays sRGB.
 - **Config.** `display_gamut = "auto" | "srgb" | "p3"` in config.toml defaults

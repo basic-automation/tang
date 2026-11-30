@@ -1,4 +1,4 @@
-package dev.physics515.launcher;
+package dev.physics515.tang;
 
 import android.app.Activity;
 import android.content.Context;

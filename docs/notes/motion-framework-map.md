@@ -75,7 +75,7 @@ Files that matter most:
 - /mnt/deepmem/Development/launcher/vendor/gpui-mobile/src/android/frame_source.rs
 - /mnt/deepmem/Development/launcher/vendor/gpui-mobile/src/frame_pacer.rs
 - /mnt/deepmem/Development/launcher/vendor/gpui-mobile/src/android/window.rs
-- /mnt/deepmem/Development/launcher/android/java/dev/physics515/launcher/LauncherBridge.java
+- /mnt/deepmem/Development/launcher/android/java/dev/physics515/tang/LauncherBridge.java
 - /mnt/deepmem/Development/launcher/crates/core/src/motion.rs
 - /mnt/deepmem/Development/launcher/.claude/worktrees/phase-6-implementation-8eeae2/crates/core/src/motion.rs
 - /mnt/deepmem/Development/launcher/crates/ui/src/{icon,pill,menu,hint,chip_row,results_motion}.rs

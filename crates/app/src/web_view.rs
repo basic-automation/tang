@@ -4,7 +4,7 @@
 //! autocomplete 250 ms after typing stops; its phrases are rows that open a
 //! web search in the browser.
 use super::*;
-use launcher_core::web_suggest as ws;
+use tang_core::web_suggest as ws;
 
 #[derive(Default)]
 pub(crate) struct WebState {
@@ -85,7 +85,7 @@ impl LauncherView {
             div()
                 .id(("web-hit", i))
                 .relative()
-                .children(self.a11y.mark(format!("web/{s}"), launcher_core::a11y::Role::Button, format!("Search the web for {s}"), launcher_core::a11y::flag::CLICKABLE))
+                .children(self.a11y.mark(format!("web/{s}"), tang_core::a11y::Role::Button, format!("Search the web for {s}"), tang_core::a11y::flag::CLICKABLE))
                 .flex_none()
                 .h(px(tang_ui::results::row_height()))
                 .px_3()
@@ -114,14 +114,14 @@ impl LauncherView {
         }
         let t = self.themes.active().clone();
         let button = |id: &'static str, label: &'static str, primary: bool| {
-            div().id(id).relative().children(self.a11y.mark(id, launcher_core::a11y::Role::Button, label, launcher_core::a11y::flag::CLICKABLE)).min_h(px(48.0)).px_4().flex().items_center().justify_center().rounded(px(24.0))
+            div().id(id).relative().children(self.a11y.mark(id, tang_core::a11y::Role::Button, label, tang_core::a11y::flag::CLICKABLE)).min_h(px(48.0)).px_4().flex().items_center().justify_center().rounded(px(24.0))
                 .when(primary, |d| d.bg(c(t.accent())).text_color(c(t.bg())))
                 .when(!primary, |d| d.text_color(c(t.text())))
                 .child(label)
         };
         Some(
             div().absolute().inset_0().opacity(lv).occlude()
-                .children(self.a11y.mark(format!("{}web-consent", crate::a11y::COVER), launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_SHEET, launcher_core::a11y::flag::DISMISSABLE))
+                .children(self.a11y.mark(format!("{}web-consent", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .child(div().id("web-consent-scrim").absolute().inset_0().bg(ca(t.bg(), 0x8c)).on_click(cx.listener(|v, _, _w, cx| {
                     v.web.consent = false;
                     cx.notify();

@@ -26,14 +26,14 @@ static CACHE: OnceLock<PathBuf> = OnceLock::new();
 pub fn files_dir() -> PathBuf {
     FILES.get_or_init(|| string_call("filesDir").map(PathBuf::from).unwrap_or_else(|e| {
         log::error!("filesDir: {e}");
-        PathBuf::from("/data/data/dev.physics515.launcher/files")
+        PathBuf::from("/data/data/dev.physics515.tang/files")
     })).clone()
 }
 
 pub fn cache_dir() -> PathBuf {
     CACHE.get_or_init(|| string_call("cacheDir").map(PathBuf::from).unwrap_or_else(|e| {
         log::error!("cacheDir: {e}");
-        PathBuf::from("/data/data/dev.physics515.launcher/cache")
+        PathBuf::from("/data/data/dev.physics515.tang/cache")
     })).clone()
 }
 
@@ -173,9 +173,9 @@ pub fn launch_setting_intent(action: &str, component: &str, data: &str, extras: 
 }
 
 /// Open catalog entry `id`, walking its fallback chain (up to
-/// [`launcher_core::settings::MAX_FALLBACKS`] hops). Returns the id that opened.
+/// [`tang_core::settings::MAX_FALLBACKS`] hops). Returns the id that opened.
 pub fn launch_setting(id: &str) -> Option<String> {
-    let cat = launcher_core::settings_catalog();
+    let cat = tang_core::settings_catalog();
     for e in cat.chain(id) {
         if e.action.is_none() && e.component.is_none() {
             log::info!("setting {}: no intent, trying fallback", e.id);
@@ -682,7 +682,7 @@ pub fn is_secondary_user() -> bool {
     .unwrap_or(false)
 }
 
-/// A systrace / Perfetto section (`atrace_apps: dev.physics515.launcher`); ends when dropped.
+/// A systrace / Perfetto section (`atrace_apps: dev.physics515.tang`); ends when dropped.
 /// Near-free when tracing is off.
 #[cfg(target_os = "android")]
 pub fn trace(name: &str) -> Option<ndk::trace::Section> {

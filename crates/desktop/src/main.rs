@@ -23,8 +23,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{div, img, prelude::*, px, size, AnyView, App, Bounds, Context, ObjectFit, Window, WindowBounds, WindowOptions};
-use launcher_android_bridge::events::{self, BridgeEvent, INSETS};
-use launcher_android_bridge::host;
+use tang_android_bridge::events::{self, BridgeEvent, INSETS};
+use tang_android_bridge::host;
 
 /// Pixel 10a panel, physical px.
 const PHONE_W: f32 = 1080.0;
@@ -81,7 +81,7 @@ impl Root {
     fn load_wallpaper(&mut self) {
         self.gen = host::WALLPAPER_GEN.load(std::sync::atomic::Ordering::Relaxed);
         // The theme shim writes a default on first palette read; force it now.
-        let _ = launcher_android_bridge::theme::wallpaper_seed();
+        let _ = tang_android_bridge::theme::wallpaper_seed();
         self.wallpaper = std::fs::read(host::wallpaper_path()).ok().map(|b| {
             let fmt = image::guess_format(&b).ok().and_then(|f| gpui::ImageFormat::from_mime_type(f.to_mime_type())).unwrap_or(gpui::ImageFormat::Png);
             Arc::new(gpui::Image::from_bytes(fmt, b))

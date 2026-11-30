@@ -1,6 +1,6 @@
 //! The shared text field (docs/design/text-fields.md §6): caret, selection
 //! highlight, teardrop handles, floating toolbar and touch gestures over a
-//! [`launcher_core::text_edit::TextEdit`].
+//! [`tang_core::text_edit::TextEdit`].
 //!
 //! Layout: the text is a `StyledText`; its `TextLayout` (kept from the last
 //! frame) does hit-testing and caret/selection geometry. gpui's line-layout
@@ -20,8 +20,8 @@ use gpui::{
     canvas, div, fill, point, px, quad, size, AnyElement, App, BorderStyle, Bounds, Corners, ElementId, FontWeight, HighlightStyle, Hsla, InteractiveElement, IntoElement, LongPressEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, StyledText, TextLayout, TouchPhase, Window,
 };
-use launcher_core::text_edit::{toolbar_items, Mode, TextEdit, ToolbarItem};
-use launcher_theme::{Rgb, Theme};
+use tang_core::text_edit::{toolbar_items, Mode, TextEdit, ToolbarItem};
+use tang_theme::{Rgb, Theme};
 
 pub use gesture::{GestureState, Handle};
 
@@ -433,10 +433,10 @@ pub fn toolbar_label(i: ToolbarItem) -> &'static str {
 /// Plain screen-reader label for a toolbar item.
 pub fn toolbar_a11y_label(i: ToolbarItem) -> &'static str {
     match i {
-        ToolbarItem::Cut => launcher_core::a11y::TF_CUT,
-        ToolbarItem::Copy => launcher_core::a11y::TF_COPY,
-        ToolbarItem::Paste => launcher_core::a11y::TF_PASTE,
-        ToolbarItem::SelectAll => launcher_core::a11y::TF_SELECT_ALL,
+        ToolbarItem::Cut => tang_core::a11y::TF_CUT,
+        ToolbarItem::Copy => tang_core::a11y::TF_COPY,
+        ToolbarItem::Paste => tang_core::a11y::TF_PASTE,
+        ToolbarItem::SelectAll => tang_core::a11y::TF_SELECT_ALL,
     }
 }
 
@@ -908,7 +908,7 @@ pub mod gesture {
     use std::time::{Duration, Instant};
 
     use gpui::{Pixels, Point};
-    use launcher_core::text_edit::{Selection, TextEdit};
+    use tang_core::text_edit::{Selection, TextEdit};
 
     use super::{DOUBLE_TAP_MS, TOUCH_SLOP};
 

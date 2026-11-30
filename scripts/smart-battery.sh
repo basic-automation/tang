@@ -17,7 +17,7 @@
 # a pass, so round 1 embeds the whole library. Later rounds measure ~empty passes.
 # Lock the screen while it runs. The script waits up to 10 min for the unplug.
 set -u
-PKG=dev.physics515.launcher
+PKG=dev.physics515.tang
 DIR=/data/local/tmp/smart-battery
 PS=/sys/class/power_supply/battery
 

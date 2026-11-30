@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{canvas, div, prelude::*, px, AnyElement, App, ClickEvent, MouseButton, MouseDownEvent, MouseUpEvent, ScrollHandle, ScrollWheelEvent, SharedString, TouchPhase, Window};
-use launcher_theme::Theme;
+use tang_theme::Theme;
 
 use crate::icon::motion::{HOLD_SPRING, LIFT_SPRING, SETTLE_SPRING};
 use crate::menu::{card_shake, muted, overscroll_offset, overscroll_return, spring_since};

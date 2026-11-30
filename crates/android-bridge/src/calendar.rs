@@ -2,9 +2,9 @@
 //! ICS links, fetch status, java.time zones, and the merged ICS day. Parsers
 //! and the merge cache are platform-free so they run under `cargo test`.
 
-use launcher_core::calendar::zones::{HostTable, Zones};
-use launcher_core::calendar::{self as cal, merge::norm_title, CalendarPrefs, Merged, SourceKind};
-use launcher_core::lowdown::Event;
+use tang_core::calendar::zones::{HostTable, Zones};
+use tang_core::calendar::{self as cal, merge::norm_title, CalendarPrefs, Merged, SourceKind};
+use tang_core::lowdown::Event;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -75,7 +75,7 @@ pub fn ics_day(files: &Path, prefs: &CalendarPrefs, now_utc: i64, local: HostTab
         let Ok(text) = std::fs::read_to_string(d.join(format!("{}.ics", s.id))) else { continue };
         let parsed = cal::ics::parse(&text);
         for id in zones.missing(parsed.tzids.iter().filter(|t| !parsed.zones.contains_key(*t))) {
-            let t = parse_zone(&zone(launcher_core::calendar::zones::windows_alias(&id).unwrap_or(&id), from - cal::time::DAY, to + cal::time::DAY));
+            let t = parse_zone(&zone(tang_core::calendar::zones::windows_alias(&id).unwrap_or(&id), from - cal::time::DAY, to + cal::time::DAY));
             if !t.is_empty() { zones.host.insert(id, t); }
         }
         let occ = cal::ics::expand(&parsed, &zones, from, to, 500);
@@ -206,7 +206,7 @@ mod jni_calls {
         static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) { return }
         std::thread::Builder::new().name("calendar".into()).spawn(move || {
-            let prefs = launcher_core::calendar::CalendarPrefs::load(&super::prefs_path(&files));
+            let prefs = tang_core::calendar::CalendarPrefs::load(&super::prefs_path(&files));
             set_hidden(&super::hidden_csv(&prefs));
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
             if prefs.links().next().is_some() && super::fetch_due(&prefs, &status(), now) { fetch_on_view() }
@@ -218,7 +218,7 @@ mod jni_calls {
     }
 
     /// Phone's zone table for the window.
-    pub fn local(from: i64, to: i64) -> launcher_core::calendar::zones::HostTable {
+    pub fn local(from: i64, to: i64) -> tang_core::calendar::zones::HostTable {
         let id = s0!("calLocalZone");
         super::parse_zone(&zone(&id, from, to))
     }
@@ -229,8 +229,8 @@ pub use jni_calls::*;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use launcher_core::calendar::{Provider, Source};
-    use launcher_core::lowdown::Instant;
+    use tang_core::calendar::{Provider, Source};
+    use tang_core::lowdown::Instant;
 
     #[test]
     fn parses_bridge_lines() {
@@ -269,7 +269,7 @@ mod tests {
     fn ics_day_reads_enabled_links_and_caches() {
         let tmp = std::env::temp_dir().join(format!("tang-cal-{}", std::process::id()));
         std::fs::create_dir_all(dir(&tmp)).unwrap();
-        let now = launcher_core::calendar::time::days_from_civil(2026, 12, 1) * 86_400 + 8 * 3600;
+        let now = tang_core::calendar::time::days_from_civil(2026, 12, 1) * 86_400 + 8 * 3600;
         std::fs::write(dir(&tmp).join("ics-1.ics"), "BEGIN:VCALENDAR\r\nX-WR-CALNAME:Proton\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Standup\r\nDTSTART;TZID=Eastern Standard Time:20261201T090000\r\nDURATION:PT15M\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").unwrap();
         std::fs::write(dir(&tmp).join("ics-2.ics"), "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:b\r\nSUMMARY:Hidden\r\nDTSTART:20261201T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").unwrap();
         let mut p = CalendarPrefs::default();
@@ -305,14 +305,14 @@ mod desktop {
     pub fn zone(_tzid: &str, _from: i64, _to: i64) -> String { String::new() }
     pub fn refresh_async(files: std::path::PathBuf) {
         std::thread::Builder::new().name("calendar".into()).spawn(move || {
-            let prefs = launcher_core::calendar::CalendarPrefs::load(&super::prefs_path(&files));
+            let prefs = tang_core::calendar::CalendarPrefs::load(&super::prefs_path(&files));
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
             let (from, to) = super::window(now);
             let (m, _) = super::ics_day(&files, &prefs, now, local(from, to), zone);
             if super::set_latest(m) { crate::events::send(crate::events::BridgeEvent::LowdownChanged) }
         }).ok();
     }
-    pub fn local(_from: i64, _to: i64) -> launcher_core::calendar::zones::HostTable {
+    pub fn local(_from: i64, _to: i64) -> tang_core::calendar::zones::HostTable {
         super::parse_zone("")
     }
 }

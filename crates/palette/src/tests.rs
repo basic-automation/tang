@@ -1,5 +1,5 @@
 use super::*;
-use launcher_theme::{Oklch, Rgb};
+use tang_theme::{Oklch, Rgb};
 
 fn hue_dist(a: f64, b: f64) -> f64 {
     let d = (a - b).rem_euclid(360.0);
@@ -27,18 +27,18 @@ fn synthetic(h: f64, c: f64) -> MonetPalettes {
 fn check_aa(p: &Palette, ctx: &str) {
     for (name, c) in [("foreground", p.foreground), ("bright_foreground", p.bright_foreground), ("light_foreground", p.light_foreground)] {
         for (bn, b) in [("background", p.background), ("lighter_background", p.lighter_background)] {
-            let r = launcher_theme::contrast_ratio(c.to_rgb(), b.to_rgb());
+            let r = tang_theme::contrast_ratio(c.to_rgb(), b.to_rgb());
             assert!(r >= TEXT_MIN, "{ctx}: {name} vs {bn} = {r:.2}");
         }
     }
     // Match highlight on the results card (surface).
-    let r = launcher_theme::contrast_ratio(p.yellow.to_rgb(), p.lighter_background.to_rgb());
+    let r = tang_theme::contrast_ratio(p.yellow.to_rgb(), p.lighter_background.to_rgb());
     assert!(r >= TEXT_MIN, "{ctx}: yellow vs lighter_background = {r:.2}");
-    let r = launcher_theme::contrast_ratio(p.dark_foreground.to_rgb(), p.background.to_rgb());
+    let r = tang_theme::contrast_ratio(p.dark_foreground.to_rgb(), p.background.to_rgb());
     assert!(r >= TEXT_MIN, "{ctx}: dark_foreground = {r:.2}");
     for (name, c) in p.colors() {
         if matches!(name, "accent") || NAMED.iter().any(|(n, _)| *n == name) {
-            let r = launcher_theme::contrast_ratio(c.to_rgb(), p.background.to_rgb());
+            let r = tang_theme::contrast_ratio(c.to_rgb(), p.background.to_rgb());
             assert!(r >= GRAPHIC_MIN, "{ctx}: {name} = {r:.2}");
         }
     }
@@ -65,7 +65,7 @@ fn toml_round_trips_to_same_srgb() {
         for c in [0.0, 0.05, 0.2] {
             for mode in [Mode::Dark, Mode::Light] {
                 let p = generate(&synthetic(h as f64, c), mode);
-                let q = launcher_theme::Theme::parse("x", &to_toml(&p)).unwrap().palette;
+                let q = tang_theme::Theme::parse("x", &to_toml(&p)).unwrap().palette;
                 for ((n, a), (_, b)) in p.colors().into_iter().zip(q.colors()) {
                     assert_eq!(a.to_rgb(), b.to_rgb(), "h{h} c{c} {mode:?} {n}");
                 }
@@ -228,7 +228,7 @@ mod desktop_tests {
         assert_eq!(m.neutral1.0[1], 0xff03_0001);
         assert_eq!(m.neutral2.0[12], 0xff04_000c);
         // Alpha is ignored when reading a tone.
-        assert_eq!(m.neutral2.tone(1000).to_rgb(), launcher_theme::Rgb(0x04000c));
+        assert_eq!(m.neutral2.tone(1000).to_rgb(), tang_theme::Rgb(0x04000c));
         assert_eq!(m.to_argb(), v);
         assert!(MonetPalettes::from_argb(&v[..64]).is_none());
         assert!(MonetPalettes::from_argb(&[]).is_none());
@@ -400,11 +400,11 @@ mod vibrance_seeds {
 
 #[test]
 fn neutrals_follow_wallpaper_hue() {
-    use launcher_theme::Rgb;
+    use tang_theme::Rgb;
     // Vivid magenta seed: surfaces and text must carry its hue, not grey.
     let seed = 0xc020c0u32;
     let m = crate::desktop::from_seed(seed);
-    for mode in [launcher_theme::Mode::Dark, launcher_theme::Mode::Light] {
+    for mode in [tang_theme::Mode::Dark, tang_theme::Mode::Light] {
         let p = crate::generate_with(&m, mode, &crate::Options::default(), Some(seed));
         let sh = Rgb(seed).to_oklch().h;
         for (name, c) in [("background", p.background), ("lighter_background", p.lighter_background), ("foreground", p.foreground)] {
@@ -420,20 +420,20 @@ fn neutrals_follow_wallpaper_hue() {
     // Grey seed keeps neutrals neutral.
     let grey = 0x808080u32;
     let m = crate::desktop::from_seed(grey);
-    let p = crate::generate_with(&m, launcher_theme::Mode::Dark, &crate::Options::default(), Some(grey));
+    let p = crate::generate_with(&m, tang_theme::Mode::Dark, &crate::Options::default(), Some(grey));
     assert!(p.background.c < 0.03, "{:?}", p.background);
 }
 
 
 #[test]
 fn roles_take_hues_from_different_wallpaper_colours() {
-    use launcher_theme::Rgb;
+    use tang_theme::Rgb;
     // Blue-dominant wallpaper with teal secondary and orange tertiary.
     let (p1, p2, p3) = (0x1a2a80u32, 0x20a0a0u32, 0xe08020u32);
     let m = crate::desktop::from_seed(p1);
     let seeds = crate::WallpaperSeeds { primary: Some(p1), secondary: Some(p2), tertiary: Some(p3) };
     let hd = |a: f64, b: f64| ((a - b + 180.0).rem_euclid(360.0) - 180.0).abs();
-    for mode in [launcher_theme::Mode::Dark, launcher_theme::Mode::Light] {
+    for mode in [tang_theme::Mode::Dark, tang_theme::Mode::Light] {
         let g = crate::generate_report_seeds(&m, mode, &crate::Options::default(), &seeds);
         let p = g.palette;
         let (h1, h2, h3) = (Rgb(p1).to_oklch().h, Rgb(p2).to_oklch().h, Rgb(p3).to_oklch().h);
@@ -455,7 +455,7 @@ fn highlight_on_results_card_reaches_aa_with_margin() {
         for c in [0.0, 0.05, 0.12, 0.2] {
             for mode in [Mode::Dark, Mode::Light] {
                 let p = generate(&synthetic(h as f64, c), mode);
-                let r = launcher_theme::contrast_ratio(p.yellow.to_rgb(), p.lighter_background.to_rgb());
+                let r = tang_theme::contrast_ratio(p.yellow.to_rgb(), p.lighter_background.to_rgb());
                 assert!(r >= TEXT_MIN + AA_MARGIN, "h{h} c{c} {mode:?}: yellow vs surface = {r:.3}");
             }
         }

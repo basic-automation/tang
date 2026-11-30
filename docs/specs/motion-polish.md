@@ -1,6 +1,6 @@
 # Motion polish: pages, welcome back, folder grow
 
-Owner: Phase 5, built on `tang_ui` and `launcher_core::motion`. Source: `docs/motion-gap-analysis.md`, recommendations #1–#3 and build-order step 1. House style follows `docs/specs/phase-3.7.md` items O–R. Design: Components → Motion tokens, and storyboards Home → "Page swipe", "Welcome back" and "Folder grow".
+Owner: Phase 5, built on `tang_ui` and `tang_core::motion`. Source: `docs/motion-gap-analysis.md`, recommendations #1–#3 and build-order step 1. House style follows `docs/specs/phase-3.7.md` items O–R. Design: Components → Motion tokens, and storyboards Home → "Page swipe", "Welcome back" and "Folder grow".
 
 **This spec rests on an assumption that nobody has measured.** Items 1–3 assume the PAGE/FADE/CLOSE values feel right on the 10a. They come from M3 Expressive's ladder, not from Tang or Pixel. [Likely] they are sound starting points. [Guessing] they are final. Every value marked **(measure)** gets checked on the device before tuning stops.
 
@@ -22,10 +22,10 @@ Owner: Phase 5, built on `tang_ui` and `launcher_core::motion`. Source: `docs/mo
 Add three springs (PAGE, FADE, CLOSE) and one physics engine that every item uses, so retargeting and speed scaling work the same way everywhere.
 
 ### Current behaviour
-- [Certain] `launcher_core::motion::Spring` (crates/core/src/motion.rs:5-47) has hard-coded `STIFFNESS = 400` and `DAMPING_RATIO = 0.8`. Only the drawer uses it, always through `Spring::new` (ui.rs:712, 1179, 3702, 4942, 5086, 5099, 5104, 5927). The only struct literal is inside `Spring::new` itself (motion.rs:17).
+- [Certain] `tang_core::motion::Spring` (crates/core/src/motion.rs:5-47) has hard-coded `STIFFNESS = 400` and `DAMPING_RATIO = 0.8`. Only the drawer uses it, always through `Spring::new` (ui.rs:712, 1179, 3702, 4942, 5086, 5099, 5104, 5927). The only struct literal is inside `Spring::new` itself (motion.rs:17).
 - [Certain] The sticker springs are `(k, c, m)` tuples in `tang_ui::icon::motion` (crates/ui/src/icon.rs:47-50). `SLIDE_SPRING` and `STAGGER_CAP = 8` are in results_motion.rs:22-24. They feed gpui `sampled_easing` for one-shot motion only. Nothing retargets them.
 - [Certain] `stagger` is `tang_ui::icon::motion::stagger` (icon.rs:199-201, inside the module).
-- [Certain] `tang_ui` does not depend on `launcher-core`.
+- [Certain] `tang_ui` does not depend on `tang-core`.
 
 ### Behaviour
 
@@ -39,7 +39,7 @@ Add three springs (PAGE, FADE, CLOSE) and one physics engine that every item use
 
 [Certain] ζ = c / (2√(km)); overshoots simulated with the same integrator as `Spring::step`. [Likely] they feel right. **(measure)**
 
-**Generalised spring** in `launcher_core::motion`:
+**Generalised spring** in `tang_core::motion`:
 ```rust
 pub type Cfg = (f32, f32, f32); // (k, c, m)
 pub struct Spring { pub pos: f32, pub vel: f32, pub target: f32, pub cfg: Cfg }
@@ -70,7 +70,7 @@ pub fn scaled((k, c, m): Cfg, s: f32) -> Cfg { (k * s * s, c * s, m) } // s > 1 
 - crates/ui/src/icon.rs `motion`: add the three tuples; move `SLIDE_SPRING`, `STAGGER_CAP` in.
 - ui.rs: add `fn motion_k(&self, cx)`. The drawer tick (ui.rs:7400) switches from `self.anim_scale` to `motion_k(cx)`, which fixes the drawer ignoring reduce motion on desktop preview.
 
-### Tests (launcher_core)
+### Tests (tang_core)
 - `scaled((380.,31.,1.), 2.0) == (1520., 62., 1.)`; ζ matches within 1e-4.
 - `retarget` keeps vel: 50 ms on PAGE toward 1.0 from rest, then `retarget(0.0)`: vel > 0, and one 4 ms step still moves pos up.
 - `hold(0.3)` then any steps leaves pos at exactly 0.3.
@@ -202,7 +202,7 @@ Settings and shortcut launches get no welcome.
 
 **Pose at launch.** When `actions::launch` succeeds, set `launched` and `posed = true`: rows render in the start pose (+16 dp, alpha 0.85, face 0.94) while the app covers home. Nothing on screen changes from the user's view.
 
-**Arming on `Resumed`**, called *before* the Search-first block. Pure `launcher_core::shell::welcome_ok(...)`; plays only if all hold:
+**Arming on `Resumed`**, called *before* the Search-first block. Pure `tang_core::shell::welcome_ok(...)`; plays only if all hold:
 - `launched` Some, `1 s ≤ elapsed ≤ 10 min` (`Instant` = CLOCK_MONOTONIC, which skips deep sleep: accepted, and backed by the next gate).
 - `!screen_off_since_launch` (set on screen-off / ACTION_SCREEN_OFF).
 - `!touch_down` (new field, set in the root mouse-down/up handlers).

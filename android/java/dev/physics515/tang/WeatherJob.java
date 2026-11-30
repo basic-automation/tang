@@ -1,4 +1,4 @@
-package dev.physics515.launcher;
+package dev.physics515.tang;
 
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
@@ -26,7 +26,7 @@ import javax.net.ssl.HttpsURLConnection;
  */
 public final class WeatherJob extends JobService {
     static final int JOB_ID = 6001;
-    private static final String TAG = "launcher";
+    private static final String TAG = "tang";
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("weather", MODE_PRIVATE); }
 

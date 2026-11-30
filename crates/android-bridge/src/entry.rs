@@ -26,12 +26,12 @@ fn guard(name: &str, f: impl FnOnce()) {
 
 fn init_logging() {
     android_logger::init_once(
-        android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("launcher"),
+        android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("tang"),
     );
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeOnCreate(
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeOnCreate(
     env: *mut c_void,
     _cls: *mut c_void,
     activity: *mut c_void,
@@ -76,7 +76,7 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeOnCre
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeSurface(
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeSurface(
     env: *mut c_void,
     _cls: *mut c_void,
     surface: *mut c_void,
@@ -92,7 +92,7 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeSurfa
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeSurfaceDestroyed(
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeSurfaceDestroyed(
     env: *mut c_void,
     _cls: *mut c_void,
     surface: *mut c_void,
@@ -112,7 +112,7 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeSurfa
 
 /// `onDestroy`: release gpui-mobile's global ref to this Activity once unused.
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeDestroyed(
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeDestroyed(
     env: *mut c_void,
     _cls: *mut c_void,
     activity: *mut c_void,
@@ -135,7 +135,7 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeDestr
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeResumed(_env: *mut c_void, _cls: *mut c_void) {
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeResumed(_env: *mut c_void, _cls: *mut c_void) {
     guard("resumed", || {
         host::resumed();
         send(BridgeEvent::Resumed);
@@ -143,7 +143,7 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeResum
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativePaused(_env: *mut c_void, _cls: *mut c_void) {
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativePaused(_env: *mut c_void, _cls: *mut c_void) {
     guard("paused", || {
         host::paused();
         send(BridgeEvent::Paused);
@@ -152,7 +152,7 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativePause
 
 /// `xy` is stride 3: pointer id, x, y (physical px).
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeMotion(
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeMotion(
     _env: *mut c_void,
     _cls: *mut c_void,
     action: i32,
@@ -179,7 +179,7 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeMotio
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeKey(
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeKey(
     _env: *mut c_void,
     _cls: *mut c_void,
     code: i32,
@@ -194,7 +194,7 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeKey(
 /// ([`crate::ime`]), which keeps full fidelity (selection, composing span, seq).
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeIme(
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeIme(
     _env: *mut c_void,
     _cls: *mut c_void,
     _session: i64,
@@ -220,7 +220,7 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeIme(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeInsets(
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeInsets(
     _env: *mut c_void,
     _cls: *mut c_void,
     top: i32,
@@ -237,22 +237,22 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeInset
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeHome(_env: *mut c_void, _cls: *mut c_void) {
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeHome(_env: *mut c_void, _cls: *mut c_void) {
     guard("home", || send(BridgeEvent::Home))
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherActivity_nativeBack(_env: *mut c_void, _cls: *mut c_void) {
+pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeBack(_env: *mut c_void, _cls: *mut c_void) {
     guard("back", || send(BridgeEvent::Back))
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeAppsChanged(_env: *mut c_void, _cls: *mut c_void) {
+pub extern "system" fn Java_dev_physics515_tang_LauncherBridge_nativeAppsChanged(_env: *mut c_void, _cls: *mut c_void) {
     guard("appsChanged", || send(BridgeEvent::AppsChanged))
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativePackageRemoved(
+pub extern "system" fn Java_dev_physics515_tang_LauncherBridge_nativePackageRemoved(
     env: *mut c_void,
     _cls: *mut c_void,
     pkg: *mut c_void,
@@ -278,34 +278,34 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativePackage
 
 /// `WallpaperManager.OnColorsChangedListener` or `onConfigurationChanged`.
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeThemeChanged(_env: *mut c_void, _cls: *mut c_void) {
+pub extern "system" fn Java_dev_physics515_tang_LauncherBridge_nativeThemeChanged(_env: *mut c_void, _cls: *mut c_void) {
     guard("themeChanged", || send(BridgeEvent::ThemeChanged))
 }
 
 /// Lowdown receivers / calendar observer (registered only while home is visible).
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeLowdownChanged(_env: *mut c_void, _cls: *mut c_void) {
+pub extern "system" fn Java_dev_physics515_tang_LauncherBridge_nativeLowdownChanged(_env: *mut c_void, _cls: *mut c_void) {
     guard("lowdownChanged", || send(BridgeEvent::LowdownChanged))
 }
 
 /// `Recordings.nativeRecordingEvent`: list / playback / waveform / trash outcome.
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_Recordings_nativeRecordingEvent(_env: *mut c_void, _cls: *mut c_void, kind: i32) {
+pub extern "system" fn Java_dev_physics515_tang_Recordings_nativeRecordingEvent(_env: *mut c_void, _cls: *mut c_void, kind: i32) {
     guard("recordingEvent", || send(BridgeEvent::Recordings(kind)))
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeWidgetReady(_env: *mut c_void, _cls: *mut c_void, id: i32, ok: u8) {
+pub extern "system" fn Java_dev_physics515_tang_LauncherBridge_nativeWidgetReady(_env: *mut c_void, _cls: *mut c_void, id: i32, ok: u8) {
     guard("widgetReady", || send(BridgeEvent::WidgetReady(id, ok != 0)))
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeWidgetLongPress(_env: *mut c_void, _cls: *mut c_void, id: i32) {
+pub extern "system" fn Java_dev_physics515_tang_LauncherBridge_nativeWidgetLongPress(_env: *mut c_void, _cls: *mut c_void, id: i32) {
     guard("widgetLongPress", || send(BridgeEvent::WidgetLongPress(id)))
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativePinRequested(
+pub extern "system" fn Java_dev_physics515_tang_LauncherBridge_nativePinRequested(
     env: *mut c_void,
     _cls: *mut c_void,
     kind: i32,
@@ -335,7 +335,7 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativePinRequ
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeNotifications(env: *mut c_void, _cls: *mut c_void, lines: *mut c_void) {
+pub extern "system" fn Java_dev_physics515_tang_LauncherBridge_nativeNotifications(env: *mut c_void, _cls: *mut c_void, lines: *mut c_void) {
     guard("notifications", || {
         let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
         let r = unowned.with_env(|env| -> Result<(), jni::errors::Error> {
@@ -354,7 +354,7 @@ pub extern "system" fn Java_dev_physics515_launcher_LauncherBridge_nativeNotific
 
 /// `SmartJob.nativeSmartPass(filesDir)`: hourly smart-topics pass (Phase 7.5). Returns embedded count, −1 on error/skip.
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_SmartJob_nativeSmartPass(env: *mut c_void, _cls: *mut c_void, dir: *mut c_void) -> i32 {
+pub extern "system" fn Java_dev_physics515_tang_SmartJob_nativeSmartPass(env: *mut c_void, _cls: *mut c_void, dir: *mut c_void) -> i32 {
     let mut out = -1;
     guard("smartPass", || {
         let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
@@ -378,7 +378,7 @@ pub extern "system" fn Java_dev_physics515_launcher_SmartJob_nativeSmartPass(env
 /// `FeedJob.nativeRefresh(filesDir)`: periodic feed refresh on the job's worker thread.
 /// Returns new-item count, or −1 on error (the job then reschedules with backoff).
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_FeedJob_nativeRefresh(env: *mut c_void, _cls: *mut c_void, dir: *mut c_void, ctx: *mut c_void) -> i32 {
+pub extern "system" fn Java_dev_physics515_tang_FeedJob_nativeRefresh(env: *mut c_void, _cls: *mut c_void, dir: *mut c_void, ctx: *mut c_void) -> i32 {
     let mut out = -1;
     guard("feedRefresh", || {
         let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };

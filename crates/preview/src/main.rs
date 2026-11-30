@@ -1,6 +1,6 @@
 //! `cargo run -p preview` — the search screen on the desktop, phone-sized.
 //! Type to search · Enter "launches" the top hit (records usage)
-//! Home: pinned grid + dock from launcher_core::layout (fake pins)
+//! Home: pinned grid + dock from tang_core::layout (fake pins)
 //! ↑/↓ grid columns · ←/→ dock icons per row · pgup/pgdn dock rows
 //! Tab cycles themes · themes dir: ~/.config/omarchy/themes (live reload)
 
@@ -11,9 +11,9 @@ use gpui::{
     div, prelude::*, px, rgb, size, App, Bounds, Context, FocusHandle, KeyDownEvent, SharedString,
     StyledText, HighlightStyle, Window, WindowBounds, WindowOptions,
 };
-use launcher_core::layout::{self as lay, Cell, Item, Label, Layout};
-use launcher_core::{search, App as LApp, Config, Hit, SearchConfig, Source, Usage};
-use launcher_theme::{Rgb, ThemeStore};
+use tang_core::layout::{self as lay, Cell, Item, Label, Layout};
+use tang_core::{search, App as LApp, Config, Hit, SearchConfig, Source, Usage};
+use tang_theme::{Rgb, ThemeStore};
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
@@ -24,9 +24,9 @@ fn c(x: Rgb) -> gpui::Rgba {
 }
 
 fn fake_apps(cfg: &SearchConfig) -> Vec<LApp> {
-    use launcher_core::Role::*;
+    use tang_core::Role::*;
     // (label, package, roles) — on device, roles come from intent filters.
-    let apps: &[(&str, &str, &[launcher_core::Role])] = &[
+    let apps: &[(&str, &str, &[tang_core::Role])] = &[
         ("Firefox", "org.mozilla.firefox", &[Browser]),
         ("Chrome", "com.android.chrome", &[Browser]),
         ("Vanadium", "app.vanadium.browser", &[Browser]),
@@ -81,7 +81,7 @@ struct Preview {
     shown_query: String,
     last_edit: Option<(std::time::Instant, String)>,
     /// Drawer sheet (0 closed .. 1 open), the app's spring; Ctrl+D toggles.
-    drawer: launcher_core::motion::Spring,
+    drawer: tang_core::motion::Spring,
     last_frame: std::time::Instant,
     /// Icon motion per app id (tang_ui::animated_icon), and when home / the drawer appeared.
     icons: std::collections::HashMap<String, tang_ui::IconMotion>,
@@ -139,7 +139,7 @@ impl Preview {
                             }
                             "drawer" => {
                                 let open = p.drawer.target < 0.5;
-                                p.drawer = launcher_core::motion::Spring::new(p.drawer.pos, p.drawer.vel, if open { 1.0 } else { 0.0 });
+                                p.drawer = tang_core::motion::Spring::new(p.drawer.pos, p.drawer.vel, if open { 1.0 } else { 0.0 });
                                 if open { p.drawer_at = Some(std::time::Instant::now()); }
                             }
                             // Pill states with no live trigger in the demo loop (spec 3.7 D).
@@ -180,7 +180,7 @@ impl Preview {
             typed_at: Vec::new(),
             shown_query: String::new(),
             last_edit: None,
-            drawer: launcher_core::motion::Spring::new(0.0, 0.0, 0.0),
+            drawer: tang_core::motion::Spring::new(0.0, 0.0, 0.0),
             last_frame: std::time::Instant::now(),
             icons: Default::default(),
             home_at: std::time::Instant::now(),
@@ -211,7 +211,7 @@ impl Preview {
             }
             "d" if k.modifiers.control => {
                 let open = self.drawer.target < 0.5;
-                self.drawer = launcher_core::motion::Spring::new(self.drawer.pos, self.drawer.vel, if open { 1.0 } else { 0.0 });
+                self.drawer = tang_core::motion::Spring::new(self.drawer.pos, self.drawer.vel, if open { 1.0 } else { 0.0 });
                 if open { self.drawer_at = Some(std::time::Instant::now()); }
                 self.status = format!("drawer {}", if open { "open: the sheet catches the pill" } else { "closed" });
             }
@@ -397,9 +397,9 @@ impl Preview {
 
     /// Mirrors the app drawer: a sheet with the pill slot at the top, then an
     /// A–Z grid filtered by the same query the pill edits (carry-over).
-    fn drawer_sheet(&self, t: &launcher_theme::Theme, vh: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn drawer_sheet(&self, t: &tang_theme::Theme, vh: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let cfg = &self.search_cfg;
-        let entries = launcher_core::drawer::entries(&self.apps, &self.query, cfg.t9, |a| cfg.is_hidden(&a.id));
+        let entries = tang_core::drawer::entries(&self.apps, &self.query, cfg.t9, |a| cfg.is_hidden(&a.id));
         let mut grid = div().flex().flex_wrap().px_3();
         for (n, &i) in entries.iter().enumerate() {
             grid = grid.child(self.tile(&Item::App(self.apps[i].id.clone()), 48., 96., true, self.drawer_at.map(|at| tang_ui::stagger(at, n)), window, cx));

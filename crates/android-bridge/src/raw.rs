@@ -41,8 +41,8 @@ pub struct RawMeta {
 }
 
 impl RawApp {
-    pub fn id(&self) -> launcher_core::AppId {
-        launcher_core::AppId::with_user(&self.pkg, &self.cls, if self.primary { 0 } else { self.serial })
+    pub fn id(&self) -> tang_core::AppId {
+        tang_core::AppId::with_user(&self.pkg, &self.cls, if self.primary { 0 } else { self.serial })
     }
 }
 
@@ -164,7 +164,7 @@ mod tests {
 
 use std::collections::{BTreeMap, HashMap};
 
-use launcher_core::{App, Grant, NeedsPlay, Perm, Role, SearchConfig, Source};
+use tang_core::{App, Grant, NeedsPlay, Perm, Role, SearchConfig, Source};
 
 /// Package of Google Play services (sandboxed on GrapheneOS).
 pub const GMS: &str = "com.google.android.gms";
@@ -289,7 +289,7 @@ impl AppsCache {
     }
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         let s = toml::to_string(self).map_err(std::io::Error::other)?;
-        let tmp = launcher_core::config_tmp(path);
+        let tmp = tang_core::config_tmp(path);
         let r = std::fs::write(&tmp, s).and_then(|_| std::fs::rename(&tmp, path));
         if r.is_err() {
             let _ = std::fs::remove_file(&tmp);
@@ -340,7 +340,7 @@ mod build_tests {
         assert_eq!(apps[1].keywords_from(Source::Profile).collect::<Vec<_>>(), vec!["work"]);
         assert_ne!(apps[0].id, apps[1].id);
         assert_eq!(cov[&Source::Role], 2 * cfg.role_keywords(Role::Browser).len());
-        let hits = launcher_core::search(&apps, "browser", &Default::default(), 0, &cfg);
+        let hits = tang_core::search(&apps, "browser", &Default::default(), 0, &cfg);
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].reason.as_ref().unwrap().text, "browser");
     }
@@ -401,7 +401,7 @@ mod build_tests {
         assert!(!apps[4].play_missing());
 
         let found = |q: &str| {
-            let mut v: Vec<&str> = launcher_core::search(&apps, q, &Default::default(), 0, &cfg).iter().map(|h| apps[h.index].id.0.as_str()).collect();
+            let mut v: Vec<&str> = tang_core::search(&apps, q, &Default::default(), 0, &cfg).iter().map(|h| apps[h.index].id.0.as_str()).collect();
             v.sort();
             v
         };
@@ -447,7 +447,7 @@ mod build_tests {
         assert!(!apps[3].offline() && apps[3].perms.is_empty());
         assert!(apps[4].perms.is_empty());
         let found = |q: &str| -> Vec<&str> {
-            launcher_core::search(&apps, q, &Default::default(), 0, &cfg).iter().map(|h| apps[h.index].id.0.as_str()).collect()
+            tang_core::search(&apps, q, &Default::default(), 0, &cfg).iter().map(|h| apps[h.index].id.0.as_str()).collect()
         };
         assert_eq!(found("offline"), vec!["off.line/off.line.Main"]);
         assert_eq!(found("no sensors"), vec!["on.line/on.line.Main"]);

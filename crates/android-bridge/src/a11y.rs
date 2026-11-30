@@ -20,7 +20,7 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
-/// Replace the node list (see `launcher_core::a11y::encode`).
+/// Replace the node list (see `tang_core::a11y::encode`).
 pub fn update(encoded: &str) {
     let r = call_bridge("a11yUpdate", |env, cls| {
         let s = env.new_string(encoded).map_err(|e| e.to_string())?;
@@ -34,7 +34,7 @@ pub fn update(encoded: &str) {
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_physics515_launcher_A11yProvider_nativeEnabled(_env: *mut c_void, _cls: *mut c_void, on: u8) {
+pub extern "system" fn Java_dev_physics515_tang_A11yProvider_nativeEnabled(_env: *mut c_void, _cls: *mut c_void, on: u8) {
     let _ = std::panic::catch_unwind(|| {
         if ENABLED.swap(on != 0, Ordering::Relaxed) != (on != 0) {
             send(BridgeEvent::A11yChanged);

@@ -13,7 +13,7 @@
 # Pass: no lowdown/receiver events with the screen off, 0 Tang wakeup alarms,
 # 0 Tang partial wake locks of its own, and weather jobs only while charging.
 set -euo pipefail
-PKG=dev.physics515.launcher
+PKG=dev.physics515.tang
 adb_() { adb "$@"; }
 
 case "${1:-}" in

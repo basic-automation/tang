@@ -97,7 +97,7 @@ For the default look, and then for each workspace:
 5. Keep `cache/system-wallpaper.key` as is. The new key (below) is computed from the look, and for a migrated `Bundle{id,bg}` it **must equal** the old `{id}#{bg}@{w}x{h}+fp` string, so the first run does not re-hang.
 6. Write `state.toml` atomically, then stop writing the legacy fields. Back up `state.toml`, `config.toml` and `layout.toml` to `*.pre-looks` first.
 
-Tests (`launcher-core`): every legacy combination (auto, fixed, per-ws override, `"default"`, unknown id, Retro Stripe bg 3 with a Pack icon override) migrates to the expected look. Running the migration twice is a no-op. The migrated wallpaper key equals the legacy key.
+Tests (`tang-core`): every legacy combination (auto, fixed, per-ws override, `"default"`, unknown id, Retro Stripe bg 3 with a Pack icon override) migrates to the expected look. Running the migration twice is a no-op. The migrated wallpaper key equals the legacy key.
 
 ## Runtime behaviour
 
@@ -193,4 +193,4 @@ The "Set lock screen too" row is unchanged.
 
 ## Verify
 
-`cargo ndk -t arm64-v8a -P 31 check -p launcher`; `cargo test -p launcher-core`; `cargo test -p launcher-theme`; `./scripts/check-pops.sh .`. Device checks, added to ROADMAP Phase 8 when this lands: an external wallpaper change under Retro Stripe is adopted with colours re-derived and no revert after switching away and back; re-apply restores the exact preset; first run after upgrade shows no visual change and no re-hang.
+`cargo ndk -t arm64-v8a -P 31 check -p launcher`; `cargo test -p tang-core`; `cargo test -p tang-theme`; `./scripts/check-pops.sh .`. Device checks, added to ROADMAP Phase 8 when this lands: an external wallpaper change under Retro Stripe is adopted with colours re-derived and no revert after switching away and back; re-apply restores the exact preset; first run after upgrade shows no visual change and no re-hang.

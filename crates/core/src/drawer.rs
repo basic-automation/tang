@@ -103,7 +103,7 @@ mod tests {
 
     /// Host micro-benchmark for the drawer's per-frame cost before the app
     /// memoized it (docs/perf/jank-notes.md D1). Run with
-    /// `cargo test -p launcher-core --release drawer::tests::bench_entries -- --ignored --nocapture`.
+    /// `cargo test -p tang-core --release drawer::tests::bench_entries -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn bench_entries() {

@@ -28,7 +28,7 @@ use gpui::{
     div, px, AnimationExt, AnyElement, App, Div, ElementId, IntoElement, ParentElement, SharedString,
     SpringAnimation, SpringConfig, Styled, Window,
 };
-use launcher_theme::Theme;
+use tang_theme::Theme;
 
 use crate::pill::{head_shake, shake_progress};
 use crate::{c, icon_shaped};

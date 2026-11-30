@@ -13,7 +13,7 @@ a static read of the per-frame paths in `crates/app/src`.
   `drawer_entries_memo`, keyed by a hash of the query, T9, and each app's id, label and
   hidden state (hidden state already includes the tab and profile). A quiet frame only
   re-hashes, with no allocation. Host bench of the old cost:
-  `cargo test -p launcher-core --release drawer::tests::bench_entries -- --ignored --nocapture`.
+  `cargo test -p tang-core --release drawer::tests::bench_entries -- --ignored --nocapture`.
 - **D2: grid labels re-measured every frame.** `tile()` ran `lay::grid_label` with
   `measure_cx` for every app tile on every frame. That is one locked advance lookup per
   character, plus a `String` from `Type::text`, and done twice when the full name does

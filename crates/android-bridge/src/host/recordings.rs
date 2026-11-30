@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use launcher_core::recordings::Recording;
+use tang_core::recordings::Recording;
 
 pub type Result<T> = std::result::Result<T, String>;
 

@@ -6,8 +6,8 @@
 //! AppWidgetHost view behind them.
 
 use gpui::{canvas, div, prelude::*, px, AnyElement, Context, LongPressEvent, TouchPhase};
-use launcher_android_bridge::actions;
-use launcher_core::layout::{self as lay, HostedWidget};
+use tang_android_bridge::actions;
+use tang_core::layout::{self as lay, HostedWidget};
 use tang_ui::c;
 
 use super::{LauncherView, WidgetEdit};
@@ -31,11 +31,11 @@ impl LauncherView {
     /// Tang ones have none (the lowdown stops watching when its last one goes).
     pub(super) fn widget_removed(&mut self, id: i32, provider: &str) {
         if id >= 0 {
-            launcher_android_bridge::widgets::remove(id);
+            tang_android_bridge::widgets::remove(id);
         }
         if provider == lay::TANG_LOWDOWN && !self.layout.widgets.iter().any(|w| w.provider == lay::TANG_LOWDOWN) {
             self.layout.home.lowdown = false;
-            launcher_android_bridge::lowdown::watch(false);
+            tang_android_bridge::lowdown::watch(false);
             self.refresh_lowdown();
         }
     }
@@ -56,8 +56,8 @@ impl LauncherView {
     pub(super) fn tang_widget_added(&mut self, provider: &str) {
         if provider == lay::TANG_LOWDOWN && !self.layout.home.lowdown {
             self.layout.home.lowdown = true;
-            launcher_android_bridge::lowdown::watch(true);
-            launcher_android_bridge::lowdown::request_calendar();
+            tang_android_bridge::lowdown::watch(true);
+            tang_android_bridge::lowdown::request_calendar();
             self.refresh_lowdown();
         }
     }

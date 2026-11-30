@@ -208,7 +208,7 @@ impl Theme {
             if contrast_ratio(surface, out) >= AA {
                 break;
             }
-            c = launcher_theme_oklch_with_l(c, (c.l + step).clamp(0.0, 1.0));
+            c = tang_theme_oklch_with_l(c, (c.l + step).clamp(0.0, 1.0));
             out = c.to_rgb_in(g);
         }
         out
@@ -244,7 +244,7 @@ impl Theme {
                 if contrast_ratio(label, fill) >= AA {
                     break;
                 }
-                c = launcher_theme_oklch_with_l(c, (c.l + step).clamp(0.0, 1.0));
+                c = tang_theme_oklch_with_l(c, (c.l + step).clamp(0.0, 1.0));
                 fill = c.to_rgb_in(g);
             }
             let r = contrast_ratio(label, fill);
@@ -262,7 +262,7 @@ impl Theme {
     }
 }
 
-fn launcher_theme_oklch_with_l(c: Oklch, l: f64) -> Oklch {
+fn tang_theme_oklch_with_l(c: Oklch, l: f64) -> Oklch {
     Oklch { l, ..c }
 }
 

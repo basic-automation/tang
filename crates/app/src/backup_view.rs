@@ -1,9 +1,9 @@
 //! Config export / import (Phase 8). Export shares one TOML file
-//! ([`launcher_core::backup`]); import picks one through SAF, validates it,
+//! ([`tang_core::backup`]); import picks one through SAF, validates it,
 //! shows what would change and applies only on "Hang it on".
 use super::*;
-use launcher_android_bridge::feed as br;
-use launcher_core::backup::{self, Backup};
+use tang_android_bridge::feed as br;
+use tang_core::backup::{self, Backup};
 
 /// Import sheet: the parsed file and its diff against what's here now
 /// (or the error that stopped it).
@@ -31,7 +31,7 @@ impl LauncherView {
         let mut themes = std::collections::BTreeMap::new();
         for e in std::fs::read_dir(&self.paths.themes).into_iter().flatten().flatten() {
             let id = e.file_name().to_string_lossy().into_owned();
-            if id == launcher_theme::bundle::WALLPAPER || id.starts_with('.') {
+            if id == tang_theme::bundle::WALLPAPER || id.starts_with('.') {
                 continue;
             }
             if let Ok(src) = std::fs::read_to_string(e.path().join("colors.toml")) {
@@ -42,7 +42,7 @@ impl LauncherView {
             .layout
             .workspaces
             .iter()
-            .filter_map(|w| self.look_at(&launcher_core::look::ws_key(&w.id)).preset.map(|p| (w.name.clone(), p.id)))
+            .filter_map(|w| self.look_at(&tang_core::look::ws_key(&w.id)).preset.map(|p| (w.name.clone(), p.id)))
             .collect();
         Backup { version: backup::VERSION, config: read(&self.paths.config), feeds: read(&feed_file(&self.files())), workspace_themes, themes }
     }
@@ -147,14 +147,14 @@ impl LauncherView {
         }
         let can_apply = s.incoming.is_some() && !s.lines.is_empty();
         let button = |id: &'static str, label: &'static str, primary: bool| {
-            div().id(id).relative().children(self.a11y.mark(id, launcher_core::a11y::Role::Button, label, launcher_core::a11y::flag::CLICKABLE)).min_h(px(48.0)).px_4().flex().items_center().justify_center().rounded(px(24.0))
+            div().id(id).relative().children(self.a11y.mark(id, tang_core::a11y::Role::Button, label, tang_core::a11y::flag::CLICKABLE)).min_h(px(48.0)).px_4().flex().items_center().justify_center().rounded(px(24.0))
                 .when(primary, |d| d.bg(c(t.accent())).text_color(c(t.bg())))
                 .when(!primary, |d| d.text_color(c(t.text())))
                 .child(label)
         };
         vec![
             div().id("cfg-import-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
-                .children(self.a11y.mark(format!("{}cfg-import", crate::a11y::COVER), launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_SHEET, launcher_core::a11y::flag::DISMISSABLE))
+                .children(self.a11y.mark(format!("{}cfg-import", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .on_click(cx.listener(|v, _, _w, cx| {
                     v.config_import = None;
                     cx.notify();

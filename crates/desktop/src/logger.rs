@@ -11,7 +11,7 @@ impl log::Log for L {
             eprintln!("{:5} {}: {}", r.level(), r.target(), r.args());
             // App logs are assertable too: `expect_log = "reader face Dyslexic"`.
             if r.level() <= log::Level::Info && r.target().starts_with("tang_desktop::ui") {
-                launcher_android_bridge::host::LOG.lock().unwrap().push(format!("log: {}", r.args()));
+                tang_android_bridge::host::LOG.lock().unwrap().push(format!("log: {}", r.args()));
             }
         }
     }

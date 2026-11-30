@@ -15,9 +15,9 @@ cd "$(dirname "$0")/.."
 : "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME}"
 BT="$ANDROID_HOME/build-tools/36.0.0"
 PLATFORM="$ANDROID_HOME/platforms/android-36/android.jar"
-PKG=dev.physics515.launcher
-CRATE="${CRATE:-launcher}"
-if [[ $CRATE == launcher ]]; then
+PKG=dev.physics515.tang
+CRATE="${CRATE:-tang}"
+if [[ $CRATE == tang ]]; then
   JAVA_DIR=android/java; MANIFEST=android/AndroidManifest.xml; COMPONENT="$PKG/.LauncherActivity"
 else
   # Phase 1 spike: NativeActivity + vendored GpuiInputActivity.
@@ -57,7 +57,20 @@ rm -rf "$OUT" && mkdir -p "$OUT/lib/arm64-v8a"
 
 flag=(); [[ $PROFILE == release ]] && flag=(--release)
 cargo ndk -t arm64-v8a -P 31 build "${flag[@]}" -p "$CRATE"
-cp "$CARGO_TARGET_DIR/aarch64-linux-android/$PROFILE/lib$CRATE.so" "$OUT/lib/arm64-v8a/liblauncher.so"
+cp "$CARGO_TARGET_DIR/aarch64-linux-android/$PROFILE/lib$CRATE.so" "$OUT/lib/arm64-v8a/libtang.so"
+
+# ONNX Runtime for smart topics ships inside the APK (no executable code is
+# ever downloaded at runtime). Pinned: ONNX Runtime 1.22 arm64 from
+# Microsoft's onnxruntime-android AAR, same bytes the app used to fetch.
+ORT_SHA=999ecfdb5b5a13e4097487773b6d71ce8a075408a237daab072e8f5e817bd78e
+ORT_SO="${TANG_ORT_SO:-$HOME/.cache/tang/onnxruntime-1.22-arm64/libonnxruntime.so}"
+if ! echo "$ORT_SHA  $ORT_SO" | sha256sum -c --status 2>/dev/null; then
+  mkdir -p "$(dirname "$ORT_SO")"
+  curl -fsSL -o "$ORT_SO.part" "https://github.com/physics515/tang-models/releases/download/smart-topics-v1/libonnxruntime.so"
+  echo "$ORT_SHA  $ORT_SO.part" | sha256sum -c --status || { echo "libonnxruntime.so checksum mismatch" >&2; rm -f "$ORT_SO.part"; exit 1; }
+  mv "$ORT_SO.part" "$ORT_SO"
+fi
+cp "$ORT_SO" "$OUT/lib/arm64-v8a/libonnxruntime.so"
 
 # Dev builds get android:debuggable="true" injected by aapt2 (run-as keeps
 # working); the manifest file itself never carries it.
@@ -70,24 +83,24 @@ mkdir -p "$OUT/classes" "$OUT/dex"
 javac --release 11 -nowarn -cp "$PLATFORM" -d "$OUT/classes" $(find "$JAVA_DIR" -name '*.java')
 "$BT/d8" --min-api 31 --lib "$PLATFORM" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 cp "$OUT/dex/classes.dex" "$OUT/"
-(cd "$OUT" && zip -q -0 unaligned.apk lib/arm64-v8a/liblauncher.so && zip -q unaligned.apk classes.dex)
+(cd "$OUT" && zip -q -0 unaligned.apk lib/arm64-v8a/libtang.so lib/arm64-v8a/libonnxruntime.so && zip -q unaligned.apk classes.dex)
 "$BT/zipalign" -f -P 16 4 "$OUT/unaligned.apk" "$OUT/aligned.apk"
 
 if [[ $RELEASE_APK == 1 ]]; then
   kp=TANG_KS_PASS; [[ -n ${TANG_KEY_PASS:-} ]] && kp=TANG_KEY_PASS
   "$BT/apksigner" sign --ks "$TANG_KEYSTORE" --ks-key-alias "$TANG_KEY_ALIAS" \
     --ks-pass env:TANG_KS_PASS --key-pass "env:$kp" \
-    --out "$OUT/launcher-release.unverified.apk" "$OUT/aligned.apk"
-  # Only a verified, non-debuggable APK ever lands at launcher-release.apk.
-  rm -f "$OUT/launcher-release.apk"
-  trap 'rm -f "$OUT/launcher-release.unverified.apk"' EXIT
-  "$BT/apksigner" verify "$OUT/launcher-release.unverified.apk"
-  tree=$("$BT/aapt2" dump xmltree --file AndroidManifest.xml "$OUT/launcher-release.unverified.apk")
+    --out "$OUT/tang-release.unverified.apk" "$OUT/aligned.apk"
+  # Only a verified, non-debuggable APK ever lands at tang-release.apk.
+  rm -f "$OUT/tang-release.apk"
+  trap 'rm -f "$OUT/tang-release.unverified.apk"' EXIT
+  "$BT/apksigner" verify "$OUT/tang-release.unverified.apk"
+  tree=$("$BT/aapt2" dump xmltree --file AndroidManifest.xml "$OUT/tang-release.unverified.apk")
   if grep -q debuggable <<<"$tree"; then
     echo "error: release APK manifest contains debuggable" >&2; exit 1
   fi
-  mv "$OUT/launcher-release.unverified.apk" "$OUT/launcher-release.apk"
-  echo "Release APK: $OUT/launcher-release.apk (not installed)"
+  mv "$OUT/tang-release.unverified.apk" "$OUT/tang-release.apk"
+  echo "Release APK: $OUT/tang-release.apk (not installed)"
   exit 0
 fi
 
@@ -98,17 +111,17 @@ if [[ ! -f $KS ]]; then
     -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=Android Debug,O=Android,C=US" >/dev/null
 fi
-"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --out "$OUT/launcher.apk" "$OUT/aligned.apk"
-echo "APK: $OUT/launcher.apk"
+"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --out "$OUT/tang.apk" "$OUT/aligned.apk"
+echo "APK: $OUT/tang.apk"
 
 if [[ $INSTALL == 1 ]]; then
-  adb install -r "$OUT/launcher.apk"
-  if [[ $CRATE != launcher ]]; then
+  adb install -r "$OUT/tang.apk"
+  if [[ $CRATE != tang ]]; then
     # The NativeActivity spike cannot survive a second android_main in one process.
     sleep 1; adb shell am force-stop "$PKG"
   fi
   # The launcher's GPUI thread is process-lived (gpui-mobile host.rs), so an
   # in-process Activity recreation after install is fine: no force-stop.
   adb shell am start -n "$COMPONENT"
-  echo "Logs: adb logcat -s launcher"
+  echo "Logs: adb logcat -s tang"
 fi

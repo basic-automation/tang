@@ -1,5 +1,5 @@
 # file name	number	stamped (1/0), or "-" when not audio
-# Shared by launcher_core::recordings::parse_any (Rust test) and Recordings.parseName (Java).
+# Shared by tang_core::recordings::parse_any (Rust test) and Recordings.parseName (Java).
 CallRecord_20261120-143005_+15551234567.m4a	+15551234567	1
 CallRecord_20261120-143005.m4a		1
 CallRecord_20261120-143005_555.mp3		0

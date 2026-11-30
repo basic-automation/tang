@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{point, px, AnyWindowHandle, App, AsyncApp, PlatformInput, TouchEvent, TouchId, TouchPhase, Window};
-use launcher_android_bridge::events::{self, BridgeEvent};
+use tang_android_bridge::events::{self, BridgeEvent};
 use serde::Deserialize;
 
 #[derive(Debug, Default, Deserialize)]
@@ -58,8 +58,8 @@ pub struct Step {
 }
 
 /// Problems [`Step::a11y_audit`] finds, one line each.
-pub fn a11y_audit(nodes: &[launcher_android_bridge::a11y::Node]) -> Vec<String> {
-    const CLICK: u16 = launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE;
+pub fn a11y_audit(nodes: &[tang_android_bridge::a11y::Node]) -> Vec<String> {
+    const CLICK: u16 = tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::LONG_CLICKABLE;
     let click: Vec<_> = nodes.iter().filter(|n| n.flags & CLICK != 0).collect();
     let mut out = vec![];
     for n in &click {
@@ -102,7 +102,7 @@ impl Target {
             // (scripts/desktop/fuzz.py): walks whatever UI is up.
             Target::Label(l) if l.starts_with("?any:") => {
                 let k: usize = l[5..].parse().ok()?;
-                let ns: Vec<_> = launcher_android_bridge::a11y::nodes()
+                let ns: Vec<_> = tang_android_bridge::a11y::nodes()
                     .into_iter()
                     .filter(|n| n.rect[2] > n.rect[0] && n.rect[3] > n.rect[1])
                     .collect();
@@ -116,7 +116,7 @@ impl Target {
                     Some((n, f)) if f.parse::<f32>().is_ok() => (n, f.parse::<f32>().unwrap()),
                     _ => (l.as_str(), 0.5),
                 };
-                let n = launcher_android_bridge::a11y::find(name)?;
+                let n = tang_android_bridge::a11y::find(name)?;
                 let [l, t, r, b] = n.rect;
                 Some([l + (r - l) * fx, (t + b) / 2.0])
             }
@@ -285,13 +285,13 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
                 }
             }
             if s.dump {
-                for n in launcher_android_bridge::a11y::nodes() {
+                for n in tang_android_bridge::a11y::nodes() {
                     let [l, t, r, b] = n.rect;
                     eprintln!("  node {:?} [{l:.0},{t:.0} {r:.0},{b:.0}]", n.text);
                 }
             }
             if s.a11y_audit {
-                let bad = a11y_audit(&launcher_android_bridge::a11y::nodes());
+                let bad = a11y_audit(&tang_android_bridge::a11y::nodes());
                 if bad.is_empty() {
                     log::info!("step {i}: a11y audit ok");
                 } else {
@@ -302,22 +302,22 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
                 }
             }
             if let Some(want) = &s.expect_text {
-                if launcher_android_bridge::a11y::find(want).is_some() {
+                if tang_android_bridge::a11y::find(want).is_some() {
                     log::info!("step {i}: ok, on screen {want:?}");
                 } else {
-                    let seen: Vec<String> = launcher_android_bridge::a11y::nodes().into_iter().map(|n| n.text).collect();
+                    let seen: Vec<String> = tang_android_bridge::a11y::nodes().into_iter().map(|n| n.text).collect();
                     log::error!("step {i}: FAIL {want:?} not on screen; nodes: {seen:?}");
                     failed += 1;
                 }
             }
             if let Some(bad) = &s.expect_no_text {
-                if launcher_android_bridge::a11y::find(bad).is_some() {
+                if tang_android_bridge::a11y::find(bad).is_some() {
                     log::error!("step {i}: FAIL {bad:?} is on screen");
                     failed += 1;
                 }
             }
             if let Some([f, needle]) = &s.expect_file {
-                let p = launcher_android_bridge::actions::files_dir().join(f);
+                let p = tang_android_bridge::actions::files_dir().join(f);
                 if std::fs::read_to_string(&p).is_ok_and(|t| t.contains(needle.as_str())) {
                     log::info!("step {i}: ok, {f} has {needle:?}");
                 } else {
@@ -326,7 +326,7 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
                 }
             }
             if let Some(want) = &s.expect_log {
-                let log = launcher_android_bridge::host::LOG.lock().unwrap().clone();
+                let log = tang_android_bridge::host::LOG.lock().unwrap().clone();
                 if log.iter().any(|l| l.contains(want.as_str())) {
                     log::info!("step {i}: ok, saw {want:?}");
                 } else {

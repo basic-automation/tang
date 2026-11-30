@@ -3,7 +3,7 @@
 //! gamuts and both modes. Run with `--nocapture` to see the report table.
 #![cfg(feature = "desktop")]
 
-use launcher_theme::{Gamut, Mode, Oklch, Rgb};
+use tang_theme::{Gamut, Mode, Oklch, Rgb};
 use tang_palette::{auto_vibrance, desktop, generate_report_seeds, min_ratio, Options, WallpaperSeeds, GRAPHIC_MIN, TEXT_MIN};
 
 const W: usize = 96;

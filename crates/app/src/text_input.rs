@@ -1,15 +1,15 @@
 //! One focused text field at a time (docs/design/text-fields.md §7).
 //!
 //! The IME route is the doc's app-owned queue (§4.1 fallback): Java's mirror
-//! reports snapshots into `launcher_android_bridge::ime`, drained here each
+//! reports snapshots into `tang_android_bridge::ime`, drained here each
 //! render and applied to the focused field's `TextEdit` through the UTF-16
 //! bridge; Rust echoes back with `ime::sync` only when its state differs or
 //! when the change started on the Rust side (tap, handles, toolbar).
 use super::*;
 use std::rc::Rc;
 use gpui::ElementId;
-use launcher_android_bridge::{clipboard, ime};
-use launcher_core::text_edit::{Mode, ToolbarItem};
+use tang_android_bridge::{clipboard, ime};
+use tang_core::text_edit::{Mode, ToolbarItem};
 use tang_ui::text_field::{self as tf, FieldEvent, FieldHandler, TextFieldState};
 
 use super::calendars_view::CalField;
@@ -205,7 +205,7 @@ impl LauncherView {
                     if changed {
                         self.on_field_changed(f, window, cx);
                     }
-                    if r.outcome == launcher_core::text_edit::Outcome::Submit {
+                    if r.outcome == tang_core::text_edit::Outcome::Submit {
                         self.on_field_submit(f, window, cx);
                     }
                 }

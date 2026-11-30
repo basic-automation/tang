@@ -3,10 +3,10 @@
 //!
 //! Text prep, the queue and resume live in `tang_feed::speak` (tested); the engine is
 //! `ReadAloud.java` (phone voice, MediaSession, focus, foreground service) behind
-//! `launcher_android_bridge::speak`. Nothing here synthesises: script building and polling run
+//! `tang_android_bridge::speak`. Nothing here synthesises: script building and polling run
 //! on the background executor and the UI thread only mirrors the chunk index (120 Hz rule).
 use super::*;
-use launcher_android_bridge::speak as eng;
+use tang_android_bridge::speak as eng;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -251,7 +251,7 @@ impl LauncherView {
 
     /// Header button: the same pill and text whatever the state (the player shows the state).
     pub(super) fn feed_speak_button(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        use launcher_core::a11y as ax;
+        use tang_core::a11y as ax;
         let ready = matches!(self.feed.article.as_ref().map(|a| &a.1), Some(Some(Ok(_))));
         div().id("feed-reader-speak").h(px(48.0)).flex().items_center().relative()
             .children(self.a11y.mark("feed-reader-speak", ax::Role::Button, "Read this thang", ax::flag::CLICKABLE))
@@ -269,7 +269,7 @@ impl LauncherView {
         let l = self.fx.feed_speak.look(&self.fx.a, self.fx.ds());
         let (&shown, ll) = self.fx.feed_speak_lbl.sequenced(&self.fx.a, self.fx.ds());
         let (idx, len) = self.feed.speak.player.as_ref().map_or((0, 0), |p| (p.index, p.len));
-        use launcher_core::a11y as ax;
+        use tang_core::a11y as ax;
         let btn = |id: &'static str, label: String| div().id(id).relative()
             .children(self.a11y.mark(id, ax::Role::Button, label.clone(), ax::flag::CLICKABLE))
             .h(px(40.0)).min_w(px(40.0)).px_3().rounded(px(20.0)).flex().items_center().justify_center()

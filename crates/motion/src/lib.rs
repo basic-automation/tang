@@ -12,7 +12,7 @@
 //! - [`presence`], [`transition`], [`gesture`], [`stagger`], [`list`], [`shared`]: presets.
 //! - [`stats`]: debug frame counters (dropped, p95/p99) + perfetto markers.
 //!
-//! No gpui dependency by default so `launcher-core` can share the solver.
+//! No gpui dependency by default so `tang-core` can share the solver.
 
 pub mod animatable;
 pub mod animator;

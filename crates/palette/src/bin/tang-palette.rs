@@ -16,7 +16,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use launcher_theme::{Mode, Rgb};
+use tang_theme::{Mode, Rgb};
 use tang_palette::{desktop, generate_report_seeds, parse_gamut, Options, WallpaperSeeds};
 
 fn main() -> ExitCode {

@@ -4,9 +4,9 @@
 //! Reached from the home long-press menu only.
 
 use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, SharedString, TouchPhase};
-use launcher_core::a11y as ax;
-use launcher_core::pager::PageKind;
-use launcher_theme::bundle::{Backdrop, Bundle};
+use tang_core::a11y as ax;
+use tang_core::pager::PageKind;
+use tang_theme::bundle::{Backdrop, Bundle};
 use tang_ui::{c, ca, Type, TypeExt};
 
 use super::{popup, text_input, FocusedField, LauncherView, TextFieldState};
@@ -110,7 +110,7 @@ fn card_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                     match e.phase {
                         TouchPhase::Started => {
                             if let Some(i) = hit {
-                                v.buzz(launcher_android_bridge::actions::Haptic::LongPress);
+                                v.buzz(tang_android_bridge::actions::Haptic::LongPress);
                                 v.edit.drag = Some(CardDrag { from: i, over: i, pos: e.position, start: e.position });
                             }
                         }
@@ -121,7 +121,7 @@ fn card_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                                 if let Some(i) = hit {
                                     if i != d.over {
                                         d.over = i;
-                                        v.buzz(launcher_android_bridge::actions::Haptic::ClockTick);
+                                        v.buzz(tang_android_bridge::actions::Haptic::ClockTick);
                                     }
                                 }
                             }
@@ -286,7 +286,7 @@ impl LauncherView {
             }
             None => return,
         }
-        self.buzz(launcher_android_bridge::actions::Haptic::Confirm);
+        self.buzz(tang_android_bridge::actions::Haptic::Confirm);
         self.layout_dirty = true;
     }
 
@@ -308,19 +308,19 @@ impl LauncherView {
     fn ws_preview(&self, i: usize) -> AnyElement {
         let t = self.themes.active();
         let w = &self.layout.workspaces[i];
-        let th = match self.look_at(&launcher_core::look::ws_key(&w.id)).colors {
-            launcher_core::look::ColorSrc::Fixed { palette } => launcher_theme::Theme { name: "look".into(), palette },
-            launcher_core::look::ColorSrc::Wallpaper { .. } => self.bundles.wallpaper_theme.clone().unwrap_or_else(|| t.clone()),
+        let th = match self.look_at(&tang_core::look::ws_key(&w.id)).colors {
+            tang_core::look::ColorSrc::Fixed { palette } => tang_theme::Theme { name: "look".into(), palette },
+            tang_core::look::ColorSrc::Wallpaper { .. } => self.bundles.wallpaper_theme.clone().unwrap_or_else(|| t.clone()),
         };
         let cols = self.geo.cols.max(4);
         let rows = self.geo.rows.max(4).min(6);
         let (pw, ph) = (72.0, 120.0);
         let cell = ((pw - 8.0) / cols as f32).min((ph - 28.0) / rows as f32);
         let cells = w.home_grid().map(|g| w.pages[g].cells.clone()).unwrap_or_default();
-        let icon = |item: &launcher_core::layout::Item| -> AnyElement {
+        let icon = |item: &tang_core::layout::Item| -> AnyElement {
             let sz = (cell * 0.8).max(4.0);
             match item {
-                launcher_core::layout::Item::App(id) => match self.icons.get(id) {
+                tang_core::layout::Item::App(id) => match self.icons.get(id) {
                     Some((_, r)) => img(r.clone()).size(px(sz)).into_any_element(),
                     None => div().size(px(sz)).rounded(px(sz / 2.0)).bg(c(th.accent())).into_any_element(),
                 },
@@ -366,8 +366,8 @@ impl LauncherView {
                 Edit::Pages => self.pages_editor(vw, cx),
             };
             let title = match screen {
-                Edit::Workspaces => launcher_core::a11y::HM_WORKSPACES,
-                Edit::Pages => launcher_core::a11y::HM_PAGES,
+                Edit::Workspaces => tang_core::a11y::HM_WORKSPACES,
+                Edit::Pages => tang_core::a11y::HM_PAGES,
             };
             out.push(
                 div()
@@ -392,7 +392,7 @@ impl LauncherView {
                             // The title wraps (never clips) and Done keeps its
                             // whole 48 dp target on screen at any font scale.
                             .child(div().flex_1().min_w_0().ty(Type::H2).text_color(c(t.text())).child(title))
-                            .child(self.edit_item("edit-done", launcher_core::a11y::EDIT_DONE).flex_none().on_click(cx.listener(|v, _, _w, cx| {
+                            .child(self.edit_item("edit-done", tang_core::a11y::EDIT_DONE).flex_none().on_click(cx.listener(|v, _, _w, cx| {
                                 v.workspace_rename_submit();
                                 v.edit.screen = None;
                                 v.layout_dirty = true;
@@ -448,7 +448,7 @@ impl LauncherView {
             } else {
                 SharedString::from(w.name.clone()).into_any_element()
             };
-            let ws_look = self.look_at(&launcher_core::look::ws_key(&w.id));
+            let ws_look = self.look_at(&tang_core::look::ws_key(&w.id));
             let bundle = ws_look.preset_bundle(&self.bundles.list).cloned().unwrap_or_else(Bundle::wallpaper);
             let look_bg = ws_look.preset.as_ref().map_or(0, |p| p.bg as usize);
             let theme_label: SharedString = if self.look_inherits(&w.id) {
@@ -744,7 +744,7 @@ impl LauncherView {
         match self.layout.remove_page(ws, page) {
             Ok(widgets) => {
                 for id in widgets.into_iter().filter(|&id| id >= 0) {
-                    launcher_android_bridge::widgets::remove(id);
+                    tang_android_bridge::widgets::remove(id);
                 }
                 self.layout.current_page = None;
                 self.layout_dirty = true;
@@ -760,7 +760,7 @@ impl LauncherView {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(ca(launcher_theme::Rgb(0), (popup::SCRIM * 255.0) as u8))
+            .bg(ca(tang_theme::Rgb(0), (popup::SCRIM * 255.0) as u8))
             .children(self.a11y.mark(format!("cover/{id}"), ax::Role::Pane, title.to_string(), ax::flag::DISMISSABLE))
             .flex()
             .flex_col()
@@ -932,12 +932,12 @@ impl LauncherView {
         let preset_wall = look.preset.as_ref().and_then(|p| {
             let b = self.bundles.list.iter().find(|b| b.id == p.id)?;
             // motion: static (a value, not a mount)
-            (!bundle_uses_system(b)).then(|| launcher_core::look::WallpaperSrc::Bundle { id: b.id.clone(), bg: launcher_core::look::clamp_bg(b, p.bg) })
+            (!bundle_uses_system(b)).then(|| tang_core::look::WallpaperSrc::Bundle { id: b.id.clone(), bg: tang_core::look::clamp_bg(b, p.bg) })
         });
         let wall_label = match &wp {
-            launcher_core::look::WallpaperSrc::System => "the system's".to_string(),
-            launcher_core::look::WallpaperSrc::Bundle { id, bg } => format!("{id} #{}", bg + 1),
-            launcher_core::look::WallpaperSrc::File { .. } => "your own pic".to_string(),
+            tang_core::look::WallpaperSrc::System => "the system's".to_string(),
+            tang_core::look::WallpaperSrc::Bundle { id, bg } => format!("{id} #{}", bg + 1),
+            tang_core::look::WallpaperSrc::File { .. } => "your own pic".to_string(),
         };
         rows.push(div().text_color(c(t.text())).child(format!("Wallpaper ›  {wall_label}")).into_any_element());
         let mut wall_row = div().flex().flex_wrap().gap_2();
@@ -946,7 +946,7 @@ impl LauncherView {
             // The pick comes back through the external-change path, adopted
             // into the look being edited (not whatever is on screen).
             v.look_pick = Some((pick_key.clone(), std::time::Instant::now()));
-            launcher_android_bridge::actions::open_wallpaper();
+            tang_android_bridge::actions::open_wallpaper();
             cx.notify();
         })));
         if let Some(pw) = preset_wall {
@@ -959,9 +959,9 @@ impl LauncherView {
         wall_row = wall_row.child(
             self.edit_item("look-wall-system", "Leave it to the system gang")
                 .border_2()
-                .border_color(ring(243, &format!("{key}/system"), wp == launcher_core::look::WallpaperSrc::System))
+                .border_color(ring(243, &format!("{key}/system"), wp == tang_core::look::WallpaperSrc::System))
                 .on_click(cx.listener(move |v, _, _w, cx| {
-                    v.set_look_wallpaper(tg_b.as_deref(), launcher_core::look::WallpaperSrc::System);
+                    v.set_look_wallpaper(tg_b.as_deref(), tang_core::look::WallpaperSrc::System);
                     cx.notify();
                 })),
         );
@@ -1081,13 +1081,13 @@ impl LauncherView {
                 self.edit_item_ax("pick-import", ax::IMPORT_THEME, ax::IMPORT_THEME)
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.edit.picker = None;
-                        launcher_android_bridge::theme::theme_import_pick();
+                        tang_android_bridge::theme::theme_import_pick();
                         cx.notify();
                     }))
                     .into_any_element(),
             );
         }
-        self.sheet("theme-picker", launcher_core::a11y::HM_THEMES, rows, cx)
+        self.sheet("theme-picker", tang_core::a11y::HM_THEMES, rows, cx)
     }
 
     /// Picker card tap: stamp that preset on the target look (applies at
@@ -1141,7 +1141,7 @@ impl LauncherView {
                             if v.layout.delete_workspace(&id).is_ok() {
                                 // Its look goes with it: a new workspace of the
                                 // same name starts fresh on the default.
-                                let k = launcher_core::look::ws_key(&id);
+                                let k = tang_core::look::ws_key(&id);
                                 if v.state.looks.remove(&k).is_some() {
                                     v.state_dirty = true;
                                 }
@@ -1165,12 +1165,12 @@ impl LauncherView {
 }
 
 /// 4 swatches (accent, accent2, muted, highlight) of a bundle.
-fn swatches(b: &Bundle, bg: usize, t: &launcher_theme::Theme) -> AnyElement {
+fn swatches(b: &Bundle, bg: usize, t: &tang_theme::Theme) -> AnyElement {
     let Some(th) = b.theme_at(bg) else {
         // Wallpaper (auto): colours come from the system wallpaper.
         return div().ty(Type::Details).text_color(c(t.text_dim())).child(if b.backdrop == Backdrop::System { "auto" } else { "" }).into_any_element();
     };
-    let g = launcher_theme::output_gamut();
+    let g = tang_theme::output_gamut();
     div()
         .flex()
         .gap_1()
@@ -1179,9 +1179,9 @@ fn swatches(b: &Bundle, bg: usize, t: &launcher_theme::Theme) -> AnyElement {
 }
 
 fn bundle_uses_system(b: &Bundle) -> bool {
-    launcher_theme::bundle::uses_palette_mode(b)
+    tang_theme::bundle::uses_palette_mode(b)
 }
 
 fn actions_toast(msg: &str) {
-    launcher_android_bridge::actions::toast(msg);
+    tang_android_bridge::actions::toast(msg);
 }

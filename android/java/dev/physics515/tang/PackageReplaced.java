@@ -1,4 +1,4 @@
-package dev.physics515.launcher;
+package dev.physics515.tang;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

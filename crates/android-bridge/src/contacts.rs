@@ -1,7 +1,7 @@
 //! Contacts for search (Phase 8): `Contacts.java` through LauncherBridge.
 //! Read-only, in memory, only with READ_CONTACTS.
 
-pub use launcher_core::contacts::Contact;
+pub use tang_core::contacts::Contact;
 
 #[cfg(target_os = "android")]
 mod imp {
@@ -22,7 +22,7 @@ mod imp {
             let v = env.call_static_method(cls, jni::jni_str!("contactsList"), jni::jni_sig!("()Ljava/lang/String;"), &[]).and_then(|v| v.l()).map_err(|e| e.to_string())?;
             Ok(jstring(env, v))
         })
-        .map(|s| launcher_core::contacts::decode(&s))
+        .map(|s| tang_core::contacts::decode(&s))
         .unwrap_or_default()
     }
 
@@ -60,7 +60,7 @@ mod imp {
         if !demo() {
             return vec![];
         }
-        launcher_core::contacts::decode("1\tdemo1\tAda Lovelace\n2\tdemo2\tGrace Hopper\n3\tdemo3\tKatherine Johnson\n")
+        tang_core::contacts::decode("1\tdemo1\tAda Lovelace\n2\tdemo2\tGrace Hopper\n3\tdemo3\tKatherine Johnson\n")
     }
     pub fn open(c: &Contact) -> bool {
         crate::host::record(format!("open contact {}", c.name));

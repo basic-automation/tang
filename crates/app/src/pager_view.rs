@@ -1,5 +1,5 @@
 //! Phase 5 home pager in the app: horizontal swipes move between the pages
-//! of the current workspace (launcher_core::pager); Feed / Recordings are
+//! of the current workspace (tang_core::pager); Feed / Recordings are
 //! special full-height pages; the workspace bar (name chips under the
 //! wordmark) switches workspaces.
 
@@ -7,9 +7,9 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gpui::{div, prelude::*, px, AnyElement, Context, ScrollWheelEvent, SharedString, TouchPhase};
-use launcher_core::motion::{land_vel, Spring, LAND};
-const LAND_SPRING: launcher_core::motion::Cfg = LAND;
-use launcher_core::pager::{self, decide, Availability, Outcome, PageKind, Swipe};
+use tang_core::motion::{land_vel, Spring, LAND};
+const LAND_SPRING: tang_core::motion::Cfg = LAND;
+use tang_core::pager::{self, decide, Availability, Outcome, PageKind, Swipe};
 use tang_ui::icon::motion::{follow_lag, lead_index, rubber, EDGE_STRETCH, PAGE_SPRING, SETTLE_SPRING};
 use tang_ui::{c, ca, Type, TypeExt};
 
@@ -116,7 +116,7 @@ impl LauncherView {
         }
         if let Some(i) = pages.iter().position(|(p, _)| p == id) {
             self.layout.current_page = Some(i);
-            self.buzz(launcher_android_bridge::actions::Haptic::ClockTick);
+            self.buzz(tang_android_bridge::actions::Haptic::ClockTick);
         }
     }
 
@@ -425,9 +425,9 @@ impl LauncherView {
             let on = i == cur;
             let ax = self.a11y.mark(
                 format!("ws-chip/{i}"),
-                launcher_core::a11y::Role::Button,
-                launcher_core::a11y::workspace(&self.layout.workspaces[i].name, n + 1, of),
-                launcher_core::a11y::flag::CLICKABLE | if on { launcher_core::a11y::flag::SELECTED } else { 0 },
+                tang_core::a11y::Role::Button,
+                tang_core::a11y::workspace(&self.layout.workspaces[i].name, n + 1, of),
+                tang_core::a11y::flag::CLICKABLE | if on { tang_core::a11y::flag::SELECTED } else { 0 },
             );
             let bounds = self.chip_bounds.clone();
             let name: SharedString = self.layout.workspaces[i].name.clone().into();

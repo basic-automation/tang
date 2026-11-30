@@ -32,7 +32,7 @@ pub use text::{wall_text_pair, wall_text_pair_on, set_wall_sample, wall_sample, 
 pub use pill::{animated_search_pill, keyboard_glyph, pill_error_message, pill_label, pill_progress, PillMotion, PillState};
 
 use gpui::{div, point, px, rgb, rgba, BoxShadow, Div, Hsla, ParentElement, Rgba, SharedString, Styled};
-use launcher_theme::{Rgb, Theme};
+use tang_theme::{Rgb, Theme};
 
 /// Design tokens shared by all components. Every size is a power of two or the
 /// sum of two powers of two (2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 32, 36, 40, 48, …).

@@ -8,7 +8,7 @@ The cause is that Tang has no text editing state. Every field is a plain `String
 
 This doc replaces all eleven ad-hoc fields with **one** component, built in three layers:
 
-1. **`launcher_core::text_edit`**: a pure editing model (text, selection, marked range) that tests on the host.
+1. **`tang_core::text_edit`**: a pure editing model (text, selection, marked range) that tests on the host.
 2. **`launcher_ui::TextField`**: a GPUI element. It handles layout, the caret, the selection highlight, handles, gestures and the toolbar.
 3. **IME and clipboard plumbing**: an `EntityInputHandler` on the root view, a Java `InputProxy` that mirrors the real text and selection, and a `ClipboardManager` reached through JNI.
 
@@ -389,7 +389,7 @@ Rules:
 - Any edit from the IME hides the toolbar and handles, the same as on Android.
 - Hardware keys hide the handles.
 - A tap outside the focused field but inside the app blurs it. Exception: the toolbar, which is its own hit target and is checked first.
-- `touch_slop` and `double_tap_ms` go in `launcher_core::config` next to `long_press_ms`.
+- `touch_slop` and `double_tap_ms` go in `tang_core::config` next to `long_press_ms`.
 - The gesture state lives in `TextFieldState`. It is not global, so two visible fields (Calendars URL and Name) behave independently.
 
 ### 6.6 Visuals and motion (nothing pops)

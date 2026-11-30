@@ -6,5 +6,5 @@ publish = false
 description = "Desktop stand-in for the gpui-mobile calls Tang makes (IME, insets, frame stamps). crates/desktop renames it to `gpui_mobile`."
 
 [dependencies]
-launcher-android-bridge = { path = "../../android-bridge" }
+tang-android-bridge = { path = "../../android-bridge" }
 log = "0.4"

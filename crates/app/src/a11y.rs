@@ -2,14 +2,14 @@
 //! (a paint-time probe that records the bounds they were drawn at); once per
 //! frame [`A11y::flush`] sends the previous frame's nodes to Java when they
 //! changed. Nothing is built while no accessibility service is on.
-//! Strings and encoding live in `launcher_core::a11y`.
+//! Strings and encoding live in `tang_core::a11y`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{canvas, AnyElement, IntoElement, Styled};
-use launcher_android_bridge::a11y as bridge;
-use launcher_core::a11y::{encode, Node, Role};
+use tang_android_bridge::a11y as bridge;
+use tang_core::a11y::{encode, Node, Role};
 
 /// Key of the popup scrim node: nodes painted before it sit under the
 /// popup and are left out while it is open.

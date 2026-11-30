@@ -23,13 +23,13 @@
 //!   they are meant to recede.
 //!
 //! Near-neutral (achromatic) input stays neutral: chroma is never pushed
-//! from a colour whose C is below [`launcher_theme::ACHROMATIC`], whose hue
+//! from a colour whose C is below [`tang_theme::ACHROMATIC`], whose hue
 //! is meaningless.
 //!
 //! No Android deps. The `desktop` feature adds [`desktop`] to make
 //! Monet-like input from a seed colour or an image.
 
-use launcher_theme::{max_chroma, ACHROMATIC, Gamut, Mode, Oklch, Palette, Theme};
+use tang_theme::{max_chroma, ACHROMATIC, Gamut, Mode, Oklch, Palette, Theme};
 
 #[cfg(feature = "desktop")]
 pub mod desktop;
@@ -45,7 +45,7 @@ impl TonalPalette {
     /// The colour at Android tone `n` (one of [`TONES`]).
     pub fn tone(&self, n: u16) -> Oklch {
         let i = TONES.iter().position(|&t| t == n).unwrap_or_else(|| panic!("not an Android tone: {n}"));
-        launcher_theme::Rgb(self.0[i] & 0x00ff_ffff).to_oklch()
+        tang_theme::Rgb(self.0[i] & 0x00ff_ffff).to_oklch()
     }
 }
 
@@ -338,7 +338,7 @@ pub fn generate_report_seeds(m: &MonetPalettes, mode: Mode, opts: &Options, seed
     let g = opts.gamut;
     let edge = |l: f64, h: f64| edge(l, h, g);
     let (n1, n2, a1) = (&m.neutral1, &m.neutral2, &m.accent1);
-    let ok = |s: Option<u32>| s.map(|s| launcher_theme::Rgb(s & 0x00ff_ffff).to_oklch());
+    let ok = |s: Option<u32>| s.map(|s| tang_theme::Rgb(s & 0x00ff_ffff).to_oklch());
     let seed = ok(seeds.primary).unwrap_or_else(|| a1.tone(500));
     // Per-role hue sources; None = keep neutral.
     let chroma_hue = |c: Oklch| (c.c >= ACHROMATIC).then_some(c.h);

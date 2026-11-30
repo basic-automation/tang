@@ -13,10 +13,10 @@ path = "src/main.rs"
 [dependencies]
 # Same deps as crates/app, with the desktop GPUI platform and the shim
 # standing in for gpui-mobile (the app sources say `gpui_mobile::…`).
-launcher-core = { path = "../core" }
-launcher-theme = { path = "../theme" }
+tang-core = { path = "../core" }
+tang-theme = { path = "../theme" }
 tang-palette = { path = "../palette", features = ["desktop"] }
-launcher-android-bridge = { path = "../android-bridge" }
+tang-android-bridge = { path = "../android-bridge" }
 tang-feed = { path = "../feed", features = ["ort"] }
 tang-ui = { path = "../ui" }
 tang-motion = { path = "../motion", features = ["gpui"] }

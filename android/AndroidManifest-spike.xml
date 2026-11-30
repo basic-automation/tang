@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.physics515.launcher"
+    package="dev.physics515.tang"
     android:versionCode="1"
     android:versionName="0.1.0">
 
@@ -18,7 +18,7 @@
             android:resumeWhilePausing="true"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode">
-            <meta-data android:name="android.app.lib_name" android:value="launcher" />
+            <meta-data android:name="android.app.lib_name" android:value="tang" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

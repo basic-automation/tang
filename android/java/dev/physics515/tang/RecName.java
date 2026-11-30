@@ -1,10 +1,10 @@
-package dev.physics515.launcher;
+package dev.physics515.tang;
 
 import java.util.Locale;
 
 /**
  * Call-recording file names: a line-for-line port of
- * launcher_core::recordings::{parse_name, split_stamp, phoneish, parse_any}
+ * tang_core::recordings::{parse_name, split_stamp, phoneish, parse_any}
  * (number and "has a time stamp" only). Both sides test against
  * crates/core/src/rec_name_vectors.tsv. No Android dependencies.
  */

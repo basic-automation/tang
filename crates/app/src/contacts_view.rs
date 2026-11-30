@@ -2,7 +2,7 @@
 //! the app hits. Only with `search.contacts` on and READ_CONTACTS granted;
 //! the list is read once off the UI thread and kept in memory.
 use super::*;
-use launcher_android_bridge::contacts as bc;
+use tang_android_bridge::contacts as bc;
 
 /// At most this many contact rows per query.
 const CONTACT_HITS: usize = 4;
@@ -25,7 +25,7 @@ impl LauncherView {
         cx.spawn(async move |this, cx| {
             let list = task.await;
             let _ = this.update(cx, |v, cx| {
-                v.contacts.idx = launcher_core::contacts::index(&list);
+                v.contacts.idx = tang_core::contacts::index(&list);
                 log::info!("contacts: {} for search", list.len());
                 v.contacts.list = list;
                 v.contacts.loaded = true;
@@ -59,7 +59,7 @@ impl LauncherView {
         }
         self.contacts_load(cx);
         let t = self.themes.active().clone();
-        let found = launcher_core::contacts::search(&self.contacts.idx, &q, &self.config.search, CONTACT_HITS);
+        let found = tang_core::contacts::search(&self.contacts.idx, &q, &self.config.search, CONTACT_HITS);
         let best = found.first().map_or(0.0, |h| h.1);
         // Drawn top to bottom; the best ends up nearest the pill.
         let rows = found
@@ -71,7 +71,7 @@ impl LauncherView {
                 div()
                     .id(("contact-hit", i))
                     .relative()
-                    .children(self.a11y.mark(format!("contact/{}", ct.id), launcher_core::a11y::Role::Button, format!("{}, from your gang", ct.name), launcher_core::a11y::flag::CLICKABLE))
+                    .children(self.a11y.mark(format!("contact/{}", ct.id), tang_core::a11y::Role::Button, format!("{}, from your gang", ct.name), tang_core::a11y::flag::CLICKABLE))
                     // Condensed result row (3.7 M), like the recordings rows.
                     .flex_none()
                     .h(px(tang_ui::results::row_height()))

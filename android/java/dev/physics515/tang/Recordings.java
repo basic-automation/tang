@@ -1,4 +1,4 @@
-package dev.physics515.launcher;
+package dev.physics515.tang;
 
 import android.Manifest;
 import android.app.Activity;
@@ -54,12 +54,12 @@ import java.util.TimeZone;
  * waveforms decode on this class's own thread.
  */
 final class Recordings {
-    private static final String TAG = "launcher";
+    private static final String TAG = "tang";
     static final String SEP = "\u001f";
     static final String REL_PATH = "Recordings/CallRecordings/";
     /**
      * MediaStore relative paths of known call recorders (mirror of
-     * launcher_core::recordings::SOURCES): GrapheneOS [Certain], Samsung
+     * tang_core::recordings::SOURCES): GrapheneOS [Certain], Samsung
      * One UI [Likely], OnePlus / Oppo / Realme [Likely], Xiaomi [Guessing].
      * Google Phone keeps recordings app-private: unsupported.
      */

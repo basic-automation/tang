@@ -17,7 +17,7 @@ pub(crate) fn init_bridge_class(env: &mut Env) -> Result<()> {
     if BRIDGE_CLASS.get().is_some() {
         return Ok(());
     }
-    let cls = gjni::find_app_class(env, "dev.physics515.launcher.LauncherBridge")?;
+    let cls = gjni::find_app_class(env, "dev.physics515.tang.LauncherBridge")?;
     let global = env.new_global_ref(&cls).map_err(|e| e.to_string())?;
     let _ = BRIDGE_CLASS.set(global);
     Ok(())

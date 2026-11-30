@@ -29,8 +29,8 @@ const TOKENIZER: ModelFile = ModelFile { name: "tokenizer.json", sha256: "be50c3
 pub const FILES: &[ModelFile] = &[
     ModelFile { name: "model_qint8_arm64.onnx", sha256: "4278337fd0ff3c68bfb6291042cad8ab363e1d9fbc43dcb499fe91c871902474", bytes: 23_026_053 },
     TOKENIZER,
-    // ONNX Runtime 1.22 arm64 from Microsoft's onnxruntime-android AAR, so the APK doesn't carry 18 MB for an opt-in feature.
-    ModelFile { name: "libonnxruntime.so", sha256: "999ecfdb5b5a13e4097487773b6d71ce8a075408a237daab072e8f5e817bd78e", bytes: 18_214_224 },
+    // ONNX Runtime itself ships in the APK (scripts/run.sh): no executable
+    // code is downloaded at runtime (F-Droid rule; user decision 2026-11-30).
 ];
 #[cfg(not(target_os = "android"))]
 pub const FILES: &[ModelFile] = &[

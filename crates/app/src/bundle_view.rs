@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::Context;
-use launcher_core::look::{self, Look};
-use launcher_theme::bundle::{self, Backdrop, Bundle, Image};
-use launcher_theme::Theme;
+use tang_core::look::{self, Look};
+use tang_theme::bundle::{self, Backdrop, Bundle, Image};
+use tang_theme::Theme;
 
 use super::LauncherView;
 
@@ -62,7 +62,7 @@ fn svg_cover(data: &[u8], w: u32, h: u32) -> Result<image::RgbaImage, String> {
 /// Raster (PNG / WebP / JPEG / AVIF) decoded by Android's ImageDecoder, then
 /// cover-scaled and centre-cropped.
 fn raster_cover(data: &[u8], w: u32, h: u32) -> Result<image::RgbaImage, String> {
-    let (sw, sh, argb) = launcher_android_bridge::theme::decode_argb(data)?;
+    let (sw, sh, argb) = tang_android_bridge::theme::decode_argb(data)?;
     let mut img = image::RgbaImage::new(sw, sh);
     for (o, &v) in img.pixels_mut().zip(argb.iter()) {
         let v = v as u32;
@@ -98,7 +98,7 @@ fn is_svg(image: &Image) -> bool {
 fn read(image: &Image) -> Result<Vec<u8>, String> {
     match image {
         Image::File(p) => std::fs::read(p).map_err(|e| format!("{}: {e}", p.display())),
-        Image::Asset(a) => launcher_android_bridge::theme::asset_bytes(a),
+        Image::Asset(a) => tang_android_bridge::theme::asset_bytes(a),
     }
 }
 
@@ -125,7 +125,7 @@ impl LauncherView {
             self.apply_bundle();
             self.bundles.slide_from = Some((old, self.themes.active().clone()));
         }
-        self.buzz(launcher_android_bridge::actions::Haptic::ClockTick);
+        self.buzz(tang_android_bridge::actions::Haptic::ClockTick);
         log::info!("workspace → {}", self.layout.workspaces[i].name);
     }
 
@@ -187,7 +187,7 @@ impl LauncherView {
     }
 
     /// Icon style of the shown look.
-    pub(super) fn bundle_icon_style(&self) -> launcher_theme::bundle::IconStyle {
+    pub(super) fn bundle_icon_style(&self) -> tang_theme::bundle::IconStyle {
         self.current_look().icon_style()
     }
 
@@ -316,7 +316,7 @@ impl LauncherView {
 
     /// Palette-mode / `[palette]` tuning of the shown look (config's when
     /// its colours are fixed).
-    pub(super) fn look_tuning(&self) -> (launcher_core::PaletteMode, launcher_core::PaletteConfig) {
+    pub(super) fn look_tuning(&self) -> (tang_core::PaletteMode, tang_core::PaletteConfig) {
         self.current_look().colors.tuning().unwrap_or((self.config.palette_mode, self.config.palette))
     }
 
@@ -449,17 +449,17 @@ impl LauncherView {
             return false;
         }
         let pack_changed = self.icon_style_applied.as_ref().map(|a| &a.0) != Some(&style);
-        launcher_android_bridge::actions::set_icon_style(&want.0, want.1, want.2, want.3);
+        tang_android_bridge::actions::set_icon_style(&want.0, want.1, want.2, want.3);
         if pack_changed {
-            self.pack_covers = match launcher_core::icon_pack::pack_id(&style) {
-                Some(p) => launcher_core::icon_pack::components(&launcher_android_bridge::actions::icon_pack_components(p)),
+            self.pack_covers = match tang_core::icon_pack::pack_id(&style) {
+                Some(p) => tang_core::icon_pack::components(&tang_android_bridge::actions::icon_pack_components(p)),
                 None => Default::default(),
             };
         }
         self.icon_style_applied = Some(want);
         // Re-render exactly the icons on screen now; the rest load lazily.
         let ids: Vec<_> = self.icons.keys().cloned().collect();
-        let keys: Vec<_> = ids.iter().filter_map(|id| self.by_id.get(id).map(|&i| launcher_android_bridge::icons::IconKey::new(&self.raw[i], self.icon_px))).collect();
+        let keys: Vec<_> = ids.iter().filter_map(|id| self.by_id.get(id).map(|&i| tang_android_bridge::icons::IconKey::new(&self.raw[i], self.icon_px))).collect();
         self.theme_stage = Some(super::ThemeStage { bundle: b.id.clone(), target: key.to_string(), at: Instant::now(), wait: ids.into_iter().collect(), icons: Default::default() });
         self.worker.request(keys, true);
         log::info!("theme {} staged: waiting for icons", id);
@@ -653,7 +653,7 @@ impl LauncherView {
         }
         // The id read is a binder call: off the UI thread.
         self.bundles.wall.checking = true;
-        let task = cx.background_executor().spawn(async move { launcher_android_bridge::theme::wallpaper_id(1) });
+        let task = cx.background_executor().spawn(async move { tang_android_bridge::theme::wallpaper_id(1) });
         cx.spawn(async move |this, cx| {
             let id = task.await;
             let _ = this.update(cx, |v, cx| {
@@ -689,7 +689,7 @@ impl LauncherView {
         let rel = format!("{key}/{id}.img");
         let dest = self.looks_dir().join(&rel);
         self.bundles.wall.adopting = true;
-        let task = cx.background_executor().spawn(async move { launcher_android_bridge::theme::copy_system_wallpaper(&dest.to_string_lossy()) });
+        let task = cx.background_executor().spawn(async move { tang_android_bridge::theme::copy_system_wallpaper(&dest.to_string_lossy()) });
         cx.spawn(async move |this, cx| {
             let copied = task.await;
             let _ = this.update(cx, |v, cx| {
@@ -736,9 +736,9 @@ impl LauncherView {
             let mut before = self.look_at(key);
             before.colors = colors;
             self.look_undo = Some((key.to_string(), before, Instant::now(), true));
-            launcher_android_bridge::actions::toast("New wallpaper, new twang! Colours follow it now. Undo in Themes if you want the old gang.");
+            tang_android_bridge::actions::toast("New wallpaper, new twang! Colours follow it now. Undo in Themes if you want the old gang.");
         } else {
-            launcher_android_bridge::actions::toast("New wallpaper? Bang! Tang's colours ride along.");
+            tang_android_bridge::actions::toast("New wallpaper? Bang! Tang's colours ride along.");
         }
     }
 
@@ -803,11 +803,11 @@ impl LauncherView {
             if stale() {
                 return Err(SUPERSEDED.to_string());
             }
-            let saved_user = save_user.is_some_and(|p| launcher_android_bridge::theme::copy_system_wallpaper(&p.to_string_lossy()));
-            let ok = launcher_android_bridge::theme::set_system_wallpaper(&argb, w, h, which)?;
+            let saved_user = save_user.is_some_and(|p| tang_android_bridge::theme::copy_system_wallpaper(&p.to_string_lossy()));
+            let ok = tang_android_bridge::theme::set_system_wallpaper(&argb, w, h, which)?;
             log::info!("system wallpaper {log_key} (flags {which}) → {ok} in {:?}", t0.elapsed());
             // Tang's own set: learn its id here (binder call, off the UI thread).
-            let id = if ok && which == 1 { launcher_android_bridge::theme::wallpaper_id(1) } else { None };
+            let id = if ok && which == 1 { tang_android_bridge::theme::wallpaper_id(1) } else { None };
             Ok((ok, saved_user, id))
         });
         cx.spawn(async move |this, cx| {
@@ -1023,12 +1023,12 @@ impl WallSync {
 }
 
 /// The ridges rasterised with tiny-skia at physical size (geometry from
-/// `launcher_theme::ridges::ridges`).
+/// `tang_theme::ridges::ridges`).
 fn ridges_raster(t: &Theme, w: u32, h: u32) -> Option<image::RgbaImage> {
     use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
-    let r = launcher_theme::ridges::ridges(t, w as f32, h as f32);
+    let r = tang_theme::ridges::ridges(t, w as f32, h as f32);
     let mut pm = Pixmap::new(w, h)?;
-    let paint = |c: launcher_theme::Rgb, a: f32| {
+    let paint = |c: tang_theme::Rgb, a: f32| {
         let mut p = Paint::default();
         p.set_color_rgba8(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8);
         p.anti_alias = true;

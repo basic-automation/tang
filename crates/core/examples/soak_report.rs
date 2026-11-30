@@ -1,8 +1,8 @@
-//! `cargo run -p launcher-core --example soak_report -- soak.toml`
+//! `cargo run -p tang-core --example soak_report -- soak.toml`
 //! Judges the daily-driver soak gates from a pulled soak.toml (see
 //! scripts/soak-report.sh) with the same rules the app records against.
 
-use launcher_core::soak::{Gate, Soak, FOLDERS_PER_DAY, SOAK_DAYS};
+use tang_core::soak::{Gate, Soak, FOLDERS_PER_DAY, SOAK_DAYS};
 
 fn main() {
     let path = std::env::args().nth(1).unwrap_or_else(|| "soak.toml".into());

@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, RenderImage, ScrollHandle, ScrollWheelEvent, TouchPhase};
-use launcher_android_bridge::{actions, feed as br};
-use launcher_theme::Theme;
+use tang_android_bridge::{actions, feed as br};
+use tang_theme::Theme;
 use tang_feed::discover::{self, Found};
 use tang_feed::engine::{age_label, last_worked, read_or_cached, status_line, Engine, Report};
 use tang_ui::{Type, TypeExt};
@@ -771,7 +771,7 @@ impl LauncherView {
         }
         self.feed.focus = Some(f);
         if f == Field::Rules {
-            if self.feed.input.edit.mode() != launcher_core::text_edit::Mode::MultiLine {
+            if self.feed.input.edit.mode() != tang_core::text_edit::Mode::MultiLine {
                 self.feed.input = text_input::multi(&initial, text_input::cap::FEED_EDITOR);
             }
         } else {
@@ -1111,8 +1111,8 @@ impl LauncherView {
 
     fn feed_header(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let updated = header_status(now_s(), self.feed.refreshing, self.feed.clearing, self.feed.pending_refresh, self.feed.last_refreshed);
-        let ax_btn = |key: &str, text: &str| self.a11y.mark(key.to_string(), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE);
-        let (ax_sort, ax_refresh, ax_add) = (ax_btn("feed-sort", launcher_core::a11y::FEED_SORT), ax_btn("feed-refresh", launcher_core::a11y::FEED_REFRESH), ax_btn("feed-add", launcher_core::a11y::FEED_ADD));
+        let ax_btn = |key: &str, text: &str| self.a11y.mark(key.to_string(), tang_core::a11y::Role::Button, text, tang_core::a11y::flag::CLICKABLE);
+        let (ax_sort, ax_refresh, ax_add) = (ax_btn("feed-sort", tang_core::a11y::FEED_SORT), ax_btn("feed-refresh", tang_core::a11y::FEED_REFRESH), ax_btn("feed-add", tang_core::a11y::FEED_ADD));
         let slop = (popup::ROW_HIT - BTN) / 2.0;
         let btn = |id: &'static str, g: RecGlyph| {
             // 48 dp hit (and a11y node) around the 32 dp ring, pulled back
@@ -1153,8 +1153,8 @@ impl LauncherView {
         }
         let k = crate::ui::motion_k(self.anim_scale, tang_ui::pill::reduce_motion());
         let chip_scroll = self.feed.chip_scroll.clone();
-        let marks = labels.iter().enumerate().map(|(i, l)| self.a11y.mark(format!("feed-chip/{i}"), launcher_core::a11y::Role::Button, l.to_string(),
-            launcher_core::a11y::flag::CLICKABLE | if i == sel { launcher_core::a11y::flag::SELECTED } else { 0 })).collect();
+        let marks = labels.iter().enumerate().map(|(i, l)| self.a11y.mark(format!("feed-chip/{i}"), tang_core::a11y::Role::Button, l.to_string(),
+            tang_core::a11y::flag::CLICKABLE | if i == sel { tang_core::a11y::flag::SELECTED } else { 0 })).collect();
         let chips = tang_ui::chip_row(t, "feed-chip", &mut self.feed.chips, &labels, &widths, sel, &[], &chip_scroll, SIDE, k, taps, marks);
         div().id("feed-header").min_h(px(header_h(tang_ui::font_scale()))).flex_none().flex().flex_col()
             .child(
@@ -1365,7 +1365,7 @@ impl LauncherView {
                     let u = url.clone();
                     // Feed settings live behind ⋮ / long-press (user decision), not a button on the card.
                     let u2 = u.clone();
-                    use launcher_core::a11y as ax;
+                    use tang_core::a11y as ax;
                     let ax_card = self.a11y.mark(format!("feed-err/{url}"), ax::Role::Button, ax::feed_error(&name, err), ax::flag::LONG_CLICKABLE);
                     let ax_more = self.a11y.mark(format!("feed-err-more/{url}"), ax::Role::Button, ax::feed_error_more(&name), ax::flag::CLICKABLE);
                     out.push((feed_key(&format!("feed-err-{url}")), tang_ui::card(t).id(("feed-err", i)).relative().p_4().flex().flex_col().gap_2()
@@ -1411,7 +1411,7 @@ impl LauncherView {
     /// Card node (title + source; tap opens, long-press menu), laid first so
     /// the ⋮ node painted inside the card stays on top of it.
     fn feed_card_mark(&self, key: String, r: &Ranked, subs: &[Subscription]) -> Option<AnyElement> {
-        use launcher_core::a11y as ax;
+        use tang_core::a11y as ax;
         self.a11y.mark(key, ax::Role::Button, ax::feed_card_by(&r.entry.item.title, &Self::feed_source(r, subs), r.entry.item.author.as_deref()), ax::flag::CLICKABLE | ax::flag::LONG_CLICKABLE)
     }
 
@@ -1431,7 +1431,7 @@ impl LauncherView {
     }
 
     fn feed_more_btn(&self, t: &Theme, i: usize, cx: &mut Context<Self>) -> AnyElement {
-        use launcher_core::a11y as ax;
+        use tang_core::a11y as ax;
         let title = self.feed.ranked.get(i).map(|r| r.entry.item.title.clone()).unwrap_or_default();
         // 48 dp hit (and node) around the 28 dp ring; negative margins keep the card's layout.
         let slop = (popup::ROW_HIT - 28.0) / 2.0;
@@ -1570,7 +1570,7 @@ impl LauncherView {
 
     fn feed_item_menu(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(r) = self.feed.ranked.get(i).cloned() else { self.feed.menu = None; return vec![] };
-        use launcher_core::a11y as ax;
+        use tang_core::a11y as ax;
         let row = |id: &'static str, label: &'static str, accent: bool| div().id(id).relative().children(self.a11y.mark(id, ax::Role::Button, label, ax::flag::CLICKABLE)).h(px(48.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
             .child(rt(Type::H4, c(if accent { t.accent() } else { t.text() }), label));
         let link = r.entry.item.link.clone().unwrap_or_default();
@@ -1624,7 +1624,7 @@ impl LauncherView {
         let lh = rd.line_height();
         let gap = rd.size_dp() * lh * 0.75 * tang_ui::font_scale();
         let side = match rd.width { Width::Narrow => 32.0, Width::Normal => SIDE + 4.0, Width::Wide => SIDE };
-        use launcher_core::a11y as ax;
+        use tang_core::a11y as ax;
         let chrome = div().px(px(4.0)).pr(px(SIDE)).h(px(56.0)).flex().items_center().gap_1().flex_none()
             .child(div().id("feed-reader-back").size(px(48.0)).flex().items_center().justify_center().relative().child(rec_glyph(RecGlyph::Back, c(k.text), 24.0))
                 .children(self.a11y.mark("feed-reader-back", ax::Role::Button, ax::FEED_READER_BACK, ax::flag::CLICKABLE))
@@ -1872,7 +1872,7 @@ impl LauncherView {
         let ratio = ratio.or_else(|| cap.and(natural).map(|(w, h)| w / h));
         let fit = if ratio.is_some() { gpui::ObjectFit::Cover } else { gpui::ObjectFit::Contain };
         div().id(id).relative().w_full().when_some(cap, |d, w| d.max_w(px(w)).mx_auto()).flex_none().aspect_ratio(ratio.unwrap_or(16.0 / 9.0).clamp(0.5, 3.0)).rounded(px(12.0)).overflow_hidden().bg(c(k.code))
-            .children(label.and_then(|l| self.a11y.mark(format!("feed-img/{src}"), launcher_core::a11y::Role::Button, l, launcher_core::a11y::flag::CLICKABLE)))
+            .children(label.and_then(|l| self.a11y.mark(format!("feed-img/{src}"), tang_core::a11y::Role::Button, l, tang_core::a11y::flag::CLICKABLE)))
             .children(label.map(|l| div().absolute().inset_0().flex().items_center().justify_center().opacity(1.0 - lv).child(dm(Type::Details, c(k.dim), l))))
             .children(im.map(|im| img(im).absolute().top_0().left_0().size_full().rounded(px(12.0)).object_fit(fit).opacity(lv)))
             .on_click(cx.listener(move |v, _, _w, cx| {
@@ -1917,7 +1917,7 @@ impl LauncherView {
         vec![
             // COVER: nodes painted before the sheet (the reader, the list) are hidden from TalkBack.
             div().id("feed-sheet-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
-                .children(self.a11y.mark(format!("{}feed-sheet", crate::a11y::COVER), launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_SHEET, launcher_core::a11y::flag::DISMISSABLE))
+                .children(self.a11y.mark(format!("{}feed-sheet", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     if v.feed.focus.take().is_some() { v.blur_field(); }
                     v.feed.screen = if v.feed.article.is_some() { Screen::Reader } else { Screen::List };
@@ -1928,7 +1928,7 @@ impl LauncherView {
     }
 
     fn sheet_title(&self, t: &Theme, title: &str, sub: &str) -> gpui::Div {
-        use launcher_core::a11y as ax;
+        use tang_core::a11y as ax;
         div().px_5().pb_2().relative().flex().flex_col().gap_1()
             .children(self.a11y.mark(format!("feed-sheet-title/{title}"), ax::Role::View, title.to_string(), ax::flag::HEADING))
             // motion: static (sheet title / subtitle fixed per sheet; sheets animate as a whole)
@@ -1939,7 +1939,7 @@ impl LauncherView {
     /// "\u{3} " / "\u{4} " draws a filled / empty radio dot for single-choice groups.
     fn sheet_row(&self, t: &Theme, id: impl Into<gpui::ElementId>, title: String, sub: String, on: bool) -> gpui::Stateful<gpui::Div> {
         let (marker, title) = row_marker(title);
-        use launcher_core::a11y as ax;
+        use tang_core::a11y as ax;
         let (role, flags) = match marker {
             Some(RowMarker::Check(b)) => (ax::Role::Toggle, ax::flag::CLICKABLE | ax::flag::CHECKABLE | if b { ax::flag::CHECKED } else { 0 }),
             Some(RowMarker::Radio(b)) => (ax::Role::Button, ax::flag::CLICKABLE | ax::flag::CHECKABLE | if b { ax::flag::CHECKED | ax::flag::SELECTED } else { 0 }),
@@ -1972,7 +1972,7 @@ impl LauncherView {
     }
 
     fn sheet_button(&self, t: &Theme, id: &'static str, label: String) -> gpui::Stateful<gpui::Div> {
-        let mark = self.a11y.mark(id, launcher_core::a11y::Role::Button, label.clone(), launcher_core::a11y::flag::CLICKABLE);
+        let mark = self.a11y.mark(id, tang_core::a11y::Role::Button, label.clone(), tang_core::a11y::flag::CLICKABLE);
         div().id(id).relative().children(mark).mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(t.text())).flex().items_center().justify_center().child(dm(Type::P, c(t.bg()), label))
     }
 
@@ -2627,7 +2627,7 @@ impl LauncherView {
                 .on_click(cx.listener(move |v, _, _w, cx| { let mut r = v.feed_reading_next(); r.font = f; v.feed_set_reading(r, cx); cx.notify(); })));
         }
         let step = |id: &'static str, glyph: &'static str| div().id(id).relative()
-            .children(self.a11y.mark(id, launcher_core::a11y::Role::Button, if glyph == "+" { launcher_core::a11y::READ_SIZE_UP } else { launcher_core::a11y::READ_SIZE_DOWN }, launcher_core::a11y::flag::CLICKABLE))
+            .children(self.a11y.mark(id, tang_core::a11y::Role::Button, if glyph == "+" { tang_core::a11y::READ_SIZE_UP } else { tang_core::a11y::READ_SIZE_DOWN }, tang_core::a11y::flag::CLICKABLE))
             .size(px(44.0)).flex_none().rounded(px(22.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rt(Type::H4, c(t.text()), glyph));
         col = col.child(self.sheet_row(t, "frd-size", "Size — bigger bang".into(), format!("{:.0} dp", rd.size_dp()), false)
             .child(div().flex().gap_2()

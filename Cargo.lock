@@ -3332,71 +3332,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "launcher"
-version = "0.1.0"
-dependencies = [
- "android-activity",
- "gpui-mobile",
- "gpui-pre",
- "image",
- "launcher-android-bridge",
- "launcher-core",
- "launcher-theme",
- "log",
- "resvg",
- "smallvec 1.16.6",
- "tang-feed",
- "tang-motion",
- "tang-palette",
- "tang-ui",
-]
-
-[[package]]
-name = "launcher-android-bridge"
-version = "0.1.0"
-dependencies = [
- "android_logger",
- "async-channel",
- "gpui-mobile",
- "gpui-pre",
- "image",
- "jni",
- "launcher-core",
- "log",
- "ndk",
- "serde",
- "tang-feed",
- "tang-palette",
- "toml 0.8.23",
-]
-
-[[package]]
-name = "launcher-core"
-version = "0.1.0"
-dependencies = [
- "launcher-theme",
- "nucleo-matcher",
- "serde",
- "serde_json",
- "tang-motion",
- "tempfile",
- "thiserror 2.0.21",
- "toml 0.8.23",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "launcher-theme"
-version = "0.1.0"
-dependencies = [
- "palette",
- "serde",
- "tempfile",
- "thiserror 2.0.21",
- "toml 0.8.23",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4967,8 +4902,8 @@ version = "0.1.0"
 dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
- "launcher-core",
- "launcher-theme",
+ "tang-core",
+ "tang-theme",
  "tang-ui",
 ]
 
@@ -6300,6 +6235,60 @@ dependencies = [
 ]
 
 [[package]]
+name = "tang"
+version = "0.1.0"
+dependencies = [
+ "android-activity",
+ "gpui-mobile",
+ "gpui-pre",
+ "image",
+ "log",
+ "resvg",
+ "smallvec 1.16.6",
+ "tang-android-bridge",
+ "tang-core",
+ "tang-feed",
+ "tang-motion",
+ "tang-palette",
+ "tang-theme",
+ "tang-ui",
+]
+
+[[package]]
+name = "tang-android-bridge"
+version = "0.1.0"
+dependencies = [
+ "android_logger",
+ "async-channel",
+ "gpui-mobile",
+ "gpui-pre",
+ "image",
+ "jni",
+ "log",
+ "ndk",
+ "serde",
+ "tang-core",
+ "tang-feed",
+ "tang-palette",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "tang-core"
+version = "0.1.0"
+dependencies = [
+ "nucleo-matcher",
+ "serde",
+ "serde_json",
+ "tang-motion",
+ "tang-theme",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 0.8.23",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "tang-desktop"
 version = "0.1.0"
 dependencies = [
@@ -6307,18 +6296,18 @@ dependencies = [
  "gpui-pre-platform",
  "gpui-pre-wgpu",
  "image",
- "launcher-android-bridge",
- "launcher-core",
- "launcher-theme",
  "log",
  "resvg",
  "serde",
  "serde_json",
  "smallvec 1.16.6",
+ "tang-android-bridge",
+ "tang-core",
  "tang-feed",
  "tang-mobile-shim",
  "tang-motion",
  "tang-palette",
+ "tang-theme",
  "tang-ui",
  "toml 0.8.23",
 ]
@@ -6348,8 +6337,8 @@ dependencies = [
 name = "tang-mobile-shim"
 version = "0.1.0"
 dependencies = [
- "launcher-android-bridge",
  "log",
+ "tang-android-bridge",
 ]
 
 [[package]]
@@ -6365,10 +6354,21 @@ name = "tang-palette"
 version = "0.1.0"
 dependencies = [
  "image",
- "launcher-theme",
  "material-colors",
  "serde",
  "tang-palette",
+ "tang-theme",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "tang-theme"
+version = "0.1.0"
+dependencies = [
+ "palette",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
  "toml 0.8.23",
 ]
 
@@ -6378,9 +6378,9 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "gpui-pre",
- "launcher-core",
- "launcher-theme",
+ "tang-core",
  "tang-motion",
+ "tang-theme",
  "ttf-parser",
 ]
 

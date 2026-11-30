@@ -1,4 +1,4 @@
-package dev.physics515.launcher;
+package dev.physics515.tang;
 
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
@@ -36,7 +36,7 @@ import javax.net.ssl.HttpsURLConnection;
  */
 public final class CalendarJob extends JobService {
     static final int JOB_ID = 6003;
-    private static final String TAG = "launcher";
+    private static final String TAG = "tang";
     private static final String KEY = "tang-calendars";
     private static final int MAX = 2 << 20;
 

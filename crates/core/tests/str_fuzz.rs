@@ -30,7 +30,7 @@ fn check(name: &str, f: impl Fn(&str)) {
     }
 }
 macro_rules! fuzz { ($($t:ident => $p:path),* $(,)?) => { $( #[test] fn $t() { std::panic::set_hook(Box::new(|_| {})); check(stringify!($p), |s| { let _ = $p(s); }); } )* } }
-use launcher_core::*;
+use tang_core::*;
 fuzz! {
     package_tokens => app::package_tokens, ws_key => look::ws_key, parse_component => icon_pack::parse_component,
     components => icon_pack::components, pack_id => icon_pack::pack_id, normalize_url => calendar::normalize_url,

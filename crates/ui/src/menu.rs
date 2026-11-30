@@ -14,7 +14,7 @@ use gpui::{
     InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba,
     SharedString, SpringConfig, Stateful, StatefulInteractiveElement, Styled,
 };
-use launcher_theme::{Rgb, Theme};
+use tang_theme::{Rgb, Theme};
 
 pub use crate::glyph::{glyph, glyph_at, glyph_moment, Glyph, GLYPH};
 use crate::icon::motion::LIFT_SPRING;
@@ -450,7 +450,7 @@ pub fn card_shake(reject_at: Instant, now: Instant, k: f32) -> (f32, bool) {
 // ---------------------------------------------------------------- pieces
 
 pub fn muted(t: &Theme) -> Rgb {
-    t.palette.muted.to_rgb_in(launcher_theme::output_gamut())
+    t.palette.muted.to_rgb_in(tang_theme::output_gamut())
 }
 
 /// Subtle text-coloured tint (~15%) laid over a muted fill.
@@ -1232,7 +1232,7 @@ mod tests {
 
     #[test]
     fn toggle_pending_and_reduce() {
-        let t = launcher_theme::builtin("nord").unwrap();
+        let t = tang_theme::builtin("nord").unwrap();
         let fresh = ToggleMotion { pending_since: Some(Instant::now()), ..Default::default() };
         assert!(!toggle_ex(&t, "a", fresh, 1.0).1, "no Pending before 150 ms");
         let old = ToggleMotion { pending_since: Some(Instant::now() - Duration::from_millis(300)), ..Default::default() };
@@ -1267,7 +1267,7 @@ mod tests {
 
     #[test]
     fn moving_ends_and_reduce_motion() {
-        let t = launcher_theme::builtin("nord").unwrap();
+        let t = tang_theme::builtin("nord").unwrap();
         let old = Instant::now() - Duration::from_secs(2);
         let m = RoundButtonMotion { released_at: Some(old), appear_at: Some(old), reject_at: Some(old), ..Default::default() };
         assert!(!round_button_ex(&t, "a", Glyph::Info, m, false).1);

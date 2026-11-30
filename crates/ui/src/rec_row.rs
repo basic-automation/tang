@@ -7,7 +7,7 @@
 //! expanded player under the head.
 
 use gpui::{canvas, div, point, px, Div, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, Styled};
-use launcher_theme::{output_gamut, Theme};
+use tang_theme::{output_gamut, Theme};
 
 use crate::{c, hard_shadow, Type, TypeExt};
 

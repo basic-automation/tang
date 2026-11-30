@@ -30,7 +30,7 @@
 # The phone is shared: claim it first (see docs/notes/motion-phone-runbook.md).
 # Unlock it and leave Tang on home page 0 before running.
 set -euo pipefail
-pkg=dev.physics515.launcher
+pkg=dev.physics515.tang
 reps=${REPS:-6}
 OUT=${OUT:-/tmp/frame-check-$(date +%Y%m%d-%H%M%S)}
 mkdir -p "$OUT"

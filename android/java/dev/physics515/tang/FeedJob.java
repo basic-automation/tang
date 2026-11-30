@@ -1,4 +1,4 @@
-package dev.physics515.launcher;
+package dev.physics515.tang;
 
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
@@ -16,7 +16,7 @@ import android.util.Log;
 public final class FeedJob extends JobService {
     static final int JOB_ID = 7001;
     private static final String TAG = "tang";
-    static { System.loadLibrary("launcher"); }
+    static { System.loadLibrary("tang"); }
 
     static native int nativeRefresh(String filesDir, String ctx);
 

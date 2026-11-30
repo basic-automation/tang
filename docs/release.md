@@ -9,7 +9,7 @@ That file has **no** `android:debuggable` attribute.
 | debuggable | injected by `aapt2 link --debug-mode` (so `adb shell run-as` works) | absent |
 | Signing key | `~/.android/debug.keystore` (auto-created) | keystore named in env |
 | Installed | yes (unless `--no-install`) | never; output only |
-| Output | `target/apk/launcher.apk` | `target/apk/launcher-release.apk` |
+| Output | `target/apk/tang.apk` | `target/apk/tang-release.apk` |
 
 ## Building a release APK
 
@@ -30,8 +30,8 @@ After signing, the script runs `apksigner verify` and fails if `aapt2 dump xmltr
 APK's manifest mentions `debuggable`. To check by hand:
 
 ```sh
-$ANDROID_HOME/build-tools/36.0.0/aapt2 dump badging target/apk/launcher-release.apk | grep debuggable   # no output
-$ANDROID_HOME/build-tools/36.0.0/aapt2 dump xmltree --file AndroidManifest.xml target/apk/launcher-release.apk | grep debuggable  # no output
+$ANDROID_HOME/build-tools/36.0.0/aapt2 dump badging target/apk/tang-release.apk | grep debuggable   # no output
+$ANDROID_HOME/build-tools/36.0.0/aapt2 dump xmltree --file AndroidManifest.xml target/apk/tang-release.apk | grep debuggable  # no output
 ```
 
 ## Keys

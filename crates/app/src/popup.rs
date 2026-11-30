@@ -9,8 +9,8 @@ pub use tang_ui::menu::*;
 pub static ANIM_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
 
 /// Network / Sensors use the slashed variant only when not granted.
-pub fn perm_glyph(p: launcher_core::Perm, granted: bool) -> Glyph {
-    use launcher_core::Perm;
+pub fn perm_glyph(p: tang_core::Perm, granted: bool) -> Glyph {
+    use tang_core::Perm;
     match p {
         Perm::Network if granted => Glyph::Wifi,
         Perm::Network => Glyph::WifiOff,
@@ -26,8 +26,8 @@ pub fn perm_glyph(p: launcher_core::Perm, granted: bool) -> Glyph {
 }
 
 /// Glyph for a lowdown / forecast weather kind.
-pub fn weather_glyph(g: launcher_core::lowdown::WeatherGlyph) -> Glyph {
-    use launcher_core::lowdown::WeatherGlyph as W;
+pub fn weather_glyph(g: tang_core::lowdown::WeatherGlyph) -> Glyph {
+    use tang_core::lowdown::WeatherGlyph as W;
     match g {
         W::Clear => Glyph::Sun,
         W::Cloud => Glyph::Cloud,

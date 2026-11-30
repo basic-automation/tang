@@ -11,7 +11,7 @@
 //! handlers from firing (its state is already gone).
 
 use gpui::{div, prelude::*, AnyElement};
-use launcher_android_bridge::{events::PinRequest, widget_providers::Provider};
+use tang_android_bridge::{events::PinRequest, widget_providers::Provider};
 use tang_ui::enter::{wrap, Animator, Corner, Flag, Fx, Look, MotionEnv, Pattern};
 use tang_motion::{Dir, Transition};
 
@@ -82,7 +82,7 @@ pub(crate) struct Motion {
     // Dropped Android widget awaiting bind / configure: placeholder in its slot
     pub wdrag_pending: Fx<[f32; 4]>,
     // B15 app preview (P3 + P7)
-    pub preview: Fx<(AppId, launcher_core::layout::Instance, Pt)>,
+    pub preview: Fx<(AppId, tang_core::layout::Instance, Pt)>,
     // A8 add-page sheet, A9 theme picker, A10 edit confirm (P2 over edit)
     pub edit_add: Flag,
     pub edit_picker: Fx<Option<String>>,

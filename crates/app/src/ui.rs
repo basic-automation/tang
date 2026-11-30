@@ -9,16 +9,16 @@ use gpui::{
     div, img, prelude::*, px, AnyElement, App, Context, HighlightStyle, MouseButton, MouseDownEvent, MouseUpEvent,
     canvas, LongPressEvent, RenderImage, ScrollHandle, ScrollWheelEvent, TouchPhase, SharedString, StyledText, Window, WindowBackgroundAppearance, WindowOptions,
 };
-use launcher_android_bridge::events::{self, BridgeEvent};
-use launcher_android_bridge::icons::{IconKey, IconStamp, IconWorker, Handle as IconHandle, IconRgba};
-use launcher_android_bridge::{actions, apps as bridge_apps, build_apps, AppsCache, RawApp, RawMeta, RawShortcut};
-use launcher_core::menu::{menu_items, MenuFacts, MenuItem};
-use launcher_core::layout::{self as lay, Cell, Item, Label, Layout};
-use launcher_core::drawer as drw;
-use launcher_core::motion::{self, Spring};
-use launcher_core::{search_all_with, settings_catalog, ActionHit, AnyHit, ProfileAction, ProfileFacts, App as LApp, AppId, Config, Hit, KeyboardMode, SettingHit, Shell, State};
-use launcher_theme::{Gamut, ThemeStore};
-use launcher_core::tang_settings::Section as TSection;
+use tang_android_bridge::events::{self, BridgeEvent};
+use tang_android_bridge::icons::{IconKey, IconStamp, IconWorker, Handle as IconHandle, IconRgba};
+use tang_android_bridge::{actions, apps as bridge_apps, build_apps, AppsCache, RawApp, RawMeta, RawShortcut};
+use tang_core::menu::{menu_items, MenuFacts, MenuItem};
+use tang_core::layout::{self as lay, Cell, Item, Label, Layout};
+use tang_core::drawer as drw;
+use tang_core::motion::{self, Spring};
+use tang_core::{search_all_with, settings_catalog, ActionHit, AnyHit, ProfileAction, ProfileFacts, App as LApp, AppId, Config, Hit, KeyboardMode, SettingHit, Shell, State};
+use tang_theme::{Gamut, ThemeStore};
+use tang_core::tang_settings::Section as TSection;
 use tang_ui::{c, ca, Type, TypeExt};
 
 use crate::popup;
@@ -424,7 +424,7 @@ struct FolderMotion {
     /// Page count of the last layout (read by the swipe handler).
     pages: std::cell::Cell<usize>,
     /// Last layout and the inputs it was computed from (layout is not per-frame cheap).
-    layout: std::cell::RefCell<Option<(String, launcher_core::radial::RadialLayout)>>,
+    layout: std::cell::RefCell<Option<(String, tang_core::radial::RadialLayout)>>,
 }
 
 /// Ring page change slide/fade, ms; centre burst, ms.
@@ -524,7 +524,7 @@ const FOLDER_SLIDE: Duration = Duration::from_millis(200);
 const PAGE_TURN_REPEAT: Duration = Duration::from_millis(750);
 
 /// Launcher3 snackbar timeout before a removal is committed.
-const UNDO_TIMEOUT: Duration = launcher_core::shell::UNDO_TIMEOUT;
+const UNDO_TIMEOUT: Duration = tang_core::shell::UNDO_TIMEOUT;
 /// Snackbar rise / fade.
 const SNACK_ANIM: Duration = Duration::from_millis(200);
 
@@ -572,11 +572,11 @@ struct IconPicker {
 /// Weather opt-in sheet (Phase 6): a draft of the prefs until Turn on.
 #[derive(Clone)]
 struct WeatherSheet {
-    draft: launcher_core::weather::WeatherPrefs,
+    draft: tang_core::weather::WeatherPrefs,
     /// Typed city while the Location row is being edited.
     query: TextFieldState,
     editing: bool,
-    places: Vec<launcher_core::weather::Place>,
+    places: Vec<tang_core::weather::Place>,
     /// "Looking up…", "No match", …
     status: Option<&'static str>,
 }
@@ -607,7 +607,7 @@ enum DrawerTab {
 /// What a pan in widget edit mode is doing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum EditOp {
-    Edge(launcher_core::reorder::ResizeEdge),
+    Edge(tang_core::reorder::ResizeEdge),
 }
 
 /// A placed app widget in edit mode (long-press): move / resize / remove.
@@ -678,17 +678,17 @@ struct LauncherView {
     drawer: Spring,
     home_menu: Option<HomeMenu>,
     /// Daily-driver soak log (soak.toml): what the soak gates are judged on.
-    soak: launcher_core::soak::Soak,
+    soak: tang_core::soak::Soak,
     soak_writer: persist::Writer,
     /// The Lowdown lines (Phase 6); refreshed only while home is visible.
-    lowdown: Option<launcher_core::lowdown::Lowdown>,
+    lowdown: Option<tang_core::lowdown::Lowdown>,
     /// Drawn H2 width of lowdown strings, keyed by (text, rem bits): the
     /// width fit measures each frame without reshaping.
     lowdown_widths: std::cell::RefCell<(u32, HashMap<String, f32>)>,
     /// Long-press menu on the lowdown, anchored at this point.
     lowdown_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Cached forecast from the weather job's file (only when weather is on).
-    forecast: Option<launcher_core::weather::Forecast>,
+    forecast: Option<tang_core::weather::Forecast>,
     weather_sheet: Option<WeatherSheet>,
     weather_details: bool,
     /// Calendars sheet (docs/design/calendars.md).
@@ -732,7 +732,7 @@ struct LauncherView {
     /// What was last sent to WidgetHost (physical px) and whether shown.
     widget_sent: Vec<(i32, [i32; 4])>,
     widgets_shown: Option<bool>,
-    widget_picker: Option<Vec<launcher_android_bridge::widget_providers::Provider>>,
+    widget_picker: Option<Vec<tang_android_bridge::widget_providers::Provider>>,
     widget_picker_scroll: ScrollHandle,
     /// Picker limited to one app's widgets (from its popup).
     widget_picker_pkg: Option<String>,
@@ -753,7 +753,7 @@ struct LauncherView {
     /// Reorder hint / wiggle on home icons while a widget drag reorders.
     shake: Option<widget_drag::Shake>,
     /// "Add to Home screen" request waiting on the confirm sheet.
-    pin_request: Option<launcher_android_bridge::events::PinRequest>,
+    pin_request: Option<tang_android_bridge::events::PinRequest>,
     widget_edit: Option<WidgetEdit>,
     /// Open folder card.
     folder_open: Option<String>,
@@ -792,7 +792,7 @@ struct LauncherView {
     /// Workspace the lifted icon came from (home icons only; the dock is global).
     drag_from_ws: Option<usize>,
     /// Drag across workspaces: hold over a bar chip (pager::ChipHover).
-    chip_hover: launcher_core::pager::ChipHover,
+    chip_hover: tang_core::pager::ChipHover,
     /// Drag hint capsule motion (spec R): rise, width morph, exit on drop.
     hint_m: std::cell::RefCell<Option<tang_ui::HintMotion>>,
     /// Measured hint widths keyed by (text, rem size): measured once, not per frame.
@@ -800,7 +800,7 @@ struct LauncherView {
     /// Workspace bar chips as last painted (window px), for drag hover.
     chip_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, usize)>>>,
     /// Notification dots: (user serial, package) → summary.
-    notifs: HashMap<(u64, String), launcher_android_bridge::events::AppNotifs>,
+    notifs: HashMap<(u64, String), tang_android_bridge::events::AppNotifs>,
     /// Keyboard input goes to the wordmark text.
     editing_wordmark: bool,
     /// Crash-loop guard tripped: plain app list only.
@@ -808,7 +808,7 @@ struct LauncherView {
     settings_open: bool,
     /// Unified settings: search text, and the section a deep link opened.
     settings_query: TextFieldState,
-    settings_section: Option<launcher_core::tang_settings::Section>,
+    settings_section: Option<tang_core::tang_settings::Section>,
     shape_picker: bool,
     slider_drag: Option<(SliderKey, f32, f32)>,
     /// Last slider pan event; a pending value applies once the finger rests.
@@ -881,8 +881,8 @@ struct LauncherView {
     /// C27: safe-mode app rows.
     safe_flip: tang_ui::flip::Flip<AppId>,
     /// C25: palette on screen and the recolour in progress (from, to, since).
-    pal_shown: Option<launcher_theme::Palette>,
-    pal_lerp: Option<(launcher_theme::Palette, launcher_theme::Palette, Instant)>,
+    pal_shown: Option<tang_theme::Palette>,
+    pal_lerp: Option<(tang_theme::Palette, tang_theme::Palette, Instant)>,
     /// B10: resize candidate rect spring, and the last (id, rect) drawn.
     we_anim: std::cell::RefCell<Option<([f32; 4], [f32; 4], Instant)>>,
     we_last: std::cell::Cell<(i32, [f32; 4])>,
@@ -996,7 +996,7 @@ struct LauncherView {
     /// Last system-bar appearance sent (light theme → dark icons).
     light_bars: Option<bool>,
     /// Picker Undo (6 s): (look key, look before, when, colours only).
-    look_undo: Option<(String, launcher_core::look::Look, Instant, bool)>,
+    look_undo: Option<(String, tang_core::look::Look, Instant, bool)>,
     /// When the Undo row's fade-out timer was armed for (one per undo).
     look_undo_armed: std::cell::Cell<Option<Instant>>,
     /// Look key the picker's "Pick from the system" targets, and when.
@@ -1011,15 +1011,15 @@ impl LauncherView {
         let state = persist::load_state(&paths);
         let layout = persist::load_layout(&paths, &config);
         reschedule_jobs(&layout);
-        let mut guard: launcher_core::guard::Guard = launcher_core::config::load(&paths.guard).unwrap_or_default();
+        let mut guard: tang_core::guard::Guard = tang_core::config::load(&paths.guard).unwrap_or_default();
         let safe_mode = guard.on_start_after(now(), actions::last_exit_was_crash());
-        let mut soak: launcher_core::soak::Soak = launcher_core::config::load(&paths.soak).unwrap_or_default();
+        let mut soak: tang_core::soak::Soak = tang_core::config::load(&paths.soak).unwrap_or_default();
         {
             let today = actions::today();
             if !today.is_empty() {
                 soak.start(&today, safe_mode);
                 log::info!("tang soak: start {today} fallback={safe_mode}");
-                if let Err(e) = launcher_core::config::save(&paths.soak, &soak) {
+                if let Err(e) = tang_core::config::save(&paths.soak, &soak) {
                     log::error!("soak.toml: {e}");
                 }
             }
@@ -1027,22 +1027,22 @@ impl LauncherView {
         if safe_mode {
             log::error!("tang: crash-loop guard fallback: {} unstable starts", guard.starts.len());
         }
-        if let Err(e) = launcher_core::config::save(&paths.guard, &guard) {
+        if let Err(e) = tang_core::config::save(&paths.guard, &guard) {
             log::error!("guard.toml: {e}");
         }
         {
             let path = paths.guard.clone();
             cx.spawn(async move |_this, cx| {
-                cx.background_executor().timer(Duration::from_secs(launcher_core::guard::STABLE_AFTER)).await;
-                let mut g: launcher_core::guard::Guard = launcher_core::config::load(&path).unwrap_or_default();
+                cx.background_executor().timer(Duration::from_secs(tang_core::guard::STABLE_AFTER)).await;
+                let mut g: tang_core::guard::Guard = tang_core::config::load(&path).unwrap_or_default();
                 g.on_stable();
-                let _ = launcher_core::config::save(&path, &g);
+                let _ = tang_core::config::save(&path, &g);
                 log::info!("crash guard: stable");
             })
             .detach();
         }
         let kb_mode = state.keyboard.unwrap_or(config.search.default_keyboard);
-        let display_wide = launcher_android_bridge::theme::wide_color_gamut().unwrap_or_else(|e| {
+        let display_wide = tang_android_bridge::theme::wide_color_gamut().unwrap_or_else(|e| {
             log::warn!("display gamut: isWideColorGamut unavailable ({e}); assuming sRGB display");
             false
         });
@@ -1055,7 +1055,7 @@ impl LauncherView {
         gpui_mobile::request_display_p3(p3_wanted);
         // Optimistic: theme bytes and icons are encoded P3 from the first frame;
         // `render` drops back to sRGB if tagging the surface fails.
-        launcher_theme::set_output_gamut(if p3_wanted { Gamut::DisplayP3 } else { Gamut::Srgb });
+        tang_theme::set_output_gamut(if p3_wanted { Gamut::DisplayP3 } else { Gamut::Srgb });
         // Colours come from the active theme bundle (apply_bundle, below).
         let themes = ThemeStore::new(Some(paths.themes.clone()));
         actions::set_icon_shape(layout.home.icon_shape);
@@ -1385,8 +1385,8 @@ impl LauncherView {
     /// Tile nodes as (under, over): under sit beneath every marked control;
     /// while a folder is open (no popup over it) its own tiles, painted
     /// last, go over its cover and the home tiles behind it are dropped.
-    fn a11y_tiles(&self) -> (Vec<launcher_core::a11y::Node>, Vec<launcher_core::a11y::Node>) {
-        use launcher_core::a11y::{self as ax, flag, Node, Role};
+    fn a11y_tiles(&self) -> (Vec<tang_core::a11y::Node>, Vec<tang_core::a11y::Node>) {
+        use tang_core::a11y::{self as ax, flag, Node, Role};
         let node = |(b, id): &(gpui::Bounds<gpui::Pixels>, AppId)| {
             let a = &self.apps[*self.by_id.get(id)?];
             let rect = [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()];
@@ -1432,7 +1432,7 @@ impl LauncherView {
                 self.relist(cx);
             }
             BridgeEvent::Home => {
-                // HOME press contract (launcher_core::shell): overlays, query,
+                // HOME press contract (tang_core::shell): overlays, query,
                 // default workspace, keyboard — in that order.
                 let mut shell = Shell {
                     popup_open: self.menu.is_some(),
@@ -1544,7 +1544,7 @@ impl LauncherView {
                 // Only the pending id resolves it; a stray yes is freed.
                 if self.pending_widget.as_ref().is_some_and(|p| p.id != id) {
                     if ok {
-                        launcher_android_bridge::widgets::remove(id);
+                        tang_android_bridge::widgets::remove(id);
                     }
                 }
                 // motion: exits via fx.wdrag_pending (placeholder); icons slide back via the home cells FLIP
@@ -1559,7 +1559,7 @@ impl LauncherView {
                             if self.place_new_widget(id, pw.provider, pw.sp) {
                                 self.save_layout(cx);
                             } else {
-                                launcher_android_bridge::widgets::remove(id);
+                                tang_android_bridge::widgets::remove(id);
                             }
                         }
                         (false, Some(undo)) => {
@@ -1572,11 +1572,11 @@ impl LauncherView {
                 }
             }
             BridgeEvent::NotificationsChanged => {
-                let list = launcher_android_bridge::events::NOTIFICATIONS.lock().unwrap().clone();
+                let list = tang_android_bridge::events::NOTIFICATIONS.lock().unwrap().clone();
                 self.notifs = list.into_iter().map(|n| ((n.serial, n.package.clone()), n)).collect();
             }
             BridgeEvent::PinRequested => {
-                if let Some(r) = launcher_android_bridge::events::PIN_REQUEST.lock().unwrap().take() {
+                if let Some(r) = tang_android_bridge::events::PIN_REQUEST.lock().unwrap().take() {
                     log::info!("pin request: {r:?}");
                     self.menu = None;
                     self.close_drawer();
@@ -1634,9 +1634,9 @@ impl LauncherView {
                 self.soak_note(if is_default { "home-check default" } else { "home-check NOT-DEFAULT" }, |s, d| s.home_check(d, is_default), cx);
                 // The activity may not have existed at startup: apply each resume.
                 actions::set_allow_rotation(self.layout.home.allow_rotation);
-                launcher_android_bridge::lowdown::watch(self.layout.home.lowdown);
+                tang_android_bridge::lowdown::watch(self.layout.home.lowdown);
                 if self.layout.home.lowdown {
-                    launcher_android_bridge::lowdown::request_calendar();
+                    tang_android_bridge::lowdown::request_calendar();
                 }
                 self.refresh_lowdown();
                 self.anim_scale = actions::animator_scale();
@@ -1687,7 +1687,7 @@ impl LauncherView {
                 .detach();
             }
             BridgeEvent::Paused => {
-                launcher_android_bridge::lowdown::watch(false);
+                tang_android_bridge::lowdown::watch(false);
                 self.lowdown_menu = None;
                 self.menu = None;
                 // Private call audio must not keep playing behind the lock
@@ -1779,10 +1779,10 @@ impl LauncherView {
                 if let Some(id) = preset {
                     self.set_default_bundle(&id);
                 }
-                if tuning && self.look_at(launcher_core::look::DEFAULT_LOOK).colors.is_wallpaper() {
+                if tuning && self.look_at(tang_core::look::DEFAULT_LOOK).colors.is_wallpaper() {
                     let (mode, pc) = (self.config.palette_mode, self.config.palette);
-                    self.edit_look(launcher_core::look::DEFAULT_LOOK, |l| {
-                        l.colors = launcher_core::look::ColorSrc::Wallpaper { mode, vibrance: pc.vibrance, hue_shift: pc.hue_shift }
+                    self.edit_look(tang_core::look::DEFAULT_LOOK, |l| {
+                        l.colors = tang_core::look::ColorSrc::Wallpaper { mode, vibrance: pc.vibrance, hue_shift: pc.hue_shift }
                     });
                 }
                 // Bundles: colours of the bundle in effect (or the wallpaper's).
@@ -1802,24 +1802,24 @@ impl LauncherView {
             self.wallpaper_key = None;
             return false;
         }
-        let argb = match launcher_android_bridge::theme::monet_argb() {
+        let argb = match tang_android_bridge::theme::monet_argb() {
             Ok(v) => v,
             Err(e) => return self.wallpaper_fallback(&e),
         };
         let Some(monet) = tang_palette::MonetPalettes::from_argb(&argb) else {
             return self.wallpaper_fallback(&format!("expected {} colours, got {}", tang_palette::MONET_LEN, argb.len()));
         };
-        let system_dark = launcher_android_bridge::theme::night_mode().unwrap_or_else(|e| {
+        let system_dark = tang_android_bridge::theme::night_mode().unwrap_or_else(|e| {
             log::error!("nightMode: {e}");
             true
         });
-        let wallpaper_dark = launcher_android_bridge::theme::wallpaper_dark().unwrap_or_else(|e| {
+        let wallpaper_dark = tang_android_bridge::theme::wallpaper_dark().unwrap_or_else(|e| {
             log::error!("wallpaperDark: {e}");
             None
         });
         let (palette_mode, pc) = self.look_tuning();
         let dark = palette_mode.is_dark(system_dark, wallpaper_dark);
-        let [p1, p2, p3] = launcher_android_bridge::theme::wallpaper_seeds().unwrap_or_else(|e| {
+        let [p1, p2, p3] = tang_android_bridge::theme::wallpaper_seeds().unwrap_or_else(|e| {
             log::error!("wallpaperSeeds: {e}");
             [None; 3]
         });
@@ -1827,14 +1827,14 @@ impl LauncherView {
         let seeds = tang_palette::WallpaperSeeds { primary: p1, secondary: p2, tertiary: p3 };
         let opts = tang_palette::Options {
             vibrance: match pc.vibrance {
-                launcher_core::PaletteVibrance::Auto => tang_palette::Vibrance::Auto,
-                launcher_core::PaletteVibrance::Fixed(v) => tang_palette::Vibrance::Fixed(v),
+                tang_core::PaletteVibrance::Auto => tang_palette::Vibrance::Auto,
+                tang_core::PaletteVibrance::Fixed(v) => tang_palette::Vibrance::Fixed(v),
             },
             hue_shift: pc.hue_shift,
             // Palette chroma follows the surface gamut. Theme colours stay Oklch
             // and are encoded once by `to_rgb_in(output_gamut())`, so a P3
             // palette is never converted twice.
-            gamut: launcher_theme::output_gamut(),
+            gamut: tang_theme::output_gamut(),
         };
         let key = {
             use std::hash::{Hash, Hasher};
@@ -1850,10 +1850,10 @@ impl LauncherView {
             return false;
         }
         self.wallpaper_key = Some(key);
-        let mode = if dark { launcher_theme::Mode::Dark } else { launcher_theme::Mode::Light };
+        let mode = if dark { tang_theme::Mode::Dark } else { tang_theme::Mode::Light };
         let t0 = Instant::now();
         let report = tang_palette::generate_report_seeds(&monet, mode, &opts, &seeds);
-        let theme = launcher_theme::Theme { name: launcher_core::WALLPAPER_THEME.into(), palette: report.palette };
+        let theme = tang_theme::Theme { name: tang_core::WALLPAPER_THEME.into(), palette: report.palette };
         log::info!(
             "wallpaper palette generated in {:?}: mode={mode:?} (system dark={system_dark}, wallpaper dark={wallpaper_dark:?}, palette_mode={:?}) key={key:016x} \
              seeds={:?} seed={} vibrance={:.2} ({:?}) hue_shift={} gamut={:?} \
@@ -1877,7 +1877,7 @@ impl LauncherView {
             report.adjustments.len(),
         );
         let toml = tang_palette::to_toml(&theme.palette);
-        let dir = self.paths.themes.join(launcher_core::WALLPAPER_THEME);
+        let dir = self.paths.themes.join(tang_core::WALLPAPER_THEME);
         let write = std::fs::create_dir_all(&dir).and_then(|_| {
             let tmp = dir.join("colors.toml.tmp");
             std::fs::write(&tmp, toml.as_bytes())?;
@@ -1894,13 +1894,13 @@ impl LauncherView {
 
     fn wallpaper_fallback(&mut self, why: &str) -> bool {
         self.wallpaper_key = None;
-        if self.themes.active().name == launcher_core::FALLBACK_THEME {
+        if self.themes.active().name == tang_core::FALLBACK_THEME {
             // Already showing the fallback: don't spam logcat on every resume.
             log::debug!("wallpaper theme unavailable ({why}); fallback already active");
             return false;
         }
-        log::error!("wallpaper theme unavailable ({why}); using {}", launcher_core::FALLBACK_THEME);
-        match self.themes.set(launcher_core::FALLBACK_THEME) {
+        log::error!("wallpaper theme unavailable ({why}); using {}", tang_core::FALLBACK_THEME);
+        match self.themes.set(tang_core::FALLBACK_THEME) {
             Ok(_) => true,
             Err(e) => {
                 log::error!("fallback theme: {e}");
@@ -2089,7 +2089,7 @@ impl LauncherView {
                 let next = this.update(cx, |v, cx| {
                     let p = v.pending_removal.as_ref().filter(|p| p.token == token)?;
                     let now = Instant::now();
-                    if launcher_core::shell::undo_expired(p.at, p.touched, v.touch_down, now) {
+                    if tang_core::shell::undo_expired(p.at, p.touched, v.touch_down, now) {
                         v.commit_removal(cx);
                         cx.notify();
                         return None;
@@ -2597,7 +2597,7 @@ impl LauncherView {
         .absolute()
         .inset_0();
         let open_id = fid.to_string();
-        let ax = self.a11y.mark(format!("folder/{fid}"), launcher_core::a11y::Role::Button, launcher_core::a11y::folder(&name, f.apps.len()), launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE);
+        let ax = self.a11y.mark(format!("folder/{fid}"), tang_core::a11y::Role::Button, tang_core::a11y::folder(&name, f.apps.len()), tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::LONG_CLICKABLE);
         div()
             .id(key)
             .relative()
@@ -2748,7 +2748,7 @@ impl LauncherView {
     /// The open folder (motion-polish 3R): rings of apps around the press
     /// point, a centre puck, a name pill with Rename, pager dots and caption.
     fn folder_ring_view(&self, vw: f32, vh: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use launcher_core::radial::{radial_layout, Point as RP, RadialSpec, SafeRect};
+        use tang_core::radial::{radial_layout, Point as RP, RadialSpec, SafeRect};
         use tang_ui::folder_motion as fm;
         let Some(m) = self.folder_motion.as_ref() else { return vec![] };
         let fid = m.id.clone();
@@ -2863,7 +2863,7 @@ impl LauncherView {
                 // Radially outward past the icon; mirrored (or below) when the
                 // screen edge would push it back over the icon.
                 let (lw, lh) = (80.0, 16.0);
-                let (bx, by) = launcher_core::radial::label_box(pos, slot.theta, icon, lw, lh, vw);
+                let (bx, by) = tang_core::radial::label_box(pos, slot.theta, icon, lw, lh, vw);
                 labels.push(
                     div().absolute().left(px(bx)).top(px(by)).w(px(lw)).flex().justify_center()
                         .opacity(alpha * pk.clamp(0.0, 1.0))
@@ -2923,7 +2923,7 @@ impl LauncherView {
             .into_any_element();
         let rename_id = fid.clone();
         let old = f.name.clone();
-        use launcher_core::a11y::{self as ax, flag as axf, Role as AxRole};
+        use tang_core::a11y::{self as ax, flag as axf, Role as AxRole};
         let ax_title = self.a11y.mark("folder-title", AxRole::View, f.name.clone(), axf::HEADING);
         let ax_rename = self.a11y.mark("folder-rename", AxRole::Button, ax::folder_action(ax::FolderAction::Rename, &f.name), axf::CLICKABLE);
         let pill = div().absolute().left(px(pill_x)).top(px(pill_y)).w(px(pill_w)).flex().flex_col().items_center().opacity(scrim)
@@ -3056,7 +3056,7 @@ impl LauncherView {
         let w = 256.0;
         let x = (f32::from(at.x) - w / 2.0).clamp(12.0, vw - w - 12.0);
         let y = (f32::from(at.y) - 260.0).max(40.0);
-        use launcher_core::a11y::{self as ax, flag as axf, Role as AxRole};
+        use tang_core::a11y::{self as ax, flag as axf, Role as AxRole};
         let row = |id: &'static str, g: popup::Glyph, label: &'static str, danger: bool| {
             let r = popup::Row::new(g, label);
             popup::row(t, id, if danger { r.danger() } else { r })
@@ -3119,7 +3119,7 @@ impl LauncherView {
         let t = self.themes.active();
         let n = f.apps.len();
         Some(
-            div().id("folder-remove").absolute().inset_0().occlude().bg(ca(launcher_theme::Rgb(0), 0x80)).flex().flex_col().justify_end()
+            div().id("folder-remove").absolute().inset_0().occlude().bg(ca(tang_theme::Rgb(0), 0x80)).flex().flex_col().justify_end()
                 .child(
                     tang_ui::card(t).m_3().p_4().flex().flex_col().gap_3()
                         .child(div().ty(Type::H3).text_color(c(t.text())).child(format!("Ditch “{}”?", f.name)))
@@ -3443,10 +3443,10 @@ impl LauncherView {
         let tracking = self.hpan.lock == Some(pager_view::Axis::H) && self.hpan.start.is_some();
         let mut grid = div().relative().child(grid.relative().left(px(off)));
         if off != 0.0 || tracking {
-            for (s, side) in [(launcher_core::pager::Swipe::Left, 1.0f32), (launcher_core::pager::Swipe::Right, -1.0)] {
+            for (s, side) in [(tang_core::pager::Swipe::Left, 1.0f32), (tang_core::pager::Swipe::Right, -1.0)] {
                 if let Some((id, kind)) = self.page_neighbour(s) {
                     let x = off + side * self.page_dir() * vw;
-                    if kind == launcher_core::pager::PageKind::Grid {
+                    if kind == tang_core::pager::PageKind::Grid {
                         grid = grid.child(div().absolute().bottom_0().left(px(x)).w(px(vw)).child(self.neighbour_grid(&id, cols, rows, cell_w, cell_h, icon)));
                     } else {
                         // C2 (§5.3): a special neighbour (Feed / Recordings) is a
@@ -3605,7 +3605,7 @@ impl LauncherView {
     /// the first paint so rows show at rest with no jump.
     fn arm_welcome(&mut self, cx: &App) {
         let w = &mut self.welcome;
-        let facts = launcher_core::shell::WelcomeFacts {
+        let facts = tang_core::shell::WelcomeFacts {
             since_launch: w.launched.as_ref().map(|(_, at)| at.elapsed()),
             screen_off_since_launch: w.screen_off_since_launch,
             touch_down: self.touch_down,
@@ -3617,7 +3617,7 @@ impl LauncherView {
             keyboard_shown: self.keyboard,
         };
         let launched = self.welcome.launched.take();
-        if self.motion_reduced(cx) || !launcher_core::shell::welcome_ok(&facts) {
+        if self.motion_reduced(cx) || !tang_core::shell::welcome_ok(&facts) {
             self.welcome = Welcome::default();
             return;
         }
@@ -3635,7 +3635,7 @@ impl LauncherView {
             })
         };
         // Special pages rise but get no wiggle.
-        let wiggle = wiggle.filter(|_| matches!(self.page_kind(), launcher_core::pager::PageKind::Grid));
+        let wiggle = wiggle.filter(|_| matches!(self.page_kind(), tang_core::pager::PageKind::Grid));
         let row = match &wiggle {
             Some(WiggleTarget::Cell(r)) => 1 + *r as usize,
             _ => self.welcome_dock_row,
@@ -3751,7 +3751,7 @@ impl LauncherView {
     }
 
     /// The wordmark as a widget: long-press for Remove / size.
-    fn wordmark_widget(&self, t: &launcher_theme::Theme, h: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn wordmark_widget(&self, t: &tang_theme::Theme, h: f32, cx: &mut Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
         let press = canvas(
             |_, _, _| {},
@@ -3820,14 +3820,14 @@ impl LauncherView {
             let now_s = now() as i64;
             let fetched_at = std::fs::read_to_string(actions::files_dir().join("weather.json"))
                 .ok()
-                .and_then(|s| launcher_core::weather::parse_forecast(&s))
+                .and_then(|s| tang_core::weather::parse_forecast(&s))
                 .map(|f| f.fetched_at);
             let last = LAST_ATTEMPT.load(Ordering::Relaxed);
-            if !launcher_core::weather::needs_view_fetch(fetched_at, (last != i64::MIN).then_some(last), now_s, refresh_h) {
+            if !tang_core::weather::needs_view_fetch(fetched_at, (last != i64::MIN).then_some(last), now_s, refresh_h) {
                 return;
             }
             LAST_ATTEMPT.store(now_s, Ordering::Relaxed);
-            launcher_android_bridge::lowdown::weather_fetch_on_view();
+            tang_android_bridge::lowdown::weather_fetch_on_view();
         });
     }
 
@@ -3837,23 +3837,23 @@ impl LauncherView {
             return;
         }
         self.forecast = if self.layout.weather.enabled {
-            std::fs::read_to_string(actions::files_dir().join("weather.json")).ok().and_then(|s| launcher_core::weather::parse_forecast(&s))
+            std::fs::read_to_string(actions::files_dir().join("weather.json")).ok().and_then(|s| tang_core::weather::parse_forecast(&s))
         } else {
             None
         };
-        if let Some(mut f) = launcher_android_bridge::lowdown::facts() {
-            f.weather = self.forecast.as_ref().map(|w| launcher_core::weather::lowdown_weather(w, now() as i64));
+        if let Some(mut f) = tang_android_bridge::lowdown::facts() {
+            f.weather = self.forecast.as_ref().map(|w| tang_core::weather::lowdown_weather(w, now() as i64));
             // ICS calendars (docs/design/calendars.md): merged in the background,
             // read here; the same event on the device wins.
-            let ics = launcher_android_bridge::calendar::latest();
+            let ics = tang_android_bridge::calendar::latest();
             if !ics.is_empty() {
                 let n = now() as i64;
                 let off = ((f.now.secs - n) as f64 / 900.0).round() as i32 * 900;
-                f.event = launcher_android_bridge::calendar::pick_next(f.event.take(), launcher_core::calendar::next_event(&ics, n, off));
+                f.event = tang_android_bridge::calendar::pick_next(f.event.take(), tang_core::calendar::next_event(&ics, n, off));
             }
-            launcher_android_bridge::calendar::refresh_async(actions::files_dir());
+            tang_android_bridge::calendar::refresh_async(actions::files_dir());
             self.lowdown_colour = f.event.as_ref().and_then(|e| e.colour);
-            self.lowdown = Some(launcher_core::lowdown::compose(&f));
+            self.lowdown = Some(tang_core::lowdown::compose(&f));
         }
     }
 
@@ -3861,16 +3861,16 @@ impl LauncherView {
     /// 24 dp; headline (+ inline weather) and one quiet line, each one line
     /// with ellipsis. Only a 1 dp `bg` copy behind the text for legibility.
     /// The lowdown in a `w` × `h` px slot (a placed tang:lowdown widget): the
-    /// cell size picks the variant (launcher_core::lowdown::fit).
+    /// cell size picks the variant (tang_core::lowdown::fit).
     #[allow(dead_code)] // called by Phase 5 tang:lowdown widget slots
-    fn lowdown_view(&self, t: &launcher_theme::Theme, w: f32, h: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn lowdown_view(&self, t: &tang_theme::Theme, w: f32, h: f32, cx: &mut Context<Self>) -> AnyElement {
         let cols = (w / self.geo.cell_w.max(1.0)).round().max(1.0) as u32;
         let rows = (h / self.geo.cell_h.max(1.0)).round().max(1.0) as u32;
         self.lowdown_view_cells(t, w, h, cols, rows, cx)
     }
 
-    fn lowdown_view_cells(&self, t: &launcher_theme::Theme, slot_w: f32, slot_h: f32, cols: u32, rows: u32, cx: &mut Context<Self>) -> AnyElement {
-        use launcher_core::lowdown::{Glyph as G, Tap};
+    fn lowdown_view_cells(&self, t: &tang_theme::Theme, slot_w: f32, slot_h: f32, cols: u32, rows: u32, cx: &mut Context<Self>) -> AnyElement {
+        use tang_core::lowdown::{Glyph as G, Tap};
         let entity = cx.entity().downgrade();
         let press = canvas(
             |_, _, _| {},
@@ -3939,7 +3939,7 @@ impl LauncherView {
             if memo.0 != rem || memo.1.len() > 64 {
                 *memo = (rem, HashMap::new());
             }
-            launcher_core::lowdown::fit_measured(g, cols, rows, slot_w - 20.0, |s| {
+            tang_core::lowdown::fit_measured(g, cols, rows, slot_w - 20.0, |s| {
                 if let Some(&w) = memo.1.get(s) {
                     return w;
                 }
@@ -3952,14 +3952,14 @@ impl LauncherView {
         };
         let mut line1 = div().flex().items_center().gap_2().min_w_0();
         let h = g.headline.clone();
-        use launcher_core::a11y::{flag as axf, Role as AxRole};
+        use tang_core::a11y::{flag as axf, Role as AxRole};
         let ax_flags = |tappable: bool| if tappable { axf::CLICKABLE | axf::LONG_CLICKABLE } else { axf::LONG_CLICKABLE };
         let ax_role = |tappable: bool| if tappable { AxRole::Button } else { AxRole::View };
         // The date line is ~40 dp of H2 text: an 8 dp slop each side (pulled back
         // by negative margins, so nothing moves) gives it a >= 48 dp hit and node.
         let mut head = div().id("lowdown-head-hit").relative().flex_shrink(1.0).min_w_0().py(px(8.0)).my(px(-8.0))
             .child(text_el(("lowdown-head", 0), h.text.clone(), Type::H2))
-            .children(self.a11y.mark("lowdown/head", ax_role(tap(&h.tap).is_some()), launcher_core::a11y::lowdown(&h.text, false), ax_flags(tap(&h.tap).is_some())));
+            .children(self.a11y.mark("lowdown/head", ax_role(tap(&h.tap).is_some()), tang_core::a11y::lowdown(&h.text, false), ax_flags(tap(&h.tap).is_some())));
         if let Some(k) = tap(&h.tap) {
             head = head.on_click(cx.listener(move |v, _, _w, cx| v.lowdown_tap(k, cx)));
         }
@@ -3971,7 +3971,7 @@ impl LauncherView {
                 .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
                 .child(
                     div().id("lowdown-wx").relative().flex().items_center().gap_2().flex_none().opacity(wx)
-                        .children(self.a11y.mark("lowdown/weather", AxRole::Button, launcher_core::a11y::lowdown(&w.text, true), ax_flags(true)))
+                        .children(self.a11y.mark("lowdown/weather", AxRole::Button, tang_core::a11y::lowdown(&w.text, true), ax_flags(true)))
                         .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
                         .child(text_el(("lowdown-weather", 0), w.text.clone(), Type::H2).flex_none())
                         .on_click(cx.listener(|v, _, _w, cx| v.lowdown_tap((9, 0), cx))),
@@ -3980,7 +3980,7 @@ impl LauncherView {
         let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
         for (i, sp) in g.details.iter().enumerate() {
             let mut item = div().id(("lowdown-d", i)).relative().flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
-                .children(self.a11y.mark(format!("lowdown/d/{i}"), ax_role(tap(&sp.tap).is_some()), launcher_core::a11y::lowdown(&sp.text, false), ax_flags(tap(&sp.tap).is_some())))
+                .children(self.a11y.mark(format!("lowdown/d/{i}"), ax_role(tap(&sp.tap).is_some()), tang_core::a11y::lowdown(&sp.text, false), ax_flags(tap(&sp.tap).is_some())))
                 // motion: static (row glyph is fixed per sheet row; the sheet animates as a whole)
                 .when_some(sp.glyph, |d, gl| {
                     // The event's calendar colour rolls with the event (sequenced: old fades out, new fades in).
@@ -4059,7 +4059,7 @@ impl LauncherView {
             }
             cx.notify();
         } else {
-            launcher_android_bridge::lowdown::open(k.0, k.1);
+            tang_android_bridge::lowdown::open(k.0, k.1);
         }
     }
 
@@ -4072,7 +4072,7 @@ impl LauncherView {
     /// Resolve a typed city to coordinates once (the name goes to the
     /// geocoder; the forecast only ever gets coordinates).
     fn geocode(&mut self, q: String, cx: &mut Context<Self>) {
-        let task = cx.background_executor().spawn(async move { launcher_core::weather::parse_places(&launcher_android_bridge::lowdown::geocode(&q)) });
+        let task = cx.background_executor().spawn(async move { tang_core::weather::parse_places(&tang_android_bridge::lowdown::geocode(&q)) });
         cx.spawn(async move |this, cx| {
             let places = task.await;
             let _ = this.update(cx, |v, cx| {
@@ -4095,9 +4095,9 @@ impl LauncherView {
         .detach();
     }
 
-    fn set_weather(&mut self, prefs: launcher_core::weather::WeatherPrefs, cx: &mut Context<Self>) {
+    fn set_weather(&mut self, prefs: tang_core::weather::WeatherPrefs, cx: &mut Context<Self>) {
         let on = prefs.enabled && prefs.has_place();
-        launcher_android_bridge::lowdown::configure_weather(on, &launcher_core::weather::forecast_url(&prefs), prefs.refresh_h);
+        tang_android_bridge::lowdown::configure_weather(on, &tang_core::weather::forecast_url(&prefs), prefs.refresh_h);
         self.layout.weather = prefs;
         self.save_layout(cx);
         self.refresh_lowdown();
@@ -4105,7 +4105,7 @@ impl LauncherView {
 
     /// Weather opt-in / settings sheet (design p6_weather_optin).
     fn weather_sheet_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use launcher_core::weather::{Units, REFRESH_CHOICES};
+        use tang_core::weather::{Units, REFRESH_CHOICES};
         let Some(ws) = &self.weather_sheet else { return vec![] };
         let t = self.themes.active();
         let was_on = self.layout.weather.enabled;
@@ -4244,13 +4244,13 @@ impl LauncherView {
     /// Weather details (design p6_weather_sheet): bottom sheet with current
     /// conditions, a 6-hour strip, app / settings rows and the update age.
     fn weather_details_view(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use launcher_core::weather as wx;
+        use tang_core::weather as wx;
         if !self.weather_details {
             return vec![];
         }
         let Some(f) = &self.forecast else { return vec![] };
         let t = self.themes.active();
-        let dm = |ty: Type, col: launcher_theme::Rgb, s: String| div().ty(ty).text_color(c(col)).child(s);
+        let dm = |ty: Type, col: tang_theme::Rgb, s: String| div().ty(ty).text_color(c(col)).child(s);
         let h4 = |s: String| div().ty(Type::H4).text_color(c(t.text())).child(s);
         let cell_w = ((vw - 48.0) / 6.0).floor();
         let strip = div().px_4().flex().children(f.hours.iter().enumerate().map(|(i, h)| {
@@ -4293,7 +4293,7 @@ impl LauncherView {
             .child(strip)
             .child(link("wd-app", "Open weather app", "Your weather thang".into()).on_click(cx.listener(|v, _, _w, cx| {
                 v.weather_details = false;
-                launcher_android_bridge::lowdown::open_weather_app();
+                tang_android_bridge::lowdown::open_weather_app();
                 cx.notify();
             })))
             .child(link("wd-settings", "Tweak that thang", format!("{} · Open-Meteo · every {} h", p.place, p.refresh_h)).on_click(cx.listener(|v, _, _w, cx| {
@@ -4339,8 +4339,8 @@ impl LauncherView {
         let pack_changed = self.icon_style_applied.as_ref().map(|a| &a.0) != Some(&style);
         actions::set_icon_style(&want.0, want.1, want.2, want.3);
         if pack_changed {
-            self.pack_covers = match launcher_core::icon_pack::pack_id(&style) {
-                Some(p) => launcher_core::icon_pack::components(&actions::icon_pack_components(p)),
+            self.pack_covers = match tang_core::icon_pack::pack_id(&style) {
+                Some(p) => tang_core::icon_pack::components(&actions::icon_pack_components(p)),
                 None => Default::default(),
             };
         }
@@ -4358,8 +4358,8 @@ impl LauncherView {
             let packs = actions::icon_packs()
                 .into_iter()
                 .map(|(p, l)| {
-                    let comps = launcher_core::icon_pack::components(&actions::icon_pack_components(&p));
-                    let (n, t) = launcher_core::icon_pack::coverage(&comps, apps.iter().map(|(a, b)| (a.as_str(), b.as_str())));
+                    let comps = tang_core::icon_pack::components(&actions::icon_pack_components(&p));
+                    let (n, t) = tang_core::icon_pack::coverage(&comps, apps.iter().map(|(a, b)| (a.as_str(), b.as_str())));
                     (p, l, n, t)
                 })
                 .collect::<Vec<_>>();
@@ -4517,7 +4517,7 @@ impl LauncherView {
                 .child(div().px(px(14.0)).pb_1().ty(Type::Label).text_color(c(t.text_dim())).child("The Lowdown"))
                 .child(row("gm-settings", popup::Glyph::Calendar, "Tweak that thang", false).on_click(cx.listener(|v, _, _w, cx| {
                     v.lowdown_menu = None;
-                    v.open_settings(Some(launcher_core::tang_settings::Section::Lowdown));
+                    v.open_settings(Some(tang_core::tang_settings::Section::Lowdown));
                     cx.notify();
                 })))
                 .child(row("gm-weather", popup::Glyph::Cloud, "Weather…", false).on_click(cx.listener(|v, _, _w, cx| {
@@ -4534,7 +4534,7 @@ impl LauncherView {
                     v.lowdown_menu = None;
                     v.layout.home.lowdown = false;
                     v.lowdown = None;
-                    launcher_android_bridge::lowdown::watch(false);
+                    tang_android_bridge::lowdown::watch(false);
                     v.save_layout(cx);
                     cx.notify();
                 })))
@@ -4572,15 +4572,15 @@ impl LauncherView {
 
     /// Widget picker group header: app label, PackageManager label, or a
     /// readable name — never the raw package id.
-    fn provider_group_label(&self, p: &launcher_android_bridge::widget_providers::Provider) -> String {
+    fn provider_group_label(&self, p: &tang_android_bridge::widget_providers::Provider) -> String {
         let launch = self.apps.iter().find(|a| a.id.package() == p.package).map(|a| a.label.as_str());
-        launcher_android_bridge::widget_providers::group_label(launch, &p.app_label, &p.package)
+        tang_android_bridge::widget_providers::group_label(launch, &p.app_label, &p.package)
     }
 
     /// Open the widget picker (optionally on one app's widgets) and load
     /// previews in the background.
     fn open_widget_picker(&mut self, pkg: Option<String>, cx: &mut Context<Self>) {
-        let mut list = launcher_android_bridge::widgets::providers();
+        let mut list = tang_android_bridge::widgets::providers();
         if let Some(p) = &pkg {
             list.retain(|w| &w.package == p);
         }
@@ -4595,7 +4595,7 @@ impl LauncherView {
         let scale = gpui_mobile::android::jni::platform().and_then(|p| p.primary_window()).map(|w| w.scale_factor()).unwrap_or(2.625);
         let (w, h) = ((96.0 * scale) as u32, (64.0 * scale) as u32);
         let task = cx.background_executor().spawn(async move {
-            todo.into_iter().filter_map(|(p, serial)| launcher_android_bridge::widgets::preview(&p, serial, w, h).map(|im| (p, im))).collect::<Vec<_>>()
+            todo.into_iter().filter_map(|(p, serial)| tang_android_bridge::widgets::preview(&p, serial, w, h).map(|im| (p, im))).collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
             let done = task.await;
@@ -4614,7 +4614,7 @@ impl LauncherView {
     /// Widget picker: every installed provider, grouped by app.
     fn widget_picker_view(&self, top: f32, bottom: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let list = self.widget_picker.as_ref()?;
-        use launcher_core::a11y::{self as ax, flag as axf, Role as AxRole};
+        use tang_core::a11y::{self as ax, flag as axf, Role as AxRole};
         let t = self.themes.active().clone();
         let cell_h = self.geo.cell_h.max(48.0);
         let mut body = div().id("widget-list").flex_1().min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&self.widget_picker_scroll);
@@ -4629,7 +4629,7 @@ impl LauncherView {
                 lay::TANG_WORDMARK => wordmark(&t, 64.0, &self.wordmark_label(), 120.0),
                 lay::TANG_WORKSPACES => self.workspace_chips(96.0, cx),
                 _ => div().w_full().px_2().ty(Type::Details).text_color(c(t.text())).text_center().truncate()
-                    .child(launcher_core::lowdown::preview_line(self.lowdown.as_ref())).into_any_element(),
+                    .child(tang_core::lowdown::preview_line(self.lowdown.as_ref())).into_any_element(),
             };
             body = body.child(
                 div().id(("tang-widget", k)).relative().min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
@@ -4685,7 +4685,7 @@ impl LauncherView {
                             return;
                         }
                         v.widget_picker = None;
-                        match launcher_android_bridge::widgets::add(&provider, serial) {
+                        match tang_android_bridge::widgets::add(&provider, serial) {
                             Some(id) => v.pending_widget = Some(widget_drag::PendingWidget::tap(id, provider.clone(), sp)),
                             None => actions::toast("Dang, that widget wouldn't."),
                         }
@@ -4717,7 +4717,7 @@ impl LauncherView {
                                     cx.notify();
                                 })),
                         )
-                        .child(div().relative().ty(Type::H2).text_color(c(t.text())).child(launcher_core::a11y::HM_WIDGETS).children(self.a11y.mark("widgets-title", AxRole::View, launcher_core::a11y::HM_WIDGETS, axf::HEADING))),
+                        .child(div().relative().ty(Type::H2).text_color(c(t.text())).child(tang_core::a11y::HM_WIDGETS).children(self.a11y.mark("widgets-title", AxRole::View, tang_core::a11y::HM_WIDGETS, axf::HEADING))),
                 )
                 .child(body)
                 .into_any_element(),
@@ -4770,9 +4770,9 @@ impl LauncherView {
             let (x, y): (f32, f32) = (e.position.x.into(), e.position.y.into());
             let near = |hx: f32, hy: f32| (x - hx).abs() < 28.0 && (y - hy).abs() < 28.0;
             let handles = w.limits(g.cols.max(1), g.rows.max(1)).handles;
-            use launcher_core::reorder::ResizeEdge as Edge;
+            use tang_core::reorder::ResizeEdge as Edge;
             // Launcher3 AppWidgetResizeFrame: a handle on every resizable edge.
-            let [hl, ht, hr, hb] = launcher_core::reorder::handle_points([r[0], r[1], r[2], r[3]]);
+            let [hl, ht, hr, hb] = tang_core::reorder::handle_points([r[0], r[1], r[2], r[3]]);
             let op = if handles.0 && near(hr.0, hr.1) {
                 EditOp::Edge(Edge::Right)
             } else if handles.0 && near(hl.0, hl.1) {
@@ -4811,7 +4811,7 @@ impl LauncherView {
         let max = ((lim.max.0 as i32).max(sw as i32), (lim.max.1 as i32).max(sh as i32));
         let min = (lim.min.0 as i32, lim.min.1 as i32);
         let EditOp::Edge(edge) = op;
-        let (col, row, cw, ch) = launcher_core::reorder::resize_step(edge, (at.col as i32, at.row as i32, sw as i32, sh as i32), cand0,
+        let (col, row, cw, ch) = tang_core::reorder::resize_step(edge, (at.col as i32, at.row as i32, sw as i32, sh as i32), cand0,
             (ax / g.cell_w, ay / g.cell_h), min, max, (g.cols as i32, g.rows as i32));
         let cur_col = cand0.0;
         let changed = (cw, ch, col) != (cur_w, cur_h, cur_col);
@@ -4839,7 +4839,7 @@ impl LauncherView {
     /// `dir` (Launcher3 `createAreaForResize`): (cells, page widgets, other
     /// widgets), rows renumbered when `row` < 0. `None` = no room.
     fn edit_solve(&self, id: i32, row: i32, col: u32, w: u32, h: u32, dir: (i32, i32)) -> Option<(Vec<Cell>, Vec<lay::HostedWidget>, Vec<lay::HostedWidget>)> {
-        use launcher_core::reorder::{self, Piece, Span};
+        use tang_core::reorder::{self, Piece, Span};
         let cols = self.geo.cols.max(1);
         let ws = self.current_ws();
         // Rows above the first used row: renumber everything down first.
@@ -4957,7 +4957,7 @@ impl LauncherView {
         // via edit_pan's 28 dp radius); widget rects keep ≥16 dp from the
         // screen edge, so a dot is never clipped.
         let handle = |x: f32, y: f32| div().absolute().left(px(x - 12.0)).top(px(y - 12.0)).size(px(24.0)).rounded(px(12.0)).bg(c(t.accent())).border_2().border_color(c(t.text()));
-        let hp = launcher_core::reorder::handle_points([rect[0], rect[1], rect[2], rect[3]]);
+        let hp = tang_core::reorder::handle_points([rect[0], rect[1], rect[2], rect[3]]);
         // The bar clears the top/bottom handle dot (12 dp radius on the border).
         let bar_y = if rect[1] > 76.0 { rect[1] - 60.0 } else { rect[1] + rect[3] + 20.0 };
         let id = ed.id;
@@ -5038,7 +5038,7 @@ impl LauncherView {
 
     /// Launcher3 `initSpans` for an Android provider on the current grid:
     /// its default and minimum spans from the provider's dp sizes.
-    fn provider_spans(&self, p: &launcher_android_bridge::widgets::Provider, cell_h: f32) -> lay::Spans {
+    fn provider_spans(&self, p: &tang_android_bridge::widgets::Provider, cell_h: f32) -> lay::Spans {
         let size = lay::ProviderSize {
             min_w: p.min_w_dp,
             min_h: p.min_h_dp,
@@ -5083,7 +5083,7 @@ impl LauncherView {
     }
 
     /// Record a soak event for today and save soak.toml in the background.
-    fn soak_note(&mut self, what: &str, f: impl FnOnce(&mut launcher_core::soak::Soak, &str), cx: &mut Context<Self>) {
+    fn soak_note(&mut self, what: &str, f: impl FnOnce(&mut tang_core::soak::Soak, &str), cx: &mut Context<Self>) {
         let today = actions::today();
         if today.is_empty() {
             return;
@@ -5093,11 +5093,11 @@ impl LauncherView {
         let soak = self.soak.clone();
         let path = self.paths.soak.clone();
         let (w, gen) = (self.soak_writer.clone(), self.soak_writer.ticket());
-        cx.background_executor().spawn(async move { w.write(gen, "soak.toml", || launcher_core::config::save(&path, &soak)) }).detach();
+        cx.background_executor().spawn(async move { w.write(gen, "soak.toml", || tang_core::config::save(&path, &soak)) }).detach();
     }
 
     /// Notification summary for an app (same profile and package).
-    fn notif_for(&self, id: &AppId) -> Option<&launcher_android_bridge::events::AppNotifs> {
+    fn notif_for(&self, id: &AppId) -> Option<&tang_android_bridge::events::AppNotifs> {
         let &i = self.by_id.get(id)?;
         let r = &self.raw[i];
         self.notifs.get(&(r.serial, r.pkg.clone()))
@@ -5133,12 +5133,12 @@ impl LauncherView {
                 None => actions::toast("Home's packed... Dang!"),
             }
         } else {
-            let Some(id) = launcher_android_bridge::widgets::allocate() else { return };
+            let Some(id) = tang_android_bridge::widgets::allocate() else { return };
             if actions::pin_accept_widget(id) {
                 // The provider's own cell spans (as the picker uses), so a
                 // pinned 2x1 lands 2x1 and icons can share its rows.
                 let cell_h = self.geo.cell_h.max(48.0);
-                let sp = launcher_android_bridge::widgets::providers()
+                let sp = tang_android_bridge::widgets::providers()
                     .iter()
                     .find(|p| p.provider == r.key)
                     .map(|p| self.provider_spans(p, cell_h))
@@ -5147,10 +5147,10 @@ impl LauncherView {
                     self.buzz(actions::Haptic::Confirm);
                     self.save_layout(cx);
                 } else {
-                    launcher_android_bridge::widgets::remove(id);
+                    tang_android_bridge::widgets::remove(id);
                 }
             } else {
-                launcher_android_bridge::widgets::free(id);
+                tang_android_bridge::widgets::free(id);
                 actions::toast("The app snatched its widget back. Rude as hell.");
             }
         }
@@ -5174,7 +5174,7 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(ca(launcher_theme::Rgb(0), 0x80))
+                .bg(ca(tang_theme::Rgb(0), 0x80))
                 .flex()
                 .flex_col()
                 .justify_end()
@@ -5246,11 +5246,11 @@ impl LauncherView {
         // Not during an Undo window either: the removed widget's id is out of
         // `layout.widgets` but Undo would bring it back (freed = dead frame).
         if !self.widgets_reconciled && pending.is_none() && self.wdrag.is_none() && self.pending_removal.is_none() {
-            if let Some(bound) = launcher_android_bridge::widgets::bound_ids() {
+            if let Some(bound) = tang_android_bridge::widgets::bound_ids() {
                 self.widgets_reconciled = true;
                 for id in self.layout.leaked_widget_ids(&bound, pending) {
                     log::info!("freeing leaked widget id {id} (not in layout)");
-                    launcher_android_bridge::widgets::remove(id);
+                    tang_android_bridge::widgets::remove(id);
                 }
             }
         }
@@ -5258,20 +5258,20 @@ impl LauncherView {
             .widget_rects
             .iter()
             .filter(|(id, _)| *id >= 0 && Some(*id) != pending)
-            .map(|(id, r)| (*id, launcher_core::widget_geom::to_px(*r, scale)))
+            .map(|(id, r)| (*id, tang_core::widget_geom::to_px(*r, scale)))
             .collect();
         if rects != self.widget_sent {
             let ids: Vec<i32> = rects.iter().map(|(id, _)| *id).collect();
-            launcher_android_bridge::widgets::retain(&ids);
+            tang_android_bridge::widgets::retain(&ids);
             for (id, r) in &rects {
                 let dp = ((r[2] as f32 / scale) as i32, (r[3] as f32 / scale) as i32);
-                launcher_android_bridge::widgets::place(*id, *r, dp);
+                tang_android_bridge::widgets::place(*id, *r, dp);
             }
             self.widget_sent = rects;
         }
         if self.widgets_shown != Some(shown) {
             self.widgets_shown = Some(shown);
-            launcher_android_bridge::widgets::set_visible(shown);
+            tang_android_bridge::widgets::set_visible(shown);
         }
     }
 
@@ -5279,10 +5279,10 @@ impl LauncherView {
     /// jump, and fade with home (search swap) and the chrome α; sent only on
     /// change (quantised to 0.5 px / 1 %), never per frame at rest.
     fn widgets_motion(&mut self, scale: f32, dx_dp: f32, alpha: f32) {
-        let q = launcher_core::widget_geom::motion_q(dx_dp, scale, alpha);
+        let q = tang_core::widget_geom::motion_q(dx_dp, scale, alpha);
         if self.widget_motion_sent != Some(q) {
             self.widget_motion_sent = Some(q);
-            launcher_android_bridge::widgets::transform(q.0, q.1);
+            tang_android_bridge::widgets::transform(q.0, q.1);
         }
     }
 
@@ -5380,7 +5380,7 @@ impl LauncherView {
                     .child(popup::row(t, "gl-settings", popup::Row::new(popup::Glyph::Calendar, "Tweak that thang"))
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_menu = None;
-                            v.open_settings(Some(launcher_core::tang_settings::Section::Lowdown));
+                            v.open_settings(Some(tang_core::tang_settings::Section::Lowdown));
                             cx.notify();
                         })))
                     .child(popup::row(t, "gl-weather", popup::Row::new(popup::Glyph::Cloud, "Weather…"))
@@ -5560,7 +5560,7 @@ impl LauncherView {
     /// Page dots 20 dp above the dock: a dot per grid page (the home page
     /// ringed), a bar for Feed, a ring for Recordings; the shown page is
     /// accent and larger. Tapping a grid page's dot shows it.
-    fn page_dots(&self, t: &launcher_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn page_dots(&self, t: &tang_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
         let ws = self.current_ws();
         let Some(w) = self.layout.workspaces.get(ws) else { return div().into_any_element() };
         // The page on screen (special pages included), by index.
@@ -5572,7 +5572,7 @@ impl LauncherView {
         // a guessed "Page 1 of N" would be wrong. The 12 dp row reaches 48 dp.
         // motion: static invisible a11y node, nothing drawn
         let ax = self.a11y.on().then(|| {
-            let shown: Vec<_> = w.pages.iter().enumerate().filter(|(_, p)| av.shows(&launcher_core::pager::PageKind::parse(&p.kind))).collect();
+            let shown: Vec<_> = w.pages.iter().enumerate().filter(|(_, p)| av.shows(&tang_core::pager::PageKind::parse(&p.kind))).collect();
             let c = cur?;
             let n = shown.iter().position(|(i, _)| *i == c)? + 1;
             let kind = match w.pages[c].kind.as_str() {
@@ -5580,8 +5580,8 @@ impl LauncherView {
                 lay::PAGE_RECORDINGS => Some("Recordings"),
                 _ => None,
             };
-            Some(launcher_core::a11y::page(n, shown.len(), kind))
-        }).flatten().and_then(|text| self.a11y.mark_slop("page-dots", launcher_core::a11y::Role::View, text, 0, 18.0));
+            Some(tang_core::a11y::page(n, shown.len(), kind))
+        }).flatten().and_then(|text| self.a11y.mark_slop("page-dots", tang_core::a11y::Role::View, text, 0, 18.0));
         // Edge release: the shown page's dot wobbles (no haptic).
         let (wobble, moving) = self.edge_wobble_dx(self.motion_k(cx));
         if moving {
@@ -5591,7 +5591,7 @@ impl LauncherView {
             .pages
             .iter()
             .enumerate()
-            .filter(|(_, p)| av.shows(&launcher_core::pager::PageKind::parse(&p.kind)))
+            .filter(|(_, p)| av.shows(&tang_core::pager::PageKind::parse(&p.kind)))
             .map(|(i, p)| {
                 let on = Some(i) == cur;
                 // C11 (P10): colour and size tween between dots; A8: a new page's dot pops in (P8).
@@ -5633,7 +5633,7 @@ impl LauncherView {
     /// First manifest category keyword of an app (for folder names).
     fn app_category(&self, id: &AppId) -> Option<String> {
         let &i = self.by_id.get(id)?;
-        self.apps[i].keywords.iter().find(|k| k.source == launcher_core::Source::Category).map(|k| k.text.clone())
+        self.apps[i].keywords.iter().find(|k| k.source == tang_core::Source::Category).map(|k| k.text.clone())
     }
 
     /// Item under a target (home: visual → data row; dock: slot).
@@ -5670,7 +5670,7 @@ impl LauncherView {
     }
 
     /// Open ring's cached layout: centre, slots and the page's first app index.
-    fn folder_ring_now(&self) -> Option<(launcher_core::radial::Point, Vec<launcher_core::radial::Slot>, usize)> {
+    fn folder_ring_now(&self) -> Option<(tang_core::radial::Point, Vec<tang_core::radial::Slot>, usize)> {
         self.folder_open.as_ref()?;
         let m = self.folder_motion.as_ref().filter(|m| !m.closing)?;
         let l = m.layout.borrow();
@@ -5690,7 +5690,7 @@ impl LauncherView {
             return false;
         };
         let (x, y): (f32, f32) = (p.x.into(), p.y.into());
-        let d2 = |a: &launcher_core::radial::Point| (a.x - x).powi(2) + (a.y - y).powi(2);
+        let d2 = |a: &tang_core::radial::Point| (a.x - x).powi(2) + (a.y - y).powi(2);
         let outer = slots.iter().map(|s| ((s.pos.x - centre.x).powi(2) + (s.pos.y - centre.y).powi(2)).sqrt()).fold(0.0f32, f32::max) + 48.0;
         let inside = d2(&centre).sqrt() <= outer;
         let fd = self.folder_drag.as_mut().unwrap();
@@ -5915,7 +5915,7 @@ impl LauncherView {
         if let Item::App(id) = item {
             if let Some(&i) = self.by_id.get(id) {
                 let r = &self.raw[i];
-                if r.flags & launcher_android_bridge::raw::FLAG_SYSTEM == 0 && actions::can_uninstall(r) {
+                if r.flags & tang_android_bridge::raw::FLAG_SYSTEM == 0 && actions::can_uninstall(r) {
                     v.push(DropTarget::Uninstall);
                 }
             }
@@ -6308,9 +6308,9 @@ impl LauncherView {
     fn unhide(&mut self, entry: &str) {
         let path = self.paths.config.clone();
         let Ok(text) = std::fs::read_to_string(&path) else { return actions::toast("Well, hell. Couldn't read config.toml.") };
-        match launcher_core::menu::remove_hidden(&text, entry) {
+        match tang_core::menu::remove_hidden(&text, entry) {
             Ok(Some(new)) => {
-                let tmp = launcher_core::config_tmp(&path);
+                let tmp = tang_core::config_tmp(&path);
                 if std::fs::write(&tmp, new).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
                     let _ = std::fs::remove_file(&tmp);
                     return actions::toast("Well, hell. Couldn't write config.toml.");
@@ -6334,7 +6334,7 @@ impl LauncherView {
         let rows = 8 + usize::from(!self.layout.home.feed) + usize::from(self.layout.workspaces.len() > 1);
         let h = rows as f32 * popup::ROW_HIT + 8.0;
         let y = (f32::from(m.at.y) - 128.0).min(vh - bottom - h - 12.0).max(40.0);
-        use launcher_core::a11y::{self as ax, flag as axf, Role as AxRole};
+        use tang_core::a11y::{self as ax, flag as axf, Role as AxRole};
         // The row's spoken label is its visible text (one constant for both).
         let item = |id: &'static str, g: popup::Glyph, label: &'static str| {
             popup::row(t, id, popup::Row::new(g, label)).relative().children(self.a11y.mark(id, AxRole::Button, label, axf::CLICKABLE))
@@ -6466,14 +6466,14 @@ impl LauncherView {
         if !std::mem::take(&mut self.wall_sample_dirty) {
             return;
         }
-        let id = launcher_android_bridge::theme::wallpaper_id(1);
+        let id = tang_android_bridge::theme::wallpaper_id(1);
         if id.is_some() && id == self.wall_sampled {
             return;
         }
         self.wall_sampled = id;
         let path = self.paths.cache.join("wall-sample.img");
         let task = cx.background_executor().spawn(async move {
-            if !launcher_android_bridge::theme::copy_system_wallpaper(&path.to_string_lossy()) {
+            if !tang_android_bridge::theme::copy_system_wallpaper(&path.to_string_lossy()) {
                 return None;
             }
             let img = image::ImageReader::open(&path).ok()?.with_guessed_format().ok()?.decode().ok()?.thumbnail(256, 256).to_rgb8();
@@ -6491,7 +6491,7 @@ impl LauncherView {
                 }
             }
             // motion: static (a value, not a mount)
-            (n > 0).then(|| launcher_theme::Rgb((((r / n) as u32) << 16) | (((g / n) as u32) << 8) | (b / n) as u32))
+            (n > 0).then(|| tang_theme::Rgb((((r / n) as u32) << 16) | (((g / n) as u32) << 8) | (b / n) as u32))
         });
         cx.spawn(async move |this, cx| {
             let sample = task.await;
@@ -6515,7 +6515,7 @@ impl LauncherView {
 
     /// Row ids to show: search hits, else the deep-linked section, else all (`None`).
     fn settings_shown(&self) -> Option<Vec<&'static str>> {
-        use launcher_core::tang_settings as ts;
+        use tang_core::tang_settings as ts;
         if let Some(hits) = ts::search(self.settings_query.text()) {
             return Some(hits.into_iter().map(|r| r.id).collect());
         }
@@ -6525,7 +6525,7 @@ impl LauncherView {
 
     /// Pinned search pill under the settings title; a section chip shows
     /// while a deep link narrows the list (tap it to see everything).
-    fn settings_search_bar(&self, t: &launcher_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn settings_search_bar(&self, t: &tang_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
         let empty = self.settings_query.text().is_empty();
         let editing = self.focused == Some(FocusedField::SettingsSearch);
         let ph = "Find a settang…";
@@ -6576,7 +6576,7 @@ impl LauncherView {
             d.flex_none().when(l < 1.0, |d| d.max_h(px(h * l)).overflow_hidden().opacity(l))
         };
         let filtered = shown.is_some();
-        let sec_shown = |s: TSection| launcher_core::tang_settings::ROWS.iter().any(|r| r.section == s && show(r.id));
+        let sec_shown = |s: TSection| tang_core::tang_settings::ROWS.iter().any(|r| r.section == s && show(r.id));
         let sec_lv = |s: TSection| self.tog(65, s as u64, sec_shown(s)).clamp(0.0, 1.0);
         let header = |s: TSection| div().flex_none().px_4().pt(px(16.0 * sec_lv(s))).pb(px(4.0 * sec_lv(s))).when(sec_lv(s) < 1.0, |d| d.max_h(px(40.0 * sec_lv(s))).overflow_hidden().opacity(sec_lv(s))).ty(Type::Label).text_color(c(t.accent())).child(Type::Label.text(s.header()));
         let row = |id: &'static str, title: String, value: String| {
@@ -6735,7 +6735,7 @@ impl LauncherView {
                 v.edit.picker = Some(None);
                 cx.notify();
             })))
-            .child(row("set-icons", launcher_core::a11y::HM_ICONS.into(), match self.icon_style_str().as_str() {
+            .child(row("set-icons", tang_core::a11y::HM_ICONS.into(), match self.icon_style_str().as_str() {
                 "original" => "Original".to_string(),
                 "tinted" => "Tinted".to_string(),
                 _ => "Icon pack".to_string(),
@@ -6744,7 +6744,7 @@ impl LauncherView {
                 v.open_icon_picker(cx);
                 cx.notify();
             })))
-            .child(row("set-shape", launcher_core::a11y::HM_SHAPE.into(), ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop"][prefs.icon_shape.min(5) as usize].into()).on_click(cx.listener(|v, _, _w, cx| {
+            .child(row("set-shape", tang_core::a11y::HM_SHAPE.into(), ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop"][prefs.icon_shape.min(5) as usize].into()).on_click(cx.listener(|v, _, _w, cx| {
                 v.shape_picker = true;
                 cx.notify();
             })))
@@ -6820,7 +6820,7 @@ impl LauncherView {
                                 cx.notify();
                             })),
                     )
-                    .child(div().ty(Type::H2).text_color(c(t.text())).child(launcher_core::a11y::HM_SETTINGS)),
+                    .child(div().ty(Type::H2).text_color(c(t.text())).child(tang_core::a11y::HM_SETTINGS)),
             )
             .child(self.settings_search_bar(&t, cx))
             .child(list)
@@ -7078,7 +7078,7 @@ impl LauncherView {
                         div().id("safe-retry").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Give Tang another go")
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 v.safe_mode = false;
-                                let _ = launcher_core::config::save(&v.paths.guard, &launcher_core::guard::Guard::default());
+                                let _ = tang_core::config::save(&v.paths.guard, &tang_core::guard::Guard::default());
                                 cx.notify();
                             })),
                     ),
@@ -7148,7 +7148,7 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(ca(launcher_theme::Rgb(0), 0x60))
+                .bg(ca(tang_theme::Rgb(0), 0x60))
                 .flex()
                 .flex_col()
                 .justify_end()
@@ -7166,7 +7166,7 @@ impl LauncherView {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(div().px_2().text_color(c(t.text())).child(launcher_core::a11y::HM_SHAPE))
+                        .child(div().px_2().text_color(c(t.text())).child(tang_core::a11y::HM_SHAPE))
                         .child(div().flex().flex_wrap().justify_center().children(opts)),
                 )
                 .into_any_element(),
@@ -7259,10 +7259,10 @@ impl LauncherView {
     /// Private with a private space (locked or not).
     fn drawer_tabs(&self) -> Vec<DrawerTab> {
         let mut v = vec![DrawerTab::Personal];
-        if self.raw.iter().any(|r| r.flags & launcher_android_bridge::raw::FLAG_WORK != 0) {
+        if self.raw.iter().any(|r| r.flags & tang_android_bridge::raw::FLAG_WORK != 0) {
             v.push(DrawerTab::Work);
         }
-        if self.profile_facts.private.is_some() || self.raw.iter().any(|r| r.flags & launcher_android_bridge::raw::FLAG_PRIVATE != 0) {
+        if self.profile_facts.private.is_some() || self.raw.iter().any(|r| r.flags & tang_android_bridge::raw::FLAG_PRIVATE != 0) {
             v.push(DrawerTab::Private);
         }
         v
@@ -7275,8 +7275,8 @@ impl LauncherView {
             return None;
         }
         let t = self.themes.active();
-        let work_serial = self.raw.iter().find(|r| r.flags & launcher_android_bridge::raw::FLAG_WORK != 0).map(|r| r.serial);
-        let work_paused = self.raw.iter().any(|r| r.flags & launcher_android_bridge::raw::FLAG_WORK != 0 && r.flags & launcher_android_bridge::raw::FLAG_QUIET != 0);
+        let work_serial = self.raw.iter().find(|r| r.flags & tang_android_bridge::raw::FLAG_WORK != 0).map(|r| r.serial);
+        let work_paused = self.raw.iter().any(|r| r.flags & tang_android_bridge::raw::FLAG_WORK != 0 && r.flags & tang_android_bridge::raw::FLAG_QUIET != 0);
         let private_locked = self.profile_facts.private.unwrap_or(false);
         let bar = div().flex().mx_4().rounded(px(16.0)).border_2().border_color(c(t.text())).overflow_hidden().children(tabs.iter().map(|&tab| {
             let on = tab == self.drawer_tab;
@@ -7551,7 +7551,7 @@ impl LauncherView {
             // motion: static (invisible a11y probes, nothing drawn)
             .when(settled && self.a11y.on(), |d| d
                 .child(canvas(|_, _, _| {}, move |_, _, _, _| tiles_from.1.set(Some(tiles_from.0.borrow().len()))).absolute().size_0())
-                .children(self.a11y.mark(format!("{}drawer", crate::a11y::COVER), launcher_core::a11y::Role::Pane, "App drawer", launcher_core::a11y::flag::DISMISSABLE)))
+                .children(self.a11y.mark(format!("{}drawer", crate::a11y::COVER), tang_core::a11y::Role::Pane, "App drawer", tang_core::a11y::flag::DISMISSABLE)))
             .absolute()
             .left_0()
             .right_0()
@@ -7685,9 +7685,9 @@ impl LauncherView {
                                     .child(l.to_string())
                                     .children(self.a11y.mark_reach(
                                         format!("rail/{l}"),
-                                        launcher_core::a11y::Role::Button,
-                                        launcher_core::a11y::rail_jump(*l),
-                                        launcher_core::a11y::flag::CLICKABLE,
+                                        tang_core::a11y::Role::Button,
+                                        tang_core::a11y::rail_jump(*l),
+                                        tang_core::a11y::flag::CLICKABLE,
                                         0.0,
                                         0.0,
                                     ))
@@ -8217,10 +8217,10 @@ impl LauncherView {
         self.buzz(actions::Haptic::LongPress);
         let raw = self.raw[i].clone();
         let mut shortcuts = actions::shortcuts(&raw);
-        shortcuts.truncate(launcher_core::menu::MAX_SHORTCUTS);
+        shortcuts.truncate(tang_core::menu::MAX_SHORTCUTS);
         let facts = MenuFacts {
-            system: raw.flags & launcher_android_bridge::raw::FLAG_SYSTEM != 0,
-            updated: raw.flags & launcher_android_bridge::raw::FLAG_UPDATED_SYSTEM != 0,
+            system: raw.flags & tang_android_bridge::raw::FLAG_SYSTEM != 0,
+            updated: raw.flags & tang_android_bridge::raw::FLAG_UPDATED_SYSTEM != 0,
             can_uninstall: actions::can_uninstall(&raw),
             shortcuts: shortcuts.len(),
             can_pause: actions::can_pause_app(&raw.pkg),
@@ -8261,7 +8261,7 @@ impl LauncherView {
         if !self.layout.in_dock(&id) && self.layout.dock.has_room() {
             pins.push(MenuItem::AddDock);
         }
-        if launcher_android_bridge::widgets::providers().iter().any(|p| p.package == raw_pkg) {
+        if tang_android_bridge::widgets::providers().iter().any(|p| p.package == raw_pkg) {
             pins.push(MenuItem::Widgets);
         }
         items.splice(at..at, pins);
@@ -8277,7 +8277,7 @@ impl LauncherView {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(_) => return true,
         };
-        launcher_core::menu::add_hidden(&text, &id.0).is_err()
+        tang_core::menu::add_hidden(&text, &id.0).is_err()
     }
 
     /// Add the app to `search.hidden`, editing config.toml in place.
@@ -8291,9 +8291,9 @@ impl LauncherView {
                 return actions::toast("Couldn't hide that thang. config.toml won't open.");
             }
         };
-        match launcher_core::menu::add_hidden(&text, &id.0) {
+        match tang_core::menu::add_hidden(&text, &id.0) {
             Ok(Some(new)) => {
-                let tmp = launcher_core::config_tmp(&path);
+                let tmp = tang_core::config_tmp(&path);
                 let r = std::fs::write(&tmp, new).and_then(|_| std::fs::rename(&tmp, &path));
                 if let Err(e) = r {
                     let _ = std::fs::remove_file(&tmp);
@@ -8307,8 +8307,8 @@ impl LauncherView {
             Err(e) => {
                 log::error!("hide {}: {e}", id.0);
                 actions::toast(match e {
-                    launcher_core::menu::HideError::Parse(_) => "Couldn't hide: fix the error in config.toml first",
-                    launcher_core::menu::HideError::Unsafe => "Couldn't hide that thang. Add it to search.hidden in config.toml by hand.",
+                    tang_core::menu::HideError::Parse(_) => "Couldn't hide: fix the error in config.toml first",
+                    tang_core::menu::HideError::Unsafe => "Couldn't hide that thang. Add it to search.hidden in config.toml by hand.",
                 });
             }
         }
@@ -8377,11 +8377,11 @@ impl LauncherView {
         // Listed as paused, or the profile stopped since the last listing
         // (live check; no broadcast covers that case).
         let live_paused = !raw.primary && !actions::profile_available(raw.serial);
-        if live_paused && raw.flags & launcher_android_bridge::raw::FLAG_QUIET == 0 {
+        if live_paused && raw.flags & tang_android_bridge::raw::FLAG_QUIET == 0 {
             self.apps_dirty = true;
             self.relist(cx);
         }
-        if live_paused || raw.flags & launcher_android_bridge::raw::FLAG_QUIET != 0 {
+        if live_paused || raw.flags & tang_android_bridge::raw::FLAG_QUIET != 0 {
             let ok = actions::unpause_profile(raw.serial);
             log::info!("launch {}: profile paused, requested unpause (accepted={ok})", id.0);
             self.menu = None;
@@ -8512,7 +8512,7 @@ impl LauncherView {
         }
         let first = self.hits().first().cloned();
         // The Tang "Call recordings" entry opens like a tap (rec_view.rs).
-        if launcher_core::recordings::entry_on_enter(&q, first.is_some()) {
+        if tang_core::recordings::entry_on_enter(&q, first.is_some()) {
             self.search.set_text("");
             self.rec_open(cx);
             cx.notify();
@@ -8666,7 +8666,7 @@ impl LauncherView {
             .as_ref()
             .filter(|k| self.config.search.shows_reason(k))
             // The profile is already shown as a tag; don't repeat it as the reason.
-            .filter(|k| k.source != launcher_core::Source::Profile)
+            .filter(|k| k.source != tang_core::Source::Profile)
             .map(|k| format!("· {}", k.text))
             // Apps inside a folder say so when nothing else explains the hit.
             // motion: static (a string value, not a mount)
@@ -8912,7 +8912,7 @@ impl LauncherView {
             .child(name_el(fit.name_whole, c(t.text())).child(StyledText::new(label).with_highlights(highlights)))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let key = key.clone();
-                move |v, e: &MouseDownEvent, _w, _cx| v.press = Some((launcher_core::AppId(key.clone()), Instant::now(), e.position.y.into()))
+                move |v, e: &MouseDownEvent, _w, _cx| v.press = Some((tang_core::AppId(key.clone()), Instant::now(), e.position.y.into()))
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(move |v, _: &MouseUpEvent, _w, cx| {
                 let Some((pid, at, _)) = v.press.take() else { return };
@@ -8977,7 +8977,7 @@ impl LauncherView {
             .children((kept > 0).then(|| tang_ui::tag(t, "GrapheneOS").flex_none()))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let key = format!("setting:{id}");
-                move |v, e: &MouseDownEvent, _w, _cx| v.press = Some((launcher_core::AppId(key.clone()), Instant::now(), e.position.y.into()))
+                move |v, e: &MouseDownEvent, _w, _cx| v.press = Some((tang_core::AppId(key.clone()), Instant::now(), e.position.y.into()))
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(move |v, _: &MouseUpEvent, _w, cx| {
                 // Pair with this row's own mouse-down (like app rows): a scroll
@@ -9008,7 +9008,7 @@ impl LauncherView {
         // Rows grow with the font (max(40 dp, content)); the card holds them.
         let perm_rows_h: f32 = perms.iter().map(|(p, g)| popup::perm_row_height(fs, p.sublabel(*g).is_some())).sum();
         let natural = popup::natural_height(rows.len(), perm_rows_h, true, fs, width);
-        let place = launcher_core::menu::place(row_top, row_bottom, top, vh - bottom, popup::GAP, natural);
+        let place = tang_core::menu::place(row_top, row_bottom, top, vh - bottom, popup::GAP, natural);
         // Natural when it fits, else the side's space, never below min_h.
         let card_h = place.height(natural, popup::min_height(true, fs, width));
 
@@ -9051,7 +9051,7 @@ impl LauncherView {
         };
         let (r0, o0) = pop(0);
         card = card.child(div().relative().top(px(r0)).opacity(o0).child(popup::header(t, &app_label, fs)));
-        card = card.children(self.a11y.mark("menu-pane", launcher_core::a11y::Role::Pane, launcher_core::a11y::menu_pane(&app_label), launcher_core::a11y::flag::DISMISSABLE));
+        card = card.children(self.a11y.mark("menu-pane", tang_core::a11y::Role::Pane, tang_core::a11y::menu_pane(&app_label), tang_core::a11y::flag::DISMISSABLE));
         let (r1, o1) = pop(1);
         // Spec Q tab switch: pill slide + stretch, list slide, glyph moment.
         let tm = popup::tab_motion_from(m.tab_from, m.tab_retap, m.perms_tab as usize, m.tab_changed_at, Instant::now(), k);
@@ -9211,9 +9211,9 @@ impl LauncherView {
                     // neighbouring rows' nodes touch instead of overlapping.
                     .children(self.a11y.mark_box(
                         format!("menu-row/{n}"),
-                        launcher_core::a11y::Role::Button,
+                        tang_core::a11y::Role::Button,
                         if matches!(item, MenuItem::Open) { format!("Open {app_label}") } else { label.to_string() },
-                        launcher_core::a11y::flag::CLICKABLE | if matches!(item, MenuItem::Shortcut(_)) { launcher_core::a11y::flag::LONG_CLICKABLE } else { 0 },
+                        tang_core::a11y::flag::CLICKABLE | if matches!(item, MenuItem::Shortcut(_)) { tang_core::a11y::flag::LONG_CLICKABLE } else { 0 },
                         0.0,
                         (st, sb),
                     ))
@@ -9322,17 +9322,17 @@ impl LauncherView {
                 self.icons_moving.set(true);
             }
             let ax_btn = match item {
-                MenuItem::AppInfo => launcher_core::a11y::MenuButton::AppInfo,
-                MenuItem::Uninstall => launcher_core::a11y::MenuButton::Uninstall,
-                MenuItem::UninstallUpdates => launcher_core::a11y::MenuButton::UninstallUpdates,
-                MenuItem::Pause => launcher_core::a11y::MenuButton::Pause,
-                _ => launcher_core::a11y::MenuButton::Hide,
+                MenuItem::AppInfo => tang_core::a11y::MenuButton::AppInfo,
+                MenuItem::Uninstall => tang_core::a11y::MenuButton::Uninstall,
+                MenuItem::UninstallUpdates => tang_core::a11y::MenuButton::UninstallUpdates,
+                MenuItem::Pause => tang_core::a11y::MenuButton::Pause,
+                _ => tang_core::a11y::MenuButton::Hide,
             };
             div()
                 .id(("menu-btn", n))
                 .flex_none()
                 .relative()
-                .children(self.a11y.mark(format!("menu-btn/{n}"), launcher_core::a11y::Role::Button, launcher_core::a11y::menu_button(ax_btn, &app_label), launcher_core::a11y::flag::CLICKABLE))
+                .children(self.a11y.mark(format!("menu-btn/{n}"), tang_core::a11y::Role::Button, tang_core::a11y::menu_button(ax_btn, &app_label), tang_core::a11y::flag::CLICKABLE))
                 .child(button)
                 .on_mouse_down(MouseButton::Left, cx.listener(move |v, _: &MouseDownEvent, _w, cx| {
                     if let Some(m) = v.menu.as_mut() {
@@ -9587,9 +9587,9 @@ impl LauncherView {
                 // The node reports the 48 dp hit, not the 20 dp segment (J).
                 .children(self.a11y.mark(
                     format!("menu-tab/{n}"),
-                    launcher_core::a11y::Role::Button,
-                    launcher_core::a11y::tab(if n == 0 { "Actions" } else { "Permissions" }, n + 1, 2),
-                    launcher_core::a11y::flag::CLICKABLE | if selected { launcher_core::a11y::flag::SELECTED } else { 0 },
+                    tang_core::a11y::Role::Button,
+                    tang_core::a11y::tab(if n == 0 { "Actions" } else { "Permissions" }, n + 1, 2),
+                    tang_core::a11y::flag::CLICKABLE | if selected { tang_core::a11y::flag::SELECTED } else { 0 },
                 ))
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     let k = v.menu_k(cx);
@@ -9642,12 +9642,12 @@ impl LauncherView {
     /// Permissions tab: one 40 dp row (48 dp hit) per permission with a
     /// read-only switch; any row opens the app's system details page for its
     /// profile. Tang never flips a permission itself. Footer pinned.
-    fn perm_list(&self, m: &Menu, perms: &[(launcher_core::Perm, launcher_core::Grant)], width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    fn perm_list(&self, m: &Menu, perms: &[(tang_core::Perm, tang_core::Grant)], width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.themes.active();
         let fs = tang_ui::font_scale();
         // Pad top and bottom by the first/last row's slop (like the actions
         // list) so their whole 48 dp hit and node sit inside the scroll clip.
-        let edge = |p: Option<&(launcher_core::Perm, launcher_core::Grant)>| {
+        let edge = |p: Option<&(tang_core::Perm, tang_core::Grant)>| {
             p.map_or(0.0, |(perm, g)| ((popup::ROW_HIT - popup::perm_row_height(fs, perm.sublabel(*g).is_some())) / 2.0).max(0.0) + 0.5)
         };
         let mut list = div().id("menu-perms").size_full().flex().flex_col().pt(px(edge(perms.first()))).pb(px(edge(perms.last()))).overflow_y_scroll().track_scroll(&m.scroll);
@@ -9674,9 +9674,9 @@ impl LauncherView {
                 .bottom(px(-slop))
                 .children(self.a11y.mark(
                     format!("menu-perm/{n}"),
-                    launcher_core::a11y::Role::Toggle,
-                    launcher_core::a11y::perm(perm.label(), grant.is_on()),
-                    launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::CHECKABLE | if grant.is_on() { launcher_core::a11y::flag::CHECKED } else { 0 },
+                    tang_core::a11y::Role::Toggle,
+                    tang_core::a11y::perm(perm.label(), grant.is_on()),
+                    tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::CHECKABLE | if grant.is_on() { tang_core::a11y::flag::CHECKED } else { 0 },
                 ))
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     v.close_menu();
@@ -9751,12 +9751,12 @@ fn glyph_px(size: f32, g: popup::Glyph, color: gpui::Rgba) -> impl IntoElement {
 const WM_INK_TOP_EM: f32 = 0.231;
 const WM_INK_EM: f32 = 1.097 - WM_INK_TOP_EM;
 
-pub(crate) fn wordmark(t: &launcher_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
+pub(crate) fn wordmark(t: &tang_theme::Theme, h: f32, text: &str, width: f32) -> AnyElement {
     wordmark_ex(t, h, text, width, None)
 }
 
 /// The wordmark, with `field` (the live edit field) as its top layer.
-pub(crate) fn wordmark_ex(t: &launcher_theme::Theme, h: f32, text: &str, width: f32, field: Option<AnyElement>) -> AnyElement {
+pub(crate) fn wordmark_ex(t: &tang_theme::Theme, h: f32, text: &str, width: f32, field: Option<AnyElement>) -> AnyElement {
     // The widget's size (1, 2, 3 rows) picks the font size; the text never
     // shrinks to fit. It wraps at the width and whole lines that don't fit
     // the height are hidden (user decision 2026-11-26: "fixed size, clip").
@@ -9796,7 +9796,7 @@ pub(crate) fn wordmark_ex(t: &launcher_theme::Theme, h: f32, text: &str, width: 
     let (fill, halo) = tang_ui::wall_text_pair(t.text(), t.bg());
     let layers = [(3.0 * step, t.accent()), (2.0 * step, t.highlight()), (step, muted), (0.0, fill)];
     let mut stack = div().relative().h(px(h)).w_full().overflow_hidden();
-    let layer = |off: f32, dx: f32, dy: f32, col: launcher_theme::Rgb| {
+    let layer = |off: f32, dx: f32, dy: f32, col: tang_theme::Rgb| {
         div()
             .absolute()
             .left(px(24.0 + off + dx))
@@ -9888,8 +9888,8 @@ fn apply_tile_shape(shape: u8) {
 fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
     // Icons are sRGB bitmaps; on a P3-tagged surface re-encode them so they
     // are not shown over-saturated.
-    if launcher_theme::output_gamut() == Gamut::DisplayP3 {
-        launcher_theme::srgb8_to_p3_in_place(&mut icon.bgra, true);
+    if tang_theme::output_gamut() == Gamut::DisplayP3 {
+        tang_theme::srgb8_to_p3_in_place(&mut icon.bgra, true);
     }
     let buf = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(icon.w, icon.h, icon.bgra)?;
     Some(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)])))
@@ -9921,10 +9921,10 @@ impl Render for LauncherView {
             window.request_animation_frame();
         }
         self.sync_icon_style();
-        if launcher_theme::output_gamut() == Gamut::DisplayP3 && gpui_mobile::display_p3_state() == Some(false) {
+        if tang_theme::output_gamut() == Gamut::DisplayP3 && gpui_mobile::display_p3_state() == Some(false) {
             // Surface could not be tagged P3: re-encode everything as sRGB.
             log::warn!("display gamut: falling back to srgb");
-            launcher_theme::set_output_gamut(Gamut::Srgb);
+            tang_theme::set_output_gamut(Gamut::Srgb);
             // Wallpaper palette chroma depends on the gamut (key includes it).
             self.refresh_wallpaper();
             self.icons.clear();
@@ -9932,10 +9932,10 @@ impl Render for LauncherView {
             // Re-request home/dock/folder icons (as icon_shape/style do).
             self.rebuild(false);
             cx.notify();
-        } else if launcher_theme::output_gamut() == Gamut::Srgb && gpui_mobile::display_p3_state() == Some(true) {
+        } else if tang_theme::output_gamut() == Gamut::Srgb && gpui_mobile::display_p3_state() == Some(true) {
             // A later surface accepted Display-P3 (state is only 1 while requested).
             log::info!("display gamut: surface tagged P3 again, re-encoding");
-            launcher_theme::set_output_gamut(Gamut::DisplayP3);
+            tang_theme::set_output_gamut(Gamut::DisplayP3);
             // Wallpaper palette chroma depends on the gamut (key includes it).
             self.refresh_wallpaper();
             self.icons.clear();
@@ -10187,10 +10187,10 @@ impl Render for LauncherView {
         self.step_palette_lerp();
         let t = self.themes.active().clone();
         // System bar icons follow the theme's light/dark mode.
-        let light = t.palette.mode == launcher_theme::Mode::Light;
+        let light = t.palette.mode == tang_theme::Mode::Light;
         if self.light_bars != Some(light) {
             self.light_bars = Some(light);
-            launcher_android_bridge::theme::set_light_bars(light);
+            tang_android_bridge::theme::set_light_bars(light);
         }
         // Insets: Java's listener, else gpui-mobile's view of the window.
         let [mut top, bottom, left, right, _] = self.insets.map(|v| v / scale);
@@ -10314,10 +10314,10 @@ impl Render for LauncherView {
                 let m = self.results_motion.row(&self.hit_key(h), rm_now);
                 // motion: static (invisible a11y nodes)
                 let a11y = self.a11y.on().then(|| match h {
-                    AnyHit::App(h) => { let a = &self.apps[h.index]; launcher_core::a11y::app(&a.label, a.work, a.private, a.paused) }
+                    AnyHit::App(h) => { let a = &self.apps[h.index]; tang_core::a11y::app(&a.label, a.work, a.private, a.paused) }
                     AnyHit::Setting(h) => settings_catalog().entries[h.index].title.clone(),
                     AnyHit::Action(h) => h.action.title().to_string(),
-                }).and_then(|text| self.a11y.mark_box(format!("row/{}", self.hit_key(h)), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE, 0.0, ends));
+                }).and_then(|text| self.a11y.mark_box(format!("row/{}", self.hit_key(h)), tang_core::a11y::Role::Button, text, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::LONG_CLICKABLE, 0.0, ends));
                 let el = match h {
                     AnyHit::App(h) => self.row(h, row_w, ends, window, cx).into_any_element(),
                     AnyHit::Setting(h) => self.setting_row(h, row_w, ends, window, cx).into_any_element(),
@@ -10488,7 +10488,7 @@ impl Render for LauncherView {
         self.search.set_focused(search_on);
         let label = {
             let style = tang_ui::text_field::TextFieldStyle::on(&t, t.bg(), t.bg()).noodle(t.bg());
-            div().w_full().child(self.text_field_el("pill-field", FocusedField::Search, &style, launcher_core::a11y::pill_hint(filtering), cx)).into_any_element()
+            div().w_full().child(self.text_field_el("pill-field", FocusedField::Search, &style, tang_core::a11y::pill_hint(filtering), cx)).into_any_element()
         };
         // Long-press popup: animate, and drop it once the close finishes.
         let vw: f32 = window.viewport_size().width.into();
@@ -10525,9 +10525,9 @@ impl Render for LauncherView {
         let on_home = self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus()) && !self.drawer_open();
         let kind = self.page_kind();
         // motion: static (special pages ride page_x and the far jump (jump_look))
-        let special = (on_home && matches!(kind, launcher_core::pager::PageKind::Recordings | launcher_core::pager::PageKind::Feed)).then(|| {
+        let special = (on_home && matches!(kind, tang_core::pager::PageKind::Recordings | tang_core::pager::PageKind::Feed)).then(|| {
             let dots_h = 40.0;
-            let page = if kind == launcher_core::pager::PageKind::Feed {
+            let page = if kind == tang_core::pager::PageKind::Feed {
                 self.feed_page(top, bottom + dots_h, window, cx)
             } else {
                 self.recordings_page(top, bottom + dots_h, window, cx)
@@ -10536,11 +10536,11 @@ impl Render for LauncherView {
             // Feed bottom sheets draw inside `page`; the dots pill sits above it in
             // z, so fade it out with the sheet (and back in as it leaves) instead of
             // floating over sheet and scrim.
-            let dots_a = launcher_core::motion::under_sheet_alpha(
-                (kind == launcher_core::pager::PageKind::Feed && self.fx.feed_sheet.mounted()).then(|| self.fx.feed_sheet.progress(&self.fx.a)));
+            let dots_a = tang_core::motion::under_sheet_alpha(
+                (kind == tang_core::pager::PageKind::Feed && self.fx.feed_sheet.mounted()).then(|| self.fx.feed_sheet.progress(&self.fx.a)));
             // The article reader is a full sub-screen: the dots would sit on
             // its last lines, so they fade out while it's open (and back).
-            let reading = kind == launcher_core::pager::PageKind::Feed && self.feed_reading();
+            let reading = kind == tang_core::pager::PageKind::Feed && self.feed_reading();
             let dots_a = dots_a * (1.0 - self.tog(248, 0, reading).clamp(0.0, 1.0));
             // The feed page's reader push (fx.feed_screen) and this fade are
             // set after the clock's frame request; without this, Back from
@@ -10600,15 +10600,15 @@ impl Render for LauncherView {
                 let m = self.menu.as_ref().unwrap();
                 if let Some(icon) = self.menu_icon(m) {
                     // Tiles: scrim everything, then redraw the lifted icon above it.
-                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-all").top_0().bottom_0()).children(self.a11y.mark(crate::a11y::SCRIM, launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::DISMISSABLE)).into_any_element());
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-all").top_0().bottom_0()).children(self.a11y.mark(crate::a11y::SCRIM, tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_MENU, tang_core::a11y::flag::DISMISSABLE)).into_any_element());
                     menu_els.extend(self.menu_anchor_icon(m, icon, cx));
                 } else {
                     // Result rows: the pressed row's 40 dp band stays clear
                     // (full width), keeping its pressed highlight.
                     let (band_top, band_bottom) = popup::clear_band(m.y, vh);
-                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-top")).top_0().h(px(band_top)).children(self.a11y.mark(crate::a11y::SCRIM, launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::DISMISSABLE)).into_any_element());
-                    menu_els.push(dismiss(div().id("scrim-row").absolute().left_0().right_0()).top(px(band_top)).h(px(band_bottom - band_top)).children(self.a11y.mark("menu-scrim/row", launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::DISMISSABLE)).into_any_element());
-                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-bottom")).top(px(band_bottom)).bottom_0().children(self.a11y.mark("menu-scrim/bottom", launcher_core::a11y::Role::Button, launcher_core::a11y::CLOSE_MENU, launcher_core::a11y::flag::DISMISSABLE)).into_any_element());
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-top")).top_0().h(px(band_top)).children(self.a11y.mark(crate::a11y::SCRIM, tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_MENU, tang_core::a11y::flag::DISMISSABLE)).into_any_element());
+                    menu_els.push(dismiss(div().id("scrim-row").absolute().left_0().right_0()).top(px(band_top)).h(px(band_bottom - band_top)).children(self.a11y.mark("menu-scrim/row", tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_MENU, tang_core::a11y::flag::DISMISSABLE)).into_any_element());
+                    menu_els.push(dismiss(popup::scrim(t, alpha).id("scrim-bottom")).top(px(band_bottom)).bottom_0().children(self.a11y.mark("menu-scrim/bottom", tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_MENU, tang_core::a11y::flag::DISMISSABLE)).into_any_element());
                 }
                 let m = self.menu.as_ref().unwrap();
                 menu_els.extend(self.menu_view(m, p, vw, vh, top, bottom, left, cx));
@@ -10854,10 +10854,10 @@ impl Render for LauncherView {
                     .opacity(pill_a)
                     .children(self.a11y.mark(
                         "search",
-                        launcher_core::a11y::Role::EditText,
-                        launcher_core::a11y::pill(self.search.text(), filtering, pill_state == tang_ui::PillState::Loading, pill_state == tang_ui::PillState::Error),
+                        tang_core::a11y::Role::EditText,
+                        tang_core::a11y::pill(self.search.text(), filtering, pill_state == tang_ui::PillState::Loading, pill_state == tang_ui::PillState::Error),
                         {
-                            use launcher_core::a11y::flag::*;
+                            use tang_core::a11y::flag::*;
                             let st = pill_state;
                             CLICKABLE
                                 | if self.keyboard { FOCUSED } else { 0 }
@@ -10892,7 +10892,7 @@ impl Render for LauncherView {
                             .text_color(c(t.bg()))
                             .child(mode_key)
                             .relative()
-                            .children(self.a11y.mark("kb-toggle", launcher_core::a11y::Role::Button, launcher_core::a11y::kb_toggle(matches!(self.kb_mode, KeyboardMode::T9)), launcher_core::a11y::flag::CLICKABLE | if pill_state.accepts_input() { 0 } else { launcher_core::a11y::flag::DISABLED }))
+                            .children(self.a11y.mark("kb-toggle", tang_core::a11y::Role::Button, tang_core::a11y::kb_toggle(matches!(self.kb_mode, KeyboardMode::T9)), tang_core::a11y::flag::CLICKABLE | if pill_state.accepts_input() { 0 } else { tang_core::a11y::flag::DISABLED }))
                             .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                                 cx.stop_propagation();
                                 if v.pill_blocked_by_widget() {
@@ -11086,20 +11086,20 @@ fn reschedule_jobs(layout: &Layout) {
     let w = layout.weather.clone();
     let feed = layout.home.feed;
     // Benched device calendars must be out before the first lowdown query.
-    let cal = launcher_core::calendar::CalendarPrefs::load(&launcher_android_bridge::calendar::prefs_path(&actions::files_dir()));
-    launcher_android_bridge::calendar::set_hidden(&launcher_android_bridge::calendar::hidden_csv(&cal));
+    let cal = tang_core::calendar::CalendarPrefs::load(&tang_android_bridge::calendar::prefs_path(&actions::files_dir()));
+    tang_android_bridge::calendar::set_hidden(&tang_android_bridge::calendar::hidden_csv(&cal));
     std::thread::spawn(move || {
         if cal.links().next().is_some() {
-            launcher_android_bridge::calendar::configure(cal.refresh_h);
+            tang_android_bridge::calendar::configure(cal.refresh_h);
         }
         if w.enabled && w.has_place() {
-            launcher_android_bridge::lowdown::configure_weather(true, &launcher_core::weather::forecast_url(&w), w.refresh_h);
+            tang_android_bridge::lowdown::configure_weather(true, &tang_core::weather::forecast_url(&w), w.refresh_h);
         }
         if !feed { return }
-        launcher_android_bridge::feed::configure_job(true);
-        let db = launcher_android_bridge::feed::dir(&actions::files_dir()).join("feed.db");
+        tang_android_bridge::feed::configure_job(true);
+        let db = tang_android_bridge::feed::dir(&actions::files_dir()).join("feed.db");
         // Smart off (never opted in, turned off, or Feed reset "Start over"): cancel SmartJob.
         let smart = tang_feed::store::Store::open(&db).is_ok_and(|s| tang_feed::prefs::Prefs::load(&s).smart_topics);
-        launcher_android_bridge::feed::configure_smart_job(smart);
+        tang_android_bridge::feed::configure_smart_job(smart);
     });
 }

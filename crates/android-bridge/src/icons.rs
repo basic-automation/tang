@@ -15,7 +15,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use async_channel::{Receiver, Sender};
 #[cfg(target_os = "android")]
 use jni::objects::JValue;
-use launcher_core::AppId;
+use tang_core::AppId;
 
 use crate::RawApp;
 

@@ -30,7 +30,7 @@ use gpui::{
     div, px, Animation, AnimationExt, AnyElement, App, IntoElement, ParentElement, Window,
     prelude::FluentBuilder as _, SharedString, SpringAnimation, SpringConfig, Styled,
 };
-use launcher_theme::{Rgb, Theme};
+use tang_theme::{Rgb, Theme};
 
 use crate::tokens::{RADIUS_PILL, SHADOW};
 use crate::{c, ca, TypeExt};

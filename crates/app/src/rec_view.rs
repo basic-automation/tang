@@ -2,9 +2,9 @@
 //! cr_access, cr_list, cr_playing, cr_select, cr_cleanup, cr_search).
 //!
 //! A full-screen overlay like Home settings. Data comes from
-//! `launcher_android_bridge::recordings` (listing off the GPUI thread);
+//! `tang_android_bridge::recordings` (listing off the GPUI thread);
 //! filtering, grouping, formatting and review sets from
-//! `launcher_core::recordings`. Nothing here animates, so reduce motion
+//! `tang_core::recordings`. Nothing here animates, so reduce motion
 //! (animator scale 0) needs no special case.
 
 use std::cell::Cell;
@@ -13,9 +13,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{canvas, div, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollHandle, ScrollWheelEvent, TouchPhase};
-use launcher_android_bridge::recordings::{self as br, Access, Event, Permission, Position};
-use launcher_core::recordings::{self as rc, Direction, Filter, Recording, ReviewSet};
-use launcher_theme::Theme;
+use tang_android_bridge::recordings::{self as br, Access, Event, Permission, Position};
+use tang_core::recordings::{self as rc, Direction, Filter, Recording, ReviewSet};
+use tang_theme::Theme;
 use tang_ui::{c, ca, hard_shadow, rec_glyph, Type, TypeExt, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRowData, RecRowState};
 
 use super::{text_input, FocusedField, LauncherView, TextFieldState};
@@ -551,7 +551,7 @@ impl LauncherView {
         if self.rec.select.is_some() {
             return;
         }
-        self.buzz(launcher_android_bridge::actions::Haptic::LongPress);
+        self.buzz(tang_android_bridge::actions::Haptic::LongPress);
         if self.rec.playing.take().is_some() {
             br::stop();
         }

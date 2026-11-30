@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use launcher_android_bridge::events::{self, BridgeEvent, INSETS};
+use tang_android_bridge::events::{self, BridgeEvent, INSETS};
 
 type TextInputCallbackFn = Box<dyn FnMut(&str)>;
 
@@ -44,7 +44,7 @@ pub fn commit_text(t: &str) -> bool {
         return false;
     }
     // Text fields on the mirror protocol (text_input.rs): the host mirror.
-    use launcher_android_bridge::ime::host as mirror;
+    use tang_android_bridge::ime::host as mirror;
     if mirror::active() {
         match t {
             "\x08" => mirror::delete(false),
@@ -80,7 +80,7 @@ pub fn show_keyboard() {
 pub fn show_keyboard_with_type(t: KeyboardType) {
     *KEYBOARD_TYPE.lock().unwrap() = t;
     if !KEYBOARD.swap(true, Ordering::Relaxed) {
-        send_ime(IME_DP * launcher_android_bridge::host::density());
+        send_ime(IME_DP * tang_android_bridge::host::density());
     }
 }
 
@@ -159,7 +159,7 @@ mod frame {
 /// (DONE/BACK, kind 4), else the old keyboard just hides; false = nothing
 /// took it (the caller sends BridgeEvent::Back).
 pub fn ime_back() -> bool {
-    use launcher_android_bridge::ime::host as mirror;
+    use tang_android_bridge::ime::host as mirror;
     if KEYBOARD.load(Ordering::Relaxed) && mirror::active() {
         mirror::action(4, 0);
         return true;
@@ -174,7 +174,7 @@ pub fn ime_back() -> bool {
 /// Editing keys for mirror fields: arrows / Home / End / Delete and the
 /// Ctrl+A/C/X/V context-menu items. True when handled.
 pub fn ime_edit_key(key: &str, ctrl: bool, shift: bool) -> bool {
-    use launcher_android_bridge::ime::{host as mirror, menu_id};
+    use tang_android_bridge::ime::{host as mirror, menu_id};
     if !(KEYBOARD.load(Ordering::Relaxed) && mirror::active()) {
         return false;
     }

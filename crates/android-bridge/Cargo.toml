@@ -1,5 +1,5 @@
 [package]
-name = "launcher-android-bridge"
+name = "tang-android-bridge"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
@@ -7,7 +7,7 @@ publish = false
 description = "Android-only glue: JNI natives, LauncherApps data, icons, actions. Empty on desktop."
 
 [dependencies]
-launcher-core = { path = "../core" }
+tang-core = { path = "../core" }
 tang-feed = { path = "../feed", features = ["ort"] }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }

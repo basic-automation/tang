@@ -69,7 +69,7 @@ impl Backup {
             if id.is_empty() || id.starts_with('.') || id.contains(['/', '\\']) || id == "wallpaper" {
                 return Err(Error::ThemeName(id.clone()));
             }
-            launcher_theme::Theme::parse(id, src).map_err(|e| Error::Theme(id.clone(), e.to_string()))?;
+            tang_theme::Theme::parse(id, src).map_err(|e| Error::Theme(id.clone(), e.to_string()))?;
         }
         Ok(b)
     }
@@ -158,7 +158,7 @@ mod tests {
     }
 
     fn sample() -> Backup {
-        let nord = launcher_theme::builtin("nord").unwrap().palette.to_toml_hex();
+        let nord = tang_theme::builtin("nord").unwrap().palette.to_toml_hex();
         Backup {
             version: VERSION,
             config: toml::to_string(&Config::default()).unwrap(),

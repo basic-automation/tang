@@ -9,13 +9,15 @@ pub const THREADS: usize = 4;
 pub struct OrtEmbedder { session: Session, tok: WordPiece }
 
 impl OrtEmbedder {
-    /// Loads from the smart-topics model dir (`smart::dir`). On Android this also loads the
-    /// downloaded `libonnxruntime.so` (once per process).
+    /// Loads from the smart-topics model dir (`smart::dir`). On Android this also loads
+    /// `libonnxruntime.so` from the APK's native libs, by soname (once per process).
     pub fn load(model_dir: &Path) -> Result<Self, String> {
         #[cfg(target_os = "android")]
         {
-            let so = model_dir.join("libonnxruntime.so");
-            ort::init_from(so.to_string_lossy()).commit().map_err(|e| format!("ONNX Runtime: {e}"))?;
+            // Bundled in lib/arm64-v8a (scripts/run.sh); the app's linker namespace finds it.
+            ort::init_from("libonnxruntime.so").commit().map_err(|e| format!("ONNX Runtime: {e}"))?;
+            // Builds before 2026-11-30 downloaded a copy next to the model: free that space.
+            let _ = std::fs::remove_file(model_dir.join("libonnxruntime.so"));
         }
         let tok = WordPiece::from_tokenizer_json(&std::fs::read_to_string(model_dir.join("tokenizer.json")).map_err(|e| e.to_string())?)?;
         let session = Session::builder().and_then(|b| b.with_intra_threads(THREADS))

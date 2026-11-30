@@ -161,7 +161,7 @@ lowdown is the lowdown renamed. A separate branch renames the internals (`lowdow
 → `lowdown*`). This work calls it "lowdown" everywhere new and keeps its edits to the
 existing lowdown files to a few lines so that rename merges cleanly:
 
-- `launcher_core::lowdown::Event` gains `colour: Option<u32>`; the Java facts query appends
+- `tang_core::lowdown::Event` gains `colour: Option<u32>`; the Java facts query appends
   `CALENDAR_COLOR` as a 7th `event` field and the parser reads it.
 - `lowdownFacts` excludes benched device calendars (`CALENDAR_ID NOT IN …`, set via
   `calSetHidden`); `lowdownOpen(1, id ≤ 0)` falls back to the day view for ICS events.
@@ -180,7 +180,7 @@ Places that still treat them as separate (for the rename branch / Phase 9 owner)
 - Phase 9's "UI" item names `crates/app/src/tang_widgets.rs` + "lowdown render in ui.rs"
   separately; both draw the same lowdown.
 - Code: `lowdown_menu`, `lowdown_view*`, `refresh_lowdown`, `LowdownLog.java`,
-  `scripts/lowdown-battery.sh`, `launcher_core::lowdown` — all one surface, left for the
+  `scripts/lowdown-battery.sh`, `tang_core::lowdown` — all one surface, left for the
   rename branch. The menu header already reads "The Lowdown".
 
 ## How it plugs into Phase 9

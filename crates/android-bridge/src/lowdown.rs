@@ -1,7 +1,7 @@
 //! The Lowdown facts from `LauncherBridge.lowdownFacts()` (tab-separated
 //! lines). The parser is platform-free so it runs under `cargo test`.
 
-use launcher_core::lowdown::{Battery, Event, Facts, Instant};
+use tang_core::lowdown::{Battery, Event, Facts, Instant};
 
 /// Parse the bridge's lines. `now` is turned into local wall-clock seconds
 /// (UTC millis / 1000 + zone offset) so the core can format clock times.
@@ -52,7 +52,7 @@ mod jni_calls {
     use jni::objects::JValue;
 
     /// Current facts; `None` on a JNI failure (the lowdown keeps its last state).
-    pub fn facts() -> Option<launcher_core::lowdown::Facts> {
+    pub fn facts() -> Option<tang_core::lowdown::Facts> {
         call_bridge("lowdownFacts", |env, cls| {
             let v = env
                 .call_static_method(cls, jni::jni_str!("lowdownFacts"), jni::jni_sig!("()Ljava/lang/String;"), &[])
@@ -163,7 +163,7 @@ mod tests {
         assert_eq!(f.battery, Some(Battery { percent: 64, charging: true, full_in_min: Some(155) }));
         assert_eq!(f.now.minutes_until(f.event.as_ref().unwrap().start), 25);
         assert_eq!(f.event.unwrap().location.as_deref(), Some("Room 3"));
-        assert_eq!(launcher_core::lowdown::hhmm(f.now), "13:35");
+        assert_eq!(tang_core::lowdown::hhmm(f.now), "13:35");
     }
 
     #[test]
@@ -177,7 +177,7 @@ mod tests {
 /// Desktop: the clock and a fixed battery; no weather, alarms or calendar.
 #[cfg(not(target_os = "android"))]
 mod desktop {
-    pub fn facts() -> Option<launcher_core::lowdown::Facts> {
+    pub fn facts() -> Option<tang_core::lowdown::Facts> {
         let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
         let s = std::fs::read_to_string(crate::host::data_dir().join("lowdown.txt")).unwrap_or_default();
         let mut lines = format!("now\t{ms}\t0\n");

@@ -1,5 +1,5 @@
 [package]
-name = "launcher"
+name = "tang"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
@@ -10,11 +10,11 @@ crate-type = ["cdylib"]
 
 # Everything is Android-only; on the desktop this crate is empty.
 [target.'cfg(target_os = "android")'.dependencies]
-launcher-core = { path = "../core" }
-launcher-theme = { path = "../theme" }
+tang-core = { path = "../core" }
+tang-theme = { path = "../theme" }
 # No `desktop` feature: the phone reads real system_* palettes.
 tang-palette = { path = "../palette", default-features = false }
-launcher-android-bridge = { path = "../android-bridge" }
+tang-android-bridge = { path = "../android-bridge" }
 tang-feed = { path = "../feed", features = ["ort"] }
 tang-ui = { path = "../ui" }
 tang-motion = { path = "../motion", features = ["gpui"] }

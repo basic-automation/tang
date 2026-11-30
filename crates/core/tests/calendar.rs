@@ -1,8 +1,8 @@
 //! ICS parsing, recurrence, time zones, merge/dedup (docs/design/calendars.md).
-use launcher_core::calendar::ics::{self, When};
-use launcher_core::calendar::time::*;
-use launcher_core::calendar::zones::Zones;
-use launcher_core::calendar::*;
+use tang_core::calendar::ics::{self, When};
+use tang_core::calendar::time::*;
+use tang_core::calendar::zones::Zones;
+use tang_core::calendar::*;
 
 fn utc(y: i32, m: u32, d: u32, h: i64, mi: i64) -> i64 { days_from_civil(y, m, d) * DAY + h * 3600 + mi * 60 }
 

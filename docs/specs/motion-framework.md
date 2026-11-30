@@ -412,7 +412,7 @@ During flight the source and destination elements are hidden with alpha 0, and a
 | Refresh-rate pinning removed (window create, Java `setAnimating`, bridge, callers) | `window.rs`, `LauncherBridge.java`, `android-bridge`, `bundle_view.rs`, `ui.rs` |
 | `LauncherView.clock: FrameClock` fed by `frame_stamp()` (host fallback: monotonic ns) | `crates/app/src/ui.rs` `render` |
 | `motion_k()` = `MotionEnv::time_scale()` (never 0); `motion_reduced()` gates optional flourishes | `ui.rs` |
-| launcher-core `Spring` = closed-form propagator, no dt clamp, scale 0 → 0.25 floor | `crates/core/src/motion.rs` |
+| tang-core `Spring` = closed-form propagator, no dt clamp, scale 0 → 0.25 floor | `crates/core/src/motion.rs` |
 | Tokens, `sampled_easing` shim (settle cached), `spring_since` on tang-motion, `motion_ext::apply_look` | `crates/ui/src/{icon,pill,menu,motion_ext}.rs` |
 | Toggle: `toggle_ex(.., k: f32)` (time scale, not a reduce cut); chip row: widths on the stack | `menu.rs`, `chip_row.rs` |
 | `scripts/frame-check.sh` (gfxinfo framestats, SurfaceFlinger fallback, `tag=motion` lines) | `scripts/` |

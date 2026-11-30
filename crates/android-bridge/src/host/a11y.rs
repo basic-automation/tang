@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 
-/// Last encoded tree (`launcher_core::a11y::encode`): id, l, t, r, b (px), role, flags, text.
+/// Last encoded tree (`tang_core::a11y::encode`): id, l, t, r, b (px), role, flags, text.
 pub static TREE: Mutex<String> = Mutex::new(String::new());
 
 pub fn enabled() -> bool {
@@ -22,7 +22,7 @@ pub fn update(encoded: &str) {
 pub struct Node {
     pub rect: [f32; 4],
     pub text: String,
-    /// `launcher_core::a11y::flag` bits.
+    /// `tang_core::a11y::flag` bits.
     pub flags: u16,
 }
 

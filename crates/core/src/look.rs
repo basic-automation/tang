@@ -8,8 +8,8 @@
 
 use std::collections::BTreeMap;
 
-use launcher_theme::bundle::{self, Backdrop, Bundle, IconStyle};
-use launcher_theme::Palette;
+use tang_theme::bundle::{self, Backdrop, Bundle, IconStyle};
+use tang_theme::Palette;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, PaletteConfig, PaletteMode, PaletteVibrance, State};

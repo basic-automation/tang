@@ -4,7 +4,7 @@ buffers { size_kb: 65536 fill_policy: RING_BUFFER }
 data_sources { config { name: "android.surfaceflinger.frametimeline" } }
 data_sources { config { name: "linux.ftrace" ftrace_config {
   atrace_categories: "gfx" atrace_categories: "view" atrace_categories: "input"
-  atrace_apps: "dev.physics515.launcher"
+  atrace_apps: "dev.physics515.tang"
 } } }
 data_sources { config { name: "linux.process_stats" } }
 duration_ms: 15000

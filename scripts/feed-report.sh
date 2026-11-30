@@ -13,7 +13,7 @@
 #                        list-host requests only while the Browse lists sheet was open
 #   5. OPML              an import of ≥ 100 feeds logged, then a refresh, with no crash-loop fallback
 set -euo pipefail
-PKG=dev.physics515.launcher
+PKG=dev.physics515.tang
 pull() { adb shell "run-as $PKG cat files/$1" 2>/dev/null | tr -d '\r' || true; }
 
 case "${1:-}" in

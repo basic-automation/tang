@@ -1,5 +1,5 @@
 //! The launcher: GPUI UI on gpui-mobile's process-lived render thread, fed by
-//! `launcher-android-bridge`. Android-only; empty on the desktop.
+//! `tang-android-bridge`. Android-only; empty on the desktop.
 #![cfg(target_os = "android")]
 
 mod a11y;
@@ -7,8 +7,8 @@ mod persist;
 mod popup;
 mod ui;
 
-// Keep the JNI natives reachable so they are exported from liblauncher.so.
-pub use launcher_android_bridge::entry::*;
+// Keep the JNI natives reachable so they are exported from libtang.so.
+pub use tang_android_bridge::entry::*;
 
 /// Called by the bridge (`extern "Rust"`) on gpui-main once the first surface exists.
 #[no_mangle]

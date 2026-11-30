@@ -1,4 +1,4 @@
-package dev.physics515.launcher;
+package dev.physics515.tang;
 
 import android.app.AlarmManager;
 import android.app.WallpaperManager;
@@ -49,7 +49,7 @@ import java.util.List;
  * signatures in sync with crates/android-bridge (self_test checks them).
  */
 public final class LauncherBridge {
-    private static final String TAG = "launcher";
+    private static final String TAG = "tang";
     private static Context ctx;
     private static LauncherApps la;
     private static UserManager um;
@@ -1554,7 +1554,7 @@ public final class LauncherBridge {
     public static void openWallpaper() {
         Intent i = Intent.createChooser(new Intent(Intent.ACTION_SET_WALLPAPER), "Wallpaper")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try { ctx.startActivity(i); } catch (Exception e) { android.util.Log.w("launcher", "openWallpaper", e); }
+        try { ctx.startActivity(i); } catch (Exception e) { android.util.Log.w("tang", "openWallpaper", e); }
     }
 
     /** Web search for `q` in the default browser / search app. */

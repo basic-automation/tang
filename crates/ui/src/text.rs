@@ -8,7 +8,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui::{div, px, rems, Font, FontWeight, IntoElement, ParentElement, Pixels, Rems, SharedString, Styled, TextRun, Window};
-use launcher_theme::Rgb;
+use tang_theme::Rgb;
 
 use crate::{c, ca};
 
@@ -83,7 +83,7 @@ pub fn wall_text_pair(text: Rgb, bg: Rgb) -> (Rgb, Rgb) {
 }
 
 pub fn wall_text_pair_on(text: Rgb, bg: Rgb, wall: Option<Rgb>) -> (Rgb, Rgb) {
-    use launcher_theme::contrast_ratio;
+    use tang_theme::contrast_ratio;
     if let Some(w) = wall {
         let (fill, halo) = if contrast_ratio(bg, w) > contrast_ratio(text, w) { (bg, text) } else { (text, bg) };
         if contrast_ratio(fill, halo) >= 4.5 {
@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn wall_text_halo_contrasts_on_any_wallpaper() {
-        use launcher_theme::contrast_ratio;
+        use tang_theme::contrast_ratio;
         // Retro-stripe wallpaper, dark wallpaper palette: cream text on the
         // cream sky is illegible alone (exit 3.7 evidence) ...
         let (wall, text, bg) = (Rgb(0xefe2cc), Rgb(0xfdede4), Rgb(0x2a1410));
@@ -320,7 +320,7 @@ mod tests {
 #[cfg(test)]
 mod wall_tests {
     use super::*;
-    use launcher_theme::contrast_ratio;
+    use tang_theme::contrast_ratio;
 
     #[test]
     fn cream_wallpaper_gets_a_dark_fill() {

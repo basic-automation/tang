@@ -1,12 +1,12 @@
 //! Phase 5 command palette in the home pill: `>` (ABC) or a leading `#`
-//! (T9 pad) turns the pill into commands (launcher_core::command). The first
+//! (T9 pad) turns the pill into commands (tang_core::command). The first
 //! row is highlighted (`muted` fill) and Enter runs it. The drawer pill never
 //! runs commands.
 
 use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, MouseUpEvent, SharedString};
-use launcher_core::command::{self, Action, Row};
-use launcher_core::layout as lay;
-use launcher_core::KeyboardMode;
+use tang_core::command::{self, Action, Row};
+use tang_core::layout as lay;
+use tang_core::KeyboardMode;
 use tang_ui::{c, Type, TypeExt};
 
 use super::{popup, row_h, LauncherView};
@@ -55,7 +55,7 @@ impl LauncherView {
                 }
             }
             Action::Settings(i) => {
-                let id = launcher_core::settings_catalog().entries[i].id.clone();
+                let id = tang_core::settings_catalog().entries[i].id.clone();
                 self.launch_setting(&id);
             }
             Action::Tang { section, query } => {
@@ -124,7 +124,7 @@ impl LauncherView {
                     )
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().ty(Type::P).text_color(c(t.text_dim())).child(r.desc.clone()))
                     .children(swatches.map(|th| {
-                        let g = launcher_theme::output_gamut();
+                        let g = tang_theme::output_gamut();
                         div().flex_none().flex().gap_1().children(
                             [th.accent(), th.palette.blue.to_rgb_in(g), th.palette.muted.to_rgb_in(g), th.highlight()]
                                 .map(|col| div().size(px(12.0)).rounded(px(6.0)).bg(c(col)).border_1().border_color(c(t.text_dim()))),

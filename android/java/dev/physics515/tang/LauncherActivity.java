@@ -1,4 +1,4 @@
-package dev.physics515.launcher;
+package dev.physics515.tang;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -35,7 +35,7 @@ import android.window.OnBackInvokedDispatcher;
  * lifecycle/input forwarding. All logic lives in Rust.
  */
 public class LauncherActivity extends Activity implements SurfaceHolder.Callback {
-    static { System.loadLibrary("launcher"); }
+    static { System.loadLibrary("tang"); }
 
     private InputProxy input;
     private SurfaceView surface;
@@ -235,7 +235,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
                 }
                 a.startActivity(new Intent(android.provider.Settings.ACTION_HOME_SETTINGS));
             } catch (Exception e) {
-                android.util.Log.w("launcher", "requestDefaultHome", e);
+                android.util.Log.w("tang", "requestDefaultHome", e);
             }
         });
     }

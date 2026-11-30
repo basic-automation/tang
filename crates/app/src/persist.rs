@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use launcher_core::{Config, Layout, State};
+use tang_core::{Config, Layout, State};
 
 pub struct Paths {
     pub config: PathBuf,
@@ -19,8 +19,8 @@ pub struct Paths {
 
 impl Paths {
     pub fn new() -> Self {
-        let files = launcher_android_bridge::actions::files_dir();
-        let cache = launcher_android_bridge::actions::cache_dir();
+        let files = tang_android_bridge::actions::files_dir();
+        let cache = tang_android_bridge::actions::cache_dir();
         Self {
             config: files.join("config.toml"),
             state: files.join("state.toml"),
@@ -90,7 +90,7 @@ pub fn load_state(paths: &Paths) -> State {
 }
 
 /// Written to `<filesDir>/config.toml` on first run. Edit with
-/// `adb shell run-as dev.physics515.launcher` (or push a file); it is
+/// `adb shell run-as dev.physics515.tang` (or push a file); it is
 /// re-read whenever the launcher comes back to the foreground.
 pub const DEFAULT_CONFIG: &str = r#"# Launcher config. Re-read when the launcher resumes.
 # Themes: builtin names (tokyo-night, catppuccin, catppuccin-latte, everforest,

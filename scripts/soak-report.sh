@@ -5,8 +5,8 @@
 set -euo pipefail
 OUT=${1:-target/soak.toml}
 mkdir -p "$(dirname "$OUT")"
-adb shell run-as dev.physics515.launcher cat files/soak.toml > "$OUT"
+adb shell run-as dev.physics515.tang cat files/soak.toml > "$OUT"
 echo "pulled $OUT ($(wc -l < "$OUT") lines)"
-cargo run -q -p launcher-core --example soak_report -- "$OUT"
+cargo run -q -p tang-core --example soak_report -- "$OUT"
 echo
 echo "Live events: adb logcat -d | grep 'tang soak:'"

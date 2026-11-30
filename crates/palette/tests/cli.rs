@@ -1,7 +1,7 @@
 #![cfg(feature = "desktop")]
 use std::process::Command;
 
-use launcher_theme::{contrast_ratio, Mode, Theme};
+use tang_theme::{contrast_ratio, Mode, Theme};
 
 #[test]
 fn cli_on_generated_image_and_hex() {

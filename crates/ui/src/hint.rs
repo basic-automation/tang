@@ -9,7 +9,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{canvas, div, prelude::*, px, AnyElement, SharedString};
-use launcher_theme::Theme;
+use tang_theme::Theme;
 
 use crate::icon::motion::LIFT_SPRING;
 use crate::menu::{shake_dur, spring_since};

@@ -7,8 +7,8 @@ publish = false
 description = "Desktop GPUI preview of the launcher UI over fake apps (fast iteration without a phone)."
 
 [dependencies]
-launcher-core = { path = "../core" }
-launcher-theme = { path = "../theme" }
+tang-core = { path = "../core" }
+tang-theme = { path = "../theme" }
 tang-ui = { path = "../ui" }
 gpui = { package = "gpui-pre", version = "=0.3.6" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.6", features = ["wayland", "x11"] }

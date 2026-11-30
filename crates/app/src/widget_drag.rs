@@ -2,7 +2,7 @@
 //! (long-press a preview) or moved in edit mode, a widget-sized ghost tracks
 //! the finger 1:1 over home, holding at a screen edge turns the page and the
 //! drop lands on release. Placement follows the Pixel launcher (Launcher3
-//! `Workspace#manageReorderOnDragOver`, solver in `launcher_core::reorder`):
+//! `Workspace#manageReorderOnDragOver`, solver in `tang_core::reorder`):
 //! a free nearest spot shows its outline at once; an occupied one plays a
 //! hint (the items in the way nudge toward where they'd go) and, after the
 //! finger rests `REORDER_TIMEOUT`, the solution applies (items glide through
@@ -16,9 +16,9 @@
 use std::time::Instant;
 
 use gpui::{div, img, prelude::*, px, AnyElement, Context};
-use launcher_android_bridge::actions;
-use launcher_core::layout::{self as lay, Cell, Pos};
-use launcher_core::reorder::{self, Piece, Span};
+use tang_android_bridge::actions;
+use tang_core::layout::{self as lay, Cell, Pos};
+use tang_core::reorder::{self, Piece, Span};
 use tang_ui::{c, ca, Type, TypeExt};
 
 use super::{LauncherView, TOUCH_SLOP};
@@ -737,7 +737,7 @@ impl LauncherView {
                 self.layout.widgets.push(lay::HostedWidget { id, provider: provider.clone(), rows: h, min_rows: 1, at, cols: w, page: page_id.clone(), ws: tag, min_cols: 0, max_cols: 0, max_rows: 0 });
                 self.tang_widget_added(&provider);
             }
-            WKind::New { provider, serial, tang: false } => match launcher_android_bridge::widgets::add(&provider, serial) {
+            WKind::New { provider, serial, tang: false } => match tang_android_bridge::widgets::add(&provider, serial) {
                 Some(id) => {
                     let sp = d.lim.unwrap_or(lay::Spans { min: (1, 1), def: (w as u32, h as u32), max: (0, 0), handles: (true, true) });
                     let (min_cols, min_rows, max_cols, max_rows) = limit_fields(&sp);

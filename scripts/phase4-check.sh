@@ -10,7 +10,7 @@ pass=0; fail=0
 ok()  { echo "PASS  $1"; pass=$((pass+1)); }
 bad() { echo "FAIL  $1"; fail=$((fail+1)); }
 shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
-log_since() { adb logcat -d -T "$T0" 2>/dev/null | grep " launcher: " ; }
+log_since() { adb logcat -d -T "$T0" 2>/dev/null | grep " tang: " ; }
 mark() { T0=$(adb shell 'date +"%m-%d %H:%M:%S.000"'); }
 sz=$(adb shell wm size | awk '{print $3}' | tail -1); W=${sz%x*}; H=${sz#*x}
 cx=$((W/2))
@@ -62,6 +62,6 @@ shot 07-shade
 adb shell cmd statusbar collapse; sleep 0.5
 
 # 7. Crash check over the whole run
-if adb logcat -d -T "$T0" | grep -qE "launcher.*panic|FATAL EXCEPTION.*physics515"; then bad "no panic"; else ok "no panic"; fi
+if adb logcat -d -T "$T0" | grep -qE "tang.*panic|FATAL EXCEPTION.*physics515"; then bad "no panic"; else ok "no panic"; fi
 
 echo "---- $pass passed, $fail failed; screenshots in $OUT (review 02,03,04,06,07 by eye)"

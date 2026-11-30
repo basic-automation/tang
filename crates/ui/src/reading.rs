@@ -7,7 +7,7 @@
 
 use std::io::Read;
 
-use launcher_theme::{contrast_ratio, Rgb};
+use tang_theme::{contrast_ratio, Rgb};
 
 /// Reading face. `Tang` is today's DM Mono (already registered at launch).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -168,8 +168,8 @@ mod tests {
 
     #[test]
     fn wallpaper_reader_clears_body_contrast() {
-        for name in launcher_theme::builtin_names() {
-            let t = launcher_theme::builtin(name).unwrap();
+        for name in tang_theme::builtin_names() {
+            let t = tang_theme::builtin(name).unwrap();
             let wall = Colors { bg: t.bg(), text: t.text(), dim: t.text_dim(), link: t.accent(), code: t.surface() };
             let k = Palette::Wallpaper.colors(wall);
             assert!(contrast_ratio(k.text, k.bg) >= BODY_MIN, "{name}: {}", contrast_ratio(k.text, k.bg));
