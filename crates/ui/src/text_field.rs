@@ -775,8 +775,17 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
                 on2(FieldEvent::Effects(fx), window, cx);
             });
             let (lay, geo2, on2, gs_l, text_l) = (layout.clone(), geo.clone(), on_p.clone(), gs.clone(), text_g.clone());
+            let bar_l = geo.clone();
             window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
-                if !phase.bubble() || !gs_l.borrow().is_active() {
+                if !phase.bubble() {
+                    return;
+                }
+                // No Down precedes a touch long press (taps alone synthesize
+                // one), so a Started over the field starts the gesture itself.
+                let fresh = e.phase == TouchPhase::Started
+                    && visible.contains(&e.start_position)
+                    && !(toolbar_shown && bar_l.get().toolbar.contains(&e.start_position));
+                if !gs_l.borrow().is_active() && !fresh {
                     return;
                 }
                 let p = if e.phase == TouchPhase::Started { e.start_position } else { e.position };
@@ -998,6 +1007,17 @@ pub mod gesture {
                         Gesture::DraggingCaret
                     }
                 }
+                (Gesture::Idle, Input::LongPress(Phase::Began)) => {
+                    // Touch platforms synthesize Down/Up only for a completed
+                    // tap, so a stationary long press arrives from Idle; the
+                    // owner forwards it only when it started over the field.
+                    if !c.focused {
+                        fx.push(Focus);
+                    }
+                    let word = TextEdit::word_range_at(text, c.idx);
+                    fx.extend([SelectWord(c.idx), Haptic, ShowHandles(true), HideToolbar]);
+                    Gesture::SelectingByDrag { word }
+                }
                 (Gesture::Pressed { idx, .. }, Input::LongPress(Phase::Began)) => {
                     if !c.focused {
                         fx.push(Focus);
@@ -1125,6 +1145,25 @@ pub mod gesture {
             g.step(Input::Down { handle: None }, &ctx(true, Selection::caret(7), 7, 70.0, t1), text);
             let fx = g.step(Input::Up, &ctx(true, Selection::caret(7), 7, 70.0, t1), text);
             assert_eq!(fx, vec![Effect::SelectWord(7), Effect::ShowHandles(true), Effect::ShowToolbar]);
+        }
+
+        #[test]
+        fn stationary_long_press_selects_word_and_shows_toolbar() {
+            // Touch: no Down before the long press, finger never moves.
+            let t0 = Instant::now();
+            let text = "one two three";
+            let mut g = GestureState::default();
+            let fx = g.step(Input::LongPress(Phase::Began), &ctx(false, Selection::caret(0), 5, 50.0, t0), text);
+            assert_eq!(fx, vec![Effect::Focus, Effect::SelectWord(5), Effect::Haptic, Effect::ShowHandles(true), Effect::HideToolbar]);
+            let fx = g.step(Input::LongPress(Phase::Ended), &ctx(true, Selection { anchor: 4, head: 7 }, 5, 50.0, t0), text);
+            assert_eq!(fx, vec![Effect::ImeSync, Effect::ShowToolbar]);
+            assert_eq!(g.g, Gesture::Idle);
+            // Same with a preceding Down (mouse platforms).
+            let mut g = GestureState::default();
+            g.step(Input::Down { handle: None }, &ctx(true, Selection::caret(0), 5, 50.0, t0), text);
+            let fx = g.step(Input::LongPress(Phase::Began), &ctx(true, Selection::caret(0), 5, 50.0, t0), text);
+            assert!(fx.contains(&Effect::SelectWord(5)) && !fx.contains(&Effect::Focus));
+            assert_eq!(g.step(Input::LongPress(Phase::Ended), &ctx(true, Selection { anchor: 4, head: 7 }, 5, 50.0, t0), text), vec![Effect::ImeSync, Effect::ShowToolbar]);
         }
 
         #[test]
