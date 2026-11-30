@@ -211,7 +211,9 @@ impl LauncherView {
     /// is outside the part of the reader the player doesn't cover, glide the scroll so it sits a
     /// quarter of the way down. `first` = child index of block 0 in the reader body. Call each
     /// reader render; it steps its own spring and asks for frames while it moves.
-    pub(super) fn feed_speak_follow(&mut self, first: usize) {
+    /// Returns true while the glide is moving: the caller keeps frames coming (a paused
+    /// player has no poll renders, so without that the glide stalled after one step).
+    pub(super) fn feed_speak_follow(&mut self, first: usize) -> bool {
         let sc = self.feed.sheet_scroll.clone();
         if let Some(i) = self.feed_speak_index().filter(|i| self.feed.speak.followed != Some(*i)) {
             self.feed.speak.followed = Some(i);
@@ -238,8 +240,10 @@ impl LauncherView {
             let mut off = sc.offset();
             off.y = px(from + (to - from) * e);
             sc.set_offset(off);
-            if moving { self.icons_moving.set(true) } else { self.feed.speak.follow = None }
+            if moving { self.icons_moving.set(true); return true }
+            self.feed.speak.follow = None;
         }
+        false
     }
 
     /// Header button: the same pill and text whatever the state (the player shows the state).

@@ -1615,6 +1615,7 @@ impl LauncherView {
                     .child(dm(Type::P, c(k.text), "Open in Vanadium")))
                 .on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&link, true); })));
         let mut body = div().id("feed-reader").opacity(alpha).flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll).mb(px(bottom)).px(px(side)).pb(px(24.0 + self.feed_speak_pad())).flex().flex_col().gap(px(gap));
+        let mut following = false;
         match &art {
             None => body = body.child(read_text(face, rd.size_dp(), lh, false, c(k.dim), "Loading…").relative().children(self.a11y.mark("feed-reader-loading", ax::Role::View, "Loading…", 0))),
             Some(Err(err)) => {
@@ -1624,7 +1625,7 @@ impl LauncherView {
             Some(Ok(a)) => {
                 let hero = a.hero.clone().or(e.item.thumbnail.clone());
                 // Read aloud follows the sentence: block 0 sits after [hero], title, meta.
-                self.feed_speak_follow(hero.is_some() as usize + 2);
+                following = self.feed_speak_follow(hero.is_some() as usize + 2);
                 if let Some(h) = hero {
                     body = body.child(self.feed_reader_image(k, "feed-hero-img", h, None, None, cx));
                 }
@@ -1704,7 +1705,7 @@ impl LauncherView {
         }
         let player = self.feed_speak_player(t, bottom, cx);
         // motion: static (invisible frame driver while the reading theme cross-fades)
-        div().size_full().relative().flex().flex_col().bg(c(k.bg)).child(chrome).child(body).children(fading.then(fade_frame)).children(player).into_any_element()
+        div().size_full().relative().flex().flex_col().bg(c(k.bg)).child(chrome).child(body).children((fading || following).then(fade_frame)).children(player).into_any_element()
     }
 
     /// The face to draw the reader in now: the chosen one once it is registered, else DM Mono.
