@@ -1645,15 +1645,25 @@ impl LauncherView {
                             let ax_txt = self.a11y.mark(format!("feed-reader-p/{bi}"), ax::Role::View, txt.clone(), 0);
                             // Read-aloud highlight hook: the sentence being read crossfades with the last one.
                             let lead = if matches!(b, Block::Bullet(_)) { "• ".len() } else { 0 };
-                            let mut hl: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> = ranges.iter().cloned().map(|r| (r, style)).collect();
-                            for (r, al) in self.feed_speak_ranges(bi) {
-                                let r = (r.start + lead).min(txt.len())..(r.end + lead).min(txt.len());
-                                if r.is_empty() || !txt.is_char_boundary(r.start) || !txt.is_char_boundary(r.end) || al <= 0.0 { continue }
-                                let bg = tang_ui::enter::fade(ca(t.accent(), 0x40), al);
-                                hl.retain(|(x, _)| x.end <= r.start || x.start >= r.end);
-                                hl.push((r, gpui::HighlightStyle { background_color: Some(bg.into()), ..Default::default() }));
-                            }
-                            hl.sort_by_key(|(x, _)| x.start);
+                            // Spoken text over a link keeps the underline and inverts (link-coloured
+                            // fill, page-coloured letters) so the highlight shows on red links too.
+                            let spoken: Vec<_> = self.feed_speak_ranges(bi).into_iter()
+                                .map(|(r, al)| ((r.start + lead).min(txt.len())..(r.end + lead).min(txt.len()), al))
+                                .filter(|(r, al)| !r.is_empty() && txt.is_char_boundary(r.start) && txt.is_char_boundary(r.end) && *al > 0.0)
+                                .collect();
+                            let hl: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> = para_segments(&ranges, &spoken).into_iter().map(|(r, link, al)| {
+                                let st = match (link, al) {
+                                    (true, None) => style,
+                                    (true, Some(al)) => gpui::HighlightStyle {
+                                        color: Some(mix(c(k.link), c(k.bg), al).into()),
+                                        background_color: Some(tang_ui::enter::fade(c(k.link), al).into()),
+                                        ..style
+                                    },
+                                    (false, Some(al)) => gpui::HighlightStyle { background_color: Some(tang_ui::enter::fade(ca(t.accent(), 0x40), al).into()), ..Default::default() },
+                                    (false, None) => gpui::HighlightStyle::default(),
+                                };
+                                (r, st)
+                            }).collect();
                             let styled = gpui::StyledText::new(txt).with_highlights(hl);
                             links += 1;
                             let text = gpui::InteractiveText::new(("feed-para", links), styled)
@@ -3023,3 +3033,45 @@ mod row_marker_tests {
     }
 }
 
+/// Linear blend from `a` to `b` by `t` (0..=1).
+fn mix(a: gpui::Rgba, b: gpui::Rgba, t: f32) -> gpui::Rgba {
+    let t = t.clamp(0.0, 1.0);
+    gpui::Rgba { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t }
+}
+
+/// Split a paragraph into non-overlapping styled segments: each is (range, inside a
+/// link, read-aloud alpha). Unstyled gaps are left out. Overlaps keep both marks so a
+/// spoken sentence inside a link still highlights.
+fn para_segments(links: &[std::ops::Range<usize>], spoken: &[(std::ops::Range<usize>, f32)]) -> Vec<(std::ops::Range<usize>, bool, Option<f32>)> {
+    let mut cuts: Vec<usize> = links.iter().flat_map(|r| [r.start, r.end]).chain(spoken.iter().flat_map(|(r, _)| [r.start, r.end])).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out: Vec<(std::ops::Range<usize>, bool, Option<f32>)> = vec![];
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let link = links.iter().any(|r| r.start <= a && b <= r.end);
+        let al = spoken.iter().filter(|(r, _)| r.start <= a && b <= r.end).map(|(_, al)| *al).fold(None, |m: Option<f32>, x| Some(m.map_or(x, |m| m.max(x))));
+        if !link && al.is_none() { continue }
+        match out.last_mut() {
+            Some((r, l, x)) if r.end == a && *l == link && *x == al => r.end = b,
+            _ => out.push((a..b, link, al)),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod para_segment_tests {
+    use super::*;
+    #[test]
+    fn spoken_sentence_inside_a_link_keeps_both_marks() {
+        // link 4..20, sentence 0..12
+        let s = para_segments(&[4..20], &[(0..12, 1.0)]);
+        assert_eq!(s, vec![(0..4, false, Some(1.0)), (4..12, true, Some(1.0)), (12..20, true, None)]);
+    }
+    #[test]
+    fn sentence_wholly_within_link_and_plain_links() {
+        assert_eq!(para_segments(&[0..30], &[(5..10, 0.5)]), vec![(0..5, true, None), (5..10, true, Some(0.5)), (10..30, true, None)]);
+        assert_eq!(para_segments(&[2..4, 6..8], &[]), vec![(2..4, true, None), (6..8, true, None)]);
+    }
+}
