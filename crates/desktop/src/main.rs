@@ -56,7 +56,11 @@ fn parse_args() -> Opts {
             "--density" => o.density = val().parse().unwrap_or_else(|_| usage()),
             "--night" => unsafe { std::env::set_var("TANG_NIGHT", "1") },
             "--day" => unsafe { std::env::set_var("TANG_NIGHT", "0") },
-            "--script" => o.script = Some(val().into()),
+            "--script" => {
+                o.script = Some(val().into());
+                // Element targeting / expect_text read the a11y tree.
+                unsafe { std::env::set_var("TANG_A11Y", "1") };
+            }
             "--shots" => o.shots = val().into(),
             "--stay" => o.exit_after_script = false,
             "-h" | "--help" => usage(),
@@ -155,6 +159,10 @@ fn main() {
         cx.observe_keystrokes(move |e, window, cx| {
             let k = &e.keystroke;
             let ctrl = k.modifiers.control;
+            if gpui_mobile::ime_edit_key(&k.key, ctrl, k.modifiers.shift) {
+                window.refresh();
+                return;
+            }
             match k.key.as_str() {
                 "f12" => {
                     let p = script::shot_path(&opts_shots(), "manual");
@@ -164,9 +172,7 @@ fn main() {
                 "home" => return events::send(BridgeEvent::Home),
                 "h" if ctrl => return events::send(BridgeEvent::Home),
                 "escape" => {
-                    if gpui_mobile::keyboard_visible() {
-                        gpui_mobile::hide_keyboard();
-                    } else {
+                    if !gpui_mobile::ime_back() {
                         events::send(BridgeEvent::Back);
                     }
                     return;

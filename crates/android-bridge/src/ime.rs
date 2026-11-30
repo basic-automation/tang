@@ -89,6 +89,8 @@ pub fn drain() -> Vec<ImeEvent> {
 /// Drop reports meant for the previous field (focus change). Nothing stale is
 /// left to filter, so no sync is pending either.
 pub fn clear() {
+    #[cfg(not(target_os = "android"))]
+    host::deactivate();
     QUEUE.lock().unwrap().clear();
     let mut g = GENS.lock().unwrap();
     g.applied = g.sent;
@@ -139,6 +141,137 @@ pub fn sync(text: &str, sel: (i32, i32), comp: (i32, i32), text_changed: bool, r
     #[cfg(not(target_os = "android"))]
     {
         *LAST_SYNC.lock().unwrap() = Some((text.to_string(), sel, comp, gen, text_changed, restart));
+        host::apply_sync(text, sel, comp, gen);
+    }
+}
+
+/// Desktop stand-in for Java's `InputProxy` mirror (crates/desktop): owns the
+/// text, selection and composing span, applies keys like a hardware keyboard
+/// on the phone, reports full snapshots, and acks every Rust sync (kind 9).
+#[cfg(not(target_os = "android"))]
+pub mod host {
+    use super::{push, ImeEvent, KIND_SYNCED};
+    use std::sync::Mutex;
+
+    struct Mirror {
+        text: String,
+        /// UTF-16 (anchor, head).
+        sel: (i32, i32),
+        comp: (i32, i32),
+        seq: i32,
+        active: bool,
+    }
+    static M: Mutex<Mirror> = Mutex::new(Mirror { text: String::new(), sel: (0, 0), comp: (-1, -1), seq: 0, active: false });
+
+    fn u16_to_byte(s: &str, u: i32) -> usize {
+        let mut n = 0i32;
+        for (i, ch) in s.char_indices() {
+            if n >= u {
+                return i;
+            }
+            n += ch.len_utf16() as i32;
+        }
+        s.len()
+    }
+    fn byte_to_u16(s: &str, b: usize) -> i32 {
+        s[..b.min(s.len())].encode_utf16().count() as i32
+    }
+
+    pub(super) fn apply_sync(text: &str, sel: (i32, i32), comp: (i32, i32), gen: i32) {
+        let mut m = M.lock().unwrap();
+        m.text = text.to_string();
+        m.sel = sel;
+        m.comp = comp;
+        m.active = true;
+        m.seq += 1;
+        push(ImeEvent { kind: KIND_SYNCED, text: String::new(), a: gen, b: 0, comp: (-1, -1), seq: m.seq });
+    }
+
+    /// The app cleared focus (`ime::clear`): stop taking keys.
+    pub(super) fn deactivate() {
+        M.lock().unwrap().active = false;
+    }
+
+    /// A field is focused and synced: keys go to the mirror.
+    pub fn active() -> bool {
+        M.lock().unwrap().active
+    }
+
+    fn snapshot(m: &mut Mirror, kind: i32) {
+        m.seq += 1;
+        push(ImeEvent { kind, text: m.text.clone(), a: m.sel.0, b: m.sel.1, comp: m.comp, seq: m.seq });
+    }
+
+    fn range(m: &Mirror) -> (usize, usize) {
+        let (a, b) = (u16_to_byte(&m.text, m.sel.0), u16_to_byte(&m.text, m.sel.1));
+        (a.min(b), a.max(b))
+    }
+
+    /// Typed text replaces the selection (kind 1 commit).
+    pub fn commit(t: &str) {
+        let mut m = M.lock().unwrap();
+        if !m.active {
+            return;
+        }
+        let (a, b) = range(&m);
+        m.text.replace_range(a..b, t);
+        let c = byte_to_u16(&m.text, a + t.len());
+        m.sel = (c, c);
+        m.comp = (-1, -1);
+        snapshot(&mut m, 1);
+    }
+
+    /// Backspace (`forward` = Delete): the selection, else one char (kind 2).
+    pub fn delete(forward: bool) {
+        let mut m = M.lock().unwrap();
+        if !m.active {
+            return;
+        }
+        let (mut a, mut b) = range(&m);
+        if a == b {
+            if forward {
+                b = m.text[a..].chars().next().map_or(a, |c| a + c.len_utf8());
+            } else {
+                a = m.text[..a].chars().next_back().map_or(a, |c| a - c.len_utf8());
+            }
+        }
+        m.text.replace_range(a..b, "");
+        let c = byte_to_u16(&m.text, a);
+        m.sel = (c, c);
+        m.comp = (-1, -1);
+        snapshot(&mut m, 2);
+    }
+
+    /// Caret / selection move by `d` chars; `extend` keeps the anchor (kind 5).
+    /// `to_edge`: Home / End.
+    pub fn move_caret(d: i32, extend: bool, to_edge: bool) {
+        let mut m = M.lock().unwrap();
+        if !m.active {
+            return;
+        }
+        let len = m.text.encode_utf16().count() as i32;
+        let (lo, hi) = (m.sel.0.min(m.sel.1), m.sel.0.max(m.sel.1));
+        let head = if to_edge {
+            if d < 0 { 0 } else { len }
+        } else if !extend && lo != hi {
+            if d < 0 { lo } else { hi }
+        } else {
+            let b = u16_to_byte(&m.text, m.sel.1);
+            let nb = if d < 0 { m.text[..b].chars().next_back().map_or(b, |c| b - c.len_utf8()) } else { m.text[b..].chars().next().map_or(b, |c| b + c.len_utf8()) };
+            byte_to_u16(&m.text, nb)
+        };
+        m.sel = if extend { (m.sel.0, head) } else { (head, head) };
+        snapshot(&mut m, 5);
+    }
+
+    /// Editor action (Enter → 7 submit) or DONE/BACK (4), or a context-menu id (8).
+    pub fn action(kind: i32, a: i32) {
+        let mut m = M.lock().unwrap();
+        if !m.active {
+            return;
+        }
+        m.seq += 1;
+        push(ImeEvent { kind, text: String::new(), a, b: 0, comp: (-1, -1), seq: m.seq });
     }
 }
 

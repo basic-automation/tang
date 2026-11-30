@@ -43,6 +43,16 @@ pub fn commit_text(t: &str) -> bool {
     if !KEYBOARD.load(Ordering::Relaxed) {
         return false;
     }
+    // Text fields on the mirror protocol (text_input.rs): the host mirror.
+    use launcher_android_bridge::ime::host as mirror;
+    if mirror::active() {
+        match t {
+            "\x08" => mirror::delete(false),
+            "\n" => mirror::action(7, 0),
+            _ => mirror::commit(t),
+        }
+        return true;
+    }
     TEXT_INPUT_CALLBACK.with(|cb| match cb.borrow_mut().as_mut() {
         Some(f) => {
             f(t);
@@ -143,4 +153,42 @@ mod frame {
     pub fn frame_stamp() -> Option<FrameStamp> {
         None
     }
+}
+
+/// Back as the phone does it: with a mirror field up the IME takes it
+/// (DONE/BACK, kind 4), else the old keyboard just hides; false = nothing
+/// took it (the caller sends BridgeEvent::Back).
+pub fn ime_back() -> bool {
+    use launcher_android_bridge::ime::host as mirror;
+    if KEYBOARD.load(Ordering::Relaxed) && mirror::active() {
+        mirror::action(4, 0);
+        return true;
+    }
+    if KEYBOARD.load(Ordering::Relaxed) {
+        hide_keyboard();
+        return true;
+    }
+    false
+}
+
+/// Editing keys for mirror fields: arrows / Home / End / Delete and the
+/// Ctrl+A/C/X/V context-menu items. True when handled.
+pub fn ime_edit_key(key: &str, ctrl: bool, shift: bool) -> bool {
+    use launcher_android_bridge::ime::{host as mirror, menu_id};
+    if !(KEYBOARD.load(Ordering::Relaxed) && mirror::active()) {
+        return false;
+    }
+    match (key, ctrl) {
+        ("left", _) => mirror::move_caret(-1, shift, false),
+        ("right", _) => mirror::move_caret(1, shift, false),
+        ("home", _) => mirror::move_caret(-1, shift, true),
+        ("end", _) => mirror::move_caret(1, shift, true),
+        ("delete", _) => mirror::delete(true),
+        ("a", true) => mirror::action(8, menu_id::SELECT_ALL),
+        ("c", true) => mirror::action(8, menu_id::COPY),
+        ("x", true) => mirror::action(8, menu_id::CUT),
+        ("v", true) => mirror::action(8, menu_id::PASTE),
+        _ => return false,
+    }
+    true
 }

@@ -27,8 +27,10 @@ use serde::Deserialize;
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
-    pub tap: Option<[f32; 2]>,
-    pub long_press: Option<[f32; 2]>,
+    pub tap: Option<Target>,
+    pub long_press: Option<Target>,
+    /// Two quick taps (30 ms down, 60 ms apart): the field's double-tap.
+    pub double_tap: Option<Target>,
     pub drag: Option<[f32; 4]>,
     pub ms: Option<u64>,
     #[serde(rename = "type")]
@@ -37,6 +39,40 @@ pub struct Step {
     pub wait: Option<u64>,
     pub shot: Option<String>,
     pub expect_log: Option<String>,
+    /// Fail unless an on-screen node's label contains this (a11y tree).
+    pub expect_text: Option<String>,
+    /// Fail if an on-screen node's label contains this.
+    pub expect_no_text: Option<String>,
+    /// Log every on-screen node (label + dp rect), to write targets.
+    #[serde(default)]
+    pub dump: bool,
+}
+
+/// `[x, y]` in dp, or an element's accessibility label (substring,
+/// case-insensitive, topmost match): follows the element wherever it is
+/// (the search pill rides up on the IME). `"label@0.2"`: 20 % in from its left.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Target {
+    At([f32; 2]),
+    Label(String),
+}
+
+impl Target {
+    fn resolve(&self) -> Option<[f32; 2]> {
+        match self {
+            Target::At(p) => Some(*p),
+            Target::Label(l) => {
+                let (name, fx) = match l.rsplit_once('@') {
+                    Some((n, f)) if f.parse::<f32>().is_ok() => (n, f.parse::<f32>().unwrap()),
+                    _ => (l.as_str(), 0.5),
+                };
+                let n = launcher_android_bridge::a11y::find(name)?;
+                let [l, t, r, b] = n.rect;
+                Some([l + (r - l) * fx, (t + b) / 2.0])
+            }
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -123,12 +159,23 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
         sleep(cx, 1500).await;
         let mut failed = 0;
         for (i, s) in script.step.iter().enumerate() {
-            log::info!("step {i}: {s:?}");
-            if let Some([x, y]) = s.tap {
-                path(h, cx, [x, y, x, y], 0, 60).await;
-            }
-            if let Some([x, y]) = s.long_press {
-                path(h, cx, [x, y, x, y], 0, s.ms.unwrap_or(700)).await;
+            log::debug!("step {i}: {s:?}");
+            for (t, hold, n) in [(&s.tap, 60, 1), (&s.long_press, s.ms.unwrap_or(700), 1), (&s.double_tap, 30, 2)] {
+                let Some(t) = t else { continue };
+                match t.resolve() {
+                    Some([x, y]) => {
+                        for k in 0..n {
+                            if k > 0 {
+                                sleep(cx, 60).await;
+                            }
+                            path(h, cx, [x, y, x, y], 0, hold).await;
+                        }
+                    }
+                    None => {
+                        log::error!("step {i}: FAIL no element {t:?} on screen");
+                        failed += 1;
+                    }
+                }
             }
             if let Some(d) = s.drag {
                 path(h, cx, d, s.ms.unwrap_or(300), 0).await;
@@ -142,11 +189,29 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
             }
             if let Some(k) = s.key.as_deref() {
                 match k {
-                    "back" => events::send(BridgeEvent::Back),
+                    "back" => {
+                        if !gpui_mobile::ime_back() {
+                            events::send(BridgeEvent::Back);
+                        }
+                    }
+                    "back_system" => events::send(BridgeEvent::Back),
                     "home" => events::send(BridgeEvent::Home),
                     "enter" => drop(cx.update(|_| gpui_mobile::commit_text("\n"))),
                     "backspace" => drop(cx.update(|_| gpui_mobile::commit_text("\x08"))),
                     "hide_ime" => gpui_mobile::hide_keyboard(),
+                    k @ ("left" | "right" | "home_caret" | "end" | "delete" | "select_all" | "copy" | "cut" | "paste" | "shift_left" | "shift_right") => {
+                        let (key, ctrl, shift) = match k {
+                            "select_all" => ("a", true, false),
+                            "copy" => ("c", true, false),
+                            "cut" => ("x", true, false),
+                            "paste" => ("v", true, false),
+                            "home_caret" => ("home", false, false),
+                            "shift_left" => ("left", false, true),
+                            "shift_right" => ("right", false, true),
+                            k => (k, false, false),
+                        };
+                        let _ = cx.update(|_| gpui_mobile::ime_edit_key(key, ctrl, shift));
+                    }
                     other => log::error!("step {i}: unknown key {other}"),
                 }
                 let _ = with_window(cx, h, |_, w, _| w.refresh());
@@ -166,6 +231,27 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
                 }
                 if !p.exists() {
                     log::error!("step {i}: FAIL screenshot {} not written", p.display());
+                    failed += 1;
+                }
+            }
+            if s.dump {
+                for n in launcher_android_bridge::a11y::nodes() {
+                    let [l, t, r, b] = n.rect;
+                    eprintln!("  node {:?} [{l:.0},{t:.0} {r:.0},{b:.0}]", n.text);
+                }
+            }
+            if let Some(want) = &s.expect_text {
+                if launcher_android_bridge::a11y::find(want).is_some() {
+                    log::info!("step {i}: ok, on screen {want:?}");
+                } else {
+                    let seen: Vec<String> = launcher_android_bridge::a11y::nodes().into_iter().map(|n| n.text).collect();
+                    log::error!("step {i}: FAIL {want:?} not on screen; nodes: {seen:?}");
+                    failed += 1;
+                }
+            }
+            if let Some(bad) = &s.expect_no_text {
+                if launcher_android_bridge::a11y::find(bad).is_some() {
+                    log::error!("step {i}: FAIL {bad:?} is on screen");
                     failed += 1;
                 }
             }
