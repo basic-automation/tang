@@ -63,10 +63,16 @@ pub fn download(feed_dir: &Path, progress: &dyn Fn(u64, u64), cancel: &AtomicBoo
 }
 
 pub fn download_from(base: &str, feed_dir: &Path, progress: &dyn Fn(u64, u64), cancel: &AtomicBool) -> Result<(), String> {
+    fetch_files(base, &dir(feed_dir), FILES, progress, cancel)
+}
+
+/// Pinned-file fetch shared by Smart topics and the Tang voice (read-aloud): HTTPS from `base`
+/// only, each file SHA-256 checked before it is renamed into `d`; files already present at
+/// the right size are skipped; `cancel` stops between chunks and the `.part` is removed.
+pub fn fetch_files(base: &str, d: &Path, files: &[ModelFile], progress: &dyn Fn(u64, u64), cancel: &AtomicBool) -> Result<(), String> {
     use sha2::{Digest, Sha256};
     use ureq::tls::TlsConfig;
-    let d = dir(feed_dir);
-    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     let agent = ureq::Agent::config_builder()
         .https_only(base.starts_with("https://"))
         .user_agent(crate::fetch::USER_AGENT)
@@ -74,15 +80,15 @@ pub fn download_from(base: &str, feed_dir: &Path, progress: &dyn Fn(u64, u64), c
         .timeout_recv_body(None)
         .tls_config(TlsConfig::builder().root_certs(crate::fetch::root_certs()).build())
         .build().new_agent();
-    let total = download_bytes();
+    let total: u64 = files.iter().map(|f| f.bytes).sum();
     let mut done = 0u64;
-    for f in FILES {
+    for f in files {
         let dst = d.join(f.name);
         if let Ok(m) = std::fs::metadata(&dst) { if m.len() == f.bytes { done += m.len(); progress(done, total); continue } }
         let part = d.join(format!("{}.part", f.name));
         let res = (|| -> Result<(), String> {
             let mut resp = agent.get(&format!("{base}{}", f.name)).call().map_err(|e| format!("{}: {e}", f.name))?;
-            let mut r = resp.body_mut().with_config().limit(64 * 1024 * 1024).reader();
+            let mut r = resp.body_mut().with_config().limit(f.bytes.max(1) + 1024 * 1024).reader();
             let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
             let mut h = Sha256::new();
             let mut buf = vec![0u8; 64 * 1024];

@@ -24,6 +24,12 @@ pub struct Prefs {
     pub density: Density,
     /// Reader font, theme and layout (config; kept by Reset learning).
     pub reading: Reading,
+    /// Read aloud: voice id ("" = the phone's default offline voice).
+    pub read_voice: String,
+    /// Read aloud speed (1.0 = normal; the mini player writes this same value).
+    pub read_rate: f32,
+    /// Read aloud reads code blocks instead of skipping them with a cue.
+    pub read_code: bool,
 }
 
 /// Reader font (docs/design/feed-reading.md). Unknown values load as `Tang` (see `lenient`).
@@ -115,7 +121,7 @@ pub enum Density {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { algorithm: Algorithm::Latest, weights: Weights::default(), tag_weights: TagWeights::default(), speed: Speed::default(), mark_read_on_scroll: true, rules: Default::default(), scripts: Default::default(), smart_topics: false, reading: Reading::default(), density: Density::Big }
+        Self { algorithm: Algorithm::Latest, weights: Weights::default(), tag_weights: TagWeights::default(), speed: Speed::default(), mark_read_on_scroll: true, rules: Default::default(), scripts: Default::default(), smart_topics: false, reading: Reading::default(), density: Density::Big, read_voice: String::new(), read_rate: 1.0, read_code: false }
     }
 }
 
@@ -138,6 +144,9 @@ impl Prefs {
     /// | smart_topics        | config  | kept                     |
     /// | density             | config  | kept                     |
     /// | reading             | config  | kept                     |
+    /// | read_voice/rate/code| config  | kept                     |
+    ///
+    /// kv `speak_resume` (read-aloud places, `speak::save_resume`) is position, not learning: kept.
     ///
     /// Per-item signals live in `items` columns (`Store::reset_signals`), and
     /// vectors are content embeddings, so neither is touched here.

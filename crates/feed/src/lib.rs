@@ -16,6 +16,7 @@ pub mod rules;
 pub mod script;
 pub mod signals;
 pub mod smart;
+pub mod speak;
 #[cfg(feature = "ort")]
 pub mod smart_ort;
 pub mod tags;

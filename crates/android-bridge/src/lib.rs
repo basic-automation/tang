@@ -33,6 +33,7 @@ pub mod clipboard;
 pub mod ime;
 pub mod lowdown;
 pub mod feed;
+pub mod speak;
 pub mod widget_providers;
 
 pub mod raw;
