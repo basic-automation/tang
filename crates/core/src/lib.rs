@@ -26,6 +26,7 @@ pub mod pager;
 pub mod radial;
 pub mod reorder;
 pub mod weather;
+pub mod widget_geom;
 
 pub use app::{package_tokens, App, AppId, Grant, Keyword, NeedsPlay, Perm, Role, Source};
 pub use config::{unique_tmp as config_tmp, Config, DisplayGamut, KeyboardMode, PaletteConfig, PaletteMode, PaletteVibrance, SearchConfig, State, Workspace, FALLBACK_THEME, WALLPAPER_THEME};

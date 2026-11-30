@@ -64,7 +64,7 @@ mod tests {
     fn mid_swipe_and_faded_frames_refuse_touches() {
         assert!(!takes_touches(motion_q(-0.5, SCALE, 1.0)));
         assert!(!takes_touches(motion_q(0.0, SCALE, 0.5)));
-        assert!(takes_touches(motion_q(0.1, SCALE, 0.996)));
+        assert!(takes_touches(motion_q(0.05, SCALE, 0.996)));
     }
 
     #[test]

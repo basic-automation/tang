@@ -5113,7 +5113,7 @@ impl LauncherView {
             .widget_rects
             .iter()
             .filter(|(id, _)| *id >= 0 && Some(*id) != pending)
-            .map(|(id, r)| (*id, crate::widget_geom::to_px(*r, scale)))
+            .map(|(id, r)| (*id, launcher_core::widget_geom::to_px(*r, scale)))
             .collect();
         if rects != self.widget_sent {
             let ids: Vec<i32> = rects.iter().map(|(id, _)| *id).collect();
@@ -5134,7 +5134,7 @@ impl LauncherView {
     /// jump, and fade with home (search swap) and the chrome α; sent only on
     /// change (quantised to 0.5 px / 1 %), never per frame at rest.
     fn widgets_motion(&mut self, scale: f32, dx_dp: f32, alpha: f32) {
-        let q = crate::widget_geom::motion_q(dx_dp, scale, alpha);
+        let q = launcher_core::widget_geom::motion_q(dx_dp, scale, alpha);
         if self.widget_motion_sent != Some(q) {
             self.widget_motion_sent = Some(q);
             launcher_android_bridge::widgets::transform(q.0, q.1);
