@@ -175,6 +175,11 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Long-press a folder → "FOLDER · name · N APPS" header; Ungroup returns apps to free cells; "Remove folder…" confirms and sends apps to the drawer (4.5)
 - [ ] Search for an app inside a folder → home shows "in <folder>", and the drawer ignores folders (4.5)
 - [ ] Cold start → folder member icons are drawn, not blank (4.5)
+- [ ] Place an app widget off column 0, swipe to the next page and back ×5 (including a slow drag and a cancelled half swipe) → it never moves; `layout.toml` keeps its column
+- [ ] Place an app widget and long-press it before any swipe → edit mode opens
+- [ ] Open each sheet over a placed app widget (Wrangle pages, Brang in a page, weather, calendars, icon picker, Lowdown menu) → the widget never draws over the sheet or scrim, and it fades out and back in, never cuts (3899610)
+- [ ] Restore launcher files from a backup taken before a widget was added → on launch `dumpsys appwidget` lists no Tang widget id that the layout doesn't use (58dbd84)
+- [ ] A folder no page or dock cell holds → on launch it lands in the first free home cell with its apps (543bf60)
 
 #### Drawer & search
 - [ ] Open search and the drawer → every launchable app is listed with its real icon, and no placeholders remain once the cache warms (P3)
@@ -197,6 +202,8 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Use the pill: focus, type, backspace to empty, no-match query, launch → 4 dp lift and ring, chars pop in without replay, noodle caret, shake about 192 ms after no match, 48 dp mode key (3.7)
 - [ ] Trigger the Loading, Error, Disabled and Read-only pill states → sweep bar, accent2 error ring with retry, readable placeholder (3.7)
 - [ ] Fling the full app list → momentum carries about 30 rows, no stutter, frames near the display cap at 60 and 120 Hz (P1)
+- [ ] Add a widget, back out of its configure activity, return to Tang → search stays closed, no keyboard (0e47658)
+- [ ] Fling the feed, then press Home → Home shows with the drawer closed; a plain swipe up still opens the drawer (1b92ca1)
 
 #### Long-press menu & shortcuts
 - [ ] Long-press icons near the top and bottom edges → the popup sits above or below with the notch flipped; header, tabs and footer stay pinned; the scrim closes it; the header grows at 2.0 (3.7)
@@ -308,6 +315,13 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Check Feed error cards, ⋮ and reader buttons → every clickable is labelled (3.7)
 - [ ] Fill the thumbnail cache past its cap (default 50 MB) → oldest thumbnails are evicted (LRU) and the cache stays at or under the cap; thumbnails are fetched only on unmetered or while the Feed page is open (P7)
 - [ ] Check each state card's single action: empty → "Add feeds", per-feed error → "Open feed settings" ("retrying with backoff"), offline → "Last refreshed N ago. Pull to retry" (P7)
+- [ ] Add a feed URL with a non-ASCII character where `https://` ends (e.g. `httpé://…`) → refused with a reason, no crash (0721c2d)
+- [ ] Open an article with small inline images and emoji → images stay at their natural size (not stretched), no tofu boxes, no stray "." in the reader header
+- [ ] Open a Quanta article → no Home / Share / Copied! / Comments / Read Later lines and no repeated title above the body; a quote or a heading that only starts with "Comments" stays (1f2e689)
+- [ ] Read aloud an article containing `?.` and `!".` runs → no crash (1d4554e)
+- [ ] Read aloud → the title, headings, paragraphs and links (inverted fill) each highlight as they are read (0eab284)
+- [ ] Pause, then press Back / Next → the player stays up, the view glides to the sentence, Play starts there (a1d567d, cbe70d0)
+- [ ] Read aloud a long article → 20+ sentences in, the sentence being read is still on screen (no overshoot, 1a9fa11)
 
 #### Smart feed (scripts, smart topics)
 - [ ] New script from the template → Test on top article shows score · ms · ops; Use script reorders the feed; an infinite loop / error → the For you fallback card with "Fix that thang" (P7.5)
@@ -330,6 +344,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Use TalkBack or uiautomator dumps → labelled 48 dp nodes, no overlapping clickables, nothing behind an open overlay reachable, rail announces "Jump to L" (3.7)
 - [ ] Open Feed at 2.0 in light and dark → no clipping or overlap (3.7)
 - [ ] Open Home, the drawer and a sheet at 1.0 and 1.3 → nothing under the status bar, nav bar or cutout (P1)
+- [ ] Widget Gang with TalkBack / `uiautomator dump` → every row and the back button have labels; section headers are app names, never package ids
 
 #### Robustness (surface race, crash guard, profiles)
 - [ ] Switch away and back, lock and unlock, rotate (also with the menu open) → clean rebuild, query kept, no blank screen (P1/P3)
@@ -376,6 +391,8 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
   - [ ] A week of reading news from the −1 page instead of another app (≥ 20 feeds subscribed; ≥ 7 distinct days with an article read)
   - [ ] Battery stats over 24 h show zero Tang wake-ups/alarms and background work only while charging (plugged in) + unmetered
   - [ ] Network capture during the week shows requests only to subscribed feed/article hosts, plus list hosts (`raw.githubusercontent.com` / your Git host) only at moments the Browse lists sheet was open
+- [ ] Tap a word, then double-tap it at once so the second tap lands on the caret handle → the word is selected and the menu shows Yank / Snag / Hang it / The whole gang (29bfd88, 2026-11-30)
+- [ ] Rename a workspace, then tap outside the field → the field blurs, the keyboard closes, the name is kept, no crash (`RefCell already borrowed`, 18df6f4)
 
 ## Phase 9 — The Lowdown: your day, ranked
 **Goal:** when home opens, the Lowdown shows the one thang you need: the next event and when to leave, the day's shape in the morning, what's left mid-day, tomorrow at night, and reads related to your next meeting. A pure scorer in core picks it, Tang-voice templates word it, and the Phase 7.5 embedder (opt-in) adds matching. All on the phone; nothing wakes the phone.
