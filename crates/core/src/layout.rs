@@ -510,6 +510,17 @@ impl HostedWidget {
 
 impl Layout {
     /// Next free id for a Tang-drawn widget (-1, -2, …).
+    /// Android widget ids bound to Tang's host that this layout no longer
+    /// references (restored backup, removal saved while the app was dead):
+    /// they'd stay bound forever. Never `pending` (mid-bind / configure),
+    /// never anything for a read-only layout (it may come from a newer Tang).
+    pub fn leaked_widget_ids(&self, bound: &[i32], pending: Option<i32>) -> Vec<i32> {
+        if self.read_only {
+            return vec![];
+        }
+        bound.iter().copied().filter(|&id| id >= 0 && Some(id) != pending && !self.widgets.iter().any(|w| w.id == id)).collect()
+    }
+
     pub fn next_tang_id(&self) -> i32 {
         self.widgets.iter().map(|w| w.id).filter(|&i| i < 0).min().unwrap_or(0) - 1
     }
@@ -3020,6 +3031,17 @@ mod tests {
         assert_eq!(w.prune_pages(&made, 1, |_| false), 1);
         assert_eq!(w.pages.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["feed-1", "grid-1", "rec-1", "grid-3"]);
         assert_eq!((user_page, w.home_page), (4, 1));
+    }
+
+    #[test]
+    fn leaked_widget_ids_skip_layout_pending_and_read_only() {
+        let mut l = Layout::migrate(&Config::default());
+        let w = |id| HostedWidget { id, provider: "p/P".into(), rows: 1, min_rows: 1, at: None, cols: 4, page: "home".into(), ws: None, min_cols: 0, max_cols: 0, max_rows: 0 };
+        l.widgets = vec![w(5), w(-1)];
+        assert_eq!(l.leaked_widget_ids(&[5, 7, 9], Some(9)), vec![7], "layout id and mid-bind id stay");
+        assert!(l.leaked_widget_ids(&[5], None).is_empty());
+        l.read_only = true;
+        assert!(l.leaked_widget_ids(&[7], None).is_empty(), "never trust a newer Tang's layout");
     }
 
     #[test]

@@ -193,6 +193,20 @@ final class WidgetHost {
     /** Allocate an id for a pin request (the system binds it on accept). */
     static int allocate() { return host != null ? host.allocateAppWidgetId() : -1; }
 
+    /**
+     * Ids bound to Tang's host, minus one mid-bind / configure (pendingId):
+     * Rust deletes the ones layout.toml no longer references (leaked ids).
+     */
+    static int[] boundIds() {
+        if (host == null) return null; // not attached yet: Rust asks again
+        int[] all;
+        try { all = host.getAppWidgetIds(); } catch (Exception e) { return null; }
+        int p = pendingId, n = 0;
+        int[] out = new int[all.length];
+        for (int id : all) if (id != p) out[n++] = id;
+        return java.util.Arrays.copyOf(out, n);
+    }
+
     static void free(int id) { try { if (host != null) host.deleteAppWidgetId(id); } catch (Exception ignored) {} }
 
     /** Allocate and bind a widget for `provider`; returns its id, or -1. The
