@@ -513,6 +513,47 @@ pub fn area_for_resize(items: &[Piece], cols: i32, rows: i32, at: Span, dir: (i3
     s.rearrange(&at, dir).then_some(s.pos)
 }
 
+/// A resize-frame handle (Launcher3 `AppWidgetResizeFrame` has all four).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeEdge { Left, Top, Right, Bottom }
+
+impl ResizeEdge {
+    /// Push direction for `area_for_resize`.
+    pub fn dir(self) -> (i32, i32) {
+        match self { ResizeEdge::Left => (-1, 0), ResizeEdge::Top => (0, -1), ResizeEdge::Right => (1, 0), ResizeEdge::Bottom => (0, 1) }
+    }
+}
+
+/// One resize step from an edge drag. `start` = (col, row, w, h) when the drag
+/// began, `cand` = the current candidate, `drag` = finger travel in cells since
+/// start. The span steps once the handle is past 0.66 of a cell beyond the steps
+/// already taken (`RESIZE_THRESHOLD`, hysteresis both ways); the opposite edge
+/// stays put. `min`/`max` are span limits; returns the new (col, row, w, h).
+pub fn resize_step(edge: ResizeEdge, start: (i32, i32, i32, i32), cand: (i32, i32, i32, i32), drag: (f32, f32), min: (i32, i32), max: (i32, i32), grid: (i32, i32)) -> (i32, i32, i32, i32) {
+    let step = |f: f32| if f.abs() > 0.66 { f.round() as i32 } else { 0 };
+    let (sc, sr, sw, sh) = start;
+    let (_, _, cw, ch) = cand;
+    match edge {
+        ResizeEdge::Right | ResizeEdge::Left => {
+            let travel = if edge == ResizeEdge::Right { drag.0 } else { -drag.0 };
+            let dc = step(travel - (cw - sw) as f32);
+            let room = if edge == ResizeEdge::Right { grid.0 - sc } else { sc + sw };
+            let hi = room.min(max.0).max(1);
+            let w = (cw + dc).clamp(min.0.min(hi).max(1), hi);
+            let col = if edge == ResizeEdge::Right { sc } else { sc + sw - w };
+            (col, sr.clamp(0, (grid.1 - sh).max(0)), w, sh)
+        }
+        ResizeEdge::Bottom | ResizeEdge::Top => {
+            let travel = if edge == ResizeEdge::Bottom { drag.1 } else { -drag.1 };
+            let dr = step(travel - (ch - sh) as f32);
+            let hi = if edge == ResizeEdge::Bottom { max.1.max(1) } else { (sr + sh).min(max.1).max(1) };
+            let h = (ch + dr).clamp(min.1.min(hi).max(1), hi);
+            let row = if edge == ResizeEdge::Bottom { sr.clamp(0, (grid.1 - h).max(0)) } else { sr + sh - h };
+            (sc, row, sw, h)
+        }
+    }
+}
+
 /// `CellLayout#getReorderRadius` in cells (cell + half gap; Tang: no gap).
 pub fn reorder_radius(w: i32, h: i32) -> f32 {
     ((w as f32 / 2.0).powi(2) + (h as f32 / 2.0).powi(2)).sqrt()
@@ -521,6 +562,27 @@ pub fn reorder_radius(w: i32, h: i32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resize_from_left_and_top_keeps_far_edge() {
+        // 2x1 widget at col 3 of a 5-col grid, against the right edge: Right can't grow, Left can.
+        let start = (3, 2, 2, 1);
+        assert_eq!(resize_step(ResizeEdge::Right, start, start, (1.0, 0.0), (1, 1), (5, 5), (5, 6)), (3, 2, 2, 1));
+        assert_eq!(resize_step(ResizeEdge::Left, start, start, (-1.0, 0.0), (1, 1), (5, 5), (5, 6)), (2, 2, 3, 1));
+        assert_eq!(resize_step(ResizeEdge::Left, start, start, (-9.0, 0.0), (1, 1), (5, 5), (5, 6)), (0, 2, 5, 1));
+        // Shrinking from the left moves the left edge in.
+        assert_eq!(resize_step(ResizeEdge::Left, start, start, (1.0, 0.0), (1, 1), (5, 5), (5, 6)), (4, 2, 1, 1));
+        // Top grows upward, bottom edge fixed, stops at row 0.
+        assert_eq!(resize_step(ResizeEdge::Top, start, start, (0.0, -1.0), (1, 1), (5, 5), (5, 6)), (3, 1, 2, 2));
+        assert_eq!(resize_step(ResizeEdge::Top, start, start, (0.0, -9.0), (1, 1), (5, 5), (5, 6)), (3, 0, 2, 3));
+        // Hysteresis: under 0.66 cell, nothing moves.
+        assert_eq!(resize_step(ResizeEdge::Left, start, start, (-0.6, 0.0), (1, 1), (5, 5), (5, 6)), start);
+        // Right / Bottom match the old behaviour.
+        let s2 = (0, 0, 2, 1);
+        assert_eq!(resize_step(ResizeEdge::Right, s2, s2, (1.0, 0.0), (1, 1), (5, 5), (5, 6)), (0, 0, 3, 1));
+        assert_eq!(resize_step(ResizeEdge::Bottom, s2, s2, (0.0, 2.0), (1, 1), (5, 5), (5, 6)), (0, 0, 2, 3));
+        assert_eq!(ResizeEdge::Left.dir(), (-1, 0));
+    }
 
     fn icon(x: i32, y: i32) -> Piece {
         Piece { at: Span::new(x, y, 1, 1), movable: true }
@@ -695,5 +757,29 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+/// Centres of the four resize handles for a widget frame `[x, y, w, h]`,
+/// in `ResizeEdge` order (Left, Top, Right, Bottom). Like Launcher3's
+/// `AppWidgetResizeFrame` they sit on the frame border, not inset, so a
+/// one-row widget's top and bottom handles never overlap its content or
+/// each other.
+pub fn handle_points(r: [f32; 4]) -> [(f32, f32); 4] {
+    let (cx, cy) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    [(r[0], cy), (cx, r[1]), (r[0] + r[2], cy), (cx, r[1] + r[3])]
+}
+
+#[cfg(test)]
+mod handle_tests {
+    use super::handle_points;
+
+    #[test]
+    fn handles_sit_on_the_border_and_stay_apart_on_short_widgets() {
+        // A one-row widget ~50 dp tall, 24 dp handle dots.
+        let r = [16.0, 300.0, 380.0, 50.0];
+        let [l, t, rt, b] = handle_points(r);
+        assert_eq!((l.0, t.1, rt.0, b.1), (16.0, 300.0, 396.0, 350.0));
+        assert!(b.1 - t.1 >= 24.0 * 2.0, "top/bottom dots overlap");
     }
 }

@@ -199,9 +199,20 @@ impl LauncherView {
         false
     }
 
+    /// Commit an in-progress workspace rename (empty reverts:
+    /// rename_workspace refuses it) and drop the keyboard. Enter and Done
+    /// both land here, so Done never leaves the IME up over home.
+    fn commit_ws_rename(&mut self) {
+        let Some(id) = self.edit.renaming.take() else { return };
+        let _ = self.layout.rename_workspace(&id, &self.edit.rename_text);
+        self.edit.rename_fresh = false;
+        self.layout_dirty = true;
+        self.hide_keyboard();
+    }
+
     /// Keyboard input while renaming a workspace. Returns true if consumed.
     pub(super) fn edit_input(&mut self, s: &str) -> bool {
-        let Some(id) = self.edit.renaming.clone() else { return false };
+        if self.edit.renaming.is_none() { return false }
         match s {
             "\x08" => {
                 if std::mem::take(&mut self.edit.rename_fresh) {
@@ -210,14 +221,7 @@ impl LauncherView {
                     self.edit.rename_text.pop();
                 }
             }
-            "\n" => {
-                // Empty reverts (rename_workspace refuses it).
-                let _ = self.layout.rename_workspace(&id, &self.edit.rename_text);
-                self.edit.renaming = None;
-                self.edit.rename_fresh = false;
-                self.layout_dirty = true;
-                self.hide_keyboard();
-            }
+            "\n" => self.commit_ws_rename(),
             t => {
                 if std::mem::take(&mut self.edit.rename_fresh) {
                     self.edit.rename_text.clear();
@@ -381,8 +385,8 @@ impl LauncherView {
                 Edit::Pages => self.pages_editor(vw, cx),
             };
             let title = match screen {
-                Edit::Workspaces => "Edit workspaces",
-                Edit::Pages => "Edit pages",
+                Edit::Workspaces => launcher_core::a11y::HM_WORKSPACES,
+                Edit::Pages => launcher_core::a11y::HM_PAGES,
             };
             out.push(
                 div()
@@ -407,9 +411,9 @@ impl LauncherView {
                             // The title gives way (ellipsizes) so Done keeps its
                             // whole 48 dp target on screen at any font scale.
                             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::H2).text_color(c(t.text())).child(title))
-                            .child(self.edit_item("edit-done", "Done").flex_none().on_click(cx.listener(|v, _, _w, cx| {
+                            .child(self.edit_item("edit-done", launcher_core::a11y::EDIT_DONE).flex_none().on_click(cx.listener(|v, _, _w, cx| {
+                                v.commit_ws_rename();
                                 v.edit.screen = None;
-                                v.edit.renaming = None;
                                 v.layout_dirty = true;
                                 cx.notify();
                             }))),
@@ -463,7 +467,7 @@ impl LauncherView {
             let bundle = ws_look.preset_bundle(&self.bundles.list).cloned().unwrap_or_else(Bundle::wallpaper);
             let look_bg = ws_look.preset.as_ref().map_or(0, |p| p.bg as usize);
             let theme_label: SharedString = if self.look_inherits(&w.id) {
-                "Same as default".into()
+                "Default thang".into()
             } else {
                 match (&ws_look.preset, ws_look.is_modified(&self.bundles.list)) {
                     (None, _) => "Your own thang".into(),
@@ -599,7 +603,7 @@ impl LauncherView {
             .children(wleaving.iter().map(|(k, f)| div().flex_none().h(px(self.edit.ws_flip.height(k) * f.grow)).mt(px(-12.0 * (1.0 - f.grow)))))
             .child(self.edit_item_ax("ws-new", "+ New workspace", ax::NEW_WORKSPACE).h(px(48.0)).justify_center().on_click(cx.listener(|v, _, _w, cx| {
                 let n = v.layout.workspaces.len() + 1;
-                if let Ok(id) = v.layout.add_workspace(&format!("Workspace {n}")) {
+                if let Ok(id) = v.layout.add_workspace(&format!("Gang {n}")) {
                     v.edit.rename_text = v.layout.workspaces.iter().find(|w| w.id == id).map(|w| w.name.clone()).unwrap_or_default();
                     v.edit.renaming = Some(id);
                     v.edit.rename_fresh = true;
@@ -1005,7 +1009,11 @@ impl LauncherView {
             // Home always follows the look (sync_system_wallpaper); the lock
             // screen is opt-in (WallpaperManager FLAG_LOCK = 2).
             rows.push(
+                // flex_none + self_start: a bare child of the scrolling column
+                // otherwise shrinks below 32 and stretches full width.
                 self.edit_item_ax("pick-syswall-lock", "Hang it on the lock screen", ax::set_wallpaper(2))
+                    .flex_none()
+                    .self_start()
                     .on_click(cx.listener(move |v, _, w, cx| {
                         let (vw, vh): (f32, f32) = (w.viewport_size().width.into(), w.viewport_size().height.into());
                         let k = w.scale_factor();
@@ -1018,7 +1026,7 @@ impl LauncherView {
         rows.push(div().pt_2().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Presets").into_any_element());
         if let Some(ws) = target.clone() {
             rows.push(
-                self.edit_item("pick-same", "Same as default")
+                self.edit_item("pick-same", "Default thang")
                     .border_2().border_color(tang_ui::enter::fade(c(t.accent()), self.tog(51, 0, inherits).clamp(0.0, 1.0)))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.inherit_default_look(&ws);
@@ -1098,7 +1106,7 @@ impl LauncherView {
                     .into_any_element(),
             );
         }
-        self.sheet("theme-picker", "Themes", rows, cx)
+        self.sheet("theme-picker", launcher_core::a11y::HM_THEMES, rows, cx)
     }
 
     /// Picker card tap: stamp that preset on the target look (applies at
@@ -1146,7 +1154,7 @@ impl LauncherView {
                     v.edit.confirm = None;
                     cx.notify();
                 })))
-                .child(self.edit_item("cf-ok", "Remove").bg(c(t.accent())).text_color(c(t.bg())).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(self.edit_item("cf-ok", "Ditch that thang").bg(c(t.accent())).text_color(c(t.bg())).on_click(cx.listener(move |v, _, _w, cx| {
                     match v.edit.confirm.take() {
                         Some(Confirm::DeleteWorkspace(id)) => {
                             if v.layout.delete_workspace(&id).is_ok() {

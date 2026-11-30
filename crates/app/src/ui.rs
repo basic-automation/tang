@@ -584,8 +584,7 @@ enum DrawerTab {
 /// What a pan in widget edit mode is doing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum EditOp {
-    Width,
-    Height,
+    Edge(launcher_core::reorder::ResizeEdge),
 }
 
 /// A placed app widget in edit mode (long-press): move / resize / remove.
@@ -728,6 +727,8 @@ struct LauncherView {
     drawer_tab: DrawerTab,
     /// Folder whose name is being edited (old name kept to revert an empty one).
     folder_rename: Option<(String, String)>,
+    /// The folder name is selected: the next key replaces it (Launcher3).
+    folder_rename_sel: bool,
     /// Long-pressed folder's menu (id, anchor).
     folder_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     folder_confirm_remove: Option<String>,
@@ -1078,6 +1079,7 @@ impl LauncherView {
             folder_motion: None,
             folder_faces: Default::default(),
             folder_rename: None,
+            folder_rename_sel: false,
             folder_menu: None,
             folder_confirm_remove: None,
             folder_hover: None,
@@ -2801,14 +2803,12 @@ impl LauncherView {
                 // Inner ring: a small label radially outward, ~9 characters.
                 let name = self.by_id.get(a).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
                 let short: String = if name.chars().count() > 9 { name.chars().take(8).collect::<String>() + "…" } else { name };
-                // Anchor the label box's near edge just outside the icon (and its
-                // shadow), outward along θ: the box centre moves by its own half-size.
-                let (sx, cy) = (slot.theta.sin(), slot.theta.cos());
-                let d = icon / 2.0 + 6.0;
+                // Radially outward past the icon; mirrored (or below) when the
+                // screen edge would push it back over the icon.
                 let (lw, lh) = (80.0, 16.0);
-                let (lx, ly) = (pos.0 + sx * (d + lw / 2.0 * sx.abs().powf(2.0)), pos.1 - cy * (d + lh / 2.0 + 2.0));
+                let (bx, by) = launcher_core::radial::label_box(pos, slot.theta, icon, lw, lh, vw);
                 labels.push(
-                    div().absolute().left(px((lx - lw / 2.0).clamp(4.0, vw - 4.0 - lw))).top(px(ly - lh / 2.0)).w(px(lw)).flex().justify_center()
+                    div().absolute().left(px(bx)).top(px(by)).w(px(lw)).flex().justify_center()
                         .opacity(alpha * pk.clamp(0.0, 1.0))
                         .child(tang_ui::label_text(SharedString::from(short), 11.0, t.text(), t.bg()))
                         .into_any_element(),
@@ -2857,8 +2857,9 @@ impl LauncherView {
         let name: AnyElement = div()
             .px_3().py(px(4.0 * fl)).rounded(px(12.0))
             .bg(tang_ui::enter::fade(c(popup::muted(t)), fl)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), fl))
-            .text_color(c(t.text())).overflow_hidden().whitespace_nowrap()
-            .child(if renaming { format!("{}▏", f.name) } else { f.name.clone() })
+            .text_color(c(t.text())).overflow_hidden().whitespace_nowrap().flex().items_center()
+            .child(div().rounded(px(4.0)).bg(ca(t.accent(), if renaming && self.folder_rename_sel { (90.0 * fl) as u8 } else { 0 })).child(f.name.clone()))
+            .child(div().opacity(if renaming && !self.folder_rename_sel { fl } else { 0.0 }).child("▏"))
             .into_any_element();
         let rename_id = fid.clone();
         let old = f.name.clone();
@@ -2874,6 +2875,7 @@ impl LauncherView {
                         div().id("folder-rename").relative().children(ax_rename).h(px(48.0)).px_3().flex().items_center().justify_center().rounded(px(24.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
                             .when(live, |d| d.on_click(cx.listener(move |v, _, _w, cx| {
                                 v.folder_rename = Some((rename_id.clone(), old.clone()));
+                                v.folder_rename_sel = true;
                                 v.show_keyboard();
                                 cx.notify();
                             }))),
@@ -3020,6 +3022,7 @@ impl LauncherView {
                     let old = v.layout.folder(&b).map(|f| f.name.clone()).unwrap_or_default();
                     v.open_folder(&b, None);
                     v.folder_rename = Some((b.clone(), old));
+                    v.folder_rename_sel = true;
                     v.show_keyboard();
                     cx.notify();
                 })))
@@ -4528,7 +4531,8 @@ impl LauncherView {
             let preview: AnyElement = match provider {
                 lay::TANG_WORDMARK => wordmark(&t, 64.0, &self.wordmark_label(), 120.0),
                 lay::TANG_WORKSPACES => self.workspace_chips(96.0, cx),
-                _ => div().ty(Type::Details).text_color(c(t.text())).child("Tue, Nov 24 · 18°").into_any_element(),
+                _ => div().w_full().px_2().ty(Type::Details).text_color(c(t.text())).text_center().truncate()
+                    .child(launcher_core::lowdown::preview_line(self.lowdown.as_ref())).into_any_element(),
             };
             body = body.child(
                 div().id(("tang-widget", k)).relative().min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
@@ -4663,10 +4667,17 @@ impl LauncherView {
             let (x, y): (f32, f32) = (e.position.x.into(), e.position.y.into());
             let near = |hx: f32, hy: f32| (x - hx).abs() < 28.0 && (y - hy).abs() < 28.0;
             let handles = w.limits(g.cols.max(1), g.rows.max(1)).handles;
-            let op = if handles.0 && near(r[0] + r[2] - 16.0, r[1] + r[3] / 2.0) {
-                EditOp::Width
-            } else if handles.1 && near(r[0] + r[2] / 2.0, r[1] + r[3] - 16.0) {
-                EditOp::Height
+            use launcher_core::reorder::ResizeEdge as Edge;
+            // Launcher3 AppWidgetResizeFrame: a handle on every resizable edge.
+            let [hl, ht, hr, hb] = launcher_core::reorder::handle_points([r[0], r[1], r[2], r[3]]);
+            let op = if handles.0 && near(hr.0, hr.1) {
+                EditOp::Edge(Edge::Right)
+            } else if handles.0 && near(hl.0, hl.1) {
+                EditOp::Edge(Edge::Left)
+            } else if handles.1 && near(hb.0, hb.1) {
+                EditOp::Edge(Edge::Bottom)
+            } else if handles.1 && near(ht.0, ht.1) {
+                EditOp::Edge(Edge::Top)
             } else if x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3] {
                 // Move lifts the widget (widget_drag.rs): any page, icons slide aside.
                 let id = ed.id;
@@ -4689,24 +4700,19 @@ impl LauncherView {
         let (ax, ay, op) = (*ax, *ay, *op);
         // Launcher3 `AppWidgetResizeFrame`: the span steps only once the
         // handle is past RESIZE_THRESHOLD (0.66) of a cell beyond the steps
-        // already taken (hysteresis both ways).
+        // already taken (hysteresis both ways); the opposite edge stays put.
         let (cur_w, cur_h) = ed.cand.map_or((sw as i32, sh as i32), |c| (c.2 as i32, c.3 as i32));
-        let step = |f: f32| if f.abs() > 0.66 { f.round() as i32 } else { 0 };
-        let (dc, dr) = (step(ax / g.cell_w - (cur_w - sw as i32) as f32), step(ay / g.cell_h - (cur_h - sh as i32) as f32));
-        let (mut row, col, mut cw, mut ch) = (at.row as i32, at.col as i32, cur_w, cur_h);
+        let cand0 = ed.cand.map_or((at.col as i32, at.row as i32, cur_w, cur_h), |c| (c.1 as i32, c.0, c.2 as i32, c.3 as i32));
         let lim = w.limits(g.cols.max(1), g.rows.max(1));
         // A widget already past its limits may only move back toward them.
-        let max_h = (lim.max.1 as i32).max(sh as i32);
-        let max_w = (g.cols as i32 - col).min((lim.max.0 as i32).max(sw as i32)).max(1);
-        let min_w = (lim.min.0 as i32).min(max_w).max(1);
-        let min_h = (lim.min.1 as i32).min(max_h).max(1);
-        match op {
-            EditOp::Width => cw = (cw + dc).clamp(min_w, max_w),
-            EditOp::Height => ch = (ch + dr).clamp(min_h, max_h),
-        }
-        row = row.clamp(0, (g.rows as i32 - ch).max(0));
-        let changed = (cw, ch) != (cur_w, cur_h);
-        let dir = if op == EditOp::Width { (1, 0) } else { (0, 1) };
+        let max = ((lim.max.0 as i32).max(sw as i32), (lim.max.1 as i32).max(sh as i32));
+        let min = (lim.min.0 as i32, lim.min.1 as i32);
+        let EditOp::Edge(edge) = op;
+        let (col, row, cw, ch) = launcher_core::reorder::resize_step(edge, (at.col as i32, at.row as i32, sw as i32, sh as i32), cand0,
+            (ax / g.cell_w, ay / g.cell_h), min, max, (g.cols as i32, g.rows as i32));
+        let cur_col = cand0.0;
+        let changed = (cw, ch, col) != (cur_w, cur_h, cur_col);
+        let dir = edge.dir();
         // Launcher3 `createAreaForResize`: a step that can't push its
         // neighbours aside (in the handle's direction) doesn't happen.
         let ok = !changed || self.edit_solve(id_of_edit, row, col as u32, cw as u32, ch as u32, dir).is_some();
@@ -4714,7 +4720,7 @@ impl LauncherView {
         if ok {
             ed.cand = Some((row, col as u32, cw as u32, ch as u32));
         } else if ed.cand.is_none() {
-            ed.cand = Some((row, col as u32, cur_w as u32, cur_h as u32));
+            ed.cand = Some((cand0.1, cand0.0 as u32, cur_w as u32, cur_h as u32));
         }
         ed.last = Instant::now();
         if ended {
@@ -4844,10 +4850,13 @@ impl LauncherView {
         };
         let preview = self.layout.widgets.iter().find(|w| w.id == ed.id).and_then(|w| self.widget_previews.get(&w.provider).cloned());
         let handles = self.layout.widgets.iter().find(|w| w.id == ed.id).map_or((true, true), |w| w.limits(g.cols.max(1), g.rows.max(1)).handles);
-        // Handles sit just inside the widget's edges (24 dp, 48 dp hit area
-        // via edit_pan's 28 dp radius), clear of the screen edge.
+        // Handles sit on the frame border (Launcher3; 24 dp, 48 dp hit area
+        // via edit_pan's 28 dp radius); widget rects keep ≥16 dp from the
+        // screen edge, so a dot is never clipped.
         let handle = |x: f32, y: f32| div().absolute().left(px(x - 12.0)).top(px(y - 12.0)).size(px(24.0)).rounded(px(12.0)).bg(c(t.accent())).border_2().border_color(c(t.text()));
-        let bar_y = if rect[1] > 64.0 { rect[1] - 48.0 } else { rect[1] + rect[3] + 8.0 };
+        let hp = launcher_core::reorder::handle_points([rect[0], rect[1], rect[2], rect[3]]);
+        // The bar clears the top/bottom handle dot (12 dp radius on the border).
+        let bar_y = if rect[1] > 76.0 { rect[1] - 60.0 } else { rect[1] + rect[3] + 20.0 };
         let id = ed.id;
         vec![
             pan_canvas,
@@ -4878,8 +4887,10 @@ impl LauncherView {
             // Handles per axis only where the widget can resize (Launcher3
             // `AppWidgetResizeFrame`: resizeMode, min < grid, max > 1, min < max).
             // motion: static (fixed per widget while edit is open; the edit chrome animates as a whole)
-            if handles.0 { handle(rect[0] + rect[2] - 16.0, rect[1] + rect[3] / 2.0).into_any_element() } else { div().into_any_element() },
-            if handles.1 { handle(rect[0] + rect[2] / 2.0, rect[1] + rect[3] - 16.0).into_any_element() } else { div().into_any_element() },
+            if handles.0 { handle(hp[2].0, hp[2].1).into_any_element() } else { div().into_any_element() },
+            if handles.0 { handle(hp[0].0, hp[0].1).into_any_element() } else { div().into_any_element() },
+            if handles.1 { handle(hp[3].0, hp[3].1).into_any_element() } else { div().into_any_element() },
+            if handles.1 { handle(hp[1].0, hp[1].1).into_any_element() } else { div().into_any_element() },
             div()
                 .absolute()
                 .left(px(rect[0]))
@@ -4887,7 +4898,7 @@ impl LauncherView {
                 .flex()
                 .gap_2()
                 .child(
-                    div().id("wedit-remove").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("Remove")
+                    div().id("wedit-remove").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("Ditch that thang")
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_edit = None;
                             v.remove_widget_with_undo(id, cx);
@@ -5264,7 +5275,7 @@ impl LauncherView {
                         })),
                 ))
                 .child(
-                    popup::row(t, "wm-remove", popup::Row::new(popup::Glyph::Uninstall, "Remove").danger())
+                    popup::row(t, "wm-remove", popup::Row::new(popup::Glyph::Uninstall, "Ditch that thang").danger())
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_menu = None;
                             match target {
@@ -5751,7 +5762,8 @@ impl LauncherView {
 
     fn targets_for(&self, item: &Item, from: &lay::Source) -> Vec<DropTarget> {
         let mut v = vec![];
-        if !matches!(from, lay::Source::External) {
+        // Launcher3: Remove for anything placed, folder apps included.
+        if !matches!(from, lay::Source::External) || self.drag_from_folder.is_some() {
             v.push(DropTarget::Remove);
         }
         if let Item::App(id) = item {
@@ -5800,7 +5812,7 @@ impl LauncherView {
                 .children(targets.iter().map(|k| {
                     let on = hover == Some(*k);
                     let label = match k {
-                        DropTarget::Remove => "Remove",
+                        DropTarget::Remove => "Go on, git!",
                         DropTarget::Uninstall => "Uninstall",
                     };
                     div()
@@ -5947,6 +5959,9 @@ impl LauncherView {
                             }
                             _ => {}
                         }
+                    }
+                    if let (Some(src), Item::App(a)) = (&from_folder, &d.item) {
+                        self.layout.take_from_folder(src, a);
                     }
                     self.removed_with_undo(before, vec![], cx);
                 }
@@ -6413,7 +6428,7 @@ impl LauncherView {
                 v.open_weather_sheet();
                 cx.notify();
             })))
-            .child(row("set-icons", "Icons".into(), match self.icon_style_str().as_str() {
+            .child(row("set-icons", launcher_core::a11y::HM_ICONS.into(), match self.icon_style_str().as_str() {
                 "original" => "Original".to_string(),
                 "tinted" => "Tinted".to_string(),
                 _ => "Icon pack".to_string(),
@@ -7256,7 +7271,7 @@ impl LauncherView {
                                         .rounded(px(18.0))
                                         .bg(c(t.accent()))
                                         .text_color(c(t.bg()))
-                                        .child("Search the web ↗")
+                                        .child("Ask the web ↗")
                                         .on_click(cx.listener(move |v, _, _w, cx| {
                                             actions::web_search(&filter_q);
                                             v.hide_keyboard();
@@ -8109,20 +8124,10 @@ impl LauncherView {
                 continue;
             }
             if let Some((fid, _)) = self.folder_rename.clone() {
-                match t.as_str() {
-                    "\x08" => {
-                        if let Some(f) = self.layout.folder_mut(&fid) {
-                            f.name.pop();
-                        }
-                    }
-                    "\n" => self.finish_folder_rename(),
-                    s => {
-                        if let Some(f) = self.layout.folder_mut(&fid) {
-                            if f.name.chars().count() < 24 {
-                                f.name.push_str(s);
-                            }
-                        }
-                    }
+                if t == "\n" {
+                    self.finish_folder_rename();
+                } else if let Some(f) = self.layout.folder_mut(&fid) {
+                    launcher_core::layout::rename_key(&mut f.name, &mut self.folder_rename_sel, &t);
                 }
                 continue;
             }
@@ -10031,6 +10036,44 @@ impl Render for LauncherView {
                 .opacity(fade_a)
                 .children(FADE_ALPHAS.iter().map(move |&a| div().h(px(FADE_BAND)).bg(ca(s, a))))
         });
+        // No hits for a typed query: the same "nothang matches" card as the
+        // drawer filter, with the web fallback (Pixel always offers one), so
+        // the pill never sits over an empty screen. Fades with tog 249 (P9).
+        let no_hits = !self.query.trim().is_empty() && shown.is_empty() && rec_rows.is_empty();
+        let empty_a = self.tog(249, 0, no_hits).clamp(0.0, 1.0);
+        let empty_card = (empty_a > 0.0).then(|| {
+            let q = self.query.clone();
+            tang_ui::card(&t)
+                .bg(c(t.surface()))
+                .mx_4()
+                .mb_2()
+                .p_4()
+                .opacity(empty_a)
+                .relative()
+                .top(px(8.0 * (1.0 - empty_a)))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .text_color(c(t.text()))
+                .child(format!("Nothang matches “{}”", self.query.trim()))
+                .child(div().ty(Type::P).text_color(c(t.text_dim())).child("Check T9 mode, or ask the web."))
+                .child(
+                    div()
+                        .id("results-web")
+                        .self_start()
+                        .px_4()
+                        .py_2()
+                        .rounded(px(18.0))
+                        .bg(c(t.accent()))
+                        .text_color(c(t.bg()))
+                        .child("Ask the web ↗")
+                        .on_click(cx.listener(move |v, _, _w, cx| {
+                            actions::web_search(&q);
+                            v.hide_keyboard();
+                            cx.notify();
+                        })),
+                )
+        });
         let results = div()
             .id("results")
             .flex_1()
@@ -10059,6 +10102,7 @@ impl Render for LauncherView {
                     })),
             )
             .children(frequent)
+            .children(empty_card)
             // motion: static (results_motion keeps the rows drawn while the card sinks: card_dy / card_op)
             .when(!shown.is_empty() || !rec_rows.is_empty(), |d| {
                 d.child(
@@ -10168,6 +10212,21 @@ impl Render for LauncherView {
                 self.recordings_page(top, bottom + dots_h, window, cx)
             };
             let dots = self.page_dots(&t, cx);
+            // Feed bottom sheets draw inside `page`; the dots pill sits above it in
+            // z, so fade it out with the sheet (and back in as it leaves) instead of
+            // floating over sheet and scrim.
+            let dots_a = launcher_core::motion::under_sheet_alpha(
+                (kind == launcher_core::pager::PageKind::Feed && self.fx.feed_sheet.mounted()).then(|| self.fx.feed_sheet.progress(&self.fx.a)));
+            // The article reader is a full sub-screen: the dots would sit on
+            // its last lines, so they fade out while it's open (and back).
+            let reading = kind == launcher_core::pager::PageKind::Feed && self.feed_reading();
+            let dots_a = dots_a * (1.0 - self.tog(248, 0, reading).clamp(0.0, 1.0));
+            // The feed page's reader push (fx.feed_screen) and this fade are
+            // set after the clock's frame request; without this, Back from
+            // the reader froze on the list's first (transparent) frame.
+            if self.fx.needs_frame() || self.icons_moving.get() {
+                window.request_animation_frame();
+            }
             let off = self.page_offset_px(vw);
             // C3: a far jump onto a special page slides it in from ±96 dp with α too.
             let (ja, jdx) = self.fx.jump_look();
@@ -10178,7 +10237,7 @@ impl Render for LauncherView {
                 .opacity(ja)
                 .child(div().absolute().inset_0().left(px(off + jdx)).right(px(-off - jdx)).child(page))
                 .child(
-                    div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center().child(
+                    div().absolute().left_0().right_0().bottom(px(bottom + 8.0)).flex().justify_center().opacity(dots_a).child(
                         div().px_3().py_2().rounded(px(16.0)).bg(ca(t.surface(), 0xe6)).child(dots),
                     ),
                 )
@@ -10242,7 +10301,11 @@ impl Render for LauncherView {
         }
         let home_look = self.fx.home.look(&self.fx.a, self.fx.ds());
         // C3: during a far jump the pill blends from the source page's chrome to the target's.
+        // While a folder or the wordmark owns the keyboard, the search pill
+        // fades out instead of riding up on the IME with a second caret.
+        let other_field = self.tog(247, 0, self.folder_rename.is_some() || self.editing_wordmark).clamp(0.0, 1.0);
         let chrome_a = self.fx.jump_chrome(self.chrome_alpha(vw));
+        let pill_a = chrome_a * (1.0 - other_field);
         let err_lv = self.tog(95, 0, self.pill_state() == tang_ui::PillState::Error);
         let (jump_a, jump_dx) = self.fx.jump_look();
         // C23: native widgets follow the grid page (offset, far jump) and home's α.
@@ -10447,11 +10510,11 @@ impl Render for LauncherView {
             // carries it up (its body follows min(rest, slot)).
             .children(special)
             // motion: static (the pill rides page_x with α = chrome_a: C1)
-            .when(chrome_a > 0.0, |d| d.child(
+            .when(pill_a > 0.0, |d| d.child(
                 div()
                     .id("search")
                     .absolute()
-                    .opacity(chrome_a)
+                    .opacity(pill_a)
                     .children(self.a11y.mark(
                         "search",
                         launcher_core::a11y::Role::EditText,

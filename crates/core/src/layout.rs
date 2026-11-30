@@ -1578,6 +1578,16 @@ impl Layout {
         }
     }
 
+    /// A folder app dropped on Remove (Launcher3 drag-out of a folder): it
+    /// leaves the folder (back to the drawer only); a folder left with one
+    /// app turns back into that app, as on any other drag out.
+    pub fn take_from_folder(&mut self, id: &str, app: &AppId) {
+        if let Some(f) = self.folder_mut(id) {
+            f.apps.retain(|a| a != app);
+        }
+        self.dissolve_small_folders();
+    }
+
     /// "Remove folder…": its tile goes, its apps return to the drawer only.
     pub fn remove_folder(&mut self, id: &str) {
         self.replace_folder_item(id, None);
@@ -2254,6 +2264,16 @@ mod tests {
         assert!(!back.widgets.iter().any(|w| w.provider == TANG_LOWDOWN_OLD));
         assert!(!back.home.lowdown);
         assert!(!toml::to_string(&back).unwrap().contains("glance"));
+    }
+    #[test]
+    fn take_from_folder_removes_the_app_and_dissolves_a_pair() {
+        let (a, b, c) = (AppId("a".into()), AppId("b".into()), AppId("c".into()));
+        let mut l = Layout::default();
+        let f = l.make_folder("Gang", vec![a.clone(), b.clone(), c.clone()]);
+        l.take_from_folder(&f, &a);
+        assert_eq!(l.folder(&f).unwrap().apps, vec![b.clone(), c.clone()]);
+        l.take_from_folder(&f, &b);
+        assert!(l.folder(&f).is_none(), "a one-app folder dissolves");
     }
     #[test]
     fn remove_instance_takes_only_the_pressed_copy() {
@@ -3705,5 +3725,53 @@ mod spans_lock_tests {
         l.defer_columns(4);
         l.regrid(4, 6);
         assert_eq!(l.widgets[0].cols, 0);
+    }
+}
+
+/// One key into a folder-name field. Like Launcher3, the whole name starts
+/// selected (`selected`), so the first typed key replaces it and the first
+/// backspace clears it; after that keys edit the end. Names cap at 24 chars.
+pub fn rename_key(name: &mut String, selected: &mut bool, key: &str) {
+    if key == "\x08" {
+        if std::mem::take(selected) { name.clear() } else { name.pop(); }
+        return;
+    }
+    if std::mem::take(selected) {
+        name.clear();
+    }
+    for ch in key.chars() {
+        if name.chars().count() >= 24 { break }
+        name.push(ch);
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::rename_key;
+
+    #[test]
+    fn first_key_replaces_the_selected_name() {
+        let (mut n, mut sel) = ("The Gang".to_string(), true);
+        rename_key(&mut n, &mut sel, "B");
+        rename_key(&mut n, &mut sel, "ang");
+        assert_eq!(n, "Bang");
+        assert!(!sel);
+    }
+
+    #[test]
+    fn first_backspace_clears_then_edits() {
+        let (mut n, mut sel) = ("The Gang".to_string(), true);
+        rename_key(&mut n, &mut sel, "\x08");
+        assert_eq!(n, "");
+        let (mut n, mut sel) = ("Gang".to_string(), false);
+        rename_key(&mut n, &mut sel, "\x08");
+        assert_eq!(n, "Gan");
+    }
+
+    #[test]
+    fn caps_at_24_chars() {
+        let (mut n, mut sel) = (String::new(), false);
+        rename_key(&mut n, &mut sel, &"x".repeat(30));
+        assert_eq!(n.chars().count(), 24);
     }
 }

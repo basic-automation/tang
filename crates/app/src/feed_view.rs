@@ -17,7 +17,7 @@ use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, LongPressEvent
 use launcher_android_bridge::{actions, feed as br};
 use launcher_theme::Theme;
 use tang_feed::discover::{self, Found};
-use tang_feed::engine::{age_label, Engine, Report};
+use tang_feed::engine::{age_label, last_worked, read_or_cached, status_line, Engine, Report};
 use tang_ui::{Type, TypeExt};
 use tang_feed::fetch::{HttpTransport, Outcome, Request, Transport};
 use tang_feed::flog::{self, Kind};
@@ -210,6 +210,10 @@ pub(super) struct Feed {
     /// Start over landed mid-refresh: that refresh re-adds old items, so clear again when it ends.
     pending_start_over: bool,
     subs_cache: std::cell::RefCell<Option<(u64, Arc<Vec<Subscription>>)>>,
+    /// Last seen fetch_state.last_success per failing feed (render reads it when the engine is busy).
+    err_last: std::cell::RefCell<std::collections::HashMap<String, Option<i64>>>,
+    /// Last Feed-settings snapshot (status, feeds, lists), same reason.
+    manage_cache: std::cell::RefCell<Option<(Vec<tang_feed::engine::FeedStatus>, Vec<Subscription>, Vec<ListSource>)>>,
     /// Paints of the list during a scroll gesture: (first, last, count). Counted in a paint hook,
     /// not in render — render no longer runs every frame while scrolling.
     paints: Rc<Cell<(Option<Instant>, Option<Instant>, u32)>>,
@@ -225,7 +229,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
+            pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
         }
     }
 }
@@ -256,6 +260,11 @@ impl LauncherView {
         self.layout.home.feed
     }
 
+    /// The article reader is open (the feed page dots fade out over it).
+    pub(super) fn feed_reading(&self) -> bool {
+        self.feed.screen == Screen::Reader
+    }
+
     /// The pager arrived on a Feed page: load from the store, refresh feeds older
     /// than 15 min, schedule the charging + unmetered job.
     pub(super) fn feed_page_enter(&mut self, cx: &mut Context<Self>) {
@@ -269,6 +278,7 @@ impl LauncherView {
             return;
         }
         br::configure_job(true);
+        let _ = self.feed_subs(); // prime the cache while the lock is free
         // Refresh only once the stored list is up, so the open isn't stuck behind the engine lock.
         self.feed.refresh_after_reload = true;
         self.feed_reload(cx);
@@ -389,9 +399,14 @@ impl LauncherView {
     /// Subscriptions, cached until the engine saves a change (was cloned under the lock several times per frame).
     fn feed_subs(&self) -> Arc<Vec<Subscription>> {
         let Some(eng) = &self.feed.eng else { return Arc::new(vec![]) };
-        let e = eng.lock().unwrap();
         let mut c = self.feed.subs_cache.borrow_mut();
-        if c.as_ref().map_or(true, |(g, _)| *g != e.gen) { *c = Some((e.gen, Arc::new(e.subs.feeds.clone()))) }
+        // Never wait on the engine lock in a frame: a reload / refresh holding it
+        // stalled the home ⇄ feed swipe ~200 ms. Busy → last cached list.
+        match eng.try_lock() {
+            Ok(e) => { if c.as_ref().map_or(true, |(g, _)| *g != e.gen) { *c = Some((e.gen, Arc::new(e.subs.feeds.clone()))) } }
+            Err(_) if c.is_some() => {}
+            Err(_) => { let e = eng.lock().unwrap(); *c = Some((e.gen, Arc::new(e.subs.feeds.clone()))) }
+        }
         c.as_ref().unwrap().1.clone()
     }
 
@@ -900,11 +915,7 @@ impl LauncherView {
     }
 
     fn feed_header(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let updated = match (self.feed.refreshing, self.feed.last_refreshed) {
-            (true, _) => "updating…".to_string(),
-            (_, Some(ts)) => format!("rang in {} ago", age_label(now_s(), ts)).replace("rang in now ago", "rang in just now"),
-            (_, None) => "not updated yet".into(),
-        };
+        let updated = status_line(now_s(), self.feed.refreshing, self.feed.last_refreshed);
         let ax_btn = |key: &str, text: &str| self.a11y.mark(key.to_string(), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE);
         let (ax_sort, ax_refresh, ax_add) = (ax_btn("feed-sort", launcher_core::a11y::FEED_SORT), ax_btn("feed-refresh", launcher_core::a11y::FEED_REFRESH), ax_btn("feed-add", launcher_core::a11y::FEED_ADD));
         let slop = (popup::ROW_HIT - BTN) / 2.0;
@@ -1136,16 +1147,23 @@ impl LauncherView {
         }
         if let Some(r) = &self.feed.report {
             if r.offline {
-                let ago = self.feed.last_refreshed.map_or("never".into(), |x| format!("{} ago", age_label(now_s(), x)));
-                out.push((feed_key("feed-offline"), card("feed-offline").child(rt(Type::H4, c(t.text()), "Offline · showin' the stash")).child(dm(Type::P, c(t.text_dim()), format!("Last rang in {ago}. Pull to retry when you're back online."))).into_any_element()));
+                let lw = last_worked(now_s(), self.feed.last_refreshed);
+                let ago = lw[..1].to_uppercase() + &lw[1..];
+                out.push((feed_key("feed-offline"), card("feed-offline").child(rt(Type::H4, c(t.text()), "Offline · showin' the stash")).child(dm(Type::P, c(t.text_dim()), format!("{ago}. Pull to retry when you're back online."))).into_any_element()));
             } else {
                 // Only the (≤ 3) feeds shown: status() of every feed per frame cost hundreds of queries.
                 let shown: Vec<(String, Option<i64>)> = r.errors.iter().take(3).map(|(u, _)| (u.clone(),
-                    self.feed.eng.as_ref().and_then(|e| e.lock().unwrap().store.fetch_state(u).ok()).and_then(|s| s.last_success))).collect();
+                    self.feed.eng.as_ref().and_then(|e| {
+                        let mut cache = self.feed.err_last.borrow_mut();
+                        let mut slot = cache.get(u).copied();
+                        let r = read_or_cached(e, &mut slot, |e| e.store.fetch_state(u).ok().and_then(|s| s.last_success));
+                        cache.insert(u.clone(), r);
+                        r
+                    }))).collect();
                 let subs_now = self.feed_subs();
                 for (i, (url, err)) in r.errors.iter().take(3).enumerate() {
                     let name = subs_now.iter().find(|s| &s.url == url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(url));
-                    let last = shown.get(i).and_then(|x| x.1).map_or("never".into(), |x| format!("{} ago", age_label(now_s(), x)));
+                    let last = last_worked(now_s(), shown.get(i).and_then(|x| x.1));
                     let u = url.clone();
                     // Feed settings live behind ⋮ / long-press (user decision), not a button on the card.
                     let u2 = u.clone();
@@ -1155,7 +1173,7 @@ impl LauncherView {
                             .child(div().id(("feed-err-more", i)).size(px(28.0)).flex_none().flex().items_center().justify_center().rounded(px(14.0))
                                 .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
                                 .on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))))
-                        .child(dm(Type::P, c(t.text_dim()), format!("{err} · last worked {last} · tryin' again, slower each time")))
+                        .child(dm(Type::P, c(t.text_dim()), format!("{err} · {last} · tryin' again, slower each time")))
                         .child(self.feed_err_long_press(u2, cx))
                         .into_any_element()));
                 }
@@ -1328,7 +1346,7 @@ impl LauncherView {
     fn feed_digest_card(&mut self, t: &Theme, slot: i64, groups: &[rank::DigestGroup], cx: &mut Context<Self>) -> AnyElement {
         let mut card = tang_ui::card(t).id("feed-digest").p_4().flex().flex_col().gap_3()
             .child(rt(Type::H3, c(t.text()), "Digest"))
-            .child(dm(Type::Details, c(t.text_dim()), format!("Top 5 per tag · since {}", age_label(now_s(), slot - 12 * 3600))));
+            .child(dm(Type::Details, c(t.text_dim()), format!("Top 5 per tag · rang since {}", age_label(now_s(), slot - 12 * 3600))));
         if groups.is_empty() {
             card = card.child(dm(Type::P, c(t.text_dim()), "Nothing new in the last day."));
         }
@@ -1686,7 +1704,7 @@ impl LauncherView {
 
     fn feed_sheet_manage(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (status, subs, lists_) = match &self.feed.eng {
-            Some(e) => { let e = e.lock().unwrap(); (e.status().unwrap_or_default(), e.subs.feeds.clone(), e.subs.lists.clone()) }
+            Some(e) => read_or_cached(e, &mut self.feed.manage_cache.borrow_mut(), |e| (e.status().unwrap_or_default(), e.subs.feeds.clone(), e.subs.lists.clone())),
             None => (vec![], vec![], vec![]),
         };
         let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Your feed gang", &format!("{} feed{} · {} list{}", subs.len(), if subs.len() == 1 { "" } else { "s" }, lists_.len(), if lists_.len() == 1 { "" } else { "s" })));
@@ -1779,7 +1797,7 @@ impl LauncherView {
         let mut algos: Vec<Algorithm> = Algorithm::builtins().to_vec();
         algos.extend(self.feed.prefs.rules.keys().map(|k| Algorithm::Rules(k.clone())));
         algos.extend(self.feed.prefs.scripts.keys().map(|k| Algorithm::Script(k.clone())));
-        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Sort your feed", "Everythang gets scored on this phone. Nothang about your reading leaves it."));
+        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Sort the gang", "Everythang gets scored on this phone. Nothang about your reading leaves it."));
         for (i, a) in algos.into_iter().enumerate() {
             let on = a == cur;
             let a2 = a.clone();
