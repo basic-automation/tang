@@ -48,7 +48,7 @@ fn ago_at(at: i64, now: i64) -> String {
 impl LauncherView {
     pub(super) fn open_calendars(&mut self, cx: &mut Context<Self>) {
         let prefs = CalendarPrefs::load(&bcal::prefs_path(&files()));
-        self.calendars = Some(CalSheet { screen: CalScreen::List, prefs, granted: true, status: HashMap::new(), counts: HashMap::new(), url: text_input::single("", text_input::cap::CALENDAR), name: text_input::single("", text_input::cap::CALENDAR), focus: None, msg: String::new(), busy: false, confirm: false });
+        self.calendars = Some(CalSheet { screen: CalScreen::List, prefs, granted: true, status: HashMap::new(), counts: HashMap::new(), url: text_input::single("", text_input::cap::CALENDAR), name: text_input::single("", text_input::cap::CALENDAR), focus: None, msg: String::new(), busy: false, confirm: false, synced: None });
         self.cal_reload(cx);
     }
 
