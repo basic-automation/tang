@@ -1973,7 +1973,7 @@ impl LauncherView {
 
     fn sheet_button(&self, t: &Theme, id: &'static str, label: String) -> gpui::Stateful<gpui::Div> {
         let mark = self.a11y.mark(id, tang_core::a11y::Role::Button, label.clone(), tang_core::a11y::flag::CLICKABLE);
-        div().id(id).relative().children(mark).mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(t.text())).flex().items_center().justify_center().child(dm(Type::P, c(t.bg()), label))
+        div().id(id).relative().children(mark).mx_5().mt_2().h(px(48.0)).rounded(px(24.0)).bg(c(t.text())).flex().items_center().justify_center().child(dm(Type::P, c(t.bg()), label))
     }
 
     fn field(&self, t: &Theme, id: &'static str, f: Field, placeholder: &str, value: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -2022,6 +2022,16 @@ impl LauncherView {
             .child(self.field(t, "fu-field", Field::Url, "example.com or https://…/feed.xml", typed, cx)
                 .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Url, cur); cx.notify(); })));
         // D5 (P8 + P5): the discover status line rises in and rolls on change.
+        // A visible submit: the keyboard's action key alone isn't discoverable
+        // (and some keyboards send no action for URL fields).
+        if self.feed.candidates.is_empty() {
+            d = d.child(self.sheet_button(t, "fu-go", "Sniff it out".into()).on_click(cx.listener(|v, _, _w, cx| {
+                v.feed.focus = None;
+                v.blur_field();
+                v.feed_submit(Field::Url, cx);
+                cx.notify();
+            })));
+        }
         if let Some(s) = self.feed.status.clone() { d = d.child(div().px_5().ty(Type::Details).text_color(c(t.accent())).child(self.rolled(175, 0, &s))) }
         for (i, cand) in self.feed.candidates.clone().into_iter().enumerate() {
             let on = self.feed.picked.contains(&cand.found.url);
@@ -2114,6 +2124,14 @@ impl LauncherView {
             .child(self.sheet_title(t, "Add a list from Git", "Any HTTPS Git host or a direct .opml URL. Read only when you browse lists."))
             .child(self.field(t, "fg-field", Field::Git, "https://codeberg.org/you/feeds", typed, cx)
                 .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Git, cur); cx.notify(); })));
+        if self.feed.git.files.is_empty() {
+            d = d.child(self.sheet_button(t, "fg-go", "Fetch that list".into()).on_click(cx.listener(|v, _, _w, cx| {
+                v.feed.focus = None;
+                v.blur_field();
+                v.feed_submit(Field::Git, cx);
+                cx.notify();
+            })));
+        }
         if let Some(s) = self.feed.git.status.clone() { d = d.child(div().px_5().ty(Type::Details).text_color(c(t.accent())).child(self.rolled(176, 0, &s))) }
         for (i, (path, subs, on)) in self.feed.git.files.clone().into_iter().enumerate() {
             let sub = subs.as_ref().map_or("couldn't read".to_string(), |s| lists::summarize(s));

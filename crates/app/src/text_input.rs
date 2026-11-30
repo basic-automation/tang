@@ -166,7 +166,7 @@ impl LauncherView {
             let Some(f) = self.focused else { continue };
             match ev.kind {
                 4 => {
-                    // DONE / BACK: the keyboard is going away.
+                    // BACK: the keyboard is going away (DONE submits, kind 7).
                     self.field_blur_commit(f, cx);
                     self.blur_field();
                 }

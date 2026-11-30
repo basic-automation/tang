@@ -537,8 +537,11 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
                 @Override public boolean performEditorAction(int action) {
                     if (!live()) return false;
                     finishComposingText();
-                    if (action == EditorInfo.IME_ACTION_DONE) nativeIme(session, 4, "", 0, 0, -1, -1, ++seq);
-                    else nativeIme(session, 7, "", action, 0, -1, -1, ++seq);
+                    // Every editor action, DONE (the ✓ key) included, submits the
+                    // field; only Back (onKeyPreIme) just closes the keyboard.
+                    // DONE used to blur without submitting: "Add a feed by URL"
+                    // could not be sent (user, 2026-11-30).
+                    nativeIme(session, 7, "", action, 0, -1, -1, ++seq);
                     return true;
                 }
             };
