@@ -722,6 +722,8 @@ struct LauncherView {
     widget_previews: HashMap<String, Arc<RenderImage>>,
     /// Widget being bound / configured: (id, provider, rows).
     pending_widget: Option<widget_drag::PendingWidget>,
+    /// Leaked AppWidgetHost ids were reconciled against the layout once.
+    widgets_reconciled: bool,
     /// A widget lifted from the picker or moved in edit mode (widget_drag.rs).
     wdrag: Option<widget_drag::WidgetDrag>,
     /// Footprint ring springing between cells while a widget is lifted.
@@ -1094,6 +1096,7 @@ impl LauncherView {
             widget_picker_pkg: None,
             widget_previews: HashMap::new(),
             pending_widget: None,
+            widgets_reconciled: false,
             wdrag: None,
             wdrag_cell_anim: Default::default(),
             wdrag_exit: Default::default(),
@@ -3219,6 +3222,20 @@ impl LauncherView {
             log::info!("placed stacked widgets on the grid ({cols}×{total_rows})");
             self.layout_dirty = true;
         }
+        // A [[folder]] no cell or dock slot places is invisible forever
+        // (old page-removal bug, restored backups): rescue it onto the home
+        // grid once per session rather than dropping it.
+        if !self.layout.orphans_checked && !self.layout.read_only && !landscape && total_rows > 0 {
+            self.layout.orphans_checked = true;
+            let (rescued, left) = self.layout.rescue_orphan_folders(cols, total_rows);
+            if !rescued.is_empty() {
+                log::info!("rescued orphaned folders onto the grid: {rescued:?}");
+                self.layout_dirty = true;
+            }
+            if !left.is_empty() {
+                log::warn!("orphaned folders with no free cell, kept in layout: {left:?}");
+            }
+        }
         // Android widgets stack under the wordmark, full grid width.
         let mut top_rows = wm_rows;
         let mut wrects: Vec<(i32, [f32; 4])> = Vec::new();
@@ -5184,6 +5201,20 @@ impl LauncherView {
             && !self.wdrag.as_ref().is_some_and(|d| d.lifted);
         // A dropped widget still binding / configuring has no view yet.
         let pending = self.pending_widget.as_ref().map(|p| p.id);
+        // Once per run, with the layout loaded and no widget mid-add / drag:
+        // free host ids layout.toml no longer lists (restored backup, removal
+        // saved while the app was dead), or they stay bound forever.
+        // Not during an Undo window either: the removed widget's id is out of
+        // `layout.widgets` but Undo would bring it back (freed = dead frame).
+        if !self.widgets_reconciled && pending.is_none() && self.wdrag.is_none() && self.pending_removal.is_none() {
+            if let Some(bound) = launcher_android_bridge::widgets::bound_ids() {
+                self.widgets_reconciled = true;
+                for id in self.layout.leaked_widget_ids(&bound, pending) {
+                    log::info!("freeing leaked widget id {id} (not in layout)");
+                    launcher_android_bridge::widgets::remove(id);
+                }
+            }
+        }
         let rects: Vec<(i32, [i32; 4])> = self
             .widget_rects
             .iter()

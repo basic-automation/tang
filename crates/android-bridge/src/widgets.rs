@@ -91,6 +91,26 @@ pub fn allocate() -> Option<i32> {
     .filter(|id| *id >= 0)
 }
 
+/// Ids bound to Tang's AppWidgetHost, except one mid-bind / configure.
+/// `None` when the host can't be asked (so nothing is reconciled).
+pub fn bound_ids() -> Option<Vec<i32>> {
+    call_bridge("widgetBoundIds", |env, cls| {
+        let o = env
+            .call_static_method(cls, jni::jni_str!("widgetBoundIds"), jni::jni_sig!("()[I"), &[])
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        if o.is_null() {
+            return Err("widgetBoundIds: host not attached".into());
+        }
+        let arr = env.cast_local::<jni::objects::JIntArray>(o).map_err(|e| e.to_string())?;
+        let n = arr.len(env).map_err(|e| e.to_string())?;
+        let mut v = vec![0i32; n];
+        arr.get_region(env, 0, &mut v).map_err(|e| e.to_string())?;
+        Ok(v)
+    })
+    .ok()
+}
+
 pub fn free(id: i32) {
     let _ = call_bridge("widgetFree", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("widgetFree"), jni::jni_sig!("(I)V"), &[JValue::Int(id)]).map(|_| ()).map_err(|e| e.to_string())
