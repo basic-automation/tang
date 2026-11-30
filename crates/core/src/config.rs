@@ -259,6 +259,11 @@ pub struct SearchConfig {
     /// Score multiplier for settings results (below 1.0 so an equally good
     /// app label hit ranks first). 0 disables settings results.
     pub settings_weight: f64,
+    /// Include contacts (needs READ_CONTACTS; off until the user turns it on).
+    pub contacts: bool,
+    /// Shortest query that searches contacts (names are short and common:
+    /// one letter would flood the list).
+    pub contacts_min_chars: usize,
 }
 
 impl Default for SearchConfig {
@@ -278,6 +283,8 @@ impl Default for SearchConfig {
             tags: BTreeMap::new(),
             settings: true,
             settings_weight: 0.85,
+            contacts: false,
+            contacts_min_chars: 2,
         }
     }
 }

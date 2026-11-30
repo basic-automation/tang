@@ -28,6 +28,7 @@ pub mod theme;
 pub mod widgets;
 
 pub mod calendar;
+pub mod contacts;
 pub mod clipboard;
 pub mod ime;
 pub mod lowdown;

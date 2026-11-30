@@ -46,6 +46,8 @@ mod widget_drag;
 mod calendars_view;
 #[path = "backup_view.rs"]
 mod backup_view;
+#[path = "contacts_view.rs"]
+mod contacts_view;
 
 #[path = "text_input.rs"]
 pub(crate) mod text_input;
@@ -692,6 +694,7 @@ struct LauncherView {
     /// Config import: diff sheet; a SAF pick is out.
     config_import: Option<backup_view::ImportSheet>,
     config_picking: bool,
+    contacts: contacts_view::ContactsState,
     /// Colour of the lowdown's event source (rolls with the event).
     lowdown_colour: Option<u32>,
     /// Last calendars page depth (push direction).
@@ -1093,6 +1096,7 @@ impl LauncherView {
             calendars: None,
             config_import: None,
             config_picking: false,
+            contacts: Default::default(),
             lowdown_colour: None,
             cal_depth: 0,
             icon_style_applied: None,
@@ -6627,6 +6631,11 @@ impl LauncherView {
                 actions::open_notification_access();
                 cx.notify();
             })))
+            .child(row("set-contacts", "Contacts in search".into(), toggle(self.config.search.contacts)).on_click(cx.listener(|v, _, _w, cx| {
+                let on = !v.config.search.contacts;
+                v.set_contacts_search(on);
+                cx.notify();
+            })))
             .child(row("set-searchfirst", "Search-first".into(), toggle(self.config.search_on_home)).on_click(cx.listener(|v, _, _w, cx| {
                 // HOME / resume open the keyboard with the Frequent row; dock hides.
                 v.config.search_on_home = !v.config.search_on_home;
@@ -10171,11 +10180,18 @@ impl Render for LauncherView {
         // scroll (touch drags arrive as scroll-wheel events with momentum).
         // justify_end hugs a short list to the pill; a long one shrinks the
         // card to the space available (min_h_0) and the inner list scrolls.
-        let rec_rows = self.rec_result_rows(cx);
+        // Contacts sit nearest the pill when the best one beats every app /
+        // settings hit; otherwise above the hits with the recordings rows.
+        let (contact_rows, contact_best) = self.contact_result_rows(cx);
+        let contacts_first = !contact_rows.is_empty() && hits.first().is_some_and(|h| contact_best > h.score());
+        let (mut rec_rows, mut near_rows) = (vec![], vec![]);
+        if contacts_first { near_rows = contact_rows } else { rec_rows = contact_rows }
+        rec_rows.extend(self.rec_result_rows(cx));
         let palette = self.palette_rows();
         let in_palette = self.palette_text().is_some();
         let hits = if in_palette { vec![] } else { hits };
         let rec_rows = if in_palette { self.palette_view(&palette, cx) } else { rec_rows };
+        let near_rows = if in_palette { vec![] } else { near_rows };
         // C5: the frequent card rises in / sinks out on its own level; a fresh
         // showing restarts the icons' stagger.
         let freq_on = self.config.search_on_home && self.search.text().is_empty() && self.keyboard && !self.drawer_open();
@@ -10379,7 +10395,8 @@ impl Render for LauncherView {
                                     cx.notify();
                                 }))
                                 .children(rec_rows)
-                                .children(hit_rows),
+                                .children(hit_rows)
+                                .children(near_rows),
                         )
                         .children(fade)
                         .children(thumb),

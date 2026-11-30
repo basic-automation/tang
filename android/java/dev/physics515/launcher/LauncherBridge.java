@@ -73,6 +73,7 @@ public final class LauncherBridge {
         um = ctx.getSystemService(UserManager.class);
         pm = ctx.getPackageManager();
         Recordings.attach(ctx);
+        Contacts.attach(ctx);
         ThemeImport.attach(ctx);
         ReadAloud.attach(ctx);
         HandlerThread t = new HandlerThread("launcher-bridge");
@@ -1579,6 +1580,11 @@ public final class LauncherBridge {
 
     // ── call recordings (see Recordings) ─────────────────────────────────────
 
+    public static boolean contactsGranted() { return Contacts.granted(); }
+    public static String contactsList() { return Contacts.list(); }
+    public static boolean contactsOpen(long id, String lookup) { return Contacts.open(id, lookup); }
+    /** Runtime READ_CONTACTS prompt (only from the settings toggle). */
+    public static boolean contactsRequest() { return Recordings.requestPermission(1); }
     public static int recAccess() { return Recordings.access(); }
     public static boolean recPickFolder() { return Recordings.pickFolder(); }
     public static void recReleaseFolder() { Recordings.releaseFolder(); }
