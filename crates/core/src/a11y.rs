@@ -217,6 +217,25 @@ pub fn feed_reader_meta(source: &str, author: Option<&str>, age: &str, minutes: 
     parts.join(" · ")
 }
 /// A feed card's overflow (⋮) button.
+/// A feed that keeps failing: the error card (long-press = that feed's settings).
+pub fn feed_error(name: &str, why: &str) -> String {
+    format!("{name} ain't answerin'. {why}")
+}
+
+/// The error card's ⋮ (that feed's settings).
+pub fn feed_error_more(name: &str) -> String {
+    format!("Settings for {name}")
+}
+
+/// A reader paragraph with links: TalkBack hears which words are links.
+pub fn reader_para(text: &str, links: &[&str]) -> String {
+    match links {
+        [] => text.to_string(),
+        [one] => format!("{text} (link: {one})"),
+        many => format!("{text} (links: {})", many.join(", ")),
+    }
+}
+
 pub fn feed_more(title: &str) -> String {
     format!("More options for {title}")
 }

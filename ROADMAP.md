@@ -96,7 +96,7 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
   - [ ] Drawer A–Z rail: a swipe down starting on the rail must close the drawer; at font 2.0 the right icon column must not run under the rail; in dark at 2.0 a rail jump must not hide the target row under the filter pill. Check: swipe from the rail, tap M at 1.0/2.0 light/dark
   - [ ] Search result rows are 40 dp at font 1.0 (condensed rows, user decision M) — re-decide against the 48 dp rule. Check: uiautomator row nodes ≥ 126 px or the exception documented
   - [ ] A11y tree: popup action/permission row nodes overlap neighbours by ~24 px and the tab strip by 5 px; Feed cards stay reachable behind the ⋮ menu; the home folder node and page node stay reachable behind the drawer; a partly scrolled Feed card overlaps the chip row by 7 px. Check: uiautomator dumps with no overlapping clickables and nothing reachable behind an open menu/drawer
-  - [ ] Unlabelled controls: Feed error cards and their ⋮, reader "Tap to load image" buttons and links. Check: every clickable has a label
+  - [ ] Unlabelled controls: Feed error cards and their ⋮, reader "Tap to load image" buttons and links. Check: every clickable has a label — labelled in code (error card + ⋮ with a 48 dp hit, image placeholders, paragraphs name their links); uiautomator check on the 10a pending
   - [ ] Feed scrolling marks items read during testing — device checks need a feed.db backup/restore step
 
 **Config & data**

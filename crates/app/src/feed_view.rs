@@ -1365,11 +1365,17 @@ impl LauncherView {
                     let u = url.clone();
                     // Feed settings live behind ⋮ / long-press (user decision), not a button on the card.
                     let u2 = u.clone();
+                    use launcher_core::a11y as ax;
+                    let ax_card = self.a11y.mark(format!("feed-err/{url}"), ax::Role::Button, ax::feed_error(&name, err), ax::flag::LONG_CLICKABLE);
+                    let ax_more = self.a11y.mark(format!("feed-err-more/{url}"), ax::Role::Button, ax::feed_error_more(&name), ax::flag::CLICKABLE);
                     out.push((feed_key(&format!("feed-err-{url}")), tang_ui::card(t).id(("feed-err", i)).relative().p_4().flex().flex_col().gap_2()
+                        .children(ax_card)
                         .child(div().flex().items_center()
                             .child(div().flex_1().min_w_0().child(rt(Type::H4, c(t.danger()), format!("{name} ain't answerin'. Dang!"))))
-                            .child(div().id(("feed-err-more", i)).size(px(28.0)).flex_none().flex().items_center().justify_center().rounded(px(14.0))
-                                .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
+                            // 28 dp circle, 48 dp hit (−10 dp margins keep the card's layout).
+                            .child(div().id(("feed-err-more", i)).size(px(48.0)).m(px(-10.0)).flex_none().flex().items_center().justify_center().relative().children(ax_more)
+                                .child(div().id(("feed-err-dot", i)).size(px(28.0)).rounded(px(14.0)).flex().items_center().justify_center()
+                                .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(RecGlyph::More, c(t.text()), 18.0)))
                                 .on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))))
                         .child(dm(Type::P, c(t.text_dim()), format!("{err} · {last} · tryin' again, slower each time")))
                         .child(self.feed_err_long_press(u2, cx))
@@ -1689,7 +1695,8 @@ impl LauncherView {
                                 underline: Some(gpui::UnderlineStyle { thickness: px(1.0), color: Some(c(k.link).into()), wavy: false }),
                                 ..Default::default()
                             };
-                            let ax_txt = self.a11y.mark(format!("feed-reader-p/{bi}"), ax::Role::View, txt.clone(), 0);
+                            let link_words: Vec<&str> = ranges.iter().filter_map(|r| txt.get(r.clone())).collect();
+                            let ax_txt = self.a11y.mark(format!("feed-reader-p/{bi}"), ax::Role::View, ax::reader_para(&txt, &link_words), 0);
                             // Read-aloud highlight hook: the sentence being read crossfades with the last one.
                             let lead = if matches!(b, Block::Bullet(_)) { "• ".len() } else { 0 };
                             // Spoken text over a link keeps the underline and inverts (link-coloured
@@ -1865,6 +1872,7 @@ impl LauncherView {
         let ratio = ratio.or_else(|| cap.and(natural).map(|(w, h)| w / h));
         let fit = if ratio.is_some() { gpui::ObjectFit::Cover } else { gpui::ObjectFit::Contain };
         div().id(id).relative().w_full().when_some(cap, |d, w| d.max_w(px(w)).mx_auto()).flex_none().aspect_ratio(ratio.unwrap_or(16.0 / 9.0).clamp(0.5, 3.0)).rounded(px(12.0)).overflow_hidden().bg(c(k.code))
+            .children(label.and_then(|l| self.a11y.mark(format!("feed-img/{src}"), launcher_core::a11y::Role::Button, l, launcher_core::a11y::flag::CLICKABLE)))
             .children(label.map(|l| div().absolute().inset_0().flex().items_center().justify_center().opacity(1.0 - lv).child(dm(Type::Details, c(k.dim), l))))
             .children(im.map(|im| img(im).absolute().top_0().left_0().size_full().rounded(px(12.0)).object_fit(fit).opacity(lv)))
             .on_click(cx.listener(move |v, _, _w, cx| {
