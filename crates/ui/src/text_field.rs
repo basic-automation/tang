@@ -568,12 +568,22 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
             if single {
                 let x: f32 = (ph.x - l.bounds().left()).into();
                 let w: f32 = bounds.size.width.into();
-                let mut s = scroll.get();
-                if x - s > w - 4.0 {
-                    s = x - w + 4.0;
-                } else if x - s < 0.0 {
-                    s = x.max(0.0);
-                }
+                let tw: f32 = l.bounds().size.width.into();
+                // Text that fits never scrolls: a content-sized field (pill
+                // label, wordmark, rename chips) is exactly as wide as its
+                // text, and the 4 dp caret margin used to shift it left by
+                // 4 dp, clipping the first glyph.
+                let s = if tw <= w + 0.5 {
+                    0.0
+                } else {
+                    let mut s = scroll.get();
+                    if x - s > w - 4.0 {
+                        s = x - w + 4.0;
+                    } else if x - s < 0.0 {
+                        s = x.max(0.0);
+                    }
+                    s.clamp(0.0, tw - w + 4.0)
+                };
                 if (s - scroll.get()).abs() > 0.5 {
                     scroll.set(s);
                     window.refresh();
@@ -815,8 +825,13 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
     let mut body = div().relative().min_w_0().overflow_hidden();
     body = if single { body.whitespace_nowrap() } else { body };
     let text_el = div().relative().left(px(-scroll_x)).child(styled);
-    let ph_el = div().absolute().top_0().left_0().whitespace_nowrap().text_color(style.placeholder).opacity(ph_p).child(placeholder.into());
-    let mut root = div().id(id.clone()).relative().w_full().child(body.child(text_el).child(ph_el)).child(overlay);
+    let placeholder: SharedString = placeholder.into();
+    let ph_el = div().absolute().top_0().left_0().whitespace_nowrap().text_color(style.placeholder).opacity(ph_p).child(placeholder.clone());
+    // Zero-height, invisible copy in flow: a content-sized field is never
+    // narrower than its placeholder (the absolute one adds no width, so an
+    // empty content-sized field was 0 wide and clipped it away).
+    let ph_size = div().h_0().overflow_hidden().whitespace_nowrap().opacity(0.).child(placeholder);
+    let mut root = div().id(id.clone()).relative().w_full().child(body.child(text_el).child(ph_size).child(ph_el)).child(overlay);
     if style.mono {
         root = root.font_family("monospace");
     }
@@ -1214,8 +1229,14 @@ pub mod gesture {
             assert!(!g.is_dragging());
             assert!(g.step(Input::Up, &ctx(false, Selection::caret(3), 2, 60.0, t0), text).is_empty());
             assert_eq!(g.g, Gesture::Idle);
-            // Focused + horizontal: caret drag.
+            // Focused + horizontal, but started away from the caret: still a
+            // swipe (pager), not a caret drag.
             g.step(Input::Down { handle: None }, &ctx(true, Selection::caret(3), 1, 10.0, t0), text);
+            assert!(g.step(Input::Move, &ctx(true, Selection::caret(3), 2, 60.0, t0), text).is_empty());
+            assert_eq!(g.g, Gesture::PassThrough);
+            g.step(Input::Up, &ctx(true, Selection::caret(3), 2, 60.0, t0), text);
+            // Focused + horizontal, started on the caret: caret drag.
+            g.step(Input::Down { handle: None }, &ctx(true, Selection::caret(3), 3, 10.0, t0), text);
             let fx = g.step(Input::Move, &ctx(true, Selection::caret(3), 2, 60.0, t0), text);
             assert_eq!(fx, vec![Effect::HideToolbar, Effect::SetCaret(2)]);
             assert!(g.is_dragging());
