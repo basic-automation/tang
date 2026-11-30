@@ -4898,7 +4898,7 @@ impl LauncherView {
                 .flex()
                 .gap_2()
                 .child(
-                    div().id("wedit-remove").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("Remove")
+                    div().id("wedit-remove").px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("Ditch that thang")
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_edit = None;
                             v.remove_widget_with_undo(id, cx);
@@ -5275,7 +5275,7 @@ impl LauncherView {
                         })),
                 ))
                 .child(
-                    popup::row(t, "wm-remove", popup::Row::new(popup::Glyph::Uninstall, "Remove").danger())
+                    popup::row(t, "wm-remove", popup::Row::new(popup::Glyph::Uninstall, "Ditch that thang").danger())
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_menu = None;
                             match target {
@@ -5812,7 +5812,7 @@ impl LauncherView {
                 .children(targets.iter().map(|k| {
                     let on = hover == Some(*k);
                     let label = match k {
-                        DropTarget::Remove => "Remove",
+                        DropTarget::Remove => "Go on, git!",
                         DropTarget::Uninstall => "Uninstall",
                     };
                     div()
@@ -6428,7 +6428,7 @@ impl LauncherView {
                 v.open_weather_sheet();
                 cx.notify();
             })))
-            .child(row("set-icons", "Icons".into(), match self.icon_style_str().as_str() {
+            .child(row("set-icons", launcher_core::a11y::HM_ICONS.into(), match self.icon_style_str().as_str() {
                 "original" => "Original".to_string(),
                 "tinted" => "Tinted".to_string(),
                 _ => "Icon pack".to_string(),

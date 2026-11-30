@@ -195,13 +195,13 @@ pub fn feed_more(title: &str) -> String {
 /// Home long-press menu: pane title and rows. Each row's visible text IS its
 /// spoken label (the UI renders these constants), so TalkBack says what is shown.
 pub const HOME_MENU: &str = "Home options";
-pub const HM_THEMES: &str = "Themes";
-pub const HM_WORKSPACES: &str = "Edit workspaces";
-pub const HM_PAGES: &str = "Edit pages";
+pub const HM_THEMES: &str = "Theme Gang";
+pub const HM_WORKSPACES: &str = "Wrangle workspaces";
+pub const HM_PAGES: &str = "Wrangle pages";
 pub const HM_FEED: &str = "Add: Feed page";
 pub const HM_WIDGETS: &str = "Widget Gang";
 pub const HM_WALLPAPER: &str = "Wallpaper & theme";
-pub const HM_ICONS: &str = "Icons";
+pub const HM_ICONS: &str = "Icon Gang";
 pub const HM_SHAPE: &str = "Icon shape";
 pub const HM_SETTINGS: &str = "Home Shebang";
 
@@ -239,7 +239,7 @@ pub const FM_UNGROUP: &str = "Break dat gang";
 pub const FM_REMOVE: &str = "Ditch that thang\u{2026}";
 
 /// Edit workspaces / Edit pages controls.
-pub const EDIT_DONE: &str = "Done";
+pub const EDIT_DONE: &str = "That's that thang";
 pub const NEW_WORKSPACE: &str = "New workspace";
 pub const ADD_PAGE: &str = "Add page";
 pub const IMPORT_THEME: &str = "Import…  (Omarchy theme folder)";

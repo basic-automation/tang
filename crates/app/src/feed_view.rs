@@ -1346,7 +1346,7 @@ impl LauncherView {
     fn feed_digest_card(&mut self, t: &Theme, slot: i64, groups: &[rank::DigestGroup], cx: &mut Context<Self>) -> AnyElement {
         let mut card = tang_ui::card(t).id("feed-digest").p_4().flex().flex_col().gap_3()
             .child(rt(Type::H3, c(t.text()), "Digest"))
-            .child(dm(Type::Details, c(t.text_dim()), format!("Top 5 per tag · since {}", age_label(now_s(), slot - 12 * 3600))));
+            .child(dm(Type::Details, c(t.text_dim()), format!("Top 5 per tag · rang since {}", age_label(now_s(), slot - 12 * 3600))));
         if groups.is_empty() {
             card = card.child(dm(Type::P, c(t.text_dim()), "Nothing new in the last day."));
         }
@@ -1797,7 +1797,7 @@ impl LauncherView {
         let mut algos: Vec<Algorithm> = Algorithm::builtins().to_vec();
         algos.extend(self.feed.prefs.rules.keys().map(|k| Algorithm::Rules(k.clone())));
         algos.extend(self.feed.prefs.scripts.keys().map(|k| Algorithm::Script(k.clone())));
-        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Sort your feed", "Everythang gets scored on this phone. Nothang about your reading leaves it."));
+        let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, "Sort the gang", "Everythang gets scored on this phone. Nothang about your reading leaves it."));
         for (i, a) in algos.into_iter().enumerate() {
             let on = a == cur;
             let a2 = a.clone();
