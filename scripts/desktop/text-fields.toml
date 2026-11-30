@@ -1,0 +1,30 @@
+# Morning checklist, text fields in the search pill:
+# placeholder shows, first glyph not clipped, long-press selects a word,
+# then select all, then backspace at the caret.
+[[step]]
+wait = 700
+shot = "pill-placeholder"
+
+[[step]]
+tap = [205, 880]
+wait = 600
+
+[[step]]
+type = "tang gang"
+wait = 900
+shot = "pill-typed"
+
+[[step]]
+long_press = [40, 880]
+wait = 900
+shot = "pill-longpress"
+
+[[step]]
+tap = [120, 880]
+wait = 600
+shot = "pill-caret"
+
+[[step]]
+key = "backspace"
+wait = 500
+shot = "pill-backspace"
