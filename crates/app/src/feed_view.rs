@@ -207,6 +207,8 @@ pub(super) struct Feed {
     refresh_after_reload: bool,
     /// Clear articles landed mid-refresh: run a full refresh when the current one ends.
     pending_refresh: bool,
+    /// Clear the gang is wiping the store; the header says fetching until the refetch lands.
+    clearing: bool,
     /// Start over landed mid-refresh: that refresh re-adds old items, so clear again when it ends.
     pending_start_over: bool,
     subs_cache: std::cell::RefCell<Option<(u64, Arc<Vec<Subscription>>)>>,
@@ -229,7 +231,7 @@ impl Default for Feed {
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, thumbs: HashMap::new(), cache: None, focus: None, input: String::new(), status: None, candidates: vec![],
             picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: false,
-            pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
+            pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, clearing: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(),
         }
     }
 }
@@ -915,7 +917,7 @@ impl LauncherView {
     }
 
     fn feed_header(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let updated = status_line(now_s(), self.feed.refreshing, self.feed.last_refreshed);
+        let updated = header_status(now_s(), self.feed.refreshing, self.feed.clearing, self.feed.pending_refresh, self.feed.last_refreshed);
         let ax_btn = |key: &str, text: &str| self.a11y.mark(key.to_string(), launcher_core::a11y::Role::Button, text, launcher_core::a11y::flag::CLICKABLE);
         let (ax_sort, ax_refresh, ax_add) = (ax_btn("feed-sort", launcher_core::a11y::FEED_SORT), ax_btn("feed-refresh", launcher_core::a11y::FEED_REFRESH), ax_btn("feed-add", launcher_core::a11y::FEED_ADD));
         let slop = (popup::ROW_HIT - BTN) / 2.0;
@@ -2181,6 +2183,9 @@ impl LauncherView {
         self.feed.screen = Screen::List;
         self.feed.entries.clear();
         self.feed.digest = None;
+        // Nothing is fetched now: the old "rang in just now" would lie until the refetch lands.
+        self.feed.clearing = true;
+        self.feed.last_refreshed = None;
         self.feed_rerank();
         cx.notify();
         let task = cx.background_executor().spawn(async move { eng.lock().unwrap().store.clear_articles() });
@@ -2189,6 +2194,7 @@ impl LauncherView {
             let _ = this.update(cx, |v, cx| {
                 if let Err(e) = r { log::error!("feed clear articles: {e}") }
                 flog::event(&["reset", "articles"]);
+                v.feed.clearing = false;
                 v.feed_reload(cx);
                 if v.feed.refreshing { v.feed.pending_refresh = true } else { v.feed_refresh(false, cx) }
                 cx.notify();
@@ -2459,6 +2465,28 @@ fn decode_thumb(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     let (w, h, bgra) = thumbs::decode(bytes)?;
     let buf = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(w, h, bgra)?;
     Some(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)])))
+}
+
+/// Header status: busy (fetching wording) while a refresh runs, Clear the gang is wiping,
+/// or a refetch is owed; otherwise the real last-success time.
+fn header_status(now: i64, refreshing: bool, clearing: bool, pending_refresh: bool, last: Option<i64>) -> String {
+    status_line(now, refreshing || clearing || pending_refresh, last)
+}
+
+#[cfg(test)]
+mod header_status_tests {
+    use super::header_status;
+
+    #[test]
+    fn clear_the_gang_never_claims_a_fresh_fetch() {
+        let fetching = header_status(100, true, false, false, None);
+        // Wiping, or waiting on the owed refetch: fetching, even with a just-now timestamp lying around.
+        assert_eq!(header_status(100, false, true, false, Some(95)), fetching);
+        assert_eq!(header_status(100, false, false, true, Some(95)), fetching);
+        // Refetch landed: the real time.
+        assert_eq!(header_status(100, false, false, false, Some(95)), "rang in just now");
+        assert_eq!(header_status(100, false, false, false, None), "ain't rang yet");
+    }
 }
 
 #[cfg(test)]
