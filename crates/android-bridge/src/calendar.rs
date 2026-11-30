@@ -31,7 +31,7 @@ pub fn parse_zone(s: &str) -> HostTable {
     s.lines().filter_map(|l| { let (a, b) = l.split_once('\t')?; Some((a.parse().ok()?, b.parse().ok()?)) }).collect()
 }
 
-/// The lowdown's one event (pre-Phase 7.6): the device event and the soonest ICS
+/// The lowdown's one event (pre-Phase 9): the device event and the soonest ICS
 /// event; the same event in both → the device copy (its tap opens the event).
 pub fn pick_next(device: Option<Event>, ics: Option<Event>) -> Option<Event> {
     match (device, ics) {
