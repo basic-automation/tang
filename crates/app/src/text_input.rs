@@ -376,12 +376,7 @@ impl LauncherView {
                 self.blur_field();
                 self.feed_submit(ff, cx);
             }
-            FocusedField::Calendar(_) => {
-                if let Some(s) = self.calendars.as_mut() {
-                    s.focus = None;
-                }
-                self.blur_field();
-            }
+            FocusedField::Calendar(_) => self.cal_submit(cx),
         }
         cx.notify();
     }

@@ -111,6 +111,17 @@ impl LauncherView {
         self.focus_field(FocusedField::Calendar(f));
     }
 
+    /// ✓ on the link or name field: same as "Hook it up" (forms must submit).
+    pub(super) fn cal_submit(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.calendars.as_ref() else { return };
+        if let (CalScreen::Provider(p), false, false) = (s.screen.clone(), s.busy, s.url.text().trim().is_empty()) {
+            self.cal_add(p, cx);
+        } else if let Some(s) = self.calendars.as_mut() {
+            s.focus = None;
+            self.blur_field();
+        }
+    }
+
     fn cal_add(&mut self, p: Provider, cx: &mut Context<Self>) {
         let Some(s) = self.calendars.as_mut() else { return };
         let url = match cal::normalize_url(s.url.text()) { Ok(u) => u, Err(e) => { s.msg = e.into(); return } };
@@ -199,7 +210,7 @@ impl LauncherView {
         let w = (vw - 32.0).min(480.0);
         let head = |title: String, sub: &'static str, back: bool| {
             div().px_5().pb_2().flex().items_center().gap_3()
-                .child(div().id("cal-back").size(px(32.0)).flex().items_center().justify_center()
+                .child(div().id("cal-back").relative().children(back.then(|| self.a11y.mark("cal-back", tang_core::a11y::Role::Button, "Back", tang_core::a11y::flag::CLICKABLE)).flatten()).size(px(48.0)).m(px(-8.0)).flex_none().flex().items_center().justify_center()
                     .child(glyph_px(28.0, popup::Glyph::Calendar, c(t.accent())))
                     .on_click(cx.listener(move |v, _, _w, cx| { if back { v.cal_back(); } cx.notify(); })))
                 .child(div().flex_1().min_w_0().flex().flex_col()
@@ -207,7 +218,8 @@ impl LauncherView {
                     .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(sub)))
         };
         let row = |id: gpui::ElementId, dot: Option<u32>, title: String, sub: String, trail: String| {
-            div().id(id).px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+            let ax = self.a11y.mark(format!("cal-row/{id:?}"), tang_core::a11y::Role::Button, format!("{title}, {sub}, {trail}"), tang_core::a11y::flag::CLICKABLE);
+            div().id(id).relative().children(ax).px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
                 .child(div().size(px(12.0)).flex_none().rounded(px(6.0)).bg(match dot { Some(col) => gpui::rgb(col), None => c(popup::muted(t)) }))
                 .child(div().flex_1().min_w_0().flex().flex_col()
                     .child(div().ty(Type::H4).text_color(c(t.text())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
@@ -261,7 +273,7 @@ impl LauncherView {
                     body = body.child(div().flex().items_center()
                         .child(row(("cal-link", i).into(), Some(x.colour), x.name.clone(), sub, if x.enabled { "In the gang".into() } else { "Benched".into() }).flex_1().min_w_0()
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_toggle(id.clone()); cx.notify(); })))
-                        .child(div().id(("cal-more", i)).flex_none().size(px(44.0)).flex().items_center().justify_center().flex_col().gap(px(4.0)).children((0..3).map(|_| div().size(px(5.0)).rounded(px(2.5)).bg(c(t.text()))))
+                        .child(div().id(("cal-more", i)).relative().children(self.a11y.mark(format!("cal-more/{i}"), tang_core::a11y::Role::Button, format!("Options for {}", x.name), tang_core::a11y::flag::CLICKABLE)).flex_none().size(px(48.0)).flex().items_center().justify_center().flex_col().gap(px(4.0)).children((0..3).map(|_| div().size(px(5.0)).rounded(px(2.5)).bg(c(t.text()))))
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(id2.clone())); cx.notify(); }))));
                 }
                 body = body.child(row("cal-add".into(), None, "Add a calendar to the gang".into(), "Proton, Google, Outlook, iCloud, Fastmail, Nextcloud, any ICS".into(), "+".into())
@@ -306,7 +318,7 @@ impl LauncherView {
                             Some(m) if !on => m.into_any_element(),
                             _ => self.text_field_el(SharedString::from(format!("{id}-field")), FocusedField::Calendar(f), &style, ph, cx),
                         };
-                        div().id(id).mx_5().min_h(px(44.0)).px_3().py_2().rounded(px(12.0)).bg(c(popup::muted(t))).border_2()
+                        div().id(id).relative().children(self.a11y.mark(id, tang_core::a11y::Role::EditText, ph, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if on { tang_core::a11y::flag::FOCUSED } else { 0 })).mx_5().min_h(px(48.0)).px_3().py_2().rounded(px(12.0)).bg(c(popup::muted(t))).border_2()
                             .border_color(c(if on { t.accent() } else { t.text_dim() }))
                             .ty(Type::P).text_color(c(t.text()))
                             .overflow_hidden().child(inner)
@@ -320,7 +332,7 @@ impl LauncherView {
                     });
                     body = body.child(field("cal-url", CalField::Url, "https:// or webcal:// link", masked))
                         .child(field("cal-name", CalField::Name, "Name it (optional, no pang)", None))
-                        .child(div().id("cal-hook").mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(if s.busy { popup::muted(t) } else { t.accent() }))
+                        .child(div().id("cal-hook").relative().children(self.a11y.mark("cal-hook", tang_core::a11y::Role::Button, if s.busy { "Hangin' on" } else { "Hook it up" }, if s.busy { tang_core::a11y::flag::DISABLED } else { tang_core::a11y::flag::CLICKABLE })).mx_5().mt_2().h(px(48.0)).rounded(px(24.0)).bg(c(if s.busy { popup::muted(t) } else { t.accent() }))
                             .flex().items_center().justify_center().ty(Type::H4).text_color(c(t.bg())).child(if s.busy { "Hangin' on…" } else { "Hook it up" })
                             .on_click(cx.listener(move |v, _, _w, cx| { if !v.calendars.as_ref().is_some_and(|s| s.busy) { v.cal_add(p, cx); } cx.notify(); })));
                 }
@@ -346,6 +358,7 @@ impl LauncherView {
             .py_4().occlude().overflow_y_scroll().child(page);
         vec![
             div().id("calendars-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x80))
+                .children(self.a11y.mark(format!("{}calendars", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
                     v.calendars = None; // motion: exits via fx.calendars
                     v.blur_field();

@@ -4127,7 +4127,8 @@ impl LauncherView {
         let t = self.themes.active();
         let was_on = self.layout.weather.enabled;
         let row = |id: &'static str, label: &'static str, value: AnyElement, sub: &'static str| {
-            div().id(id).px_5().py_2().flex().flex_col().gap_1().active(|d| d.bg(c(popup::muted(t))))
+            let spoken = if sub.is_empty() { label.to_string() } else { format!("{label}, {sub}") };
+            div().id(id).relative().children(self.a11y.mark(id, tang_core::a11y::Role::Button, spoken, tang_core::a11y::flag::CLICKABLE)).min_h(px(48.0)).px_5().py_2().flex().flex_col().gap_1().active(|d| d.bg(c(popup::muted(t))))
                 .child(
                     div().flex().items_center().gap_3()
                         .child(div().flex_1().ty(Type::H4).text_color(c(t.text())).child(label))
@@ -4168,6 +4169,20 @@ impl LauncherView {
                 }
                 cx.notify();
             })));
+        // Forms must submit with a button too, not only the ✓ key.
+        // Grows in / folds away with the editing state (nothing pops).
+        let lv = self.tog(83, 0, ws.editing).clamp(0.0, 1.0);
+        if lv > 0.0 {
+            card = card.child(
+                div().id("ws-lookup").max_h(px(56.0 * lv)).overflow_hidden().opacity(lv).relative().children(self.a11y.mark("ws-lookup", tang_core::a11y::Role::Button, "Look it up", tang_core::a11y::flag::CLICKABLE))
+                    .mx_5().mt_1().h(px(48.0)).rounded(px(24.0)).bg(c(t.accent())).flex().items_center().justify_center()
+                    .ty(Type::H4).text_color(c(t.bg())).child("Look it up")
+                    .on_click(cx.listener(|v, _, _w, cx| {
+                        v.weather_submit(cx);
+                        cx.notify();
+                    })),
+            );
+        }
         if let Some(st) = ws.status {
             card = card.child(div().px_5().ty(Type::Details).text_color(c(t.accent())).child(st));
         }
@@ -4176,7 +4191,7 @@ impl LauncherView {
                 let on = p.name == ws.draft.place;
                 let p2 = p.clone();
                 card = card.child(
-                    div().id(("ws-place", i)).px_5().h(px(32.0)).flex().items_center().active(|d| d.bg(c(popup::muted(t))))
+                    div().id(("ws-place", i)).relative().children(self.a11y.mark(format!("ws-place/{i}"), tang_core::a11y::Role::Button, p.name.clone(), tang_core::a11y::flag::CLICKABLE | if on { tang_core::a11y::flag::SELECTED } else { 0 })).px_5().h(px(48.0)).flex().items_center().active(|d| d.bg(c(popup::muted(t))))
                         .ty(Type::P).text_color(c(if on { t.accent() } else { t.text_dim() }))
                         .overflow_hidden().whitespace_nowrap().text_ellipsis()
                         .child(p.name.clone())
@@ -4209,7 +4224,7 @@ impl LauncherView {
             .child(
                 div().px_5().pt_3().flex().gap_3()
                     .child(
-                        div().id("ws-cancel").flex_1().h(px(40.0)).rounded(px(20.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
+                        div().id("ws-cancel").relative().children(self.a11y.mark("ws-cancel", tang_core::a11y::Role::Button, if was_on { "Stop that thang" } else { "Not now" }, tang_core::a11y::flag::CLICKABLE)).flex_1().h(px(48.0)).rounded(px(24.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
                             .ty(Type::H4).text_color(c(t.text()))
                             .child(if was_on { "Stop that thang" } else { "Not now" })
                             .on_click(cx.listener(move |v, _, _w, cx| {
@@ -4224,7 +4239,7 @@ impl LauncherView {
                             })),
                     )
                     .child(
-                        div().id("ws-on").flex_1().h(px(40.0)).rounded(px(20.0)).bg(c(if ready { t.accent() } else { popup::muted(t) })).flex().items_center().justify_center()
+                        div().id("ws-on").relative().children(self.a11y.mark("ws-on", tang_core::a11y::Role::Button, if was_on { "Lock in" } else { "Turn on" }, if ready { tang_core::a11y::flag::CLICKABLE } else { tang_core::a11y::flag::DISABLED })).flex_1().h(px(48.0)).rounded(px(24.0)).bg(c(if ready { t.accent() } else { popup::muted(t) })).flex().items_center().justify_center()
                             .ty(Type::H4).text_color(c(if ready { t.bg() } else { t.text_dim() }))
                             .child(if was_on { "Lock in" } else { "Turn on" })
                             .on_click(cx.listener(|v, _, _w, cx| {
@@ -4246,6 +4261,7 @@ impl LauncherView {
                 .id("weather-sheet-scrim")
                 .absolute()
                 .inset_0()
+                .children(self.a11y.mark(format!("{}weather", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .occlude()
                 .bg(ca(t.bg(), 0x80))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
