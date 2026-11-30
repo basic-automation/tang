@@ -6490,6 +6490,7 @@ impl LauncherView {
                     n += 1;
                 }
             }
+            // motion: static (a value, not a mount)
             (n > 0).then(|| launcher_theme::Rgb((((r / n) as u32) << 16) | (((g / n) as u32) << 8) | (b / n) as u32))
         });
         cx.spawn(async move |this, cx| {
