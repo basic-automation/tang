@@ -22,6 +22,8 @@ pub fn update(encoded: &str) {
 pub struct Node {
     pub rect: [f32; 4],
     pub text: String,
+    /// `launcher_core::a11y::flag` bits.
+    pub flags: u16,
 }
 
 /// All nodes, paint order (topmost last).
@@ -35,6 +37,7 @@ pub fn nodes() -> Vec<Node> {
             (f.len() == 8).then(|| Node {
                 rect: [1, 2, 3, 4].map(|i| f[i].parse::<f32>().unwrap_or(0.0) / d),
                 text: f[7].to_string(),
+                flags: f[6].parse().unwrap_or(0),
             })
         })
         .collect()

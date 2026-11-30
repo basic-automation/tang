@@ -661,6 +661,9 @@ struct LauncherView {
     icon_bounds: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, AppId)>>>,
     /// `icon_bounds` from the previous frame (read while this one renders).
     icon_anchor: Vec<(gpui::Bounds<gpui::Pixels>, AppId)>,
+    /// Index in `icon_bounds` where the open drawer's tiles start (painted this frame).
+    drawer_tiles_from: std::rc::Rc<std::cell::Cell<Option<usize>>>,
+    drawer_anchor_from: Option<usize>,
     /// TalkBack virtual nodes (3.7 K).
     a11y: crate::a11y::A11y,
     /// Result-row icons painted this frame (visible part): launch-animation sources (I).
@@ -1072,6 +1075,8 @@ impl LauncherView {
             tile_bounds: Default::default(),
             icon_bounds: Default::default(),
             icon_anchor: Vec::new(),
+            drawer_tiles_from: Default::default(),
+            drawer_anchor_from: None,
             a11y: Default::default(),
             row_icons: Default::default(),
             row_icon_anchor: Vec::new(),
@@ -1395,7 +1400,11 @@ impl LauncherView {
                 let start = self.icon_anchor.len() - n;
                 (Vec::new(), self.icon_anchor[start..].iter().filter_map(node).collect())
             }
-            _ => (self.icon_anchor.iter().filter_map(node).collect(), Vec::new()),
+            // Settled open drawer: only its own tiles, above its cover.
+            _ => match self.drawer_anchor_from.filter(|&i| i <= self.icon_anchor.len() && self.drawer_open()) {
+                Some(i) => (Vec::new(), self.icon_anchor[i..].iter().filter_map(node).collect()),
+                None => (self.icon_anchor.iter().filter_map(node).collect(), Vec::new()),
+            },
         }
     }
 
@@ -7461,8 +7470,16 @@ impl LauncherView {
         let pos = self.drawer.pos.clamp(0.0, 1.05);
         // `bg` scrim over home: ~30 % mid-swipe, 40 % open.
         let scrim = (0.4 * pos.clamp(0.0, 1.0).sqrt() * 255.0) as u8;
+        // Open drawer covers home for TalkBack: a COVER mark (home marks
+        // painted before it drop out) and where the drawer's own tiles start
+        // in this frame's icon list (`a11y_tiles` keeps only those).
+        let settled = pos > 0.99;
+        let tiles_from = (self.icon_bounds.clone(), self.drawer_tiles_from.clone());
         let sheet = div()
             .id("drawer")
+            .when(settled && self.a11y.on(), |d| d
+                .child(canvas(|_, _, _| {}, move |_, _, _, _| tiles_from.1.set(Some(tiles_from.0.borrow().len()))).absolute().size_0())
+                .children(self.a11y.mark(format!("{}drawer", crate::a11y::COVER), launcher_core::a11y::Role::Pane, "App drawer", launcher_core::a11y::flag::DISMISSABLE)))
             .absolute()
             .left_0()
             .right_0()
@@ -9118,12 +9135,15 @@ impl LauncherView {
                 popup::row_band(action_h)
                     .id(("menu-row", n))
                     .relative()
-                    .children(self.a11y.mark_slop(
+                    // Node = the hit area: slop only at the list's ends (as `st`/`sb`), so
+                    // neighbouring rows' nodes touch instead of overlapping.
+                    .children(self.a11y.mark_box(
                         format!("menu-row/{n}"),
                         launcher_core::a11y::Role::Button,
                         if matches!(item, MenuItem::Open) { format!("Open {app_label}") } else { label.to_string() },
                         launcher_core::a11y::flag::CLICKABLE | if matches!(item, MenuItem::Shortcut(_)) { launcher_core::a11y::flag::LONG_CLICKABLE } else { 0 },
-                        hit_slop,
+                        0.0,
+                        (st, sb),
                     ))
                     .top(px(-l))
                     .left(px(-l))
@@ -10055,6 +10075,8 @@ impl Render for LauncherView {
         self.tile_bounds.borrow_mut().clear();
         self.chip_bounds.borrow_mut().clear();
         self.icon_anchor = std::mem::take(&mut *self.icon_bounds.borrow_mut());
+        // Last paint's split (None if the drawer wasn't painted settled).
+        self.drawer_anchor_from = self.drawer_tiles_from.take();
         // TalkBack nodes (K): tiles from their anchors, the rest as marked last frame.
         let (under, over) = if self.a11y.on() { self.a11y_tiles() } else { Default::default() };
         if self.a11y.flush(under, over, window.scale_factor()) {

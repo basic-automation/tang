@@ -1,0 +1,55 @@
+# Phase 8 a11y audit: every clickable ≥ 48 dp, no overlapping clickables.
+#   scripts/desktop.sh --headless --script scripts/desktop/a11y-audit.toml
+#   TANG_FONT_SCALE=2.0 scripts/desktop.sh --headless --script scripts/desktop/a11y-audit.toml
+# (Unlabelled controls never reach the tree; check them in code.)
+[[step]]
+wait = 900
+a11y_audit = true
+shot = "home"
+
+[[step]]
+long_press = [205, 420]
+wait = 900
+a11y_audit = true
+shot = "home-menu"
+
+[[step]]
+tap = "Home Shebang"
+wait = 900
+a11y_audit = true
+shot = "settings"
+
+[[step]]
+key = "back"
+wait = 700
+
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1000
+a11y_audit = true
+shot = "drawer"
+
+[[step]]
+key = "home"
+wait = 900
+
+[[step]]
+tap = "Find a thang"
+wait = 600
+
+[[step]]
+type = "a"
+wait = 900
+a11y_audit = true
+shot = "search"
+
+[[step]]
+key = "home"
+wait = 900
+
+[[step]]
+long_press = [50, 790]
+wait = 900
+a11y_audit = true
+shot = "popup"

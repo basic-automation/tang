@@ -51,6 +51,37 @@ pub struct Step {
     /// Log every on-screen node (label + dp rect), to write targets.
     #[serde(default)]
     pub dump: bool,
+    /// Accessibility audit of what is on screen: every clickable node at
+    /// least 48 × 48 dp, and no two clickable nodes partly overlapping (> 1 dp).
+    #[serde(default)]
+    pub a11y_audit: bool,
+}
+
+/// Problems [`Step::a11y_audit`] finds, one line each.
+pub fn a11y_audit(nodes: &[launcher_android_bridge::a11y::Node]) -> Vec<String> {
+    const CLICK: u16 = launcher_core::a11y::flag::CLICKABLE | launcher_core::a11y::flag::LONG_CLICKABLE;
+    let click: Vec<_> = nodes.iter().filter(|n| n.flags & CLICK != 0).collect();
+    let mut out = vec![];
+    for n in &click {
+        let [l, t, r, b] = n.rect;
+        if r - l < 47.5 || b - t < 47.5 {
+            out.push(format!("small {:?} {:.0}×{:.0} dp", n.text, r - l, b - t));
+        }
+    }
+    for (i, a) in click.iter().enumerate() {
+        for b in &click[i + 1..] {
+            let w = a.rect[2].min(b.rect[2]) - a.rect[0].max(b.rect[0]);
+            let h = a.rect[3].min(b.rect[3]) - a.rect[1].max(b.rect[1]);
+            // One fully inside the other is a nested control (the pill's
+            // keyboard key): the inner one is painted on top and TalkBack
+            // explore-by-touch reaches it first. Only partial overlaps count.
+            let inside = |p: &[f32; 4], q: &[f32; 4]| p[0] >= q[0] - 0.5 && p[1] >= q[1] - 0.5 && p[2] <= q[2] + 0.5 && p[3] <= q[3] + 0.5;
+            if w > 1.0 && h > 1.0 && !inside(&a.rect, &b.rect) && !inside(&b.rect, &a.rect) {
+                out.push(format!("overlap {:?} × {:?} by {:.0}×{:.0} dp", a.text, b.text, w, h));
+            }
+        }
+    }
+    out
 }
 
 /// `[x, y]` in dp, or an element's accessibility label (substring,
@@ -257,6 +288,17 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
                 for n in launcher_android_bridge::a11y::nodes() {
                     let [l, t, r, b] = n.rect;
                     eprintln!("  node {:?} [{l:.0},{t:.0} {r:.0},{b:.0}]", n.text);
+                }
+            }
+            if s.a11y_audit {
+                let bad = a11y_audit(&launcher_android_bridge::a11y::nodes());
+                if bad.is_empty() {
+                    log::info!("step {i}: a11y audit ok");
+                } else {
+                    for b in &bad {
+                        log::error!("step {i}: a11y {b}");
+                    }
+                    failed += 1;
                 }
             }
             if let Some(want) = &s.expect_text {
