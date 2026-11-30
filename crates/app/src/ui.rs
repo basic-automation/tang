@@ -2225,7 +2225,6 @@ impl LauncherView {
         let lp_id = id.clone();
         let dragged = self.drag.as_ref().is_some_and(|d| d.lifted && d.from == from);
         let painted = self.tile_bounds.clone();
-        let dense = cell_w < 40.0 && !matches!(from, lay::Source::Dock(_));
         // The copy the popup's Remove takes: this cell / slot / folder entry.
         let inst = match (&from, key.0) {
             (lay::Source::Home(p), _) => lay::Instance::Home(*p),
@@ -2252,14 +2251,9 @@ impl LauncherView {
                             // Home under the drawer: raw listeners ignore occlusion.
                             return false;
                         }
-                        if dense {
-                            // Dense grid: preview bubble instead of the popup.
-                            v.buzz(actions::Haptic::LongPress);
-                            v.preview = Some((id.clone(), inst.clone(), e.position));
-                            v.preview_since = Instant::now();
-                            cx.notify();
-                            return true;
-                        }
+                        // Dense grids get the same popup + armed drag as any
+                        // grid: the preview bubble took over long-press, so apps
+                        // could no longer be dragged.
                         v.drag = Some(Drag { item: Item::App(id.clone()), from: from.clone(), start: e.position, pos: e.position, lifted: false, lifted_at: None });
                         v.open_menu(id.clone(), inst.clone(), bounds.center().y.into(), cx);
                         if let Some(m) = &mut v.menu {
