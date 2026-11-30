@@ -144,7 +144,7 @@ activity window that hosts app widgets) and ~85 MB of Vulkan memory, of
 which ~52 MB are GPUI's full-screen path intermediate + 4x MSAA textures.
 Tang's glyphs are vector paths, so those textures are live on home.
 
-**Measured option, not applied (needs a decision):** Mali offers no 2x MSAA
+**Measured option, rejected (user, 2026-11-30: keep 4x, smooth glyphs):** Mali offers no 2x MSAA
 for the surface format; 1x drops Vulkan memory 85 → 44 MB and idle PSS to
 ~234 MB, but diagonal / curved glyph strokes alias visibly (zoomed). Better
 long-term fix: rasterize glyphs once into the atlas as images so no path

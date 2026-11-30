@@ -2249,9 +2249,9 @@ impl RenderingParameters {
         use std::env;
 
         let format_features = adapter.get_texture_format_features(surface_format);
-        // Tang note: Mali offers no 2x for the surface format, so the only
-        // memory option is 1x (saves ~41 MB on the 10a but glyph diagonals
-        // alias). Kept at 4x pending a user decision (docs/perf.md).
+        // Tang note: Mali offers no 2x for the surface format; 1x would save
+        // ~41 MB on the 10a but aliases glyph diagonals. User decision
+        // 2026-11-30: keep 4x (smooth glyphs).
         let path_sample_count = [4, 2, 1]
             .into_iter()
             .find(|&n| format_features.flags.sample_count_supported(n))
