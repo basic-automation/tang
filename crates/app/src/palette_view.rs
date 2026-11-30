@@ -58,6 +58,10 @@ impl LauncherView {
                 let id = launcher_core::settings_catalog().entries[i].id.clone();
                 self.launch_setting(&id);
             }
+            Action::Tang { section, query } => {
+                self.open_settings(section);
+                self.settings_query = super::text_input::single(&query, super::text_input::cap::SEARCH);
+            }
             Action::Ws(i) => self.switch_workspace(i),
             Action::Dock(n) => {
                 let rows = self.layout.dock.rows;

@@ -15,6 +15,8 @@ pub enum Action {
     ThemeNext,
     /// Index into the settings catalog.
     Settings(usize),
+    /// Tang's own settings screen: a section, or prefilled with a search.
+    Tang { section: Option<crate::tang_settings::Section>, query: String },
     /// Workspace index into `Layout::workspaces`.
     Ws(usize),
     Dock(u32),
@@ -41,7 +43,7 @@ struct Spec {
 
 const COMMANDS: &[Spec] = &[
     Spec { name: "theme", usage: ">theme ‹name›", desc: "Switch theme bundle (next = cycle background)" },
-    Spec { name: "settings", usage: ">settings ‹page›", desc: "Open a system Settings page" },
+    Spec { name: "settings", usage: ">settings ‹page›", desc: "Open a Tang or system Settings page" },
     Spec { name: "ws", usage: ">ws ‹n | name›", desc: "Switch workspace" },
     Spec { name: "dock", usage: ">dock ‹n›", desc: "Dock icons per row" },
     Spec { name: "cols", usage: ">cols ‹n›", desc: "Home grid columns" },
@@ -128,17 +130,21 @@ fn args(cmd: &str, a: &str, ctx: &Ctx) -> Vec<Row> {
             if out.is_empty() { unknown(&format!("theme {a}")) } else { out }
         }
         "settings" => {
-            let hits = catalog().search(a, ctx.search);
-            if hits.is_empty() {
-                return unknown(&format!("settings {a}"));
+            use crate::tang_settings as ts;
+            // Tang first: a section by name (`>settings dock`), then its rows,
+            // then system Settings pages from the catalog.
+            let mut out: Vec<Row> = vec![];
+            if let Some(sec) = ts::Section::from_slug(a) {
+                out.push(Row { title: format!("Tang \u{203a} {}", sec.header()), desc: "Tang settings".into(), swatches: None, action: Some(Action::Tang { section: Some(sec), query: String::new() }) });
             }
-            hits.into_iter()
-                .take(8)
-                .map(|h| {
-                    let e = &catalog().entries[h.index];
-                    Row { title: e.title.clone(), desc: "Settings".into(), swatches: None, action: Some(Action::Settings(h.index)) }
-                })
-                .collect()
+            for r in ts::search(a).unwrap_or_default().into_iter().take(3) {
+                out.push(Row { title: r.title.into(), desc: format!("Tang \u{203a} {}", r.section.header()), swatches: None, action: Some(Action::Tang { section: None, query: r.title.into() }) });
+            }
+            out.extend(catalog().search(a, ctx.search).into_iter().take(8).map(|h| {
+                let e = &catalog().entries[h.index];
+                Row { title: e.title.clone(), desc: "Settings".into(), swatches: None, action: Some(Action::Settings(h.index)) }
+            }));
+            if out.is_empty() { unknown(&format!("settings {a}")) } else { out }
         }
         "ws" => {
             let by_pos = a.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|k| ctx.workspaces.get(k));
@@ -224,5 +230,17 @@ mod tests {
     fn settings_reuse_catalog() {
         let r = with(|c| rows("settings wifi", false, c));
         assert!(matches!(r[0].action, Some(Action::Settings(_))), "{r:?}");
+    }
+
+    #[test]
+    fn settings_tang_sections_first() {
+        use crate::tang_settings::Section;
+        let r = with(|c| rows("settings dock", false, c));
+        assert_eq!(r[0].action, Some(Action::Tang { section: Some(Section::Dock), query: String::new() }), "{r:?}");
+        let r = with(|c| rows("settings haptics", false, c));
+        assert_eq!(r[0].action, Some(Action::Tang { section: None, query: "Haptics".into() }), "{r:?}");
+        // Feed has its own per-page settings: not a Tang section here.
+        let r = with(|c| rows("settings feed", false, c));
+        assert!(!r.iter().any(|x| matches!(x.action, Some(Action::Tang { section: Some(_), .. }))), "{r:?}");
     }
 }

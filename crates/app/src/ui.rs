@@ -6489,7 +6489,7 @@ impl LauncherView {
         let filtered = shown.is_some();
         let sec_shown = |s: TSection| launcher_core::tang_settings::ROWS.iter().any(|r| r.section == s && show(r.id));
         let sec_lv = |s: TSection| self.tog(65, s as u64, sec_shown(s)).clamp(0.0, 1.0);
-        let header = |s: TSection| div().flex_none().when(sec_lv(s) < 1.0, |d| d.max_h(px(40.0 * sec_lv(s))).overflow_hidden().opacity(sec_lv(s))).px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child(Type::Label.text(s.header()));
+        let header = |s: TSection| div().flex_none().px_4().pt(px(16.0 * sec_lv(s))).pb(px(4.0 * sec_lv(s))).when(sec_lv(s) < 1.0, |d| d.max_h(px(40.0 * sec_lv(s))).overflow_hidden().opacity(sec_lv(s))).ty(Type::Label).text_color(c(t.accent())).child(Type::Label.text(s.header()));
         let row = |id: &'static str, title: String, value: String| {
             div()
                 .id(id)
@@ -6517,6 +6517,12 @@ impl LauncherView {
             .overflow_y_scroll()
             .track_scroll(&self.settings_scroll)
             .when(self.tog(66, 0, !filtered) > 0.0, |d| d.child(div().flex_none().max_h(px(300.0 * self.tog(66, 0, !filtered))).overflow_hidden().opacity(self.tog(66, 0, !filtered).clamp(0.0, 1.0)).child(div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child(Type::Label.text("PREVIEW"))).child(self.mini_home(vw))))
+            .child({
+                // Search with no hits: one dim line (folds like the rows).
+                let none = shown.as_ref().is_some_and(|v| v.is_empty());
+                let l = self.tog(67, 0, none).clamp(0.0, 1.0);
+                div().flex_none().max_h(px(64.0 * l)).overflow_hidden().opacity(l).px_4().py(px(12.0 * l)).ty(Type::P).text_color(c(t.text_dim())).child("No settang by that name. Try another thang.")
+            })
             .child(header(TSection::Home))
             .child(fold(div(), "set-cols", 96.0).child(self.slider(SliderKey::Cols, lay::MIN_COLUMNS, fit, cols, "Grid columns", "Home and drawer · labels hide under 40 dp cells", cx)))
             .child(row("set-labels", "Name tags on the home gang".into(), toggle(prefs.labels)).on_click(cx.listener(|v, _, _w, cx| {
