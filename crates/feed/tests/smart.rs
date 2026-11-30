@@ -7,7 +7,7 @@ use tang_feed::Item;
 
 fn item(feed: &str, key: &str, title: &str, t: i64) -> Item {
     Item { feed_url: feed.into(), key: key.into(), title: title.into(), link: None, published: Some(t), summary: Some(format!("<p>{title} &amp; co</p>")),
-           thumbnail: None, categories: vec![], content: None, words: 500 }
+           thumbnail: None, categories: vec![], content: None, words: 500, author: None }
 }
 
 /// Bag-of-words "embedder": deterministic, similar titles → similar vectors.

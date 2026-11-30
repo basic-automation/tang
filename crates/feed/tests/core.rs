@@ -68,7 +68,7 @@ fn old_items_do_not_churn() {
     use tang_feed::Item;
     let mut s = Store::in_memory().unwrap();
     let now = 100 * 86_400;
-    let old = Item { feed_url: "https://f/x".into(), key: "old".into(), title: "t".into(), link: None, published: Some(now - 40 * 86_400), summary: None, thumbnail: None, categories: vec![], content: None, words: 0 };
+    let old = Item { feed_url: "https://f/x".into(), key: "old".into(), title: "t".into(), link: None, published: Some(now - 40 * 86_400), summary: None, thumbnail: None, categories: vec![], content: None, words: 0, author: None };
     let fresh = Item { key: "new".into(), published: Some(now - 3600), ..old.clone() };
     assert_eq!(s.upsert(&[old.clone(), fresh.clone()], now).unwrap(), 1);
     s.prune(now, 500, tang_feed::store::DEFAULT_MAX_AGE_SECS).unwrap();
