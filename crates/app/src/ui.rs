@@ -11053,15 +11053,20 @@ impl Render for LauncherView {
                         }
                     }))
             ))
-            .when(chrome_a > 0.0 && self.drawer.pos <= 0.001 && self.drawer.target <= 0.0 && self.sheet.is_none() && self.fx.home.mounted(), |d| {
-                // C1: Tang widgets ride page_x with the pill's α; C21 gate: they
-                // leave and return with home in the search swap (§5.2).
-                // The shown page's Tang widgets ride page_x like its icons;
-                // a neighbouring grid page's slide in with it.
+            .when(self.drawer.pos <= 0.001 && self.drawer.target <= 0.0 && self.sheet.is_none() && self.fx.home.mounted(), |d| {
+                // Tang widgets are grid content: they slide with their page like
+                // its icons (no chrome fade, which flashed the wordmark over the
+                // Feed page mid-swipe). C21 gate: they leave and return with home
+                // in the search swap (§5.2).
                 let off = self.page_offset_px(vw);
-                let mut w: Vec<AnyElement> = self.tang_widget_views(cx).into_iter().map(|e| if off == 0.0 { e } else { div().absolute().inset_0().left(px(off)).child(e).into_any_element() }).collect();
+                let on_grid = matches!(self.page_kind(), tang_core::pager::PageKind::Grid);
+                let mut w: Vec<AnyElement> = if on_grid {
+                    self.tang_widget_views(cx).into_iter().map(|e| if off == 0.0 { e } else { div().absolute().inset_0().left(px(off)).child(e).into_any_element() }).collect()
+                } else {
+                    vec![]
+                };
                 w.extend(self.tang_widget_neighbours(vw, cx));
-                let a = chrome_a * home_look.alpha;
+                let a = home_look.alpha;
                 if a >= 1.0 && home_look.dy == 0.0 { d.children(w) } else { d.children(w.into_iter().map(|e| div().absolute().top(px(home_look.dy)).left_0().size_full().opacity(a).child(e))) }
             })
             .children(ov_home_menu)
