@@ -9233,7 +9233,7 @@ impl LauncherView {
                     match item {
                         MenuItem::AddHome => "Add to home screen",
                         MenuItem::AddDock => "Add to dock",
-                        _ => "Go on, git!",
+                        _ => "Remove icon (the app stays installed)",
                     }
                     .into(),
                 ),
@@ -10279,7 +10279,10 @@ impl Render for LauncherView {
         // Last paint's split (None if the drawer wasn't painted settled).
         self.drawer_anchor_from = self.drawer_tiles_from.take();
         // TalkBack nodes (K): tiles from their anchors, the rest as marked last frame.
-        let (under, over) = if self.a11y.on() { self.a11y_tiles() } else { Default::default() };
+        let (under, mut over) = if self.a11y.on() { self.a11y_tiles() } else { Default::default() };
+        // An open popup / menu covers the drawer and folder tiles too: only it
+        // (and its scrim) stays reachable (10a uiautomator audit, Phase 8).
+        if self.menu.is_some() { over.clear(); }
         if self.a11y.flush(under, over, window.scale_factor()) {
             window.request_animation_frame();
         }

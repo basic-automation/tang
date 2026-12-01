@@ -184,3 +184,25 @@ creation ~4 MB, Android `Resources` built per app while reading labels
 show up. The rest of meminfo's ~47 MB "Unknown" is not malloc (anonymous
 mappings, hardened_malloc metadata). Idle PSS across runs: 215–233 MB, the
 swing mostly in shared "System" pages.
+
+## Tang-only KPIs (user, 2026-11-30)
+
+The start and memory KPIs measure Tang itself, not the OS around it.
+
+**Cold start** = `TangStart first render at uptime` − `TangStart class at uptime`
+(both CLOCK_MONOTONIC ms, logged by `LauncherActivity` and the first
+`LauncherView::render`). It includes loading `libtang.so`, Java onCreate,
+native init and the first layout; it excludes zygote fork and activity
+launch. 10 force-stop runs on the 10a: 259, 270, 277, 294, 254, 250, 255,
+257, 277, 252 ms → **median 258 ms (target < 300 ms: pass)**.
+
+**Memory** = `dumpsys meminfo` TOTAL PSS − System − EGL mtrack (window
+buffers, sized by the screen and owned by SurfaceFlinger's queue) − .art /
+.jar / .oat mmap (framework boot image and code). Fresh start: **≈143 MB**;
+idle home after visiting the Feed: **≈178 MB**; Feed article open: **≈177 MB**.
+Targets (idle < 120 MB, Feed < 160 MB) not met yet: the rest is the native
+heap (≈91 MB "Unknown", scudo) and GL textures (≈25 MB).
+
+**1 h growth**: in-app soak (`crates/app/src/mem_soak.rs`) starts each
+time the Feed is entered and stops on leave; a full hour on the Feed writes
+`files/mem-soak/<start>.csv` ending in `# anon growth 5..60 min: N kB`.
