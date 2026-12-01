@@ -76,8 +76,8 @@ def lib_instance(b, f, name, x, y):
 
 def theme_tag(b, f, t, name):
     top = b.top(f)
-    if "Status bar" in LIB and b.parent.get(f["$ref"] if isinstance(f, dict) else f) is None: lib_instance(b, f, "Status bar", 0, 0)
-    else: status_bar(b, f, t)
+    # Android draws the status bar; mocks draw it directly (it is not a Tang component).
+    status_bar(b, f, t)
     TITLE[top] = name
     m = MODE_OF.get(id(t))
     if m: MODE[top] = m
@@ -220,8 +220,6 @@ DOCS = {
                      "Shipped in app · crates/app/src/popup.rs; moves into tang-ui after the Phase 3 branch (Permissions tab) merges"),
     "Chip": ("A capsule of one line of text. Filter: a chip in a horizontal row (feed topics, recording filters), one selected. Hint: a short message that floats above the dock while you drag, then fades; drawn as a selected chip, not tappable. Sized in rem from the label's line: height = 1 rem line + 0.5 rem top and bottom = 2 rem (32 dp at 1×); side padding 1 rem; follows the system font scale (exempt from the power-of-two rule, like result rows).",
              ["Kind: Filter, Hint", "Selected: True, False (Hint is always True)", "State: Default, Pressed, Focused, Disabled (Filter only)"], ["text (selected fill)", "surface", "bg (selected label)"], "Planned · Filter: Phase 7 (feed) · Hint: Phase 4 (dock editing)"),
-    "Status bar": ("System status bar drawn in mocks only, to show the theme behind it. Tang does not draw it.",
-                   ["—"], ["text"], "Mock only · Android draws it"),
     "Workspace bar": ("Switches between workspaces. Workspaces are not swipeable; you change them here. Each workspace can carry its own theme.",
                       ["Current: Work, Home, Play"], ["text (current)", "surface", "dim"], "Planned · Phase 5 (workspaces)"),
     "Lowdown": ("The Lowdown line on Home: plain text and a few icons, no card or gradient. Shows the date and weather, or the next event when one is close.",
@@ -475,7 +473,6 @@ def components(pid):
     groups.append(("Chip", [(f"Kind=Filter, Selected={'True' if s_ else 'False'}, State={st}", chip(s_, st), 96, 32)
                             for s_, st in ((True, "Default"), (False, "Default"), (False, "Pressed"), (False, "Focused"), (False, "Disabled"))]
                            + [("Kind=Hint, Selected=True, State=Default", lambda b, f: (b.rect(f, 0, 0, 240, 32, t["text"], 16), b.text(f, "Dock's full · swap with the Camera thang", 0, 8, K.BODY, 12, t["bg"], w=240, align="center")), 240, 32)]))
-    groups.append(("Status bar", [("Default", lambda b, f: status_bar(b, f, t), W, 40)]))
     groups.append(("Workspace bar", [(f"Current={w}", (lambda i=i: lambda b, f: K.ws_chips(b, f, t, 8, i))(), W, 44) for i, w in enumerate(K.WS)]))
     groups.append(("Lowdown", [("Kind=Date", lambda b, f: K.lowdown(b, f, t, 10, K.GL_FULL, weather="14°"), W, 76),
                               ("Kind=Event", lambda b, f: K.lowdown(b, f, t, 10, [(K.g_cal, "13:00 – 13:30 · Room 3", None)], headline="Standup in 25 min", weather="14°"), W, 76)]))
