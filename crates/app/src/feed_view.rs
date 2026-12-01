@@ -1794,10 +1794,26 @@ impl LauncherView {
                                 };
                                 (r, st)
                             }).collect();
+                            let tlen = txt.len();
                             let styled = gpui::StyledText::new(txt).with_highlights(hl);
                             links += 1;
+                            // Tap a sentence: read aloud from there (links come first, so a tap on a link opens it).
+                            let n_links = ranges.len();
+                            let mut click = ranges;
+                            let mut sent_at = vec![];
+                            if let Some(pt) = sp::plain_text(b) {
+                                for (s0, e0) in sp::split_sentences(&pt) {
+                                    let r = (s0 + lead).min(tlen)..(e0 + lead).min(tlen);
+                                    if !r.is_empty() { click.push(r); sent_at.push(s0); }
+                                }
+                            }
+                            let me = cx.entity().downgrade();
                             let text = gpui::InteractiveText::new(("feed-para", links), styled)
-                                .on_click(ranges, move |ix, _w, _cx| { if let Some(h) = hrefs.get(ix) { br::open_url(h, true); } });
+                                .on_click(click, move |ix, _w, cx| {
+                                    if let Some(h) = hrefs.get(ix) { br::open_url(h, true); return }
+                                    let Some(&at) = sent_at.get(ix - n_links) else { return };
+                                    let _ = me.update(cx, |v, cx| v.feed_speak_jump(bi, at, cx));
+                                });
                             let quote = matches!(b, Block::Quote(_));
                             body.child(read_style(div().relative(), face, rd.size_dp(), lh, false).text_color(c(k.text)).child(text).children(ax_txt)
                                 .pl(px(if quote { 12.0 } else { 0.0 })).border_l(px(if quote { 2.0 } else { 0.0 })).border_color(c(k.link)))

@@ -46,6 +46,18 @@ impl Default for Options {
 }
 
 /// Plain text of a block as the reader shows it (links read as their text only).
+/// The chunk of `src` containing byte `at` of its plain text (or the last one
+/// starting before it): where a tap in the reader starts reading.
+pub fn chunk_at(script: &Script, src: Source, at: usize) -> Option<usize> {
+    let mut best = None;
+    for (i, c) in script.chunks.iter().enumerate() {
+        if c.source != src { continue; }
+        if c.start <= at && at < c.end.max(c.start + 1) { return Some(i) }
+        if c.start <= at { best = Some(i) } else if best.is_none() { best = Some(i) }
+    }
+    best
+}
+
 pub fn plain_text(b: &Block) -> Option<String> {
     match b {
         Block::Heading(_, t) | Block::Code(t) => Some(t.clone()),
@@ -281,6 +293,14 @@ impl Player {
             State::Done => { self.state = State::Playing; Cmd::PlayFrom(to) }
         }
     }
+    /// Tapped a sentence in the reader: read from chunk `to` now, whatever the state.
+    pub fn jump(&mut self, to: usize) -> Cmd {
+        if self.len == 0 { return Cmd::None }
+        self.index = to.min(self.len - 1);
+        self.seek = false;
+        self.state = State::Playing;
+        Cmd::PlayFrom(self.index)
+    }
     /// Speed changed mid-read: replay the current chunk at the new rate.
     pub fn rate_changed(&mut self) -> Cmd { if self.state == State::Playing { Cmd::PlayFrom(self.index) } else { Cmd::None } }
     /// Engine report: now speaking `i`.
@@ -324,6 +344,17 @@ pub fn voice_remove(feed_dir: &std::path::Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tap_jumps_to_the_sentence() {
+        use crate::reader::{Article, Block, Inline};
+        let a = Article { title: None, hero: None, byline: None, words: 0, blocks: vec![Block::Para(vec![Inline::Text("One here. Two there. Three.".into())])] };
+        let s = super::build_script(None, None, &a, super::Options::default());
+        let i = super::chunk_at(&s, super::Source::Block(0), 12).unwrap();
+        assert!(s.chunks[i].text.starts_with("Two"));
+        let mut p = super::Player::new(s.chunks.len(), 0);
+        assert_eq!(p.jump(i), super::Cmd::PlayFrom(i));
+        assert_eq!(p.state, super::State::Playing);
+    }
     use super::*;
 
     fn sents(t: &str) -> Vec<&str> { split_sentences(t).into_iter().map(|(s, e)| &t[s..e]).collect() }
