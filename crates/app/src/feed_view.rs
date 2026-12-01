@@ -1645,11 +1645,13 @@ impl LauncherView {
     fn feed_item_menu(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(r) = self.feed.ranked.get(i).cloned() else { self.feed.menu = None; return vec![] };
         use tang_core::a11y as ax;
-        let row = |id: &'static str, label: &'static str, accent: bool| div().id(id).relative().children(self.a11y.mark(id, ax::Role::Button, label, ax::flag::CLICKABLE)).h(px(48.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
-            .child(rt(Type::H4, c(if accent { t.accent() } else { t.text() }), label));
+        let row = |id: &'static str, label: &str, accent: bool| div().id(id).relative().children(self.a11y.mark(id, ax::Role::Button, label.to_string(), ax::flag::CLICKABLE)).h(px(48.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
+            .child(rt(Type::H4, c(if accent { t.accent() } else { t.text() }), label.to_string()));
         let link = r.entry.item.link.clone().unwrap_or_default();
         let (l2, l3, title, feed_url) = (link.clone(), link.clone(), r.entry.item.title.clone(), r.entry.item.feed_url.clone());
-        let read_label = if r.entry.read { "Mark unread" } else { "Mark read" };
+        // Plain, literal labels: this menu says exactly what each row does (user, 2026-11-30).
+        let read_label = if r.entry.read { "Mark as unread" } else { "Mark as read" };
+        let source = self.feed_subs().iter().find(|s| s.url == feed_url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(&feed_url));
         let card = popup::card(t).id("feed-menu").absolute().left(px(SIDE)).right(px(SIDE)).top(px(header_h(tang_ui::font_scale()) + 40.0)).occlude().flex().flex_col().py_2()
             .children(self.a11y.mark("feed-menu", ax::Role::Pane, ax::feed_menu_pane(&r.entry.item.title), 0))
             .child(div().px_4().pb_1().child(dm(Type::Details, c(t.text_dim()), popup::small_caps(&format!("article · {}", host_of(&link))))))
@@ -1660,17 +1662,17 @@ impl LauncherView {
                 v.feed.menu = None; cx.notify();
             })))
             .child(row("fm-browser", "Open in browser", false).on_click(cx.listener(move |v, _, _w, cx| { br::open_url(&l2, true); v.feed.menu = None; cx.notify(); })))
-            .child(row("fm-share", "Share", false).on_click(cx.listener(move |v, _, _w, cx| {
+            .child(row("fm-share", "Share link", false).on_click(cx.listener(move |v, _, _w, cx| {
                 br::share_text(&title, &l3);
                 v.feed_mark(i, |s, f, k| { let _ = s.flag(f, k, Flag::Shared); }, cx);
                 v.feed.menu = None; cx.notify();
             })))
-            .child(row("fm-why", "Why this thang's here", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = None; v.feed.screen = Screen::Why(i); cx.notify(); })))
+            .child(row("fm-why", "Why this is in your feed", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = None; v.feed.screen = Screen::Why(i); cx.notify(); })))
             // motion: static smart topics can't toggle while the item menu is open; the row enters with the menu sheet
-            .when(self.feed_smart_on(), |d| d.child(row("fm-similar", "More like this thang", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_similar(i, cx); cx.notify(); }))))
+            .when(self.feed_smart_on(), |d| d.child(row("fm-similar", "Show similar articles", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_similar(i, cx); cx.notify(); }))))
             .child(row("fm-tags", "Edit tags", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = None; v.feed_tag_suggestions(i); v.feed.screen = Screen::Tags(i); cx.notify(); })))
-            .child(row("fm-less", "Less of that thang", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_less_like(i, cx); cx.notify(); })))
-            .child(row("fm-mute", "Shush that thang", true).on_click(cx.listener(move |v, _, _w, cx| {
+            .child(row("fm-less", "Hide this and show fewer like it", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_less_like(i, cx); cx.notify(); })))
+            .child(row("fm-mute", &format!("Mute {source} (hide all its articles)"), true).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&feed_url, |s| s.muted = true); }
                 v.feed.menu = None; v.feed_rerank(); cx.notify();
             })));
@@ -2556,7 +2558,7 @@ impl LauncherView {
         });
         let max = why.terms.iter().map(|x| x.value.abs()).fold(0.01, f64::max);
         let mut d = div().flex().flex_col().gap_2()
-            .child(self.sheet_title(t, "Why this thang's here", &format!("#{} · score {:.2} · {}", why.rank, why.total, self.feed.prefs.algorithm.label())))
+            .child(self.sheet_title(t, "Why this is in your feed", &format!("#{} · score {:.2} · {}", why.rank, why.total, self.feed.prefs.algorithm.label())))
             .child(div().px_5().child(rt(Type::H4, c(t.text()), r.entry.item.title.clone()).line_clamp(2)));
         for (k, term) in why.terms.iter().enumerate() {
             let neg = term.value < 0.0;
@@ -2566,7 +2568,7 @@ impl LauncherView {
                 .child(div().h(px(6.0)).w_full().rounded(px(3.0)).bg(c(popup::muted(t))).child(div().h_full().w(gpui::relative(frac)).rounded(px(3.0)).bg(c(if neg { t.danger() } else { t.accent() }))))
                 .child(dm(Type::Details, c(t.text_dim()), term.reason.clone())));
         }
-        d.child(self.sheet_row(t, "fy-less", "Less of that thang".into(), "Lowers the matching tags by one".into(), false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_less_like(i, cx); cx.notify(); })))
+        d.child(self.sheet_row(t, "fy-less", "Hide this and show fewer like it".into(), "Lowers the weight of its tags by one".into(), false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_less_like(i, cx); cx.notify(); })))
             .child(self.sheet_row(t, "fy-tags", "Edit tags".into(), String::new(), false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_tag_suggestions(i); v.feed.screen = Screen::Tags(i); cx.notify(); })))
             .into_any_element()
     }
