@@ -370,6 +370,13 @@ impl LauncherView {
         self.feed.hosted = true;
         self.feed.seen_past = 0;
         self.feed.open_t0 = Some(Instant::now());
+        // Back to an article left open: its clock runs again, and a running
+        // read-aloud scrolls the reader to the sentence being read.
+        if let Some(a) = self.feed.article.as_mut() {
+            a.2.visible(mono());
+            self.feed.screen = Screen::Reader;
+            self.feed_speak_refollow();
+        }
         let Some(eng) = self.feed_engine() else { return };
         // Another Feed page than last time: switch to its own settings.
         let page = self.pager_state().1;
@@ -390,10 +397,16 @@ impl LauncherView {
         if !self.feed.hosted {
             return;
         }
-        self.feed_close_article();
+        // An open article stays open while the feed is away (user,
+        // 2026-11-30): only its read-time clock pauses; sheets close.
+        if let Some(a) = self.feed.article.as_mut() {
+            a.2.hidden(mono());
+        }
         self.feed.hosted = false;
         self.feed.menu = None;
-        self.feed.screen = Screen::List;
+        if self.feed.screen != Screen::Reader || self.feed.article.is_none() {
+            self.feed.screen = if self.feed.article.is_some() { Screen::Reader } else { Screen::List };
+        }
         if self.feed.focus.take().is_some() {
             self.blur_field();
         }

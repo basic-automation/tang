@@ -217,6 +217,13 @@ impl LauncherView {
     /// reader render; it steps its own spring and asks for frames while it moves.
     /// Returns true while the glide is moving: the caller keeps frames coming (a paused
     /// player has no poll renders, so without that the glide stalled after one step).
+    /// Follow the sentence being read again on the next frame (the reader
+    /// came back on screen).
+    pub(super) fn feed_speak_refollow(&mut self) {
+        self.feed.speak.followed = None;
+        self.feed.speak.follow = None;
+    }
+
     pub(super) fn feed_speak_follow(&mut self, first: usize) -> bool {
         let sc = self.feed.sheet_scroll.clone();
         if let Some(i) = self.feed_speak_index().filter(|i| self.feed.speak.followed != Some(*i)) {
