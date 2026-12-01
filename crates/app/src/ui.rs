@@ -683,6 +683,8 @@ struct LauncherView {
     drawer_anchor_from: Option<usize>,
     /// Widget edit mode: last position of the claimed 2-D touch drag.
     edit_touch_last: std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>>,
+    /// Edit mode: where a press off the widget began (a tap there ends the edit).
+    edit_tap_from: Option<gpui::Point<gpui::Pixels>>,
     /// TalkBack virtual nodes (3.7 K).
     a11y: crate::a11y::A11y,
     /// Result-row icons painted this frame (visible part): launch-animation sources (I).
@@ -1106,6 +1108,7 @@ impl LauncherView {
             drawer_tiles_from: Default::default(),
             drawer_anchor_from: None,
             edit_touch_last: Default::default(),
+            edit_tap_from: None,
             a11y: Default::default(),
             row_icons: Default::default(),
             row_icon_anchor: Vec::new(),
@@ -4828,6 +4831,14 @@ impl LauncherView {
         let (sw, sh) = w.span(g.cols);
         let Some(&(_, r)) = self.widget_rects.iter().find(|(id, _)| *id == ed.id) else { return false };
         if ed.pan.is_none() {
+            // An Ended / Cancelled step never starts an op: when the free 2-D
+            // drag claims a touch, the axis-locked pan it replaces is cancelled
+            // at the touch's start, and reading that as a fresh press (against
+            // a widget rect that hasn't caught up with the last resize yet)
+            // turned the second resize into a move.
+            if ended {
+                return false;
+            }
             let (x, y): (f32, f32) = (e.position.x.into(), e.position.y.into());
             let near = |hx: f32, hy: f32| (x - hx).abs() < 28.0 && (y - hy).abs() < 28.0;
             let handles = w.limits(g.cols.max(1), g.rows.max(1)).handles;
@@ -5060,7 +5071,25 @@ impl LauncherView {
         // The bar clears the top/bottom handle dot (12 dp radius on the border).
         let bar_y = if rect[1] > 76.0 { rect[1] - 60.0 } else { rect[1] + rect[3] + 20.0 };
         let id = ed.id;
+        // A tap anywhere off the widget (and its handles) locks the edit in
+        // and leaves edit mode, like Done (user, 2026-11-30). A press that
+        // starts on the widget or a handle is a drag, never a tap-off.
+        let tap_off = div().id("wedit-tap-off").absolute().inset_0()
+            .on_mouse_down(MouseButton::Left, cx.listener(|v, e: &MouseDownEvent, _w, _cx| {
+                v.edit_tap_from = (!v.edit_touch_hits(e.position)).then_some(e.position);
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|v, e: &gpui::MouseUpEvent, _w, cx| {
+                let Some(p0) = v.edit_tap_from.take() else { return };
+                let d = e.position - p0;
+                if f32::from(d.x).abs() < 16.0 && f32::from(d.y).abs() < 16.0 {
+                    v.commit_edit();
+                    v.widget_edit = None;
+                    cx.notify();
+                }
+            }))
+            .into_any_element();
         vec![
+            tap_off,
             pan_canvas,
             div()
                 .absolute()
@@ -10710,6 +10739,10 @@ impl Render for LauncherView {
                 )
                 .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
                     let vw: f32 = w.viewport_size().width.into();
+                    // Widget edit owns every drag: no page swipes under it.
+                    if v.widget_edit.is_some() {
+                        return;
+                    }
                     if v.page_pan(e, vw) {
                         cx.notify();
                     }
@@ -10899,7 +10932,7 @@ impl Render for LauncherView {
                     .flex_col()
                     .child(el)
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
-                        let overlay = v.drag.is_some() || v.menu_open() || v.home_menu.is_some() || v.edit_open()
+                        let overlay = v.drag.is_some() || v.widget_edit.is_some() || v.menu_open() || v.home_menu.is_some() || v.edit_open()
                             || v.weather_details || v.weather_sheet.is_some() || v.calendars.is_some() || v.icon_picker.is_some() || v.lowdown_menu.is_some();
                         match e.touch_phase {
                             TouchPhase::Started => v.home_pan_live = !overlay,
@@ -11085,7 +11118,8 @@ impl Render for LauncherView {
                     }))
                     // Swipe up on the pill opens the drawer, carrying the query into its filter.
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
-                        if v.drawer_open() || v.drag.is_some() || v.menu_open() || !v.layout.home.swipe_drawer {
+                        // Widget edit owns every drag: a swipe up must not open the drawer under it.
+                        if v.drawer_open() || v.drag.is_some() || v.widget_edit.is_some() || v.menu_open() || !v.layout.home.swipe_drawer {
                             return;
                         }
                         let vh: f32 = w.viewport_size().height.into();
