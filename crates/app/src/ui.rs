@@ -3728,7 +3728,10 @@ impl LauncherView {
         };
         // Its placed widgets show as slots, so icons sharing their rows sit
         // where they will once the page lands.
-        let widgets: Vec<&lay::HostedWidget> = self.layout.widgets.iter().filter(|w| w.at.is_some() && self.layout.widget_on(w, ws, page_id)).collect();
+        // Widgets slide in live (Tang ones drawn here, app ones as native
+        // frames one page away): no placeholder slots under them.
+        let widgets: Vec<&lay::HostedWidget> = vec![];
+        let _ = (ws, page_id);
         let used = rows;
         let mut grid = div().relative().flex().flex_col().px_3();
         for w in &widgets {
@@ -5289,7 +5292,7 @@ impl LauncherView {
     }
 
     /// Push widget placement / visibility to WidgetHost when it changed.
-    fn sync_widgets(&mut self, scale: f32, home_visible: bool) {
+    fn sync_widgets(&mut self, scale: f32, home_visible: bool, vw: f32) {
         let shown = home_visible
             && !self.drawer_open()
             && self.menu.is_none()
@@ -5334,11 +5337,16 @@ impl LauncherView {
                 }
             }
         }
+        // The neighbouring grid pages' app widgets get frames too, one page
+        // away: WidgetHost's translation slides them in with their page.
+        let neighbours = if self.wdrag.is_none() && self.drag.is_none() { self.neighbour_widget_rects(vw, false) } else { vec![] };
         let rects: Vec<(i32, [i32; 4])> = self
             .widget_rects
             .iter()
+            .copied()
+            .chain(neighbours.into_iter().map(|(id, _, r)| (id, r)))
             .filter(|(id, _)| *id >= 0 && Some(*id) != pending)
-            .map(|(id, r)| (*id, tang_core::widget_geom::to_px(*r, scale)))
+            .map(|(id, r)| (id, tang_core::widget_geom::to_px(r, scale)))
             .collect();
         if rects != self.widget_sent {
             let ids: Vec<i32> = rects.iter().map(|(id, _)| *id).collect();
@@ -10139,7 +10147,7 @@ impl Render for LauncherView {
         if (!(self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.folder_rename.is_some())) && !self.fx.home.mounted()) || self.safe_mode {
             // Home isn't drawn this frame: hide the widget Views (C23: not
             // while home is still fading out of the search swap; they fade with it).
-            self.sync_widgets(scale, false);
+            self.sync_widgets(scale, false, f32::from(window.viewport_size().width));
         }
         // Drag across workspaces: hold the icon over a bar chip ~400 ms.
         if let Some(pos) = self.drag.as_ref().filter(|d| d.lifted).map(|d| d.pos) {
@@ -10821,7 +10829,7 @@ impl Render for LauncherView {
                 // grow straight up from the pill.
                 let el = self.home_view(vw - left - right, home_avail, (left, top), cx);
                 // Place app widget Views for this frame's layout right away.
-                self.sync_widgets(scale, true);
+                self.sync_widgets(scale, true, vw);
                 // Workspace switch: the incoming page slides in from the chip's
                 // side (~250 ms, ease-out; none with reduce motion).
                 let slide = match self.slide_progress() {

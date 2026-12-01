@@ -106,39 +106,46 @@ impl LauncherView {
         shown.into_iter().filter_map(|s| self.tang_widget_at(s.id, &s.provider, s.rect, s.alpha, s.dy, s.leaving, cx)).collect()
     }
 
-    /// Tang widgets of the neighbouring grid pages during a page swipe, each
-    /// shifted by its page's offset, so they slide in with that page's icons
-    /// and app widgets instead of popping in when the swipe commits.
-    pub(super) fn tang_widget_neighbours(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use tang_core::pager::PageKind;
-        let off = self.page_offset_px(vw);
-        if off == 0.0 {
-            return vec![];
-        }
+    /// Placed widgets of the neighbouring grid pages, `tang` or app ones, at
+    /// their slot one page-width away (no swipe offset: app widget frames get
+    /// it from WidgetHost's translation, Tang ones add it themselves).
+    pub(super) fn neighbour_widget_rects(&self, vw: f32, tang: bool) -> Vec<(i32, String, [f32; 4])> {
+        use tang_core::pager::{PageKind, Swipe};
         let ws = self.current_ws();
         let g = self.geo;
         let rows = self.home_dims.1;
         let full_top = g.dock_top - rows as f32 * g.cell_h;
         let mut out = vec![];
-        for (s, sign) in [(tang_core::pager::Swipe::Left, 1.0f32), (tang_core::pager::Swipe::Right, -1.0)] {
+        for (s, sign) in [(Swipe::Left, 1.0f32), (Swipe::Right, -1.0)] {
             let Some((pid, kind)) = self.page_neighbour(s) else { continue };
             if kind != PageKind::Grid {
                 continue;
             }
-            let x = off + vw * self.page_dir() * sign;
-            for w in self.layout.widgets.iter().filter(|w| w.is_tang() && w.at.is_some() && self.layout.widget_on(w, ws, &pid)) {
+            let x = vw * self.page_dir() * sign;
+            for w in self.layout.widgets.iter().filter(|w| w.is_tang() == tang && w.at.is_some() && self.layout.widget_on(w, ws, &pid)) {
                 let at = w.at.unwrap();
                 let (sw, sh) = w.span(g.cols);
                 if at.row + sh > rows {
                     continue;
                 }
-                let r = [g.x0 + at.col as f32 * g.cell_w + x, full_top + at.row as f32 * g.cell_h, sw as f32 * g.cell_w, sh as f32 * g.cell_h];
-                if let Some(e) = self.tang_widget_at(w.id, &w.provider.clone(), r, 1.0, 0.0, false, cx) {
-                    out.push(e);
-                }
+                out.push((w.id, w.provider.clone(), [g.x0 + at.col as f32 * g.cell_w + x, full_top + at.row as f32 * g.cell_h, sw as f32 * g.cell_w, sh as f32 * g.cell_h]));
             }
         }
         out
+    }
+
+    /// Tang widgets of the neighbouring grid pages during a page swipe, each
+    /// shifted by its page's offset, so they slide in with that page's icons
+    /// and app widgets instead of popping in when the swipe commits.
+    pub(super) fn tang_widget_neighbours(&self, vw: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let off = self.page_offset_px(vw);
+        if off == 0.0 {
+            return vec![];
+        }
+        self.neighbour_widget_rects(vw, true)
+            .into_iter()
+            .filter_map(|(id, provider, r)| self.tang_widget_at(id, &provider, [r[0] + off, r[1], r[2], r[3]], 1.0, 0.0, false, cx))
+            .collect()
     }
 
     /// One Tang widget at its slot (also redrawn above the menu scrim while
