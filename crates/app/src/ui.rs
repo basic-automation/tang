@@ -3988,9 +3988,10 @@ impl LauncherView {
         use tang_core::a11y::{flag as axf, Role as AxRole};
         let ax_flags = |tappable: bool| if tappable { axf::CLICKABLE | axf::LONG_CLICKABLE } else { axf::LONG_CLICKABLE };
         let ax_role = |tappable: bool| if tappable { AxRole::Button } else { AxRole::View };
-        // The date line is ~40 dp of H2 text: an 8 dp slop each side (pulled back
-        // by negative margins, so nothing moves) gives it a >= 48 dp hit and node.
-        let mut head = div().id("lowdown-head-hit").relative().flex_shrink(1.0).min_w_0().py(px(8.0)).my(px(-8.0))
+        // The date line is ~40 dp of H2 text: a 4 dp slop each side (pulled back
+        // by negative margins, so nothing moves) gives it a 48 dp hit and node
+        // that stops short of line 2's hit (10a audit, 2026-11-30).
+        let mut head = div().id("lowdown-head-hit").relative().flex_shrink(1.0).min_w_0().py(px(5.0)).my(px(-5.0))
             .child(text_el(("lowdown-head", 0), h.text.clone(), Type::H2))
             .children(self.a11y.mark("lowdown/head", ax_role(tap(&h.tap).is_some()), tang_core::a11y::lowdown(&h.text, false), ax_flags(tap(&h.tap).is_some())));
         if let Some(k) = tap(&h.tap) {
@@ -4003,7 +4004,7 @@ impl LauncherView {
             line1 = line1
                 .child(div().w(px(1.0)).h(px(18.0)).flex_none().bg(ca(t.text(), 0x80)))
                 .child(
-                    div().id("lowdown-wx").relative().flex().items_center().gap_2().flex_none().opacity(wx)
+                    div().id("lowdown-wx").relative().flex().items_center().gap_2().flex_none().opacity(wx).py(px(5.0)).my(px(-5.0))
                         .children(self.a11y.mark("lowdown/weather", AxRole::Button, tang_core::a11y::lowdown(&w.text, true), ax_flags(true)))
                         .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(glyph_px(16.0, w.glyph.map_or(popup::Glyph::Cloud, glyph_of), c(t.text()))))
                         .child(text_el(("lowdown-weather", 0), w.text.clone(), Type::H2).flex_none())
@@ -4012,7 +4013,8 @@ impl LauncherView {
         }
         let mut line2 = div().flex().items_center().gap_4().min_w_0().overflow_hidden();
         for (i, sp) in g.details.iter().enumerate() {
-            let mut item = div().id(("lowdown-d", i)).relative().flex().items_center().gap_1().min_w_0().flex_shrink(1.0)
+            // A full 48 dp row: the chip's hit area (spec J), text centred in it.
+            let mut item = div().id(("lowdown-d", i)).relative().flex().items_center().gap_1().min_w_0().flex_shrink(1.0).h(px(48.0))
                 .children(self.a11y.mark(format!("lowdown/d/{i}"), ax_role(tap(&sp.tap).is_some()), tang_core::a11y::lowdown(&sp.text, false), ax_flags(tap(&sp.tap).is_some())))
                 // motion: static (row glyph is fixed per sheet row; the sheet animates as a whole)
                 .when_some(sp.glyph, |d, gl| {
@@ -4048,12 +4050,13 @@ impl LauncherView {
             .flex()
             .flex_col()
             .justify_center()
-            .gap(px(6.0))
+            // The date's hit reaches 5 dp below its text; line 2's 48 dp row starts after it.
+            .gap(px(5.0))
             .when(on, |d| d.rounded(px(16.0)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), ring)))
             .child(press)
             .child(line1)
             // C19: line 2 grows in / closes (P4), its text fades with it.
-            .when(lv_l2 > 0.0, |d| d.child(line2.max_h(px(24.0 * lv_l2)).opacity(lv_l2)))
+            .when(lv_l2 > 0.0, |d| d.child(line2.max_h(px(48.0 * lv_l2)).opacity(lv_l2)))
             .into_any_element()
     }
 

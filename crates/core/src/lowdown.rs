@@ -56,6 +56,8 @@ pub struct Facts {
     pub date: String,
     /// Preformatted short date for narrow lowdowns, "Fri 23".
     pub date_short: String,
+    /// Preformatted long date for roomy lowdowns, "Monday, November 30th".
+    pub date_long: String,
     /// Next event, if any (the platform passes the soonest not-yet-ended one).
     pub event: Option<Event>,
     /// Next alarm and its formatted time ("07:00").
@@ -100,6 +102,8 @@ pub struct Lowdown {
     pub headline: Span,
     /// Short date, used as the headline when the lowdown is 2 cells wide.
     pub date_short: String,
+    /// Long date, used as the headline whenever it fits (user, 2026-11-30).
+    pub date_long: String,
     pub weather: Option<Span>,
     pub details: Vec<Span>,
 }
@@ -145,7 +149,7 @@ pub fn compose(f: &Facts) -> Lowdown {
             details.push(Span { glyph: Some(Glyph::Battery), text: format!("{} %", b.percent), tap: Tap::Battery });
         }
     }
-    Lowdown { headline, weather, details, date_short: f.date_short.clone() }
+    Lowdown { headline, weather, details, date_short: f.date_short.clone(), date_long: f.date_long.clone() }
 }
 
 /// What a lowdown widget of `cols` × `rows` grid cells shows (Design: default
@@ -192,6 +196,15 @@ fn fit_room(g: &Lowdown, cols: u32, rows: u32, avail: f32, mut w: impl FnMut(&st
     if out.headline.tap != Tap::Calendar {
         return out;
     }
+    // The date adapts to the room: the long form when it fits beside the
+    // weather (or alone when there is none), else the usual one.
+    if !g.date_long.is_empty() && cols > 2 {
+        let wx = out.weather.as_ref().map_or(0.0, |x| WEATHER_CHROME + w(&x.text));
+        if w(&g.date_long) + wx <= avail {
+            out.headline.text = g.date_long.clone();
+            return out;
+        }
+    }
     let head = w(&out.headline.text);
     if let Some(wx) = &out.weather {
         if head + WEATHER_CHROME + w(&wx.text) > avail {
@@ -231,8 +244,9 @@ mod tests {
     use super::*;
 
     fn at(h: i64, m: i64) -> Instant { Instant { secs: 20_000 * 86_400 + h * 3600 + m * 60 } }
+    pub(super) fn base_facts() -> Facts { base() }
     fn base() -> Facts {
-        Facts { now: at(12, 35), date: "Fri, Nov 23".into(), date_short: "Fri 23".into(), event: None, alarm: None, battery: None, weather: None }
+        Facts { now: at(12, 35), date: "Fri, Nov 23".into(), date_short: "Fri 23".into(), date_long: String::new(), event: None, alarm: None, battery: None, weather: None }
     }
     fn ev(h: i64, m: i64) -> Event {
         Event { title: "Standup".into(), start: at(h, m), time_range: "13:00 – 13:30".into(), location: Some("Room 3".into()), id: 7, colour: None }
@@ -351,7 +365,7 @@ mod tests {
 mod preview_tests {
     use super::*;
     fn g(date: &str, w: Option<&str>) -> Lowdown {
-        Lowdown { headline: Span { glyph: None, text: "Saturday, November 28".into(), tap: Tap::Calendar }, date_short: date.into(),
+        Lowdown { headline: Span { glyph: None, text: "Saturday, November 28".into(), tap: Tap::Calendar }, date_short: date.into(), date_long: String::new(),
                   weather: w.map(|t| Span { glyph: None, text: t.into(), tap: Tap::Weather }), details: vec![] }
     }
     #[test]
@@ -361,4 +375,15 @@ mod preview_tests {
         assert_eq!(preview_line(Some(&g("", None))), "Saturday, November 28");
         assert!(preview_line(None).contains("ang"));
     }
+
+    #[test]
+    fn long_date_when_it_fits() {
+        let mut f = super::tests::base_facts();
+        f.date_long = "Monday, November 30th".into();
+        let g = compose(&f);
+        let w = |s: &str| s.chars().count() as f32 * 10.0;
+        assert_eq!(fit_room(&g, 4, 2, 400.0, w).headline.text, "Monday, November 30th");
+        assert_eq!(fit_room(&g, 4, 2, 150.0, w).headline.text, g.headline.text);
+    }
+
 }

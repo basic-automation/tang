@@ -1686,6 +1686,18 @@ public final class LauncherBridge {
         b.append("now\t").append(now).append('\t').append(tz.getOffset(now) / 1000).append('\n');
         b.append("date\t").append(android.text.format.DateFormat.format(
                 android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "EEEMMMd"), now)).append('\n');
+        {
+            // Long date for a roomy lowdown: "Monday, November 30th" (English
+            // ordinals; other locales get the system's long pattern as is).
+            java.util.Locale loc = java.util.Locale.getDefault();
+            String lng = android.text.format.DateFormat.format(android.text.format.DateFormat.getBestDateTimePattern(loc, "EEEEMMMMd"), now).toString();
+            if ("en".equals(loc.getLanguage())) {
+                int d = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH);
+                String suf = (d % 100 >= 11 && d % 100 <= 13) ? "th" : d % 10 == 1 ? "st" : d % 10 == 2 ? "nd" : d % 10 == 3 ? "rd" : "th";
+                lng = lng.replaceFirst("\\b" + d + "\\b", d + suf);
+            }
+            b.append("dlong\t").append(lng).append('\n');
+        }
         b.append("dshort\t").append(android.text.format.DateFormat.format(
                 android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "EEEd"), now)).append('\n');
         java.text.DateFormat tf = android.text.format.DateFormat.getTimeFormat(ctx);

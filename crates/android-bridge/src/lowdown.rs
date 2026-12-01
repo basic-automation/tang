@@ -6,7 +6,7 @@ use tang_core::lowdown::{Battery, Event, Facts, Instant};
 /// Parse the bridge's lines. `now` is turned into local wall-clock seconds
 /// (UTC millis / 1000 + zone offset) so the core can format clock times.
 pub fn parse(s: &str) -> Facts {
-    let mut f = Facts { now: Instant { secs: 0 }, date: String::new(), date_short: String::new(), event: None, alarm: None, battery: None, weather: None };
+    let mut f = Facts { now: Instant { secs: 0 }, date: String::new(), date_short: String::new(), date_long: String::new(), event: None, alarm: None, battery: None, weather: None };
     let mut off = 0i64;
     let local = |ms: i64, off: i64| Instant { secs: ms.div_euclid(1000) + off };
     // `now` comes first; the other lines use its offset.
@@ -23,6 +23,7 @@ pub fn parse(s: &str) -> Facts {
         match p[0] {
             "date" if p.len() >= 2 => f.date = p[1].to_string(),
             "dshort" if p.len() >= 2 => f.date_short = p[1].to_string(),
+            "dlong" if p.len() >= 2 => f.date_long = p[1].to_string(),
             "bat" => {
                 if let (Some(pct), Some(ch)) = (n(1), n(2)) {
                     let full = n(3).filter(|m| *m > 0).map(|m| (m / 60_000) as u32);

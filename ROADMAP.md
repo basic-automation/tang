@@ -89,7 +89,7 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 
 **Accessibility**
 - [ ] TalkBack labels for every icon-only tab/button (popup tabs, dock, feed header glyphs, lowdown segments)
-- [ ] 48 dp minimum hit areas everywhere (audit list checked in: `docs/audits/a11y-hit-areas.md`, automated by `scripts/desktop/a11y-audit.toml`; all surfaces pass at 1.0/2.0 except the documented rail/dense-grid exceptions; 10a uiautomator pass pending)
+- [ ] 48 dp minimum hit areas everywhere (10a uiautomator pass 2026-11-30: glance date and alarm/battery rows now 48 dp; home, Feed, menus, settings, popup clean; audit list checked in: `docs/audits/a11y-hit-areas.md`, automated by `scripts/desktop/a11y-audit.toml`; all surfaces pass at 1.0/2.0 except the documented rail/dense-grid exceptions; 10a uiautomator pass pending)
 - [ ] Label rule (grid: full → first word → none; titles: one line + ellipsis) and popup overflow re-checked at system font scale 1.0, 1.3 and 2.0, with every built-in theme bundle
 - [x] Contrast: `text` on `bg`/`surface` ≥ 4.5:1 and `text_dim` ≥ 3:1 for every built-in theme bundle and Monet-derived theme (automated test: `every_builtin_bundle_meets_text_contrast`, palette `aa_for_many_seeds`; built-ins now get `enforce_contrast` on load, which lifted `text_dim` on 7 Omarchy bundles)
 - [x] Reduce-motion: animator duration scale 0 disables swipe/page/popup animations (state changes instant) — desktop `TANG_ANIMATOR_SCALE=0`: menu/drawer/popup frames 97 → 23, the rest 2–3-frame state flips and 1:1 finger tracking; 10a check in the suite
