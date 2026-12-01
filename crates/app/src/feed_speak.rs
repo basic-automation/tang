@@ -53,6 +53,7 @@ fn feed_dir() -> std::path::PathBuf { br::dir(&actions::files_dir()) }
 fn resume_key(feed_url: &str, key: &str) -> String { format!("{feed_url}\u{1f}{key}") }
 fn rate_label(r: f32) -> String { format!("{}x", (r * 100.0).round() / 100.0) }
 
+
 impl SpeakUi {
     /// The mini player is up (reading or paused, not finished/stopped).
     pub(crate) fn active(&self) -> bool { self.player.as_ref().is_some_and(|p| matches!(p.state, State::Playing | State::Paused)) }
@@ -314,6 +315,15 @@ impl LauncherView {
         }).detach();
     }
 
+    pub(crate) fn feed_read_rate(&self) -> f32 { self.feed.prefs.read_rate }
+
+    /// Slider (and anything else) setting the read-aloud speed.
+    pub(crate) fn feed_set_read_rate(&mut self, r: f32, cx: &mut Context<Self>) {
+        self.feed.prefs.read_rate = r.clamp(0.1, 4.0);
+        self.feed_save_prefs();
+        self.feed_speak_cmd(|p| p.rate_changed(), cx);
+    }
+
     fn feed_pick_voice(&mut self, id: String, cx: &mut Context<Self>) {
         self.feed.prefs.read_voice = id;
         self.feed_save_prefs();
@@ -363,12 +373,7 @@ impl LauncherView {
             );
         }
         let mut d = d
-            .child(self.sheet_row(t, "fra-rate", "Speed of the twang".into(), format!("{} · the player changes this same one", rate_label(p.read_rate)), false)
-                .on_click(cx.listener(|v, _, _w, cx| {
-                    v.feed.prefs.read_rate = sp::next_rate(v.feed.prefs.read_rate);
-                    v.feed_save_prefs();
-                    v.feed_speak_cmd(|p| p.rate_changed(), cx);
-                })))
+            .child(self.slider(crate::ui::SliderKey::ReadRate, crate::ui::RATE_MIN_TENTHS, crate::ui::RATE_MAX_TENTHS, crate::ui::rate_tenths(p.read_rate), "Speed of the twang", "0.1x to 4x · the player changes this same one", cx))
             .child(self.sheet_row(t, "fra-code", "Read code blocks, clang".into(), "Off: skip 'em with a quick cue, no clang".into(), false).child(self.toggle_view("feed-read-code", p.read_code))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.read_code = !v.feed.prefs.read_code; v.feed_save_prefs(); cx.notify(); })));
         if let Some(e) = self.feed.speak.err.clone().or(self.feed.speak.dl_err.clone()) {

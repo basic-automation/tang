@@ -588,10 +588,18 @@ struct HomeMenu {
     at: gpui::Point<gpui::Pixels>,
 }
 
+/// Read-aloud speed bounds for the slider: 0.1x … 4x by tenths (user, 2026-11-30).
+pub(crate) const RATE_MIN_TENTHS: u32 = 1;
+pub(crate) const RATE_MAX_TENTHS: u32 = 40;
+pub(crate) fn rate_tenths(r: f32) -> u32 { ((r * 10.0).round() as u32).clamp(RATE_MIN_TENTHS, RATE_MAX_TENTHS) }
+pub(crate) fn rate_label_tenths(n: u32) -> String { format!("{:.1}x", n as f32 / 10.0) }
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum SliderKey {
+pub(crate) enum SliderKey {
     Cols,
     DockIcons,
+    /// Read-aloud speed in tenths (1 = 0.1x … 40 = 4x).
+    ReadRate,
 }
 
 
@@ -6999,6 +7007,7 @@ impl LauncherView {
                     self.set_dock(v, d.rows, cx);
                 }
             }
+            SliderKey::ReadRate => self.feed_set_read_rate(v as f32 / 10.0, cx),
         }
     }
 
@@ -7013,7 +7022,7 @@ impl LauncherView {
         };
         let frac = (shown - min) as f32 / (max - min) as f32;
         let track = self.slider_track.clone();
-        let ticks = (min..=max).map(|v| {
+        let ticks = (min..=max).filter(|v| key != SliderKey::ReadRate || v % 10 == 0 || *v == min).map(|v| {
             let f = (v - min) as f32 / (max - min) as f32;
             div().absolute().top(px(12.0)).left(gpui::relative(f)).ml(px(-1.0)).w(px(2.0)).h(px(8.0)).bg(ca(t.text_dim(), 0xa0)).into_any_element()
         });
@@ -7029,7 +7038,7 @@ impl LauncherView {
                     .child({
                         let (n, l) = self.fx.slider[key as usize].sequenced(&self.fx.a, self.fx.ds());
                         let n = if *n == 0 { shown } else { *n };
-                        let text = if n == max { format!("{n} (Fit)") } else { n.to_string() };
+                        let text = if key == SliderKey::ReadRate { rate_label_tenths(n) } else if n == max { format!("{n} (Fit)") } else { n.to_string() };
                         div().overflow_hidden().child(tang_ui::enter::wrap(div().relative(), &l).text_color(c(t.accent())).child(text))
                     }),
             )
@@ -7037,7 +7046,7 @@ impl LauncherView {
                 div()
                     .id(("slider", key as usize))
                     .relative()
-                    .children(self.a11y.mark(format!("slider/{}", key as usize), tang_core::a11y::Role::View, format!("{title}, {shown}{}", if shown == max { " (Fit)" } else { "" }), 0))
+                    .children(self.a11y.mark(format!("slider/{}", key as usize), tang_core::a11y::Role::View, if key == SliderKey::ReadRate { format!("{title}, {}", rate_label_tenths(shown)) } else { format!("{title}, {shown}{}", if shown == max { " (Fit)" } else { "" }) }, 0))
                     .h(px(32.0))
                     .mx_2()
                     .child({
@@ -7104,8 +7113,8 @@ impl LauncherView {
             )
             .child(
                 div().flex().mx_2().ty(Type::Details).text_color(c(t.text_dim()))
-                    .child(div().flex_1().child(min.to_string()))
-                    .child(format!("Cram 'em ({max})")),
+                    .child(div().flex_1().child(if key == SliderKey::ReadRate { rate_label_tenths(min) } else { min.to_string() }))
+                    .child(if key == SliderKey::ReadRate { rate_label_tenths(max) } else { format!("Cram 'em ({max})") }),
             )
             .child(div().mx_2().pt_1().ty(Type::Details).text_color(c(t.text_dim())).child(hint))
             .into_any_element()

@@ -113,8 +113,8 @@ pub(crate) struct Motion {
     pub feed_speak: Flag,
     pub feed_speak_hl: tang_ui::enter::Swap<Option<usize>>,
     pub feed_speak_lbl: tang_ui::enter::Swap<bool>,
-    // C33 slider readouts (P5 roll; thumb stays 1:1): [Cols, DockIcons]
-    pub slider: [tang_ui::enter::Swap<u32>; 2],
+    // C33 slider readouts (P5 roll; thumb stays 1:1): [Cols, DockIcons, ReadRate]
+    pub slider: [tang_ui::enter::Swap<u32>; 3],
     // C20 wordmark text (P5, sequenced)
     pub wordmark: tang_ui::enter::Swap<String>,
     // D6 rec notice banner (P4 slot + P8)
@@ -128,7 +128,7 @@ impl Motion {
         let pop = Pattern::Popover { anchor: Corner::TopLeft };
         let mut a = Animator::with_capacity(64, 8);
         let jump = a.spring(1.0f32, tang_motion::tokens::PAGE, tang_motion::Unit::Progress);
-        let slider = [tang_ui::enter::Swap::text(&mut a, 0), tang_ui::enter::Swap::text(&mut a, 0)];
+        let slider = [tang_ui::enter::Swap::text(&mut a, 0), tang_ui::enter::Swap::text(&mut a, 0), tang_ui::enter::Swap::text(&mut a, 0)];
         let wordmark = tang_ui::enter::Swap::text(&mut a, String::new());
         let feed_speak_hl = tang_ui::enter::Swap::new(&mut a, None);
         let feed_speak_lbl = tang_ui::enter::Swap::text(&mut a, false);
@@ -364,6 +364,8 @@ impl LauncherView {
         let wd_pending = self.pending_rect();
         let speak_hl = self.feed_speak_index();
         let speak_playing = self.feed_speak_playing();
+        // Read before borrowing fx mutably.
+        let rate = match self.slider_pending { Some((super::SliderKey::ReadRate, v)) => v, _ => super::rate_tenths(self.feed_read_rate()) };
         let m = &mut self.fx;
         let a = &mut m.a;
         let mut busy = false;
@@ -412,6 +414,7 @@ impl LauncherView {
         let dock = match self.slider_pending { Some((super::SliderKey::DockIcons, v)) => v, _ => self.layout.dock.icons_per_row };
         m.slider[0].set(a, cols, rm);
         m.slider[1].set(a, dock, rm);
+        m.slider[2].set(a, rate, rm);
         m.wordmark.set(a, wm, rm);
         busy |= m.slider.iter().any(|s| s.moving(a)) || m.wordmark.moving(a);
         busy |= m.feed_screen.moving() || m.rec_page.moving();
