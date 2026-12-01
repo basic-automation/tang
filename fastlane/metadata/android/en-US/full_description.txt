@@ -1,0 +1,11 @@
+Tang is a Pixel-style home screen with attitude, written in Rust.
+
+* Workspaces, each with its own pages, dock and wallpaper
+* Themes made from your wallpaper; presets you can tweak
+* Fuzzy and T9 search over apps, shortcuts, settings and (opt-in) contacts
+* Feed pages: an on-device RSS reader with read aloud, History and per-page settings
+* The Lowdown widget: date, next event, alarm, battery and weather at a glance
+* Widgets from any app, resized and moved Launcher3-style
+* Accessible: TalkBack labels and 48 dp touch targets throughout
+
+No Play Services, no trackers, no network unless you turn on a feature that needs it (feeds, weather, smart topics, web suggestions — each off until you opt in).
