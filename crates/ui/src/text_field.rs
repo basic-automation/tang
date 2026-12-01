@@ -726,6 +726,7 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
             let visible = bounds.intersect(&window.content_mask().bounds);
             let ctx = move |focused: bool, idx: usize, at: Point<Pixels>| gesture::Ctx { focused, multi_line: multi, sel, idx, x: at.x.into(), y: at.y.into(), now: Instant::now() };
             let text_l = text_g.clone();
+            let hit_handle_t = hit_handle.clone();
             let (lay, geo2, on2) = (layout.clone(), geo.clone(), on_p.clone());
             let gs_d = gs.clone();
             window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
@@ -786,6 +787,53 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
                 let idx = index_at(&lay, &geo2, &text_l, e.position);
                 let fx = gs_u.borrow_mut().step(gesture::Input::Up, &ctx(focused, idx, e.position), &text_l);
                 on2(FieldEvent::Effects(fx), window, cx);
+            });
+            // Touch: GPUI turns a moving finger into an axis-locked scroll and
+            // never sends Down/Move for it, so the caret and the handles could
+            // not be dragged. A touch that starts on a handle, or near the
+            // caret of the focused field, is claimed as a free 2-D drag and fed
+            // to the same gesture as Down / Move / Up.
+            let (lay, geo2, on2, gs_t, text_l) = (layout.clone(), geo.clone(), on_p.clone(), gs.clone(), text_g.clone());
+            window.on_mouse_event(move |e: &gpui::TouchDragEvent, phase, window, cx| {
+                if !phase.bubble() {
+                    return;
+                }
+                let p = if e.phase == TouchPhase::Started { e.start_position } else { e.position };
+                let idx = index_at(&lay, &geo2, &text_l, p);
+                match e.phase {
+                    TouchPhase::Started => {
+                        let h = hit_handle_t(e.start_position);
+                        let g = geo2.get();
+                        let near_caret = focused
+                            && sel.is_empty()
+                            && (f32::from(e.start_position.x) - f32::from(g.caret.x)).abs() < 24.0
+                            && (f32::from(e.start_position.y) - (f32::from(g.caret.y) + g.line_h / 2.0)).abs() < g.line_h.max(24.0);
+                        if h.is_none() && !near_caret {
+                            return;
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        let fx = gs_t.borrow_mut().step(gesture::Input::Down { handle: h }, &ctx(focused, idx, e.start_position), &text_l);
+                        on2(FieldEvent::Effects(fx), window, cx);
+                    }
+                    TouchPhase::Moved => {
+                        if !gs_t.borrow().is_active() {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        let fx = gs_t.borrow_mut().step(gesture::Input::Move, &ctx(focused, idx, p), &text_l);
+                        if !fx.is_empty() {
+                            on2(FieldEvent::Effects(fx), window, cx);
+                        }
+                    }
+                    _ => {
+                        if !gs_t.borrow().is_active() {
+                            return;
+                        }
+                        let fx = gs_t.borrow_mut().step(gesture::Input::Up, &ctx(focused, idx, p), &text_l);
+                        on2(FieldEvent::Effects(fx), window, cx);
+                    }
+                }
             });
             let (lay, geo2, on2, gs_l, text_l) = (layout.clone(), geo.clone(), on_p.clone(), gs.clone(), text_g.clone());
             let bar_l = geo.clone();
