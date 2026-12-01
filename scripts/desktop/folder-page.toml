@@ -8,7 +8,7 @@ expect_file = ["layout.toml", "[[folder]]"]
 long_press = [205, 450]
 wait = 1000
 [[step]]
-tap = "Wrangle pages"
+tap = "Edit pages"
 wait = 1200
 [[step]]
 tap = "Add page"
@@ -24,7 +24,7 @@ wait = 1200
 shot = "page-removed"
 expect_no_text = "Page 3 of"
 [[step]]
-tap = "That's that thang"
+tap = "Done"
 wait = 1500
 shot = "home-after"
 expect_file = ["layout.toml", "[[folder]]"]

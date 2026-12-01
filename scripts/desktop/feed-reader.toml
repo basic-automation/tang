@@ -24,13 +24,13 @@ expect_text = "Hacker News"
 tap = ", Hacker News"
 wait = 3500
 shot = "reader"
-expect_text = "Read this thang"
+expect_text = "Read aloud"
 [[step]]
 tap = "Reading settings"
 wait = 1500
 shot = "aa"
 expect_text = "Read your way, gang"
-expect_no_text = "Read this thang"
+expect_no_text = "Read aloud"
 
 [[step]]
 drag = [205, 800, 205, 350]
@@ -47,7 +47,7 @@ wait = 1200
 shot = "reader-opendyslexic"
 expect_log = "reader face Dyslexic"
 [[step]]
-tap = "Read this thang"
+tap = "Read aloud"
 wait = 2500
 shot = "read-aloud"
 expect_text = "Hang up"

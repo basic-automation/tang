@@ -64,7 +64,7 @@ impl LauncherView {
         self.feed.speak.key.as_ref().is_some_and(|(f, k)| *f == e.item.feed_url && *k == e.item.key)
     }
 
-    /// Header "Read this thang": play/pause this article, or start it (from its saved place).
+    /// Header "Read aloud": play/pause this article, or start it (from its saved place).
     pub(super) fn feed_speak_tap(&mut self, cx: &mut Context<Self>) {
         let Some((e, Some(Ok(a)), _)) = self.feed.article.as_ref().map(|x| (x.0.clone(), x.1.clone(), ())) else { return };
         if self.speak_is_this(&e) && self.feed.speak.player.as_ref().is_some_and(|p| p.state != State::Done) {
@@ -265,9 +265,9 @@ impl LauncherView {
         use tang_core::a11y as ax;
         let ready = matches!(self.feed.article.as_ref().map(|a| &a.1), Some(Some(Ok(_))));
         div().id("feed-reader-speak").h(px(48.0)).flex().items_center().relative()
-            .children(self.a11y.mark("feed-reader-speak", ax::Role::Button, "Read this thang", ax::flag::CLICKABLE))
+            .children(self.a11y.mark("feed-reader-speak", ax::Role::Button, "Read aloud", ax::flag::CLICKABLE))
             .child(div().h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(if ready { t.text() } else { t.text_dim() })).flex().items_center()
-                .child(dm(Type::P, c(if ready { t.text() } else { t.text_dim() }), "Read this thang")))
+                .child(dm(Type::P, c(if ready { t.text() } else { t.text_dim() }), "Read aloud")))
             .on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_tap(cx); cx.notify(); }))
             .into_any_element()
     }
@@ -338,7 +338,7 @@ impl LauncherView {
     }
 
     pub(super) fn feed_speak_settings_sub(&self) -> String {
-        let voice = if sp::voice_installed(&feed_dir()) { "Tang voice" } else { "Phone twang" };
+        let voice = if sp::voice_installed(&feed_dir()) { "Tang voice" } else { "Phone voice" };
         format!("{voice} · {}", rate_label(self.feed.prefs.read_rate))
     }
 
@@ -347,11 +347,11 @@ impl LauncherView {
         let voices = self.feed.speak.voices.clone();
         let cur = p.read_voice.clone();
         let mut d = div().flex().flex_col().gap_1()
-            .child(self.sheet_title(t, "Read this thang", "Out loud, on this phone only, no cloud twang."));
+            .child(self.sheet_title(t, "Read aloud", "Out loud, on this phone only, no cloud twang."));
         // Every installed offline voice, grouped by language (device language
         // first, as the phone lists them): pick one, or hear it first.
         d = d.child(div().px_5().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child("VOICE OF THE GANG"))
-            .child(self.sheet_row(t, "fra-voice-default", format!("{} Phone's own twang", if cur.is_empty() { "\u{3}" } else { "\u{4}" }), "Whatever the phone's set to".into(), cur.is_empty())
+            .child(self.sheet_row(t, "fra-voice-default", format!("{} Phone's default voice", if cur.is_empty() { "\u{3}" } else { "\u{4}" }), "Whatever the phone's set to".into(), cur.is_empty())
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_pick_voice(String::new(), cx); })));
         if voices.is_empty() {
             d = d.child(div().px_5().py_2().ty(Type::Details).text_color(c(t.text_dim())).child("Loadin' the gang…"));
@@ -380,15 +380,15 @@ impl LauncherView {
             );
         }
         let mut d = d
-            .child(self.slider(crate::ui::SliderKey::ReadRate, crate::ui::RATE_MIN_TENTHS, crate::ui::RATE_MAX_TENTHS, crate::ui::rate_tenths(p.read_rate), "Speed of the twang", "0.1x to 4x · the player changes this same one", cx))
-            .child(self.sheet_row(t, "fra-code", "Read code blocks, clang".into(), "Off: skip 'em with a quick cue, no clang".into(), false).child(self.toggle_view("feed-read-code", p.read_code))
+            .child(self.slider(crate::ui::SliderKey::ReadRate, crate::ui::RATE_MIN_TENTHS, crate::ui::RATE_MAX_TENTHS, crate::ui::rate_tenths(p.read_rate), "Reading speed", "0.1x to 4x · the player changes this same one", cx))
+            .child(self.sheet_row(t, "fra-code", "Read code blocks aloud".into(), "Off: skips them with a short cue".into(), false).child(self.toggle_view("feed-read-code", p.read_code))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.read_code = !v.feed.prefs.read_code; v.feed_save_prefs(); cx.notify(); })));
         if let Some(e) = self.feed.speak.err.clone().or(self.feed.speak.dl_err.clone()) {
             d = d.child(div().px_5().child(dm(Type::P, c(t.danger()), e)));
         }
         // Tang voice (neural, opt-in download). Plumbing is live; the files aren't pinned yet.
         if !sp::voice_available() {
-            return d.child(self.sheet_row(t, "fra-tang", "Tang voice".into(), "Neural voice download · not ready to hang yet".into(), false)).into_any_element();
+            return d.child(self.sheet_row(t, "fra-tang", "Tang voice".into(), "Neural voice download · not available yet".into(), false)).into_any_element();
         }
         let total = sp::voice_bytes();
         let mb = |b: u64| format!("{:.0} MB", b as f64 / 1e6);

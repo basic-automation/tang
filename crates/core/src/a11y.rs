@@ -165,8 +165,8 @@ pub const CLOSE_MENU: &str = "Close menu";
 /// Scrim behind an open folder card.
 pub const CLOSE_FOLDER: &str = "Close folder";
 pub const CLOSE_SHEET: &str = "Close sheet";
-/// Widget Gang picker: back button, group headers and provider rows.
-pub const WIDGET_PICKER_BACK: &str = "Back, close Widget Gang";
+/// Widgets picker: back button, group headers and provider rows.
+pub const WIDGET_PICKER_BACK: &str = "Back, close Widgets";
 pub fn widget_group(app: &str) -> String {
     format!("{app} widgets")
 }
@@ -243,15 +243,15 @@ pub fn feed_more(title: &str) -> String {
 /// Home long-press menu: pane title and rows. Each row's visible text IS its
 /// spoken label (the UI renders these constants), so TalkBack says what is shown.
 pub const HOME_MENU: &str = "Home options";
-pub const HM_THEMES: &str = "Theme Gang";
-pub const HM_WORKSPACES: &str = "Wrangle workspaces";
-pub const HM_PAGES: &str = "Wrangle pages";
-pub const HM_FEED: &str = "Add: Feed page";
-pub const HM_WIDGETS: &str = "Widget Gang";
-pub const HM_WALLPAPER: &str = "Wallpaper Thang";
-pub const HM_ICONS: &str = "Icon Gang";
-pub const HM_SHAPE: &str = "Shape that thang";
-pub const HM_SETTINGS: &str = "Home Shebang";
+pub const HM_THEMES: &str = "Themes";
+pub const HM_WORKSPACES: &str = "Edit workspaces";
+pub const HM_PAGES: &str = "Edit pages";
+pub const HM_FEED: &str = "Add a Feed page";
+pub const HM_WIDGETS: &str = "Widgets";
+pub const HM_WALLPAPER: &str = "Wallpaper";
+pub const HM_ICONS: &str = "Icon style";
+pub const HM_SHAPE: &str = "Icon shape";
+pub const HM_SETTINGS: &str = "Settings";
 
 /// Search pill hints, shown with a trailing "…" (`pill_hint`) and spoken bare.
 macro_rules! pill_search { () => { "Find that thang" } }
@@ -283,11 +283,11 @@ pub fn folder_action(a: FolderAction, name: &str) -> String {
 /// Folder long-press menu rows: node label == visible text.
 pub const FM_OPEN: &str = "Open";
 pub const FM_RENAME: &str = "Rename";
-pub const FM_UNGROUP: &str = "Break dat gang";
-pub const FM_REMOVE: &str = "Ditch that thang\u{2026}";
+pub const FM_UNGROUP: &str = "Ungroup (apps go to free home cells)";
+pub const FM_REMOVE: &str = "Remove folder\u{2026}";
 
 /// Edit workspaces / Edit pages controls.
-pub const EDIT_DONE: &str = "That's that thang";
+pub const EDIT_DONE: &str = "Done";
 pub const NEW_WORKSPACE: &str = "New workspace";
 pub const ADD_PAGE: &str = "Add page";
 pub const IMPORT_THEME: &str = "Import…  (Omarchy theme folder)";
@@ -383,10 +383,11 @@ mod tests {
     }
 
     #[test]
-    fn home_menu_rows_speak_in_the_ang_voice() {
+    fn home_menu_rows_say_what_they_do() {
+        // Context-menu rows are literal (user, 2026-11-30): no slang, no rhymes.
         for l in [HM_THEMES, HM_WORKSPACES, HM_PAGES, HM_WIDGETS, HM_WALLPAPER, HM_ICONS, HM_SHAPE, HM_SETTINGS] {
             let low = l.to_lowercase();
-            assert!(low.contains("ang"), "{l} is not in the -ang voice");
+            assert!(!["thang", "gang", "bang", "shebang"].iter().any(|w| low.contains(w)), "{l} should be a plain label");
         }
     }
 
@@ -465,9 +466,9 @@ mod tests {
         for d in [false, true] {
             assert_eq!(pill_hint(d).trim_end_matches('…'), pill("", d, false, false));
         }
-        assert_eq!(HM_WIDGETS, "Widget Gang");
-        assert_eq!(HM_SETTINGS, "Home Shebang");
-        assert_eq!(HM_FEED, "Add: Feed page");
+        assert_eq!(HM_WIDGETS, "Widgets");
+        assert_eq!(HM_SETTINGS, "Settings");
+        assert_eq!(HM_FEED, "Add a Feed page");
     }
 
     #[test]

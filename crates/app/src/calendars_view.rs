@@ -111,7 +111,7 @@ impl LauncherView {
         self.focus_field(FocusedField::Calendar(f));
     }
 
-    /// ✓ on the link or name field: same as "Hook it up" (forms must submit).
+    /// ✓ on the link or name field: same as "Add calendar" (forms must submit).
     pub(super) fn cal_submit(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.calendars.as_ref() else { return };
         if let (CalScreen::Provider(p), false, false) = (s.screen.clone(), s.busy, s.url.text().trim().is_empty()) {
@@ -258,7 +258,7 @@ impl LauncherView {
                 for (i, x) in dev.iter().enumerate() {
                     let id = x.id.clone();
                     let acct = match &x.kind { SourceKind::Device { account, .. } => account.clone(), _ => String::new() };
-                    body = body.child(row(("cal-dev", i).into(), Some(x.colour), x.name.clone(), acct, if x.enabled { "In the gang".into() } else { "Benched".into() })
+                    body = body.child(row(("cal-dev", i).into(), Some(x.colour), x.name.clone(), acct, if x.enabled { "On".into() } else { "Off".into() })
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_toggle(id.clone()); cx.notify(); })));
                 }
                 body = body.child(label("LINKED BY URL"));
@@ -271,14 +271,14 @@ impl LauncherView {
                         format!("{} · {}", ago(st.1), n)
                     };
                     body = body.child(div().flex().items_center()
-                        .child(row(("cal-link", i).into(), Some(x.colour), x.name.clone(), sub, if x.enabled { "In the gang".into() } else { "Benched".into() }).flex_1().min_w_0()
+                        .child(row(("cal-link", i).into(), Some(x.colour), x.name.clone(), sub, if x.enabled { "On".into() } else { "Off".into() }).flex_1().min_w_0()
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_toggle(id.clone()); cx.notify(); })))
                         .child(div().id(("cal-more", i)).relative().children(self.a11y.mark(format!("cal-more/{i}"), tang_core::a11y::Role::Button, format!("Options for {}", x.name), tang_core::a11y::flag::CLICKABLE)).flex_none().size(px(48.0)).flex().items_center().justify_center().flex_col().gap(px(4.0)).children((0..3).map(|_| div().size(px(5.0)).rounded(px(2.5)).bg(c(t.text()))))
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(id2.clone())); cx.notify(); }))));
                 }
-                body = body.child(row("cal-add".into(), None, "Add a calendar to the gang".into(), "Proton, Google, Outlook, iCloud, Fastmail, Nextcloud, any ICS".into(), "+".into())
+                body = body.child(row("cal-add".into(), None, "Add a calendar".into(), "Proton, Google, Outlook, iCloud, Fastmail, Nextcloud, any ICS".into(), "+".into())
                     .on_click(cx.listener(|v, _, _w, cx| { v.cal_go(CalScreen::Pick); v.cal_reload(cx); cx.notify(); })));
-                body = body.child(row("cal-refresh".into(), None, "Refresh the links, bang".into(), format!("Every {} h on Wi-Fi, never when the battery's hangin' low", s.prefs.refresh_h), "Change".into())
+                body = body.child(row("cal-refresh".into(), None, "Refresh calendar links".into(), format!("Every {} h on Wi-Fi, never when the battery's hangin' low", s.prefs.refresh_h), "Change".into())
                     .on_click(cx.listener(|v, _, _w, cx| {
                         if let Some(s) = v.calendars.as_mut() {
                             let i = REFRESH_CHOICES.iter().position(|h| *h == s.prefs.refresh_h).map_or(1, |i| (i + 1) % REFRESH_CHOICES.len());
@@ -290,7 +290,7 @@ impl LauncherView {
                 body = body.child(div().px_5().pt_2().ty(Type::Details).text_color(c(t.text_dim())).child("Your calendars stay on this phone. Links are locked in the Keystore — no cloud thang."));
             }
             CalScreen::Pick => {
-                body = body.child(head("Add a calendar to the gang".into(), "Pick your gang.", true));
+                body = body.child(head("Add a calendar".into(), "Pick your gang.", true));
                 for (i, p) in Provider::ALL.iter().enumerate() {
                     let p = *p;
                     let how = p.pick_hint(s.granted, s.synced.as_deref());
@@ -332,8 +332,8 @@ impl LauncherView {
                     });
                     body = body.child(field("cal-url", CalField::Url, "https:// or webcal:// link", masked))
                         .child(field("cal-name", CalField::Name, "Name it (optional, no pang)", None))
-                        .child(div().id("cal-hook").relative().children(self.a11y.mark("cal-hook", tang_core::a11y::Role::Button, if s.busy { "Hangin' on" } else { "Hook it up" }, if s.busy { tang_core::a11y::flag::DISABLED } else { tang_core::a11y::flag::CLICKABLE })).mx_5().mt_2().h(px(48.0)).rounded(px(24.0)).bg(c(if s.busy { popup::muted(t) } else { t.accent() }))
-                            .flex().items_center().justify_center().ty(Type::H4).text_color(c(t.bg())).child(if s.busy { "Hangin' on…" } else { "Hook it up" })
+                        .child(div().id("cal-hook").relative().children(self.a11y.mark("cal-hook", tang_core::a11y::Role::Button, if s.busy { "Hangin' on" } else { "Add calendar" }, if s.busy { tang_core::a11y::flag::DISABLED } else { tang_core::a11y::flag::CLICKABLE })).mx_5().mt_2().h(px(48.0)).rounded(px(24.0)).bg(c(if s.busy { popup::muted(t) } else { t.accent() }))
+                            .flex().items_center().justify_center().ty(Type::H4).text_color(c(t.bg())).child(if s.busy { "Hangin' on…" } else { "Add calendar" })
                             .on_click(cx.listener(move |v, _, _w, cx| { if !v.calendars.as_ref().is_some_and(|s| s.busy) { v.cal_add(p, cx); } cx.notify(); })));
                 }
             }

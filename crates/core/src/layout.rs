@@ -103,7 +103,7 @@ pub struct Page {
     /// Pins of a grid page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<Cell>,
-    /// Added by the user (Wrangle pages) and never held anything yet: the
+    /// Added by the user (Edit pages) and never held anything yet: the
     /// after-drag empty-page cleanup leaves it alone. Cleared once a pin
     /// lands on it (then Launcher3's rule applies).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

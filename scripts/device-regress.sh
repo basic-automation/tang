@@ -92,13 +92,13 @@ check "Back closes the drawer" not_on_screen "Filter apps"
 
 # ---------- home menu & settings ----------
 home; long_press_at 540 1500; wait_s 1.2; shot home-menu
-check "long-press empty home opens the home menu" on_screen "Home Shebang"
-tap_label "Home Shebang"; wait_s 1.2; shot settings
-check "settings screen opens" on_screen "Find a settang"
-tap_label "Find a settang"; wait_s 0.8; type_text "haptics"; wait_s 1
+check "long-press empty home opens the home menu" on_screen "Settings"
+tap_label "Settings"; wait_s 1.2; shot settings
+check "settings screen opens" on_screen "Search settings"
+tap_label "Search settings"; wait_s 0.8; type_text "haptics"; wait_s 1
 check "settings search finds Haptics" on_screen "Haptics"
 sh input keyevent KEYCODE_BACK; wait_s 0.5; sh input keyevent KEYCODE_BACK; wait_s 1
-check "Back leaves settings" not_on_screen "Find a settang"
+check "Back leaves settings" not_on_screen "Search settings"
 
 # ---------- app popup ----------
 home; dump
@@ -121,29 +121,29 @@ else
   bad "icon long-press opens the popup" "no app icon found on home"
 fi
 
-# ---------- Widget Gang labels (12a611c) ----------
+# ---------- Widgets labels (12a611c) ----------
 home; long_press_at 540 1500; wait_s 1.2
-if tap_label "Widget Gang"; then
+if tap_label "Widgets"; then
   wait_s 1.5; dump; shot widget-gang
-  check "Widget Gang: every clickable row and Back labelled" python3 - "$OUT/ui.xml" <<'PY'
+  check "Widgets: every clickable row and Back labelled" python3 - "$OUT/ui.xml" <<'PY'
 import sys,xml.etree.ElementTree as ET
 nodes=[n for n in ET.parse(sys.argv[1]).getroot().iter('node') if n.get('package')=='dev.physics515.tang']
 bad=[n for n in nodes if n.get('clickable')=='true' and not (n.get('content-desc') or n.get('text'))]
 sys.exit(1 if bad or not nodes else 0)
 PY
-  check "Widget Gang: no package ids as headers" python3 - "$OUT/ui.xml" <<'PY'
+  check "Widgets: no package ids as headers" python3 - "$OUT/ui.xml" <<'PY'
 import re,sys,xml.etree.ElementTree as ET
 d=[(n.get('content-desc') or '') for n in ET.parse(sys.argv[1]).getroot().iter('node')]
 sys.exit(1 if any(re.fullmatch(r'[a-z]+(\.[a-z0-9_]+){2,}', x) for x in d) else 0)
 PY
   sh input keyevent KEYCODE_BACK; wait_s 1
 else
-  bad "Widget Gang opens" "no Widget Gang row"
+  bad "Widgets opens" "no Widgets row"
 fi
 
 # ---------- workspace rename blur (12a611c, 18df6f4) ----------
 home; long_press_at 540 1500; wait_s 1.2
-if tap_label "Wrangle workspaces"; then
+if tap_label "Edit workspaces"; then
   wait_s 1.5; shot workspaces
   if tap_label "Rename"; then
     wait_s 1; type_text "x"; wait_s 0.5
@@ -154,7 +154,7 @@ if tap_label "Wrangle workspaces"; then
   fi
   sh input keyevent KEYCODE_BACK; wait_s 0.5; sh input keyevent KEYCODE_BACK; wait_s 1
 else
-  bad "Wrangle workspaces opens" "no row"
+  bad "Edit workspaces opens" "no row"
 fi
 
 # ---------- widget edit: diagonal move, added page survives (2026-11-30 fixes) ----------
@@ -182,22 +182,22 @@ PY
   if [[ -n $wpos ]]; then
     read -r wx wy <<<"$wpos"
     long_press_at $wx $wy; wait_s 1.2
-    check "widget long-press opens edit mode" on_screen "That's that thang"
+    check "widget long-press opens edit mode" on_screen "Done"
     sh "input motionevent DOWN $wx $wy; for i in 1 2 3 4 5 6 7 8 9 10; do input motionevent MOVE \$(($wx+i*15)) \$(($wy-i*25)); done; input motionevent UP \$(($wx+150)) \$(($wy-250))"; wait_s 2
     now=$(adb exec-out run-as $PKG cat files/layout.toml | python3 -c "import sys,tomllib; w=[w for w in tomllib.loads(sys.stdin.read())['widget'] if w['id']==$wid][0]; print(w['at']['row'], w['at']['col'])")
     check "diagonal drag moves the widget in both axes" bash -c "read r c <<<'$now'; [[ \$r != $wrow && \$c != $wcol ]]"
-    tap_label "That's that thang"; wait_s 1
+    tap_label "Done"; wait_s 1
     # Added page survives a later widget edit.
     before=$(adb exec-out run-as $PKG cat files/layout.toml | grep -c '^kind = "grid"')
     home; long_press_at 540 1500; wait_s 1.2
-    if tap_label "Wrangle pages"; then
+    if tap_label "Edit pages"; then
       wait_s 1.2; tap_label "Add page"; wait_s 1; tap_label "Icon grid"; wait_s 1.2
       sh input keyevent KEYCODE_BACK; wait_s 0.6; sh input keyevent KEYCODE_BACK; wait_s 1
-      home; long_press_at $wx $wy; wait_s 1.2; tap_label "That's that thang"; wait_s 1.5
+      home; long_press_at $wx $wy; wait_s 1.2; tap_label "Done"; wait_s 1.5
       after=$(adb exec-out run-as $PKG cat files/layout.toml | grep -c '^kind = "grid"')
-      check "a page added in Wrangle pages survives a widget edit" bash -c "[[ $after -gt $before ]]"
+      check "a page added in Edit pages survives a widget edit" bash -c "[[ $after -gt $before ]]"
     else
-      bad "Wrangle pages opens" "no row"
+      bad "Edit pages opens" "no row"
     fi
   else
     bad "widget found on screen" "no widget node"

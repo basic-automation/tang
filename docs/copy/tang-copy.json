@@ -77,14 +77,14 @@
   "where": "crates/app/src/ui.rs:5949"
  },
  {
-  "new": "Brang it home",
+  "new": "Add to home screen",
   "current": "Add to home",
   "kind": "button",
   "screen": "App popup and long-press",
   "where": "crates/app/src/ui.rs:5955"
  },
  {
-  "new": "Brang it to the dock",
+  "new": "Add to dock",
   "current": "Add to dock",
   "kind": "button",
   "screen": "App popup and long-press",
@@ -140,7 +140,7 @@
   "where": "crates/app/src/ui.rs:1666"
  },
  {
-  "new": "Break dat gang",
+  "new": "Ungroup (apps go to free home cells)",
   "current": "Ungroup",
   "kind": "button",
   "screen": "Folders",
@@ -182,7 +182,7 @@
   "where": "crates/app/src/ui.rs:1710"
  },
  {
-  "new": "Ditch that thang",
+  "new": "Remove",
   "current": "Remove",
   "kind": "destructive",
   "screen": "Folders",
@@ -350,14 +350,14 @@
   "where": "crates/app/src/ui.rs:2782"
  },
  {
-  "new": "Widget Gang",
+  "new": "Widgets",
   "current": "Widgets",
   "kind": "heading",
   "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:2804"
  },
  {
-  "new": "That's that thang",
+  "new": "Done",
   "current": "Done",
   "kind": "button",
   "screen": "Widgets, lowdown and wordmark",
@@ -371,7 +371,7 @@
   "where": "crates/app/src/ui.rs:2674"
  },
  {
-  "new": "Tweak that thang",
+  "new": "Settings",
   "current": "Glance settings",
   "kind": "button",
   "screen": "Widgets, lowdown and wordmark",
@@ -406,14 +406,14 @@
   "where": "crates/app/src/ui.rs:3192"
  },
  {
-  "new": "How big a bang",
+  "new": "Size (rows)",
   "current": "Size",
   "kind": "label",
   "screen": "Widgets, lowdown and wordmark",
   "where": "crates/app/src/ui.rs:3227"
  },
  {
-  "new": "Change that slang",
+  "new": "Edit text",
   "current": "Edit text",
   "kind": "button",
   "screen": "Widgets, lowdown and wordmark",
@@ -427,7 +427,7 @@
   "where": "crates/app/src/ui.rs:3257"
  },
  {
-  "new": "Widget Gang",
+  "new": "Widgets",
   "current": "Widgets",
   "kind": "heading",
   "screen": "Widgets, lowdown and wordmark",
@@ -448,7 +448,7 @@
   "where": "tw_picker"
  },
  {
-  "new": "Weather in the lowdown",
+  "new": "Weather in the Lowdown",
   "current": "Weather in the glance",
   "kind": "heading",
   "screen": "Weather",
@@ -560,7 +560,7 @@
   "where": "crates/app/src/ui.rs:2464"
  },
  {
-  "new": "Tweak that thang",
+  "new": "Settings",
   "current": "Weather settings",
   "kind": "button",
   "screen": "Weather",
@@ -658,7 +658,7 @@
   "where": "p6_weather_sheet"
  },
  {
-  "new": "Icon Gang",
+  "new": "Icon style",
   "current": "Icons",
   "kind": "heading",
   "screen": "Icons",
@@ -721,7 +721,7 @@
   "where": "crates/app/src/ui.rs:4468"
  },
  {
-  "new": "Icon Gang",
+  "new": "Icon style",
   "current": "Icons",
   "kind": "heading",
   "screen": "Icons",
@@ -756,7 +756,7 @@
   "where": "crates/app/src/ui.rs:3875"
  },
  {
-  "new": "Widget Gang",
+  "new": "Widgets",
   "current": "Widgets",
   "kind": "button",
   "screen": "Home long-press and Home settings",
@@ -770,7 +770,7 @@
   "where": "crates/app/src/ui.rs:3887"
  },
  {
-  "new": "Home Shebang",
+  "new": "Settings",
   "current": "Home settings",
   "kind": "heading",
   "screen": "Home long-press and Home settings",
@@ -833,21 +833,21 @@
   "where": "crates/app/src/ui.rs:3975"
  },
  {
-  "new": "Swipe up, the app gang sprangs out",
+  "new": "Swipe up to open the app drawer",
   "current": "Swipe up for app drawer",
   "kind": "settings-row",
   "screen": "Home long-press and Home settings",
   "where": "crates/app/src/ui.rs:3980"
  },
  {
-  "new": "Name tags on the home gang",
+  "new": "App labels on home",
   "current": "Icon labels",
   "kind": "settings-row",
   "screen": "Home long-press and Home settings",
   "where": "crates/app/src/ui.rs (set-labels)"
  },
  {
-  "new": "Name tags in the drawer & folder gang",
+  "new": "App labels in drawer and folders",
   "current": "Labels in drawer & folders",
   "kind": "settings-row",
   "screen": "Home long-press and Home settings",
@@ -896,14 +896,14 @@
   "where": "crates/app/src/ui.rs:4022"
  },
  {
-  "new": "Let Home spin sideways",
+  "new": "Allow home screen rotation",
   "current": "Allow Home screen rotation",
   "kind": "settings-row",
   "screen": "Home long-press and Home settings",
   "where": "crates/app/src/ui.rs:4028"
  },
  {
-  "new": "Brang new apps home",
+  "new": "Add new apps to home screen",
   "current": "Add new apps to Home screen",
   "kind": "settings-row",
   "screen": "Home long-press and Home settings",
@@ -917,7 +917,7 @@
   "where": "crates/app/src/ui.rs:4046"
  },
  {
-  "new": "WHO RUNS THIS THANG",
+  "new": "DEFAULT HOME & BACKUP",
   "current": "DEFAULT HOME",
   "kind": "heading",
   "screen": "Home long-press and Home settings",
@@ -931,14 +931,14 @@
   "where": "crates/app/src/ui.rs:4055"
  },
  {
-  "new": "Crown Tang…",
+  "new": "Set as default…",
   "current": "Set…",
   "kind": "button",
   "screen": "Home long-press and Home settings",
   "where": "crates/app/src/ui.rs:4055"
  },
  {
-  "new": "HIDIN' OUT",
+  "new": "HIDDEN APPS",
   "current": "HIDDEN APPS",
   "kind": "heading",
   "screen": "Home long-press and Home settings",
@@ -1015,7 +1015,7 @@
   "where": "crates/core/src/menu.rs:95"
  },
  {
-  "new": "Home Shebang",
+  "new": "Settings",
   "current": "Home settings",
   "kind": "heading",
   "screen": "Home long-press and Home settings",
@@ -1813,7 +1813,7 @@
   "where": "pages_edit"
  },
  {
-  "new": "That's that thang",
+  "new": "Done",
   "current": "Done",
   "kind": "button",
   "screen": "Pages and workspaces",
@@ -1869,14 +1869,14 @@
   "where": "pages_remove_confirm"
  },
  {
-  "new": "Ditch that thang",
+  "new": "Remove",
   "current": "Remove",
   "kind": "destructive",
   "screen": "Pages and workspaces",
   "where": "pages_remove_confirm"
  },
  {
-  "new": "Wrangle workspaces",
+  "new": "Edit workspaces",
   "current": "Edit workspaces",
   "kind": "heading",
   "screen": "Pages and workspaces",
@@ -2135,7 +2135,7 @@
   "where": "p7_states"
  },
  {
-  "new": "Tweak that thang",
+  "new": "Settings",
   "current": "Open feed settings",
   "kind": "button",
   "screen": "Feed",

@@ -1135,7 +1135,7 @@ impl LauncherView {
                     v.edit.confirm = None;
                     cx.notify();
                 })))
-                .child(self.edit_item("cf-ok", "Ditch that thang").bg(c(t.accent())).text_color(c(t.bg())).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(self.edit_item("cf-ok", "Remove").bg(c(t.accent())).text_color(c(t.bg())).on_click(cx.listener(move |v, _, _w, cx| {
                     match v.edit.confirm.take() {
                         Some(Confirm::DeleteWorkspace(id)) => {
                             if v.layout.delete_workspace(&id).is_ok() {

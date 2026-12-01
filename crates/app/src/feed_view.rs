@@ -2647,9 +2647,9 @@ impl LauncherView {
             .child(self.sheet_title(t, "Feed settings", "Stored on this phone only."))
             .child(self.sheet_row(t, "fst-scroll", "Mark read on scroll past".into(), String::new(), false).child(self.toggle_view("feed-mark-read", mr))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.mark_read_on_scroll = !v.feed.prefs.mark_read_on_scroll; v.feed_save_prefs(); cx.notify(); })))
-            .child(self.sheet_row(t, "fst-density", "Card size, mang".into(), match self.feed.density_next.unwrap_or(self.feed.prefs.density) {
-                    Density::Big => "Big pics · photos go bang".into(),
-                    Density::Compact => "Compact · tiny thumbs, tight gang".into(),
+            .child(self.sheet_row(t, "fst-density", "Card size".into(), match self.feed.density_next.unwrap_or(self.feed.prefs.density) {
+                    Density::Big => "Large · big photos".into(),
+                    Density::Compact => "Compact · small thumbnails".into(),
                 }, false)
                 .on_click(cx.listener(|v, _, _w, cx| {
                     // Applied in feed_list once the list has faded out (no jump).
@@ -2658,21 +2658,21 @@ impl LauncherView {
                     v.feed.density_next = (next != v.feed.prefs.density).then_some(next);
                     cx.notify();
                 })))
-            .child(self.sheet_row(t, "fst-reading", "Reading".into(), "Make the words go bang".into(), false)
+            .child(self.sheet_row(t, "fst-reading", "Reading".into(), "Font, size, spacing and theme".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Reading; cx.notify(); })))
             .child(self.sheet_row(t, "fst-speed", "Reading speed".into(), speed, false))
             .child(self.sheet_row(t, "fst-reset", "Reset reading speed".into(), "Back to 230 wpm".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.speed.reset(); v.feed_save_prefs(); cx.notify(); })))
             .child(self.sheet_row(t, "fst-smart", "Smart topics".into(), if self.feed_smart_on() { "On · topics and More like this".into() } else { "Off · opt-in model download".into() }, false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_smart_open(cx); cx.notify(); })))
-            .child(self.sheet_row(t, "fst-read-aloud", "Read this thang".into(), self.feed_speak_settings_sub(), false)
+            .child(self.sheet_row(t, "fst-read-aloud", "Read aloud".into(), self.feed_speak_settings_sub(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_settings_open(cx); cx.notify(); })))
             .child(self.sheet_row(t, "fst-tags", "Your tags".into(), "Weights −3 … +3".into(), false).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::YourTags; cx.notify(); })))
-            .child(self.sheet_row(t, "fst-clear", "Clear the gang".into(), "Every article goes bang; fresh ones fetched".into(), false)
+            .child(self.sheet_row(t, "fst-clear", "Clear articles".into(), "Deletes stored articles; feeds fetch fresh ones".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::ConfirmReset(Reset::Articles); cx.notify(); })))
-            .child(self.sheet_row(t, "fst-unlearn", "Forget my slang".into(), "Re-learn what you like, fresh bang".into(), false)
+            .child(self.sheet_row(t, "fst-unlearn", "Reset what Tang learned".into(), "Forgets learned weights, tags and reading speed".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::ConfirmReset(Reset::Learning); cx.notify(); })))
-            .child(self.sheet_row(t, "fst-start-over", "Start over, whole shebang".into(), "Feeds, articles, likes and Smart topics all go bang".into(), false)
+            .child(self.sheet_row(t, "fst-start-over", "Reset the Feed completely".into(), "Deletes feeds, articles, learning and Smart topics".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::ConfirmReset(Reset::StartOver); cx.notify(); })))
             .child(self.sheet_row(t, "fst-off", "Turn the feed page off".into(), "Feed slots are skipped; nothing runs in the background".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_set_enabled(false); cx.notify(); })))

@@ -1,4 +1,4 @@
-# Morning checklist: place a Tang widget from Widget Gang; it lands under the
+# Morning checklist: place a Tang widget from Widgets; it lands under the
 # finger, is editable right after placing, and the edit bar stays on screen.
 # (Real app widgets and their drift need the phone: no AppWidgetHost here.)
 #   scripts/desktop.sh --headless --from-backup tang-backups/2026-11-29-merge/final-pre.tar \
@@ -7,10 +7,10 @@
 long_press = [205, 450]
 wait = 1000
 [[step]]
-tap = "Widget Gang"
+tap = "Widgets"
 wait = 1500
 shot = "widget-gang"
-# Widget Gang rows have no a11y nodes yet: dp coordinates (Workspaces row).
+# Widgets rows have no a11y nodes yet: dp coordinates (Workspaces row).
 [[step]]
 drag = [60, 227, 205, 520]
 hold = 700

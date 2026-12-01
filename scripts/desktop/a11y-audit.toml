@@ -14,7 +14,7 @@ a11y_audit = true
 shot = "home-menu"
 
 [[step]]
-tap = "Home Shebang"
+tap = "Settings"
 wait = 900
 a11y_audit = true
 shot = "settings"

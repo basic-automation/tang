@@ -1610,7 +1610,7 @@ impl LauncherView {
         };
         let names_on = self.state.rec_names && a.contacts;
         let dir_on = self.state.rec_direction && a.call_log;
-        let cta = if all { if a.all_audio { "That's that thang" } else { "Allow all audio…" } } else if a.folder { "Pick another folder…" } else { "Pick a folder…" };
+        let cta = if all { if a.all_audio { "Done" } else { "Allow all audio…" } } else if a.folder { "Pick another folder…" } else { "Pick a folder…" };
         div()
             .id("rec-access")
             .flex_1()
