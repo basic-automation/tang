@@ -936,6 +936,8 @@ struct LauncherView {
     scroll: ScrollHandle,
     /// (query, available height) the scroller was last anchored for.
     scrolled_for: Option<(String, i32, usize)>,
+    /// Search results held at the bottom (best hit) until the user scrolls.
+    results_pinned: bool,
     keyboard: bool,
     kb_mode: KeyboardMode,
     /// Search pill motion (tang_ui::pill): moment counters.
@@ -1248,6 +1250,7 @@ impl LauncherView {
             folder_field: text_input::single("", text_input::cap::FOLDER),
             scroll: ScrollHandle::new(),
             scrolled_for: None,
+            results_pinned: true,
             keyboard: false,
             kb_mode,
             pill: tang_ui::PillMotion::default(),
@@ -10386,9 +10389,15 @@ impl Render for LauncherView {
         let anchor = (self.search.text().to_string(), avail.round() as i32, hits.len() + rec_rows.len() + near_rows.len());
         if self.scrolled_for.as_ref() != Some(&anchor) {
             self.scrolled_for = Some(anchor);
-            self.scroll.scroll_to_bottom();
+            self.results_pinned = true;
             // Fade and thumb read the offset after this layout: draw once more.
             window.request_animation_frame();
+        }
+        // Rows animate in and late rows land after a query changes, so one
+        // scroll_to_bottom goes stale: hold the best hit (drawn last) in view
+        // every frame until the user scrolls the list themselves.
+        if self.results_pinned {
+            self.scroll.scroll_to_bottom();
         }
         // C5: the frequent card rises in / sinks out on its own level; a fresh
         // showing restarts the icons' stagger.
@@ -10590,6 +10599,8 @@ impl Render for LauncherView {
                                 // A drag is a scroll, not a long press; redraw the fade and thumb.
                                 .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, cx| {
                                     v.press = None;
+                                    // The user scrolled: stop holding the best hit in view.
+                                    v.results_pinned = false;
                                     cx.notify();
                                 }))
                                 .children(rec_rows)

@@ -6243,6 +6243,7 @@ dependencies = [
  "gpui-mobile",
  "gpui-pre",
  "image",
+ "libc",
  "log",
  "resvg",
  "smallvec 1.16.6",
