@@ -9268,7 +9268,12 @@ impl LauncherView {
                     match item {
                         MenuItem::AddHome => "Add to home screen",
                         MenuItem::AddDock => "Add to dock",
-                        _ => "Remove icon (the app stays installed)",
+                        // Literal, and short enough for one line at font 1.3+.
+                        _ => match &m.from {
+                            lay::Instance::Dock(_) => "Remove from dock",
+                            lay::Instance::Folder(_) => "Remove from folder",
+                            _ => "Remove from home screen",
+                        },
                     }
                     .into(),
                 ),

@@ -402,7 +402,8 @@ impl LauncherView {
         div()
             .relative()
             .w_full()
-            .child(div().id("ws-widget").w_full().overflow_x_scroll().child(div().min_w_full().flex().justify_center().child(b)))
+            // 10 dp room above and below (pulled back) so the chips' 48 dp hits aren't clipped.
+            .child(div().id("ws-widget").w_full().py(px(10.0)).my(px(-10.0)).overflow_x_scroll().child(div().min_w_full().flex().justify_center().child(b)))
             // motion: static (edge fades follow the chip row layout)
             .when(est > width, |d| d.child(fade(90.0).left_0()).child(fade(270.0).right_0()))
             .into_any_element()
@@ -431,8 +432,9 @@ impl LauncherView {
             );
             let bounds = self.chip_bounds.clone();
             let name: SharedString = self.layout.workspaces[i].name.clone().into();
-            div()
-                .id(("ws-chip", i))
+            // The 28 dp pill sits in a 48 dp tall hit area (spec J): the tap,
+            // the TalkBack node and the drag-hover bounds all use the outer box.
+            let pill = div()
                 .px_3()
                 .h(px(28.0))
                 .rounded(px(14.0))
@@ -442,9 +444,17 @@ impl LauncherView {
                 .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
                 .when(!on, |d| d.text_color(c(t.text())))
                 .whitespace_nowrap()
-                .relative()
                 .when(hot == Some(i), |d| d.border_2().border_color(c(t.accent())))
-                .child(name)
+                .child(name);
+            div()
+                .id(("ws-chip", i))
+                .h(px(48.0))
+                // Pulled back so the capsule keeps its 36 dp look.
+                .my(px(-10.0))
+                .flex()
+                .items_center()
+                .relative()
+                .child(pill)
                 .children(ax)
                 // Record where the chip is, for drag-hover hit tests.
                 .child(
