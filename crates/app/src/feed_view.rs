@@ -196,6 +196,10 @@ pub(super) struct Feed {
     history_scroll: ScrollHandle,
     /// Date-rail drag: the label shown in the bubble.
     history_scrub: Option<String>,
+    /// Long-pressed History row (its index in `history_items`).
+    pub(super) history_menu: Option<usize>,
+    /// Last tap on a reader sentence (block, byte, when): a second tap there soon after jumps read-aloud.
+    speak_tap: Option<(usize, usize, Instant)>,
     /// Each field keeps its own text (they share one edit buffer while focused).
     url_text: String,
     git_text: String,
@@ -282,7 +286,7 @@ impl Default for Feed {
             eng: None, prefs: Prefs::default(), prefs_page: String::new(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, scale: 1.0, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
-            picked: BTreeSet::new(), add_tag: String::new(), history: false, history_items: vec![], history_dirty: true, history_scroll: ScrollHandle::new(), history_scrub: None, url_text: String::new(), git_text: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
+            picked: BTreeSet::new(), add_tag: String::new(), history: false, history_items: vec![], history_dirty: true, history_scroll: ScrollHandle::new(), history_scrub: None, history_menu: None, speak_tap: None, url_text: String::new(), git_text: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
             pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_drawn: None, read_fade: None, read_swap: None, clearing: false, speak: Default::default(),
         }
     }
@@ -431,6 +435,7 @@ impl LauncherView {
             self.blur_field();
             return true;
         }
+        if self.feed.history_menu.take().is_some() { cx.notify(); return true }
         if self.feed.menu.take().is_some() {
             return true;
         }
@@ -1152,6 +1157,10 @@ impl LauncherView {
             root = root.child(layer.child(self.feed_header(&t, cx)).child(self.feed_list(&t, bottom, cx)));
         }
         // B12: the item menu enters / exits through its presence.
+        if let Some(&i) = self.fx.hist_menu.drawn() {
+            let els = self.feed_history_menu(&t, i, cx);
+            root = root.children(self.fx.layer(&self.fx.hist_menu, els, super::fx_view::Layers::ScrimFirst));
+        }
         if let Some(&i) = self.fx.feed_menu.drawn() {
             let els = self.feed_item_menu(&t, i, cx);
             root = root.children(self.fx.layer(&self.fx.feed_menu, els, super::fx_view::Layers::ScrimFirst));
@@ -1797,7 +1806,7 @@ impl LauncherView {
                             let tlen = txt.len();
                             let styled = gpui::StyledText::new(txt).with_highlights(hl);
                             links += 1;
-                            // Tap a sentence: read aloud from there (links come first, so a tap on a link opens it).
+                            // Double-tap a sentence: read aloud from there (links come first, so a tap on a link opens it).
                             let n_links = ranges.len();
                             let mut click = ranges;
                             let mut sent_at = vec![];
@@ -1812,7 +1821,16 @@ impl LauncherView {
                                 .on_click(click, move |ix, _w, cx| {
                                     if let Some(h) = hrefs.get(ix) { br::open_url(h, true); return }
                                     let Some(&at) = sent_at.get(ix - n_links) else { return };
-                                    let _ = me.update(cx, |v, cx| v.feed_speak_jump(bi, at, cx));
+                                    // Double-tap a sentence: read aloud from there (a single tap leaves reading alone).
+                                    let _ = me.update(cx, |v, cx| {
+                                        let now = Instant::now();
+                                        if v.feed.speak_tap.is_some_and(|(b0, a0, t0)| b0 == bi && a0 == at && now.duration_since(t0).as_millis() < 400) {
+                                            v.feed.speak_tap = None;
+                                            v.feed_speak_jump(bi, at, cx);
+                                        } else {
+                                            v.feed.speak_tap = Some((bi, at, now));
+                                        }
+                                    });
                                 });
                             let quote = matches!(b, Block::Quote(_));
                             body.child(read_style(div().relative(), face, rd.size_dp(), lh, false).text_color(c(k.text)).child(text).children(ax_txt)

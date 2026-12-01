@@ -309,7 +309,13 @@ impl LauncherView {
             .h(px(40.0)).min_w(px(40.0)).px_3().rounded(px(20.0)).flex().items_center().justify_center()
             .active(|d| d.bg(c(popup::muted(t)))).child(dm(Type::P, c(t.text()), label));
         let status = tang_ui::enter::wrap(div().child(dm(Type::Details, c(t.text_dim()), if shown { "Readin' the thang" } else { "Paused, hang on" })), &ll);
-        let toggle = tang_ui::enter::wrap(div().child(dm(Type::P, c(t.text()), if shown { "Pause the twang" } else { "Play the twang" })), &ll);
+        use tang_ui::glyph::{glyph_at, Glyph};
+        let icon = |id: &'static str, label: &'static str, g: Glyph, size: f32| div().id(id).relative()
+            .children(self.a11y.mark(id, ax::Role::Button, label, ax::flag::CLICKABLE))
+            .size(px(48.0)).rounded(px(24.0)).flex().items_center().justify_center()
+            .active(|d| d.bg(c(popup::muted(t)))).child(glyph_at(g, c(t.text()), size));
+        // Play/pause icon rolls through the label sequence (P5), never swapping in one frame.
+        let toggle = tang_ui::enter::wrap(div().child(glyph_at(if shown { Glyph::PauseBars } else { Glyph::Play }, c(t.bg()), 28.0)), &ll);
         let el = div().id("feed-speak-player").absolute().left(px(SIDE)).right(px(SIDE)).bottom(px(bottom + 12.0)).h(px(PLAYER_H)).occlude()
             .rounded(px(24.0)).border_2().border_color(c(t.text())).bg(c(t.surface())).px_2().py_1().flex().flex_col().justify_center().gap_1()
             .child(div().pl_2().flex().items_center().gap_1()
@@ -322,15 +328,15 @@ impl LauncherView {
                     v.feed_save_prefs();
                     v.feed_speak_cmd(|p| p.rate_changed(), cx);
                 })))
-                .child(btn("fsp-close", "Hang up".into()).on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_stop(); cx.notify(); }))))
-            .child(div().flex().items_center().justify_between()
-                .child(btn("fsp-prev", "Back, mang".into()).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(-1), cx))))
+                .child(icon("fsp-close", "Stop reading aloud", Glyph::Close, 20.0).on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_stop(); cx.notify(); }))))
+            .child(div().flex().items_center().justify_center().gap_6()
+                .child(icon("fsp-prev", "Previous sentence", Glyph::SkipPrev, 24.0).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(-1), cx))))
                 .child(div().id("fsp-toggle").relative()
-                    .children(self.a11y.mark("fsp-toggle", ax::Role::Button, if shown { "Pause the twang" } else { "Play the twang" }, ax::flag::CLICKABLE))
-                    .h(px(40.0)).px_3().rounded(px(20.0)).flex().items_center().justify_center()
-                    .active(|d| d.bg(c(popup::muted(t)))).child(toggle)
+                    .children(self.a11y.mark("fsp-toggle", ax::Role::Button, if shown { "Pause" } else { "Play" }, ax::flag::CLICKABLE))
+                    .size(px(52.0)).rounded(px(26.0)).bg(c(t.text())).flex().items_center().justify_center()
+                    .active(|d| d.opacity(0.8)).child(toggle)
                     .on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.toggle(), cx))))
-                .child(btn("fsp-next", "Next, bang".into()).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(1), cx)))));
+                .child(icon("fsp-next", "Next sentence", Glyph::SkipNext, 24.0).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(1), cx)))));
         Some(tang_ui::enter::wrap(el, &l).into_any_element())
     }
 

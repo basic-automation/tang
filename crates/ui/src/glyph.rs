@@ -53,6 +53,16 @@ pub enum Glyph {
     Person,
     /// Widgets: a 2×2 grid of squares.
     Widgets,
+    /// Media: filled play triangle.
+    Play,
+    /// Media: two filled pause bars.
+    PauseBars,
+    /// Media: skip to previous (bar + triangle pointing left).
+    SkipPrev,
+    /// Media: skip to next.
+    SkipNext,
+    /// Close (×).
+    Close,
 }
 
 /// Bolt tab glyph moment: translation (grid units) at `bump`.
@@ -364,6 +374,33 @@ fn glyph_paths(g: Glyph, o: Point<Pixels>, s: Pixels, bump: f32, prog: f32) -> V
                         slash.line_to(p(4. + 16. * k, 3. + 18. * k));
                         paths.push(slash);
                     }
+                }
+                Glyph::Play => {
+                    let mut f = PathBuilder::fill();
+                    f.move_to(p(8., 5.)); f.line_to(p(19., 12.)); f.line_to(p(8., 19.)); f.close();
+                    paths.push(f);
+                }
+                Glyph::PauseBars => {
+                    for x in [6.5f32, 13.5] {
+                        let mut f = PathBuilder::fill();
+                        f.move_to(p(x, 5.)); f.line_to(p(x + 4., 5.)); f.line_to(p(x + 4., 19.)); f.line_to(p(x, 19.)); f.close();
+                        paths.push(f);
+                    }
+                }
+                Glyph::SkipPrev | Glyph::SkipNext => {
+                    let m = |x: f32| if g == Glyph::SkipNext { 24. - x } else { x };
+                    let mut bar = PathBuilder::fill();
+                    bar.move_to(p(m(6.), 6.)); bar.line_to(p(m(8.), 6.)); bar.line_to(p(m(8.), 18.)); bar.line_to(p(m(6.), 18.)); bar.close();
+                    paths.push(bar);
+                    let mut tri = PathBuilder::fill();
+                    tri.move_to(p(m(9.5), 12.)); tri.line_to(p(m(18.), 6.)); tri.line_to(p(m(18.), 18.)); tri.close();
+                    paths.push(tri);
+                }
+                Glyph::Close => {
+                    let mut x = PathBuilder::stroke(w);
+                    x.move_to(p(6., 6.)); x.line_to(p(18., 18.));
+                    x.move_to(p(18., 6.)); x.line_to(p(6., 18.));
+                    paths.push(x);
                 }
                 Glyph::Widgets => {
                     // Four squares; moment: each shrinks toward the centre.

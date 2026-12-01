@@ -130,6 +130,12 @@ impl Store {
         Ok(())
     }
 
+    /// Take an article out of History and put it back in the feed as unread.
+    pub fn unopened(&self, feed_url: &str, key: &str) -> rusqlite::Result<()> {
+        self.db.execute("UPDATE items SET opened=0, read=0, opened_at=0 WHERE feed_url=? AND key=?", [feed_url, key])?;
+        Ok(())
+    }
+
     pub fn opened(&self, feed_url: &str, key: &str) -> rusqlite::Result<()> {
         self.db.execute("UPDATE items SET opened=1, read=1, opened_at=CAST(strftime('%s','now') AS INTEGER) WHERE feed_url=? AND key=?", [feed_url, key])?;
         Ok(())

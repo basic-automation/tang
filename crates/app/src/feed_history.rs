@@ -96,9 +96,11 @@ impl LauncherView {
                             .children(self.a11y.mark(format!("feed-hist/{i}"), tang_core::a11y::Role::Button, format!("{title}, {meta}"), tang_core::a11y::flag::CLICKABLE))
                             .flex_none().h(px(ROW_H)).flex().flex_col().justify_center().gap_1()
                             .active(|d| d.bg(c(popup::muted(t))))
+                            .child(self.feed_history_long_press(i, cx))
                             .child(div().ty(Type::H4).text_color(c(t.text())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
                             .child(div().ty(Type::Details).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(meta))
                             .on_click(cx.listener(move |v, _, _w, cx| {
+                                if v.feed.history_menu.is_some() { return }
                                 // Re-reading bumps it to the top of History.
                                 if let Some(eng) = v.feed.eng.clone() {
                                     let (f, k) = (entry.item.feed_url.clone(), entry.item.key.clone());
@@ -117,6 +119,69 @@ impl LauncherView {
             // motion: static (the rail exists while the list has rows; it arrives with the list)
             .children((total > 0.0).then(|| self.feed_history_rail(t, &heads, total, bottom, cx)))
             .into_any_element()
+    }
+
+    fn feed_history_long_press(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity().downgrade();
+        canvas(|_, _, _| {}, move |bounds, _, window, _| {
+            let visible = bounds.intersect(&window.content_mask().bounds);
+            let entity = entity.clone();
+            window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) { return }
+                let Some(entity) = entity.upgrade() else { return };
+                let took = entity.update(cx, |v, cx| {
+                    if !v.feed.history || v.feed.history_menu.is_some() || v.feed.article.is_some() { return false }
+                    v.feed.history_menu = Some(i);
+                    v.buzz(actions::Haptic::LongPress);
+                    cx.notify();
+                    true
+                });
+                if took { window.prevent_default(); cx.stop_propagation(); }
+            });
+        }).absolute().inset_0()
+    }
+
+    /// Long-press menu on a History row: literal labels, like the feed's article menu.
+    pub(super) fn feed_history_menu(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(e) = self.feed.history_items.get(i).cloned() else { self.feed.history_menu = None; return vec![] };
+        use tang_core::a11y as ax;
+        let row = |id: &'static str, label: &str, accent: bool| div().id(id).relative().children(self.a11y.mark(id, ax::Role::Button, label.to_string(), ax::flag::CLICKABLE)).h(px(48.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
+            .child(div().ty(Type::H4).text_color(c(if accent { t.accent() } else { t.text() })).child(label.to_string()));
+        let link = e.item.link.clone().unwrap_or_default();
+        let (l2, l3, title, feed_url) = (link.clone(), link.clone(), e.item.title.clone(), e.item.feed_url.clone());
+        let source = self.feed_subs().iter().find(|s| s.url == feed_url).map(|s| s.title.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| host_of(&feed_url));
+        let (e_open, e_back) = (e.clone(), e.clone());
+        let card = popup::card(t).id("hist-menu").absolute().left(px(SIDE)).right(px(SIDE)).top(px(header_h(tang_ui::font_scale()) + 40.0)).occlude().flex().flex_col().py_2()
+            .children(self.a11y.mark("hist-menu", ax::Role::Pane, ax::feed_menu_pane(&e.item.title), 0))
+            .child(div().px_4().pb_1().ty(Type::Details).text_color(c(t.text_dim())).child(popup::small_caps(&format!("history · {}", host_of(&link)))))
+            .child(row("hm-open", "Open article", false).on_click(cx.listener(move |v, _, _w, cx| {
+                v.feed.history_menu = None;
+                v.feed.history_dirty = true;
+                v.feed_open_entry(e_open.clone(), cx);
+                cx.notify();
+            })))
+            .child(row("hm-browser", "Open in browser", false).on_click(cx.listener(move |v, _, _w, cx| { br::open_url(&l2, true); v.feed.history_menu = None; cx.notify(); })))
+            .child(row("hm-share", "Share link", false).on_click(cx.listener(move |v, _, _w, cx| { br::share_text(&title, &l3); v.feed.history_menu = None; cx.notify(); })))
+            .child(row("hm-back", "Remove from History (put back in the feed as unread)", false).on_click(cx.listener(move |v, _, _w, cx| {
+                if let Some(eng) = v.feed.eng.clone() {
+                    let (f, k) = (e_back.item.feed_url.clone(), e_back.item.key.clone());
+                    let _ = eng.lock().unwrap().store.unopened(&f, &k);
+                }
+                v.feed.history_items.retain(|x| !(x.item.feed_url == e_back.item.feed_url && x.item.key == e_back.item.key));
+                v.feed.history_menu = None;
+                v.feed_rerank();
+                cx.notify();
+            })))
+            .child(row("hm-mute", &format!("Mute {source} (hide all its articles)"), true).on_click(cx.listener(move |v, _, _w, cx| {
+                if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&feed_url, |s| s.muted = true); }
+                v.feed.history_menu = None; v.feed_rerank(); cx.notify();
+            })));
+        vec![
+            div().id("hist-menu-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
+                .children(self.a11y.mark("hist-menu-scrim", ax::Role::Button, ax::CLOSE_MENU, ax::flag::CLICKABLE | ax::flag::DISMISSABLE))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| { v.feed.history_menu = None; cx.notify(); })).into_any_element(),
+            card.into_any_element(),
+        ]
     }
 
     /// The date rail: month marks along the right edge; drag (or tap) to jump.
