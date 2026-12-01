@@ -196,10 +196,10 @@ pub(super) struct Feed {
     history_scroll: ScrollHandle,
     /// Date-rail drag: the label shown in the bubble.
     history_scrub: Option<String>,
-    /// Long-pressed History row (its index in `history_items`).
-    pub(super) history_menu: Option<usize>,
-    /// Last tap on a reader sentence (block, byte, when): a second tap there soon after jumps read-aloud.
-    speak_tap: Option<(usize, usize, Instant)>,
+    /// Last press on a reader paragraph (block, when).
+    speak_down: Option<(usize, Instant)>,
+    /// Set by a second quick press on paragraph `bi`; the click that follows jumps read-aloud.
+    speak_dbl: Option<usize>,
     /// Each field keeps its own text (they share one edit buffer while focused).
     url_text: String,
     git_text: String,
@@ -286,7 +286,7 @@ impl Default for Feed {
             eng: None, prefs: Prefs::default(), prefs_page: String::new(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, scale: 1.0, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
-            picked: BTreeSet::new(), add_tag: String::new(), history: false, history_items: vec![], history_dirty: true, history_scroll: ScrollHandle::new(), history_scrub: None, history_menu: None, speak_tap: None, url_text: String::new(), git_text: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
+            picked: BTreeSet::new(), add_tag: String::new(), history: false, history_items: vec![], history_dirty: true, history_scroll: ScrollHandle::new(), history_scrub: None, speak_down: None, speak_dbl: None, url_text: String::new(), git_text: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
             pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_drawn: None, read_fade: None, read_swap: None, clearing: false, speak: Default::default(),
         }
     }
@@ -435,7 +435,6 @@ impl LauncherView {
             self.blur_field();
             return true;
         }
-        if self.feed.history_menu.take().is_some() { return true }
         if self.feed.menu.take().is_some() {
             return true;
         }
@@ -1157,10 +1156,6 @@ impl LauncherView {
             root = root.child(layer.child(self.feed_header(&t, cx)).child(self.feed_list(&t, bottom, cx)));
         }
         // B12: the item menu enters / exits through its presence.
-        if let Some(&i) = self.fx.hist_menu.drawn() {
-            let els = self.feed_history_menu(&t, i, cx);
-            root = root.children(self.fx.layer(&self.fx.hist_menu, els, super::fx_view::Layers::ScrimFirst));
-        }
         if let Some(&i) = self.fx.feed_menu.drawn() {
             let els = self.feed_item_menu(&t, i, cx);
             root = root.children(self.fx.layer(&self.fx.feed_menu, els, super::fx_view::Layers::ScrimFirst));
@@ -1667,7 +1662,19 @@ impl LauncherView {
             .child(row("fm-read", read_label, false).on_click(cx.listener(move |v, _, _w, cx| {
                 let now_read = !v.feed.ranked.get(i).map_or(false, |r| r.entry.read);
                 if let Some(x) = v.feed.ranked.get_mut(i) { x.entry.read = now_read }
-                v.feed_mark(i, move |s, f, k| { let _ = s.set_read(f, k, now_read); }, cx);
+                let opened = v.feed.ranked.get(i).is_some_and(|r| r.entry.opened);
+                v.feed_mark(i, move |s, f, k| { let _ = s.set_read(f, k, now_read); if !now_read && opened { let _ = s.unopened(f, k); } }, cx);
+                if !now_read && opened {
+                    // Unread again: out of History, back in the feed.
+                    if let Some(x) = v.feed.ranked.get(i) { let (f, k) = (x.entry.item.feed_url.clone(), x.entry.item.key.clone()); v.feed.history_items.retain(|h| !(h.item.feed_url == f && h.item.key == k)); }
+                    if let Some(x) = v.feed.ranked.get_mut(i) { x.entry.opened = false }
+                    if let Some(x) = v.feed.ranked.get(i) { let (f, k) = (x.entry.item.feed_url.clone(), x.entry.item.key.clone()); for e in v.feed.entries.iter_mut().filter(|e| e.item.feed_url == f && e.item.key == k) { e.opened = false; e.read = false; } }
+                    v.feed.history_dirty = true;
+                    v.feed.menu = None;
+                    v.feed_rerank();
+                    cx.notify();
+                    return;
+                }
                 v.feed.menu = None; cx.notify();
             })))
             .child(row("fm-browser", "Open in browser", false).on_click(cx.listener(move |v, _, _w, cx| { br::open_url(&l2, true); v.feed.menu = None; cx.notify(); })))
@@ -1822,18 +1829,23 @@ impl LauncherView {
                                     if let Some(h) = hrefs.get(ix) { br::open_url(h, true); return }
                                     let Some(&at) = sent_at.get(ix - n_links) else { return };
                                     // Double-tap a sentence: read aloud from there (a single tap leaves reading alone).
+                                    // Two quick presses on this paragraph (seen by its mouse-down) arm a jump;
+                                    // the text's click, which lands with the second tap, names the sentence.
                                     let _ = me.update(cx, |v, cx| {
-                                        let now = Instant::now();
-                                        if v.feed.speak_tap.is_some_and(|(b0, a0, t0)| b0 == bi && a0 == at && now.duration_since(t0).as_millis() < 400) {
-                                            v.feed.speak_tap = None;
+                                        if v.feed.speak_dbl == Some(bi) {
+                                            v.feed.speak_dbl = None;
                                             v.feed_speak_jump(bi, at, cx);
-                                        } else {
-                                            v.feed.speak_tap = Some((bi, at, now));
                                         }
                                     });
                                 });
                             let quote = matches!(b, Block::Quote(_));
                             body.child(read_style(div().relative(), face, rd.size_dp(), lh, false).text_color(c(k.text)).child(text).children(ax_txt)
+                                .on_mouse_down(MouseButton::Left, cx.listener(move |v, _: &MouseDownEvent, _w, _cx| {
+                                    let now = Instant::now();
+                                    let dbl = v.feed.speak_down.is_some_and(|(b0, t0)| b0 == bi && now.duration_since(t0).as_millis() < 400);
+                                    v.feed.speak_dbl = dbl.then_some(bi);
+                                    v.feed.speak_down = if dbl { None } else { Some((bi, now)) };
+                                }))
                                 .pl(px(if quote { 12.0 } else { 0.0 })).border_l(px(if quote { 2.0 } else { 0.0 })).border_color(c(k.link)))
                         }
                         Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(k.code)).child(dm(Type::Details, c(k.text), s.clone()))),

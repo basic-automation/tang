@@ -33,7 +33,7 @@ pub(crate) struct SpeakUi {
 }
 
 /// Mini player height (two rows) and its gap above the nav inset; the reader pads by this.
-pub(super) const PLAYER_H: f32 = 108.0;
+pub(super) const PLAYER_H: f32 = 112.0;
 
 /// Engine commands run in order on one worker thread: Play (a JNI call that copies the
 /// script) stays off the frame, and a quick Stop can never overtake the Play before it.
@@ -310,9 +310,9 @@ impl LauncherView {
             .active(|d| d.bg(c(popup::muted(t)))).child(dm(Type::P, c(t.text()), label));
         let status = tang_ui::enter::wrap(div().child(dm(Type::Details, c(t.text_dim()), if shown { "Readin' the thang" } else { "Paused, hang on" })), &ll);
         use tang_ui::glyph::{glyph_at, Glyph};
-        let icon = |id: &'static str, label: &'static str, g: Glyph, size: f32| div().id(id).relative()
+        let icon = |id: &'static str, label: &'static str, g: Glyph, size: f32, bx: f32| div().id(id).relative()
             .children(self.a11y.mark(id, ax::Role::Button, label, ax::flag::CLICKABLE))
-            .size(px(48.0)).rounded(px(24.0)).flex().items_center().justify_center()
+            .size(px(bx)).rounded(px(bx / 2.0)).flex().items_center().justify_center()
             .active(|d| d.bg(c(popup::muted(t)))).child(glyph_at(g, c(t.text()), size));
         // Play/pause icon rolls through the label sequence (P5), never swapping in one frame.
         let toggle = tang_ui::enter::wrap(div().child(glyph_at(if shown { Glyph::PauseBars } else { Glyph::Play }, c(t.bg()), 28.0)), &ll);
@@ -328,15 +328,15 @@ impl LauncherView {
                     v.feed_save_prefs();
                     v.feed_speak_cmd(|p| p.rate_changed(), cx);
                 })))
-                .child(icon("fsp-close", "Stop reading aloud", Glyph::Close, 20.0).on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_stop(); cx.notify(); }))))
+                .child(icon("fsp-close", "Stop reading aloud", Glyph::Close, 20.0, 40.0).on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_stop(); cx.notify(); }))))
             .child(div().flex().items_center().justify_center().gap_6()
-                .child(icon("fsp-prev", "Previous sentence", Glyph::SkipPrev, 24.0).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(-1), cx))))
+                .child(icon("fsp-prev", "Previous sentence", Glyph::SkipPrev, 24.0, 48.0).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(-1), cx))))
                 .child(div().id("fsp-toggle").relative()
                     .children(self.a11y.mark("fsp-toggle", ax::Role::Button, if shown { "Pause" } else { "Play" }, ax::flag::CLICKABLE))
                     .size(px(52.0)).rounded(px(26.0)).bg(c(t.text())).flex().items_center().justify_center()
                     .active(|d| d.opacity(0.8)).child(toggle)
                     .on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.toggle(), cx))))
-                .child(icon("fsp-next", "Next sentence", Glyph::SkipNext, 24.0).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(1), cx)))));
+                .child(icon("fsp-next", "Next sentence", Glyph::SkipNext, 24.0, 48.0).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(1), cx)))));
         Some(tang_ui::enter::wrap(el, &l).into_any_element())
     }
 

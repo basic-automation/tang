@@ -90,7 +90,6 @@ pub(crate) struct Motion {
     // B11 recordings overflow menu (P3), B12 feed item menu (P3 + P7)
     pub rec_menu: Flag,
     pub feed_menu: Fx<usize>,
-    pub hist_menu: Fx<usize>,
     // A1 settings (P1 from the right), A13 recordings overlay (P1), A6 edit screen (P2 full height)
     pub settings: Flag,
     pub rec: Flag,
@@ -174,7 +173,6 @@ impl Motion {
             edit_confirm: Fx::new(Pattern::Sheet),
             rec_menu: Fx::new(Pattern::Popover { anchor: Corner::TopRight }),
             feed_menu: Fx::new(pop),
-            hist_menu: Fx::new(pop),
             settings: Fx::staggered(Pattern::Push { dir: 1 }),
             rec: Fx::staggered(Pattern::Push { dir: 1 }),
             edit: Fx::staggered(Pattern::Sheet),
@@ -400,7 +398,6 @@ impl LauncherView {
         busy |= m.edit_confirm.sync(a, self.edit.confirm.as_ref(), rm);
         busy |= m.rec_menu.sync_flag(a, self.rec.menu, rm);
         busy |= m.feed_menu.sync(a, self.feed.menu.as_ref(), rm);
-        busy |= m.hist_menu.sync(a, self.feed.history_menu.as_ref(), rm);
         busy |= m.settings.sync_flag(a, self.settings_open, rm);
         busy |= m.rec.sync_flag(a, self.rec.open, rm);
         busy |= m.edit.sync(a, self.edit.screen.as_ref(), rm);
