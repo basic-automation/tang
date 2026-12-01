@@ -435,7 +435,7 @@ impl LauncherView {
             self.blur_field();
             return true;
         }
-        if self.feed.history_menu.take().is_some() { cx.notify(); return true }
+        if self.feed.history_menu.take().is_some() { return true }
         if self.feed.menu.take().is_some() {
             return true;
         }
@@ -1810,8 +1810,8 @@ impl LauncherView {
                             let n_links = ranges.len();
                             let mut click = ranges;
                             let mut sent_at = vec![];
-                            if let Some(pt) = sp::plain_text(b) {
-                                for (s0, e0) in sp::split_sentences(&pt) {
+                            if let Some(pt) = tang_feed::speak::plain_text(b) {
+                                for (s0, e0) in tang_feed::speak::split_sentences(&pt) {
                                     let r = (s0 + lead).min(tlen)..(e0 + lead).min(tlen);
                                     if !r.is_empty() { click.push(r); sent_at.push(s0); }
                                 }
