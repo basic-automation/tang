@@ -114,20 +114,45 @@ final class ReadAloud {
     /** "state \t index \t wordStart \t wordEnd" (word offsets in UTF-16 units of chunk index). */
     static String poll() { return state + "\t" + index + "\t" + wordStart + "\t" + wordEnd; }
 
-    /** Offline voices for the device language, "id \t label" lines; "" until the engine is up. */
+    /** Every installed offline voice, any language: "id \t label \t language \t localeTag"
+     *  lines, the device language first; "" until the engine is up. Network voices are
+     *  never offered (on-device rule). */
     static String voices() {
         if (!ttsReady) { handler().post(ReadAloud::ensureTts); return ""; }
         StringBuilder sb = new StringBuilder();
         try {
             String lang = Locale.getDefault().getLanguage();
+            java.util.List<Voice> list = new java.util.ArrayList<>();
             for (Voice v : tts.getVoices()) {
                 if (v.isNetworkConnectionRequired()) continue;
                 if (v.getFeatures() != null && v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) continue;
-                if (!v.getLocale().getLanguage().equals(lang)) continue;
-                sb.append(v.getName()).append('\t').append(label(v)).append('\n');
+                list.add(v);
+            }
+            list.sort((x, y) -> {
+                boolean xm = x.getLocale().getLanguage().equals(lang), ym = y.getLocale().getLanguage().equals(lang);
+                if (xm != ym) return xm ? -1 : 1;
+                int c = x.getLocale().getDisplayLanguage().compareTo(y.getLocale().getDisplayLanguage());
+                return c != 0 ? c : label(x).compareTo(label(y));
+            });
+            for (Voice v : list) {
+                sb.append(v.getName()).append('\t').append(label(v)).append('\t')
+                  .append(v.getLocale().getDisplayLanguage()).append('\t').append(v.getLocale().toLanguageTag()).append('\n');
             }
         } catch (RuntimeException e) { Log.w(TAG, "voices", e); }
         return sb.toString();
+    }
+
+    /** "Hear it": say `text` once in voice `id` (stops any reading first). */
+    static void sample(String id, String text) {
+        handler().post(() -> {
+            ensureTts();
+            if (!ttsReady) return;
+            try {
+                if (state == PLAYING) doPause();
+                for (Voice v : tts.getVoices()) if (v.getName().equals(id)) { tts.setVoice(v); break; }
+                tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "tang-sample");
+            } catch (RuntimeException e) { Log.w(TAG, "sample", e); }
+        });
     }
 
     private static String label(Voice v) {

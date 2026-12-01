@@ -33,9 +33,25 @@ pub fn parse_status(s: &str) -> Status {
     }
 }
 
-/// "id \t label" lines → offline voices for the device language.
-pub fn parse_voices(s: &str) -> Vec<(String, String)> {
-    s.lines().filter_map(|l| l.split_once('\t')).map(|(a, b)| (a.to_string(), b.to_string())).collect()
+/// One installed offline voice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Voice {
+    pub id: String,
+    /// "United Kingdom · rjs".
+    pub label: String,
+    /// Display language ("English"); "" from builds that didn't send it.
+    pub lang: String,
+}
+
+/// "id \t label [\t language \t localeTag]" lines (device language first).
+pub fn parse_voices(s: &str) -> Vec<Voice> {
+    s.lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            let (id, label) = (f.next()?, f.next()?);
+            Some(Voice { id: id.into(), label: label.into(), lang: f.next().unwrap_or("").into() })
+        })
+        .collect()
 }
 
 #[cfg(target_os = "android")]
@@ -78,8 +94,15 @@ mod jni_calls {
             Ok(crate::refs::jstring(env, v))
         }).map(|s| parse_status(&s)).unwrap_or_default()
     }
-    /// Installed offline voices (network voices are never offered: on-device rule).
-    pub fn voices() -> Vec<(String, String)> {
+    /// "Hear it": one short line in voice `id` (pauses any reading).
+    pub fn sample(id: &str, text: &str) {
+        let _ = call_bridge("speakSample", |env, cls| {
+            let (i, t) = (env.new_string(id).map_err(|e| e.to_string())?, env.new_string(text).map_err(|e| e.to_string())?);
+            env.call_static_method(cls, jni::jni_str!("speakSample"), jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"), &[jni::objects::JValue::Object(&i), jni::objects::JValue::Object(&t)]).map(|_| ()).map_err(|e| e.to_string())
+        });
+    }
+    /// Installed offline voices, any language (network voices are never offered: on-device rule).
+    pub fn voices() -> Vec<Voice> {
         call_bridge("speakVoices", |env, cls| {
             let v = env.call_static_method(cls, jni::jni_str!("speakVoices"), jni::jni_sig!("()Ljava/lang/String;"), &[]).and_then(|v| v.l()).map_err(|e| e.to_string())?;
             Ok(crate::refs::jstring(env, v))
@@ -111,7 +134,10 @@ mod desktop {
             Some(f) => Status { state: if f.since.is_some() { PLAYING } else { PAUSED }, index: at(f), word: None },
         }
     }
-    pub fn voices() -> Vec<(String, String)> { vec![("desk".into(), "Desk voice (silent)".into())] }
+    pub fn voices() -> Vec<Voice> {
+        parse_voices("desk-us\tUnited States · desk\tEnglish\ten-US\ndesk-gb\tUnited Kingdom · desk\tEnglish\ten-GB\ndesk-de\tGermany · desk\tGerman\tde-DE\n")
+    }
+    pub fn sample(id: &str, _text: &str) { crate::host::record(format!("speak sample {id}")); }
 }
 #[cfg(not(target_os = "android"))]
 pub use desktop::*;
@@ -124,6 +150,9 @@ mod tests {
         assert_eq!(parse_status("1\t3\t4\t9"), Status { state: 1, index: 3, word: Some((4, 9)) });
         assert_eq!(parse_status("2\t0\t-1\t-1"), Status { state: 2, index: 0, word: None });
         assert_eq!(parse_status("junk"), Status::default());
-        assert_eq!(parse_voices("a\tA voice\nbad\nb\tB"), vec![("a".into(), "A voice".into()), ("b".into(), "B".into())]);
+        let v = parse_voices("a\tA voice\tEnglish\ten-US\nbad\nb\tB");
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0], Voice { id: "a".into(), label: "A voice".into(), lang: "English".into() });
+        assert_eq!(v[1].lang, "", "older two-field lines still parse");
     }
 }

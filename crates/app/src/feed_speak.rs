@@ -12,6 +12,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tang_feed::speak::{self as sp, Cmd, Player, Source, State};
 
+/// What "Hear it" says.
+const SAMPLE_LINE: &str = "Dang, this is how I sound readin' your thangs.";
+
 #[derive(Default)]
 pub(crate) struct SpeakUi {
     /// Article being read: (feed_url, item key).
@@ -21,7 +24,7 @@ pub(crate) struct SpeakUi {
     player: Option<Player>,
     polling: bool,
     err: Option<String>,
-    voices: Vec<(String, String)>,
+    voices: Vec<eng::Voice>,
     dl: Option<Arc<Dl>>,
     dl_err: Option<String>,
     /// Chunk the reader last scrolled to follow, and the running follow-scroll (from, to, at).
@@ -311,6 +314,12 @@ impl LauncherView {
         }).detach();
     }
 
+    fn feed_pick_voice(&mut self, id: String, cx: &mut Context<Self>) {
+        self.feed.prefs.read_voice = id;
+        self.feed_save_prefs();
+        self.feed_speak_cmd(|p| p.rate_changed(), cx);
+    }
+
     pub(super) fn feed_speak_settings_sub(&self) -> String {
         let voice = if sp::voice_installed(&feed_dir()) { "Tang voice" } else { "Phone twang" };
         format!("{voice} · {}", rate_label(self.feed.prefs.read_rate))
@@ -319,19 +328,41 @@ impl LauncherView {
     pub(super) fn feed_sheet_read_aloud(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let p = &self.feed.prefs;
         let voices = self.feed.speak.voices.clone();
-        let voice_label = if p.read_voice.is_empty() { "Phone's own twang".to_string() } else { voices.iter().find(|(id, _)| *id == p.read_voice).map(|(_, l)| l.clone()).unwrap_or_else(|| p.read_voice.clone()) };
+        let cur = p.read_voice.clone();
         let mut d = div().flex().flex_col().gap_1()
-            .child(self.sheet_title(t, "Read this thang", "Out loud, on this phone only, no cloud twang."))
-            .child(self.sheet_row(t, "fra-voice", "Voice of the gang".into(), if voices.is_empty() { format!("{voice_label} · loadin' the gang…") } else { format!("{voice_label} · tap for the next") }, false)
-                .on_click(cx.listener(move |v, _, _w, cx| {
-                    // Cycle: default → each offline voice → default.
-                    let cur = v.feed.prefs.read_voice.clone();
-                    let ids: Vec<String> = std::iter::once(String::new()).chain(voices.iter().map(|(id, _)| id.clone())).collect();
-                    let at = ids.iter().position(|x| *x == cur).unwrap_or(0);
-                    v.feed.prefs.read_voice = ids[(at + 1) % ids.len()].clone();
-                    v.feed_save_prefs();
-                    v.feed_speak_cmd(|p| p.rate_changed(), cx);
-                })))
+            .child(self.sheet_title(t, "Read this thang", "Out loud, on this phone only, no cloud twang."));
+        // Every installed offline voice, grouped by language (device language
+        // first, as the phone lists them): pick one, or hear it first.
+        d = d.child(div().px_5().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child("VOICE OF THE GANG"))
+            .child(self.sheet_row(t, "fra-voice-default", format!("{} Phone's own twang", if cur.is_empty() { "\u{3}" } else { "\u{4}" }), "Whatever the phone's set to".into(), cur.is_empty())
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed_pick_voice(String::new(), cx); })));
+        if voices.is_empty() {
+            d = d.child(div().px_5().py_2().ty(Type::Details).text_color(c(t.text_dim())).child("Loadin' the gang…"));
+        }
+        let mut last_lang: Option<String> = None;
+        for (i, vo) in voices.iter().enumerate() {
+            if last_lang.as_deref() != Some(vo.lang.as_str()) {
+                let name = if vo.lang.is_empty() { "Voices".to_string() } else { vo.lang.to_uppercase() };
+                d = d.child(div().px_5().pt_3().ty(Type::Label).text_color(c(t.accent())).child(name));
+                last_lang = Some(vo.lang.clone());
+            }
+            let on = vo.id == cur;
+            let (id_pick, id_hear) = (vo.id.clone(), vo.id.clone());
+            let hear = div().id(("fra-hear", i)).relative()
+                .children(self.a11y.mark(format!("fra-hear/{i}"), tang_core::a11y::Role::Button, format!("Hear {}", vo.label), tang_core::a11y::flag::CLICKABLE))
+                .flex_none().h(px(48.0)).px_2().flex().items_center().justify_center()
+                .child(div().px_3().py_1().rounded(px(14.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), "Hear it")))
+                .on_click(cx.listener(move |_v, _, _w, cx| {
+                    eng::sample(&id_hear, SAMPLE_LINE);
+                    cx.stop_propagation();
+                }));
+            d = d.child(
+                self.sheet_row(t, ("fra-voice", i), format!("{} {}", if on { "\u{3}" } else { "\u{4}" }, vo.label), String::new(), on)
+                    .child(hear)
+                    .on_click(cx.listener(move |v, _, _w, cx| { v.feed_pick_voice(id_pick.clone(), cx); })),
+            );
+        }
+        let mut d = d
             .child(self.sheet_row(t, "fra-rate", "Speed of the twang".into(), format!("{} · the player changes this same one", rate_label(p.read_rate)), false)
                 .on_click(cx.listener(|v, _, _w, cx| {
                     v.feed.prefs.read_rate = sp::next_rate(v.feed.prefs.read_rate);

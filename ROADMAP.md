@@ -489,6 +489,7 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 
 ## Phase 10 — Read this thang (on-device read-aloud)
 **Design:** reader header "Read this thang" button → mini player; voice settings in Feed settings. Spec: `docs/design/read-aloud.md` (being written on branch `read-aloud`, 2026-11-29).
+- [ ] **Voice choice (user, 2026-11-30):** Tang's own neural voices with several speakers (Kokoro voice pack: male/female, accents) to pick from in Read this thang, each with a Hear it sample. Needs the licence question settled first (espeak-ng is GPL-3.0; Tang is MIT OR Apache-2.0): a non-GPL phonemizer or a separate download. Until then Phase 8 lists every installed offline system voice, grouped by language.
 
 **Ask (user, 2026-11-29):** read the open article aloud with an on-device AI voice. Text-to-speech only: no cloud, no account, nothing leaves the phone.
 
