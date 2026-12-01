@@ -187,6 +187,9 @@ pub(super) struct Feed {
     candidates: Vec<Candidate>,
     picked: BTreeSet<String>,
     add_tag: String,
+    /// Each field keeps its own text (they share one edit buffer while focused).
+    url_text: String,
+    git_text: String,
     lists: Vec<ListView>,
     git: GitPick,
     article: Option<(Entry, Option<Result<Article, String>>, ReadClock)>,
@@ -270,7 +273,7 @@ impl Default for Feed {
             eng: None, prefs: Prefs::default(), prefs_page: String::new(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, scale: 1.0, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
-            picked: BTreeSet::new(), add_tag: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
+            picked: BTreeSet::new(), add_tag: String::new(), url_text: String::new(), git_text: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
             pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_drawn: None, read_fade: None, read_swap: None, clearing: false, speak: Default::default(),
         }
     }
@@ -765,9 +768,24 @@ impl LauncherView {
 
     /// Focus a feed field. Single-line fields get a fresh state holding
     /// `initial`; the rules / script editor keeps its document.
+    /// Save the shared edit buffer into the field it belongs to (focus moving
+    /// away, ✓, tap outside), so another field never shows its text.
+    pub(super) fn feed_stash(&mut self, f: Field) {
+        let t = self.feed.input.text().to_string();
+        match f {
+            Field::Url => self.feed.url_text = t,
+            Field::Git => self.feed.git_text = t,
+            Field::Tag => self.feed.add_tag = t.trim().to_string(),
+            _ => {}
+        }
+    }
+
     pub(super) fn feed_focus(&mut self, f: Field, initial: String) {
         if self.feed.focus == Some(f) && self.focused == Some(FocusedField::Feed(f)) {
             return;
+        }
+        if let Some(prev) = self.feed.focus.filter(|p| *p != f) {
+            self.feed_stash(prev);
         }
         self.feed.focus = Some(f);
         if f == Field::Rules {
@@ -781,7 +799,13 @@ impl LauncherView {
     }
 
     pub(super) fn feed_submit(&mut self, f: Field, cx: &mut Context<Self>) {
-        let text = self.feed.input.text().trim().to_string();
+        // URL and Git read their own saved value (the shared buffer may hold
+        // another field's text); the callers stash the focused field first.
+        let text = match f {
+            Field::Url => self.feed.url_text.trim().to_string(),
+            Field::Git => self.feed.git_text.trim().to_string(),
+            _ => self.feed.input.text().trim().to_string(),
+        };
         match f {
             Field::Url if !text.is_empty() => self.feed_discover(text, cx),
             Field::Git if !text.is_empty() => self.feed_git_list(text, cx),
@@ -1993,11 +2017,11 @@ impl LauncherView {
         div().flex().flex_col()
             .child(self.sheet_title(t, "Feed the feed", "Everything stays on the phone. No accounts."))
             .child(self.sheet_row(t, "fa-url", "Add a feed by URL".into(), "Paste a site or feed address; Tang sniffs out the feed".into(), false)
-                .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::AddUrl; v.feed.candidates.clear(); v.feed.status = None; v.feed_focus(Field::Url, String::new()); cx.notify(); })))
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::AddUrl; v.feed.candidates.clear(); v.feed.status = None; v.feed.url_text.clear(); v.feed_focus(Field::Url, String::new()); cx.notify(); })))
             .child(self.sheet_row(t, "fa-lists", "Browse curated lists".into(), "Community lists on GitHub, fetched only when you ask".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_open_lists(cx); cx.notify(); })))
             .child(self.sheet_row(t, "fa-git", "Add a list from Git".into(), "Any GitHub / GitLab / Codeberg repo or OPML URL".into(), false)
-                .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::AddGit; v.feed.git = GitPick::default(); v.feed_focus(Field::Git, String::new()); cx.notify(); })))
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::AddGit; v.feed.git = GitPick::default(); v.feed.git_text.clear(); v.feed_focus(Field::Git, String::new()); cx.notify(); })))
             .child(self.sheet_row(t, "fa-opml", "Import OPML file".into(), "Brang it from another reader".into(), false)
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_import_opml(cx); v.feed.screen = Screen::List; cx.notify(); })))
             .child(self.sheet_row(t, "fa-manage", "Manage feeds".into(), "Remove, rename, re-tag, mute".into(), false)
@@ -2016,17 +2040,17 @@ impl LauncherView {
     }
 
     fn feed_sheet_url(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let typed = if self.feed.focus == Some(Field::Url) { String::new() } else { self.feed.input.text().to_string() };
+        let typed = if self.feed.focus == Some(Field::Url) { String::new() } else { self.feed.url_text.clone() };
         let mut d = div().flex().flex_col().gap_1()
             .child(self.sheet_title(t, "Add a feed by URL", "Site or feed address. HTTPS only. No sketchy shit."))
             .child(self.field(t, "fu-field", Field::Url, "example.com or https://…/feed.xml", typed, cx)
-                .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Url, cur); cx.notify(); })));
+                .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.url_text.clone(); v.feed_focus(Field::Url, cur); cx.notify(); })));
         // D5 (P8 + P5): the discover status line rises in and rolls on change.
         // A visible submit: the keyboard's action key alone isn't discoverable
         // (and some keyboards send no action for URL fields).
         if self.feed.candidates.is_empty() {
             d = d.child(self.sheet_button(t, "fu-go", "Sniff it out".into()).on_click(cx.listener(|v, _, _w, cx| {
-                v.feed.focus = None;
+                if let Some(ff) = v.feed.focus.take() { v.feed_stash(ff); }
                 v.blur_field();
                 v.feed_submit(Field::Url, cx);
                 cx.notify();
@@ -2044,7 +2068,7 @@ impl LauncherView {
             let n = self.feed.picked.len();
             d = d.child(self.feed_tag_field(t, cx))
                 .child(self.sheet_button(t, "fu-sub", if n == 1 { "Subscribe".into() } else { format!("Subscribe to {n}") })
-                    .on_click(cx.listener(|v, _, _w, cx| { v.feed_subscribe_picked(None, cx); cx.notify(); })));
+                    .on_click(cx.listener(|v, _, _w, cx| { if let Some(ff) = v.feed.focus.take() { v.feed_stash(ff); v.blur_field(); } v.feed_subscribe_picked(None, cx); cx.notify(); })));
         }
         d.into_any_element()
     }
@@ -2067,7 +2091,7 @@ impl LauncherView {
             d = d.child(card.on_click(cx.listener(move |v, _, _w, cx| { v.feed.picked.clear(); v.feed.screen = Screen::ListDetail(i); cx.notify(); })));
         }
         d.child(self.sheet_row(t, "fb-git", "+  Brang a list from Git…".into(), String::new(), false)
-            .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::AddGit; v.feed.git = GitPick::default(); v.feed_focus(Field::Git, String::new()); cx.notify(); })))
+            .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::AddGit; v.feed.git = GitPick::default(); v.feed.git_text.clear(); v.feed_focus(Field::Git, String::new()); cx.notify(); })))
             .into_any_element()
     }
 
@@ -2119,14 +2143,14 @@ impl LauncherView {
     }
 
     fn feed_sheet_git(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let typed = if self.feed.focus == Some(Field::Git) { String::new() } else { self.feed.input.text().to_string() };
+        let typed = if self.feed.focus == Some(Field::Git) { String::new() } else { self.feed.git_text.clone() };
         let mut d = div().flex().flex_col().gap_1()
             .child(self.sheet_title(t, "Add a list from Git", "Any HTTPS Git host or a direct .opml URL. Read only when you browse lists."))
             .child(self.field(t, "fg-field", Field::Git, "https://codeberg.org/you/feeds", typed, cx)
-                .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.input.text().to_string(); v.feed_focus(Field::Git, cur); cx.notify(); })));
+                .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.git_text.clone(); v.feed_focus(Field::Git, cur); cx.notify(); })));
         if self.feed.git.files.is_empty() {
             d = d.child(self.sheet_button(t, "fg-go", "Fetch that list".into()).on_click(cx.listener(|v, _, _w, cx| {
-                v.feed.focus = None;
+                if let Some(ff) = v.feed.focus.take() { v.feed_stash(ff); }
                 v.blur_field();
                 v.feed_submit(Field::Git, cx);
                 cx.notify();

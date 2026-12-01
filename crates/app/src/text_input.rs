@@ -372,6 +372,7 @@ impl LauncherView {
             FocusedField::Feed(FeedField::Rules) => {}
             FocusedField::SettingsSearch => self.blur_field(),
             FocusedField::Feed(ff) => {
+                self.feed_stash(ff);
                 self.feed.focus = None;
                 self.blur_field();
                 self.feed_submit(ff, cx);
@@ -388,7 +389,10 @@ impl LauncherView {
             FocusedField::FolderRename => self.finish_folder_rename(),
             FocusedField::WorkspaceRename => self.workspace_rename_submit(),
             FocusedField::RecSearch | FocusedField::RecNote => self.rec.clear_focus(),
-            FocusedField::Feed(_) => self.feed.focus = None,
+            FocusedField::Feed(ff) => {
+                self.feed_stash(ff);
+                self.feed.focus = None;
+            }
             FocusedField::Calendar(_) => {
                 if let Some(s) = self.calendars.as_mut() {
                     s.focus = None;
