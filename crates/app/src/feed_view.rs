@@ -371,6 +371,7 @@ impl LauncherView {
         if !self.feed_page_available() {
             return;
         }
+        super::mem_soak::feed_entered();
         self.feed.hosted = true;
         self.feed.seen_past = 0;
         self.feed.open_t0 = Some(Instant::now());
@@ -398,6 +399,7 @@ impl LauncherView {
 
     /// Left the page: close transient UI, stop the reader clock.
     pub(super) fn feed_page_leave(&mut self) {
+        super::mem_soak::feed_left();
         if !self.feed.hosted {
             return;
         }

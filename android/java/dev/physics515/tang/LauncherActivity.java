@@ -41,6 +41,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         long t = android.os.SystemClock.uptimeMillis();
         System.loadLibrary("tang");
         android.util.Log.i("TangStart", "loadLibrary " + (android.os.SystemClock.uptimeMillis() - t) + " ms");
+        android.util.Log.i("TangStart", "class at uptime " + T_CLASS);
     }
 
     private InputProxy input;

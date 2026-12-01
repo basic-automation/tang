@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 
 # Everything is Android-only; on the desktop this crate is empty.
 [target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
 tang-core = { path = "../core" }
 tang-theme = { path = "../theme" }
 # No `desktop` feature: the phone reads real system_* palettes.

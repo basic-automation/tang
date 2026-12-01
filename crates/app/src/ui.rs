@@ -25,6 +25,8 @@ use crate::popup;
 
 #[path = "rec_view.rs"]
 mod rec_view;
+#[path = "mem_soak.rs"]
+mod mem_soak;
 #[path = "feed_view.rs"]
 #[allow(dead_code)] // page entry points are called by the Phase 5 pager
 mod feed_view;
@@ -933,7 +935,7 @@ struct LauncherView {
     /// Results scroller; snapped to the bottom (best hit) whenever the query changes.
     scroll: ScrollHandle,
     /// (query, available height) the scroller was last anchored for.
-    scrolled_for: Option<(String, i32)>,
+    scrolled_for: Option<(String, i32, usize)>,
     keyboard: bool,
     kb_mode: KeyboardMode,
     /// Search pill motion (tang_ui::pill): moment counters.
@@ -10010,6 +10012,17 @@ fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _trace = actions::trace("tang render");
+        #[cfg(target_os = "android")]
+        {
+            // Start-time KPI (Phase 8): uptime ms of the first render; Tang's own
+            // start = this minus TangStart "class at uptime" (both CLOCK_MONOTONIC).
+            static FIRST: std::sync::Once = std::sync::Once::new();
+            FIRST.call_once(|| {
+                let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+                unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+                log::info!("TangStart first render at uptime {}", ts.tv_sec as i64 * 1000 + ts.tv_nsec as i64 / 1_000_000);
+            });
+        }
         let _render_t = tang_feed::flog::render_begin();
         // Icon motion: drawer icons pop in when it opens; keep frames coming while
         // any icon is mid-moment (set by the previous frame's tiles).
@@ -10347,13 +10360,6 @@ impl Render for LauncherView {
             let [_, b, _, _, _] = self.insets.map(|v| v / scale);
             vh - top - b - SEARCH_MB - SEARCH_H - SEARCH_MT
         };
-        let anchor = (self.search.text().to_string(), avail.round() as i32);
-        if self.scrolled_for.as_ref() != Some(&anchor) {
-            self.scrolled_for = Some(anchor);
-            self.scroll.scroll_to_bottom();
-            // Fade and thumb read the offset after this layout: draw once more.
-            window.request_animation_frame();
-        }
         // The card stays put inside [top inset, search box); only its rows
         // scroll (touch drags arrive as scroll-wheel events with momentum).
         // justify_end hugs a short list to the pill; a long one shrinks the
@@ -10371,6 +10377,16 @@ impl Render for LauncherView {
         let hits = if in_palette { vec![] } else { hits };
         let rec_rows = if in_palette { self.palette_view(&palette, cx) } else { rec_rows };
         let near_rows = if in_palette { vec![] } else { near_rows };
+        // Re-anchor on the best hit (drawn last) when the query, the space, or the
+        // row count changes: settings / contacts / web rows land after the first
+        // layout and would otherwise push the best hit below the fold.
+        let anchor = (self.search.text().to_string(), avail.round() as i32, hits.len() + rec_rows.len() + near_rows.len());
+        if self.scrolled_for.as_ref() != Some(&anchor) {
+            self.scrolled_for = Some(anchor);
+            self.scroll.scroll_to_bottom();
+            // Fade and thumb read the offset after this layout: draw once more.
+            window.request_animation_frame();
+        }
         // C5: the frequent card rises in / sinks out on its own level; a fresh
         // showing restarts the icons' stagger.
         let freq_on = self.config.search_on_home && self.search.text().is_empty() && self.keyboard && !self.drawer_open();
