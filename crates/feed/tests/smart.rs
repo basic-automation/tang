@@ -84,7 +84,7 @@ fn vectors_pass_similar_topics_remove() {
 
 #[test]
 fn text_and_batch() {
-    let e = Entry { item: item("f", "k", "Hello", 0), fetched: 0, read: false, opened: false, read_secs: 0.0, depth: 0.0, scrolled_past: false, shared: false, less_like: false, user_tags: vec![], rejected_tags: vec![] };
+    let e = Entry { item: item("f", "k", "Hello", 0), fetched: 0, read: false, opened: false, opened_at: 0, read_secs: 0.0, depth: 0.0, scrolled_past: false, shared: false, less_like: false, user_tags: vec![], rejected_tags: vec![] };
     assert_eq!(smart::text_of(&e), "Hello. Hello & co");
     let json = r###"{"model":{"vocab":{"[PAD]":0,"[UNK]":100,"[CLS]":101,"[SEP]":102,"hello":7592,"world":2088,"!":999,"un":4895,"##aff":10354,"##able":3085,"cafe":7668}}}"###;
     let t = smart::WordPiece::from_tokenizer_json(json).unwrap();

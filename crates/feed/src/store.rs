@@ -14,6 +14,9 @@ pub struct Entry {
     pub fetched: i64,
     pub read: bool,
     pub opened: bool,
+    /// Unix seconds of the latest open in the reader (0: never, or opened
+    /// before this was recorded). History orders by it.
+    pub opened_at: i64,
     /// Visible reader seconds accumulated.
     pub read_secs: f64,
     /// 0..=1 scroll depth in the reader.
@@ -31,12 +34,12 @@ impl Entry {
 }
 
 const COLS: &str = "feed_url,key,title,link,published,summary,thumbnail,categories,content,words,
-  fetched,read,opened,read_secs,depth,scrolled_past,shared,less_like,user_tags,rejected_tags,author";
+  fetched,read,opened,read_secs,depth,scrolled_past,shared,less_like,user_tags,rejected_tags,author,opened_at";
 
 /// Columns added after the first schema; ALTER them onto older databases.
 fn migrate(db: &Connection) -> rusqlite::Result<()> {
     let have: Vec<String> = db.prepare("PRAGMA table_info(items)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
-    for (col, ty) in [("author", "TEXT")] {
+    for (col, ty) in [("author", "TEXT"), ("opened_at", "INTEGER NOT NULL DEFAULT 0")] {
         if !have.iter().any(|c| c == col) { db.execute_batch(&format!("ALTER TABLE items ADD COLUMN {col} {ty}"))? }
     }
     Ok(())
@@ -49,7 +52,7 @@ fn entry(r: &Row) -> rusqlite::Result<Entry> {
     Ok(Entry {
         item: Item { feed_url: r.get(0)?, key: r.get(1)?, title: r.get(2)?, link: r.get(3)?, published: r.get(4)?,
                      summary: r.get(5)?, thumbnail: r.get(6)?, categories: split(r.get(7)?), content: r.get(8)?, words: r.get(9)?, author: r.get(20)? },
-        fetched: r.get(10)?, read: r.get(11)?, opened: r.get(12)?, read_secs: r.get(13)?, depth: r.get(14)?,
+        fetched: r.get(10)?, read: r.get(11)?, opened: r.get(12)?, opened_at: r.get(21)?, read_secs: r.get(13)?, depth: r.get(14)?,
         scrolled_past: r.get(15)?, shared: r.get(16)?, less_like: r.get(17)?, user_tags: split(r.get(18)?), rejected_tags: split(r.get(19)?),
     })
 }
@@ -128,7 +131,7 @@ impl Store {
     }
 
     pub fn opened(&self, feed_url: &str, key: &str) -> rusqlite::Result<()> {
-        self.db.execute("UPDATE items SET opened=1, read=1 WHERE feed_url=? AND key=?", [feed_url, key])?;
+        self.db.execute("UPDATE items SET opened=1, read=1, opened_at=CAST(strftime('%s','now') AS INTEGER) WHERE feed_url=? AND key=?", [feed_url, key])?;
         Ok(())
     }
 
@@ -156,6 +159,15 @@ impl Store {
         let cols = COLS.split(',').map(|c| match c.trim() { "thumbnail" => "COALESCE(i.thumbnail, p.url)".to_string(), c => format!("i.{c}") }).collect::<Vec<_>>().join(",");
         let mut st = self.db.prepare(&format!("SELECT {cols} FROM items i LEFT JOIN previews p ON p.feed_url=i.feed_url AND p.key=i.key
             ORDER BY COALESCE(i.published, i.fetched) DESC LIMIT ?"))?;
+        let rows = st.query_map([limit as i64], entry)?;
+        rows.collect()
+    }
+
+    /// Articles opened in the reader, latest open first (History).
+    pub fn history(&self, limit: usize) -> rusqlite::Result<Vec<Entry>> {
+        let cols = COLS.split(',').map(|c| match c.trim() { "thumbnail" => "COALESCE(i.thumbnail, p.url)".to_string(), c => format!("i.{c}") }).collect::<Vec<_>>().join(",");
+        let mut st = self.db.prepare(&format!("SELECT {cols} FROM items i LEFT JOIN previews p ON p.feed_url=i.feed_url AND p.key=i.key
+            WHERE i.opened=1 ORDER BY i.opened_at DESC, COALESCE(i.published, i.fetched) DESC LIMIT ?"))?;
         let rows = st.query_map([limit as i64], entry)?;
         rows.collect()
     }
@@ -210,7 +222,7 @@ impl Store {
     /// Keeps the articles and their vectors (content, not learning).
     pub fn reset_signals(&mut self) -> rusqlite::Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute("UPDATE items SET read=0, opened=0, read_secs=0, depth=0, scrolled_past=0, shared=0,
+        tx.execute("UPDATE items SET read=0, opened=0, opened_at=0, read_secs=0, depth=0, scrolled_past=0, shared=0,
                     less_like=0, user_tags='', rejected_tags=''", [])?;
         tx.commit()
     }
@@ -291,6 +303,20 @@ mod reset_tests {
     fn item(k: &str) -> Item {
         Item { feed_url: "f".into(), key: k.into(), title: k.into(), link: None, published: None, summary: None,
                thumbnail: None, categories: vec![], content: None, words: 0, author: None }
+    }
+
+    #[test]
+    fn history_lists_opened_articles_latest_first() {
+        let mut s = Store::in_memory().unwrap();
+        s.upsert(&[item("a"), item("b"), item("c")], 100).unwrap();
+        s.opened("f", "a").unwrap();
+        // Force distinct open times (strftime has 1 s resolution).
+        s.db.execute("UPDATE items SET opened_at=10 WHERE key='a'", []).unwrap();
+        s.opened("f", "c").unwrap();
+        let h = s.history(10).unwrap();
+        assert_eq!(h.iter().map(|e| e.item.key.as_str()).collect::<Vec<_>>(), vec!["c", "a"]);
+        assert!(h[0].opened_at > 10, "opened_at set on open");
+        assert!(h.iter().all(|e| e.opened && e.read));
     }
 
     #[test]

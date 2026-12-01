@@ -4,7 +4,7 @@ fn e(feed: &str, key: &str, hours_ago: i64, cats: &[&str], words: u32) -> Entry 
     Entry {
         item: Item { feed_url: feed.into(), key: key.into(), title: format!("{key} title"), link: None, published: Some(100 * 3600 - hours_ago * 3600),
                      summary: None, thumbnail: None, categories: cats.iter().map(|s| s.to_string()).collect(), content: None, words, author: None },
-        fetched: 0, read: false, opened: false, read_secs: 0.0, depth: 0.0, scrolled_past: false, shared: false, less_like: false, user_tags: vec![], rejected_tags: vec![],
+        fetched: 0, read: false, opened: false, opened_at: 0, read_secs: 0.0, depth: 0.0, scrolled_past: false, shared: false, less_like: false, user_tags: vec![], rejected_tags: vec![],
     }
 }
 fn feed(n: usize) -> Vec<Entry> { (0..n).map(|i| e(if i % 3 == 0 { "https://b/f" } else { "https://a/f" }, &format!("k{i}"), (i % 48) as i64, if i % 2 == 0 { &["rust"] } else { &["news"] }, 200 + (i as u32 * 37) % 5000)).collect() }

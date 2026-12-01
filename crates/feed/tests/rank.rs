@@ -4,7 +4,7 @@ fn e(feed: &str, key: &str, hours_ago: i64, cats: &[&str], read: bool) -> Entry 
     Entry {
         item: Item { feed_url: feed.into(), key: key.into(), title: format!("{key} title"), link: None, published: Some(100 * 3600 - hours_ago * 3600),
                      summary: None, thumbnail: None, categories: cats.iter().map(|s| s.to_string()).collect(), content: None, words: 1000, author: None },
-        fetched: 0, read, opened: false, read_secs: 0.0, depth: 0.0, scrolled_past: false, shared: false, less_like: false, user_tags: vec![], rejected_tags: vec![],
+        fetched: 0, read, opened: false, opened_at: 0, read_secs: 0.0, depth: 0.0, scrolled_past: false, shared: false, less_like: false, user_tags: vec![], rejected_tags: vec![],
     }
 }
 fn keys(o: Output) -> Vec<String> { match o { Output::List(v) => v.into_iter().map(|r| r.entry.item.key).collect(), _ => panic!() } }

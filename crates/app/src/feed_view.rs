@@ -39,6 +39,8 @@ use super::{text_input, FocusedField, LauncherView, TextFieldState};
 
 #[path = "feed_smart.rs"]
 mod smart;
+#[path = "feed_history.rs"]
+mod feed_history;
 #[path = "feed_speak.rs"]
 mod speak;
 use crate::popup;
@@ -187,6 +189,13 @@ pub(super) struct Feed {
     candidates: Vec<Candidate>,
     picked: BTreeSet<String>,
     add_tag: String,
+    /// The History chip is on: the list shows read articles by date.
+    pub(super) history: bool,
+    history_items: Vec<Entry>,
+    history_dirty: bool,
+    history_scroll: ScrollHandle,
+    /// Date-rail drag: the label shown in the bubble.
+    history_scrub: Option<String>,
     /// Each field keeps its own text (they share one edit buffer while focused).
     url_text: String,
     git_text: String,
@@ -273,7 +282,7 @@ impl Default for Feed {
             eng: None, prefs: Prefs::default(), prefs_page: String::new(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, scale: 1.0, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
-            picked: BTreeSet::new(), add_tag: String::new(), url_text: String::new(), git_text: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
+            picked: BTreeSet::new(), add_tag: String::new(), history: false, history_items: vec![], history_dirty: true, history_scroll: ScrollHandle::new(), history_scrub: None, url_text: String::new(), git_text: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
             pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_drawn: None, read_fade: None, read_swap: None, clearing: false, speak: Default::default(),
         }
     }
@@ -524,20 +533,24 @@ impl LauncherView {
 
     fn feed_rerank(&mut self) {
         let subs = self.feed_subs();
+        // Read (opened) articles leave the feed for History; the one being
+        // read stays until the reader closes (user, 2026-11-30).
+        let cur = self.feed.article.as_ref().map(|a| (a.0.item.feed_url.clone(), a.0.item.key.clone()));
+        let shown: Vec<Entry> = self.feed.entries.iter().filter(|e| !e.opened || cur.as_ref().is_some_and(|(f, k)| *f == e.item.feed_url && *k == e.item.key)).cloned().collect();
         let p = &self.feed.prefs;
         let ctx = Ctx { now: now_s(), subs: &subs, tag_weights: &p.tag_weights, weights: &p.weights, wpm: p.speed.wpm(), seed: (now_s() / 3600) as u64, tag_filter: self.feed.tag.as_deref() };
         self.feed.script_fallback = None;
         if let Algorithm::Script(n) = &p.algorithm {
             let run = match Script::compile(p.scripts.get(n).map_or("", |s| s.as_str()), local_hour()) {
-                Ok(sc) => { let r = sc.rank(&self.feed.entries, &ctx); (r.ranked, r.fallback.map(|e| e.to_string())) }
-                Err(e) => (match rank::rank(&self.feed.entries, &Algorithm::ForYou, &ctx, None) { Output::List(v) => v, _ => vec![] }, Some(e.to_string())),
+                Ok(sc) => { let r = sc.rank(&shown, &ctx); (r.ranked, r.fallback.map(|e| e.to_string())) }
+                Err(e) => (match rank::rank(&shown, &Algorithm::ForYou, &ctx, None) { Output::List(v) => v, _ => vec![] }, Some(e.to_string())),
             };
             self.feed.ranked = run.0; self.feed.digest = None; self.feed.script_fallback = run.1;
             self.feed_smart_filter();
             return;
         }
         let rules = match &p.algorithm { Algorithm::Rules(n) => p.rules.get(n).and_then(|s| RuleSet::parse(s).ok()), _ => None };
-        match rank::rank(&self.feed.entries, &p.algorithm, &ctx, rules.as_ref()) {
+        match rank::rank(&shown, &p.algorithm, &ctx, rules.as_ref()) {
             Output::List(v) => { self.feed.ranked = v; self.feed.digest = None; self.feed_smart_filter() }
             Output::Digest { slot_start, groups } => { self.feed.ranked = vec![]; self.feed.digest = Some((slot_start, groups)) }
         }
@@ -1024,6 +1037,13 @@ impl LauncherView {
         self.feed_mark(i, |s, f, k| { let _ = s.opened(f, k); }, cx);
         if let Some(e) = self.feed.entries.iter_mut().find(|e| e.item.key == r.entry.item.key && e.item.feed_url == r.entry.item.feed_url) { e.read = true; e.opened = true }
         if let Some(x) = self.feed.ranked.get_mut(i) { x.entry.read = true; x.entry.opened = true }
+        self.feed_open_entry(r.entry, cx);
+    }
+
+    /// Open an article (from the list or History): browser or the reader.
+    fn feed_open_entry(&mut self, entry: Entry, cx: &mut Context<Self>) {
+        struct R { entry: Entry }
+        let r = R { entry };
         let open_in = self.feed_subs().iter().find(|s| s.url == r.entry.item.feed_url).map_or(OpenIn::Reader, |s| s.open_in);
         let Some(link) = r.entry.item.link.clone() else { return };
         if open_in == OpenIn::Browser {
@@ -1072,6 +1092,11 @@ impl LauncherView {
         }
         if let Some(eng) = self.feed.eng.clone() {
             std::thread::spawn(move || { let _ = eng.lock().unwrap().store.reading(&e.item.feed_url, &e.item.key, secs, depth); });
+        }
+        // The article just read leaves the list (it's in History now).
+        self.feed_rerank();
+        if self.feed.history {
+            self.feed.history_dirty = true;
         }
     }
 
@@ -1161,20 +1186,29 @@ impl LauncherView {
             self.feed.chip_labels = vec!["All".into()];
         }
         let tags = self.feed.chip_tags.clone();
-        let labels = self.feed.chip_labels.clone();
+        // "History" sits after the tags: read articles, by date.
+        let mut labels = self.feed.chip_labels.clone();
+        labels.push("History".into());
         let ts = cx.text_system().clone();
         let widths = self.feed.chips.widths(&labels, |l| tang_ui::measure_cx(&ts, l, tang_ui::Type::P));
-        let sel = self.feed.tag.as_deref().and_then(|tg| tags.iter().position(|x| x == tg)).map_or(0, |i| i + 1);
+        let sel = if self.feed.history { labels.len() - 1 } else { self.feed.tag.as_deref().and_then(|tg| tags.iter().position(|x| x == tg)).map_or(0, |i| i + 1) };
         let mut taps: Vec<Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)>> =
-            vec![Box::new(cx.listener(|v, _: &gpui::ClickEvent, _w, cx| { v.feed.tag = None; v.feed_rerank(); cx.notify(); }))];
+            vec![Box::new(cx.listener(|v, _: &gpui::ClickEvent, _w, cx| { v.feed.history = false; v.feed.tag = None; v.feed_rerank(); cx.notify(); }))];
         for tg in tags.iter().cloned() {
             taps.push(Box::new(cx.listener(move |v, _: &gpui::ClickEvent, _w, cx| {
+                v.feed.history = false;
                 v.feed.tag = if v.feed.tag.as_deref() == Some(tg.as_str()) { None } else { Some(tg.clone()) };
                 v.feed.scroll = ScrollHandle::new();
                 v.feed_rerank();
                 cx.notify();
             })));
         }
+        taps.push(Box::new(cx.listener(|v, _: &gpui::ClickEvent, _w, cx| {
+            v.feed.history = true;
+            v.feed.history_dirty = true;
+            v.feed.history_scroll = ScrollHandle::new();
+            cx.notify();
+        })));
         let k = crate::ui::motion_k(self.anim_scale, tang_ui::pill::reduce_motion());
         let chip_scroll = self.feed.chip_scroll.clone();
         let marks = labels.iter().enumerate().map(|(i, l)| self.a11y.mark(format!("feed-chip/{i}"), tang_core::a11y::Role::Button, l.to_string(),
@@ -1197,6 +1231,9 @@ impl LauncherView {
     }
 
     fn feed_list(&mut self, t: &Theme, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
+        if self.feed.history {
+            return self.feed_history_view(t, bottom, cx);
+        }
         let subs = self.feed_subs();
         let mut col = div().id("feed-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.scroll)
             .mb(px(bottom)).px(px(SIDE)).pt(px(8.0)).pb(px(16.0)).flex().flex_col().gap(px(GAP))
