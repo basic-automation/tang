@@ -1,0 +1,557 @@
+"""Components added from the 2026-12 gap analysis (G1 Snackbar, G2 Danger confirm, G3 Text field,
+G7 Import diff, G16 Context menu extras, G17 Reading). polish.components() appends these groups.
+Every builder draws in the Tang Light theme dict `t` (variable-bound), so the "Light and dark" row recolours."""
+import math
+import build as K
+
+W = K.W
+DANGER = None           # set per theme in groups(): the Theme `danger` variable (Theme::danger)
+ON_DANGER = None
+SCRIM = "#000000"
+
+FACES = [   # (variant name, font, chip label from feed_view Read your way, width factor)
+    ("Tang mono", {"fontFamily": "DM Mono", "fontStyle": "Medium"}, "Tang mono · DM Mono", 0.6),
+    ("Inter", {"fontFamily": "Inter", "fontStyle": "Regular"}, "Sans sprang · Inter", 0.56),
+    ("Literata", {"fontFamily": "Literata", "fontStyle": "Regular"}, "Serif swang · Literata", 0.56),
+    ("Atkinson", {"fontFamily": "Atkinson Hyperlegible Next", "fontStyle": "Regular"}, "Atkinson Hyperlegible Next", 0.58),
+    ("OpenDyslexic", {"fontFamily": "OpenDyslexic", "fontStyle": "Regular"}, "OpenDyslexic", 0.56),
+]
+PALETTES = [   # reading.rs Palette::colors: (bg, text, dim, link); Page tang follows the wallpaper theme
+    ("Page tang", None),
+    ("Paper hang", ("#FBFAF7", "#1F1E1C", "#5C5850", "#1A56A0")),
+    ("Sepia slang", ("#F4ECD8", "#3B2F20", "#6B5A42", "#8A3A12")),
+    ("Dusk gang", ("#2B2A33", "#E6E1D6", "#B3ADA0", "#9DC1FF")),
+    ("Night fang", ("#000000", "#C9C5BC", "#8F8A80", "#8FB5F0")),
+]
+LHF = {"OpenDyslexic": 1.6}   # OpenDyslexic's tall ascenders need more leading than 135 %
+SAMPLE_T, SAMPLE_P = "A link that rang", "Only the reader changes; the launcher keeps its tang."
+
+
+def setop(b, ref, op):
+    for s_ in b.steps:
+        if s_.get("as") == ref["$ref"]: s_["params"]["props"]["opacity"] = op
+    return ref
+
+
+def lines(text, size, w, k=0.6):
+    """Greedy word-wrap estimate: line count of `text` at `size` across `w` (k = advance / size)."""
+    per = max(1, int(w // (size * k)))
+    n, cur = 1, 0
+    for word in text.split():
+        L = len(word) + (1 if cur else 0)
+        if cur + L > per: n += 1; cur = len(word)
+        else: cur += L
+    return n
+
+
+def groups(t):
+    # Danger = the Theme `danger` variable (crates/theme Theme::danger), bound so it recolours per mode;
+    # the label on a danger fill is `bg` (danger reaches AA 4.5:1 on bg in every mode).
+    global DANGER, ON_DANGER
+    DANGER, ON_DANGER = t["danger"], t["bg"]
+    out = []
+
+    # ---------------- G1 Snackbar ----------------
+    SW = W - 16
+
+    def snack(dy=0, op=1.0, pressed=False, label="Gone with a bang", prog=0.7, live=True, dock=False):
+        def fn(b, f):
+            g = b.frame("snackbar", 0, 4 + dy, SW + 4, 52, "#00000000", parent=f, clip=False)
+            if op < 1: setop(b, g, op)
+            b.rect(g, 0, 0, SW, 48, t["surface"], 16, stroke=t["text"], shadow=(t["accent"], 4, 4))
+            K.tt(b, g, label, 16, 16, SW - 16 - 136, K.BODY, 12, t["text"])
+            if live:
+                bx = SW - 8 - 120
+                if pressed: b.rect(g, bx, 4, 120, 40, t["muted"], 20)
+                b.text(g, "Undo, dang!", bx, 13, K.SUBF, 16, t["accent"], w=120, align="center")
+            b.rect(g, 16, 41, SW - 32, 2, t["dim"], 1, opacity=0.3)                 # countdown track
+            if prog > 0: b.rect(g, 16, 41, (SW - 32) * prog, 2, t["accent"], 1)    # drains right to left
+            if dock:
+                for i, nm in enumerate(["Phone", "Signal", "Vanadium", "Camera", "Music"]):
+                    K.tile(b, f, 8 + 24 + i * (SW - 48) / 4 - 24, 4 + 48 + 16, 48, nm[0], t, t["accent2"])
+        return fn
+
+    sv = [("State=Live", snack(), SW + 8, 76), ("State=Pressed", snack(pressed=True, prog=0.55), SW + 8, 76),
+          ("State=Long label", snack(label="Gone with a bang: Google Play Services for AR", prog=0.4), SW + 8, 76),
+          ("State=Above full dock", snack(dock=True, prog=0.6), SW + 8, 128),
+          ("State=Enter 50 ms", snack(dy=13.5, op=0.16, prog=1), SW + 8, 76),
+          ("State=Enter 100 ms", snack(dy=8, op=0.5, prog=1), SW + 8, 76),
+          ("State=Enter 200 ms", snack(prog=1), SW + 8, 76),
+          ("State=Timeout 4 s", snack(prog=0), SW + 8, 76),
+          ("State=Exit 100 ms", snack(dy=8, op=0.5, prog=0, live=False), SW + 8, 76)]
+    out.append(("Snackbar", sv))
+
+    # ---------------- sheet (G2 + G7) ----------------
+    IW = W - 48
+
+    def sheet_h(title, sub, body_h, buttons):
+        h = 32 + lines(title, 24, IW, 0.58) * 30 + 8
+        if sub: h += lines(sub, 12, IW) * 16 + 16
+        return h + body_h + 8 + len(buttons) * 56 + 24
+
+    def sheet(b, par, y, title, sub, body, buttons, pressed=False):
+        """Bottom sheet at y in `par` (full width). body(b, par, y) -> height. buttons: [(label, kind)], kind danger|primary|text."""
+        h = sheet_h(title, sub, body(None, None, 0), buttons)
+        b.rect(par, 0, y, W, h, t["surface"], (24, 24, 0, 0), stroke=t["text"], sw=2)
+        b.rect(par, W / 2 - 16, y + 8, 32, 4, t["dim"], 2)                              # grab handle
+        yy = y + 32
+        b.text(par, title, 24, yy, K.SUBF, 24, t["text"], w=IW); yy += lines(title, 24, IW, 0.58) * 30 + 8
+        if sub:
+            b.text(par, sub, 24, yy, K.BODY, 12, t["text"], w=IW); yy += lines(sub, 12, IW) * 16 + 16
+        yy += body(b, par, yy) + 8
+        for lab, kind in buttons:
+            if kind in ("danger", "primary"):
+                fill = DANGER if kind == "danger" else t["accent"]
+                d = 2 if pressed else 0
+                b.rect(par, 24 + d, yy + d, IW, 48, fill, 24, shadow=None if pressed else (t["text"], 2, 2))
+                b.text(par, lab, 24 + d, yy + 14 + d, K.SUBF, 16, ON_DANGER if kind == "danger" else t["bg"], w=IW, align="center")
+            else:
+                b.text(par, lab, 24, yy + 14, K.SUBF, 16, t["text"], w=IW, align="center")
+            yy += 56
+        return h
+
+    def backdrop(b, f, h):
+        b.rect(f, 0, 0, W, h, t["bg"])
+        for i, ww in enumerate((0.7, 0.45, 0.6)):
+            b.rect(f, 24, 16 + i * 20, (W - 48) * ww, 8, t["muted"], 4)
+
+    def lit_box(text_):
+        bh = lines(text_, 12, IW - 56) * 16 + 24
+        def body(b, par, y):
+            if b is None: return bh
+            b.rect(par, 24, y, IW, bh, "none", 12, stroke=DANGER, sw=1.5)
+            K.ICONS["trash"](b, par, 36, y + bh / 2 - 12, DANGER)
+            b.text(par, text_, 72, y + 12, K.BODY, 12, t["text"], w=IW - 56)
+            return bh
+        return body
+
+    KINDS = [
+        ("Clear articles", "Clear the gang?", "Articles, fetch state and smart vectors go bang. Feeds, settings and what you like hang on.",
+         "Deletes every article, its fetch state and smart vectors. Can't be undone.", "Clear 'em, bang"),
+        ("Reset learning", "Forget my slang?", "Read dots, signals, tag weights, sort weights and reading speed go bang. Articles, feeds, sort, scripts and Smart topics hang on.",
+         "Deletes read dots, signals, tag and sort weights and reading speed. Can't be undone.", "Forget it, bang"),
+        ("Start over", "Start the whole shebang over?", "Every feed, article, like, sort, script, rule, Smart topics model and cached image goes bang, like the feed never rang. The page itself hangs on.",
+         "Deletes every feed, article, like, sort, script, rule and the Smart topics model. Can't be undone.", "Wipe the whole gang, bang"),
+        ("Remove calendar", "Kick Work out of the gang?", "Its events leave the Lowdown. The calendar on the server hangs on.",
+         "Removes the link calendar “Work” from Tang. Can't be undone.", "Kick it out"),
+        ("Remove folder", "Ditch the Social gang?", "Its 6 apps hang back in the drawer.",
+         "Removes the folder from home. The apps stay installed.", "Ditch that thang"),
+        ("Remove widget", "Boot the Lowdown?", "It leaves this page. Add it back from Widgets.",
+         "Removes the widget from home. Calendars and weather settings stay.", "Boot it, bang"),
+    ]
+    PEEK = 56
+
+    def confirm(kind, pressed=False, slide=0.0, scrim=0.4):
+        _, title, sub, lit, go = next(k for k in KINDS if k[0] == kind)
+        btns = [(go, "danger"), ("Nah, hang on", "text")]
+        sh = sheet_h(title, sub, lit_box(lit)(None, None, 0), btns)
+        def fn(b, f):
+            c = b.frame("clip", 0, 0, W, PEEK + sh, "#00000000", parent=f, clip=True)
+            backdrop(b, c, PEEK + sh)
+            if scrim > 0: b.rect(c, 0, 0, W, PEEK + sh, SCRIM, opacity=scrim)
+            sheet(b, c, PEEK + slide * sh, title, sub, lit_box(lit), btns, pressed)
+        return fn, W, PEEK + sh
+
+    dv = []
+    for k in KINDS:
+        fn, w_, h_ = confirm(k[0]); dv.append((f"Kind={k[0]}", fn, w_, h_))
+    fn, w_, h_ = confirm("Clear articles", pressed=True); dv.append(("State=Pressed, Kind=Clear articles", fn, w_, h_))
+    _, ttl, sub0, lit0, go0 = KINDS[0]
+    sh0 = sheet_h(ttl, sub0, lit_box(lit0)(None, None, 0), [(go0, "danger"), ("x", "text")])
+    y_box = 32 + lines(ttl, 24, IW, 0.58) * 30 + 8 + lines(sub0, 12, IW) * 16 + 16     # sheet top -> danger box
+    y_btn = y_box + lit_box(lit0)(None, None, 0) + 8                                    # sheet top -> confirm button
+    for lab, vis, sc in (("Enter 0 ms", 20, 0.04), ("Enter 80 ms", y_box - 4, 0.2), ("Enter 160 ms", y_btn - 4, 0.36), ("Exit 60 ms", y_box - 4, 0.2)):
+        fn, w_, h_ = confirm("Clear articles", slide=1 - vis / sh0, scrim=sc); dv.append((f"State={lab}, Kind=Clear articles", fn, w_, h_))
+    out.append(("Danger confirm", dv))
+
+    # ---------------- G3 Text field ----------------
+    FW = W - 32
+    CW = 7.2                      # DM Mono 12 advance
+    VAL = "https://cal.example.org/work.ics"
+    LONG = "https://calendar.example.org/remote.php/dav/public-calendars/x7Kq2/work.ics?export"
+
+    def toolbar(b, par, cx, top, items, sc=1.0, op=1.0, lo=0, hi=FW):
+        ws = [len(s) * 9.6 * sc + 32 * sc for s in items]
+        tw = sum(ws) + 8 * sc; th = 48 * sc
+        x = min(max(cx - tw / 2, lo), hi - tw)
+        g = b.frame("toolbar", x, top + (48 - th) / 2, tw + 4, th + 4, "#00000000", parent=par, clip=False)
+        if op < 1: setop(b, g, op)
+        b.rect(g, 0, 0, tw, th, t["surface"], 16 * sc, stroke=t["text"], sw=2, shadow=(t["accent"], 4 * sc, 4 * sc))
+        xx = 4 * sc
+        for i, (s, w_) in enumerate(zip(items, ws)):
+            if i: b.rect(g, xx, 12 * sc, 1, 24 * sc, t["text"], opacity=0.25)
+            b.text(g, s, xx, 14 * sc, K.SUBF, 16 * sc, t["text"], w=w_, align="center")
+            xx += w_
+        return tw
+
+    def handle(b, par, x, y, left, sc=1.0, op=1.0):
+        s = 16 * sc
+        r = b.rect(par, x - (s if left else 0) + (16 - s) / 2 * (1 if left else -1) * 0, y, s, s, t["accent"], (s / 2, 0, s / 2, s / 2) if left else (0, s / 2, s / 2, s / 2))
+        if op < 1: setop(b, r, op)
+
+    def field(state, top=0, value=None, sel=None, caret=None, bar=None, bar_below=False, sc_bar=1.0, op_bar=1.0, sc_h=1.0, op_h=1.0, toast=None):
+        def fn(b, f):
+            y = top
+            b.text(f, "Calendar link", 0, y, K.BODY, 10, t["dim"]); y += 16
+            focused = state in ("focused", "error") or caret is not None or sel is not None
+            stroke, sw = (DANGER, 2) if state == "error" else ((t["accent"], 2) if focused else (t["text"], 1.5))
+            if state == "readonly": stroke, sw = t["dim"], 1
+            b.rect(f, 0, y, FW, 48, t["muted"] if state == "readonly" else t["surface"], 16, stroke=stroke, sw=sw,
+                   shadow=(t["accent"], 2, 2) if focused and state != "error" else None)
+            box = b.frame("text", 16, y, FW - 72, 48, "#00000000", parent=f, clip=True)
+            v = value
+            if v is None:
+                b.text(box, "Paste a calendar link (.ics)", 0, 16, K.BODY, 12, t["dim"])
+            else:
+                off = 0
+                if len(v) * CW > FW - 72: off = len(v) * CW - (FW - 72) + 8
+                if sel:
+                    s0, s1 = sel
+                    b.rect(box, s0 * CW - off, 12, (s1 - s0) * CW, 24, t["hl"], 2, opacity=0.35)
+                b.text(box, v, -off, 16, K.BODY, 12, t["dim"] if state == "readonly" else t["text"])
+                if off:   # left fade: more text before
+                    for i in range(4): b.rect(box, i * 6, 0, 6, 48, t["surface"], opacity=0.9 - i * 0.25)
+            if caret is not None:
+                cx_ = 16 + (caret * CW if value else 0) - (max(0, len(value) * CW - (FW - 72) + 8) if value and len(value) * CW > FW - 72 else 0)
+                b.rect(f, cx_, y + 14, 2, 20, t["accent"], 1)
+            # ✓ submit key (forms rule): live once there is something to submit
+            on = value is not None and state not in ("disabled", "readonly", "error")
+            if state != "readonly":
+                b.ell(f, FW - 28, y + 24, 16, t["accent"] if on else t["muted"])
+                b.path(f, [(FW - 35, y + 24), (FW - 30, y + 29), (FW - 21, y + 19)], t["bg"] if on else t["dim"], 2.2)
+            hy = y + 56
+            if sel:
+                s0, s1 = sel
+                handle(b, f, 16 + s0 * CW, y + 40, True, sc_h, op_h)
+                handle(b, f, 16 + s1 * CW, y + 40, False, sc_h, op_h)
+                hy = y + 64
+            if state == "error":
+                b.ell(f, 7, hy + 7, 7, DANGER)
+                b.text(f, "!", 0, hy + 1, K.SUBF, 10, ON_DANGER, w=14, align="center")
+                b.text(f, "That link went bang: no calendar at that address.", 22, hy + 1, K.BODY, 10, DANGER, w=FW - 22)
+            elif state == "readonly":
+                b.text(f, "Set by your calendar provider.", 0, hy, K.BODY, 10, t["dim"])
+            elif not bar_below:
+                b.text(f, "Ask your calendar for its secret iCal (.ics) address.", 0, hy, K.BODY, 10, t["dim"], w=FW)
+            if bar:
+                anchor = 16 + ((sel[0] + sel[1]) / 2 * CW if sel else (caret or 0) * CW)
+                by = (y + 64 + 4) if bar_below else (top - 64)
+                toolbar(b, f, anchor, by, bar, sc_bar, op_bar)
+            if toast:
+                tw = len(toast) * 7.2 + 32
+                b.rect(f, (FW - tw) / 2, top - 48, tw, 32, t["text"], 16)
+                b.text(f, toast, (FW - tw) / 2, top - 40, K.BODY, 12, t["bg"], w=tw, align="center")
+            if state == "disabled":
+                for s_ in b.steps:
+                    if s_.get("as") == f["$ref"]: s_["params"]["props"]["opacity"] = 0.4
+        return fn
+
+    CB = ["Cut", "Copy", "Paste", "Select all"]
+    S = (12, 19)
+    tv = [("State=Empty", field("empty"), FW + 8, 96),
+          ("State=Focused", field("focused", caret=0), FW + 8, 96),
+          ("State=Filled", field("filled", value=VAL, caret=len(VAL)), FW + 8, 96),
+          ("State=Selection", field("filled", value=VAL, sel=S), FW + 8, 104),
+          ("State=Toolbar", field("filled", top=64, value=VAL, sel=S, bar=CB), FW + 8, 168),
+          ("State=Toolbar below", field("filled", value=VAL, sel=S, bar=CB, bar_below=True), FW + 8, 160),
+          ("State=Paste only", field("focused", top=64, caret=0, bar=["Paste"]), FW + 8, 160),
+          ("State=Copied", field("filled", top=64, value=VAL, caret=len(VAL), toast="Snagged, the clipboard sang!"), FW + 8, 160),
+          ("State=Long text", field("filled", value=LONG, caret=len(LONG)), FW + 8, 96),
+          ("State=Error", field("error", value="https://cal.example.org/wrok.ics", caret=33), FW + 8, 96),
+          ("State=Disabled", field("disabled", value=VAL), FW + 8, 96),
+          ("State=Read-only", field("readonly", value=VAL), FW + 8, 96),
+          ("State=Toolbar in 0 ms", field("filled", top=64, value=VAL, sel=S, bar=CB, sc_bar=0.9, op_bar=0.08, sc_h=0.4, op_h=0.2), FW + 8, 168),
+          ("State=Toolbar in 90 ms", field("filled", top=64, value=VAL, sel=S, bar=CB, sc_bar=0.95, op_bar=0.55, sc_h=0.85, op_h=0.8), FW + 8, 168),
+          ("State=Toolbar in 180 ms", field("filled", top=64, value=VAL, sel=S, bar=CB), FW + 8, 168)]
+    out.append(("Text field", tv))
+
+    # ---------------- G7 Import diff ----------------
+    DIFF = [("HOME", [("columns: 4 → 5", 0), ("icon shape: Leaf → Squircle", 0)]),
+            ("DOCK", [("+ slot: Weather", 1)]),
+            ("SEARCH", [("web search: off → on", 0)]),
+            ("HIDDEN APPS", [("− Chrome (shows in the drawer again)", -1)])]
+    LONGDIFF = DIFF + [("FEED", [("sort: smart → newest", 0), ("+ feed: lwn.net", 1), ("− feed: example.blog", -1)]),
+                       ("WORKSPACES", [("+ Play: wallpaper Tang 3", 1), ("Work: page set Feed | Grid → Feed | Grid | Grid", 0)])]
+
+    def diff_rows(groups_):
+        return [("h", g) for g, _ in groups_] and [r for g, rows in groups_ for r in [("h", g)] + [("r", x) for x in rows]]
+
+    def diff_body(groups_, cap=None):
+        rows = diff_rows(groups_)
+        nat = sum(24 if k == "h" else 24 for k, _ in rows) + 16
+        bh = min(nat, cap) if cap else nat
+        def body(b, par, y):
+            if b is None: return bh
+            b.rect(par, 24, y, IW, bh, t["muted"], 12, opacity=0.45)
+            c = b.frame("diff (scrolls)", 24, y, IW, bh, "#00000000", parent=par, clip=True)
+            yy = 8 - (nat - bh) * 0.4 if cap else 8
+            for k, it in rows:
+                if k == "h":
+                    b.text(c, it, 16, yy + 8, K.BODY, 9, t["dim"], ls="20%")
+                else:
+                    s, kind = it
+                    K.tt(b, c, s, 16, yy + 4, IW - 32, K.BODY, 12, DANGER if kind < 0 else (t["accent"] if kind > 0 else t["text"]))
+                yy += 24
+            if cap and nat > bh:
+                for i in range(3):
+                    b.rect(c, 0, i * 6, IW, 6, t["surface"], opacity=0.8 - i * 0.3)
+                    b.rect(c, 0, bh - 6 - i * 6, IW, 6, t["surface"], opacity=0.8 - i * 0.3)
+                b.rect(c, IW - 8, 8 + (bh - 16) * 0.4 * (1 - bh / nat) / (1 - bh / nat) * 0.4, 3, (bh - 16) * bh / nat, t["dim"], 1.5, opacity=0.7)
+            return bh
+        return body
+
+    def imp(title, sub, body, btns):
+        sh = sheet_h(title, sub, body(None, None, 0), btns)
+        def fn(b, f):
+            c = b.frame("clip", 0, 0, W, PEEK + sh, "#00000000", parent=f, clip=True)
+            backdrop(b, c, PEEK + sh); b.rect(c, 0, 0, W, PEEK + sh, SCRIM, opacity=0.4)
+            sheet(b, c, PEEK, title, sub, body, btns)
+        return fn, W, PEEK + sh
+
+    BTN = [("Hang it on", "primary"), ("Nah", "text")]
+    iv = []
+    fn, w_, h_ = imp("Hang these on?", "From tang-settings.toml: 5 changes. These replace your current settings.", diff_body(DIFF), BTN); iv.append(("State=Changes", fn, w_, h_))
+    fn, w_, h_ = imp("Hang these on?", "From tang-settings.toml: 11 changes. These replace your current settings.", diff_body(LONGDIFF, cap=216), BTN); iv.append(("State=Long list", fn, w_, h_))
+    fn, w_, h_ = imp("Same old thang, nothin' to change", "The file matches your settings.", lambda b, p, y: 0, [("OK", "primary")]); iv.append(("State=No changes", fn, w_, h_))
+    fn, w_, h_ = imp("That file's a dud, dang", None, lit_box("Couldn't read tang-settings.toml: it isn't a Tang settings file."), [("OK", "primary")]); iv.append(("State=Bad file", fn, w_, h_))
+
+    def applied(b, f):
+        tw = 240
+        b.rect(f, (W - tw) / 2, 4, tw, 32, t["text"], 16)
+        b.text(f, "Settings hung on. Bang!", (W - tw) / 2, 12, K.BODY, 12, t["bg"], w=tw, align="center")
+    iv.append(("State=Applied", applied, W, 40))
+    out.append(("Import diff", iv))
+
+    # ---------------- G16 Context menu extras ----------------
+    PW = 256
+
+    def g_pencil(b, f, x, y, c):
+        b.path(f, [(x + 5, y + 19), (x + 6, y + 15), (x + 16, y + 5), (x + 19, y + 8), (x + 9, y + 18), (x + 5, y + 19)], c, 1.8, closed=True)
+
+    def g_ungroup(b, f, x, y, c):
+        b.rect(f, x + 4, y + 4, 7, 7, "none", 2, stroke=c, sw=1.8); b.rect(f, x + 13, y + 4, 7, 7, "none", 2, stroke=c, sw=1.8)
+        b.rect(f, x + 4, y + 13, 7, 7, "none", 2, stroke=c, sw=1.8); b.rect(f, x + 13, y + 13, 7, 7, "none", 2, stroke=c, sw=1.8)
+
+    def g_cal(b, f, x, y, c):
+        b.rect(f, x + 4, y + 5, 16, 15, "none", 3, stroke=c, sw=1.8); b.path(f, [(x + 4, y + 10), (x + 20, y + 10)], c, 1.8)
+
+    def g_cloud(b, f, x, y, c):
+        b.path(f, [(x + 7, y + 18), (x + 4, y + 15), (x + 5, y + 11), (x + 9, y + 10), (x + 12, y + 6), (x + 17, y + 7), (x + 19, y + 11), (x + 21, y + 14), (x + 19, y + 18)], c, 1.8, closed=True)
+
+    GL = {"open": K.ICONS["open"], "trash": K.ICONS["trash"], "pencil": g_pencil, "ungroup": g_ungroup,
+          "cal": g_cal, "cloud": g_cloud, "bolt": lambda b, f, x, y, c: K.glyph_bolt(b, f, x, y, c, k=20 / 24)}
+
+    def mcard(b, f, x, y, head, rows, footer=None, fscale=1.0, pressed=None, lifted=None, ghost=False):
+        fl = lines(footer, 9.5 * fscale, PW - 28, 0.62) if footer else 0
+        ph = 8 + 24 + len(rows) * 40 + (fl * 16 * fscale + 16 if footer else 0) + 8
+        if ghost:
+            b.rect(f, x, y, PW, ph, "none", 20, stroke=t["dim"], sw=1, opacity=0.5); return ph
+        b.rect(f, x, y, PW, ph, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
+        nx = x + 28
+        b.path(f, [(nx, y + ph - 2), (nx + 8, y + ph + 7), (nx + 16, y + ph - 2)], t["text"], 2, fill=t["surface"])
+        K.tt(b, f, head.upper(), x + 14, y + 10, PW - 28, K.BODY, 10, t["dim"])
+        yy = y + 32
+        for i, (g, lab, kind) in enumerate(rows):
+            if lifted == i: yy += 40; continue
+            c = DANGER if kind == "danger" else t["text"]
+            if pressed == i: b.rect(f, x + 6, yy + 2, PW - 12, 36, DANGER if kind == "danger" else t["muted"], 12, opacity=0.14 if kind == "danger" else 1)
+            if g == "sc": K.tile(b, f, x + 12, yy + 9, 22, lab[0], t, t["accent2"])
+            elif g == "perm":
+                lab_, sub_, on_ = lab
+                K.glyph_wifi_off(b, f, x + 12, yy + 8, t["text"], k=20 / 24)
+                K.tt(b, f, lab_, x + 42, yy + 9, PW - 100, K.SUBF, 15, t["text"])
+                K.toggle(b, f, t, x + PW - 12 - 36, yy + 10, on_)
+                yy += 40; continue
+            else: GL[g](b, f, x + 12, yy + 8, c)
+            K.tt(b, f, lab, x + 42, yy + 10, PW - 54 - (24 if g == "sc" else 0), K.SUBF, 15, c)
+            if g == "sc":
+                for dx in (0, 5):
+                    for dy in (0, 5, 10): b.ell(f, x + PW - 20 + dx, yy + 14 + dy, 1.3, t["dim"])
+            yy += 40
+        if footer:
+            b.path(f, [(x + 12, yy + 4), (x + PW - 12, yy + 4)], t["text"], 1.2, opacity=0.25)
+            b.text(f, footer, x + 14, yy + 10, K.BODY, 9.5 * fscale, t["dim"], w=PW - 28)
+        return ph
+
+    FOLDER = [("open", "Open", ""), ("ungroup", "Ungroup", ""), ("trash", "Remove folder…", "danger")]
+    WIDGET = [("bolt", "Settings", ""), ("cloud", "Weather…", ""), ("cal", "Calendars…", ""), ("trash", "Remove", "danger")]
+    PERMR = [("perm", ("Network", "", False), ""), ("perm", ("Sensors", "", True), ""), ("perm", ("Camera", "", False), ""), ("perm", ("Location", "", True), "")]
+    APPR = [("open", "Open", ""), ("sc", "History", ""), ("sc", "Scientific", ""), ("sc", "Converter", "")]
+
+    def mv(rows, head, anchor="Social", **kw):
+        fl = lines(kw.get("footer", ""), 9.5 * kw.get("fscale", 1), PW - 28, 0.62) if kw.get("footer") else 0
+        ph = 8 + 24 + len(rows) * 40 + (fl * 16 * kw.get("fscale", 1) + 16 if kw.get("footer") else 0) + 8
+        def fn(b, f):
+            mcard(b, f, 4, 4, head, rows, **kw)
+            K.tile(b, f, 4 + 12, 4 + ph + 14, 40, anchor[0], t, t["accent"])
+        return fn, PW + 12, ph + 64
+
+    cv = []
+    fn, w_, h_ = mv(FOLDER, "Social"); cv.append(("Menu=Folder", fn, w_, h_))
+    fn, w_, h_ = mv(FOLDER, "Social", pressed=2); cv.append(("State=Danger pressed, Menu=Folder", fn, w_, h_))
+    fn, w_, h_ = mv(WIDGET, "The Lowdown", anchor="Lowdown"); cv.append(("Menu=Widget", fn, w_, h_))
+    fn, w_, h_ = mv(PERMR, "Calculator", anchor="Calculator", footer="Tap a switch, go there. Bang!", fscale=2.0); cv.append(("Footer=Long, Tab=Permissions", fn, w_, h_))
+
+    def dragging(b, f):
+        ph = mcard(b, f, 4, 4, "Calculator", APPR, lifted=2)
+        # neighbour Converter has slid up under the finger's path; Scientific rides 20 dp lower, lifted onto an 8 dp shadow
+        ly = 4 + 32 + 2 * 40 - 4
+        b.rect(f, 4 + 2, ly, PW - 4, 40, t["surface"], 12, stroke=t["text"], sw=1.5, shadow=(t["accent"], 8, 8))
+        K.tile(b, f, 4 + 12, ly + 9, 22, "S", t, t["accent"])
+        K.tt(b, f, "Scientific", 4 + 42, ly + 10, PW - 90, K.SUBF, 15, t["text"])
+        for dx in (0, 5):
+            for dy in (0, 5, 10): b.ell(f, 4 + PW - 20 + dx, ly + 14 + dy, 1.3, t["text"])
+    cv.append(("State=Dragging, Tab=Actions", dragging, PW + 16, 8 + 24 + 4 * 40 + 16 + 16))
+    for lab, dx in (("Reject −8 dp", -8), ("Reject +8 dp", 8), ("Reject settled", 0)):
+        def rej(b, f, dx=dx):
+            if dx: mcard(b, f, 12, 4, "Social", FOLDER, ghost=True)
+            mcard(b, f, 12 + dx, 4, "Social", FOLDER)
+        cv.append((f"State={lab}, Menu=Folder", rej, PW + 28, 8 + 24 + 4 * 40 + 8 + 16))
+    out.append(("Context menu+", cv))
+
+    # ---------------- G17 Reading ----------------
+    RWc = W - 32
+
+    def est(face_k, size_t, size_p, w, lh=1.35):
+        return 16 + 16 + lines(SAMPLE_T, size_t, w, face_k) * size_t * lh + 8 + lines(SAMPLE_P, size_p, w, face_k) * size_p * (lh + 0.1) + 20
+
+    def page(name, font, chip, k, sc, pal=None, op=1.0, over=None):
+        tsz, psz = 18 * sc, 16 * sc
+        lh = LHF.get(name, 1.35)
+        h = est(max(k, over[3] if over else 0), tsz, psz, RWc - 32, lh)
+        def fn(b, f):
+            bg, tx, dm, ln = pal if pal else (t["bg"], t["text"], t["dim"], t["accent"])
+            b.rect(f, 0, 0, RWc, h, bg, 16, stroke=t["text"], sw=1)
+            b.text(f, chip, 16, 12, K.BODY, 10, dm)
+            def body(fnt, o):
+                tr = b.text(f, SAMPLE_T, 16, 32, fnt, tsz, ln, w=RWc - 32)
+                pr = b.text(f, SAMPLE_P, 16, 32 + lines(SAMPLE_T, tsz, RWc - 32, max(k, over[3] if over else 0)) * tsz * lh + 8, fnt, psz, tx, w=RWc - 32)
+                for r_ in (tr, pr):
+                    for s_ in b.steps:
+                        if s_.get("as") == r_["$ref"]: s_["params"]["props"]["lineHeight"] = f"{round(lh * 100)}%"
+                if o < 1: setop(b, tr, o); setop(b, pr, o)
+            body(font, op)
+            if over: body(over[1], 1 - op if op < 1 else 0.0)
+        return fn, RWc + 8, h + 8
+
+    rv = []
+    for nm, font, chip, k in FACES:
+        fn, w_, h_ = page(nm, font, chip, k, 1); rv.append((f"Face={nm}, Scale=1×", fn, w_, h_))
+    for nm, font, chip, k in FACES:
+        fn, w_, h_ = page(nm, font, chip, k, 2); rv.append((f"Scale=2×, Face={nm}", fn, w_, h_))
+
+    def swatch(nm, pal, selected=False):
+        def fn(b, f):
+            bg, tx, dm, ln = pal if pal else (t["bg"], t["text"], t["dim"], t["accent"])
+            if selected: b.rect(f, 0, 0, 184, 120, "none", 20, stroke=t["accent"], sw=2)
+            b.rect(f, 4, 4, 176, 112, bg, 16, stroke=t["text"], sw=1)
+            b.text(f, "Aa", 20, 16, FACES[2][1], 24, tx)
+            b.text(f, SAMPLE_T, 20, 54, K.BODY, 10, ln)
+            b.text(f, nm, 20, 88, K.BODY, 10, dm)
+            if selected:
+                b.ell(f, 160, 24, 12, t["accent"]); b.path(f, [(154, 24), (158, 28), (166, 20)], t["bg"], 2)
+        return fn
+    for nm, pal in PALETTES:
+        rv.append((f"Palette={nm}", swatch(nm, pal), 184, 120))
+    rv.append(("State=Selected, Palette=Paper hang", swatch("Paper hang", PALETTES[1][1], True), 184, 120))
+
+    def loading(b, f):
+        fn_, _, h = page("Tang mono", FACES[0][1], "Serif swang · Literata", FACES[0][3], 1)
+        fn_(b, f)
+        cx, cy, r = RWc - 24, 18, 6
+        b.path(f, [(cx + r * math.cos(a / 10 * 4.7), cy + r * math.sin(a / 10 * 4.7)) for a in range(11)], t["accent"], 2)
+    rv.append(("State=Loading, Face=Literata", loading, RWc + 8, page("Tang mono", FACES[0][1], "", FACES[0][3], 1)[2]))
+    for lab, op, over in (("Swap out 45 ms", 0.5, None), ("Swap in 160 ms", 0.5, FACES[2]), ("Swap done 230 ms", 1.0, None)):
+        if lab.startswith("Swap in"):
+            fn, w_, h_ = page("Literata", FACES[0][1], "Serif swang · Literata", FACES[2][3], 1, op=0.0, over=FACES[2])
+            # out finished: only the new face, half in
+            def swin(b, f, h=h_ - 8):
+                b.rect(f, 0, 0, RWc, h, t["bg"], 16, stroke=t["text"], sw=1)
+                b.text(f, "Serif swang · Literata", 16, 12, K.BODY, 10, t["dim"])
+                a = b.text(f, SAMPLE_T, 16, 32, FACES[2][1], 18, t["accent"], w=RWc - 32)
+                p_ = b.text(f, SAMPLE_P, 16, 32 + 18 * 1.35 + 8, FACES[2][1], 16, t["text"], w=RWc - 32)
+                setop(b, a, 0.5); setop(b, p_, 0.5)
+            rv.append((f"State={lab}", swin, w_, h_))
+        elif lab.startswith("Swap out"):
+            fn, w_, h_ = page("Tang mono", FACES[0][1], "Tang mono · DM Mono", FACES[0][3], 1, op=0.5)
+            rv.append((f"State={lab}", fn, w_, h_))
+        else:
+            fn, w_, h_ = page("Literata", FACES[2][1], "Serif swang · Literata", FACES[2][3], 1)
+            rv.append((f"State={lab}", fn, w_, h_))
+    out.append(("Reading", rv))
+    return out
+
+
+DOCS = {
+    "Snackbar": ("The undo bar after removing an item from home: a 48 dp card 64 dp above the dock, 8 dp side insets. Label on the left (one line, ellipsis), Undo as an accent text button on the right, and a 2 dp countdown line along the bottom edge that drains over the undo window. It owns its touches: nothing under it takes the tap.",
+                 ["State: Live, Pressed, Long label, Above full dock", "Motion: Enter (50, 100, 200 ms), Timeout 4 s, Exit"],
+                 ["surface (card)", "text (label, border)", "accent (Undo, countdown, shadow)", "muted (pressed Undo)", "dim (countdown track, 30 %)"],
+                 "Shipped: undo-snack in crates/app/src/ui.rs snackbar_view (2197-2245), Undo as a filled accent pill, no countdown. Planned: accent text button + countdown line. UNDO_TIMEOUT 4 s (tang_core::shell), SNACK_ANIM 200 ms."),
+    "Danger confirm": ("One bottom sheet for everything that deletes: clear articles, reset learning, start over (feed settings), remove a calendar, a folder, a widget or a page. Rhyming title, the code's line, then a literal box saying what goes. Danger-filled confirm on top, a text Cancel under it. Tap the scrim or Back = Cancel. Nothing deletes on a single tap or a double tap.",
+                       ["Kind: Clear articles, Reset learning, Start over, Remove calendar, Remove folder, Remove widget", "State: Default, Pressed", "Motion: Enter 0, 80, 160 ms; Exit"],
+                       ["surface (sheet)", "text (title, body, Cancel)", "danger (Theme::danger: palette red at AA 4.5:1)", "bg (label on danger)", "black 40 % scrim"],
+                       "Shipped: feed_sheet_confirm_reset (feed_view.rs:2798, stacked) and pages_remove_confirm (side by side). Calendars use a double tap ('Tap again: kick it out'). Planned: this one component for all of them."),
+    "Text field": ("The shared single-line field (calendar link, wordmark, rename, feed URL). Label above, 48 dp field, helper line below; a 32 dp ✓ key inside the right edge submits (✓ key submits; the keyboard's ✓ does the same). Long-press or double-tap selects: two teardrop handles and a sticker toolbar with literal rows.",
+                   ["State: Empty, Focused, Filled, Selection, Toolbar, Toolbar below, Paste only, Copied, Long text, Error, Disabled, Read-only", "Motion: Toolbar in 0, 90, 180 ms"],
+                   ["surface (field, toolbar)", "text (value, border)", "accent (focus, caret, handles, ✓, shadow)", "highlight 35 % (selection)", "danger (error)", "dim (label, helper, placeholder)"],
+                   "Shipped: tang_ui::text_field (crates/ui/src/text_field.rs) with toolbar rows Yank / Snag / Hang it / The whole gang. Planned: Cut / Copy / Paste / Select all (action-menu rows are literal; the toasts keep the rhyme), sticker toolbar, ✓ key."),
+    "Import diff": ("What Settings → Import settings shows before anything changes: a bottom sheet like Danger confirm. Changes are grouped by section and read setting: old → new; additions in accent with +, removals in danger with −. The list caps at 360 dp and scrolls with fades.",
+                    ["State: Changes, Long list, No changes, Bad file, Applied (toast)"],
+                    ["surface (sheet)", "muted 45 % (diff well)", "accent (+ rows, Hang it on)", "danger (− rows, bad file)", "dim (section heads)"],
+                    "Shipped: centred card in crates/app/src/backup_view.rs:136-187, plain change lines, Nah / Hang it on. Planned: bottom sheet and grouped rows. Buttons keep the code's voice."),
+    "Context menu+": ("More of the long-press menu (tang_ui::menu): the folder and widget menus, the danger row, the Permissions footer at a large font, a shortcut row mid-drag, and the reject shake. Danger rows are error-tinted label and glyph, never accent, and always open Danger confirm.",
+                      ["Menu: Folder, Widget", "State: Danger pressed, Dragging, Reject (−8, +8, settled)", "Footer: Long (2× font)"],
+                      ["surface", "text", "danger (Remove rows)", "accent (shadow, lifted row's 8 dp shadow)", "dim (header, footer)"],
+                      "crates/ui/src/menu.rs: Row::danger (580), perm footer (143-151), card_shake (434-440). Folder menu ui.rs:3123, widget menu ui.rs:5550-5600. Code tints danger rows with accent today; planned: danger."),
+    "Reading": ("Reader-only type and colour (tang_ui::reading). The same paragraph in each face at 1× and 2× font scale, the five reading palettes, the first-use font load and the face swap. Page tang follows the wallpaper theme; the other palettes are fixed. The reading palette never recolours the launcher.",
+                ["Face: Tang mono, Inter, Literata, Atkinson, OpenDyslexic", "Scale: 1×, 2×", "Palette: Page tang, Paper hang, Sepia slang, Dusk gang, Night fang", "State: Selected, Loading, Swap"],
+                ["Page tang: bg, text, dim, accent (link)", "Paper / Sepia / Dusk / Night: fixed hex from reading.rs Palette::colors"],
+                "crates/ui/src/reading.rs (Face, Palette); feed_view.rs Read your way sheet (2747-2790). Faces ship gzipped and inflate on first use."),
+}
+MOTION = {
+    "Snackbar": ["Enter: rises 16 dp and fades in, smoothstep, 200 ms", "Live: the countdown line drains over 4 s; a touch on the bar restarts it", "Undo: bar sinks 16 dp and fades (200 ms) while the item springs back to its cell", "Timeout: the same exit; the removal commits", "Reduce motion: appears and goes at once"],
+    "Danger confirm": ["Scrim fades 0 → 40 % over 160 ms", "Sheet rises from the bottom edge on the sheet spring (400/28/1), no overshoot", "Confirm: presses 2 dp onto its shadow (600/22/1), then the sheet drops (100 ms) and the item goes", "Cancel, scrim, Back: sheet drops in 100 ms, scrim fades", "Reduce motion: cross-fade only"],
+    "Text field": ["Caret fades in 120 ms, blinks on a 500 ms half-cycle, holds solid 500 ms after an edit, slides 90 ms", "Selection fades in 120 ms, out 100 ms", "Handles scale in over 150 ms, 20 ms apart; out 100 ms", "Toolbar scales 0.9 → 1 and rises 4 dp over 180 ms; leaves in 120 ms", "Placeholder cross-fades 120 ms", "Error: the field shakes its head once (half travel)", "Reduce motion: end states only"],
+    "Import diff": ["Enter and exit as Danger confirm", "Long list scrolls inside the cap with top and bottom fades", "Hang it on: the sheet drops, then the toast rises 6 dp and fades in, holds 2 s"],
+    "Context menu+": ["Danger row press: the row tints danger at 14 %, the card closes (120 ms), Danger confirm rises", "Drag: the row lifts 4 dp onto an 8 dp shadow; neighbours slide on the slide spring (500/28/1)", "Reject: 192 ms beat, then the card shakes ±8 dp (half the command bar's travel), 1.5 swings, 768 ms", "Reduce motion: no lift or shake"],
+    "Reading": ["Face or palette change: old text fades out 90 ms, new fades in 140 ms (SWAP_OUT, SWAP_IN); never an instant reflow", "First use of a face: the page holds in Tang mono with a spinner until the face inflates, then swaps", "Reduce motion: instant swap"],
+}
+STATE_NOTES = {
+    "Snackbar": "Shows after a home item is removed; Undo puts it back where it was. The label is one line with an ellipsis; Undo never shrinks.",
+    "Danger confirm": "Titles keep the rhyme; the box under them says plainly what goes. Folder and widget Remove rows (Context menu+) open this sheet.",
+    "Text field": "Toolbar rows are an action menu, so they are literal; the toast after each one keeps the rhyme (Yanked it, bang! / Snagged, the clipboard sang!). Every form shows a visible ✓ key: ✓ key submits.",
+    "Import diff": "Removals: danger with −. Additions: accent with +. Changes: setting: old → new. One OK when there is nothing to apply.",
+    "Context menu+": "Danger rows never use accent. A rejected action shakes the whole card at half the command bar's travel.",
+    "Reading": "The reading palette never recolours the launcher: only the reader's page changes.",
+}
+CAPTIONS = {
+    "Snackbar:Live": "Undo open; the line drains over 4 s.", "Snackbar:Pressed": "Finger on Undo: muted capsule.",
+    "Snackbar:Long label": "One line, ellipsis; Undo keeps its width.", "Snackbar:Above full dock": "64 dp above the dock top, 8 dp side insets.",
+    "Snackbar:Enter 50 ms": "Rising: 13 dp low, 16 % opacity.", "Snackbar:Enter 100 ms": "Halfway: 8 dp low, 50 %.", "Snackbar:Enter 200 ms": "Landed (smoothstep, 200 ms).",
+    "Snackbar:Timeout 4 s": "Line empty: the removal commits.", "Snackbar:Exit 100 ms": "Sinks and fades; Undo is gone.",
+    "Danger confirm:Clear articles": "Feed settings → Clear articles.", "Danger confirm:Reset learning": "Feed settings → Reset learning.",
+    "Danger confirm:Start over": "Feed settings → Start over; 2-line title.", "Danger confirm:Remove calendar": "Calendars → edit link → Remove (no double tap).",
+    "Danger confirm:Remove folder": "Folder menu → Remove folder…", "Danger confirm:Remove widget": "Widget menu → Remove.",
+    "Danger confirm:Pressed": "Confirm pressed 2 dp onto its shadow.", "Danger confirm:Enter 0 ms": "First frame: grab handle peeks, scrim starts.",
+    "Danger confirm:Enter 80 ms": "Rising: title and body in; scrim 20 %.", "Danger confirm:Enter 160 ms": "Box in, buttons still below; scrim 36 %.", "Danger confirm:Exit 60 ms": "Cancel: drops 100 ms, scrim fades.",
+    "Text field:Empty": "Placeholder; ✓ key waits (muted).", "Text field:Focused": "Accent border, caret; ✓ key submits.",
+    "Text field:Filled": "✓ key live: tap it or the keyboard's ✓.", "Text field:Selection": "Highlight + two teardrop handles.",
+    "Text field:Toolbar": "Sticker toolbar 8 dp above the selection.", "Text field:Toolbar below": "No room above: flips under the handles.",
+    "Text field:Paste only": "Long-press an empty field.", "Text field:Copied": "Toolbar gone; the toast keeps the rhyme.",
+    "Text field:Long text": "Scrolled to the caret; left fade.", "Text field:Error": "Danger border + helper with a ! mark.",
+    "Text field:Disabled": "40 %; ✓ key muted.", "Text field:Read-only": "Muted fill, no caret, no ✓.",
+    "Text field:Toolbar in 0 ms": "Handles start at 40 %, toolbar at 0.9×.", "Text field:Toolbar in 90 ms": "Halfway: rising and fading in.", "Text field:Toolbar in 180 ms": "Settled.",
+    "Import diff:Changes": "Grouped rows; + accent, − danger.", "Import diff:Long list": "Capped; scrolls with fades and a thumb.",
+    "Import diff:No changes": "One OK; nothing to apply.", "Import diff:Bad file": "Literal reason in the danger box.", "Import diff:Applied": "Toast after Hang it on.",
+    "Context menu+:Folder": "Open · Ungroup · Remove folder… (rename: tap the name in the open folder)", "Context menu+:Danger pressed": "Danger tint 14 %; opens Danger confirm.",
+    "Context menu+:Widget": "Lowdown widget menu; Remove is danger.", "Context menu+:Long": "2× font, all four switches: the footer wraps and the card reserves every line.",
+    "Context menu+:Dragging": "Row lifted onto an 8 dp shadow.", "Context menu+:Reject −8 dp": "After the 192 ms beat: left.",
+    "Context menu+:Reject +8 dp": "Swing right (outline = rest).", "Context menu+:Reject settled": "Back at rest after 768 ms.",
+    "Reading:Tang mono": "DM Mono, the default.", "Reading:Inter": "Sans sprang.", "Reading:Literata": "Serif swang.", "Reading:Atkinson": "Atkinson Hyperlegible Next.",
+    "Reading:OpenDyslexic": "Widest face; wraps soonest.", "Reading:2×": "2× font scale: title and body double.",
+    "Reading:Page tang": "Follows the wallpaper theme.", "Reading:Paper hang": "Fixed paper white.", "Reading:Sepia slang": "Fixed sepia.",
+    "Reading:Dusk gang": "Fixed dusk.", "Reading:Night fang": "Pure black for OLED.", "Reading:Selected": "Accent ring and check.",
+    "Reading:Loading": "Holds in Tang mono; spinner until it inflates.", "Reading:Swap out 45 ms": "Old face fading (90 ms).",
+    "Reading:Swap in 160 ms": "New face fading in (140 ms).", "Reading:Swap done 230 ms": "Settled; no reflow jump.",
+}
+NAMES = list(DOCS)

@@ -3,9 +3,10 @@ import sys, os, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build as K
 import lib as L          # reuses lib's MCP client (rpc/tool/cmd/batch)
+import comp_more as CM   # Snackbar, Danger confirm, Text field, Import diff, Reading, Context menu extras
 
 W, H = K.W, K.H
-ROLE = {"bg": "bg", "surface": "surface", "text": "text", "dim": "text_dim", "accent": "accent", "accent2": "accent2", "muted": "muted", "hl": "highlight"}
+ROLE = {"bg": "bg", "surface": "surface", "text": "text", "dim": "text_dim", "accent": "accent", "accent2": "accent2", "muted": "muted", "hl": "highlight", "danger": "danger"}
 
 # ---------- theme dicts become variable-aware ----------
 VT, MODE_OF = {}, {}
@@ -96,7 +97,9 @@ def lib_ids():
 
 def lib_instance(b, f, name, x, y):
     """Place an instance of a library component; it inherits the frame's Theme mode."""
-    b.steps.append({"command": "instance.create", "params": {"component": LIB[name], "parent": f, "x": x, "y": y}})
+    b.n += 1; ref = f"n{b.n}"; b.parent[ref] = f["$ref"] if isinstance(f, dict) else None
+    b.steps.append({"as": ref, "command": "instance.create", "params": {"component": LIB[name], "parent": f, "x": x, "y": y}})
+    return {"$ref": ref}
 
 
 def theme_tag(b, f, t, name):
@@ -115,26 +118,26 @@ def theme_tag(b, f, t, name):
         MODE[top] = f"Tang {t['mode'].title()}"
 
 
-def gbar(b, f, t):
-    if "Gesture bar" in LIB: lib_instance(b, f, "Gesture bar", 0, H - 22)
-    else: b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.7)
+def gbar(b, f, t, h=H):
+    if "Gesture bar" in LIB: lib_instance(b, f, "Gesture bar", 0, h - 22)
+    else: b.rect(f, W / 2 - 54, h - 14, 108, 4, t["text"], 2, opacity=0.7)
 
 
-for nm, fn in (("hint", hint), ("haptic", haptic), ("note", note), ("theme_tag", theme_tag), ("gbar", gbar)):
+for nm, fn in (("hint", hint), ("haptic", haptic), ("note", note), ("theme_tag", theme_tag), ("gbar", gbar), ("lib_instance", lib_instance), ("LIB", LIB)):
     setattr(K, nm, fn)
 
 
 # ---------- page builds ----------
 PAGES = {
-    "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion", "togglemotion", "menumotion", "chipmotion"],
-    "Home, dock & drawer": ["phase4v2", "setup"],
+    "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion", "togglemotion", "menumotion", "chipmotion", "websearch"],
+    "Home, dock & drawer": ["phase4v2", "setup", "homegaps"],
     "Density": ["density", "desktop"],
     "Folders": ["folders", "radialfolder"],
-    "Workspaces & themes": ["phase5", "bundles", "pages", "tangwidgets"],
-    "Settings": ["settings"],
-    "Lowdown & icons": ["phase6"],
-    "Feed": ["phase7", "ranking"],
-    "GrapheneOS": ["recordings"],
+    "Workspaces & themes": ["phase5", "bundles", "pages", "wsedit", "tangwidgets"],
+    "Settings": ["settings", "settings2"],
+    "Lowdown & icons": ["phase6", "calendars"],
+    "Feed": ["phase7", "ranking", "feedgaps", "feedgaps2"],
+    "GrapheneOS": ["recordings", "recgaps"],
 }
 
 
@@ -464,8 +467,50 @@ CAPTIONS = {
 }
 
 
-def components(pid):
-    clear_page(pid)
+# comp_more: new groups; "Context menu+" extends the Context menu board.
+for _k, _v in CM.DOCS.items():
+    if _k == "Context menu+":
+        d_, pr_, tk_, cd_ = DOCS["Context menu"]
+        DOCS["Context menu"] = (d_ + " " + _v[0], pr_ + _v[1], tk_ + [x for x in _v[2] if x.startswith("danger")], cd_ + " · " + _v[3])
+    else: DOCS[_k] = _v
+for _k, _v in CM.MOTION.items():
+    if _k == "Context menu+": MOTION["Context menu"] = MOTION["Context menu"] + [x for x in _v if not x.startswith("Drag") and not x.startswith("Reduce")]
+    else: MOTION[_k] = _v
+for _k, _v in CM.STATE_NOTES.items():
+    if _k == "Context menu+": STATE_NOTES["Context menu"] += " " + _v
+    else: STATE_NOTES[_k] = _v
+for _k, _v in CM.CAPTIONS.items(): CAPTIONS[_k.replace("Context menu+:", "Context menu:")] = _v
+COMP_ORDER_AFTER = {"Snackbar": "Toggle", "Danger confirm": "Snackbar", "Text field": "Command bar", "Import diff": "Danger confirm", "Reading": "Feed card"}
+
+
+def load_fonts():
+    """Reader faces (Literata, Inter, Atkinson Hyperlegible Next, OpenDyslexic) from the app's own assets,
+    as bytes (the flatpak cannot read the repo path). Session-only: run before drawing Reading."""
+    import base64, glob
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "crates", "ui", "assets", "fonts")
+    for fp in sorted(glob.glob(os.path.join(root, "*-Regular.ttf"))):
+        try: L.cmd("text.loadFont", {"data": base64.b64encode(open(fp, "rb").read()).decode()})
+        except Exception as e: print("font", fp, e)
+
+
+def partial_clear(pid, only):
+    """Delete only the named top-level artboards, close the gaps, return the y to append at.
+    Keeps every other main component (Gesture bar instances on other pages stay linked)."""
+    L.cmd("page.select", {"id": pid})
+    doc = L.tool("inspect_document", {"depth": 1, "fields": ["name", "y", "height"]})
+    kids = [c for p in doc["pages"] if "children" in p for c in p["children"]]
+    gone = [c["id"] for c in kids if c["name"] in only]
+    if gone: L.cmd("edit.delete", {"ids": gone})
+    y = 0
+    for c in sorted((c for c in kids if c["name"] not in only), key=lambda c: c["y"]):
+        if abs(c["y"] - y) > 0.5: L.cmd("node.set", {"ids": [c["id"]], "y": y})
+        y += c["height"] + 64
+    return y
+
+
+def components(pid, only=None):
+    load_fonts()
+    Y0 = partial_clear(pid, only) if only else (clear_page(pid) or 0)
     L.cmd("page.select", {"id": pid})
     t = VT["Tang Light"]
     groups = []           # (set name, [(variant name, builder fn, w, h)])
@@ -637,13 +682,19 @@ def components(pid):
                                     + [("State=Selecting", lambda b, f: K.rec_row(b, f, t, 4, 4, W - 32, K.RECS[0][1][0], selected=False), W - 20, 74)]))
     groups.append(("Gesture bar", [("Default", lambda b, f: b.rect(f, W / 2 - 54, 8, 108, 4, t["text"], 2, opacity=0.7), W, 20)]))
 
+    for gname_, vs_ in CM.groups(t):
+        if gname_ == "Context menu+":
+            next(g for g in groups if g[0] == "Context menu")[1].extend(vs_); continue
+        at = next(i for i, g in enumerate(groups) if g[0] == COMP_ORDER_AFTER.get(gname_, groups[-1][0]))
+        groups.insert(at + 1, (gname_, vs_))
+    if only: groups = [g for g in groups if g[0] in only]
     b = K.B(); CUR["b"] = b
     roots = []              # (group index, variant name, ref)
     AW, PADA, COL = 1536, 64, 256
     RX = PADA + COL + PADA                      # right column x
     RW = AW - RX - PADA                         # right column width
     plans = []                                   # per group: artboard ref, y offsets for instances/themes
-    Y = 0
+    Y = Y0
     def txt(par, x, y, text, font, size, fill, w=None, **kw):
         p = {"type": "text", "parent": par, "x": x, "y": y, "text": text, "props": dict(font, fontSize=size, fill=fill, **kw)}
         if w: p["width"] = w; p["props"]["textAutoResize"] = "height"
@@ -772,6 +823,8 @@ if __name__ == "__main__":
     what = sys.argv[1:]
     if "components" in what:
         sets = components(pl["Components"])
+    if "components-only" in what:   # rebuild just these Components artboards: polish.py components-only "Snackbar" "Context menu"
+        sets = components(pl["Components"], only=[a for a in what if a != "components-only" and a not in PAGES])
     if any(pg in what or "all" in what for pg in PAGES): lib_ids(); print("library:", sorted(LIB))
     for page, secs in PAGES.items():
         if (page in what or "all" in what) and page not in pl:   # pages added after lib.pages(): create in PAGES order
