@@ -6657,6 +6657,9 @@ impl LauncherView {
     pub(crate) fn open_settings(&mut self, section: Option<TSection>) {
         self.settings_open = true;
         self.settings_go(section);
+        // A deep link opens straight on its subpage (no slide from the top
+        // level); a plain open starts on the top level, also without motion.
+        self.toggles.forget(&(70, 0));
         self.settings_query = text_input::single("", text_input::cap::SEARCH);
         self.settings_scroll.set_offset(gpui::Point::default());
     }
@@ -7114,6 +7117,10 @@ impl LauncherView {
                 kids.push((Some("set-icons"), self.settings_row(t, "set-icons", style.to_string(), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.settings_open = false;
                     v.open_icon_picker(cx);
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-wallpaper"), self.settings_row(t, "set-wallpaper", String::new(), SetTrail::Chevron, ex).on_click(cx.listener(|_v, _, _w, cx| {
+                    actions::open_wallpaper();
                     cx.notify();
                 })).into_any_element()));
                 let shape = ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop"][prefs.icon_shape.min(5) as usize];

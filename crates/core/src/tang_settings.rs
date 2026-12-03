@@ -136,7 +136,7 @@ pub fn summary(s: Section, v: &Snapshot) -> String {
             format!("{} · {icons}", v.theme)
         }
         Section::Workspaces => format!("{} · feed pages {}", plural(v.workspaces, "workspace", "workspaces"), on_off(v.feed)),
-        Section::Lowdown => format!("Weather {} · calendars", on_off(v.weather)),
+        Section::Lowdown => format!("Weather {}", on_off(v.weather)),
         Section::System => if v.default_home { "Tang is your default home".into() } else { "Tang isn't the default home".into() },
         Section::Hidden => if v.hidden == 0 { "No hidden apps".into() } else { plural(v.hidden, "hidden app", "hidden apps") },
     }
@@ -175,6 +175,7 @@ pub const ROWS: &[Row] = &[
     r("set-web", Section::Drawer, "Web search suggestions (DuckDuckGo)", "Sends what you type to DuckDuckGo", &["web", "suggestions", "duckduckgo", "internet", "search"]),
     r("set-searchfirst", Section::Drawer, "Search-first", "Home opens the keyboard and frequent apps; dock hides", &["keyboard", "search on home", "frequent"]),
     r("set-theme", Section::Look, "Theme", "Wallpaper and colours", &["theme", "colors", "colours", "palette", "wallpaper", "omarchy", "dark", "light"]),
+    r("set-wallpaper", Section::Look, "Wallpaper", "Opens the system wallpaper picker", &["wallpaper", "background", "picture"]),
     r("set-icons", Section::Look, "Icon style", "Original, tinted, or an icon pack", &["icons", "icon pack", "tinted", "original"]),
     r("set-shape", Section::Look, "Icon shape", "Mask applied to app icons", &["shape", "circle", "squircle", "rounded", "square", "teardrop"]),
     r("set-workspaces", Section::Workspaces, "Edit workspaces", "Add, rename and reorder workspaces and pages", &["workspaces", "pages", "spaces", "ws"]),
