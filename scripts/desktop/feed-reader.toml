@@ -50,4 +50,4 @@ expect_log = "reader face Dyslexic"
 tap = "Read aloud"
 wait = 2500
 shot = "read-aloud"
-expect_text = "Hang up"
+expect_text = "Stop reading aloud"
