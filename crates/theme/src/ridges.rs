@@ -61,7 +61,7 @@ mod tests {
 
     #[test]
     fn five_layers_and_sun_scale_with_screen() {
-        let t = builtin("nord").unwrap();
+        let t = builtin("wood-dark").unwrap();
         let r = ridges(&t, 1080.0, 2424.0);
         assert_eq!(r.layers.len(), 5);
         assert_eq!(r.layers[4].color, t.bg());
@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn deterministic() {
-        let t = builtin("gruvbox").unwrap();
+        let t = builtin("steel-dark").unwrap();
         assert_eq!(ridges(&t, 400.0, 800.0), ridges(&t, 400.0, 800.0));
     }
 }

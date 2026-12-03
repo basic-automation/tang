@@ -236,6 +236,16 @@ impl LauncherView {
         }
     }
 
+    /// Fresh install only (no config.toml yet): start on Tang, background 1,
+    /// light — applied like a picker tap, so the shape is copied and the
+    /// system wallpaper is set. Existing installs never get here.
+    pub(super) fn first_run_look(&mut self) {
+        let key = self.owner_key(self.current_ws());
+        log::info!("fresh install: Tang light on look {key}");
+        self.commit_preset(&key, bundle::FIRST_RUN, false);
+        self.set_look_dark(None, false);
+    }
+
     /// Icons picker: set the shown look's icon style (nothing else moves).
     pub(super) fn set_bundle_icon_style(&mut self, style: &str) {
         let key = self.owner_key(self.current_ws());
@@ -337,10 +347,11 @@ impl LauncherView {
                     }
                 }
             }
-            look::ColorSrc::Fixed { palette } => {
+            look::ColorSrc::Fixed { .. } => {
                 let name = l.preset.as_ref().map_or_else(|| "look".to_string(), |p| p.id.clone());
-                log::info!("look colours fixed ({name})");
-                self.themes.set_generated(Theme { name, palette: palette.clone() });
+                let palette = l.fixed_palette().expect("fixed colours").clone();
+                log::info!("look colours fixed ({name}, {:?})", palette.mode);
+                self.themes.set_generated(Theme { name, palette });
             }
         }
     }
@@ -366,10 +377,11 @@ impl LauncherView {
         if self.stage_bundle(&key, id) {
             return;
         }
-        self.commit_preset(&key, id);
+        self.commit_preset(&key, id, false);
     }
 
-    fn commit_preset(&mut self, key: &str, id: &str) {
+    /// `staged`: icons were pre-rendered in the theme's style and shape.
+    fn commit_preset(&mut self, key: &str, id: &str, staged: bool) {
         let Some(b) = self.bundles.list.iter().find(|b| b.id == id).cloned() else {
             log::error!("preset {id}: no such theme");
             return;
@@ -377,6 +389,11 @@ impl LauncherView {
         let bg = self.look_at(key).preset.filter(|p| p.id == id).map_or(0, |p| p.bg);
         log::info!("preset {id} (background {bg}) → look {key}");
         self.edit_look(key, |l| l.apply_preset(&b, bg));
+        // Themes are presets: the shape is copied into the Icon shape
+        // setting once, then edited on its own like everything else.
+        if let Some(shape) = b.shape {
+            self.set_icon_shape_value(shape.index(), staged);
+        }
         self.apply_bundle();
     }
 
@@ -398,15 +415,31 @@ impl LauncherView {
             let (mode, pc) = (self.config.palette_mode, self.config.palette);
             look::ColorSrc::Wallpaper { mode, vibrance: pc.vibrance, hue_shift: pc.hue_shift }
         } else {
-            let pal = l
-                .preset
+            let dark = l.is_dark(self.themes.active().palette.mode == tang_theme::Mode::Dark);
+            l.preset
                 .as_ref()
-                .and_then(|p| self.bundles.list.iter().find(|b| b.id == p.id).and_then(|b| b.theme_at(p.bg as usize)))
-                .map(|t| t.palette.clone())
-                .unwrap_or_else(|| self.themes.active().palette.clone());
-            look::ColorSrc::Fixed { palette: pal }
+                .and_then(|p| self.bundles.list.iter().find(|b| b.id == p.id).and_then(|b| look::ColorSrc::fixed_from(b, p.bg as usize, dark)))
+                .unwrap_or_else(|| look::ColorSrc::Fixed { palette: self.themes.active().palette.clone(), other: None })
         };
         self.edit_look(&key, |l| l.colors = colors);
+    }
+
+    /// Light/Dark control: the look's own setting, never flipped by a
+    /// wallpaper change.
+    pub(super) fn set_look_dark(&mut self, target: Option<&str>, dark: bool) {
+        let key = self.look_key_for(target);
+        if self.look_at(&key).dark == Some(dark) {
+            return;
+        }
+        log::info!("look {key}: {}", if dark { "dark" } else { "light" });
+        self.edit_look(&key, |l| l.set_dark(dark));
+        self.apply_bundle();
+    }
+
+    /// Whether the shown look is dark (the Light/Dark control's value).
+    pub(super) fn look_is_dark(&self, target: Option<&str>) -> bool {
+        let key = self.look_key_for(target);
+        self.look_at(&key).is_dark(self.themes.active().palette.mode == tang_theme::Mode::Dark)
     }
 
     /// Picker Wallpaper row: hand the wallpaper back to the system (Tang
@@ -445,8 +478,14 @@ impl LauncherView {
         let Some(t) = b.theme_at(0) else { return false };
         let (acc, sur, bg) = if style != "original" { (0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0, 0xff00_0000 | t.bg().0) } else { (0, 0, 0) };
         let want = (style.clone(), acc, sur, bg);
-        if self.icon_style_applied.as_ref() == Some(&want) {
+        let shape = b.shape.map(|s| s.index()).filter(|&s| s != self.layout.home.icon_shape);
+        if self.icon_style_applied.as_ref() == Some(&want) && shape.is_none() {
             return false;
+        }
+        // Render the staged icons with the theme's mask too (the setting
+        // itself changes at commit).
+        if let Some(s) = shape {
+            tang_android_bridge::actions::set_icon_shape(s);
         }
         let pack_changed = self.icon_style_applied.as_ref().map(|a| &a.0) != Some(&style);
         tang_android_bridge::actions::set_icon_style(&want.0, want.1, want.2, want.3);
@@ -484,7 +523,7 @@ impl LauncherView {
             }
         }
         self.icons = icons;
-        self.commit_preset(&st.target, &st.bundle);
+        self.commit_preset(&st.target, &st.bundle, true);
         self.last_icon_query = None;
         self.drawer_icons_requested = false;
         false
@@ -831,6 +870,10 @@ impl LauncherView {
                 Ok(true) => {
                     if which == 1 {
                         v.bundles.wall.succeeded(&key, &v.paths.cache);
+                        // A new system wallpaper: the cached Wallpaper (auto)
+                        // palette was generated from the old one.
+                        v.bundles.wallpaper_theme = None;
+                        v.bundles.wallpaper_tuning = None;
                         // Tang's own set: its id so it is never "adopted".
                         if let Some(id) = id {
                             v.bundles.wall.set_seen(id, &v.paths.cache);

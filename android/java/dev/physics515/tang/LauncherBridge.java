@@ -888,30 +888,67 @@ public final class LauncherBridge {
     static volatile int iconShape = 0;
     public static void setIconShape(int s) { iconShape = s; }
 
+    /**
+     * CSS Borders 4 corner-shape (port of tang_theme::corner_shape): a px×px
+     * square whose corners [TL, TR, BR, BL] each keep an r×r box with a
+     * superellipse(k) curve, |x/r|^e + |y/r|^e = 1, e = 2^|k|, about the
+     * box's inner corner (k ≥ 0, convex) or outer corner (k < 0, concave);
+     * k = ±∞ is a sharp corner / square notch. r is a fraction of px.
+     */
+    static android.graphics.Path cornerShapePath(int px, float[] r, float[] k) {
+        android.graphics.Path p = new android.graphics.Path();
+        int n = 24;
+        // [outer corner x, y, a = arriving edge dir, b = leaving edge dir]
+        float[][] f = { {0, 0, 0, 1, 1, 0}, {px, 0, -1, 0, 0, 1}, {px, px, 0, -1, -1, 0}, {0, px, 1, 0, 0, -1} };
+        boolean first = true;
+        for (int ci = 0; ci < 4; ci++) {
+            float[] c = f[ci];
+            float rr = Math.min(r[ci] * px, px / 2f);
+            java.util.List<double[]> pts = new java.util.ArrayList<>();
+            if (rr <= 0 || k[ci] == Float.POSITIVE_INFINITY) {
+                pts.add(new double[] {0, 0});
+                if (rr > 0) { pts.set(0, new double[] {1, 0}); pts.add(new double[] {0, 0}); pts.add(new double[] {0, 1}); }
+            } else if (k[ci] == Float.NEGATIVE_INFINITY) {
+                pts.add(new double[] {1, 0}); pts.add(new double[] {1, 1}); pts.add(new double[] {0, 1});
+            } else {
+                double e = Math.pow(2, Math.abs(k[ci]));
+                for (int i = 0; i <= n; i++) {
+                    double th = i * Math.PI / 2 / n;
+                    double u = Math.pow(Math.max(0, Math.cos(th)), 2 / e), v = Math.pow(Math.max(0, Math.sin(th)), 2 / e);
+                    pts.add(k[ci] >= 0 ? new double[] {1 - v, 1 - u} : new double[] {u, v});
+                }
+            }
+            for (double[] q : pts) {
+                float x = (float) (c[0] + (c[2] * q[0] + c[4] * q[1]) * rr), y = (float) (c[1] + (c[3] * q[0] + c[5] * q[1]) * rr);
+                if (first) { p.moveTo(x, y); first = false; } else p.lineTo(x, y);
+            }
+        }
+        p.close();
+        return p;
+    }
+
+    static float[] all4(float v) { return new float[] { v, v, v, v }; }
+
     static android.graphics.Path shapePath(int s, int px) {
         android.graphics.Path p = new android.graphics.Path();
         android.graphics.RectF r = new android.graphics.RectF(0, 0, px, px);
         float k;
+        // Mirrors tang_theme::bundle::IconShape::corners.
+        final float INF = Float.POSITIVE_INFINITY, NINF = Float.NEGATIVE_INFINITY;
         switch (s) {
             case 1: p.addOval(r, android.graphics.Path.Direction.CW); return p;
-            case 2: {
-                // Superellipse-ish squircle: four cubic arcs.
-                float h = px / 2f, c = px * 0.04f;
-                p.moveTo(h, 0);
-                p.cubicTo(px - c, 0, px, c, px, h);
-                p.cubicTo(px, px - c, px - c, px, h, px);
-                p.cubicTo(c, px, 0, px - c, 0, h);
-                p.cubicTo(0, c, c, 0, h, 0);
-                p.close();
-                return p;
-            }
-            case 3: k = px * 0.22f; p.addRoundRect(r, k, k, android.graphics.Path.Direction.CW); return p;
+            case 2: return cornerShapePath(px, all4(0.5f), all4(1.5849625f)); // squircle |x|³+|y|³=1
+            case 3: k = px * 0.30f; p.addRoundRect(r, k, k, android.graphics.Path.Direction.CW); return p;
             case 4: k = px * 0.06f; p.addRoundRect(r, k, k, android.graphics.Path.Direction.CW); return p;
             case 5: {
                 float big = px / 2f, small = px * 0.12f;
                 p.addRoundRect(r, new float[] { big, big, big, big, small, small, big, big }, android.graphics.Path.Direction.CW);
                 return p;
             }
+            case 6: return cornerShapePath(px, all4(0.22f), all4(0f));    // bevel
+            case 7: return cornerShapePath(px, all4(0.16f), all4(NINF));  // notch
+            case 8: return cornerShapePath(px, all4(0.24f), all4(-1f));   // scoop
+            case 9: return cornerShapePath(px, new float[] { 0.5f, 0f, 0.5f, 0f }, all4(1f)); // leaf
             default: return null;
         }
     }

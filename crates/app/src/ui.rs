@@ -1032,6 +1032,7 @@ impl LauncherView {
     fn new(cx: &mut Context<Self>) -> Self {
         let t0 = Instant::now();
         let paths = Paths::new();
+        let fresh_install = !paths.config.exists();
         let config = persist::load_config(&paths);
         let state = persist::load_state(&paths);
         let layout = persist::load_layout(&paths, &config);
@@ -1318,6 +1319,9 @@ impl LauncherView {
         this.bundles = bundle_view::Bundles::load(&this.paths.themes, &this.paths.cache);
         this.migrate_icon_style();
         this.migrate_looks();
+        if fresh_install {
+            this.first_run_look();
+        }
         this.migrate_tang_widgets();
         this.apply_bundle();
 
@@ -6725,7 +6729,7 @@ impl LauncherView {
             drawer_labels: h.drawer_labels,
             rail: h.rail,
             search_first: self.config.search_on_home,
-            theme: self.themes.active().name.clone(),
+            theme: { let id = self.themes.active().name.clone(); self.bundles.list.iter().find(|b| b.id == id).map_or(id, |b| b.name.clone()) },
             icon_style: self.icon_style_str(),
             workspaces: self.layout.workspaces.len(),
             feed: h.feed,
@@ -6913,6 +6917,12 @@ impl LauncherView {
                             .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(sum)),
                     )
                     .on_click(cx.listener(move |v, _, _w, cx| {
+                        // A subpage covers the top level: a tap meant for
+                        // it (Look & theme › Icon shape) must not also
+                        // open the category underneath.
+                        if v.settings_page.is_some() {
+                            return;
+                        }
                         v.settings_go(Some(s));
                         cx.notify();
                     })),
@@ -6951,6 +6961,9 @@ impl LauncherView {
                     .child(div().ty(Type::P).text_color(c(t.text())).child(r.title))
                     .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(ts::breadcrumb(r)))
                     .on_click(cx.listener(move |v, _, _w, cx| {
+                        if v.settings_page.is_some() {
+                            return;
+                        }
                         if v.focused == Some(FocusedField::SettingsSearch) {
                             v.blur_field();
                         }
@@ -7122,7 +7135,9 @@ impl LauncherView {
                 })).into_any_element()));
             }
             TSection::Look => {
-                kids.push((Some("set-theme"), self.settings_row(t, "set-theme", self.themes.active().name.clone(), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
+                let id = self.themes.active().name.clone();
+                let theme_name = self.bundles.list.iter().find(|b| b.id == id).map_or(id, |b| b.name.clone());
+                kids.push((Some("set-theme"), self.settings_row(t, "set-theme", theme_name, SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.settings_open = false;
                     v.edit.picker = Some(None);
                     cx.notify();
@@ -7132,6 +7147,11 @@ impl LauncherView {
                     "tinted" => "Tinted",
                     _ => "Icon pack",
                 };
+                let dark = self.look_is_dark(None);
+                kids.push((Some("set-dark"), self.settings_row(t, "set-dark", desc("set-dark"), SetTrail::Switch(dark), ex).on_click(cx.listener(move |v, _, _w, cx| {
+                    v.set_look_dark(None, !dark);
+                    cx.notify();
+                })).into_any_element()));
                 kids.push((Some("set-icons"), self.settings_row(t, "set-icons", style.to_string(), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.settings_open = false;
                     v.open_icon_picker(cx);
@@ -7141,7 +7161,7 @@ impl LauncherView {
                     actions::open_wallpaper();
                     cx.notify();
                 })).into_any_element()));
-                let shape = ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop"][prefs.icon_shape.min(5) as usize];
+                let shape = tang_theme::bundle::IconShape::from_index(prefs.icon_shape).name();
                 kids.push((Some("set-shape"), self.settings_row(t, "set-shape", shape.to_string(), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.shape_picker = true;
                     cx.notify();
@@ -7532,18 +7552,32 @@ impl LauncherView {
     }
 
     fn apply_icon_shape(&mut self, shape: u8, cx: &mut Context<Self>) {
+        if self.set_icon_shape_value(shape, false) {
+            self.save_layout(cx);
+        }
+    }
+
+    /// Set the Icon shape setting and re-mask every icon; `layout_dirty`
+    /// carries the save (a theme apply has no `cx`). `staged`: the icons on
+    /// screen were already rendered with this mask (a staged theme switch),
+    /// so keep them instead of re-requesting. False if unchanged.
+    pub(super) fn set_icon_shape_value(&mut self, shape: u8, staged: bool) -> bool {
         if self.layout.home.icon_shape == shape {
-            return;
+            return false;
         }
         self.layout.home.icon_shape = shape;
+        self.layout_dirty = true;
         apply_tile_shape(shape);
-        self.save_layout(cx);
         actions::set_icon_shape(shape);
+        if staged {
+            return true;
+        }
         // Redraw every icon with the new mask (the cache key includes it).
         self.icons.clear();
         self.last_icon_query = None;
         self.drawer_icons_requested = false;
         self.rebuild(false);
+        true
     }
 
     /// Icon shape picker (Pixel: Wallpaper & style → Icon shape).
@@ -7553,19 +7587,17 @@ impl LauncherView {
         }
         let t = self.themes.active();
         let sys = actions::system_icon_corner();
-        let shapes: [(&str, f32); 6] = [("System", sys), ("Circle", 0.5), ("Squircle", 0.36), ("Rounded", 0.22), ("Square", 0.06), ("Teardrop", -2.0)];
+        let shapes = tang_theme::bundle::IconShape::ALL;
         let cur = self.layout.home.icon_shape;
         let opts: Vec<AnyElement> = shapes
             .iter()
             .enumerate()
-            .map(|(n, (name, r))| {
+            .map(|(n, shape)| {
                 let s = 48.0;
-                let swatch = div().size(px(s)).bg(c(t.accent()));
-                let swatch = match *r {
-                    x if x == -2.0 => swatch.rounded_tl(px(s / 2.0)).rounded_tr(px(s / 2.0)).rounded_bl(px(s / 2.0)).rounded_br(px(s * 0.12)),
-                    // System: the system mask's measured corner.
-                    x => swatch.rounded(px(s * x)),
-                };
+                // System: the system mask's measured corner.
+                let ts = shape.corners(1.0).map_or_else(|| tang_ui::IconShape::round(sys), |corners| tang_ui::IconShape { corners });
+                let swatch = tang_ui::shape_fill(div().relative().size(px(s)), s, c(t.accent()), ts);
+                let name = shape.name();
                 let on = cur as usize == n;
                 div()
                     .id(("shape", n))
@@ -7578,7 +7610,7 @@ impl LauncherView {
                     .rounded(px(12.0))
                     .when(on, |d| d.bg(c(popup::muted(t))))
                     .child(swatch)
-                    .child(div().ty(Type::Details).text_color(c(t.text())).child(*name))
+                    .child(div().ty(Type::Details).text_color(c(t.text())).child(name))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.apply_icon_shape(n as u8, cx);
                         v.shape_picker = false;
@@ -10333,15 +10365,11 @@ fn wordmark_lines(text: &str, size: f32, wrap_w: f32) -> usize {
 /// Letter tiles follow the icon shape: the setting's value, or the system
 /// adaptive-icon mask for "System" (0).
 fn apply_tile_shape(shape: u8) {
-    let corner = match shape {
-        1 => 0.5,
-        2 => 0.36,
-        3 => 0.22,
-        4 => 0.06,
-        5 => 0.5,
-        _ => actions::system_icon_corner(),
-    };
-    tang_ui::set_icon_shape(tang_ui::IconShape { corner, teardrop: shape == 5 });
+    let corners = tang_theme::bundle::IconShape::from_index(shape).corners(1.0);
+    tang_ui::set_icon_shape(match corners {
+        Some(corners) => tang_ui::IconShape { corners },
+        None => tang_ui::IconShape::round(actions::system_icon_corner()),
+    });
 }
 
 

@@ -435,15 +435,15 @@ mod tests {
     #[test]
     fn theme_falls_back_to_default() {
         let mut l = three();
-        l.workspaces[1].theme = "outrun".into();
+        l.workspaces[1].theme = "steel".into();
         assert_eq!(l.workspace_theme(0, "wallpaper"), "wallpaper");
-        assert_eq!(l.workspace_theme(1, "wallpaper"), "outrun");
+        assert_eq!(l.workspace_theme(1, "wallpaper"), "steel");
     }
 
     #[test]
     fn workspaces_round_trip_toml() {
         let mut l = three();
-        l.workspaces[2].theme = "nord".into();
+        l.workspaces[2].theme = "wood".into();
         l.move_workspace("play", 0).unwrap();
         let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
         assert_eq!(back, l);

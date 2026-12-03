@@ -53,8 +53,14 @@ pub enum ColorSrc {
         #[serde(default)]
         hue_shift: f64,
     },
-    /// A frozen copy of a palette (copied out of the preset, not referenced).
-    Fixed { palette: Palette },
+    /// A frozen copy of a theme's palettes (copied out of the preset, not
+    /// referenced): `palette`, plus the same theme in the other mode when
+    /// it has one. [`Look::dark`] picks which is shown.
+    Fixed {
+        palette: Palette,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        other: Option<Palette>,
+    },
 }
 
 impl Default for ColorSrc {
@@ -68,7 +74,14 @@ impl PartialEq for ColorSrc {
         match (self, o) {
             (ColorSrc::Wallpaper { mode: a, vibrance: b, hue_shift: c }, ColorSrc::Wallpaper { mode: x, vibrance: y, hue_shift: z }) => a == x && b == y && c == z,
             // Palettes round-trip through text at 8 decimals: compare as stored.
-            (ColorSrc::Fixed { palette: a }, ColorSrc::Fixed { palette: b }) => palette_eq(a, b),
+            (ColorSrc::Fixed { palette: a, other: x }, ColorSrc::Fixed { palette: b, other: y }) => {
+                palette_eq(a, b)
+                    && match (x, y) {
+                        (Some(x), Some(y)) => palette_eq(x, y),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            }
             _ => false,
         }
     }
@@ -77,12 +90,22 @@ impl PartialEq for ColorSrc {
 /// Palette equality as stored (OKLCH text), so a palette read back from
 /// state.toml still equals the preset's in-memory one.
 pub fn palette_eq(a: &Palette, b: &Palette) -> bool {
-    a == b || toml::to_string(a).ok() == toml::to_string(b).ok()
+    // Text at 8 decimals can round one digit differently on a re-read, so
+    // fall back to the colours as drawn.
+    a == b
+        || toml::to_string(a).ok() == toml::to_string(b).ok()
+        || (a.mode == b.mode && a.colors().iter().zip(b.colors().iter()).all(|((_, x), (_, y))| x.to_rgb() == y.to_rgb()))
 }
 
 impl ColorSrc {
     pub fn from_config(c: &Config) -> Self {
         ColorSrc::Wallpaper { mode: c.palette_mode, vibrance: c.palette.vibrance, hue_shift: c.palette.hue_shift }
+    }
+    /// Fixed colours copied from `b` with background `bg`, `dark` first.
+    pub fn fixed_from(b: &Bundle, bg: usize, dark: bool) -> Option<ColorSrc> {
+        let main = b.theme_for(bg, dark)?;
+        let other = b.theme_for(bg, !dark).filter(|o| !palette_eq(&o.palette, &main.palette));
+        Some(ColorSrc::Fixed { palette: main.palette.clone(), other: other.map(|o| o.palette.clone()) })
     }
     pub fn is_wallpaper(&self) -> bool {
         matches!(self, ColorSrc::Wallpaper { .. })
@@ -118,6 +141,12 @@ pub struct Look {
     pub colors: ColorSrc,
     /// "original" | "tinted" | "pack:‹pkg›".
     pub icons: String,
+    /// Light/dark, the user's own setting. Applying a theme sets it from
+    /// the background's suggestion; changing the wallpaper never flips it.
+    /// `None` (older looks): fixed colours show in their own mode and
+    /// wallpaper colours follow their `mode`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dark: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<PresetStamp>,
 }
@@ -151,22 +180,26 @@ impl Look {
         let stamp = PresetStamp { id: b.id.clone(), bg, fingerprint: fingerprint(b) };
         if bundle::uses_palette_mode(b) {
             let (mode, pc) = tuning.unwrap_or_default();
+            let dark = match mode {
+                PaletteMode::Dark => Some(true),
+                PaletteMode::Light => Some(false),
+                _ => None,
+            };
             return Look {
                 inherit: false,
                 wallpaper: WallpaperSrc::System,
                 colors: ColorSrc::Wallpaper { mode, vibrance: pc.vibrance, hue_shift: pc.hue_shift },
                 icons,
+                dark,
                 preset: Some(stamp),
             };
         }
-        let colors = match b.theme_at(bg as usize) {
-            Some(t) => ColorSrc::Fixed { palette: t.palette.clone() },
-            None => {
-                let (mode, pc) = tuning.unwrap_or_default();
-                ColorSrc::Wallpaper { mode, vibrance: pc.vibrance, hue_shift: pc.hue_shift }
-            }
-        };
-        Look { inherit: false, wallpaper: WallpaperSrc::Bundle { id: b.id.clone(), bg }, colors, icons, preset: Some(stamp) }
+        let dark = b.suggests_dark(bg as usize);
+        let colors = ColorSrc::fixed_from(b, bg as usize, dark).unwrap_or_else(|| {
+            let (mode, pc) = tuning.unwrap_or_default();
+            ColorSrc::Wallpaper { mode, vibrance: pc.vibrance, hue_shift: pc.hue_shift }
+        });
+        Look { inherit: false, wallpaper: WallpaperSrc::Bundle { id: b.id.clone(), bg }, colors, icons, dark: Some(dark), preset: Some(stamp) }
     }
 
     /// Re-stamp this look from `b` (picker tap / Re-apply). Keeps the look's
@@ -174,6 +207,34 @@ impl Look {
     pub fn apply_preset(&mut self, b: &Bundle, bg: u32) {
         let tuning = self.colors.tuning();
         *self = Look::from_preset(b, bg, tuning);
+    }
+
+    /// The fixed palette shown now (by [`Look::dark`]); `None` for
+    /// wallpaper colours.
+    pub fn fixed_palette(&self) -> Option<&Palette> {
+        let ColorSrc::Fixed { palette, other } = &self.colors else { return None };
+        let Some(dark) = self.dark else { return Some(palette) };
+        let want = if dark { tang_theme::Mode::Dark } else { tang_theme::Mode::Light };
+        Some([Some(palette), other.as_ref()].into_iter().flatten().find(|p| p.mode == want).unwrap_or(palette))
+    }
+
+    /// Whether this look is shown dark, given what wallpaper colours would
+    /// pick (`auto_dark`, for an unset look on wallpaper colours).
+    pub fn is_dark(&self, auto_dark: bool) -> bool {
+        match (self.dark, self.fixed_palette()) {
+            (Some(d), _) => d,
+            (None, Some(p)) => p.mode == tang_theme::Mode::Dark,
+            (None, None) => auto_dark,
+        }
+    }
+
+    /// The Light/Dark control: the user's choice, kept until they change it.
+    pub fn set_dark(&mut self, dark: bool) {
+        self.inherit = false;
+        self.dark = Some(dark);
+        if let ColorSrc::Wallpaper { mode, .. } = &mut self.colors {
+            *mode = if dark { PaletteMode::Dark } else { PaletteMode::Light };
+        }
     }
 
     pub fn icon_style(&self) -> IconStyle {
@@ -194,7 +255,7 @@ impl Look {
         match self.preset_bundle(bundles) {
             Some(b) => {
                 let want = Look::from_preset(b, st.bg, self.colors.tuning());
-                self.wallpaper != want.wallpaper || self.colors != want.colors || self.icons != want.icons
+                self.wallpaper != want.wallpaper || self.colors != want.colors || self.icons != want.icons || self.dark != want.dark
             }
             None => !matches!(&self.wallpaper, WallpaperSrc::Bundle { id, bg } if *id == st.id && *bg == st.bg),
         }
@@ -219,16 +280,22 @@ impl Look {
         }
         let next = b.next_background(bg as usize) as u32;
         let stamped = self.preset.as_ref().is_some_and(|s| s.id == b.id) && !self.is_modified(bundles);
+        // A new wallpaper never flips light/dark.
+        let dark = self.dark;
         if stamped {
             let icons = self.icons.clone();
             self.apply_preset(b, next);
             self.icons = icons;
+            if let Some(d) = dark {
+                self.dark = Some(d);
+            }
         } else {
             self.wallpaper = WallpaperSrc::Bundle { id: b.id.clone(), bg: next };
-            let colours_follow = matches!((&self.colors, b.theme_at(bg as usize)), (ColorSrc::Fixed { palette }, Some(t)) if palette_eq(palette, &t.palette));
+            let d = dark.unwrap_or_else(|| b.suggests_dark(bg as usize));
+            let colours_follow = ColorSrc::fixed_from(b, bg as usize, d).is_some_and(|c| c == self.colors);
             if colours_follow {
-                if let Some(t) = b.theme_at(next as usize) {
-                    self.colors = ColorSrc::Fixed { palette: t.palette.clone() };
+                if let Some(c) = ColorSrc::fixed_from(b, next as usize, d) {
+                    self.colors = c;
                 }
             }
         }
@@ -243,7 +310,11 @@ impl Look {
         if self.colors.is_wallpaper() {
             return None;
         }
-        let (mode, pc) = last_tuning.unwrap_or_default();
+        let (mut mode, pc) = last_tuning.unwrap_or_default();
+        // The user's light/dark survives the new wallpaper.
+        if let Some(d) = self.dark {
+            mode = if d { PaletteMode::Dark } else { PaletteMode::Light };
+        }
         Some(std::mem::replace(&mut self.colors, ColorSrc::Wallpaper { mode, vibrance: pc.vibrance, hue_shift: pc.hue_shift }))
     }
 }
@@ -347,10 +418,10 @@ mod tests {
 
     #[test]
     fn reapply_restores_remixed_preset_exactly() {
-        // Device case: Retro Stripe stamp, then an external wallpaper adopted
+        // Device case: Wood stamp, then an external wallpaper adopted
         // (System wallpaper, colours from it) = remixed; a tap restores it.
         let bs = bundles();
-        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
+        let rs = bs.iter().find(|b| b.id == "wood").unwrap();
         let mut l = Look::from_preset(rs, 2, None);
         l.adopt_wallpaper(WallpaperSrc::System, None);
         assert!(l.is_modified(&bs));
@@ -358,8 +429,8 @@ mod tests {
         l.apply_preset(rs, bg);
         assert!(!l.is_modified(&bs));
         assert!(!l.inherit);
-        assert_eq!(l.wallpaper, WallpaperSrc::Bundle { id: "retro-stripe".into(), bg: 2 });
-        assert_eq!(l.colors, ColorSrc::Fixed { palette: rs.theme_at(2).unwrap().palette.clone() });
+        assert_eq!(l.wallpaper, WallpaperSrc::Bundle { id: "wood".into(), bg: 2 });
+        assert_eq!(l.colors, ColorSrc::fixed_from(rs, 2, true).unwrap());
         assert_eq!(l, Look::from_preset(rs, 2, None));
     }
 
@@ -384,17 +455,17 @@ mod tests {
     #[test]
     fn fixed_bundle_with_bg_and_pack_override() {
         let bs = bundles();
-        let cfg = Config { theme: "retro-stripe".into(), ..Config::default() };
+        let cfg = Config { theme: "wood".into(), ..Config::default() };
         let mut st = State::default();
-        st.bundle_bg.insert("retro-stripe".into(), 3);
-        st.bundle_icons.insert("retro-stripe".into(), "pack:com.example.icons".into());
+        st.bundle_bg.insert("wood".into(), 3);
+        st.bundle_icons.insert("wood".into(), "pack:com.example.icons".into());
         migrate(&mut st, &cfg, &layout(&[("a", "default")]), &bs);
         let d = &st.looks[DEFAULT_LOOK];
-        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
-        assert_eq!(d.wallpaper, WallpaperSrc::Bundle { id: "retro-stripe".into(), bg: 3 });
-        assert_eq!(d.colors, ColorSrc::Fixed { palette: rs.theme_at(3).unwrap().palette.clone() });
+        let rs = bs.iter().find(|b| b.id == "wood").unwrap();
+        assert_eq!(d.wallpaper, WallpaperSrc::Bundle { id: "wood".into(), bg: 3 });
+        assert_eq!(d.colors, ColorSrc::fixed_from(rs, 3, true).unwrap());
         assert_eq!(d.icons, "pack:com.example.icons");
-        assert_eq!(d.preset, Some(PresetStamp { id: "retro-stripe".into(), bg: 3, fingerprint: fingerprint(rs) }));
+        assert_eq!(d.preset, Some(PresetStamp { id: "wood".into(), bg: 3, fingerprint: fingerprint(rs) }));
         // The icon override counts as an edit; colours and wallpaper are the preset's.
         assert!(d.is_modified(&bs));
     }
@@ -402,28 +473,49 @@ mod tests {
     #[test]
     fn per_workspace_override_unknown_and_default() {
         let bs = bundles();
-        let cfg = Config { theme: "outrun".into(), ..Config::default() };
+        let cfg = Config { theme: "steel".into(), ..Config::default() };
         let mut st = State::default();
-        migrate(&mut st, &cfg, &layout(&[("a", "default"), ("b", "nord"), ("c", "no-such-theme"), ("d", "")]), &bs);
+        migrate(&mut st, &cfg, &layout(&[("a", "default"), ("b", "craft"), ("c", "no-such-theme"), ("d", "")]), &bs);
         assert!(st.looks[&ws_key("a")].inherit);
         assert!(st.looks[&ws_key("d")].inherit);
         let b = &st.looks[&ws_key("b")];
         assert!(!b.inherit);
-        assert_eq!(b.wallpaper, WallpaperSrc::Bundle { id: "nord".into(), bg: 0 });
+        assert_eq!(b.wallpaper, WallpaperSrc::Bundle { id: "craft".into(), bg: 0 });
         // Unknown id falls back to auto, as before.
         let c = &st.looks[&ws_key("c")];
         assert_eq!(c.wallpaper, WallpaperSrc::System);
         assert!(c.colors.is_wallpaper());
-        assert_eq!(resolve(&st.looks, &ws_key("a")).unwrap().preset.as_ref().unwrap().id, "outrun");
-        assert_eq!(resolve(&st.looks, &ws_key("b")).unwrap().preset.as_ref().unwrap().id, "nord");
+        assert_eq!(resolve(&st.looks, &ws_key("a")).unwrap().preset.as_ref().unwrap().id, "steel");
+        assert_eq!(resolve(&st.looks, &ws_key("b")).unwrap().preset.as_ref().unwrap().id, "craft");
+    }
+
+    #[test]
+    fn removed_builtin_themes_migrate_to_wallpaper_auto() {
+        // Retro Stripe, Outrun and the bundled Omarchy themes are gone.
+        let bs = bundles();
+        let cfg = Config { theme: "retro-stripe".into(), ..Config::default() };
+        let mut st = State::default();
+        st.bundle_bg.insert("retro-stripe".into(), 4);
+        migrate(&mut st, &cfg, &layout(&[("a", "default"), ("b", "tokyo-night"), ("c", "outrun")]), &bs);
+        for k in [DEFAULT_LOOK.to_string(), ws_key("b"), ws_key("c")] {
+            let l = &st.looks[&k];
+            assert_eq!(l.wallpaper, WallpaperSrc::System, "{k}");
+            assert!(l.colors.is_wallpaper(), "{k}");
+            assert_eq!(l.preset.as_ref().unwrap().id, bundle::WALLPAPER, "{k}");
+        }
+        // A look already stamped from a removed theme keeps its values.
+        let mut l = Look::from_preset(bs.iter().find(|b| b.id == "wood").unwrap(), 1, None);
+        l.preset.as_mut().unwrap().id = "outrun".into();
+        assert!(l.preset_bundle(&bs).is_none());
+        assert!(!l.preset_updated(&bs));
     }
 
     #[test]
     fn migration_is_idempotent_and_round_trips() {
         let bs = bundles();
-        let cfg = Config { theme: "retro-stripe".into(), ..Config::default() };
+        let cfg = Config { theme: "wood".into(), ..Config::default() };
         let mut st = State::default();
-        st.bundle_bg.insert("retro-stripe".into(), 2);
+        st.bundle_bg.insert("wood".into(), 2);
         let l = layout(&[("a", "default"), ("b", "wallpaper")]);
         assert!(migrate(&mut st, &cfg, &l, &bs));
         let once = st.clone();
@@ -437,7 +529,7 @@ mod tests {
     #[test]
     fn edits_are_independent_of_the_preset() {
         let bs = bundles();
-        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
+        let rs = bs.iter().find(|b| b.id == "wood").unwrap();
         let mut look = Look::from_preset(rs, 1, None);
         assert!(!look.is_modified(&bs));
         // Change only the wallpaper: colours and icons stay put.
@@ -445,11 +537,11 @@ mod tests {
         look.wallpaper = WallpaperSrc::File { path: "looks/x/1.jpg".into() };
         assert_eq!(look.colors, colors);
         assert!(look.is_modified(&bs));
-        assert_eq!(look.preset.as_ref().unwrap().id, "retro-stripe", "stamp survives edits");
+        assert_eq!(look.preset.as_ref().unwrap().id, "wood", "stamp survives edits");
         // Change only the icons.
         let mut l2 = Look::from_preset(rs, 1, None);
         l2.icons = "tinted".into();
-        assert_eq!(l2.wallpaper, WallpaperSrc::Bundle { id: "retro-stripe".into(), bg: 1 });
+        assert_eq!(l2.wallpaper, WallpaperSrc::Bundle { id: "wood".into(), bg: 1 });
         assert!(l2.is_modified(&bs));
         // Re-apply snaps back exactly.
         look.apply_preset(rs, 1);
@@ -459,7 +551,7 @@ mod tests {
     #[test]
     fn adopting_a_wallpaper_switches_fixed_colours_to_wallpaper() {
         let bs = bundles();
-        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
+        let rs = bs.iter().find(|b| b.id == "wood").unwrap();
         let mut look = Look::from_preset(rs, 0, None);
         let undo = look.adopt_wallpaper(WallpaperSrc::File { path: "p.png".into() }, None);
         assert!(matches!(undo, Some(ColorSrc::Fixed { .. })));
@@ -473,14 +565,14 @@ mod tests {
     #[test]
     fn next_background_moves_stamp_only_when_unmodified() {
         let bs = bundles();
-        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
+        let rs = bs.iter().find(|b| b.id == "wood").unwrap();
         let mut look = Look::from_preset(rs, 0, None);
         assert!(look.next_background(&bs));
         assert_eq!(look, Look::from_preset(rs, 1, None));
         // Remixed colours: only the wallpaper moves.
         look.colors = ColorSrc::default();
         assert!(look.next_background(&bs));
-        assert_eq!(look.wallpaper, WallpaperSrc::Bundle { id: "retro-stripe".into(), bg: 2 });
+        assert_eq!(look.wallpaper, WallpaperSrc::Bundle { id: "wood".into(), bg: 2 });
         assert!(look.colors.is_wallpaper());
         assert_eq!(look.preset.as_ref().unwrap().bg, 1);
     }
@@ -488,19 +580,19 @@ mod tests {
     #[test]
     fn removed_bundle_and_out_of_range_bg() {
         let bs = bundles();
-        let mut look = Look::from_preset(bs.iter().find(|b| b.id == "nord").unwrap(), 0, None);
+        let mut look = Look::from_preset(bs.iter().find(|b| b.id == "craft").unwrap(), 0, None);
         assert!(!look.is_modified(&[]), "gone bundle: compare against the stamp");
         look.wallpaper = WallpaperSrc::System;
         assert!(look.is_modified(&[]));
-        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
-        assert_eq!(Look::from_preset(rs, 99, None).wallpaper, WallpaperSrc::Bundle { id: "retro-stripe".into(), bg: 5 });
+        let rs = bs.iter().find(|b| b.id == "wood").unwrap();
+        assert_eq!(Look::from_preset(rs, 99, None).wallpaper, WallpaperSrc::Bundle { id: "wood".into(), bg: 3 });
     }
 
     #[test]
     fn ensure_gives_new_workspaces_an_inheriting_look() {
         let bs = bundles();
         let mut st = State::default();
-        let mut l = layout(&[("a", "nord")]);
+        let mut l = layout(&[("a", "craft")]);
         migrate(&mut st, &Config::default(), &l, &bs);
         l.workspaces.push(WorkspaceLayout::new("z", "z", 1));
         assert!(ensure(&mut st, &l));
@@ -512,7 +604,7 @@ mod tests {
     fn ensure_drops_looks_of_deleted_workspaces() {
         let bs = bundles();
         let mut st = State::default();
-        let mut l = layout(&[("a", "nord"), ("z", "nord")]);
+        let mut l = layout(&[("a", "craft"), ("z", "craft")]);
         migrate(&mut st, &Config::default(), &l, &bs);
         st.looks.get_mut(&ws_key("z")).unwrap().inherit = false;
         l.workspaces.retain(|w| w.id != "z");
@@ -524,14 +616,14 @@ mod tests {
         assert!(st.looks[&ws_key("z")].inherit);
     }
 
-    /// Repro (Retro Stripe, then a home-only system wallpaper the image of
+    /// Repro (a fixed preset, then a home-only system wallpaper the image of
     /// which can't be copied): an inheriting ws look adopts as System, colours
     /// from the wallpaper, and that survives the state.toml round trip.
     #[test]
     fn adopt_system_into_inheriting_look_round_trips() {
         let b = bundles().into_iter().find(|b| b.id != bundle::WALLPAPER).expect("a fixed preset");
         let palette = b.theme_at(0).expect("a theme").palette.clone();
-        let fixed = ColorSrc::Fixed { palette };
+        let fixed = ColorSrc::Fixed { palette, other: None };
         let mut l = Look { inherit: true, wallpaper: WallpaperSrc::Bundle { id: b.id.clone(), bg: 0 }, colors: fixed.clone(), ..Default::default() };
         let undo = l.adopt_wallpaper(WallpaperSrc::System, None);
         assert_eq!(undo, Some(fixed), "fixed colours handed back for undo");
@@ -546,6 +638,72 @@ mod tests {
         let back: BTreeMap<String, Look> = toml::from_str(&text).unwrap();
         assert_eq!(back[&ws_key("home")], l);
         assert_eq!(resolve(&back, &ws_key("home")), Some(&l), "resolves to itself, not the default");
+    }
+
+    #[test]
+    fn light_dark_is_the_users_and_wallpapers_only_suggest() {
+        let bs = bundles();
+        let stone = bs.iter().find(|b| b.id == "stone").unwrap();
+        // Backgrounds 1–2 suggest light, 3–4 dark.
+        assert_eq!(Look::from_preset(stone, 0, None).dark, Some(false));
+        assert_eq!(Look::from_preset(stone, 2, None).dark, Some(true));
+        // Dark mode on Stone 1: allowed, and the dark palette shows.
+        let mut l = Look::from_preset(stone, 0, None);
+        l.set_dark(true);
+        assert_eq!(l.fixed_palette().unwrap().mode, tang_theme::Mode::Dark);
+        assert_eq!(l.wallpaper, WallpaperSrc::Bundle { id: "stone".into(), bg: 0 });
+        assert!(l.is_modified(&bs));
+        // Cycling the wallpaper never flips it, stamped or not.
+        for _ in 0..4 {
+            assert!(l.next_background(&bs));
+            assert_eq!(l.dark, Some(true));
+            assert_eq!(l.fixed_palette().unwrap().mode, tang_theme::Mode::Dark);
+        }
+        let mut m = Look::from_preset(stone, 0, None);
+        m.next_background(&bs);
+        m.next_background(&bs);
+        assert_eq!(m.dark, Some(false), "stamped look keeps light on background 3");
+        // An adopted wallpaper keeps it too.
+        l.adopt_wallpaper(WallpaperSrc::System, None);
+        assert_eq!(l.dark, Some(true));
+        assert!(matches!(l.colors, ColorSrc::Wallpaper { mode: PaletteMode::Dark, .. }));
+        // Survives state.toml.
+        let back: Look = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
+        // Older looks (no `dark`) show their stored palette's own mode.
+        let old = Look { colors: ColorSrc::Fixed { palette: tang_theme::builtin("wood-dark").unwrap().palette, other: None }, ..Default::default() };
+        assert!(old.is_dark(false));
+        let old: Look = toml::from_str(&toml::to_string(&old).unwrap()).unwrap();
+        assert_eq!(old.dark, None);
+    }
+
+    /// Icon shape is its own setting (`HomePrefs::icon_shape`): picking one
+    /// after a theme leaves the look, and the theme stamp, untouched, and
+    /// both survive a restart (state.toml + layout.toml round trip).
+    #[test]
+    fn shape_change_keeps_the_theme() {
+        let bs = bundles();
+        let stone = bs.iter().find(|b| b.id == "stone").unwrap();
+        let mut st = State::default();
+        let mut layout = layout(&[("a", "default")]);
+        st.looks.insert(DEFAULT_LOOK.into(), Look::from_preset(stone, 0, None));
+        layout.home.icon_shape = stone.shape.unwrap().index();
+        let before = st.looks[DEFAULT_LOOK].clone();
+        // The user picks Squircle.
+        layout.home.icon_shape = bundle::IconShape::Squircle.index();
+        let l = &st.looks[DEFAULT_LOOK];
+        assert_eq!(l, &before);
+        assert_eq!(l.preset.as_ref().unwrap().id, "stone");
+        assert!(!l.is_modified(&bs), "still Stone, not remixed");
+        assert_eq!((l.icons.as_str(), l.dark), ("tinted", Some(false)));
+        assert_eq!(l.wallpaper, WallpaperSrc::Bundle { id: "stone".into(), bg: 0 });
+        assert_eq!(l.fixed_palette(), Some(&stone.theme_for(0, false).unwrap().palette));
+        // Restart: both files read back.
+        let st2 = round_trip(&st);
+        let layout2: Layout = toml::from_str(&toml::to_string(&layout).unwrap()).unwrap();
+        assert_eq!(bundle::IconShape::from_index(layout2.home.icon_shape), bundle::IconShape::Squircle);
+        assert_eq!(st2.looks[DEFAULT_LOOK].preset.as_ref().unwrap().id, "stone");
+        assert!(!st2.looks[DEFAULT_LOOK].is_modified(&bs));
     }
 
     /// Adopting over wallpaper colours keeps them (no undo, no flip).

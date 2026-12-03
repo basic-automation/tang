@@ -93,13 +93,13 @@ pub fn load_state(paths: &Paths) -> State {
 /// `adb shell run-as dev.physics515.tang` (or push a file); it is
 /// re-read whenever the launcher comes back to the foreground.
 pub const DEFAULT_CONFIG: &str = r#"# Launcher config. Re-read when the launcher resumes.
-# Themes: builtin names (tokyo-night, catppuccin, catppuccin-latte, everforest,
-# gruvbox, kanagawa, nord, rose-pine) or an Omarchy colors.toml placed in
+# Themes: the curated themes (stone, wood, steel, craft, tang) or an Omarchy
+# colors.toml placed in
 # files/themes/<name>/colors.toml or files/themes/<name>.toml.
 # "wallpaper" generates a theme from the system (Monet) wallpaper colours and
 # follows wallpaper and dark-mode changes; it is also written to
 # files/themes/wallpaper/colors.toml so you can copy it.
-theme = "wallpaper"
+theme = "tang"
 palette_mode = "wallpaper"  # "wallpaper" (dark wallpaper → dark theme), "system" (follow dark mode), "dark" or "light"
 display_gamut = "auto"   # "auto" (Display-P3 on wide-gamut screens), "srgb" or "p3"; read at startup
 

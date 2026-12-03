@@ -13,6 +13,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod bundle;
+pub mod corner_shape;
 pub mod ridges;
 pub mod color;
 pub use color::{contrast_ratio, srgb8_to_p3_in_place, ACHROMATIC, max_chroma, relative_luminance, Gamut, Oklab, Oklch};
@@ -274,25 +275,21 @@ pub enum Error {
     Unknown(String),
 }
 
+/// Curated palettes, `‹theme›-light` / `‹theme›-dark`.
 const BUILTIN: &[(&str, &str)] = &[
-    ("tokyo-night", include_str!("../themes/tokyo-night.toml")),
-    ("catppuccin", include_str!("../themes/catppuccin.toml")),
-    ("catppuccin-latte", include_str!("../themes/catppuccin-latte.toml")),
-    ("gruvbox", include_str!("../themes/gruvbox.toml")),
-    ("nord", include_str!("../themes/nord.toml")),
-    ("rose-pine", include_str!("../themes/rose-pine.toml")),
-    ("everforest", include_str!("../themes/everforest.toml")),
-    ("kanagawa", include_str!("../themes/kanagawa.toml")),
-    ("retro-stripe-memphis", include_str!("../themes/retro-stripe-memphis.toml")),
-    ("retro-stripe-chevron", include_str!("../themes/retro-stripe-chevron.toml")),
-    ("retro-stripe-topo", include_str!("../themes/retro-stripe-topo.toml")),
-    ("retro-stripe-waves", include_str!("../themes/retro-stripe-waves.toml")),
-    ("retro-stripe-ribbon", include_str!("../themes/retro-stripe-ribbon.toml")),
-    ("retro-stripe-band", include_str!("../themes/retro-stripe-band.toml")),
-    ("outrun", include_str!("../themes/outrun.toml")),
+    ("stone-light", include_str!("../themes/stone-light.toml")),
+    ("stone-dark", include_str!("../themes/stone-dark.toml")),
+    ("wood-light", include_str!("../themes/wood-light.toml")),
+    ("wood-dark", include_str!("../themes/wood-dark.toml")),
+    ("steel-light", include_str!("../themes/steel-light.toml")),
+    ("steel-dark", include_str!("../themes/steel-dark.toml")),
+    ("craft-light", include_str!("../themes/craft-light.toml")),
+    ("craft-dark", include_str!("../themes/craft-dark.toml")),
+    ("tang-light", include_str!("../themes/tang-light.toml")),
+    ("tang-dark", include_str!("../themes/tang-dark.toml")),
 ];
 
-pub const DEFAULT: &str = "tokyo-night";
+pub const DEFAULT: &str = "stone-light";
 
 /// Built-in theme names.
 pub fn builtin_names() -> impl Iterator<Item = &'static str> {
@@ -413,7 +410,7 @@ mod tests {
 
     #[test]
     fn mix_ends_and_middle() {
-        let (a, b) = (builtin("nord").unwrap().palette, builtin("catppuccin-latte").unwrap().palette);
+        let (a, b) = (builtin("wood-dark").unwrap().palette, builtin("stone-light").unwrap().palette);
         assert_eq!(a.mix(&b, 0.0).accent.to_rgb(), a.accent.to_rgb());
         assert_eq!(a.mix(&b, 1.0).accent.to_rgb(), b.accent.to_rgb());
         let mid = a.mix(&b, 0.5);
@@ -441,16 +438,20 @@ mod tests {
     }
 
     #[test]
-    fn tokyo_night_values() {
-        let t = builtin("tokyo-night").unwrap();
-        assert_eq!(t.bg(), Rgb(0x1a1b26));
-        assert_eq!(t.accent(), Rgb(0x7aa2f7));
+    fn wood_values() {
+        let t = builtin("wood-dark").unwrap();
+        assert_eq!(t.bg(), Rgb(WOOD_BG));
+        assert_eq!(t.accent(), Rgb(WOOD_ACCENT));
         assert_eq!(t.palette.mode, Mode::Dark);
     }
 
+    /// Wood's generated `background` / `accent` (themes/wood.toml).
+    const WOOD_BG: u32 = 0x1a120d;
+    const WOOD_ACCENT: u32 = 0xd98a4e;
+
     #[test]
     fn light_theme_mode() {
-        assert_eq!(builtin("catppuccin-latte").unwrap().palette.mode, Mode::Light);
+        assert_eq!(builtin("stone-light").unwrap().palette.mode, Mode::Light);
     }
 
     #[test]
@@ -472,15 +473,15 @@ mod tests {
         assert_eq!(s.active().name, DEFAULT);
     }
 
-    fn tokyo_src() -> &'static str {
-        BUILTIN[0].1
+    fn wood_src() -> &'static str {
+        BUILTIN.iter().find(|(n, _)| *n == "wood-dark").unwrap().1
     }
 
     #[test]
     fn user_omarchy_dir_overrides_and_lists() {
         let d = tempfile::tempdir().unwrap();
         fs::create_dir(d.path().join("mine")).unwrap();
-        fs::write(d.path().join("mine/colors.toml"), tokyo_src().replace("#7aa2f7", "#ff0000")).unwrap();
+        fs::write(d.path().join("mine/colors.toml"), wood_src().replace("#d98a4e", "#ff0000")).unwrap();
         let mut s = ThemeStore::new(Some(d.path().into()));
         assert!(s.names().contains(&"mine".to_string()));
         assert_eq!(s.set("mine").unwrap().accent(), Rgb(0xff0000));
@@ -490,14 +491,14 @@ mod tests {
     fn live_reload_on_edit_and_survives_broken_edit() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("live.toml");
-        fs::write(&p, tokyo_src()).unwrap();
+        fs::write(&p, wood_src()).unwrap();
         let mut s = ThemeStore::new(Some(d.path().into()));
         s.set("live").unwrap();
         assert_eq!(s.reload_if_changed(), Ok(false));
 
         // Force a distinct mtime regardless of filesystem resolution.
         let later = SystemTime::now() + std::time::Duration::from_secs(5);
-        fs::write(&p, tokyo_src().replace("#7aa2f7", "#00ff00")).unwrap();
+        fs::write(&p, wood_src().replace("#d98a4e", "#00ff00")).unwrap();
         fs::File::options().write(true).open(&p).unwrap().set_modified(later).unwrap();
         assert_eq!(s.reload_if_changed(), Ok(true));
         assert_eq!(s.active().accent(), Rgb(0x00ff00));
@@ -514,7 +515,8 @@ mod tests {
         src.lines()
             .filter_map(|l| {
                 let (k, v) = l.split_once('=')?;
-                let v = v.trim().trim_matches('"');
+                let v = v.split('#').nth(1).map(|x| format!("#{}", x.trim().trim_matches('"')))?;
+                let v = v.as_str();
                 v.starts_with('#').then(|| (k.trim().to_string(), v.parse().unwrap()))
             })
             .collect()
@@ -571,10 +573,10 @@ mod tests {
 
     #[test]
     fn mixed_hex_and_oklch_file_parses() {
-        let src = tokyo_src().replace("\"#7aa2f7\"", "\"oklch(0.7 0.15 260)\"");
+        let src = wood_src().replace("\"#d98a4e\"", "\"oklch(0.7 0.15 260)\"");
         let t = Theme::parse("m", &src).unwrap();
         assert_eq!(t.palette.accent, Oklch::new(0.7, 0.15, 260.0));
-        assert_eq!(t.bg(), Rgb(0x1a1b26));
+        assert_eq!(t.bg(), Rgb(WOOD_BG));
     }
 
     #[test]

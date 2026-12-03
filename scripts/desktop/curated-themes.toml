@@ -1,0 +1,217 @@
+# Fresh data dir = fresh install: home-start must be Tang, background 1,
+# light, Leaf icons. Then: the picker, each theme applied from the palette, then
+# Stone 1 switched to dark in Settings → Look & theme, then Wallpaper (auto)
+# in both modes. Theme shapes: Stone bevel, Wood rounded, Steel notch, Craft scoop, Tang leaf.
+#   scripts/desktop.sh --headless --data <fresh dir> --script scripts/desktop/curated-themes.toml
+[[step]]
+wait = 2000
+expect_text = "Find that thang"
+shot = "home-start"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Themes"
+wait = 1500
+shot = "picker"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme stone"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "stone"
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme wood"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "wood"
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme steel"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "steel"
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme craft"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "craft"
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme tang"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "tang"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Themes"
+wait = 1500
+shot = "picker-tang-applied"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme stone"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "stone-1-light"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1500
+shot = "settings-look-light"
+[[step]]
+tap = "Dark mode"
+wait = 1500
+shot = "settings-look-dark"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+shot = "stone-1-dark"
+# Wallpaper (auto): the wallpaper's own hint first, then Dark mode on and off.
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme wallpaper"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "auto-default"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = "Dark mode"
+wait = 2000
+shot = "auto-settings-toggled"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+shot = "auto-toggled"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = "Dark mode"
+wait = 2000
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+shot = "auto-toggled-back"
+# Icon shape picker (every shape side by side), over Look & theme — not
+# Gestures & feedback (taps used to fall through to the settings list).
+# Stone first, then Squircle: the theme must stay Stone (shape independence).
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme stone"
+wait = 500
+[[step]]
+key = "enter"
+wait = 2500
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = "Icon shape"
+wait = 1500
+expect_no_text = "Haptics"
+shot = "shape-picker"
+[[step]]
+tap = [300, 600]
+wait = 1500
+expect_no_text = "Haptics"
+expect_text = "Stone"
+shot = "stone-squircle-settings"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+shot = "stone-squircle"

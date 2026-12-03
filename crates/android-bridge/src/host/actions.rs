@@ -127,6 +127,7 @@ pub fn set_icon_style(style: &str, accent: u32, surface: u32, bg: u32) {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (style, accent, surface, bg).hash(&mut h);
     crate::icons::STYLE.store(h.finish(), std::sync::atomic::Ordering::Relaxed);
+    *crate::host::TINT.lock().unwrap() = (style == "tinted").then_some((accent, surface));
 }
 pub fn icon_packs() -> Vec<(String, String)> {
     vec![]

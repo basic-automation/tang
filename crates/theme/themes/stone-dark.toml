@@ -1,0 +1,34 @@
+# Tang curated theme "stone" (dark). Hand-tuned roles (design/tools/lib.py,
+# design commit 835a36c): background, lighter_background, *foreground,
+# accent, blue, muted, yellow. Other slots: tang-palette from wallpaper 1.
+mode = "dark"
+
+accent = "#d29a92"
+selection = "#6b390c" # oklch(0.40083057 0.08964348 56.303424)
+muted = "#48403d"
+
+background = "#1a1817"
+dark_background = "#1b130e" # oklch(0.19410000 0.01579482 53.442158)
+darker_background = "#140c08" # oklch(0.16410000 0.01579482 53.442158)
+lighter_background = "#2e2a28"
+
+foreground = "#eee8e5"
+dark_foreground = "#b5a9a4"
+light_foreground = "#d6c3b6" # oklch(0.82830818 0.02805064 56.303424)
+bright_foreground = "#eee8e5"
+
+red = "#cda19b" # oklch(0.74846043 0.05314495 27.000000)
+yellow = "#ebb3a9"
+orange = "#d8ba9f" # oklch(0.80846043 0.04991794 65.000000)
+green = "#92c293" # oklch(0.76846043 0.08458435 145.000000)
+cyan = "#92bdbf" # oklch(0.76846043 0.04572033 200.000000)
+blue = "#9a8574"
+magenta = "#cd9ac8" # oklch(0.74846043 0.08718359 330.000000)
+brown = "#8e7c70" # oklch(0.59846043 0.02852185 55.000000)
+
+bright_red = "#dcbfbb" # oklch(0.82846043 0.03340054 27.000000)
+bright_yellow = "#ebb3a9"
+bright_green = "#a7dea8" # oklch(0.84846043 0.09338994 145.000000)
+bright_cyan = "#a7d8da" # oklch(0.84846043 0.05048001 200.000000)
+bright_blue = "#9a8574"
+bright_magenta = "#dcbbd8" # oklch(0.82846043 0.05459805 330.000000)
