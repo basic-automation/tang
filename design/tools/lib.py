@@ -127,8 +127,6 @@ def variables():
         cmd("variable.create", {"collection": "Theme", "name": vn, "type": "color",
                                 "values": {m: THEMES_ALL[m][key] for m in names},
                                 "description": f"Tang theme role `{vn}`"})
-    cmd("variable.createCollection", {"name": "Palette", "modes": ["Retro Stripe"]})
-    for n, v in K.P.items(): cmd("variable.create", {"collection": "Palette", "name": n, "type": "color", "value": v})
     cmd("variable.createCollection", {"name": "Size", "modes": ["Default"]})
     for n, v in SIZES.items(): cmd("variable.create", {"collection": "Size", "name": n, "type": "number", "value": v})
 
@@ -137,16 +135,14 @@ TW = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ta
 
 
 def set_vars():
-    """Update Theme, Palette and Size variables in place (keeps every existing binding)."""
+    """Update Theme and Size variables in place (keeps every existing binding)."""
     for n, v_ in SIZES.items(): cmd("variable.set", {"variable": n, "value": v_})
     names = list(THEMES_ALL)
     for vn, key in ROLES:
         for m in names: cmd("variable.set", {"variable": vn, "mode": m, "value": THEMES_ALL[m][key]})
         tw = "hand-tuned per theme and mode"
-    for n, hx in K.P.items():
-        cmd("variable.set", {"variable": n, "value": hx})
-        cmd("variable.update", {"variable": n, "description": f"Retro Stripe `{n}` = Tailwind {TW['palette'][n]}"})
-        cmd("variable.update", {"variable": vn, "description": f"Tang theme role `{vn}` (Tailwind v4 OKLCH). {tw}"})
+    for vn, key in ROLES:
+        cmd("variable.update", {"variable": vn, "description": f"Tang theme role `{vn}`. {tw}"})
 
 
 def v(role): return {"$var": role}
@@ -165,50 +161,15 @@ def section(b, par, title, x, y, w, h, sub=None):
     return f
 
 import math
-INF = math.inf
-# Icon shapes follow CSS corner-shape (shared with the app): each corner keeps an R x R box and its
-# curve is a superellipse with exponent n = 2^K from the box's inner corner. K: bevel 0, round 1,
-# squircle log2(3) (|x|^3+|y|^3=1), square inf (sharp), scoop -1 (concave), notch -inf (step).
-K_SQ = math.log2(3)
-# (R as a fraction of icon size, K) per corner: TL, TR, BR, BL.
-SHAPES = {
-    "Squircle": [(0.5, K_SQ)] * 4,
-    "Round": [(0.30, 1)] * 4,
-    "Bevel": [(0.22, 0)] * 4,
-    "Notch": [(0.16, -INF)] * 4,
-    "Scoop": [(0.24, -1)] * 4,
-    "Leaf": [(0.5, 1), (0, INF), (0.5, 1), (0, INF)],
-    "Circle": [(0.5, 1)] * 4,
-    "Square": [(0, INF)] * 4,
-    "Teardrop": [(0.5, 1), (0.5, 1), (0.125, 1), (0.5, 1)],   # existing definition (32,32,8,32 at 64 dp)
-}
+# Icon shapes (CSS corner-shape) live in build.py, shared with every mock: K.SHAPES, K.shape_poly.
+INF, K_SQ, SHAPES, corner_pts, shape_poly = K.INF, K.K_SQ, K.SHAPES, K.corner_pts, K.shape_poly
 OLD_SQUIRCLE = [(0.36, 1)] * 4       # rejected rounded rect
 SHAPE_CAPTION = {"Squircle": "R 50% · K 1.585 (n=3)", "Round": "R 30% · K 1 (n=2)", "Bevel": "R 22% · K 0 (n=1)",
                  "Notch": "R 16% · K -inf", "Scoop": "R 24% · K -1 (n=1/2)", "Leaf": "TL+BR R 50% K 1 · TR+BL square",
                  "Circle": "R 50% · K 1 (n=2)", "Square": "R 0", "Teardrop": "R 50% · BR R 12.5% · K 1"}
-# Proposed theme defaults (pending review): shape + why it fits the material. build.THEME_SETS unchanged.
-PROPOSED = {"Stone": ("Bevel", "cut-stone chamfer"), "Wood": ("Round", "routed roundover"), "Steel": ("Notch", "stamped plate"),
-            "Craft": ("Scoop", "ticket stub"), "Tang": ("Leaf", "citrus leaf")}
-
-
-def corner_pts(R, K_, steps=24):
-    """Top-left corner curve in box [0,R]^2 from (0,R) to (R,0): CSS corner-shape superellipse(K), n = 2^K."""
-    if R <= 0 or K_ == INF: return [(0, 0)]
-    if K_ == -INF: return [(0, R), (R, R), (R, 0)]
-    n = 2 ** K_; out = []
-    for i in range(steps + 1):
-        t = (math.pi / 2) * i / steps
-        out.append((R - R * abs(math.cos(t)) ** (2 / n), R - R * abs(math.sin(t)) ** (2 / n)))
-    return out
-
-
-def shape_poly(w, h, corners):
-    """corners: [(R, K)] for TL, TR, BR, BL in absolute units -> closed polygon points."""
-    out = []
-    for idx, (R, K_) in enumerate(corners):
-        for (x, y) in corner_pts(R, K_):
-            out.append([(x, y), (w - y, x), (w - x, h - y), (y, h - x)][idx])
-    return out
+# Theme default shapes (approved 2026-12-03; build.THEME_SETS icon_shape) and why each fits the material.
+SHAPE_WHY = {"Bevel": "cut-stone chamfer", "Round": "routed roundover", "Notch": "stamped plate", "Scoop": "ticket stub", "Leaf": "citrus leaf"}
+THEME_SHAPE = {n: (d["icon_shape"], SHAPE_WHY[d["icon_shape"]]) for n, d in K.THEME_SETS.items()}
 
 
 def shape_path(b, par, x, y, s, name, fill, opacity=None, corners=None):
@@ -247,7 +208,7 @@ def themes_section(b, y):
         cy = 160 + i * (ch + 24)
         c = b.frame(f"Theme {name}", 32, cy, 1896, ch, lt["bg"], parent=f, radii=(20, 20, 20, 20))
         b._add({"type": "text", "parent": c, "x": 28, "y": 24, "text": name, "props": dict(K.DISP, fontSize=34, fill=lt["text"])})
-        b._add({"type": "text", "parent": c, "x": 28, "y": 80, "text": f"icons {d['icon_style']} · {PROPOSED[name][0]} (proposed) · Light + Dark", "props": dict(K.BODY, fontSize=12, fill=lt["dim"])})
+        b._add({"type": "text", "parent": c, "x": 28, "y": 80, "text": f"icons {d['icon_style']} · {THEME_SHAPE[name][0]} · Light + Dark", "props": dict(K.BODY, fontSize=12, fill=lt["dim"])})
         b._add({"type": "text", "parent": c, "x": 28, "y": 120, "text": "WALLPAPERS · DEFAULT MODE", "props": dict(K.BODY, fontSize=9, fill=lt["dim"], letterSpacing="20%")})
         for k in range(4):
             b._add({"type": "frame", "parent": c, "name": f"wp:{name} {k + 1}", "x": 28 + k * 124, "y": 144, "width": 112, "height": 242,
@@ -257,10 +218,10 @@ def themes_section(b, y):
         # icon shape + style
         x0 = 560
         b._add({"type": "text", "parent": c, "x": x0, "y": 120, "text": "ICON SHAPE · STYLE", "props": dict(K.BODY, fontSize=9, fill=lt["dim"], letterSpacing="20%")})
-        shp, why = PROPOSED[name]
+        shp, why = THEME_SHAPE[name]
         shape_path(b, c, x0, 144, 96, shp, lt["text"])
-        b._add({"type": "text", "parent": c, "x": x0, "y": 248, "text": f"Shape: {shp} (proposed)", "props": dict(K.SUBF, fontSize=14, fill=lt["text"])})
-        b._add({"type": "text", "parent": c, "x": x0, "y": 268, "text": f"{why} · proposed — pending review", "props": dict(K.BODY, fontSize=10, fill=lt["dim"])})
+        b._add({"type": "text", "parent": c, "x": x0, "y": 248, "text": f"Shape: {shp}", "props": dict(K.SUBF, fontSize=14, fill=lt["text"])})
+        b._add({"type": "text", "parent": c, "x": x0, "y": 268, "text": why, "props": dict(K.BODY, fontSize=10, fill=lt["dim"])})
         for k in range(4):
             icon(b, c, x0 + 128 + k * 80, 160, 64, shp, d["icon_style"] == "Tinted", k, lt["surface"], lt["accent"])
         b._add({"type": "text", "parent": c, "x": x0 + 128, "y": 232, "text": d["icon_style"] + (" · monochrome glyph in accent on surface" if d["icon_style"] == "Tinted" else " · the app's own colours"), "props": dict(K.BODY, fontSize=11, fill=lt["dim"])})
@@ -277,7 +238,7 @@ def themes_section(b, y):
     return f
 
 
-SHAPE_ORDER = ["Squircle", "Round", "Bevel", "Notch", "Scoop", "Leaf", "Circle", "Square", "Teardrop"]
+SHAPE_ORDER = K.SHAPE_ORDER
 
 
 def shapes_section(b, y):
@@ -303,7 +264,7 @@ def shapes_section(b, y):
         icon(b, f, x0 + 4, 392, 24, nm, True, 2, "#FBF6EE", acc)
         icon(b, f, x0 + 40, 392, 24, nm, False, 3, None, None)
         b._add({"type": "text", "parent": f, "x": x0 + 4, "y": 428, "text": "48 / 24 dp · Tinted, Original", "props": dict(K.BODY, fontSize=9, fill="#2F6E99")})
-    b._add({"type": "text", "parent": f, "x": 32, "y": 496, "text": "Squircle replaces the old 36% rounded rect (faint outline on the sample, rejected). Theme defaults on the theme cards below are proposed — pending review.",
+    b._add({"type": "text", "parent": f, "x": 32, "y": 496, "text": "Squircle replaces the old 36% rounded rect (faint outline on the sample, rejected). Each theme's default shape is on its card below; Squircle stays selectable, no theme's default.",
             "props": dict(K.BODY, fontSize=12, fill="#13304A")})
     return f
 
@@ -353,15 +314,8 @@ def foundations(page_id):
                 twn = THEMES_ALL[m][key]; sub_ = "hand-tuned"
             b._add({"type": "text", "parent": f, "x": 260 + j * 206 + 64, "y": y0 + 8, "text": twn, "props": dict(K.SUBF, fontSize=12, fill="#13304A")})
             b._add({"type": "text", "parent": f, "x": 260 + j * 206 + 64, "y": y0 + 26, "text": sub_, "props": dict(K.BODY, fontSize=9, fill="#2F6E99")})
-    # palette
-    p = section(b, None, "Retro Stripe palette · Palette collection", 0, 140 + len(names) * 64 + 60, 1960, 280, "The nine colours of the bundled Retro Stripe wallpapers, as Tailwind CSS v4 colours (OKLCH).")
-    for i, (n, hx) in enumerate(K.P.items()):
-        b.rect(p, 32 + i * 184, 110, 160, 90, hx, 16, stroke="#13304A", sw=1.5)
-        twn = TW["palette"][n]; L_, C_, H_ = TW["oklch"][twn]
-        b._add({"type": "text", "parent": p, "x": 32 + i * 184, "y": 208, "text": f"{n} · {twn}", "props": dict(K.SUBF, fontSize=13, fill="#13304A")})
-        b._add({"type": "text", "parent": p, "x": 32 + i * 184, "y": 228, "text": f"oklch({L_*100:.1f}% {C_:.3f} {H_:.0f})", "props": dict(K.BODY, fontSize=10, fill="#2F6E99")})
     # type ramp
-    ty = 140 + len(names) * 64 + 60 + 320
+    ty = 140 + len(names) * 64 + 60
     tf = section(b, None, "Type", 0, ty, 1700, 820, "Seven styles. H1 Shrikhand · H2–H4 Righteous · P, Details, Label DM Mono. All OFL, bundled with the app. Sizes are rems: 1 rem = 16 dp × the system font size, so every style grows with Android's Font size setting (see Rem sizing).")
     yy = 110
     for name, font, size, track in TYPE:

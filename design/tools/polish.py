@@ -17,6 +17,22 @@ for src in (K.THEMES, K.OMARCHY):
             else: vt[k] = v
         src[name] = vt; VT[name] = vt; MODE_OF[id(vt)] = name
 
+
+class TangOnly(dict):
+    """Mocks draw in the Tang theme only (user rule): while `on`, any theme+mode lookup returns Tang in the same
+    light/dark mode, so wallpapers (Tang 1-2 light, 3-4 dark), icon style (Original) and shape (Leaf) follow.
+    Theme lists and pickers read the real theme through build.real_theme / .real()."""
+    on = True
+    def __getitem__(s, k):
+        v = dict.__getitem__(s, k)
+        if s.on and isinstance(v, dict) and v.get("theme") not in (None, "Tang"): return dict.__getitem__(s, f"Tang {v['mode'].title()}")
+        return v
+    def real(s, k): return dict.__getitem__(s, k)
+
+
+K.THEMES = TangOnly(K.THEMES)
+REAL_SECTIONS = ("bundles",)   # theme bundles compare the five themes: drawn in their own themes
+
 # ---------- annotations ----------
 ANN = {}        # top frame ref -> list of notes
 TITLE = {}      # top frame ref -> caption title
@@ -57,20 +73,8 @@ def status_bar(b, f, t):
 
 
 OLD_NAMES = ("Chevron", "Topo", "Memphis", "Waves", "Ribbon", "Band", "Tokyo Night", "Catppuccin", "Gruvbox", "Everforest", "Nord", "Rosé Pine Dawn")
-# Per page, the three default theme+modes in build.py's section code rotate so every page
-# shows a different mix of the ten Theme modes (simultaneous swap).
-ROT = {
-    "Search & popup": ("Craft Light", "Wood Dark", "Tang Dark"),
-    "Home, dock & drawer": ("Stone Light", "Steel Dark", "Craft Dark"),
-    "Density": ("Wood Light", "Craft Dark", "Stone Dark"),
-    "Folders": ("Tang Light", "Stone Dark", "Wood Dark"),
-    "Workspaces & themes": ("Steel Light", "Tang Dark", "Craft Dark"),
-    "Settings": ("Stone Light", "Steel Dark", "Wood Dark"),
-    "Lowdown & icons": ("Craft Light", "Steel Dark", "Wood Dark"),
-    "Feed": ("Wood Light", "Tang Dark", "Stone Dark"),
-    "GrapheneOS": ("Steel Light", "Craft Dark", "Tang Dark"),
-}
-TEXT_ROT = ("Home, dock & drawer", "Workspaces & themes", "Settings")
+import re
+THEME_NAME = re.compile(r"\b(Stone|Wood|Steel|Craft) (Light|Dark|[1-4])\b")
 COVER_FILLS = {}
 
 
@@ -98,11 +102,13 @@ def theme_tag(b, f, t, name):
     m = MODE_OF.get(id(t))
     for old in OLD_NAMES:
         if old in name: name = name.replace(old, m or old)
-    for d in ("Stone Light", "Steel Dark", "Craft Dark"):   # aliased defaults: caption the real theme+mode
-        if m and d in name and d != m: name = name.replace(d, m)
+    if m and K.THEMES.on:   # Tang-only mocks: caption the theme+mode actually drawn
+        name = THEME_NAME.sub(lambda g: m if g.group(2) in ("Light", "Dark") else f"Tang {g.group(2)}", name)
     if m and m not in name: name = f"{name} · {m}"
     TITLE[top] = name
     if m: MODE[top] = m
+    elif hasattr(t, "get") and t.get("theme") == "Tang":   # fixed-hex Tang frames (Wallpaper (auto)): library instances follow Tang
+        MODE[top] = f"Tang {t['mode'].title()}"
 
 
 def gbar(b, f, t):
@@ -134,19 +140,12 @@ def build_section(sec, page=None):
     K.WP_FILLS.clear(); K.WP_USED.clear(); K._WP_N.clear(); K.WP_ONCE.clear()
     src = open(K.__file__).read()
     main = src[src.index('if __name__ == "__main__":'):]
-    DEF = ("Stone Light", "Steel Dark", "Craft Dark")
-    for d in DEF: K.THEMES[d] = VT[d]
-    if page in ROT and page in TEXT_ROT:     # pages whose builders name themes themselves: rotate the section code only
-        for i, d in enumerate(DEF): main = main.replace(f'"{d}"', f'"@@{i}@@"')
-        for i, n in enumerate(ROT[page]): main = main.replace(f'"@@{i}@@"', f'"{n}"')
-    elif page in ROT:                         # elsewhere alias the defaults for this page (reaches helper code too)
-        for d, n in zip(DEF, ROT[page]): K.THEMES[d] = VT[n]
+    K.THEMES.on = sec not in REAL_SECTIONS
     body = main.replace('if __name__ == "__main__":', 'if True:').replace('sec = sys.argv[1]; b = B(); X0, GAP = 0, W + 80', f'sec = {sec!r}; X0, GAP = 0, W + 80')
     body = body.replace('    b.dump(f"{sec}.json", sec)\n    print(sec, len(b.steps), "steps")', '')
     g = dict(vars(K)); g["b"] = b
     try: exec(body, g)
-    finally:
-        for d in DEF: K.THEMES[d] = VT[d]
+    finally: K.THEMES.on = True
     return b
 
 
@@ -261,7 +260,7 @@ DOCS = {
     "Search pill": ("The one search field, on Home and in the drawer. It sits below the dock and searches apps, contacts and settings as you type; when the drawer opens, the sheet catches it and carries it to the top, where it filters the drawer (the query carries over both ways). The key on the right switches input: in T9 it shows the keyboard icon (tap for letters); in ABC it shows T9.",
                     ["Mode (what you type): T9, ABC", "State: Empty, Focused, Filled, Loading, Error, Disabled, Read-only"], ["text (body)", "bg (query, key; 72 % for the hint)", "accent (shadow, focus ring)"], "Shipped: Empty, Focused, Filled and all motion · tang_ui::animated_search_pill + pill_label (crates/ui/src/pill.rs), used by crates/app and the preview (PREVIEW_DEMO=1 cargo run -p preview). Planned: Loading, Error, Disabled, Read-only"),
     "App icon": ("How an app is drawn, everywhere (home, dock, drawer, results, popup shortcuts). Its shape is driven by the system: real icons use the system adaptive-icon mask (GrapheneOS default: circle) and Letter tiles follow it; Home settings → Icon shape can override it. Letter: the fallback when the icon has not loaded or the app has none. Tinted: the icon redrawn in the theme's colours. On home, dock and drawer the name sits under it as plain text (no chip or backdrop), in rems so it follows the system font size: full name → first word → none.",
-                 ["Style: Letter (fallback), Tinted (themed)", "Size: 48 (home, dock, drawer), 32 (results), 24 (popup shortcuts; Letter only)", "Label: none, or the name under it (font 1×, 1.5×, 2×)", "Shape: System (default) · Squircle · Rounded · Square · Teardrop"],
+                 ["Style: Letter (fallback), Tinted (themed)", "Size: 48 (home, dock, drawer), 32 (results), 24 (popup shortcuts; Letter only)", "Label: none, or the name under it (font 1×, 1.5×, 2×)", "Shape: System · Squircle · Round · Bevel · Notch · Scoop · Leaf · Circle · Square · Teardrop (theme default: Stone Bevel, Wood Round, Steel Notch, Craft Scoop, Tang Leaf)"],
                  ["accent (letter tile, tinted strokes)", "bg (letter; label shadow 70 %)", "surface (tinted fill)", "text (tile shadow, label)"],
                  "Letter + shape: shipped · tang_ui::letter_tile / icon_shape (system corner from LauncherBridge.systemIconCorner). Label: shipped · tang_ui::label_text. Tinted: planned · Phase 5 (themed icons)"),
     "Results": ("Search results above the pill: a card of rows. Results are not grouped by kind: apps and settings are ranked together by score (apps win ties) and listed best-last, so the best hit sits right above the pill, where the thumb is. Each row says what it is: the app icon or a settings gear, the matched letters in the highlight colour, then why it matched (app · reason) or where it lives (Security › … and a GrapheneOS tag).",
@@ -379,7 +378,7 @@ STATE_NOTES = {
 CAPTIONS = {
     "Default": "At rest.", "Search pill:Empty": "Placeholder until you type.", "Search pill:Focused": "Keyboard open: body lifts 4 dp (shadow reads 8 dp), ring wraps body + shadow; caret in the padding, hint stays.", "Search pill:Filled": "Still focused; each new character pops in and the caret slides after it like a noodle.",
     "Search pill:Loading": "Progress bar while the app index builds.", "Search pill:Error": "App index failed: ring, icon and a retry message.", "Search pill:Disabled": "Search turned off for this workspace.", "Search pill:Read-only": "Query shown in a preview or screenshot; cannot edit.", "Loading": "Skeleton until the content loads.", "Pressed": "While a finger is down.", "Focused": "Keyboard or switch focus: 2 dp accent ring, 2 dp gap.", "Disabled": "40 % opacity; does nothing.", "Toggle:Pending": "Waiting on the system: knob at 70 %, breathing.",
-    "Offline": "App not installed on this profile.", "In a section": "Parent › name, GrapheneOS tag.", "Short": "Hugs the pill.", "Long": "Capped; scrolls with a top fade.", "Letter": "Fallback: no icon image.", "Tinted": "Recoloured by the theme.", "Font 1×": "Name as plain text.", "Font 1.5×": "Grows with the font size.", "Font 2×": "Too long: first word, else none.", "Squircle": "Settings override.", "Rounded": "Settings override.", "Square": "Settings override.", "Teardrop": "Settings override.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
+    "Offline": "App not installed on this profile.", "In a section": "Parent › name, GrapheneOS tag.", "Short": "Hugs the pill.", "Long": "Capped; scrolls with a top fade.", "Letter": "Fallback: no icon image.", "Tinted": "Recoloured by the theme.", "Font 1×": "Name as plain text.", "Font 1.5×": "Grows with the font size.", "Font 2×": "Too long: first word, else none.", "Squircle": "Selectable; no theme's default.", "Round": "Wood default.", "Bevel": "Stone default.", "Notch": "Steel default.", "Scoop": "Craft default.", "Leaf": "Tang default.", "Circle": "Selectable.", "Square": "Selectable.", "Teardrop": "Selectable.", "System": "Device adaptive-icon mask.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
     "Playing": "Waveform, scrub handle and actions.", "Selected": "Checked in select mode.", "Selecting": "Select mode, not checked yet.",
 }
 
@@ -387,7 +386,7 @@ CAPTIONS = {
 def components(pid):
     clear_page(pid)
     L.cmd("page.select", {"id": pid})
-    t = VT["Stone Light"]
+    t = VT["Tang Light"]
     groups = []           # (set name, [(variant name, builder fn, w, h)])
 
     def comp(fn, w, h):
@@ -444,8 +443,8 @@ def components(pid):
                                + [(f"Style=Letter, Size=48, Label=Font {fs_}×", (lambda fs_=fs_: lambda b, f: (K.tile(b, f, 24, 4, 48, "C", t, t["accent"]),
                                    K.label_chip(b, f, t, 48, 60, "Calendar", avail=96, scale=fs_)))(), 96, 64 + int(24 * fs_)) for fs_ in (1, 1.5, 2)]
                                # Shape: the system mask by default (circle); Home settings can override it
-                               + [(f"Style=Letter, Size=48, Shape={nm}", (lambda c_=c_, td=td: lambda b, f: K.tile(b, f, 4, 4, 48, "S", t, t["accent"], corner=c_, teardrop=td))(), 56, 56)
-                                  for nm, c_, td in (("Squircle", 0.36, False), ("Rounded", 0.22, False), ("Square", 0.06, False), ("Teardrop", 0.5, True))]))
+                               + [(f"Style=Letter, Size=48, Shape={nm}", (lambda nm=nm: lambda b, f: K.tile(b, f, 4, 4, 48, "S", t, t["accent"], shape="Circle" if nm == "System" else nm))(), 56, 56)
+                                  for nm in ["System"] + K.SHAPE_ORDER]))
     # Results: the rows and the card that holds them (merged from Result row).
     RW_ = W - 24
     APP = dict(kind="app", name="Signal", match=1, reason="app · 42 opens")
@@ -588,7 +587,7 @@ def components(pid):
         dw, dh = variants[0][2], variants[0][3]
         tw = max(dw + 32, 128)
         per = max(1, min(4, (RW + 32) // (tw + 32)))     # wide components wrap to 2 or 1 per row
-        trows = (5 + per - 1) // per
+        trows = (2 + per - 1) // per
         tend = ty + 48 + trows * (dh + 32 + 48)
         # left column height estimate
         # Doc column height: the same steps the placement below takes (one source of truth).
@@ -612,7 +611,7 @@ def components(pid):
         txt(ab, RX, ry, "VARIANTS", K.BODY, 9, DIM, letterSpacing="20%")
         txt(ab, RX, sy, "States", K.SUBF, 24, INK)
         if gname in STATE_NOTES: txt(ab, RX, sy + 40, STATE_NOTES[gname], K.BODY, 12, INK, w=RW)
-        txt(ab, RX, ty, "In each theme", K.SUBF, 24, INK)
+        txt(ab, RX, ty, "Light and dark", K.SUBF, 24, INK)
         for (vname, fn, w, h), (vx, vyy) in zip(variants, vpos):
             f = b.frame(vname, RX + vx, vyy, w, h, "#00000000", parent=ab, clip=False)
             fn(b, f)
@@ -624,7 +623,7 @@ def components(pid):
             if cap: txt(ab, RX + sx, cyy - 40, cap[0], K.BODY, 10, DIM, w=max(w, 160))
         plans.append((ab, [(RX + sx, cyy) for sx, cyy in spos], (RX, ty + 48, tw, dh, per)))
         Y += AH + 64
-    for s_ in b.steps:   # library components always bind (default mode Stone Light)
+    for s_ in b.steps:   # library components always bind; artboards show them in Tang Light
         s_.pop("_th", None)
         pr = s_.get("params", {}).get("props") or {}
         for k in ("fill", "stroke"):
@@ -636,6 +635,7 @@ def components(pid):
     sets = []
     for gi, (gname, variants) in enumerate(groups):
         ab_id = idmap[plans[gi][0]["$ref"]]
+        L.cmd("variable.setMode", {"ids": [ab_id], "collection": "Theme", "mode": "Tang Light"})   # mocks: Tang only
         ids = [idmap[r["$ref"]] for g, vn, r in roots if g == gi]
         made = L.cmd("component.createMultiple", {"ids": ids})
         cids = [m["id"] if isinstance(m, dict) else m for m in (made if isinstance(made, list) else made.get("ids", made.get("components", [])))] or ids
@@ -653,7 +653,7 @@ def components(pid):
             except Exception as e: print("state inst fail", gname, e)
         # themes: default variant in four modes
         tx, tyy, tw, dh, per = plans[gi][2]
-        for j, mode in enumerate(("Stone Dark", "Wood Light", "Craft Dark", "Tang Light", "Steel Dark")):
+        for j, mode in enumerate(("Tang Light", "Tang Dark")):
             fr = L.tool("create_node", {"type": "frame", "name": f"{gname} · {mode}", "parent": ab_id, "x": tx + (j % per) * (tw + 32), "y": tyy + (j // per) * (dh + 80),
                                          "width": tw, "height": dh + 32, "props": {"fill": {"$var": "bg"}, "cornerRadius": 16, "clip": True}})
             L.cmd("variable.setMode", {"ids": [fr["id"]], "collection": "Theme", "mode": mode})
@@ -670,7 +670,7 @@ def themed_previews(sets, pid):
     L.cmd("page.select", {"id": pid})
     show = [s for s in sets if s[0] in ("Search pill", "Results", "Lowdown", "Feed card", "Recording row", "Workspace bar", "Chip", "Toggle")]
     x0 = 2000
-    for j, mode in enumerate(("Stone Dark", "Wood Light", "Craft Dark", "Tang Light", "Steel Dark")):
+    for j, mode in enumerate(("Tang Light", "Tang Dark")):
         fx = x0 + j * 480
         f = L.tool("create_node", {"type": "frame", "name": f"Preview · {mode}", "x": fx, "y": 120, "width": 440, "height": 1500, "props": {"fill": {"$var": "bg"}}})
         fid = f["id"]

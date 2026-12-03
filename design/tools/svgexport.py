@@ -1,4 +1,4 @@
-"""Write the Retro Stripe wallpapers as SVG from build.py's wp_* generators (same shapes
+"""Write the bundled stripe wallpapers as SVG from build.py's wp_* generators (same shapes
 as the design frames). viewBox = the design frame (412 x 892); preserveAspectRatio
 "xMidYMid slice" = cover: any screen size or orientation fills without distortion."""
 import sys, os
@@ -35,7 +35,7 @@ def to_svg(name, out):
         else:
             raise ValueError(f"unhandled node type {p['type']} in {name}")
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {K.W} {K.H}" preserveAspectRatio="xMidYMid slice">\n'
-           f'<title>Tang · Retro Stripe · {name}</title>\n'
+           f'<title>Tang · wallpaper · {name}</title>\n'
            f'<rect x="-{K.W}" y="-{K.H}" width="{3 * K.W}" height="{3 * K.H}" fill="{col(bg)}"/>\n' + "\n".join(els) + "\n</svg>\n")
     open(out, "w").write(svg)
     return len(els)

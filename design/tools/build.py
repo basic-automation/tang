@@ -4,12 +4,13 @@ import json, math, random, sys
 W, H = 412, 892
 # App icon shape is driven by the system: icons use the system adaptive-icon mask
 # (GrapheneOS default: circle), and letter tiles follow it (tang_ui::icon_shape).
-# Home settings → Icon shape can override it (Squircle .36, Rounded .22, Square .06, Teardrop).
+# Each theme sets a default shape (CSS corner-shape paths, see SHAPES); Look & theme → Icon shape overrides it.
 ICON_CORNER = 0.5
 
 DISP = {"fontFamily": "Shrikhand", "fontStyle": "Regular"}
 SUBF = {"fontFamily": "Righteous", "fontStyle": "Regular"}
 BODY = {"fontFamily": "DM Mono", "fontStyle": "Medium"}
+# Fixed design-system inks for spec cards and annotations (not a theme; no variables).
 P = dict(cream="#FFEDD4", paper="#FFF7ED", navy="#052F4A", steel="#007595", teal="#0092B8", peach="#FFB86A", orange="#FF8904", red="#F54900", crimson="#C10007")
 STR = [P["navy"], P["steel"], P["teal"], P["peach"], P["orange"], P["red"], P["crimson"]]
 
@@ -91,6 +92,7 @@ class B:
         if parent: p["parent"] = parent
         return s._add(p)
     def rect(s, par, x, y, w, h, fill, r=0, stroke=None, sw=2, shadow=None, opacity=None, name=None):
+        if isinstance(r, IconShape): return s.shape(par, x, y, w, r.name, fill, stroke, sw, shadow, opacity, name)
         pr = {"fill": fill}
         if isinstance(r, tuple):
             for k_, v_ in zip(("topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"), r): pr[k_] = v_
@@ -103,6 +105,18 @@ class B:
         if opacity is not None: pr["opacity"] = opacity
         p = {"type": "rectangle", "parent": par, "x": x, "y": y, "width": w, "height": h, "props": pr}
         if name: p["name"] = name
+        return s._add(p)
+    def shape(s, par, x, y, size, shape, fill, stroke=None, sw=2, shadow=None, opacity=None, name=None):
+        """App icon `shape` (CSS corner-shape, see SHAPES) as a closed vector path at (x, y), size `size`."""
+        cs = [(R * size, K_) for R, K_ in SHAPES[shape]]
+        d = " ".join(("M" if i == 0 else "L") + f"{px:.2f} {py:.2f}" for i, (px, py) in enumerate(shape_poly(size, size, cs))) + " Z"
+        pr = {"fill": fill, "stroke": stroke if stroke else "none", "strokeWeight": sw if stroke else 0, "strokeJoin": "round"}
+        if shadow:
+            e = {"type": "dropShadow", "color": str(shadow[0]) + "FF", "offset": [shadow[1], shadow[2]], "radius": 0}
+            if isinstance(shadow[0], Var): e["_var"] = shadow[0].role; e["_th"] = getattr(shadow[0], "theme", None)
+            pr["effects"] = [e]
+        if opacity is not None: pr["opacity"] = opacity
+        p = {"type": "vector", "parent": par, "x": x, "y": y, "path": d, "name": name or f"icon {shape}", "props": pr}
         return s._add(p)
     def ell(s, par, cx, cy, r, fill, stroke=None, sw=2, shadow=None, opacity=None):
         pr = {"fill": fill}
@@ -145,19 +159,19 @@ def sine_wave(x0, amp, length):
 # 1-2 open in light, 3-4 in dark. Each theme+mode is one Theme variable mode ("Stone Light").
 # "Wallpaper (auto)" (colours from any system wallpaper) is drawn with one of these, captioned so.
 THEME_SETS = {
-    "Stone": dict(icon_style="Tinted", icon_shape="Squircle",
+    "Stone": dict(icon_style="Tinted", icon_shape="Bevel",
         light=dict(bg="#ECE6E4", surface="#D6CCC7", text="#241E1D", dim="#5A4D4A", accent="#6E4E4A", accent2="#8A7462", muted="#BFB1AB", hl="#7A3F38"),
         dark=dict(bg="#1A1817", surface="#2E2A28", text="#EEE8E5", dim="#B5A9A4", accent="#D29A92", accent2="#9A8574", muted="#48403D", hl="#EBB3A9")),
-    "Wood": dict(icon_style="Original", icon_shape="Rounded",
+    "Wood": dict(icon_style="Original", icon_shape="Round",
         light=dict(bg="#F3EEE7", surface="#DDD2C4", text="#22170F", dim="#5A4636", accent="#8A4A1C", accent2="#8E7A62", muted="#C4B5A2", hl="#7A3E10"),
         dark=dict(bg="#1A120D", surface="#33241B", text="#EFE6DA", dim="#B8A68F", accent="#D98A4E", accent2="#9D8D7A", muted="#4A3A2E", hl="#F0A868")),
-    "Steel": dict(icon_style="Tinted", icon_shape="Square",
+    "Steel": dict(icon_style="Tinted", icon_shape="Notch",
         light=dict(bg="#EEEEEF", surface="#D8D8DB", text="#1E1F21", dim="#4E5054", accent="#6A5218", accent2="#8A7558", muted="#BDBDC1", hl="#5E4A12"),
         dark=dict(bg="#232527", surface="#383A3E", text="#ECECEE", dim="#B0B0B4", accent="#D9B36A", accent2="#907B64", muted="#4C4E52", hl="#F2CF85")),
-    "Craft": dict(icon_style="Original", icon_shape="Teardrop",
+    "Craft": dict(icon_style="Original", icon_shape="Scoop",
         light=dict(bg="#F2F0EB", surface="#DCD3C7", text="#1A1F2B", dim="#4F5566", accent="#242B3C", accent2="#8C7559", muted="#C6BAAA", hl="#2F4A8A"),
         dark=dict(bg="#171B26", surface="#2A3040", text="#ECEAE4", dim="#ADB2C0", accent="#9FB2E0", accent2="#A08B6E", muted="#3E4558", hl="#B8C8F0")),
-    "Tang": dict(icon_style="Original", icon_shape="Circle",
+    "Tang": dict(icon_style="Original", icon_shape="Leaf",
         light=dict(bg="#F7F5E4", surface="#EADA69", text="#1E2A14", dim="#46582F", accent="#2C4829", accent2="#9B6A21", muted="#CFC57E", hl="#6B4A12"),
         dark=dict(bg="#141A11", surface="#26301E", text="#EEF0E0", dim="#B3BC9C", accent="#8CC58F", accent2="#B88A3E", muted="#3A4630", hl="#E3D06A")),
 }
@@ -166,6 +180,11 @@ THEMES = {}
 for _n, _d in THEME_SETS.items():
     for _m in ("light", "dark"):
         THEMES[f"{_n} {_m.title()}"] = dict(mode=_m, **_d[_m], theme=_n, icon_style=_d["icon_style"], icon_shape=_d["icon_shape"])
+def real_theme(name):
+    """A theme+mode by its real name, even while polish draws every mock in Tang (theme lists, pickers)."""
+    return THEMES.real(name) if hasattr(THEMES, "real") else THEMES[name]
+
+
 OMARCHY = {}          # retired (the five curated themes replace every earlier theme)
 
 WP_FILLS = []        # (frame ref, theme, k): polish gives these the Cover frame "<theme> <k>" image fill
@@ -182,11 +201,12 @@ def wp_k(name):
     return ks[n_ % len(ks)]
 
 
-def wp_fill(b, f, name, k=None):
-    """Give frame f theme `name`'s wallpaper k as an image fill (placed after the batch)."""
+def wp_fill(b, f, name, k=None, real=False):
+    """Give frame f theme `name`'s wallpaper k as an image fill (placed after the batch). real: never Tang-aliased."""
     k = k or wp_k(name)
-    WP_FILLS.append((f["$ref"], THEMES[name]["theme"], k))
-    if b.top(f) == f["$ref"]: WP_USED.setdefault(f["$ref"], (THEMES[name]["theme"], k))
+    th = (real_theme(name) if real else THEMES[name])["theme"]
+    WP_FILLS.append((f["$ref"], th, k))
+    if b.top(f) == f["$ref"]: WP_USED.setdefault(f["$ref"], (th, k))
     return k
 
 
@@ -202,15 +222,55 @@ def wp_omarchy(b, f, th, w=W, h=H):
     wp_fill(b, f, nm)
 
 
-# Icon shape per theme: corner radii at 64 dp (tl, tr, br, bl), scaled to the icon size.
-SHAPES = {"Squircle": (22, 22, 22, 22), "Rounded": (14, 14, 14, 14), "Square": (4, 4, 4, 4),
-          "Teardrop": (32, 32, 8, 32), "Circle": (32, 32, 32, 32)}
+# Icon shapes follow CSS corner-shape (shared with the app): each corner keeps an R x R box and its
+# curve is a superellipse with exponent n = 2^K from the box's inner corner. K: bevel 0, round 1,
+# squircle log2(3) (|x|^3+|y|^3=1), square inf (sharp), scoop -1 (concave), notch -inf (step).
+INF = math.inf
+K_SQ = math.log2(3)
+# (R as a fraction of icon size, K) per corner: TL, TR, BR, BL.
+SHAPES = {
+    "Squircle": [(0.5, K_SQ)] * 4,
+    "Round": [(0.30, 1)] * 4,
+    "Bevel": [(0.22, 0)] * 4,
+    "Notch": [(0.16, -INF)] * 4,
+    "Scoop": [(0.24, -1)] * 4,
+    "Leaf": [(0.5, 1), (0, INF), (0.5, 1), (0, INF)],
+    "Circle": [(0.5, 1)] * 4,
+    "Square": [(0, INF)] * 4,
+    "Teardrop": [(0.5, 1), (0.5, 1), (0.125, 1), (0.5, 1)],
+}
+SHAPE_ORDER = ["Squircle", "Round", "Bevel", "Notch", "Scoop", "Leaf", "Circle", "Square", "Teardrop"]
 ORIGINAL = ["#C8553D", "#2F8F6B", "#3D6FB6", "#8A4FB0"]   # sample brand colours for "Original" icons
 
 
+def corner_pts(R, K_, steps=16):
+    """Top-left corner curve in box [0,R]^2 from (0,R) to (R,0): CSS corner-shape superellipse(K), n = 2^K."""
+    if R <= 0 or K_ == INF: return [(0, 0)]
+    if K_ == -INF: return [(0, R), (R, R), (R, 0)]
+    n = 2 ** K_; out = []
+    for i in range(steps + 1):
+        t = (math.pi / 2) * i / steps
+        out.append((R - R * abs(math.cos(t)) ** (2 / n), R - R * abs(math.sin(t)) ** (2 / n)))
+    return out
+
+
+def shape_poly(w, h, corners):
+    """corners: [(R, K)] for TL, TR, BR, BL in absolute units -> closed polygon points."""
+    out = []
+    for idx, (R, K_) in enumerate(corners):
+        for (x, y) in corner_pts(R, K_):
+            out.append([(x, y), (w - y, x), (w - x, h - y), (y, h - x)][idx])
+    return out
+
+
+class IconShape:
+    """Returned by icon_r: B.rect draws an icon-sized square with this as a corner-shape vector path."""
+    def __init__(s, name): s.name = name
+
+
 def icon_r(t, s):
-    sh = SHAPES.get(t.get("icon_shape", "Circle"), SHAPES["Circle"]) if hasattr(t, "get") else SHAPES["Circle"]
-    return tuple(round(v * s / 64, 1) for v in sh)
+    nm = t.get("icon_shape", "Circle") if hasattr(t, "get") else "Circle"
+    return IconShape(nm if nm in SHAPES else "Circle")
 
 
 THEME_CARDS = [("Wallpaper (auto)", "Stone", 2), ("Stone", "Stone", 1), ("Wood", "Wood", 1), ("Steel", "Steel", 2), ("Craft", "Craft", 1), ("Tang", "Tang", 2)]
@@ -227,9 +287,9 @@ def mode_switch(b, f, t, x, y, w, dark):
 
 def theme_card(b, f, t_ui, x, y, w, h, label, theme, k, mode, sel=False):
     """A theme preset card: wallpaper k as image, palette dots in `mode`, icon shape sample."""
-    th = THEMES[f"{theme} {mode.title()}"]
+    th = real_theme(f"{theme} {mode.title()}")
     fr = b.frame(f"card {label}", x, y, w, h, th["bg"], parent=f, clip=True, radii=(16, 16, 16, 16))
-    wp_fill(b, fr, f"{theme} {mode.title()}", k)
+    wp_fill(b, fr, f"{theme} {mode.title()}", k, real=True)
     if sel: b.rect(f, x - 4, y - 4, w + 8, h + 8, "none", 20, stroke=t_ui["accent"], sw=3)
     else: b.rect(f, x, y, w, h, "none", 16, stroke=t_ui["text"], sw=1)
     b.rect(fr, 8, h - 58, w - 16, 50, th["surface"], 12)
@@ -261,14 +321,10 @@ def search_pill(b, f, t, label, empty=True, y=None):
     pill_body(b, f, t, 16 + d, y + d, W - 32, q=(None if empty else label.rstrip("▏")), hint=label)
 
 
-def tile(b, f, x, y, s, letter, t, fill, corner=None, teardrop=False):
+def tile(b, f, x, y, s, letter, t, fill, shape=None):
+    """Letter tile in the theme's icon shape, or `shape` (a SHAPES name) when given."""
     sh = 3 if s >= 32 else 2
-    if teardrop:
-        b._add({"type": "rectangle", "parent": f, "x": x, "y": y, "width": s, "height": s,
-                "props": {"fill": fill, "topLeftRadius": s / 2, "topRightRadius": s / 2, "bottomLeftRadius": s / 2, "bottomRightRadius": s * 0.12,
-                          "effects": [{"type": "dropShadow", "color": str(t["text"]) + "FF", "offset": [sh, sh], "radius": 0}]}})
-    else:
-        b.rect(f, x, y, s, s, fill, icon_r(t, s) if corner is None else s * corner, shadow=(t["text"], sh, sh))
+    b.shape(f, x, y, s, shape or icon_r(t, s).name, fill, shadow=(t["text"], sh, sh))
     b.text(f, letter, x, y + s * 0.18, BODY, s * 0.45, t["bg"], w=s, align="center")
 
 
@@ -532,13 +588,6 @@ def longpress_tabs(b, name, x, y, tab):
 
 def label(b, txt, x, y):
     b.text(None, txt, x, y, SUBF, 28, P["navy"]) if False else b._add({"type": "text", "x": x, "y": y, "text": txt, "props": dict(SUBF, fontSize=28, fill=P["navy"])})
-
-
-def palette(b, x, y):
-    f = b.frame("Tang Retro Stripe Palette", x, y, 9 * 152 + 20, 130, P["paper"])
-    for i, (n, v) in enumerate(P.items()):
-        b.rect(f, 20 + i * 152, 20, 56, 56, v, 12, stroke=P["navy"])
-        b.text(f, f"{n}\n{v}", 20 + i * 152, 84, BODY, 13, P["navy"])
 
 
 
@@ -2725,7 +2774,7 @@ def p5_theme_picker(b, name, x, y):
     b.rect(f, W / 2 - 18, top + 8, 36, 4, t["dim"], 2)
     b.text(f, "Twang", 24, top + 24, SUBF, 20, t["text"])
     cw, ch = (W - 48 - 12) / 2, 124
-    cards = [("Wallpaper (auto)", THEMES["Stone Light"], "auto · straight off the wallpaper", True)] + [(n_, THEMES[f"{n_} {t['mode'].title()}"], t["mode"], False) for n_ in THEME_SETS]
+    cards = [("Wallpaper (auto)", real_theme("Stone Light"), "auto · straight off the wallpaper", False)] + [(n_, real_theme(f"{n_} {t['mode'].title()}"), t["mode"], n_ == t["theme"]) for n_ in THEME_SETS]
     _unused = [
     ]
     for i, (nm, th, sub, sel) in enumerate(cards):
@@ -2879,12 +2928,38 @@ def wp_omarchy(b, f, th, w=W, h=H):
 
 BUNDLES = [   # (label, theme+mode, wallpaper k, sub)
     ("Wallpaper (auto)", "Stone Light", 2, "colours from the system wallpaper"),
-    ("Stone", "Stone Light", 1, "tinted · squircle"),
-    ("Wood", "Wood Dark", 3, "original · rounded"),
-    ("Steel", "Steel Dark", 4, "tinted · square"),
-    ("Craft", "Craft Light", 2, "original · teardrop"),
-    ("Tang", "Tang Light", 1, "original · circle"),
+    ("Stone", "Stone Light", 1, "tinted · bevel"),
+    ("Wood", "Wood Dark", 3, "original · round"),
+    ("Steel", "Steel Dark", 4, "tinted · notch"),
+    ("Craft", "Craft Light", 2, "original · scoop"),
+    ("Tang", "Tang Light", 1, "original · leaf"),
 ]
+
+
+# Wallpaper (auto): colours GENERATED by tang-palette from the system wallpaper (here Tang 1 light, Tang 3 dark).
+# Not Theme modes: fixed hex. Regenerate with
+#   cd /mnt/deepmem/Development/launcher && RUSTC_WRAPPER= CARGO_TARGET_DIR=$HOME/Projects/tang-target/launcher-host \
+#     cargo build -p tang-palette --features desktop --bin tang-palette
+#   tang-palette "<figcraft data>/avif/image-from-rawpixel-id-2287215-original_upscayl_2x_remacri-4x.webp" --light   # Tang 1
+#   tang-palette "<figcraft data>/avif/image-from-rawpixel-id-324198-jpeg_upscayl_2x_remacri-4x.webp" --dark          # Tang 3
+# Roles as crates/theme maps them: bg=background, surface=lighter_background, text=bright_foreground,
+# dim=dark_foreground, accent=accent, hl=yellow (AA on surface), muted=muted, accent2=orange.
+AUTO = {
+    "light": (1, dict(bg="#DBF5F5", surface="#E8F3DA", text="#1D1C13", dim="#6E6D5E", accent="#756B22", accent2="#8C6640", muted="#A5B098", hl="#786C3E")),
+    "dark": (3, dict(bg="#161D17", surface="#2A3329", text="#EFF2EB", dim="#969A93", accent="#A2DB9F", accent2="#D6B596", muted="#404A3F", hl="#D5C99B")),
+}
+
+
+def tb_auto(b, mode, x, y):
+    """Home on a Tang wallpaper in Wallpaper (auto) colours, generated by tang-palette (no Theme mode)."""
+    k, pal = AUTO[mode]
+    nm = f"Wallpaper (auto) · {mode.title()}"
+    THEMES[nm] = dict(mode=mode, **pal, theme="Tang", icon_style="Original", icon_shape="Leaf")
+    WP_ONCE.append(k)
+    v2_home(b, nm, x, y, tag=f"Tang {k}")
+    f = [r for r, v_ in b.frames.items() if v_[1] == x and v_[2] == y and b.top(r) == r][-1]
+    note(b, {"$ref": f}, None, 0, 0, W, "Wallpaper (auto): colours generated from the system wallpaper in both modes; the Light/Dark setting picks one")
+    note(b, {"$ref": f}, None, 0, 0, W, "tang-palette " + ("--light" if mode == "light" else "--dark") + f" on Tang {k}: " + " ".join(f"{r_} {v_}" for r_, v_ in pal.items()))
 
 
 def bundle_theme(bun):
@@ -3006,7 +3081,7 @@ def tb_spec(b, x, y):
     f = b.frame("Theme bundles spec", x, y, 412, 892, P["paper"])
     b.text(f, "Themes = wallpaper set + icons + light & dark colours", 24, 26, SUBF, 20, P["navy"], w=364)
     rules = [
-        ("Theme", "A preset: a curated set of 4 wallpapers + icon style + icon shape + a light and a dark palette. Five ship: Stone (tinted, squircle), Wood (original, rounded), Steel (tinted, square), Craft (original, teardrop), Tang (original, circle). Applying one copies the values; each then edits on its own."),
+        ("Theme", "A preset: a curated set of 4 wallpapers + icon style + icon shape + a light and a dark palette. Five ship: Stone (tinted, bevel), Wood (original, round), Steel (tinted, notch), Craft (original, scoop), Tang (original, leaf). Applying one copies the values; each then edits on its own."),
         ("Light / dark", "Its own setting, not tied to the wallpaper: any wallpaper works in either mode. Defaults: wallpapers 1-2 open in light, 3-4 in dark."),
         ("Wallpaper (auto)", "Colours derived from whatever system wallpaper is set (Monet → tang-palette), in light or dark."),
         ("System wallpaper", "Tang draws no backdrop: applying a theme, a wallpaper or switching workspace sets the system wallpaper."),
@@ -4110,7 +4185,7 @@ def st_top(b, name, x, y, icons="original"):
     st_back(b, f, t)
     st_title(b, f, t, "Settings")
     pill_body(b, f, t, 16, 160, W - 32, kb=None, hint="Search settings")
-    for i, s_ in enumerate(st_summaries(name, icons)): st_cat_row(b, f, t, i, 224 + i * 72, s_)
+    for i, s_ in enumerate(st_summaries(f"{t['theme']} {t['mode'].title()}", "original" if t["theme"] == "Tang" else icons)): st_cat_row(b, f, t, i, 224 + i * 72, s_)
     gbar(b, f, t)
     theme_tag(b, f, t, f"Settings · top level · {name}")
     note(b, f, t, 0, 0, W, "One row per category (tang_settings::Section::ALL order), 72 dp: accent glyph on a muted disc, title, one-line summary from tang_settings::summary over current values. Tap opens the subpage.")
@@ -4120,7 +4195,7 @@ def st_top(b, name, x, y, icons="original"):
 
 def st_top_scrolled(b, name, x, y):
     t, f = st_frame(b, "Top level scrolled", name, x, y)
-    sums = st_summaries(name, "original")
+    sums = st_summaries(f"{t['theme']} {t['mode'].title()}", "original")
     for k, i in enumerate(range(1, 9)): st_cat_row(b, f, t, i, 76 + k * 72, sums[i])
     b.text(f, "Tang 1.0.0", 24, 76 + 8 * 72 + 20, BODY, 12, t["dim"])
     b.rect(f, 0, 0, W, 88, t["surface"]); b.rect(f, 0, 88, W, 1, t["muted"])
@@ -4226,7 +4301,8 @@ def st_drawer(b, name, x, y):
     return f
 
 
-def st_look(b, name, x, y):
+def st_look(b, name, x, y, shape=None):
+    """Look & theme. shape: an Icon shape picked on top of the theme (the theme stays selected)."""
     t, f = st_frame(b, "Look & theme", name, x, y)
     st_subbar(b, f, t, "Look & theme")
     yy = 96
@@ -4237,7 +4313,7 @@ def st_look(b, name, x, y):
     for i, (lab, tn, k) in enumerate(THEME_CARDS):
         cx_ = 24 + i * (cw_ + 8)
         fr_ = b.frame(f"chip {lab}", cx_, yy + 66, cw_, 84, t["muted"], parent=f, clip=True, radii=(12, 12, 12, 12))
-        wp_fill(b, fr_, f"{tn} {t['mode'].title()}", k)
+        wp_fill(b, fr_, f"{tn} {t['mode'].title()}", k, real=True)
         if lab == th_: b.rect(f, cx_ - 3, yy + 63, cw_ + 6, 90, "none", 14, stroke=t["accent"], sw=3)
         b.text(f, "Auto" if lab.startswith("Wallpaper") else lab, cx_ - 4, yy + 156, BODY, 10, t["text"] if lab == th_ else t["dim"], w=cw_ + 8, align="center")
     yy += 184
@@ -4249,18 +4325,21 @@ def st_look(b, name, x, y):
     yy = st_nav_row(b, f, t, yy, "Icon style", "Original, tinted, or an icon pack", t.get("icon_style", "Original"))
     tt(b, f, "Icon shape", 24, yy + 12, W - 48, SUBF, 16, t["text"])
     b.text(f, "Mask applied to app icons", 24, yy + 36, BODY, 12, t["dim"], w=W - 48)
-    shapes = [("System", 0.5, False), ("Squircle", 0.36, False), ("Rounded", 0.22, False), ("Square", 0.06, False), ("Teardrop", None, True)]
+    # System + the nine shapes, two rows of five; the theme's own shape is selected (muted plate).
+    shapes = ["System"] + SHAPE_ORDER
     sw_ = (W - 48) / 5
-    for k, (lab, c, td) in enumerate(shapes):
-        cx = 24 + sw_ * (k + 0.5); ty = yy + 68
-        if k == 0: b.rect(f, cx - 32, ty - 8, 64, 88, t["muted"], 16)
-        if td: tile(b, f, cx - 20, ty, 40, "A", t, t["accent"], teardrop=True)
-        else: tile(b, f, cx - 20, ty, 40, "A", t, t["accent"], corner=c)
-        b.text(f, lab, cx - 32, ty + 52, BODY, 10, t["text"] if k == 0 else t["dim"], w=64, align="center")
+    for k, lab in enumerate(shapes):
+        cx = 24 + sw_ * (k % 5 + 0.5); ty = yy + 68 + (k // 5) * 84
+        on = lab == (shape or t.get("icon_shape"))
+        if on: b.rect(f, cx - 32, ty - 8, 64, 80, t["muted"], 16)
+        tile(b, f, cx - 18, ty, 36, "A", t, t["accent"], shape="Circle" if lab == "System" else lab)
+        b.text(f, lab, cx - 32, ty + 46, BODY, 10, t["text"] if on else t["dim"], w=64, align="center")
     gbar(b, f, t)
-    theme_tag(b, f, t, f"Settings · Look & theme · {name}")
+    theme_tag(b, f, t, f"Settings · Look & theme · {name}" + (f" with {shape}" if shape else ""))
+    if shape:
+        note(b, f, t, 0, 0, W, f"{t['theme']} with {shape}: the theme stays selected. Icon shape is its own setting; the theme only set the default ({t.get('icon_shape')}), and picking another shape does not change or deselect the theme.")
     note(b, f, t, 0, 0, W, "Theme: Wallpaper (auto) plus the five presets (applying copies values). Light or dark is its own setting: any wallpaper works in either mode. Wallpaper › sets the system wallpaper; Tang draws no backdrop of its own.")
-    note(b, f, t, 0, 0, W, "Icon shape: inline choice; System follows the device's adaptive-icon mask (selected = muted plate).")
+    note(b, f, t, 0, 0, W, "Icon shape: inline choice of System (the device's adaptive-icon mask) or nine CSS corner-shape masks; the theme sets the default (selected = muted plate).")
     return f
 
 
@@ -4449,8 +4528,8 @@ if __name__ == "__main__":
         p5_search_first(b, "Stone Light", X0 + 3 * GAP, Y)
         p5_palette(b, "Steel Dark", X0 + 4 * GAP, Y, ">", [(">theme ‹name›", "Switch theme instantly", None), (">settings ‹page›", "Jump to a Settings page (wifi, battery…)", None),
                    (">ws ‹n | name›", "Jump to a workspace", None), (">dock ‹n›", "Dock icons per row", None), (">cols ‹n›", "Grid columns", None)], "command palette")
-        p5_palette(b, "Stone Light", X0 + 5 * GAP, Y, ">theme to", [(">theme Craft dark", "Craft · dark mode", [THEMES["Craft Dark"][k] for k in ("bg", "accent", "accent2", "text")]),
-                   (">theme Steel", "Steel · keeps your light/dark", [THEMES["Steel Dark"][k] for k in ("bg", "accent", "accent2", "text")])], ">theme drill-in")
+        p5_palette(b, "Stone Light", X0 + 5 * GAP, Y, ">theme to", [(">theme Craft dark", "Craft · dark mode", [real_theme("Craft Dark")[k] for k in ("bg", "accent", "accent2", "text")]),
+                   (">theme Steel", "Steel · keeps your light/dark", [real_theme("Steel Dark")[k] for k in ("bg", "accent", "accent2", "text")])], ">theme drill-in")
         p5_live_recolor(b, X0 + 6 * GAP, Y)
         p5_spec(b, X0 + 7 * GAP, Y)
     elif sec == "resultsmotion":
@@ -4522,6 +4601,8 @@ if __name__ == "__main__":
         tb_swipe(b, X0 + 4 * GAP, Y)
         tb_edit(b, X0 + 5 * GAP, Y)
         tb_spec(b, X0 + 6 * GAP, Y)
+        tb_auto(b, "light", X0 + 7 * GAP, Y)
+        tb_auto(b, "dark", X0 + 8 * GAP, Y)
     elif sec == "phase6":
         Y = 11240
         label(b, "Phase 6 — The Lowdown + icon theming", X0, Y - 60)
@@ -4594,6 +4675,7 @@ if __name__ == "__main__":
         st_home(b, "Stone Light", X0 + 8 * GAP, Y, hl=True)
         st_motion(b, X0 + 9 * GAP, Y)
         st_look(b, "Tang Dark", X0 + 10 * GAP, Y)
+        st_look(b, "Tang Light", X0 + 11 * GAP, Y, shape="Squircle")
     elif sec == "menu":
         label(b, "Long-press menu (Pixel-style, Tang styling)", X0, 2240)
         for i, n in enumerate(("Stone Light", "Steel Dark")): longpress(b, n, X0 + i * GAP, 2300)
