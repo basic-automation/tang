@@ -138,10 +138,12 @@ public final class LauncherBridge {
      * Needs SET_WALLPAPER (normal permission). Home is kept in step with the
      * theme in effect (called off the UI thread, deduped); lock only on request.
      */
-    public static boolean setSystemWallpaper(int[] argb, int w, int h, int which) {
+    public static boolean setSystemWallpaper(java.nio.ByteBuffer rgba, int w, int h, int which) {
         Bitmap bm = null;
         try {
-            bm = Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888);
+            // Opaque RGBA from Rust, read in place: no int[] on the Java heap.
+            bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            bm.copyPixelsFromBuffer(rgba);
             int flags = ((which & 1) != 0 ? WallpaperManager.FLAG_SYSTEM : 0) | ((which & 2) != 0 ? WallpaperManager.FLAG_LOCK : 0);
             WallpaperManager.getInstance(ctx).setBitmap(bm, null, true, flags);
             return true;
