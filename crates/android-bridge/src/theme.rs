@@ -132,15 +132,19 @@ pub fn decode_argb(data: &[u8]) -> Result<(u32, u32, Vec<i32>)> {
 }
 
 /// Set the system wallpaper (which: 1 home, 2 lock, 3 both) from ARGB pixels.
-pub fn set_system_wallpaper(argb: &[i32], w: u32, h: u32, which: i32) -> Result<bool> {
+pub fn set_system_wallpaper(rgba: &mut [u8], w: u32, h: u32, which: i32) -> Result<bool> {
+    // A direct ByteBuffer over our pixels: no Java int[] copy of the
+    // full-width wallpaper left on the Java heap (Phase 8 memory).
     call_bridge("setSystemWallpaper", |env, cls| {
-        let arr = env.new_int_array(argb.len()).map_err(|e| e.to_string())?;
-        arr.set_region(env, 0, argb).map_err(|e| e.to_string())?;
+        let len = rgba.len();
+        // SAFETY: `rgba` outlives the call; the ByteBuffer is a local ref
+        // dropped with this frame and Java only reads it during the call.
+        let bb = unsafe { env.new_direct_byte_buffer(rgba.as_mut_ptr(), len) }.map_err(|e| e.to_string())?;
         env.call_static_method(
             cls,
             jni::jni_str!("setSystemWallpaper"),
-            jni::jni_sig!("([IIII)Z"),
-            &[jni::objects::JValue::Object(&arr), jni::objects::JValue::Int(w as i32), jni::objects::JValue::Int(h as i32), jni::objects::JValue::Int(which)],
+            jni::jni_sig!("(Ljava/nio/ByteBuffer;III)Z"),
+            &[jni::objects::JValue::Object(&bb), jni::objects::JValue::Int(w as i32), jni::objects::JValue::Int(h as i32), jni::objects::JValue::Int(which)],
         )
         .and_then(|v| v.z())
         .map_err(|e| e.to_string())

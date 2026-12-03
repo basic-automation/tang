@@ -70,3 +70,24 @@ expect_text = "Home screen, "
 key = "back"
 wait = 1500
 shot = "settings-closed"
+
+# Phone regression (device-regress "Back leaves settings"): type a search,
+# Android's keyboard eats the first Back, the next Back leaves settings.
+[[step]]
+long_press = [205, 420]
+wait = 900
+[[step]]
+tap = "Settings"
+wait = 1000
+[[step]]
+tap = "Search settings"
+type = "haptics"
+wait = 800
+expect_text = "Haptics"
+[[step]]
+key = "ime_back"
+wait = 300
+[[step]]
+key = "back"
+wait = 1500
+expect_no_text = "Search settings"

@@ -114,7 +114,7 @@ pub const METHODS: &[(&str, &str)] = &[
     ("a11yUpdate", "(Ljava/lang/String;)V"),
     ("assetBytes", "(Ljava/lang/String;)[B"),
     ("decodeArgb", "([B)[I"),
-    ("setSystemWallpaper", "([IIII)Z"),
+    ("setSystemWallpaper", "(Ljava/nio/ByteBuffer;III)Z"),
     ("themeImportPick", "()Z"),
     ("setLightBars", "(Z)V"),
     ("imeSync", "(Ljava/lang/String;IIIIIZZ)V"),

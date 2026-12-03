@@ -13,7 +13,7 @@
 //! ms = 120
 //! [[step]]
 //! type = "vana"              # into whichever field has the IME up
-//! key = "enter"              # back | home | enter | backspace | hide_ime
+//! key = "enter"              # back | home | enter | backspace | hide_ime | ime_back (keyboard eats Back)
 //! [[step]]
 //! wait = 800                 # ms to settle before the shot (default 400)
 //! shot = "search"            # → <shots>/NN-search.png
@@ -310,6 +310,16 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
                         }
                     }
                     "back_system" => events::send(BridgeEvent::Back),
+                    // The phone's keyboard eating Back: the IME inset rises and
+                    // falls (what Android reports), no Back reaches the app.
+                    "ime_back" => {
+                        gpui_mobile::hide_keyboard();
+                        let mut ins = *events::INSETS.lock().unwrap();
+                        ins[4] = 300.0;
+                        events::send(BridgeEvent::Insets(ins));
+                        ins[4] = 0.0;
+                        events::send(BridgeEvent::Insets(ins));
+                    }
                     "home" => events::send(BridgeEvent::Home),
                     "enter" => drop(cx.update(|_| gpui_mobile::commit_text("\n"))),
                     "backspace" => drop(cx.update(|_| gpui_mobile::commit_text("\x08"))),

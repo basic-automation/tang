@@ -64,15 +64,12 @@ pub fn decode_argb(data: &[u8]) -> Result<(u32, u32, Vec<i32>)> {
     Ok((w, h, px))
 }
 /// Writes `wallpaper.png`; the runner redraws it and Tang gets ThemeChanged.
-pub fn set_system_wallpaper(argb: &[i32], w: u32, h: u32, which: i32) -> Result<bool> {
+pub fn set_system_wallpaper(rgba: &mut [u8], w: u32, h: u32, which: i32) -> Result<bool> {
     record(format!("set system wallpaper {w}x{h} which={which}"));
     if which & 1 == 0 {
         return Ok(true);
     }
-    let img = image::RgbaImage::from_fn(w, h, |x, y| {
-        let [a, r, g, b] = argb[(y * w + x) as usize].to_be_bytes();
-        image::Rgba([r, g, b, a])
-    });
+    let img = image::RgbaImage::from_raw(w, h, rgba.to_vec()).ok_or("wallpaper: bad size")?;
     let p = wallpaper_path();
     let tmp = p.with_extension("png.new");
     img.save_with_format(&tmp, image::ImageFormat::Png).map_err(|e| e.to_string())?;

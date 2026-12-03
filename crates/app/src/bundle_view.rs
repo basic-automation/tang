@@ -127,6 +127,27 @@ fn read(image: &Image) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Hand freed heap back to the OS after the full-width wallpaper raster:
+/// otherwise the allocator keeps those pages and they count against Tang's
+/// PSS (Phase 8 idle / Feed memory). bionic `mallopt(M_PURGE_ALL)`, falling
+/// back to `M_PURGE` before Android 12; a no-op off Android.
+fn purge_heap() {
+    #[cfg(target_os = "android")]
+    {
+        extern "C" {
+            fn mallopt(param: libc::c_int, value: libc::c_int) -> libc::c_int;
+        }
+        const M_PURGE_ALL: libc::c_int = -104;
+        const M_PURGE: libc::c_int = -101;
+        // SAFETY: mallopt only adjusts allocator state; unknown options return 0.
+        unsafe {
+            if mallopt(M_PURGE_ALL, 0) == 0 {
+                mallopt(M_PURGE, 0);
+            }
+        }
+    }
+}
+
 /// Theme picker thumbnail size (dp × 2 for density headroom).
 pub(super) const THUMB: (u32, u32) = (88, 144);
 
@@ -893,8 +914,12 @@ impl LauncherView {
                 return Err(SUPERSEDED.to_string());
             }
             let (w, h) = img.dimensions();
-            let argb: Vec<i32> = img.pixels().map(|p| (u32::from(p.0[3]) << 24 | u32::from(p.0[0]) << 16 | u32::from(p.0[1]) << 8 | u32::from(p.0[2])) as i32).collect();
-            drop(img);
+            // Opaque RGBA straight to Java (ARGB_8888's byte order): no
+            // second full-size copy here or on the Java heap.
+            let mut rgba = img.into_raw();
+            for a in rgba.iter_mut().skip(3).step_by(4) {
+                *a = 255;
+            }
             // Serialise setBitmap and re-check under the lock: an older set
             // that finishes converting late can't land over a newer one.
             let _guard = serial.lock().unwrap_or_else(|e| e.into_inner());
@@ -902,7 +927,9 @@ impl LauncherView {
                 return Err(SUPERSEDED.to_string());
             }
             let saved_user = save_user.is_some_and(|p| tang_android_bridge::theme::copy_system_wallpaper(&p.to_string_lossy()));
-            let ok = tang_android_bridge::theme::set_system_wallpaper(&argb, w, h, which)?;
+            let ok = tang_android_bridge::theme::set_system_wallpaper(&mut rgba, w, h, which)?;
+            drop(rgba);
+            purge_heap();
             log::info!("system wallpaper {log_key} (flags {which}) → {ok} in {:?}", t0.elapsed());
             // Tang's own set: learn its id here (binder call, off the UI thread).
             let id = if ok && which == 1 { tang_android_bridge::theme::wallpaper_id(1) } else { None };

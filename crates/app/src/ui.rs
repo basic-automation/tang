@@ -836,6 +836,8 @@ struct LauncherView {
     settings_page: Option<tang_core::tang_settings::Section>,
     settings_page_last: tang_core::tang_settings::Section,
     settings_flash: Option<(&'static str, Instant)>,
+    /// The keyboard just went down under settings search (Back spent on it).
+    settings_kb_back: bool,
     settings_flash_scrolled: std::cell::Cell<bool>,
     settings_sub_scroll: ScrollHandle,
     shape_picker: bool,
@@ -1204,6 +1206,7 @@ impl LauncherView {
             settings_page: None,
             settings_page_last: tang_core::tang_settings::Section::Home,
             settings_flash: None,
+            settings_kb_back: false,
             settings_flash_scrolled: std::cell::Cell::new(true),
             settings_sub_scroll: ScrollHandle::new(),
             shape_picker: false,
@@ -1786,6 +1789,13 @@ impl LauncherView {
                 // visit's dismissal.
                 let was_up = self.insets[4] > 0.0;
                 self.insets = v;
+                if !was_up && v[4] > 0.0 {
+                    self.settings_kb_back = false;
+                }
+                // The keyboard's Back ended settings search editing.
+                if was_up && v[4] <= 0.0 && self.settings_open && self.focused == Some(FocusedField::SettingsSearch) {
+                    self.settings_kb_back = true;
+                }
                 if was_up && v[4] <= 0.0 && self.editing_wordmark {
                     self.finish_wordmark_edit();
                 }
@@ -6682,6 +6692,7 @@ impl LauncherView {
         }
         self.settings_page = section;
         self.settings_flash = None;
+        self.settings_kb_back = false;
     }
 
     /// Back inside settings: subpage → top level, then clear the search.
@@ -6691,7 +6702,9 @@ impl LauncherView {
             self.settings_go(None);
             return true;
         }
-        if !self.settings_query.text().is_empty() {
+        // Android spends the first Back on the keyboard; the next one leaves
+        // settings instead of only clearing the search.
+        if !self.settings_query.text().is_empty() && !std::mem::take(&mut self.settings_kb_back) {
             self.settings_query = text_input::single("", text_input::cap::SEARCH);
             if self.focused == Some(FocusedField::SettingsSearch) {
                 self.blur_field();
