@@ -244,6 +244,7 @@ pub fn feed_more(title: &str) -> String {
 /// spoken label (the UI renders these constants), so TalkBack says what is shown.
 pub const HOME_MENU: &str = "Home options";
 pub const HM_THEMES: &str = "Themes";
+pub const HM_LOOK: &str = "Look & theme";
 pub const HM_WORKSPACES: &str = "Edit workspaces";
 pub const HM_PAGES: &str = "Edit pages";
 pub const HM_FEED: &str = "Add a Feed page";
@@ -385,7 +386,7 @@ mod tests {
     #[test]
     fn home_menu_rows_say_what_they_do() {
         // Context-menu rows are literal (user, 2026-11-30): no slang, no rhymes.
-        for l in [HM_THEMES, HM_WORKSPACES, HM_PAGES, HM_WIDGETS, HM_WALLPAPER, HM_ICONS, HM_SHAPE, HM_SETTINGS] {
+        for l in [HM_LOOK, HM_THEMES, HM_WORKSPACES, HM_PAGES, HM_WIDGETS, HM_WALLPAPER, HM_ICONS, HM_SHAPE, HM_SETTINGS] {
             let low = l.to_lowercase();
             assert!(!["thang", "gang", "bang", "shebang"].iter().any(|w| low.contains(w)), "{l} should be a plain label");
         }

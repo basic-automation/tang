@@ -30,6 +30,9 @@ pub(crate) struct SpeakUi {
     /// Chunk the reader last scrolled to follow, and the running follow-scroll (from, to, at).
     followed: Option<usize>,
     follow: Option<(f32, f32, Instant)>,
+    /// The user scrolled the reader away while it was reading: stop following
+    /// until the player's crosshair (or a new start / jump) snaps it back.
+    pub(super) unfollowed: bool,
 }
 
 /// Mini player height (two rows) and its gap above the nav inset; the reader pads by this.
@@ -101,6 +104,7 @@ impl LauncherView {
         self.feed.speak.key = Some((e.item.feed_url.clone(), e.item.key.clone()));
         self.feed.speak.title = title.clone();
         self.feed.speak.err = None;
+        self.feed_speak_refollow();
         let task = cx.background_executor().spawn(async move {
             // TODO(feed-author): pass the byline once that branch lands.
             let s = sp::build_script(Some(&title), None, &a, opts);
@@ -245,9 +249,19 @@ impl LauncherView {
     pub(super) fn feed_speak_refollow(&mut self) {
         self.feed.speak.followed = None;
         self.feed.speak.follow = None;
+        self.feed.speak.unfollowed = false;
+    }
+
+    /// The user scrolled the reader: while reading aloud, stop following the voice.
+    pub(super) fn feed_speak_user_scrolled(&mut self) {
+        if self.feed.speak.active() && !self.feed.speak.unfollowed {
+            self.feed.speak.unfollowed = true;
+            self.feed.speak.follow = None;
+        }
     }
 
     pub(super) fn feed_speak_follow(&mut self, first: usize) -> bool {
+        if self.feed.speak.unfollowed { return false }
         let sc = self.feed.sheet_scroll.clone();
         if let Some(i) = self.feed_speak_index().filter(|i| self.feed.speak.followed != Some(*i)) {
             self.feed.speak.followed = Some(i);
@@ -328,6 +342,17 @@ impl LauncherView {
                     v.feed_save_prefs();
                     v.feed_speak_cmd(|p| p.rate_changed(), cx);
                 })))
+                // Crosshair: snap the reader back to the sentence being read. Always
+                // drawn (no pop); bright while you've scrolled away, dim while following.
+                .child({
+                    let away = self.feed.speak.unfollowed;
+                    div().id("fsp-follow").relative()
+                        .children(self.a11y.mark("fsp-follow", ax::Role::Button, if away { "Follow along: scroll back to the sentence being read" } else { "Following the sentence being read" }, ax::flag::CLICKABLE))
+                        .size(px(40.0)).rounded(px(20.0)).flex().items_center().justify_center()
+                        .active(|d| d.bg(c(popup::muted(t))))
+                        .child(glyph_at(Glyph::Crosshair, if away { c(t.accent()) } else { c(t.text_dim()) }, 22.0))
+                        .on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_refollow(); cx.notify(); }))
+                })
                 .child(icon("fsp-close", "Stop reading aloud", Glyph::Close, 20.0, 40.0).on_click(cx.listener(|v, _, _w, cx| { v.feed_speak_stop(); cx.notify(); }))))
             .child(div().flex().items_center().justify_center().gap_6()
                 .child(icon("fsp-prev", "Previous sentence", Glyph::SkipPrev, 24.0, 48.0).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(-1), cx))))

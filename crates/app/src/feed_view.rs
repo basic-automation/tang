@@ -1739,7 +1739,9 @@ impl LauncherView {
                 .child(div().h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(k.text)).flex().items_center()
                     .child(dm(Type::P, c(k.text), "Open in Vanadium")))
                 .on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&link, true); })));
-        let mut body = div().id("feed-reader").opacity(alpha).flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll).mb(px(bottom)).px(px(side)).pb(px(24.0 + self.feed_speak_pad())).flex().flex_col().gap(px(gap));
+        let mut body = div().id("feed-reader").opacity(alpha).flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll)
+            // A drag of the reader while it reads aloud stops the auto-follow (crosshair resumes).
+            .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, cx| { v.feed_speak_user_scrolled(); cx.notify(); })).mb(px(bottom)).px(px(side)).pb(px(24.0 + self.feed_speak_pad())).flex().flex_col().gap(px(gap));
         let mut following = false;
         match &art {
             None => body = body.child(read_text(face, rd.size_dp(), lh, false, c(k.dim), "Loading…").relative().children(self.a11y.mark("feed-reader-loading", ax::Role::View, "Loading…", 0))),
