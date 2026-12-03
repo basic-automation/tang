@@ -254,6 +254,32 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
     }
 
     /** Home screen rotation: free when allowed, else portrait. */
+    // Wallpaper parallax (Launcher3 WallpaperOffsetInterpolator, simplified):
+    // the latest offset/step from the pager, coalesced into one UI-thread
+    // post so a 120 Hz pager never queues more than one pending update.
+    private static volatile float wallX = 0.5f, wallStep = 0f;
+    private static final java.util.concurrent.atomic.AtomicBoolean wallPosted = new java.util.concurrent.atomic.AtomicBoolean();
+    private static float sentStep = -1f;
+
+    static void setWallpaperOffsets(float x, float step) {
+        wallX = x;
+        wallStep = step;
+        LauncherActivity a = current;
+        if (a == null || !wallPosted.compareAndSet(false, true)) return;
+        a.getWindow().getDecorView().postOnAnimation(() -> {
+            wallPosted.set(false);
+            android.os.IBinder token = a.getWindow().getDecorView().getWindowToken();
+            if (token == null) return;
+            android.app.WallpaperManager wm = android.app.WallpaperManager.getInstance(a);
+            float st = wallStep;
+            if (st != sentStep) {
+                wm.setWallpaperOffsetSteps(st, 0f);
+                sentStep = st;
+            }
+            wm.setWallpaperOffsets(token, wallX, 0.5f);
+        });
+    }
+
     static void setAllowRotation(boolean allow) {
         LauncherActivity a = current;
         if (a == null) return;

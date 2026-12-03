@@ -67,6 +67,27 @@ impl LauncherView {
         Availability { feed: self.feed_page_available(), recordings: self.recordings_page_available() }
     }
 
+    /// Wallpaper parallax, once per frame: the pager's scroll position as
+    /// Launcher3's (x, step), sent only when it moved (≥ 1/4096). Held while
+    /// a workspace slide runs, so the slide and the offsets never fight; the
+    /// new workspace's position lands when the slide ends.
+    pub(super) fn sync_wallpaper_offsets(&mut self) {
+        if self.ws_slide.is_some() {
+            return;
+        }
+        let (pages, cur) = self.pager_state();
+        let vis = pager::visible(&pages, self.availability());
+        let Some(i) = vis.iter().position(|p| *p == cur) else { return };
+        let pos = i as f32 - self.page_x.pos * self.page_dir();
+        let (x, step) = pager::wallpaper_offset(pos, vis.len(), self.page_dir() < 0.0);
+        let q = |v: f32| (v * 4096.0).round();
+        if self.wall_offsets.is_some_and(|(px_, ps)| q(px_) == q(x) && ps == step) {
+            return;
+        }
+        self.wall_offsets = Some((x, step));
+        tang_android_bridge::actions::set_wallpaper_offsets(x, step);
+    }
+
     /// (pages of the current workspace, id of the page shown).
     pub(super) fn pager_state(&self) -> (Vec<(String, PageKind)>, String) {
         let ws = self.current_ws();

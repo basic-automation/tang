@@ -1,0 +1,36 @@
+# Wallpaper parallax: the pager sends Launcher3 offsets as it moves.
+# Fresh data dir; adds a second grid page, swipes to it and back. The desktop
+# host logs each send ("wallpaper offsets x=… step=…"): expect x 0.000 →
+# 1.000 → 0.000 with step 1.000, intermediate values mid-swipe, and nothing
+# while at rest. wallpaper.png is the home set: full width, not screen-cropped.
+#   scripts/desktop.sh --headless --data <fresh dir> --script scripts/desktop/wallpaper-parallax.toml
+[[step]]
+wait = 2500
+shot = "one-page"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Edit pages"
+wait = 1200
+[[step]]
+tap = "Add page"
+wait = 1500
+[[step]]
+tap = "Icon grid, A blank grid"
+wait = 1500
+[[step]]
+tap = "Done"
+wait = 1500
+[[step]]
+drag = [350, 500, 50, 500]
+ms = 300
+wait = 1500
+expect_text = "Page 2 of 2"
+shot = "page-2"
+[[step]]
+drag = [50, 500, 350, 500]
+ms = 300
+wait = 1500
+expect_text = "Page 1 of 2"
+shot = "page-1"
