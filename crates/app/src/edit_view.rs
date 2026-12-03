@@ -393,7 +393,7 @@ impl LauncherView {
                             // The title wraps (never clips) and Done keeps its
                             // whole 48 dp target on screen at any font scale.
                             .child(div().flex_1().min_w_0().ty(Type::H2).text_color(c(t.text())).child(title))
-                            .child(self.edit_item("edit-done", tang_core::a11y::EDIT_DONE).flex_none().on_click(cx.listener(|v, _, _w, cx| {
+                            .child(self.icon_btn("edit-done", "", tang_core::a11y::EDIT_DONE, tang_ui::glyph::Glyph::Check, t.accent(), 48.0).mr(px(-12.0)).on_click(cx.listener(|v, _, _w, cx| {
                                 v.workspace_rename_submit();
                                 v.edit.screen = None;
                                 v.layout_dirty = true;
@@ -462,6 +462,7 @@ impl LauncherView {
                 }
             };
             let (id_r, id_t, id_l, id_rgt, id_def, id_del) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
+            let id_r2 = id.clone();
             let card = div()
                 .id(("ws-card", i))
                 .child(card_probe(self.edit.cards.clone(), pos))
@@ -486,11 +487,11 @@ impl LauncherView {
                                     let probe = self.edit.rename_probe.clone();
                                     d.child(canvas(move |b, _, _| probe.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
                                 })
-                                .children(if renaming {
+                                // Not renaming: the ✎ beside it carries "Rename …" for TalkBack.
+                                // motion: static (an a11y node, nothing drawn)
+                                .children(renaming.then(|| {
                                     self.a11y.mark(format!("ws-name/{i}"), ax::Role::EditText, self.edit.rename_text.text().to_string(), ax::flag::EDITABLE | ax::flag::FOCUSED)
-                                } else {
-                                    self.a11y.mark(format!("ws-name/{i}"), ax::Role::Button, ax::ws_action(ax::WsAction::Rename, &w.name, ""), ax::flag::CLICKABLE)
-                                })
+                                }).flatten())
                                 .flex_1()
                                 .min_h(px(popup::ROW_HIT))
                                 .flex()
@@ -510,6 +511,18 @@ impl LauncherView {
                                     cx.notify();
                                 })),
                         )
+                        // ✎ Rename (fades out while renaming).
+                        .child({
+                            let id_e = id_r2.clone();
+                            self.icon_btn("ws-rename", i.to_string(), ax::ws_action(ax::WsAction::Rename, &w.name, ""), tang_ui::glyph::Glyph::Edit, t.text(), 48.0)
+                                .opacity(1.0 - lv_ren.clamp(0.0, 1.0))
+                                .on_click(cx.listener(move |v, _, _w, cx| {
+                                    if v.edit.renaming.as_deref() != Some(id_e.as_str()) {
+                                        v.start_workspace_rename(id_e.clone());
+                                    }
+                                    cx.notify();
+                                }))
+                        })
                         .when(lv_def > 0.0, |d| d.child(div().opacity(lv_def.clamp(0.0, 1.0)).top(px(4.0 * (1.0 - lv_def))).relative().child(tang_ui::tag(&t, "default")))),
                 )
                 .child(
@@ -586,7 +599,7 @@ impl LauncherView {
             .children(cards)
             // Deleted workspaces close their slot (their data is gone).
             .children(wleaving.iter().map(|(k, f)| div().flex_none().h(px(self.edit.ws_flip.height(k) * f.grow)).mt(px(-12.0 * (1.0 - f.grow)))))
-            .child(self.edit_item_ax("ws-new", "+ New workspace", ax::NEW_WORKSPACE).h(px(48.0)).justify_center().on_click(cx.listener(|v, _, _w, cx| {
+            .child(self.icon_btn("ws-new", "", ax::NEW_WORKSPACE, tang_ui::glyph::Glyph::Plus, t.accent(), 48.0).mx_auto().on_click(cx.listener(|v, _, _w, cx| {
                 let n = v.layout.workspaces.len() + 1;
                 if let Ok(id) = v.layout.add_workspace(&format!("Gang {n}")) {
                     v.start_workspace_rename(id);
@@ -729,8 +742,7 @@ impl LauncherView {
             .items_center()
             .justify_center()
             .ty(Type::H2)
-            .text_color(c(t.text_dim()))
-            .child("+")
+            .child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Plus, c(t.text_dim()), 32.0))
             .on_click(cx.listener(|v, _, _w, cx| {
                 v.edit.add_page = true;
                 cx.notify();
@@ -1142,7 +1154,7 @@ impl LauncherView {
                     v.edit.confirm = None;
                     cx.notify();
                 })))
-                .child(self.edit_item("cf-ok", "Remove").bg(c(t.accent())).text_color(c(t.bg())).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(self.edit_item("cf-ok", "Remove").bg(c(t.danger())).text_color(c(t.on_danger())).on_click(cx.listener(move |v, _, _w, cx| {
                     match v.edit.confirm.take() {
                         Some(Confirm::DeleteWorkspace(id)) => {
                             if v.layout.delete_workspace(&id).is_ok() {

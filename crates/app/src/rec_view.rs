@@ -17,6 +17,7 @@ use tang_android_bridge::recordings::{self as br, Access, Event, Permission, Pos
 use tang_core::recordings::{self as rc, Direction, Filter, Recording, ReviewSet};
 use tang_theme::Theme;
 use tang_ui::{c, ca, hard_shadow, rec_glyph, Type, TypeExt, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRowData, RecRowState};
+use tang_ui::glyph::Glyph;
 
 use super::{text_input, FocusedField, LauncherView, TextFieldState};
 use crate::popup;
@@ -1081,6 +1082,7 @@ impl LauncherView {
         } else {
             None
         };
+        let no_match = state_msg.as_ref().is_some_and(|(m, _)| m == "Nothang matches.");
         // D7 (P9): loading / empty / error states crossfade (the message rolls)
         // and the block fades out when rows arrive; D11: retry pops in (P8).
         let sm = self.tog(194, 0, state_msg.is_some()).clamp(0.0, 1.0);
@@ -1090,6 +1092,7 @@ impl LauncherView {
         let state_msg = if sm > 0.0 { Some(self.rec.state_last.borrow().clone()) } else { None };
         if let Some((msg, retry)) = state_msg {
             let rt_lv = self.tog(196, 0, retry).clamp(0.0, 1.0);
+            let cl_lv = self.tog(197, 0, no_match).clamp(0.0, 1.0);
             let retry = rt_lv > 0.0;
             list = list.child(
                 div()
@@ -1101,23 +1104,20 @@ impl LauncherView {
                     .gap(px(12.0))
                     .child(div().ty(Type::P).text_color(c(t.text_dim())).child(self.rolled(195, 0, &msg)))
                     .children(retry.then(|| {
-                        div()
-                            .opacity(rt_lv)
-                            .relative()
-                            .h(px(32.0))
-                            .px(px(16.0))
-                            .rounded(px(16.0))
-                            .bg(muted(t))
-                            .flex()
-                            .items_center()
-                            .ty(Type::P)
-                            .child("Retry")
-                            .child(hit(0.0, 8.0).id("rec-retry").on_click(cx.listener(|v, _, _w, cx| {
-                                v.rec.error = None;
-                                v.rec.access = br::access();
-                                v.rec_reload(cx);
-                                cx.notify();
-                            })))
+                        div().opacity(rt_lv).ml(px(-12.0)).child(self.icon_btn("rec-retry", "", "Retry", Glyph::Retry, t.text(), 48.0).on_click(cx.listener(|v, _, _w, cx| {
+                            v.rec.error = None;
+                            v.rec.access = br::access();
+                            v.rec_reload(cx);
+                            cx.notify();
+                        })))
+                    }))
+                    // No match: ✕ clears the filter and the search.
+                    .children((cl_lv > 0.0).then(|| {
+                        div().opacity(cl_lv).ml(px(-12.0)).child(self.icon_btn("rec-clear", "", "Clear", Glyph::Close, t.text(), 48.0).on_click(cx.listener(|v, _, _w, cx| {
+                            v.rec.filter = Filter::All;
+                            v.rec.query.set_text("");
+                            cx.notify();
+                        })))
                     })),
             );
         }
@@ -1186,22 +1186,7 @@ impl LauncherView {
             let mime = if mimes.iter().all(|m| Some(m) == mimes.first()) { mimes.first().cloned().unwrap_or_default() } else { "audio/*".into() };
             let share_uris = uris.clone();
             let n = uris.len();
-            let btn = |id: &'static str, label: &'static str, fill: gpui::Rgba, ink: gpui::Rgba| {
-                div()
-                    .id(id)
-                    .flex_1()
-                    .h(px(48.0))
-                    .rounded(px(24.0))
-                    .bg(fill)
-                    .text_color(ink)
-                    .ty(Type::H4)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(1.0 - 0.5 * self.tog(199, 0, n == 0).clamp(0.0, 1.0))
-                    .child(label)
-            };
+            let dim = 1.0 - 0.5 * self.tog(199, 0, n == 0).clamp(0.0, 1.0);
             div()
                 .absolute()
                 .left_0()
@@ -1214,17 +1199,19 @@ impl LauncherView {
                 .border_t(px(1.2))
                 .border_color(c(t.text()))
                 .flex()
-                .gap(px(12.0))
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
                 .occlude()
                 .mb(px(-96.0 * (1.0 - bar_lv)))
                 .opacity(bar_lv)
-                .child(btn("rec-share", "Share", muted(t), c(t.text())).on_click(cx.listener(move |_v, _, _w, _cx| {
+                .child(self.icon_btn("rec-share", "", "Share", Glyph::Share, t.text(), 48.0).opacity(dim).on_click(cx.listener(move |_v, _, _w, _cx| {
                     if !share_uris.is_empty() {
                         let u: Vec<&str> = share_uris.iter().map(String::as_str).collect();
                         br::share(&u, &mime);
                     }
                 })))
-                .child(btn("rec-trash", "Delete", c(t.danger()), c(t.on_danger())).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(self.icon_btn("rec-trash", "", "Delete", Glyph::Uninstall, t.danger(), 48.0).opacity(dim).on_click(cx.listener(move |v, _, _w, cx| {
                     if !uris.is_empty() {
                         v.rec_trash(uris.clone());
                         cx.notify();
@@ -1458,61 +1445,30 @@ impl LauncherView {
             .child(rc::fmt_duration(dur));
 
         let speed = rc::speed_label(if self.rec.speed == 0.0 { 1.0 } else { self.rec.speed });
-        let labels = [speed, "Share", "Open in…", "Note", "Delete"];
-        // Row width is unknown before layout: flex_grow by natural width
-        // (chars × CHAR_W + 16) splits it in the same proportions as
-        // rc::split_widths, with 4 dp gaps.
+        // Speed stays a text chip (its value is the label); Share, Open in…,
+        // Note and Delete are icon buttons ("prefer icons to text").
         let (uri, mime, name) = (r.uri.clone(), r.mime.clone(), r.display_name.clone());
         let note = r.note.clone();
-        let actions = div().mx(px(12.0)).mt(px(16.0)).mb(px(16.0)).h(px(32.0)).flex().gap(px(4.0)).children(labels.iter().enumerate().map(|(k, l)| {
-            let delete = k == 4;
-            // The speed chip is sized for its widest label ("1.5×") so
-            // cycling the speed never reflows the row.
-            let chars = if k == 0 { 4 } else { l.chars().count() };
-            let grow = chars as f32 * CHAR_W + 16.0;
-            let (uri, mime, name, note) = (uri.clone(), mime.clone(), name.clone(), note.clone());
-            let pill = div()
-                .size_full()
-                .rounded(px(16.0))
-                .border(px(1.2))
-                .border_color(c(t.text()))
-                .bg(c(if delete { t.danger() } else { t.bg() }))
-                .text_color(c(if delete { t.on_danger() } else { t.text() }))
-                .ty(Type::P)
-                .flex()
-                .items_center()
-                .justify_center()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(l.to_string());
-            div()
-                .relative()
-                .flex_grow(grow)
-                .flex_basis(px(0.0))
-                .min_w_0()
-                .h(px(32.0))
-                .child(pill)
-                .child(hit(2.0, 8.0).id(("rec-act", k)).on_click(cx.listener(move |v, _, _w, cx| {
-                    match k {
-                        0 => {
-                            v.rec.speed = rc::next_speed(if v.rec.speed == 0.0 { 1.0 } else { v.rec.speed });
-                            br::speed(v.rec.speed);
-                        }
-                        1 => {
-                            br::share(&[uri.as_str()], &mime);
-                        }
-                        2 => {
-                            br::open(&uri, &mime);
-                        }
-                        3 => {
-                            v.rec.note_buf = text_input::single(&note.clone().unwrap_or_default(), text_input::cap::REC);
-                            v.rec_focus(Focus::Note(name.clone()));
-                        }
-                        _ => v.rec_trash(vec![uri.clone()]),
-                    }
-                    cx.notify();
-                })))
-        }));
+        let speed_chip = div().id(("rec-act", 0usize)).relative().flex_none().w(px(4.0 * CHAR_W + 16.0)).h(px(32.0)).rounded(px(16.0))
+            .border(px(1.2)).border_color(c(t.text())).bg(c(t.bg())).text_color(c(t.text())).ty(Type::P)
+            .flex().items_center().justify_center().whitespace_nowrap().child(speed.to_string())
+            .child(hit(2.0, 8.0).id("rec-speed-hit").on_click(cx.listener(|v, _, _w, cx| {
+                v.rec.speed = rc::next_speed(if v.rec.speed == 0.0 { 1.0 } else { v.rec.speed });
+                br::speed(v.rec.speed);
+                cx.notify();
+            })));
+        let (u1, m1, u2, m2, u3) = (uri.clone(), mime.clone(), uri.clone(), mime, uri);
+        let actions = div().mx(px(12.0)).mt(px(8.0)).mb(px(8.0)).h(px(48.0)).flex().items_center().gap(px(4.0))
+            .child(speed_chip)
+            .child(div().flex_1())
+            .child(self.icon_btn("rec-act-share", name.clone(), "Share", Glyph::Share, t.text(), 48.0).on_click(cx.listener(move |_v, _, _w, cx| { br::share(&[u1.as_str()], &m1); cx.notify(); })))
+            .child(self.icon_btn("rec-act-open", name.clone(), "Open in…", Glyph::Open, t.text(), 48.0).on_click(cx.listener(move |_v, _, _w, cx| { br::open(&u2, &m2); cx.notify(); })))
+            .child(self.icon_btn("rec-act-note", name.clone(), "Note", Glyph::Edit, t.text(), 48.0).on_click(cx.listener(move |v, _, _w, cx| {
+                v.rec.note_buf = text_input::single(&note.clone().unwrap_or_default(), text_input::cap::REC);
+                v.rec_focus(Focus::Note(name.clone()));
+                cx.notify();
+            })))
+            .child(self.icon_btn("rec-act-del", r.display_name.clone(), "Delete", Glyph::Uninstall, t.danger(), 48.0).on_click(cx.listener(move |v, _, _w, cx| { v.rec_trash(vec![u3.clone()]); cx.notify(); })));
         // motion: static (the note line itself grows in via tog 203)
         let mut note_field = matches!(&self.rec.focus, Focus::Note(n) if *n == r.display_name).then(|| {
             let style = tang_ui::text_field::TextFieldStyle::from_theme(t);

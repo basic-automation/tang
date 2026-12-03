@@ -451,9 +451,11 @@ impl LauncherView {
             let frac = (done as f32 / total.max(1) as f32).clamp(0.0, 1.0);
             return d.child(div().px_5().pt_2().flex().flex_col().gap_1()
                     .child(dm(Type::Details, c(t.text_dim()), format!("Downloadin' {} of {}", mb(done), mb(total))))
-                    .child(div().h(px(6.0)).w_full().rounded(px(3.0)).bg(c(popup::muted(t))).child(div().h_full().w(gpui::relative(frac)).rounded(px(3.0)).bg(c(t.accent())))))
-                .child(self.sheet_row(t, "fra-cancel", "Cancel download".into(), String::new(), false)
-                    .on_click(cx.listener(|v, _, _w, cx| { if let Some(d) = &v.feed.speak.dl { d.cancel.store(true, Ordering::Relaxed) } cx.notify(); })))
+                    // Progress bar, then ✕ (Cancel) at its end.
+                    .child(div().flex().items_center().gap_1().mr(px(-12.0))
+                        .child(div().flex_1().h(px(6.0)).rounded(px(3.0)).bg(c(popup::muted(t))).child(div().h_full().w(gpui::relative(frac)).rounded(px(3.0)).bg(c(t.accent()))))
+                        .child(self.icon_btn("fra-cancel", "", "Cancel download", tang_ui::glyph::Glyph::Close, t.text(), 48.0)
+                            .on_click(cx.listener(|v, _, _w, cx| { if let Some(d) = &v.feed.speak.dl { d.cancel.store(true, Ordering::Relaxed) } cx.notify(); })))))
                 .into_any_element();
         }
         if sp::voice_installed(&feed_dir()) {
