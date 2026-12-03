@@ -429,6 +429,49 @@ ICONS = {
 }
 
 
+def _g_refresh(b, f, x, y, c):
+    """Refresh / retry: a clockwise arc (gap top right) ending at 12 o'clock in a right-pointing chevron. Stroke 2, 24 grid."""
+    import math as _m
+    pts = [(x + 12 + 7.5 * _m.cos(_m.radians(a)), y + 12 + 7.5 * _m.sin(_m.radians(a))) for a in range(-35, 271, 10)] + [(x + 12, y + 4.5)]
+    b.path(f, pts, c, 2)
+    b.path(f, [(x + 9, y + 1.5), (x + 12.5, y + 4.5), (x + 9, y + 7.5)], c, 2)
+
+
+def _g_share(b, f, x, y, c):
+    """Share: three nodes (right top, left middle, right bottom) joined by two strokes. Stroke 2, 24 grid."""
+    for nx, ny in ((18, 5.5), (6, 12), (18, 18.5)): b.ell(f, x + nx, y + ny, 2.6, "none", stroke=c, sw=2)
+    b.path(f, [(x + 8.3, y + 10.8), (x + 15.7, y + 6.7)], c, 2); b.path(f, [(x + 8.3, y + 13.2), (x + 15.7, y + 17.3)], c, 2)
+
+
+ICONS["refresh"] = _g_refresh
+ICONS["share"] = _g_share
+# Glyphs for icon buttons on mocks (24 grid, stroke 2): ICONS plus the action glyphs Form components draws itself.
+GLYPHS = dict(ICONS)
+GLYPHS.update({
+    "plus": lambda b, f, x, y, c: (b.path(f, [(x + 12, y + 5), (x + 12, y + 19)], c, 2), b.path(f, [(x + 5, y + 12), (x + 19, y + 12)], c, 2)),
+    "check": lambda b, f, x, y, c: b.path(f, [(x + 5, y + 12.5), (x + 10, y + 17.5), (x + 19, y + 7)], c, 2),
+    "close": lambda b, f, x, y, c: (b.path(f, [(x + 6, y + 6), (x + 18, y + 18)], c, 2), b.path(f, [(x + 18, y + 6), (x + 6, y + 18)], c, 2)),
+    "pencil": lambda b, f, x, y, c: (b.path(f, [(x + 4, y + 20), (x + 4, y + 16), (x + 15, y + 5), (x + 19, y + 9), (x + 8, y + 20)], c, 2, closed=True),
+                                     b.path(f, [(x + 12.5, y + 7.5), (x + 16.5, y + 11.5)], c, 2)),
+    "play": lambda b, f, x, y, c: b.path(f, [(x + 8, y + 5), (x + 19, y + 12), (x + 8, y + 19)], None, 0, fill=c, closed=True),
+})
+
+
+def ibtn(b, f, t, cx, cy, glyph, kind="plain", label=None, col=None, r=20):
+    """Icon button (Form components · Icon button): 24 dp glyph centred on (cx, cy) in a 48 dp hit.
+    kind (Icon button Kind): plain (glyph only), tonal (muted disc), outlined / round (surface disc + 1.5 text ring,
+    the reader header style), accent (Accent filled: accent disc, bg glyph), danger (danger disc, on_danger glyph).
+    `label` is the a11y label (the literal action); it names the layer so the mock carries it."""
+    g = b.frame(f"icon button · {label or glyph}", cx - 24, cy - 24, 48, 48, "#00000000", parent=f, clip=False)
+    ink = col or t["text"]
+    if kind in ("round", "outlined"): b.ell(g, 24, 24, r, t["surface"], stroke=t["text"], sw=1.5)
+    elif kind == "tonal": b.ell(g, 24, 24, r, t["muted"])
+    elif kind == "accent": b.ell(g, 24, 24, r, t["accent"]); ink = col or t["bg"]
+    elif kind == "danger": b.ell(g, 24, 24, r, t["danger"]); ink = col or t["on_danger"]
+    GLYPHS[glyph](b, g, 12, 12, ink)
+    return g
+
+
 def longpress(b, name, x, y):
     t = THEMES[name]
     f = wallpaper(b, name, x, y)
@@ -2812,11 +2855,10 @@ def pages_edit(b, name, x, y, drag=False, picker=False, unknown=False, single=Fa
                   label=lab, first=i == 0, last=i == len(kinds) - 1, reorder=True)
     ax, ay = slot(len(kinds))
     b.rect(f, ax, ay, cw, ch, "none", 16, stroke=t["dim"], sw=2)
-    b.text(f, "+", ax, ay + ch / 2 - 26, SUBF, 40, t["dim"], w=cw, align="center")
-    b.text(f, "Add page", ax, ay + ch / 2 + 22, BODY, 11, t["dim"], w=cw, align="center")
+    ibtn(b, f, t, ax + cw / 2, ay + ch / 2, "plus", label="Add page", col=t["dim"])   # + tile, no caption; a11y "Add page"
     if not single:
         b.text(f, "◀ ▶ shuffle (or drag a card) · ✕ ditches it, its apps hang back in the drawer · ⌂ makes it this workspace's home page", 24, 176 + 2 * (196 + 56) - 8, BODY, 11, t["dim"], w=W - 48)
-    b.rect(f, W / 2 - 90, H - 84, 180, 44, t["text"], 22, shadow=(t["accent"], 3, 3)); b.text(f, "Done", W / 2 - 90, H - 73, SUBF, 16, t["bg"], w=180, align="center")
+    b.ell(f, W / 2, H - 62, 26, t["text"], shadow=(t["accent"], 3, 3)); ibtn(b, f, t, W / 2, H - 62, "check", label="Done", col=t["bg"])   # ✓ round button, a11y "Done"
     if picker:
         p_ = 1.0 if sheet_p is None else sheet_p
         sh_h = 380
@@ -2963,21 +3005,22 @@ def p5_workspace_edit(b, name, x, y):
     t = THEMES[name]; f = wallpaper(b, name, x, y)
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55)
     b.text(f, "Wrangle workspaces", 24, 64, SUBF, 20, t["text"])
-    b.text(f, "Drag to shuffle · tap a name to rename", 24, 94, BODY, 11.5, t["dim"])
+    b.text(f, "Drag to shuffle · ✎ renames · + adds one", 24, 94, BODY, 11.5, t["dim"])
     cw, chh = 112, 230
     for i, w in enumerate(WS + ["+"]):
         cx0 = 16 + i * (cw + 10) - (0 if i < 3 else 0); cy0 = 140
         if i == 3:
-            b.rect(f, 16 + 3 * (cw + 10) - 3 * (cw + 10) + 16, cy0 + chh + 30, W - 64, 48, "none", 18, stroke=t["text"], sw=1.5)
-            b.text(f, "+  New workspace", 16, cy0 + chh + 44, SUBF, 15, t["text"], w=W - 32, align="center")
+            ibtn(b, f, t, W / 2, cy0 + chh + 54, "plus", kind="outlined", label="New workspace")   # + icon button, a11y "New workspace"
             continue
         b.rect(f, cx0, cy0, cw, chh, t["surface"], 16, stroke=t["accent"] if i == 1 else t["text"], sw=2.5 if i == 1 else 1.5, shadow=(t["accent"], 3, 3))
         for k, a in enumerate(WS_APPS[w]):
             mx = cx0 + 12 + (k % 4) * 23; my = cy0 + 60 + (k // 4) * 26
             b.rect(f, mx, my, 18, 18, app_fill(t, a), 5)
         b.text(f, w, cx0, cy0 + 16, SUBF, 15, t["text"], w=cw, align="center")
-        b.rect(f, cx0 + 12, cy0 + chh - 40, cw - 24, 28, t["muted"], 14)
-        b.text(f, "Default" if i == 1 else "Rename", cx0 + 12, cy0 + chh - 34, BODY, 11, t["text"], w=cw - 24, align="center")
+        if i == 1:   # Default is a status badge, not an action: stays text
+            b.rect(f, cx0 + 12, cy0 + chh - 40, cw - 24, 28, t["muted"], 14)
+            b.text(f, "Default", cx0 + 12, cy0 + chh - 34, BODY, 11, t["text"], w=cw - 24, align="center")
+        else: ibtn(b, f, t, cx0 + cw / 2, cy0 + chh - 26, "pencil", kind="tonal", label=f"Rename {w}")   # ✎, a11y "Rename ‹name›"
         if i != 1:
             ICONS["trash"](b, f, cx0 + cw - 30, cy0 + 10, t["dim"])
     note(b, f, t, 16, 470, W - 32, "Each workspace is its own home grid (name + apps + folders). Dock, wordmark and search are shared. Home press returns to the default workspace. Persisted in layout.toml; `>ws 2` switches from search.", 5)
@@ -3723,8 +3766,7 @@ def p7_reader(b, x, y):
     f = b.frame("Feed · reader", x, y, W, H, t["bg"], clip=True)
     b.path(f, [(30, 62), (20, 72), (30, 82)], t["text"], 2.2)
     b.text(f, "Ars Technica", 46, 62, BODY, 12.5, t["dim"])
-    b.rect(f, W - 136, 56, 116, 30, t["surface"], 15, stroke=t["text"], sw=1.5)
-    b.text(f, "Open in Vanadium", W - 136, 63, BODY, 10.5, t["text"], w=116, align="center")
+    ibtn(b, f, t, W - 40, 71, "open", kind="round", label="Open in Vanadium")   # ↗, a11y "Open in Vanadium"
     thumb(b, f, t, 20, 104, W - 40, 190, 3)
     b.text(f, "The quiet return of the RSS reader", 22, 312, SUBF, 26, t["text"], w=W - 44)
     b.text(f, "Ars Technica · 2 h · 6 min read", 22, 386, BODY, 11.5, t["dim"])
@@ -4198,15 +4240,11 @@ def rec_row(b, f, t, x, y, w, rec, expanded=False, selected=None):
             b.rect(f, bx + k * (bw / 54), by + 14 - hh / 2, bw / 54 - 2, hh, t["accent"] if k < 21 else t["muted"], 1.5)
         b.ell(f, bx + 21 * bw / 54, by + 14, 8, t["text"], shadow=(t["accent"], 2, 2))
         b.text(f, "1:38", bx, by + 34, BODY, 11, t["dim"]); b.text(f, dur, bx + bw - 40, by + 34, BODY, 11, t["dim"], w=40, align="right")
-        acts = ["1.5×", "Share", "Open in…", "Note", "Delete"]
-        ax, gap = x + 14, 4
-        nat = [len(a) * CH_W + 16 for a in acts]          # text + 8 px padding each side
-        k_ = (w - 28 - gap * (len(acts) - 1)) / sum(nat)  # share the row width; never overflow
-        for a, n in zip(acts, nat):
-            aw = n * k_
-            b.rect(f, ax, y + h - 46, aw, 32, t["accent2"] if a == "Delete" else t["bg"], 16, stroke=t["text"], sw=1.2)
-            b.text(f, a, ax, y + h - 39, BODY, 12, t["bg"] if a == "Delete" else t["text"], w=aw, align="center")
-            ax += aw + gap
+        # speed stays a text chip (a value); Share / Open in / Note / Delete are 48 dp icon buttons (a11y = the literal action)
+        b.rect(f, x + 14, y + h - 46, 56, 32, t["bg"], 16, stroke=t["text"], sw=1.2)
+        b.text(f, "1.5×", x + 14, y + h - 39, BODY, 12, t["text"], w=56, align="center")
+        for i, (g_, lab_) in enumerate((("share", "Share recording"), ("open", "Open in another app"), ("pencil", "Edit note"), ("trash", "Delete recording"))):
+            ibtn(b, f, t, x + w - 38 - (3 - i) * 52, y + h - 30, g_, kind="danger" if g_ == "trash" else "plain", label=lab_)
     return y + h
 
 
@@ -4257,10 +4295,8 @@ def cr_select(b, x, y):
     b.text(f, "8.9 MB", 56, 90, BODY, 11, t["dim"])
     rec_list(b, f, t, 120, select={1, 3, 4})
     b.rect(f, 0, H - 96, W, 96, t["surface"], 0, stroke=t["text"], sw=1.2)
-    for i, a in enumerate(("Share", "Trash them thangs")):
-        bw = (W - 44) / 2
-        b.rect(f, 16 + i * (bw + 12), H - 76, bw, 44, t["accent2"] if i else t["muted"], 22)
-        b.text(f, a, 16 + i * (bw + 12), H - 63, SUBF, 14, t["bg"] if i else t["text"], w=bw, align="center")
+    ibtn(b, f, t, W / 2 - 40, H - 54, "share", kind="tonal", label="Share selected")
+    ibtn(b, f, t, W / 2 + 40, H - 54, "trash", kind="danger", label="Delete selected")
     theme_tag(b, f, t, "recordings · multi-select")
 
 
@@ -4756,9 +4792,17 @@ def st_dock_motion(b, x, y):
     return f
 
 
-def st_banner(b, f, t, y, text, action, danger=False):
+def st_banner(b, f, t, y, text, action, danger=False, icon=None):
+    """Settings banner. With `icon` the action is a 48 dp icon button on the banner colour, `action` its a11y label."""
     col = t["danger"] if danger else t["accent"]
     lines = 1 + len(text) // 34
+    if icon:
+        h = 40 + 16 * lines
+        b.rect(f, 16, y, W - 32, h, col, 20, opacity=0.16)
+        b.rect(f, 16, y, W - 32, h, "none", 20, stroke=col, sw=1.5)
+        b.text(f, text, 32, y + 18, BODY, 13, t["text"], w=W - 64 - 56)
+        ibtn(b, f, t, W - 32 - 24, y + h / 2, icon, kind="danger" if danger else "accent", label=action)
+        return y + h + 12
     h = 40 + 16 * lines + (40 if action else 0)
     b.rect(f, 16, y, W - 32, h, col, 20, opacity=0.16)
     b.rect(f, 16, y, W - 32, h, "none", 20, stroke=col, sw=1.5)
@@ -4878,7 +4922,7 @@ def st_hidden(b, name, x, y, state="list"):
     b.text(f, "Unhide apps you hid from the drawer", 24, 96, BODY, 12, t["dim"], w=W - 48)
     yy = 128
     if state == "error":
-        yy = st_banner(b, f, t, yy, "Couldn't unhide that thang. Edit search.hidden in config.toml by hand.", "Try again", danger=True)
+        yy = st_banner(b, f, t, yy, "Couldn't unhide that thang. Edit search.hidden in config.toml by hand.", "Try again", danger=True, icon="refresh")
     if state == "empty":
         cx, cy = W / 2, 330
         b.ell(f, cx, cy, 56, t["muted"], shadow=(t["accent"], 4, 4))
@@ -4901,7 +4945,7 @@ def st_hidden(b, name, x, y, state="list"):
     if state == "list": note(b, f, t, 0, 0, W, "Each row: 40 dp app icon (theme shape), name, and a trailing accent text button \"Unhide\" (48 dp touch target). Tap Unhide: the row collapses (see the FLIP strip) and the undo snackbar rises.")
     elif state == "empty": note(b, f, t, 0, 0, W, "Empty: centred Hide glyph on a muted disc, a Tang-voice title, then the literal how-to from the code. The block grows and fades in as the last row leaves.")
     elif state == "undo": note(b, f, t, 0, 0, W, "After Unhide: Component · Snackbar with the Undo icon button (a11y label \"Undo\", 4 s countdown). Undo puts the app back in the list at its old place (rows part to make room) and re-hides it.")
-    else: note(b, f, t, 0, 0, W, "config.toml won't save: an inline danger banner at the top of the list (not only a toast) with Try again; the row stays in the list. The banner folds in (height + alpha).")
+    else: note(b, f, t, 0, 0, W, "config.toml won't save: an inline danger banner at the top of the list (not only a toast) with a ⟳ icon button (a11y \"Try again\"); the row stays in the list. The banner folds in (height + alpha).")
     return f
 
 
@@ -5375,8 +5419,7 @@ def ws_editor(b, name, x, y, menu=False, confirm=None):
         b.rect(f, cx0, yy, cw, 72, t["bg"], 20, stroke=t["text"], sw=1.5)
         ws_header(b, f, t, cx0, yy, cw, nm_, bd, kd, hue)
         yy += 84
-    b.rect(f, cx0, yy, cw, 48, "none", 24, stroke=t["text"], sw=1.5)
-    b.text(f, "+ New workspace", cx0, yy + 13, SUBF, 16, t["text"], w=cw, align="center")
+    ibtn(b, f, t, cx0 + cw / 2, yy + 24, "plus", kind="outlined", label="New workspace")   # + icon button, a11y "New workspace"
     tag = "Edit workspaces"
     if menu:
         b.rect(f, 0, 0, W, H, t["text"], opacity=0.28, name="scrim")
@@ -5908,14 +5951,13 @@ def g_ext(b, f, cx, cy, c):
 def rd_header(b, f, t, speak="ready"):
     """Reader header: back · source · Aa (Read your way) · Read aloud · open in browser (all 40 dp round, 48 dp targets)."""
     fg_back(b, f, t, 58)
-    fg_round(b, f, t, W - 248, 68); g_aa(b, f, t, W - 248, 68)
+    fg_round(b, f, t, W - 136, 68); g_aa(b, f, t, W - 136, 68)
     dim = speak == "dim"
     on = speak == "on"
-    fg_round(b, f, t, W - 200, 68, fill=t["accent"] if on else None, op=0.4 if dim else None)
-    g_speaker(b, f, W - 201, 68, t["bg"] if on else t["text"], op=0.4 if dim else None)
-    # Open in browser: 32 dp outlined pill with the literal label (feed_view.rs chrome), no source name.
-    b.rect(f, W - 152, 52, 136, 32, "none", 16, stroke=t["text"], sw=1.5)
-    b.text(f, "Open in Vanadium", W - 152, 60, BODY, 11, t["text"], w=136, align="center")
+    fg_round(b, f, t, W - 88, 68, fill=t["accent"] if on else None, op=0.4 if dim else None)
+    g_speaker(b, f, W - 89, 68, t["bg"] if on else t["text"], op=0.4 if dim else None)
+    # Open in browser: 40 dp round ↗ like Aa / speaker; a11y label "Open in Vanadium" (FEED_READER_OPEN).
+    ibtn(b, f, t, W - 40, 68, "open", kind="round", label="Open in Vanadium")
 
 
 RD_SENT = ["Feeds never really left. They went quiet while the platforms got loud, and now the readers are back on the home screen.",
@@ -6061,7 +6103,7 @@ def ra_voice_row(b, f, t, y, title, sub, on):
     fg_radio(b, f, t, 36, y + 30, on)
     tt(b, f, title, 60, y + 12, W - 60 - 120, SUBF, 15, t["text"])
     tt(b, f, sub, 60, y + 34, W - 60 - 120, BODY, 11.5, t["dim"])
-    fg_chip_btn(b, f, t, W - 24 - 96, y + 14, "Preview", w=96)
+    ibtn(b, f, t, W - 40, y + 30, "play", kind="outlined", label="Preview voice")   # ▶, a11y "Preview voice"
     return y + 64
 
 
@@ -6086,11 +6128,10 @@ def ra_tang(b, f, t, y, state):
     if state == "downloading":
         tt(b, f, "Tang voice", 24, y + 12, W - 48, SUBF, 16, t["text"])
         b.text(f, "Downloadin' 23 MB of 64 MB", 24, y + 36, BODY, 12, t["dim"])
-        b.rect(f, 24, y + 62, W - 48, 6, t["muted"], 3); b.rect(f, 24, y + 62, (W - 48) * 23 / 64, 6, t["accent"], 3)
         b.text(f, "36 %", W - 24 - 60, y + 36, BODY, 12, t["accent"], w=60, align="right")
-        w_ = 150; b.rect(f, W - 24 - w_, y + 82, w_, 40, "none", 20, stroke=t["text"], sw=1.5)
-        b.text(f, "Cancel", W - 24 - w_, y + 92, SUBF, 14, t["text"], w=w_, align="center")
-        return y + 136
+        b.rect(f, 24, y + 62, W - 48 - 52, 6, t["muted"], 3); b.rect(f, 24, y + 62, (W - 48 - 52) * 23 / 64, 6, t["accent"], 3)
+        ibtn(b, f, t, W - 40, y + 65, "close", label="Cancel download")   # ✕ after the bar, a11y "Cancel download"
+        return y + 96
     if state == "installed":
         tt(b, f, "Tang voice", 24, y + 12, W - 48, SUBF, 16, t["text"])
         b.text(f, "Installed, 64 MB · back to the phone voice", 24, y + 36, BODY, 12, t["dim"], w=W - 48)
@@ -6132,7 +6173,7 @@ def ra_settings(b, name, x, y, state="list"):
     yy = st_switch_row(b, f, t, yy - 8, "Read code blocks aloud", "Off: skips them with a short cue", False)
     yy = st_subhead(b, f, t, yy + 4, "TANG VOICE")
     ra_tang(b, f, t, yy - 8, "available")
-    notes = {"list": "Android-Settings grouped sections: VOICE OF THE GANG (radio rows, the picked one in accent, each with a trailing 'Preview' chip that speaks 'Dang, this is how I sound readin' your thangs.'), PLAYBACK (speed slider with its value chip; the player's rate chip is the same setting), TANG VOICE (download). Changes apply live, no submit.",
+    notes = {"list": "Android-Settings grouped sections: VOICE OF THE GANG (radio rows, the picked one in accent, each with a trailing outlined ▶ icon button (48 dp, a11y \"Preview voice\") that speaks 'Dang, this is how I sound readin' your thangs.'), PLAYBACK (speed slider with its value chip; the player's rate chip is the same setting), TANG VOICE (download). Changes apply live, no submit.",
              "loading": "Voices still loading from the engine: the default row is usable at once; the rest of the list is 3 skeleton rows under 'Loadin' the gang…', which cross-fade into the real rows (150 ms) when they land."}
     fg_end(b, f, t, f"Read aloud · {lab}", name, notes[state])
     return f
@@ -6147,7 +6188,7 @@ def ra_tang_states(b, name, x, y):
         yy = ra_tang(b, f, t, yy, st_) + 8
         b.rect(f, 24, yy, W - 48, 1, t["dim"], opacity=0.4); yy += 20
     theme_tag(b, f, t, f"Feed · read aloud · Tang voice states · {name}")
-    note(b, f, t, 0, 0, W, "Errors sit inline under the button in danger colour with a ! dot, never a toast; tapping Get again retries. The bar is determinate (bytes / total); Cancel drops the partial file. Delete is an outlined danger button and returns to the phone voice.")
+    note(b, f, t, 0, 0, W, "Errors sit inline under the button in danger colour with a ! dot, never a toast; tapping Get again retries. The bar is determinate (bytes / total); the ✕ after it (48 dp, a11y \"Cancel download\") drops the partial file. Delete is an outlined danger button and returns to the phone voice.")
     return f
 
 
@@ -6423,8 +6464,8 @@ def sm_state(b, name, x, y, state):
         btn(b, f, t, 16, H - 84, (W - 44) / 2, "Not now", primary=False); btn(b, f, t, 28 + (W - 44) / 2, H - 84, (W - 44) / 2, "Download 23 MB")
     elif state == "dl":
         b.text(f, "Downloadin' 9.1 MB of 23 MB", 24, yy + 10, BODY, 12, t["text"])
-        b.rect(f, 24, yy + 36, W - 48, 6, t["muted"], 3); b.rect(f, 24, yy + 36, (W - 48) * 9.1 / 23, 6, t["accent"], 3)
-        btn(b, f, t, 16, H - 84, W - 32, "Cancel", primary=False)
+        b.rect(f, 24, yy + 36, W - 48 - 52, 6, t["muted"], 3); b.rect(f, 24, yy + 36, (W - 48 - 52) * 9.1 / 23, 6, t["accent"], 3)
+        ibtn(b, f, t, W - 40, yy + 39, "close", label="Cancel download")   # ✕ after the bar, a11y "Cancel download"
     else:
         sub = {"on": "412 of 418 articles have a vector", "novec": "No vectors yet · the first pass runs within the hour, or right away when plugged in",
                "off": "412 of 418 articles have a vector"}[state]
@@ -6451,7 +6492,7 @@ def sm_state(b, name, x, y, state):
             b.rect(f, 16, ry, W - 32, 72, "none", 18, stroke=t["text"], sw=1.5)
             b.text(f, "Turn smart topics off", 32, ry + 12, SUBF, 15, t["text"]); b.text(f, "Deletes the 23 MB model and every vector", 32, ry + 38, BODY, 11.5, t["dim"], w=W - 64)
     notes = {"opt": "Opt-in, copy from feed_smart.rs: Model, Download (once, 23 MB, release only, checksums pinned), Runs (after new articles while plugged in, about hourly on battery), Privacy. 'Not now' and 'Download 23 MB' are equal-width buttons; no topic chips before the model exists.",
-             "dl": "Downloading: determinate bar 'Downloadin' a of b', the buttons collapse to one 'Cancel'. The sheet stays dismissable; the download keeps going.",
+             "dl": "Downloading: determinate bar 'Downloadin' a of b', the buttons fold away and a ✕ icon button sits after the bar (48 dp, a11y \"Cancel download\"). The sheet stays dismissable; the download keeps going.",
              "on": "On: vector count in accent, topic chips as 'label · count' (count in text_dim); tap a chip to filter the feed. The off row sits at the bottom with what it deletes.",
              "novec": "Model installed but nothing embedded yet: the count line explains when the first pass runs; the chip area is a muted note 'Not enough vectors to hang topics on yet.'",
              "off": "First tap arms the off row: danger tint and outline, label 'Tap again: delete the model and vectors', and a 3 s countdown bar draining; if it runs out the row fades back to normal (300 ms). Second tap deletes.",
@@ -6494,10 +6535,9 @@ def rd_edge(b, name, x, y, state):
         b.ell(f, W / 2, cy + 48, 22, e, opacity=0.18); b.text(f, "!", W / 2 - 10, cy + 34, SUBF, 22, e, w=20, align="center")
         b.text(f, "Couldn't load the article", 40, cy + 84, SUBF, 18, t["text"], w=W - 80, align="center")
         b.text(f, "arstechnica.com timed out after 15 s", 40, cy + 114, BODY, 12, t["dim"], w=W - 80, align="center")
-        bw = (W - 48 - 48 - 12) / 2
-        b.rect(f, 48, cy + 164, bw, 44, t["accent"], 22); b.text(f, "Retry", 48, cy + 176, SUBF, 15, t["bg"], w=bw, align="center")
-        b.rect(f, 60 + bw, cy + 164, bw, 44, "none", 22, stroke=t["text"], sw=1.5); b.text(f, "Open in browser", 60 + bw, cy + 177, SUBF, 13.5, t["text"], w=bw, align="center")
-        note_ = "Error: centred card with the reason from the fetch on its own line, then 'Retry' (primary) and 'Open in browser' (outlined; Vanadium on GrapheneOS). Replaces the bare 'Couldn't load the article: {err}' line."
+        ibtn(b, f, t, W / 2 - 32, cy + 186, "refresh", kind="accent", label="Retry")
+        ibtn(b, f, t, W / 2 + 32, cy + 186, "open", kind="outlined", label="Open in browser")
+        note_ = "Error: centred card with the reason from the fetch on its own line, then two 48 dp round icon buttons: ⟳ Retry (accent fill; a11y \"Retry\") and ↗ Open in browser (outlined; a11y \"Open in browser\", Vanadium on GrapheneOS). Replaces the bare 'Couldn't load the article: {err}' line."
     else:
         b.text(f, "The quiet return of the RSS reader", 22, 104, SUBF, 24, t["text"], w=W - 44)
         b.text(f, RD_SENT[0], 22, 176, BODY, 14, t["text"], w=W - 44)
@@ -6798,8 +6838,8 @@ def rg_status(b, f, t, state, top=216, q="zed"):
         b.text(f, "Couldn't read recordings.", 82, top + 28, SUBF, 17, t["text"], w=cw - 82)
         b.rect(f, 32, top + 72, cw - 32, 58, t["bg"], 12)
         b.text(f, "SecurityException: READ_MEDIA_AUDIO not granted for MediaStore.Audio", 44, top + 82, BODY, 10.5, t["dim"], w=cw - 56)
-        b.rect(f, 32, top + 148, 104, 42, t["accent"], 21); b.text(f, "Retry", 32, top + 159, SUBF, 14, t["bg"], w=104, align="center")
-        b.text(f, "Access…", 152, top + 159, SUBF, 14, t["accent"])
+        ibtn(b, f, t, 56, top + 169, "refresh", kind="accent", label="Retry")   # ⟳, a11y "Retry"
+        b.text(f, "Access…", 96, top + 159, SUBF, 14, t["accent"])
         return top + 210
     if state in ("empty", "empty-vendor"):
         b.ell(f, W / 2, top + 60, 46, t["surface"], stroke=t["text"], sw=1.5, shadow=(t["accent"], 3, 3)); g_play(b, f, W / 2 + 3, top + 60, 34, t["accent"])
@@ -6821,16 +6861,16 @@ def rg_status(b, f, t, state, top=216, q="zed"):
     if state == "nomatch":
         b.text(f, f"Nothang matches “{q}”.", 16, top + 40, SUBF, 18, t["text"], w=cw, align="center")
         b.text(f, "Search looks at names, numbers and your notes.", 16, top + 74, BODY, 11.5, t["dim"], w=cw, align="center")
-        b.rect(f, W / 2 - 50, top + 110, 100, 40, "none", 20, stroke=t["text"], sw=1.5); b.text(f, "Clear", W / 2 - 50, top + 120, SUBF, 14, t["text"], w=100, align="center")
+        ibtn(b, f, t, W / 2, top + 130, "close", kind="outlined", label="Clear search")   # ✕, a11y "Clear search"
         return top + 150
 
 
 RG_STATE_NOTES = {
     "loading": "Loading: three skeleton rec-rows in the list area (same 64 dp boxes, muted bars, one soft shimmer sweep, 1.2 s loop, off under Reduce motion), status line 'Loading recordings…' under them. Replaces the bare centred text (rec_view.rs:1076).",
-    "error": "Error: card with a warning glyph, headline 'Couldn't read recordings.', the raw error in a dim mono box, an accent Retry pill (rec_view.rs:1074) and an 'Access…' text link. Card rises 12 dp + fades in (ids 194-196).",
+    "error": "Error: card with a warning glyph, headline 'Couldn't read recordings.', the raw error in a dim mono box, a 48 dp accent ⟳ icon button (a11y \"Retry\"; rec_view.rs:1114 rec-retry) and an 'Access…' text link (stays text: a permission destination). Card rises 12 dp + fades in (ids 194-196).",
     "empty": "Empty on GrapheneOS: play-glyph illustration, 'Not a dang call on tape.' + source_text for GrapheneOS (rec_view.rs:136); one short hint where to switch recording on.",
     "empty-vendor": "Empty elsewhere: the long vendor paragraph (rec_view.rs:138) splits into a short line plus a collapsible 'Where Tang looks' list (vendor · path), collapsed by default; CTA 'Pick a folder…' opens Access.",
-    "nomatch": "Search with no hits: echoes the query ('Nothang matches “zed”.') like the drawer, explains what search covers, and offers a Clear pill that empties the field (the ✕ in the field does the same).",
+    "nomatch": "Search with no hits: echoes the query ('Nothang matches “zed”.') like the drawer, explains what search covers, and offers an outlined ✕ icon button (a11y \"Clear search\") that empties the field, like the ✕ in the field.",
 }
 
 
@@ -7114,11 +7154,10 @@ def rs_select(b, name, x, y, review=False):
     else:
         rec_list(b, f, t, 120, select={1, 3, 4})
     b.rect(f, 0, H - 96, W, 96, t["surface"], 0, stroke=t["text"], sw=1.2)
-    bw = (W - 44) / 2
-    b.rect(f, 16, H - 76, bw, 44, t["muted"], 22); b.text(f, "Share", 16, H - 63, SUBF, 14, t["text"], w=bw, align="center")
-    b.rect(f, 28 + bw, H - 76, bw, 44, t["danger"], 22); b.text(f, "Delete", 28 + bw, H - 63, SUBF, 14, t["bg"], w=bw, align="center")
-    nt = ("Review mode (banner Review, or Storage › Review): selection opens pre-filled with the review set; header names the set and the count ('Older than 90 days · 12 selected'), size below; list starts at the first selected row. Bar: Share / Trash that thang (danger) → Android's trash prompt."
-          if review else "Select (long-press a row): ✕ + 'N selected' in H2 and total size in Details; select-all box on the right (dash = some, ✓ = all). Bottom bar: Share (muted) and 'Delete' in Theme::danger (was accent2). Header crossfades with the normal one.")
+    ibtn(b, f, t, W / 2 - 40, H - 54, "share", kind="tonal", label="Share selected")   # a11y "Share selected"
+    ibtn(b, f, t, W / 2 + 40, H - 54, "trash", kind="danger", label="Delete selected")   # a11y "Delete selected"
+    nt = ("Review mode (banner Review, or Storage › Review): selection opens pre-filled with the review set; header names the set and the count ('Older than 90 days · 12 selected'), size below; list starts at the first selected row. Bar: two 48 dp icon buttons, share (muted disc; a11y \"Share selected\") and trash (danger disc; a11y \"Delete selected\") → Android's trash prompt, which keeps its text."
+          if review else "Select (long-press a row): ✕ + 'N selected' in H2 and total size in Details; select-all box on the right (dash = some, ✓ = all). Bottom bar: icon buttons, share on a muted disc (a11y \"Share selected\") and trash on Theme::danger (a11y \"Delete selected\"); the confirm is Android's own trash prompt. Header crossfades with the normal one.")
     rg_end(b, f, t, lab, name, nt)
     return f
 

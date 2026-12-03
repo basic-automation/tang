@@ -402,11 +402,11 @@ def filled_button():
 
 def dg_variant(kind, state):
     def fn(b, f):
-        if kind == "Row":
-            R(b, f, 0, 0, FW, 48, t["danger"], 12, name="danger row")
-            icon(b, f, "trash", 28, 24, 20, t["on_danger"])
-            lab = T(b, f, "Delete", 52, label_y(24, 12), 12, t["on_danger"], name="Label")
-            hits(b, f, [(0, 0, FW, 48, 12)]); return lab
+        if kind == "Row":   # delete from a row: icon-only trash on a danger disc, 48 hit; a11y label "Delete"
+            b.ell(f, 24, 24, 20, t["danger"])
+            if state == "Pressed": op(b, b.ell(f, 24, 24, 20, "#000000"), 0.08)
+            icon(b, f, "trash", 24, 24, 24, t["on_danger"])
+            hits(b, f, [(0, 0, 48, 48, 24)]); return None
         if kind == "Pair":
             filled(b, f, 0, 0, SPLIT, "Cancel", t["muted"], t["text"])
             lab = filled(b, f, SPLIT + 8, 0, SPLIT, "Delete", t["danger"], t["on_danger"])
@@ -418,38 +418,39 @@ def dg_variant(kind, state):
 
 @board
 def danger_button():
-    V = [(f"Kind=Pill, State={st}", dg_variant("Pill", st), SPLIT, 48) for st in ("Default", "Pressed", "Disabled")] + [("Kind=Row, State=Default", dg_variant("Row", "Default"), FW, 48), ("Kind=Pair, State=Default", dg_variant("Pair", "Default"), FW, 48)]
+    V = [(f"Kind=Pill, State={st}", dg_variant("Pill", st), SPLIT, 48) for st in ("Default", "Pressed", "Disabled")] + [("Kind=Row, State=Default", dg_variant("Row", "Default"), 48, 48), ("Kind=Row, State=Pressed", dg_variant("Row", "Pressed"), 48, 48), ("Kind=Pair, State=Default", dg_variant("Pair", "Default"), FW, 48)]
     def collapse(k):
         def fn(b, f):
             h = 48 * (1 - k)
             R(b, f, 20, 20, 300, 40, t["muted"], 12); T(b, f, "Call · 12:40", 32, 32, 12, t["text"])
-            if h > 0:
-                g = b.frame("danger row", 20, 64, 300, h, "#00000000", parent=f, clip=True); op(b, g, 1 - k)
-                R(b, g, 0, 0, 300, 48, t["danger"], 12)
-                icon(b, g, "trash", 28, 24, 20, t["on_danger"]); T(b, g, "Delete", 52, label_y(24, 12), 12, t["on_danger"])
+            if h > 0:   # the row whose trash was tapped collapses with its icon button
+                g = b.frame("deleted row", 20, 64, 300, h, "#00000000", parent=f, clip=True); op(b, g, 1 - k)
+                R(b, g, 0, 4, 300, 40, t["muted"], 12); T(b, g, "Call · 11:02", 12, 16, 12, t["text"])
+                b.ell(g, 276, 24, 20, t["danger"]); icon(b, g, "trash", 276, 24, 24, t["on_danger"])
             R(b, f, 20, 68 + h, 300, 40, t["muted"], 12); T(b, f, "Call · 09:15", 32, 80 + h, 12, t["text"])
         return fn
     return dict(name="Danger button", status="In app",
-        purpose="Destructive confirm, e.g. Delete in the Recordings trash confirm. Always paired with Cancel.",
-        props=["Kind: Pill (confirm), Row (delete row, height 48), Pair (Cancel + Delete)", "State: Default, Pressed, Disabled", "Label: text property"],
+        purpose="Destructive confirm, e.g. Delete in the Recordings trash confirm (Pill / Pair keep the literal text: a sheet confirm). Row is the icon-only trash that deletes from a row (a11y label \"Delete\").",
+        props=["Kind: Pill (confirm), Row (icon-only trash, 48 dp), Pair (Cancel + Delete)", "State: Default, Pressed, Disabled", "Label: text property (Pill, Pair)"],
         tokens=["fill: danger", "ink: on_danger (AA 4.5:1 on danger in every mode)", "Cancel partner: muted + text"],
-        code="rec_view.rs:1227 (confirm), :1479 (delete row). 48 / radius 24. Code label is \"Trash that thang\"; design label is the literal \"Delete\" (flag to code).",
-        motion_doc=["Press as Filled button (60 / 120 ms)", "Row exit: height collapses over 200 ms, opacity follows"],
+        code="rec_view.rs:1227 (confirm), :1479 (delete row: code still draws the icon + \"Delete\" label; design drops the text). 48 / radius 24; Row disc r 20, trash 24. Code label is \"Trash that thang\"; design label is the literal \"Delete\" (flag to code).",
+        motion_doc=["Press as Filled button (60 / 120 ms); Row: 8 % black veil on the disc, same timing", "Row tap: the row it deletes collapses over 200 ms (height), opacity follows, the trash goes with it"],
         variants=V, label_prop="Label",
-        captions={V[0][0]: "danger fill, literal Delete.", V[1][0]: "0.98 scale, 8 % darker.", V[2][0]: "muted fill, text_dim ink.", V[3][0]: "Full-width delete row on danger.", V[4][0]: "Always paired: muted Cancel, then Delete."},
-        themes=[V[0][0], V[2][0], V[4][0], V[3][0]],
-        motion=[("Row exit · height collapse 200 ms", [("0 ms", collapse(0), 340, 164), ("100 ms", collapse(0.5), 340, 164), ("200 ms", collapse(1), 340, 164)])])
+        captions={V[0][0]: "danger fill, literal Delete.", V[1][0]: "0.98 scale, 8 % darker.", V[2][0]: "muted fill, text_dim ink.", V[3][0]: "Row · a11y \"Delete\". Trash 24 on a danger disc, 48 hit.", V[4][0]: "8 % black veil while held.", V[5][0]: "Always paired: muted Cancel, then Delete."},
+        themes=[V[0][0], V[2][0], V[5][0], V[3][0]],
+        motion=[("Row tap · the deleted row collapses 200 ms", [("0 ms", collapse(0), 340, 164), ("100 ms", collapse(0.5), 340, 164), ("200 ms", collapse(1), 340, 164)])])
 
 
 def tonal(b, f, x, y, content, state="Default", o=None):
     """32 dp tonal pill inside a 48 dp hit (8 slop above/below)."""
-    w = 32 if content in ("left", "right") else 24 + len(content) * 7.2
+    ic = content in ("left", "right", "pencil", "refresh")
+    w = 32 if ic else 24 + len(content) * 7.2
     g = b.frame("pill", x, y + 8, w, 32, "#00000000", parent=f, clip=False)
     if o is not None: op(b, g, o)
     R(b, g, 0, 0, w, 32, t["muted"], 16)
     if state == "Pressed": pressed_veil(b, g, 0, 0, w, 32, 16)
     lab = None
-    if content in ("left", "right"): icon(b, g, content, w / 2, 16, 16, t["text"])
+    if ic: icon(b, g, content, w / 2, 16, 16 if content in ("left", "right") else 20, t["text"])
     else: lab = T(b, g, content, 0, 8, 12, t["text"], w=w, align="center", name="Label")
     return w, lab
 
@@ -462,23 +463,23 @@ def tonal_button():
             hits(b, f, [(8 + w / 2 - max(48, w) / 2, 0, max(48, w), 48, 8)]); return lab
         return fn
     V = [("Content=Icon left, State=Default", v("left", "Default"), 64, 48), ("Content=Icon right, State=Default", v("right", "Default"), 64, 48),
-         ("Content=Label, State=Default", v("Edit", "Default"), 72, 48), ("Content=Icon left, State=Pressed", v("left", "Pressed"), 64, 48),
+         ("Content=Icon edit, State=Default", v("pencil", "Default"), 64, 48), ("Content=Icon left, State=Pressed", v("left", "Pressed"), 64, 48),
          ("Content=Icon left, State=Fading", v("left", "Default", 0.5), 64, 48), ("Content=Icon left, State=Hidden", v("left", "Default", 0.0), 64, 48)]
     def fade(o):
         return lambda b, f: (R(b, f, 16, 20, 200, 48, t["surface"], 12), T(b, f, "Work", 28, 36, 12, t["text"]), tonal(b, f, 120, 20, "left", o=o), tonal(b, f, 160, 20, "right"))
     return dict(name="Tonal button", status="In app",
-        purpose="Low-emphasis inline actions: ◀ ▶ reorder on workspace and page rows in Edit. 32 dp pill in a 48 dp hit.",
-        props=["Content: Icon left (◀), Icon right (▶), Label", "State: Default, Pressed, Fading, Hidden"],
+        purpose="Low-emphasis inline actions: ◀ ▶ reorder on workspace and page rows in Edit, ✎ edit on feed settings rows (a11y label \"Edit\"). 32 dp pill in a 48 dp hit.",
+        props=["Content: Icon left (◀), Icon right (▶), Icon edit (✎, a11y \"Edit\")", "State: Default, Pressed, Fading, Hidden"],
         tokens=["fill: muted", "ink: text", "pressed: muted + 8 % black"],
-        code="edit_view.rs:248 edit_btn_ax: h 32, min-w 32, px 12, radius 16, Type::P. Hit 48 via negative slop margins (popup::ROW_HIT). Opacity from lv_l / lv_r.",
+        code="edit_view.rs:248 edit_btn_ax: h 32, min-w 32, px 12, radius 16, Type::P. Hit 48 via negative slop margins (popup::ROW_HIT). Opacity from lv_l / lv_r. Edit: feed_view.rs:2380 fs-edit still draws the word \"Edit\"; design is the pencil (glyph 20).",
         motion_doc=["Fades on its level (lv_l, lv_r), about 160 ms, when the row becomes first or last"],
         variants=V, label_prop="Label",
-        captions={V[0][0]: "Move left. 48 hit dashed in Variants.", V[1][0]: "Move right.", V[2][0]: "Label content, px 12.",
+        captions={V[0][0]: "Move left. 48 hit dashed in Variants.", V[1][0]: "Move right.", V[2][0]: "✎ · a11y \"Edit\". Pencil 20, 48 hit.",
                   V[3][0]: "muted darkened 8 %.", V[4][0]: "Mid fade (level 0.5).", V[5][0]: "Level 0: not drawn, not hit."},
         themes=[V[0][0], V[2][0], V[3][0], V[4][0]],
         motion=[("◀ fades as the row becomes first · ~160 ms", [("0 ms", fade(1), 232, 88), ("80 ms", fade(0.5), 232, 88), ("160 ms", fade(0), 232, 88)]),
                 ("◀ fades back in when the row moves · ~160 ms", [("0 ms", fade(0), 232, 88), ("80 ms", fade(0.5), 232, 88), ("160 ms", fade(1), 232, 88)]),
-                ("Press · veil in 60 ms, out 120 ms", [(l_, (lambda st_: lambda b, f: tonal(b, f, 40, 28, "Edit", st_))(st_), 152, 88) for l_, st_ in (("0 ms", "Default"), ("60 ms · held", "Pressed"), ("120 ms after release", "Default"))])])
+                ("Press · veil in 60 ms, out 120 ms", [(l_, (lambda st_: lambda b, f: tonal(b, f, 60, 28, "pencil", st_))(st_), 152, 88) for l_, st_ in (("0 ms", "Default"), ("60 ms · held", "Pressed"), ("120 ms after release", "Default"))])])
 
 
 @board
@@ -486,23 +487,23 @@ def retry_pill():
     def v(state, o=None):
         def fn(b, f):
             T(b, f, "Couldn't load recordings.", 0, 0, 12, t["dim"])
-            w, lab = tonal(b, f, 0, 20, "Retry", state, o)
-            hits(b, f, [(0, 20, w, 48, 16)]); return lab
+            w, lab = tonal(b, f, 8, 20, "refresh", state, o)
+            hits(b, f, [(0, 20, 48, 48, 24)]); return lab
         return fn
-    V = [("State=Shown", v("Default"), 220, 68), ("State=Pressed", v("Pressed"), 220, 68), ("State=Hidden", v("Default", 0.0), 220, 68)]
-    def lv(o): return lambda b, f: (T(b, f, "Couldn't load recordings.", 16, 16, 12, t["dim"]), tonal(b, f, 16, 36, "Retry", o=o))
+    V = [("Content=Icon, State=Shown", v("Default"), 220, 68), ("Content=Icon, State=Pressed", v("Pressed"), 220, 68), ("Content=Icon, State=Hidden", v("Default", 0.0), 220, 68)]
+    def lv(o): return lambda b, f: (T(b, f, "Couldn't load recordings.", 16, 16, 12, t["dim"]), tonal(b, f, 24, 36, "refresh", o=o))
     return dict(name="Retry pill", status="In app, design differs",
-        purpose="Retry after an error message. Sits 12 below the message.",
-        props=["State: Shown, Pressed, Hidden", "Label: Retry (text property)"],
-        tokens=["fill: muted", "ink: text", "message: text_dim"],
-        code="rec_view.rs:1104-1116: h 32, px 16, radius 16, Type::P, hit(0, 8) makes it 48 tall. Not drawn before this board.",
-        motion_doc=["Opacity on rt_lv (level), in and out"],
-        variants=V, label_prop="Label",
-        captions={V[0][0]: "After an error. Hit 8 above and below (dashed in Variants).", V[1][0]: "muted + 8 % black.", V[2][0]: "rt_lv 0 while loading."},
+        purpose="Retry after an error message: a ⟳ icon on the 32 dp tonal disc, a11y label \"Retry\". Sits 12 below the message, which gives the context.",
+        props=["Content: Icon (refresh ⟳; a11y \"Retry\")", "State: Shown, Pressed, Hidden"],
+        tokens=["fill: muted", "glyph: text, refresh 20, stroke 2", "message: text_dim"],
+        code="rec_view.rs:1104-1116 (rec-retry): h 32, px 16, radius 16, Type::P, hit(0, 8) makes it 48 tall. Code still draws the word \"Retry\"; design is the refresh glyph in a 32 × 32 pill (keep \"Retry\" as the a11y label).",
+        motion_doc=["Opacity on rt_lv (level), in and out", "Tap: the glyph turns one clockwise turn (360 ms, smoothstep) while the list reloads; Reduce motion: no turn"],
+        variants=V,
+        captions={V[0][0]: "⟳ · a11y \"Retry\". 48 hit (dashed in Variants).", V[1][0]: "muted + 8 % black.", V[2][0]: "rt_lv 0 while loading."},
         themes=[V[0][0], V[1][0]],
         motion=[("Shown on error · rt_lv on FADE, ~200 ms", [("0 ms", lv(0), 240, 88), ("~60 ms", lv(0.5), 240, 88), ("~200 ms", lv(1), 240, 88)]),
                 ("Hidden on retry · rt_lv back to 0, ~200 ms", [("0 ms", lv(1), 240, 88), ("~100 ms", lv(0.5), 240, 88), ("~200 ms", lv(0), 240, 88)]),
-                ("Press · veil in 60 ms, out 120 ms", [(l_, (lambda st_: lambda b, f: (T(b, f, "Couldn't load recordings.", 16, 16, 12, t["dim"]), tonal(b, f, 16, 36, "Retry", st_)))(st_), 240, 88) for l_, st_ in (("0 ms", "Default"), ("60 ms · held", "Pressed"), ("120 ms after release", "Default"))])])
+                ("Press · veil in 60 ms, out 120 ms", [(l_, (lambda st_: lambda b, f: (T(b, f, "Couldn't load recordings.", 16, 16, 12, t["dim"]), tonal(b, f, 24, 36, "refresh", st_)))(st_), 240, 88) for l_, st_ in (("0 ms", "Default"), ("60 ms · held", "Pressed"), ("120 ms after release", "Default"))])])
 
 
 def outlined(b, f, x, y, w, label, state="Default", border=None):
@@ -687,6 +688,11 @@ def icon_btn(b, f, cx, cy, kind, state="Default", glyph=None, roll=None, tint=No
         k = (1.0 if state == "Pressed" else 0.0) if tint is None else tint
         if k: op(b, b.ell(f, cx, cy, 20, t["accent"]), 0.18 * k)
         icon(b, f, glyph or "undo", cx, cy, 24, t["accent"]); return
+    if kind in ("Tonal", "Outlined", "Accent filled", "Danger"):   # icon buttons on mocks (build.ibtn): 40 disc, glyph 24, 48 hit
+        disc, ink = {"Tonal": (t["muted"], t["text"]), "Outlined": (t["surface"], t["text"]), "Accent filled": (t["accent"], t["bg"]), "Danger": (t["danger"], t["on_danger"])}[kind]
+        b.ell(f, cx, cy, 20, disc, stroke=t["text"] if kind == "Outlined" else None, sw=1.5)
+        if state == "Pressed": op(b, b.ell(f, cx, cy, 20, "#000000"), 0.08)
+        icon(b, f, glyph, cx, cy, 24, ink); return
     if kind == "Standard":
         if state == "Active": b.ell(f, cx, cy, 20, t["muted"])
         icon(b, f, glyph or "close", cx, cy, 20, t["text"])
@@ -708,23 +714,36 @@ def icon_button():
         return fn
     V = [("Kind=Standard, State=Default", v("Standard", "Default"), 48, 48), ("Kind=Standard, State=Active", v("Standard", "Active"), 48, 48),
          ("Kind=Filled toggle, State=Play", v("Filled toggle", "Default", "play"), 48, 48), ("Kind=Filled toggle, State=Pause", v("Filled toggle", "Default", "pause"), 48, 48),
-         ("Kind=Accent, State=Default", v("Accent", "Default", "undo"), 48, 48), ("Kind=Accent, State=Pressed", v("Accent", "Pressed", "undo"), 48, 48)]
+         ("Kind=Accent, State=Default", v("Accent", "Default", "undo"), 48, 48), ("Kind=Accent, State=Pressed", v("Accent", "Pressed", "undo"), 48, 48),
+         ("Kind=Tonal, State=Default", v("Tonal", "Default", "pencil"), 48, 48), ("Kind=Outlined, State=Default", v("Outlined", "Default", "open"), 48, 48),
+         ("Kind=Accent filled, State=Default", v("Accent filled", "Default", "refresh"), 48, 48), ("Kind=Danger, State=Default", v("Danger", "Default", "trash"), 48, 48),
+         ("Kind=Tonal, State=Pressed", v("Tonal", "Pressed", "pencil"), 48, 48)]
+    GL = [("refresh", "Retry / Try again"), ("share", "Share"), ("open", "Open in…"), ("pencil", "Edit / Rename"), ("play", "Preview"), ("check", "Done"), ("plus", "Add / New"), ("close", "Cancel / Clear"), ("trash", "Delete"), ("undo", "Undo")]
+    def glyphs(b, f):
+        for i, (g_, a_) in enumerate(GL):
+            x_ = 8 + (i % 5) * 64; y_ = (i // 5) * 72
+            icon(b, f, g_, x_ + 24, y_ + 24, 24, t["text"]); T(b, f, a_, x_ - 8, y_ + 50, 9, t["dim"], w=64, align="center")
     def roll(p): return lambda b, f: icon_btn(b, f, 60, 44, "Filled toggle", roll=p)
     def bar(b, f):
         R(b, f, 0, 0, FW, 56, t["surface"], 28)
         icon_btn(b, f, 32, 28, "Filled toggle", glyph="pause"); T(b, f, "Reading aloud · 1.0×", 64, 20, 12, t["text"])
         icon_btn(b, f, FW - 32, 28, "Standard"); hits(b, f, [(8, 4, 48, 48, 24), (FW - 56, 4, 48, 48, 24)])
     return dict(name="Icon button", status="In app",
-        purpose="Controls in the read-aloud speak bar: Play/Pause (filled toggle) and Close (standard). Accent: the snackbar's Undo (a11y label \"Undo\").",
-        props=["Kind: Standard, Filled toggle, Accent", "State: Default, Active, Play, Pause, Pressed (Accent)"],
-        tokens=["standard glyph: text; active fill: muted", "filled disc: text, glyph bg", "accent glyph: accent, 24; pressed: accent 18 % tint circle (r 20)"],
+        purpose="Common actions as icons (the rule: icon over text for common actions; sheet confirms, choices, permission grants and menu rows stay text). Every icon button has a 48 dp hit and keeps the literal action as its a11y label. Speak bar: Play/Pause (filled toggle), Close (standard). Snackbar Undo (accent). Tonal ✎ Rename; outlined ↗ Open in, ▶ Preview, + New workspace, ✕ Clear; accent-filled ⟳ Retry; danger trash Delete.",
+        props=["Kind: Standard, Filled toggle, Accent, Tonal, Outlined, Accent filled, Danger", "State: Default, Active, Play, Pause, Pressed", "Glyph (24 grid, stroke 2): refresh, share, open, pencil, play, check, plus, close, trash, undo"],
+        tokens=["standard glyph: text; active fill: muted", "filled disc: text, glyph bg", "accent glyph: accent, 24; pressed: accent 18 % tint circle (r 20)",
+                "tonal: muted disc r 20, text glyph", "outlined: surface disc, 1.5 text ring, text glyph", "accent filled: accent disc, bg glyph", "danger: danger disc, on_danger glyph", "pressed (disc kinds): 8 % black veil"],
         code="feed_speak.rs:327. Box 40, radius 20, hit 48. Close glyph 20; play/pause glyph 28 on a filled text disc.",
-        motion_doc=["Play ↔ Pause: the glyph rolls (P5): old rises and fades, new rises in", "Accent press: the 18 % tint fades in 60 ms, out 120 ms; it fades with the snackbar on exit"],
+        motion_doc=["Play ↔ Pause: the glyph rolls (P5): old rises and fades, new rises in", "Accent press: the 18 % tint fades in 60 ms, out 120 ms; it fades with the snackbar on exit",
+                    "Disc kinds press: 8 % black veil in 60 ms, out 120 ms, as Filled button", "⟳ Retry: the glyph turns one clockwise turn (360 ms) while it reloads; ✓ Done: the edit chrome fades out (no cut)",
+                    "Reduce motion: veil only, no turn"],
         variants=V,
         captions={V[0][0]: "Close, glyph 20 in a 40 box.", V[1][0]: "muted fill while held.", V[2][0]: "Paused: shows Play.", V[3][0]: "Playing: shows Pause.",
-                  V[4][0]: "Snackbar Undo · a11y \"Undo\". Undo arrow 24 in accent, 48 hit.", V[5][0]: "Accent 18 % tint circle while held."},
-        extras=[("In the speak bar", bar, FW, 56)],
-        themes=[V[0][0], V[1][0], V[2][0], V[3][0]],
+                  V[4][0]: "Snackbar Undo · a11y \"Undo\". Undo arrow 24 in accent, 48 hit.", V[5][0]: "Accent 18 % tint circle while held.",
+                  V[6][0]: "Tonal ✎ · a11y \"Rename ‹name›\" (workspace card).", V[7][0]: "Outlined ↗ · a11y \"Open in Vanadium\" (reader header).",
+                  V[8][0]: "Accent filled ⟳ · a11y \"Retry\" (error cards).", V[9][0]: "Danger trash · a11y \"Delete recording\" / \"Delete selected\".", V[10][0]: "8 % black veil while held (all disc kinds)."},
+        extras=[("In the speak bar", bar, FW, 56), ("Glyphs · 24 grid, stroke 2 · a11y is the literal action", glyphs, 320, 140)],
+        themes=[V[0][0], V[2][0], V[4][0], V[6][0], V[7][0], V[8][0], V[9][0]],
         motion=[("Active · muted fill in 120 ms", [(l_, (lambda k: lambda b, f: (op(b, b.ell(f, 60, 44, 20, t["muted"]), k) if k else None, icon(b, f, "close", 60, 44, 20, t["text"])))(k_), 120, 88) for l_, k_ in (("0 ms", 0), ("60 ms", 0.5), ("120 ms", 1))]),
                 ("Play → Pause roll · P5", [("0 ms", roll(0), 120, 88), ("~100 ms · old out", roll(0.5), 120, 88), ("~250 ms · settled", roll(1), 120, 88)]),
                 ("Accent (Undo) press · tint in 60 ms, out 120 ms", [(l_, (lambda k: lambda b, f: icon_btn(b, f, 60, 44, "Accent", tint=k))(k_), 120, 88) for l_, k_ in (("0 ms", 0), ("60 ms · held", 1), ("120 ms after release", 0.5), ("180 ms", 0))])])
