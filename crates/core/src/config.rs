@@ -35,7 +35,7 @@ pub struct Workspace {
 pub const WALLPAPER_THEME: &str = "wallpaper";
 
 /// Theme used when the wallpaper palette cannot be read (API < 31, JNI error).
-pub const FALLBACK_THEME: &str = "tokyo-night";
+pub const FALLBACK_THEME: &str = "stone";
 
 /// `palette_mode` in config.toml.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -457,7 +457,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("sub/config.toml");
         let mut c = Config::default();
-        c.theme = "nord".into();
+        c.theme = "wood".into();
         c.dock = vec!["org.signal/Main".into()];
         c.workspaces.push(Workspace { name: "work".into(), apps: vec!["a/B".into()] });
         c.save(&p).unwrap();
@@ -491,9 +491,9 @@ mod tests {
     fn explicit_theme_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("config.toml");
-        fs::write(&p, "theme = \"tokyo-night\"\n").unwrap();
+        fs::write(&p, "theme = \"wood\"\n").unwrap();
         let c = Config::load(&p).unwrap();
-        assert_eq!(c.theme, "tokyo-night");
+        assert_eq!(c.theme, "wood");
         assert!(!c.wants_wallpaper());
     }
 

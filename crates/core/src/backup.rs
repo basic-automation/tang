@@ -158,13 +158,13 @@ mod tests {
     }
 
     fn sample() -> Backup {
-        let nord = tang_theme::builtin("nord").unwrap().palette.to_toml_hex();
+        let wood = tang_theme::builtin("wood").unwrap().palette.to_toml_hex();
         Backup {
             version: VERSION,
             config: toml::to_string(&Config::default()).unwrap(),
             feeds: "[[feed]]\nurl = \"https://a.example/rss\"\ntitle = \"A\"\n".into(),
-            workspace_themes: [("Home".to_string(), "outrun".to_string())].into(),
-            themes: [("murky".to_string(), nord)].into(),
+            workspace_themes: [("Home".to_string(), "steel".to_string())].into(),
+            themes: [("murky".to_string(), wood)].into(),
         }
     }
 
@@ -200,12 +200,12 @@ mod tests {
         let mut new = cur.clone();
         new.config = format!("{}\nsearch_on_home = true\n", new.config.replace("search_on_home = false\n", ""));
         new.feeds.push_str("[[feed]]\nurl = \"https://b.example/rss\"\ntitle = \"B\"\n");
-        new.workspace_themes.insert("Home".into(), "nord".into());
+        new.workspace_themes.insert("Home".into(), "wood".into());
         new.themes.insert("fresh".into(), cur.themes["murky"].clone());
         let d = diff(&cur, &new);
         assert!(d.iter().any(|l| l.starts_with("Setting search_on_home")), "{d:?}");
         assert!(d.contains(&"Feeds: +1 \u{2212}0 (2 total)".to_string()), "{d:?}");
-        assert!(d.contains(&"Workspace Home: theme outrun \u{2192} nord".to_string()), "{d:?}");
+        assert!(d.contains(&"Workspace Home: theme steel \u{2192} wood".to_string()), "{d:?}");
         assert!(d.contains(&"Theme fresh: added".to_string()), "{d:?}");
     }
 }

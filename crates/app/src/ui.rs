@@ -7532,18 +7532,32 @@ impl LauncherView {
     }
 
     fn apply_icon_shape(&mut self, shape: u8, cx: &mut Context<Self>) {
+        if self.set_icon_shape_value(shape, false) {
+            self.save_layout(cx);
+        }
+    }
+
+    /// Set the Icon shape setting and re-mask every icon; `layout_dirty`
+    /// carries the save (a theme apply has no `cx`). `staged`: the icons on
+    /// screen were already rendered with this mask (a staged theme switch),
+    /// so keep them instead of re-requesting. False if unchanged.
+    pub(super) fn set_icon_shape_value(&mut self, shape: u8, staged: bool) -> bool {
         if self.layout.home.icon_shape == shape {
-            return;
+            return false;
         }
         self.layout.home.icon_shape = shape;
+        self.layout_dirty = true;
         apply_tile_shape(shape);
-        self.save_layout(cx);
         actions::set_icon_shape(shape);
+        if staged {
+            return true;
+        }
         // Redraw every icon with the new mask (the cache key includes it).
         self.icons.clear();
         self.last_icon_query = None;
         self.drawer_icons_requested = false;
         self.rebuild(false);
+        true
     }
 
     /// Icon shape picker (Pixel: Wallpaper & style → Icon shape).

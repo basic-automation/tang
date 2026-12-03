@@ -366,10 +366,11 @@ impl LauncherView {
         if self.stage_bundle(&key, id) {
             return;
         }
-        self.commit_preset(&key, id);
+        self.commit_preset(&key, id, false);
     }
 
-    fn commit_preset(&mut self, key: &str, id: &str) {
+    /// `staged`: icons were pre-rendered in the theme's style and shape.
+    fn commit_preset(&mut self, key: &str, id: &str, staged: bool) {
         let Some(b) = self.bundles.list.iter().find(|b| b.id == id).cloned() else {
             log::error!("preset {id}: no such theme");
             return;
@@ -377,6 +378,11 @@ impl LauncherView {
         let bg = self.look_at(key).preset.filter(|p| p.id == id).map_or(0, |p| p.bg);
         log::info!("preset {id} (background {bg}) → look {key}");
         self.edit_look(key, |l| l.apply_preset(&b, bg));
+        // Themes are presets: the shape is copied into the Icon shape
+        // setting once, then edited on its own like everything else.
+        if let Some(shape) = b.shape {
+            self.set_icon_shape_value(shape.index(), staged);
+        }
         self.apply_bundle();
     }
 
@@ -445,8 +451,14 @@ impl LauncherView {
         let Some(t) = b.theme_at(0) else { return false };
         let (acc, sur, bg) = if style != "original" { (0xff00_0000 | t.accent().0, 0xff00_0000 | t.surface().0, 0xff00_0000 | t.bg().0) } else { (0, 0, 0) };
         let want = (style.clone(), acc, sur, bg);
-        if self.icon_style_applied.as_ref() == Some(&want) {
+        let shape = b.shape.map(|s| s.index()).filter(|&s| s != self.layout.home.icon_shape);
+        if self.icon_style_applied.as_ref() == Some(&want) && shape.is_none() {
             return false;
+        }
+        // Render the staged icons with the theme's mask too (the setting
+        // itself changes at commit).
+        if let Some(s) = shape {
+            tang_android_bridge::actions::set_icon_shape(s);
         }
         let pack_changed = self.icon_style_applied.as_ref().map(|a| &a.0) != Some(&style);
         tang_android_bridge::actions::set_icon_style(&want.0, want.1, want.2, want.3);
@@ -484,7 +496,7 @@ impl LauncherView {
             }
         }
         self.icons = icons;
-        self.commit_preset(&st.target, &st.bundle);
+        self.commit_preset(&st.target, &st.bundle, true);
         self.last_icon_query = None;
         self.drawer_icons_requested = false;
         false

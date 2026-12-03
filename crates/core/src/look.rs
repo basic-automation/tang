@@ -347,10 +347,10 @@ mod tests {
 
     #[test]
     fn reapply_restores_remixed_preset_exactly() {
-        // Device case: Retro Stripe stamp, then an external wallpaper adopted
+        // Device case: Wood stamp, then an external wallpaper adopted
         // (System wallpaper, colours from it) = remixed; a tap restores it.
         let bs = bundles();
-        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
+        let rs = bs.iter().find(|b| b.id == "wood").unwrap();
         let mut l = Look::from_preset(rs, 2, None);
         l.adopt_wallpaper(WallpaperSrc::System, None);
         assert!(l.is_modified(&bs));
@@ -358,7 +358,7 @@ mod tests {
         l.apply_preset(rs, bg);
         assert!(!l.is_modified(&bs));
         assert!(!l.inherit);
-        assert_eq!(l.wallpaper, WallpaperSrc::Bundle { id: "retro-stripe".into(), bg: 2 });
+        assert_eq!(l.wallpaper, WallpaperSrc::Bundle { id: "wood".into(), bg: 2 });
         assert_eq!(l.colors, ColorSrc::Fixed { palette: rs.theme_at(2).unwrap().palette.clone() });
         assert_eq!(l, Look::from_preset(rs, 2, None));
     }
@@ -384,17 +384,17 @@ mod tests {
     #[test]
     fn fixed_bundle_with_bg_and_pack_override() {
         let bs = bundles();
-        let cfg = Config { theme: "retro-stripe".into(), ..Config::default() };
+        let cfg = Config { theme: "wood".into(), ..Config::default() };
         let mut st = State::default();
-        st.bundle_bg.insert("retro-stripe".into(), 3);
-        st.bundle_icons.insert("retro-stripe".into(), "pack:com.example.icons".into());
+        st.bundle_bg.insert("wood".into(), 3);
+        st.bundle_icons.insert("wood".into(), "pack:com.example.icons".into());
         migrate(&mut st, &cfg, &layout(&[("a", "default")]), &bs);
         let d = &st.looks[DEFAULT_LOOK];
-        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
-        assert_eq!(d.wallpaper, WallpaperSrc::Bundle { id: "retro-stripe".into(), bg: 3 });
+        let rs = bs.iter().find(|b| b.id == "wood").unwrap();
+        assert_eq!(d.wallpaper, WallpaperSrc::Bundle { id: "wood".into(), bg: 3 });
         assert_eq!(d.colors, ColorSrc::Fixed { palette: rs.theme_at(3).unwrap().palette.clone() });
         assert_eq!(d.icons, "pack:com.example.icons");
-        assert_eq!(d.preset, Some(PresetStamp { id: "retro-stripe".into(), bg: 3, fingerprint: fingerprint(rs) }));
+        assert_eq!(d.preset, Some(PresetStamp { id: "wood".into(), bg: 3, fingerprint: fingerprint(rs) }));
         // The icon override counts as an edit; colours and wallpaper are the preset's.
         assert!(d.is_modified(&bs));
     }
@@ -402,28 +402,49 @@ mod tests {
     #[test]
     fn per_workspace_override_unknown_and_default() {
         let bs = bundles();
-        let cfg = Config { theme: "outrun".into(), ..Config::default() };
+        let cfg = Config { theme: "steel".into(), ..Config::default() };
         let mut st = State::default();
-        migrate(&mut st, &cfg, &layout(&[("a", "default"), ("b", "nord"), ("c", "no-such-theme"), ("d", "")]), &bs);
+        migrate(&mut st, &cfg, &layout(&[("a", "default"), ("b", "craft"), ("c", "no-such-theme"), ("d", "")]), &bs);
         assert!(st.looks[&ws_key("a")].inherit);
         assert!(st.looks[&ws_key("d")].inherit);
         let b = &st.looks[&ws_key("b")];
         assert!(!b.inherit);
-        assert_eq!(b.wallpaper, WallpaperSrc::Bundle { id: "nord".into(), bg: 0 });
+        assert_eq!(b.wallpaper, WallpaperSrc::Bundle { id: "craft".into(), bg: 0 });
         // Unknown id falls back to auto, as before.
         let c = &st.looks[&ws_key("c")];
         assert_eq!(c.wallpaper, WallpaperSrc::System);
         assert!(c.colors.is_wallpaper());
-        assert_eq!(resolve(&st.looks, &ws_key("a")).unwrap().preset.as_ref().unwrap().id, "outrun");
-        assert_eq!(resolve(&st.looks, &ws_key("b")).unwrap().preset.as_ref().unwrap().id, "nord");
+        assert_eq!(resolve(&st.looks, &ws_key("a")).unwrap().preset.as_ref().unwrap().id, "steel");
+        assert_eq!(resolve(&st.looks, &ws_key("b")).unwrap().preset.as_ref().unwrap().id, "craft");
+    }
+
+    #[test]
+    fn removed_builtin_themes_migrate_to_wallpaper_auto() {
+        // Retro Stripe, Outrun and the bundled Omarchy themes are gone.
+        let bs = bundles();
+        let cfg = Config { theme: "retro-stripe".into(), ..Config::default() };
+        let mut st = State::default();
+        st.bundle_bg.insert("retro-stripe".into(), 4);
+        migrate(&mut st, &cfg, &layout(&[("a", "default"), ("b", "tokyo-night"), ("c", "outrun")]), &bs);
+        for k in [DEFAULT_LOOK.to_string(), ws_key("b"), ws_key("c")] {
+            let l = &st.looks[&k];
+            assert_eq!(l.wallpaper, WallpaperSrc::System, "{k}");
+            assert!(l.colors.is_wallpaper(), "{k}");
+            assert_eq!(l.preset.as_ref().unwrap().id, bundle::WALLPAPER, "{k}");
+        }
+        // A look already stamped from a removed theme keeps its values.
+        let mut l = Look::from_preset(bs.iter().find(|b| b.id == "wood").unwrap(), 1, None);
+        l.preset.as_mut().unwrap().id = "outrun".into();
+        assert!(l.preset_bundle(&bs).is_none());
+        assert!(!l.preset_updated(&bs));
     }
 
     #[test]
     fn migration_is_idempotent_and_round_trips() {
         let bs = bundles();
-        let cfg = Config { theme: "retro-stripe".into(), ..Config::default() };
+        let cfg = Config { theme: "wood".into(), ..Config::default() };
         let mut st = State::default();
-        st.bundle_bg.insert("retro-stripe".into(), 2);
+        st.bundle_bg.insert("wood".into(), 2);
         let l = layout(&[("a", "default"), ("b", "wallpaper")]);
         assert!(migrate(&mut st, &cfg, &l, &bs));
         let once = st.clone();
@@ -437,7 +458,7 @@ mod tests {
     #[test]
     fn edits_are_independent_of_the_preset() {
         let bs = bundles();
-        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
+        let rs = bs.iter().find(|b| b.id == "wood").unwrap();
         let mut look = Look::from_preset(rs, 1, None);
         assert!(!look.is_modified(&bs));
         // Change only the wallpaper: colours and icons stay put.
@@ -445,11 +466,11 @@ mod tests {
         look.wallpaper = WallpaperSrc::File { path: "looks/x/1.jpg".into() };
         assert_eq!(look.colors, colors);
         assert!(look.is_modified(&bs));
-        assert_eq!(look.preset.as_ref().unwrap().id, "retro-stripe", "stamp survives edits");
+        assert_eq!(look.preset.as_ref().unwrap().id, "wood", "stamp survives edits");
         // Change only the icons.
         let mut l2 = Look::from_preset(rs, 1, None);
         l2.icons = "tinted".into();
-        assert_eq!(l2.wallpaper, WallpaperSrc::Bundle { id: "retro-stripe".into(), bg: 1 });
+        assert_eq!(l2.wallpaper, WallpaperSrc::Bundle { id: "wood".into(), bg: 1 });
         assert!(l2.is_modified(&bs));
         // Re-apply snaps back exactly.
         look.apply_preset(rs, 1);
@@ -459,7 +480,7 @@ mod tests {
     #[test]
     fn adopting_a_wallpaper_switches_fixed_colours_to_wallpaper() {
         let bs = bundles();
-        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
+        let rs = bs.iter().find(|b| b.id == "wood").unwrap();
         let mut look = Look::from_preset(rs, 0, None);
         let undo = look.adopt_wallpaper(WallpaperSrc::File { path: "p.png".into() }, None);
         assert!(matches!(undo, Some(ColorSrc::Fixed { .. })));
@@ -473,14 +494,14 @@ mod tests {
     #[test]
     fn next_background_moves_stamp_only_when_unmodified() {
         let bs = bundles();
-        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
+        let rs = bs.iter().find(|b| b.id == "wood").unwrap();
         let mut look = Look::from_preset(rs, 0, None);
         assert!(look.next_background(&bs));
         assert_eq!(look, Look::from_preset(rs, 1, None));
         // Remixed colours: only the wallpaper moves.
         look.colors = ColorSrc::default();
         assert!(look.next_background(&bs));
-        assert_eq!(look.wallpaper, WallpaperSrc::Bundle { id: "retro-stripe".into(), bg: 2 });
+        assert_eq!(look.wallpaper, WallpaperSrc::Bundle { id: "wood".into(), bg: 2 });
         assert!(look.colors.is_wallpaper());
         assert_eq!(look.preset.as_ref().unwrap().bg, 1);
     }
@@ -488,19 +509,19 @@ mod tests {
     #[test]
     fn removed_bundle_and_out_of_range_bg() {
         let bs = bundles();
-        let mut look = Look::from_preset(bs.iter().find(|b| b.id == "nord").unwrap(), 0, None);
+        let mut look = Look::from_preset(bs.iter().find(|b| b.id == "craft").unwrap(), 0, None);
         assert!(!look.is_modified(&[]), "gone bundle: compare against the stamp");
         look.wallpaper = WallpaperSrc::System;
         assert!(look.is_modified(&[]));
-        let rs = bs.iter().find(|b| b.id == "retro-stripe").unwrap();
-        assert_eq!(Look::from_preset(rs, 99, None).wallpaper, WallpaperSrc::Bundle { id: "retro-stripe".into(), bg: 5 });
+        let rs = bs.iter().find(|b| b.id == "wood").unwrap();
+        assert_eq!(Look::from_preset(rs, 99, None).wallpaper, WallpaperSrc::Bundle { id: "wood".into(), bg: 3 });
     }
 
     #[test]
     fn ensure_gives_new_workspaces_an_inheriting_look() {
         let bs = bundles();
         let mut st = State::default();
-        let mut l = layout(&[("a", "nord")]);
+        let mut l = layout(&[("a", "craft")]);
         migrate(&mut st, &Config::default(), &l, &bs);
         l.workspaces.push(WorkspaceLayout::new("z", "z", 1));
         assert!(ensure(&mut st, &l));
@@ -512,7 +533,7 @@ mod tests {
     fn ensure_drops_looks_of_deleted_workspaces() {
         let bs = bundles();
         let mut st = State::default();
-        let mut l = layout(&[("a", "nord"), ("z", "nord")]);
+        let mut l = layout(&[("a", "craft"), ("z", "craft")]);
         migrate(&mut st, &Config::default(), &l, &bs);
         st.looks.get_mut(&ws_key("z")).unwrap().inherit = false;
         l.workspaces.retain(|w| w.id != "z");
@@ -524,7 +545,7 @@ mod tests {
         assert!(st.looks[&ws_key("z")].inherit);
     }
 
-    /// Repro (Retro Stripe, then a home-only system wallpaper the image of
+    /// Repro (a fixed preset, then a home-only system wallpaper the image of
     /// which can't be copied): an inheriting ws look adopts as System, colours
     /// from the wallpaper, and that survives the state.toml round trip.
     #[test]

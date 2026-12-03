@@ -174,7 +174,7 @@ pub const ROWS: &[Row] = &[
     r("set-contacts", Section::Drawer, "Contacts in search", "Search results include your contacts", &["contacts", "people", "search"]),
     r("set-web", Section::Drawer, "Web search suggestions (DuckDuckGo)", "Sends what you type to DuckDuckGo", &["web", "suggestions", "duckduckgo", "internet", "search"]),
     r("set-searchfirst", Section::Drawer, "Search-first", "Home opens the keyboard and frequent apps; dock hides", &["keyboard", "search on home", "frequent"]),
-    r("set-theme", Section::Look, "Theme", "Wallpaper and colours", &["theme", "colors", "colours", "palette", "wallpaper", "omarchy", "dark", "light"]),
+    r("set-theme", Section::Look, "Theme", "Wallpaper, colours, icon style and shape", &["theme", "colors", "colours", "palette", "wallpaper", "omarchy", "dark", "light", "stone", "wood", "steel", "craft", "tang"]),
     r("set-wallpaper", Section::Look, "Wallpaper", "Opens the system wallpaper picker", &["wallpaper", "background", "picture"]),
     r("set-icons", Section::Look, "Icon style", "Original, tinted, or an icon pack", &["icons", "icon pack", "tinted", "original"]),
     r("set-shape", Section::Look, "Icon shape", "Mask applied to app icons", &["shape", "circle", "squircle", "rounded", "square", "teardrop"]),
@@ -294,7 +294,7 @@ mod tests {
             swipe_drawer: true,
             drawer_labels: true,
             rail: true,
-            theme: "Tokyo Night".into(),
+            theme: "Stone".into(),
             icon_style: "tinted".into(),
             workspaces: 1,
             feed: true,
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(summary(Section::Dock, &v), "9 icons · 1 row");
         assert_eq!(summary(Section::Gestures, &v), "Haptics on · swipe up opens drawer");
         assert_eq!(summary(Section::Drawer, &v), "Labels on · A–Z rail on · search-first off");
-        assert_eq!(summary(Section::Look, &v), "Tokyo Night · tinted icons");
+        assert_eq!(summary(Section::Look, &v), "Stone · tinted icons");
         assert_eq!(summary(Section::Workspaces, &v), "1 workspace · feed pages on");
         assert_eq!(summary(Section::System, &v), "Tang isn't the default home");
         assert_eq!(summary(Section::Hidden, &v), "No hidden apps");
@@ -313,6 +313,6 @@ mod tests {
         assert_eq!(summary(Section::Gestures, &w), "Haptics on · swipe up off");
         assert_eq!(summary(Section::System, &w), "Tang is your default home");
         assert_eq!(summary(Section::Hidden, &w), "1 hidden app");
-        assert_eq!(summary(Section::Look, &w), "Tokyo Night · icon pack");
+        assert_eq!(summary(Section::Look, &w), "Stone · icon pack");
     }
 }

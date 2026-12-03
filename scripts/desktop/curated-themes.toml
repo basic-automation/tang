@@ -1,0 +1,76 @@
+# Curated themes: the picker, then each theme applied from the palette.
+#   scripts/desktop.sh --headless --data <fresh dir> --script scripts/desktop/curated-themes.toml
+[[step]]
+wait = 2000
+expect_text = "Find that thang"
+shot = "home-start"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Themes"
+wait = 1500
+shot = "picker"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme stone"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "stone"
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme wood"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "wood"
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme steel"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "steel"
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme craft"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "craft"
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme tang"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "tang"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Themes"
+wait = 1500
+shot = "picker-tang-applied"

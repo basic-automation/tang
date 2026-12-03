@@ -168,7 +168,7 @@ mod tests {
     use super::*;
 
     fn with<R>(f: impl FnOnce(&Ctx) -> R) -> R {
-        let themes = vec!["wallpaper".to_string(), "retro-stripe".into(), "outrun".into(), "tokyo-night".into()];
+        let themes = vec!["wallpaper".to_string(), "stone".into(), "wood".into(), "steel".into()];
         let ws = vec![(0, "Home".to_string()), (2, "Work".into()), (1, "Play".into())];
         let search = SearchConfig::default();
         f(&Ctx { themes: &themes, workspaces: &ws, max_cols: 12, max_dock: 7, search: &search })
@@ -191,9 +191,9 @@ mod tests {
 
     #[test]
     fn theme_argument_filters_live() {
-        let r = with(|c| rows("theme to", false, c));
-        assert_eq!(r[0].action, Some(Action::Theme("tokyo-night".into())));
-        assert_eq!(r[0].swatches.as_deref(), Some("tokyo-night"));
+        let r = with(|c| rows("theme wo", false, c));
+        assert_eq!(r[0].action, Some(Action::Theme("wood".into())));
+        assert_eq!(r[0].swatches.as_deref(), Some("wood"));
         let r = with(|c| rows("theme ne", false, c));
         assert_eq!(r[0].action, Some(Action::ThemeNext));
     }

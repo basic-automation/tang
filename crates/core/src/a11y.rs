@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn editor_and_menu_labels_are_plain() {
         assert_eq!(ws_action(WsAction::Left, "Work", ""), "Move Work left");
-        assert_eq!(ws_action(WsAction::Theme, "Work", "Tokyo"), "Theme for Work, Tokyo");
+        assert_eq!(ws_action(WsAction::Theme, "Work", "Stone"), "Theme for Work, Stone");
         assert_eq!(page_action(PageAction::Home, 2), "Make page 2 home");
         assert_eq!(page_card(1, 3, "Feed", true), "Page 1 of 3, Feed, home");
         assert_eq!(folder_action(FolderAction::Rename, "The Gang"), "Rename The Gang");

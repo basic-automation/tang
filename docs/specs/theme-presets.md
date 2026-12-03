@@ -2,6 +2,22 @@
 
 Status: spec, not implemented. Base: `tonight-integration` e86a7a8.
 
+## Curated themes (2026-12-03)
+
+A theme is a curated **wallpaper set + icon style + icon shape + colours**. Tang ships five, in picker order after Wallpaper (auto); imported Omarchy folders follow:
+
+| Theme | Wallpapers | Icon style | Icon shape |
+|---|---|---|---|
+| Stone | 4 (`android/assets/bundles/stone/1..4.webp`) | Tinted | Squircle |
+| Wood | 4 | Original | Rounded |
+| Steel | 4 | Tinted | Square |
+| Craft | 4 | Original | Teardrop |
+| Tang | 4 | Original | Circle |
+
+Colours come from the theme's first wallpaper via `tang-palette` (`crates/theme/themes/‹id›.toml`), the same values as the design file's Theme variables; every background of a theme uses that one palette. Applying a theme stamps the look (wallpaper, colours, icon style) and copies the shape into the Icon shape setting (`HomePrefs::icon_shape`); a staged switch pre-renders icons with the new mask so style, shape and colours land in one frame. Imported folders may set `shape = "‹name›"` in `tang.toml`; without it the user's shape is left alone. Retro Stripe, Outrun and the bundled Omarchy themes are gone: a config or workspace naming one resolves to Wallpaper (auto), and a look already stamped from one keeps its copied values (the picker shows the id as "gone").
+
+The examples below still use the old `retro-stripe` id.
+
 ## Problem
 
 User report: "If I have a theme selected, changing the wallpaper doesn't change the wallpaper. Themes should just apply presets; the user should be able to edit them independently."

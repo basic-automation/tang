@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn wall_text_halo_contrasts_on_any_wallpaper() {
         use tang_theme::contrast_ratio;
-        // Retro-stripe wallpaper, dark wallpaper palette: cream text on the
+        // A pale wallpaper, dark wallpaper palette: cream text on the
         // cream sky is illegible alone (exit 3.7 evidence) ...
         let (wall, text, bg) = (Rgb(0xefe2cc), Rgb(0xfdede4), Rgb(0x2a1410));
         assert!(contrast_ratio(text, wall) < 3.0);
