@@ -16,7 +16,6 @@ for src in (K.THEMES, K.OMARCHY):
             if k in ROLE: vt[k] = K.Var(v, ROLE[k]); vt[k].theme = name
             else: vt[k] = v
         src[name] = vt; VT[name] = vt; MODE_OF[id(vt)] = name
-OUTRUN = L.THEMES_ALL["Outrun"]
 
 # ---------- annotations ----------
 ANN = {}        # top frame ref -> list of notes
@@ -57,6 +56,24 @@ def status_bar(b, f, t):
     b.rect(f, bx, 14, 20, 11, "none", 3, stroke=c, sw=1.4); b.rect(f, bx + 2, 16, 14, 7, c, 1.5); b.rect(f, bx + 20, 17.5, 2, 4, c, 1)
 
 
+OLD_NAMES = ("Chevron", "Topo", "Memphis", "Waves", "Ribbon", "Band", "Tokyo Night", "Catppuccin", "Gruvbox", "Everforest", "Nord", "Rosé Pine Dawn")
+# Per page, the three default theme+modes in build.py's section code rotate so every page
+# shows a different mix of the ten Theme modes (simultaneous swap).
+ROT = {
+    "Search & popup": ("Craft Light", "Wood Dark", "Tang Dark"),
+    "Home, dock & drawer": ("Stone Light", "Steel Dark", "Craft Dark"),
+    "Density": ("Wood Light", "Craft Dark", "Stone Dark"),
+    "Folders": ("Tang Light", "Stone Dark", "Wood Dark"),
+    "Workspaces & themes": ("Steel Light", "Tang Dark", "Craft Dark"),
+    "Settings": ("Stone Light", "Steel Dark", "Wood Dark"),
+    "Lowdown & icons": ("Craft Light", "Steel Dark", "Wood Dark"),
+    "Feed": ("Wood Light", "Tang Dark", "Stone Dark"),
+    "GrapheneOS": ("Steel Light", "Craft Dark", "Tang Dark"),
+}
+TEXT_ROT = ("Home, dock & drawer", "Workspaces & themes", "Settings")
+COVER_FILLS = {}
+
+
 LIB = {}   # component name -> id on the Components page (filled before screens are built)
 
 
@@ -78,8 +95,13 @@ def theme_tag(b, f, t, name):
     top = b.top(f)
     # Android draws the status bar; mocks draw it directly (it is not a Tang component).
     status_bar(b, f, t)
-    TITLE[top] = name
     m = MODE_OF.get(id(t))
+    for old in OLD_NAMES:
+        if old in name: name = name.replace(old, m or old)
+    for d in ("Stone Light", "Steel Dark", "Craft Dark"):   # aliased defaults: caption the real theme+mode
+        if m and d in name and d != m: name = name.replace(d, m)
+    if m and m not in name: name = f"{name} · {m}"
+    TITLE[top] = name
     if m: MODE[top] = m
 
 
@@ -103,19 +125,28 @@ PAGES = {
     "Lowdown & icons": ["phase6"],
     "Feed": ["phase7", "ranking"],
     "GrapheneOS": ["recordings"],
-    "Cover": ["wallpapers"],
 }
 
 
-def build_section(sec):
+def build_section(sec, page=None):
     """Run build.py's __main__ branch for `sec` into a fresh B and return it."""
     b = K.B(); CUR["b"] = b
+    K.WP_FILLS.clear(); K.WP_USED.clear(); K._WP_N.clear(); K.WP_ONCE.clear()
     src = open(K.__file__).read()
     main = src[src.index('if __name__ == "__main__":'):]
+    DEF = ("Stone Light", "Steel Dark", "Craft Dark")
+    for d in DEF: K.THEMES[d] = VT[d]
+    if page in ROT and page in TEXT_ROT:     # pages whose builders name themes themselves: rotate the section code only
+        for i, d in enumerate(DEF): main = main.replace(f'"{d}"', f'"@@{i}@@"')
+        for i, n in enumerate(ROT[page]): main = main.replace(f'"@@{i}@@"', f'"{n}"')
+    elif page in ROT:                         # elsewhere alias the defaults for this page (reaches helper code too)
+        for d, n in zip(DEF, ROT[page]): K.THEMES[d] = VT[n]
     body = main.replace('if __name__ == "__main__":', 'if True:').replace('sec = sys.argv[1]; b = B(); X0, GAP = 0, W + 80', f'sec = {sec!r}; X0, GAP = 0, W + 80')
     body = body.replace('    b.dump(f"{sec}.json", sec)\n    print(sec, len(b.steps), "steps")', '')
     g = dict(vars(K)); g["b"] = b
-    exec(body, g)
+    try: exec(body, g)
+    finally:
+        for d in DEF: K.THEMES[d] = VT[d]
     return b
 
 
@@ -124,7 +155,9 @@ def captions(b):
         if ref not in TITLE and ref not in ANN: continue
         yy = y + h + 18
         if ref in TITLE:
-            b._add({"type": "text", "x": x, "y": yy, "text": TITLE[ref], "name": "caption", "props": dict(K.SUBF, fontSize=16, fill="#13304A")}); yy += 26
+            cap_ = TITLE[ref]
+            if ref in K.WP_USED: cap_ += " · wallpaper {} {}".format(*K.WP_USED[ref])
+            b._add({"type": "text", "x": x, "y": yy, "text": cap_, "name": "caption", "props": dict(K.SUBF, fontSize=16, fill="#13304A")}); yy += 26
         for n_ in ANN.get(ref, []):
             b._add({"type": "text", "x": x, "y": yy, "width": w, "text": "• " + n_, "name": "note",
                     "props": dict(K.BODY, fontSize=11.5, fill="#2F6E99", textAutoResize="height")})
@@ -172,6 +205,29 @@ def finish(b):
     for s_ in tops: s_["params"]["y"] = s_["params"].get("y", 0) - miny + 40
 
 
+def cover_fills():
+    if COVER_FILLS: return COVER_FILLS
+    doc = L.tool("inspect_document", {"depth": 1, "allPages": True, "fields": ["name", "fills"]})
+    for p in doc["pages"]:
+        if p["name"] != "Cover": continue
+        for ch in p.get("children", []):
+            im = [x for x in ch.get("fills", []) if x.get("type") == "image"]
+            if im: COVER_FILLS[ch["name"]] = im
+    return COVER_FILLS
+
+
+def apply_wallpapers(b, out):
+    """Image-fill every wallpaper frame from the Cover frame '<Theme> k' (shares the image)."""
+    if not K.WP_FILLS: return
+    res = out if isinstance(out, list) else out.get("results", out)
+    ids = {st.get("as"): r.get("id") for st, r in zip(b.steps, res) if st.get("as") and isinstance(r, dict)}
+    cf = cover_fills(); by = {}
+    for ref, th, k in K.WP_FILLS:
+        if ids.get(ref): by.setdefault(f"{th} {k}", []).append(ids[ref])
+    for nm, ids_ in by.items():
+        L.cmd("node.set", {"ids": ids_, "fills": cf[nm]})
+
+
 def clear_page(pid):
     L.cmd("page.select", {"id": pid})
     doc = L.tool("inspect_document", {"depth": 1, "fields": ["name"]})
@@ -185,12 +241,13 @@ def run_page(page, secs, pl):
     off = 0
     for sec in secs:
         ANN.clear(); TITLE.clear(); MODE.clear()
-        b = build_section(sec)
+        b = build_section(sec, page)
         finish(b)
         for s_ in b.steps:
             if s_["command"] == "node.create" and "parent" not in s_["params"]: s_["params"]["y"] += off
         L.cmd("page.select", {"id": pl[page]})
-        L.batch(b.steps, f"{page}: {sec}")
+        out = L.batch(b.steps, f"{page}: {sec}")
+        apply_wallpapers(b, out)
         tops = [s_["params"] for s_ in b.steps if s_["command"] == "node.create" and "parent" not in s_["params"]]
         off = max(p.get("y", 0) + p.get("height", 60) for p in tops) + 260
         print(page, sec, len(b.steps), "steps")
@@ -330,7 +387,7 @@ CAPTIONS = {
 def components(pid):
     clear_page(pid)
     L.cmd("page.select", {"id": pid})
-    t = VT["Chevron"]
+    t = VT["Stone Light"]
     groups = []           # (set name, [(variant name, builder fn, w, h)])
 
     def comp(fn, w, h):
@@ -531,7 +588,7 @@ def components(pid):
         dw, dh = variants[0][2], variants[0][3]
         tw = max(dw + 32, 128)
         per = max(1, min(4, (RW + 32) // (tw + 32)))     # wide components wrap to 2 or 1 per row
-        trows = (4 + per - 1) // per
+        trows = (5 + per - 1) // per
         tend = ty + 48 + trows * (dh + 32 + 48)
         # left column height estimate
         # Doc column height: the same steps the placement below takes (one source of truth).
@@ -567,7 +624,7 @@ def components(pid):
             if cap: txt(ab, RX + sx, cyy - 40, cap[0], K.BODY, 10, DIM, w=max(w, 160))
         plans.append((ab, [(RX + sx, cyy) for sx, cyy in spos], (RX, ty + 48, tw, dh, per)))
         Y += AH + 64
-    for s_ in b.steps:   # library components always bind (default mode Chevron)
+    for s_ in b.steps:   # library components always bind (default mode Stone Light)
         s_.pop("_th", None)
         pr = s_.get("params", {}).get("props") or {}
         for k in ("fill", "stroke"):
@@ -596,7 +653,7 @@ def components(pid):
             except Exception as e: print("state inst fail", gname, e)
         # themes: default variant in four modes
         tx, tyy, tw, dh, per = plans[gi][2]
-        for j, mode in enumerate(("Topo", "Tokyo Night", "Gruvbox", "Rosé Pine Dawn")):
+        for j, mode in enumerate(("Stone Dark", "Wood Light", "Craft Dark", "Tang Light", "Steel Dark")):
             fr = L.tool("create_node", {"type": "frame", "name": f"{gname} · {mode}", "parent": ab_id, "x": tx + (j % per) * (tw + 32), "y": tyy + (j // per) * (dh + 80),
                                          "width": tw, "height": dh + 32, "props": {"fill": {"$var": "bg"}, "cornerRadius": 16, "clip": True}})
             L.cmd("variable.setMode", {"ids": [fr["id"]], "collection": "Theme", "mode": mode})
@@ -613,7 +670,7 @@ def themed_previews(sets, pid):
     L.cmd("page.select", {"id": pid})
     show = [s for s in sets if s[0] in ("Search pill", "Results", "Lowdown", "Feed card", "Recording row", "Workspace bar", "Chip", "Toggle")]
     x0 = 2000
-    for j, mode in enumerate(("Topo", "Tokyo Night", "Gruvbox", "Rosé Pine Dawn")):
+    for j, mode in enumerate(("Stone Dark", "Wood Light", "Craft Dark", "Tang Light", "Steel Dark")):
         fx = x0 + j * 480
         f = L.tool("create_node", {"type": "frame", "name": f"Preview · {mode}", "x": fx, "y": 120, "width": 440, "height": 1500, "props": {"fill": {"$var": "bg"}}})
         fid = f["id"]

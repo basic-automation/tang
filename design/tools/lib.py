@@ -41,28 +41,23 @@ def batch(steps, label):
     return out
 
 
-THEMES_ALL = dict(**{k: v for k, v in K.THEMES.items()}, **K.OMARCHY)
-THEMES_ALL["Outrun"] = dict(mode="dark", bg="#1E1A4D", surface="#020618", text="#FFEDD4", dim="#00D3F2", accent="#FF6900", accent2="#155DFC", muted="#162456", hl="#FFB900")
-# Curated themes = the wallpaper sets on the Cover page (frames "<Theme> 1..4").
-# A theme is a preset: wallpaper set + icon style + icon shape + colours.
-# Colours are hand-tuned from each theme's wallpaper set (user decision 2026-12-03), not
-# generated: tang-palette output on a single wallpaper was too generic. Each role was picked
-# from the four wallpapers and checked for WCAG AA (text/dim/accent/hl vs bg and surface)
-# and distinct accent hues across the five themes.
+# Theme variable modes: the five curated themes x light / dark ("Stone Light" ... "Tang Dark").
+# Palettes live in build.CURATED (hand-tuned from each wallpaper set, WCAG AA checked; dark
+# palettes keep the light accent's OKLCH hue within a few degrees). Light/dark is its own
+# setting: any wallpaper works in either mode; wallpapers 1-2 default to light, 3-4 to dark.
+ROLE_KEYS = ("mode", "bg", "surface", "text", "dim", "accent", "accent2", "muted", "hl")
+THEMES_ALL = {k: {r: v_[r] for r in ROLE_KEYS} for k, v_ in K.THEMES.items()}
 # wallpapers are relative to design/themes/ (source AVIF, 3000 px).
-CURATED = {
-    'Stone': dict(mode='light', bg='#ECE6E4', surface='#D6CCC7', text='#241E1D', dim='#5A4D4A', accent='#6E4E4A', accent2='#8A7462', muted='#BFB1AB', hl='#7A3F38',
-        icon_style='Tinted', icon_shape='Squircle', wallpapers=['stone theme/Macaubas_Giotto_honed.avif', 'stone theme/Valcamonica waterjet.avif', 'stone theme/Tropical Storm leather.avif', 'stone theme/Nero Assoluto honed Tafel.avif']),
-    'Wood': dict(mode='dark', bg='#1A120D', surface='#33241B', text='#EFE6DA', dim='#B8A68F', accent='#D98A4E', accent2='#9D8D7A', muted='#4A3A2E', hl='#F0A868',
-        icon_style='Original', icon_shape='Rounded', wallpapers=['wood theme/R55006_R4558_Rapport.avif', 'wood theme/Lausanne 3549.avif', 'wood theme/NV 3517.avif', 'wood theme/NV 3525.avif']),
-    'Steel': dict(mode='dark', bg='#232527', surface='#383A3E', text='#ECECEE', dim='#B0B0B4', accent='#D9B36A', accent2='#907B64', muted='#4C4E52', hl='#F2CF85',
-        icon_style='Tinted', icon_shape='Square', wallpapers=['steel theme/Edelstahl.avif', 'steel theme/Nital Etched Steel - Epoxy View.avif', 'steel theme/Montank Black honed.avif', 'steel theme/golden_steel_by_physics515_de0odu5.avif']),
-    'Craft': dict(mode='light', bg='#F2F0EB', surface='#DCD3C7', text='#1A1F2B', dim='#4F5566', accent='#242B3C', accent2='#8C7559', muted='#C6BAAA', hl='#2F4A8A',
-        icon_style='Original', icon_shape='Teardrop', wallpapers=['craft theme/image-from-rawpixel-id-585132-jpeg.avif', 'craft theme/image-from-rawpixel-id-577359-jpeg.avif', 'craft theme/image-from-rawpixel-id-377617-jpeg.avif', 'craft theme/image-from-rawpixel-id-377680-jpeg.avif']),
-    'Tang': dict(mode='light', bg='#F7F5E4', surface='#EADA69', text='#1E2A14', dim='#46582F', accent='#2C4829', accent2='#9B6A21', muted='#CFC57E', hl='#6B4A12',
-        icon_style='Original', icon_shape='Circle', wallpapers=['tang theme/image-from-rawpixel-id-2287215-original_upscayl_2x_remacri-4x.avif', 'tang theme/image-from-rawpixel-id-2255365-jpeg_upscayl_2x_remacri-4x.avif', 'tang theme/image-from-rawpixel-id-324198-jpeg_upscayl_2x_remacri-4x.avif', 'tang theme/image-from-rawpixel-id-562007-original_upscayl_2x_remacri-4x.avif']),
+WALLPAPERS = {
+    'Stone': ['stone theme/Macaubas_Giotto_honed.avif', 'stone theme/Valcamonica waterjet.avif', 'stone theme/Tropical Storm leather.avif', 'stone theme/Nero Assoluto honed Tafel.avif'],
+    'Wood': ['wood theme/R55006_R4558_Rapport.avif', 'wood theme/Lausanne 3549.avif', 'wood theme/NV 3517.avif', 'wood theme/NV 3525.avif'],
+    'Steel': ['steel theme/Edelstahl.avif', 'steel theme/Nital Etched Steel - Epoxy View.avif', 'steel theme/Montank Black honed.avif', 'steel theme/golden_steel_by_physics515_de0odu5.avif'],
+    'Craft': ['craft theme/image-from-rawpixel-id-585132-jpeg.avif', 'craft theme/image-from-rawpixel-id-577359-jpeg.avif', 'craft theme/image-from-rawpixel-id-377617-jpeg.avif', 'craft theme/image-from-rawpixel-id-377680-jpeg.avif'],
+    'Tang': ['tang theme/image-from-rawpixel-id-2287215-original_upscayl_2x_remacri-4x.avif', 'tang theme/image-from-rawpixel-id-2255365-jpeg_upscayl_2x_remacri-4x.avif', 'tang theme/image-from-rawpixel-id-324198-jpeg_upscayl_2x_remacri-4x.avif', 'tang theme/image-from-rawpixel-id-562007-original_upscayl_2x_remacri-4x.avif'],
 }
-THEMES_ALL.update({k: {r: v_ for r, v_ in d.items() if r in ("mode", "bg", "surface", "text", "dim", "accent", "accent2", "muted", "hl")} for k, d in CURATED.items()})
+CURATED = {n: dict(K.THEME_SETS[n], wallpapers=WALLPAPERS[n]) for n in K.THEME_SETS}
+# Theme modes before light/dark: each of these becomes "<Theme> <its mode>" in place.
+MODE_RENAME = {"Stone": "Stone Light", "Wood": "Wood Dark", "Steel": "Steel Dark", "Craft": "Craft Light", "Tang": "Tang Light"}
 THEMES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "themes")
 WEBP_DIR = os.path.expanduser("~/.var/app/ai.storyteller.figcraft/data/avif")
 
@@ -79,11 +74,24 @@ def wallpaper_webp(rel):
 
 
 def add_modes():
-    """Add missing THEMES_ALL modes to the Theme collection in place (keeps bindings), then set_vars()."""
+    """Rename the pre-light/dark theme modes, add missing THEMES_ALL modes to the Theme collection
+    in place (keeps bindings; never recreate the collection), then set_vars()."""
     col = next(c for c in cmd("variable.list")["collections"] if c["name"] == "Theme")
     have = {m["name"] for m in col["modes"]}
+    for old, new in MODE_RENAME.items():
+        if old in have and new not in have: cmd("variable.renameMode", {"collection": "Theme", "mode": old, "name": new}); have.add(new)
     for m in THEMES_ALL:
         if m not in have: cmd("variable.addMode", {"collection": "Theme", "name": m})
+
+
+def old_modes():
+    col = next(c for c in cmd("variable.list")["collections"] if c["name"] == "Theme")
+    return [m["name"] for m in col["modes"] if m["name"] not in THEMES_ALL]
+
+
+def remove_old_modes():
+    """Delete Theme modes that are not one of THEMES_ALL (run once nothing uses them)."""
+    for m in old_modes(): cmd("variable.removeMode", {"collection": "Theme", "mode": m})
 
 
 ROLES = [("bg", "bg"), ("surface", "surface"), ("text", "text"), ("text_dim", "dim"), ("accent", "accent"), ("accent2", "accent2"), ("muted", "muted"), ("highlight", "hl")]
@@ -134,7 +142,7 @@ def set_vars():
     names = list(THEMES_ALL)
     for vn, key in ROLES:
         for m in names: cmd("variable.set", {"variable": vn, "mode": m, "value": THEMES_ALL[m][key]})
-        tw = ", ".join(f"{m}: {TW['themes'][m][key]}" for m in names if m in TW["themes"])
+        tw = "hand-tuned per theme and mode"
     for n, hx in K.P.items():
         cmd("variable.set", {"variable": n, "value": hx})
         cmd("variable.update", {"variable": n, "description": f"Retro Stripe `{n}` = Tailwind {TW['palette'][n]}"})
@@ -162,44 +170,50 @@ ICON_COLS = ["#E8553B", "#2F8F6B", "#3D6FB6", "#F2B33D"]   # sample brand colour
 
 
 def themes_section(b, y):
-    """Themes · curated presets: one card per CURATED theme (wallpapers, icon style, icon shape, colours)."""
-    n = len(CURATED); ch = 420
-    f = section(b, None, "Themes · curated presets", 0, y, 1960, 130 + n * (ch + 24),
-                "A theme is a preset: a wallpaper set from the Cover page + icon style + icon shape + colours. Applying one copies the values; each then edits on its own. Colours are hand-tuned from the theme's wallpaper set and checked for WCAG AA.")
+    """Themes · curated presets: one card per CURATED theme (wallpapers + default mode, icon style, icon shape, light and dark colours)."""
+    n = len(CURATED); ch = 560
+    f = section(b, None, "Themes · curated presets", 0, y, 1960, 170 + n * (ch + 24),
+                "A theme is a preset: a wallpaper set from the Cover page + icon style + icon shape + a light and a dark palette. Applying one copies the values; each then edits on its own. Colours are hand-tuned from the theme's wallpaper set and checked for WCAG AA.")
+    b._add({"type": "text", "parent": f, "x": 32, "y": 112, "text": "Light/dark is its own setting: any wallpaper works in either mode. Wallpapers 1-2 open in Light, 3-4 in Dark by default.",
+            "props": dict(K.SUBF, fontSize=16, fill="#13304A")})
     for i, (name, d) in enumerate(CURATED.items()):
-        cy = 120 + i * (ch + 24)
-        c = b.frame(f"Theme {name}", 32, cy, 1896, ch, d["bg"], parent=f, radii=(20, 20, 20, 20))
-        b._add({"type": "text", "parent": c, "x": 28, "y": 24, "text": name, "props": dict(K.DISP, fontSize=34, fill=d["text"])})
-        b._add({"type": "text", "parent": c, "x": 28, "y": 80, "text": f"{d['mode']} · icons {d['icon_style']} · {d['icon_shape']}", "props": dict(K.BODY, fontSize=12, fill=d["dim"])})
-        # wallpapers
-        b._add({"type": "text", "parent": c, "x": 28, "y": 120, "text": "WALLPAPERS", "props": dict(K.BODY, fontSize=9, fill=d["dim"], letterSpacing="20%")})
+        lt, dk = d["light"], d["dark"]
+        cy = 160 + i * (ch + 24)
+        c = b.frame(f"Theme {name}", 32, cy, 1896, ch, lt["bg"], parent=f, radii=(20, 20, 20, 20))
+        b._add({"type": "text", "parent": c, "x": 28, "y": 24, "text": name, "props": dict(K.DISP, fontSize=34, fill=lt["text"])})
+        b._add({"type": "text", "parent": c, "x": 28, "y": 80, "text": f"icons {d['icon_style']} · {d['icon_shape']} · Light + Dark", "props": dict(K.BODY, fontSize=12, fill=lt["dim"])})
+        b._add({"type": "text", "parent": c, "x": 28, "y": 120, "text": "WALLPAPERS · DEFAULT MODE", "props": dict(K.BODY, fontSize=9, fill=lt["dim"], letterSpacing="20%")})
         for k in range(4):
             b._add({"type": "frame", "parent": c, "name": f"wp:{name} {k + 1}", "x": 28 + k * 124, "y": 144, "width": 112, "height": 242,
-                    "props": {"fill": d["muted"], "clip": True, "topLeftRadius": 12, "topRightRadius": 12, "bottomRightRadius": 12, "bottomLeftRadius": 12}})
-            b._add({"type": "text", "parent": c, "x": 28 + k * 124, "y": 392, "text": f"{name} {k + 1}", "props": dict(K.BODY, fontSize=9, fill=d["dim"])})
+                    "props": {"fill": lt["muted"], "clip": True, "topLeftRadius": 12, "topRightRadius": 12, "bottomRightRadius": 12, "bottomLeftRadius": 12}})
+            md = K.DEFAULT_MODE[k + 1].title()
+            b._add({"type": "text", "parent": c, "x": 28 + k * 124, "y": 392, "text": f"{name} {k + 1} · {md}", "props": dict(K.BODY, fontSize=9, fill=lt["text"] if md == "Light" else lt["dim"])})
         # icon shape + style
         x0 = 560
-        b._add({"type": "text", "parent": c, "x": x0, "y": 120, "text": "ICON SHAPE · STYLE", "props": dict(K.BODY, fontSize=9, fill=d["dim"], letterSpacing="20%")})
+        b._add({"type": "text", "parent": c, "x": x0, "y": 120, "text": "ICON SHAPE · STYLE", "props": dict(K.BODY, fontSize=9, fill=lt["dim"], letterSpacing="20%")})
         r = SHAPES[d["icon_shape"]]
-        b.frame("shape", x0, 144, 96, 96, d["text"], parent=c, radii=tuple(v * 1.5 for v in r))
-        b._add({"type": "text", "parent": c, "x": x0, "y": 248, "text": d["icon_shape"], "props": dict(K.SUBF, fontSize=14, fill=d["text"])})
+        b.frame("shape", x0, 144, 96, 96, lt["text"], parent=c, radii=tuple(v * 1.5 for v in r))
+        b._add({"type": "text", "parent": c, "x": x0, "y": 248, "text": d["icon_shape"], "props": dict(K.SUBF, fontSize=14, fill=lt["text"])})
         for k in range(4):
             ix = x0 + 128 + k * 80
             tinted = d["icon_style"] == "Tinted"
-            ic = b.frame(f"icon {k}", ix, 160, 64, 64, d["surface"] if tinted else ICON_COLS[k], parent=c, radii=r)
-            g = d["accent"] if tinted else "#FFFFFF"
+            ic = b.frame(f"icon {k}", ix, 160, 64, 64, lt["surface"] if tinted else ICON_COLS[k], parent=c, radii=r)
+            g = lt["accent"] if tinted else "#FFFFFF"
             if k == 0: b.ell(ic, 32, 32, 14, g)
             elif k == 1: b.rect(ic, 18, 18, 28, 28, g, 6)
             elif k == 2: b.rect(ic, 14, 28, 36, 8, g, 4); b.rect(ic, 28, 14, 8, 36, g, 4)
             else: b.ell(ic, 32, 32, 16, "none", stroke=g, sw=6)
-        b._add({"type": "text", "parent": c, "x": x0 + 128, "y": 248, "text": d["icon_style"] + (" · monochrome glyph in accent on surface" if d["icon_style"] == "Tinted" else " · the app's own colours"), "props": dict(K.BODY, fontSize=11, fill=d["dim"])})
-        # colours
-        b._add({"type": "text", "parent": c, "x": x0, "y": 290, "text": "COLOURS", "props": dict(K.BODY, fontSize=9, fill=d["dim"], letterSpacing="20%")})
-        for j, (vn, key) in enumerate(ROLES):
-            sx = x0 + j * 164
-            b.rect(c, sx, 314, 40, 40, d[key], 10, stroke=d["text"], sw=1)
-            b._add({"type": "text", "parent": c, "x": sx + 48, "y": 316, "text": vn, "props": dict(K.SUBF, fontSize=12, fill=d["text"])})
-            b._add({"type": "text", "parent": c, "x": sx + 48, "y": 336, "text": d[key], "props": dict(K.BODY, fontSize=10, fill=d["dim"])})
+        b._add({"type": "text", "parent": c, "x": x0 + 128, "y": 248, "text": d["icon_style"] + (" · monochrome glyph in accent on surface" if d["icon_style"] == "Tinted" else " · the app's own colours"), "props": dict(K.BODY, fontSize=11, fill=lt["dim"])})
+        # colours: light row on the card, dark row on a dark plate
+        for row, (lab, pal) in enumerate((("LIGHT", lt), ("DARK", dk))):
+            ry = 290 + row * 132
+            plate = b.frame(f"{name} {lab.title()} palette", x0 - 16, ry - 8, 1896 - x0 - 12, 120, pal["bg"], parent=c, radii=(14, 14, 14, 14))
+            b._add({"type": "text", "parent": plate, "x": 16, "y": 12, "text": f"{lab} · {name} {lab.title()}", "props": dict(K.BODY, fontSize=9, fill=pal["dim"], letterSpacing="20%")})
+            for j, (vn, key) in enumerate(ROLES):
+                sx = 16 + j * 164
+                b.rect(plate, sx, 40, 40, 40, pal[key], 10, stroke=pal["text"], sw=1)
+                b._add({"type": "text", "parent": plate, "x": sx + 48, "y": 42, "text": vn, "props": dict(K.SUBF, fontSize=12, fill=pal["text"])})
+                b._add({"type": "text", "parent": plate, "x": sx + 48, "y": 62, "text": pal[key], "props": dict(K.BODY, fontSize=10, fill=pal["dim"])})
     return f
 
 
@@ -221,7 +235,7 @@ def fill_wallpapers(steps, out):
         if wn in cover:
             cmd("node.set", {"ids": [res["id"]], "fills": cover[wn]})
         else:
-            cmd("image.place", {"path": wallpaper_webp(CURATED[th]["wallpapers"][int(k) - 1]), "target": res["id"], "mode": "fill"})
+            cmd("image.place", {"path": wallpaper_webp(WALLPAPERS[th][int(k) - 1]), "target": res["id"], "mode": "fill"})
 
 
 def foundations(page_id):
@@ -233,7 +247,7 @@ def foundations(page_id):
     # colour tokens per theme
     names = list(THEMES_ALL)
     f = section(b, None, "Colour tokens · Theme collection", 0, 0, 1960, 140 + len(names) * 64,
-                "Every screen binds its colours to these roles; a frame's Theme mode picks the theme. Values are Tailwind CSS v4 colours (OKLCH), snapped from the original palette by OKLab distance and checked for WCAG AA. Wallpaper (auto) themes are generated on device from Monet + tang-palette.")
+                "Every screen binds its colours to these roles; a frame's Theme mode picks the theme and light/dark: ten modes, five themes x Light / Dark. Hand-tuned from each theme's wallpaper set and checked for WCAG AA. Light/dark is its own setting: any wallpaper works in either mode. Wallpaper (auto) themes are generated on device from Monet + tang-palette.")
     for j, (vn, _) in enumerate(ROLES):
         b._add({"type": "text", "parent": f, "x": 260 + j * 206, "y": 104, "text": vn, "props": dict(K.BODY, fontSize=12, fill="#13304A")})
     for i, m in enumerate(names):
@@ -327,4 +341,6 @@ if __name__ == "__main__":
         add_modes()
         set_vars()
         print("foundations steps", foundations(pl["Foundations"]))
+    elif what == "remove-old-modes":
+        print("removing", old_modes()); remove_old_modes()
     P_.stdin.close(); P_.wait(timeout=10)
