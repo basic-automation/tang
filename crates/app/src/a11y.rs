@@ -18,6 +18,28 @@ pub const SCRIM: &str = "menu-scrim";
 /// node painted before it, like [`SCRIM`].
 pub const COVER: &str = "cover/";
 
+/// Covers whose `over` tiles (an open folder's or the drawer's apps,
+/// painted inside them) stay reachable while that cover is the top one.
+const OVER_OWNERS: [&str; 2] = ["cover/folder", "cover/drawer"];
+
+/// The nodes TalkBack may reach: `under` then `painted`, cut at the last
+/// scrim / cover (a popup, menu or full-screen surface hides everything
+/// painted before it), then `over` only while the top cover owns those
+/// tiles: a picker, sheet or menu opened over the drawer or a folder hides
+/// its tiles too.
+pub fn reachable(under: Vec<Node>, painted: Vec<Node>, over: Vec<Node>) -> Vec<Node> {
+    let mut nodes = under;
+    nodes.extend(painted);
+    let top = nodes.iter().rposition(|n| n.key == SCRIM || n.key.starts_with(COVER));
+    if let Some(i) = top {
+        nodes.drain(..i);
+    }
+    if top.is_none() || OVER_OWNERS.contains(&nodes[0].key.as_str()) {
+        nodes.extend(over);
+    }
+    nodes
+}
+
 #[derive(Default)]
 pub struct A11y {
     painted: Rc<RefCell<Vec<Node>>>,
@@ -93,14 +115,7 @@ impl A11y {
             }
             return false;
         }
-        let mut nodes = under;
-        nodes.extend(painted);
-        // While a popup, menu or full-screen surface is open only it (and
-        // its scrim) can be reached.
-        if let Some(i) = nodes.iter().rposition(|n| n.key == SCRIM || n.key.starts_with(COVER)) {
-            nodes.drain(..i);
-        }
-        nodes.extend(over);
+        let nodes = reachable(under, painted, over);
         let s = encode(&nodes, scale);
         let fresh = !std::mem::replace(&mut self.primed, true);
         if self.sent.as_ref() != Some(&s) {
@@ -109,5 +124,47 @@ impl A11y {
             return true;
         }
         fresh
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn n(key: &str) -> Node {
+        Node::new(key, [0.0, 0.0, 10.0, 10.0], Role::Button, key, 0)
+    }
+    fn keys(v: Vec<Node>) -> Vec<String> {
+        v.into_iter().map(|n| n.key).collect()
+    }
+
+    #[test]
+    fn nothing_open_keeps_everything() {
+        let r = reachable(vec![n("tile/1")], vec![n("pill")], vec![]);
+        assert_eq!(keys(r), ["tile/1", "pill"]);
+    }
+
+    #[test]
+    fn widget_picker_hides_home_behind_it() {
+        // Home's tiles, folder, page dots and the Lowdown painted first, then the picker.
+        let painted = vec![n("folder/x"), n("page-dots"), n("lowdown-date"), n("cover/widget-picker"), n("widgets-back"), n("wp-tang/0")];
+        let r = reachable(vec![n("tile/pocketcasts")], painted, vec![]);
+        assert_eq!(keys(r), ["cover/widget-picker", "widgets-back", "wp-tang/0"]);
+    }
+
+    #[test]
+    fn folder_and_drawer_keep_their_tiles() {
+        for c in OVER_OWNERS {
+            let r = reachable(vec![], vec![n("pill"), n(c), n("folder-name")], vec![n("tile/a")]);
+            assert_eq!(keys(r), [c, "folder-name", "tile/a"]);
+        }
+    }
+
+    #[test]
+    fn surface_over_drawer_hides_drawer_tiles() {
+        for top in ["cover/widget-picker", SCRIM, "cover/icon-picker"] {
+            let r = reachable(vec![], vec![n("cover/drawer"), n(top), n("row")], vec![n("tile/a")]);
+            assert_eq!(keys(r), [top, "row"]);
+        }
     }
 }

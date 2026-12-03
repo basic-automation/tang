@@ -1,0 +1,15 @@
+# The full-screen pickers hide home from TalkBack: with Widgets open, no
+# home node (search pill, tiles, the Lowdown) is reachable behind it.
+#   scripts/desktop.sh --headless --script scripts/desktop/picker-a11y.toml
+[[step]]
+wait = 1500
+expect_text = "Find that thang"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Widgets"
+wait = 1500
+dump = true
+expect_text = "Widgets"
+expect_no_text = "Find that thang"

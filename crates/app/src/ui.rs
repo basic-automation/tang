@@ -3152,7 +3152,7 @@ impl LauncherView {
         let t = self.themes.active();
         let n = f.apps.len();
         Some(
-            div().id("folder-remove").absolute().inset_0().occlude().bg(ca(tang_theme::Rgb(0), 0x80)).flex().flex_col().justify_end()
+            div().id("folder-remove").absolute().inset_0().occlude().children(self.a11y.mark(format!("{}folder-remove", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE)).bg(ca(tang_theme::Rgb(0), 0x80)).flex().flex_col().justify_end()
                 .child(
                     tang_ui::card(t).m_3().p_4().flex().flex_col().gap_3()
                         .child(div().ty(Type::H3).text_color(c(t.text())).child(format!("Ditch “{}”?", f.name)))
@@ -4359,6 +4359,7 @@ impl LauncherView {
         vec![
             div()
                 .id("weather-details-scrim")
+                .children(self.a11y.mark(format!("{}weather-details", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .absolute()
                 .inset_0()
                 .occlude()
@@ -4523,6 +4524,7 @@ impl LauncherView {
         vec![
             div()
                 .id("icon-picker-scrim")
+                .children(self.a11y.mark(format!("{}icon-picker", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .absolute()
                 .inset_0()
                 .occlude()
@@ -4550,6 +4552,7 @@ impl LauncherView {
         vec![
             div()
                 .id("lowdown-menu-scrim")
+                .children(self.a11y.mark(format!("{}lowdown-menu", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_MENU, tang_core::a11y::flag::DISMISSABLE))
                 .absolute()
                 .inset_0()
                 .occlude()
@@ -4758,6 +4761,8 @@ impl LauncherView {
                 .absolute()
                 .inset_0()
                 .occlude()
+                // TalkBack: home behind the picker is out of reach.
+                .children(self.a11y.mark(format!("{}widget-picker", crate::a11y::COVER), tang_core::a11y::Role::Pane, tang_core::a11y::HM_WIDGETS, tang_core::a11y::flag::DISMISSABLE))
                 .bg(c(t.surface()))
                 .pt(px(top))
                 .flex()
@@ -5299,6 +5304,7 @@ impl LauncherView {
         Some(
             div()
                 .id("pin-sheet")
+                .children(self.a11y.mark(format!("{}pin-sheet", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .absolute()
                 .inset_0()
                 .occlude()
@@ -5451,6 +5457,7 @@ impl LauncherView {
         vec![
             div()
                 .id("widget-menu-scrim")
+                .children(self.a11y.mark(format!("{}widget-menu", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_MENU, tang_core::a11y::flag::DISMISSABLE))
                 .absolute()
                 .inset_0()
                 .occlude()
@@ -7292,6 +7299,7 @@ impl LauncherView {
         Some(
             div()
                 .id("shape-scrim")
+                .children(self.a11y.mark(format!("{}shape", crate::a11y::COVER), tang_core::a11y::Role::Button, tang_core::a11y::CLOSE_SHEET, tang_core::a11y::flag::DISMISSABLE))
                 .absolute()
                 .inset_0()
                 .occlude()
