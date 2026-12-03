@@ -1007,6 +1007,8 @@ impl LauncherView {
 
         let mut list = div()
             .id("rec-list")
+            // A horizontal page swipe must not scroll the list (gpui maps x→y otherwise).
+            .restrict_scroll_to_axis()
             .flex_1()
             .min_h_0()
             .flex()
