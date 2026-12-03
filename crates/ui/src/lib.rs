@@ -162,20 +162,18 @@ pub fn shape_fill(d: Div, size: f32, color: Rgba, s: IconShape) -> Div {
     if s.is_round() {
         return shaped(d, size, s).bg(color);
     }
-    let id = pen::id(&format!("icon-shape {:?}", s.corners));
+    // A monochrome SVG sprite tinted at draw time: one byte per pixel in
+    // GPUI's glyph atlas (already resident for text), not an RGBA image per
+    // size and colour in the polychrome atlas. The RGBA sprites tipped the
+    // home screen's polychrome atlas into a second 2048² texture (+16 MB GL,
+    // 2026-12-03).
+    let (key, svg) = shape_svg(s);
+    let color: gpui::Hsla = color.into();
     d.child(
         gpui::canvas(
             |_, _, _| {},
-            move |b, _, window, _| {
-                pen::paint_cached(window, b, id, color, |w, h, _| {
-                    let mut pb = pen::PathBuilder::fill();
-                    for (i, &(x, y)) in corner_shape::outline(w, h, s.corners(w.min(h)), 32).iter().enumerate() {
-                        let p = gpui::point(px(x), px(y));
-                        if i == 0 { pb.move_to(p) } else { pb.line_to(p) }
-                    }
-                    pb.close();
-                    vec![pb]
-                });
+            move |b, _, window, cx| {
+                let _ = window.paint_svg(b, key.clone(), Some(svg.as_bytes()), gpui::TransformationMatrix::unit(), color, cx);
             },
         )
         .absolute()
@@ -183,6 +181,30 @@ pub fn shape_fill(d: Div, size: f32, color: Rgba, s: IconShape) -> Div {
         .left_0()
         .size(px(size)),
     )
+}
+
+/// The SVG for shape `s` (exact corner-shape outline in a 1024 box) and
+/// its atlas key; built once per shape.
+fn shape_svg(s: IconShape) -> (SharedString, std::sync::Arc<str>) {
+    thread_local! {
+        static SVGS: std::cell::RefCell<std::collections::HashMap<String, (SharedString, std::sync::Arc<str>)>> = Default::default();
+    }
+    let name = format!("tang-icon-shape {:?}", s.corners);
+    SVGS.with(|m| {
+        m.borrow_mut()
+            .entry(name.clone())
+            .or_insert_with(|| {
+                const N: f32 = 1024.0;
+                let mut d = String::new();
+                for (i, (x, y)) in corner_shape::outline(N, N, s.corners(N), 64).into_iter().enumerate() {
+                    use std::fmt::Write;
+                    let _ = write!(d, "{}{x:.2} {y:.2}", if i == 0 { "M" } else { "L" });
+                }
+                let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {N} {N}" width="{N}" height="{N}"><path d="{d}Z"/></svg>"#);
+                (SharedString::from(name), std::sync::Arc::from(svg))
+            })
+            .clone()
+    })
 }
 
 /// Fallback app icon: the first letter on an accent tile (no outline, small
