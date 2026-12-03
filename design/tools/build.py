@@ -353,7 +353,7 @@ def home(b, name, x, y):
     t = THEMES[name]
     f = wallpaper(b, name, x, y)
     wordmark(b, f, t, 24, 70)
-    search_pill(b, f, t, "Find that thang…")
+    search_pill(b, f, t, "Do that thang…")
     theme_tag(b, f, t, name)
     return f
 
@@ -740,8 +740,8 @@ def result_row(b, par, t, x, y, w, item, pressed=False):
 
 
 def results_card(b, f, t, items, x, bottom, w, max_h, pressed=None):
-    """The results container, as crates/app: a card hugging the pill (bottom-anchored),
-    best hit last (right above the pill); if the rows overflow max_h the card stops
+    """The results container, as crates/app: a card hugging the command bar (bottom-anchored),
+    best hit last (right above the command bar); if the rows overflow max_h the card stops
     there, the rows scroll inside it, and a top fade shows there is more above."""
     n_fit = int((max_h - 8) // ROWH)
     shown = items if len(items) <= n_fit else items[-n_fit:]
@@ -786,7 +786,7 @@ def rm_rise(b, name, x, y):
     results_card(b, f, t, RM_ITEMS[-3:], 12, bottom, W - 24, 3 * ROWH + 8)
     rm_arrow(b, f, t, W - 40, bottom - 40, W - 40, bottom - 3 * ROWH - 16)
     d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="s")
-    note(b, f, t, 16, 180, W - 32, "First results: the card rises 8 dp out from behind the pill and fades in, on the pill's focus spring (400/28/1). It sinks back the same way when the list empties.", 3)
+    note(b, f, t, 16, 180, W - 32, "First results: the card rises 8 dp out from behind the command bar and fades in, on the command bar's focus spring (400/28/1). It sinks back the same way when the list empties.", 3)
     theme_tag(b, f, t, f"{name} · results motion · card rises")
 
 
@@ -826,9 +826,9 @@ def rm_settle(b, name, x, y):
     by = ry + 2 + 2 * ROWH
     b.rect(f, 14 + 8, by + 4, ROWH - 10, ROWH - 8, "none", 16, stroke=t["accent"], sw=2)       # the best hit's icon settles
     rm_arrow(b, f, t, W / 2, ry - 40, W / 2, ry - 8)
-    b.text(f, "launch → card sinks into the pill", 24, ry - 64, BODY, 12, t["text"], w=W - 48, align="center")
+    b.text(f, "launch → card sinks into the command bar", 24, ry - 64, BODY, 12, t["text"], w=W - 48, align="center")
     d = pill_focus(b, f, t, SEARCH_Y4); pill(b, f, t, SEARCH_Y4 + d, x0=16 + d, q="sig")
-    note(b, f, t, 16, 180, W - 32, "New best hit: its icon settles with a 2 dp bounce (500/18/1). Launch: the icon's launch press, then the card sinks back behind the pill (reverse of the rise). No match: the card sinks; the pill shakes its head.", 3)
+    note(b, f, t, 16, 180, W - 32, "New best hit: its icon settles with a 2 dp bounce (500/18/1). Launch: the icon's launch press, then the card sinks back behind the command bar (reverse of the rise). No match: the card sinks; the command bar shakes its head.", 3)
     theme_tag(b, f, t, f"{name} · results motion · settle & sink")
 
 
@@ -1439,7 +1439,7 @@ def drawer_sheet(b, f, t, top, query=None, scrolled_letter=None, alpha=0.97):
     if query:
         b.text(f, query + "▏", 36, sy + 13, BODY, 16, t["bg"])
     else:
-        b.text(f, "Find that thang…", 36, sy + 13, BODY, 16, t["dim"] if t["mode"] == "dark" else t["muted"])
+        b.text(f, "Do that thang…", 36, sy + 13, BODY, 16, t["dim"] if t["mode"] == "dark" else t["muted"])
     return sy + 48 + 14
 
 
@@ -1547,9 +1547,9 @@ def p4_spec(b, x, y):
     f = b.frame("Phase 4 spec", x, y, 412, 892, P["paper"])
     b.text(f, "Phase 4 — Pixel shell", 24, 26, SUBF, 22, P["navy"], w=364)
     rules = [
-        ("Home", "Wordmark widget, up to 2 rows of pinned apps, page dots, search pill, dock. Swipe up anywhere (or tap the chevron) opens the drawer."),
+        ("Home", "Wordmark widget, up to 2 rows of pinned apps, page dots, command bar, dock. Swipe up anywhere (or tap the chevron) opens the drawer."),
         ("Dock", "4 or 5 apps (a setting), no labels, evenly spaced on a Tang card. Icons stay 54 dp; spacing absorbs the count."),
-        ("Drawer", "Sheet with spring physics; inline search pill at top (same component as home); alphabetical 4-column grid with a section letter at the first app of each letter; A–Z rail with a bubble while scrubbing; grid scrolls with a bottom fade."),
+        ("Drawer", "Sheet with spring physics; inline command bar at top (same component as home); alphabetical 4-column grid with a section letter at the first app of each letter; A–Z rail with a bubble while scrubbing; grid scrolls with a bottom fade."),
 ("Labels", "Full name if it fits the cell; else its first word ('Google'); else no label. Never an ellipsis."),
         ("Search in drawer", "Filters the grid live; same matcher as the main search (T9 too). Enter opens the first result."),
         ("Long-press", "The same popup (icon tabs, overflow rules) on any icon, anchored above the icon; the drag starts when the finger moves."),
@@ -1567,8 +1567,8 @@ def p4_spec(b, x, y):
 
 
 # ---------- Phase 4 v2 (review fixes) ----------
-SEARCH_Y4 = H - 96        # search pill at the bottom, above the gesture-nav inset
-DOCK_Y = SEARCH_Y4 - 16 - ICON - 13   # as the app: dock icons end 16 dp above the pill body (DOCK_PAD_BOTTOM 8 + pill lift reserve 8); 16 dp room above the dock
+SEARCH_Y4 = H - 96        # command bar at the bottom, above the gesture-nav inset
+DOCK_Y = SEARCH_Y4 - 16 - ICON - 13   # as the app: dock icons end 16 dp above the command bar body (DOCK_PAD_BOTTOM 8 + pill lift reserve 8); 16 dp room above the dock
 GRID_Y4 = 470
 HOME8 = ["Calendar", "Gmail", "Maps", "Keep Notes", "Weather", "Bitwarden", "Google Play Services for AR", "Files"]
 
@@ -1620,7 +1620,7 @@ def home_grid2(b, f, t, apps, skip=(), top=GRID_Y4):
         if a and i not in skip: app_icon2(b, f, t, cell_cx(i), cell_top(i, top), a)
 
 
-# Search pill geometry, as crates/ui/src/pill.rs + crates/app/src/ui.rs:
+# Command bar geometry, as crates/ui/src/pill.rs + crates/app/src/ui.rs:
 # body 48 tall (SEARCH_H), radius 24 (RADIUS_PILL), text 16 (pill::TEXT) starting
 # 16 dp in, placeholder = bg at 72 % (0xb8), mode key ending 20 dp from the right.
 PILL_H, PILL_R, PILL_TEXT, PILL_INSET, KEY_INSET = 48, 24, 16, 16, 20
@@ -1628,7 +1628,7 @@ PILL_H, PILL_R, PILL_TEXT, PILL_INSET, KEY_INSET = 48, 24, 16, 16, 20
 FS = 1.0
 
 
-def pill_body(b, f, t, x0, y, w, q=None, kb="T9", hint="Find that thang…"):
+def pill_body(b, f, t, x0, y, w, q=None, kb="T9", hint="Do that thang…"):
     """The pill body + its 4 dp hard shadow. q None = placeholder; kb names the key shown."""
     b.rect(f, x0, y, w, PILL_H, t["text"], PILL_R, shadow=(t["accent"], 4, 4))
     ty = y + (PILL_H - 20 * FS) / 2
@@ -1649,12 +1649,12 @@ def pill_body(b, f, t, x0, y, w, q=None, kb="T9", hint="Find that thang…"):
         b.rect(f, kx + 6, ky + 12, 12, 1.6, c, 0.8)
 
 
-def pill(b, f, t, y, q=None, x0=16, w=None, kb="T9", hint="Find that thang…"):
+def pill(b, f, t, y, q=None, x0=16, w=None, kb="T9", hint="Do that thang…"):
     pill_body(b, f, t, x0, y, w or W - 32, q=q, kb=kb, hint=hint)
 
 
 # The drawer has no pill of its own: the sheet's pill slot (16 dp below its top
-# edge, as SEARCH_MT under the inset in code) catches the one search pill and
+# edge, as SEARCH_MT under the inset in code) catches the one command bar and
 # carries it up; while the drawer is open it filters, and the query carries over.
 SHEET_PILL = 16
 
@@ -1730,12 +1730,12 @@ def v2_swipe(b, name, x, y):
     top = 430
     hint(b, f, t, W - 92, top - 50, "Spring overshoot ≤ 24 dp before settling")
     b.rect(f, 0, top, W, H - top + 30, t["surface"], 28, stroke=t["text"], sw=2, opacity=0.97)
-    gy = caught_pill(b, f, t, top) + 8      # the sheet caught the search pill on its way up
+    gy = caught_pill(b, f, t, top) + 8      # the sheet caught the command bar on its way up
     for i, a in enumerate(APPS[:8]): app_icon2(b, f, t, cell_cx(i), gy + 16 + (i // 4) * (CELL_H + 8), a, label="plain")
     fx, fy = W / 2, top + 330
     b.ell(f, fx, fy, 22, t["text"], opacity=0.25)
     b.path(f, [(fx, fy + 110), (fx, fy + 26)], t["accent"], 3); b.path(f, [(fx - 8, fy + 36), (fx, fy + 24), (fx + 8, fy + 36)], t["accent"], 3)
-    note(b, f, t, 16, 196, W - 32, "SWIPE UP on home or on the pill. The sheet tracks the finger 1:1 and catches the search pill as its top edge passes it, carrying it up; the pill becomes the filter (query carries over). Fling or > 40 % opens, else springs back. Swipe down / Back / HOME closes and brings the pill home.", 6)
+    note(b, f, t, 16, 196, W - 32, "SWIPE UP on home or on the command bar. The sheet tracks the finger 1:1 and catches the command bar as its top edge passes it, carrying it up; the command bar becomes the filter (query carries over). Fling or > 40 % opens, else springs back. Swipe down / Back / HOME closes and brings the command bar home.", 6)
     haptic(b, f, t, 16, top - 50, "CLOCK_TICK on snap")
     gbar(b, f, t); theme_tag(b, f, t, f"{name} · swipe")
 
@@ -1919,10 +1919,10 @@ def v2_spec(b, x, y):
         ("Labels", "Grid labels (home, drawer, folder card): full app name if it fits the cell; otherwise its first word; otherwise no label — never an ellipsis. Popup rows and titles may ellipsize."),
         ("Columns", "Home settings → Grid columns: 4 … Fit. Fit = floor((width − 24) / (24 dp icon + 6 dp gap)), ≈ 12 on a 412 dp phone, more in landscape / tablets. Applies to the drawer and home grid; the dock has its own controls (3 … Fit per row, 1–3 rows). Icon size = cell − gap, clamped 24–60 dp."),
         ("Dense grids", "Labels are decided per app (full → first word → none) while cells are ≥ 40 dp; below that (≈ 10+ columns) all labels hide. The whole cell is the hit target, and press-and-hold shows a preview bubble (icon + full name) above the finger; sliding moves between apps, lifting opens."),
-        ("Home", "Wordmark area (static until the widget host), one page (no dots) whose rows = floor((dock top − wordmark bottom) / cell); home is full when those rows are, dock, and the search pill at the very bottom (below the dock). Labels sit on a small surface chip so they read on any wallpaper."),
-        ("Dock", "Own density settings, independent of grid columns: icons per row 3 … Fit (default 5) and rows 1–3 (default 1). No labels and no background: icons sit on the wallpaper with their hard shadow. Icon size = clamp(slot − 8, 24, 56) dp. Sits directly above the search pill; slides away while typing so results grow straight up from the pill."),
-        ("Search: home vs drawer", "Home pill works exactly as today: ranked results card growing up from the pill (reasons, shortcuts, web, T9, usage). Drawer pill only filters the grid by app name (T9 too); Enter opens the first match."),
-        ("Drawer", "Sheet with spring physics. Same pill component as home (T9 toggle too), but filter-only. Alphabetical grid following Grid columns with a section letter at each first app. A–Z rail in its own 28 dp gutter, gesture-exclusion rect so Back doesn't steal it. Smooth bottom fade."),
+        ("Home", "Wordmark area (static until the widget host), one page (no dots) whose rows = floor((dock top − wordmark bottom) / cell); home is full when those rows are, dock, and the command bar at the very bottom (below the dock). Labels sit on a small surface chip so they read on any wallpaper."),
+        ("Dock", "Own density settings, independent of grid columns: icons per row 3 … Fit (default 5) and rows 1–3 (default 1). No labels and no background: icons sit on the wallpaper with their hard shadow. Icon size = clamp(slot − 8, 24, 56) dp. Sits directly above the command bar; slides away while typing so results grow straight up from the command bar."),
+        ("Search: home vs drawer", "Home command bar works exactly as today: ranked results card growing up from the command bar (reasons, shortcuts, web, T9, usage). Drawer command bar only filters the grid by app name (T9 too); Enter opens the first match."),
+        ("Drawer", "Sheet with spring physics. Same command bar component as home (T9 toggle too), but filter-only. Alphabetical grid following Grid columns with a section letter at each first app. A–Z rail in its own 28 dp gutter, gesture-exclusion rect so Back doesn't steal it. Smooth bottom fade."),
         ("Gestures", "Drawer swipe starts only above WindowInsets mandatory/system gesture insets. Swipe down, Back or a new HOME intent closes the drawer and any popup."),
         ("Long-press → drag", "One state machine: after ViewConfiguration.getLongPressTimeout() the popup opens (LONG_PRESS haptic). Moving past the scaled touch slop closes it and lifts the icon into a drag."),
         ("Drop rules", "Dock with room: a gap opens, CONFIRM on drop. Full dock: the slot under the finger highlights and swaps; the displaced app goes to the drag source cell (or nearest free home cell). Home: snap to the nearest free cell. Home full or dropped outside: REJECT, spring back."),
@@ -2074,7 +2074,7 @@ def desktop_full_note(b, x, y):
     b.text(f, "Desktop at higher density", 24, 26, SUBF, 21, P["navy"], w=364)
     rules = [
         ("Two settings", "Grid columns (4 … Fit) drives the desktop and the drawer. Dock icons (3 … Fit) is independent: the dock's icon size comes from its own count, clamp(slot − 8, 24, 56) dp, never labelled."),
-        ("Dock rows", "1–3 rows (segmented control). Rows stack upward from the search pill; the home grid ends above the top dock row. Each row holds 'Dock icons' apps. A thin divider marks the dock, since it has no background and can match the grid's density."),
+        ("Dock rows", "1–3 rows (segmented control). Rows stack upward from the command bar; the home grid ends above the top dock row. Each row holds 'Dock icons' apps. A thin divider marks the dock, since it has no background and can match the grid's density."),
         ("Dock count down", "Lowering the dock count moves the rightmost dock apps to the first free home cells, never deletes them. Raising it adds empty slots to drop into."),
         ("Grid", "Grows up from the dock (Pixel-style), leaving the wallpaper and wordmark clear above. Higher density fits more apps in less height; 32 pinned apps take 3 rows at 12 columns. Rows are capped by the space between the wordmark and the dock."),
         ("Labels", "Per app on a surface chip: full name → first word → none. All hidden below 40 dp cells (≈ 10+ columns)."),
@@ -2104,7 +2104,7 @@ def dock_geom(count, rows=1):
 
 
 def dock_n(b, f, t, count, rows=1, style="letter"):
-    """Dock with its own density: N icons per row × R rows, icon = clamp(slot − 8, 24, 56). Rows stack up from the search pill."""
+    """Dock with its own density: N icons per row × R rows, icon = clamp(slot − 8, 24, 56). Rows stack up from the command bar."""
     step, icon, row_h, top = dock_geom(count, rows)
     b.rect(f, 40, top - 8, W - 80, 2, t["text"], 1, opacity=0.35, name="dock divider")
     for i, a in enumerate(DOCK_ALL[:count * rows]):
@@ -2680,7 +2680,7 @@ def pages_spec(b, x, y):
         ("PAGE SETS", "Each workspace is an ordered set of pages, swiped sideways like Pixel. Workspaces never swipe: they switch through the workspace bar. A new workspace starts as Feed | Grid and lands on the grid; migrated layouts keep one grid page."),
         ("KINDS", "Icon grid (any number, own cells and widgets). Feed and Recordings: special pre-made pages, any slot, any number of times, any workspace. Unavailable ones (Recordings before any are found, Feed before Phase 7) are skipped, not removed."),
         ("DOTS", "Above the dock, one per page. Grid: 6 dp dot, current = 16 dp pill. Feed / Recordings: glyph dot, current = 2 dp underline. On special pages the dots float at the bottom on a surface capsule (no dock or pill there)."),
-        ("SPECIAL PAGES", "Full height to the dots; no dock or pill. Recordings hosted as a page has an H1 title, no back chevron; its ⋮ menu and select bar stay. Opened from search it is still full screen with a chevron."),
+        ("SPECIAL PAGES", "Full height to the dots; no dock or command bar. Recordings hosted as a page has an H1 title, no back chevron; its ⋮ menu and select bar stay. Opened from search it is still full screen with a chevron."),
         ("EDIT", "Home edit mode only (long-press empty home → Edit pages). Workspace bar on top switches workspace. Cards: drag to reorder (lifts 6 dp, accent drop slot), ✕ removes (apps go to the drawer; the home grid page can't be removed), ⌂ sets the home page. Trailing + opens Add a page."),
         ("REMOVE", "✕ on a page with pins (apps, folders, shortcuts, placed widgets) asks first: bottom sheet 'Remove this page?', what moves to the drawer and what is removed, Cancel (muted) / Remove (Theme::danger: palette red stepped darker until its bg label passes AA 4.5:1), 48 dp buttons; the page stays ringed above a 55 % scrim (tap = Cancel). Empty grid pages and Feed / Recordings pages are removed at once. Same sheet for deleting a workspace."),
         ("HOME", "HOME goes to the default workspace's home page (⌂)."),
@@ -2802,7 +2802,7 @@ def p5_search_first(b, name, x, y):
     wordmark(b, f, t, 24, 70)
     kb_top = H - 270
     py = kb_top - 64
-    # recent / frequent row above the pill
+    # recent / frequent row above the command bar
     b.rect(f, 12, py - 82, W - 24, 70, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
     for i, a in enumerate(["Signal", "Vanadium", "Maps", "Spotify", "Camera"]):
         cx = 12 + (W - 24) / 5 * (i + 0.5)
@@ -2874,7 +2874,7 @@ def p5_minimal(b, x, y, theme="Craft Dark"):
     # prompt-style search
     sy = H - 96
     b.rect(f, g, sy, W - 2 * g, 52, t["bg"], 6, stroke=t["accent"], sw=bw)
-    b.text(f, "❯ find a thang or >command▏", 24, sy + 16, MONO, 15, t["text"])
+    b.text(f, "❯ do a thang or >command▏", 24, sy + 16, MONO, 15, t["text"])
     b.text(f, "T9", W - 52, sy + 16, MONO, 15, t["dim"])
     b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
     b.rect(f, W - 170, 34 - 30, 0.1, 0.1, "none")
@@ -2905,8 +2905,8 @@ def p5_spec(b, x, y):
         ("Workspaces", "Named home grids (Work / Home / Play…), switched only through the workspace bar (name chips under the wordmark); tapping a chip plays a ~250 ms slide. No sideways swipe between workspaces, so a right swipe stays free for the −1 feed (Phase 7). Dock, wordmark and search are shared; home cells and folders are per workspace; an app may be pinned in several. Holding a dragged icon over a chip for ~400 ms switches to that workspace. HOME returns to the default workspace."),
         ("Edit", "Long-press empty home → Edit workspaces: reorder by drag, rename, set default, delete (apps return to the drawer), add."),
         ("Theme picker", "Bottom sheet of live preview cards: Wallpaper (auto, default) and the five themes (Stone, Wood, Steel, Craft, Tang), plus a Light / Dark switch that works with any of them. Selection applies instantly."),
-        ("Search-first", "Toggle: keyboard is up whenever home opens; a Frequent row sits above the pill. Back hides the keyboard for the rest of the visit."),
-        ("Command palette", "'>' (ABC) or a leading '#' (T9 pad) in the home pill switches to commands: >theme ‹name›, >settings ‹page›, >ws ‹n|name›, >dock ‹n›, >cols ‹n›. Rows show the command, a description and (for themes) swatches. >settings reuses the Phase 3.6 Settings catalog. Unknown command → 'No command' row + 'Search for it instead'. Drawer pill never runs commands."),
+        ("Search-first", "Toggle: keyboard is up whenever home opens; a Frequent row sits above the command bar. Back hides the keyboard for the rest of the visit."),
+        ("Command palette", "'>' (ABC) or a leading '#' (T9 pad) in the home pill switches to commands: >theme ‹name›, >settings ‹page›, >ws ‹n|name›, >dock ‹n›, >cols ‹n›. Rows show the command, a description and (for themes) swatches. >settings reuses the Phase 3.6 Settings catalog. Unknown command → 'No command' row + 'Search for it instead'. Drawer command bar never runs commands."),
         ("Exit", "Switching theme recolours everything live; workspaces persist across reboots."),
     ]
     yy = 72
@@ -4291,13 +4291,13 @@ def st_drawer(b, name, x, y):
     yy = st_subhead(b, f, t, 88, "App drawer")
     yy = st_switch_row(b, f, t, yy, "App labels in drawer and folders", "Show app names in the drawer and in folders", True)
     yy = st_switch_row(b, f, t, yy, "A–Z rail in drawer", "Letter scrubber along the drawer's edge", True)
-    yy = st_subhead(b, f, t, yy + 8, "Search")
+    yy = st_subhead(b, f, t, yy + 8, "Command bar")
     yy = st_switch_row(b, f, t, yy, "Contacts in search", "Search results include your contacts", True)
     yy = st_switch_row(b, f, t, yy, "Web search suggestions (DuckDuckGo)", "Sends what you type to DuckDuckGo", False)
     yy = st_switch_row(b, f, t, yy, "Search-first", "Home opens the keyboard and frequent apps; dock hides", False)
     gbar(b, f, t)
     theme_tag(b, f, t, f"Settings · Drawer & search · {name}")
-    note(b, f, t, 0, 0, W, "Two kinds of rows, so the page gets small accent subheaders: App drawer / Search. Every row is a switch with a one-line description in text_dim; long titles and descriptions wrap (no ellipsis) so font scale 2.0 never clips.")
+    note(b, f, t, 0, 0, W, "Two kinds of rows, so the page gets small accent subheaders: App drawer / Command bar. Every row is a switch with a one-line description in text_dim; long titles and descriptions wrap (no ellipsis) so font scale 2.0 never clips.")
     return f
 
 

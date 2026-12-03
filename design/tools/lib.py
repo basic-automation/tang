@@ -333,7 +333,7 @@ def foundations(page_id):
     # rem sizing
     ry = ty + 880
     rf = section(b, None, "Rem sizing · text follows the system font size", 0, ry, 1700, 520,
-                 "1 rem = 16 dp × Android's font scale (Settings → Display → Font size; Configuration.fontScale), set on the window every frame (tang_ui::rem_size). Every font size is a rem (tang_ui::rem(n) = n / 16 rem), glyph text included, and the boxes that hold a line of text grow with it (app label row, badge and scrub bubbles, the wordmark region; the wordmark is capped to fit the width). Icons, touch targets, radii, shadows, the pill and result row heights stay in dp, as on Android.")
+                 "1 rem = 16 dp × Android's font scale (Settings → Display → Font size; Configuration.fontScale), set on the window every frame (tang_ui::rem_size). Every font size is a rem (tang_ui::rem(n) = n / 16 rem), glyph text included, and the boxes that hold a line of text grow with it (app label row, badge and scrub bubbles, the wordmark region; the wordmark is capped to fit the width). Icons, touch targets, radii, shadows, the command bar and result row heights stay in dp, as on Android.")
     for j, fs in enumerate((1.0, 1.3, 1.5, 2.0)):
         x0 = 32 + j * 410
         b._add({"type": "text", "parent": rf, "x": x0, "y": 150, "text": f"Font scale {fs:g}× · 1 rem = {16 * fs:g} dp", "props": dict(K.SUBF, fontSize=14, fill="#13304A")})

@@ -338,14 +338,14 @@ def run_page(page, secs, pl):
 DOC_CPL = 30   # characters per line in the 256 dp doc column (DM Mono 12, word-wrapped)
 INK, DIM, PAPER = "#052F4A", "#007595", "#FFF7ED"
 DOCS = {
-    "Search pill": ("The one search field, on Home and in the drawer. It sits below the dock and searches apps, contacts and settings as you type; when the drawer opens, the sheet catches it and carries it to the top, where it filters the drawer (the query carries over both ways). The key on the right switches input: in T9 it shows the keyboard icon (tap for letters); in ABC it shows T9.",
+    "Command bar": ("The one search field, on Home and in the drawer. It sits below the dock and searches apps, contacts and settings as you type; when the drawer opens, the sheet catches it and carries it to the top, where it filters the drawer (the query carries over both ways). The key on the right switches input: in T9 it shows the keyboard icon (tap for letters); in ABC it shows T9.",
                     ["Mode (what you type): T9, ABC", "State: Empty, Focused, Filled, Loading, Error, Disabled, Read-only"], ["text (body)", "bg (query, key; 72 % for the hint)", "accent (shadow, focus ring)"], "Shipped: Empty, Focused, Filled and all motion · tang_ui::animated_search_pill + pill_label (crates/ui/src/pill.rs), used by crates/app and the preview (PREVIEW_DEMO=1 cargo run -p preview). Planned: Loading, Error, Disabled, Read-only"),
     "App icon": ("How an app is drawn, everywhere (home, dock, drawer, results, popup shortcuts). Its shape is driven by the system: real icons use the system adaptive-icon mask (GrapheneOS default: circle) and Letter tiles follow it; Home settings → Icon shape can override it. Letter: the fallback when the icon has not loaded or the app has none. Tinted: the icon redrawn in the theme's colours. On home, dock and drawer the name sits under it as plain text (no chip or backdrop), in rems so it follows the system font size: full name → first word → none.",
                  ["Style: Letter (fallback), Tinted (themed)", "Size: 48 (home, dock, drawer), 32 (results), 24 (popup shortcuts; Letter only)", "Label: none, or the name under it (font 1×, 1.5×, 2×)", "Shape: System · Squircle · Round · Bevel · Notch · Scoop · Leaf · Circle · Square · Teardrop (theme default: Stone Bevel, Wood Round, Steel Notch, Craft Scoop, Tang Leaf)"],
                  ["accent (letter tile, tinted strokes)", "bg (letter; label shadow 70 %)", "surface (tinted fill)", "text (tile shadow, label)"],
                  "Letter + shape: shipped · tang_ui::letter_tile / icon_shape (system corner from LauncherBridge.systemIconCorner). Label: shipped · tang_ui::label_text. Tinted: planned · Phase 5 (themed icons)"),
-    "Results": ("Search results above the pill: a card of rows. Results are not grouped by kind: apps and settings are ranked together by score (apps win ties) and listed best-last, so the best hit sits right above the pill, where the thumb is. Each row says what it is: the app icon or a settings gear, the matched letters in the highlight colour, then why it matched (app · reason) or where it lives (Security › … and a GrapheneOS tag).",
-                ["Part: Row, Card", "Kind (row): App, Setting (call recordings join from the Phase 3 branch)", "State (row): Default, Pressed, Offline, In a section", "List (card): Short (hugs the pill), Long (capped, scrolls, top fade)"],
+    "Results": ("Search results above the command bar: a card of rows. Results are not grouped by kind: apps and settings are ranked together by score (apps win ties) and listed best-last, so the best hit sits right above the command bar, where the thumb is. Each row says what it is: the app icon or a settings gear, the matched letters in the highlight colour, then why it matched (app · reason) or where it lives (Security › … and a GrapheneOS tag).",
+                ["Part: Row, Card", "Kind (row): App, Setting (call recordings join from the Phase 3 branch)", "State (row): Default, Pressed, Offline, In a section", "List (card): Short (hugs the command bar), Long (capped, scrolls, top fade)"],
                 ["surface (card, row)", "text (outline, names)", "accent (shadow, tag)", "accent2 / muted (icon tiles, pressed)", "hl (matched letters)", "dim (reason, parent)"],
                 "Condensed (user decision 2026-11-24): row 2.5 rem (40 dp), icon 1.5 rem (24 dp, the name's text height), both in rem so they grow with the font · spec: docs/specs/phase-3.7.md items M (layout) and N (motion) · code: crates/app/src/ui.rs (row, setting_row, results card); ranking in tang_core::search_all"),
     "Round button": ("Icon-only action in the long-press menu: app info, hide, uninstall, open in window.",
@@ -378,7 +378,7 @@ MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.r
         "Finger down: presses 2 dp onto its shadow (spring 600/22/1)",
         "Release / launch: springs back with a little overshoot; launch lands on the shadow (300/16/1)",
         "Long-press (menu, drag): lifts 4 dp up-left, shadow reads 6 dp (400/28/1)",
-        "Drop refused: 192 ms beat, then the pill's head shake at half travel",
+        "Drop refused: 192 ms beat, then the command bar's head shake at half travel",
         "Drop accepted: settles with a small bounce (500/18/1)",
         "Appear (home, drawer, results): rises 6 dp and fades in, 24 ms stagger",
         "One-shots are timed from when they happened, so they never replay when home comes back",
@@ -413,12 +413,12 @@ MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.r
         "Reduce motion: state changes only (no ripple, glyph moment, pop-in or shake)",
     ],
     "Results": [
-        "Card rises from behind the pill when the first results appear: 8 dp up + fade in on the pill's focus spring (400/28/1); sinks back the same way when the list empties",
+        "Card rises from behind the command bar when the first results appear: 8 dp up + fade in on the command bar's focus spring (400/28/1); sinks back the same way when the list empties",
         "New rows pop in: rise 6 dp + fade on the key spring (600/22/1), best hit first, 24 ms stagger upward (cap 8 rows); rows that stay don't replay",
         "Re-ranking: rows that stay slide from their old place to the new one (spring 500/28/1); skipped when keys arrive < 100 ms apart, or a row moves more than 6 rows",
         "New best hit: its icon settles with a 2 dp bounce (500/18/1)",
-        "Press / long-press / launch: the row icon is an App icon sticker (press, lift, launch); after a launch the card sinks into the pill",
-        "No match: the card sinks; the pill shakes its head",
+        "Press / long-press / launch: the row icon is an App icon sticker (press, lift, launch); after a launch the card sinks into the command bar",
+        "No match: the card sinks; the command bar shakes its head",
         "Reduce motion: rows and card appear and disappear at once",
     ],
     "Context menu": [
@@ -432,7 +432,7 @@ MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.r
         "Dismiss (back, scrim): 100 ms shrink + fade, the icon settles down; disabled action: head shake at half travel",
         "Reduce motion: appears and disappears at once",
     ],
-    "Search pill": [
+    "Command bar": [
         "Focus: body lifts 4 dp up-left on a spring (400/28/1), ring fades in with it",
         "Key: body presses 2 dp into the shadow, bouncy spring (600/22/1)",
         "Type: new character rises 6 dp and fades in on the key spring",
@@ -440,7 +440,7 @@ MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.r
         "No match: 192 ms beat, then a head shake: ±16 dp, 1.5 swings, 768 ms",
         "Launch: 4 dp press, slower release (300/16/1)",
         "Mode key: slides up 4 dp and fades in, 160 ms",
-        "Drawer: the sheet's pill slot (16 dp below its top) catches the pill and carries it up on the sheet spring; hint becomes Filter apps…; swipe up on the pill opens the drawer",
+        "Drawer: the sheet's pill slot (16 dp below its top) catches the command bar and carries it up on the sheet spring; hint becomes Filter apps…; swipe up on the command bar opens the drawer",
         "Reduce motion: end states only",
     ],
 }
@@ -448,8 +448,8 @@ MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.r
 STATE_NOTES = {
     "Context menu": "Opens above its anchor when it fits, else below, else capped on the larger side with the list scrolling; header, tabs and footer stay pinned. Both tabs keep the same height, so switching never moves it.",
     "App icon": "A real icon image replaces Letter as soon as it loads; with a workspace theme that recolours icons, Tinted replaces both.",
-    "Search pill": "Typing on either keyboard filters the drawer as you go; the first result launches on Enter. In T9 you type digits (744 finds Signal). Focus reads by shape, not colour alone: the body lifts so the shadow doubles, and a 2 dp accent ring wraps body + shadow (2 dp gap top-left, flush with the shadow bottom-right).",
-    "Results": "Ranked, not grouped: one list by score, best hit last (next to the pill). A short list hugs the pill; a long one stops at the space available and scrolls inside the card with a top fade. A long press on an app row opens its context menu; the row stays pressed while the menu is open.",
+    "Command bar": "Typing on either keyboard filters the drawer as you go; the first result launches on Enter. In T9 you type digits (744 finds Signal). Focus reads by shape, not colour alone: the body lifts so the shadow doubles, and a 2 dp accent ring wraps body + shadow (2 dp gap top-left, flush with the shadow bottom-right).",
+    "Results": "Ranked, not grouped: one list by score, best hit last (next to the command bar). A short list hugs the command bar; a long one stops at the space available and scrolls inside the card with a top fade. A long press on an app row opens its context menu; the row stays pressed while the menu is open.",
     "Round button": "Disabled when the action does not apply, for example Uninstall on a system app.",
     "Toggle": "Flips on tap; Pending while the system confirms; Disabled when the setting is managed elsewhere (a permission not granted).",
     "Chip": "Filter: exactly one chip in a row is selected; a tap moves the selection. Hint: not tappable; fades in, holds, fades out.",
@@ -457,9 +457,9 @@ STATE_NOTES = {
     "Recording row": "A tap plays in place; a long press starts selecting, and every row shows a check box.",
 }
 CAPTIONS = {
-    "Default": "At rest.", "Search pill:Empty": "Placeholder until you type.", "Search pill:Focused": "Keyboard open: body lifts 4 dp (shadow reads 8 dp), ring wraps body + shadow; caret in the padding, hint stays.", "Search pill:Filled": "Still focused; each new character pops in and the caret slides after it like a noodle.",
-    "Search pill:Loading": "Progress bar while the app index builds.", "Search pill:Error": "App index failed: ring, icon and a retry message.", "Search pill:Disabled": "Search turned off for this workspace.", "Search pill:Read-only": "Query shown in a preview or screenshot; cannot edit.", "Loading": "Skeleton until the content loads.", "Pressed": "While a finger is down.", "Focused": "Keyboard or switch focus: 2 dp accent ring, 2 dp gap.", "Disabled": "40 % opacity; does nothing.", "Toggle:Pending": "Waiting on the system: knob at 70 %, breathing.",
-    "Offline": "App not installed on this profile.", "In a section": "Parent › name, GrapheneOS tag.", "Short": "Hugs the pill.", "Long": "Capped; scrolls with a top fade.", "Letter": "Fallback: no icon image.", "Tinted": "Recoloured by the theme.", "Font 1×": "Name as plain text.", "Font 1.5×": "Grows with the font size.", "Font 2×": "Too long: first word, else none.", "Squircle": "Selectable; no theme's default.", "Round": "Wood default.", "Bevel": "Stone default.", "Notch": "Steel default.", "Scoop": "Craft default.", "Leaf": "Tang default.", "Circle": "Selectable.", "Square": "Selectable.", "Teardrop": "Selectable.", "System": "Device adaptive-icon mask.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
+    "Default": "At rest.", "Command bar:Empty": "Placeholder until you type.", "Command bar:Focused": "Keyboard open: body lifts 4 dp (shadow reads 8 dp), ring wraps body + shadow; caret in the padding, hint stays.", "Command bar:Filled": "Still focused; each new character pops in and the caret slides after it like a noodle.",
+    "Command bar:Loading": "Progress bar while the app index builds.", "Command bar:Error": "App index failed: ring, icon and a retry message.", "Command bar:Disabled": "Search turned off for this workspace.", "Command bar:Read-only": "Query shown in a preview or screenshot; cannot edit.", "Loading": "Skeleton until the content loads.", "Pressed": "While a finger is down.", "Focused": "Keyboard or switch focus: 2 dp accent ring, 2 dp gap.", "Disabled": "40 % opacity; does nothing.", "Toggle:Pending": "Waiting on the system: knob at 70 %, breathing.",
+    "Offline": "App not installed on this profile.", "In a section": "Parent › name, GrapheneOS tag.", "Short": "Hugs the command bar.", "Long": "Capped; scrolls with a top fade.", "Letter": "Fallback: no icon image.", "Tinted": "Recoloured by the theme.", "Font 1×": "Name as plain text.", "Font 1.5×": "Grows with the font size.", "Font 2×": "Too long: first word, else none.", "Squircle": "Selectable; no theme's default.", "Round": "Wood default.", "Bevel": "Stone default.", "Notch": "Steel default.", "Scoop": "Craft default.", "Leaf": "Tang default.", "Circle": "Selectable.", "Square": "Selectable.", "Teardrop": "Selectable.", "System": "Device adaptive-icon mask.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
     "Playing": "Waveform, scrub handle and actions.", "Selected": "Checked in select mode.", "Selecting": "Select mode, not checked yet.",
 }
 
@@ -508,11 +508,11 @@ def components(pid):
                 b.rect(f, 12, Y0 - 4, W - 24, 60, "none", 28, stroke=t["accent2"], sw=2)
                 b.ell(f, 24, Y0 + 72, 6, t["accent2"]); b.text(f, "!", 18, Y0 + 64, K.SUBF, 12, t["bg"], w=12, align="center")
                 b.text(f, "Couldn't load your apps · tap to retry", 36, Y0 + 64, K.BODY, 12, t["text"])
-            if st == "Loading":          # not colour-only: 4 dp progress bar inside the pill, 24 dp inset
+            if st == "Loading":          # not colour-only: 4 dp progress bar inside the command bar, 24 dp inset
                 b.rect(f, 40, Y0 + 36, W - 80, 4, t["dim"], 2, opacity=0.5)
                 b.rect(f, 40, Y0 + 36, (W - 80) * 0.4, 4, t["accent"], 2)
         return fn
-    groups.append(("Search pill", [(f"Mode={m}, State={st}", spill(m, st), W, 72)
+    groups.append(("Command bar", [(f"Mode={m}, State={st}", spill(m, st), W, 72)
                                    for m in ("T9", "ABC") for st in ("Empty", "Focused", "Filled")]
                                   + [("Mode=T9, State=Loading", spill("T9", "Loading"), W, 72), ("Mode=T9, State=Error", spill("T9", "Error"), W, 96),
                                      ("Mode=T9, State=Disabled", spill("T9", "Disabled"), W, 72), ("Mode=T9, State=Read-only", spill("T9", "Read-only"), W, 72)]))
@@ -749,7 +749,7 @@ def components(pid):
 def themed_previews(sets, pid):
     """Instances of a few components in other Theme modes, to show the tokens at work."""
     L.cmd("page.select", {"id": pid})
-    show = [s for s in sets if s[0] in ("Search pill", "Results", "Lowdown", "Feed card", "Recording row", "Workspace bar", "Chip", "Toggle")]
+    show = [s for s in sets if s[0] in ("Command bar", "Results", "Lowdown", "Feed card", "Recording row", "Workspace bar", "Chip", "Toggle")]
     x0 = 2000
     for j, mode in enumerate(("Tang Light", "Tang Dark")):
         fx = x0 + j * 480
