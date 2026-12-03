@@ -200,8 +200,25 @@ launch. 10 force-stop runs on the 10a: 259, 270, 277, 294, 254, 250, 255,
 buffers, sized by the screen and owned by SurfaceFlinger's queue) − .art /
 .jar / .oat mmap (framework boot image and code). Fresh start: **≈143 MB**;
 idle home after visiting the Feed: **≈178 MB**; Feed article open: **≈177 MB**.
-Targets (idle < 120 MB, Feed < 160 MB) not met yet: the rest is the native
-heap (≈91 MB "Unknown", scudo) and GL textures (≈25 MB).
+
+2026-12-03 (`phase8-morning.sh`, then heapprofd): idle 132 MB, Feed 143 MB.
+A heapprofd profile of startup showed ≈47 MB still allocated under
+`FeedJob.nativeRefresh` → the smart-topics ONNX session (weights + arena),
+loaded by the post-refresh pass and kept for the life of the process.
+`smart_run` now drops it after each pass (c764d2d). Two fresh starts after:
+native heap alloc 106 → 38 MB, **idle 105–111 MB (target < 120 MB: pass)**;
+Feed was already **143 MB (target < 160 MB: pass)**.
+
+What is left at idle (≈108 MB): native heap ≈58 MB resident (UI state, icon
+and glyph caches, feed data); GL textures ≈27 MB (glyph atlas, icons, path
+textures during animations); APK-mapped code ≈20 MB (libtang.so ≈10 MB,
+libonnxruntime.so ≈6 MB once a pass has run; clean, reclaimable pages).
+No single further cut is large: the next step would be a symbolized
+heapprofd run to rank the caches.
+
+Profile recipe: heapprofd config with `process_cmdline: "dev.physics515.tang"`,
+start perfetto, force-stop and relaunch Tang, then
+`trace_processor` over `heap_profile_allocation` grouped by callsite.
 
 **1 h growth**: in-app soak (`crates/app/src/mem_soak.rs`) starts each
 time the Feed is entered and stops on leave; a full hour on the Feed writes
