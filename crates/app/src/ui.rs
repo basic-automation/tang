@@ -823,9 +823,15 @@ struct LauncherView {
     /// Crash-loop guard tripped: plain app list only.
     safe_mode: bool,
     settings_open: bool,
-    /// Unified settings: search text, and the section a deep link opened.
+    /// Unified settings: search text; the subpage shown (`None`: top
+    /// level) and the last one shown (drawn while it slides out); the row a
+    /// search jumped to (flash start) and whether it was scrolled to yet.
     settings_query: TextFieldState,
-    settings_section: Option<tang_core::tang_settings::Section>,
+    settings_page: Option<tang_core::tang_settings::Section>,
+    settings_page_last: tang_core::tang_settings::Section,
+    settings_flash: Option<(&'static str, Instant)>,
+    settings_flash_scrolled: std::cell::Cell<bool>,
+    settings_sub_scroll: ScrollHandle,
     shape_picker: bool,
     slider_drag: Option<(SliderKey, f32, f32)>,
     /// Last slider pan event; a pending value applies once the finger rests.
@@ -1185,7 +1191,11 @@ impl LauncherView {
             safe_mode,
             settings_open: false,
             settings_query: text_input::single("", text_input::cap::SEARCH),
-            settings_section: None,
+            settings_page: None,
+            settings_page_last: tang_core::tang_settings::Section::Home,
+            settings_flash: None,
+            settings_flash_scrolled: std::cell::Cell::new(true),
+            settings_sub_scroll: ScrollHandle::new(),
             shape_picker: false,
             slider_drag: None,
             slider_last: Instant::now(),
@@ -1547,6 +1557,7 @@ impl LauncherView {
                 } else if self.widget_picker.take().is_some() {
                 } else if self.shape_picker {
                     self.shape_picker = false;
+                } else if self.settings_open && self.settings_back() {
                 } else if self.settings_open {
                     self.settings_open = false;
                 } else if self.editing_wordmark {
@@ -6641,37 +6652,80 @@ impl LauncherView {
         .detach();
     }
 
-    /// Open the unified settings screen, optionally deep-linked to one
-    /// section (feature long-press menus, `>settings ‹page›`).
+    /// Open the unified settings screen, optionally deep-linked straight
+    /// into one category's subpage (feature long-press menus, `>settings ‹page›`).
     pub(crate) fn open_settings(&mut self, section: Option<TSection>) {
         self.settings_open = true;
-        self.settings_section = section;
+        self.settings_go(section);
         self.settings_query = text_input::single("", text_input::cap::SEARCH);
         self.settings_scroll.set_offset(gpui::Point::default());
     }
 
-    /// Row ids to show: search hits, else the deep-linked section, else all (`None`).
-    fn settings_shown(&self) -> Option<Vec<&'static str>> {
-        use tang_core::tang_settings as ts;
-        if let Some(hits) = ts::search(self.settings_query.text()) {
-            return Some(hits.into_iter().map(|r| r.id).collect());
+    /// Show a category's subpage (`None`: the top level). The page last
+    /// shown stays drawn while it slides out.
+    fn settings_go(&mut self, section: Option<TSection>) {
+        if let Some(s) = section {
+            self.settings_page_last = s;
+            self.settings_sub_scroll.set_offset(gpui::Point::default());
         }
-        let s = self.settings_section?;
-        Some(ts::ROWS.iter().filter(|r| r.section == s).map(|r| r.id).collect())
+        self.settings_page = section;
+        self.settings_flash = None;
     }
 
-    /// Pinned search pill under the settings title; a section chip shows
-    /// while a deep link narrows the list (tap it to see everything).
-    fn settings_search_bar(&self, t: &tang_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// Back inside settings: subpage → top level, then clear the search.
+    /// `false` when there's nothing left to undo (Back closes settings).
+    fn settings_back(&mut self) -> bool {
+        if self.settings_page.is_some() {
+            self.settings_go(None);
+            return true;
+        }
+        if !self.settings_query.text().is_empty() {
+            self.settings_query = text_input::single("", text_input::cap::SEARCH);
+            if self.focused == Some(FocusedField::SettingsSearch) {
+                self.blur_field();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Values the top-level summaries are built from.
+    fn settings_snapshot(&self, vw: f32) -> tang_core::tang_settings::Snapshot {
+        let h = self.layout.home;
+        tang_core::tang_settings::Snapshot {
+            columns: lay::clamp_columns(self.layout.columns, vw),
+            labels: h.labels,
+            rotation: h.allow_rotation,
+            dock_icons: self.layout.dock.icons_per_row,
+            dock_rows: self.layout.dock.rows,
+            haptics: h.haptics,
+            swipe_drawer: h.swipe_drawer,
+            swipe_down: h.swipe_down_notifications,
+            drawer_labels: h.drawer_labels,
+            rail: h.rail,
+            search_first: self.config.search_on_home,
+            theme: self.themes.active().name.clone(),
+            icon_style: self.icon_style_str(),
+            workspaces: self.layout.workspaces.len(),
+            feed: h.feed,
+            weather: self.layout.weather.enabled,
+            default_home: actions::is_default_home(),
+            hidden: self.config.search.hidden.len(),
+        }
+    }
+
+    /// Search pill on the top level (scrolls with the large title).
+    fn settings_search_bar(&self, t: &tang_theme::Theme, exposed: bool, cx: &mut Context<Self>) -> AnyElement {
         let empty = self.settings_query.text().is_empty();
         let editing = self.focused == Some(FocusedField::SettingsSearch);
-        let ph = "Search settings…";
-        let pill = tang_ui::search_pill(t, empty)
+        let ph = "Search settings";
+        tang_ui::search_pill(t, empty)
             .id("settings-search")
             .relative()
-            .children(self.a11y.mark("settings-search", tang_core::a11y::Role::EditText, if empty { ph.to_string() } else { self.settings_query.text().to_string() }, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if editing { tang_core::a11y::flag::FOCUSED } else { 0 }))
+            .children(exposed.then(|| self.a11y.mark("settings-search", tang_core::a11y::Role::EditText, if empty { ph.to_string() } else { self.settings_query.text().to_string() }, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if editing { tang_core::a11y::flag::FOCUSED } else { 0 })).flatten())
             .mx(px(16.0))
             .mt(px(4.0))
+            .mb(px(8.0))
             .h(px(48.0))
             .flex_none()
             .ty(Type::P)
@@ -6686,60 +6740,119 @@ impl LauncherView {
             .on_click(cx.listener(|v, _, _w, cx| {
                 v.focus_field(FocusedField::SettingsSearch);
                 cx.notify();
-            }));
-        let chip = self.settings_section.filter(|_| empty).map(|s| {
-            div().id("settings-section-chip").relative().children(self.a11y.mark("settings-section-chip", tang_core::a11y::Role::Button, format!("Showing {}, show all settings", s.header()), tang_core::a11y::flag::CLICKABLE)).mx(px(16.0)).mt_2().min_h(px(48.0)).flex().items_center()
-                .child(div().px_3().py_2().rounded(px(16.0)).bg(c(popup::muted(t))).text_color(c(t.text())).child(format!("{} · show all ✕", s.header())))
-                .on_click(cx.listener(|v, _, _w, cx| {
-                    v.settings_section = None;
-                    cx.notify();
-                }))
-        });
-        div().flex_none().flex().flex_col().child(pill).children(chip).into_any_element()
+            }))
+            .into_any_element()
     }
 
-    /// Home settings (Phase 8 merges this into one searchable screen).
+    /// Category glyph: the theme accent on a muted disc.
+    fn settings_glyph(s: TSection) -> popup::Glyph {
+        match s {
+            TSection::Home => popup::Glyph::Widgets,
+            TSection::Dock => popup::Glyph::Pin,
+            TSection::Gestures => popup::Glyph::Bolt,
+            TSection::Drawer => popup::Glyph::Keyboard,
+            TSection::Look => popup::Glyph::Sun,
+            TSection::Workspaces => popup::Glyph::Open,
+            TSection::Lowdown => popup::Glyph::Calendar,
+            TSection::System => popup::Glyph::Shield,
+            TSection::Hidden => popup::Glyph::Hide,
+        }
+    }
+
+    /// Material switch whose knob slides and track crossfades (level from `tog`).
+    fn settings_switch(&self, t: &tang_theme::Theme, id: &str, on: bool) -> gpui::Div {
+        use tang_ui::menu::{KNOB, SWITCH_H, SWITCH_W};
+        let l = self.tog(73, tkey(id), on).clamp(0.0, 1.0);
+        let inset = (SWITCH_H - KNOB) / 2.0;
+        let knob_c = tang_ui::enter::fade(c(t.surface()), l);
+        div()
+            .relative()
+            .flex_none()
+            .w(px(SWITCH_W))
+            .h(px(SWITCH_H))
+            .rounded(px(SWITCH_H))
+            .bg(c(popup::muted(t)))
+            .child(div().absolute().inset_0().rounded(px(SWITCH_H)).bg(tang_ui::enter::fade(c(t.accent()), l)))
+            .child(div().absolute().top(px(inset)).left(px(inset + l * (SWITCH_W - KNOB - 2.0 * inset))).size(px(KNOB)).rounded(px(KNOB)).bg(c(t.text_dim())).child(div().size_full().rounded(px(KNOB)).bg(knob_c)))
+    }
+
+    /// Accent wash on the row a search jumped to, fading over 1.5 s.
+    fn settings_flash_lv(&self, id: &str) -> f32 {
+        let Some((fid, at)) = self.settings_flash else { return 0.0 };
+        if fid != id {
+            return 0.0;
+        }
+        let k = if tang_ui::pill::reduce_motion() { 0.0 } else { 1.0 - at.elapsed().as_secs_f32() / 1.5 };
+        if k > 0.0 {
+            self.icons_moving.set(true);
+        }
+        k.clamp(0.0, 1.0)
+    }
+
+    /// Two-line Material list item: title, description, trailing control.
+    /// Titles and descriptions wrap (font scale 2.0 never clips).
+    fn settings_row(&self, t: &tang_theme::Theme, id: &'static str, desc: String, trail: SetTrail, exposed: bool) -> gpui::Stateful<gpui::Div> {
+        use tang_core::a11y::{flag, Role};
+        let title = tang_core::tang_settings::row(id).map_or(id, |r| r.title);
+        let (role, flags, ax) = match &trail {
+            SetTrail::Switch(on) => (Role::Toggle, flag::CLICKABLE | flag::CHECKABLE | if *on { flag::CHECKED } else { 0 }, format!("{title}, {desc}")),
+            SetTrail::Value(v) => (Role::Button, flag::CLICKABLE, format!("{title}, {v}, {desc}")),
+            SetTrail::Chevron => (Role::Button, flag::CLICKABLE, format!("{title}, {desc}")),
+        };
+        let flash = self.settings_flash_lv(id);
+        let trailing = match trail {
+            SetTrail::Switch(on) => self.settings_switch(t, id, on).into_any_element(),
+            SetTrail::Value(v) => div().flex_none().max_w(px(140.0)).text_color(c(t.text_dim())).child(v).into_any_element(),
+            SetTrail::Chevron => div().flex_none().ty(Type::H3).text_color(c(t.text_dim())).child("›").into_any_element(),
+        };
+        div()
+            .id(id)
+            .relative()
+            .children(exposed.then(|| self.a11y.mark(id, role, ax, flags)).flatten())
+            .flex_none()
+            .min_h(px(64.0))
+            .px_4()
+            .py_2()
+            .flex()
+            .items_center()
+            .gap_4()
+            .bg(tang_ui::enter::fade(c(t.accent()), 0.28 * flash))
+            .active(|d| d.bg(c(popup::muted(t))))
+            .child(
+                div().flex_1().min_w_0().flex().flex_col()
+                    .child(div().ty(Type::P).text_color(c(t.text())).child(title))
+                    .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(desc)),
+            )
+            .child(trailing)
+    }
+
+    /// Small accent subheader inside a subpage.
+    fn settings_subheader(&self, t: &tang_theme::Theme, text: &'static str) -> AnyElement {
+        div().flex_none().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child(Type::Label.text(text)).into_any_element()
+    }
+
+    /// Settings, laid out like Android's Settings app (docs/design/settings.md):
+    /// a top level of categories with live summaries, one subpage per
+    /// category (shared-axis X between them), and one search over everything.
     fn settings_view(&self, vw: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
+        use tang_core::a11y::{flag, Role};
+        use tang_core::tang_settings as ts;
         let t = self.themes.active().clone();
-        let fit = lay::fit_columns(vw);
-        let cols = lay::clamp_columns(self.layout.columns, vw);
-        let dock = self.layout.dock.clone();
-        let prefs = self.layout.home;
-        let default_home = actions::is_default_home();
-        let shown = self.settings_shown();
-        let show = |id: &str| shown.as_ref().map_or(true, |v| v.contains(&id));
-        // Nothing pops: filtered rows close (height + alpha) and grow back.
-        let lv = |id: &str| self.tog(64, tkey(id), show(id)).clamp(0.0, 1.0);
-        let fold = |d: gpui::Div, id: &str, h: f32| {
-            let l = lv(id);
-            d.flex_none().when(l < 1.0, |d| d.max_h(px(h * l)).overflow_hidden().opacity(l))
-        };
-        let filtered = shown.is_some();
-        let sec_shown = |s: TSection| tang_core::tang_settings::ROWS.iter().any(|r| r.section == s && show(r.id));
-        let sec_lv = |s: TSection| self.tog(65, s as u64, sec_shown(s)).clamp(0.0, 1.0);
-        let header = |s: TSection| div().flex_none().px_4().pt(px(16.0 * sec_lv(s))).pb(px(4.0 * sec_lv(s))).when(sec_lv(s) < 1.0, |d| d.max_h(px(40.0 * sec_lv(s))).overflow_hidden().opacity(sec_lv(s))).ty(Type::Label).text_color(c(t.accent())).child(Type::Label.text(s.header()));
-        let row = |id: &'static str, title: String, value: String| {
-            // TalkBack: the row's title and value, one button.
-            let ax = self.a11y.mark(id, tang_core::a11y::Role::Button, format!("{title}, {value}"), tang_core::a11y::flag::CLICKABLE);
-            div()
-                .id(id)
-                .relative()
-                .children(ax)
-                .min_h(px(48.0))
-                .px_4()
-                .flex()
-                .items_center()
-                .gap_3()
-                .active(|d| d.bg(c(popup::muted(&t))))
-                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(c(t.text())).child(title))
-                .child(div().flex_none().text_color(c(t.text_dim())).child(value))
-                .when(lv(id) < 1.0, |d| d.max_h(px(48.0 * lv(id))).min_h(px(48.0 * lv(id))).overflow_hidden().opacity(lv(id)))
-        };
-        let toggle = |b: bool| if b { "On".to_string() } else { "Off".to_string() };
-        let hidden = self.config.search.hidden.clone();
-        let label_of = |h: &str| {
-            self.apps.iter().find(|a| a.id.0 == h || a.id.package() == h).map(|a| a.label.clone()).unwrap_or_else(|| h.to_string())
-        };
+        // Shared axis X: 0 = top level, 1 = subpage.
+        let page_lv = self.tog(70, 0, self.settings_page.is_some());
+        let pc = page_lv.clamp(0.0, 1.0);
+        let sub_exposed = pc > 0.5;
+        let top_exposed = !sub_exposed;
+        let shift = 0.3 * vw;
+        let page = self.settings_page.unwrap_or(self.settings_page_last);
+
+        // ── Top level ──
+        let snap = self.settings_snapshot(vw);
+        let query = self.settings_query.text().to_string();
+        let hits = ts::search(&query);
+        let searching = hits.is_some();
+        // Large title collapses into the app bar as the list scrolls.
+        let k = (-f32::from(self.settings_scroll.offset().y) / 56.0).clamp(0.0, 1.0);
         let mut list = div()
             .id("settings-list")
             .flex_1()
@@ -6748,42 +6861,173 @@ impl LauncherView {
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.settings_scroll)
-            .when(self.tog(66, 0, !filtered) > 0.0, |d| d.child(div().flex_none().max_h(px(300.0 * self.tog(66, 0, !filtered))).overflow_hidden().opacity(self.tog(66, 0, !filtered).clamp(0.0, 1.0)).child(div().px_4().pt_4().pb_1().ty(Type::Label).text_color(c(t.accent())).child(Type::Label.text("PREVIEW"))).child(self.mini_home(vw))))
-            .child({
-                // Search with no hits: one dim line (folds like the rows).
-                let none = shown.as_ref().is_some_and(|v| v.is_empty());
-                let l = self.tog(67, 0, none).clamp(0.0, 1.0);
-                div().flex_none().max_h(px(64.0 * l)).overflow_hidden().opacity(l).px_4().py(px(12.0 * l)).ty(Type::P).text_color(c(t.text_dim())).child("No settings match.")
-            })
-            .child(header(TSection::Home))
-            .child(fold(div(), "set-cols", 96.0).child(self.slider(SliderKey::Cols, lay::MIN_COLUMNS, fit, cols, "Grid columns", "Home and drawer · labels hide under 40 dp cells", cx)))
-            .child(row("set-labels", "App labels on home".into(), toggle(prefs.labels)).on_click(cx.listener(|v, _, _w, cx| {
-                v.layout.home.labels = !v.layout.home.labels;
-                v.save_layout(cx);
-                cx.notify();
-            })))
-            .child(row("set-rotate", "Allow home screen rotation".into(), toggle(prefs.allow_rotation)).on_click(cx.listener(|v, _, _w, cx| {
-                v.layout.home.allow_rotation = !v.layout.home.allow_rotation;
-                actions::set_allow_rotation(v.layout.home.allow_rotation);
-                v.save_layout(cx);
-                cx.notify();
-            })))
-            .child(row("set-newapps", "Add new apps to home screen".into(), toggle(prefs.add_new_apps)).on_click(cx.listener(|v, _, _w, cx| {
-                v.layout.home.add_new_apps = !v.layout.home.add_new_apps;
-                v.save_layout(cx);
-                cx.notify();
-            })))
-            .child(header(TSection::Dock))
-            .child(fold(div(), "set-dock-icons", 96.0).child(self.slider(SliderKey::DockIcons, lay::MIN_DOCK_ICONS, lay::fit_dock_icons(vw), dock.icons_per_row, "Icons per row", "Lowering moves the rightmost dock apps to home", cx)))
-            .child(fold(div(), "set-dock-rows", 48.0).child(
-                div().min_h(px(48.0)).px_4().flex().items_center().gap_3()
-                    .child(div().flex_1().text_color(c(t.text())).child("Rows"))
-                    .child(div().flex().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
+            .child(
+                div().flex_none().px_4().pt_2().pb_3().opacity(1.0 - k).ty(Type::H1).text_color(c(t.text()))
+                    .children(top_exposed.then(|| self.a11y.mark("settings-title", Role::View, tang_core::a11y::HM_SETTINGS, flag::HEADING)).flatten())
+                    .child(tang_core::a11y::HM_SETTINGS),
+            )
+            .child(self.settings_search_bar(&t, top_exposed, cx));
+        // Categories fold away while searching; results fold in.
+        let cat_lv = self.tog(71, 0, !searching).clamp(0.0, 1.0);
+        let mut cats = div().flex_none().flex().flex_col().max_h(px(9.0 * 160.0 * cat_lv)).overflow_hidden().opacity(cat_lv);
+        for s in TSection::ALL {
+            let sum = ts::summary(s, &snap);
+            let sid = format!("settings-cat/{}", s.slug());
+            cats = cats.child(
+                div()
+                    .id(gpui::SharedString::from(sid.clone()))
+                    .relative()
+                    .children((top_exposed && !searching).then(|| self.a11y.mark(sid.clone(), Role::Button, format!("{}, {sum}", s.header()), flag::CLICKABLE)).flatten())
+                    .min_h(px(72.0))
+                    .px_4()
+                    .py_2()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .active(|d| d.bg(c(popup::muted(&t))))
+                    .child(div().flex_none().size(px(40.0)).rounded(px(20.0)).bg(c(popup::muted(&t))).flex().items_center().justify_center().child(glyph_px(22.0, Self::settings_glyph(s), c(t.accent()))))
+                    .child(
+                        div().flex_1().min_w_0().flex().flex_col()
+                            .child(div().ty(Type::P).text_color(c(t.text())).child(s.header()))
+                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(sum)),
+                    )
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        v.settings_go(Some(s));
+                        cx.notify();
+                    })),
+            );
+        }
+        list = list.child(cats);
+        // Search results: ranked hits, then the rest folding shut.
+        let hit_ids: Vec<&'static str> = hits.as_ref().map(|h| h.iter().map(|r| r.id).collect()).unwrap_or_default();
+        let none_lv = self.tog(67, 0, searching && hit_ids.is_empty()).clamp(0.0, 1.0);
+        list = list.child(div().flex_none().max_h(px(64.0 * none_lv)).overflow_hidden().opacity(none_lv).px_4().py(px(12.0 * none_lv)).ty(Type::P).text_color(c(t.text_dim())).child("No settings match"));
+        let order = hit_ids.iter().copied().chain(ts::ROWS.iter().map(|r| r.id).filter(|id| !hit_ids.contains(id)));
+        for id in order {
+            let Some(r) = ts::row(id) else { continue };
+            let shown = hit_ids.contains(&id);
+            let lv = self.tog(64, tkey(id), shown).clamp(0.0, 1.0);
+            if lv <= 0.0 {
+                continue;
+            }
+            let rid = format!("settings-hit/{id}");
+            list = list.child(
+                div()
+                    .id(gpui::SharedString::from(rid.clone()))
+                    .relative()
+                    .children((top_exposed && shown).then(|| self.a11y.mark(rid.clone(), Role::Button, format!("{}, {}", r.title, ts::breadcrumb(r)), flag::CLICKABLE)).flatten())
+                    .flex_none()
+                    .min_h(px(64.0 * lv))
+                    .max_h(px(160.0 * lv))
+                    .overflow_hidden()
+                    .opacity(lv)
+                    .px_4()
+                    .py(px(8.0 * lv))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .active(|d| d.bg(c(popup::muted(&t))))
+                    .child(div().ty(Type::P).text_color(c(t.text())).child(r.title))
+                    .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(ts::breadcrumb(r)))
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        if v.focused == Some(FocusedField::SettingsSearch) {
+                            v.blur_field();
+                        }
+                        v.settings_go(Some(r.section));
+                        v.settings_flash = Some((r.id, Instant::now()));
+                        v.settings_flash_scrolled.set(false);
+                        cx.notify();
+                    })),
+            );
+        }
+        list = list.child(div().h(px(24.0 + bottom)).flex_none());
+        let top_bar = div().min_h(px(48.0)).px_2().flex().items_center().gap_2().flex_none()
+            .child(
+                div().id("settings-back").flex_none().relative().children(top_exposed.then(|| self.a11y.mark("settings-back", Role::Button, tang_core::a11y::FEED_READER_BACK.replace("feed", "home"), flag::CLICKABLE)).flatten()).size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
+                    .on_click(cx.listener(|v, _, _w, cx| {
+                        v.settings_open = false;
+                        if v.focused == Some(FocusedField::SettingsSearch) { v.blur_field(); }
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_1().min_w_0().opacity(k).ty(Type::H2).text_color(c(t.text())).child(tang_core::a11y::HM_SETTINGS));
+        let top_level = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(px(vw))
+            .left(px(-shift * pc))
+            .opacity(1.0 - pc)
+            .flex()
+            .flex_col()
+            .child(top_bar)
+            .child(list);
+
+        // ── Subpage ── (drawn while in or leaving)
+        let sub = (page_lv > 0.001).then(|| self.settings_subpage(&t, page, vw, bottom, sub_exposed, cx)).map(|body| {
+            div().absolute().top_0().bottom_0().w(px(vw)).left(px(shift * (1.0 - pc))).opacity(pc).bg(c(t.surface())).flex().flex_col().child(body)
+        });
+
+        div()
+            .id("settings")
+            .absolute()
+            .inset_0()
+            .occlude()
+            // TalkBack: home behind the settings screen is out of reach.
+            .children(self.a11y.mark(format!("{}settings", crate::a11y::COVER), Role::Pane, tang_core::a11y::HM_SETTINGS, flag::DISMISSABLE))
+            .bg(c(t.surface()))
+            .pt(px(top))
+            .flex()
+            .flex_col()
+            .child(div().relative().flex_1().min_h_0().overflow_hidden().child(top_level).children(sub))
+            .children(self.web_consent_view(cx))
+            .into_any_element()
+    }
+
+    /// One category's subpage: app bar (← + title) and its rows.
+    fn settings_subpage(&self, t: &tang_theme::Theme, page: TSection, vw: f32, bottom: f32, ex: bool, cx: &mut Context<Self>) -> AnyElement {
+        use tang_core::a11y::{flag, Role};
+        let prefs = self.layout.home;
+        let on_off = |b: bool| if b { "On" } else { "Off" };
+        let desc = |id: &str| tang_core::tang_settings::row(id).map_or(String::new(), |r| r.desc.to_string());
+        let mut kids: Vec<(Option<&'static str>, AnyElement)> = vec![];
+        match page {
+            TSection::Home => {
+                kids.push((None, self.mini_home(vw)));
+                let cols = lay::clamp_columns(self.layout.columns, vw);
+                kids.push((Some("set-cols"), div().id("set-cols").flex_none().bg(tang_ui::enter::fade(c(t.accent()), 0.28 * self.settings_flash_lv("set-cols"))).child(self.slider(SliderKey::Cols, lay::MIN_COLUMNS, lay::fit_columns(vw), cols, "Grid columns", "Home and drawer · labels hide under 40 dp cells", cx)).into_any_element()));
+                kids.push((Some("set-labels"), self.settings_row(t, "set-labels", desc("set-labels"), SetTrail::Switch(prefs.labels), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.layout.home.labels = !v.layout.home.labels;
+                    v.save_layout(cx);
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-newapps"), self.settings_row(t, "set-newapps", desc("set-newapps"), SetTrail::Switch(prefs.add_new_apps), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.layout.home.add_new_apps = !v.layout.home.add_new_apps;
+                    v.save_layout(cx);
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-rotate"), self.settings_row(t, "set-rotate", desc("set-rotate"), SetTrail::Switch(prefs.allow_rotation), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.layout.home.allow_rotation = !v.layout.home.allow_rotation;
+                    actions::set_allow_rotation(v.layout.home.allow_rotation);
+                    v.save_layout(cx);
+                    cx.notify();
+                })).into_any_element()));
+            }
+            TSection::Dock => {
+                let dock = self.layout.dock.clone();
+                kids.push((None, self.mini_home(vw)));
+                kids.push((Some("set-dock-icons"), div().id("set-dock-icons").flex_none().bg(tang_ui::enter::fade(c(t.accent()), 0.28 * self.settings_flash_lv("set-dock-icons"))).child(self.slider(SliderKey::DockIcons, lay::MIN_DOCK_ICONS, lay::fit_dock_icons(vw), dock.icons_per_row, "Icons per row", "Lowering moves the rightmost dock apps to home", cx)).into_any_element()));
+                kids.push((Some("set-dock-rows"), div().id("set-dock-rows").flex_none().min_h(px(64.0)).px_4().flex().items_center().gap_3()
+                    .bg(tang_ui::enter::fade(c(t.accent()), 0.28 * self.settings_flash_lv("set-dock-rows")))
+                    .child(div().flex_1().min_w_0().flex().flex_col()
+                        .child(div().ty(Type::P).text_color(c(t.text())).child("Rows"))
+                        .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(desc("set-dock-rows"))))
+                    .child(div().flex().flex_none().rounded(px(12.0)).border_2().border_color(c(t.text())).overflow_hidden().children(
                         (1u32..=3).map(|n| {
                             let on = dock.rows == n;
                             // GPUI doesn't clip children to the border's radius:
                             // round the end segments to its 10 dp inner corner.
-                            div().id(("dock-rows", n as usize)).relative().children(self.a11y.mark(format!("dock-rows/{n}"), tang_core::a11y::Role::Button, format!("Dock rows {n}"), tang_core::a11y::flag::CLICKABLE | if dock.rows == n { tang_core::a11y::flag::SELECTED } else { 0 })).w(px(48.0)).h(px(48.0)).flex().items_center().justify_center()
+                            div().id(("dock-rows", n as usize)).relative().children(ex.then(|| self.a11y.mark(format!("dock-rows/{n}"), Role::Button, format!("Dock rows {n}"), flag::CLICKABLE | if on { flag::SELECTED } else { 0 })).flatten()).w(px(48.0)).h(px(48.0)).flex().items_center().justify_center()
                                 .when(n == 1, |d| d.rounded_l(px(10.0)))
                                 .when(n == 3, |d| d.rounded_r(px(10.0)))
                                 .bg(tang_ui::enter::fade(c(t.accent()), self.tog(60, n as u64, on).clamp(0.0, 1.0)))
@@ -6799,121 +7043,175 @@ impl LauncherView {
                                 }))
                                 .into_any_element()
                         }).collect::<Vec<_>>(),
-                    )),
-            ))
-            .child(header(TSection::Gestures))
-            .child(row("set-haptics", "Haptics".into(), toggle(prefs.haptics)).on_click(cx.listener(|v, _, _w, cx| {
-                v.layout.home.haptics = !v.layout.home.haptics;
-                v.save_layout(cx);
-                cx.notify();
-            })))
-            .child(row("set-swipe", "Swipe up to open the app drawer".into(), toggle(prefs.swipe_drawer)).on_click(cx.listener(|v, _, _w, cx| {
-                v.layout.home.swipe_drawer = !v.layout.home.swipe_drawer;
-                v.save_layout(cx);
-                cx.notify();
-            })))
-            .child(row("set-drawer-labels", "App labels in drawer and folders".into(), toggle(prefs.drawer_labels)).on_click(cx.listener(|v, _, _w, cx| {
-                v.layout.home.drawer_labels = !v.layout.home.drawer_labels;
-                v.save_layout(cx);
-                cx.notify();
-            })))
-            .child(row("set-rail", "A–Z rail in drawer".into(), toggle(prefs.rail)).on_click(cx.listener(|v, _, _w, cx| {
-                v.layout.home.rail = !v.layout.home.rail;
-                v.save_layout(cx);
-                cx.notify();
-            })))
-            .child(row("set-notif", "Swipe down for notifications".into(), toggle(prefs.swipe_down_notifications)).on_click(cx.listener(|v, _, _w, cx| {
-                v.layout.home.swipe_down_notifications = !v.layout.home.swipe_down_notifications;
-                v.save_layout(cx);
-                cx.notify();
-            })))
-            .child(row("set-dots", "Notification dots".into(), if actions::notification_access() { "On".into() } else { "Allow…".into() }).on_click(cx.listener(|_v, _, _w, cx| {
-                actions::open_notification_access();
-                cx.notify();
-            })))
-            .child(row("set-contacts", "Contacts in search".into(), toggle(self.config.search.contacts)).on_click(cx.listener(|v, _, _w, cx| {
-                let on = !v.config.search.contacts;
-                v.set_contacts_search(on);
-                cx.notify();
-            })))
-            .child(row("set-web", "Web search suggestions (DuckDuckGo)".into(), toggle(self.config.search.web_suggestions)).on_click(cx.listener(|v, _, _w, cx| {
-                v.web_suggest_toggle();
-                cx.notify();
-            })))
-            .child(row("set-searchfirst", "Search-first".into(), toggle(self.config.search_on_home)).on_click(cx.listener(|v, _, _w, cx| {
-                // HOME / resume open the keyboard with the Frequent row; dock hides.
-                v.config.search_on_home = !v.config.search_on_home;
-                if let Err(e) = v.config.save(&v.paths.config) {
-                    log::error!("config.toml: {e}");
+                    )).into_any_element()));
+            }
+            TSection::Gestures => {
+                kids.push((Some("set-haptics"), self.settings_row(t, "set-haptics", desc("set-haptics"), SetTrail::Switch(prefs.haptics), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.layout.home.haptics = !v.layout.home.haptics;
+                    v.save_layout(cx);
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-swipe"), self.settings_row(t, "set-swipe", desc("set-swipe"), SetTrail::Switch(prefs.swipe_drawer), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.layout.home.swipe_drawer = !v.layout.home.swipe_drawer;
+                    v.save_layout(cx);
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-notif"), self.settings_row(t, "set-notif", desc("set-notif"), SetTrail::Switch(prefs.swipe_down_notifications), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.layout.home.swipe_down_notifications = !v.layout.home.swipe_down_notifications;
+                    v.save_layout(cx);
+                    cx.notify();
+                })).into_any_element()));
+                let access = actions::notification_access();
+                let dots_desc = if access { "On · uses notification access".to_string() } else { "Needs notification access · tap to allow".to_string() };
+                kids.push((Some("set-dots"), self.settings_row(t, "set-dots", dots_desc, SetTrail::Switch(access), ex).on_click(cx.listener(|_v, _, _w, cx| {
+                    actions::open_notification_access();
+                    cx.notify();
+                })).into_any_element()));
+            }
+            TSection::Drawer => {
+                kids.push((None, self.settings_subheader(t, "APP DRAWER")));
+                kids.push((Some("set-drawer-labels"), self.settings_row(t, "set-drawer-labels", desc("set-drawer-labels"), SetTrail::Switch(prefs.drawer_labels), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.layout.home.drawer_labels = !v.layout.home.drawer_labels;
+                    v.save_layout(cx);
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-rail"), self.settings_row(t, "set-rail", desc("set-rail"), SetTrail::Switch(prefs.rail), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.layout.home.rail = !v.layout.home.rail;
+                    v.save_layout(cx);
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((None, self.settings_subheader(t, "SEARCH")));
+                kids.push((Some("set-contacts"), self.settings_row(t, "set-contacts", desc("set-contacts"), SetTrail::Switch(self.config.search.contacts), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    let on = !v.config.search.contacts;
+                    v.set_contacts_search(on);
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-web"), self.settings_row(t, "set-web", desc("set-web"), SetTrail::Switch(self.config.search.web_suggestions), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.web_suggest_toggle();
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-searchfirst"), self.settings_row(t, "set-searchfirst", desc("set-searchfirst"), SetTrail::Switch(self.config.search_on_home), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    // HOME / resume open the keyboard with the Frequent row; dock hides.
+                    v.config.search_on_home = !v.config.search_on_home;
+                    if let Err(e) = v.config.save(&v.paths.config) {
+                        log::error!("config.toml: {e}");
+                    }
+                    v.config_mtime = persist::mtime(&v.paths.config);
+                    cx.notify();
+                })).into_any_element()));
+            }
+            TSection::Look => {
+                kids.push((Some("set-theme"), self.settings_row(t, "set-theme", self.themes.active().name.clone(), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.settings_open = false;
+                    v.edit.picker = Some(None);
+                    cx.notify();
+                })).into_any_element()));
+                let style = match self.icon_style_str().as_str() {
+                    "original" => "Original",
+                    "tinted" => "Tinted",
+                    _ => "Icon pack",
+                };
+                kids.push((Some("set-icons"), self.settings_row(t, "set-icons", style.to_string(), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.settings_open = false;
+                    v.open_icon_picker(cx);
+                    cx.notify();
+                })).into_any_element()));
+                let shape = ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop"][prefs.icon_shape.min(5) as usize];
+                kids.push((Some("set-shape"), self.settings_row(t, "set-shape", shape.to_string(), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.shape_picker = true;
+                    cx.notify();
+                })).into_any_element()));
+            }
+            TSection::Workspaces => {
+                kids.push((Some("set-workspaces"), self.settings_row(t, "set-workspaces", desc("set-workspaces"), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.settings_open = false;
+                    v.edit.screen = Some(edit_view::Edit::Workspaces);
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-feed"), self.settings_row(t, "set-feed", desc("set-feed"), SetTrail::Switch(prefs.feed), ex).on_click(cx.listener(|v, _, _w, cx| {
+                    let on = !v.layout.home.feed;
+                    v.feed_set_enabled(on);
+                    v.save_layout(cx);
+                    cx.notify();
+                })).into_any_element()));
+            }
+            TSection::Lowdown => {
+                kids.push((Some("set-lowdown"), self.settings_row(t, "set-lowdown", desc("set-lowdown"), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.settings_open = false;
+                    v.open_calendars(cx);
+                    cx.notify();
+                })).into_any_element()));
+                let wdesc = format!("{} · {}", on_off(self.layout.weather.enabled), desc("set-weather"));
+                kids.push((Some("set-weather"), self.settings_row(t, "set-weather", wdesc, SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.settings_open = false;
+                    v.open_weather_sheet();
+                    cx.notify();
+                })).into_any_element()));
+            }
+            TSection::System => {
+                let default_home = actions::is_default_home();
+                kids.push((Some("set-default"), self.settings_row(t, "set-default", desc("set-default"), SetTrail::Value(if default_home { "✓ Default".into() } else { "Set…".into() }), ex).on_click(cx.listener(|_v, _, _w, cx| {
+                    actions::request_default_home();
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-export"), self.settings_row(t, "set-export", desc("set-export"), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.config_export();
+                    cx.notify();
+                })).into_any_element()));
+                kids.push((Some("set-import"), self.settings_row(t, "set-import", desc("set-import"), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
+                    v.config_import_pick();
+                    cx.notify();
+                })).into_any_element()));
+            }
+            TSection::Hidden => {
+                kids.push((Some("set-hidden"), div().id("set-hidden").flex_none().px_4().py_2().bg(tang_ui::enter::fade(c(t.accent()), 0.28 * self.settings_flash_lv("set-hidden"))).ty(Type::Details).text_color(c(t.text_dim())).child(desc("set-hidden")).into_any_element()));
+                for e in self.settings_hidden_rows(t, ex, cx) {
+                    kids.push((None, e));
                 }
-                v.config_mtime = persist::mtime(&v.paths.config);
-                cx.notify();
-            })))
-            .child(header(TSection::Workspaces))
-            .child(row("set-workspaces", "Edit workspaces".into(), "›".into()).on_click(cx.listener(|v, _, _w, cx| {
-                v.settings_open = false;
-                v.edit.screen = Some(edit_view::Edit::Workspaces);
-                cx.notify();
-            })))
-            .child(row("set-feed", "Feed pages".into(), toggle(prefs.feed)).on_click(cx.listener(|v, _, _w, cx| {
-                let on = !v.layout.home.feed;
-                v.feed_set_enabled(on);
-                v.save_layout(cx);
-                cx.notify();
-            })))
-            .child(header(TSection::Lowdown))
-            .child(row("set-lowdown", "Calendars".into(), "›".into()).on_click(cx.listener(|v, _, _w, cx| {
-                v.settings_open = false;
-                v.open_calendars(cx);
-                cx.notify();
-            })))
-            .child(row("set-weather", "Weather in the Lowdown".into(), toggle(self.layout.weather.enabled)).on_click(cx.listener(|v, _, _w, cx| {
-                v.settings_open = false;
-                v.open_weather_sheet();
-                cx.notify();
-            })))
-            .child(header(TSection::Look))
-            .child(row("set-theme", "Theme".into(), self.themes.active().name.clone()).on_click(cx.listener(|v, _, _w, cx| {
-                v.settings_open = false;
-                v.edit.picker = Some(None);
-                cx.notify();
-            })))
-            .child(row("set-icons", tang_core::a11y::HM_ICONS.into(), match self.icon_style_str().as_str() {
-                "original" => "Original".to_string(),
-                "tinted" => "Tinted".to_string(),
-                _ => "Icon pack".to_string(),
-            }).on_click(cx.listener(|v, _, _w, cx| {
-                v.settings_open = false;
-                v.open_icon_picker(cx);
-                cx.notify();
-            })))
-            .child(row("set-shape", tang_core::a11y::HM_SHAPE.into(), ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop"][prefs.icon_shape.min(5) as usize].into()).on_click(cx.listener(|v, _, _w, cx| {
-                v.shape_picker = true;
-                cx.notify();
-            })))
-            .child(header(TSection::System))
+            }
+        }
+        // Search jump: scroll the flashed row into view once.
+        if let Some((fid, _)) = self.settings_flash {
+            if !self.settings_flash_scrolled.get() {
+                if let Some(ix) = kids.iter().position(|(id, _)| *id == Some(fid)) {
+                    self.settings_sub_scroll.scroll_to_item(ix);
+                }
+                self.settings_flash_scrolled.set(true);
+            }
+        }
+        let list = div()
+            .id(("settings-sub", page as usize))
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&self.settings_sub_scroll)
+            .children(kids.into_iter().map(|(_, e)| e))
+            .child(div().h(px(24.0 + bottom)).flex_none());
+        let bar = div().min_h(px(56.0)).py_1().px_2().flex().items_center().gap_2().flex_none()
             .child(
-                row("set-default", "Set Tang as default home".into(), if default_home { "✓ Default".into() } else { "Set as default…".into() })
-                    .on_click(cx.listener(|_v, _, _w, cx| {
-                        actions::request_default_home();
+                div().id("settings-sub-back").flex_none().relative().children(ex.then(|| self.a11y.mark("settings-sub-back", Role::Button, "Back to settings", flag::CLICKABLE)).flatten()).size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
+                    .on_click(cx.listener(|v, _, _w, cx| {
+                        v.settings_go(None);
                         cx.notify();
                     })),
             )
-            .child(row("set-export", "Export settings".into(), "Share…".into()).on_click(cx.listener(|v, _, _w, cx| {
-                v.config_export();
-                cx.notify();
-            })))
-            .child(row("set-import", "Import settings".into(), "Choose file…".into()).on_click(cx.listener(|v, _, _w, cx| {
-                v.config_import_pick();
-                cx.notify();
-            })))
-            .child(header(TSection::Hidden));
-        let hidden = if show("set-hidden") { hidden } else { vec![] };
-        let hidden_empty_line = show("set-hidden");
+            .child(div().flex_1().min_w_0().relative().ty(Type::H2).text_color(c(t.text())).children(ex.then(|| self.a11y.mark("settings-sub-title", Role::View, page.header(), flag::HEADING)).flatten()).child(page.header()));
+        div().size_full().flex().flex_col().child(bar).child(list).into_any_element()
+    }
+
+    /// Hidden apps subpage rows: the list with Unhide, or one empty line.
+    fn settings_hidden_rows(&self, t: &tang_theme::Theme, ex: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let hidden = self.config.search.hidden.clone();
+        let label_of = |h: &str| {
+            self.apps.iter().find(|a| a.id.0 == h || a.id.package() == h).map(|a| a.label.clone()).unwrap_or_else(|| h.to_string())
+        };
+        let mut out = vec![];
         // A2: the empty line and the hidden rows come and go (P4 / P9).
-        let empty_lv = self.tog(62, 0, hidden.is_empty() && hidden_empty_line);
+        let empty_lv = self.tog(62, 0, hidden.is_empty()).clamp(0.0, 1.0);
         if empty_lv > 0.0 {
-            list = list.child(div().max_h(px(64.0 * empty_lv.clamp(0.0, 1.0))).overflow_hidden().opacity(empty_lv.clamp(0.0, 1.0)).px_4().py_3().ty(Type::P).text_color(c(t.text_dim())).child("Nobody's hidin'. Long-press an app → Hide."));
+            out.push(div().flex_none().max_h(px(96.0 * empty_lv)).overflow_hidden().opacity(empty_lv).px_4().py_3().ty(Type::P).text_color(c(t.text_dim())).child("No hidden apps. To hide one, long-press it and tap Hide.").into_any_element());
         }
         let hkeys: Vec<u64> = hidden.iter().map(tkey).collect();
         let (hrows, hmoving) = self.hidden_flip.frame(&hkeys, Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
@@ -6921,56 +7219,31 @@ impl LauncherView {
             self.icons_moving.set(true);
         }
         for (d, (hk, _)) in hrows.iter().enumerate() {
-            self.hidden_flip.record(hk, [0.0, d as f32 * 48.0, 0.0, 48.0]);
+            self.hidden_flip.record(hk, [0.0, d as f32 * 56.0, 0.0, 56.0]);
         }
         for (hk, fx) in hrows.iter() {
             let Some(n) = hkeys.iter().position(|k| k == hk).filter(|_| !fx.leaving) else {
-                list = list.child(div().flex_none().h(px(48.0 * fx.grow)));
+                out.push(div().flex_none().h(px(56.0 * fx.grow)).into_any_element());
                 continue;
             };
             let h = &hidden[n];
             let fx = *fx;
             let entry = h.clone();
-            list = list.child(
-                div().id(("hidden", n)).min_h(px(48.0 * fx.grow)).when(fx.grow < 1.0, |d| d.max_h(px(48.0 * fx.grow)).overflow_hidden()).relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).px_4().flex().items_center().gap_3()
-                    .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(t.text())).child(label_of(h)))
+            let name = label_of(h);
+            out.push(
+                div().id(("hidden", n)).flex_none().min_h(px(56.0 * fx.grow)).max_h(px(160.0 * fx.grow)).overflow_hidden().relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).px_4().flex().items_center().gap_3()
+                    .child(div().flex_1().min_w_0().ty(Type::P).text_color(c(t.text())).child(name.clone()))
                     .child(
-                        div().id(("unhide", n)).px_3().py_2().rounded(px(16.0)).bg(c(popup::muted(&t))).text_color(c(t.text())).child("Unhide")
+                        div().id(("unhide", n)).relative().children(ex.then(|| self.a11y.mark(format!("unhide/{n}"), tang_core::a11y::Role::Button, format!("Unhide {name}"), tang_core::a11y::flag::CLICKABLE)).flatten()).flex_none().min_h(px(48.0)).px_4().flex().items_center().rounded(px(24.0)).bg(c(popup::muted(t))).text_color(c(t.text())).child("Unhide")
                             .on_click(cx.listener(move |v, _, _w, cx| {
                                 v.unhide(&entry);
                                 cx.notify();
                             })),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
-        list = list.child(div().h(px(24.0 + bottom)).flex_none());
-        div()
-            .id("settings")
-            .absolute()
-            .inset_0()
-            .occlude()
-            // TalkBack: home behind the settings screen is out of reach.
-            .children(self.a11y.mark(format!("{}settings", crate::a11y::COVER), tang_core::a11y::Role::Pane, tang_core::a11y::HM_SETTINGS, tang_core::a11y::flag::DISMISSABLE))
-            .bg(c(t.surface()))
-            .pt(px(top))
-            .flex()
-            .flex_col()
-            .child(
-                div().h(px(48.0)).px_2().flex().items_center().gap_2().flex_none()
-                    .child(
-                        div().id("settings-back").flex_none().relative().children(self.a11y.mark("settings-back", tang_core::a11y::Role::Button, tang_core::a11y::FEED_READER_BACK.replace("feed", "home"), tang_core::a11y::flag::CLICKABLE)).size(px(48.0)).flex().items_center().justify_center().font_family(tang_ui::GLYPH_FAMILY).text_size(tang_ui::rem(24.0)).text_color(c(t.text())).child("←")
-                            .on_click(cx.listener(|v, _, _w, cx| {
-                                v.settings_open = false;
-                                if v.focused == Some(FocusedField::SettingsSearch) { v.blur_field(); }
-                                cx.notify();
-                            })),
-                    )
-                    .child(div().ty(Type::H2).text_color(c(t.text())).child(tang_core::a11y::HM_SETTINGS)),
-            )
-            .child(self.settings_search_bar(&t, cx))
-            .child(list)
-            .children(self.web_consent_view(cx))
-            .into_any_element()
+        out
     }
 
     /// Live mini home (grid + dock rows), following a slider while it moves.
@@ -9893,6 +10166,13 @@ impl LauncherView {
 /// layer in the text colour over three hard 3 px steps (surface, accent,
 /// deep accent), all from the wallpaper theme.
 /// A popup glyph drawn at `size` dp (popup::glyph is fixed at GLYPH).
+/// Trailing control of a settings row.
+enum SetTrail {
+    Switch(bool),
+    Value(String),
+    Chevron,
+}
+
 fn glyph_px(size: f32, g: popup::Glyph, color: gpui::Rgba) -> impl IntoElement {
     popup::glyph_at(g, color, size)
 }
