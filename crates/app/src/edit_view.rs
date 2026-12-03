@@ -3,7 +3,7 @@
 //! ✕ remove, ⌂ home page, + Add a page), and the theme picker sheet.
 //! Reached from the home long-press menu only.
 
-use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, SharedString, TouchPhase};
+use gpui::{canvas, AnimationExt, div, img, prelude::*, px, AnyElement, Context, LongPressEvent, MouseButton, MouseDownEvent, SharedString, TouchPhase};
 use tang_core::a11y as ax;
 use tang_core::pager::PageKind;
 use tang_theme::bundle::{Backdrop, Bundle};
@@ -1037,7 +1037,13 @@ impl LauncherView {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().w(px(44.0)).h(px(72.0)).rounded(px(8.0)).bg(c(thumb_th.bg())).border_1().border_color(c(thumb_th.accent())))
+                    .child({
+                        // The theme's own wallpaper (current background, else #1);
+                        // its colours stand in while it decodes.
+                        let pic = self.pick_thumb(b, bg, cx);
+                        div().w(px(44.0)).h(px(72.0)).rounded(px(8.0)).overflow_hidden().bg(c(thumb_th.bg())).border_1().border_color(c(thumb_th.accent()))
+                            .children(pic.map(|im| img(im).size_full().with_animation(("thumb-in", k), gpui::Animation::new(std::time::Duration::from_millis(200)), |e, d| e.opacity(d))))
+                    })
                     .child(
                         div()
                             .flex_1()
