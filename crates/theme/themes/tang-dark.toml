@@ -1,33 +1,34 @@
-# Tang curated theme "tang" (dark). PLACEHOLDER: raw tang-palette --dark output from
-# wallpaper 1 until the hand-tuned palette arrives from design.
+# Tang curated theme "tang" (dark). Hand-tuned roles (design/tools/lib.py,
+# design commit 835a36c): background, lighter_background, *foreground,
+# accent, blue, muted, yellow. Other slots: tang-palette from wallpaper 1.
 mode = "dark"
 
-accent = "#e3d780" # oklch(0.86962696 0.10949859 101.557229)
+accent = "#8cc58f"
 selection = "#4f4700" # oklch(0.39362949 0.08245828 101.557229)
-muted = "#414b36" # oklch(0.39677801 0.03599999 127.246403)
+muted = "#3a4630"
 
-background = "#0a2020" # oklch(0.22445019 0.02700000 197.138740)
+background = "#141a11"
 dark_background = "#041819" # oklch(0.19445019 0.02700000 197.138740)
 darker_background = "#011112" # oklch(0.16445019 0.02518781 197.138740)
-lighter_background = "#2c3420" # oklch(0.31106911 0.03599999 127.246403)
+lighter_background = "#26301e"
 
-foreground = "#e4e3d5" # oklch(0.91315820 0.01823556 101.557229)
-dark_foreground = "#9c9a8a" # oklch(0.68347718 0.02355197 101.557229)
+foreground = "#eef0e0"
+dark_foreground = "#b3bc9c"
 light_foreground = "#c9c7b5" # oklch(0.82673464 0.02416956 101.557229)
-bright_foreground = "#f3f1e3" # oklch(0.95627997 0.01839375 101.557229)
+bright_foreground = "#eef0e0"
 
 red = "#e0938a" # oklch(0.73914541 0.09542604 27.000000)
-yellow = "#dfca7a" # oklch(0.83914541 0.10337019 95.000000)
+yellow = "#e3d06a"
 orange = "#e6b27f" # oklch(0.79914541 0.09040357 65.000000)
 green = "#72c876" # oklch(0.75914541 0.14324409 145.000000)
 cyan = "#72c0c4" # oklch(0.75914541 0.07742765 200.000000)
-blue = "#8dacde" # oklch(0.73914541 0.08087980 260.000000)
+blue = "#b88a3e"
 magenta = "#e183d9" # oklch(0.73914541 0.15661504 330.000000)
 brown = "#947662" # oklch(0.58914541 0.04813356 55.000000)
 
 bright_red = "#e9b5af" # oklch(0.81914541 0.06092189 27.000000)
-bright_yellow = "#f4e5aa" # oklch(0.91914541 0.07698687 95.000000)
+bright_yellow = "#e3d06a"
 bright_green = "#83e587" # oklch(0.83914541 0.15833938 145.000000)
 bright_cyan = "#83dce0" # oklch(0.83914541 0.08558710 200.000000)
-bright_blue = "#b0c5e8" # oklch(0.81914541 0.05434650 260.000000)
+bright_blue = "#b88a3e"
 bright_magenta = "#e9ade3" # oklch(0.81914541 0.09962442 330.000000)

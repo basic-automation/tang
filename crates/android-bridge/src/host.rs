@@ -62,11 +62,11 @@ pub fn icon(key: &str, px: u32) -> crate::icons::IconRgba {
 
 /// Mask with the Icon shape (as `LauncherBridge.shapePath`) and tint.
 fn style_icon(bgra: &mut [u8], px: u32) {
-    use tang_theme::corner_shape::{alpha_mask, outline, Corner, ROUND, SQUIRCLE};
+    use tang_theme::corner_shape::{alpha_mask, outline, Corner, ICON_SQUIRCLE, ROUND};
     let s = px as f32;
     let corners = match crate::icons::SHAPE.load(std::sync::atomic::Ordering::Relaxed) {
         1 => Some([Corner::new(s / 2.0, ROUND); 4]),
-        2 => Some([Corner::new(s / 2.0, SQUIRCLE); 4]),
+        2 => Some([Corner::new(s / 2.0, ICON_SQUIRCLE); 4]),
         3 => Some([Corner::new(s * 0.22, ROUND); 4]),
         4 => Some([Corner::new(s * 0.06, ROUND); 4]),
         5 => {

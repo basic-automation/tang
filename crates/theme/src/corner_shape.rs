@@ -14,6 +14,9 @@
 pub const BEVEL: f32 = 0.0;
 pub const ROUND: f32 = 1.0;
 pub const SQUIRCLE: f32 = 2.0;
+/// Tang's Squircle icon: at a 50 % radius the whole outline is one
+/// superellipse |x|³ + |y|³ = 1 (n = 3, K = log₂ 3).
+pub const ICON_SQUIRCLE: f32 = 1.584_962_5;
 pub const SQUARE: f32 = f32::INFINITY;
 pub const SCOOP: f32 = -1.0;
 pub const NOTCH: f32 = f32::NEG_INFINITY;
@@ -172,6 +175,26 @@ mod tests {
                 assert!((d - r).abs() < 0.05, "({x}, {y}) d {d}");
             }
         }
+    }
+
+    #[test]
+    fn icon_squircle_is_one_n3_superellipse() {
+        // radius 50 %, K log2 3: the 45° boundary point sits at
+        // R·(1 − 2^(−1/3)) from the box corner on each axis.
+        let s = 100.0;
+        let r = s / 2.0;
+        let poly = outline(s, s, [Corner::new(r, ICON_SQUIRCLE); 4], 400);
+        let want = r * (1.0 - 2f32.powf(-1.0 / 3.0));
+        let (x, y) = poly.iter().copied().filter(|&(x, y)| x < r && y < r).min_by(|a, b| (a.0 - a.1).abs().total_cmp(&(b.0 - b.1).abs())).unwrap();
+        assert!((x - want).abs() < 0.1 && (y - want).abs() < 0.1, "({x}, {y}) vs {want}");
+        // Every point on |x|³ + |y|³ = 1 about the centre: no straight edges.
+        for &(x, y) in &poly {
+            let f = ((x - r) / r).abs().powi(3) + ((y - r) / r).abs().powi(3);
+            assert!((f - 1.0).abs() < 1e-3, "({x}, {y}): {f}");
+        }
+        // Not a circular-arc rounded rect: the 45° point is further out than a circle's.
+        let circle = r * (1.0 - std::f32::consts::FRAC_1_SQRT_2);
+        assert!(want < circle - 4.0, "{want} vs circle {circle}");
     }
 
     #[test]

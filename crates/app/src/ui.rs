@@ -10362,9 +10362,9 @@ fn apply_tile_shape(shape: u8) {
         5 => 0.5,
         _ => actions::system_icon_corner(),
     };
-    // Squircle: CSS corner-shape squircle (K 2) at a 50 % radius, the
-    // classic |x|⁴ + |y|⁴ = 1; the rest are round (K 1).
-    let k = if shape == 2 { tang_ui::corner_shape::SQUIRCLE } else { tang_ui::corner_shape::ROUND };
+    // Squircle: corner-shape superellipse(log₂ 3) at a 50 % radius, one
+    // |x|³ + |y|³ = 1 outline; the rest are round (K 1).
+    let k = if shape == 2 { tang_ui::corner_shape::ICON_SQUIRCLE } else { tang_ui::corner_shape::ROUND };
     tang_ui::set_icon_shape(tang_ui::IconShape { corner, teardrop: shape == 5, k });
 }
 

@@ -1,4 +1,4 @@
-# Tang curated theme "wood". Hand-tuned roles (design/tools/lib.py CURATED,
+# Tang curated theme "wood" (dark). Hand-tuned roles (design/tools/lib.py CURATED,
 # design commit cbc281c): background, lighter_background, *foreground,
 # accent, blue, muted, yellow. Other slots: tang-palette from wallpaper 1.
 mode = "dark"

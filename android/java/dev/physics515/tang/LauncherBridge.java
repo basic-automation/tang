@@ -919,7 +919,7 @@ public final class LauncherBridge {
         float k;
         switch (s) {
             case 1: p.addOval(r, android.graphics.Path.Direction.CW); return p;
-            case 2: return cornerShapePath(px, px * 0.5f, 2f);
+            case 2: return cornerShapePath(px, px * 0.5f, 1.5849625f); // |x|³+|y|³=1
             case 3: k = px * 0.22f; p.addRoundRect(r, k, k, android.graphics.Path.Direction.CW); return p;
             case 4: k = px * 0.06f; p.addRoundRect(r, k, k, android.graphics.Path.Direction.CW); return p;
             case 5: {
