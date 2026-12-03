@@ -205,7 +205,14 @@ pub fn search_all(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &Sear
 /// [`search_all`] plus the profile actions `facts` allows.
 pub fn search_all_with(apps: &[App], query: &str, usage: &Usage, now: u64, cfg: &SearchConfig, facts: crate::ProfileFacts) -> Vec<AnyHit> {
     let mut out: Vec<AnyHit> = search(apps, query, usage, now, cfg).into_iter().map(AnyHit::App).collect();
-    let settings = catalog().search(query, cfg);
+    let cat = catalog();
+    let mut settings = cat.search(query, cfg);
+    // A setting titled like a matching app (the "Settings" home page vs the
+    // Settings app) is the same destination twice: keep the app row only.
+    settings.retain(|s| {
+        let t = &cat.entries[s.index].title;
+        !out.iter().any(|h| matches!(h, AnyHit::App(a) if apps[a.index].label.eq_ignore_ascii_case(t)))
+    });
     let actions = crate::profiles::search_actions(facts, query, cfg);
     out.extend(settings.into_iter().map(AnyHit::Setting));
     out.extend(actions.into_iter().map(AnyHit::Action));
@@ -307,6 +314,21 @@ mod tests {
         let got = titles(&search_all(&apps, "settings", &Usage::default(), 0, &SearchConfig::default()), &apps);
         assert_eq!(got[0], "app:Settings", "{got:?}");
         assert!(got.iter().skip(1).any(|t| t.starts_with("set:")), "{got:?}");
+    }
+
+    #[test]
+    fn settings_home_not_duplicated_by_settings_app() {
+        let apps = vec![App::new("com.android.settings/Main", "Settings")];
+        for q in ["settings", "Settings", "sett", "7388"] {
+            let got = titles(&search_all(&apps, q, &Usage::default(), 0, &SearchConfig::default()), &apps);
+            assert_eq!(got.iter().filter(|t| *t == "app:Settings").count(), 1, "{got:?}");
+            assert!(!got.contains(&"set:settings_home".to_string()), "{got:?}");
+            assert!(got.contains(&"set:write_settings".to_string()) || q == "sett" || q == "7388", "{got:?}");
+        }
+        // Without the Settings app (hidden / absent) the catalog row still offers it.
+        let none = vec![App::new("x.cam/Main", "Camera")];
+        let got = titles(&search_all(&none, "settings", &Usage::default(), 0, &SearchConfig::default()), &none);
+        assert!(got.contains(&"set:settings_home".to_string()), "{got:?}");
     }
 
     #[test]
