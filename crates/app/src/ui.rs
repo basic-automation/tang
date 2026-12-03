@@ -6539,11 +6539,6 @@ impl LauncherView {
                     d.child(div().px_4().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child("WORKSPACES"))
                         .child(div().px_3().flex().flex_wrap().gap_x_2().children(chips))
                 })
-                .child(item("hm-themes", popup::Glyph::Sun, ax::HM_THEMES).on_click(cx.listener(|v, _, _w, cx| {
-                    v.home_menu = None;
-                    v.edit.picker = Some(None);
-                    cx.notify();
-                })))
                 .child(item("hm-workspaces", popup::Glyph::Pin, ax::HM_WORKSPACES).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.edit.screen = Some(edit_view::Edit::Workspaces);
@@ -6568,19 +6563,9 @@ impl LauncherView {
                     v.open_widget_picker(None, cx);
                     cx.notify();
                 })))
-                .child(item("hm-wallpaper", popup::Glyph::Camera, ax::HM_WALLPAPER).on_click(cx.listener(|v, _, _w, cx| {
+                .child(item("hm-look", popup::Glyph::Sun, ax::HM_LOOK).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
-                    actions::open_wallpaper();
-                    cx.notify();
-                })))
-                .child(item("hm-icons", popup::Glyph::Person, ax::HM_ICONS).on_click(cx.listener(|v, _, _w, cx| {
-                    v.home_menu = None;
-                    v.open_icon_picker(cx);
-                    cx.notify();
-                })))
-                .child(item("hm-shape", popup::Glyph::Shield, ax::HM_SHAPE).on_click(cx.listener(|v, _, _w, cx| {
-                    v.home_menu = None;
-                    v.shape_picker = true;
+                    v.open_settings(Some(TSection::Look));
                     cx.notify();
                 })))
                 .child(item("hm-settings", popup::Glyph::Bolt, ax::HM_SETTINGS).on_click(cx.listener(|v, _, _w, cx| {
