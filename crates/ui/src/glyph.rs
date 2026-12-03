@@ -63,6 +63,8 @@ pub enum Glyph {
     SkipNext,
     /// Close (×).
     Close,
+    /// Crosshair (my_location): ring, four ticks, centre dot.
+    Crosshair,
 }
 
 /// Bolt tab glyph moment: translation (grid units) at `bump`.
@@ -395,6 +397,18 @@ fn glyph_paths(g: Glyph, o: Point<Pixels>, s: Pixels, bump: f32, prog: f32) -> V
                     let mut tri = PathBuilder::fill();
                     tri.move_to(p(m(9.5), 12.)); tri.line_to(p(m(18.), 6.)); tri.line_to(p(m(18.), 18.)); tri.close();
                     paths.push(tri);
+                }
+                Glyph::Crosshair => {
+                    let mut c = PathBuilder::stroke(w);
+                    ring(&mut c, 12., 12., 7.);
+                    c.move_to(p(12., 1.)); c.line_to(p(12., 5.));
+                    c.move_to(p(12., 19.)); c.line_to(p(12., 23.));
+                    c.move_to(p(1., 12.)); c.line_to(p(5., 12.));
+                    c.move_to(p(19., 12.)); c.line_to(p(23., 12.));
+                    paths.push(c);
+                    let mut d = PathBuilder::fill();
+                    ring(&mut d, 12., 12., 2.5);
+                    paths.push(d);
                 }
                 Glyph::Close => {
                     let mut x = PathBuilder::stroke(w);
