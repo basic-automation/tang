@@ -256,6 +256,9 @@ impl LauncherView {
         if !self.rec.hosted {
             self.rec.hosted = true;
             self.rec.from_settings = false;
+            if self.rec.playing.is_none() {
+                self.rec.scroll.set_offset(gpui::Point::default());
+            }
             if self.rec.phone_settings.is_none() {
                 self.rec.phone_settings = Some(br::has_phone_settings());
             }
@@ -269,6 +272,7 @@ impl LauncherView {
             .id("recordings-page")
             .size_full()
             .relative()
+            .bg(c(t.bg()))
             .pt(px(top))
             .flex()
             .flex_col()
@@ -286,7 +290,15 @@ impl LauncherView {
             return;
         }
         let open = self.rec.open;
+        // An open (expanded) recording stays open, paused, and the list keeps
+        // its place; otherwise the next visit starts at the latest.
+        let keep = self.rec.playing.take();
+        if keep.is_some() {
+            br::pause();
+            self.rec.pos.playing = false;
+        }
         self.rec_close();
+        self.rec.playing = keep;
         self.rec.open = open;
         self.rec.hosted = false;
         self.rec_sync_watch();
