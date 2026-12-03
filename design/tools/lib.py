@@ -164,8 +164,74 @@ def section(b, par, title, x, y, w, h, sub=None):
     if sub: b._add({"type": "text", "parent": f, "x": 32, "y": 66, "text": sub, "width": w - 64, "props": dict(K.BODY, fontSize=13, fill="#2F6E99", textAutoResize="height")})
     return f
 
-SHAPES = {"Squircle": (22, 22, 22, 22), "Rounded": (14, 14, 14, 14), "Square": (4, 4, 4, 4),
-          "Teardrop": (32, 32, 8, 32), "Circle": (32, 32, 32, 32)}   # corner radii at 64 dp (tl, tr, br, bl)
+import math
+INF = math.inf
+# Icon shapes follow CSS corner-shape (shared with the app): each corner keeps an R x R box and its
+# curve is a superellipse with exponent n = 2^K from the box's inner corner. K: bevel 0, round 1,
+# squircle log2(3) (|x|^3+|y|^3=1), square inf (sharp), scoop -1 (concave), notch -inf (step).
+K_SQ = math.log2(3)
+# (R as a fraction of icon size, K) per corner: TL, TR, BR, BL.
+SHAPES = {
+    "Squircle": [(0.5, K_SQ)] * 4,
+    "Round": [(0.30, 1)] * 4,
+    "Bevel": [(0.22, 0)] * 4,
+    "Notch": [(0.16, -INF)] * 4,
+    "Scoop": [(0.24, -1)] * 4,
+    "Leaf": [(0.5, 1), (0, INF), (0.5, 1), (0, INF)],
+    "Circle": [(0.5, 1)] * 4,
+    "Square": [(0, INF)] * 4,
+    "Teardrop": [(0.5, 1), (0.5, 1), (0.125, 1), (0.5, 1)],   # existing definition (32,32,8,32 at 64 dp)
+}
+OLD_SQUIRCLE = [(0.36, 1)] * 4       # rejected rounded rect
+SHAPE_CAPTION = {"Squircle": "R 50% · K 1.585 (n=3)", "Round": "R 30% · K 1 (n=2)", "Bevel": "R 22% · K 0 (n=1)",
+                 "Notch": "R 16% · K -inf", "Scoop": "R 24% · K -1 (n=1/2)", "Leaf": "TL+BR R 50% K 1 · TR+BL square",
+                 "Circle": "R 50% · K 1 (n=2)", "Square": "R 0", "Teardrop": "R 50% · BR R 12.5% · K 1"}
+# Proposed theme defaults (pending review): shape + why it fits the material. build.THEME_SETS unchanged.
+PROPOSED = {"Stone": ("Bevel", "cut-stone chamfer"), "Wood": ("Round", "routed roundover"), "Steel": ("Notch", "stamped plate"),
+            "Craft": ("Scoop", "ticket stub"), "Tang": ("Leaf", "citrus leaf")}
+
+
+def corner_pts(R, K_, steps=24):
+    """Top-left corner curve in box [0,R]^2 from (0,R) to (R,0): CSS corner-shape superellipse(K), n = 2^K."""
+    if R <= 0 or K_ == INF: return [(0, 0)]
+    if K_ == -INF: return [(0, R), (R, R), (R, 0)]
+    n = 2 ** K_; out = []
+    for i in range(steps + 1):
+        t = (math.pi / 2) * i / steps
+        out.append((R - R * abs(math.cos(t)) ** (2 / n), R - R * abs(math.sin(t)) ** (2 / n)))
+    return out
+
+
+def shape_poly(w, h, corners):
+    """corners: [(R, K)] for TL, TR, BR, BL in absolute units -> closed polygon points."""
+    out = []
+    for idx, (R, K_) in enumerate(corners):
+        for (x, y) in corner_pts(R, K_):
+            out.append([(x, y), (w - y, x), (w - x, h - y), (y, h - x)][idx])
+    return out
+
+
+def shape_path(b, par, x, y, s, name, fill, opacity=None, corners=None):
+    """Draw icon shape `name` (or explicit fractional corners) as a closed filled vector at (x, y), size s."""
+    cs = [(R * s, K_) for R, K_ in (corners or SHAPES[name])]
+    pts = [(x + px, y + py) for px, py in shape_poly(s, s, cs)]
+    return b.path(par, pts, None, 0, fill=fill, closed=True, opacity=opacity)
+
+
+def glyph(b, par, x, y, s, k, g):
+    """Sample glyph k (0..3) centred in an s-sized icon at (x, y)."""
+    u = s / 64
+    if k == 0: b.ell(par, x + 32 * u, y + 32 * u, 14 * u, g)
+    elif k == 1: b.rect(par, x + 18 * u, y + 18 * u, 28 * u, 28 * u, g, 6 * u)
+    elif k == 2: b.rect(par, x + 14 * u, y + 28 * u, 36 * u, 8 * u, g, 4 * u); b.rect(par, x + 28 * u, y + 14 * u, 8 * u, 36 * u, g, 4 * u)
+    else: b.ell(par, x + 32 * u, y + 32 * u, 16 * u, "none", stroke=g, sw=max(1.5, 6 * u))
+
+
+def icon(b, par, x, y, s, shape, tinted, k, surface, accent):
+    shape_path(b, par, x, y, s, shape, surface if tinted else ICON_COLS[k % 4])
+    glyph(b, par, x, y, s, k, accent if tinted else "#FFFFFF")
+
+
 ICON_COLS = ["#E8553B", "#2F8F6B", "#3D6FB6", "#F2B33D"]   # sample brand colours for "Original" icons
 
 
@@ -181,7 +247,7 @@ def themes_section(b, y):
         cy = 160 + i * (ch + 24)
         c = b.frame(f"Theme {name}", 32, cy, 1896, ch, lt["bg"], parent=f, radii=(20, 20, 20, 20))
         b._add({"type": "text", "parent": c, "x": 28, "y": 24, "text": name, "props": dict(K.DISP, fontSize=34, fill=lt["text"])})
-        b._add({"type": "text", "parent": c, "x": 28, "y": 80, "text": f"icons {d['icon_style']} · {d['icon_shape']} · Light + Dark", "props": dict(K.BODY, fontSize=12, fill=lt["dim"])})
+        b._add({"type": "text", "parent": c, "x": 28, "y": 80, "text": f"icons {d['icon_style']} · {PROPOSED[name][0]} (proposed) · Light + Dark", "props": dict(K.BODY, fontSize=12, fill=lt["dim"])})
         b._add({"type": "text", "parent": c, "x": 28, "y": 120, "text": "WALLPAPERS · DEFAULT MODE", "props": dict(K.BODY, fontSize=9, fill=lt["dim"], letterSpacing="20%")})
         for k in range(4):
             b._add({"type": "frame", "parent": c, "name": f"wp:{name} {k + 1}", "x": 28 + k * 124, "y": 144, "width": 112, "height": 242,
@@ -191,22 +257,16 @@ def themes_section(b, y):
         # icon shape + style
         x0 = 560
         b._add({"type": "text", "parent": c, "x": x0, "y": 120, "text": "ICON SHAPE · STYLE", "props": dict(K.BODY, fontSize=9, fill=lt["dim"], letterSpacing="20%")})
-        r = SHAPES[d["icon_shape"]]
-        b.frame("shape", x0, 144, 96, 96, lt["text"], parent=c, radii=tuple(v * 1.5 for v in r))
-        b._add({"type": "text", "parent": c, "x": x0, "y": 248, "text": d["icon_shape"], "props": dict(K.SUBF, fontSize=14, fill=lt["text"])})
+        shp, why = PROPOSED[name]
+        shape_path(b, c, x0, 144, 96, shp, lt["text"])
+        b._add({"type": "text", "parent": c, "x": x0, "y": 248, "text": f"Shape: {shp} (proposed)", "props": dict(K.SUBF, fontSize=14, fill=lt["text"])})
+        b._add({"type": "text", "parent": c, "x": x0, "y": 268, "text": f"{why} · proposed — pending review", "props": dict(K.BODY, fontSize=10, fill=lt["dim"])})
         for k in range(4):
-            ix = x0 + 128 + k * 80
-            tinted = d["icon_style"] == "Tinted"
-            ic = b.frame(f"icon {k}", ix, 160, 64, 64, lt["surface"] if tinted else ICON_COLS[k], parent=c, radii=r)
-            g = lt["accent"] if tinted else "#FFFFFF"
-            if k == 0: b.ell(ic, 32, 32, 14, g)
-            elif k == 1: b.rect(ic, 18, 18, 28, 28, g, 6)
-            elif k == 2: b.rect(ic, 14, 28, 36, 8, g, 4); b.rect(ic, 28, 14, 8, 36, g, 4)
-            else: b.ell(ic, 32, 32, 16, "none", stroke=g, sw=6)
-        b._add({"type": "text", "parent": c, "x": x0 + 128, "y": 248, "text": d["icon_style"] + (" · monochrome glyph in accent on surface" if d["icon_style"] == "Tinted" else " · the app's own colours"), "props": dict(K.BODY, fontSize=11, fill=lt["dim"])})
+            icon(b, c, x0 + 128 + k * 80, 160, 64, shp, d["icon_style"] == "Tinted", k, lt["surface"], lt["accent"])
+        b._add({"type": "text", "parent": c, "x": x0 + 128, "y": 232, "text": d["icon_style"] + (" · monochrome glyph in accent on surface" if d["icon_style"] == "Tinted" else " · the app's own colours"), "props": dict(K.BODY, fontSize=11, fill=lt["dim"])})
         # colours: light row on the card, dark row on a dark plate
         for row, (lab, pal) in enumerate((("LIGHT", lt), ("DARK", dk))):
-            ry = 290 + row * 132
+            ry = 300 + row * 128
             plate = b.frame(f"{name} {lab.title()} palette", x0 - 16, ry - 8, 1896 - x0 - 12, 120, pal["bg"], parent=c, radii=(14, 14, 14, 14))
             b._add({"type": "text", "parent": plate, "x": 16, "y": 12, "text": f"{lab} · {name} {lab.title()}", "props": dict(K.BODY, fontSize=9, fill=pal["dim"], letterSpacing="20%")})
             for j, (vn, key) in enumerate(ROLES):
@@ -214,6 +274,37 @@ def themes_section(b, y):
                 b.rect(plate, sx, 40, 40, 40, pal[key], 10, stroke=pal["text"], sw=1)
                 b._add({"type": "text", "parent": plate, "x": sx + 48, "y": 42, "text": vn, "props": dict(K.SUBF, fontSize=12, fill=pal["text"])})
                 b._add({"type": "text", "parent": plate, "x": sx + 48, "y": 62, "text": pal[key], "props": dict(K.BODY, fontSize=10, fill=pal["dim"])})
+    return f
+
+
+SHAPE_ORDER = ["Squircle", "Round", "Bevel", "Notch", "Scoop", "Leaf", "Circle", "Square", "Teardrop"]
+
+
+def shapes_section(b, y):
+    """Icon shapes · CSS corner-shape: one column per shape, 96 / 48 / 24 dp, tinted + original."""
+    cw = 208
+    f = section(b, None, "Icon shapes · CSS corner-shape", 0, y, 1960, 560,
+                "Shapes follow CSS corner-shape: superellipse(K) per corner, exponent 2^K. Each corner keeps an R x R box (R as % of icon size); K 0 bevel, 1 round, log2(3) squircle, inf square, -1 scoop, -inf notch. Drawn as vector paths from the same formula the app uses.")
+    surf, acc = "#E6DCCB", "#13304A"
+    for i, nm in enumerate(SHAPE_ORDER):
+        x0 = 32 + i * cw
+        b._add({"type": "text", "parent": f, "x": x0, "y": 120, "text": nm, "props": dict(K.SUBF, fontSize=16, fill="#13304A")})
+        b._add({"type": "text", "parent": f, "x": x0, "y": 142, "text": SHAPE_CAPTION[nm], "width": cw - 16, "props": dict(K.BODY, fontSize=9, fill="#2F6E99", textAutoResize="height")})
+        if nm == "Squircle":
+            shape_path(b, f, x0, 184, 96, nm, "#13304A")
+            b.path(f, [(x0 + px, 184 + py) for px, py in shape_poly(96, 96, [(R * 96, K_) for R, K_ in OLD_SQUIRCLE])], "#E8553B", 1.5, closed=True, opacity=0.6)
+            b._add({"type": "text", "parent": f, "x": x0 + 104, "y": 184, "text": "old (rejected)", "props": dict(K.BODY, fontSize=9, fill="#E8553B")})
+        else:
+            shape_path(b, f, x0, 184, 96, nm, "#13304A")
+        b._add({"type": "text", "parent": f, "x": x0, "y": 290, "text": "96 dp", "props": dict(K.BODY, fontSize=9, fill="#2F6E99")})
+        b.rect(f, x0 - 8, 316, cw - 16, 150, surf, 14)
+        icon(b, f, x0 + 4, 328, 48, nm, True, 0, "#FBF6EE", acc)
+        icon(b, f, x0 + 64, 328, 48, nm, False, 1, None, None)
+        icon(b, f, x0 + 4, 392, 24, nm, True, 2, "#FBF6EE", acc)
+        icon(b, f, x0 + 40, 392, 24, nm, False, 3, None, None)
+        b._add({"type": "text", "parent": f, "x": x0 + 4, "y": 428, "text": "48 / 24 dp · Tinted, Original", "props": dict(K.BODY, fontSize=9, fill="#2F6E99")})
+    b._add({"type": "text", "parent": f, "x": 32, "y": 496, "text": "Squircle replaces the old 36% rounded rect (faint outline on the sample, rejected). Theme defaults on the theme cards below are proposed — pending review.",
+            "props": dict(K.BODY, fontSize=12, fill="#13304A")})
     return f
 
 
@@ -315,7 +406,8 @@ def foundations(page_id):
     for i, (n, col, off) in enumerate((("Shadow/Card", "#F28A2E", 4), ("Shadow/Tile", "#13304A", 2), ("Shadow/Lifted", "#F28A2E", 6))):
         r_ = b.rect(ef, 32 + i * 260, 110, 200, 120, "#FBF1E1", 20, stroke="#13304A", shadow=(col, off, off), name=f"effect:{n}")
         b._add({"type": "text", "parent": ef, "x": 32 + i * 260, "y": 244, "text": f"{n} · ({off},{off}) 0 blur", "props": dict(K.BODY, fontSize=12, fill="#13304A")})
-    themes_section(b, ey + 360)
+    shapes_section(b, ey + 360)
+    themes_section(b, ey + 360 + 620)
     out = batch(b.steps, "Foundations")
     fill_wallpapers(b.steps, out)
     # styles from the sample nodes (drop the old ten text styles first)
