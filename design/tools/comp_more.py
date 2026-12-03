@@ -16,12 +16,12 @@ FACES = [   # (variant name, font, chip label from feed_view Read your way, widt
     ("Atkinson", {"fontFamily": "Atkinson Hyperlegible Next", "fontStyle": "Regular"}, "Atkinson Hyperlegible Next", 0.58),
     ("OpenDyslexic", {"fontFamily": "OpenDyslexic", "fontStyle": "Regular"}, "OpenDyslexic", 0.56),
 ]
-PALETTES = [   # reading.rs Palette::colors: (bg, text, dim, link); Page tang follows the wallpaper theme
-    ("Page tang", None),
-    ("Paper hang", ("#FBFAF7", "#1F1E1C", "#5C5850", "#1A56A0")),
-    ("Sepia slang", ("#F4ECD8", "#3B2F20", "#6B5A42", "#8A3A12")),
-    ("Dusk gang", ("#2B2A33", "#E6E1D6", "#B3ADA0", "#9DC1FF")),
-    ("Night fang", ("#000000", "#C9C5BC", "#8F8A80", "#8FB5F0")),
+PALETTES = [   # reading.rs Palette::colors: (bg, text, dim, link); Wallpaper follows the wallpaper theme
+    ("Wallpaper", None),
+    ("Paper", ("#FBFAF7", "#1F1E1C", "#5C5850", "#1A56A0")),
+    ("Sepia", ("#F4ECD8", "#3B2F20", "#6B5A42", "#8A3A12")),
+    ("Dusk", ("#2B2A33", "#E6E1D6", "#B3ADA0", "#9DC1FF")),
+    ("Night", ("#000000", "#C9C5BC", "#8F8A80", "#8FB5F0")),
 ]
 LHF = {"OpenDyslexic": 1.6}   # OpenDyslexic's tall ascenders need more leading than 135 %
 SAMPLE_T, SAMPLE_P = "A link that rang", "Only the reader changes; the launcher keeps its tang."
@@ -63,7 +63,7 @@ def groups(t):
             if live:
                 bx = SW - 8 - 120
                 if pressed: b.rect(g, bx, 4, 120, 40, t["muted"], 20)
-                b.text(g, "Undo, dang!", bx, 13, K.SUBF, 16, t["accent"], w=120, align="center")
+                b.text(g, "Undo", bx, 13, K.SUBF, 16, t["accent"], w=120, align="center")
             b.rect(g, 16, 41, SW - 32, 2, t["dim"], 1, opacity=0.3)                 # countdown track
             if prog > 0: b.rect(g, 16, 41, (SW - 32) * prog, 2, t["accent"], 1)    # drains right to left
             if dock:
@@ -127,23 +127,23 @@ def groups(t):
 
     KINDS = [
         ("Clear articles", "Clear the gang?", "Articles, fetch state and smart vectors go bang. Feeds, settings and what you like hang on.",
-         "Deletes every article, its fetch state and smart vectors. Can't be undone.", "Clear 'em, bang"),
+         "Deletes every article, its fetch state and smart vectors. Can't be undone.", "Delete articles"),
         ("Reset learning", "Forget my slang?", "Read dots, signals, tag weights, sort weights and reading speed go bang. Articles, feeds, sort, scripts and Smart topics hang on.",
-         "Deletes read dots, signals, tag and sort weights and reading speed. Can't be undone.", "Forget it, bang"),
+         "Deletes read dots, signals, tag and sort weights and reading speed. Can't be undone.", "Reset learning"),
         ("Start over", "Start the whole shebang over?", "Every feed, article, like, sort, script, rule, Smart topics model and cached image goes bang, like the feed never rang. The page itself hangs on.",
-         "Deletes every feed, article, like, sort, script, rule and the Smart topics model. Can't be undone.", "Wipe the whole gang, bang"),
+         "Deletes every feed, article, like, sort, script, rule and the Smart topics model. Can't be undone.", "Start over"),
         ("Remove calendar", "Kick Work out of the gang?", "Its events leave the Lowdown. The calendar on the server hangs on.",
-         "Removes the link calendar “Work” from Tang. Can't be undone.", "Kick it out"),
-        ("Remove folder", "Ditch the Social gang?", "Its 6 apps hang back in the drawer.",
-         "Removes the folder from home. The apps stay installed.", "Ditch that thang"),
+         "Removes the link calendar “Work” from Tang. Can't be undone.", "Remove calendar"),
+        ("Remove folder", "Ditch “Social”?", "Its 6 apps hang back.",
+         "Removes the folder from home. The apps stay installed.", "Remove folder"),
         ("Remove widget", "Boot the Lowdown?", "It leaves this page. Add it back from Widgets.",
-         "Removes the widget from home. Calendars and weather settings stay.", "Boot it, bang"),
+         "Removes the widget from home. Calendars and weather settings stay.", "Remove widget"),
     ]
     PEEK = 56
 
     def confirm(kind, pressed=False, slide=0.0, scrim=0.4):
         _, title, sub, lit, go = next(k for k in KINDS if k[0] == kind)
-        btns = [(go, "danger"), ("Nah, hang on", "text")]
+        btns = [(go, "danger"), ("Cancel", "text")]
         sh = sheet_h(title, sub, lit_box(lit)(None, None, 0), btns)
         def fn(b, f):
             c = b.frame("clip", 0, 0, W, PEEK + sh, "#00000000", parent=f, clip=True)
@@ -308,7 +308,7 @@ def groups(t):
             sheet(b, c, PEEK, title, sub, body, btns)
         return fn, W, PEEK + sh
 
-    BTN = [("Hang it on", "primary"), ("Nah", "text")]
+    BTN = [("Import", "primary"), ("Cancel", "text")]
     iv = []
     fn, w_, h_ = imp("Hang these on?", "From tang-settings.toml: 5 changes. These replace your current settings.", diff_body(DIFF), BTN); iv.append(("State=Changes", fn, w_, h_))
     fn, w_, h_ = imp("Hang these on?", "From tang-settings.toml: 11 changes. These replace your current settings.", diff_body(LONGDIFF, cap=216), BTN); iv.append(("State=Long list", fn, w_, h_))
@@ -341,9 +341,11 @@ def groups(t):
     GL = {"open": K.ICONS["open"], "trash": K.ICONS["trash"], "pencil": g_pencil, "ungroup": g_ungroup,
           "cal": g_cal, "cloud": g_cloud, "bolt": lambda b, f, x, y, c: K.glyph_bolt(b, f, x, y, c, k=20 / 24)}
 
+    def rh(lab): return 40 if not isinstance(lab, str) or lines(lab, 15, PW - 54, 0.6) <= 1 else 58
+
     def mcard(b, f, x, y, head, rows, footer=None, fscale=1.0, pressed=None, lifted=None, ghost=False):
         fl = lines(footer, 9.5 * fscale, PW - 28, 0.62) if footer else 0
-        ph = 8 + 24 + len(rows) * 40 + (fl * 16 * fscale + 16 if footer else 0) + 8
+        ph = 8 + 24 + sum(rh(r[1]) for r in rows) + (fl * 16 * fscale + 16 if footer else 0) + 8
         if ghost:
             b.rect(f, x, y, PW, ph, "none", 20, stroke=t["dim"], sw=1, opacity=0.5); return ph
         b.rect(f, x, y, PW, ph, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
@@ -363,6 +365,8 @@ def groups(t):
                 K.toggle(b, f, t, x + PW - 12 - 36, yy + 10, on_)
                 yy += 40; continue
             else: GL[g](b, f, x + 12, yy + 8, c)
+            if rh(lab) > 40:
+                b.text(f, lab, x + 42, yy + 10, K.SUBF, 15, c, w=PW - 54); yy += rh(lab); continue
             K.tt(b, f, lab, x + 42, yy + 10, PW - 54 - (24 if g == "sc" else 0), K.SUBF, 15, c)
             if g == "sc":
                 for dx in (0, 5):
@@ -373,22 +377,63 @@ def groups(t):
             b.text(f, footer, x + 14, yy + 10, K.BODY, 9.5 * fscale, t["dim"], w=PW - 28)
         return ph
 
-    FOLDER = [("open", "Open", ""), ("ungroup", "Ungroup", ""), ("trash", "Remove folder…", "danger")]
-    WIDGET = [("bolt", "Settings", ""), ("cloud", "Weather…", ""), ("cal", "Calendars…", ""), ("trash", "Remove", "danger")]
+    def g_kbd(b, f, x, y, c):
+        b.rect(f, x + 2, y + 6, 20, 13, "none", 3, stroke=c, sw=1.8)
+        for kx in (6, 10, 14, 18): b.ell(f, x + kx, y + 10.5, 1, c)
+        b.path(f, [(x + 8, y + 15), (x + 16, y + 15)], c, 1.8)
+
+    def g_tiles(b, f, x, y, c):
+        for gx_ in (0, 10):
+            for gy_ in (0, 10): b.rect(f, x + 3 + gx_, y + 3 + gy_, 8, 8, "none", 2, stroke=c, sw=1.6)
+
+    def g_bell(b, f, x, y, c):
+        b.path(f, [(x + 6, y + 17), (x + 6, y + 10), (x + 9, y + 5), (x + 15, y + 5), (x + 18, y + 10), (x + 18, y + 17), (x + 20, y + 18), (x + 4, y + 18), (x + 6, y + 17)], c, 1.8, closed=True)
+        b.ell(f, x + 12, y + 20.5, 1.6, c)
+
+    def g_pal(b, f, x, y, c):
+        b.ell(f, x + 12, y + 12, 9, "none", stroke=c, sw=1.8)
+        for px_, py_ in ((8, 9), (12, 7), (16, 9), (9, 14)): b.ell(f, x + px_, y + py_, 1.4, c)
+
+    def g_gear(b, f, x, y, c):
+        b.ell(f, x + 12, y + 12, 7, "none", stroke=c, sw=1.8); b.ell(f, x + 12, y + 12, 2.6, "none", stroke=c, sw=1.6)
+        for a in range(0, 360, 60):
+            r_ = math.radians(a); b.path(f, [(x + 12 + 7 * math.cos(r_), y + 12 + 7 * math.sin(r_)), (x + 12 + 10 * math.cos(r_), y + 12 + 10 * math.sin(r_))], c, 2)
+
+    def g_minus(b, f, x, y, c): b.path(f, [(x + 6, y + 12), (x + 18, y + 12)], c, 2)
+    def g_plus(b, f, x, y, c): b.path(f, [(x + 6, y + 12), (x + 18, y + 12)], c, 2); b.path(f, [(x + 12, y + 6), (x + 12, y + 18)], c, 2)
+    def g_share(b, f, x, y, c):
+        for px_, py_ in ((17, 6), (7, 12), (17, 18)): b.ell(f, x + px_, y + py_, 2.6, "none", stroke=c, sw=1.6)
+        b.path(f, [(x + 9, y + 11), (x + 15, y + 7)], c, 1.6); b.path(f, [(x + 9, y + 13), (x + 15, y + 17)], c, 1.6)
+    def g_check_(b, f, x, y, c): b.path(f, [(x + 5, y + 12), (x + 10, y + 17), (x + 19, y + 7)], c, 2)
+    def g_q(b, f, x, y, c): b.ell(f, x + 12, y + 12, 9, "none", stroke=c, sw=1.8); b.text(f, "?", x + 6, y + 4, K.SUBF, 13, c, w=12, align="center")
+    def g_tag(b, f, x, y, c): b.path(f, [(x + 4, y + 4), (x + 12, y + 4), (x + 20, y + 12), (x + 12, y + 20), (x + 4, y + 12)], c, 1.8, closed=True); b.ell(f, x + 8.5, y + 8.5, 1.5, c)
+    def g_less(b, f, x, y, c): K.ICONS["hide"](b, f, x, y, c)
+    def g_mute(b, f, x, y, c):
+        b.path(f, [(x + 4, y + 9), (x + 8, y + 9), (x + 13, y + 5), (x + 13, y + 19), (x + 8, y + 15), (x + 4, y + 15)], c, 1.8, closed=True)
+        b.path(f, [(x + 16, y + 9), (x + 21, y + 15)], c, 1.8); b.path(f, [(x + 21, y + 9), (x + 16, y + 15)], c, 1.8)
+    def g_sim(b, f, x, y, c): b.rect(f, x + 3, y + 3, 12, 12, "none", 3, stroke=c, sw=1.6); b.rect(f, x + 9, y + 9, 12, 12, "none", 3, stroke=c, sw=1.6)
+    def g_none(b, f, x, y, c): pass
+
+    GL.update({"kbd": g_kbd, "tiles": g_tiles, "bell": g_bell, "pal": g_pal, "gear": g_gear, "pin": lambda b, f, x, y, c: K.glyph_pin(b, f, x, y, c, k=20 / 24),
+               "minus": g_minus, "plus": g_plus, "share": g_share, "check": g_check_, "q": g_q, "tag": g_tag, "less": g_less, "mute": g_mute, "sim": g_sim, "none": g_none})
+
+    # Code labels: a11y.rs FM_* (folder), ui.rs widget_menu_view, home_menu_view (a11y HM_*), feed_view.rs feed_item_menu, rec_view.rs rec_menu_view.
+    FOLDER = [("open", "Open", ""), ("kbd", "Rename", ""), ("ungroup", "Ungroup (apps go to free home cells)", ""), ("trash", "Remove folder…", "danger")]
+    WIDGET = [("cal", "Settings", ""), ("cloud", "Weather…", ""), ("cal", "Calendars…", ""), ("trash", "Remove", "danger")]
     PERMR = [("perm", ("Network", "", False), ""), ("perm", ("Sensors", "", True), ""), ("perm", ("Camera", "", False), ""), ("perm", ("Location", "", True), "")]
     APPR = [("open", "Open", ""), ("sc", "History", ""), ("sc", "Scientific", ""), ("sc", "Converter", "")]
 
     def mv(rows, head, anchor="Social", **kw):
         fl = lines(kw.get("footer", ""), 9.5 * kw.get("fscale", 1), PW - 28, 0.62) if kw.get("footer") else 0
-        ph = 8 + 24 + len(rows) * 40 + (fl * 16 * kw.get("fscale", 1) + 16 if kw.get("footer") else 0) + 8
+        ph = 8 + 24 + sum(rh(r[1]) for r in rows) + (fl * 16 * kw.get("fscale", 1) + 16 if kw.get("footer") else 0) + 8
         def fn(b, f):
             mcard(b, f, 4, 4, head, rows, **kw)
             K.tile(b, f, 4 + 12, 4 + ph + 14, 40, anchor[0], t, t["accent"])
         return fn, PW + 12, ph + 64
 
     cv = []
-    fn, w_, h_ = mv(FOLDER, "Social"); cv.append(("Menu=Folder", fn, w_, h_))
-    fn, w_, h_ = mv(FOLDER, "Social", pressed=2); cv.append(("State=Danger pressed, Menu=Folder", fn, w_, h_))
+    fn, w_, h_ = mv(FOLDER, "Folder · Social · 6 in the gang"); cv.append(("Menu=Folder", fn, w_, h_))
+    fn, w_, h_ = mv(FOLDER, "Folder · Social · 6 in the gang", pressed=3); cv.append(("State=Danger pressed, Menu=Folder", fn, w_, h_))
     fn, w_, h_ = mv(WIDGET, "The Lowdown", anchor="Lowdown"); cv.append(("Menu=Widget", fn, w_, h_))
     fn, w_, h_ = mv(PERMR, "Calculator", anchor="Calculator", footer="Tap a switch, go there. Bang!", fscale=2.0); cv.append(("Footer=Long, Tab=Permissions", fn, w_, h_))
 
@@ -406,7 +451,107 @@ def groups(t):
         def rej(b, f, dx=dx):
             if dx: mcard(b, f, 12, 4, "Social", FOLDER, ghost=True)
             mcard(b, f, 12 + dx, 4, "Social", FOLDER)
-        cv.append((f"State={lab}, Menu=Folder", rej, PW + 28, 8 + 24 + 4 * 40 + 8 + 16))
+        cv.append((f"State={lab}, Menu=Folder", rej, PW + 28, 8 + 24 + sum(rh(r[1]) for r in FOLDER) + 8 + 16))
+
+    # ---- App menu, Actions tab, per where it was opened (ui.rs:8733 pins; menu.rs:58 footer order) ----
+    def appv(sc, pins, foot=("info", "trash", "hide"), disabled=(), app="Calculator"):
+        PW_, PAD_, HEAD_, TABS_ = min(256, K.W - 32), 8, 24, 34
+        ph = PAD_ + HEAD_ + TABS_ + PAD_ + max((1 + len(sc) + len(pins)) * K.LH + K.ACT_FOOT, len(K.PERMS) * K.LH + K.PERM_FOOT)
+        def fn(b, f):
+            top = ph + 14
+            K.popup_v2(b, f, t, top, "actions", app, sc, K.PERMS, 4, top + K.ROWH + 10, PX=4, pins=pins, buttons=foot, disabled=disabled)
+            K.tile(b, f, 16, top + 2, 40, app[0], t, t["accent"])
+        return fn, PW_ + 12, ph + K.ROWH + 28
+    SC2 = ["History", "Scientific"]
+    for nm, pins, foot, dis, app in (
+            ("Menu=App on home", [("-", "Remove from home screen"), ("+", "Add to dock"), ("w", "Widgets")], ("info", "trash", "hide", "pause"), (), "Calculator"),
+            ("Menu=App in dock", [("-", "Remove from dock"), ("+", "Add to home screen")], ("info", "trash", "hide"), (), "Calculator"),
+            ("Menu=App in folder", [("-", "Remove from folder"), ("+", "Add to home screen"), ("+", "Add to dock")], ("info", "trash", "hide"), (), "Calculator"),
+            ("Menu=App in drawer", [("+", "Add to home screen"), ("+", "Add to dock"), ("w", "Widgets")], ("info", "trash", "hide", "pause"), (), "Calculator"),
+            ("Menu=System app updated", [("+", "Add to home screen")], ("info", "updates", "hide", "pause"), (), "Camera"),
+            ("Menu=System app", [("+", "Add to home screen")], ("info", "hide"), (), "Phone"),
+            ("Menu=Hide blocked", [("-", "Remove from home screen")], ("info", "trash", "hide"), ("hide",), "Calculator")):
+        fn, w_, h_ = appv(SC2, pins, foot, dis, app); cv.append((nm + ", Tab=Actions", fn, w_, h_))
+
+    # ---- Generic list card for the other menus ----
+    def lrow_h(r): return {"size": 48, "chips": 48, "field": 92}.get(r[2], 52 if len(r) > 3 and r[3] else 40)
+
+    def lcard(b, f, x, y, w, head, rows, notch="down", sheet=False):
+        ph = (8 + (24 if head else 0)) + sum(lrow_h(r) for r in rows) + 8
+        b.rect(f, x, y, w, ph, t["surface"], 24 if sheet else 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
+        nx = x + 28
+        if notch == "down": b.path(f, [(nx, y + ph - 2), (nx + 8, y + ph + 7), (nx + 16, y + ph - 2)], t["text"], 2, fill=t["surface"])
+        elif notch == "up": b.path(f, [(nx, y + 2), (nx + 8, y - 7), (nx + 16, y + 2)], t["text"], 2, fill=t["surface"])
+        if head: K.tt(b, f, head.upper(), x + 14, y + 10, w - 28, K.BODY, 10, t["dim"])
+        yy = y + 8 + (24 if head else 0)
+        for r in rows:
+            g, lab, kind = r[0], r[1], r[2]; sub = r[3] if len(r) > 3 else None
+            c = DANGER if kind == "danger" else t["text"]
+            if kind == "size":
+                K.tt(b, f, "Size (rows)", x + 16, yy + 14, 116, K.SUBF, 15, t["text"])
+                lo, hi, cur = lab; n = hi - lo + 1; sw_ = min(36, (w - 30 - 132) / n); sx = x + w - 14 - n * sw_
+                b.rect(f, sx, yy + 8, n * sw_, 32, "none", 12, stroke=t["text"], sw=2)
+                for k in range(n):
+                    if lo + k == cur: b.rect(f, sx + k * sw_ + 1, yy + 9, sw_ - 2, 30, t["accent"], 11)
+                    b.text(f, str(lo + k), sx + k * sw_, yy + 15, K.BODY, 13, t["bg"] if lo + k == cur else t["text"], w=sw_, align="center")
+            elif kind == "chips":
+                cx_ = x + 12
+                for k, nm in enumerate(lab):
+                    cw = len(nm) * 8 + 24; on = k == 0
+                    b.rect(f, cx_, yy + 8, cw, 32, t["text"] if on else "none", 16, stroke=t["text"], sw=1.5)
+                    b.text(f, nm, cx_, yy + 16, K.BODY, 12, t["bg"] if on else t["text"], w=cw, align="center"); cx_ += cw + 8
+            elif kind == "field":
+                K.tt(b, f, lab, x + 16, yy + 6, w - 32, K.BODY, 11, t["dim"])
+                b.rect(f, x + 16, yy + 28, w - 32 - 52, 44, "none", 12, stroke=t["accent"], sw=2)
+                K.tt(b, f, sub, x + 30, yy + 40, w - 120, K.SUBF, 15, t["text"])
+                b.rect(f, x + w - 16 - 44, yy + 28, 44, 44, t["accent"], 22)
+                b.path(f, [(x + w - 49, yy + 50), (x + w - 41, yy + 58), (x + w - 27, yy + 42)], t["bg"], 2.4)
+                if len(r) > 4: K.tt(b, f, r[4], x + 16, yy + 76, w - 32, K.BODY, 10, t["dim"])
+            else:
+                lx = x + (42 if g else 16)
+                if g: GL[g](b, f, x + 12, yy + (8 if not sub else 14), c)
+                K.tt(b, f, lab, lx, yy + (10 if not sub else 7), w - (lx - x) - 14, K.SUBF, 15, c)
+                if sub: K.tt(b, f, sub, lx, yy + 29, w - (lx - x) - 14, K.BODY, 10.5, t["dim"])
+            yy += lrow_h(r)
+        return ph
+
+    def lv(head, rows, w=PW, anchor=None, notch="down", sheet=False):
+        ph = (8 + (24 if head else 0)) + sum(lrow_h(r) for r in rows) + 8
+        def fn(b, f):
+            lcard(b, f, 4, 4, w, head, rows, notch=notch if anchor else None, sheet=sheet)
+            if anchor: K.tile(b, f, 16, 4 + ph + 14, 40, anchor[0], t, t["accent"])
+        return fn, w + 12, ph + (64 if anchor else 16)
+
+    # Widget menu (ui.rs:5449): title = provider caps; Size picker only when not placed on the grid.
+    for nm, head, rows, anc in (
+            ("Menu=Widget wordmark", "Tang wordmark", [("kbd", "Edit text", ""), ("bolt", "Settings", ""), ("trash", "Remove", "danger")], "Tang"),
+            ("Menu=Widget workspaces", "Workspaces", [("bolt", "Settings", ""), ("trash", "Remove", "danger")], "Workspaces"),
+            ("Menu=Widget unplaced", "Widget", [(None, (1, 4, 2), "size"), ("trash", "Remove", "danger")], "Widget"),
+            ("Menu=Wordmark unplaced", "Tang bang", [(None, (1, 3, 1), "size"), ("kbd", "Edit text", ""), ("bolt", "Settings", ""), ("trash", "Remove", "danger")], "Tang")):
+        fn, w_, h_ = lv(head, rows, anchor=anc); cv.append((nm, fn, w_, h_))
+
+    # Home background long-press (ui.rs:6495, a11y HM_*): chips only with >1 workspace; Add a Feed page only while it's off.
+    HOME = [("pin", "Edit workspaces", ""), ("cal", "Edit pages", ""), ("bell", "Add a Feed page", ""), ("tiles", "Widgets", ""), ("pal", "Look & theme", ""), ("gear", "Settings", "")]
+    fn, w_, h_ = lv(None, [(None, ["Home", "Work", "Night"], "chips")] + HOME); cv.append(("Menu=Home", fn, w_, h_))
+    fn, w_, h_ = lv(None, [r for r in HOME if r[1] != "Add a Feed page"]); cv.append(("Menu=Home one workspace", fn, w_, h_))
+
+    # Feed article ⋮ / long-press (feed_view.rs:1651): Show similar only with smart topics on; Mute is danger.
+    ART = [("check", "Mark as read", ""), ("open", "Open in browser", ""), ("share", "Share link", ""), ("q", "Why this is in your feed", ""),
+           ("sim", "Show similar articles", ""), ("tag", "Edit tags", ""), ("less", "Hide this and show fewer like it", ""), ("mute", "Mute The Verge (hide all its articles)", "danger")]
+    fn, w_, h_ = lv("article · theverge.com", ART, w=K.W - 32); cv.append(("Menu=Feed article", fn, w_, h_))
+    fn, w_, h_ = lv("article · theverge.com", [r for r in ART if r[1] != "Show similar articles"][:0] + [("check", "Mark as unread", "")] + [r for r in ART[1:] if r[1] != "Show similar articles"], w=K.W - 32); cv.append(("Menu=Feed article read, Smart=Off", fn, w_, h_))
+
+    # Per-feed ⋮ sheet (feed_view.rs:2321, Screen::FeedMenu): rows with their current value; Remove feed is danger.
+    FEED = [(None, "Rename", "", "The Verge"), (None, "Re-tag", "", "tech, news"), (None, "Mute", "", "Muted feeds don't refresh or show"),
+            (None, "Refresh interval floor", "", "default (2 h, charging + unmetered)"), (None, "Open articles in", "", "Reader view"),
+            (None, "Remove feed", "danger", "Its stored articles are deleted")]
+    fn, w_, h_ = lv("The Verge", FEED, w=K.W - 32, sheet=True); cv.append(("Menu=Feed settings", fn, w_, h_))
+    fn, w_, h_ = lv("The Verge · muted", [(None, "Unmute", "", "Muted feeds don't refresh or show") if r[1] == "Mute" else r for r in FEED], w=K.W - 32, sheet=True); cv.append(("Menu=Feed settings shushed", fn, w_, h_))
+    fn, w_, h_ = lv("The Verge · rename", [(None, "Name", "field", "The Verge▏")] + FEED[1:], w=K.W - 32, sheet=True); cv.append(("Menu=Feed settings rename", fn, w_, h_))
+    fn, w_, h_ = lv("The Verge · re-tag", [FEED[0], (None, "Tags, comma-separated", "field", "tech, news▏")] + FEED[2:], w=K.W - 32, sheet=True); cv.append(("Menu=Feed settings re-tag", fn, w_, h_))
+
+    # Recordings header ⋮ (rec_view.rs:838): two rows.
+    fn, w_, h_ = lv(None, [(None, "Storage & cleanup", ""), (None, "Access", "")], w=200, anchor="⋮", notch="down"); cv.append(("Menu=Recordings", fn, w_, h_))
     out.append(("Context menu+", cv))
 
     # ---------------- G17 Reading ----------------
@@ -453,7 +598,7 @@ def groups(t):
         return fn
     for nm, pal in PALETTES:
         rv.append((f"Palette={nm}", swatch(nm, pal), 184, 120))
-    rv.append(("State=Selected, Palette=Paper hang", swatch("Paper hang", PALETTES[1][1], True), 184, 120))
+    rv.append(("State=Selected, Palette=Paper", swatch("Paper", PALETTES[1][1], True), 184, 120))
 
     def loading(b, f):
         fn_, _, h = page("Tang mono", FACES[0][1], "Serif swang · Literata", FACES[0][3], 1)
@@ -497,22 +642,22 @@ DOCS = {
                    "Shipped: tang_ui::text_field (crates/ui/src/text_field.rs) with toolbar rows Yank / Snag / Hang it / The whole gang. Planned: Cut / Copy / Paste / Select all (action-menu rows are literal; the toasts keep the rhyme), sticker toolbar, ✓ key."),
     "Import diff": ("What Settings → Import settings shows before anything changes: a bottom sheet like Danger confirm. Changes are grouped by section and read setting: old → new; additions in accent with +, removals in danger with −. The list caps at 360 dp and scrolls with fades.",
                     ["State: Changes, Long list, No changes, Bad file, Applied (toast)"],
-                    ["surface (sheet)", "muted 45 % (diff well)", "accent (+ rows, Hang it on)", "danger (− rows, bad file)", "dim (section heads)"],
-                    "Shipped: centred card in crates/app/src/backup_view.rs:136-187, plain change lines, Nah / Hang it on. Planned: bottom sheet and grouped rows. Buttons keep the code's voice."),
+                    ["surface (sheet)", "muted 45 % (diff well)", "accent (+ rows, Import)", "danger (− rows, bad file)", "dim (section heads)"],
+                    "Shipped: centred card in crates/app/src/backup_view.rs:136-187, plain change lines, Nah / Hang it on in code. Planned: bottom sheet and grouped rows; buttons are literal (Cancel / Import)."),
     "Context menu+": ("More of the long-press menu (tang_ui::menu): the folder and widget menus, the danger row, the Permissions footer at a large font, a shortcut row mid-drag, and the reject shake. Danger rows are error-tinted label and glyph, never accent, and always open Danger confirm.",
                       ["Menu: Folder, Widget", "State: Danger pressed, Dragging, Reject (−8, +8, settled)", "Footer: Long (2× font)"],
                       ["surface", "text", "danger (Remove rows)", "accent (shadow, lifted row's 8 dp shadow)", "dim (header, footer)"],
                       "crates/ui/src/menu.rs: Row::danger (580), perm footer (143-151), card_shake (434-440). Folder menu ui.rs:3123, widget menu ui.rs:5550-5600. Code tints danger rows with accent today; planned: danger."),
-    "Reading": ("Reader-only type and colour (tang_ui::reading). The same paragraph in each face at 1× and 2× font scale, the five reading palettes, the first-use font load and the face swap. Page tang follows the wallpaper theme; the other palettes are fixed. The reading palette never recolours the launcher.",
-                ["Face: Tang mono, Inter, Literata, Atkinson, OpenDyslexic", "Scale: 1×, 2×", "Palette: Page tang, Paper hang, Sepia slang, Dusk gang, Night fang", "State: Selected, Loading, Swap"],
-                ["Page tang: bg, text, dim, accent (link)", "Paper / Sepia / Dusk / Night: fixed hex from reading.rs Palette::colors"],
+    "Reading": ("Reader-only type and colour (tang_ui::reading). The same paragraph in each face at 1× and 2× font scale, the five reading palettes, the first-use font load and the face swap. Wallpaper follows the wallpaper theme; the other palettes are fixed. The reading palette never recolours the launcher.",
+                ["Face: Tang mono, Inter, Literata, Atkinson, OpenDyslexic", "Scale: 1×, 2×", "Palette: Wallpaper, Paper, Sepia, Dusk, Night", "State: Selected, Loading, Swap"],
+                ["Wallpaper: bg, text, dim, accent (link)", "Paper / Sepia / Dusk / Night: fixed hex from reading.rs Palette::colors"],
                 "crates/ui/src/reading.rs (Face, Palette); feed_view.rs Read your way sheet (2747-2790). Faces ship gzipped and inflate on first use."),
 }
 MOTION = {
     "Snackbar": ["Enter: rises 16 dp and fades in, smoothstep, 200 ms", "Live: the countdown line drains over 4 s; a touch on the bar restarts it", "Undo: bar sinks 16 dp and fades (200 ms) while the item springs back to its cell", "Timeout: the same exit; the removal commits", "Reduce motion: appears and goes at once"],
     "Danger confirm": ["Scrim fades 0 → 40 % over 160 ms", "Sheet rises from the bottom edge on the sheet spring (400/28/1), no overshoot", "Confirm: presses 2 dp onto its shadow (600/22/1), then the sheet drops (100 ms) and the item goes", "Cancel, scrim, Back: sheet drops in 100 ms, scrim fades", "Reduce motion: cross-fade only"],
     "Text field": ["Caret fades in 120 ms, blinks on a 500 ms half-cycle, holds solid 500 ms after an edit, slides 90 ms", "Selection fades in 120 ms, out 100 ms", "Handles scale in over 150 ms, 20 ms apart; out 100 ms", "Toolbar scales 0.9 → 1 and rises 4 dp over 180 ms; leaves in 120 ms", "Placeholder cross-fades 120 ms", "Error: the field shakes its head once (half travel)", "Reduce motion: end states only"],
-    "Import diff": ["Enter and exit as Danger confirm", "Long list scrolls inside the cap with top and bottom fades", "Hang it on: the sheet drops, then the toast rises 6 dp and fades in, holds 2 s"],
+    "Import diff": ["Enter and exit as Danger confirm", "Long list scrolls inside the cap with top and bottom fades", "Import: the sheet drops, then the toast rises 6 dp and fades in, holds 2 s"],
     "Context menu+": ["Danger row press: the row tints danger at 14 %, the card closes (120 ms), Danger confirm rises", "Drag: the row lifts 4 dp onto an 8 dp shadow; neighbours slide on the slide spring (500/28/1)", "Reject: 192 ms beat, then the card shakes ±8 dp (half the command bar's travel), 1.5 swings, 768 ms", "Reduce motion: no lift or shake"],
     "Reading": ["Face or palette change: old text fades out 90 ms, new fades in 140 ms (SWAP_OUT, SWAP_IN); never an instant reflow", "First use of a face: the page holds in Tang mono with a spinner until the face inflates, then swaps", "Reduce motion: instant swap"],
 }
@@ -542,15 +687,25 @@ CAPTIONS = {
     "Text field:Disabled": "40 %; ✓ key muted.", "Text field:Read-only": "Muted fill, no caret, no ✓.",
     "Text field:Toolbar in 0 ms": "Handles start at 40 %, toolbar at 0.9×.", "Text field:Toolbar in 90 ms": "Halfway: rising and fading in.", "Text field:Toolbar in 180 ms": "Settled.",
     "Import diff:Changes": "Grouped rows; + accent, − danger.", "Import diff:Long list": "Capped; scrolls with fades and a thumb.",
-    "Import diff:No changes": "One OK; nothing to apply.", "Import diff:Bad file": "Literal reason in the danger box.", "Import diff:Applied": "Toast after Hang it on.",
-    "Context menu+:Folder": "Open · Ungroup · Remove folder… (rename: tap the name in the open folder)", "Context menu+:Danger pressed": "Danger tint 14 %; opens Danger confirm.",
+    "Import diff:No changes": "One OK; nothing to apply.", "Import diff:Bad file": "Literal reason in the danger box.", "Import diff:Applied": "Toast after Import.",
+    "Context menu+:Folder": "Long-press a closed folder.",
+    "Context menu+:App on home": "Pin rows after shortcuts; footer adds Pause.",
+    "Context menu+:App in dock": "Remove from dock; Add to home screen.", "Context menu+:App in folder": "Remove from folder takes only this copy.",
+    "Context menu+:App in drawer": "Drawer/results: no Remove row.", "Context menu+:System app updated": "Uninstall updates replaces Uninstall.",
+    "Context menu+:System app": "Factory system app: no uninstall button at all.", "Context menu+:Hide blocked": "Hide disabled (40 %) when hiding is blocked.",
+    "Context menu+:Widget wordmark": "Placed wordmark: Edit text, Settings (Look), Remove.", "Context menu+:Widget workspaces": "Settings opens Workspaces.",
+    "Context menu+:Widget unplaced": "Not on the grid: Size (rows) picker, 1-4.", "Context menu+:Wordmark unplaced": "Unplaced wordmark: Size 1-3.",
+    "Context menu+:Home": "Workspace chips when >1 workspace.", "Context menu+:Home one workspace": "One workspace, Feed on: no chips or Add a Feed page.",
+    "Context menu+:Feed article": "Card ⋮ or long-press; Mute is danger.", "Context menu+:Feed article read": "Read; smart topics off: no Show similar.",
+    "Context menu+:Feed settings": "Per-feed ⋮ sheet; rows edit inline.", "Context menu+:Feed settings shushed": "Muted feed: the row says Unmute.", "Context menu+:Feed settings rename": "Rename opens inline: field + ✓ submits (✓ key too).", "Context menu+:Feed settings re-tag": "Re-tag opens inline: field + ✓ submits (✓ key too).",
+    "Context menu+:Recordings": "Header ⋮ on Recordings: two rows.", "Context menu+:Danger pressed": "Danger tint 14 %; opens Danger confirm.",
     "Context menu+:Widget": "Lowdown widget menu; Remove is danger.", "Context menu+:Long": "2× font, all four switches: the footer wraps and the card reserves every line.",
     "Context menu+:Dragging": "Row lifted onto an 8 dp shadow.", "Context menu+:Reject −8 dp": "After the 192 ms beat: left.",
     "Context menu+:Reject +8 dp": "Swing right (outline = rest).", "Context menu+:Reject settled": "Back at rest after 768 ms.",
     "Reading:Tang mono": "DM Mono, the default.", "Reading:Inter": "Sans sprang.", "Reading:Literata": "Serif swang.", "Reading:Atkinson": "Atkinson Hyperlegible Next.",
     "Reading:OpenDyslexic": "Widest face; wraps soonest.", "Reading:2×": "2× font scale: title and body double.",
-    "Reading:Page tang": "Follows the wallpaper theme.", "Reading:Paper hang": "Fixed paper white.", "Reading:Sepia slang": "Fixed sepia.",
-    "Reading:Dusk gang": "Fixed dusk.", "Reading:Night fang": "Pure black for OLED.", "Reading:Selected": "Accent ring and check.",
+    "Reading:Wallpaper": "Follows the wallpaper theme.", "Reading:Paper": "Fixed paper white.", "Reading:Sepia": "Fixed sepia.",
+    "Reading:Dusk": "Fixed dusk.", "Reading:Night": "Pure black for OLED.", "Reading:Selected": "Accent ring and check.",
     "Reading:Loading": "Holds in Tang mono; spinner until it inflates.", "Reading:Swap out 45 ms": "Old face fading (90 ms).",
     "Reading:Swap in 160 ms": "New face fading in (140 ms).", "Reading:Swap done 230 ms": "Settled; no reflow jump.",
 }

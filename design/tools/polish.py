@@ -134,7 +134,7 @@ PAGES = {
     "Density": ["density", "desktop"],
     "Folders": ["folders", "radialfolder"],
     "Workspaces & themes": ["phase5", "bundles", "pages", "wsedit", "tangwidgets"],
-    "Settings": ["settings", "settings2"],
+    "Settings": ["settings", "settings2", "settings3"],
     "Lowdown & icons": ["phase6", "calendars"],
     "Feed": ["phase7", "ranking", "feedgaps", "feedgaps2"],
     "GrapheneOS": ["recordings", "recgaps"],
@@ -220,6 +220,9 @@ def finish(b):
     resolve_vars(b)
     name_frames(b)
     captions(b)
+    for ref, fr in b.frames.items():   # boards with no theme_tag but a theme in their name get that mode
+        mm = re.search(r"\b(Stone|Wood|Steel|Craft|Tang) (Light|Dark)\b", fr[0])
+        if ref not in MODE and mm: MODE[ref] = mm.group(0)
     for ref, m in MODE.items():
         if ref in b.frames:
             b.steps.append({"command": "variable.setMode", "params": {"ids": [{"$ref": ref}], "collection": "Theme", "mode": m}})

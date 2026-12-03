@@ -413,6 +413,9 @@ ICONS = {
                                    b.ell(f, x + 12, y + 12, 3.5, "none", stroke=c), b.path(f, [(x + 4, y + 20), (x + 20, y + 4)], c, 2.2)),
     "trash": lambda b, f, x, y, c: (b.path(f, [(x + 4, y + 7), (x + 20, y + 7)], c, 2), b.path(f, [(x + 9, y + 7), (x + 10, y + 3), (x + 14, y + 3), (x + 15, y + 7)], c, 2),
                                     b.path(f, [(x + 6, y + 7), (x + 7, y + 21), (x + 17, y + 21), (x + 18, y + 7)], c, 2)),
+    "pause": lambda b, f, x, y, c: (b.ell(f, x + 12, y + 12, 9, "none", stroke=c), b.path(f, [(x + 10, y + 9), (x + 10, y + 15)], c, 2), b.path(f, [(x + 14, y + 9), (x + 14, y + 15)], c, 2)),
+    "updates": lambda b, f, x, y, c: (b.path(f, [(x + 4, y + 7), (x + 20, y + 7)], c, 2), b.path(f, [(x + 9.5, y + 4.5), (x + 11, y + 2), (x + 14, y + 2), (x + 15.5, y + 4)], c, 2), b.path(f, [(x + 9.5, y + 4.5), (x + 9.5, y + 2)], c, 2),
+                                      b.path(f, [(x + 6, y + 7), (x + 7, y + 21), (x + 17, y + 21), (x + 18, y + 7)], c, 2)),
     "open": lambda b, f, x, y, c: (b.path(f, [(x + 13, y + 4), (x + 20, y + 4), (x + 20, y + 11)], c, 2), b.path(f, [(x + 20, y + 4), (x + 11, y + 13)], c, 2),
                                    b.path(f, [(x + 17, y + 15), (x + 17, y + 20), (x + 4, y + 20), (x + 4, y + 7), (x + 9, y + 7)], c, 2)),
 }
@@ -653,9 +656,11 @@ def glyph_bolt(b, f, x, y, c, k=1.0):
 ACT_FOOT, PERM_FOOT = 9 + 44, 24
 
 
-def popup_v2(b, f, t, pressed_top, tab, app, shortcuts, perms, limit_top, limit_bottom, PX=20):
+def popup_v2(b, f, t, pressed_top, tab, app, shortcuts, perms, limit_top, limit_bottom, PX=20, pins=(), buttons=("info", "trash", "hide"), disabled=()):
+    """pins: pin rows after the shortcuts (ui.rs:8733), e.g. ("-", "Remove from home screen"), ("+", "Add to dock"), ("w", "Widgets").
+    buttons: round buttons in menu_items order (App info, Uninstall | Uninstall updates, Hide, Pause); disabled: dimmed ones (hide_blocked)."""
     PW, PAD, HEAD, TABS = min(256, W - 32), 8, 24, 34
-    nat_list = max((1 + len(shortcuts)) * LH + ACT_FOOT, len(perms) * LH + PERM_FOOT)  # same height for both tabs
+    nat_list = max((1 + len(shortcuts) + len(pins)) * LH + ACT_FOOT, len(perms) * LH + PERM_FOOT)  # same height for both tabs
     fixed = PAD + HEAD + TABS + PAD
     natural = fixed + nat_list
     above = pressed_top - 10 - limit_top
@@ -683,7 +688,7 @@ def popup_v2(b, f, t, pressed_top, tab, app, shortcuts, perms, limit_top, limit_
     foot = ACT_FOOT if tab == "actions" else PERM_FOOT
     LY = ty + TABS; LHGT = PY + PH - PAD - foot - LY
     clip = b.frame("list (scrolls)", PX + 2, LY, PW - 4, LHGT, "#00000000", parent=f, clip=True)
-    items = ([("open", "Open")] + [("sc", s) for s in shortcuts]) if tab == "actions" else [("perm", p) for p in perms]
+    items = ([("open", "Open")] + [("sc", s) for s in shortcuts] + [("pin", p_) for p_ in pins]) if tab == "actions" else [("perm", p) for p in perms]
     content_h = len(items) * LH
     yy = 0
     for kind, it in items:
@@ -699,6 +704,14 @@ def popup_v2(b, f, t, pressed_top, tab, app, shortcuts, perms, limit_top, limit_
             tt(b, clip, it, x0 + 30, yy + 9, PW - 4 - x0 - 30 - 30, SUBF, 15, t["text"])   # leave room for drag handle
             for dx in (0, 5):
                 for dy in (0, 5, 10): b.ell(clip, PW - 4 - 20 + dx, yy + 13 + dy, 1.3, t["dim"])
+        elif kind == "pin":
+            sign, lab = it
+            if sign == "w":   # 2x2 tiles glyph (ui.rs MenuItem::Widgets)
+                for gx_ in (0, 10):
+                    for gy_ in (0, 10): b.rect(clip, x0 + 2 + gx_, yy + 10 + gy_, 8, 8, "none", 2, stroke=t["text"], sw=1.6)
+            else:
+                b.text(clip, "−" if sign == "-" else "+", x0, yy + 6, SUBF, 18, t["text"], w=22, align="center")
+            tt(b, clip, lab, x0 + 30, yy + 9, PW - 4 - x0 - 30 - 12, SUBF, 15, t["text"])
         else:
             lab, g, on, sub = it
             g(b, clip, x0, yy + 8, t["text"], k=20 / 24)
@@ -715,9 +728,11 @@ def popup_v2(b, f, t, pressed_top, tab, app, shortcuts, perms, limit_top, limit_
     fy = LY + LHGT
     if tab == "actions":
         b.path(f, [(PX + 12, fy + 4), (PX + PW - 12, fy + 4)], t["text"], 1.2, opacity=0.25)
-        for i, ic in enumerate(("info", "hide", "trash")):
+        for i, ic in enumerate(buttons):
             cx, cy = PX + 14 + 16 + i * 44, fy + 9 + 20
-            b.ell(f, cx, cy, 16, t["muted"]); ICONS[ic](b, f, cx - 12, cy - 12, t["text"])
+            op_ = 0.4 if ic in disabled else None
+            e_ = b.ell(f, cx, cy, 16, t["muted"]); ICONS[ic](b, f, cx - 12, cy - 12, t["text"])
+            if op_: b.ell(f, cx, cy, 17, t["surface"], opacity=0.6)   # Disabled: 40 % (Round button)
     else:
         tt(b, f, "Tap a switch → straight to that thang.", PX + 14, fy + 6, PW - 28, BODY, 9.5, t["dim"])
     return side, PH
@@ -990,26 +1005,95 @@ def tw_home(b, name, x, y, layout, tag, note_=None):
     pill(b, f, t, SEARCH_Y4); gbar(b, f, t); theme_tag(b, f, t, f"{name} · Tang widgets · {tag}")
 
 def tw_picker(b, name, x, y):
-    t = THEMES[name]; f = wallpaper(b, name, x, y)
-    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5)
-    sy = 96
-    b.rect(f, 8, sy, W - 16, H - sy + 24, t["surface"], 24, stroke=t["text"], sw=1.5)
-    b.rect(f, W / 2 - 16, sy + 10, 32, 4, t["dim"], 2)
-    b.text(f, "Widget Gang", 24, sy + 28, SUBF, 24, t["text"])
-    gy = sy + 76
-    b.text(f, "Tang", 24, gy, SUBF, 18, t["text"]); b.text(f, "drawn by Tang · wearin' your theme", 24, gy + 24, BODY, 10, t["dim"])
-    ty = gy + 52
-    for kind, cw, info in (("wordmark", 4, "4×1 · min 2×1 · resize both"), ("workspaces", 4, "4×1 · min 2×1 · resize ↔"), ("lowdown", 4, "The Lowdown · 4×1 · min 2×1 · max 4×2")):
-        tile = b.frame(f"preview · {kind}", 24, ty, W - 48, 84, t["muted"], parent=f, clip=True)
-        s = b.frame("live", 0, 0, W - 48, 84, "#00000000", parent=tile, clip=True)
-        {"wordmark": tw_wordmark, "workspaces": tw_chips, "lowdown": tw_lowdown}[kind](b, s, t, W - 48, 84)
-        b.text(f, info, 24, ty + 90, BODY, 10, t["text"])
-        ty += 124
-    b.path(f, [(24, ty), (W - 24, ty)], t["dim"], 1)
-    for i, app in enumerate(("Calendar", "Clock", "Weather")):
-        b.text(f, app, 24, ty + 16 + i * 36, SUBF, 16, t["text"]); b.text(f, "›", W - 40, ty + 16 + i * 36, SUBF, 16, t["dim"])
-    note(b, f, t, 24, H - 96, W - 48, "Tang group first, then other apps' widgets by app. Long-press a preview to drag it onto any page of any workspace.", 2)
+    """ui.rs widget_picker_view: full-screen surface page, back + 'Widgets', TANG group first, then app groups."""
+    t = THEMES[name]; f = b.frame(f"Widgets · {name}", x, y, W, H, t["surface"], clip=True)
+    st_subbar(b, f, t, "Widgets")
+    yy = 104
+    def group(lab):
+        nonlocal yy
+        b.text(f, lab, 16, yy + 16, BODY, 11, t["accent"], ls=1.5); yy += 40
+    def row(lab, size, draw=None, pressed=False):
+        nonlocal yy
+        if pressed: b.rect(f, 0, yy, W, 80, t["muted"])
+        pv = b.frame(f"preview · {lab}", 16, yy + 8, 96, 64, t["bg"], parent=f, clip=True, radii=(12, 12, 12, 12))
+        b.rect(pv, 0, 0, 96, 64, t["bg"], 12, opacity=0.38)
+        if draw: draw(b, pv, t, 96, 64)
+        else:
+            b.rect(pv, 10, 12, 76, 10, t["dim"], 5, opacity=0.5); b.rect(pv, 10, 30, 52, 8, t["dim"], 4, opacity=0.35); b.rect(pv, 10, 44, 64, 8, t["dim"], 4, opacity=0.35)
+        tt(b, f, lab, 124, yy + 20, W - 140, SUBF, 16, t["text"])
+        b.text(f, size, 124, yy + 44, BODY, 12, t["dim"])
+        yy += 80
+    group("TANG")
+    row("Tang wordmark", "4×1", tw_wordmark); row("Workspaces", "4×1", tw_chips, pressed=True); row("The Lowdown", "4×1", tw_lowdown)
+    group("CALENDAR"); row("Agenda", "4×2"); row("Month", "4×3")
+    group("CLOCK"); row("Analog clock", "2×2")
+    group("WEATHER"); row("Today", "4×1")
     theme_tag(b, f, t, f"{name} · Tang widgets · picker")
+    note(b, f, t, 0, 0, W, "widget_picker_view (ui.rs:4693): a full-screen page, not a sheet. Back + 'Widgets' header (48 dp). Group labels in accent caps: TANG first (Tang wordmark, Workspaces, The Lowdown, each 4×1 by default), then each app's widgets under its name. Rows ≥ 80 dp: 96×64 preview, name, default size. Tap adds at the first free spot; long-press lifts the preview to drag onto any page. Pressed row: muted fill. The page rises in and leaves the same way; previews that arrive late fade in over the muted slot.")
+    return f
+
+
+def tw_picker_states(b, name, x, y):
+    """Picker opened from one app (widget_picker_pkg) and its empty / failed states."""
+    t = THEMES[name]; f = b.frame(f"Widgets · one app · {name}", x, y, W, H, t["surface"], clip=True)
+    st_subbar(b, f, t, "Widgets")
+    b.text(f, "CLOCK", 16, 120, BODY, 11, t["accent"], ls=1.5)
+    pv = b.frame("preview · Analog clock", 16, 152, 96, 64, t["bg"], parent=f, clip=True, radii=(12, 12, 12, 12))
+    b.ell(pv, 48, 32, 24, "none", stroke=t["text"], sw=1.5); b.path(pv, [(48, 32), (48, 16)], t["text"], 2); b.path(pv, [(48, 32), (60, 38)], t["text"], 2)
+    tt(b, f, "Analog clock", 124, 164, W - 140, SUBF, 16, t["text"]); b.text(f, "2×2", 124, 188, BODY, 12, t["dim"])
+    b.text(f, "One app (from its icon menu → Widgets): the TANG group is skipped; only that app's widgets list.", 16, 248, BODY, 11.5, t["dim"], w=W - 32)
+    b.path(f, [(16, 320), (W - 16, 320)], t["dim"], 1)
+    b.text(f, "EMPTY", 16, 344, BODY, 11, t["dim"], ls=1.5)
+    b.text(f, "Not a dang widget that dang would.", 16, 372, BODY, 14, t["dim"], w=W - 32)
+    b.text(f, "FAILED TO ADD (toast)", 16, 440, BODY, 11, t["dim"], ls=1.5)
+    b.rect(f, 40, 472, W - 80, 44, t["text"], 22)
+    b.text(f, "Dang, that widget wouldn't.", 40, 485, BODY, 13, t["bg"], w=W - 80, align="center")
+    theme_tag(b, f, t, f"{name} · Tang widgets · picker · one app, empty, failed")
+    return f
+
+
+def tw_pin(b, name, x, y, kind="widget", frac=1.0, label_=None):
+    """ui.rs pin-sheet: an app asks to put a widget / shortcut on Home. 50 % black scrim, card 12 dp from the edges."""
+    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    for s_ in b.steps:
+        if s_.get("as") == f["$ref"]: s_["params"]["name"] = f"Pin sheet · {kind} · {name}"
+    b.rect(f, 0, 0, W, H, "#000000", opacity=0.5 * frac, name="scrim")
+    ch = 148; cy = H - 12 - 24 - ch * frac + (1 - frac) * 40
+    if frac > 0:
+        b.rect(f, 12, cy, W - 24, ch, t["surface"], 20, stroke=t["text"], sw=1.5, shadow=(t["accent"], 3, 3), opacity=frac if frac < 1 else None)
+        app = "Weather" if kind == "widget" else "Signal"
+        ttl = label_ or ("Today" if kind == "widget" else "Note to self")
+        app_icon(b, f, t, 12 + 16 + 24, cy + 18, app, size=48, label=False)
+        tt(b, f, f"Put “{ttl}”'s thang on Home?", 12 + 84, cy + 18, W - 24 - 100, SUBF, 18, t["text"])
+        b.text(f, f"{app} · {kind}", 12 + 84, cy + 70, BODY, 12.5, t["dim"])
+        b.rect(f, W - 12 - 16 - 72, cy + ch - 56, 72, 40, t["accent"], 16)
+        b.text(f, "Add", W - 12 - 16 - 72, cy + ch - 46, SUBF, 15, t["bg"], w=72, align="center")
+        b.text(f, "Cancel", W - 12 - 16 - 72 - 8 - 80, cy + ch - 46, SUBF, 15, t["text"], w=80, align="center")
+    gbar(b, f, t)
+    tag = f"pin sheet · {kind}" + ("" if frac >= 1 else f" · {int(frac * 100)} %")
+    theme_tag(b, f, t, f"{name} · {tag}")
+    return f
+
+
+def tw_pin_motion(b, name, x, y):
+    t = THEMES[name]; f = b.frame(f"pin sheet motion · {name}", x, y, W, H, t["surface"], clip=True)
+    b.text(f, "PIN SHEET · ENTER / EXIT", 24, 44, BODY, 10, t["dim"]); b.text(f, "Card rises, scrim fades", 24, 60, SUBF, 20, t["text"], w=W - 48)
+    for k, (fr_, ms) in enumerate(((0.0, 0), (0.4, 80), (0.85, 160), (1.0, 240))):
+        ox = 24 + (k % 2) * ((W - 48) / 2 + 8); oy = 120 + (k // 2) * 330
+        cw, chh = (W - 48) / 2 - 8, 300
+        c = b.frame(f"pin {ms} ms", ox, oy, cw, chh, t["bg"], parent=f, clip=True, radii=(12, 12, 12, 12))
+        b.rect(c, 0, 0, cw, chh, "#000000", opacity=0.5 * fr_)
+        if fr_ > 0:
+            sy = chh - 8 - 70 * fr_ + (1 - fr_) * 20
+            b.rect(c, 6, sy, cw - 12, 62, t["surface"], 10, stroke=t["text"], sw=1.2, opacity=fr_)
+            b.rect(c, 14, sy + 10, 20, 20, t["accent"], 6, opacity=fr_)
+            b.rect(c, cw - 50, sy + 38, 36, 16, t["accent"], 8, opacity=fr_)
+        b.rect(c, 0, 0, cw, chh, "none", 12, stroke=t["text"], sw=1.2)
+        b.text(f, f"{ms} ms", ox, oy + chh + 6, BODY, 10.5, t["dim"])
+    b.text(f, "Enter: the card rises 40 dp from below and fades in, 240 ms ease-out; scrim 0 → 50 % black. Cancel, scrim tap or Back: reversed in 180 ms. Add: the card fades while the new widget or shortcut grows into its home cell (FLIP); nothing pops.",
+           24, 120 + 2 * 330 + 30, BODY, 11, t["text"], w=W - 48)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · pin sheet motion")
+    return f
 
 def tw_spec(b, x, y):
     t = THEMES["Stone Light"]; f = b.frame("Tang widgets · spec", x, y, W, H, t["bg"])
@@ -1176,7 +1260,7 @@ def su_welcome(b, x, y):
     wordmark(b, f, t, 24, 200, size=96)
     b.text(f, "A home screen with a sticker for a soul.", 28, 360, SUBF, 20, t["text"], w=W - 56)
     b.text(f, "Private from the jump. No account, no tracking, nothang leaves this phone unless you say so.", 28, 430, BODY, 12, t["dim"], w=W - 56)
-    btn(b, f, t, 24, H - 104, W - 48, "Let's get it hangin'")
+    btn(b, f, t, 24, H - 104, W - 48, "Get started")
     theme_tag(b, f, t, "setup · 1 welcome")
 
 def su_default(b, x, y):
@@ -1203,7 +1287,7 @@ def su_theme(b, x, y):
         tx = 24 + (i % 2) * 186; ty = 200 + (i // 2) * 168
         theme_card(b, f, t, tx, ty, 176, 156, lab, th_, k, mode, sel=(th_ == t["theme"] and lab != "Wallpaper (auto)"))
     mode_switch(b, f, t, 24, H - 160, W - 48, mode == "dark")
-    btn(b, f, t, 24, H - 104, W - 48, f"Rock {t['theme']}")
+    btn(b, f, t, 24, H - 104, W - 48, f"Use {t['theme']}")
     theme_tag(b, f, t, "setup · 3 look")
 
 def su_extras(b, x, y):
@@ -1217,7 +1301,7 @@ def su_extras(b, x, y):
         yy = 244 + i * 76
         b.text(f, a, 40, yy, SUBF, 16, t["text"]); b.text(f, s_, 40, yy + 24, BODY, 10.5, t["dim"])
         b.rect(f, W - 86 + 2, yy + 6, 36, 20, t["text"], 10); toggle(b, f, t, W - 86, yy + 4, on)
-    btn(b, f, t, 24, H - 104, W - 48, "Keep it rollin'")
+    btn(b, f, t, 24, H - 104, W - 48, "Continue")
     theme_tag(b, f, t, "setup · 4 extras")
 
 def su_spaces(b, x, y):
@@ -1230,7 +1314,7 @@ def su_spaces(b, x, y):
         b.rect(f, 36, yy, W - 72, 52, t["text"] if sel else t["muted"], 26)
         b.text(f, n, 36, yy + 14, SUBF, 17, t["bg"] if sel else t["text"], w=W - 72, align="center")
     b.text(f, "+ name your own thang", 40, 450, BODY, 11, t["dim"])
-    btn(b, f, t, 24, H - 104, W - 48, "Keep it rollin'")
+    btn(b, f, t, 24, H - 104, W - 48, "Continue")
     theme_tag(b, f, t, "setup · 5 workspaces")
 
 def su_reveal(b, x, y):
@@ -1242,7 +1326,7 @@ def su_reveal(b, x, y):
             wordmark(b, f, t, 24, yy - 6, size=sz); b.text(f, "!", 24 + sz * 3.05, yy - 6, DISP, sz, t["text"]); yy += sz * 1.35
         else:
             stext(b, f, t, s_, 28, yy, font, sz); yy += sz * 1.4
-    btn(b, f, t, 24, H - 104, W - 48, "Show me that damn thang")
+    btn(b, f, t, 24, H - 104, W - 48, "Go to home")
     theme_tag(b, f, t, "setup · 6 reveal")
 
 def su_home(b, x, y):
@@ -2325,12 +2409,12 @@ def folder_longpress(b, name, x, y):
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55, name="scrim")
     cx, tp, ic = pos[1]
     folder_tile(b, f, t, cx, tp, ic, "Social", SOCIAL)
-    PW, PX = 220, max(16, cx - 40)
-    rows = [("open", "Open"), ("ungroup", "Ungroup"), ("trash", "Remove folder…")]
-    PH = 8 + 22 + len(rows) * 36 + 8; PY = tp - 10 - PH
+    PW, PX = 256, max(16, min(W - 16 - 256, cx - 40))
+    rows = [("open", "Open"), ("pen", "Rename"), ("ungroup", "Ungroup (apps go to free home cells)"), ("trash", "Remove folder…")]
+    PH = 8 + 22 + sum(54 if len(l) > 20 else 36 for _, l in rows) + 8; PY = tp - 10 - PH
     b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
     nx = cx - 8; b.path(f, [(nx, PY + PH - 2), (nx + 8, PY + PH + 7), (nx + 16, PY + PH - 2)], t["text"], 2, fill=t["surface"])
-    tt(b, f, "FOLDER · SOCIAL · 6 APPS", PX + 14, PY + 10, PW - 28, BODY, 10, t["dim"])
+    tt(b, f, "FOLDER · SOCIAL · 6 IN THE GANG", PX + 14, PY + 10, PW - 28, BODY, 10, t["dim"])
     yy = PY + 30
     for kind, lab in rows:
         gx, gy = PX + 14, yy + 8; c = t["text"]
@@ -2340,6 +2424,7 @@ def folder_longpress(b, name, x, y):
             b.rect(f, gx, gy + 2, 8, 8, "none", 2, stroke=c, sw=1.5); b.rect(f, gx + 11, gy + 2, 8, 8, "none", 2, stroke=c, sw=1.5)
             b.rect(f, gx, gy + 12, 8, 8, "none", 2, stroke=c, sw=1.5); b.rect(f, gx + 11, gy + 12, 8, 8, "none", 2, stroke=c, sw=1.5)
         else: ICONS["trash"](b, f, gx - 2, gy - 2, t["danger"])
+        if len(lab) > 20: b.text(f, lab, PX + 44, yy + 9, SUBF, 15, t["text"], w=PW - 58); yy += 54; continue
         tt(b, f, lab, PX + 44, yy + 9, PW - 58, SUBF, 15, t["danger"] if kind == "trash" else t["text"])
         yy += 36
     haptic(b, f, t, 16, tp + ic + 40, "LONG_PRESS")
@@ -2375,7 +2460,7 @@ def folder_spec(b, x, y):
         ("Tile", "Surface tile with an outline. ≥ 40 dp: 2×2 preview of the first four apps. Smaller: folder initial + app-count badge. Label uses the app label rule (full → first word → none)."),
         ("Open", "Centred card over a scrim, above the dock. Title on one line (ellipsis allowed for titles); tap it to edit in place with a ✓ submit (✓ key submits). No labels inside. 4 columns (follows grid columns, max 6), up to 4 rows visible, then the grid scrolls with a fade and thumb."),
         ("Inside", "Same icon rules as home. Drag an app out of the card to place it on home or the dock; the card closes when the finger leaves it."),
-        ("Long-press", "Popup: Open, Ungroup (apps return to free home cells), Remove folder… (asks first; apps go to the drawer only)."),
+        ("Long-press", "Popup: Open, Rename, Ungroup (apps go to free home cells), Remove folder… (asks first: Ditch “Social”? Its 6 apps hang back.)."),
         ("Auto-cleanup", "A folder with one app left dissolves into that app."),
         ("Search", "Home search finds apps inside folders, with the reason 'in <folder>'. Drawer filter ignores folders."),
         ("Density", "Grid columns and dock settings apply; folder tiles follow the same icon size."),
@@ -2723,7 +2808,7 @@ def pages_edit(b, name, x, y, drag=False, picker=False, unknown=False, single=Fa
     b.text(f, "Add page", ax, ay + ch / 2 + 22, BODY, 11, t["dim"], w=cw, align="center")
     if not single:
         b.text(f, "◀ ▶ shuffle (or drag a card) · ✕ ditches it, its apps hang back in the drawer · ⌂ makes it this workspace's home page", 24, 176 + 2 * (196 + 56) - 8, BODY, 11, t["dim"], w=W - 48)
-    b.rect(f, W / 2 - 90, H - 84, 180, 44, t["text"], 22, shadow=(t["accent"], 3, 3)); b.text(f, "That's that thang", W / 2 - 90, H - 73, SUBF, 16, t["bg"], w=180, align="center")
+    b.rect(f, W / 2 - 90, H - 84, 180, 44, t["text"], 22, shadow=(t["accent"], 3, 3)); b.text(f, "Done", W / 2 - 90, H - 73, SUBF, 16, t["bg"], w=180, align="center")
     if picker:
         p_ = 1.0 if sheet_p is None else sheet_p
         sh_h = 380
@@ -2798,11 +2883,11 @@ def pages_remove_confirm(b, name, x, y):
     b.text(f, "Work · page 3 of 4", 24, sy + 120, BODY, 10, t["dim"])
     bw = (W - 48 - 16) / 2
     b.rect(f, 24, sy + 160, bw, 48, t["muted"], 24)
-    b.text(f, "Nah, hang on", 24, sy + 173, SUBF, 16, t["text"], w=bw, align="center")
+    b.text(f, "Cancel", 24, sy + 173, SUBF, 16, t["text"], w=bw, align="center")
     # Theme::danger (Theme `danger` variable): palette red stepped to AA 4.5:1 on bg and surface; bg label.
     danger = t["danger"]
     b.rect(f, 24 + bw + 16, sy + 160, bw, 48, danger, 24, shadow=(t["text"], 2, 2))
-    b.text(f, "Ditch that thang", 24 + bw + 16, sy + 173, SUBF, 16, t["bg"], w=bw, align="center")
+    b.text(f, "Remove", 24 + bw + 16, sy + 173, SUBF, 16, t["bg"], w=bw, align="center")
     theme_tag(b, f, t, f"{name} · pages · remove (confirm)")
 
 
@@ -2914,7 +2999,7 @@ def p5_theme_picker(b, name, x, y):
         cx0 = 24 + (i % 2) * (cw + 12); cy0 = top + 64 + (i // 2) * (ch + 12)
         swatch_card(b, f, t, cx0, cy0, cw, ch, nm, th, sel, sub)
     b.rect(f, 24, H - 104, W - 48, 44, t["muted"], 22)
-    b.text(f, "Brang a desktop theme (colors.toml)…", 24, H - 92, BODY, 12.5, t["text"], w=W - 48, align="center")
+    b.text(f, "Import a desktop theme (colors.toml)…", 24, H - 92, BODY, 12.5, t["text"], w=W - 48, align="center")
     gbar(b, f, t); theme_tag(b, f, t, f"{name} · theme picker")
 
 
@@ -3327,7 +3412,7 @@ def p6_taps(b, x, y):
 
 
 def p6_longpress(b, x, y):
-    t = THEMES["Steel Dark"]; f = wallpaper(b, "Steel Dark", x, y)
+    t = THEMES["Tang Dark"]; f = wallpaper(b, "Tang Dark", x, y)
     wordmark(b, f, t, 24, 70)
     bottom = lowdown(b, f, t, 196, GL_FULL, weather="14°")
     bundle_home(b, f, t, HOME8, "letter"); dock_n(b, f, t, 5); pill(b, f, t, SEARCH_Y4)
@@ -3335,7 +3420,7 @@ def p6_longpress(b, x, y):
     lowdown(b, f, t, 196, GL_FULL, weather="14°")
     b.rect(f, 14, 186, W - 28, bottom - 186 + 10, "none", 16, stroke=t["accent"], sw=2)
     PX, PW = 24, 230; PY = bottom + 18
-    rows = [("Tweak that thang", g_cal), ("Weather…", g_cloud), ("Yank that thang", None)]
+    rows = [("Settings", g_cal), ("Weather…", g_cloud), ("Calendars…", g_cal), ("Remove", None)]
     PH = 8 + 22 + len(rows) * 36 + 8
     b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
     b.path(f, [(PX + 28, PY + 2), (PX + 36, PY - 7), (PX + 44, PY + 2)], t["text"], 2, fill=t["surface"])
@@ -3343,8 +3428,8 @@ def p6_longpress(b, x, y):
     for i, (lab, g) in enumerate(rows):
         yy = PY + 30 + i * 36
         if g: g(b, f, PX + 14, yy + 7, t["text"], k=0.85)
-        else: ICONS["trash"](b, f, PX + 12, yy + 6, t["text"])
-        tt(b, f, lab, PX + 44, yy + 9, PW - 58, SUBF, 15, t["accent"] if lab.startswith("Yank") else t["text"])
+        else: ICONS["trash"](b, f, PX + 12, yy + 6, t["danger"])
+        tt(b, f, lab, PX + 44, yy + 9, PW - 58, SUBF, 15, t["danger"] if lab == "Remove" else t["text"])
     haptic(b, f, t, 16, PY + PH + 16, "LONG_PRESS")
     gbar(b, f, t); theme_tag(b, f, t, "Topo · long-press lowdown")
 
@@ -3355,17 +3440,21 @@ def p6_edit_menu(b, x, y):
     bundle_home(b, f, t, HOME8, "letter"); dock_n(b, f, t, 5); pill(b, f, t, SEARCH_Y4)
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5)
     b.ell(f, 300, 300, 20, t["text"], opacity=0.25)
-    PX, PW, PY = 120, 260, 330
-    rows = ["Brang home: The Lowdown", "Brang home: Tang wordmark", "Wallpaper & theme", "Wrangle workspaces", "Home Shebang"]
-    PH = 8 + 22 + len(rows) * 36 + 8
+    # ui.rs:6495 home_menu_view (a11y HM_*): workspace chips (>1 workspace), then literal rows; no header.
+    PX, PW, PY = 100, 260, 310
+    rows = ["Edit workspaces", "Edit pages", "Add a Feed page", "Widgets", "Look & theme", "Settings"]
+    PH = 8 + 48 + len(rows) * 40 + 8
     b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
-    tt(b, f, "HOME", PX + 14, PY + 10, PW - 28, BODY, 10, t["dim"])
+    cx_ = PX + 12
+    for k, nm in enumerate(("Home", "Work", "Night")):
+        cw = len(nm) * 8 + 24
+        b.rect(f, cx_, PY + 16, cw, 32, t["text"] if k == 0 else "none", 16, stroke=t["text"], sw=1.5)
+        b.text(f, nm, cx_, PY + 24, BODY, 12, t["bg"] if k == 0 else t["text"], w=cw, align="center"); cx_ += cw + 8
     for i, lab in enumerate(rows):
-        yy = PY + 30 + i * 36
-        if lab.startswith("Add"): b.text(f, "+", PX + 16, yy + 6, SUBF, 18, t["accent"])
-        tt(b, f, lab, PX + 44, yy + 9, PW - 58, SUBF, 15, t["text"])
+        yy = PY + 56 + i * 40
+        tt(b, f, lab, PX + 16, yy + 10, PW - 32, SUBF, 15, t["text"])
     hint(b, f, t, W / 2, 250, "Long-press empty home space")
-    gbar(b, f, t); theme_tag(b, f, t, "Chevron · home edit menu")
+    gbar(b, f, t); theme_tag(b, f, t, "home menu")
 
 
 def p6_weather_optin(b, x, y):
@@ -3607,15 +3696,15 @@ def p7_longpress(b, x, y):
     # re-draw the pressed card above the scrim
     ay = 48 + 118 + 8 + 286 + 14 + 128 + 12
     compact_card(b, f, t, 16, ay, W - 32, ARTICLES[2], 8, pressed=True)
-    PX, PW = 40, 232; rows = [("open", "Mark unread"), ("open", "Open in browser"), ("open", "Share"), ("hide", "Shush that thang")]
-    PH = 8 + 22 + len(rows) * 36 + 8; PY = ay - 10 - PH
+    # feed_view.rs:1651 feed_item_menu: full-width card under the header (not anchored), literal rows, Mute in danger.
+    rows = ["Mark as read", "Open in browser", "Share link", "Why this is in your feed", "Show similar articles", "Edit tags",
+            "Hide this and show fewer like it", "Mute The Verge (hide all its articles)"]
+    PX, PW, PY = 16, W - 32, 96; PH = 8 + 22 + len(rows) * 44 + 8
     b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
-    b.path(f, [(PX + 28, PY + PH - 2), (PX + 36, PY + PH + 7), (PX + 44, PY + PH - 2)], t["text"], 2, fill=t["surface"])
-    tt(b, f, "THE VERGE", PX + 14, PY + 10, PW - 28, BODY, 10, t["dim"])
-    for i, (ic, lab) in enumerate(rows):
-        yy = PY + 30 + i * 36
-        ICONS[ic](b, f, PX + 12, yy + 6, t["text"])
-        tt(b, f, lab, PX + 44, yy + 9, PW - 58, SUBF, 15, t["text"])
+    tt(b, f, "ARTICLE · THEVERGE.COM", PX + 16, PY + 10, PW - 32, BODY, 10, t["dim"])
+    for i, lab in enumerate(rows):
+        yy = PY + 30 + i * 44
+        tt(b, f, lab, PX + 16, yy + 12, PW - 32, SUBF, 15, t["danger"] if lab.startswith("Mute") else t["text"])
     haptic(b, f, t, 16, ay + 110, "LONG_PRESS")
 
 
@@ -3716,7 +3805,7 @@ def p7_curated(b, x, y):
             cx += w + 8
         yy += h + 14
     b.rect(f, 16, yy, W - 32, 52, "none", 18, stroke=t["text"], sw=1.5)
-    b.text(f, "+  Brang a list from Git…", 16, yy + 16, SUBF, 15, t["text"], w=W - 32, align="center")
+    b.text(f, "+  Add a list from Git…", 16, yy + 16, SUBF, 15, t["text"], w=W - 32, align="center")
     theme_tag(b, f, t, "feed · curated lists")
 
 
@@ -3737,7 +3826,7 @@ def p7_list_detail(b, x, y):
         if sel or sub: b.path(clip, [(18, ry + 24), (23, ry + 29), (30, ry + 19)], t["bg"] if sel else t["dim"], 2)
         tt(b, clip, nm, 46, ry + 8, W - 32 - 46 - 110, SUBF, 14, t["text"]); tt(b, clip, host, 46, ry + 28, W - 32 - 46 - 110, BODY, 10.5, t["dim"])
         if sub: b.text(clip, "hangin' on", W - 32 - 100, ry + 16, BODY, 10.5, t["accent"])
-    btn(b, f, t, 16, H - 84, W - 32, "Brang in 3 · tag Tech")
+    btn(b, f, t, 16, H - 84, W - 32, "Import 3 · tag Tech")
     theme_tag(b, f, t, "feed · list detail")
 
 
@@ -3837,22 +3926,25 @@ def slider_row(b, f, t, x, y, w, label, val, lo_lab="", hi_lab="", sub=None):
 
 
 def alg_picker(b, x, y):
-    t, f = feed_frame(b, "Stone Light", x, y, "algorithm picker")
-    sheet(b, f, t, 130, "Sort your feed", "Everythang gets scored on this phone. Nothang about your reading leaves it.")
-    algs = [("Latest", "Newest first", False), ("Unread first", "Recency, read items sink", False),
-            ("Balanced", "Rotates feeds so busy sites can't bury quiet ones", False), ("For you", "Read time + your tags, fading with age", True),
-            ("Digest", "Top 5 per tag, twice a day", False), ("My rules", "custom.toml · 6 rules", False), ("focus.rhai", "Script · Phase 7.5", False)]
-    yy = 222
-    for nm, d, sel in algs:
-        custom = nm in ("My rules", "focus.rhai")
-        b.rect(f, 16, yy, W - 32, 64, t["muted"] if sel else t["bg"], 16, stroke=t["accent"] if sel else t["text"], sw=2 if sel else 1.2)
-        b.ell(f, 40, yy + 32, 9, t["accent"] if sel else "none", stroke=t["text"], sw=1.5)
-        b.text(f, nm, 62, yy + 12, SUBF, 15, t["text"]); tt(b, f, d, 62, yy + 36, W - 32 - 62 - 60, BODY, 10.5, t["dim"])
-        if custom or sel: b.text(f, "Edit", W - 70, yy + 22, BODY, 12, t["accent"])
-        yy += 72
-    b.rect(f, 16, yy + 4, W - 32, 46, "none", 16, stroke=t["text"], sw=1.2)
-    b.text(f, "+  New rules file  ·  Brang one in…", 16, yy + 18, SUBF, 14, t["text"], w=W - 32, align="center")
-    theme_tag(b, f, t, "feed · algorithm picker")
+    t, f = feed_frame(b, "Tang Light", x, y, "algorithm picker")
+    sheet(b, f, t, 112, "Sort the gang", "Everythang gets scored on this phone. Nothang about your reading leaves it.")
+    # Rows as feed_view.rs feed_sheet_sort: builtins, then rules files, then scripts, then the three add rows.
+    algs = [("Latest", "Newest first, nothing else", False, False), ("Unread first", "Fresh stuff up, read stuff sinks", False, False),
+            ("Balanced", "Takes turns so loud sites can't bury quiet ones", False, False), ("For you", "Read time + your tags, fading with age", True, True),
+            ("Digest", "Top 5 per tag, twice a day", False, False), ("Rules 1", "Your rules file", False, True), ("focus", "Your Rhai script", False, True),
+            ("+ New rules file", "Start from For you", False, False), ("+ New script", "Rhai \u00b7 fn score(a, me) \u00b7 your code, your rang", False, False),
+            ("Import\u2026", "A rules .toml or script .rhai file", False, False)]
+    yy = 218
+    for nm, d, sel, edit in algs:
+        if sel: b.rect(f, 2, yy, W - 4, 56, t["muted"])
+        b.text(f, nm, 20, yy + 8, SUBF, 15, t["accent"] if sel else t["text"])
+        tt(b, f, d, 20, yy + 32, W - 20 - (96 if edit else 20), BODY, 11, t["dim"])
+        if edit:
+            b.rect(f, W - 20 - 56, yy + 13, 56, 30, "none", 15, stroke=t["text"], sw=2)
+            b.text(f, "Edit", W - 20 - 56, yy + 20, BODY, 12, t["text"], w=56, align="center")
+        yy += 60
+    note(b, f, t, 16, H - 70, W - 32, "Tap a row: picks it, re-ranks, closes. Edit (For you, rules files, scripts only) opens Weights / rules / script editor.", lines=2)
+    theme_tag(b, f, t, "feed \u00b7 algorithm picker")
 
 
 def alg_weights(b, x, y):
@@ -3888,7 +3980,7 @@ def alg_why(b, x, y):
         yy += 52
     b.rect(f, 16, yy + 4, W - 32, 2, t["text"], opacity=0.25)
     b.text(f, "Score 1.28 · #2 of 312", 24, yy + 16, SUBF, 15, t["text"])
-    btn(b, f, t, 16, H - 84, (W - 44) / 2, "Less of that thang", primary=False)
+    btn(b, f, t, 16, H - 84, (W - 44) / 2, "Show less like this", primary=False)
     btn(b, f, t, 28 + (W - 44) / 2, H - 84, (W - 44) / 2, "Edit tags")
     theme_tag(b, f, t, "feed · why this")
 
@@ -3928,7 +4020,11 @@ def alg_tags(b, x, y):
         yy += 50
     b.rect(f, 24, yy - 6, W - 48, 44, t["text"], 22, shadow=(t["accent"], 3, 3))
     b.text(f, "+ add a tag…", 44, yy + 7, BODY, 13, t["dim"])
-    b.text(f, "Suggestions come from the article text (YAKE / TF-IDF over your library), never a server. ✓ keeps one as your tag.", 24, yy + 50, BODY, 10.5, t["dim"], w=W - 48)
+    b.text(f, "Suggestions come from the article text (YAKE / TF-IDF over your library), never a server. ✓ keeps one as your tag, ✕ drops it.", 24, yy + 50, BODY, 10.5, t["dim"], w=W - 48)
+    ry = yy + 104
+    b.rect(f, 24, ry, W - 48, 1, t["dim"], opacity=0.3)
+    tt(b, f, "Your tags", 24, ry + 12, W - 100, SUBF, 16, t["text"]); b.text(f, "Weights −3 … +3", 24, ry + 36, BODY, 12, t["dim"])
+    b.path(f, [(W - 36, ry + 22), (W - 29, ry + 30), (W - 36, ry + 38)], t["text"], 2)
     theme_tag(b, f, t, "feed · article tags")
 
 
@@ -3973,7 +4069,7 @@ def alg_rules(b, x, y):
     b.rect(f, 16, yy + 12, W - 32, 74, t["surface"], 16, stroke=t["accent"], sw=1.5)
     b.text(f, "✓ legit · 4 rules", 30, yy + 24, SUBF, 14, t["accent"])
     b.text(f, "Changes 41 of 312 items: 12 hidden, 9 boosted, 20 halved", 30, yy + 48, BODY, 11, t["text"], w=W - 60)
-    btn(b, f, t, 16, H - 84, (W - 44) / 2, "Take that thang for a spin", primary=False); btn(b, f, t, 28 + (W - 44) / 2, H - 84, (W - 44) / 2, "Lock in")
+    btn(b, f, t, 16, H - 84, (W - 44) / 2, "Test rules", primary=False); btn(b, f, t, 28 + (W - 44) / 2, H - 84, (W - 44) / 2, "Save rules")
     theme_tag(b, f, t, "feed · rules (TOML)")
 
 
@@ -3990,7 +4086,7 @@ def alg_script(b, x, y):
     b.text(f, "Test on: Europa Clipper completes…", 30, yy + 24, BODY, 11.5, t["dim"])
     b.text(f, "score = 4.62", 30, yy + 46, SUBF, 16, t["accent"])
     b.text(f, "0.8 ms · 1,940 ops (limit 50,000) · whole feed 0.3 s", 30, yy + 74, BODY, 11, t["text"], w=W - 60)
-    btn(b, f, t, 16, H - 84, (W - 44) / 2, "Run it on the feed", primary=False); btn(b, f, t, 28 + (W - 44) / 2, H - 84, (W - 44) / 2, "Use that thang")
+    btn(b, f, t, 16, H - 84, (W - 44) / 2, "Test on feed", primary=False); btn(b, f, t, 28 + (W - 44) / 2, H - 84, (W - 44) / 2, "Use script")
     b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
     theme_tag(b, f, t, "feed · script (Rhai)")
 
@@ -4156,31 +4252,31 @@ def cr_system_dialog(b, x, y):
 
 
 def cr_access(b, x, y):
-    t, f = rec_frame(b, "Steel Dark", x, y, "access")
+    t, f = rec_frame(b, "Tang Dark", x, y, "access")
     b.text(f, "Call recordings", 24, 70, SUBF, 24, t["text"])
     b.text(f, "The Phone app stashes recordings in Recordings/CallRecordings. Tang shows 'em, plays 'em and tidies 'em up.", 24, 108, BODY, 12, t["dim"], w=W - 48)
-    opts = [("Grant this folder only", "Recommended. Pick Recordings/CallRecordings in Android's picker. Tang sees nothang else.", True),
-            ("Allow all audio", "Reads all audio on the phone (music too). Easier, but wider.", False)]
+    opts = [("Allow all audio", "Recommended. Read-only access to audio files (music too). Tang only looks in the call recordings folder and never uploads a thang.", True),
+            ("Grant one folder only", "Least access, where the system allows it. GrapheneOS / Android 11+ refuse Recordings/CallRecordings in the picker (\u201cCan't use this folder\u201d); this works only for a vendor app's own folder.", False)]
     yy = 186
     for nm, d, rec in opts:
-        b.rect(f, 16, yy, W - 32, 104, t["surface"], 18, stroke=t["accent"] if rec else t["text"], sw=2 if rec else 1.2, shadow=(t["accent"], 3, 3) if rec else None)
+        b.rect(f, 16, yy, W - 32, 112 if rec else 128, t["surface"], 18, stroke=t["accent"] if rec else t["text"], sw=2 if rec else 1.2, shadow=(t["accent"], 3, 3) if rec else None)
         b.ell(f, 40, yy + 30, 9, t["accent"] if rec else "none", stroke=t["text"], sw=1.5)
         b.text(f, nm, 62, yy + 18, SUBF, 16, t["text"]); b.text(f, d, 62, yy + 44, BODY, 11, t["dim"], w=W - 32 - 62 - 16)
-        yy += 116
+        yy += (112 if rec else 128) + 12
     b.text(f, "EXTRA TWANG", 24, yy + 6, BODY, 10, t["dim"], ls=2); yy += 26
-    for nm, d, on in (("Show contact names", "Contacts permission · names instead of numbers", True), ("Show who rang who", "Call log permission · matched by time and number", False)):
+    for nm, d, on in (("Show contact names", "Contacts permission · names instead of numbers", True), ("Show call direction", "Call log permission · matched by time and number", False)):
         b.text(f, nm, 24, yy, SUBF, 15, t["text"]); b.text(f, d, 24, yy + 22, BODY, 10.5, t["dim"], w=W - 110)
         toggle(b, f, t, W - 24 - 36, yy + 4, on); yy += 58
     b.rect(f, 16, yy + 6, W - 32, 66, t["muted"], 16)
     b.text(f, "Recording laws differ by place. GrapheneOS leaves tellin' the other party to you.", 30, yy + 18, BODY, 11, t["text"], w=W - 60)
-    btn(b, f, t, 16, H - 84, W - 32, "Pick a folder…")
+    btn(b, f, t, 16, H - 84, W - 32, "Allow all audio…")
     theme_tag(b, f, t, "recordings · access")
 
 
 def cr_cleanup(b, x, y):
-    t, f = rec_frame(b, "Stone Light", x, y, "storage")
-    rec_header(b, f, t, "Storage & cleanup", "412 MB in 143 on tape")
-    segs = [("Contacts", 0.46, t["accent"]), ("Strangers", 0.31, t["accent2"]), ("Older than 90 days", 0.23, t["dim"])]
+    t, f = rec_frame(b, "Tang Light", x, y, "storage")
+    rec_header(b, f, t, "Storage & cleanup", "412 MB in 143 recordings")
+    segs = [("Contacts", 0.46, t["accent"]), ("Strangers", 0.31, t["danger"]), ("Older than 90 days", 0.23, t["dim"])]
     bx, bw = 16, W - 32; cx = bx
     for nm, v, c in segs: b.rect(f, cx, 124, bw * v - 3, 22, c, 6); cx += bw * v
     yy = 160
@@ -4238,7 +4334,7 @@ def st_summaries(theme_name, icons):
     """tang_settings::summary over a sample Snapshot."""
     return ["5 columns · labels off · rotation off", "5 icons · 1 row", "Haptics on · swipe up opens drawer",
             "Labels on · A–Z rail on · search-first off", f"{theme_name} · {icons} icons", "3 workspaces · feed pages on",
-            "Weather on · calendars", "Tang is your default home", "2 hidden apps"]
+            "Weather on", "Tang is your default home", "2 hidden apps"]
 
 
 def st_theme(name):
@@ -4308,7 +4404,7 @@ def st_top(b, name, x, y, icons="original"):
     st_back(b, f, t)
     st_title(b, f, t, "Settings")
     pill_body(b, f, t, 16, 160, W - 32, kb=None, hint="Search settings")
-    for i, s_ in enumerate(st_summaries(f"{t['theme']} {t['mode'].title()}", "original" if t["theme"] == "Tang" else icons)): st_cat_row(b, f, t, i, 224 + i * 72, s_)
+    for i, s_ in enumerate(st_summaries(t['theme'], "original" if t["theme"] == "Tang" else icons)): st_cat_row(b, f, t, i, 224 + i * 72, s_)
     gbar(b, f, t)
     theme_tag(b, f, t, f"Settings · top level · {name}")
     note(b, f, t, 0, 0, W, "One row per category (tang_settings::Section::ALL order), 72 dp: accent glyph on a muted disc, title, one-line summary from tang_settings::summary over current values. Tap opens the subpage.")
@@ -4318,7 +4414,7 @@ def st_top(b, name, x, y, icons="original"):
 
 def st_top_scrolled(b, name, x, y):
     t, f = st_frame(b, "Top level scrolled", name, x, y)
-    sums = st_summaries(f"{t['theme']} {t['mode'].title()}", "original")
+    sums = st_summaries(t['theme'], "original")
     for k, i in enumerate(range(1, 9)): st_cat_row(b, f, t, i, 76 + k * 72, sums[i])
     b.text(f, "Tang 1.0.0", 24, 76 + 8 * 72 + 20, BODY, 12, t["dim"])
     b.rect(f, 0, 0, W, 88, t["surface"]); b.rect(f, 0, 88, W, 1, t["muted"])
@@ -4336,12 +4432,14 @@ def st_subbar(b, f, t, title):
 def st_switch_row(b, f, t, y, title, desc, on, hl=False):
     """Two-line list item (≥ 48 dp): literal title, text_dim description, trailing switch."""
     lines = 1 + len(desc) // 36
-    h = 44 + 16 * lines
+    tl_ = 1 + len(title) // 34
+    h = 44 + 16 * lines + 22 * (tl_ - 1)
     if hl:
         b.rect(f, 8, y, W - 16, h, t["accent"], 16, opacity=0.28, name="jump highlight")
         b.rect(f, 8, y, W - 16, h, "none", 16, stroke=t["accent"], sw=2, name="jump highlight ring")
-    tt(b, f, title, 24, y + 12, W - 108, SUBF, 16, t["text"])
-    b.text(f, desc, 24, y + 36, BODY, 12, t["dim"], w=W - 108)
+    if tl_ > 1: b.text(f, title, 24, y + 12, SUBF, 16, t["text"], w=W - 108)
+    else: tt(b, f, title, 24, y + 12, W - 108, SUBF, 16, t["text"])
+    b.text(f, desc, 24, y + 36 + 22 * (tl_ - 1), BODY, 12, t["dim"], w=W - 108)
     if on is not None: toggle(b, f, t, W - 24 - 36, y + h / 2 - 10, on)
     return y + h
 
@@ -4413,58 +4511,28 @@ def st_home(b, name, x, y, hl=False):
 def st_drawer(b, name, x, y):
     t, f = st_frame(b, "Drawer & search", name, x, y)
     st_subbar(b, f, t, "Drawer & search")
-    yy = st_subhead(b, f, t, 88, "App drawer")
+    yy = st_subhead(b, f, t, 88, "APP DRAWER")
     yy = st_switch_row(b, f, t, yy, "App labels in drawer and folders", "Show app names in the drawer and in folders", True)
     yy = st_switch_row(b, f, t, yy, "A–Z rail in drawer", "Letter scrubber along the drawer's edge", True)
-    yy = st_subhead(b, f, t, yy + 8, "Command bar")
-    yy = st_switch_row(b, f, t, yy, "Contacts in search", "Search results include your contacts", True)
-    yy = st_switch_row(b, f, t, yy, "Web search suggestions (DuckDuckGo)", "Sends what you type to DuckDuckGo", False)
-    yy = st_switch_row(b, f, t, yy, "Search-first", "Home opens the keyboard and frequent apps; dock hides", False)
+    yy = st_subhead(b, f, t, yy + 8, "COMMAND BAR")
+    yy = st_switch_row(b, f, t, yy, "Contacts in the command bar", "Command bar results include your contacts", True)
+    yy = st_switch_row(b, f, t, yy, "Web suggestions in the command bar (DuckDuckGo)", "Sends what you type in the command bar to DuckDuckGo", False)
+    yy = st_switch_row(b, f, t, yy, "Search-first", "Home opens the command bar with the keyboard and frequent apps; dock hides", False)
     gbar(b, f, t)
     theme_tag(b, f, t, f"Settings · Drawer & search · {name}")
-    note(b, f, t, 0, 0, W, "Two kinds of rows, so the page gets small accent subheaders: App drawer / Command bar. Every row is a switch with a one-line description in text_dim; long titles and descriptions wrap (no ellipsis) so font scale 2.0 never clips.")
+    note(b, f, t, 0, 0, W, "Two kinds of rows, so the page gets small accent subheaders: APP DRAWER / COMMAND BAR (settings_subheader). Every row is a switch with a one-line description in text_dim; long titles and descriptions wrap (no ellipsis) so font scale 2.0 never clips.")
     return f
 
 
 def st_look(b, name, x, y, shape=None):
-    """Look & theme. shape: an Icon shape picked on top of the theme (the theme stays selected)."""
-    t, f = st_frame(b, "Look & theme", name, x, y)
-    st_subbar(b, f, t, "Look & theme")
-    yy = 96
-    th_ = t.get("theme", "Stone")
-    tt(b, f, "Theme", 24, yy + 8, W - 48, SUBF, 16, t["text"])
-    b.text(f, "Wallpaper (auto) or a preset: wallpaper set + icons + colours", 24, yy + 30, BODY, 12, t["dim"], w=W - 48)
-    cw_ = (W - 48 - 5 * 8) / 6
-    for i, (lab, tn, k) in enumerate(THEME_CARDS):
-        cx_ = 24 + i * (cw_ + 8)
-        fr_ = b.frame(f"chip {lab}", cx_, yy + 66, cw_, 84, t["muted"], parent=f, clip=True, radii=(12, 12, 12, 12))
-        wp_fill(b, fr_, f"{tn} {t['mode'].title()}", k, real=True)
-        if lab == th_: b.rect(f, cx_ - 3, yy + 63, cw_ + 6, 90, "none", 14, stroke=t["accent"], sw=3)
-        b.text(f, "Auto" if lab.startswith("Wallpaper") else lab, cx_ - 4, yy + 156, BODY, 10, t["text"] if lab == th_ else t["dim"], w=cw_ + 8, align="center")
-    yy += 184
-    tt(b, f, "Light or dark", 24, yy + 8, W - 48, SUBF, 16, t["text"])
-    b.text(f, "Any wallpaper works in either mode", 24, yy + 30, BODY, 12, t["dim"], w=W - 48)
-    mode_switch(b, f, t, 24, yy + 56, W - 48, t["mode"] == "dark")
-    yy += 108
-    yy = st_nav_row(b, f, t, yy, "Wallpaper", "Pick from the theme's set, or the system picker")
-    yy = st_nav_row(b, f, t, yy, "Icon style", "Original, tinted, or an icon pack", t.get("icon_style", "Original"))
-    tt(b, f, "Icon shape", 24, yy + 12, W - 48, SUBF, 16, t["text"])
-    b.text(f, "Mask applied to app icons", 24, yy + 36, BODY, 12, t["dim"], w=W - 48)
-    # System + the nine shapes, two rows of five; the theme's own shape is selected (muted plate).
-    shapes = ["System"] + SHAPE_ORDER
-    sw_ = (W - 48) / 5
-    for k, lab in enumerate(shapes):
-        cx = 24 + sw_ * (k % 5 + 0.5); ty = yy + 68 + (k // 5) * 84
-        on = lab == (shape or t.get("icon_shape"))
-        if on: b.rect(f, cx - 32, ty - 8, 64, 80, t["muted"], 16)
-        tile(b, f, cx - 18, ty, 36, "A", t, t["accent"], shape="Circle" if lab == "System" else lab)
-        b.text(f, lab, cx - 32, ty + 46, BODY, 10, t["text"] if on else t["dim"], w=64, align="center")
+    """Look & theme (ui.rs:7129): five rows in code order; Theme, Icon style and Icon shape open their sheets."""
+    t, f = st_frame(b, "Look & theme" + (f" · {shape}" if shape else ""), name, x, y)
+    st_look_rows(b, f, t, shape)
     gbar(b, f, t)
     theme_tag(b, f, t, f"Settings · Look & theme · {name}" + (f" with {shape}" if shape else ""))
     if shape:
-        note(b, f, t, 0, 0, W, f"{t['theme']} with {shape}: the theme stays selected. Icon shape is its own setting; the theme only set the default ({t.get('icon_shape')}), and picking another shape does not change or deselect the theme.")
-    note(b, f, t, 0, 0, W, "Theme: Wallpaper (auto) plus the five presets (applying copies values). Light or dark is its own setting: any wallpaper works in either mode. Wallpaper › sets the system wallpaper; Tang draws no backdrop of its own.")
-    note(b, f, t, 0, 0, W, "Icon shape: inline choice of System (the device's adaptive-icon mask) or nine CSS corner-shape masks; the theme sets the default (selected = muted plate).")
+        note(b, f, t, 0, 0, W, f"After picking {shape} in the Icon shape picker: only that row's value changes; the theme row still names the theme. Icon shape is its own setting; the theme only set the default.")
+    note(b, f, t, 0, 0, W, "Rows as built: Theme (value = theme name, › opens the Themes sheet over home), Dark mode (switch), Icon style (value Original / Tinted / Icon pack, › opens the Icon style sheet), Wallpaper (› opens the system wallpaper picker; Tang draws no backdrop), Icon shape (value = shape, › opens the shape picker card).")
     return f
 
 
@@ -4515,8 +4583,9 @@ def st_mini_sub(b, c, t, dx, op):
 
 
 def st_motion(b, x, y):
-    t = THEMES["Stone Light"]
-    f = b.frame("Settings · motion · shared axis X", x, y, W, H, "#FBF6EE", clip=True)
+    t = THEMES["Tang Light"]
+    f = b.frame("Settings · motion · shared axis X", x, y, W, H, t["bg"], clip=True)
+    theme_tag(b, f, t, "Settings · motion · shared axis X")
     b.text(f, "TOP LEVEL ↔ SUBPAGE", 24, 32, BODY, 10, t["dim"])
     b.text(f, "Shared axis X", 24, 48, SUBF, 24, t["text"])
     cw, ch = 112, 220
@@ -4603,21 +4672,21 @@ def st_dock_preview(b, f, t, name, y, rows=1, cols=5):
     return y + h + 24
 
 
-def st_segmented(b, f, t, x, y, w, opts, sel, fill=1.0, labels=True):
+def st_segmented(b, f, t, x, y, w, opts, sel, fill=1.0, labels=True, r=24):
     """Material segmented button, 48 dp: outline, selected segment filled (accent2 tonal) with a check."""
     sw_ = w / len(opts)
-    b.rect(f, x, y, w, 48, "none", 24, stroke=t["text"], sw=1.5)
+    b.rect(f, x, y, w, 48, "none", r, stroke=t["text"], sw=1.5)
     for k, o in enumerate(opts):
         sx = x + k * sw_
         if k: b.rect(f, sx, y, 1.5, 48, t["text"])
         if k == sel and fill > 0:
-            rr = (24, 0, 0, 24) if k == 0 else ((0, 24, 24, 0) if k == len(opts) - 1 else (0, 0, 0, 0))
+            rr = (r, 0, 0, r) if k == 0 else ((0, r, r, 0) if k == len(opts) - 1 else (0, 0, 0, 0))
             seg = b.frame(f"selected {o}", sx + 1, y + 1, sw_ - 2, 46, t["accent"], parent=f, clip=True, radii=rr)
             for s_ in b.steps:
                 if s_.get("as") == seg["$ref"]: s_["params"].setdefault("props", {})["opacity"] = fill
         on = k == sel and fill > 0.5
         col = t["bg"] if on else t["text"]
-        if on:
+        if on and sw_ >= 80:
             b.path(f, [(sx + sw_ / 2 - 24, y + 24), (sx + sw_ / 2 - 20, y + 28), (sx + sw_ / 2 - 13, y + 19)], col, 2)
         if labels: b.text(f, o, sx, y + 14, SUBF, 15, col, w=sw_, align="center")
 
@@ -4628,15 +4697,15 @@ def st_dock(b, name, x, y, rows=1, cols=5):
     st_subbar(b, f, t, "Dock")
     yy = st_dock_preview(b, f, t, name, 96, rows, 7 if cols == "Fit" else cols)
     yy = st_slider(b, f, t, yy, "Icons per row", "Lowering moves the rightmost dock apps to home", stops, cols)
-    tt(b, f, "Rows", 24, yy + 8, W - 48, SUBF, 16, t["text"])
-    b.text(f, "Extra rows grow the dock upward", 24, yy + 32, BODY, 12, t["dim"], w=W - 48)
-    st_segmented(b, f, t, 24, yy + 60, W - 48, ["1", "2", "3"], rows - 1)
+    tt(b, f, "Rows", 24, yy + 12, W - 48 - 160, SUBF, 16, t["text"])
+    b.text(f, "Number of dock rows", 24, yy + 36, BODY, 12, t["dim"], w=W - 48 - 160)
+    st_segmented(b, f, t, W - 24 - 144, yy + 8, 144, ["1", "2", "3"], rows - 1, r=12)
     gbar(b, f, t)
     theme_tag(b, f, t, f"Settings · Dock · {rows} row{'s' if rows > 1 else ''}" + (" · Icons per row at Fit" if cols == "Fit" else "") + f" · {name}")
     if cols == "Fit":
         note(b, f, t, 0, 0, W, "Slider at its maximum: \"Fit\" = as many 48 dp icons as the width holds (lay::fit_dock_icons, 7 here). The preview dock fills live as the knob moves.")
     else:
-        note(b, f, t, 0, 0, W, "Preview on top: the dock (accent outline) redraws live with the chosen icons per row and rows. Rows is a Material segmented button, 48 dp, the picked segment filled accent with a check; it replaces the old bordered 1/2/3 box.")
+        note(b, f, t, 0, 0, W, "Preview on top: the dock (accent outline) redraws live with the chosen icons per row and rows. Rows: a trailing bordered 1 / 2 / 3 box, three 48 dp segments; the picked one fills accent and its fill crossfades on change.")
     return f
 
 
@@ -4648,8 +4717,8 @@ def st_dock_motion(b, x, y):
         yy = 112 + k * 150
         b.text(f, f"{int(p * 200)} ms", 24, yy, BODY, 11, t["dim"])
         # old segment fades out as the new fills
-        st_segmented(b, f, t, 24, yy + 22, W - 48, ["1", "2", "3"], 0 if p < 0.5 else 2, fill=(1 - p) if p < 0.5 else p)
-        if 0 < p < 1: st_segmented(b, f, t, 24, yy + 22, W - 48, ["1", "2", "3"], 2 if p < 0.5 else 0, fill=p if p < 0.5 else 1 - p, labels=False)
+        st_segmented(b, f, t, W - 24 - 144, yy + 22, 144, ["1", "2", "3"], 0 if p < 0.5 else 2, fill=(1 - p) if p < 0.5 else p, r=12)
+        if 0 < p < 1: st_segmented(b, f, t, W - 24 - 144, yy + 22, 144, ["1", "2", "3"], 2 if p < 0.5 else 0, fill=p if p < 0.5 else 1 - p, labels=False, r=12)
         b.rect(f, 24, yy + 86, (W - 48) * p, 4, t["accent"], 2); b.rect(f, 24 + (W - 48) * p, yy + 86, (W - 48) * (1 - p), 4, t["muted"], 2)
     lines = ["Crossfade, ease-out, 200 ms: the old segment's fill and check fade out while the new one's fade in; the dock in the preview grows a row in the same 200 ms (height spring).",
              "Reduce motion: the fill moves at once; the preview jumps to its new height."]
@@ -4678,7 +4747,7 @@ def st_system(b, name, x, y, default=True, toast=False):
     st_subbar(b, f, t, "Default home & backup")
     yy = 96
     if not default:
-        yy = st_banner(b, f, t, yy, "Tang isn't your default home yet. The Home button still opens the old launcher.", "Set it")
+        yy = st_banner(b, f, t, yy, "Tang isn't your default home yet. The Home button still opens the old launcher.", "Set as default")
     yy = st_subhead(b, f, t, yy, "HOME")
     yy = st_value_row(b, f, t, yy, "Set Tang as default home", "Home button opens Tang", "✓ Default" if default else "", accent=not default)
     yy = st_subhead(b, f, t, yy + 8, "BACKUP")
@@ -4690,7 +4759,7 @@ def st_system(b, name, x, y, default=True, toast=False):
     gbar(b, f, t)
     theme_tag(b, f, t, "Settings · System · " + ("is default" if default else "not default") + (" · export failed" if toast else "") + f" · {name}")
     if default: note(b, f, t, 0, 0, W, "Three subheaders: HOME, BACKUP (Export / Import), ABOUT (version row, new). Default home shows \"✓ Default\" in text_dim and is not a button any more.")
-    else: note(b, f, t, 0, 0, W, "Not the default home: a tonal accent banner leads the page with a 48 dp \"Set it\" button (actions::request_default_home); the row keeps only its accent chevron (the banner carries the label). The banner folds away (height + alpha) once Tang is default.")
+    else: note(b, f, t, 0, 0, W, "Not the default home: a tonal accent banner leads the page with a 48 dp \"Set as default\" button (actions::request_default_home); the row keeps only its accent chevron (the banner carries the label). The banner folds away (height + alpha) once Tang is default.")
     if toast: note(b, f, t, 0, 0, W, "Export failed: the toast rises 6 dp and fades in above the gesture bar, holds 3 s, fades out. Copy from backup_view.rs.")
     return f
 
@@ -4794,7 +4863,7 @@ def st_hidden(b, name, x, y, state="list"):
         sy = H - 120
         b.rect(f, 8, sy, W - 16, 52, t["surface"], 16, stroke=t["text"], sw=1.5, shadow=(t["accent"], 3, 3))
         b.text(f, "Chrome's back in the gang", 24, sy + 17, BODY, 13, t["text"], w=W - 180)
-        b.text(f, "Undo, dang!", W - 144, sy + 15, SUBF, 16, t["accent"], w=120, align="center")
+        b.text(f, "Undo", W - 144, sy + 15, SUBF, 16, t["accent"], w=120, align="center")
         b.rect(f, 24, sy + 48, (W - 48) * 0.6, 2, t["accent"], 1); b.rect(f, 24 + (W - 48) * 0.6, sy + 48, (W - 48) * 0.4, 2, t["dim"], 1, opacity=0.3)
     gbar(b, f, t)
     lab = {"list": "several hidden", "empty": "empty", "undo": "after Unhide · undo", "error": "write error"}[state]
@@ -5145,7 +5214,7 @@ def safe_mode(b, x, y, pressed=False):
         b.rect(f, 32, by, bw, 48, "#3A3A3A", 24, name="retry · pressed")
         b.ell(f, 90, by + 24, 30, "#FFFFFF", opacity=0.18)
     else: b.rect(f, 32, by, bw, 48, "#000000", 24, name="retry")
-    b.text(f, "Give Tang another go", 32, by + 13, SAFE_B, 15, "#FFFFFF", w=bw, align="center")
+    b.text(f, "Try again", 32, by + 13, SAFE_B, 15, "#FFFFFF", w=bw, align="center")
     b.rect(f, 244, by, 120, 48, "none", 24, stroke="#000000", sw=2, name="report")
     b.text(f, "Report", 244, by + 13, SAFE_B, 15, "#000000", w=120, align="center")
     b.rect(f, 16, 236, W - 32, 48, "#F1F1F1", 24, stroke="#000000", sw=1.5, name="search apps")
@@ -5173,7 +5242,7 @@ def undo_home(b, name, x, y, stage="live"):
     if stage != "enter":   # text fades in only once the card is opaque: at 50 % over a busy wallpaper it fails 4.5:1
         b.text(f, "Gone with a bang", 24, sy + 14, BODY, 13, t["text"])
     if stage == "live":
-        b.text(f, "Undo, dang!", W - 140, sy + 13, SUBF, 15, t["accent"], w=116, align="right")
+        b.text(f, "Undo", W - 140, sy + 13, SUBF, 15, t["accent"], w=116, align="right")
     b.rect(f, 10, sy + 44, (W - 20) * (0.62 if stage == "live" else 0.95), 2, t["accent"], 1, opacity=op, name="countdown 4 s")
     gbar(b, f, t)
     tag = {"enter": "undo · entering (rises 16 dp, smoothstep); card first, text fades in at 100 % so it never sits low-contrast on the wallpaper",
@@ -5259,7 +5328,7 @@ WSE_ROWS = [("Theme", "Tang · preset applied"), ("Wallpaper", "The preset's own
             ("Icons", "Original · Leaf"), ("Pages", "Feed · Icon grid ⌂ · Icon grid")]
 
 
-def ws_editor(b, name, x, y, menu=False):
+def ws_editor(b, name, x, y, menu=False, confirm=None):
     t = THEMES[name]
     f = b.frame(f"Edit workspaces · {name}", x, y, W, H, t["surface"], clip=True)
     st_back(b, f, t); st_title(b, f, t, "Edit workspaces", y=78)
@@ -5288,9 +5357,13 @@ def ws_editor(b, name, x, y, menu=False):
         ws_menu(b, f, t, W - 16 - 236, wy - 16 - (16 + 48 * 5), [("Rename", "ok"), ("Set as default", "ok"), ("Move up", "ok"), ("Move down", "ok"), ("Delete…", "danger")])
         tag += " · ⋮ menu"
         note(b, f, t, 0, 0, W, "⋮ holds Rename, Set as default, Move up / down and Delete…, literal labels. Delete… is error-tinted and opens the 'Ditch Work?' confirm sheet ('Its apps hang back in the drawer.'). The menu scales out of the ⋮ (fx.menu) and folds back into it; long-press a card to drag it instead.")
+    elif confirm is not None:
+        ws_confirm_sheet(b, f, t, confirm)
+        tag += " · delete workspace (confirm)"
+        note(b, f, t, 0, 0, W, "⋮ → Delete… on Work opens confirm_sheet (edit_view.rs:1126, Confirm::DeleteWorkspace): title 'Ditch Work?' (the workspace's name), body 'Its apps hang back in the drawer.', then Cancel and Remove side by side, right-aligned. Remove deletes the workspace and its look and jumps to the default workspace. Remove fills with the Theme danger variable (t.danger(), edit_view.rs:1145; the same sheet confirms Remove page). Tap the scrim or Back = Cancel.")
     else:
         note(b, f, t, 0, 0, W, "Android-Settings list: each workspace is a card with its leaf swatch, name and badge ('Default thang', the preset name, '‹preset›, remixed', 'Your own thang'). The open card lists Theme, Wallpaper, Colours, Icons, Pages and Lock screen with the current value as a subtitle; tap a row to edit that bit on its own. Tap another card to open it (the open card folds shut, height + alpha).")
-        note(b, f, t, 0, 0, W, "Set default, Move and Delete live behind ⋮ (no ◀ ▶ / Ditch buttons on the card). Pages › opens Edit pages for that workspace.")
+        note(b, f, t, 0, 0, W, "Set default, Move and Delete live behind ⋮ (no ◀ ▶ / Remove buttons on the card). Pages › opens Edit pages for that workspace.")
     gbar(b, f, t); theme_tag(b, f, t, f"{name} · {tag}")
     return f
 
@@ -5306,7 +5379,7 @@ def ws_states(b, x, y):
     # cells flow down three columns; each cell is sized to its card (+12 padding)
     cols = [[("default", "Default thang · Errands rides the default workspace's look (Home); touching any row forks it. The default workspace itself shows its preset's name."),
              ("rename", "Rename · field + visible ✓ button. ✓ key submits; back cancels.")],
-            [("remixed", "Remixed · a preset you changed. 'Slap the preset back, bang' restores it (secondary)."),
+            [("remixed", "Remixed · a preset you changed. 'Restore preset' restores it (secondary)."),
              ("long", "Long name · one line, ellipsis; the badge never truncates.")],
             [("single", "Only workspace · ⋮ drops from the dots: Set as default, Move up, Move down and Delete… all off (38 %); only Rename works.")]]
     hh_of = {"remixed": 200, "single": 136 + 12 + 16 + 48 * 5}
@@ -5332,7 +5405,7 @@ def ws_states(b, x, y):
                 ws_header(b, f, t, cx, cy, ww, "Work", "Stone, remixed", "remixed", 1)
                 ws_row(b, f, t, cx, cy + 72, ww, "Theme", "Stone · colours and icons changed")
                 b.rect(f, cx + 16, cy + 136, ww - 32, 44, "none", 22, stroke=t["text"], sw=1.5)
-                b.text(f, "Slap the preset back, bang", cx + 16, cy + 148, SUBF, 14, t["text"], w=ww - 32, align="center")
+                b.text(f, "Restore preset", cx + 16, cy + 148, SUBF, 14, t["text"], w=ww - 32, align="center")
             elif kd == "own":
                 ws_header(b, f, t, cx, cy, ww, "Play", "Your own thang", "own", 2)
             elif kd == "rename":
@@ -5378,8 +5451,8 @@ def wp_picker_phone(b, name, x, y):
     ws_badge(b, f, t, 32, hy + 14, "Stone, remixed", "remixed")
     b.text(f, "You changed the thang, it's your own gang", 32, hy + 46, BODY, 12, t["text"], w=W - 64)
     bw = (W - 32 - 32 - 12) / 2
-    b.rect(f, 32, hy + 82, bw, 40, t["text"], 20); b.text(f, "Slap the preset back, bang", 32, hy + 94, SUBF, 12, t["bg"], w=bw, align="center")
-    b.rect(f, 32 + bw + 12, hy + 82, bw, 40, "none", 20, stroke=t["text"], sw=1.5); b.text(f, "Ditch the preset gang", 32 + bw + 12, hy + 94, SUBF, 12, t["text"], w=bw, align="center")
+    b.rect(f, 32, hy + 82, bw, 40, t["text"], 20); b.text(f, "Restore preset", 32, hy + 94, SUBF, 12, t["bg"], w=bw, align="center")
+    b.rect(f, 32 + bw + 12, hy + 82, bw, 40, "none", 20, stroke=t["text"], sw=1.5); b.text(f, "Unlink preset", 32 + bw + 12, hy + 94, SUBF, 12, t["text"], w=bw, align="center")
     # preset strip
     py = hy + 156
     b.text(f, "PRESETS", 24, py, BODY, 10, t["dim"], ls=2)
@@ -5412,7 +5485,7 @@ def wp_headers(b, x, y):
     # rows paired by content: badge-only states, then badge + line states; each cell fits its content
     rows_ = [[("Stone", "preset", None, "Applied · preset as shipped"),
               ("Your own thang", "own", None, "Your own · no preset behind it")],
-             [("Stone, remixed", "remixed", "You changed the thang, it's your own gang", "Remixed · two buttons: Slap the preset back, bang / Ditch the preset gang"),
+             [("Stone, remixed", "remixed", "You changed the thang, it's your own gang", "Remixed · two buttons: Restore preset / Unlink preset"),
               ("Default thang", "default", "Touch anything below and this workspace forks its own thang", "Riding the default gang · follows the default workspace")]]
     y0 = 40
     for row in rows_:
@@ -5457,6 +5530,43 @@ def ws_mini_settings(b, c, t, dx, op):
         yy = 112 + k * 26
         b.rect(c, 8 + dx, yy, 64, 5, t["text"], 2, opacity=op); b.rect(c, 8 + dx, yy + 8, 48, 3, t["dim"], 1.5, opacity=op)
     b.rect(c, 8 + dx, 112, 96, 18, t["accent"], 5, opacity=0.25 * (op or 1), name="pressed row")
+
+
+def ws_confirm_sheet(b, f, t, frac=1.0, ws="Work"):
+    """edit_view.rs confirm_sheet (DeleteWorkspace): scrim + bottom sheet; frac < 1 draws it part-way up (motion)."""
+    b.rect(f, 0, 0, W, H, t["text"], opacity=0.28 * frac, name="scrim")
+    sh_h = 216; sy = H - sh_h * frac
+    b.rect(f, 0, sy, W, sh_h + 32, t["surface"], 24, stroke=t["text"], sw=2, shadow=(t["accent"], 4, 4), opacity=frac if frac < 1 else None)
+    b.rect(f, W / 2 - 16, sy + 8, 32, 4, t["dim"], 2)
+    b.text(f, f"Ditch {ws}?", 24, sy + 32, SUBF, 24, t["text"])
+    b.text(f, "Its apps hang back in the drawer.", 24, sy + 72, BODY, 12.5, t["dim"], w=W - 48)
+    bw = 120; bx = W - 24 - bw
+    b.rect(f, bx - 16 - bw, sy + 116, bw, 48, t["muted"], 24)
+    b.text(f, "Cancel", bx - 16 - bw, sy + 129, SUBF, 16, t["text"], w=bw, align="center")
+    b.rect(f, bx, sy + 116, bw, 48, t["danger"], 24, shadow=(t["text"], 2, 2))
+    b.text(f, "Remove", bx, sy + 129, SUBF, 16, t["bg"], w=bw, align="center")
+
+
+def ws_confirm_motion(b, name, x, y):
+    t = THEMES[name]
+    f = b.frame(f"Ditch workspace · motion · {name}", x, y, W, H, t["surface"], clip=True)
+    b.text(f, "DELETE WORKSPACE · CONFIRM", 24, 44, BODY, 10, t["dim"]); b.text(f, "Sheet slides up, scrim fades in", 24, 60, SUBF, 20, t["text"], w=W - 48)
+    for k, (fr_, ms) in enumerate(((0.0, 0), (0.45, 90), (0.85, 180), (1.0, 260))):
+        ox = 24 + (k % 2) * ((W - 48) / 2 + 8); oy = 120 + (k // 2) * 330
+        cw, chh = (W - 48) / 2 - 8, 300
+        c = b.frame(f"confirm {ms} ms", ox, oy, cw, chh, t["bg"], parent=f, clip=True, radii=(12, 12, 12, 12))
+        b.rect(c, 0, 0, cw, chh, t["text"], opacity=0.28 * fr_)
+        sh = 120; sy = chh - sh * fr_
+        if fr_ > 0:
+            b.rect(c, 0, sy, cw, sh + 20, t["surface"], 14, stroke=t["text"], sw=1.5, opacity=fr_)
+            b.text(c, "Ditch Work?", 12, sy + 14, SUBF, 13, t["text"])
+            b.rect(c, cw - 12 - 56, sy + 64, 56, 26, t["danger"], 13); b.rect(c, cw - 12 - 120, sy + 64, 56, 26, t["muted"], 13)
+        b.rect(c, 0, 0, cw, chh, "none", 12, stroke=t["text"], sw=1.2)
+        b.text(f, f"{ms} ms", ox, oy + chh + 6, BODY, 10.5, t["dim"])
+    b.text(f, "Enter: sheet rises from the bottom edge and fades in, 260 ms ease-out; scrim 0 → 28 %. Exit (Cancel, scrim, Back): the same path reversed in 200 ms. Remove: the sheet drops while the Work card folds shut (height + alpha) and the list closes the gap; nothing pops.",
+           24, 120 + 2 * 330 + 30, BODY, 11, t["text"], w=W - 48)
+    gbar(b, f, t); theme_tag(b, f, t, f"{name} · Ditch workspace motion")
+    return f
 
 
 def ws_motion(b, x, y):
@@ -5534,11 +5644,11 @@ def cal_list(b, name, x, y, state="list"):
         b.text(f, "Add a calendar", 48, yy + 13, SUBF, 16, t["bg"], w=W - 96, align="center")
         yy += 72
         yy = st_subhead(b, f, t, yy, "ON THIS PHONE")
-        yy = st_banner(b, f, t, yy, "Let Tang peek at your calendars. Read-only. Google, Outlook, Samsung, DAVx⁵ — the whole shebang.", "Let 'em hang")
+        yy = st_banner(b, f, t, yy, "Let Tang peek at your calendars. Read-only. Google, Outlook, Samsung, DAVx⁵ — the whole shebang.", "Allow access")
     else:
         yy = st_subhead(b, f, t, yy, "ON THIS PHONE")
         if state == "denied":
-            yy = st_banner(b, f, t, yy, "Let Tang peek at your calendars. Read-only. Google, Outlook, Samsung, DAVx⁵ — the whole shebang.", "Let 'em hang")
+            yy = st_banner(b, f, t, yy, "Let Tang peek at your calendars. Read-only. Google, Outlook, Samsung, DAVx⁵ — the whole shebang.", "Allow access")
         elif state == "nodev":
             b.rect(f, 16, yy, W - 32, 72, t["muted"], 16, opacity=0.6)
             b.text(f, "Nothin' synced on this phone", 32, yy + 12, SUBF, 15, t["text"], w=W - 64)
@@ -5560,7 +5670,7 @@ def cal_list(b, name, x, y, state="list"):
     theme_tag(b, f, t, f"Calendars · {lab} · {name}")
     notes = {
         "list": "Target: Settings app bar + rows. Device and link calendars sit under subheaders; each row has its colour dot and a visibility switch (today a tap flips an \"On/Off\" text). Link rows add ⋮ (48 dp) → Edit link. The sync line uses ago(): \"Synced N min ago, bang\".",
-        "denied": "Calendar permission not granted: the device group collapses to an accent banner with the code's copy and a \"Let 'em hang\" button that asks Android for READ_CALENDAR. Link calendars still work without it.",
+        "denied": "Calendar permission not granted: the device group collapses to an accent banner with the code's copy and a \"Allow access\" button that asks Android for READ_CALENDAR. Link calendars still work without it.",
         "nodev": "Granted but no synced accounts: a muted info card (\"Nothin' synced on this phone\"). A broken link shows its error in danger colour in the sub-line (\"That link went bang: …\").",
         "empty": "No sources at all: the calendar glyph bobs (2 dp, 2.4 s ease-in-out loop; still under Reduce motion), Tang-voice title, then a primary \"Add a calendar\" button.",
     }
@@ -5637,7 +5747,7 @@ def cal_provider(b, name, x, y, state="filled", prov="proton"):
     if busy:
         b.ell(f, W / 2 - 66, yy + 24, 8, "none", stroke=t["text"], sw=2.5)
         b.rect(f, W / 2 - 66, yy + 14, 6, 6, t["muted"], 1)
-    b.text(f, "Hangin' on…" if busy else "Add calendar", 24, yy + 13, SUBF, 16, t["text"] if busy else t["bg"], w=W - 48, align="center")
+    b.text(f, "Adding…" if busy else "Add calendar", 24, yy + 13, SUBF, 16, t["text"] if busy else t["bg"], w=W - 48, align="center")
     yy += 64
     b.text(f, "✓ key submits", 24, yy, BODY, 11, t["dim"], w=W - 48, align="center")
     if busy:
@@ -5656,7 +5766,7 @@ def cal_provider(b, name, x, y, state="filled", prov="proton"):
     notes = {
         "filled": "Form: link field (masked to host/•••••• once you leave it — it's a secret), optional name, a visible \"Add calendar\" submit. ✓ key submits from either field (cal_submit).",
         "error": "normalize_url() rejects the link: its own copy (\"That link's plain http. Only https links hang here.\" / \"That ain't a link. Paste the whole https or webcal thang.\") sits inline under the field in danger colour, ring turns danger, focus stays. Fetch failures use \"That link went bang: {why}\" the same way. Today s.msg shows it in the status line.",
-        "busy": "Busy: fields dim and lock, the button turns muted with a spinner and \"Hangin' on…\" (a11y DISABLED), status \"Fetchin' that thang…\". Success returns to the list with \"Hooked up! N thangs this week\".",
+        "busy": "Busy: fields dim and lock, the button turns muted with a spinner and \"Adding…\" (a11y DISABLED), status \"Fetchin' that thang…\". Success returns to the list with \"Hooked up! N thangs this week\".",
     }
     if prov == "icloud": notes = {"filled": "DAVx⁵-or-link path (iCloud, Fastmail, Nextcloud): how() text, a \"Get DAVx⁵\" row (Open → davx5.com), then the same link form as Proton. Empty fields show the code's placeholders; the button stays visible, ✓ key submits."}
     note(b, f, t, 0, 0, W, notes[state])
@@ -5764,13 +5874,14 @@ def g_ext(b, f, cx, cy, c):
 def rd_header(b, f, t, speak="ready"):
     """Reader header: back · source · Aa (Read your way) · Read aloud · open in browser (all 40 dp round, 48 dp targets)."""
     fg_back(b, f, t, 58)
-    tt(b, f, "Ars Technica", 46, 60, 150, BODY, 12.5, t["dim"])
-    fg_round(b, f, t, W - 132, 68); g_aa(b, f, t, W - 132, 68)
+    fg_round(b, f, t, W - 248, 68); g_aa(b, f, t, W - 248, 68)
     dim = speak == "dim"
     on = speak == "on"
-    fg_round(b, f, t, W - 84, 68, fill=t["accent"] if on else None, op=0.4 if dim else None)
-    g_speaker(b, f, W - 85, 68, t["bg"] if on else t["text"], op=0.4 if dim else None)
-    fg_round(b, f, t, W - 36, 68); g_ext(b, f, W - 36, 68, t["text"])
+    fg_round(b, f, t, W - 200, 68, fill=t["accent"] if on else None, op=0.4 if dim else None)
+    g_speaker(b, f, W - 201, 68, t["bg"] if on else t["text"], op=0.4 if dim else None)
+    # Open in browser: 32 dp outlined pill with the literal label (feed_view.rs chrome), no source name.
+    b.rect(f, W - 152, 52, 136, 32, "none", 16, stroke=t["text"], sw=1.5)
+    b.text(f, "Open in Vanadium", W - 152, 60, BODY, 11, t["text"], w=136, align="center")
 
 
 RD_SENT = ["Feeds never really left. They went quiet while the platforms got loud, and now the readers are back on the home screen.",
@@ -5916,7 +6027,7 @@ def ra_voice_row(b, f, t, y, title, sub, on):
     fg_radio(b, f, t, 36, y + 30, on)
     tt(b, f, title, 60, y + 12, W - 60 - 120, SUBF, 15, t["text"])
     tt(b, f, sub, 60, y + 34, W - 60 - 120, BODY, 11.5, t["dim"])
-    fg_chip_btn(b, f, t, W - 24 - 96, y + 14, "Hear it", w=96)
+    fg_chip_btn(b, f, t, W - 24 - 96, y + 14, "Preview", w=96)
     return y + 64
 
 
@@ -5944,7 +6055,7 @@ def ra_tang(b, f, t, y, state):
         b.rect(f, 24, y + 62, W - 48, 6, t["muted"], 3); b.rect(f, 24, y + 62, (W - 48) * 23 / 64, 6, t["accent"], 3)
         b.text(f, "36 %", W - 24 - 60, y + 36, BODY, 12, t["accent"], w=60, align="right")
         w_ = 150; b.rect(f, W - 24 - w_, y + 82, w_, 40, "none", 20, stroke=t["text"], sw=1.5)
-        b.text(f, "Cancel the bang", W - 24 - w_, y + 92, SUBF, 14, t["text"], w=w_, align="center")
+        b.text(f, "Cancel", W - 24 - w_, y + 92, SUBF, 14, t["text"], w=w_, align="center")
         return y + 136
     if state == "installed":
         tt(b, f, "Tang voice", 24, y + 12, W - 48, SUBF, 16, t["text"])
@@ -5987,7 +6098,7 @@ def ra_settings(b, name, x, y, state="list"):
     yy = st_switch_row(b, f, t, yy - 8, "Read code blocks aloud", "Off: skips them with a short cue", False)
     yy = st_subhead(b, f, t, yy + 4, "TANG VOICE")
     ra_tang(b, f, t, yy - 8, "available")
-    notes = {"list": "Android-Settings grouped sections: VOICE OF THE GANG (radio rows, the picked one in accent, each with a trailing 'Hear it' chip that speaks 'Dang, this is how I sound readin' your thangs.'), PLAYBACK (speed slider with its value chip; the player's rate chip is the same setting), TANG VOICE (download). Changes apply live, no submit.",
+    notes = {"list": "Android-Settings grouped sections: VOICE OF THE GANG (radio rows, the picked one in accent, each with a trailing 'Preview' chip that speaks 'Dang, this is how I sound readin' your thangs.'), PLAYBACK (speed slider with its value chip; the player's rate chip is the same setting), TANG VOICE (download). Changes apply live, no submit.",
              "loading": "Voices still loading from the engine: the default row is usable at once; the rest of the list is 3 skeleton rows under 'Loadin' the gang…', which cross-fade into the real rows (150 ms) when they land."}
     fg_end(b, f, t, f"Read aloud · {lab}", name, notes[state])
     return f
@@ -6002,7 +6113,7 @@ def ra_tang_states(b, name, x, y):
         yy = ra_tang(b, f, t, yy, st_) + 8
         b.rect(f, 24, yy, W - 48, 1, t["dim"], opacity=0.4); yy += 20
     theme_tag(b, f, t, f"Feed · read aloud · Tang voice states · {name}")
-    note(b, f, t, 0, 0, W, "Errors sit inline under the button in danger colour with a ! dot, never a toast; tapping Get again retries. The bar is determinate (bytes / total); Cancel the bang drops the partial file. Delete is an outlined danger button and returns to the phone voice.")
+    note(b, f, t, 0, 0, W, "Errors sit inline under the button in danger colour with a ! dot, never a toast; tapping Get again retries. The bar is determinate (bytes / total); Cancel drops the partial file. Delete is an outlined danger button and returns to the phone voice.")
     return f
 
 
@@ -6034,7 +6145,7 @@ def fs_info_row(b, f, t, y, title, desc, action=None, enabled=True):
 
 def fs_hub(b, name, x, y, learned=True):
     lab = "speed learned" if learned else "speed default"
-    t, f = fg_frame(b, f"settings · {lab}", name, x, y, h=1100, fill="surface")
+    t, f = fg_frame(b, f"settings · {lab}", name, x, y, h=1180, fill="surface")
     st_subbar(b, f, t, "Feed settings")
     b.text(f, "Stored on this phone only.", 24, 88, BODY, 12, t["dim"])
     yy = st_subhead(b, f, t, 112, "DISPLAY")
@@ -6047,12 +6158,13 @@ def fs_hub(b, name, x, y, learned=True):
     b.rect(f, 24, yy, W - 48, 1, t["dim"], opacity=0.3)
     yy = st_subhead(b, f, t, yy + 4, "READING")
     yy = st_nav_row(b, f, t, yy - 8, "Reading", "Font, size, spacing and theme", "Tang mono")
-    yy = st_nav_row(b, f, t, yy - 8, "Read aloud", "Voice, speed and the Tang voice", "Phone · 1.2x")
-    if learned: yy = fs_info_row(b, f, t, yy - 4, "Reading speed", "248 wpm · learned from 37 articles", "Reset")
-    else: yy = fs_info_row(b, f, t, yy - 4, "Reading speed", "230 wpm · a common average, not measured for you yet", "Reset", enabled=False)
+    if learned: yy = fs_info_row(b, f, t, yy - 4, "Reading speed", "248 wpm · learned from 37 articles")
+    else: yy = fs_info_row(b, f, t, yy - 4, "Reading speed", "230 wpm · a common average, not measured for you yet")
+    yy = st_nav_row(b, f, t, yy - 8, "Reset reading speed", "Back to 230 wpm")
     b.rect(f, 24, yy, W - 48, 1, t["dim"], opacity=0.3)
     yy = st_subhead(b, f, t, yy + 4, "SMARTS")
     yy = st_nav_row(b, f, t, yy - 8, "Smart topics", "On · topics and More like this" if learned else "Off · opt-in model download")
+    yy = st_nav_row(b, f, t, yy - 8, "Read aloud", "Voice, speed and the Tang voice", "Phone · 1.2x")
     yy = st_nav_row(b, f, t, yy - 8, "Your tags", "Weights −3 … +3")
     e = ws_danger(t)
     yy += 4
@@ -6068,9 +6180,9 @@ def fs_hub(b, name, x, y, learned=True):
         b.text(f, d, 32, ry + 36, BODY, 11.5, t["dim"], w=W - 100)
         b.path(f, [(W - 44, ry + 26), (W - 37, ry + 34), (W - 44, ry + 42)], e, 2)
     note_ = ("Grouped like Android Settings: DISPLAY, READING, SMARTS, then a RESET danger zone (8 % danger tint, danger outline and labels). Card size is a 48 dp segmented button. "
-             "Reading speed is an info row, not tappable; its trailing 'Reset' text button sets 230 wpm back. Each reset row opens the two-tap confirm (Tap again: …) before it acts.") if learned else \
-            "Speed never measured: the row reads '230 wpm · a common average, not measured for you yet' and Reset is greyed (nothing to reset). Smart topics shows its opt-in state."
-    fg_end(b, f, t, f"settings · {lab}", name, note_, h=1100)
+             "Rows follow feed_view.rs feed_sheet_settings order. Reading speed is an info row, not tappable; the next row, 'Reset reading speed · Back to 230 wpm', sets it back. Each reset row opens the two-tap confirm (Tap again: …) before it acts.") if learned else \
+            "Speed never measured: the row reads '230 wpm · a common average, not measured for you yet'; 'Reset reading speed' is still listed (the code always shows it; tapping it changes nothing). Smart topics shows its opt-in state."
+    fg_end(b, f, t, f"settings · {lab}", name, note_, h=1180)
     return f
 
 
@@ -6157,7 +6269,7 @@ def hist_motion(b, name, x, y):
 
 
 # ---- Read your way ----
-READ_THEMES = [("Wallpaper twang", None, None), ("Paper hang", "#FFFDF8", "#1F1B16"), ("Sepia slang", "#F4ECD8", "#5B4636"), ("Dusk gang", "#2B2F3A", "#E6E1D6"), ("Night fang", "#000000", "#C8C8C8")]
+READ_THEMES = [("Wallpaper", None, None), ("Paper", "#FFFDF8", "#1F1B16"), ("Sepia", "#F4ECD8", "#5B4636"), ("Dusk", "#2B2F3A", "#E6E1D6"), ("Night", "#000000", "#C8C8C8")]
 READ_FACES = [("Tang mono", "DM Mono, the house twang", {"fontFamily": "DM Mono", "fontStyle": "Medium"}),
               ("Serif swang", "Literata, built for long reads", {"fontFamily": "Liberation Serif", "fontStyle": "Regular"}),
               ("Sans sprang", "Inter, clean screen slang", {"fontFamily": "Adwaita Sans", "fontStyle": "Regular"}),
@@ -6179,42 +6291,60 @@ def ryw_preview(b, f, t, x, y, w, h, theme_i, face_i, op=None):
     return c
 
 
-def ryw_sheet(b, name, x, y, theme_i=2, face_i=1):
-    t, f = fg_frame(b, "Read your way", name, x, y)
+def ryw_sheet(b, name, x, y, theme_i=2, face_i=1, scrolled=False):
+    t, f = fg_frame(b, "Read your way · scrolled" if scrolled else "Read your way", name, x, y)
     rd_header(b, f, t); rd_body(b, f, t, 108)
-    top = 96
-    sheet(b, f, t, top, "Read your way, gang", "Only the reader changes; the launcher keeps its tang.")
-    ryw_preview(b, f, t, 16, top + 84, W - 32, 112, theme_i, face_i)
-    yy = top + 212
-    b.text(f, "PAGE TANG", 24, yy, BODY, 11, t["accent"]); yy += 24
-    for i, (nm_, bg, fg) in enumerate(READ_THEMES):
-        cx = 24 + 28 + i * ((W - 48 - 56) / 4)
-        bg = bg or t["accent"]
-        b.ell(f, cx, yy + 26, 24, bg, stroke=t["text"], sw=3 if i == theme_i else 1.5)
-        if nm_ == "Wallpaper twang": b.ell(f, cx + 8, yy + 18, 10, t["accent2"]); b.ell(f, cx - 8, yy + 32, 8, t["muted"])
-        if i == theme_i:
-            b.ell(f, cx + 17, yy + 9, 9, t["text"]); b.path(f, [(cx + 13, yy + 9), (cx + 16, yy + 12), (cx + 21, yy + 6)], t["bg"], 1.8)
-        b.text(f, nm_.split()[0], cx - 36, yy + 56, BODY, 10, t["text"] if i == theme_i else t["dim"], w=72, align="center")
-    yy += 84
-    b.text(f, "LETTER GANG", 24, yy, BODY, 11, t["accent"]); yy += 22
-    cx, cy = 24, yy
-    for i, (nm_, d, fc) in enumerate(READ_FACES):
-        lab = nm_.split(",")[0]
-        wv = len(lab) * 8.6 + 32
-        if cx + wv > W - 24: cx = 24; cy += 44
-        sel = i == face_i
-        b.rect(f, cx, cy, wv, 36, t["text"] if sel else t["surface"], 18, stroke=t["text"], sw=1.5)
-        b.text(f, lab, cx, cy + 9, fc, 14, t["bg"] if sel else t["text"], w=wv, align="center")
-        cx += wv + 8
-    yy = cy + 52
-    yy = fg_value_slider(b, f, t, yy - 12, "Size — bigger bang", "Letters only; the launcher's size stays", 0.5, "18 dp", "14", "28") - 4
-    tt(b, f, "Breathing room", 24, yy, W - 48, SUBF, 16, t["text"])
-    fg_seg(b, f, t, 24, yy + 28, W - 48, ["Snug", "Sprang", "Airy-fang"], 1)
-    yy += 88
-    fg_value_slider(b, f, t, yy - 12, "Margins", "Space either side of the text", 0.25, "Slim", "Slim", "Wide")
-    fg_end(b, f, t, "Read your way", name,
-           f"Bottom sheet over the reader. The live preview is pinned at the top and redraws in the picked face and reading theme ({READ_THEMES[theme_i][0]} · {READ_FACES[face_i][0]}). Font chips are set in their own typeface; themes are round swatches with a check. "
-           "Reading themes recolour the article only, never the launcher. Settings apply live (no submit). Literata, Inter, Atkinson and OpenDyslexic are drawn with stand-in system faces in this file.")
+    top = 40 if scrolled else 96
+    # Rows exactly as feed_view.rs feed_sheet_reading: every option is a 52 dp sheet row with a radio ring.
+    items = [("title",), ("sample",), ("head", "Page tang")]
+    items += [("row", nm_, "", i == theme_i) for i, (nm_, _, _) in enumerate(READ_THEMES)]
+    items += [("head", "Letter gang")]
+    items += [("row", nm_, d, i == face_i, fc) for i, (nm_, d, fc) in enumerate(READ_FACES)]
+    items += [("size",), ("head", "Breathing room")]
+    items += [("row", l, "", l == "Normal") for l in ("Compact", "Normal", "Airy")]
+    items += [("head", "Margins")]
+    items += [("row", l, "", l == "Normal") for l in ("Narrow", "Normal", "Wide")]
+    hts = {"title": 84, "sample": 132, "head": 32, "row": 56, "size": 56}
+    total = sum(hts[i[0]] for i in items)
+    lo, hi = top + 20, H - 24
+    off = (total - (hi - lo)) if scrolled else 0
+    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5)
+    b.rect(f, 0, top, W, H - top + 30, t["surface"], 28, stroke=t["text"], sw=2)
+    b.rect(f, W / 2 - 18, top + 8, 36, 4, t["dim"], 2)
+    yy = lo - off
+    for it in items:
+        h_ = hts[it[0]]
+        if yy >= lo - 1 and yy + h_ <= hi + 1:
+            k_ = it[0]
+            if k_ == "title":
+                b.text(f, "Read your way, gang", 24, yy + 4, SUBF, 20, t["text"])
+                b.text(f, "Only the reader changes; the launcher keeps its tang.", 24, yy + 34, BODY, 11, t["dim"], w=W - 48)
+            elif k_ == "sample":
+                ryw_preview(b, f, t, 20, yy, W - 40, 116, theme_i, face_i)
+            elif k_ == "head":
+                b.text(f, it[1], 20, yy + 12, BODY, 11, t["dim"])
+            elif k_ == "row":
+                on = it[3]
+                b.ell(f, 31, yy + h_ / 2, 11, "none", stroke=t["accent"] if on else t["text"], sw=2)
+                if on: b.ell(f, 31, yy + h_ / 2, 5, t["accent"])
+                if it[2]:
+                    tt(b, f, it[1], 54, yy + 8, W - 74, SUBF, 15, t["text"])
+                    tt(b, f, it[2], 54, yy + 32, W - 74, BODY, 11, t["dim"])
+                else:
+                    b.text(f, it[1], 54, yy + 18, SUBF, 15, t["text"])
+            elif k_ == "size":
+                b.text(f, "Size", 20, yy + 8, SUBF, 15, t["text"]); b.text(f, "18 dp", 20, yy + 32, BODY, 11, t["dim"])
+                for j_, sg in enumerate(("\u2212", "+")):
+                    bx = W - 20 - 96 + j_ * 52
+                    b.ell(f, bx + 22, yy + 28, 22, "none", stroke=t["text"], sw=2)
+                    b.text(f, sg, bx, yy + 16, SUBF, 18, t["text"], w=44, align="center")
+        yy += h_
+    cap = ("Same sheet scrolled to the end: Letter gang rows carry a second line, then Size (18 dp, round \u2212 / + 44 dp buttons, 2 dp a tap), Breathing room and Margins as radio rows. "
+           if scrolled else
+           "Bottom sheet over the reader; it scrolls. The live preview sits under the title and redraws in the picked face and reading theme "
+           f"({READ_THEMES[theme_i][0]} \u00b7 {READ_FACES[face_i][0]}). Every option is a 52 dp sheet row with a radio ring (accent dot when picked), as in feed_view.rs feed_sheet_reading. ")
+    fg_end(b, f, t, "Read your way \u00b7 scrolled" if scrolled else "Read your way", name, cap +
+           "Reading themes recolour the article only, never the launcher. Settings apply live (no submit); the radio dot grows in, nothing pops. Literata, Inter, Atkinson and OpenDyslexic are drawn with stand-in faces.")
     return f
 
 
@@ -6260,7 +6390,7 @@ def sm_state(b, name, x, y, state):
     elif state == "dl":
         b.text(f, "Downloadin' 9.1 MB of 23 MB", 24, yy + 10, BODY, 12, t["text"])
         b.rect(f, 24, yy + 36, W - 48, 6, t["muted"], 3); b.rect(f, 24, yy + 36, (W - 48) * 9.1 / 23, 6, t["accent"], 3)
-        btn(b, f, t, 16, H - 84, W - 32, "Nah, hang on", primary=False)
+        btn(b, f, t, 16, H - 84, W - 32, "Cancel", primary=False)
     else:
         sub = {"on": "412 of 418 articles have a vector", "novec": "No vectors yet · the first pass runs within the hour, or right away when plugged in",
                "off": "412 of 418 articles have a vector"}[state]
@@ -6287,7 +6417,7 @@ def sm_state(b, name, x, y, state):
             b.rect(f, 16, ry, W - 32, 72, "none", 18, stroke=t["text"], sw=1.5)
             b.text(f, "Turn smart topics off", 32, ry + 12, SUBF, 15, t["text"]); b.text(f, "Deletes the 23 MB model and every vector", 32, ry + 38, BODY, 11.5, t["dim"], w=W - 64)
     notes = {"opt": "Opt-in, copy from feed_smart.rs: Model, Download (once, 23 MB, release only, checksums pinned), Runs (after new articles while plugged in, about hourly on battery), Privacy. 'Not now' and 'Download 23 MB' are equal-width buttons; no topic chips before the model exists.",
-             "dl": "Downloading: determinate bar 'Downloadin' a of b', the buttons collapse to one 'Nah, hang on' (cancel). The sheet stays dismissable; the download keeps going.",
+             "dl": "Downloading: determinate bar 'Downloadin' a of b', the buttons collapse to one 'Cancel'. The sheet stays dismissable; the download keeps going.",
              "on": "On: vector count in accent, topic chips as 'label · count' (count in text_dim); tap a chip to filter the feed. The off row sits at the bottom with what it deletes.",
              "novec": "Model installed but nothing embedded yet: the count line explains when the first pass runs; the chip area is a muted note 'Not enough vectors to hang topics on yet.'",
              "off": "First tap arms the off row: danger tint and outline, label 'Tap again: delete the model and vectors', and a 3 s countdown bar draining; if it runs out the row fades back to normal (300 ms). Second tap deletes.",
@@ -6415,9 +6545,9 @@ def ws_consent(b, name, x, y, lv=1.0, after="off", tag="open", notes=(), exiting
     t, f = st_frame(b, "Drawer & search", name, x, y)
     st_subbar(b, f, t, "Drawer & search")
     yy = st_subhead(b, f, t, 88, "Command bar")
-    yy = st_switch_row(b, f, t, yy, "Contacts in search", "Search results include your contacts", True)
-    yy = st_switch_row(b, f, t, yy, "Web search suggestions (DuckDuckGo)", "Sends what you type to DuckDuckGo", after in ("on", "flipped"), hl=(after in ("pending", "flipped")))
-    yy = st_switch_row(b, f, t, yy, "Search-first", "Home opens the keyboard and frequent apps; dock hides", False)
+    yy = st_switch_row(b, f, t, yy, "Contacts in the command bar", "Command bar results include your contacts", True)
+    yy = st_switch_row(b, f, t, yy, "Web suggestions in the command bar (DuckDuckGo)", "Sends what you type in the command bar to DuckDuckGo", after in ("on", "flipped"), hl=(after in ("pending", "flipped")))
+    yy = st_switch_row(b, f, t, yy, "Search-first", "Home opens the command bar with the keyboard and frequent apps; dock hides", False)
     if lv > 0:
         b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55 * lv, name="scrim")
         cy = 150 + 24 * (1 - lv); op = None if lv >= 1 else lv
@@ -6446,14 +6576,14 @@ def ws_consent(b, name, x, y, lv=1.0, after="off", tag="open", notes=(), exiting
                 fy += 16 + 16 * (1 + len(body) // 36) + 18
             b.text(f, "Flip it off any time.", 36, cy + ch - 104, BODY, 12, t["dim"], w=cw - 40)
             bw = (cw - 40 - 12) / 2; by = cy + ch - 72
-            b.rect(f, 36, by, bw, 48, "none", 24, stroke=t["text"], sw=2, name="Nah, keep it local (default)")
+            b.rect(f, 36, by, bw, 48, "none", 24, stroke=t["text"], sw=2, name="Keep it local (default)")
             b.rect(f, 32, by - 4, bw + 8, 56, "none", 28, stroke=t["accent"], sw=2, name="focus ring (default)")
-            b.text(f, "Nah, keep it local", 36, by + 15, SUBF, 14, t["text"], w=bw, align="center")
-            if exiting:   # pressed: darker press layer + ripple dot, focus moved to Send it
-                b.rect(f, 36 + bw + 8, by - 4, bw + 8, 56, "none", 28, stroke=t["text"], sw=2, opacity=to, name="Send it pressed ring")
-            b.rect(f, 36 + bw + 12, by, bw, 48, t["accent"], 24, name="Send it")
-            if exiting: b.rect(f, 36 + bw + 12, by, bw, 48, t["text"], 24, opacity=0.22 * lv, name="Send it press layer")
-            b.text(f, "Send it", 36 + bw + 12, by + 15, SUBF, 14, t["bg"], w=bw, align="center")
+            b.text(f, "Keep it local", 36, by + 15, SUBF, 14, t["text"], w=bw, align="center")
+            if exiting:   # pressed: darker press layer + ripple dot, focus moved to Search the web
+                b.rect(f, 36 + bw + 8, by - 4, bw + 8, 56, "none", 28, stroke=t["text"], sw=2, opacity=to, name="Search the web pressed ring")
+            b.rect(f, 36 + bw + 12, by, bw, 48, t["accent"], 24, name="Search the web")
+            if exiting: b.rect(f, 36 + bw + 12, by, bw, 48, t["text"], 24, opacity=0.22 * lv, name="Search the web press layer")
+            b.text(f, "Search the web", 36 + bw + 12, by + 15, SUBF, 14, t["bg"], w=bw, align="center")
     gbar(b, f, t)
     theme_tag(b, f, t, f"Settings · web search consent · {tag} · {name}")
     for n_ in notes: note(b, f, t, 0, 0, W, n_)
@@ -6741,7 +6871,7 @@ def ra_access(b, name, x, y, state="none"):
     yy = ra_card(b, f, t, yy, "Grant one folder only", "Least access, where the system allows it. Works for a vendor app's own folder.", not sel_all,
                  chip="GrapheneOS / Android 11+ refuse Recordings/CallRecordings in the picker (“Can't use this folder”).")
     b.text(f, "EXTRA TWANG", 24, yy + 6, BODY, 10, t["dim"], ls=2); yy += 28
-    for i, (nm, d) in enumerate((("Show contact names", "Contacts permission · names instead of numbers"), ("Show who rang who", "Call log permission · matched by time and number"))):
+    for i, (nm, d) in enumerate((("Show contact names", "Contacts permission · names instead of numbers"), ("Show call direction", "Call log permission · matched by time and number"))):
         b.text(f, nm, 24, yy, SUBF, 15, t["text"]); b.text(f, d, 24, yy + 22, BODY, 10.5, t["dim"], w=W - 110)
         if state == "pending" and i == 1:
             b.rect(f, W - 60, yy + 4, 36, 20, t["accent"], 10, opacity=0.45); b.ell(f, W - 42, yy + 14, 7, t["surface"])
@@ -6864,32 +6994,26 @@ def rn_motion(b, name, x, y):
 # ---- G21 · ⋮ menu, banners, select ----
 def rm_menu(b, f, t, s=1.0, op=1.0, pressed=None, ay=96):
     """192 dp card anchored top-right (top+56, right 16) — scales from the ⋮ corner."""
-    rows = [("Refresh", "refresh"), ("Storage & cleanup", "pie"), ("Access", "key"), ("Recording settings (Phone app) ↗", "ext")]
-    mw, rh = 300, 48
-    mh = rh * len(rows) + 16
+    rows = ["Storage & cleanup", "Access"]   # rec_view.rs:838 rec_menu_view: text-only H4 rows
+    mw, rh = 192, 48
+    mh = rh * len(rows) + 8
     ax = W - 16
     mx, my = ax - mw * s, ay
     b.rect(f, mx, my, mw * s, mh * s, t["surface"], 16 * s, stroke=t["text"], shadow=(t["accent"], 3, 3), opacity=op if op < 1 else None, name="menu")
     if s < 0.7: return
-    for i, (lab, g) in enumerate(rows):
-        ry = my + 8 + i * rh
-        if i == pressed: b.rect(f, mx + 6, ry, mw - 12, rh, t["muted"], 10)
-        gx, gy = mx + 26, ry + rh / 2; c = t["text"]
-        if g == "refresh": b.path(f, [(gx + 7, gy - 4), (gx + 3, gy - 7), (gx - 3, gy - 7), (gx - 7, gy - 2), (gx - 6, gy + 4), (gx - 1, gy + 7), (gx + 5, gy + 5), (gx + 7, gy + 1)], c, 1.6); b.path(f, [(gx + 3, gy - 9), (gx + 7, gy - 4), (gx + 2, gy - 2)], c, 1.6)
-        elif g == "pie": b.ell(f, gx, gy, 8, "none", stroke=c, sw=1.6); b.path(f, [(gx, gy - 8), (gx, gy), (gx + 7, gy + 4)], c, 1.6)
-        elif g == "key": b.ell(f, gx - 3, gy, 4.5, "none", stroke=c, sw=1.6); b.path(f, [(gx + 1, gy), (gx + 9, gy), (gx + 9, gy + 4)], c, 1.6)
-        else: b.rect(f, gx - 7, gy - 6, 12, 12, "none", 2, stroke=c, sw=1.5); b.path(f, [(gx, gy - 9), (gx + 8, gy - 9), (gx + 8, gy - 1)], c, 1.5)
-        tt(b, f, lab, mx + 48, ry + 14, mw - 60, BODY, 12.5, t["text"])
+    for i, lab in enumerate(rows):
+        ry = my + 4 + i * rh
+        if i == pressed: b.rect(f, mx + 4, ry, mw - 8, rh, t["muted"], 10)
+        tt(b, f, lab, mx + 16, ry + 13, mw - 32, SUBF, 16, t["text"])
 
 
 def rm_open(b, name, x, y):
     t, f = rg_frame(b, "⋮ menu · open", name, x, y)
     rec_header(b, f, t); rg_search(b, f, t); rec_list(b, f, t, 172)
-    b.rect(f, 0, 0, W, H, t["bg"], opacity=0.45, name="scrim")
     b.ell(f, W - 34, 72, 18, t["muted"]); [b.ell(f, W - 34, 65 + k * 7, 1.6, t["text"]) for k in range(3)]
-    rm_menu(b, f, t, pressed=1)
+    rm_menu(b, f, t, pressed=0)
     rg_end(b, f, t, "⋮ menu · open", name,
-           "⋮ opens a 300 dp card anchored under the button (right 16) over a 45 % scrim: Refresh · Storage & cleanup · Access · Recording settings (Phone app) ↗. 48 dp rows with 20 dp glyphs; literal labels. Pressed row: muted fill, 90 ms. Tap scrim or Back closes.")
+           "⋮ opens a 192 dp card 56 dp under the header top, right 16 (rec_view.rs:838): Storage & cleanup · Access. Text-only 48 dp rows, literal labels, no glyphs. Pressed row: muted fill. The scrim is clear (tap outside or Back closes); the list stays readable behind it.")
     return f
 
 
@@ -6902,7 +7026,7 @@ def rm_motion(b, name, x, y):
         b.ell(fr, W - 34, 22, 14, t["muted"])
         rm_menu(b, fr, t, s=s, op=op, ay=44)
         b.text(f, f"{ms} ms", 24, oy + 8, BODY, 10.5, t["dim"])
-    b.text(f, "Enter: scale 0.3 → 1 and fade from the top-right corner (the ⋮), 160 ms ease-out; scrim fades 0 → 45 %. Exit runs back in 120 ms. Rows don't draw until the card is past 70 %.",
+    b.text(f, "Enter: scale 0.3 → 1 and fade from the top-right corner (the ⋮), 160 ms ease-out; the clear scrim only catches taps. Exit runs back in 120 ms. Rows don't draw until the card is past 70 %.",
            24, 112 + 4 * 280 + 6, BODY, 11, t["text"], w=W - 48)
     rg_end(b, f, t, "⋮ menu motion", name, h=1340)
     return f
@@ -6958,9 +7082,9 @@ def rs_select(b, name, x, y, review=False):
     b.rect(f, 0, H - 96, W, 96, t["surface"], 0, stroke=t["text"], sw=1.2)
     bw = (W - 44) / 2
     b.rect(f, 16, H - 76, bw, 44, t["muted"], 22); b.text(f, "Share", 16, H - 63, SUBF, 14, t["text"], w=bw, align="center")
-    b.rect(f, 28 + bw, H - 76, bw, 44, t["danger"], 22); b.text(f, "Trash that thang", 28 + bw, H - 63, SUBF, 14, t["bg"], w=bw, align="center")
+    b.rect(f, 28 + bw, H - 76, bw, 44, t["danger"], 22); b.text(f, "Delete", 28 + bw, H - 63, SUBF, 14, t["bg"], w=bw, align="center")
     nt = ("Review mode (banner Review, or Storage › Review): selection opens pre-filled with the review set; header names the set and the count ('Older than 90 days · 12 selected'), size below; list starts at the first selected row. Bar: Share / Trash that thang (danger) → Android's trash prompt."
-          if review else "Select (long-press a row): ✕ + 'N selected' in H2 and total size in Details; select-all box on the right (dash = some, ✓ = all). Bottom bar: Share (muted) and 'Trash that thang' in Theme::danger (was accent2). Header crossfades with the normal one.")
+          if review else "Select (long-press a row): ✕ + 'N selected' in H2 and total size in Details; select-all box on the right (dash = some, ✓ = all). Bottom bar: Share (muted) and 'Delete' in Theme::danger (was accent2). Header crossfades with the normal one.")
     rg_end(b, f, t, lab, name, nt)
     return f
 
@@ -6994,6 +7118,264 @@ def rb_notice_live(b, name, x, y):
     rec_list(b, clip, t, 0)
     rg_end(b, f, t, "notice · needs access", name, "Notice in context: appears above the list after a failed trash without all-audio access; 'Open Access' goes straight to the Access page.")
     return f
+
+
+# ---- Settings sheets reached from Look & theme / The Lowdown (ui.rs:4166 weather, 4459 icon style, 7576 shape; edit_view.rs:860 theme picker) ----
+SHAPE_CODE = ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop", "Bevel", "Notch", "Scoop", "Leaf"]   # IconShape::ALL
+
+
+def st_pill_item(b, f, t, x, y, label_, on=False, w=None, col=None):
+    """edit_item: 32 dp muted pill, P text; a selected choice gets a 2 dp accent ring. Returns its width."""
+    w = w or round(len(label_) * 7.6 + 26)
+    b.rect(f, x, y, w, 32, t["muted"], 16, stroke=t["accent"] if on else None, sw=2)
+    tt(b, f, label_, x + 12, y + 8, w - 24, BODY, 12.5, col or t["text"])
+    return w
+
+
+def st_sheet_body(b, f, t, top, name_="sheet body"):
+    """Bottom sheet (Edit sheet): 40 % scrim, surface card rounded 24 on top, max 560 dp, scrolls inside."""
+    b.rect(f, 0, 0, W, H, "#000000", opacity=0.38, name="scrim")
+    return b.frame(name_, 0, top, W, H - top, t["surface"], parent=f, clip=True, radii=(24, 24, 0, 0))
+
+
+def st_preset_row(b, s, t, y, nm, sub, icons, on=False, remixed=False):
+    th = real_theme(f"{nm} {t['mode'].title()}")
+    b.rect(s, 16, y, W - 32, 88, t["muted"], 14, stroke=t["accent"] if on else None, sw=2)
+    th_ = b.frame(f"thumb {nm}", 24, y + 8, 44, 72, th["bg"], parent=s, clip=True, radii=(8, 8, 8, 8)); wp_fill(b, th_, f"{nm} {t['mode'].title()}", real=True)
+    tt(b, s, nm, 80, y + 10, W - 32 - 80 - (152 if on else 16), SUBF, 15, t["text"])
+    tt(b, s, sub, 80, y + 34, W - 32 - 80 - 16, BODY, 11.5, t["dim"])
+    for k, col in enumerate((th["accent"], th["accent2"], th["text"])): b.ell(s, 88 + k * 16, y + 66, 6, col)
+    tx = 136
+    for tg in [icons] + (["remixed"] if remixed else []):
+        tw = len(tg) * 7 + 16
+        b.rect(s, tx, y + 57, tw, 20, t["surface"], 10); b.text(s, tg, tx, y + 60, BODY, 10.5, t["text"], w=tw, align="center"); tx += tw + 6
+    if on:
+        b.rect(s, W - 32 - 8 - 132, y + 6, 132, 26, t["surface"], 13)
+        tt(b, s, "Next background", W - 32 - 8 - 132, y + 11, 132, BODY, 12.5, t["text"], align="center")
+    return y + 92
+
+
+def st_theme_sheet(b, name, x, y, state="top"):
+    """Themes sheet (edit_view.rs:860-1097) opened from Settings › Look & theme › Theme (no workspace target)."""
+    t = THEMES[name]; f = b.frame(f"Themes sheet · {state} · {name}", x, y, W, H, t["bg"]); wp_fill(b, f, name)
+    top = H - 560
+    s = st_sheet_body(b, f, t, top)
+    pn = "Tang"
+    if state == "presets":
+        yy = 16 - 8
+        b.text(s, "Presets", 16, yy, BODY, 12, t["dim"]); yy += 24
+        rows = [("Tang", "4 backgrounds · original · leaf", "original", True), ("Stone", "4 backgrounds · original · squircle", "original", False),
+                ("Wood", "4 backgrounds · original · round", "original", False), ("Steel", "4 backgrounds · tinted · bevel", "tinted", False),
+                ("Craft", "4 backgrounds · tinted · notch", "tinted", False)]
+        for nm, sub, ic, on in rows: yy = st_preset_row(b, s, t, yy, nm, sub, ic, on)
+        st_pill_item(b, s, t, 16, yy + 4, "Import…  (Omarchy theme folder)")
+        b.rect(f, W - 8, top + 12, 4, 120, t["dim"], 2, opacity=0.5, name="scrollbar")
+    else:
+        b.text(s, "Themes", 16, 16, SUBF, 21, t["text"])
+        b.text(s, "Themes are presets: slap one on, then remix the thang", 16, 50, BODY, 12.5, t["dim"], w=W - 32)
+        yy = 94
+        if state == "top":
+            b.text(s, pn, 16, yy, SUBF, 16, t["text"]); yy += 32
+        else:
+            b.text(s, f"{pn}, remixed", 16, yy, SUBF, 16, t["text"])
+            b.text(s, "You changed the thang, it's your own gang", 16, yy + 24, BODY, 12.5, t["dim"], w=W - 32); yy += 52
+            w1 = st_pill_item(b, s, t, 16, yy, "Restore preset"); st_pill_item(b, s, t, 16 + w1 + 8, yy, "Forget preset"); yy += 40
+            st_pill_item(b, s, t, 16, yy, "Undo: restore previous look"); yy += 40
+        b.text(s, "Look · each bit on its own, no gang-up", 16, yy + 8, BODY, 12, t["dim"]); yy += 32
+        b.text(s, "Wallpaper ›  " + ("Tang #2" if state == "top" else "your own pic"), 16, yy, SUBF, 15, t["text"]); yy += 28
+        w1 = st_pill_item(b, s, t, 16, yy, "Pick from the system")
+        st_pill_item(b, s, t, 16 + w1 + 8, yy, "The preset's own", on=state == "top")
+        st_pill_item(b, s, t, 16, yy + 40, "Leave it to the system"); yy += 80
+        b.text(s, "Colours ›", 16, yy + 6, SUBF, 15, t["text"])
+        st_pill_item(b, s, t, 108, yy, "From the wallpaper", on=state != "top")
+        st_pill_item(b, s, t, 16, yy + 40, "Fixed (from the preset)", on=state == "top"); yy += 80
+        b.text(s, "Icons ›  original · swap 'em from Home › Icons, no harangue", 16, yy, BODY, 12, t["dim"], w=W - 32); yy += 40
+        st_pill_item(b, s, t, 16, yy, "Set as lock screen wallpaper"); yy += 40
+        b.text(s, "Presets", 16, yy + 8, BODY, 12, t["dim"]); yy += 32
+        st_preset_row(b, s, t, yy, "Tang", "4 backgrounds · original · leaf", "original", True, remixed=state != "top")
+    gbar(b, f, t)
+    tag_ = {"top": "applied preset", "remixed": "remixed + undo", "presets": "scrolled to Presets"}[state]
+    theme_tag(b, f, t, f"Settings › Look & theme › Theme · Themes sheet · {tag_} · {name}")
+    if state == "top":
+        note(b, f, t, 0, 0, W, "Opened from Settings › Look & theme › Theme: Settings closes and the Themes sheet rises over home (scrim 40 %, max 560 dp, scrolls). Header = the preset's name; the Look block edits wallpaper, colours and icons each on its own; the picked choice wears a 2 dp accent ring.")
+        note(b, f, t, 0, 0, W, "Order as built: intro, header, Look · each bit on its own, Wallpaper ›, Colours ›, Icons ›, Set as lock screen wallpaper (Settings only), Presets. Tap the scrim or Back to close.")
+    elif state == "remixed":
+        note(b, f, t, 0, 0, W, "Remixed: the header gains a line and Restore preset / Forget preset fold in (height 0 → 32 + fade). Undo: restore previous look shows for 6 s after colours were adopted from a new wallpaper, then folds away. The preset tile adds a \"remixed\" tag (fade + 3 dp rise).")
+    else:
+        note(b, f, t, 0, 0, W, "Scrolled to Presets: one row per preset: its wallpaper thumb (44 × 72), name, subtitle (backgrounds · icons · shape), palette dots, icon tag. The applied one wears the accent ring and Next background. Last row: Import…  (Omarchy theme folder). No Default row here; that one is only in a workspace's look sheet.")
+    return f
+
+
+def st_icon_sheet(b, name, x, y, loading=False):
+    """Icon style sheet (ui.rs:4459-4545): opened from Settings › Look & theme › Icon style."""
+    t = THEMES[name]; f = b.frame(f"Icon style sheet · {'loading' if loading else 'packs'} · {name}", x, y, W, H, t["bg"]); wp_fill(b, f, name)
+    top = 300
+    s = st_sheet_body(b, f, t, top)
+    b.text(s, "Icon style", 20, 20, SUBF, 22, t["text"])
+    rows = [("Original", "Icons as they came", None, True), ("Tinted", "One-color layer in your theme's twang · 92 % have one", None, False)]
+    if not loading: rows += [("Arcticons", "Icon pack · dresses 41 / 48 apps", 85, False), ("Lawnicons", "Icon pack · dresses 37 / 48 apps", 77, False)]
+    yy = 60
+    for nm, d, cov, sel in rows:
+        b.rect(s, 12, yy, W - 24, 72, t["muted"] if sel else t["surface"], 16, stroke=t["accent"] if sel else None, sw=2)
+        for k in range(3):
+            cx = 36 + k * 30
+            if nm == "Tinted": tinted_icon(b, s, t, cx, yy + 22, 26, "SMV"[k])
+            elif nm == "Original": b.rect(s, cx - 13, yy + 23, 26, 26, [t["accent"], t["accent2"], t["hl"]][k], 8)
+            else: b.ell(s, cx, yy + 36, 13, t["text"])
+        b.text(s, nm, 132, yy + 12, SUBF, 15, t["text"])
+        b.text(s, d, 132, yy + 34, BODY, 11, t["dim"], w=W - 24 - 132 - 8)
+        if cov: b.rect(s, 132, yy + 60, (W - 180) * cov / 100, 4, t["accent"], 2); b.rect(s, 132 + (W - 180) * cov / 100, yy + 60, (W - 180) * (100 - cov) / 100, 4, t["bg"], 2)
+        yy += 80
+    if loading:
+        b.text(s, "Looking for icon packs…", 20, yy + 4, BODY, 12, t["dim"]); yy += 28
+    b.text(s, "Packs = installed apps with an ADW/Nova appfilter. Any app a pack skips gets Tinted.", 20, yy + 8, BODY, 11, t["dim"], w=W - 40)
+    gbar(b, f, t)
+    theme_tag(b, f, t, f"Settings › Look & theme › Icon style · {'looking for packs' if loading else 'packs found'} · {name}")
+    if loading:
+        note(b, f, t, 0, 0, W, "First open: Original and Tinted show at once; while the appfilter scan runs, one dim line \"Looking for icon packs…\". Found packs then fold in below (height + fade) and the line fades out.")
+    else:
+        note(b, f, t, 0, 0, W, "Rows: Original (\"Icons as they came\"), Tinted (share of apps with a monochrome layer), one per pack (\"Icon pack · dresses n / tot apps\" + coverage bar). The current style is the filled row with the accent ring; tap applies and closes. Scrim tap or Back closes.")
+    return f
+
+
+def st_shape_sheet(b, name, x, y, cur="Leaf"):
+    """Icon shape picker (ui.rs:7576): scrim + card at the bottom over the Look & theme page; 96 dp cells."""
+    t, f = st_frame(b, f"Icon shape picker · {cur}", name, x, y)
+    st_look_rows(b, f, t, cur)
+    b.rect(f, 0, 0, W, H, "#000000", opacity=0.38, name="scrim")
+    cw = 96; per = 3 if W - 24 - 24 < 4 * cw else 4
+    n_rows = (len(SHAPE_CODE) + per - 1) // per
+    ch = n_rows * 92 + 56
+    cy = H - 12 - 22 - ch
+    b.rect(f, 12, cy, W - 24, ch, t["surface"], 24, stroke=t["text"], sw=2, shadow=(t["accent"], 4, 4))
+    b.text(f, "Icon shape", 32, cy + 16, SUBF, 17, t["text"])
+    for k, nm in enumerate(SHAPE_CODE):
+        r_, q = divmod(k, per)
+        in_row = min(per, len(SHAPE_CODE) - r_ * per)
+        x0 = (W - in_row * cw) / 2 + q * cw; y0 = cy + 48 + r_ * 92
+        on = nm == cur
+        if on: b.rect(f, x0 + 4, y0, cw - 8, 86, t["muted"], 12)
+        b.shape(f, x0 + (cw - 48) / 2, y0 + 8, 48, {"System": "Circle", "Rounded": "Round"}.get(nm, nm), t["accent"])
+        b.text(f, nm, x0, y0 + 62, BODY, 11, t["text"], w=cw, align="center")
+    gbar(b, f, t)
+    theme_tag(b, f, t, f"Settings › Look & theme › Icon shape · picker · {cur} selected · {name}")
+    note(b, f, t, 0, 0, W, f"Icon shape row opens this card over Look & theme (Settings stays open). Ten 48 dp accent swatches in IconShape::ALL order: System (the device mask's corner), Circle, Squircle, Rounded, Square, Teardrop, Bevel, Notch, Scoop, Leaf. The current one ({cur}) sits on a muted 12 dp plate.")
+    note(b, f, t, 0, 0, W, "Tap a shape: it applies, the card closes and the Icon shape row's value changes. Tap the scrim or Back closes without a change.")
+    return f
+
+
+def st_look_rows(b, f, t, shape=None, theme_=None):
+    st_subbar(b, f, t, "Look & theme")
+    yy = 88
+    yy = st_nav_row(b, f, t, yy, "Theme", theme_ or t.get("theme", "Tang"))
+    yy = st_switch_row(b, f, t, yy, "Dark mode", "Light or dark colours for this theme; a new wallpaper never flips it", t["mode"] == "dark")
+    yy = st_nav_row(b, f, t, yy, "Icon style", t.get("icon_style", "Original"))
+    yy = st_nav_row(b, f, t, yy, "Wallpaper", "Opens the system wallpaper picker")
+    yy = st_nav_row(b, f, t, yy, "Icon shape", shape or t.get("icon_shape", "Leaf"))
+    return yy
+
+
+def st_weather_form(b, name, x, y, state="off"):
+    """Weather in the Lowdown card (ui.rs:4166-4330): states off / editing / error / places / on."""
+    t, f = st_frame(b, f"Weather · {state}", name, x, y)
+    st_subbar(b, f, t, "The Lowdown")
+    st_nav_row(b, f, t, 88, "Calendars", "Which calendars show in the Lowdown")
+    st_nav_row(b, f, t, 148, "Weather in the Lowdown", "Location and units (Open-Meteo)")
+    b.rect(f, 0, 0, W, H, "#000000", opacity=0.38, name="scrim")
+    cw = W - 32; cx = 16; cy = 96
+    place = {"off": "", "editing": "Berl", "error": "Berlni", "places": "Berlin, Germany", "on": "Berlin, Germany"}[state]
+    rows = [("Location", place or "Where ya at?", "Your city stays on this phone. Only its coordinates go out."),
+            ("Provider", "Open-Meteo", "Keyless open API. Sends lat, lon, units. Nothang that's you."),
+            ("Refresh", "Every 2 h, unmetered", "Only while chargin' on unmetered. Never wakes your phone."),
+            ("Units", "°C", "")]
+    extra = (56 if state == "editing" else 0) + (24 if state == "error" else 0) + (3 * 48 if state == "places" else 0)
+    ch = 108 + 3 * 72 + 44 + extra + 12 + 48 + 16
+    b.rect(f, cx, cy, cw, ch, t["surface"], 24, stroke=t["text"], sw=2, shadow=(t["accent"], 4, 4))
+    g_cloud(b, f, cx + 20, cy + 18, t["accent"], k=1.3)
+    b.text(f, "Weather in the Lowdown", cx + 64, cy + 20, SUBF, 19, t["text"])
+    b.text(f, "Off till you say so. No GPS, no account, no tracking.", cx + 20, cy + 58, BODY, 12, t["dim"], w=cw - 40)
+    yy = cy + 108
+    for lab, val, sub in rows:
+        b.text(f, lab, cx + 20, yy, SUBF, 15, t["text"])
+        if lab == "Location" and state == "editing":
+            b.rect(f, cx + cw - 20 - 180, yy - 7, 180, 32, t["bg"], 16, stroke=t["accent"], sw=2)
+            tt(b, f, val + "▏", cx + cw - 20 - 168, yy, 156, BODY, 13, t["text"])
+        else:
+            vw = min(180, len(val) * 7.8 + 26)
+            b.rect(f, cx + cw - 20 - vw, yy - 7, vw, 32, t["muted"], 16)
+            tt(b, f, val, cx + cw - 20 - vw + 12, yy, vw - 24, BODY, 13, t["dim"] if val == "Where ya at?" else t["text"])
+        if sub: b.text(f, sub, cx + 20, yy + 30, BODY, 11, t["dim"], w=cw - 40)
+        yy += 72 if sub else 44
+        if lab == "Location":
+            if state == "editing":
+                b.rect(f, cx + 20, yy - 4, cw - 40, 48, t["accent"], 24); b.text(f, "Look it up", cx + 20, yy + 10, SUBF, 15, t["bg"], w=cw - 40, align="center"); yy += 56
+            if state == "error":
+                b.text(f, "Who the what? Check the spelling, or try a town next door.", cx + 20, yy - 6, BODY, 11.5, t["accent"], w=cw - 40); yy += 24
+            if state == "places":
+                for i, p in enumerate(("Berlin, Germany", "Berlin, New Hampshire, US", "Berlin, Wisconsin, US")):
+                    b.text(f, p, cx + 20, yy + 12, BODY, 13, t["accent"] if i == 0 else t["dim"], w=cw - 40); yy += 48
+    by = cy + ch - 16 - 48; bw = (cw - 40 - 12) / 2
+    was_on = state == "on"; ready = state in ("places", "on")
+    b.rect(f, cx + 20, by, bw, 48, t["muted"], 24)
+    b.text(f, "Turn weather off" if was_on else "Not now", cx + 20, by + 14, SUBF, 14, t["text"], w=bw, align="center")
+    b.rect(f, cx + 32 + bw, by, bw, 48, t["accent"] if ready else t["muted"], 24)
+    b.text(f, "Save" if was_on else "Turn on", cx + 32 + bw, by + 14, SUBF, 14, t["bg"] if ready else t["dim"], w=bw, align="center")
+    if state == "editing": keyboard(b, f, t, H - 290)
+    gbar(b, f, t)
+    cap = {"off": "first open, no place yet", "editing": "typing a place", "error": "no match", "places": "pick one of several matches", "on": "already on · edit"}[state]
+    theme_tag(b, f, t, f"Settings › The Lowdown › Weather in the Lowdown · {cap} · {name}")
+    notes = {
+        "off": "Card at the top (96 dp down), not a bottom sheet. Nothing is on until Turn on. With no place yet, Turn on is muted and does nothing (disabled); Not now closes.",
+        "editing": "Tapping Location turns the value into a text field (\"Where ya at?\") with the keyboard. Look it up grows in under it (height 0 → 56 + fade) so the form submits with a button too; the ✓ key does the same.",
+        "error": "Lookup found nothing: one accent status line under Location (the copy from ui.rs:4147). While it runs the line reads \"Looking up…\".",
+        "places": "Several matches: one 48 dp row each; the picked one is accent, the rest dim. Turn on is ready (accent) once a place is set.",
+        "on": "Weather already on: the buttons say Turn weather off / Save. Turn weather off turns it off and closes; Save keeps the edits.",
+    }
+    note(b, f, t, 0, 0, W, notes[state])
+    return f
+
+
+def st_search_none(b, name, x, y):
+    t, f = st_frame(b, "Search no match", name, x, y)
+    st_back(b, f, t); st_title(b, f, t, "Settings")
+    d = pill_focus(b, f, t, 160)
+    pill_body(b, f, t, 16 + d, 160 + d, W - 32, q="zebra", kb=None, hint="Search settings")
+    b.text(f, "No settings match", 16 + 16, 236, BODY, 13, t["dim"])
+    keyboard(b, f, t, H - 300)
+    gbar(b, f, t)
+    theme_tag(b, f, t, f"Settings · search · no match · {name}")
+    note(b, f, t, 0, 0, W, "Query with no hits: the category list folds away and one dim line \"No settings match\" folds in (height 0 → 64 + fade, ui.rs:6927). Clearing the query folds it back out and the categories return.")
+    return f
+
+
+def st_sheet_motion(b, name, x, y):
+    t = THEMES[name]
+    f = b.frame(f"Settings · sheets in / out · {name}", x, y, W, H, t["surface"], clip=True)
+    b.text(f, "THEMES · ICON STYLE · ICON SHAPE · WEATHER", 24, 52, BODY, 10, t["dim"])
+    b.text(f, "Sheets in / out", 24, 68, SUBF, 24, t["text"])
+    cw, ch_ = 112, 200
+    for row, (lab, card) in enumerate((("Bottom sheet (Themes, Icon style, Icon shape)", False), ("Top card (Weather in the Lowdown)", True))):
+        oy = 120 + row * (ch_ + 72)
+        b.text(f, lab, 24, oy, BODY, 12, t["text"], w=W - 48)
+        for k, p in enumerate((0.0, 0.5, 1.0)):
+            px_ = 24 + k * (cw + 12); py_ = oy + 26
+            c = b.frame(f"p {int(p * 100)} %", px_, py_, cw, ch_, t["bg"], parent=f, clip=True, radii=(12, 12, 12, 12))
+            b.rect(c, 0, 0, cw, ch_, "#000000", opacity=round(0.38 * p, 2))
+            if card:
+                b.rect(c, 8, 22 + 12 * (1 - p), cw - 16, 120, t["surface"], 12, stroke=t["text"], sw=1, opacity=round(max(p, 0.01), 2))
+            else:
+                sy = ch_ - 120 * p
+                b.rect(c, 0, sy, cw, 130, t["surface"], 12, stroke=t["text"], sw=1)
+            b.rect(c, 0, 0, cw, ch_, "none", 12, stroke=t["text"], sw=1.5)
+            b.text(f, f"{int(p * 100)} %", px_, py_ + ch_ + 8, BODY, 10, t["dim"], w=cw, align="center")
+    lines = ["Open: the scrim fades 0 → 38 % while the sheet rises from below the screen edge (or the weather card fades in with a 12 dp drop). Close runs it in reverse; the sheet stays drawn until it is fully off-screen.",
+             "Rows that come and go inside a sheet (Restore / Forget preset, Undo, Look it up, found icon packs) fold: height 0 → full + fade, never a cut.",
+             "Reduce motion: scrim and sheet jump to their end state."]
+    yy = 120 + 2 * (ch_ + 72) + 8
+    for s_ in lines: b.text(f, s_, 24, yy, BODY, 11, t["text"], w=W - 48); yy += 15 * (1 + len(s_) // 50) + 10
+    theme_tag(b, f, t, f"Settings · sheets in / out · {name}")
+    return f
+
 
 
 if __name__ == "__main__":
@@ -7152,6 +7534,11 @@ if __name__ == "__main__":
         tw_home(b, "Steel Dark", X0 + 3 * GAP, Y, [("wordmark", 0, 0, 4, 2, False), ("lowdown", 0, 2, 4, 2, True)], "tall 4×2",
                 "Wordmark scales with height. Lowdown at 4×2 adds the next event or alarm. Workspaces stays 1 row tall (horizontal resize only).")
         tw_spec(b, X0 + 4 * GAP, Y)
+        Y2 = Y + H + 300
+        label(b, "Widget picker (ui.rs:4693) and the app pin request sheet (ui.rs:5313, pin-sheet)", X0, Y2 - 60)
+        tw_picker(b, "Tang Dark", X0, Y2); tw_picker_states(b, "Tang Light", X0 + GAP, Y2)
+        tw_pin(b, "Tang Light", X0 + 2 * GAP, Y2, "widget"); tw_pin(b, "Tang Dark", X0 + 3 * GAP, Y2, "widget")
+        tw_pin(b, "Tang Light", X0 + 4 * GAP, Y2, "shortcut"); tw_pin_motion(b, "Tang Light", X0 + 5 * GAP, Y2)
     elif sec == "togglemotion":
         Y = 5500
         label(b, "Toggle motion — sticker, stretch, ink, ripple, pending (spec P)", X0, Y - 60)
@@ -7180,11 +7567,11 @@ if __name__ == "__main__":
         Y = 0
         label(b, "Web search opt-in — sheet rises over Settings, three facts, equal buttons (G20)", X0, Y - 60)
         ws_consent(b, "Tang Light", X0, Y, lv=0.35, tag="enter ~60 ms (rises 24 dp, fades in; copy waits)")
-        ws_consent(b, "Tang Light", X0 + GAP, Y, tag="open (Keep it local is the outlined default)", notes=("Change from code: the one long paragraph becomes three labelled facts (Sent / Seen / Never leaves) with glyphs; buttons are equal width, side by side, local first and focused.", "Tapping the scrim = Nah, keep it local. Back does the same."))
+        ws_consent(b, "Tang Light", X0 + GAP, Y, tag="open (Keep it local is the outlined default)", notes=("Change from code: the one long paragraph becomes three labelled facts (Sent / Seen / Never leaves) with glyphs; buttons are equal width, side by side, local first and focused.", "Tapping the scrim = Keep it local. Back does the same."))
         ws_consent(b, "Tang Dark", X0 + 2 * GAP, Y, tag="open")
-        ws_consent(b, "Tang Light", X0 + 3 * GAP, Y, lv=0.7, after="off", exiting=True, tag="exit after Send it (pressed; sinks 24 dp, copy + card fade together)")
-        ws_consent(b, "Tang Light", X0 + 4 * GAP, Y, lv=0, after="flipped", tag="after Send it (sheet gone; Web search switch flips on)")
-        ws_consent(b, "Tang Light", X0 + 5 * GAP, Y, lv=0, after="off", tag="after Nah, keep it local (switch stays off)")
+        ws_consent(b, "Tang Light", X0 + 3 * GAP, Y, lv=0.7, after="off", exiting=True, tag="exit after Search the web (pressed; sinks 24 dp, copy + card fade together)")
+        ws_consent(b, "Tang Light", X0 + 4 * GAP, Y, lv=0, after="flipped", tag="after Search the web (sheet gone; Web search switch flips on)")
+        ws_consent(b, "Tang Light", X0 + 5 * GAP, Y, lv=0, after="off", tag="after Keep it local (switch stays off)")
         Y2 = Y + H + 300
         label(b, "Web suggestion rows — globe tiles under a DuckDuckGo header, apart from phone results (G20)", X0, Y2 - 60)
         ws_results(b, "Tang Light", X0, Y2, notes=("Change from code: the provider label moves from every row into one header; each row gets a globe tile and a trailing ↗ (leaves Tang). Typed prefix plain, suggested rest in the highlight colour.", "Rows only show after consent, for 3+ letters, never for keypad digits or > / # commands. Old rows stay while the next answer loads (no flicker)."))
@@ -7224,6 +7611,9 @@ if __name__ == "__main__":
         wp_picker_phone(b, "Tang Light", X0 + 3 * GAP, Y)
         wp_picker_phone(b, "Tang Dark", X0 + 4 * GAP, Y)
         ws_motion(b, X0 + 5 * GAP, Y)
+        ws_editor(b, "Tang Light", X0 + 6 * GAP, Y, confirm=1.0)
+        ws_editor(b, "Tang Dark", X0 + 7 * GAP, Y, confirm=1.0)
+        ws_confirm_motion(b, "Tang Light", X0 + 8 * GAP, Y)
         Y2 = Y + H + 300
         ws_states(b, X0, Y2)
         wp_headers(b, X0 + 3 * GAP + 80, Y2)
@@ -7297,14 +7687,14 @@ if __name__ == "__main__":
         ra_settings(b, L_, X0, Y); ra_settings(b, D_, X0 + GAP, Y); ra_settings(b, L_, X0 + 2 * GAP, Y, "loading")
         ra_tang_states(b, D_, X0 + 3 * GAP, Y)
         fs_hub(b, L_, X0 + 4 * GAP, Y, True); fs_hub(b, D_, X0 + 5 * GAP, Y, False)
-        Y += 1100 + 560
+        Y += 1180 + 560
         label(b, "Feed · History with the date rail (feed_history.rs)", X0, Y - 60)
         hist_page(b, L_, X0, Y); hist_page(b, D_, X0 + GAP, Y); hist_page(b, L_, X0 + 2 * GAP, Y, "drag"); hist_page(b, D_, X0 + 3 * GAP, Y, "empty")
         hist_motion(b, L_, X0 + 4 * GAP, Y)
     elif sec == "feedgaps2":
         L_, D_ = "Tang Light", "Tang Dark"; Y = 0
         label(b, "Read your way (reader typography + reading themes)", X0, Y - 60)
-        ryw_sheet(b, L_, X0, Y, 2, 1); ryw_sheet(b, D_, X0 + GAP, Y, 4, 3); ryw_motion(b, L_, X0 + 2 * GAP, Y)
+        ryw_sheet(b, L_, X0, Y, 2, 1); ryw_sheet(b, D_, X0 + GAP, Y, 4, 3, scrolled=True); ryw_motion(b, L_, X0 + 2 * GAP, Y)
         Y += H + 560
         label(b, "Smart topics: every state (feed_smart.rs)", X0, Y - 60)
         for i, (nm_, st_) in enumerate(((L_, "opt"), (D_, "dl"), (L_, "on"), (D_, "novec"), (L_, "off"), (D_, "err"))):
@@ -7392,6 +7782,16 @@ if __name__ == "__main__":
         st_workspaces(b, "Tang Dark", X0 + 6 * GAP, Y3, feed=False)
         st_lowdown(b, "Tang Light", X0 + 7 * GAP, Y3)
         st_lowdown(b, "Tang Dark", X0 + 8 * GAP, Y3)
+    elif sec == "settings3":
+        Y = 0; L_, D_ = "Tang Light", "Tang Dark"
+        label(b, "Settings sheets: Themes, Icon style, Icon shape (Look & theme); search no match", X0, Y - 60)
+        st_theme_sheet(b, L_, X0, Y, "top"); st_theme_sheet(b, D_, X0 + GAP, Y, "remixed"); st_theme_sheet(b, L_, X0 + 2 * GAP, Y, "presets")
+        st_icon_sheet(b, D_, X0 + 3 * GAP, Y); st_icon_sheet(b, L_, X0 + 4 * GAP, Y, loading=True)
+        st_shape_sheet(b, L_, X0 + 5 * GAP, Y, "Leaf"); st_shape_sheet(b, D_, X0 + 6 * GAP, Y, "Notch")
+        st_search_none(b, D_, X0 + 7 * GAP, Y); st_sheet_motion(b, L_, X0 + 8 * GAP, Y)
+        Y2 = Y + H + 460
+        label(b, "Weather in the Lowdown (from Settings › The Lowdown, ui.rs:4166)", X0, Y2 - 60)
+        for i, (n_, st_) in enumerate(((L_, "off"), (D_, "editing"), (L_, "error"), (D_, "places"), (L_, "on"))): st_weather_form(b, n_, X0 + i * GAP, Y2, st_)
     elif sec == "calendars":
         Y = 0; L_, D_ = "Tang Light", "Tang Dark"
         label(b, "Calendars — list, states, add, edit (calendars_view.rs)", X0, Y - 60)
