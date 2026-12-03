@@ -888,23 +888,38 @@ public final class LauncherBridge {
     static volatile int iconShape = 0;
     public static void setIconShape(int s) { iconShape = s; }
 
+    /**
+     * CSS Borders 4 corner-shape (port of tang_ui::corner_shape): a px×px
+     * square whose four corners keep an r×r box with a superellipse(k) curve,
+     * |x/r|^e + |y/r|^e = 1, e = 2^k, about the box's inner corner (k ≥ 0).
+     */
+    static android.graphics.Path cornerShapePath(int px, float r, float k) {
+        android.graphics.Path p = new android.graphics.Path();
+        double e = Math.pow(2, k);
+        int n = 24;
+        // [outer corner x, y, a = arriving edge dir, b = leaving edge dir]
+        float[][] f = { {0, 0, 0, 1, 1, 0}, {px, 0, -1, 0, 0, 1}, {px, px, 0, -1, -1, 0}, {0, px, 1, 0, 0, -1} };
+        boolean first = true;
+        for (float[] c : f) {
+            for (int i = 0; i <= n; i++) {
+                double th = i * Math.PI / 2 / n;
+                double u = Math.pow(Math.max(0, Math.cos(th)), 2 / e), v = Math.pow(Math.max(0, Math.sin(th)), 2 / e);
+                double pp = 1 - v, q = 1 - u;
+                float x = (float) (c[0] + (c[2] * pp + c[4] * q) * r), y = (float) (c[1] + (c[3] * pp + c[5] * q) * r);
+                if (first) { p.moveTo(x, y); first = false; } else p.lineTo(x, y);
+            }
+        }
+        p.close();
+        return p;
+    }
+
     static android.graphics.Path shapePath(int s, int px) {
         android.graphics.Path p = new android.graphics.Path();
         android.graphics.RectF r = new android.graphics.RectF(0, 0, px, px);
         float k;
         switch (s) {
             case 1: p.addOval(r, android.graphics.Path.Direction.CW); return p;
-            case 2: {
-                // Superellipse-ish squircle: four cubic arcs.
-                float h = px / 2f, c = px * 0.04f;
-                p.moveTo(h, 0);
-                p.cubicTo(px - c, 0, px, c, px, h);
-                p.cubicTo(px, px - c, px - c, px, h, px);
-                p.cubicTo(c, px, 0, px - c, 0, h);
-                p.cubicTo(0, c, c, 0, h, 0);
-                p.close();
-                return p;
-            }
+            case 2: return cornerShapePath(px, px * 0.5f, 2f);
             case 3: k = px * 0.22f; p.addRoundRect(r, k, k, android.graphics.Path.Direction.CW); return p;
             case 4: k = px * 0.06f; p.addRoundRect(r, k, k, android.graphics.Path.Direction.CW); return p;
             case 5: {

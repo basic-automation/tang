@@ -8,6 +8,7 @@ description = "Android-only glue: JNI natives, LauncherApps data, icons, actions
 
 [dependencies]
 tang-core = { path = "../core" }
+tang-theme = { path = "../theme" }
 tang-feed = { path = "../feed", features = ["ort"] }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }

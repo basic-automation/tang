@@ -20,7 +20,7 @@ use tang_core::AppId;
 use crate::RawApp;
 
 #[cfg(target_os = "android")]
-const VERSION: u32 = 1;
+const VERSION: u32 = 2; // 2: squircle = CSS corner-shape squircle
 
 /// Icon shape (see `LauncherBridge.setIconShape`); part of the cache key.
 pub static SHAPE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

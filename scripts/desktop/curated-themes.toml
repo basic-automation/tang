@@ -1,5 +1,7 @@
 # Curated themes: the picker, each theme applied from the palette, then
-# Stone 1 switched to dark in Settings → Look & theme.
+# Stone 1 switched to dark in Settings → Look & theme, then Wallpaper (auto)
+# in both modes. Curated themes cover every icon shape (Stone squircle, Wood
+# rounded, Steel square, Craft teardrop, Tang circle).
 #   scripts/desktop.sh --headless --data <fresh dir> --script scripts/desktop/curated-themes.toml
 [[step]]
 wait = 2000
@@ -115,3 +117,59 @@ wait = 1500
 key = "back"
 wait = 2000
 shot = "stone-1-dark"
+# Wallpaper (auto): the wallpaper's own hint first, then Dark mode on and off.
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme wallpaper"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "auto-default"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = "Dark mode"
+wait = 2000
+shot = "auto-settings-toggled"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+shot = "auto-toggled"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = "Dark mode"
+wait = 2000
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+shot = "auto-toggled-back"

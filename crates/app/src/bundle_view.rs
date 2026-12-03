@@ -860,6 +860,10 @@ impl LauncherView {
                 Ok(true) => {
                     if which == 1 {
                         v.bundles.wall.succeeded(&key, &v.paths.cache);
+                        // A new system wallpaper: the cached Wallpaper (auto)
+                        // palette was generated from the old one.
+                        v.bundles.wallpaper_theme = None;
+                        v.bundles.wallpaper_tuning = None;
                         // Tang's own set: its id so it is never "adopted".
                         if let Some(id) = id {
                             v.bundles.wall.set_seen(id, &v.paths.cache);

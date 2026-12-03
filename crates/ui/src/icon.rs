@@ -31,7 +31,7 @@ use gpui::{
 use tang_theme::Theme;
 
 use crate::pill::{head_shake, shake_progress};
-use crate::{c, icon_shaped};
+use crate::c;
 
 /// Motion constants, in dp; springs as (stiffness, damping, mass). They match
 /// the pill's so the whole home screen moves with one personality.
@@ -113,16 +113,14 @@ pub struct IconMotion {
 /// The letter-tile face (no shadow: the sticker draws it) in the current icon shape.
 pub fn letter_face(t: &Theme, size: f32, label: &str) -> Div {
     let letter: SharedString = label.chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default().into();
-    icon_shaped(div(), size)
-        .size(px(size))
+    crate::icon_fill(div().relative().size(px(size)), size, c(t.accent()))
         .flex_none()
-        .bg(c(t.accent()))
         .flex()
         .items_center()
         .justify_center()
         .font_family(crate::text::GLYPH_FAMILY)
         .text_color(c(t.bg()))
-        .child(letter)
+        .child(div().relative().child(letter))
 }
 
 /// Progress 0..1 of a one-shot that started at `at` and lasts `dur`; None once
@@ -207,7 +205,7 @@ pub fn animated_icon_ex(t: &Theme, id: impl Into<ElementId>, m: IconMotion, size
         );
 
     // Sticker: a static hard shadow in the icon's (system) shape.
-    let shadow = icon_shaped(div(), size).absolute().top(px(SHADOW)).left(px(SHADOW)).size(px(size)).bg(c(t.text()));
+    let shadow = crate::icon_fill(div().absolute().top(px(SHADOW)).left(px(SHADOW)).size(px(size)), size, c(t.text()));
     let sticker = div().relative().size(px(size)).flex_none().child(shadow).child(body);
 
     // Drop refused: the whole sticker shakes its head (the pill's shake, at half travel).
