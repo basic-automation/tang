@@ -755,6 +755,8 @@ struct LauncherView {
     widget_picker_pkg: Option<String>,
     /// Provider previews for the picker, by provider.
     widget_previews: HashMap<String, Arc<RenderImage>>,
+    /// Last wallpaper (x, step) sent (parallax); sent again only on change.
+    wall_offsets: Option<(f32, f32)>,
     /// Theme picker card thumbnails by (theme id, background); `None` while decoding.
     pick_thumbs: std::rc::Rc<std::cell::RefCell<HashMap<(String, usize), Option<Arc<RenderImage>>>>>,
     /// Widget being bound / configured: (id, provider, rows).
@@ -1156,6 +1158,7 @@ impl LauncherView {
             widget_picker_scroll: ScrollHandle::new(),
             widget_picker_pkg: None,
             widget_previews: HashMap::new(),
+            wall_offsets: None,
             pick_thumbs: Default::default(),
             pending_widget: None,
             widgets_reconciled: false,
@@ -10692,6 +10695,7 @@ impl Render for LauncherView {
         // Themed workspace switch: chrome colours cross-fade this frame.
         self.step_slide_theme();
         self.step_palette_lerp();
+        self.sync_wallpaper_offsets();
         let t = self.themes.active().clone();
         // System bar icons follow the theme's light/dark mode.
         let light = t.palette.mode == tang_theme::Mode::Light;

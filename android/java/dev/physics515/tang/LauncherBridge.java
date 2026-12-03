@@ -1551,6 +1551,7 @@ public final class LauncherBridge {
     }
 
     public static void setAllowRotation(boolean allow) { LauncherActivity.setAllowRotation(allow); }
+    public static void setWallpaperOffsets(float x, float step) { LauncherActivity.setWallpaperOffsets(x, step); }
 
     /** Local calendar date "YYYY-MM-DD" (the soak log's day key). */
     public static String today() { return java.time.LocalDate.now().toString(); }

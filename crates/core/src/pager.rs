@@ -233,6 +233,22 @@ pub fn swallow_momentum(started: bool, pan_live: bool, since_end: Option<std::ti
     !started && !pan_live && since_end.is_some_and(|t| t < MOMENTUM_CAP)
 }
 
+/// Wallpaper parallax (Launcher3): the `(x, step)` for
+/// `WallpaperManager.setWallpaperOffsets` / `setWallpaperOffsetSteps`.
+/// `pos` is the scroll position in pages (0 = first visible page; may be
+/// fractional mid-swipe and overshoot at the edges, which is clamped). One
+/// page centres (0.5, step 0). RTL mirrors: the first page is the right edge.
+/// Every page, Feed included, is a slot: Tang has no −1 overlay, so the
+/// wallpaper keeps moving into a Feed page (which paints a solid background).
+pub fn wallpaper_offset(pos: f32, pages: usize, rtl: bool) -> (f32, f32) {
+    if pages <= 1 {
+        return (0.5, 0.0);
+    }
+    let last = (pages - 1) as f32;
+    let x = (pos / last).clamp(0.0, 1.0);
+    (if rtl { 1.0 - x } else { x }, 1.0 / last)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,5 +369,45 @@ mod tests {
         for (p, v) in [(0.0, 0.0), (0.9, 900.0), (0.2, -900.0)] {
             assert_eq!(decide(p, v, 50.0, false), Outcome::Edge);
         }
+    }
+
+    #[test]
+    fn wallpaper_offset_spans_the_pages() {
+        let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+        // 1 page: centred, no steps.
+        assert_eq!(wallpaper_offset(0.0, 1, false), (0.5, 0.0));
+        assert_eq!(wallpaper_offset(0.0, 0, false), (0.5, 0.0));
+        // 2 pages: ends, mid-swipe halfway.
+        assert!(near(wallpaper_offset(0.0, 2, false), (0.0, 1.0)));
+        assert!(near(wallpaper_offset(1.0, 2, false), (1.0, 1.0)));
+        assert!(near(wallpaper_offset(0.5, 2, false), (0.5, 1.0)));
+        // 3 pages: home in the middle is the centre.
+        assert!(near(wallpaper_offset(1.0, 3, false), (0.5, 0.5)));
+        assert!(near(wallpaper_offset(1.25, 3, false), (0.625, 0.5)));
+        // 5 pages: quarter steps; edge overshoot (rubber band) clamps.
+        assert!(near(wallpaper_offset(3.0, 5, false), (0.75, 0.25)));
+        assert!(near(wallpaper_offset(-0.3, 5, false), (0.0, 0.25)));
+        assert!(near(wallpaper_offset(4.4, 5, false), (1.0, 0.25)));
+        // RTL mirrors.
+        assert!(near(wallpaper_offset(0.0, 3, true), (1.0, 0.5)));
+        assert!(near(wallpaper_offset(2.0, 3, true), (0.0, 0.5)));
+        assert!(near(wallpaper_offset(1.0, 5, true), (0.75, 0.25)));
+    }
+
+    /// How far a curated wallpaper can travel: scaled to fill the screen's
+    /// height, the overflow past the screen width (what the offsets move).
+    #[test]
+    fn every_curated_wallpaper_overflows_a_10a() {
+        let travel = |iw: f32, ih: f32, sw: f32, sh: f32| (iw * sh / ih - sw).max(0.0);
+        // Pixel 10a 1080×2424. The shipped assets (android/assets/bundles):
+        // Tang plate 1440×2160 → ~1616 px wide, ~536 px to glide.
+        let plate = travel(1440.0, 2160.0, 1080.0, 2424.0);
+        assert!((plate - 536.0).abs() < 2.0, "{plate}");
+        // Stone / Wood / Steel 950×1266, Craft 965×1287 (≈0.75) → ~738 px.
+        for (w, h) in [(950.0, 1266.0), (965.0, 1287.0)] {
+            assert!(travel(w, h, 1080.0, 2424.0) > 700.0);
+        }
+        // An exact screen-shaped image does not move.
+        assert_eq!(travel(1080.0, 2424.0, 1080.0, 2424.0), 0.0);
     }
 }

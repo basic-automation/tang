@@ -130,6 +130,14 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 
 Run the full suite before each release. After any change, run the areas that change touches. Device runs follow the phone-sharing protocol: claim the 10a first and release it when done. Back up config.toml, layout.toml, state.toml, feeds.toml, feed.db and weather.json first, then restore them afterwards. Never change the wallpaper. Use the palette setting or a theme switch to see light and dark. Restore the animator, window and transition scales to 1.0 and the font scale to 1.0. Revoke every permission a test granted. Remove temporary profiles and test APKs. Leave `stayon usb` on. Unless a check says otherwise, run it at font scale 1.0 and 2.0, in light and dark.
 
+#### Wallpaper parallax
+- [ ] Apply Stone on a 2+ page workspace → the home wallpaper glides across as you swipe pages, both directions, through drag, fling and settle; no jumps at rest
+- [ ] Apply Tang (plate 1440×2160) → it glides too (~536 px of travel on the 10a); one-page workspace → wallpaper centred, still
+- [ ] Workspace switch with the chip slide → no snap or fight; the new workspace's position lands as the slide ends
+- [ ] Feed page slot → the wallpaper keeps moving into it (Tang has no −1 overlay; the Feed paints a solid background)
+- [ ] Lock screen keeps a centred crop; existing installs re-hang the home wallpaper once (key `+pan`) and then never again on restart
+- [ ] Page swipes hold 120 Hz with ~0 dropped frames while offsets stream (Perfetto)
+
 #### Setup & safety rules
 - [ ] Run `scripts/run.sh` from a clean tree → it builds, signs, installs and launches Tang on the 10a in under 1 min with no Gradle (P0)
 - [ ] Run `adb devices` → the 10a shows as `device`, not `unauthorized` (P0)

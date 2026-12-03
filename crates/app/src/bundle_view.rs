@@ -87,6 +87,31 @@ fn rasterise(image: &Image, w: u32, h: u32) -> Result<image::RgbaImage, String> 
     if is_svg(image) { svg_cover(&bytes, w, h) } else { raster_cover(&bytes, w, h) }
 }
 
+/// Background image scaled to `h` tall, its full width kept (at least `w`,
+/// cover-cropped only if it is narrower than the screen's aspect): what the
+/// home screen pans across.
+fn rasterise_full(image: &Image, w: u32, h: u32) -> Result<image::RgbaImage, String> {
+    let bytes = read(image)?;
+    if is_svg(image) {
+        return svg_cover(&bytes, w, h);
+    }
+    let (sw, sh, argb) = tang_android_bridge::theme::decode_argb(&bytes)?;
+    let mut img = image::RgbaImage::new(sw, sh);
+    for (o, &v) in img.pixels_mut().zip(argb.iter()) {
+        let v = v as u32;
+        o.0 = [(v >> 16) as u8, (v >> 8) as u8, v as u8, (v >> 24) as u8];
+    }
+    Ok(cover(image::DynamicImage::ImageRgba8(img), full_width(sw, sh, w, h), h))
+}
+
+/// Width of an `iw`×`ih` image scaled to `h` tall, never under `w`.
+pub(super) fn full_width(iw: u32, ih: u32, w: u32, h: u32) -> u32 {
+    if ih == 0 {
+        return w;
+    }
+    ((u64::from(iw) * u64::from(h) / u64::from(ih)) as u32).max(w)
+}
+
 fn is_svg(image: &Image) -> bool {
     let name = match image {
         Image::File(p) => p.to_string_lossy().into_owned(),
@@ -857,12 +882,17 @@ impl LauncherView {
             }
             let t0 = Instant::now();
             let img = match &src {
+                // Home: the whole image, scaled to the screen height (never
+                // narrower than the screen), so Android has width to pan
+                // with the pager's offsets (parallax). Lock: centred crop.
+                WallSource::Image(i) if which == 1 => rasterise_full(i, w, h)?,
                 WallSource::Image(i) => rasterise(i, w, h)?,
                 WallSource::Ridges(t) => ridges_raster(t, w, h).ok_or("ridges: pixmap")?,
             };
             if stale() {
                 return Err(SUPERSEDED.to_string());
             }
+            let (w, h) = img.dimensions();
             let argb: Vec<i32> = img.pixels().map(|p| (u32::from(p.0[3]) << 24 | u32::from(p.0[0]) << 16 | u32::from(p.0[1]) << 8 | u32::from(p.0[2])) as i32).collect();
             drop(img);
             // Serialise setBitmap and re-check under the lock: an older set
@@ -970,7 +1000,9 @@ pub(super) fn wallpaper_key(id: &str, backdrop: &Backdrop, bg: usize, w: u32, h:
         Backdrop::System => None,
         Backdrop::Generated => Some(format!("{id}#ridges{bg}@{w}x{h}")),
         Backdrop::Images(v) if v.is_empty() => None,
-        Backdrop::Images(v) => Some(format!("{id}#{}@{w}x{h}", bg.min(v.len() - 1))),
+        // "+pan": the home set keeps the full width (parallax); the suffix
+        // re-hangs pre-parallax (screen-cropped) sets once.
+        Backdrop::Images(v) => Some(format!("{id}#{}@{w}x{h}+pan", bg.min(v.len() - 1))),
     }
 }
 
@@ -1143,7 +1175,13 @@ mod tests {
     fn key_none_for_auto_some_for_images_and_ridges() {
         assert_eq!(wallpaper_key("wallpaper", &Backdrop::System, 0, 1080, 2400), None);
         assert_eq!(wallpaper_key("x", &imgs(0), 0, 1080, 2400), None);
-        assert_eq!(wallpaper_key("x", &imgs(2), 1, 1080, 2400).as_deref(), Some("x#1@1080x2400"));
+        assert_eq!(wallpaper_key("x", &imgs(2), 1, 1080, 2400).as_deref(), Some("x#1@1080x2400+pan"));
+        // Home sets keep the full width (parallax): Tang plate 1440×2160 on a 10a.
+        assert_eq!(full_width(1440, 2160, 1080, 2424), 1616);
+        assert_eq!(full_width(950, 1266, 1080, 2424), 1818);
+        // Narrower than the screen: never under the screen width.
+        assert_eq!(full_width(1000, 4000, 1080, 2424), 1080);
+        assert_eq!(full_width(10, 0, 1080, 2424), 1080);
         assert_eq!(wallpaper_key("x", &imgs(2), 1, 1080, 2400), wallpaper_key("x", &imgs(2), 1, 1080, 2400));
         assert_ne!(wallpaper_key("x", &imgs(2), 0, 1080, 2400), wallpaper_key("x", &imgs(2), 1, 1080, 2400));
         assert_ne!(wallpaper_key("x", &imgs(2), 0, 1080, 2400), wallpaper_key("y", &imgs(2), 0, 1080, 2400));

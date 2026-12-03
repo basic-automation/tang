@@ -154,6 +154,10 @@ pub fn pause_app(pkg: &str) {
     record(format!("pause app {pkg}"));
 }
 pub fn set_allow_rotation(_allow: bool) {}
+/// Desktop: logged (scripts grep "wallpaper offsets").
+pub fn set_wallpaper_offsets(x: f32, step: f32) {
+    log::info!("wallpaper offsets x={x:.3} step={step:.3}");
+}
 pub fn pin_accept_shortcut() -> bool {
     true
 }

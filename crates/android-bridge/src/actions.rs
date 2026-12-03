@@ -562,6 +562,14 @@ pub fn set_allow_rotation(allow: bool) {
     });
 }
 
+/// Wallpaper parallax: `x` 0 (first page) … 1 (last), `step` 1/(pages−1).
+/// Coalesced on the Java side into one UI-thread post per frame.
+pub fn set_wallpaper_offsets(x: f32, step: f32) {
+    let _ = call_bridge("setWallpaperOffsets", |env, cls| {
+        env.call_static_method(cls, jni::jni_str!("setWallpaperOffsets"), jni::jni_sig!("(FF)V"), &[JValue::Float(x), JValue::Float(step)]).map(|_| ()).map_err(|e| e.to_string())
+    });
+}
+
 pub fn pin_accept_shortcut() -> bool {
     call_bridge("pinAcceptShortcut", |env, cls| {
         env.call_static_method(cls, jni::jni_str!("pinAcceptShortcut"), jni::jni_sig!("()Z"), &[]).and_then(|v| v.z()).map_err(|e| e.to_string())
