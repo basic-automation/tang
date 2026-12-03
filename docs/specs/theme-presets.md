@@ -8,15 +8,15 @@ A theme is a curated **wallpaper set + icon style + icon shape + colours**. Tang
 
 | Theme | Wallpapers | Icon style | Icon shape |
 |---|---|---|---|
-| Stone | 4 (`android/assets/bundles/stone/1..4.webp`) | Tinted | Squircle |
+| Stone | 4 (`android/assets/bundles/stone/1..4.webp`) | Tinted | Bevel |
 | Wood | 4 | Original | Rounded |
-| Steel | 4 | Tinted | Square |
-| Craft | 4 | Original | Teardrop |
-| Tang | 4 | Original | Circle |
+| Steel | 4 | Tinted | Notch |
+| Craft | 4 | Original | Scoop |
+| Tang | 4 | Original | Leaf |
 
 Every theme has a **light and a dark palette** (`crates/theme/themes/‹id›-light.toml` / `‹id›-dark.toml`, hand-tuned in design/tools/lib.py; slots the design doesn't set come from `tang-palette`). Light/dark is the look's own setting (`Look::dark`, Settings → Look & theme → Dark mode): wallpapers only suggest it when a theme is applied (backgrounds 1–2 light, 3–4 dark), and cycling or adopting a wallpaper never flips it. Applying a theme copies both palettes into `ColorSrc::Fixed { palette, other }`, so switching light/dark never re-reads the bundle. Applying a theme also stamps the look (wallpaper, colours, icon style, light/dark) and copies the shape into the Icon shape setting (`HomePrefs::icon_shape`); a staged switch pre-renders icons with the new mask so style, shape and colours land in one frame. Imported folders may set `shape = "‹name›"` in `tang.toml`; without it the user's shape is left alone. Imported themes have one palette, used for both modes. Wallpaper (auto) has both too: the Dark mode switch sets its generator mode (`tang-palette --light/--dark` equivalent), and an untouched auto look follows Android's wallpaper dark/light hint.
 
-Icon shapes use CSS Borders 4 `corner-shape` (`tang_theme::corner_shape`: per-corner radius box + superellipse(K), e = 2^K). Circle = 50 % radius, K 1; Squircle = 50 % radius, K log₂ 3 ≈ 1.585 (one |x|³ + |y|³ = 1 outline); Rounded = 22 %, K 1; Square = 6 %, K 1; Teardrop unchanged. Shapes GPUI can't round (squircle) are filled from a cached rasterised outline (`tang_ui::icon_fill`); Android masks icons with the same math (`LauncherBridge.cornerShapePath`). Retro Stripe, Outrun and the bundled Omarchy themes are gone: a config or workspace naming one resolves to Wallpaper (auto), and a look already stamped from one keeps its copied values (the picker shows the id as "gone").
+Icon shapes use CSS Borders 4 `corner-shape` (`tang_theme::corner_shape`: per-corner radius box + superellipse(K), e = 2^K). All shape geometry lives in `tang_theme::bundle::IconShape::corners` (radius fraction, K per corner [TL, TR, BR, BL]): Circle 0.5/K 1; Squircle 0.5/K log₂ 3 (one |x|³ + |y|³ = 1 outline); Rounded 0.30/K 1; Square 0.06/K 1; Teardrop 0.5/K 1 with BR 0.12; Bevel 0.22/K 0; Notch 0.16/K −∞ (checked at 24 dp: reads as a notched square, no small-size easing); Scoop 0.24/K −1; Leaf TL and BR 0.5/K 1, TR and BL square. Theme defaults: Stone Bevel, Wood Rounded, Steel Notch, Craft Scoop, Tang Leaf. Shapes GPUI can't round (squircle) are filled from a cached rasterised outline (`tang_ui::icon_fill`); Android masks icons with the same math (`LauncherBridge.cornerShapePath`). Retro Stripe, Outrun and the bundled Omarchy themes are gone: a config or workspace naming one resolves to Wallpaper (auto), and a look already stamped from one keeps its copied values (the picker shows the id as "gone").
 
 The examples below still use the old `retro-stripe` id.
 

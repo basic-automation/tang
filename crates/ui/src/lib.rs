@@ -100,77 +100,69 @@ pub fn search_pill(t: &Theme, empty: bool) -> Div {
 }
 
 /// App icon shape, set by the app from Home settings → Icon shape (System
-/// uses the system adaptive-icon mask). Corner radius as a fraction of the
-/// icon size, with a CSS `corner-shape` K ([`corner_shape`]): Squircle is
-/// 0.5 + K 2; `teardrop` = every corner round except a small bottom-right.
+/// uses the system adaptive-icon mask): four CSS corner-shapes ([TL, TR,
+/// BR, BL]) with radii as fractions of the icon size
+/// (`tang_theme::bundle::IconShape::corners(1.0)`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IconShape {
-    pub corner: f32,
-    pub teardrop: bool,
-    pub k: f32,
+    pub corners: [corner_shape::Corner; 4],
 }
 
 impl IconShape {
-    /// The four corners of a `size` square, [TL, TR, BR, BL].
+    /// Every corner round at `frac` of the size.
+    pub fn round(frac: f32) -> Self {
+        Self { corners: [corner_shape::Corner::new(frac, corner_shape::ROUND); 4] }
+    }
+    /// The four corners of a `size` square.
     pub fn corners(self, size: f32) -> [corner_shape::Corner; 4] {
-        use corner_shape::{Corner, ROUND};
-        if self.teardrop {
-            let big = Corner::new(size / 2.0, ROUND);
-            [big, big, Corner::new(size * 0.12, ROUND), big]
-        } else {
-            [Corner::new(size * self.corner, self.k); 4]
-        }
+        self.corners.map(|c| corner_shape::Corner::new(c.radius * size, c.k))
     }
     /// GPUI can draw it with rounded corners alone.
     pub fn is_round(self) -> bool {
-        self.teardrop || self.k == corner_shape::ROUND || self.corner <= 0.0
+        self.corners.iter().all(|c| c.k == corner_shape::ROUND || c.radius <= 0.0)
     }
 }
 
-static ICON_SHAPE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f00_0000); // 0.5 = circle
-static ICON_TEARDROP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static ICON_K: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000); // 1.0 = round
+static ICON_SHAPE: std::sync::Mutex<IconShape> = std::sync::Mutex::new(IconShape { corners: [corner_shape::Corner::new(0.5, corner_shape::ROUND); 4] });
 
 pub fn set_icon_shape(shape: IconShape) {
-    ICON_SHAPE.store(shape.corner.clamp(0.0, 0.5).to_bits(), std::sync::atomic::Ordering::Relaxed);
-    ICON_TEARDROP.store(shape.teardrop, std::sync::atomic::Ordering::Relaxed);
-    ICON_K.store(shape.k.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    *ICON_SHAPE.lock().unwrap() = shape;
 }
 
 pub fn icon_shape() -> IconShape {
-    IconShape {
-        corner: f32::from_bits(ICON_SHAPE.load(std::sync::atomic::Ordering::Relaxed)),
-        teardrop: ICON_TEARDROP.load(std::sync::atomic::Ordering::Relaxed),
-        k: f32::from_bits(ICON_K.load(std::sync::atomic::Ordering::Relaxed)),
-    }
+    *ICON_SHAPE.lock().unwrap()
 }
 
 /// Clip `d` (a square of `size`) to the current icon shape, where rounded
-/// corners can express it. Icon bitmaps arrive already masked, so a
-/// non-round shape (squircle) leaves `d` square; fill shapes with
-/// [`icon_fill`] instead of `.bg()`.
+/// corners can express it. Icon bitmaps arrive already masked, so other
+/// shapes leave `d` square; fill shapes with [`icon_fill`] instead of `.bg()`.
 pub fn icon_shaped(d: Div, size: f32) -> Div {
-    let s = icon_shape();
-    if s.teardrop {
-        let big = px(size / 2.0);
-        d.rounded_tl(big).rounded_tr(big).rounded_bl(big).rounded_br(px(size * 0.12))
-    } else if s.is_round() {
-        d.rounded(px(size * s.corner))
-    } else {
-        d
-    }
+    shaped(d, size, icon_shape())
 }
 
-/// `d` (a `size` square) filled with `color` in the current icon shape:
-/// rounded corners when they can express it, else the [`corner_shape`]
-/// outline rasterised once per size/colour (a cached sprite) behind `d`'s
-/// children. `d` must be positioned (relative or absolute).
-pub fn icon_fill(d: Div, size: f32, color: Rgba) -> Div {
-    let s = icon_shape();
-    if s.is_round() {
-        return icon_shaped(d, size).bg(color);
+/// [`icon_shaped`] for any shape.
+pub fn shaped(d: Div, size: f32, s: IconShape) -> Div {
+    if !s.is_round() {
+        return d;
     }
-    let id = pen::id(&format!("icon-shape {:?} {:?} {:?}", s.corner, s.k, s.teardrop));
+    let [tl, tr, br, bl] = s.corners(size);
+    d.rounded_tl(px(tl.radius)).rounded_tr(px(tr.radius)).rounded_br(px(br.radius)).rounded_bl(px(bl.radius))
+}
+
+/// `d` (a `size` square) filled with `color` in the current icon shape.
+/// `d` must be positioned (relative or absolute).
+pub fn icon_fill(d: Div, size: f32, color: Rgba) -> Div {
+    shape_fill(d, size, color, icon_shape())
+}
+
+/// `d` filled with `color` in shape `s`: rounded corners when they can
+/// express it, else the [`corner_shape`] outline rasterised once per
+/// size/colour (a cached sprite) behind `d`'s children.
+pub fn shape_fill(d: Div, size: f32, color: Rgba, s: IconShape) -> Div {
+    if s.is_round() {
+        return shaped(d, size, s).bg(color);
+    }
+    let id = pen::id(&format!("icon-shape {:?}", s.corners));
     d.child(
         gpui::canvas(
             |_, _, _| {},

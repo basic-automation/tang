@@ -173,3 +173,17 @@ wait = 1500
 key = "back"
 wait = 2000
 shot = "auto-toggled-back"
+# Icon shape picker (every shape side by side).
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = "Icon shape"
+wait = 1500
+shot = "shape-picker"

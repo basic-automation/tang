@@ -178,7 +178,7 @@ pub const ROWS: &[Row] = &[
     r("set-dark", Section::Look, "Dark mode", "Light or dark colours for this theme; a new wallpaper never flips it", &["dark mode", "light mode", "dark", "light", "night", "mode"]),
     r("set-wallpaper", Section::Look, "Wallpaper", "Opens the system wallpaper picker", &["wallpaper", "background", "picture"]),
     r("set-icons", Section::Look, "Icon style", "Original, tinted, or an icon pack", &["icons", "icon pack", "tinted", "original"]),
-    r("set-shape", Section::Look, "Icon shape", "Mask applied to app icons", &["shape", "circle", "squircle", "rounded", "square", "teardrop"]),
+    r("set-shape", Section::Look, "Icon shape", "Mask applied to app icons", &["shape", "circle", "squircle", "rounded", "square", "teardrop", "bevel", "notch", "scoop", "leaf"]),
     r("set-workspaces", Section::Workspaces, "Edit workspaces", "Add, rename and reorder workspaces and pages", &["workspaces", "pages", "spaces", "ws"]),
     r("set-feed", Section::Workspaces, "Feed pages", "Allow Feed pages in workspaces", &["feed", "rss", "news", "-1 screen", "pages"]),
     r("set-lowdown", Section::Lowdown, "Calendars", "Which calendars show in the Lowdown", &["calendar", "events", "lowdown", "glance", "agenda"]),

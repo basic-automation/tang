@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::corner_shape::{Corner, BEVEL, ICON_SQUIRCLE, NOTCH, ROUND, SCOOP};
 use crate::{builtin, contrast_ratio, Error, Gamut, Mode, Theme};
 
 pub const WALLPAPER: &str = "wallpaper";
@@ -64,10 +65,14 @@ pub enum IconShape {
     Rounded = 3,
     Square = 4,
     Teardrop = 5,
+    Bevel = 6,
+    Notch = 7,
+    Scoop = 8,
+    Leaf = 9,
 }
 
 impl IconShape {
-    pub const ALL: [IconShape; 6] = [Self::System, Self::Circle, Self::Squircle, Self::Rounded, Self::Square, Self::Teardrop];
+    pub const ALL: [IconShape; 10] = [Self::System, Self::Circle, Self::Squircle, Self::Rounded, Self::Square, Self::Teardrop, Self::Bevel, Self::Notch, Self::Scoop, Self::Leaf];
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|x| x.label() == s)
     }
@@ -87,9 +92,59 @@ impl IconShape {
             Self::Rounded => "rounded",
             Self::Square => "square",
             Self::Teardrop => "teardrop",
+            Self::Bevel => "bevel",
+            Self::Notch => "notch",
+            Self::Scoop => "scoop",
+            Self::Leaf => "leaf",
+        }
+    }
+
+    /// Settings / picker label ("Squircle").
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Circle => "Circle",
+            Self::Squircle => "Squircle",
+            Self::Rounded => "Rounded",
+            Self::Square => "Square",
+            Self::Teardrop => "Teardrop",
+            Self::Bevel => "Bevel",
+            Self::Notch => "Notch",
+            Self::Scoop => "Scoop",
+            Self::Leaf => "Leaf",
+        }
+    }
+
+    /// The mask as CSS corner-shapes, [TL, TR, BR, BL], radii in px for a
+    /// `size` px icon. `None` for System (the platform's adaptive mask).
+    /// The one definition: GPUI fills, the desktop host and Android's
+    /// `LauncherBridge.shapePath` all follow it.
+    pub fn corners(self, size: f32) -> Option<[Corner; 4]> {
+        let all = |r: f32, k: f32| Some([Corner::new(size * r, k); 4]);
+        match self {
+            Self::System => None,
+            Self::Circle => all(0.5, ROUND),
+            Self::Squircle => all(0.5, ICON_SQUIRCLE),
+            Self::Rounded => all(0.30, ROUND),
+            Self::Square => all(0.06, ROUND),
+            Self::Teardrop => {
+                let big = Corner::new(size * 0.5, ROUND);
+                Some([big, big, Corner::new(size * 0.12, ROUND), big])
+            }
+            Self::Bevel => all(0.22, BEVEL),
+            Self::Notch => all(NOTCH_R, NOTCH),
+            Self::Scoop => all(0.24, SCOOP),
+            Self::Leaf => {
+                let (big, sharp) = (Corner::new(size * 0.5, ROUND), Corner::new(0.0, ROUND));
+                Some([big, sharp, big, sharp])
+            }
         }
     }
 }
+
+/// Notch corner box, fraction of the icon size. Checked at 24 dp: the
+/// cut-outs read as a notched square, not a plus, so no small-size easing.
+pub const NOTCH_R: f32 = 0.16;
 
 /// Where a bundle's wallpaper comes from.
 #[derive(Debug, Clone, PartialEq)]
@@ -296,11 +351,11 @@ pub struct Curated {
 
 /// The curated themes, in picker order (after Wallpaper (auto)).
 pub const CURATED: [Curated; 5] = [
-    Curated { id: "stone", name: "Stone", icons: IconStyle::Tinted, shape: IconShape::Squircle, backgrounds: STONE },
+    Curated { id: "stone", name: "Stone", icons: IconStyle::Tinted, shape: IconShape::Bevel, backgrounds: STONE },
     Curated { id: "wood", name: "Wood", icons: IconStyle::Original, shape: IconShape::Rounded, backgrounds: WOOD },
-    Curated { id: "steel", name: "Steel", icons: IconStyle::Tinted, shape: IconShape::Square, backgrounds: STEEL },
-    Curated { id: "craft", name: "Craft", icons: IconStyle::Original, shape: IconShape::Teardrop, backgrounds: CRAFT },
-    Curated { id: "tang", name: "Tang", icons: IconStyle::Original, shape: IconShape::Circle, backgrounds: TANG },
+    Curated { id: "steel", name: "Steel", icons: IconStyle::Tinted, shape: IconShape::Notch, backgrounds: STEEL },
+    Curated { id: "craft", name: "Craft", icons: IconStyle::Original, shape: IconShape::Scoop, backgrounds: CRAFT },
+    Curated { id: "tang", name: "Tang", icons: IconStyle::Original, shape: IconShape::Leaf, backgrounds: TANG },
 ];
 
 const STONE: [&str; 4] = ["Macaubas Giotto", "Valcamonica", "Tropical Storm", "Nero Assoluto"];
@@ -586,11 +641,11 @@ mod tests {
         let ids: Vec<_> = b.iter().map(|x| x.id.as_str()).collect();
         assert_eq!(ids, [WALLPAPER, "stone", "wood", "steel", "craft", "tang"]);
         let want = [
-            (IconStyle::Tinted, IconShape::Squircle),
+            (IconStyle::Tinted, IconShape::Bevel),
             (IconStyle::Original, IconShape::Rounded),
-            (IconStyle::Tinted, IconShape::Square),
-            (IconStyle::Original, IconShape::Teardrop),
-            (IconStyle::Original, IconShape::Circle),
+            (IconStyle::Tinted, IconShape::Notch),
+            (IconStyle::Original, IconShape::Scoop),
+            (IconStyle::Original, IconShape::Leaf),
         ];
         for (x, (icons, shape)) in b[1..].iter().zip(want) {
             assert_eq!((x.icons.clone(), x.shape), (icons, Some(shape)), "{}", x.id);
@@ -604,7 +659,7 @@ mod tests {
             assert_eq!([0, 1, 2, 3].map(|i| x.suggests_dark(i)), [false, false, true, true]);
             assert_eq!(x.theme_at(2).unwrap().palette.mode, Mode::Dark);
         }
-        assert_eq!(b[1].subtitle(), "4 backgrounds · tinted · squircle");
+        assert_eq!(b[1].subtitle(), "4 backgrounds · tinted · bevel");
         assert_eq!(b[0].shape, None);
     }
 
@@ -625,7 +680,17 @@ mod tests {
             assert_eq!(IconShape::parse(s.label()), Some(s));
             assert_eq!(IconShape::from_index(s.index()), s);
         }
-        assert_eq!(IconShape::from_index(9), IconShape::System);
+        assert_eq!(IconShape::from_index(10), IconShape::System);
+        assert!(IconShape::System.corners(48.0).is_none());
+        let c = |s: IconShape| s.corners(100.0).unwrap().map(|x| Corner::new(x.radius.round(), x.k));
+        use crate::corner_shape::*;
+        assert_eq!(c(IconShape::Bevel)[0], Corner::new(22.0, BEVEL));
+        assert_eq!(c(IconShape::Notch)[2], Corner::new(16.0, NOTCH));
+        assert_eq!(c(IconShape::Scoop)[1], Corner::new(24.0, SCOOP));
+        assert_eq!(c(IconShape::Rounded)[3], Corner::new(30.0, ROUND));
+        assert_eq!(c(IconShape::Squircle)[0], Corner::new(50.0, ICON_SQUIRCLE));
+        let leaf = c(IconShape::Leaf);
+        assert_eq!((leaf[0].radius, leaf[1].radius, leaf[2].radius, leaf[3].radius), (50.0, 0.0, 50.0, 0.0));
         let tmp = tempfile::tempdir().unwrap();
         let d = tmp.path().join("mine");
         write_theme(&d, &wood_src());

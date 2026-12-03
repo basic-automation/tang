@@ -7148,7 +7148,7 @@ impl LauncherView {
                     actions::open_wallpaper();
                     cx.notify();
                 })).into_any_element()));
-                let shape = ["System", "Circle", "Squircle", "Rounded", "Square", "Teardrop"][prefs.icon_shape.min(5) as usize];
+                let shape = tang_theme::bundle::IconShape::from_index(prefs.icon_shape).name();
                 kids.push((Some("set-shape"), self.settings_row(t, "set-shape", shape.to_string(), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.shape_picker = true;
                     cx.notify();
@@ -7574,19 +7574,17 @@ impl LauncherView {
         }
         let t = self.themes.active();
         let sys = actions::system_icon_corner();
-        let shapes: [(&str, f32); 6] = [("System", sys), ("Circle", 0.5), ("Squircle", 0.36), ("Rounded", 0.22), ("Square", 0.06), ("Teardrop", -2.0)];
+        let shapes = tang_theme::bundle::IconShape::ALL;
         let cur = self.layout.home.icon_shape;
         let opts: Vec<AnyElement> = shapes
             .iter()
             .enumerate()
-            .map(|(n, (name, r))| {
+            .map(|(n, shape)| {
                 let s = 48.0;
-                let swatch = div().size(px(s)).bg(c(t.accent()));
-                let swatch = match *r {
-                    x if x == -2.0 => swatch.rounded_tl(px(s / 2.0)).rounded_tr(px(s / 2.0)).rounded_bl(px(s / 2.0)).rounded_br(px(s * 0.12)),
-                    // System: the system mask's measured corner.
-                    x => swatch.rounded(px(s * x)),
-                };
+                // System: the system mask's measured corner.
+                let ts = shape.corners(1.0).map_or_else(|| tang_ui::IconShape::round(sys), |corners| tang_ui::IconShape { corners });
+                let swatch = tang_ui::shape_fill(div().relative().size(px(s)), s, c(t.accent()), ts);
+                let name = shape.name();
                 let on = cur as usize == n;
                 div()
                     .id(("shape", n))
@@ -7599,7 +7597,7 @@ impl LauncherView {
                     .rounded(px(12.0))
                     .when(on, |d| d.bg(c(popup::muted(t))))
                     .child(swatch)
-                    .child(div().ty(Type::Details).text_color(c(t.text())).child(*name))
+                    .child(div().ty(Type::Details).text_color(c(t.text())).child(name))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.apply_icon_shape(n as u8, cx);
                         v.shape_picker = false;
@@ -10354,18 +10352,11 @@ fn wordmark_lines(text: &str, size: f32, wrap_w: f32) -> usize {
 /// Letter tiles follow the icon shape: the setting's value, or the system
 /// adaptive-icon mask for "System" (0).
 fn apply_tile_shape(shape: u8) {
-    let corner = match shape {
-        1 => 0.5,
-        2 => 0.5,
-        3 => 0.22,
-        4 => 0.06,
-        5 => 0.5,
-        _ => actions::system_icon_corner(),
-    };
-    // Squircle: corner-shape superellipse(log₂ 3) at a 50 % radius, one
-    // |x|³ + |y|³ = 1 outline; the rest are round (K 1).
-    let k = if shape == 2 { tang_ui::corner_shape::ICON_SQUIRCLE } else { tang_ui::corner_shape::ROUND };
-    tang_ui::set_icon_shape(tang_ui::IconShape { corner, teardrop: shape == 5, k });
+    let corners = tang_theme::bundle::IconShape::from_index(shape).corners(1.0);
+    tang_ui::set_icon_shape(match corners {
+        Some(corners) => tang_ui::IconShape { corners },
+        None => tang_ui::IconShape::round(actions::system_icon_corner()),
+    });
 }
 
 
