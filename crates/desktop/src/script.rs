@@ -7,6 +7,9 @@
 //! tap = [205, 870]           # also: long_press = [x, y]
 //! [[step]]
 //! drag = [205, 700, 205, 200] # finger path; ms = 300 by default (fling: ms = 80)
+//! release = false             # with drag: keep the finger down (shot mid-drag);
+//! move_held = [x, y]           # later step: move the held drag there (still down)
+//! release_at = [x, y]          # later step: continue the held drag there and lift
 //! ms = 120
 //! [[step]]
 //! type = "vana"              # into whichever field has the IME up
@@ -35,6 +38,13 @@ pub struct Step {
     pub ms: Option<u64>,
     /// Hold the finger still this long before a `drag` moves (long-press drag).
     pub hold: Option<u64>,
+    /// `false`: the `drag` keeps the finger down at its end (the step's shot
+    /// shows the drag in flight); a later `release_at` moves on and lifts.
+    pub release: Option<bool>,
+    /// Continue the held drag to `[x, y]` (over `ms`) and lift.
+    pub release_at: Option<[f32; 2]>,
+    /// Move the held drag to `[x, y]` (over `ms`) and keep it down.
+    pub move_held: Option<[f32; 2]>,
     #[serde(rename = "type")]
     pub text: Option<String>,
     pub key: Option<String>,
@@ -188,10 +198,43 @@ async fn sleep(cx: &mut AsyncApp, ms: u64) {
     cx.background_executor().timer(Duration::from_millis(ms)).await;
 }
 
+/// A drag left down by `release = false`: (touch id, x, y).
+static HELD: std::sync::Mutex<Option<(u64, f32, f32)>> = std::sync::Mutex::new(None);
+
 async fn path(h: AnyWindowHandle, cx: &mut AsyncApp, pts: [f32; 4], ms: u64, hold_ms: u64) {
+    path_to(h, cx, pts, ms, hold_ms, true).await;
+}
+
+async fn path_to(h: AnyWindowHandle, cx: &mut AsyncApp, pts: [f32; 4], ms: u64, hold_ms: u64, lift: bool) {
     let id = NEXT_TOUCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let [x0, y0, x1, y1] = pts;
     touch(h, cx, id, TouchPhase::Started, x0, y0);
+    moves(h, cx, id, pts, ms, hold_ms).await;
+    if lift {
+        touch(h, cx, id, TouchPhase::Ended, x1, y1);
+    } else {
+        *HELD.lock().unwrap() = Some((id, x1, y1));
+    }
+}
+
+/// Move a held drag to (x1, y1), still down.
+async fn move_held(h: AnyWindowHandle, cx: &mut AsyncApp, x1: f32, y1: f32, ms: u64) -> bool {
+    let Some((id, x0, y0)) = *HELD.lock().unwrap() else { return false };
+    moves(h, cx, id, [x0, y0, x1, y1], ms, 0).await;
+    *HELD.lock().unwrap() = Some((id, x1, y1));
+    true
+}
+
+/// Continue a held drag to (x1, y1) and lift.
+async fn release_held(h: AnyWindowHandle, cx: &mut AsyncApp, x1: f32, y1: f32, ms: u64) -> bool {
+    let Some((id, x0, y0)) = HELD.lock().unwrap().take() else { return false };
+    moves(h, cx, id, [x0, y0, x1, y1], ms, 0).await;
+    touch(h, cx, id, TouchPhase::Ended, x1, y1);
+    true
+}
+
+async fn moves(h: AnyWindowHandle, cx: &mut AsyncApp, id: u64, pts: [f32; 4], ms: u64, hold_ms: u64) {
+    let [x0, y0, x1, y1] = pts;
     if hold_ms > 0 {
         sleep(cx, hold_ms).await;
     }
@@ -202,7 +245,6 @@ async fn path(h: AnyWindowHandle, cx: &mut AsyncApp, pts: [f32; 4], ms: u64, hol
         sleep(cx, 8).await;
         touch(h, cx, id, TouchPhase::Moved, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
     }
-    touch(h, cx, id, TouchPhase::Ended, x1, y1);
 }
 
 pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &mut App) {
@@ -239,7 +281,19 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
                 }
             }
             if let Some(d) = s.drag {
-                path(h, cx, d, s.ms.unwrap_or(300), s.hold.unwrap_or(0)).await;
+                path_to(h, cx, d, s.ms.unwrap_or(300), s.hold.unwrap_or(0), s.release.unwrap_or(true)).await;
+            }
+            if let Some([x, y]) = s.move_held {
+                if !move_held(h, cx, x, y, s.ms.unwrap_or(300)).await {
+                    log::error!("step {i}: FAIL move_held with no held drag");
+                    failed += 1;
+                }
+            }
+            if let Some([x, y]) = s.release_at {
+                if !release_held(h, cx, x, y, s.ms.unwrap_or(300)).await {
+                    log::error!("step {i}: FAIL release_at with no held drag");
+                    failed += 1;
+                }
             }
             if let Some(t) = &s.text {
                 for ch in t.chars() {

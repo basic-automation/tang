@@ -755,6 +755,8 @@ struct LauncherView {
     widget_picker_pkg: Option<String>,
     /// Provider previews for the picker, by provider.
     widget_previews: HashMap<String, Arc<RenderImage>>,
+    /// Drop target under the dragged icon last frame (haptic on entering one).
+    bar_hover: std::cell::Cell<Option<DropTarget>>,
     /// Last wallpaper (x, step) sent (parallax); sent again only on change.
     wall_offsets: Option<(f32, f32)>,
     /// Theme picker card thumbnails by (theme id, background); `None` while decoding.
@@ -1158,6 +1160,7 @@ impl LauncherView {
             widget_picker_scroll: ScrollHandle::new(),
             widget_picker_pkg: None,
             widget_previews: HashMap::new(),
+            bar_hover: std::cell::Cell::new(None),
             wall_offsets: None,
             pick_thumbs: Default::default(),
             pending_widget: None,
@@ -6080,9 +6083,11 @@ impl LauncherView {
         v
     }
 
-    /// Bar of drop targets: (top, bottom) in window px.
+    /// Drop targets (Pixel-style, bottom): over the command bar, which
+    /// fades out while they show. Below the dock band, so dock drops keep
+    /// their whole row. (top, bottom) in window px.
     fn bar_span(&self) -> (f32, f32) {
-        let top = self.geo.top;
+        let top = self.geo.pill_top.max(self.geo.dock_bottom) - 4.0;
         (top, top + 64.0)
     }
 
@@ -6104,6 +6109,10 @@ impl LauncherView {
         let (top, bottom) = self.bar_span();
         let pos = self.drag.as_ref().filter(|d| d.lifted).map(|d| d.pos).or(self.wdrag.as_ref().filter(|d| d.lifted).map(|d| d.pos));
         let hover = pos.and_then(|p| self.bar_target_at(p, vw));
+        // Entering a target ticks (Pixel); leaving is silent.
+        if hover != self.bar_hover.replace(hover) && hover.is_some() {
+            self.buzz(actions::Haptic::ClockTick);
+        }
         Some(
             div()
                 .absolute()
@@ -6113,21 +6122,23 @@ impl LauncherView {
                 .h(px(bottom - top))
                 .flex()
                 .children(targets.iter().map(|k| {
-                    let on = hover == Some(*k);
-                    let label = match k {
-                        DropTarget::Remove => "Go on, git!",
-                        DropTarget::Uninstall => "Uninstall",
+                    // P10: the hover tint tweens (accent for Remove, danger for Uninstall).
+                    let on = self.tog(250, tkey(*k as u8), hover == Some(*k)).clamp(0.0, 1.0);
+                    let (glyph, label, hot) = match k {
+                        DropTarget::Remove => (tang_ui::glyph::Glyph::Close, "Remove", t.accent()),
+                        DropTarget::Uninstall => (tang_ui::glyph::Glyph::Uninstall, "Uninstall", t.danger()),
                     };
+                    let (a, b) = (gpui::Rgba::from(c(t.text())), gpui::Rgba::from(c(hot)));
+                    let col = gpui::Rgba { r: a.r + (b.r - a.r) * on, g: a.g + (b.g - a.g) * on, b: a.b + (b.b - a.b) * on, a: 1.0 };
                     div()
                         .flex_1()
-                        .m_2()
-                        .rounded(px(20.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(c(if on { t.bg() } else { t.text() }))
-                        .bg(if on { c(if *k == DropTarget::Uninstall { t.accent() } else { t.text() }) } else { ca(t.surface(), 0xd0) })
-                        .child(label)
+                        .gap_2()
+                        .text_color(col)
+                        .child(tang_ui::glyph::glyph(glyph, col))
+                        .child(div().ty(Type::P).child(label))
                 }))
                 .into_any_element(),
         )
@@ -11135,7 +11146,9 @@ impl Render for LauncherView {
         // fades out instead of riding up on the IME with a second caret.
         let other_field = self.tog(247, 0, self.folder_rename.is_some() || self.editing_wordmark).clamp(0.0, 1.0);
         let chrome_a = self.fx.jump_chrome(self.chrome_alpha(vw));
-        let pill_a = chrome_a * (1.0 - other_field);
+        // The drop targets take the command bar's place during a drag.
+        let bar_a = if self.fx.drop_bar.mounted() { self.fx.drop_bar.look(&self.fx.a, self.fx.ds()).alpha } else { 0.0 };
+        let pill_a = chrome_a * (1.0 - other_field) * (1.0 - bar_a);
         let err_lv = self.tog(95, 0, self.pill_state() == tang_ui::PillState::Error);
         let (jump_a, jump_dx) = self.fx.jump_look();
         // C23: native widgets follow the grid page (offset, far jump) and home's α.

@@ -90,7 +90,9 @@ pub enum Haptic {
     Confirm = 2,
     Reject = 3,
 }
-pub fn haptic_kind(_k: Haptic) {}
+pub fn haptic_kind(k: Haptic) {
+    record(format!("haptic {k:?}"));
+}
 /// Pixel 10a system icon corner (fraction of the icon size).
 pub fn system_icon_corner() -> f32 {
     0.5
