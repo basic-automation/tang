@@ -1,0 +1,72 @@
+# Settings screen, Android Settings pattern (docs/design/settings.md):
+# top level with summaries, Home screen and Drawer & search subpages,
+# Back to the top level, and a search across everything.
+#   scripts/desktop.sh --headless --script scripts/desktop/settings.toml --shots DIR
+[[step]]
+long_press = [205, 420]
+wait = 900
+
+[[step]]
+tap = "Settings"
+wait = 1000
+a11y_audit = true
+shot = "settings-top"
+expect_text = "Home screen, "
+
+[[step]]
+tap = "Home screen, "
+wait = 1000
+a11y_audit = true
+shot = "settings-home-screen"
+expect_text = "App labels on home"
+expect_no_text = "Drawer & search, "
+
+[[step]]
+key = "back"
+wait = 900
+expect_text = "Drawer & search, "
+
+[[step]]
+tap = "Drawer & search, "
+wait = 1000
+a11y_audit = true
+shot = "settings-drawer-search"
+expect_text = "A–Z rail in drawer"
+
+[[step]]
+tap = "Back to settings"
+wait = 900
+expect_text = "Search settings"
+
+[[step]]
+tap = "Search settings"
+wait = 600
+
+[[step]]
+type = "labels"
+wait = 1000
+shot = "settings-search-labels"
+expect_text = "Home screen › App labels on home"
+
+[[step]]
+tap = "Drawer & search › App labels"
+wait = 500
+shot = "settings-search-jump"
+expect_text = "App labels in drawer and folders"
+
+[[step]]
+key = "back"
+wait = 900
+expect_text = "Home screen › App labels on home"
+
+[[step]]
+key = "back"
+wait = 900
+expect_text = "Home screen, "
+
+# Back from the top level closes settings. (Not asserted on the a11y tree:
+# the desktop tree keeps the push's last exit frame until home redraws.)
+[[step]]
+key = "back"
+wait = 1500
+shot = "settings-closed"

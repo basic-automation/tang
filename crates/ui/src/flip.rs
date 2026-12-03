@@ -670,6 +670,12 @@ impl<K: Hash + Eq + Clone> Toggles<K> {
         (v, moving || now < start)
     }
 
+    /// Drop `key`'s history: the next [`level`](Self::level) starts at its
+    /// end state with no motion (a deep link that should open in place).
+    pub fn forget(&self, key: &K) {
+        self.m.borrow_mut().remove(key);
+    }
+
     /// Level of `key` with its state `on` this frame, and whether it moves.
     pub fn level(&self, key: &K, on: bool, now: Instant, k: f32, rm: bool) -> (f32, bool) {
         let k = k.max(tang_motion::env::MIN_TIME_SCALE);

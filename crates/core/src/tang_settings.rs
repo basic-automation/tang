@@ -10,13 +10,14 @@ use std::sync::OnceLock;
 
 use crate::{search as rank, settings::exact_title, App, SearchConfig, Source, Usage};
 
-/// Sections of the settings screen, in display order. Feature long-press
-/// menus deep-link to one of these (`>settings ‹page›` too).
+/// Categories of the settings screen, in display order. Each opens its own
+/// subpage; feature long-press menus deep-link to one (`>settings ‹page›` too).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
     Home,
     Dock,
     Gestures,
+    Drawer,
     Look,
     Workspaces,
     Lowdown,
@@ -25,10 +26,11 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 9] = [
         Section::Home,
         Section::Dock,
         Section::Gestures,
+        Section::Drawer,
         Section::Look,
         Section::Workspaces,
         Section::Lowdown,
@@ -36,17 +38,18 @@ impl Section {
         Section::Hidden,
     ];
 
-    /// Header shown above the section.
+    /// Category title (top-level row, subpage app bar, breadcrumbs).
     pub fn header(self) -> &'static str {
         match self {
-            Section::Home => "GRID",
-            Section::Dock => "DOCK",
-            Section::Gestures => "GESTURES & FEEDBACK",
-            Section::Look => "LOOK & THEME",
-            Section::Workspaces => "WORKSPACES",
-            Section::Lowdown => "THE LOWDOWN",
-            Section::System => "DEFAULT HOME & BACKUP",
-            Section::Hidden => "HIDDEN APPS",
+            Section::Home => "Home screen",
+            Section::Dock => "Dock",
+            Section::Gestures => "Gestures & feedback",
+            Section::Drawer => "Drawer & search",
+            Section::Look => "Look & theme",
+            Section::Workspaces => "Workspaces",
+            Section::Lowdown => "The Lowdown",
+            Section::System => "Default home & backup",
+            Section::Hidden => "Hidden apps",
         }
     }
 
@@ -56,6 +59,7 @@ impl Section {
             Section::Home => "home",
             Section::Dock => "dock",
             Section::Gestures => "gestures",
+            Section::Drawer => "drawer",
             Section::Look => "theme",
             Section::Workspaces => "workspaces",
             Section::Lowdown => "lowdown",
@@ -64,18 +68,77 @@ impl Section {
         }
     }
 
-    /// Parse a slug or a few aliases ("grid", "look", "ws", "glance").
+    /// Parse a slug or an alias (old slugs stay valid: "grid", "look", ...).
     pub fn from_slug(s: &str) -> Option<Section> {
         let s = s.trim().to_ascii_lowercase();
         Section::ALL.into_iter().find(|x| x.slug() == s).or(match s.as_str() {
-            "grid" => Some(Section::Home),
+            "grid" | "home screen" => Some(Section::Home),
+            "search" | "app drawer" | "drawer & search" => Some(Section::Drawer),
             "look" | "themes" | "icons" | "wallpaper" => Some(Section::Look),
             "ws" | "workspace" => Some(Section::Workspaces),
             "glance" | "weather" => Some(Section::Lowdown),
-            "default" | "about" => Some(Section::System),
+            "default" | "about" | "backup" => Some(Section::System),
             "hide" | "hidden apps" => Some(Section::Hidden),
             _ => None,
         })
+    }
+}
+
+/// Current values the top-level summaries are built from.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Snapshot {
+    pub columns: u32,
+    pub labels: bool,
+    pub rotation: bool,
+    pub dock_icons: u32,
+    pub dock_rows: u32,
+    pub haptics: bool,
+    pub swipe_drawer: bool,
+    pub swipe_down: bool,
+    pub drawer_labels: bool,
+    pub rail: bool,
+    pub search_first: bool,
+    pub theme: String,
+    /// "original", "tinted", or anything else (an icon pack).
+    pub icon_style: String,
+    pub workspaces: usize,
+    pub feed: bool,
+    pub weather: bool,
+    pub default_home: bool,
+    pub hidden: usize,
+}
+
+fn on_off(b: bool) -> &'static str {
+    if b { "on" } else { "off" }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// One-line summary under a category on the top level.
+pub fn summary(s: Section, v: &Snapshot) -> String {
+    match s {
+        Section::Home => format!("{} · labels {} · rotation {}", plural(v.columns as usize, "column", "columns"), on_off(v.labels), on_off(v.rotation)),
+        Section::Dock => format!("{} · {}", plural(v.dock_icons as usize, "icon", "icons"), plural(v.dock_rows as usize, "row", "rows")),
+        Section::Gestures => format!(
+            "Haptics {} · swipe up {}",
+            on_off(v.haptics),
+            if v.swipe_drawer { "opens drawer" } else { "off" }
+        ),
+        Section::Drawer => format!("Labels {} · A–Z rail {} · search-first {}", on_off(v.drawer_labels), on_off(v.rail), on_off(v.search_first)),
+        Section::Look => {
+            let icons = match v.icon_style.as_str() {
+                "original" => "original icons",
+                "tinted" => "tinted icons",
+                _ => "icon pack",
+            };
+            format!("{} · {icons}", v.theme)
+        }
+        Section::Workspaces => format!("{} · feed pages {}", plural(v.workspaces, "workspace", "workspaces"), on_off(v.feed)),
+        Section::Lowdown => format!("Weather {}", on_off(v.weather)),
+        Section::System => if v.default_home { "Tang is your default home".into() } else { "Tang isn't the default home".into() },
+        Section::Hidden => if v.hidden == 0 { "No hidden apps".into() } else { plural(v.hidden, "hidden app", "hidden apps") },
     }
 }
 
@@ -85,42 +148,50 @@ pub struct Row {
     pub id: &'static str,
     pub section: Section,
     pub title: &'static str,
+    /// Secondary line under the title: what the row does.
+    pub desc: &'static str,
     pub keywords: &'static [&'static str],
 }
 
-const fn r(id: &'static str, section: Section, title: &'static str, keywords: &'static [&'static str]) -> Row {
-    Row { id, section, title, keywords }
+const fn r(id: &'static str, section: Section, title: &'static str, desc: &'static str, keywords: &'static [&'static str]) -> Row {
+    Row { id, section, title, desc, keywords }
 }
 
-/// Every searchable row, in display order.
+/// Every searchable row, in display order within its section.
 pub const ROWS: &[Row] = &[
-    r("set-cols", Section::Home, "Grid columns", &["columns", "grid", "size", "icons per row"]),
-    r("set-shape", Section::Look, "Icon shape", &["shape", "circle", "squircle", "rounded", "square", "teardrop"]),
-    r("set-labels", Section::Home, "App labels on home", &["labels", "names", "home labels"]),
-    r("set-newapps", Section::Home, "Add new apps to home screen", &["new apps", "add to home", "install"]),
-    r("set-rotate", Section::Home, "Allow home screen rotation", &["rotation", "rotate", "landscape"]),
-    r("set-dock-icons", Section::Dock, "Icons per row", &["dock", "dock icons"]),
-    r("set-dock-rows", Section::Dock, "Rows", &["dock rows", "dock"]),
-    r("set-haptics", Section::Gestures, "Haptics", &["vibration", "vibrate", "feedback", "touch"]),
-    r("set-swipe", Section::Gestures, "Swipe up to open the app drawer", &["swipe up", "drawer", "app drawer", "gesture"]),
-    r("set-notif", Section::Gestures, "Swipe down for notifications", &["swipe down", "shade", "notifications", "gesture"]),
-    r("set-drawer-labels", Section::Gestures, "App labels in drawer and folders", &["drawer labels", "folder labels", "names"]),
-    r("set-rail", Section::Gestures, "A–Z rail in drawer", &["alphabet", "az", "scrubber", "drawer"]),
-    r("set-dots", Section::Gestures, "Notification dots", &["badges", "dots", "notification access"]),
-    r("set-contacts", Section::Gestures, "Contacts in search", &["contacts", "people", "search"]),
-    r("set-web", Section::Gestures, "Web search suggestions (DuckDuckGo)", &["web", "suggestions", "duckduckgo", "internet", "search"]),
-    r("set-searchfirst", Section::Gestures, "Search-first", &["keyboard", "search on home", "frequent"]),
-    r("set-theme", Section::Look, "Theme", &["theme", "colors", "colours", "palette", "wallpaper", "omarchy", "dark", "light"]),
-    r("set-icons", Section::Look, "Icon style", &["icons", "icon pack", "tinted", "original"]),
-    r("set-workspaces", Section::Workspaces, "Edit workspaces", &["workspaces", "pages", "spaces", "ws"]),
-    r("set-weather", Section::Lowdown, "Weather in the Lowdown", &["weather", "open-meteo", "location", "lowdown", "glance"]),
-    r("set-lowdown", Section::Lowdown, "Calendars", &["calendar", "events", "lowdown", "glance", "agenda"]),
-    r("set-feed", Section::Workspaces, "Feed pages", &["feed", "rss", "news", "-1 screen", "pages"]),
-    r("set-default", Section::System, "Set Tang as default home", &["default", "home app", "launcher", "role"]),
-    r("set-export", Section::System, "Export settings", &["backup", "export", "save", "share", "config"]),
-    r("set-import", Section::System, "Import settings", &["restore", "import", "load", "config"]),
-    r("set-hidden", Section::Hidden, "Hidden apps", &["hide", "unhide", "hidden"]),
+    r("set-cols", Section::Home, "Grid columns", "Icons per row on home and in the drawer", &["columns", "grid", "size", "icons per row"]),
+    r("set-labels", Section::Home, "App labels on home", "Show app names under home screen icons", &["labels", "names", "home labels"]),
+    r("set-newapps", Section::Home, "Add new apps to home screen", "Put newly installed apps on the home screen", &["new apps", "add to home", "install"]),
+    r("set-rotate", Section::Home, "Allow home screen rotation", "Turn the home screen when the phone turns", &["rotation", "rotate", "landscape"]),
+    r("set-dock-icons", Section::Dock, "Icons per row", "Lowering moves the rightmost dock apps to home", &["dock", "dock icons"]),
+    r("set-dock-rows", Section::Dock, "Rows", "Number of dock rows", &["dock rows", "dock"]),
+    r("set-haptics", Section::Gestures, "Haptics", "Vibrate on taps, drags and long-presses", &["vibration", "vibrate", "feedback", "touch"]),
+    r("set-swipe", Section::Gestures, "Swipe up to open the app drawer", "Swipe up on home to see all apps", &["swipe up", "drawer", "app drawer", "gesture"]),
+    r("set-notif", Section::Gestures, "Swipe down for notifications", "Swipe down on home to open the notification shade", &["swipe down", "shade", "notifications", "gesture"]),
+    r("set-dots", Section::Gestures, "Notification dots", "Needs notification access", &["badges", "dots", "notification access"]),
+    r("set-drawer-labels", Section::Drawer, "App labels in drawer and folders", "Show app names in the drawer and in folders", &["drawer labels", "folder labels", "names", "labels"]),
+    r("set-rail", Section::Drawer, "A–Z rail in drawer", "Letter scrubber along the drawer's edge", &["alphabet", "az", "scrubber", "drawer"]),
+    r("set-contacts", Section::Drawer, "Contacts in search", "Search results include your contacts", &["contacts", "people", "search"]),
+    r("set-web", Section::Drawer, "Web search suggestions (DuckDuckGo)", "Sends what you type to DuckDuckGo", &["web", "suggestions", "duckduckgo", "internet", "search"]),
+    r("set-searchfirst", Section::Drawer, "Search-first", "Home opens the keyboard and frequent apps; dock hides", &["keyboard", "search on home", "frequent"]),
+    r("set-theme", Section::Look, "Theme", "Wallpaper and colours", &["theme", "colors", "colours", "palette", "wallpaper", "omarchy", "dark", "light"]),
+    r("set-wallpaper", Section::Look, "Wallpaper", "Opens the system wallpaper picker", &["wallpaper", "background", "picture"]),
+    r("set-icons", Section::Look, "Icon style", "Original, tinted, or an icon pack", &["icons", "icon pack", "tinted", "original"]),
+    r("set-shape", Section::Look, "Icon shape", "Mask applied to app icons", &["shape", "circle", "squircle", "rounded", "square", "teardrop"]),
+    r("set-workspaces", Section::Workspaces, "Edit workspaces", "Add, rename and reorder workspaces and pages", &["workspaces", "pages", "spaces", "ws"]),
+    r("set-feed", Section::Workspaces, "Feed pages", "Allow Feed pages in workspaces", &["feed", "rss", "news", "-1 screen", "pages"]),
+    r("set-lowdown", Section::Lowdown, "Calendars", "Which calendars show in the Lowdown", &["calendar", "events", "lowdown", "glance", "agenda"]),
+    r("set-weather", Section::Lowdown, "Weather in the Lowdown", "Location and units (Open-Meteo)", &["weather", "open-meteo", "location", "lowdown", "glance"]),
+    r("set-default", Section::System, "Set Tang as default home", "Home button opens Tang", &["default", "home app", "launcher", "role"]),
+    r("set-export", Section::System, "Export settings", "Share a backup file", &["backup", "export", "save", "share", "config"]),
+    r("set-import", Section::System, "Import settings", "Restore from a backup file", &["restore", "import", "load", "config"]),
+    r("set-hidden", Section::Hidden, "Hidden apps", "Unhide apps you hid from the drawer", &["hide", "unhide", "hidden"]),
 ];
+
+/// "Home screen › Grid columns": a search result's second line.
+pub fn breadcrumb(r: &Row) -> String {
+    format!("{} \u{203a} {}", r.section.header(), r.title)
+}
 
 pub fn row(id: &str) -> Option<&'static Row> {
     ROWS.iter().find(|r| r.id == id)
@@ -192,6 +263,56 @@ mod tests {
     fn slugs_and_aliases() {
         assert_eq!(Section::from_slug("feed"), None);
         assert_eq!(Section::from_slug("glance"), Some(Section::Lowdown));
+        assert_eq!(Section::from_slug("grid"), Some(Section::Home));
+        assert_eq!(Section::from_slug("drawer"), Some(Section::Drawer));
+        assert_eq!(Section::from_slug("search"), Some(Section::Drawer));
+        assert_eq!(Section::from_slug("look"), Some(Section::Look));
         assert_eq!(Section::from_slug("nope"), None);
+    }
+
+    #[test]
+    fn rows_have_literal_copy() {
+        for r in ROWS {
+            assert!(!r.desc.is_empty(), "{} has no description", r.id);
+            for t in [r.title, r.desc, r.section.header()] {
+                assert!(!t.to_lowercase().contains("thang"), "{t}");
+            }
+        }
+        assert_eq!(breadcrumb(row("set-cols").unwrap()), "Home screen \u{203a} Grid columns");
+        assert_eq!(row("set-rail").unwrap().section, Section::Drawer);
+    }
+
+    #[test]
+    fn summaries() {
+        let v = Snapshot {
+            columns: 5,
+            labels: false,
+            rotation: false,
+            dock_icons: 9,
+            dock_rows: 1,
+            haptics: true,
+            swipe_drawer: true,
+            drawer_labels: true,
+            rail: true,
+            theme: "Tokyo Night".into(),
+            icon_style: "tinted".into(),
+            workspaces: 1,
+            feed: true,
+            ..Default::default()
+        };
+        assert_eq!(summary(Section::Home, &v), "5 columns · labels off · rotation off");
+        assert_eq!(summary(Section::Dock, &v), "9 icons · 1 row");
+        assert_eq!(summary(Section::Gestures, &v), "Haptics on · swipe up opens drawer");
+        assert_eq!(summary(Section::Drawer, &v), "Labels on · A–Z rail on · search-first off");
+        assert_eq!(summary(Section::Look, &v), "Tokyo Night · tinted icons");
+        assert_eq!(summary(Section::Workspaces, &v), "1 workspace · feed pages on");
+        assert_eq!(summary(Section::System, &v), "Tang isn't the default home");
+        assert_eq!(summary(Section::Hidden, &v), "No hidden apps");
+        let w = Snapshot { dock_rows: 2, swipe_drawer: false, default_home: true, hidden: 1, icon_style: "pack.x".into(), ..v };
+        assert_eq!(summary(Section::Dock, &w), "9 icons · 2 rows");
+        assert_eq!(summary(Section::Gestures, &w), "Haptics on · swipe up off");
+        assert_eq!(summary(Section::System, &w), "Tang is your default home");
+        assert_eq!(summary(Section::Hidden, &w), "1 hidden app");
+        assert_eq!(summary(Section::Look, &w), "Tokyo Night · icon pack");
     }
 }
