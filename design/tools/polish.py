@@ -6,7 +6,7 @@ import lib as L          # reuses lib's MCP client (rpc/tool/cmd/batch)
 import comp_more as CM   # Snackbar, Danger confirm, Text field, Import diff, Reading, Context menu extras
 
 W, H = K.W, K.H
-ROLE = {"bg": "bg", "surface": "surface", "text": "text", "dim": "text_dim", "accent": "accent", "accent2": "accent2", "muted": "muted", "hl": "highlight", "danger": "danger"}
+ROLE = {"bg": "bg", "surface": "surface", "text": "text", "dim": "text_dim", "accent": "accent", "accent2": "accent2", "muted": "muted", "hl": "highlight", "danger": "danger", "on_danger": "on_danger"}
 
 # ---------- theme dicts become variable-aware ----------
 VT, MODE_OF = {}, {}
@@ -685,7 +685,12 @@ def components(pid, only=None):
                                     + [("State=Selecting", lambda b, f: K.rec_row(b, f, t, 4, 4, W - 32, K.RECS[0][1][0], selected=False), W - 20, 74)]))
     groups.append(("Gesture bar", [("Default", lambda b, f: b.rect(f, W / 2 - 54, 8, 108, 4, t["text"], 2, opacity=0.7), W, 20)]))
 
+    def moved_card(b, f):   # Text field now lives on the Form components page (forms.py text_field)
+        b.rect(f, 0, 0, 480, 120, t["surface"], 16, stroke=t["accent"], sw=2)
+        b.text(f, "Moved to Form components", 24, 24, K.SUBF, 18, t["text"])
+        b.text(f, "Text field, Boxed sheet field, Command bar input, Inline fields, Code editor and Form submit bar are documented on the Form components page.", 24, 56, K.BODY, 12, t["dim"], w=432)
     for gname_, vs_ in CM.groups(t):
+        if gname_ == "Text field": vs_ = [("Moved", moved_card, 480, 120)]
         if gname_ == "Context menu+":
             next(g for g in groups if g[0] == "Context menu")[1].extend(vs_); continue
         at = next(i for i, g in enumerate(groups) if g[0] == COMP_ORDER_AFTER.get(gname_, groups[-1][0]))

@@ -45,7 +45,7 @@ def batch(steps, label):
 # Palettes live in build.CURATED (hand-tuned from each wallpaper set, WCAG AA checked; dark
 # palettes keep the light accent's OKLCH hue within a few degrees). Light/dark is its own
 # setting: any wallpaper works in either mode; wallpapers 1-2 default to light, 3-4 to dark.
-ROLE_KEYS = ("mode", "bg", "surface", "text", "dim", "accent", "accent2", "muted", "hl", "danger")
+ROLE_KEYS = ("mode", "bg", "surface", "text", "dim", "accent", "accent2", "muted", "hl", "danger", "on_danger")
 THEMES_ALL = {k: {r: v_[r] for r in ROLE_KEYS} for k, v_ in K.THEMES.items()}
 # wallpapers are relative to design/themes/ (source AVIF, 3000 px).
 WALLPAPERS = {
@@ -94,7 +94,7 @@ def remove_old_modes():
     for m in old_modes(): cmd("variable.removeMode", {"collection": "Theme", "mode": m})
 
 
-ROLES = [("bg", "bg"), ("surface", "surface"), ("text", "text"), ("text_dim", "dim"), ("accent", "accent"), ("accent2", "accent2"), ("muted", "muted"), ("highlight", "hl"), ("danger", "danger")]
+ROLES = [("bg", "bg"), ("surface", "surface"), ("text", "text"), ("text_dim", "dim"), ("accent", "accent"), ("accent2", "accent2"), ("muted", "muted"), ("highlight", "hl"), ("danger", "danger"), ("on_danger", "on_danger")]
 SIZES = {"border": 2, "border-thin": 1, "shadow": 4, "shadow-sm": 2, "radius-card": 20, "radius-pill": 24, "radius-tile": 16, "radius-item": 12,
          "row-result": 48, "row-popup": 40, "hit-min": 48, "icon-grid": 48, "icon-result": 32, "button-round": 36, "popup-max-w": 256}
 
@@ -145,7 +145,8 @@ def set_vars():
         for m in names: cmd("variable.set", {"variable": vn, "mode": m, "value": THEMES_ALL[m][key]})
         tw = "hand-tuned per theme and mode"
     for vn, key in ROLES:
-        desc = (f"Tang theme role `{vn}`. Theme::danger: the palette red (OKLCH hue 27), lightness stepped until AA 4.5:1 on bg and surface (darker in Light, lighter in Dark). Destructive actions."
+        desc = ("Tang theme role `on_danger`. Ink on a danger fill: the mode's bg when it reaches AA 4.5:1 on danger, else white or near-black." if vn == "on_danger" else
+                f"Tang theme role `{vn}`. Theme::danger: the palette red (OKLCH hue 27), lightness stepped until AA 4.5:1 on bg and surface (darker in Light, lighter in Dark). Destructive actions."
                 if vn == "danger" else f"Tang theme role `{vn}`. {tw}")
         cmd("variable.update", {"variable": vn, "description": desc})
 
@@ -303,8 +304,8 @@ def foundations(page_id):
     b = K.B()
     # colour tokens per theme
     names = list(THEMES_ALL)
-    f = section(b, None, "Colour tokens · Theme collection", 0, 0, 1960, 140 + len(names) * 64,
-                "Every screen binds its colours to these roles; a frame's Theme mode picks the theme and light/dark: ten modes, five themes x Light / Dark. Hand-tuned from each theme's wallpaper set and checked for WCAG AA. danger is Theme::danger: the palette red with its lightness stepped until it reaches AA 4.5:1 on bg and surface (darker red in Light, lighter red in Dark), for destructive actions. Light/dark is its own setting: any wallpaper works in either mode. Wallpaper (auto) themes are generated on device from Monet + tang-palette.")
+    f = section(b, None, "Colour tokens · Theme collection", 0, 0, 2160, 140 + len(names) * 64,
+                "Every screen binds its colours to these roles; a frame's Theme mode picks the theme and light/dark: ten modes, five themes x Light / Dark. Hand-tuned from each theme's wallpaper set and checked for WCAG AA. danger is Theme::danger: the palette red with its lightness stepped until it reaches AA 4.5:1 on bg and surface (darker red in Light, lighter red in Dark), for destructive actions; on_danger is the ink on a danger fill (bg when it reaches AA 4.5:1 on danger, else white or near-black). Light/dark is its own setting: any wallpaper works in either mode. Wallpaper (auto) themes are generated on device from Monet + tang-palette.")
     for j, (vn, _) in enumerate(ROLES):
         b._add({"type": "text", "parent": f, "x": 260 + j * 186, "y": 104, "text": vn, "props": dict(K.BODY, fontSize=12, fill="#13304A")})
     for i, m in enumerate(names):
@@ -315,6 +316,8 @@ def foundations(page_id):
             b.rect(f, 260 + j * 186, y0, 56, 48, THEMES_ALL[m][key], 12, stroke="#13304A", sw=1)
             if key == "danger":
                 twn = THEMES_ALL[m][key]; sub_ = f"AA {min(K.contrast(twn, THEMES_ALL[m]['bg']), K.contrast(twn, THEMES_ALL[m]['surface'])):.1f}:1 bg/surface"
+            elif key == "on_danger":
+                twn = THEMES_ALL[m][key]; sub_ = f"AA {K.contrast(twn, THEMES_ALL[m]['danger']):.1f}:1 on danger"
             elif m in TW["themes"]:
                 twn = TW["themes"][m][key]; L_, C_, H_ = TW["oklch"][twn]; sub_ = f"oklch({L_*100:.1f}% {C_:.3f} {H_:.0f})"
             else:

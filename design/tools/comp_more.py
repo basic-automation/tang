@@ -46,9 +46,9 @@ def lines(text, size, w, k=0.6):
 
 def groups(t):
     # Danger = the Theme `danger` variable (crates/theme Theme::danger), bound so it recolours per mode;
-    # the label on a danger fill is `bg` (danger reaches AA 4.5:1 on bg in every mode).
+    # the label on a danger fill is the Theme `on_danger` variable (bg in every mode today; AA 4.5:1 on danger).
     global DANGER, ON_DANGER
-    DANGER, ON_DANGER = t["danger"], t["bg"]
+    DANGER, ON_DANGER = t["danger"], t["on_danger"]
     out = []
 
     # ---------------- G1 Snackbar ----------------
@@ -634,12 +634,10 @@ DOCS = {
                  "Shipped: undo-snack in crates/app/src/ui.rs snackbar_view (2197-2245), Undo as a filled accent pill, no countdown. Planned: accent text button + countdown line. UNDO_TIMEOUT 4 s (tang_core::shell), SNACK_ANIM 200 ms."),
     "Danger confirm": ("One bottom sheet for everything that deletes: clear articles, reset learning, start over (feed settings), remove a calendar, a folder, a widget or a page. Rhyming title, the code's line, then a literal box saying what goes. Danger-filled confirm on top, a text Cancel under it. Tap the scrim or Back = Cancel. Nothing deletes on a single tap or a double tap.",
                        ["Kind: Clear articles, Reset learning, Start over, Remove calendar, Remove folder, Remove widget", "State: Default, Pressed", "Motion: Enter 0, 80, 160 ms; Exit"],
-                       ["surface (sheet)", "text (title, body, Cancel)", "danger (Theme::danger: palette red at AA 4.5:1)", "bg (label on danger)", "black 40 % scrim"],
+                       ["surface (sheet)", "text (title, body, Cancel)", "danger (Theme::danger: palette red at AA 4.5:1)", "on_danger (label on danger)", "black 40 % scrim"],
                        "Shipped: feed_sheet_confirm_reset (feed_view.rs:2798, stacked) and pages_remove_confirm (side by side). Calendars use a double tap ('Tap again: kick it out'). Planned: this one component for all of them."),
-    "Text field": ("The shared single-line field (calendar link, wordmark, rename, feed URL). Label above, 48 dp field, helper line below; a 32 dp ✓ key inside the right edge submits (✓ key submits; the keyboard's ✓ does the same). Long-press or double-tap selects: two teardrop handles and a sticker toolbar with literal rows.",
-                   ["State: Empty, Focused, Filled, Selection, Toolbar, Toolbar below, Paste only, Copied, Long text, Error, Disabled, Read-only", "Motion: Toolbar in 0, 90, 180 ms"],
-                   ["surface (field, toolbar)", "text (value, border)", "accent (focus, caret, handles, ✓, shadow)", "highlight 35 % (selection)", "danger (error)", "dim (label, helper, placeholder)"],
-                   "Shipped: tang_ui::text_field (crates/ui/src/text_field.rs) with toolbar rows Yank / Snag / Hang it / The whole gang. Planned: Cut / Copy / Paste / Select all (action-menu rows are literal; the toasts keep the rhyme), sticker toolbar, ✓ key."),
+    "Text field": ("Moved to the Form components page (design/tools/forms.py): Text field, Boxed sheet field, Command bar input, Inline fields, Code editor, Form submit bar.",
+                   ["—"], ["—"], "See Form components"),
     "Import diff": ("What Settings → Import settings shows before anything changes: a bottom sheet like Danger confirm. Changes are grouped by section and read setting: old → new; additions in accent with +, removals in danger with −. The list caps at 360 dp and scrolls with fades.",
                     ["State: Changes, Long list, No changes, Bad file, Applied (toast)"],
                     ["surface (sheet)", "muted 45 % (diff well)", "accent (+ rows, Import)", "danger (− rows, bad file)", "dim (section heads)"],
@@ -656,7 +654,6 @@ DOCS = {
 MOTION = {
     "Snackbar": ["Enter: rises 16 dp and fades in, smoothstep, 200 ms", "Live: the countdown line drains over 4 s; a touch on the bar restarts it", "Undo: bar sinks 16 dp and fades (200 ms) while the item springs back to its cell", "Timeout: the same exit; the removal commits", "Reduce motion: appears and goes at once"],
     "Danger confirm": ["Scrim fades 0 → 40 % over 160 ms", "Sheet rises from the bottom edge on the sheet spring (400/28/1), no overshoot", "Confirm: presses 2 dp onto its shadow (600/22/1), then the sheet drops (100 ms) and the item goes", "Cancel, scrim, Back: sheet drops in 100 ms, scrim fades", "Reduce motion: cross-fade only"],
-    "Text field": ["Caret fades in 120 ms, blinks on a 500 ms half-cycle, holds solid 500 ms after an edit, slides 90 ms", "Selection fades in 120 ms, out 100 ms", "Handles scale in over 150 ms, 20 ms apart; out 100 ms", "Toolbar scales 0.9 → 1 and rises 4 dp over 180 ms; leaves in 120 ms", "Placeholder cross-fades 120 ms", "Error: the field shakes its head once (half travel)", "Reduce motion: end states only"],
     "Import diff": ["Enter and exit as Danger confirm", "Long list scrolls inside the cap with top and bottom fades", "Import: the sheet drops, then the toast rises 6 dp and fades in, holds 2 s"],
     "Context menu+": ["Danger row press: the row tints danger at 14 %, the card closes (120 ms), Danger confirm rises", "Drag: the row lifts 4 dp onto an 8 dp shadow; neighbours slide on the slide spring (500/28/1)", "Reject: 192 ms beat, then the card shakes ±8 dp (half the command bar's travel), 1.5 swings, 768 ms", "Reduce motion: no lift or shake"],
     "Reading": ["Face or palette change: old text fades out 90 ms, new fades in 140 ms (SWAP_OUT, SWAP_IN); never an instant reflow", "First use of a face: the page holds in Tang mono with a spinner until the face inflates, then swaps", "Reduce motion: instant swap"],
@@ -664,7 +661,6 @@ MOTION = {
 STATE_NOTES = {
     "Snackbar": "Shows after a home item is removed; Undo puts it back where it was. The label is one line with an ellipsis; Undo never shrinks.",
     "Danger confirm": "Titles keep the rhyme; the box under them says plainly what goes. Folder and widget Remove rows (Context menu+) open this sheet.",
-    "Text field": "Toolbar rows are an action menu, so they are literal; the toast after each one keeps the rhyme (Yanked it, bang! / Snagged, the clipboard sang!). Every form shows a visible ✓ key: ✓ key submits.",
     "Import diff": "Removals: danger with −. Additions: accent with +. Changes: setting: old → new. One OK when there is nothing to apply.",
     "Context menu+": "Danger rows never use accent. A rejected action shakes the whole card at half the command bar's travel.",
     "Reading": "The reading palette never recolours the launcher: only the reader's page changes.",

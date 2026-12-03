@@ -214,6 +214,14 @@ def danger_for(pal, dark):
 
 for _d in THEME_SETS.values():
     _d["light"]["danger"] = danger_for(_d["light"], False); _d["dark"]["danger"] = danger_for(_d["dark"], True)
+# on_danger: ink on a danger fill. The mode's bg when it reaches AA 4.5:1 on danger, else white or near-black (higher).
+def on_danger_for(pal):
+    if contrast(pal["bg"], pal["danger"]) >= 4.5: return pal["bg"]
+    return max(("#FFFFFF", "#111111"), key=lambda c: contrast(c, pal["danger"]))
+
+
+for _d in THEME_SETS.values():
+    for _m in ("light", "dark"): _d[_m]["on_danger"] = on_danger_for(_d[_m])
 DEFAULT_MODE = {1: "light", 2: "light", 3: "dark", 4: "dark"}   # wallpaper k -> mode it opens in
 THEMES = {}
 for _n, _d in THEME_SETS.items():
