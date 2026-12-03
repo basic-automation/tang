@@ -4137,6 +4137,24 @@ RECS = [("Today", [("Alice Moreau", "+33 6 12 34 56 78", "in", "14:25", "4:12", 
         ("Mon 20 Nov", [("Sam", "+1 555 010 7781", "in", "19:58", "1:03", "250 KB", True)])]
 
 
+def g_undo(b, f, cx, cy, size, c, sw=2):
+    """Undo: a counter-clockwise arrow (open hook over the top, arrowhead at its left end, pointing down).
+    Stroke 2 like back / close; drawn in a 24 grid scaled to `size`."""
+    import math as _m
+    h = size / 2; ox, oy, r = cx + h * .1, cy + h * .15, h * .58
+    pts = [(ox + r * _m.cos(_m.radians(a)), oy + r * _m.sin(_m.radians(a))) for a in range(70, -181, -10)]
+    b.path(f, pts, c, sw)
+    ex, ey = pts[-1]
+    b.path(f, [(ex - h * .32, ey - h * .05), (ex, ey + h * .3), (ex + h * .32, ey - h * .05)], c, sw)
+
+
+def undo_btn(b, f, t, cx, cy, pressed=False):
+    """Snackbar Undo (Form components · Icon button, Kind=Accent): undo glyph 24 in accent, 48 hit;
+    pressed fills an accent 18 % tint circle (r 20). a11y label: "Undo"."""
+    if pressed: b.ell(f, cx, cy, 20, t["accent"], opacity=0.18)
+    g_undo(b, f, cx, cy, 24, t["accent"])
+
+
 def g_play(b, f, cx, cy, r, c):
     b.path(f, [(cx - r * 0.35, cy - r * 0.55), (cx + r * 0.6, cy), (cx - r * 0.35, cy + r * 0.55)], None, 0, fill=c, closed=True)
 
@@ -4875,14 +4893,14 @@ def st_hidden(b, name, x, y, state="list"):
         sy = H - 120
         b.rect(f, 8, sy, W - 16, 52, t["surface"], 16, stroke=t["text"], sw=1.5, shadow=(t["accent"], 3, 3))
         b.text(f, "Chrome's back in the gang", 24, sy + 17, BODY, 13, t["text"], w=W - 180)
-        b.text(f, "Undo", W - 144, sy + 15, SUBF, 16, t["accent"], w=120, align="center")
+        undo_btn(b, f, t, W - 8 - 8 - 24, sy + 24)   # icon button, a11y "Undo"
         b.rect(f, 24, sy + 48, (W - 48) * 0.6, 2, t["accent"], 1); b.rect(f, 24 + (W - 48) * 0.6, sy + 48, (W - 48) * 0.4, 2, t["dim"], 1, opacity=0.3)
     gbar(b, f, t)
     lab = {"list": "several hidden", "empty": "empty", "undo": "after Unhide · undo", "error": "write error"}[state]
     theme_tag(b, f, t, f"Settings · Hidden apps · {lab} · {name}")
     if state == "list": note(b, f, t, 0, 0, W, "Each row: 40 dp app icon (theme shape), name, and a trailing accent text button \"Unhide\" (48 dp touch target). Tap Unhide: the row collapses (see the FLIP strip) and the undo snackbar rises.")
     elif state == "empty": note(b, f, t, 0, 0, W, "Empty: centred Hide glyph on a muted disc, a Tang-voice title, then the literal how-to from the code. The block grows and fades in as the last row leaves.")
-    elif state == "undo": note(b, f, t, 0, 0, W, "After Unhide: Component · Snackbar with Undo (4 s countdown). Undo puts the app back in the list at its old place (rows part to make room) and re-hides it.")
+    elif state == "undo": note(b, f, t, 0, 0, W, "After Unhide: Component · Snackbar with the Undo icon button (a11y label \"Undo\", 4 s countdown). Undo puts the app back in the list at its old place (rows part to make room) and re-hides it.")
     else: note(b, f, t, 0, 0, W, "config.toml won't save: an inline danger banner at the top of the list (not only a toast) with Try again; the row stays in the list. The banner folds in (height + alpha).")
     return f
 
@@ -5254,7 +5272,7 @@ def undo_home(b, name, x, y, stage="live"):
     if stage != "enter":   # text fades in only once the card is opaque: at 50 % over a busy wallpaper it fails 4.5:1
         b.text(f, "Gone with a bang", 24, sy + 14, BODY, 13, t["text"])
     if stage == "live":
-        b.text(f, "Undo", W - 140, sy + 13, SUBF, 15, t["accent"], w=116, align="right")
+        undo_btn(b, f, t, W - 8 - 8 - 24, sy + 24)   # icon button, a11y "Undo"
     b.rect(f, 10, sy + 44, (W - 20) * (0.62 if stage == "live" else 0.95), 2, t["accent"], 1, opacity=op, name="countdown 4 s")
     gbar(b, f, t)
     tag = {"enter": "undo · entering (rises 16 dp, smoothstep); card first, text fades in at 100 % so it never sits low-contrast on the wallpaper",
@@ -6908,7 +6926,7 @@ def ra_access(b, name, x, y, state="none"):
         "none": "First run (no access): 'Allow all audio' first and selected, marked Recommended; the folder card carries a caution chip explaining why GrapheneOS refuses the folder in the picker. CTA 'Allow all audio…' (rec_view.rs:1627).",
         "all": "Granted: a status line under the intro says what Tang can see ('Allowed · all audio · 143 on tape'); CTA becomes 'Done'. The status line slides down 8 dp + fades in when the grant lands.",
         "folder": "Folder granted (vendor phones): status line names the folder; folder card selected; CTA 'Pick another folder…' as the secondary (muted) button.",
-        "pending": "Toggle pending: while Android's permission dialog is up the switch shows a half-opaque accent track with a ring thumb (Toggle, State=Pending); it settles on or springs back off when the dialog returns.",
+        "pending": "Toggle pending: while Android's permission dialog is up the switch shows a half-opaque accent track with a ring thumb (Toggle switch, State=Pending); it settles on or springs back off when the dialog returns.",
         "denied": "Denied: the status line turns Theme::danger with what to do next; the radio stays on all audio and the CTA retries the request.",
     }
     rg_end(b, f, t, f"access · {lab}", name, notes[state])

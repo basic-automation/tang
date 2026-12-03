@@ -354,10 +354,10 @@ DOCS = {
                 ["Part: Row, Card", "Kind (row): App, Setting (call recordings join from the Phase 3 branch)", "State (row): Default, Pressed, Offline, In a section", "List (card): Short (hugs the command bar), Long (capped, scrolls, top fade)"],
                 ["surface (card, row)", "text (outline, names)", "accent (shadow, tag)", "accent2 / muted (icon tiles, pressed)", "hl (matched letters)", "dim (reason, parent)"],
                 "Condensed (user decision 2026-11-24): row 2.5 rem (40 dp), icon 1.5 rem (24 dp, the name's text height), both in rem so they grow with the font · spec: docs/specs/phase-3.7.md items M (layout) and N (motion) · code: crates/app/src/ui.rs (row, setting_row, results card); ranking in tang_core::search_all"),
-    "Round button": ("Icon-only action in the long-press menu: app info, hide, uninstall, open in window.",
-                     ["Icon: info, hide, trash, open", "State: Default, Pressed, Focused, Disabled"], ["muted", "accent (pressed)", "text"], "Shipped · app popup.rs; moves to tang-ui with the context menu (spec A); motion: spec item O"),
-    "Toggle": ("On/off switch for quick toggles in the long-press menu and in Settings.",
-               ["Value: On, Off", "State: Default, Pressed, Focused, Disabled, Pending"], ["accent (on)", "muted (off)", "text (shadow)", "surface / dim (knob)"], "Shipped · app popup.rs switch + ui.rs settings toggle; motion: spec item P"),
+    "Round button": ("Moved to the Form components page (design/tools/forms.py): Round button (Glyph × State, motion, code refs).",
+                     ["—"], ["—"], "See Form components"),
+    "Toggle": ("Moved to the Form components page (design/tools/forms.py): Toggle switch (Kind × State, flip / pending / drag motion, code refs).",
+               ["—"], ["—"], "See Form components"),
     "Context menu": ("The long-press menu on an app (home, dock, drawer, results): header with the app name, icon tabs (bolt = Actions, shield = Permissions), a scrolling list (Open, up to 4 shortcuts with drag handles; or GrapheneOS permissions with toggles) and a pinned footer (App info, Hide, Uninstall round buttons; or a hint). Anchored to the pressed icon or row by a notch.",
                      ["Tab: Actions, Permissions", "Side: Above, Below (notch points at the anchor)", "Overflow: list scrolls with a bottom fade and thumb"],
                      ["surface (card)", "text (2 dp outline, labels)", "accent (4 dp shadow)", "muted (tabs, buttons)", "dim (header, hint)"],
@@ -398,24 +398,6 @@ MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.r
         "Hint: rises 6 dp and fades in, no bounce; text changes cross-fade while the capsule eases to the new width; accepted drop fades it out; refused drop shakes once, then fades; a toast holds 2 s, then sinks 6 dp and fades",
         "Disabled tap: head shake at half travel; reduce motion: state changes only",
     ],
-    "Toggle": [
-        "A sticker: 36×20 track over a 2 dp hard text shadow; finger down presses it 2 dp onto the shadow (600/22/1)",
-        "Flip: the knob stretches toward its target (up to 1.4× wide, 16 → 22 dp) while it travels, then lands round with a small overshoot (500/18/1)",
-        "Ink: accent spreads across the track from the knob's side as it moves (on), and drains back the same way (off); no crossfade",
-        "On only: the knob's edge ripples once (the round button's wave, n 5, a 0.08, 280 ms); off stays quiet",
-        "Drag: the knob follows the finger, rubber-bands 4 dp past either end, and lets go to the nearer side",
-        "Waiting on the system (> 150 ms): the knob holds at 70 % of its travel and breathes (±1 dp, 1.2 s); confirm → finishes the flip; refused → slides back and shakes its head",
-        "Disabled tap: head shake at half travel; reduce motion: state changes only",
-    ],
-    "Round button": [
-        "A sticker: 36 dp circle over a 2 dp hard text shadow (was flat)",
-        "Finger down: presses 2 dp onto its shadow, fill accent, glyph bg (spring 600/22/1); release springs back with overshoot",
-        "Release: the edge ripples as a travelling sine wave, r(θ) = R(1 + 0.06·env·sin(6θ + φ)), φ = 3 turns/s, env = e^(−t/110 ms)(1 − t/360 ms); the shadow follows; a circle again by 360 ms",
-        "Glyph moment with the ripple (240 ms): info dot hops 3 units; hide eye blinks shut as the slash draws in; uninstall lid tips open 18° and drops; open arrow nudges out 2 units; pause bars nod 2 units; widgets squares pop from the centre",
-        "Menu opens: footer buttons pop in left to right (6 dp rise + fade, 24 ms apart), 120 ms after the card",
-        "Focus: ring fades in on the focus spring (400/28/1); disabled tap: the head shake at half travel",
-        "Reduce motion: state changes only (no ripple, glyph moment, pop-in or shake)",
-    ],
     "Results": [
         "Card rises from behind the command bar when the first results appear: 8 dp up + fade in on the command bar's focus spring (400/28/1); sinks back the same way when the list empties",
         "New rows pop in: rise 6 dp + fade on the key spring (600/22/1), best hit first, 24 ms stagger upward (cap 8 rows); rows that stay don't replay",
@@ -454,15 +436,13 @@ STATE_NOTES = {
     "App icon": "A real icon image replaces Letter as soon as it loads; with a workspace theme that recolours icons, Tinted replaces both.",
     "Command bar": "Typing on either keyboard filters the drawer as you go; the first result launches on Enter. In T9 you type digits (744 finds Signal). Focus reads by shape, not colour alone: the body lifts so the shadow doubles, and a 2 dp accent ring wraps body + shadow (2 dp gap top-left, flush with the shadow bottom-right).",
     "Results": "Ranked, not grouped: one list by score, best hit last (next to the command bar). A short list hugs the command bar; a long one stops at the space available and scrolls inside the card with a top fade. A long press on an app row opens its context menu; the row stays pressed while the menu is open.",
-    "Round button": "Disabled when the action does not apply, for example Uninstall on a system app.",
-    "Toggle": "Flips on tap; Pending while the system confirms; Disabled when the setting is managed elsewhere (a permission not granted).",
     "Chip": "Filter: exactly one chip in a row is selected; a tap moves the selection. Hint: not tappable; fades in, holds, fades out.",
     "Feed card": "Loading shows a skeleton until the article loads; a read card keeps its place but dims its title.",
     "Recording row": "A tap plays in place; a long press starts selecting, and every row shows a check box.",
 }
 CAPTIONS = {
     "Default": "At rest.", "Command bar:Empty": "Placeholder until you type.", "Command bar:Focused": "Keyboard open: body lifts 4 dp (shadow reads 8 dp), ring wraps body + shadow; caret in the padding, hint stays.", "Command bar:Filled": "Still focused; each new character pops in and the caret slides after it like a noodle.",
-    "Command bar:Loading": "Progress bar while the app index builds.", "Command bar:Error": "App index failed: ring, icon and a retry message.", "Command bar:Disabled": "Search turned off for this workspace.", "Command bar:Read-only": "Query shown in a preview or screenshot; cannot edit.", "Loading": "Skeleton until the content loads.", "Pressed": "While a finger is down.", "Focused": "Keyboard or switch focus: 2 dp accent ring, 2 dp gap.", "Disabled": "40 % opacity; does nothing.", "Toggle:Pending": "Waiting on the system: knob at 70 %, breathing.",
+    "Command bar:Loading": "Progress bar while the app index builds.", "Command bar:Error": "App index failed: ring, icon and a retry message.", "Command bar:Disabled": "Search turned off for this workspace.", "Command bar:Read-only": "Query shown in a preview or screenshot; cannot edit.", "Loading": "Skeleton until the content loads.", "Pressed": "While a finger is down.", "Focused": "Keyboard or switch focus: 2 dp accent ring, 2 dp gap.", "Disabled": "40 % opacity; does nothing.",
     "Offline": "App not installed on this profile.", "In a section": "Parent › name, GrapheneOS tag.", "Short": "Hugs the command bar.", "Long": "Capped; scrolls with a top fade.", "Letter": "Fallback: no icon image.", "Tinted": "Recoloured by the theme.", "Font 1×": "Name as plain text.", "Font 1.5×": "Grows with the font size.", "Font 2×": "Too long: first word, else none.", "Squircle": "Selectable; no theme's default.", "Round": "Wood default.", "Bevel": "Stone default.", "Notch": "Steel default.", "Scoop": "Craft default.", "Leaf": "Tang default.", "Circle": "Selectable.", "Square": "Selectable.", "Teardrop": "Selectable.", "System": "Device adaptive-icon mask.", "Unread": "Accent dot, full-strength title.", "Read": "Title dims to the dim token.",
     "Playing": "Waveform, scrub handle and actions.", "Selected": "Checked in select mode.", "Selecting": "Select mode, not checked yet.",
 }
@@ -494,7 +474,7 @@ def load_fonts():
         except Exception as e: print("font", fp, e)
 
 
-def partial_clear(pid, only):
+def partial_clear(pid, only, gap=64):
     """Delete only the named top-level artboards, close the gaps, return the y to append at.
     Keeps every other main component (instances on other pages stay linked)."""
     L.cmd("page.select", {"id": pid})
@@ -597,30 +577,15 @@ def components(pid, only=None):
         ("Part=Card, List=Short", cardv(MIX[-3:], 3 * ROWH + 8), RW_, 3 * ROWH + 24),
         ("Part=Card, List=Long", cardv(MIX, 5 * ROWH + 8), RW_, 5 * ROWH + 24),
     ]))
-    # Round button: a sticker (2 dp text shadow); Pressed lands on the shadow.
-    def rbtn(ic, st):
+    # Round button and Toggle live on Form components (forms.py round_button, toggle_board); link cards here.
+    def moved_to(what):
         def fn(b, f):
-            if st == "Disabled": dim(b, f)
-            if st == "Focused": b.ell(f, 20, 20, 22, "none", stroke=t["accent"], sw=2)
-            d = 2 if st == "Pressed" else 0
-            b.ell(f, 22, 22, 16, t["text"])                                   # hard shadow, 2 dp
-            b.ell(f, 20 + d, 20 + d, 16, t["accent"] if st == "Pressed" else t["muted"])
-            K.ICONS[ic](b, f, 8 + d, 8 + d, t["bg"] if st == "Pressed" else t["text"])
+            b.rect(f, 0, 0, 480, 120, t["surface"], 16, stroke=t["accent"], sw=2)
+            b.text(f, "Moved to Form components", 24, 24, K.SUBF, 18, t["text"])
+            b.text(f, what, 24, 56, K.BODY, 12, t["dim"], w=432)
         return fn
-    groups.append(("Round button", [(f"Icon={ic}, State={st}", rbtn(ic, st), 48, 48)
-                                    for st in ("Default", "Pressed", "Focused", "Disabled") for ic in ("info", "hide", "trash", "open")]))
-    # Toggle: a sticker (2 dp text shadow under the track); Pressed lands on the shadow.
-    def tgl(on, st):
-        def fn(b, f):
-            if st == "Disabled": dim(b, f)
-            if st == "Focused": b.rect(f, 0, 0, 44, 28, "none", 14, stroke=t["accent"], sw=2)
-            d = 2 if st == "Pressed" else 0
-            b.rect(f, 6, 6, 36, 20, t["text"], 10)
-            K.toggle(b, f, t, 4 + d, 4 + d, on)
-        return fn
-    groups.append(("Toggle", [(f"Value={'On' if on else 'Off'}, State={st}", tgl(on, st), 48, 32)
-                              for st in ("Default", "Pressed", "Disabled") for on in (True, False)]
-                             + [("Value=Off, State=Focused", tgl(False, "Focused"), 48, 32), ("Value=On, State=Pending", (lambda b, f: (b.rect(f, 6, 6, 36, 20, t["text"], 10), b.rect(f, 4, 4, 36, 20, t["accent"], 10), b.rect(f, 4 + 19 - 4, 4 + 2, 16, 16, t["surface"], 8, opacity=0.85))), 48, 32)]))
+    groups.append(("Round button", [("Moved", moved_to("Round button is documented on the Form components page: glyphs, states, ripple, glyph moments and footer pop-in."), 480, 120)]))
+    groups.append(("Toggle", [("Moved", moved_to("Toggle switch is documented on the Form components page: Animated and Static kinds, states, flip, pending, drag and shake."), 480, 120)]))
     def chip(sel, st):
         def fn(b, f):
             if st == "Disabled": dim(b, f)
@@ -686,6 +651,10 @@ def components(pid, only=None):
         b.rect(f, 0, 0, 480, 120, t["surface"], 16, stroke=t["accent"], sw=2)
         b.text(f, "Moved to Form components", 24, 24, K.SUBF, 18, t["text"])
         b.text(f, "Text field, Boxed sheet field, Command bar input, Inline fields, Code editor and Form submit bar are documented on the Form components page.", 24, 56, K.BODY, 12, t["dim"], w=432)
+    if not only or "Snackbar" in only:
+        try: CM.FORM.clear(); CM.FORM.update(form_ids())   # Snackbar's Undo: Form components Icon button
+        except Exception as e: print("form ids", e)
+        L.cmd("page.select", {"id": pid})
     for gname_, vs_ in CM.groups(t):
         if gname_ == "Text field": vs_ = [("Moved", moved_card, 480, 120)]
         if gname_ == "Context menu+":
@@ -802,6 +771,7 @@ def components(pid, only=None):
         else:
             L.tool("set_properties", {"ids": cids, "props": {"name": gname}})
             sets.append((gname, cids[0]))
+        if gname == "Snackbar": hide_hits(sets[-1][1])   # nested Form Icon buttons carry their hit-area overlay
         # states: one instance per variant, under its label
         for cid, (ix, iy) in zip(cids, plans[gi][1]):
             try: L.cmd("instance.create", {"component": cid, "parent": ab_id, "x": ix, "y": iy})
@@ -867,7 +837,7 @@ def restack(pid, order, gap=64):
 def themed_previews(sets, pid):
     """Instances of a few components in other Theme modes, to show the tokens at work."""
     L.cmd("page.select", {"id": pid})
-    show = [s for s in sets if s[0] in ("Command bar", "Results", "Lowdown", "Feed card", "Recording row", "Workspace bar", "Chip", "Toggle")]
+    show = [s for s in sets if s[0] in ("Command bar", "Results", "Lowdown", "Feed card", "Recording row", "Workspace bar", "Chip")]
     x0 = 2000
     for j, mode in enumerate(("Tang Light", "Tang Dark")):
         fx = x0 + j * 480

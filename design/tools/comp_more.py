@@ -44,6 +44,9 @@ def lines(text, size, w, k=0.6):
     return n
 
 
+FORM = {}   # {set: {variant: id}} on Form components; polish.components() fills it (Snackbar's Undo icon button)
+
+
 def groups(t):
     # Danger = the Theme `danger` variable (crates/theme Theme::danger), bound so it recolours per mode;
     # the label on a danger fill is the Theme `on_danger` variable (bg in every mode today; AA 4.5:1 on danger).
@@ -59,11 +62,13 @@ def groups(t):
             g = b.frame("snackbar", 0, 4 + dy, SW + 4, 52, "#00000000", parent=f, clip=False)
             if op < 1: setop(b, g, op)
             b.rect(g, 0, 0, SW, 48, t["surface"], 16, stroke=t["text"], shadow=(t["accent"], 4, 4))
-            K.tt(b, g, label, 16, 16, SW - 16 - 136, K.BODY, 12, t["text"])
-            if live:
-                bx = SW - 8 - 120
-                if pressed: b.rect(g, bx, 4, 120, 40, t["muted"], 20)
-                b.text(g, "Undo", bx, 13, K.SUBF, 16, t["accent"], w=120, align="center")
+            K.tt(b, g, label, 16, 16, SW - 16 - 64, K.BODY, 12, t["text"])
+            if live:   # Undo: Form components · Icon button (Kind=Accent), 48 hit; a11y label "Undo"
+                ib = FORM.get("Icon button", {}).get(f"Kind=Accent, State={'Pressed' if pressed else 'Default'}")
+                if ib:
+                    b.n += 1; ref = f"n{b.n}"; b.parent[ref] = g["$ref"]
+                    b.steps.append({"as": ref, "command": "instance.create", "params": {"component": ib, "parent": g, "x": SW - 4 - 48, "y": 0}})
+                else: K.undo_btn(b, g, t, SW - 4 - 24, 24, pressed)
             b.rect(g, 16, 41, SW - 32, 2, t["dim"], 1, opacity=0.3)                 # countdown track
             if prog > 0: b.rect(g, 16, 41, (SW - 32) * prog, 2, t["accent"], 1)    # drains right to left
             if dock:
@@ -488,10 +493,10 @@ def groups(t):
 
 
 DOCS = {
-    "Snackbar": ("The undo bar after removing an item from home: a 48 dp card 64 dp above the dock, 8 dp side insets. Label on the left (one line, ellipsis), Undo as an accent text button on the right, and a 2 dp countdown line along the bottom edge that drains over the undo window. It owns its touches: nothing under it takes the tap.",
+    "Snackbar": ("The undo bar after removing an item from home: a 48 dp card 64 dp above the dock, 8 dp side insets. Label on the left (one line, ellipsis), Undo as an accent icon button on the right (Form components · Icon button, Kind=Accent: undo arrow 24, 48 hit, a11y label \"Undo\"), and a 2 dp countdown line along the bottom edge that drains over the undo window. It owns its touches: nothing under it takes the tap.",
                  ["State: Live, Pressed, Long label, Above full dock", "Motion: Enter (50, 100, 200 ms), Timeout 4 s, Exit"],
-                 ["surface (card)", "text (label, border)", "accent (Undo, countdown, shadow)", "muted (pressed Undo)", "dim (countdown track, 30 %)"],
-                 "Shipped: undo-snack in crates/app/src/ui.rs snackbar_view (2197-2245), Undo as a filled accent pill, no countdown. Planned: accent text button + countdown line. UNDO_TIMEOUT 4 s (tang_core::shell), SNACK_ANIM 200 ms."),
+                 ["surface (card)", "text (label, border)", "accent (Undo glyph, countdown, shadow)", "accent 18 % (pressed Undo tint)", "dim (countdown track, 30 %)"],
+                 "Shipped: undo-snack in crates/app/src/ui.rs snackbar_view (2197-2245), Undo as a filled accent pill, no countdown. Planned: accent undo icon button (Icon button, Kind=Accent) + countdown line. UNDO_TIMEOUT 4 s (tang_core::shell), SNACK_ANIM 200 ms."),
     "Text field": ("Moved to the Form components page (design/tools/forms.py): Text field, Boxed sheet field, Command bar input, Inline fields, Code editor, Form submit bar.",
                    ["—"], ["—"], "See Form components"),
     "Context menu+": ("More of the long-press menu (tang_ui::menu): the folder and widget menus, the danger row, the Permissions footer at a large font, a shortcut row mid-drag, and the reject shake. Danger rows are error-tinted label and glyph, never accent, and always open Sheet (Kind=Danger confirm).",
@@ -504,18 +509,18 @@ DOCS = {
                 "crates/ui/src/reading.rs (Face, Palette); feed_view.rs Read your way sheet (2747-2790). Faces ship gzipped and inflate on first use."),
 }
 MOTION = {
-    "Snackbar": ["Enter: rises 16 dp and fades in, smoothstep, 200 ms", "Live: the countdown line drains over 4 s; a touch on the bar restarts it", "Undo: bar sinks 16 dp and fades (200 ms) while the item springs back to its cell", "Timeout: the same exit; the removal commits", "Reduce motion: appears and goes at once"],
+    "Snackbar": ["Enter: rises 16 dp and fades in, smoothstep, 200 ms", "Live: the countdown line drains over 4 s; a touch on the bar restarts it", "Undo press: the accent 18 % tint circle fades in 60 ms behind the arrow", "Undo: bar sinks 16 dp and fades (200 ms) while the item springs back to its cell", "Timeout: the same exit; the removal commits", "Reduce motion: appears and goes at once"],
     "Context menu+": ["Danger row press: the row tints danger at 14 %, the card closes (120 ms), Sheet (Danger confirm) rises", "Drag: the row lifts 4 dp onto an 8 dp shadow; neighbours slide on the slide spring (500/28/1)", "Reject: 192 ms beat, then the card shakes ±8 dp (half the command bar's travel), 1.5 swings, 768 ms", "Reduce motion: no lift or shake"],
     "Reading": ["Face or palette change: old text fades out 90 ms, new fades in 140 ms (SWAP_OUT, SWAP_IN); never an instant reflow", "First use of a face: the page holds in Tang mono with a spinner until the face inflates, then swaps", "Reduce motion: instant swap"],
 }
 STATE_NOTES = {
-    "Snackbar": "Shows after a home item is removed; Undo puts it back where it was. The label is one line with an ellipsis; Undo never shrinks.",
+    "Snackbar": "Shows after a home item is removed. The undo arrow (a11y label \"Undo\") puts it back where it was. The label is one line with an ellipsis; the 48 dp Undo button never shrinks.",
     "Context menu+": "Danger rows never use accent. A rejected action shakes the whole card at half the command bar's travel.",
     "Reading": "The reading palette never recolours the launcher: only the reader's page changes.",
 }
 CAPTIONS = {
-    "Snackbar:Live": "Undo open; the line drains over 4 s.", "Snackbar:Pressed": "Finger on Undo: muted capsule.",
-    "Snackbar:Long label": "One line, ellipsis; Undo keeps its width.", "Snackbar:Above full dock": "64 dp above the dock top, 8 dp side insets.",
+    "Snackbar:Live": "Undo arrow (a11y \"Undo\"); the line drains over 4 s.", "Snackbar:Pressed": "Finger on Undo: accent 18 % tint circle.",
+    "Snackbar:Long label": "One line, ellipsis; the 48 dp Undo keeps its place.", "Snackbar:Above full dock": "64 dp above the dock top, 8 dp side insets.",
     "Snackbar:Enter 50 ms": "Rising: 13 dp low, 16 % opacity.", "Snackbar:Enter 100 ms": "Halfway: 8 dp low, 50 %.", "Snackbar:Enter 200 ms": "Landed (smoothstep, 200 ms).",
     "Snackbar:Timeout 4 s": "Line empty: the removal commits.", "Snackbar:Exit 100 ms": "Sinks and fades; Undo is gone.",
     "Text field:Empty": "Placeholder; ✓ key waits (muted).", "Text field:Focused": "Accent border, caret; ✓ key submits.",

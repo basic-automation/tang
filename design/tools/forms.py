@@ -125,6 +125,7 @@ def icon(b, f, name, cx, cy, size, col):
     elif name == "clock":
         b.ell(f, cx, cy, h * .75, "none", stroke=col)
         b.path(f, [(cx, cy - h * .45), (cx, cy), (cx + h * .35, cy + h * .2)], col, 2)
+    elif name == "undo": K.g_undo(b, f, cx, cy, size, col)
     elif name == "check": b.path(f, [(cx - h * .55, cy), (cx - h * .15, cy + h * .4), (cx + h * .6, cy - h * .45)], col, 2.2)
 
 
@@ -612,12 +613,25 @@ def round_button():
             if p:   # p in ms; menu.rs ripple_env: exp(-t/0.110) * max(0, 1 - t/0.360)
                 ts = p / 1000; op(b, b.ell(f, 62, 50, 18 + 20 * ts / 0.36, "none", stroke=t["accent"], sw=2), min(1, max(0.15, math.exp(-ts / 0.11) * max(0, 1 - ts / 0.36) * 3)))
         return fn
+    def popin(ms):   # after the card lands: each button rises 6 dp and fades in (120 ms), 24 ms after the last
+        def fn(b, f):
+            for i, g in enumerate(("AppInfo", "Hide", "Uninstall")):
+                k = max(0.0, min(1.0, (ms - 24 * i) / 120))
+                gr = b.frame(g, 0, 0, 200, fh_, "#00000000", parent=f, clip=False); op(b, gr, k)
+                sticker(b, gr, 40 + 60 * i, 48 + 6 * (1 - k), g)
+        return fn
     return dict(name="Round button", status="In app",
         purpose="Sticker buttons in the long-press menu footer (App info, Hide, Uninstall, Pause, Uninstall updates) and the drag drop targets.",
         props=["Glyph: AppInfo, Hide, Uninstall, Pause, UninstallUpdates", "State: Idle, Pressed, Focused, Disabled"],
         tokens=["face: muted (accent when pressed)", "shadow: text, hard, 2 dp", "glyph: text (bg when pressed, text_dim when disabled)", "focus ring: accent"],
         code="menu.rs:698 round_button, :831 round_button_ex. Face 36, hit 48, shadow offset 2, glyph 18, focus ring radius 22 / 2 border, ripple of 72 segments.",
-        motion_doc=["Press: face sinks 2 dp onto its shadow", "Glyph bump 240 ms", "Ripple on release", "Disabled tap: head-shake at half travel"],
+        motion_doc=["Press: face sinks 2 dp onto its shadow, fills accent, glyph turns bg (spring 600/22/1); release springs back with a little overshoot",
+                    "Ripple on release (360 ms): the edge is a travelling sine wave, r(θ) = R(1 + 0.06·env·sin(6θ + φ)), φ = 3 turns/s, env = e^(−t/110 ms)·(1 − t/360 ms); the shadow follows; a circle again by 360 ms",
+                    "Glyph moment with the ripple (240 ms, bump = sin πp): info dot hops 3 units; hide eye blinks shut as the slash redraws; uninstall lid tips open 18°; uninstall-updates arrow turns back 30°; pause bars slide past each other 2 units",
+                    "Menu opens: footer buttons pop in left to right (6 dp rise + fade, 24 ms apart), 120 ms after the card",
+                    "Focus: ring fades in on the focus spring (400/28/1)", "Disabled tap: head-shake at half travel",
+                    "Reduce motion: state changes only (no ripple, glyph moment, pop-in or shake)"],
+        notes=["Disabled when the action does not apply, for example Uninstall on a system app.", "Moved from the Components page (was Round button, Icon info/hide/trash/open): Open is a row glyph in code, not a round button, so it is not a variant here."],
         variants=V,
         captions={V[0][0]: "Face raised 2 dp over its shadow.", V[1][0]: "Sinks onto the shadow; ink bg.", V[2][0]: "2 dp accent ring at radius 22.",
                   V[3][0]: "Glyph text_dim; taps shake.", V[4][0]: "Hide.", V[5][0]: "Uninstall.", V[6][0]: "Pause app.", V[7][0]: "Uninstall updates.",
@@ -629,7 +643,8 @@ def round_button():
                 ("Focus ring · fades in 120 ms", [(l_, (lambda k: lambda b, f: (sticker(b, f, 60, 48, "AppInfo"), op(b, b.ell(f, 60, 48, 22, "none", stroke=t["accent"], sw=2), k) if k else None))(k_), fw_, fh_) for l_, k_ in (("0 ms", 0), ("60 ms", 0.5), ("120 ms", 1))]),
                 ("Glyph bump · 240 ms", [("0 ms", bump(1), fw_, fh_), ("120 ms", bump(1.25), fw_, fh_), ("240 ms", bump(1), fw_, fh_)]),
                 ("Ripple on release · 360 ms", [("0 ms", ripple(0), fw_, fh_), ("120 ms", ripple(120), fw_, fh_), ("240 ms", ripple(240), fw_, fh_)]),
-                ("Disabled tap · 192 ms hold + 768 ms wiggle, half travel", [("0 ms", shake(0), fw_, fh_), ("384 ms", shake(-4), fw_, fh_), ("576 ms", shake(4), fw_, fh_), ("768 ms", shake(-2), fw_, fh_), ("960 ms", shake(0), fw_, fh_)])])
+                ("Disabled tap · 192 ms hold + 768 ms wiggle, half travel", [("0 ms", shake(0), fw_, fh_), ("384 ms", shake(-4), fw_, fh_), ("576 ms", shake(4), fw_, fh_), ("768 ms", shake(-2), fw_, fh_), ("960 ms", shake(0), fw_, fh_)]),
+                ("Menu opens · footer pops in left to right, 24 ms apart", [(f"{ms} ms", popin(ms), 200, fh_) for ms in (0, 40, 80, 168)])])
 
 
 def kebab_btn(b, f, cx, cy, active=False, fill_k=None):
@@ -667,7 +682,11 @@ def overflow_button():
                 ("Menu closed · ring empties 120 ms", [("0 ms", fill(1), 200, 120), ("60 ms", fill(0.5), 200, 120), ("120 ms", fill(0), 200, 120)])])
 
 
-def icon_btn(b, f, cx, cy, kind, state="Default", glyph=None, roll=None):
+def icon_btn(b, f, cx, cy, kind, state="Default", glyph=None, roll=None, tint=None):
+    if kind == "Accent":   # snackbar Undo: accent glyph 24; pressed = accent 18 % tint circle (the drop-target / action-pill tint)
+        k = (1.0 if state == "Pressed" else 0.0) if tint is None else tint
+        if k: op(b, b.ell(f, cx, cy, 20, t["accent"]), 0.18 * k)
+        icon(b, f, glyph or "undo", cx, cy, 24, t["accent"]); return
     if kind == "Standard":
         if state == "Active": b.ell(f, cx, cy, 20, t["muted"])
         icon(b, f, glyph or "close", cx, cy, 20, t["text"])
@@ -688,24 +707,27 @@ def icon_button():
         def fn(b, f): icon_btn(b, f, 24, 24, kind, state, glyph); hits(b, f, [(0, 0, 48, 48, 24)])
         return fn
     V = [("Kind=Standard, State=Default", v("Standard", "Default"), 48, 48), ("Kind=Standard, State=Active", v("Standard", "Active"), 48, 48),
-         ("Kind=Filled toggle, State=Play", v("Filled toggle", "Default", "play"), 48, 48), ("Kind=Filled toggle, State=Pause", v("Filled toggle", "Default", "pause"), 48, 48)]
+         ("Kind=Filled toggle, State=Play", v("Filled toggle", "Default", "play"), 48, 48), ("Kind=Filled toggle, State=Pause", v("Filled toggle", "Default", "pause"), 48, 48),
+         ("Kind=Accent, State=Default", v("Accent", "Default", "undo"), 48, 48), ("Kind=Accent, State=Pressed", v("Accent", "Pressed", "undo"), 48, 48)]
     def roll(p): return lambda b, f: icon_btn(b, f, 60, 44, "Filled toggle", roll=p)
     def bar(b, f):
         R(b, f, 0, 0, FW, 56, t["surface"], 28)
         icon_btn(b, f, 32, 28, "Filled toggle", glyph="pause"); T(b, f, "Reading aloud · 1.0×", 64, 20, 12, t["text"])
         icon_btn(b, f, FW - 32, 28, "Standard"); hits(b, f, [(8, 4, 48, 48, 24), (FW - 56, 4, 48, 48, 24)])
     return dict(name="Icon button", status="In app",
-        purpose="Controls in the read-aloud speak bar: Play/Pause (filled toggle) and Close (standard).",
-        props=["Kind: Standard, Filled toggle", "State: Default, Active, Play, Pause"],
-        tokens=["standard glyph: text; active fill: muted", "filled disc: text, glyph bg"],
+        purpose="Controls in the read-aloud speak bar: Play/Pause (filled toggle) and Close (standard). Accent: the snackbar's Undo (a11y label \"Undo\").",
+        props=["Kind: Standard, Filled toggle, Accent", "State: Default, Active, Play, Pause, Pressed (Accent)"],
+        tokens=["standard glyph: text; active fill: muted", "filled disc: text, glyph bg", "accent glyph: accent, 24; pressed: accent 18 % tint circle (r 20)"],
         code="feed_speak.rs:327. Box 40, radius 20, hit 48. Close glyph 20; play/pause glyph 28 on a filled text disc.",
-        motion_doc=["Play ↔ Pause: the glyph rolls (P5): old rises and fades, new rises in"],
+        motion_doc=["Play ↔ Pause: the glyph rolls (P5): old rises and fades, new rises in", "Accent press: the 18 % tint fades in 60 ms, out 120 ms; it fades with the snackbar on exit"],
         variants=V,
-        captions={V[0][0]: "Close, glyph 20 in a 40 box.", V[1][0]: "muted fill while held.", V[2][0]: "Paused: shows Play.", V[3][0]: "Playing: shows Pause."},
+        captions={V[0][0]: "Close, glyph 20 in a 40 box.", V[1][0]: "muted fill while held.", V[2][0]: "Paused: shows Play.", V[3][0]: "Playing: shows Pause.",
+                  V[4][0]: "Snackbar Undo · a11y \"Undo\". Undo arrow 24 in accent, 48 hit.", V[5][0]: "Accent 18 % tint circle while held."},
         extras=[("In the speak bar", bar, FW, 56)],
         themes=[V[0][0], V[1][0], V[2][0], V[3][0]],
         motion=[("Active · muted fill in 120 ms", [(l_, (lambda k: lambda b, f: (op(b, b.ell(f, 60, 44, 20, t["muted"]), k) if k else None, icon(b, f, "close", 60, 44, 20, t["text"])))(k_), 120, 88) for l_, k_ in (("0 ms", 0), ("60 ms", 0.5), ("120 ms", 1))]),
-                ("Play → Pause roll · P5", [("0 ms", roll(0), 120, 88), ("~100 ms · old out", roll(0.5), 120, 88), ("~250 ms · settled", roll(1), 120, 88)])])
+                ("Play → Pause roll · P5", [("0 ms", roll(0), 120, 88), ("~100 ms · old out", roll(0.5), 120, 88), ("~250 ms · settled", roll(1), 120, 88)]),
+                ("Accent (Undo) press · tint in 60 ms, out 120 ms", [(l_, (lambda k: lambda b, f: icon_btn(b, f, 60, 44, "Accent", tint=k))(k_), 120, 88) for l_, k_ in (("0 ms", 0), ("60 ms · held", 1), ("120 ms after release", 0.5), ("180 ms", 0))])])
 
 
 def back_btn(b, f, cx, cy, bk=1.0):
@@ -884,7 +906,14 @@ def toggle_board():
         tokens=["on: track accent, knob surface (right)", "off: track muted, knob text_dim (left)", "focus ring: accent", "disabled: 38 %"],
         code="ui/menu.rs:66-69 SWITCH_W 36, SWITCH_H 20, KNOB 16 (inset 2, travel 16, fully rounded) · menu.rs:496 switch, :1042 toggle_ex. Was drawn radius 10 track + 7 knob in build.py toggle() L565: redrawn from code here.",
         motion_doc=["Flip: LIFT spring; knob stretches ×(1 + 0.4 sin πp); accent ink grows from the left, alpha p/0.15", "On-ripple 280 ms: exp(−t/0.09)·max(0, 1 − t/0.28)",
-                    "Pending: after 150 ms the knob parks at p = 0.7 and breathes (1.2 s)", "Refused: knob returns from 0.7, then head-shakes", "Drag: rubber-band 2 dp past the ends; release at p ≥ 0.5 = on", "Disabled tap: head-shake at 0.5 amplitude"],
+                    "Pending: after 150 ms the knob parks at p = 0.7 and breathes (1.2 s)", "Refused: knob returns from 0.7, then head-shakes", "Drag: rubber-band 2 dp past the ends; release at p ≥ 0.5 = on", "Disabled tap: head-shake at 0.5 amplitude",
+                    "Flip lands round with a small overshoot (500/18/1); off mirrors on: ink drains back the way it came, no ripple",
+                    "Pending only after 150 ms with no answer (quick prefs never show it); confirmed → finishes the flip; refused reuses the drop-refused head shake",
+                    "Reduce motion: state changes only"],
+        notes=["Flips on tap; Pending while the system confirms; Disabled when the setting is managed elsewhere (a permission not granted).",
+               "Used in the long-press menu (Permissions tab, Static) and in Settings rows (Animated).",
+               "Spec P (design, not in code): a sticker, the track over a 2 dp hard text shadow; finger down presses it 2 dp onto the shadow (600/22/1); drag rubber-bands 4 dp. Code draws the flat track and 2 dp rubber-band.",
+               "Moved from the Components page (was Toggle, Value On/Off × State). Flip/wait strips merged from the Search & popup togglemotion section."],
         variants=V, label_prop="Label",
         captions={V[0][0]: "muted track, text_dim knob on the left.", V[1][0]: "accent track, surface knob on the right.", V[2][0]: "Knob stretches while held.",
                   V[3][0]: "2 dp accent ring.", V[4][0]: "38 %; a tap head-shakes at half amplitude.", V[5][0]: "After 150 ms: knob parks at p = 0.7 and breathes.",
@@ -899,6 +928,8 @@ def toggle_board():
                 ("On-ripple · 280 ms", [("0 ms", rip(0), FW, 80), ("90 ms", rip(90), FW, 80), ("280 ms", rip(279), FW, 80)]),
                 ("Pending → refused", [("150 ms · parks at 0.7", kn(0.7, 0.7), FW, 80), ("0.6 s · breathe", kn(0.7, 0.7, 1.08), FW, 80), ("refused · returns", kn(0.2, 0.2), FW, 80), ("shake", kn(0.06, 0.0), FW, 80), ("off", kn(0, 0.0), FW, 80)]),
                 ("Drag · rubber-band, release at p ≥ 0.5 = on", [("finger at 0.3", kn(0.3, 0.3, 1.0), FW, 80), ("finger at 0.6", kn(0.6, 0.6, 1.0), FW, 80), ("past the end · +2 dp", kn(1.12, 1, 1.0), FW, 80), ("released · settles on", kn(1, 1, 1.0), FW, 80)]),
+                ("Flip off · ink drains, no ripple, ~240 ms", [("0 ms · p = 1", flip(1), FW, 80), ("~90 ms · p = 0.5 · ×1.4", flip(0.5), FW, 80), ("~180 ms · p = 0.15", flip(0.15), FW, 80), ("~240 ms · p = 0", flip(0), FW, 80)]),
+                ("Pending → confirmed", [("tap · p = 0", kn(0, 0.0), FW, 80), ("150 ms · parks at 0.7", kn(0.7, 0.7), FW, 80), ("breathes ±1 dp", kn(0.7, 0.7, 1.08), FW, 80), ("confirmed · finishes", kn(1, 1), FW, 80)]),
                 ("Disabled tap · head-shake, 0.5 amplitude", [("0 ms", shake(0), FW, 80), ("~190 ms · −6", shake(-6), FW, 80), ("~380 ms · +6", shake(6), FW, 80), ("~570 ms", shake(0), FW, 80)])])
 
 
