@@ -168,20 +168,6 @@ pub fn animated_icon(
 pub fn animated_icon_ex(t: &Theme, id: impl Into<ElementId>, m: IconMotion, size: f32, face: impl IntoElement, reduce: bool) -> (AnyElement, bool) {
     let mut moving = false;
     let id: ElementId = id.into();
-    // Held press and lift, as springs on stable ids.
-    let body = div()
-        .relative()
-        .size(px(size))
-        .child(face)
-        .with_spring(
-            (SharedString::from(format!("icon-press-{id:?}")), 0usize),
-            SpringAnimation::new(spring(HOLD_SPRING)).to(if m.pressed { 1.0f32 } else { 0.0 }),
-            |w, v: f32| {
-                let d = px(PRESS * v);
-                w.top(d).left(d)
-            },
-        )
-        .into_any_element();
     // Launch and settle: a press that springs back (overshooting a touch).
     let mut dip = 0.0;
     for (at, depth, cfg) in [(m.launch_at, LAUNCH, LAUNCH_SPRING), (m.settle_at, PRESS, SETTLE_SPRING)] {
@@ -190,7 +176,22 @@ pub fn animated_icon_ex(t: &Theme, id: impl Into<ElementId>, m: IconMotion, size
             dip += depth * (1.0 - ease(k));
         }
     }
-    let body = div().relative().size(px(size)).top(px(dip)).left(px(dip)).child(body);
+    // Held press as a spring on a stable id; the launch / settle dip rides
+    // the same offset (its own wrapper div cost every drawer frame a layout
+    // node per icon, 2026-12-03).
+    let body = div()
+        .relative()
+        .size(px(size))
+        .child(face)
+        .with_spring(
+            (SharedString::from(format!("icon-press-{id:?}")), 0usize),
+            SpringAnimation::new(spring(HOLD_SPRING)).to(if m.pressed { 1.0f32 } else { 0.0 }),
+            move |w, v: f32| {
+                let d = px(PRESS * v + dip);
+                w.top(d).left(d)
+            },
+        )
+        .into_any_element();
     let body = div()
         .relative()
         .size(px(size))

@@ -8012,16 +8012,18 @@ impl LauncherView {
                 // Section letters hide while a filter is active.
                 let letter = if filtering { None } else { first_of.get(&k).copied() };
                 let item = Item::App(self.apps[i].id.clone());
+                // The section-letter band is padding; only a cell that starts
+                // a section adds a node for its letter (an empty band div per
+                // cell was ~70 layout nodes every drawer frame, 2026-12-03).
+                let band = if filtering { 0.0 } else { 16.0f32.max(16.0 * tang_ui::font_scale()) };
                 row = row.child(
                     div()
                         .w(px(cell_w))
                         .flex()
                         .flex_col()
                         .items_center()
-                        .child(
-                            div().h(px(if filtering { 0.0 } else { 16.0f32.max(16.0 * tang_ui::font_scale()) })).ty(Type::Label).text_color(c(t.accent()))
-                                .children(letter.map(|l| l.to_string())),
-                        )
+                        .pt(px(band))
+                        .children(letter.map(|l| div().absolute().top_0().left_0().right_0().flex().justify_center().h(px(band)).ty(Type::Label).text_color(c(t.accent())).child(l.to_string())))
                         .child(self.tile(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, cx))
                         .relative()
                         .left(px(fx.dx))
