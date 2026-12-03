@@ -147,7 +147,7 @@
   "where": "crates/app/src/ui.rs:1675"
  },
  {
-  "new": "Ditch that thang…",
+  "new": "Remove folder…",
   "current": "Remove folder…",
   "kind": "destructive",
   "screen": "Folders",
@@ -175,7 +175,7 @@
   "where": "crates/app/src/ui.rs:1707"
  },
  {
-  "new": "Nah, hang on",
+  "new": "Cancel",
   "current": "Cancel",
   "kind": "button",
   "screen": "Folders",
@@ -294,7 +294,7 @@
   "where": "crates/app/src/ui.rs:4312"
  },
  {
-  "new": "Yank 'em",
+  "new": "Unpin",
   "current": "Unpin",
   "kind": "destructive",
   "screen": "Unpin and pin requests",
@@ -385,7 +385,7 @@
   "where": "crates/app/src/ui.rs:2680"
  },
  {
-  "new": "Yank that thang",
+  "new": "Remove glance",
   "current": "Remove glance",
   "kind": "destructive",
   "screen": "Widgets, lowdown and wordmark",
@@ -532,14 +532,14 @@
   "where": "crates/app/src/ui.rs:2357"
  },
  {
-  "new": "Not now / Stop that thang",
+  "new": "Not now / Turn off",
   "current": "Not now / Turn off",
   "kind": "button",
   "screen": "Weather",
   "where": "crates/app/src/ui.rs:2368"
  },
  {
-  "new": "Turn on / Lock in",
+  "new": "Turn on / Save",
   "current": "Turn on / Save",
   "kind": "button",
   "screen": "Weather",
@@ -553,7 +553,7 @@
   "where": "crates/app/src/ui.rs:2462"
  },
  {
-  "new": "Open weather app / Your weather thang",
+  "new": "Open weather app / Your weather app",
   "current": "Open weather app / Your weather app",
   "kind": "button",
   "screen": "Weather",
@@ -644,7 +644,7 @@
   "where": "p6_weather_optin"
  },
  {
-  "new": "Open weather app / Tweak that thang",
+  "new": "Open weather app / Weather settings",
   "current": "Open weather app / Weather settings",
   "kind": "button",
   "screen": "Weather",
@@ -742,14 +742,14 @@
   "where": "p6_pack_picker"
  },
  {
-  "new": "Brang home: The Lowdown",
-  "current": "Add: At a Glance",
+  "new": "Add: The Lowdown",
+  "current": "Add: The Lowdown",
   "kind": "button",
   "screen": "Home long-press and Home settings",
   "where": "crates/app/src/ui.rs:3864"
  },
  {
-  "new": "Brang home: Tang wordmark",
+  "new": "Add: Tang wordmark",
   "current": "Add: Tang wordmark",
   "kind": "button",
   "screen": "Home long-press and Home settings",
@@ -1029,7 +1029,7 @@
   "where": "v2_settings"
  },
  {
-  "new": "Crown Tang",
+  "new": "Set Tang",
   "current": "Set Tang",
   "kind": "button",
   "screen": "Home long-press and Home settings",
@@ -1043,14 +1043,14 @@
   "where": "v2_settings"
  },
  {
-  "new": "HOME / Brang home: The Lowdown / Brang home: Tang wordmark / Wallpaper & theme / Edit workspaces / Home Shebang",
-  "current": "HOME / Add: At a Glance / Add: Tang wordmark / Wallpaper & theme / Edit workspaces / Home settings",
+  "new": "HOME / Add: The Lowdown / Add: Tang wordmark / Wallpaper & theme / Edit workspaces / Home settings",
+  "current": "HOME / Add: The Lowdown / Add: Tang wordmark / Wallpaper & theme / Edit workspaces / Home settings",
   "kind": "button",
   "screen": "Home long-press and Home settings",
   "where": "p6_edit_menu"
  },
  {
-  "new": "The Lowdown / Tweak that thang / Weather… / Yank that thang",
+  "new": "The Lowdown / Glance settings / Weather… / Remove glance",
   "current": "AT A GLANCE / Glance settings / Weather… / Remove glance",
   "kind": "button",
   "screen": "Home long-press and Home settings",
@@ -1078,7 +1078,7 @@
   "where": "crates/app/src/ui.rs:4819"
  },
  {
-  "new": "Ask the web ↗",
+  "new": "Search the web ↗",
   "current": "Search the web ↗",
   "kind": "button",
   "screen": "Drawer and search",
@@ -1106,7 +1106,7 @@
   "where": "crates/app/src/ui.rs:4531-4533"
  },
  {
-  "new": "Clock out work apps / Clock back in",
+  "new": "Pause work apps / Turn on work apps",
   "current": "Pause work apps / Turn on work apps",
   "kind": "button",
   "screen": "Drawer and search",
@@ -1120,14 +1120,14 @@
   "where": "crates/app/src/ui.rs:4562"
  },
  {
-  "new": "Unlock the stash",
+  "new": "Unlock private space",
   "current": "Unlock private space",
   "kind": "button",
   "screen": "Drawer and search",
   "where": "crates/app/src/ui.rs:4574"
  },
  {
-  "new": "Lock the stash",
+  "new": "Lock private space",
   "current": "Lock private space",
   "kind": "button",
   "screen": "Drawer and search",
@@ -1176,7 +1176,7 @@
   "where": "drawer2"
  },
  {
-  "new": "Ask the web ↗",
+  "new": "Search the web ↗",
   "current": "Search the web ↗",
   "kind": "button",
   "screen": "Drawer and search",
@@ -1337,7 +1337,7 @@
   "where": "crates/app/src/rec_view.rs:1090"
  },
  {
-  "new": "Trash that thang",
+  "new": "Move to trash",
   "current": "Move to trash",
   "kind": "destructive",
   "screen": "Call recordings",
@@ -1379,7 +1379,7 @@
   "where": "crates/app/src/rec_view.rs:577"
  },
  {
-  "new": "Allow all audio… / Pick a folder… / Pick another folder… / That's that thang",
+  "new": "Allow all audio… / Pick a folder… / Pick another folder… / Done",
   "current": "Allow all audio… / Choose folder… / Choose another folder… / Done",
   "kind": "button",
   "screen": "Call recordings",
@@ -1498,7 +1498,7 @@
   "where": "pages_recordings / rec_header"
  },
  {
-  "new": "The whole gang / Contacts / Strangers / Long hauls > 10 min",
+  "new": "All / Contacts / Unknown / Long hauls > 10 min",
   "current": "All / Contacts / Unknown / Long > 10 min",
   "kind": "button",
   "screen": "Call recordings",
@@ -1526,7 +1526,7 @@
   "where": "cr_list"
  },
  {
-  "new": "3 picked / Share / Trash them thangs",
+  "new": "3 picked / Share / Move to trash",
   "current": "3 selected / Share / Move to trash",
   "kind": "destructive",
   "screen": "Call recordings",
@@ -1645,7 +1645,7 @@
   "where": "su_welcome"
  },
  {
-  "new": "Let's get it hangin'",
+  "new": "Let's set up",
   "current": "Let's set up",
   "kind": "button",
   "screen": "Setup",
@@ -1687,7 +1687,7 @@
   "where": "su_theme"
  },
  {
-  "new": "Rock Chevron",
+  "new": "Use Chevron",
   "current": "Use Chevron",
   "kind": "button",
   "screen": "Setup",
@@ -1736,7 +1736,7 @@
   "where": "su_extras"
  },
  {
-  "new": "Keep it rollin'",
+  "new": "Continue",
   "current": "Continue",
   "kind": "button",
   "screen": "Setup",
@@ -1757,7 +1757,7 @@
   "where": "su_spaces"
  },
  {
-  "new": "+ name your own thang",
+  "new": "+ name your own",
   "current": "+ name your own",
   "kind": "button",
   "screen": "Setup",
@@ -1771,7 +1771,7 @@
   "where": "su_reveal"
  },
  {
-  "new": "Show me that damn thang",
+  "new": "Show me home",
   "current": "Show me home",
   "kind": "button",
   "screen": "Setup",
@@ -1862,7 +1862,7 @@
   "where": "pages_remove_confirm"
  },
  {
-  "new": "Nah, hang on",
+  "new": "Cancel",
   "current": "Cancel",
   "kind": "button",
   "screen": "Pages and workspaces",
@@ -1932,7 +1932,7 @@
   "where": "p5_theme_picker"
  },
  {
-  "new": "Brang a desktop theme (colors.toml)…",
+  "new": "Import desktop theme (colors.toml)…",
   "current": "Import desktop theme (colors.toml)…",
   "kind": "button",
   "screen": "Pages and workspaces",
@@ -1946,14 +1946,14 @@
   "where": "tb_picker"
  },
  {
-  "new": "Brang an Omarchy theme folder…",
+  "new": "Import Omarchy theme folder…",
   "current": "Import Omarchy theme folder…",
   "kind": "button",
   "screen": "Pages and workspaces",
   "where": "tb_picker"
  },
  {
-  "new": "Hang it on the lock screen",
+  "new": "Set as lock screen wallpaper",
   "current": "Set as lock screen wallpaper",
   "kind": "button",
   "screen": "Pages and workspaces",
@@ -1967,7 +1967,7 @@
   "where": "feed_header"
  },
  {
-  "new": "Mark unread / Open in browser / Share / Shush that thang",
+  "new": "Mark unread / Open in browser / Share / Mute feed",
   "current": "Mark unread / Open in browser / Share / Mute feed",
   "kind": "button",
   "screen": "Feed",
@@ -2051,7 +2051,7 @@
   "where": "p7_curated"
  },
  {
-  "new": "+  Brang a list from Git…",
+  "new": "+  Add a list from Git…",
   "current": "+  Add a list from Git…",
   "kind": "button",
   "screen": "Feed",
@@ -2065,7 +2065,7 @@
   "where": "p7_list_detail"
  },
  {
-  "new": "Brang in 3 · tag Tech",
+  "new": "Add 3 feeds · tag Tech",
   "current": "Add 3 feeds · tag Tech",
   "kind": "button",
   "screen": "Feed",
@@ -2114,7 +2114,7 @@
   "where": "p7_states"
  },
  {
-  "new": "Feed the feed",
+  "new": "Add feeds",
   "current": "Add feeds",
   "kind": "button",
   "screen": "Feed",
@@ -2156,7 +2156,7 @@
   "where": "alg_picker"
  },
  {
-  "new": "Edit / +  New rules file  ·  Brang one in…",
+  "new": "Edit / +  New rules file  ·  Import…",
   "current": "Edit / +  New rules file  ·  Import…",
   "kind": "button",
   "screen": "Feed sorting",
@@ -2198,7 +2198,7 @@
   "where": "alg_why"
  },
  {
-  "new": "Less of that thang / Edit tags",
+  "new": "Show less like this / Edit tags",
   "current": "Show less like this / Edit tags",
   "kind": "button",
   "screen": "Feed sorting",
@@ -2233,7 +2233,7 @@
   "where": "alg_rules"
  },
  {
-  "new": "Take that thang for a spin / Save",
+  "new": "Test on feed / Save",
   "current": "Test on feed / Save",
   "kind": "button",
   "screen": "Feed sorting",
@@ -2247,7 +2247,7 @@
   "where": "alg_script"
  },
  {
-  "new": "Run it on the feed / Use that thang",
+  "new": "Run it on the feed / Use script",
   "current": "Run on feed / Use script",
   "kind": "button",
   "screen": "Feed sorting",
@@ -2268,7 +2268,7 @@
   "where": "alg_embed"
  },
  {
-  "new": "Grab that thang (25 MB)",
+  "new": "Download 25 MB",
   "current": "Download 25 MB",
   "kind": "button",
   "screen": "Feed sorting",
@@ -2282,28 +2282,28 @@
   "where": "rf_pages"
  },
  {
-  "new": "Yank",
+  "new": "Cut",
   "current": "Cut",
   "kind": "button",
   "screen": "Text fields",
   "where": "crates/ui/src/text_field.rs toolbar_label"
  },
  {
-  "new": "Snag",
+  "new": "Copy",
   "current": "Copy",
   "kind": "button",
   "screen": "Text fields",
   "where": "crates/ui/src/text_field.rs toolbar_label"
  },
  {
-  "new": "Hang it",
+  "new": "Paste",
   "current": "Paste",
   "kind": "button",
   "screen": "Text fields",
   "where": "crates/ui/src/text_field.rs toolbar_label"
  },
  {
-  "new": "The whole gang",
+  "new": "Select all",
   "current": "Select all",
   "kind": "button",
   "screen": "Text fields",

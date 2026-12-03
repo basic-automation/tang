@@ -1412,7 +1412,7 @@ impl LauncherView {
         if let Some(why) = self.feed.script_fallback.clone() {
             out.push((feed_key("feed-script-fallback"), card("feed-script-fallback").child(rt(Type::H4, c(t.danger()), "Your script went bang · showin' For you"))
                 .child(dm(Type::P, c(t.text_dim()), why))
-                .child(action("feed-script-fix", "Fix that thang").on_click(cx.listener(|v, _, _w, cx| {
+                .child(action("feed-script-fix", "Edit script").on_click(cx.listener(|v, _, _w, cx| {
                     if let Algorithm::Script(n) = v.feed.prefs.algorithm.clone() { v.feed_open_script(n); }
                     cx.notify();
                 }))).into_any_element()));
@@ -1420,7 +1420,7 @@ impl LauncherView {
         if let Some(tc) = self.feed_smart_card(t, cx) { out.push((feed_key("feed-topic"), tc)) }
         if subs.is_empty() {
             out.push((feed_key("feed-empty"), card("feed-empty").child(rt(Type::H3, c(t.text()), "Not a dang feed yet")).child(dm(Type::P, c(t.text_dim()), "Add one by URL, pick from a curated list, or brang your own list from Git."))
-                .child(action("feed-empty-add", "Feed the feed").on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; cx.notify(); }))).into_any_element()));
+                .child(action("feed-empty-add", "Add feeds").on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; cx.notify(); }))).into_any_element()));
             return out;
         }
         if let Some(r) = &self.feed.report {
@@ -2151,7 +2151,7 @@ impl LauncherView {
         // A visible submit: the keyboard's action key alone isn't discoverable
         // (and some keyboards send no action for URL fields).
         if self.feed.candidates.is_empty() {
-            d = d.child(self.sheet_button(t, "fu-go", "Sniff it out".into()).on_click(cx.listener(|v, _, _w, cx| {
+            d = d.child(self.sheet_button(t, "fu-go", "Find feed".into()).on_click(cx.listener(|v, _, _w, cx| {
                 if let Some(ff) = v.feed.focus.take() { v.feed_stash(ff); }
                 v.blur_field();
                 v.feed_submit(Field::Url, cx);
@@ -2192,7 +2192,7 @@ impl LauncherView {
             card = card.child(row);
             d = d.child(card.on_click(cx.listener(move |v, _, _w, cx| { v.feed.picked.clear(); v.feed.screen = Screen::ListDetail(i); cx.notify(); })));
         }
-        d.child(self.sheet_row(t, "fb-git", "+  Brang a list from Git…".into(), String::new(), false)
+        d.child(self.sheet_row(t, "fb-git", "+  Add a list from Git…".into(), String::new(), false)
             .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::AddGit; v.feed.git = GitPick::default(); v.feed.git_text.clear(); v.feed_focus(Field::Git, String::new()); cx.notify(); })))
             .into_any_element()
     }
@@ -2206,7 +2206,7 @@ impl LauncherView {
         let n = self.feed.picked.len();
         let all_on = !selectable.is_empty() && selectable.iter().all(|u| self.feed.picked.contains(u));
         let mut d = div().flex().flex_col().gap_1().child(self.sheet_title(t, &l.source.name, &format!("{} picked", n)))
-            .child(self.sheet_row(t, "fl-all", format!("{} Grab the whole gang", if all_on { "\u{1}" } else { "\u{2}" }), format!("{n} picked"), false)
+            .child(self.sheet_row(t, "fl-all", format!("{} Select all", if all_on { "\u{1}" } else { "\u{2}" }), format!("{n} picked"), false)
                 .on_click(cx.listener(move |v, _, _w, cx| { if all_on { v.feed.picked.clear() } else { v.feed.picked.extend(selectable.clone()) } cx.notify(); })));
         let mut last_tag = String::new();
         for (fi, f) in feeds.into_iter().enumerate() {
@@ -2224,7 +2224,7 @@ impl LauncherView {
         let tag = if self.feed.add_tag.is_empty() { l.source.name.clone() } else { self.feed.add_tag.clone() };
         let id = l.source.id.clone();
         d.child(self.feed_tag_field(t, cx))
-            .child(self.sheet_button(t, "fl-add", format!("Brang in {n} · tag {tag}")).on_click(cx.listener(move |v, _, _w, cx| {
+            .child(self.sheet_button(t, "fl-add", format!("Add {n} feeds · tag {tag}")).on_click(cx.listener(move |v, _, _w, cx| {
                 // No tag picked → each feed keeps its OPML group as the tag.
                 if v.feed.add_tag.trim().is_empty() {
                     let Some(eng) = v.feed.eng.clone() else { return };
@@ -2251,7 +2251,7 @@ impl LauncherView {
             .child(self.field(t, "fg-field", Field::Git, "https://codeberg.org/you/feeds", typed, cx)
                 .on_click(cx.listener(|v, _, _w, cx| { let cur = v.feed.git_text.clone(); v.feed_focus(Field::Git, cur); cx.notify(); })));
         if self.feed.git.files.is_empty() {
-            d = d.child(self.sheet_button(t, "fg-go", "Fetch that list".into()).on_click(cx.listener(|v, _, _w, cx| {
+            d = d.child(self.sheet_button(t, "fg-go", "Fetch list".into()).on_click(cx.listener(|v, _, _w, cx| {
                 if let Some(ff) = v.feed.focus.take() { v.feed_stash(ff); }
                 v.blur_field();
                 v.feed_submit(Field::Git, cx);
@@ -2343,7 +2343,7 @@ impl LauncherView {
                 let lv = self.tog(173, super::tkey("Retag"), self.feed.focus == Some(Field::Retag)).clamp(0.0, 1.0);
                 (lv > 0.0).then(|| div().max_h(px(64.0 * lv)).overflow_hidden().opacity(lv).child(self.field(t, "ff-tag-field", Field::Retag, "tech, news", String::new(), cx)))
             })
-            .child(edit("ff-mute", if s.muted { "Unmute".into() } else { "Shush".into() }, "Shushed feeds don't refresh or show".into(), false).on_click(cx.listener(move |v, _, _w, cx| {
+            .child(edit("ff-mute", if s.muted { "Unmute".into() } else { "Mute".into() }, "Shushed feeds don't refresh or show".into(), false).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&u3, |s| s.muted = !s.muted); }
                 v.feed_rerank(); cx.notify();
             })))
@@ -2400,7 +2400,7 @@ impl LauncherView {
             v.feed.input = text_input::multi(script::TEMPLATE, text_input::cap::FEED_EDITOR);
             v.feed.rules_status = script::status_line(v.feed.input.text()); v.feed.rules_test = None; v.feed.screen = Screen::Script(n); cx.notify();
         })))
-        .child(self.sheet_row(t, "fs-import", "Brang one in…".into(), "A rules .toml or script .rhai file".into(), false).on_click(cx.listener(|_v, _, _w, _cx| {
+        .child(self.sheet_row(t, "fs-import", "Import…".into(), "A rules .toml or script .rhai file".into(), false).on_click(cx.listener(|_v, _, _w, _cx| {
             _v.feed.picking = true;
             br::pick_document("feed-rules");
         })))
@@ -2571,7 +2571,7 @@ impl LauncherView {
                 (lv > 0.0).then(|| div().px_5().max_h(px(96.0 * lv)).overflow_hidden().opacity(lv).ty(Type::Details).text_color(c(t.text())).child(self.rolled(179, 0, &s)))
             })
             .child(div().px_5().child(dm(Type::Label, c(t.text_dim()), format!("{n_lines} lines"))))
-            .child(div().flex().child(self.sheet_button(t, "fr-test", "Take that thang for a spin".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
+            .child(div().flex().child(self.sheet_button(t, "fr-test", "Test on feed".into()).flex_1().on_click(cx.listener(|v, _, _w, cx| {
                 match RuleSet::parse(v.feed.input.text()) {
                     Ok(rs) => {
                         let subs = v.feed_subs(); let p = &v.feed.prefs;
@@ -2755,7 +2755,7 @@ impl LauncherView {
             .child(self.sheet_title(t, "Read your way, gang", "Only the reader changes; the launcher keeps its tang."))
             .child(sample)
             .child(head("Page tang"));
-        for (th, label) in [(ReadTheme::Wallpaper, "Wallpaper twang"), (ReadTheme::Paper, "Paper hang"), (ReadTheme::Sepia, "Sepia slang"), (ReadTheme::Dusk, "Dusk gang"), (ReadTheme::Night, "Night fang")] {
+        for (th, label) in [(ReadTheme::Wallpaper, "Wallpaper"), (ReadTheme::Paper, "Paper"), (ReadTheme::Sepia, "Sepia"), (ReadTheme::Dusk, "Dusk"), (ReadTheme::Night, "Night")] {
             col = col.child(self.sheet_row(t, ("frd-theme", th as usize), mark(rd.theme == th, label), String::new(), false)
                 .on_click(cx.listener(move |v, _, _w, cx| { let t = v.themes.active().clone(); v.feed_set_read_theme(th, &t); cx.notify(); })));
         }
@@ -2773,17 +2773,17 @@ impl LauncherView {
         let step = |id: &'static str, glyph: &'static str| div().id(id).relative()
             .children(self.a11y.mark(id, tang_core::a11y::Role::Button, if glyph == "+" { tang_core::a11y::READ_SIZE_UP } else { tang_core::a11y::READ_SIZE_DOWN }, tang_core::a11y::flag::CLICKABLE))
             .size(px(44.0)).flex_none().rounded(px(22.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(rt(Type::H4, c(t.text()), glyph));
-        col = col.child(self.sheet_row(t, "frd-size", "Size — bigger bang".into(), format!("{:.0} dp", rd.size_dp()), false)
+        col = col.child(self.sheet_row(t, "frd-size", "Size".into(), format!("{:.0} dp", rd.size_dp()), false)
             .child(div().flex().gap_2()
                 .child(step("frd-size-down", "−").on_click(cx.listener(|v, _, _w, cx| { let mut r = v.feed_reading_next(); r.size = r.size.min(4).saturating_sub(1); v.feed_set_reading(r, cx); cx.notify(); })))
                 .child(step("frd-size-up", "+").on_click(cx.listener(|v, _, _w, cx| { let mut r = v.feed_reading_next(); r.size = (r.size + 1).min(4); v.feed_set_reading(r, cx); cx.notify(); })))));
         col = col.child(head("Breathing room"));
-        for (l, label) in [(Leading::Compact, "Snug"), (Leading::Normal, "Sprang"), (Leading::Airy, "Airy-fang")] {
+        for (l, label) in [(Leading::Compact, "Compact"), (Leading::Normal, "Normal"), (Leading::Airy, "Airy")] {
             col = col.child(self.sheet_row(t, ("frd-lead", l as usize), mark(rd.leading == l, label), String::new(), false)
                 .on_click(cx.listener(move |v, _, _w, cx| { let mut r = v.feed_reading_next(); r.leading = l; v.feed_set_reading(r, cx); cx.notify(); })));
         }
         col = col.child(head("Margins"));
-        for (w, label) in [(Width::Narrow, "Slim"), (Width::Normal, "Mid"), (Width::Wide, "Wide-swang")] {
+        for (w, label) in [(Width::Narrow, "Narrow"), (Width::Normal, "Normal"), (Width::Wide, "Wide")] {
             col = col.child(self.sheet_row(t, ("frd-width", w as usize), mark(rd.width == w, label), String::new(), false)
                 .on_click(cx.listener(move |v, _, _w, cx| { let mut r = v.feed_reading_next(); r.width = w; v.feed_set_reading(r, cx); cx.notify(); })));
         }
@@ -2797,16 +2797,16 @@ impl LauncherView {
 
     fn feed_sheet_confirm_reset(&mut self, t: &Theme, r: Reset, cx: &mut Context<Self>) -> AnyElement {
         let (title, sub, go) = match r {
-            Reset::Articles => ("Clear the gang?", "Articles, fetch state and smart vectors go bang. Feeds, settings and what you like hang on.", "Clear 'em, bang"),
-            Reset::Learning => ("Forget my slang?", "Read dots, signals, tag weights, sort weights and reading speed go bang. Articles, feeds, sort, scripts and Smart topics hang on.", "Forget it, bang"),
-            Reset::StartOver => ("Start the whole shebang over?", "Every feed, article, like, sort, script, rule, Smart topics model and cached image goes bang, like the feed never rang. The page itself hangs on.", "Wipe the whole gang, bang"),
+            Reset::Articles => ("Clear the gang?", "Articles, fetch state and smart vectors go bang. Feeds, settings and what you like hang on.", "Delete articles"),
+            Reset::Learning => ("Forget my slang?", "Read dots, signals, tag weights, sort weights and reading speed go bang. Articles, feeds, sort, scripts and Smart topics hang on.", "Forget learning"),
+            Reset::StartOver => ("Start the whole shebang over?", "Every feed, article, like, sort, script, rule, Smart topics model and cached image goes bang, like the feed never rang. The page itself hangs on.", "Reset feed"),
         };
         div().flex().flex_col().gap_1()
             .child(self.sheet_title(t, title, sub))
             .child(div().id("frs-go").mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(t.danger())).flex().items_center().justify_center()
                 .child(dm(Type::P, c(t.bg()), go.to_string()))
                 .on_click(cx.listener(move |v, _, _w, cx| { match r { Reset::Articles => v.feed_clear_articles(cx), Reset::Learning => v.feed_reset_learning(cx), Reset::StartOver => v.feed_start_over(cx) } })))
-            .child(self.sheet_button(t, "frs-cancel", "Nah, hang on".into())
+            .child(self.sheet_button(t, "frs-cancel", "Cancel".into())
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Settings; cx.notify(); })))
             .into_any_element()
     }
@@ -3232,7 +3232,7 @@ mod row_marker_tests {
     use super::*;
     #[test]
     fn radio_and_check_prefixes() {
-        assert_eq!(row_marker("\u{3} Paper hang".into()), (Some(RowMarker::Radio(true)), "Paper hang".into()));
+        assert_eq!(row_marker("\u{3} Paper".into()), (Some(RowMarker::Radio(true)), "Paper".into()));
         assert_eq!(row_marker("\u{4} Slim".into()), (Some(RowMarker::Radio(false)), "Slim".into()));
         assert_eq!(row_marker("\u{1} Gang".into()), (Some(RowMarker::Check(true)), "Gang".into()));
         assert_eq!(row_marker("\u{2} Gang".into()), (Some(RowMarker::Check(false)), "Gang".into()));

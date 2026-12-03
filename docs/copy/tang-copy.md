@@ -2,6 +2,8 @@
 
 All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 wallpaper-picker strings added 2026-11-24). Voice guide: git history 2af011d.
 
+**Button rule (2026-12-03):** every button says plainly what it does: confirm/cancel, snackbar actions, form submits, sheet buttons and the text-selection toolbar. Titles, empty states, toasts and body lines keep the -ang voice. Menus and settings rows are literal too.
+
 
 ### App popup and long-press
 | New | Current | Kind | Where |
@@ -17,8 +19,8 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Hide | Hide | button | crates/app/src/ui.rs:6082 |
 | Open | Open | button | crates/app/src/ui.rs:5930 |
 | Widgets | Widgets | button | crates/app/src/ui.rs:5949 |
-| Brang it home | Add to home | button | crates/app/src/ui.rs:5955 |
-| Brang it to the dock | Add to dock | button | crates/app/src/ui.rs:5956 |
+| Add to home | Add to home | button | crates/app/src/ui.rs:5955 |
+| Add to dock | Add to dock | button | crates/app/src/ui.rs:5956 |
 | Go on, git! | Remove from home | button | crates/app/src/ui.rs:5957 |
 | Remove / App info / Uninstall | Remove / App info / Uninstall | button | crates/app/src/ui.rs:3521-3523 |
 
@@ -30,13 +32,13 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | SWIPE FOR THE REST OF THE GANG | (new: radial folder with more than one page) | hint | crates/app/src/ui.rs RING_PAGES_HINT |
 | Open | Open | button | crates/app/src/ui.rs:1660 |
 | Rename | Rename | button | crates/app/src/ui.rs:1666 |
-| Break dat gang | Ungroup | button | crates/app/src/ui.rs:1675 |
-| Ditch that thang… | Remove folder… | destructive | crates/app/src/ui.rs:1687 |
+| Ungroup | Ungroup | button | crates/app/src/ui.rs:1675 |
+| Remove folder… | Remove folder… | destructive | crates/app/src/ui.rs:1687 |
 | No room on this thang to break that gang. | Not enough room on this page to ungroup | toast | crates/app/src/ui.rs:1683 |
 | Ditch “{}”? | Remove “{}”? | heading | crates/app/src/ui.rs:1706 |
 | Its {n} apps hang back. | Its {n} apps stay in the drawer. | hint | crates/app/src/ui.rs:1707 |
-| Nah, hang on | Cancel | button | crates/app/src/ui.rs:1710 |
-| Ditch that thang | Remove | destructive | crates/app/src/ui.rs:1714 |
+| Cancel | Cancel | button | crates/app/src/ui.rs:1710 |
+| Remove folder | Remove | destructive | crates/app/src/ui.rs:1714 |
 | The Gang | Folder | label | crates/core/src/layout.rs:270 |
 | Home | Home | label | crates/core/src/layout.rs:434 |
 
@@ -60,7 +62,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 |---|---|---|---|
 | Yank {n} app{s} off home? | Unpin {n} app{s}? | heading | crates/app/src/ui.rs:4311 |
 | {names} be hangin | They stay in the drawer. {names} | hint | crates/app/src/ui.rs:4312 |
-| Yank 'em | Unpin | destructive | crates/app/src/ui.rs:4322 |
+| Unpin | Unpin | destructive | crates/app/src/ui.rs:4322 |
 | Put “{}”'s thang on Home? | Add “{}” to Home? | heading | crates/app/src/ui.rs:3126 |
 | Add | Add | button | crates/app/src/ui.rs:3135 |
 | Tang says who did? | That app isn't in the launcher's list | toast | crates/app/src/ui.rs:3065 |
@@ -73,15 +75,15 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Dang, that widget wouldn't. | Couldn't add that widget | toast | crates/app/src/ui.rs:2775 |
 | Not a dang widget that dang would. | No widgets installed. | empty-state | crates/app/src/ui.rs:2782 |
 | Widget Gang | Widgets | heading | crates/app/src/ui.rs:2804 |
-| That's that thang | Done | button | crates/app/src/ui.rs:3007 |
+| Done | Done | button | crates/app/src/ui.rs:3007 |
 | The Lowdown | AT A GLANCE | heading | crates/app/src/ui.rs:2674 |
-| Tweak that thang | Glance settings | button | crates/app/src/ui.rs:2675 |
+| Glance settings | Glance settings | button | crates/app/src/ui.rs:2675 |
 | Weather… | Weather… | button | crates/app/src/ui.rs:2680 |
-| Yank that thang | Remove glance | destructive | crates/app/src/ui.rs:2685 |
+| Remove glance | Remove glance | destructive | crates/app/src/ui.rs:2685 |
 | Chargin' · {} % | Charging · {} % | label | crates/core/src/lowdown.rs:136 |
 | TANG BANG | TANG WORDMARK | heading | crates/app/src/ui.rs:3192 |
 | How big a bang | Size | label | crates/app/src/ui.rs:3227 |
-| Change that slang | Edit text | button | crates/app/src/ui.rs:3253 |
+| Edit text | Edit text | button | crates/app/src/ui.rs:3253 |
 | Tang | Tang | label | crates/app/src/ui.rs:3257 |
 | Widget Gang | Widgets | heading | tw_picker |
 | drawn by Tang · wearin' your theme | drawn by Tang · live in this theme | hint | tw_picker |
@@ -102,11 +104,11 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Every {} h, unmetered | Every {} h, unmetered | label | crates/app/src/ui.rs:2350 |
 | Only while chargin' on unmetered. Never wakes your phone. | Charging and unmetered only; never wakes the device. | privacy | crates/app/src/ui.rs:2350 |
 | Units | Units | settings-row | crates/app/src/ui.rs:2357 |
-| Not now / Stop that thang | Not now / Turn off | button | crates/app/src/ui.rs:2368 |
-| Turn on / Lock in | Turn on / Save | button | crates/app/src/ui.rs:2383 |
+| Not now / Turn off | Not now / Turn off | button | crates/app/src/ui.rs:2368 |
+| Turn on / Save | Turn on / Save | button | crates/app/src/ui.rs:2383 |
 | Feels like {} · High {} · Low {} | Feels {} · High {} · Low {} | label | crates/app/src/ui.rs:2462 |
-| Open weather app / Your weather thang | Open weather app / Your weather app | button | crates/app/src/ui.rs:2464 |
-| Tweak that thang | Weather settings | button | crates/app/src/ui.rs:2469 |
+| Open weather app / Your weather app | Open weather app / Your weather app | button | crates/app/src/ui.rs:2464 |
+| Weather settings | Weather settings | button | crates/app/src/ui.rs:2469 |
 | Got Clear Skies / 'Bout Pretty / A few thangs up there / Obscured / Cain't See Shit / Drizzlin' / Pourin' / Duh Hell?!? / Showerin' / Who dis is? / Got damn | Clear / Mostly clear / Partly cloudy / Cloudy / Fog / Drizzle / Rain / Snow / Showers / Snow showers / Thunderstorm | label | crates/core/src/weather.rs:117-127 |
 | Right now | Now | label | crates/core/src/weather.rs:153 |
 | Fresh as hell / Rang in {m} min ago / Rang in {} h ago / Rang in {} d ago | Updated just now / Updated {m} min ago / Updated {} h ago / Updated {} d ago | label | crates/core/src/weather.rs:180 |
@@ -118,7 +120,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Location / Provider / Refresh / Units | Location / Provider / Refresh / Units | settings-row | p6_weather_optin |
 | Not now | Not now | button | p6_weather_optin / alg_embed |
 | Turn on | Turn on | button | p6_weather_optin |
-| Open weather app / Tweak that thang | Open weather app / Weather settings | button | p6_weather_sheet |
+| Open weather app / Weather settings | Open weather app / Weather settings | button | p6_weather_sheet |
 | Rang in 12 min ago · Open-Meteo | Updated 12 min ago · Open-Meteo | label | p6_weather_sheet |
 
 ### Icons
@@ -140,9 +142,9 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 ### Home long-press and Home settings
 | New | Current | Kind | Where |
 |---|---|---|---|
-| Brang home: The Lowdown | Add: At a Glance | button | crates/app/src/ui.rs:3864 |
-| Brang home: Tang wordmark | Add: Tang wordmark | button | crates/app/src/ui.rs:3875 |
-| Widget Gang | Widgets | button | crates/app/src/ui.rs:3882 |
+| Add: The Lowdown | Add: The Lowdown | button | crates/app/src/ui.rs:3864 |
+| Add: Tang wordmark | Add: Tang wordmark | button | crates/app/src/ui.rs:3875 |
+| Widgets | Widgets | button | crates/app/src/ui.rs:3882 |
 | Wallpaper & theme | Wallpaper & theme | button | crates/app/src/ui.rs:3887 |
 | Home Shebang | Home settings | heading | crates/app/src/ui.rs:3902 |
 | On / Off | On / Off | label | crates/app/src/ui.rs:3934 |
@@ -167,7 +169,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Call recordings | Call recordings | settings-row | crates/app/src/ui.rs:4046 |
 | WHO RUNS THIS THANG | DEFAULT HOME | heading | crates/app/src/ui.rs:4053 |
 | Set Tang as default home | Set Tang as default home | settings-row | crates/app/src/ui.rs:4055 |
-| Crown Tang… | Set… | button | crates/app/src/ui.rs:4055 |
+| Set… | Set… | button | crates/app/src/ui.rs:4055 |
 | HIDIN' OUT | HIDDEN APPS | heading | crates/app/src/ui.rs:4061 |
 | Nobody's hidin'. Long-press an app → Hide. | No hidden apps. Long-press an app → Hide. | empty-state | crates/app/src/ui.rs:4063 |
 | Unhide | Unhide | button | crates/app/src/ui.rs:4071 |
@@ -181,10 +183,10 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | couldn't slot that thang in safe; add it to search.hidden by hand | could not place the entry safely; add it to search.hidden by hand | error | crates/core/src/menu.rs:95 |
 | Home Shebang | Home settings | heading | v2_settings |
 | Dock icons per row / Dock rows / Haptics / Swipe up for the app gang / Default home app | Dock icons per row / Dock rows / Haptics / Swipe up opens drawer / Default home app | settings-row | v2_settings |
-| Crown Tang | Set Tang | button | v2_settings |
+| Set Tang | Set Tang | button | v2_settings |
 | Follows Android's touch-feedback switch too. | Follows the system touch-feedback setting too. | hint | v2_settings |
-| HOME / Brang home: The Lowdown / Brang home: Tang wordmark / Wallpaper & theme / Edit workspaces / Home Shebang | HOME / Add: At a Glance / Add: Tang wordmark / Wallpaper & theme / Edit workspaces / Home settings | button | p6_edit_menu |
-| The Lowdown / Tweak that thang / Weather… / Yank that thang | AT A GLANCE / Glance settings / Weather… / Remove glance | button | p6_longpress |
+| HOME / Add: The Lowdown / Add: Tang wordmark / Wallpaper & theme / Edit workspaces / Home settings | HOME / Add: The Lowdown / Add: Tang wordmark / Wallpaper & theme / Edit workspaces / Home settings | button | p6_edit_menu |
+| The Lowdown / Glance settings / Weather… / Remove glance | AT A GLANCE / Glance settings / Weather… / Remove glance | button | p6_longpress |
 
 ### Drawer and search
 | New | Current | Kind | Where |
@@ -192,21 +194,21 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Do that thang… / Filter apps… | Search apps… / Filter apps… | hint | crates/app/src/ui.rs:6591 |
 | Nothang matches. Not a damn app. | No apps match | empty-state | crates/app/src/ui.rs:4818 |
 | Check T9 mode, or ask the web. | Check T9 mode, or search the web for it. | hint | crates/app/src/ui.rs:4819 |
-| Ask the web ↗ | Search the web ↗ | button | crates/app/src/ui.rs:4828 |
+| Search the web ↗ | Search the web ↗ | button | crates/app/src/ui.rs:4828 |
 | {match_count} apps left in the gang · Enter opens the first | Filtering {match_count} apps by name · Enter opens the first | hint | crates/app/src/ui.rs:4918 |
 | Role reason words (browser, email, calendar, contacts, maps, messages, music, files, weather, store, ...) shown as "Firefox · browser" *(keep as-is: people search by them)* | Role reason words (browser, email, calendar, contacts, maps, messages, music, files, weather, store, ...) shown as "Firefox · browser" | label | crates/core/src/app.rs:402-419 |
 | Personal / Work / Private | Personal / Work / Private | label | crates/app/src/ui.rs:4531-4533 |
-| Clock out work apps / Clock back in | Pause work apps / Turn on work apps | button | crates/app/src/ui.rs:4556 |
+| Pause work apps / Turn on work apps | Pause work apps / Turn on work apps | button | crates/app/src/ui.rs:4556 |
 | Work apps won't budge. Make Tang your home first. | Couldn't change work apps (Tang must be the default home) | toast | crates/app/src/ui.rs:4562 |
-| Unlock the stash | Unlock private space | button | crates/app/src/ui.rs:4574 |
-| Lock the stash | Lock private space | button | crates/core/src/profiles.rs:27 |
+| Unlock private space | Unlock private space | button | crates/app/src/ui.rs:4574 |
+| Lock private space | Lock private space | button | crates/core/src/profiles.rs:27 |
 | Stash won't budge. Dang! | Couldn't change private space | toast | crates/app/src/ui.rs:4577 |
 | End session | End session | button | crates/core/src/profiles.rs:29 |
 | Users › | Users › | label | crates/app/src/ui.rs:5782 |
 | Tang crashed a few times, so here's the plain list. We'll fix our shit. | Tang hit a crash loop, so this is the plain app list. | error | crates/app/src/ui.rs:4375 |
 | Give Tang another go | Try the normal home | button | crates/app/src/ui.rs:4377 |
 | Nothang matches “…” / Check T9 mode, or ask the web. | No apps match “…” / Check T9 mode, or search the web for it. | empty-state | drawer2 |
-| Ask the web ↗ | Search the web ↗ | button | drawer2 |
+| Search the web ↗ | Search the web ↗ | button | drawer2 |
 | Do that thang… | Search apps… | hint | pill_body |
 | THE REGULARS | FREQUENT | label | p5_search_first |
 | >theme ‹name› / Swap the twang quick; >settings ‹page› / Jump to a Settings page (wifi, battery…) | >theme ‹name› / Switch theme instantly; >settings ‹page› / Open a Settings page (wifi, battery…) | hint | p5_palette (call sites 3918-3920) |
@@ -233,13 +235,13 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | not in the gang | not in contacts | label | crates/core/src/recordings.rs:599 |
 | call on tape · {} · {} | call recording · {} · {} | label | crates/core/src/recordings.rs:588 |
 | Share | Share | button | crates/app/src/rec_view.rs:1090 |
-| Trash that thang | Move to trash | destructive | crates/app/src/rec_view.rs:1096 |
+| Move to trash | Move to trash | destructive | crates/app/src/rec_view.rs:1096 |
 | Note / Open in… / Delete | Note / Open in… / Delete | button | crates/app/src/rec_view.rs:1327 |
 | Jot sumthang, Enter saves it | Type a note, Enter to save | hint | crates/app/src/rec_view.rs:1398 |
 | Dang, that thang won't play. | Couldn't play this recording. | error | crates/app/src/rec_view.rs:523 |
 | Trashin' needs “Allow all audio” (⋮ → Access). | Moving to trash needs “Allow all audio” (⋮ → Access). | error | crates/app/src/rec_view.rs:570 |
 | Android said hell no to the trash. | Android refused the trash request. | error | crates/app/src/rec_view.rs:577 |
-| Allow all audio… / Pick a folder… / Pick another folder… / That's that thang | Allow all audio… / Choose folder… / Choose another folder… / Done | button | crates/app/src/rec_view.rs:1474 |
+| Allow all audio… / Pick a folder… / Pick another folder… / Done | Allow all audio… / Choose folder… / Choose another folder… / Done | button | crates/app/src/rec_view.rs:1474 |
 | Allow all audio | Allow all audio | permission | crates/app/src/rec_view.rs:1519 |
 | Recommended. Read-only access to audio files (music too). Tang only looks in the call recordings folder and never uploads a thang. | Recommended. Read-only access to audio files (music included); Tang only lists the call recordings folder and never uploads anything. | privacy | crates/app/src/rec_view.rs:1520 |
 | Grant one folder only | Grant one folder only | permission | crates/app/src/rec_view.rs:1532 |
@@ -256,11 +258,11 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Tang never deletes a thang on its own. Every cleanup ends at Android's trash prompt, and you got 30 days to get it back. | Tang never deletes on its own: every cleanup ends in Android's trash confirmation (recoverable for 30 days). | privacy | crates/app/src/rec_view.rs:1706 |
 | Recording settings (Phone app) ↗ | Recording settings (Phone app) ↗ | button | crates/app/src/rec_view.rs:1723 |
 | Recordings / Call recordings / 143 on tape · 412 MB | Recordings / Call recordings / 143 recordings · 412 MB | heading | pages_recordings / rec_header |
-| The whole gang / Contacts / Strangers / Long hauls > 10 min | All / Contacts / Unknown / Long > 10 min | button | rec_list |
+| All / Contacts / Unknown / Long hauls > 10 min | All / Contacts / Unknown / Long > 10 min | button | rec_list |
 | not in the gang | not in contacts | label | rec_row |
 | 1.5× / Share / Open in… / Note / Delete | 1.5× / Share / Open in… / Note / Delete | button | rec_row |
 | Find a name, number or note… | Search name, number or note… | hint | cr_list |
-| 3 picked / Share / Trash them thangs | 3 selected / Share / Move to trash | destructive | cr_select |
+| 3 picked / Share / Move to trash | 3 selected / Share / Move to trash | destructive | cr_select |
 | The Phone app stashes recordings in Recordings/CallRecordings. Tang shows 'em, plays 'em and tidies 'em up. | The Phone app saves recordings to Recordings/CallRecordings. Tang can show, play and tidy them up. | permission | cr_access |
 | Grant this folder only / Recommended. Pick Recordings/CallRecordings in Android's picker. Tang sees nothang else. | Grant this folder only / Recommended. You pick Recordings/CallRecordings in the system picker; Tang sees nothing else. | permission | cr_access |
 | Allow all audio / Reads all audio on the phone (music too). Easier, but wider. | Allow all audio / Read all audio on the phone (music included). Simpler, broader. | permission | cr_access |
@@ -285,25 +287,25 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 |---|---|---|---|
 | A home screen with a sticker for a soul. | A home screen with a sticker for a soul. | heading | su_welcome |
 | Private from the jump. No account, no tracking, nothang leaves this phone unless you say so. | Private by default: no account, no tracking, nothing leaves the phone unless you turn it on. | privacy | su_welcome |
-| Let's get it hangin' | Let's set up | button | su_welcome |
+| Let's set up | Let's set up | button | su_welcome |
 | Make Tang your home | Make Tang your home | heading | su_default |
 | Android asks once. Changed your mind? Settings → Apps → Default apps. | Android asks once. You can switch back any time in Settings → Apps → Default apps. | hint | su_default |
 | Set as home | Set as home | button | su_default |
 | Pick your twang | Pick a look | heading | su_theme |
 | Colours come off the wallpaper. Change 'em per workspace whenever. | Colours come from the wallpaper. Change it later per workspace. | hint | su_theme |
-| Rock Chevron | Use Chevron | button | su_theme |
+| Use Chevron | Use Chevron | button | su_theme |
 | Extra twang (all optional) | Extras (all optional) | heading | su_extras |
 | Each one asks permission when you flip it on. Skip 'em all if you want. | Each asks its own permission when you turn it on. Skip them all if you like. | permission | su_extras |
 | Calendar in the lowdown / your next thang under the date | Calendar in the glance / next event under the date | settings-row | su_extras |
 | Weather / a typed city, no GPS | Weather / typed city, no GPS | settings-row | su_extras |
 | Notification dots / needs notification access | Notification dots / notification access | settings-row | su_extras |
 | Feed (−1 page) / RSS you pick | Feed (−1 page) / RSS you choose | settings-row | su_extras |
-| Keep it rollin' | Continue | button | su_extras / su_spaces |
+| Continue | Continue | button | su_extras / su_spaces |
 | Workspaces | Workspaces | heading | su_spaces |
 | A home for every part of your day. Start with one, add more whenever. | Separate homes for parts of your day. Start with one; add more any time. | hint | su_spaces |
-| + name your own thang | + name your own | button | su_spaces |
+| + name your own | + name your own | button | su_spaces |
 | Dang, / don't be a Wang. / This is / Tang! / Slap an app / on this Thang! | Dang, / don't be a Wang. / This is / Tang! / Slap an app / on this Thang! | heading | su_reveal |
-| Show me that damn thang | Show me home | button | su_reveal |
+| Show me home | Show me home | button | su_reveal |
 | Lookin' bare. Long-press an app, slap it here. | Drop to add · long-press an app in the drawer | empty-state | su_home |
 
 ### Pages and workspaces
@@ -313,15 +315,15 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Work · 4 pages · home hangs on page 2 | Work · 4 pages · home is page 2 | label | pages_edit |
 | Add page | Add page | button | pages_edit |
 | Drag a page to shuffle · ✕ ditches it (its apps hang back in the drawer) · ⌂ makes it this workspace's home page | Drag a page to reorder · ✕ removes it (its apps go to the drawer) · ⌂ makes it this workspace's home page | hint | pages_edit |
-| That's that thang | Done | button | pages_edit |
+| Done | Done | button | pages_edit |
 | Brang in a page | Add a page | heading | pages_edit |
 | Icon grid / A blank grid. Drop apps, folders and widgets on that thang. | Icon grid / An empty grid; drop apps, folders and widgets on it. | settings-row | pages_edit |
 | Feed / Your RSS and Atom feeds, Discover-style, minus the creep. | Feed / Your RSS and Atom feeds, Discover-style. | settings-row | pages_edit |
 | Can't yet: no calls on tape. Turn on call recording in Phone → Settings. | Unavailable: no call recordings found yet. Turn on call recording in Phone → Settings. | empty-state | pages_edit |
 | Ditch this page? | Remove this page? | heading | pages_remove_confirm |
 | 6 apps and 1 folder hang back in the drawer. The clock widget gets the boot. | 6 apps and 1 folder move to the drawer. The clock widget on it is removed. | destructive | pages_remove_confirm |
-| Nah, hang on | Cancel | button | pages_remove_confirm |
-| Ditch that thang | Remove | destructive | pages_remove_confirm |
+| Cancel | Cancel | button | pages_remove_confirm |
+| Remove folder | Remove | destructive | pages_remove_confirm |
 | Wrangle workspaces | Edit workspaces | heading | p5_workspace_edit |
 | Drag to shuffle · tap a name to rename | Drag to reorder · tap a name to rename | hint | p5_workspace_edit |
 | +  New workspace | +  New workspace | button | p5_workspace_edit |
@@ -330,16 +332,16 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Icons: tinted / Icons: original / default | Icons: tinted / Icons: original / default | label | tb_edit |
 | Twang | Theme | heading | p5_theme_picker / tb_picker |
 | auto · straight off the wallpaper | auto · from wallpaper | label | p5_theme_picker |
-| Brang a desktop theme (colors.toml)… | Import desktop theme (colors.toml)… | button | p5_theme_picker |
+| Import desktop theme (colors.toml)… | Import desktop theme (colors.toml)… | button | p5_theme_picker |
 | Colours, wallpaper and icons, the whole thang | Colours, wallpaper and icons together | hint | tb_picker |
-| Brang an Omarchy theme folder… | Import Omarchy theme folder… | button | tb_picker |
-| Hang it on the lock screen | Set as lock screen wallpaper | button | crates/app/src/edit_view.rs (pick-syswall-lock) |
+| Import Omarchy theme folder… | Import Omarchy theme folder… | button | tb_picker |
+| Set as lock screen wallpaper | Set as lock screen wallpaper | button | crates/app/src/edit_view.rs (pick-syswall-lock) |
 
 ### Feed
 | New | Current | Kind | Where |
 |---|---|---|---|
 | Feed / rang in 4 min ago | Feed / updated 4 min ago | heading | feed_header |
-| Mark unread / Open in browser / Share / Shush that thang | Mark unread / Open in browser / Share / Mute feed | button | p7_longpress |
+| Mark unread / Open in browser / Share / Mute feed | Mark unread / Open in browser / Share / Mute feed | button | p7_longpress |
 | Open in Vanadium | Open in Vanadium | button | p7_reader |
 | Feed the feed | Add to your feed | heading | p7_add_menu |
 | Add a feed by URL / Paste a site or feed address; Tang sniffs out the feed | Add a feed by URL / Paste a site or feed address; Tang finds the feed | settings-row | p7_add_menu |
@@ -351,42 +353,42 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | Subscribe | Subscribe | button | p7_add_url |
 | Browse lists | Browse lists | heading | p7_curated |
 | Fetched from raw.githubusercontent.com / your Git host only while this sheet's open. Nothang else goes out. | Fetched from raw.githubusercontent.com / your Git host only while this sheet is open. Nothing else is sent. | privacy | p7_curated |
-| +  Brang a list from Git… | +  Add a list from Git… | button | p7_curated |
+| +  Add a list from Git… | +  Add a list from Git… | button | p7_curated |
 | Grab the whole gang / 3 picked / hangin' on | Select all / 3 selected / subscribed | label | p7_list_detail |
-| Brang in 3 · tag Tech | Add 3 feeds · tag Tech | button | p7_list_detail |
+| Add 3 feeds · tag Tech | Add 3 feeds · tag Tech | button | p7_list_detail |
 | GitHub, GitLab, Codeberg or any HTTPS Git host. Tang reads the repo's .opml files (or a direct OPML URL). | GitHub, GitLab, Codeberg or any HTTPS Git host. Tang reads the repo's .opml files (or a direct OPML URL). | hint | p7_add_git |
 | FOUND IN THIS REPO / Keep in sync | FOUND IN THIS REPO / Keep in sync | settings-row | p7_add_git |
 | Re-reads the list when you open Browse lists, never behind your back. New feeds get offered, never slipped in. | Re-reads the list when you open Browse lists (never in the background). New feeds are offered, never auto-added. | privacy | p7_add_git |
 | Add list | Add list | button | p7_add_git |
 | Your feed gang / 23 feeds · 3 lists / LISTS / shushed / busted: TLS · last ok 3 d | Your feeds / 23 feeds · 3 lists / LISTS / muted / error: TLS · last ok 3 d | heading | p7_manage |
 | Not a dang feed yet / Add one by URL, pick from a curated list, or brang your own list from Git. | No feeds yet / Add one by URL, pick from a curated list, or add your own list from Git. | empty-state | p7_states |
-| Feed the feed | Add feeds | button | p7_states |
+| Add feeds | Add feeds | button | p7_states |
 | Offline · showin' the stash / Last rang in 2 h ago. Pull to retry when you're back online. | Offline · showing cached / Last refreshed 2 h ago. Pull to retry when you're back online. | error | p7_states |
 | … ain't answerin'. Dang! / TLS error · last worked 3 days ago · tryin' again, slower each time | … can't be reached / TLS error · last success 3 days ago · retrying with backoff | error | p7_states |
-| Tweak that thang | Open feed settings | button | p7_states |
+| Open feed settings | Open feed settings | button | p7_states |
 
 ### Feed sorting
 | New | Current | Kind | Where |
 |---|---|---|---|
 | Sort your feed / Everythang gets scored on this phone. Nothang about your reading leaves it. | Sort your feed / Everything is scored on this phone. Nothing about your reading leaves it. | privacy | alg_picker |
 | Latest / Newest first; Unread first / Fresh stuff up, read stuff sinks; Balanced / Takes turns so loud sites can't bury quiet ones; For you / Read time + your tags, fading with age; Digest / Top 5 per tag, twice a day; My rules | Latest / Newest first; Unread first / Recency, read items sink; Balanced / Rotates feeds so busy sites can't bury quiet ones; For you / Read time + your tags, fading with age; Digest / Top 5 per tag, twice a day; My rules | settings-row | alg_picker |
-| Edit / +  New rules file  ·  Brang one in… | Edit / +  New rules file  ·  Import… | button | alg_picker |
+| Edit / +  New rules file  ·  Import… | Edit / +  New rules file  ·  Import… | button | alg_picker |
 | For you / Weights · changes hit live | For you / Weights · changes apply live | heading | alg_weights |
 | Recency (old's fine … fresh only) / Read ratio (ignore … what I finish) / Tag affinity (… my tags rule) / Feed priority / Mix it up (max 3 in a row) / Wildcard (10 % random unread) | Recency (older ok … fresh only) / Read ratio (ignore … what I finish) / Tag affinity (… my tags rule) / Feed priority / Diversity (max 3 in a row) / Exploration (10 % random unread) | settings-row | alg_weights |
 | SNEAK PEEK · top of your feed | PREVIEW · top of your feed | label | alg_weights |
 | Why this thang's here | Why you're seeing this | heading | alg_why |
 | Score 1.28 · #2 of 312 | Score 1.28 · #2 of 312 | label | alg_why |
-| Less of that thang / Edit tags | Show less like this / Edit tags | button | alg_why |
+| Show less like this / Edit tags | Show less like this / Edit tags | button | alg_why |
 | Tags / YOURS / FROM THE FEED / SUGGESTED · keyword extraction / + add a tag… | Tags / YOURS / FROM THE FEED / SUGGESTED · keyword extraction / + add a tag… | label | alg_tags |
 | Suggestions come from the article text (YAKE / TF-IDF over your library), never a server. ✓ makes one your tag. | Suggestions come from the article text (YAKE / TF-IDF over your library), never a server. ✓ keeps one as your tag. | privacy | alg_tags |
 | Your tags / How hard each hangs in For you, rules and scripts | Your tags / Weight used by For you, rules and scripts | heading | alg_tag_weights |
 | My rules / custom.toml · runs top to bottom / ✓ legit · 4 rules | My rules / custom.toml · applied top to bottom / ✓ valid · 4 rules | heading | alg_rules |
-| Take that thang for a spin / Save | Test on feed / Save | button | alg_rules |
+| Test on feed / Save | Test on feed / Save | button | alg_rules |
 | Script · Phase 7.5 · sandboxed, no network or files | Script · Phase 7.5 · sandboxed, no network/files | hint | alg_script |
-| Run it on the feed / Use that thang | Run on feed / Use script | button | alg_script |
+| Run it on the feed / Use script | Run on feed / Use script | button | alg_script |
 | Smart topics (optional) / A small model on this phone groups articles by meaning, so 'more like this' works with no words in common. | Smart topics (optional) / A small on-device model groups articles by meaning, so 'more like this' works even without shared words. | heading | alg_embed |
 | Download: once, from the release page you trust / Runs: only while chargin' / Privacy: vectors stay on this phone, period | Download: once, from the release page you trust / Runs: only while charging / Privacy: vectors stay on the phone | privacy | alg_embed |
-| Grab that thang (25 MB) | Download 25 MB | button | alg_embed |
+| Download 25 MB | Download 25 MB | button | alg_embed |
 
 ## Folders · radial (motion-polish 3R)
 
@@ -397,10 +399,10 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 ### Text fields (docs/design/text-fields.md §6.7)
 | New | Current | Kind | Where |
 |---|---|---|---|
-| Yank | Cut | button | crates/ui/src/text_field.rs toolbar_label |
-| Snag | Copy | button | crates/ui/src/text_field.rs toolbar_label |
-| Hang it | Paste | button | crates/ui/src/text_field.rs toolbar_label |
-| The whole gang | Select all | button | crates/ui/src/text_field.rs toolbar_label |
+| Cut | Cut | button | crates/ui/src/text_field.rs toolbar_label |
+| Copy | Copy | button | crates/ui/src/text_field.rs toolbar_label |
+| Paste | Paste | button | crates/ui/src/text_field.rs toolbar_label |
+| Select all | Select all | button | crates/ui/src/text_field.rs toolbar_label |
 | Yanked it, bang! | (new: after Cut) | toast | crates/ui/src/text_field.rs toast::CUT |
 | Snagged, the clipboard sang! | (new: after Copy; skipped on Android 13+) | toast | crates/ui/src/text_field.rs toast::COPY |
 | Clipboard's empty, dang. | (new: Paste guard) | toast | crates/ui/src/text_field.rs toast::EMPTY_CLIP |

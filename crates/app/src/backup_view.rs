@@ -1,6 +1,6 @@
 //! Config export / import (Phase 8). Export shares one TOML file
 //! ([`tang_core::backup`]); import picks one through SAF, validates it,
-//! shows what would change and applies only on "Hang it on".
+//! shows what would change and applies only on "Import".
 use super::*;
 use tang_android_bridge::feed as br;
 use tang_core::backup::{self, Backup};
@@ -175,12 +175,12 @@ impl LauncherView {
                 .child(list)
                 .child(
                     div().px_4().flex().justify_end().gap_2()
-                        .child(button("cfg-cancel", if can_apply { "Nah" } else { "OK" }, !can_apply).on_click(cx.listener(|v, _, _w, cx| {
+                        .child(button("cfg-cancel", if can_apply { "Cancel" } else { "OK" }, !can_apply).on_click(cx.listener(|v, _, _w, cx| {
                             v.config_import = None;
                             cx.notify();
                         })))
                         // motion: static (fixed for the sheet's life; the sheet animates as a whole)
-                        .when(can_apply, |d| d.child(button("cfg-apply", "Hang it on", true).on_click(cx.listener(|v, _, _w, cx| v.config_import_apply(cx))))),
+                        .when(can_apply, |d| d.child(button("cfg-apply", "Import", true).on_click(cx.listener(|v, _, _w, cx| v.config_import_apply(cx))))),
                 )
                 .into_any_element(),
         ]

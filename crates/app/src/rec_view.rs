@@ -1224,7 +1224,7 @@ impl LauncherView {
                         br::share(&u, &mime);
                     }
                 })))
-                .child(btn("rec-trash", "Trash that thang", c(t.danger()), c(t.on_danger())).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(btn("rec-trash", "Move to trash", c(t.danger()), c(t.on_danger())).on_click(cx.listener(move |v, _, _w, cx| {
                     if !uris.is_empty() {
                         v.rec_trash(uris.clone());
                         cx.notify();
@@ -1707,7 +1707,7 @@ impl LauncherView {
                             cx.notify();
                         }),
                     ))
-                    .child(toggle_row("rec-t-dir", "Show who rang who", "Call log permission · matched by time and number", dir_on).on_click(
+                    .child(toggle_row("rec-t-dir", "Show call direction", "Call log permission · matched by time and number", dir_on).on_click(
                         cx.listener(|v, _, _w, cx| {
                             v.state.rec_direction = !(v.state.rec_direction && v.rec.access.call_log);
                             if v.state.rec_direction && !v.rec.access.call_log {

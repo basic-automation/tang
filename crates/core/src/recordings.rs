@@ -337,9 +337,9 @@ impl Filter {
     pub const ALL: [Filter; 4] = [Filter::All, Filter::Contacts, Filter::Unknown, Filter::Long];
     pub fn label(self) -> &'static str {
         match self {
-            Filter::All => "The whole gang",
+            Filter::All => "All",
             Filter::Contacts => "Contacts",
-            Filter::Unknown => "Strangers",
+            Filter::Unknown => "Unknown",
             Filter::Long => "Long > 10 min",
         }
     }

@@ -2238,7 +2238,7 @@ impl LauncherView {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
-                    div().id("undo-snack-btn").px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Undo, dang!").on_click(cx.listener(|v, _, _w, cx| {
+                    div().id("undo-snack-btn").px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Undo").on_click(cx.listener(|v, _, _w, cx| {
                         v.undo_removal(cx);
                     })),
                 );
@@ -3179,7 +3179,7 @@ impl LauncherView {
                         .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("Its {n} apps hang back.")))
                         .child(
                             div().flex().justify_end().gap_2()
-                                .child(div().id("fr-cancel").px_4().py_2().text_color(c(t.text())).child("Nah, hang on").on_click(cx.listener(|v, _, _w, cx| {
+                                .child(div().id("fr-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
                                     v.folder_confirm_remove = None;
                                     cx.notify();
                                 })))
@@ -4608,7 +4608,7 @@ impl LauncherView {
                     v.open_calendars(cx);
                     cx.notify();
                 })))
-                .child(row("gm-remove", popup::Glyph::Uninstall, "Yank that thang", true).on_click(cx.listener(|v, _, _w, cx| {
+                .child(row("gm-remove", popup::Glyph::Uninstall, "Remove glance", true).on_click(cx.listener(|v, _, _w, cx| {
                     v.lowdown_menu = None;
                     v.layout.home.lowdown = false;
                     v.lowdown = None;
@@ -5348,7 +5348,7 @@ impl LauncherView {
                         )
                         .child(
                             div().flex().justify_end().gap_2()
-                                .child(div().id("pin-cancel").px_4().py_2().text_color(c(t.text())).child("Nah, hang on").on_click(cx.listener(|v, _, _w, cx| {
+                                .child(div().id("pin-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
                                     v.answer_pin(false, cx);
                                     cx.notify();
                                 })))
@@ -7532,7 +7532,7 @@ impl LauncherView {
                 div().p_4().flex().flex_col().gap_2().text_color(c(t.text()))
                     .child("Tang crashed a few times, so here's the plain list. We'll fix our shit.")
                     .child(
-                        div().id("safe-retry").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Give Tang another go")
+                        div().id("safe-retry").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Try again")
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 v.safe_mode = false;
                                 let _ = tang_core::config::save(&v.paths.guard, &tang_core::guard::Guard::default());
@@ -7785,7 +7785,7 @@ impl LauncherView {
         }));
         let control: Option<AnyElement> = match self.drawer_tab {
             DrawerTab::Work => work_serial.map(|serial| {
-                let label = if work_paused { "Clock back in" } else { "Clock out work apps" };
+                let label = if work_paused { "Turn on work apps" } else { "Pause work apps" };
                 div().id("work-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(16.0))
                     .bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child(label)
                     .on_click(cx.listener(move |v, _, _w, cx| {
@@ -7803,7 +7803,7 @@ impl LauncherView {
             DrawerTab::Private => Some(
                 div().id("private-toggle").mx_4().mt_2().h(px(40.0)).px_3().flex().items_center().justify_center().rounded(px(16.0))
                     .bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text()))
-                    .child(if private_locked { "Unlock the stash" } else { "Lock private space" })
+                    .child(if private_locked { "Unlock private space" } else { "Lock private space" })
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         if !actions::set_private_locked(!private_locked) {
                             actions::toast("Stash won't budge. Dang!");
@@ -8110,7 +8110,7 @@ impl LauncherView {
                                         .rounded(px(18.0))
                                         .bg(c(t.accent()))
                                         .text_color(c(t.bg()))
-                                        .child("Ask the web ↗")
+                                        .child("Search the web ↗")
                                         .on_click(cx.listener(move |v, _, _w, cx| {
                                             actions::web_search(&filter_q);
                                             v.blur_field();
@@ -10905,7 +10905,7 @@ impl Render for LauncherView {
                         .rounded(px(18.0))
                         .bg(c(t.accent()))
                         .text_color(c(t.bg()))
-                        .child("Ask the web ↗")
+                        .child("Search the web ↗")
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             actions::web_search(&q);
                             v.blur_field();
