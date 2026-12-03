@@ -100,6 +100,10 @@ path = "looks/_user/orig.jpg"
 
 - `bundle_bg` and `bundle_icons` are read once by migration and then dropped. `theme_next` (long-press cycle) now edits the current look: `wallpaper.bg += 1`. When `colors` is `Fixed` and still equal to the stamp, it also moves the palette to `theme_at(bg)`, so the stamp follows. Otherwise only the wallpaper moves.
 
+## Fresh install
+
+With no `config.toml` (a fresh install), Tang writes the default config with `theme = "tang"` and applies the Tang preset (`bundle::FIRST_RUN`) to the home look as a picker tap would: background 1, light mode, Original icons, Leaf shape, and the system wallpaper set. An existing install never takes this path. If its config names a removed theme (Retro Stripe, Outrun, a built-in Omarchy theme), it falls back to Wallpaper (auto), and its colours keep following the wallpaper it already has.
+
 ## Migration (first run, one-shot, idempotent)
 
 Gate: `state.toml` has no `[looks]` table. Output must render pixel-identical to the previous build.

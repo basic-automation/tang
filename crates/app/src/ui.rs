@@ -1032,6 +1032,7 @@ impl LauncherView {
     fn new(cx: &mut Context<Self>) -> Self {
         let t0 = Instant::now();
         let paths = Paths::new();
+        let fresh_install = !paths.config.exists();
         let config = persist::load_config(&paths);
         let state = persist::load_state(&paths);
         let layout = persist::load_layout(&paths, &config);
@@ -1318,6 +1319,9 @@ impl LauncherView {
         this.bundles = bundle_view::Bundles::load(&this.paths.themes, &this.paths.cache);
         this.migrate_icon_style();
         this.migrate_looks();
+        if fresh_install {
+            this.first_run_look();
+        }
         this.migrate_tang_widgets();
         this.apply_bundle();
 
@@ -6913,6 +6917,12 @@ impl LauncherView {
                             .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(sum)),
                     )
                     .on_click(cx.listener(move |v, _, _w, cx| {
+                        // A subpage covers the top level: a tap meant for
+                        // it (Look & theme › Icon shape) must not also
+                        // open the category underneath.
+                        if v.settings_page.is_some() {
+                            return;
+                        }
                         v.settings_go(Some(s));
                         cx.notify();
                     })),
@@ -6951,6 +6961,9 @@ impl LauncherView {
                     .child(div().ty(Type::P).text_color(c(t.text())).child(r.title))
                     .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(ts::breadcrumb(r)))
                     .on_click(cx.listener(move |v, _, _w, cx| {
+                        if v.settings_page.is_some() {
+                            return;
+                        }
                         if v.focused == Some(FocusedField::SettingsSearch) {
                             v.blur_field();
                         }

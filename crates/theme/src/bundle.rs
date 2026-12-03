@@ -20,6 +20,8 @@ use crate::corner_shape::{Corner, BEVEL, ICON_SQUIRCLE, NOTCH, ROUND, SCOOP};
 use crate::{builtin, contrast_ratio, Error, Gamut, Mode, Theme};
 
 pub const WALLPAPER: &str = "wallpaper";
+/// The theme a fresh install starts on (background 1, light).
+pub const FIRST_RUN: &str = "tang";
 
 /// How app icons are drawn under a bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -507,6 +509,16 @@ mod tests {
 
     fn wood_src() -> String {
         builtin("wood-dark").unwrap().palette.to_toml_hex()
+    }
+
+    #[test]
+    fn fresh_install_is_tang_light_original_leaf() {
+        let (list, _) = list(None);
+        let b = list.iter().find(|b| b.id == FIRST_RUN).expect("first-run theme is curated");
+        assert!(!b.suggests_dark(0), "background 1 suggests light");
+        assert_eq!(b.theme_for(0, false).unwrap().palette.mode, Mode::Light);
+        assert_eq!(b.shape, Some(IconShape::Leaf));
+        assert_eq!(b.icons, IconStyle::Original);
     }
 
     #[test]

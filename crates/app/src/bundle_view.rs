@@ -236,6 +236,16 @@ impl LauncherView {
         }
     }
 
+    /// Fresh install only (no config.toml yet): start on Tang, background 1,
+    /// light — applied like a picker tap, so the shape is copied and the
+    /// system wallpaper is set. Existing installs never get here.
+    pub(super) fn first_run_look(&mut self) {
+        let key = self.owner_key(self.current_ws());
+        log::info!("fresh install: Tang light on look {key}");
+        self.commit_preset(&key, bundle::FIRST_RUN, false);
+        self.set_look_dark(None, false);
+    }
+
     /// Icons picker: set the shown look's icon style (nothing else moves).
     pub(super) fn set_bundle_icon_style(&mut self, style: &str) {
         let key = self.owner_key(self.current_ws());

@@ -677,6 +677,35 @@ mod tests {
         assert_eq!(old.dark, None);
     }
 
+    /// Icon shape is its own setting (`HomePrefs::icon_shape`): picking one
+    /// after a theme leaves the look, and the theme stamp, untouched, and
+    /// both survive a restart (state.toml + layout.toml round trip).
+    #[test]
+    fn shape_change_keeps_the_theme() {
+        let bs = bundles();
+        let stone = bs.iter().find(|b| b.id == "stone").unwrap();
+        let mut st = State::default();
+        let mut layout = layout(&[("a", "default")]);
+        st.looks.insert(DEFAULT_LOOK.into(), Look::from_preset(stone, 0, None));
+        layout.home.icon_shape = stone.shape.unwrap().index();
+        let before = st.looks[DEFAULT_LOOK].clone();
+        // The user picks Squircle.
+        layout.home.icon_shape = bundle::IconShape::Squircle.index();
+        let l = &st.looks[DEFAULT_LOOK];
+        assert_eq!(l, &before);
+        assert_eq!(l.preset.as_ref().unwrap().id, "stone");
+        assert!(!l.is_modified(&bs), "still Stone, not remixed");
+        assert_eq!((l.icons.as_str(), l.dark), ("tinted", Some(false)));
+        assert_eq!(l.wallpaper, WallpaperSrc::Bundle { id: "stone".into(), bg: 0 });
+        assert_eq!(l.fixed_palette(), Some(&stone.theme_for(0, false).unwrap().palette));
+        // Restart: both files read back.
+        let st2 = round_trip(&st);
+        let layout2: Layout = toml::from_str(&toml::to_string(&layout).unwrap()).unwrap();
+        assert_eq!(bundle::IconShape::from_index(layout2.home.icon_shape), bundle::IconShape::Squircle);
+        assert_eq!(st2.looks[DEFAULT_LOOK].preset.as_ref().unwrap().id, "stone");
+        assert!(!st2.looks[DEFAULT_LOOK].is_modified(&bs));
+    }
+
     /// Adopting over wallpaper colours keeps them (no undo, no flip).
     #[test]
     fn adopt_keeps_wallpaper_colours() {

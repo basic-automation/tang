@@ -1,7 +1,7 @@
-# Curated themes: the picker, each theme applied from the palette, then
+# Fresh data dir = fresh install: home-start must be Tang, background 1,
+# light, Leaf icons. Then: the picker, each theme applied from the palette, then
 # Stone 1 switched to dark in Settings → Look & theme, then Wallpaper (auto)
-# in both modes. Curated themes cover every icon shape (Stone squircle, Wood
-# rounded, Steel square, Craft teardrop, Tang circle).
+# in both modes. Theme shapes: Stone bevel, Wood rounded, Steel notch, Craft scoop, Tang leaf.
 #   scripts/desktop.sh --headless --data <fresh dir> --script scripts/desktop/curated-themes.toml
 [[step]]
 wait = 2000
@@ -173,7 +173,18 @@ wait = 1500
 key = "back"
 wait = 2000
 shot = "auto-toggled-back"
-# Icon shape picker (every shape side by side).
+# Icon shape picker (every shape side by side), over Look & theme — not
+# Gestures & feedback (taps used to fall through to the settings list).
+# Stone first, then Squircle: the theme must stay Stone (shape independence).
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme stone"
+wait = 500
+[[step]]
+key = "enter"
+wait = 2500
 [[step]]
 long_press = [205, 450]
 wait = 1000
@@ -186,4 +197,21 @@ wait = 1500
 [[step]]
 tap = "Icon shape"
 wait = 1500
+expect_no_text = "Haptics"
 shot = "shape-picker"
+[[step]]
+tap = [300, 600]
+wait = 1500
+expect_no_text = "Haptics"
+expect_text = "Stone"
+shot = "stone-squircle-settings"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+shot = "stone-squircle"
