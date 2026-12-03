@@ -155,8 +155,13 @@ def captions(b):
         yy = y + h + 18
         if ref in TITLE:
             cap_ = TITLE[ref]
-            if ref in K.WP_USED: cap_ += " · wallpaper {} {}".format(*K.WP_USED[ref])
-            b._add({"type": "text", "x": x, "y": yy, "text": cap_, "name": "caption", "props": dict(K.SUBF, fontSize=16, fill="#13304A")}); yy += 26
+            if ref in K.WP_USED:
+                th_, k_ = K.WP_USED[ref]
+                cap_ += f" · wallpaper {k_}" if th_ == "Tang" or th_ in cap_ else f" · wallpaper {th_} {k_}"
+            # fixed width = artboard, height grows: a caption wraps, never runs into its neighbour
+            b._add({"type": "text", "x": x, "y": yy, "width": w, "text": cap_, "name": "caption",
+                    "props": dict(K.SUBF, fontSize=16, fill="#13304A", textAutoResize="height")})
+            yy += 22 * (1 + len(cap_) // max(1, int(w / 8.6))) + 4
         for n_ in ANN.get(ref, []):
             b._add({"type": "text", "x": x, "y": yy, "width": w, "text": "• " + n_, "name": "note",
                     "props": dict(K.BODY, fontSize=11.5, fill="#2F6E99", textAutoResize="height")})

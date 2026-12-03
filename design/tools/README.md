@@ -3,7 +3,7 @@
 Scripts that generate `design/Tang-design-system.figcraft` in a running FigCraft window.
 
 - `build.py` — screen/frame builders (every mockup), as FigCraft batch steps.
-- `lib.py` — MCP client + Foundations page (Theme / Palette / Size variables, text and effect styles).
+- `lib.py` — MCP client + Foundations page (Theme / Size variables, text and effect styles).
 - `polish.py` — token-bound screens on organised pages, captions, status bars, and the Components library.
 - `fc.py` — minimal stdio MCP client (`python3 fc.py calls.json`).
 
