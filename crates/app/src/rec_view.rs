@@ -1224,7 +1224,7 @@ impl LauncherView {
                         br::share(&u, &mime);
                     }
                 })))
-                .child(btn("rec-trash", "Move to trash", c(t.danger()), c(t.on_danger())).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(btn("rec-trash", "Delete", c(t.danger()), c(t.on_danger())).on_click(cx.listener(move |v, _, _w, cx| {
                     if !uris.is_empty() {
                         v.rec_trash(uris.clone());
                         cx.notify();
