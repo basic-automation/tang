@@ -102,7 +102,36 @@ fn read(image: &Image) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Theme picker thumbnail size (dp × 2 for density headroom).
+pub(super) const THUMB: (u32, u32) = (88, 144);
+
 impl LauncherView {
+    /// The picker card thumbnail for background `bg` of `b`: the decoded,
+    /// cover-cropped image once ready; starts the decode on first ask.
+    pub(super) fn pick_thumb(&self, b: &Bundle, bg: usize, cx: &mut Context<Self>) -> Option<Arc<gpui::RenderImage>> {
+        let key = (b.id.clone(), bg);
+        if let Some(t) = self.pick_thumbs.borrow().get(&key) {
+            return t.clone();
+        }
+        let image = b.background(bg)?.image.clone();
+        self.pick_thumbs.borrow_mut().insert(key.clone(), None);
+        let task = cx.background_executor().spawn(async move {
+            let mut img = rasterise(&image, THUMB.0, THUMB.1).map_err(|e| log::error!("thumb: {e}")).ok()?;
+            for p in img.pixels_mut() {
+                p.0.swap(0, 2); // RGBA → BGRA for gpui
+            }
+            Some(Arc::new(gpui::RenderImage::new(smallvec::smallvec![image::Frame::new(img)])))
+        });
+        let thumbs = self.pick_thumbs.clone();
+        cx.spawn(async move |this, cx| {
+            let im = task.await;
+            thumbs.borrow_mut().insert(key, im);
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        None
+    }
+
     /// Workspace shown now (its theme override applies).
     pub(super) fn current_ws(&self) -> usize {
         if self.ws < self.layout.workspaces.len() { self.ws } else { self.layout.default_workspace() }

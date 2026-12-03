@@ -1,0 +1,166 @@
+# Themes polish: folder tiles follow the icon shape (home, dock, open
+# folder), shape swatches carry a11y names, the theme picker cards show the
+# theme's wallpaper, and Look & theme's Wallpaper row has a description.
+# Needs a layout with folders (Tools on home, Play in the dock):
+#   d=$(mktemp -d); mkdir -p $d/files
+#   cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/themes-polish.toml
+[[step]]
+wait = 2500
+expect_file = ["layout.toml", "folder = \"f1\""]
+shot = "home-leaf"
+[[step]]
+tap = [48, 262]
+wait = 1500
+shot = "folder-open-leaf"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = "Icon shape"
+wait = 1500
+[[step]]
+tap = "Squircle"
+wait = 1500
+expect_text = "Squircle"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2500
+shot = "home-squircle"
+[[step]]
+tap = [48, 262]
+wait = 1500
+shot = "folder-open-squircle"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = "Icon shape"
+wait = 1500
+[[step]]
+tap = "Bevel"
+wait = 1500
+expect_text = "Bevel"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2500
+shot = "home-bevel"
+[[step]]
+tap = [48, 262]
+wait = 1500
+shot = "folder-open-bevel"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = "Icon shape"
+wait = 1500
+[[step]]
+tap = "Leaf"
+wait = 1500
+expect_text = "Leaf"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2500
+shot = "home-leaf-again"
+[[step]]
+tap = [48, 262]
+wait = 1500
+shot = "folder-open-leaf-again"
+[[step]]
+key = "back"
+wait = 1500
+# Shape swatches are labelled (selected state on the current one).
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1500
+expect_text = "Opens the system wallpaper picker"
+shot = "look-and-theme"
+[[step]]
+tap = "Icon shape"
+wait = 1500
+expect_text = "Notch"
+expect_no_text = "Haptics"
+shot = "shape-picker"
+[[step]]
+key = "back"
+wait = 1500
+# Dark mode: the settings search must not take the tap (no keyboard).
+[[step]]
+tap = [376, 177]
+wait = 2000
+expect_no_text = "Search settings"
+shot = "look-dark"
+[[step]]
+tap = [376, 177]
+wait = 2000
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+# Theme picker: every curated card shows its wallpaper.
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Themes"
+wait = 2500
+shot = "theme-picker"
+[[step]]
+drag = [205, 850, 205, 450]
+ms = 500
+wait = 2000
+shot = "theme-picker-cards"

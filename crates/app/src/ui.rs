@@ -755,6 +755,8 @@ struct LauncherView {
     widget_picker_pkg: Option<String>,
     /// Provider previews for the picker, by provider.
     widget_previews: HashMap<String, Arc<RenderImage>>,
+    /// Theme picker card thumbnails by (theme id, background); `None` while decoding.
+    pick_thumbs: std::rc::Rc<std::cell::RefCell<HashMap<(String, usize), Option<Arc<RenderImage>>>>>,
     /// Widget being bound / configured: (id, provider, rows).
     pending_widget: Option<widget_drag::PendingWidget>,
     /// Leaked AppWidgetHost ids were reconciled against the layout once.
@@ -1154,6 +1156,7 @@ impl LauncherView {
             widget_picker_scroll: ScrollHandle::new(),
             widget_picker_pkg: None,
             widget_previews: HashMap::new(),
+            pick_thumbs: Default::default(),
             pending_widget: None,
             widgets_reconciled: false,
             wdrag: None,
@@ -2570,6 +2573,7 @@ impl LauncherView {
     /// Folder tile: outlined `surface` square; ≥ 40 dp shows a 2×2 preview,
     /// smaller the initial with a count badge. Tap opens, long-press gives
     /// the folder menu (and lifts it into a drag past the slop).
+    #[allow(clippy::too_many_arguments)]
     fn folder_tile(&self, key: (&'static str, usize), fid: &str, from: lay::Source, icon: f32, cell_w: f32, label: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active();
         let Some(f) = self.layout.folder(fid) else { return div().w(px(cell_w)).into_any_element() };
@@ -2681,8 +2685,9 @@ impl LauncherView {
                         faces.0.borrow_mut().insert(faces.1.clone(), b);
                     }).absolute().inset_0())
                     .child(
-                        div().absolute().top(px(dip - grow)).left(px(dip - grow)).size(px(icon + 2.0 * grow)).rounded(px(icon * 0.3)).bg(c(t.surface())).border_2().border_color(c(t.text()))
-                            .flex().items_center().justify_center().overflow_hidden().child(face),
+                        // Folder shapes match icon shapes: a 2 px outline in
+                        // the icon's corner shape, the face inset inside it.
+                        folder_face_box(icon + 2.0 * grow, c(t.text()), c(t.surface()), face).absolute().top(px(dip - grow)).left(px(dip - grow)),
                     )
             })
             .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
@@ -3803,7 +3808,7 @@ impl LauncherView {
                         (None, Some(&i)) => tang_ui::letter_face(t, icon, &self.apps[i].label).into_any_element(),
                         (None, None) => tang_ui::letter_face(t, icon, "?").opacity(0.35).into_any_element(),
                     },
-                    _ => div().size(px(icon)).rounded(px(icon * 0.3)).bg(ca(t.surface(), 0xe6)).into_any_element(),
+                    _ => tang_ui::icon_fill(div().relative().size(px(icon)), icon, ca(t.surface(), 0xe6)).into_any_element(),
                 });
                 row = row.child(div().w(px(cell_w)).flex().justify_center().children(face));
             }
@@ -6748,6 +6753,11 @@ impl LauncherView {
                 self.settings_query.text().to_string().into_any_element()
             })
             .on_click(cx.listener(|v, _, _w, cx| {
+                // A page is open over the top level: its taps (e.g. the
+                // Dark mode switch) must not reach this pill underneath.
+                if v.settings_page.is_some() {
+                    return;
+                }
                 v.focus_field(FocusedField::SettingsSearch);
                 cx.notify();
             }))
@@ -7142,7 +7152,7 @@ impl LauncherView {
                     v.open_icon_picker(cx);
                     cx.notify();
                 })).into_any_element()));
-                kids.push((Some("set-wallpaper"), self.settings_row(t, "set-wallpaper", String::new(), SetTrail::Chevron, ex).on_click(cx.listener(|_v, _, _w, cx| {
+                kids.push((Some("set-wallpaper"), self.settings_row(t, "set-wallpaper", desc("set-wallpaper"), SetTrail::Chevron, ex).on_click(cx.listener(|_v, _, _w, cx| {
                     actions::open_wallpaper();
                     cx.notify();
                 })).into_any_element()));
@@ -7584,8 +7594,17 @@ impl LauncherView {
                 let swatch = tang_ui::shape_fill(div().relative().size(px(s)), s, c(t.accent()), ts);
                 let name = shape.name();
                 let on = cur as usize == n;
+                // TalkBack / uiautomator: the literal name, selected state.
+                let ax = self.a11y.mark(
+                    format!("shape/{n}"),
+                    tang_core::a11y::Role::Button,
+                    name,
+                    tang_core::a11y::flag::CLICKABLE | if on { tang_core::a11y::flag::SELECTED } else { 0 },
+                );
                 div()
                     .id(("shape", n))
+                    .relative()
+                    .children(ax)
                     .w(px(96.0))
                     .py_2()
                     .flex()
@@ -11609,4 +11628,13 @@ fn reschedule_jobs(layout: &Layout) {
         let smart = tang_feed::store::Store::open(&db).is_ok_and(|s| tang_feed::prefs::Prefs::load(&s).smart_topics);
         tang_android_bridge::feed::configure_smart_job(smart);
     });
+}
+
+/// A folder face `size` across in the current icon shape: an outline of
+/// `edge` with a `fill` face inset 2 px, children centred and clipped.
+pub(crate) fn folder_face_box(size: f32, edge: gpui::Rgba, fill: gpui::Rgba, face: AnyElement) -> gpui::Div {
+    let inner = (size - 4.0).max(0.0);
+    let body = tang_ui::icon_fill(div().relative().size(px(inner)), inner, fill);
+    let body = tang_ui::icon_shaped(body, inner).flex().items_center().justify_center().overflow_hidden().child(face);
+    tang_ui::icon_fill(div().relative().size(px(size)), size, edge).flex().items_center().justify_center().child(body)
 }
