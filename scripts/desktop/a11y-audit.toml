@@ -35,7 +35,7 @@ key = "home"
 wait = 900
 
 [[step]]
-tap = "Find that thang"
+tap = "Command bar, Do that thang"
 wait = 600
 
 [[step]]

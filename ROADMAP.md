@@ -148,7 +148,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Round-trip columns 4→12→4 and dock 5→3→5 → no confirm sheet and nothing unpinned: icons that no longer fit slide to the page on the right (or a new page inserted right after), and the pinned set (folders included) is unchanged (P4/4.5, pixel-parity Stage 5)
 - [ ] Change the dock's icons per row and its rows → icons stay between 24 and 48 dp; lowering moves apps to home or is refused when home is full (P4)
 - [ ] Toggle "Swipe up opens drawer" → the chevron above the dock shows or hides to match (P4)
-- [ ] Type in the home pill → the dock slides away and ranked results grow up from the pill (P4)
+- [ ] Type in the command bar → the dock slides away and ranked results grow up from the pill (P4)
 - [ ] Drop onto an empty dock slot, an occupied dock slot, a full dock, a free home cell, an occupied home cell, and a full home or outside → lands in that exact slot / pushes the others aside / REJECT and spring back ("Dock's full, no room to hang") / lands there / pushes aside / REJECT; nothing ever moves from the dock to home (P4, pixel-parity)
 - [ ] Rest a dragged icon over another icon away from its centre for ~650 ms → the neighbours slide aside (animated); move away → they slide back; on a full page drag the top-left icon to the bottom-right → the others shift and it lands there (pixel-parity Stage 2)
 - [ ] Dock [A,B,C,D,E]: drag C to home → the dock reads A B _ D E, and dropping on the gap puts the app back in slot 3 (pixel-parity Stage 4)
@@ -368,7 +368,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Autocorrect a mid-string typo → only that word changes
 - [ ] Long-press a word → word selected, haptic, handles and toolbar animate in; toolbar shows "Yank / Snag / The whole gang", plus "Hang it" when the clipboard has text
 - [ ] Drag both handles so they cross → the selection stays valid and the toolbar returns on release
-- [ ] Snag, then paste in Messages; copy in Chrome, then "Hang it" in the search pill → both directions work (no doubled "Copied" toast on Android 13+)
+- [ ] Snag, then paste in Messages; copy in Chrome, then "Hang it" in the command bar → both directions work (no doubled "Copied" toast on Android 13+)
 - [ ] Double-tap a word → it is selected
 - [ ] Rules editor → multi-line caret up/down; long-press on line 30 auto-scrolls while dragging a handle; paste 50 lines → cap enforced with the clang toast
 - [ ] Emoji family plus a flag → Backspace removes whole clusters; the caret never lands inside one

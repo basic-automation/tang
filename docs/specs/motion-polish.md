@@ -217,7 +217,7 @@ Armed: `at = now + WELCOME_DELAY` (0 ms, **(measure)**), resolve `wiggle` (home 
 - **Offset:** +16 dp → 0 on `sampled_easing(SETTLE_SPRING)` from `stagger(at, i.min(STAGGER_CAP))`. ζ ≈ 0.40, so it overshoots ~4 dp: the happy landing.
 - **Alpha:** 0.85 → 1.0 on `sampled_easing(FADE_SPRING)` from the same start. Never below 0.85.
 - **Icon face scale:** 0.94 → 1.0 per icon on SETTLE. Labels don't scale.
-- **Search pill and widgets:** row offset and alpha, no scale.
+- **Command bar and widgets:** row offset and alpha, no scale.
 
 **Wiggle.** `IconMotion.settle_at = at + stagger(row) + 120 ms` on the resolved target, plus a mini burst: item O's ripple ring behind it at radius `icon/2 + 4` dp, n = 6, a = 0.06, 360 ms, `Theme::accent()`. No toast, no text, no copy.
 
