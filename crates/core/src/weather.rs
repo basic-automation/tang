@@ -150,7 +150,12 @@ pub fn parse_forecast(json: &str) -> Option<Forecast> {
     let start = h.time.iter().position(|t| t.starts_with(hour)).unwrap_or(0);
     let hours = (start..h.time.len().min(start + 6))
         .filter_map(|i| {
-            let label = if i == start { "Right now".to_string() } else { h.time[i].get(11..16)?.to_string() };
+            // "Right now" is the current observation, not the top-of-hour
+            // forecast, so it always agrees with the sheet's header.
+            if i == start {
+                return Some(Hour { label: "Right now".to_string(), temp: c.temperature_2m, glyph: glyph_for(c.weather_code) });
+            }
+            let label = h.time[i].get(11..16)?.to_string();
             Some(Hour { label, temp: *h.temperature_2m.get(i)?, glyph: glyph_for(*h.weather_code.get(i)?) })
         })
         .collect();
@@ -214,7 +219,7 @@ mod tests {
     const FILE: &str = r#"{"fetched_at": 1000, "forecast": {
       "current": {"time": "2026-11-24T14:15", "temperature_2m": 13.6, "apparent_temperature": 11.2, "weather_code": 3},
       "hourly": {"time": ["2026-11-24T13:00","2026-11-24T14:00","2026-11-24T15:00","2026-11-24T16:00","2026-11-24T17:00","2026-11-24T18:00","2026-11-24T19:00","2026-11-24T20:00"],
-                 "temperature_2m": [13,14,13,12,11,10,9,8], "weather_code": [3,3,61,61,2,0,0,0]},
+                 "temperature_2m": [13,12,13,12,11,10,9,8], "weather_code": [3,0,61,61,2,0,0,0]},
       "daily": {"temperature_2m_max": [15.4, 12], "temperature_2m_min": [7.6, 5]}}}"#;
 
     #[test]
@@ -224,6 +229,10 @@ mod tests {
         assert_eq!((deg(f.high), deg(f.low)), ("15°".into(), "8°".into()));
         assert_eq!(f.hours.len(), 6);
         assert_eq!(f.hours[0].label, "Right now");
+        // Right now = the current observation (13.6, code 3), not hourly 14:00 (12, code 0).
+        assert_eq!(deg(f.hours[0].temp), deg(f.temp));
+        assert_eq!(f.hours[0].glyph, glyph_for(f.code));
+        assert_ne!(f.hours[0].glyph, glyph_for(0));
         assert_eq!(f.hours[1].label, "15:00");
         assert_eq!(f.hours[1].glyph, WeatherGlyph::Rain);
         assert_eq!(condition(f.code), "Obscured");
