@@ -1,0 +1,36 @@
+# Drop targets (Pixel-style): Remove (✕) and Uninstall (trash) appear at
+# the bottom, over the command bar, while an icon is lifted; hovering one
+# tints it (accent / danger) and ticks. Dropping on the dock still lands in
+# the dock (the targets sit below the dock band).
+#   scripts/desktop.sh --headless --data <fresh dir> --script scripts/desktop/drop-targets.toml
+[[step]]
+wait = 2500
+expect_text = "Calendar"
+shot = "before"
+# Lift Calendar and hold it mid-screen: targets in, command bar out.
+[[step]]
+drag = [126, 262, 280, 600]
+hold = 700
+ms = 400
+release = false
+wait = 800
+shot = "lifted"
+# Over the dock row: still a dock drop, no target hot.
+[[step]]
+move_held = [280, 794]
+ms = 300
+wait = 600
+shot = "over-dock"
+# Over Remove (left half of the bottom band): Remove tinted, a tick.
+[[step]]
+move_held = [100, 862]
+ms = 300
+wait = 600
+shot = "over-remove"
+[[step]]
+release_at = [100, 862]
+ms = 16
+wait = 1500
+shot = "removed"
+expect_no_text = "Calendar"
+expect_log = "haptic"

@@ -162,7 +162,7 @@ impl Motion {
             folder_menu: Fx::new(pop),
             folder_remove: Fx::new(Pattern::Sheet),
             shape_picker: Fx::new(Pattern::Sheet),
-            drop_bar: Fx::new(Pattern::Custom(Transition::Slide(Dir::Down, 24.0))),
+            drop_bar: Fx::new(Pattern::Custom(Transition::Slide(Dir::Up, 24.0))),
             preview: Fx::new(pop),
             widget_edit: Fx::new(pop),
             wdrag: Fx::new(pop),
