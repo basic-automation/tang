@@ -1337,8 +1337,8 @@
   "where": "crates/app/src/rec_view.rs:1090"
  },
  {
-  "new": "Move to trash",
-  "current": "Move to trash",
+  "new": "Delete",
+  "current": "Delete",
   "kind": "destructive",
   "screen": "Call recordings",
   "where": "crates/app/src/rec_view.rs:1096"
@@ -1526,8 +1526,8 @@
   "where": "cr_list"
  },
  {
-  "new": "3 picked / Share / Move to trash",
-  "current": "3 selected / Share / Move to trash",
+  "new": "3 picked / Share / Delete",
+  "current": "3 selected / Share / Delete",
   "kind": "destructive",
   "screen": "Call recordings",
   "where": "cr_select"

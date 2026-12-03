@@ -8,10 +8,10 @@ use tang_android_bridge::calendar as bcal;
 use tang_core::calendar::{self as cal, CalendarPrefs, Path as CPath, Provider, Source, SourceKind, LINK_COLOURS, REFRESH_CHOICES};
 
 #[derive(Clone, PartialEq, Debug)]
-pub(super) enum CalScreen { List, Pick, Provider(Provider), Link(String) }
+pub(super) enum CalScreen { List, Pick, Provider(Provider), Link(String), Remove(String) }
 
 impl CalScreen {
-    fn depth(&self) -> u8 { match self { CalScreen::List => 0, CalScreen::Pick | CalScreen::Link(_) => 1, CalScreen::Provider(_) => 2 } }
+    fn depth(&self) -> u8 { match self { CalScreen::List => 0, CalScreen::Pick | CalScreen::Link(_) => 1, CalScreen::Provider(_) | CalScreen::Remove(_) => 2 } }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -101,6 +101,7 @@ impl LauncherView {
         match s.screen.clone() {
             CalScreen::List => { self.calendars = None; self.blur_field(); } // motion: exits via fx.calendars
             CalScreen::Provider(_) => self.cal_go(CalScreen::Pick),
+            CalScreen::Remove(id) => self.cal_go(CalScreen::Link(id)),
             _ => self.cal_go(CalScreen::List),
         }
         true
@@ -345,12 +346,19 @@ impl LauncherView {
                 let (a, b) = (id.clone(), id.clone());
                 body = body.child(row("cal-now".into(), Some(x.colour), "Refresh now".into(), "One fetch, any network gang".into(), "Refresh".into())
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_refresh(a.clone(), cx); cx.notify(); })))
-                    .child(row("cal-kick".into(), None, if s.confirm { "Tap again: remove calendar".into() } else { "Remove calendar".into() }, "Link, key and cached events all go bang".into(), String::new())
-                        .on_click(cx.listener(move |v, _, _w, cx| {
-                            let go = v.calendars.as_ref().is_some_and(|s| s.confirm);
-                            if go { v.cal_remove(b.clone()) } else if let Some(s) = v.calendars.as_mut() { s.confirm = true }
-                            cx.notify();
-                        })));
+                    .child(row("cal-kick".into(), None, "Remove calendar".into(), "Link, key and cached events all go bang".into(), String::new())
+                        .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Remove(b.clone())); cx.notify(); })));
+            }
+            CalScreen::Remove(id) => {
+                let Some(x) = s.prefs.sources.iter().find(|x| &x.id == id).cloned() else { return vec![] };
+                let (a, b) = (id.clone(), id.clone());
+                body = body.child(head(format!("Remove {}?", x.name), "Gone for good, no boomerang", true))
+                    .child(div().px_5().pb_3().ty(Type::P).text_color(c(t.text_dim())).child("Its link, key and cached events all go bang."))
+                    .child(div().px_5().flex().justify_end().gap_2()
+                        .child(div().id("cal-rm-cancel").px_4().py_2().ty(Type::P).text_color(c(t.text())).child("Cancel")
+                            .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(a.clone())); cx.notify(); })))
+                        .child(div().id("cal-rm-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.danger())).ty(Type::P).text_color(c(t.on_danger())).child("Remove calendar")
+                            .on_click(cx.listener(move |v, _, _w, cx| { v.cal_remove(b.clone()); cx.notify(); }))));
             }
         }
         let page = tang_ui::enter::wrap(body.child(msg), &look);

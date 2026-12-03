@@ -3183,7 +3183,7 @@ impl LauncherView {
                                     v.folder_confirm_remove = None;
                                     cx.notify();
                                 })))
-                                .child(div().id("fr-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Remove").on_click(cx.listener(move |v, _, _w, cx| {
+                                .child(div().id("fr-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.danger())).text_color(c(t.on_danger())).child("Remove").on_click(cx.listener(move |v, _, _w, cx| {
                                     v.layout.remove_folder(&fid);
                                     v.folder_confirm_remove = None;
                                     v.save_layout(cx);

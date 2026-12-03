@@ -235,7 +235,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | not in the gang | not in contacts | label | crates/core/src/recordings.rs:599 |
 | call on tape · {} · {} | call recording · {} · {} | label | crates/core/src/recordings.rs:588 |
 | Share | Share | button | crates/app/src/rec_view.rs:1090 |
-| Move to trash | Move to trash | destructive | crates/app/src/rec_view.rs:1096 |
+| Delete | Move to trash | destructive | crates/app/src/rec_view.rs:1096 |
 | Note / Open in… / Delete | Note / Open in… / Delete | button | crates/app/src/rec_view.rs:1327 |
 | Jot sumthang, Enter saves it | Type a note, Enter to save | hint | crates/app/src/rec_view.rs:1398 |
 | Dang, that thang won't play. | Couldn't play this recording. | error | crates/app/src/rec_view.rs:523 |
