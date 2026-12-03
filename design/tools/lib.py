@@ -45,24 +45,21 @@ THEMES_ALL = dict(**{k: v for k, v in K.THEMES.items()}, **K.OMARCHY)
 THEMES_ALL["Outrun"] = dict(mode="dark", bg="#1E1A4D", surface="#020618", text="#FFEDD4", dim="#00D3F2", accent="#FF6900", accent2="#155DFC", muted="#162456", hl="#FFB900")
 # Curated themes = the wallpaper sets on the Cover page (frames "<Theme> 1..4").
 # A theme is a preset: wallpaper set + icon style + icon shape + colours.
-# Colours come from tang-palette (crates/palette, the launcher's own generator) run on
-# the theme's first wallpaper, mode picked like Android's HINT_SUPPORTS_DARK_THEME
-# (mean relative luminance < 0.3 -> dark). Role mapping (crates/theme Theme accessors):
-# bg=background, surface=lighter_background, text=bright_foreground, dim=dark_foreground,
-# accent=accent, accent2=blue (ridges::accent2), muted=muted, hl=yellow (AA-adjusted vs surface).
-# Regenerate: cargo build -p tang-palette --features desktop --bin tang-palette, then
-#   tang-palette <wallpaper.webp> --light|--dark
+# Colours are hand-tuned from each theme's wallpaper set (user decision 2026-12-03), not
+# generated: tang-palette output on a single wallpaper was too generic. Each role was picked
+# from the four wallpapers and checked for WCAG AA (text/dim/accent/hl vs bg and surface)
+# and distinct accent hues across the five themes.
 # wallpapers are relative to design/themes/ (source AVIF, 3000 px).
 CURATED = {
-    'Stone': dict(mode='light', bg='#F8ECE5', surface='#FDEAE2', text='#211A14', dim='#78685D', accent='#905628', accent2='#486088', muted='#BBA79E', hl='#726B52',
+    'Stone': dict(mode='light', bg='#ECE6E4', surface='#D6CCC7', text='#241E1D', dim='#5A4D4A', accent='#6E4E4A', accent2='#8A7462', muted='#BFB1AB', hl='#7A3F38',
         icon_style='Tinted', icon_shape='Squircle', wallpapers=['stone theme/Macaubas_Giotto_honed.avif', 'stone theme/Valcamonica waterjet.avif', 'stone theme/Tropical Storm leather.avif', 'stone theme/Nero Assoluto honed Tafel.avif']),
-    'Wood': dict(mode='light', bg='#F5EDE3', surface='#F9EDDB', text='#201B13', dim='#746A5C', accent='#835D1A', accent2='#475F86', muted='#B4A999', hl='#726B51',
+    'Wood': dict(mode='dark', bg='#1A120D', surface='#33241B', text='#EFE6DA', dim='#B8A68F', accent='#D98A4E', accent2='#9D8D7A', muted='#4A3A2E', hl='#F0A868',
         icon_style='Original', icon_shape='Rounded', wallpapers=['wood theme/R55006_R4558_Rapport.avif', 'wood theme/Lausanne 3549.avif', 'wood theme/NV 3517.avif', 'wood theme/NV 3525.avif']),
-    'Steel': dict(mode='light', bg='#F8ECE6', surface='#FDE9E5', text='#221A15', dim='#78685F', accent='#945332', accent2='#496188', muted='#BCA7A2', hl='#726B51',
+    'Steel': dict(mode='dark', bg='#232527', surface='#383A3E', text='#ECECEE', dim='#B0B0B4', accent='#D9B36A', accent2='#907B64', muted='#4C4E52', hl='#F2CF85',
         icon_style='Tinted', icon_shape='Square', wallpapers=['steel theme/Edelstahl.avif', 'steel theme/Nital Etched Steel - Epoxy View.avif', 'steel theme/Montank Black honed.avif', 'steel theme/golden_steel_by_physics515_de0odu5.avif']),
-    'Craft': dict(mode='light', bg='#FEFBFF', surface='#E8EEFD', text='#1E1A1E', dim='#6F6970', accent='#486396', accent2='#485F86', muted='#A6ABB9', hl='#726B51',
+    'Craft': dict(mode='light', bg='#F2F0EB', surface='#DCD3C7', text='#1A1F2B', dim='#4F5566', accent='#242B3C', accent2='#8C7559', muted='#C6BAAA', hl='#2F4A8A',
         icon_style='Original', icon_shape='Teardrop', wallpapers=['craft theme/image-from-rawpixel-id-585132-jpeg.avif', 'craft theme/image-from-rawpixel-id-577359-jpeg.avif', 'craft theme/image-from-rawpixel-id-377617-jpeg.avif', 'craft theme/image-from-rawpixel-id-377680-jpeg.avif']),
-    'Tang': dict(mode='light', bg='#DBF5F5', surface='#E8F3DA', text='#1D1C13', dim='#6E6D5E', accent='#756B22', accent2='#345C9F', muted='#A5B098', hl='#786C3E',
+    'Tang': dict(mode='light', bg='#F7F5E4', surface='#EADA69', text='#1E2A14', dim='#46582F', accent='#2C4829', accent2='#9B6A21', muted='#CFC57E', hl='#6B4A12',
         icon_style='Original', icon_shape='Circle', wallpapers=['tang theme/image-from-rawpixel-id-2287215-original_upscayl_2x_remacri-4x.avif', 'tang theme/image-from-rawpixel-id-2255365-jpeg_upscayl_2x_remacri-4x.avif', 'tang theme/image-from-rawpixel-id-324198-jpeg_upscayl_2x_remacri-4x.avif', 'tang theme/image-from-rawpixel-id-562007-original_upscayl_2x_remacri-4x.avif']),
 }
 THEMES_ALL.update({k: {r: v_ for r, v_ in d.items() if r in ("mode", "bg", "surface", "text", "dim", "accent", "accent2", "muted", "hl")} for k, d in CURATED.items()})
@@ -168,7 +165,7 @@ def themes_section(b, y):
     """Themes · curated presets: one card per CURATED theme (wallpapers, icon style, icon shape, colours)."""
     n = len(CURATED); ch = 420
     f = section(b, None, "Themes · curated presets", 0, y, 1960, 130 + n * (ch + 24),
-                "A theme is a preset: a wallpaper set from the Cover page + icon style + icon shape + colours. Applying one copies the values; each then edits on its own. Colours are generated by tang-palette from the theme's first wallpaper (the launcher's own generator).")
+                "A theme is a preset: a wallpaper set from the Cover page + icon style + icon shape + colours. Applying one copies the values; each then edits on its own. Colours are hand-tuned from the theme's wallpaper set and checked for WCAG AA.")
     for i, (name, d) in enumerate(CURATED.items()):
         cy = 120 + i * (ch + 24)
         c = b.frame(f"Theme {name}", 32, cy, 1896, ch, d["bg"], parent=f, radii=(20, 20, 20, 20))
@@ -248,7 +245,7 @@ def foundations(page_id):
             if m in TW["themes"]:
                 twn = TW["themes"][m][key]; L_, C_, H_ = TW["oklch"][twn]; sub_ = f"oklch({L_*100:.1f}% {C_:.3f} {H_:.0f})"
             else:
-                twn = THEMES_ALL[m][key]; sub_ = "tang-palette"
+                twn = THEMES_ALL[m][key]; sub_ = "hand-tuned"
             b._add({"type": "text", "parent": f, "x": 260 + j * 206 + 64, "y": y0 + 8, "text": twn, "props": dict(K.SUBF, fontSize=12, fill="#13304A")})
             b._add({"type": "text", "parent": f, "x": 260 + j * 206 + 64, "y": y0 + 26, "text": sub_, "props": dict(K.BODY, fontSize=9, fill="#2F6E99")})
     # palette
