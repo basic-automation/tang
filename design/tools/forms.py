@@ -88,7 +88,8 @@ def icon(b, f, name, cx, cy, size, col):
     """Glyph `name` centred at (cx, cy), `size` dp."""
     k = size / 24
     if name in K.ICONS:
-        K.ICONS[name](Scaled(b, cx - 12, cy - 12, k), f, cx - 12, cy - 12, col); return
+        # scale the 24-grid glyph about its own centre (scaling about the box corner shifted it up-left by 12 (1 - k))
+        K.ICONS[name](Scaled(b, cx, cy, k), f, cx - 12, cy - 12, col); return
     h = size / 2
     if name == "close":
         b.path(f, [(cx - h * .6, cy - h * .6), (cx + h * .6, cy + h * .6)], col, 2)

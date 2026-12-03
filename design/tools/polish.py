@@ -3,7 +3,7 @@ import sys, os, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build as K
 import lib as L          # reuses lib's MCP client (rpc/tool/cmd/batch)
-import comp_more as CM   # Snackbar, Danger confirm, Text field, Import diff, Reading, Context menu extras
+import comp_more as CM   # Snackbar, Sheet, Text field, Reading, Context menu extras
 
 W, H = K.W, K.H
 ROLE = {"bg": "bg", "surface": "surface", "text": "text", "dim": "text_dim", "accent": "accent", "accent2": "accent2", "muted": "muted", "hl": "highlight", "danger": "danger", "on_danger": "on_danger"}
@@ -119,8 +119,8 @@ def theme_tag(b, f, t, name):
 
 
 def gbar(b, f, t, h=H):
-    if "Gesture bar" in LIB: lib_instance(b, f, "Gesture bar", 0, h - 22)
-    else: b.rect(f, W / 2 - 54, h - 14, 108, 4, t["text"], 2, opacity=0.7)
+    """Android draws the gesture handle (like the status bar): mocks draw it, it is not a Tang component."""
+    b.rect(f, W / 2 - 54, h - 14, 108, 4, t["text"], 2, opacity=0.7, name="Gesture bar")
 
 
 for nm, fn in (("hint", hint), ("haptic", haptic), ("note", note), ("theme_tag", theme_tag), ("gbar", gbar), ("lib_instance", lib_instance), ("LIB", LIB)):
@@ -374,8 +374,6 @@ DOCS = {
                   ["Type: Hero, Compact, Text only", "State: Unread, Read, Pressed, Focused, Loading"], ["surface", "muted (pressed)", "text", "dim", "accent (unread dot, shadow)"], "Planned · Phase 7 (feed)"),
     "Recording row": ("A GrapheneOS call recording. Playing expands with a waveform, a scrub handle and actions; Selected is multi-select for share or delete.",
                       ["State: Default, Playing, Selecting, Selected"], ["surface", "accent", "accent2 (delete)", "muted", "dim"], "Planned · Phase 7.5 (call recordings)"),
-    "Gesture bar": ("System gesture handle drawn in mocks only.",
-                    ["—"], ["text (70%)"], "Mock only · Android draws it"),
 }
 
 MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.rs constants
@@ -483,7 +481,7 @@ for _k, _v in CM.STATE_NOTES.items():
     if _k == "Context menu+": STATE_NOTES["Context menu"] += " " + _v
     else: STATE_NOTES[_k] = _v
 for _k, _v in CM.CAPTIONS.items(): CAPTIONS[_k.replace("Context menu+:", "Context menu:")] = _v
-COMP_ORDER_AFTER = {"Snackbar": "Toggle", "Danger confirm": "Snackbar", "Text field": "Command bar", "Import diff": "Danger confirm", "Reading": "Feed card"}
+COMP_ORDER_AFTER = {"Snackbar": "Toggle", "Sheet": "Snackbar", "Text field": "Command bar", "Reading": "Feed card"}
 
 
 def load_fonts():
@@ -498,7 +496,7 @@ def load_fonts():
 
 def partial_clear(pid, only):
     """Delete only the named top-level artboards, close the gaps, return the y to append at.
-    Keeps every other main component (Gesture bar instances on other pages stay linked)."""
+    Keeps every other main component (instances on other pages stay linked)."""
     L.cmd("page.select", {"id": pid})
     doc = L.tool("inspect_document", {"depth": 1, "fields": ["name", "y", "height"]})
     kids = [c for p in doc["pages"] if "children" in p for c in p["children"]]
@@ -507,7 +505,7 @@ def partial_clear(pid, only):
     y = 0
     for c in sorted((c for c in kids if c["name"] not in only), key=lambda c: c["y"]):
         if abs(c["y"] - y) > 0.5: L.cmd("node.set", {"ids": [c["id"]], "y": y})
-        y += c["height"] + 64
+        y += c["height"] + gap
     return y
 
 
@@ -683,7 +681,6 @@ def components(pid, only=None):
                                                                                         selected=(True if st == "Selected" else None)))(), W - 20, 216 if st == "Playing" else 80)
                                      for st in ("Default", "Playing", "Selected")]
                                     + [("State=Selecting", lambda b, f: K.rec_row(b, f, t, 4, 4, W - 32, K.RECS[0][1][0], selected=False), W - 20, 74)]))
-    groups.append(("Gesture bar", [("Default", lambda b, f: b.rect(f, W / 2 - 54, 8, 108, 4, t["text"], 2, opacity=0.7), W, 20)]))
 
     def moved_card(b, f):   # Text field now lives on the Form components page (forms.py text_field)
         b.rect(f, 0, 0, 480, 120, t["surface"], 16, stroke=t["accent"], sw=2)
@@ -695,7 +692,11 @@ def components(pid, only=None):
             next(g for g in groups if g[0] == "Context menu")[1].extend(vs_); continue
         at = next(i for i, g in enumerate(groups) if g[0] == COMP_ORDER_AFTER.get(gname_, groups[-1][0]))
         groups.insert(at + 1, (gname_, vs_))
+    at = next(i for i, g in enumerate(groups) if g[0] == COMP_ORDER_AFTER["Sheet"])
+    groups.insert(at + 1, ("Sheet", None))   # forms.py board engine (motion strips); buttons are Form components instances
+    order = [g[0] for g in groups]
     if only: groups = [g for g in groups if g[0] in only]
+    sheet_board = None
     b = K.B(); CUR["b"] = b
     roots = []              # (group index, variant name, ref)
     AW, PADA, COL = 1536, 64, 256
@@ -708,6 +709,13 @@ def components(pid, only=None):
         if w: p["width"] = w; p["props"]["textAutoResize"] = "height"
         return b._add(p)
     for gi, (gname, variants) in enumerate(groups):
+        if gname == "Sheet":
+            import forms as FM
+            spec = CM.sheet_spec(FM.t, form_ids())
+            sb, splan = FM.build_board(spec, Y)
+            sheet_board = (spec, sb, splan)
+            plans.append(None); Y += splan["AH"] + 64
+            continue
         desc, props, toks, code = DOCS[gname]
         # right column: variants, then states (label + instance), then themes
         ry = PADA
@@ -768,12 +776,19 @@ def components(pid, only=None):
         pr = s_.get("params", {}).get("props") or {}
         for k in ("fill", "stroke"):
             if isinstance(pr.get(k), dict) and "$var" in pr[k]: pr[k] = {"$var": pr[k]["$var"]}
-    out = L.batch(b.steps, "Components")
+    out = L.batch(b.steps, "Components") if b.steps else []
     idmap = {}
     for st, res in zip(b.steps, out):
         if st.get("as") and isinstance(res, dict) and "id" in res: idmap[st["as"]] = res["id"]
     sets = []
+    if sheet_board:
+        import forms as FM
+        spec, sb, splan = sheet_board
+        ab_sheet, sid = FM.realise(spec, sb, splan)
+        hide_hits(sid)
+        sets.append(("Sheet", sid)); SHEET["ab"] = ab_sheet
     for gi, (gname, variants) in enumerate(groups):
+        if plans[gi] is None: continue
         ab_id = idmap[plans[gi][0]["$ref"]]
         L.cmd("variable.setMode", {"ids": [ab_id], "collection": "Theme", "mode": "Tang Light"})   # mocks: Tang only
         ids = [idmap[r["$ref"]] for g, vn, r in roots if g == gi]
@@ -801,8 +816,52 @@ def components(pid, only=None):
             except Exception as e: print("theme inst fail", gname, e)
             L.tool("create_node", {"type": "text", "parent": ab_id, "x": tx + (j % per) * (tw + 32), "y": tyy + (j // per) * (dh + 80) + dh + 40, "text": mode,
                                    "props": dict(K.BODY, fontSize=10, fill=DIM)})
+    if only: restack(pid, order)
     print("components:", len(sets))
     return sets
+
+
+SHEET = {}
+
+
+def form_ids():
+    """{set name: {variant name: component id}} for the Form components page button sets."""
+    pl = {q["name"]: q["id"] for q in L.cmd("page.list")}
+    L.cmd("page.select", {"id": pl["Form components"]})
+    doc = L.tool("inspect_document", {"depth": 3, "fields": ["name", "type"]})
+    out = {}
+    stack = list([q for q in doc["pages"] if "children" in q][0]["children"])
+    while stack:
+        c = stack.pop(0)
+        if c.get("type") == "COMPONENT_SET": out.setdefault(c["name"], {v["name"]: v["id"] for v in c.get("children", [])}); continue
+        stack += c.get("children", [])
+    L.cmd("page.select", {"id": pl["Components"]})
+    return out
+
+
+def hide_hits(nid):
+    """Nested Form button instances carry their 'Hit areas' overlay: hide it inside the Sheet mains."""
+    hide = []
+    def walk(n):
+        if n.get("name") == "Hit areas": hide.append(n["id"]); return
+        for c in n.get("children", []) or []: walk(c)
+    walk(L.tool("get_node", {"id": nid, "depth": 4}))
+    if hide: L.tool("set_properties", {"ids": hide, "props": {"visible": False}})
+
+
+def restack(pid, order, gap=64):
+    """After a partial rebuild (appended at the end), put the top-level artboards back in group order."""
+    L.cmd("page.select", {"id": pid})
+    doc = L.tool("inspect_document", {"depth": 1, "fields": ["name", "y", "height"]})
+    kids = sorted((c for p in doc["pages"] if "children" in p for c in p["children"]), key=lambda c: c["y"])
+    rank = {n: i for i, n in enumerate(order)}
+    known = sorted((c for c in kids if c["name"] in rank), key=lambda c: rank[c["name"]])
+    it = iter(known)
+    seq = [next(it) if c["name"] in rank else c for c in kids]   # unknown boards keep their slots
+    y = 0
+    for c in seq:
+        if abs(c["y"] - y) > 0.5: L.cmd("node.set", {"ids": [c["id"]], "y": y})
+        y += c["height"] + gap
 
 
 def themed_previews(sets, pid):

@@ -2883,6 +2883,8 @@ def pages_remove_confirm(b, name, x, y):
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55)                                    # scrim (tap = Cancel)
     mini_page(b, f, t, cx, cy, cw, ch, "grid", home=False, removable=False, label="Icon grid · 7")
     b.rect(f, cx - 4, cy - 4, cw + 8, ch + 8, "none", 18, stroke=t["danger"], sw=2)
+    if sheet_instance(b, f, "Danger confirm", "Remove page", "Default", scrim=0):
+        theme_tag(b, f, t, f"{name} · pages · remove (confirm)"); return
     sh_h = 272; sy = H - sh_h
     b.rect(f, 0, sy, W, sh_h + 32, t["surface"], 24, stroke=t["text"], sw=2, shadow=(t["accent"], 4, 4))
     b.rect(f, W / 2 - 16, sy + 8, 32, 4, t["dim"], 2)                              # grab handle
@@ -4773,7 +4775,9 @@ def st_system(b, name, x, y, default=True, toast=False):
 
 
 def st_import_sheet(b, f, t, state):
-    """Import diff bottom sheet (Component · Import diff) over the System page, scrim 40 %."""
+    """Import bottom sheet (Component · Sheet, Kind=Diff / Info/error) over the System page, scrim 40 %."""
+    if sheet_instance(b, f, *{"changes": ("Diff", "Import settings", "Default"), "none": ("Diff", "Import settings", "No changes"),
+                              "bad": ("Info/error", "Import settings", "Bad file / error")}[state]): return
     D = t["accent2"]
     b.rect(f, 0, 0, W, H, "#000000", opacity=0.4, name="scrim")
     if state == "changes":
@@ -4824,7 +4828,7 @@ def st_import(b, name, x, y, state):
     gbar(b, f, t)
     lab = {"changes": "changes", "none": "no changes", "bad": "bad file"}[state]
     theme_tag(b, f, t, f"Settings · System · Import settings · {lab} · {name}")
-    note(b, f, t, 0, 0, W, "After the file picker returns, Component · Import diff rises as a bottom sheet over System (same enter/exit as Danger confirm: scrim fades to 40 %, sheet slides up 250 ms emphasized-decelerate; out 200 ms accelerate).")
+    note(b, f, t, 0, 0, W, "After the file picker returns, Component · Sheet (Kind=Diff) rises as a bottom sheet over System (the Sheet enter/exit: scrim fades to 40 %, sheet slides up 250 ms emphasized-decelerate; out 200 ms accelerate).")
     if state == "changes": note(b, f, t, 0, 0, W, "Rows read setting: old → new, grouped by section; + additions accent, − removals danger. Import applies, the sheet drops, toast \"Settings hung on. Bang!\". Cancel closes with nothing changed. Buttons are literal (action copy); only the title and toast keep the -ang voice.")
     elif state == "none": note(b, f, t, 0, 0, W, "Nothing differs: one OK, no list.")
     else: note(b, f, t, 0, 0, W, "Not a Tang settings file: the literal reason in a danger box, one OK.")
@@ -5799,21 +5803,25 @@ def cal_edit(b, name, x, y, confirm=False):
     b.text(f, "Link, key and cached events all go bang", 24, yy + 36, BODY, 12, t["dim"], w=W - 48)
     yy += 64
     if confirm:
-        if "lib_instance" in globals() and "Danger confirm" in LIB:
-            b.rect(f, 0, 0, W, H, "#000000", 0, opacity=0.4, name="scrim")
-            ref = lib_instance(b, f, "Danger confirm", 0, CAL_SHEET_Y)
-            b.steps.append({"command": "instance.setProperties", "params": {"ids": [ref], "properties": {"Kind": "Remove calendar"}}})
+        if sheet_instance(b, f, "Danger confirm", "Remove calendar", "Default"): pass
         else:
             top = H - 330
             sheet(b, f, t, top, "Kick Work out of the gang?", "Its events leave the Lowdown. The calendar on the server hangs on.")
     gbar(b, f, t)
     theme_tag(b, f, t, f"Calendars · {lab} · {name}")
-    if confirm: note(b, f, t, 0, 0, W, "Remove opens an instance of Component · Danger confirm (Kind=Remove calendar, G2) instead of the \"Tap again: kick it out\" double tap. Sheet rises 280 ms emphasized-decelerate over a 50 % scrim; Cancel or scrim tap slides it back down.")
+    if confirm: note(b, f, t, 0, 0, W, "Remove opens an instance of Component · Sheet (Kind=Danger confirm, Use=Remove calendar) instead of the \"Tap again: kick it out\" double tap. Sheet rises 280 ms emphasized-decelerate over a 50 % scrim; Cancel or scrim tap slides it back down.")
     else: note(b, f, t, 0, 0, W, "Edit link (from ⋮): literal action rows — \"Refresh now\" (today \"Refresh it now, bang\") and \"Remove\" in danger colour. Status line keeps the voice. Visibility switch mirrors the list row.")
     return f
 
 
-CAL_SHEET_Y = H - 372   # where the Danger confirm instance sits in the edit frame (its own backdrop peeks above the sheet)
+def sheet_instance(b, f, kind, use, state, scrim=0.4):
+    """Scrim + an instance of Component · Sheet sitting on the frame's bottom edge. False when the library has no Sheet."""
+    if "lib_instance" not in globals() or "Sheet" not in LIB: return False
+    import comp_more as CM
+    if scrim: b.rect(f, 0, 0, W, H, "#000000", 0, opacity=scrim, name="scrim")
+    ref = lib_instance(b, f, "Sheet", 0, H - CM.sheet_height(kind, use, state))
+    b.steps.append({"command": "instance.setProperties", "params": {"ids": [ref], "properties": {"Kind": kind, "Use": use, "State": state}}})
+    return True
 
 
 def cal_motion(b, x, y):

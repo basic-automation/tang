@@ -1,5 +1,5 @@
-"""Components added from the 2026-12 gap analysis (G1 Snackbar, G2 Danger confirm, G3 Text field,
-G7 Import diff, G16 Context menu extras, G17 Reading). polish.components() appends these groups.
+"""Components added from the 2026-12 gap analysis (G1 Snackbar, G3 Text field, G16 Context menu extras, G17 Reading). polish.components() appends these groups.
+G2 Danger confirm + G7 Import diff are now one component, Sheet (sheet_spec, bottom of file).
 Every builder draws in the Tang Light theme dict `t` (variable-bound), so the "Light and dark" row recolours."""
 import math
 import build as K
@@ -80,89 +80,6 @@ def groups(t):
           ("State=Timeout 4 s", snack(prog=0), SW + 8, 76),
           ("State=Exit 100 ms", snack(dy=8, op=0.5, prog=0, live=False), SW + 8, 76)]
     out.append(("Snackbar", sv))
-
-    # ---------------- sheet (G2 + G7) ----------------
-    IW = W - 48
-
-    def sheet_h(title, sub, body_h, buttons):
-        h = 32 + lines(title, 24, IW, 0.58) * 30 + 8
-        if sub: h += lines(sub, 12, IW) * 16 + 16
-        return h + body_h + 8 + len(buttons) * 56 + 24
-
-    def sheet(b, par, y, title, sub, body, buttons, pressed=False):
-        """Bottom sheet at y in `par` (full width). body(b, par, y) -> height. buttons: [(label, kind)], kind danger|primary|text."""
-        h = sheet_h(title, sub, body(None, None, 0), buttons)
-        b.rect(par, 0, y, W, h, t["surface"], (24, 24, 0, 0), stroke=t["text"], sw=2)
-        b.rect(par, W / 2 - 16, y + 8, 32, 4, t["dim"], 2)                              # grab handle
-        yy = y + 32
-        b.text(par, title, 24, yy, K.SUBF, 24, t["text"], w=IW); yy += lines(title, 24, IW, 0.58) * 30 + 8
-        if sub:
-            b.text(par, sub, 24, yy, K.BODY, 12, t["text"], w=IW); yy += lines(sub, 12, IW) * 16 + 16
-        yy += body(b, par, yy) + 8
-        for lab, kind in buttons:
-            if kind in ("danger", "primary"):
-                fill = DANGER if kind == "danger" else t["accent"]
-                d = 2 if pressed else 0
-                b.rect(par, 24 + d, yy + d, IW, 48, fill, 24, shadow=None if pressed else (t["text"], 2, 2))
-                b.text(par, lab, 24 + d, yy + 14 + d, K.SUBF, 16, ON_DANGER if kind == "danger" else t["bg"], w=IW, align="center")
-            else:
-                b.text(par, lab, 24, yy + 14, K.SUBF, 16, t["text"], w=IW, align="center")
-            yy += 56
-        return h
-
-    def backdrop(b, f, h):
-        b.rect(f, 0, 0, W, h, t["bg"])
-        for i, ww in enumerate((0.7, 0.45, 0.6)):
-            b.rect(f, 24, 16 + i * 20, (W - 48) * ww, 8, t["muted"], 4)
-
-    def lit_box(text_):
-        bh = lines(text_, 12, IW - 56) * 16 + 24
-        def body(b, par, y):
-            if b is None: return bh
-            b.rect(par, 24, y, IW, bh, "none", 12, stroke=DANGER, sw=1.5)
-            K.ICONS["trash"](b, par, 36, y + bh / 2 - 12, DANGER)
-            b.text(par, text_, 72, y + 12, K.BODY, 12, t["text"], w=IW - 56)
-            return bh
-        return body
-
-    KINDS = [
-        ("Clear articles", "Clear the gang?", "Articles, fetch state and smart vectors go bang. Feeds, settings and what you like hang on.",
-         "Deletes every article, its fetch state and smart vectors. Can't be undone.", "Delete articles"),
-        ("Reset learning", "Forget my slang?", "Read dots, signals, tag weights, sort weights and reading speed go bang. Articles, feeds, sort, scripts and Smart topics hang on.",
-         "Deletes read dots, signals, tag and sort weights and reading speed. Can't be undone.", "Reset learning"),
-        ("Start over", "Start the whole shebang over?", "Every feed, article, like, sort, script, rule, Smart topics model and cached image goes bang, like the feed never rang. The page itself hangs on.",
-         "Deletes every feed, article, like, sort, script, rule and the Smart topics model. Can't be undone.", "Start over"),
-        ("Remove calendar", "Kick Work out of the gang?", "Its events leave the Lowdown. The calendar on the server hangs on.",
-         "Removes the link calendar “Work” from Tang. Can't be undone.", "Remove calendar"),
-        ("Remove folder", "Ditch “Social”?", "Its 6 apps hang back.",
-         "Removes the folder from home. The apps stay installed.", "Remove folder"),
-        ("Remove widget", "Boot the Lowdown?", "It leaves this page. Add it back from Widgets.",
-         "Removes the widget from home. Calendars and weather settings stay.", "Remove widget"),
-    ]
-    PEEK = 56
-
-    def confirm(kind, pressed=False, slide=0.0, scrim=0.4):
-        _, title, sub, lit, go = next(k for k in KINDS if k[0] == kind)
-        btns = [(go, "danger"), ("Cancel", "text")]
-        sh = sheet_h(title, sub, lit_box(lit)(None, None, 0), btns)
-        def fn(b, f):
-            c = b.frame("clip", 0, 0, W, PEEK + sh, "#00000000", parent=f, clip=True)
-            backdrop(b, c, PEEK + sh)
-            if scrim > 0: b.rect(c, 0, 0, W, PEEK + sh, SCRIM, opacity=scrim)
-            sheet(b, c, PEEK + slide * sh, title, sub, lit_box(lit), btns, pressed)
-        return fn, W, PEEK + sh
-
-    dv = []
-    for k in KINDS:
-        fn, w_, h_ = confirm(k[0]); dv.append((f"Kind={k[0]}", fn, w_, h_))
-    fn, w_, h_ = confirm("Clear articles", pressed=True); dv.append(("State=Pressed, Kind=Clear articles", fn, w_, h_))
-    _, ttl, sub0, lit0, go0 = KINDS[0]
-    sh0 = sheet_h(ttl, sub0, lit_box(lit0)(None, None, 0), [(go0, "danger"), ("x", "text")])
-    y_box = 32 + lines(ttl, 24, IW, 0.58) * 30 + 8 + lines(sub0, 12, IW) * 16 + 16     # sheet top -> danger box
-    y_btn = y_box + lit_box(lit0)(None, None, 0) + 8                                    # sheet top -> confirm button
-    for lab, vis, sc in (("Enter 0 ms", 20, 0.04), ("Enter 80 ms", y_box - 4, 0.2), ("Enter 160 ms", y_btn - 4, 0.36), ("Exit 60 ms", y_box - 4, 0.2)):
-        fn, w_, h_ = confirm("Clear articles", slide=1 - vis / sh0, scrim=sc); dv.append((f"State={lab}, Kind=Clear articles", fn, w_, h_))
-    out.append(("Danger confirm", dv))
 
     # ---------------- G3 Text field ----------------
     FW = W - 32
@@ -264,63 +181,6 @@ def groups(t):
           ("State=Toolbar in 90 ms", field("filled", top=64, value=VAL, sel=S, bar=CB, sc_bar=0.95, op_bar=0.55, sc_h=0.85, op_h=0.8), FW + 8, 168),
           ("State=Toolbar in 180 ms", field("filled", top=64, value=VAL, sel=S, bar=CB), FW + 8, 168)]
     out.append(("Text field", tv))
-
-    # ---------------- G7 Import diff ----------------
-    DIFF = [("HOME", [("columns: 4 → 5", 0), ("icon shape: Leaf → Squircle", 0)]),
-            ("DOCK", [("+ slot: Weather", 1)]),
-            ("SEARCH", [("web search: off → on", 0)]),
-            ("HIDDEN APPS", [("− Chrome (shows in the drawer again)", -1)])]
-    LONGDIFF = DIFF + [("FEED", [("sort: smart → newest", 0), ("+ feed: lwn.net", 1), ("− feed: example.blog", -1)]),
-                       ("WORKSPACES", [("+ Play: wallpaper Tang 3", 1), ("Work: page set Feed | Grid → Feed | Grid | Grid", 0)])]
-
-    def diff_rows(groups_):
-        return [("h", g) for g, _ in groups_] and [r for g, rows in groups_ for r in [("h", g)] + [("r", x) for x in rows]]
-
-    def diff_body(groups_, cap=None):
-        rows = diff_rows(groups_)
-        nat = sum(24 if k == "h" else 24 for k, _ in rows) + 16
-        bh = min(nat, cap) if cap else nat
-        def body(b, par, y):
-            if b is None: return bh
-            b.rect(par, 24, y, IW, bh, t["muted"], 12, opacity=0.45)
-            c = b.frame("diff (scrolls)", 24, y, IW, bh, "#00000000", parent=par, clip=True)
-            yy = 8 - (nat - bh) * 0.4 if cap else 8
-            for k, it in rows:
-                if k == "h":
-                    b.text(c, it, 16, yy + 8, K.BODY, 9, t["dim"], ls="20%")
-                else:
-                    s, kind = it
-                    K.tt(b, c, s, 16, yy + 4, IW - 32, K.BODY, 12, DANGER if kind < 0 else (t["accent"] if kind > 0 else t["text"]))
-                yy += 24
-            if cap and nat > bh:
-                for i in range(3):
-                    b.rect(c, 0, i * 6, IW, 6, t["surface"], opacity=0.8 - i * 0.3)
-                    b.rect(c, 0, bh - 6 - i * 6, IW, 6, t["surface"], opacity=0.8 - i * 0.3)
-                b.rect(c, IW - 8, 8 + (bh - 16) * 0.4 * (1 - bh / nat) / (1 - bh / nat) * 0.4, 3, (bh - 16) * bh / nat, t["dim"], 1.5, opacity=0.7)
-            return bh
-        return body
-
-    def imp(title, sub, body, btns):
-        sh = sheet_h(title, sub, body(None, None, 0), btns)
-        def fn(b, f):
-            c = b.frame("clip", 0, 0, W, PEEK + sh, "#00000000", parent=f, clip=True)
-            backdrop(b, c, PEEK + sh); b.rect(c, 0, 0, W, PEEK + sh, SCRIM, opacity=0.4)
-            sheet(b, c, PEEK, title, sub, body, btns)
-        return fn, W, PEEK + sh
-
-    BTN = [("Import", "primary"), ("Cancel", "text")]
-    iv = []
-    fn, w_, h_ = imp("Hang these on?", "From tang-settings.toml: 5 changes. These replace your current settings.", diff_body(DIFF), BTN); iv.append(("State=Changes", fn, w_, h_))
-    fn, w_, h_ = imp("Hang these on?", "From tang-settings.toml: 11 changes. These replace your current settings.", diff_body(LONGDIFF, cap=216), BTN); iv.append(("State=Long list", fn, w_, h_))
-    fn, w_, h_ = imp("Same old thang, nothin' to change", "The file matches your settings.", lambda b, p, y: 0, [("OK", "primary")]); iv.append(("State=No changes", fn, w_, h_))
-    fn, w_, h_ = imp("That file's a dud, dang", None, lit_box("Couldn't read tang-settings.toml: it isn't a Tang settings file."), [("OK", "primary")]); iv.append(("State=Bad file", fn, w_, h_))
-
-    def applied(b, f):
-        tw = 240
-        b.rect(f, (W - tw) / 2, 4, tw, 32, t["text"], 16)
-        b.text(f, "Settings hung on. Bang!", (W - tw) / 2, 12, K.BODY, 12, t["bg"], w=tw, align="center")
-    iv.append(("State=Applied", applied, W, 40))
-    out.append(("Import diff", iv))
 
     # ---------------- G16 Context menu extras ----------------
     PW = 256
@@ -632,17 +492,9 @@ DOCS = {
                  ["State: Live, Pressed, Long label, Above full dock", "Motion: Enter (50, 100, 200 ms), Timeout 4 s, Exit"],
                  ["surface (card)", "text (label, border)", "accent (Undo, countdown, shadow)", "muted (pressed Undo)", "dim (countdown track, 30 %)"],
                  "Shipped: undo-snack in crates/app/src/ui.rs snackbar_view (2197-2245), Undo as a filled accent pill, no countdown. Planned: accent text button + countdown line. UNDO_TIMEOUT 4 s (tang_core::shell), SNACK_ANIM 200 ms."),
-    "Danger confirm": ("One bottom sheet for everything that deletes: clear articles, reset learning, start over (feed settings), remove a calendar, a folder, a widget or a page. Rhyming title, the code's line, then a literal box saying what goes. Danger-filled confirm on top, a text Cancel under it. Tap the scrim or Back = Cancel. Nothing deletes on a single tap or a double tap.",
-                       ["Kind: Clear articles, Reset learning, Start over, Remove calendar, Remove folder, Remove widget", "State: Default, Pressed", "Motion: Enter 0, 80, 160 ms; Exit"],
-                       ["surface (sheet)", "text (title, body, Cancel)", "danger (Theme::danger: palette red at AA 4.5:1)", "on_danger (label on danger)", "black 40 % scrim"],
-                       "Shipped: feed_sheet_confirm_reset (feed_view.rs:2798, stacked) and pages_remove_confirm (side by side). Calendars use a double tap ('Tap again: kick it out'). Planned: this one component for all of them."),
     "Text field": ("Moved to the Form components page (design/tools/forms.py): Text field, Boxed sheet field, Command bar input, Inline fields, Code editor, Form submit bar.",
                    ["—"], ["—"], "See Form components"),
-    "Import diff": ("What Settings → Import settings shows before anything changes: a bottom sheet like Danger confirm. Changes are grouped by section and read setting: old → new; additions in accent with +, removals in danger with −. The list caps at 360 dp and scrolls with fades.",
-                    ["State: Changes, Long list, No changes, Bad file, Applied (toast)"],
-                    ["surface (sheet)", "muted 45 % (diff well)", "accent (+ rows, Import)", "danger (− rows, bad file)", "dim (section heads)"],
-                    "Shipped: centred card in crates/app/src/backup_view.rs:136-187, plain change lines, Nah / Hang it on in code. Planned: bottom sheet and grouped rows; buttons are literal (Cancel / Import)."),
-    "Context menu+": ("More of the long-press menu (tang_ui::menu): the folder and widget menus, the danger row, the Permissions footer at a large font, a shortcut row mid-drag, and the reject shake. Danger rows are error-tinted label and glyph, never accent, and always open Danger confirm.",
+    "Context menu+": ("More of the long-press menu (tang_ui::menu): the folder and widget menus, the danger row, the Permissions footer at a large font, a shortcut row mid-drag, and the reject shake. Danger rows are error-tinted label and glyph, never accent, and always open Sheet (Kind=Danger confirm).",
                       ["Menu: Folder, Widget", "State: Danger pressed, Dragging, Reject (−8, +8, settled)", "Footer: Long (2× font)"],
                       ["surface", "text", "danger (Remove rows)", "accent (shadow, lifted row's 8 dp shadow)", "dim (header, footer)"],
                       "crates/ui/src/menu.rs: Row::danger (580), perm footer (143-151), card_shake (434-440). Folder menu ui.rs:3123, widget menu ui.rs:5550-5600. Code tints danger rows with accent today; planned: danger."),
@@ -653,15 +505,11 @@ DOCS = {
 }
 MOTION = {
     "Snackbar": ["Enter: rises 16 dp and fades in, smoothstep, 200 ms", "Live: the countdown line drains over 4 s; a touch on the bar restarts it", "Undo: bar sinks 16 dp and fades (200 ms) while the item springs back to its cell", "Timeout: the same exit; the removal commits", "Reduce motion: appears and goes at once"],
-    "Danger confirm": ["Scrim fades 0 → 40 % over 160 ms", "Sheet rises from the bottom edge on the sheet spring (400/28/1), no overshoot", "Confirm: presses 2 dp onto its shadow (600/22/1), then the sheet drops (100 ms) and the item goes", "Cancel, scrim, Back: sheet drops in 100 ms, scrim fades", "Reduce motion: cross-fade only"],
-    "Import diff": ["Enter and exit as Danger confirm", "Long list scrolls inside the cap with top and bottom fades", "Import: the sheet drops, then the toast rises 6 dp and fades in, holds 2 s"],
-    "Context menu+": ["Danger row press: the row tints danger at 14 %, the card closes (120 ms), Danger confirm rises", "Drag: the row lifts 4 dp onto an 8 dp shadow; neighbours slide on the slide spring (500/28/1)", "Reject: 192 ms beat, then the card shakes ±8 dp (half the command bar's travel), 1.5 swings, 768 ms", "Reduce motion: no lift or shake"],
+    "Context menu+": ["Danger row press: the row tints danger at 14 %, the card closes (120 ms), Sheet (Danger confirm) rises", "Drag: the row lifts 4 dp onto an 8 dp shadow; neighbours slide on the slide spring (500/28/1)", "Reject: 192 ms beat, then the card shakes ±8 dp (half the command bar's travel), 1.5 swings, 768 ms", "Reduce motion: no lift or shake"],
     "Reading": ["Face or palette change: old text fades out 90 ms, new fades in 140 ms (SWAP_OUT, SWAP_IN); never an instant reflow", "First use of a face: the page holds in Tang mono with a spinner until the face inflates, then swaps", "Reduce motion: instant swap"],
 }
 STATE_NOTES = {
     "Snackbar": "Shows after a home item is removed; Undo puts it back where it was. The label is one line with an ellipsis; Undo never shrinks.",
-    "Danger confirm": "Titles keep the rhyme; the box under them says plainly what goes. Folder and widget Remove rows (Context menu+) open this sheet.",
-    "Import diff": "Removals: danger with −. Additions: accent with +. Changes: setting: old → new. One OK when there is nothing to apply.",
     "Context menu+": "Danger rows never use accent. A rejected action shakes the whole card at half the command bar's travel.",
     "Reading": "The reading palette never recolours the launcher: only the reader's page changes.",
 }
@@ -670,11 +518,6 @@ CAPTIONS = {
     "Snackbar:Long label": "One line, ellipsis; Undo keeps its width.", "Snackbar:Above full dock": "64 dp above the dock top, 8 dp side insets.",
     "Snackbar:Enter 50 ms": "Rising: 13 dp low, 16 % opacity.", "Snackbar:Enter 100 ms": "Halfway: 8 dp low, 50 %.", "Snackbar:Enter 200 ms": "Landed (smoothstep, 200 ms).",
     "Snackbar:Timeout 4 s": "Line empty: the removal commits.", "Snackbar:Exit 100 ms": "Sinks and fades; Undo is gone.",
-    "Danger confirm:Clear articles": "Feed settings → Clear articles.", "Danger confirm:Reset learning": "Feed settings → Reset learning.",
-    "Danger confirm:Start over": "Feed settings → Start over; 2-line title.", "Danger confirm:Remove calendar": "Calendars → edit link → Remove (no double tap).",
-    "Danger confirm:Remove folder": "Folder menu → Remove folder…", "Danger confirm:Remove widget": "Widget menu → Remove.",
-    "Danger confirm:Pressed": "Confirm pressed 2 dp onto its shadow.", "Danger confirm:Enter 0 ms": "First frame: grab handle peeks, scrim starts.",
-    "Danger confirm:Enter 80 ms": "Rising: title and body in; scrim 20 %.", "Danger confirm:Enter 160 ms": "Box in, buttons still below; scrim 36 %.", "Danger confirm:Exit 60 ms": "Cancel: drops 100 ms, scrim fades.",
     "Text field:Empty": "Placeholder; ✓ key waits (muted).", "Text field:Focused": "Accent border, caret; ✓ key submits.",
     "Text field:Filled": "✓ key live: tap it or the keyboard's ✓.", "Text field:Selection": "Highlight + two teardrop handles.",
     "Text field:Toolbar": "Sticker toolbar 8 dp above the selection.", "Text field:Toolbar below": "No room above: flips under the handles.",
@@ -682,8 +525,6 @@ CAPTIONS = {
     "Text field:Long text": "Scrolled to the caret; left fade.", "Text field:Error": "Danger border + helper with a ! mark.",
     "Text field:Disabled": "40 %; ✓ key muted.", "Text field:Read-only": "Muted fill, no caret, no ✓.",
     "Text field:Toolbar in 0 ms": "Handles start at 40 %, toolbar at 0.9×.", "Text field:Toolbar in 90 ms": "Halfway: rising and fading in.", "Text field:Toolbar in 180 ms": "Settled.",
-    "Import diff:Changes": "Grouped rows; + accent, − danger.", "Import diff:Long list": "Capped; scrolls with fades and a thumb.",
-    "Import diff:No changes": "One OK; nothing to apply.", "Import diff:Bad file": "Literal reason in the danger box.", "Import diff:Applied": "Toast after Import.",
     "Context menu+:Folder": "Long-press a closed folder.",
     "Context menu+:App on home": "Pin rows after shortcuts; footer adds Pause.",
     "Context menu+:App in dock": "Remove from dock; Add to home screen.", "Context menu+:App in folder": "Remove from folder takes only this copy.",
@@ -694,7 +535,7 @@ CAPTIONS = {
     "Context menu+:Home": "Workspace chips when >1 workspace.", "Context menu+:Home one workspace": "One workspace, Feed on: no chips or Add a Feed page.",
     "Context menu+:Feed article": "Card ⋮ or long-press; Mute is danger.", "Context menu+:Feed article read": "Read; smart topics off: no Show similar.",
     "Context menu+:Feed settings": "Per-feed ⋮ sheet; rows edit inline.", "Context menu+:Feed settings shushed": "Muted feed: the row says Unmute.", "Context menu+:Feed settings rename": "Rename opens inline: field + ✓ submits (✓ key too).", "Context menu+:Feed settings re-tag": "Re-tag opens inline: field + ✓ submits (✓ key too).",
-    "Context menu+:Recordings": "Header ⋮ on Recordings: two rows.", "Context menu+:Danger pressed": "Danger tint 14 %; opens Danger confirm.",
+    "Context menu+:Recordings": "Header ⋮ on Recordings: two rows.", "Context menu+:Danger pressed": "Danger tint 14 %; opens Sheet (Danger confirm).",
     "Context menu+:Widget": "Lowdown widget menu; Remove is danger.", "Context menu+:Long": "2× font, all four switches: the footer wraps and the card reserves every line.",
     "Context menu+:Dragging": "Row lifted onto an 8 dp shadow.", "Context menu+:Reject −8 dp": "After the 192 ms beat: left.",
     "Context menu+:Reject +8 dp": "Swing right (outline = rest).", "Context menu+:Reject settled": "Back at rest after 768 ms.",
@@ -706,3 +547,193 @@ CAPTIONS = {
     "Reading:Swap in 160 ms": "New face fading in (140 ms).", "Reading:Swap done 230 ms": "Settled; no reflow jump.",
 }
 NAMES = list(DOCS)
+
+
+# =====================================================================================
+# Sheet: one bottom sheet for confirm, danger confirm, import diff and info / error (was G2 + G7)
+# Built with the forms.py board engine (motion strips, In each theme) by polish.components().
+# Buttons are instances of the Form components button sets: ids come in as `btn`.
+# =====================================================================================
+SM = 20                       # side margin = Form components Full button margin
+SIW = W - 2 * SM              # 372 = forms.FW
+SSPLIT = (SIW - 8) // 2       # 182 = forms.SPLIT
+GESTURE = 32                  # the sheet runs under the system gesture inset
+DIFF = [("HOME", [("columns: 4 → 5", 0), ("icon shape: Leaf → Squircle", 0)]),
+        ("DOCK", [("+ slot: Weather", 1)]),
+        ("SEARCH", [("web search: off → on", 0)]),
+        ("HIDDEN APPS", [("− Chrome (shows in the drawer again)", -1)])]
+LONGDIFF = DIFF + [("FEED", [("sort: smart → newest", 0), ("+ feed: lwn.net", 1), ("− feed: example.blog", -1)]),
+                   ("WORKSPACES", [("+ Play: wallpaper Tang 3", 1), ("Work: page set Feed | Grid → Feed | Grid | Grid", 0)])]
+# Use -> (title, text, what-gets-deleted box, primary label). Titles keep the voice; buttons are literal.
+USES = {
+    "Clear articles": ("Clear the gang?", "Articles, fetch state and smart vectors go bang. Feeds, settings and what you like hang on.",
+                       "Deletes every article, its fetch state and smart vectors. Can't be undone.", "Delete articles"),
+    "Reset learning": ("Forget my slang?", "Read dots, signals, tag weights, sort weights and reading speed go bang. Articles, feeds, sort, scripts and Smart topics hang on.",
+                       "Deletes read dots, signals, tag and sort weights and reading speed. Can't be undone.", "Reset learning"),
+    "Start over": ("Start the whole shebang over?", "Every feed, article, like, sort, script, rule, Smart topics model and cached image goes bang, like the feed never rang. The page itself hangs on.",
+                   "Deletes every feed, article, like, sort, script, rule and the Smart topics model. Can't be undone.", "Start over"),
+    "Remove calendar": ("Kick Work out of the gang?", "Its events leave the Lowdown. The calendar on the server hangs on.",
+                        "Removes the link calendar “Work” from Tang. Can't be undone.", "Remove calendar"),
+    "Remove folder": ("Ditch “Social”?", "Its 6 apps hang back.", "Removes the folder from home. The apps stay installed.", "Remove folder"),
+    "Remove widget": ("Boot the Lowdown?", "It leaves this page. Add it back from Widgets.", "Removes the widget from home. Calendars and weather settings stay.", "Remove widget"),
+    "Remove page": ("Ditch this page?", "6 apps and 1 folder hang back in the drawer. The clock widget gets the boot.",
+                    "Removes page 3 from Work. The apps stay installed.", "Remove page"),
+    "Apply theme": ("Wear the Dusk thang?", "Applying a theme copies its wallpapers, icon style, icon shape and colours over this workspace's look. Change any part after.", None, "Apply"),
+    "Import settings": ("Hang these on?", "From tang-settings.toml: 5 changes. These replace your current settings.", None, "Import"),
+}
+
+
+def sheet_cfg(kind, use, state):
+    """What one Sheet variant shows: (title, text, body, buttons). body = (type, data); buttons = [(set, variant, label)]."""
+    title, text_, box, go = USES[use]
+    body = ("none", None)
+    if kind == "Danger confirm": body = ("box", box)
+    if kind == "Diff":
+        if state == "No changes": title, text_ = "Same old thang, nothin' to change", "The file matches your settings."
+        elif state == "Long/scrolled": text_ = text_.replace("5 changes", "11 changes"); body = ("diff", (LONGDIFF, 216))
+        else: body = ("diff", (DIFF, None))
+    if kind == "Info/error": title, text_, body = "That file's a dud, dang", None, ("error", "Couldn't read tang-settings.toml: it isn't a Tang settings file.")
+    pressed = state == "Pressed"
+    if kind == "Info/error" or state == "No changes": btns = [("Filled button", "Width=Full, Type=P, State=Pressed" if pressed else "Width=Full, Type=P, State=Default", "OK")]
+    elif kind == "Danger confirm": btns = [("Outlined button", "State=Default", "Cancel"), ("Danger button", f"Kind=Pill, State={'Pressed' if pressed else 'Default'}", go)]
+    else: btns = [("Outlined button", "State=Default", "Cancel"), ("Filled button", "Width=Split, Type=P, State=Default", go)]
+    return title, text_, body, btns, pressed
+
+
+def _body_h(body):
+    k, d = body
+    if k == "none": return 0
+    if k in ("box", "error"): return lines(d, 12, SIW - 56) * 16 + 24
+    rows, cap = d
+    nat = sum(1 + len(r) for _, r in rows) * 24 + 16
+    return min(nat, cap) if cap else nat
+
+
+def sheet_height(kind, use, state):
+    title, text_, body, btns, _ = sheet_cfg(kind, use, state)
+    h = 32 + lines(title, 24, SIW, 0.5) * 30 + 8
+    if text_: h += lines(text_, 12, SIW) * 16 + 16
+    bh = _body_h(body)
+    return h + (bh + 16 if bh else 0) + 48 + 24 + GESTURE
+
+
+def draw_sheet(b, par, y, t, btn, kind, use, state):
+    """Draw the sheet with its top edge at y inside par (full width). btn: {set: {variant: component id}}."""
+    title, text_, body, btns, pressed = sheet_cfg(kind, use, state)
+    h = sheet_height(kind, use, state)
+    danger, on_danger = t["danger"], t["on_danger"]
+    b.rect(par, 0, y, W, h, t["surface"], (24, 24, 0, 0), stroke=t["text"], sw=2, name="sheet")
+    b.rect(par, W / 2 - 16, y + 8, 32, 4, t["dim"], 2, name="grabber")
+    yy = y + 32
+    b.text(par, title, SM, yy, K.SUBF, 24, t["text"], w=SIW); yy += lines(title, 24, SIW, 0.5) * 30 + 8
+    if text_: b.text(par, text_, SM, yy, K.BODY, 12, t["text"], w=SIW); yy += lines(text_, 12, SIW) * 16 + 16
+    k, d = body; bh = _body_h(body)
+    if k == "box":
+        b.rect(par, SM, yy, SIW, bh, "none", 12, stroke=danger, sw=1.5, name="what gets deleted")
+        K.ICONS["trash"](b, par, SM + 12, yy + bh / 2 - 12, danger)
+        b.text(par, d, SM + 48, yy + 12, K.BODY, 12, t["text"], w=SIW - 56)
+    elif k == "error":
+        b.rect(par, SM, yy, SIW, bh, danger, 12, opacity=0.14, name="error tint 14 %")
+        b.rect(par, SM, yy, SIW, bh, "none", 12, stroke=danger, sw=1.5, name="error")
+        b.ell(par, SM + 24, yy + bh / 2, 10, "none", stroke=danger, sw=1.8)
+        b.text(par, "!", SM + 14, yy + bh / 2 - 8, K.SUBF, 14, danger, w=20, align="center")
+        b.text(par, d, SM + 48, yy + 12, K.BODY, 12, t["text"], w=SIW - 56)
+    elif k == "diff":
+        rows, cap = d
+        flat = [r for g, rs in rows for r in [("h", g)] + [("r", x) for x in rs]]
+        nat = len(flat) * 24 + 16
+        b.rect(par, SM, yy, SIW, bh, t["muted"], 12, opacity=0.45, name="diff well")
+        c = b.frame("diff (scrolls)", SM, yy, SIW, bh, "#00000000", parent=par, clip=True)
+        ry = 8 - (nat - bh) * 0.4 if cap else 8
+        for kk, it in flat:
+            if kk == "h": b.text(c, it, 16, ry + 8, K.BODY, 9, t["dim"], ls="20%")
+            else:
+                s_, sign = it
+                K.tt(b, c, s_, 16, ry + 4, SIW - 32, K.BODY, 12, danger if sign < 0 else (t["accent"] if sign > 0 else t["text"]))
+            ry += 24
+        if cap and nat > bh:
+            for i in range(3):
+                b.rect(c, 0, i * 6, SIW, 6, t["surface"], opacity=0.8 - i * 0.3)
+                b.rect(c, 0, bh - 6 - i * 6, SIW, 6, t["surface"], opacity=0.8 - i * 0.3)
+            b.rect(c, SIW - 8, 8 + (bh - 16) * 0.4 * (1 - bh / nat), 3, (bh - 16) * bh / nat, t["dim"], 1.5, opacity=0.7, name="scroll thumb")
+    if bh: yy += bh + 16
+    xs = [SM] if len(btns) == 1 else [SM, SM + SSPLIT + 8]
+    for (st, vn, lab), x in zip(btns, xs):
+        b.n += 1; ref = f"n{b.n}"; b.parent[ref] = par["$ref"]
+        b.steps.append({"as": ref, "command": "instance.create", "params": {"component": btn[st][vn], "parent": par, "x": x, "y": yy}})
+        b.steps.append({"command": "instance.setProperties", "params": {"ids": [{"$ref": ref}], "properties": {"Label": lab}}})
+        if pressed and st == "Filled button" and "Split" in vn:   # no Split Pressed variant: the Pressed veil on top
+            b.rect(par, x, yy, SSPLIT, 48, "#000000", 24, opacity=0.08, name="pressed 8%")
+    return h
+
+
+SHEET_VARIANTS = ([("Confirm", "Apply theme", "Default"), ("Confirm", "Apply theme", "Pressed")]
+                  + [("Danger confirm", u, "Default") for u in ("Clear articles", "Reset learning", "Start over", "Remove calendar", "Remove folder", "Remove widget", "Remove page")]
+                  + [("Danger confirm", "Clear articles", "Pressed"),
+                     ("Diff", "Import settings", "Default"), ("Diff", "Import settings", "Pressed"), ("Diff", "Import settings", "Long/scrolled"),
+                     ("Diff", "Import settings", "No changes"), ("Info/error", "Import settings", "Bad file / error")])
+
+
+def vname(kind, use, state): return f"Kind={kind}, Use={use}, State={state}"
+
+
+def sheet_spec(t, btn):
+    PEEK = 56
+    V = []
+    for kind, use, state in SHEET_VARIANTS:
+        V.append((vname(kind, use, state), (lambda k_, u_, s_: lambda b, f: draw_sheet(b, f, 0, t, btn, k_, u_, s_))(kind, use, state), W, sheet_height(kind, use, state)))
+
+    def scene(kind, use, state, vis=1.0, scrim=0.4, toast=None):
+        """Backdrop peek + scrim + the sheet risen to `vis` of its height (0 = off the bottom edge)."""
+        sh = sheet_height(kind, use, state)
+        def fn(b, f):
+            c = b.frame("clip", 0, 0, W, PEEK + sh, "#00000000", parent=f, clip=True)
+            b.rect(c, 0, 0, W, PEEK + sh, t["bg"])
+            for i, ww in enumerate((0.7, 0.45, 0.6)): b.rect(c, 24, 16 + i * 20, (W - 48) * ww, 8, t["muted"], 4)
+            if scrim > 0: b.rect(c, 0, 0, W, PEEK + sh, SCRIM, opacity=scrim, name="scrim")
+            if vis > 0: draw_sheet(b, c, PEEK + (1 - vis) * sh, t, btn, kind, use, state)
+            if toast is not None:
+                tw = 240; dy, o = toast
+                g = b.frame("toast", (W - tw) / 2, PEEK + sh - GESTURE - 48 + dy, tw, 32, "#00000000", parent=c, clip=False)
+                setop(b, g, o)
+                b.rect(g, 0, 0, tw, 32, t["text"], 16)
+                b.text(g, "Settings hung on. Bang!", 0, 8, K.BODY, 12, t["bg"], w=tw, align="center")
+        return fn, W, PEEK + sh
+    DC = ("Danger confirm", "Clear articles", "Default"); IM = ("Diff", "Import settings", "Default")
+    def fr(lab, *a, **k): fn, w, h = scene(*a, **k); return (lab, fn, w, h)
+    caps = {
+        vname("Confirm", "Apply theme", "Default"): "Filled primary, outlined Cancel. Nothing deletes.",
+        vname("Confirm", "Apply theme", "Pressed"): "Primary pressed: 8 % veil.",
+        vname("Danger confirm", "Clear articles", "Default"): "Feed settings → Clear articles.",
+        vname("Danger confirm", "Reset learning", "Default"): "Feed settings → Reset learning.",
+        vname("Danger confirm", "Start over", "Default"): "Feed settings → Start over; 2-line title.",
+        vname("Danger confirm", "Remove calendar", "Default"): "Calendars → edit link → Remove (no double tap).",
+        vname("Danger confirm", "Remove folder", "Default"): "Folder menu → Remove folder…",
+        vname("Danger confirm", "Remove widget", "Default"): "Widget menu → Remove.",
+        vname("Danger confirm", "Remove page", "Default"): "Edit pages → ✕ on a page with pins.",
+        vname("Danger confirm", "Clear articles", "Pressed"): "Danger button Pressed: 0.98, 8 % darker.",
+        vname("Diff", "Import settings", "Default"): "Grouped rows; + accent, − danger.",
+        vname("Diff", "Import settings", "Pressed"): "Import pressed: 8 % veil.",
+        vname("Diff", "Import settings", "Long/scrolled"): "Capped; scrolls with fades and a thumb.",
+        vname("Diff", "Import settings", "No changes"): "Plain text, one OK: nothing to apply.",
+        vname("Info/error", "Import settings", "Bad file / error"): "Literal reason in the danger box, one OK.",
+    }
+    return dict(name="Sheet", status="In app, design differs",
+        purpose="The one bottom sheet: grabber, a title that keeps the voice, a body slot, then a row of literal buttons. Confirm, Danger confirm (everything that deletes), Diff (Import settings) and Info / error. Tap the scrim or Back = Cancel. Nothing deletes on a single tap or a double tap. Not the app drawer.",
+        props=["Kind: Confirm, Danger confirm, Diff (import), Info/error",
+               "Use: Clear articles, Reset learning, Start over, Remove calendar, Remove folder, Remove widget, Remove page, Apply theme, Import settings",
+               "State: Default, Pressed, Long/scrolled, No changes, Bad file / error",
+               "Body slot: text, what-gets-deleted box, diff list (grouped; scrolls past 216 dp in the mock, 360 dp cap in spec)",
+               "Buttons: Outlined button (Cancel) + Filled button Split or Danger button Pill; one Filled button Full (OK)"],
+        tokens=["surface (sheet), text (2 dp edge, title, body)", "dim (grabber, section heads)", "danger / on_danger (Danger button, box, − rows, error)",
+                "accent (+ rows)", "muted 45 % (diff well)", "black 40 % scrim"],
+        code="Shipped: feed_sheet_confirm_reset (feed_view.rs:2798, stacked), pages_remove_confirm and edit_view.rs confirm_sheet (side by side), backup_view.rs:136-187 (centred card, Nah / Hang it on). Calendars use a double tap ('Tap again: kick it out'). Planned: this one component for all of them; buttons literal.",
+        motion_doc=["Scrim fades 0 → 40 % over 160 ms", "Sheet rises from the bottom edge on the sheet spring (400/28/1), no overshoot",
+                    "Confirm: presses (Form button press), then the sheet drops (100 ms) and the item goes", "Cancel, scrim, Back: sheet drops in 100 ms, scrim fades",
+                    "Import: the sheet drops, then the toast rises 6 dp and fades in, holds 2 s", "Long diff scrolls inside the cap with top and bottom fades", "Reduce motion: cross-fade only"],
+        notes=["Folder and widget Remove rows (Context menu) and the Edit pages ✕ open Danger confirm.", "Confirm (Apply theme) is a new use: themes are presets, applying copies values."],
+        variants=V, captions=caps,
+        themes=[vname(*DC), vname(*IM)],
+        motion=[("Enter · scrim fades, sheet rises (sheet spring)", [fr("0 ms", *DC, vis=0.06, scrim=0.04), fr("80 ms", *DC, vis=0.55, scrim=0.2), fr("160 ms", *DC, vis=0.9, scrim=0.36), fr("~300 ms · settled", *DC)]),
+                ("Exit · Cancel, scrim or Back: drops 100 ms", [fr("0 ms", *DC), fr("60 ms", *DC, vis=0.45, scrim=0.2), fr("100 ms", *DC, vis=0, scrim=0)]),
+                ("Import · sheet drops, toast rises 6 dp", [fr("0 ms · Import", "Diff", "Import settings", "Pressed"), fr("100 ms", *IM, vis=0, scrim=0, toast=(6, 0.3)), fr("250 ms · holds 2 s", *IM, vis=0, scrim=0, toast=(0, 1))])])
