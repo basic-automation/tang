@@ -2831,8 +2831,12 @@ impl LauncherView {
         let hrows = tang_core::radial::header_rows(placed, face_row);
         // No header above: keep the old status-bar top (don't lose the band above the grid).
         let top = if hrows == 0 { top } else { tang_core::radial::home_safe_top(top, g.grid_y0 + hrows as f32 * g.cell_h, face_top, in_dock) };
-        let safe = SafeRect { l: 16.0, t: top, r: vw - 16.0, b: if in_dock || self.geo.dock_top <= top { floor } else { self.geo.dock_top.min(floor) } };
-        let press = m.press.unwrap_or(face_c);
+        // Dock folders keep above the command bar (it stays on top of the scrim).
+        let bar = if self.geo.pill_top > top { self.geo.pill_top - 4.0 } else { floor };
+        let safe = SafeRect { l: 16.0, t: top, r: vw - 16.0, b: if in_dock || self.geo.dock_top <= top { floor.min(bar) } else { self.geo.dock_top.min(floor) } };
+        // The ring centres on the collapsed folder tile (not the touch point);
+        // radial_layout clamps it into the safe rect.
+        let press = face_c;
         let spec = RadialSpec::new(icon);
         let key = format!("{press:?}{}{}{safe:?}{icon}{in_dock}", f.apps.len(), m.page);
         let cached = m.layout.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, l)| l.clone());
@@ -2869,10 +2873,7 @@ impl LauncherView {
             }
         };
         let mut els: Vec<AnyElement> = Vec::new();
-        let mut labels: Vec<AnyElement> = Vec::new();
         let mut idx_in_ring = [0usize; 2];
-        // Inner labels only fit with no outer ring (the 16 dp gap between rings is the outer icons').
-        let two_rings = lay_r.slots.iter().any(|s| s.ring == 1);
         for (i, slot) in lay_r.slots.iter().enumerate() {
             let k = page * lay_r.page_cap + i;
             let Some(a) = f.apps.get(k) else { break };
@@ -2921,37 +2922,8 @@ impl LauncherView {
                 let size = icon * scale;
                 els.push(div().absolute().left(px(pos.0 - size / 2.0)).top(px(pos.1 - size / 2.0)).opacity(alpha).child(face_of(a, size)).into_any_element());
             }
-            if ring == 0 && !two_rings && pk > 0.0 {
-                // Inner ring: a small label radially outward, ~9 characters.
-                let name = self.by_id.get(a).map(|&i| self.apps[i].label.clone()).unwrap_or_default();
-                let short: String = if name.chars().count() > 9 { name.chars().take(8).collect::<String>() + "…" } else { name };
-                // Radially outward past the icon; mirrored (or below) when the
-                // screen edge would push it back over the icon.
-                let (lw, lh) = (80.0, 16.0);
-                let (bx, by) = tang_core::radial::label_box(pos, slot.theta, icon, lw, lh, vw);
-                labels.push(
-                    div().absolute().left(px(bx)).top(px(by)).w(px(lw)).flex().justify_center()
-                        .opacity(alpha * pk.clamp(0.0, 1.0))
-                        .child(tang_ui::label_text(SharedString::from(short), 11.0, t.text(), t.bg()))
-                        .into_any_element(),
-                );
-            }
         }
-        // Centre puck: the folder face's 2×2, grows with p.
-        let puck = 48.0 * p.clamp(0.0, 1.2);
-        // The puck's 2×2 fades in as the puck reaches size (no pop at a threshold).
-        let grid_lv = ((puck - 40.0) / 8.0).clamp(0.0, 1.0);
-        // motion: static (the puck grows with the folder spring p)
-        let puck_el = (puck > 1.0).then(|| {
-            let mut grid = div().flex().flex_wrap().w(px(40.0)).gap(px(2.0)).justify_center();
-            for a in f.apps.iter().take(4) {
-                grid = grid.child(face_of(a, 18.0));
-            }
-            div().absolute().left(px(centre.0 - puck / 2.0)).top(px(centre.1 - puck / 2.0)).size(px(puck)).rounded(px(puck / 2.0))
-                .bg(c(t.surface())).border_2().border_color(c(t.text())).flex().items_center().justify_center().overflow_hidden()
-                .opacity(scrim).when(grid_lv > 0.0, |d| d.child(div().opacity(grid_lv).child(grid))).into_any_element()
-        });
-        // Pager dots under the puck.
+        // Pager dots under the folder tile.
         // motion: static (page count is fixed while open; dots fade with the scrim)
         let dots = (lay_r.pages > 1).then(|| {
             let mut row = div().absolute().left(px(centre.0 - 40.0)).top(px(centre.1 + 30.0)).w(px(80.0)).flex().justify_center().gap(px(6.0)).opacity(scrim);
@@ -2969,8 +2941,8 @@ impl LauncherView {
         let pill_h = 48.0;
         let cap_h = if lay_r.pages > 1 { 20.0 } else { 0.0 };
         let above = centre.1 - used_r - icon / 2.0 - 12.0 - pill_h - cap_h;
-        // Below the ring, clear of the inner ring's labels (16 dp) too.
-        let label_h = if two_rings { 0.0 } else { 16.0 };
+        // No app labels in an open folder: the pill sits right below the ring.
+        let label_h = 0.0;
         let pill_y = if above >= top + 8.0 { above } else { (centre.1 + used_r + icon / 2.0 + label_h + 12.0).min(vh - bottom - pill_h - cap_h) };
         let pill_w = 280.0f32.min(vw - 32.0);
         let pill_x = (centre.0 - pill_w / 2.0).clamp(16.0, vw - 16.0 - pill_w);
@@ -2992,19 +2964,32 @@ impl LauncherView {
         let old = f.name.clone();
         use tang_core::a11y::{self as ax, flag as axf, Role as AxRole};
         let ax_title = self.a11y.mark("folder-title", AxRole::View, f.name.clone(), axf::HEADING);
-        let ax_rename = self.a11y.mark("folder-rename", AxRole::Button, ax::folder_action(ax::FolderAction::Rename, &f.name), axf::CLICKABLE);
+        // Tap the name to rename (no separate Rename button).
+        let ax_rename = (!renaming).then(|| self.a11y.mark("folder-rename", AxRole::Button, ax::folder_action(ax::FolderAction::Rename, &f.name), axf::CLICKABLE)).flatten();
+        let ax_done = self.a11y.mark("folder-name-done", AxRole::Button, "Done", axf::CLICKABLE);
+        // The name pill is the field: tap the name to edit it in place; ✓
+        // (or the keyboard's ✓) submits. The ✓ fades in with the field.
         let pill = div().absolute().left(px(pill_x)).top(px(pill_y)).w(px(pill_w)).flex().flex_col().items_center().opacity(scrim)
             .child(
-                div().h(px(pill_h)).pl_2().flex().items_center().gap_2().rounded(px(pill_h / 2.0)).bg(ca(t.surface(), tang_ui::tokens::CARD_ALPHA))
+                div().h(px(pill_h)).px_2().flex().items_center().gap_1().rounded(px(pill_h / 2.0)).bg(ca(t.surface(), tang_ui::tokens::CARD_ALPHA))
                     .border(px(tang_ui::tokens::BORDER)).border_color(c(t.text())).when(live, |d| d.occlude())
-                    .child(div().relative().max_w(px(pill_w - 120.0)).overflow_hidden().child(name).children(ax_title))
                     .child(
-                        div().id("folder-rename").relative().children(ax_rename).h(px(48.0)).px_3().flex().items_center().justify_center().rounded(px(24.0)).bg(c(popup::muted(t))).ty(Type::P).text_color(c(t.text())).child("Rename")
-                            .when(live, |d| d.on_click(cx.listener(move |v, _, _w, cx| {
+                        div().id("folder-name").relative().min_h(px(48.0)).flex().items_center().max_w(px(pill_w - 64.0)).overflow_hidden().child(name).children(ax_title).children(ax_rename)
+                            // motion: static (a click handler, nothing drawn)
+                            .when(live && !renaming, |d| d.on_click(cx.listener(move |v, _, _w, cx| {
                                 v.start_folder_rename(rename_id.clone(), old.clone());
                                 cx.notify();
                             }))),
-                    ),
+                    )
+                    // motion: static (the ✓ fades in and out with the field, opacity fl)
+                    .when(fl > 0.0, |d| d.child(
+                        div().id("folder-name-done").relative().children(ax_done).size(px(40.0)).flex_none().flex().items_center().justify_center().rounded(px(20.0))
+                            .bg(c(t.accent())).text_color(c(t.bg())).opacity(fl).child("✓")
+                            .when(live && renaming, |d| d.on_click(cx.listener(|v, _, _w, cx| {
+                                v.finish_folder_rename();
+                                cx.notify();
+                            }))),
+                    )),
             )
             // motion: static (fixed while open; the pill fades with the scrim)
             .when(lay_r.pages > 1, |d| d.child(div().mt_1().px_2().py(px(2.0)).rounded(px(8.0)).bg(ca(t.surface(), tang_ui::tokens::CARD_ALPHA)).ty(Type::Label).text_color(c(t.text())).child(RING_PAGES_HINT)));
@@ -3081,10 +3066,8 @@ impl LauncherView {
         let mut out = vec![scrim_el.into_any_element()];
         out.extend(burst);
         out.extend(tether);
-        out.extend(puck_el);
         out.extend(dots);
         out.extend(els);
-        out.extend(labels);
         out.push(pill.into_any_element());
         out
     }

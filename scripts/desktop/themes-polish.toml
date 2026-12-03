@@ -156,7 +156,10 @@ wait = 2000
 long_press = [205, 450]
 wait = 1000
 [[step]]
-tap = "Themes"
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = [200, 110]
 wait = 2500
 shot = "theme-picker"
 [[step]]
