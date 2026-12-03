@@ -453,7 +453,7 @@ impl LauncherView {
             let bundle = ws_look.preset_bundle(&self.bundles.list).cloned().unwrap_or_else(Bundle::wallpaper);
             let look_bg = ws_look.preset.as_ref().map_or(0, |p| p.bg as usize);
             let theme_label: SharedString = if self.look_inherits(&w.id) {
-                "Default thang".into()
+                "Default".into()
             } else {
                 match (&ws_look.preset, ws_look.is_modified(&self.bundles.list)) {
                     (None, _) => "Your own thang".into(),
@@ -570,7 +570,7 @@ impl LauncherView {
                                 cx.notify();
                             })))
                             // The default workspace has no trash until another is default.
-                            .child(self.edit_item_ax(SharedString::from(format!("ws-del-{i}")), "Ditch…", ax::ws_action(ax::WsAction::Delete, &w.name, "")).text_color(c(t.accent())).on_click(cx.listener(move |v, _, _w, cx| {
+                            .child(self.edit_item_ax(SharedString::from(format!("ws-del-{i}")), "Delete…", ax::ws_action(ax::WsAction::Delete, &w.name, "")).text_color(c(t.accent())).on_click(cx.listener(move |v, _, _w, cx| {
                                 v.edit.confirm = Some(Confirm::DeleteWorkspace(id_del.clone()));
                                 cx.notify();
                             })))
@@ -885,13 +885,13 @@ impl LauncherView {
                     .h(px(32.0 * lv_mod))
                     .opacity(lv_mod)
                     .when(!gone, |d| {
-                        d.child(self.edit_item("pick-reapply", "Slap the preset back, bang").on_click(cx.listener(move |v, _, _w, cx| {
+                        d.child(self.edit_item("pick-reapply", "Restore preset").on_click(cx.listener(move |v, _, _w, cx| {
                             v.apply_preset(tg1.as_deref(), &id);
                             v.save_if_dirty(cx);
                             cx.notify();
                         })))
                     })
-                    .child(self.edit_item("pick-forget", "Ditch the preset gang").on_click(cx.listener(move |v, _, _w, cx| {
+                    .child(self.edit_item("pick-forget", "Forget preset").on_click(cx.listener(move |v, _, _w, cx| {
                         v.forget_preset(tg2.as_deref());
                         cx.notify();
                     })))
@@ -917,7 +917,7 @@ impl LauncherView {
                     .h(px(32.0 * lv_undo))
                     .overflow_hidden()
                     .opacity(lv_undo)
-                    .child(self.edit_item("pick-undo", "Undo: bring back my old thang").on_click(cx.listener(|v, _, _w, cx| {
+                    .child(self.edit_item("pick-undo", "Undo: restore previous look").on_click(cx.listener(|v, _, _w, cx| {
                         v.undo_adopt_colours(cx);
                         cx.notify();
                     })))
@@ -958,7 +958,7 @@ impl LauncherView {
             })));
         }
         wall_row = wall_row.child(
-            self.edit_item("look-wall-system", "Leave it to the system gang")
+            self.edit_item("look-wall-system", "Leave it to the system")
                 .border_2()
                 .border_color(ring(243, &format!("{key}/system"), wp == tang_core::look::WallpaperSrc::System))
                 .on_click(cx.listener(move |v, _, _w, cx| {
@@ -975,7 +975,7 @@ impl LauncherView {
                 .flex_wrap()
                 .gap_2()
                 .child(div().text_color(c(t.text())).child("Colours ›"))
-                .child(self.edit_item("look-col-wall", "From the wallpaper (bang!)").border_2().border_color(ring(244, &format!("{key}/w"), from_wall)).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(self.edit_item("look-col-wall", "From the wallpaper").border_2().border_color(ring(244, &format!("{key}/w"), from_wall)).on_click(cx.listener(move |v, _, _w, cx| {
                     v.set_look_colours(tg_c.as_deref(), true);
                     cx.notify();
                 })))
@@ -993,7 +993,7 @@ impl LauncherView {
             rows.push(
                 // flex_none + self_start: a bare child of the scrolling column
                 // otherwise shrinks below 32 and stretches full width.
-                self.edit_item_ax("pick-syswall-lock", "Hang it on the lock screen", ax::set_wallpaper(2))
+                self.edit_item_ax("pick-syswall-lock", "Set as lock screen wallpaper", ax::set_wallpaper(2))
                     .flex_none()
                     .self_start()
                     .on_click(cx.listener(move |v, _, w, cx| {
@@ -1008,7 +1008,7 @@ impl LauncherView {
         rows.push(div().pt_2().text_size(tang_ui::rem(12.0)).text_color(c(t.text_dim())).child("Presets").into_any_element());
         if let Some(ws) = target.clone() {
             rows.push(
-                self.edit_item("pick-same", "Default thang")
+                self.edit_item("pick-same", "Default")
                     .border_2().border_color(tang_ui::enter::fade(c(t.accent()), self.tog(51, 0, inherits).clamp(0.0, 1.0)))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         v.inherit_default_look(&ws);
@@ -1138,7 +1138,7 @@ impl LauncherView {
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(self.edit_item("cf-cancel", "Nah, hang on").on_click(cx.listener(|v, _, _w, cx| {
+                .child(self.edit_item("cf-cancel", "Cancel").on_click(cx.listener(|v, _, _w, cx| {
                     v.edit.confirm = None;
                     cx.notify();
                 })))

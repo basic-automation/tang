@@ -250,7 +250,7 @@ impl LauncherView {
                 }
                 body = body.child(label("ON THIS PHONE"));
                 if !s.granted {
-                    body = body.child(row("cal-allow".into(), None, "Let Tang peek at your calendars".into(), "Read-only. Google, Outlook, Samsung, DAVx⁵ — the whole shebang.".into(), "Let 'em hang".into())
+                    body = body.child(row("cal-allow".into(), None, "Allow calendar access".into(), "Read-only. Google, Outlook, Samsung, DAVx⁵ — the whole shebang.".into(), "Allow".into())
                         .on_click(cx.listener(|v, _, _w, cx| { bcal::request_permission(); v.cal_reload(cx); cx.notify(); })));
                 } else if dev.is_empty() {
                     body = body.child(row("cal-nodev".into(), None, "Nothin' synced on this phone".into(), "Add an account in Android Settings, or bring DAVx⁵ to the gang".into(), String::new()));
@@ -307,7 +307,7 @@ impl LauncherView {
                         .on_click(cx.listener(|_v, _, _w, cx| { tang_android_bridge::feed::open_url("https://www.davx5.com/download", true); cx.notify(); })));
                 }
                 if p.path() == CPath::Device {
-                    body = body.child(row("cal-acct".into(), None, "Back to the gang list".into(), "Your synced calendars hang out there".into(), "›".into())
+                    body = body.child(row("cal-acct".into(), None, "Back to accounts".into(), "Your synced calendars hang out there".into(), "›".into())
                         .on_click(cx.listener(|v, _, _w, cx| { v.cal_go(CalScreen::List); cx.notify(); })));
                 } else {
                     let style = tang_ui::text_field::TextFieldStyle::from_theme(t);
@@ -343,9 +343,9 @@ impl LauncherView {
                 body = body.child(head(x.name.clone(), "Tweak this thang", true))
                     .child(div().px_5().pb_2().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{} · {}", ago(st.1), if st.0.is_empty() || st.0 == "ok" { "all good".into() } else { st.0.clone() })));
                 let (a, b) = (id.clone(), id.clone());
-                body = body.child(row("cal-now".into(), Some(x.colour), "Refresh it now, bang".into(), "One fetch, any network gang".into(), "Bang".into())
+                body = body.child(row("cal-now".into(), Some(x.colour), "Refresh now".into(), "One fetch, any network gang".into(), "Refresh".into())
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_refresh(a.clone(), cx); cx.notify(); })))
-                    .child(row("cal-kick".into(), None, if s.confirm { "Tap again: kick it out".into() } else { "Kick it out".into() }, "Link, key and cached events all go bang".into(), String::new())
+                    .child(row("cal-kick".into(), None, if s.confirm { "Tap again: remove calendar".into() } else { "Remove calendar".into() }, "Link, key and cached events all go bang".into(), String::new())
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             let go = v.calendars.as_ref().is_some_and(|s| s.confirm);
                             if go { v.cal_remove(b.clone()) } else if let Some(s) = v.calendars.as_mut() { s.confirm = true }

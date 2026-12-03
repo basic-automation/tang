@@ -419,14 +419,14 @@ fn next_blink_ramp(since: Duration) -> Duration {
     marks.iter().find(|m| **m > t).map_or(Duration::from_millis(16), |m| *m - t)
 }
 
-/// Label for a toolbar item in the Tang voice; a11y labels stay plain
+/// Literal label for a toolbar item (buttons never rhyme); same as the a11y label
 /// (`a11y::toolbar_label`).
 pub fn toolbar_label(i: ToolbarItem) -> &'static str {
     match i {
-        ToolbarItem::Cut => "Yank",
-        ToolbarItem::Copy => "Snag",
-        ToolbarItem::Paste => "Hang it",
-        ToolbarItem::SelectAll => "The whole gang",
+        ToolbarItem::Cut => "Cut",
+        ToolbarItem::Copy => "Copy",
+        ToolbarItem::Paste => "Paste",
+        ToolbarItem::SelectAll => "Select all",
     }
 }
 
@@ -1345,9 +1345,9 @@ mod tests {
     }
 
     #[test]
-    fn toolbar_labels_rhyme_and_a11y_stays_plain() {
+    fn toolbar_labels_are_literal() {
         for i in [ToolbarItem::Cut, ToolbarItem::Copy, ToolbarItem::Paste, ToolbarItem::SelectAll] {
-            assert!(toolbar_label(i).contains("ang") || toolbar_label(i) == "Yank" || toolbar_label(i) == "Snag");
+            assert_eq!(toolbar_label(i), toolbar_a11y_label(i));
             assert!(!toolbar_a11y_label(i).contains("ang"));
         }
     }

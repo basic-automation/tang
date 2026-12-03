@@ -134,11 +134,11 @@ impl LauncherView {
                         ))
                         .child(
                             div().px_4().flex().justify_end().gap_2()
-                                .child(button("web-consent-no", "Nah, keep it local", false).on_click(cx.listener(|v, _, _w, cx| {
+                                .child(button("web-consent-no", "Keep it local", false).on_click(cx.listener(|v, _, _w, cx| {
                                     v.web.consent = false;
                                     cx.notify();
                                 })))
-                                .child(button("web-consent-yes", "Send it", true).on_click(cx.listener(|v, _, _w, cx| {
+                                .child(button("web-consent-yes", "Allow", true).on_click(cx.listener(|v, _, _w, cx| {
                                     v.set_web_suggestions(true);
                                     cx.notify();
                                 }))),

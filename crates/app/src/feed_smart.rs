@@ -129,7 +129,7 @@ impl LauncherView {
                 .child(rt(Type::H4, c(t.text()), format!("Topic: {label}")))
                 .child(dm(Type::Details, c(t.text_dim()), format!("{} articles hang together here", keys.len()))))
             .child(div().id("feed-topic-clear").h(px(36.0)).px_4().rounded(px(18.0)).bg(c(t.text())).flex().items_center()
-                .child(dm(Type::P, c(t.bg()), "Show the whole gang"))
+                .child(dm(Type::P, c(t.bg()), "Show all"))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.smart.topic = None; v.feed_rerank(); cx.notify(); })))
             .into_any_element())
     }
@@ -155,7 +155,7 @@ impl LauncherView {
             return d.child(div().px_5().pt_2().flex().flex_col().gap_1()
                     .child(dm(Type::Details, c(t.text_dim()), format!("Downloadin' {} of {}", mb(done), mb(total))))
                     .child(div().h(px(6.0)).w_full().rounded(px(3.0)).bg(c(popup::muted(t))).child(div().h_full().w(gpui::relative(frac)).rounded(px(3.0)).bg(c(t.accent())))))
-                .child(self.sheet_row(t, "fsm-cancel", "Nah, hang on".into(), String::new(), false)
+                .child(self.sheet_row(t, "fsm-cancel", "Cancel".into(), String::new(), false)
                     .on_click(cx.listener(|v, _, _w, cx| { if let Some(d) = &v.feed.smart.dl { d.cancel.store(true, Ordering::Relaxed) } cx.notify(); })))
                 .into_any_element();
         }
