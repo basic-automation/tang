@@ -82,12 +82,16 @@ LIB = {}   # component name -> id on the Components page (filled before screens 
 
 
 def lib_ids():
+    """Component sets sit inside their doc artboards on the Components page: search nested, first hit per name."""
     pl = {q["name"]: q["id"] for q in L.cmd("page.list")}
     L.cmd("page.select", {"id": pl["Components"]})
-    doc = L.tool("inspect_document", {"depth": 1, "fields": ["name", "type"]})
+    doc = L.tool("inspect_document", {"depth": 3, "fields": ["name", "type"]})
     pg = [q for q in doc["pages"] if "children" in q][0]
-    for c in pg["children"]:
-        if c.get("type") in ("COMPONENT", "COMPONENT_SET"): LIB[c["name"]] = c["id"]
+    stack = list(pg["children"])
+    while stack:
+        c = stack.pop(0)
+        if c.get("type") in ("COMPONENT", "COMPONENT_SET"): LIB.setdefault(c["name"], c["id"]); continue
+        stack += c.get("children", [])
 
 
 def lib_instance(b, f, name, x, y):
@@ -149,6 +153,9 @@ def build_section(sec, page=None):
     return b
 
 
+CAP_OF = {}     # caption / note ref -> the artboard ref it describes
+
+
 def captions(b):
     for ref, (nm, x, y, w, h) in b.frames.items():
         if ref not in TITLE and ref not in ANN: continue
@@ -159,12 +166,12 @@ def captions(b):
                 th_, k_ = K.WP_USED[ref]
                 cap_ += f" · wallpaper {k_}" if th_ == "Tang" or th_ in cap_ else f" · wallpaper {th_} {k_}"
             # fixed width = artboard, height grows: a caption wraps, never runs into its neighbour
-            b._add({"type": "text", "x": x, "y": yy, "width": w, "text": cap_, "name": "caption",
-                    "props": dict(K.SUBF, fontSize=16, fill="#13304A", textAutoResize="height")})
+            CAP_OF[b._add({"type": "text", "x": x, "y": yy, "width": w, "text": cap_, "name": "caption",
+                           "props": dict(K.SUBF, fontSize=16, fill="#13304A", textAutoResize="height")})["$ref"]] = ref
             yy += 22 * (1 + len(cap_) // max(1, int(w / 8.6))) + 4
         for n_ in ANN.get(ref, []):
-            b._add({"type": "text", "x": x, "y": yy, "width": w, "text": "• " + n_, "name": "note",
-                    "props": dict(K.BODY, fontSize=11.5, fill="#2F6E99", textAutoResize="height")})
+            CAP_OF[b._add({"type": "text", "x": x, "y": yy, "width": w, "text": "• " + n_, "name": "note",
+                           "props": dict(K.BODY, fontSize=11.5, fill="#2F6E99", textAutoResize="height")})["$ref"]] = ref
             yy += 16 * (1 + len(n_) // 52) + 6
 
 
@@ -189,9 +196,26 @@ def resolve_vars(b):
     b.steps[:] = keep
 
 
+ANY_THEME = re.compile(r"\b(Stone|Wood|Steel|Craft|Tang) (Light|Dark)\b")
+
+
+def name_frames(b):
+    """Artboard names carry the theme+mode actually applied (MODE, the same value as the Theme mode and the
+    caption), never the theme the section originally picked."""
+    for s_ in b.steps:
+        ref = s_.get("as")
+        if s_["command"] != "node.create" or "parent" in s_["params"] or ref not in MODE: continue
+        nm = s_["params"].get("name", "")
+        if nm.startswith("Wallpaper (auto)"): continue          # fixed-hex generated colours; name says so
+        new = ANY_THEME.sub(MODE[ref], nm)
+        s_["params"]["name"] = new
+        if ref in b.frames: b.frames[ref] = (new,) + tuple(b.frames[ref][1:])
+
+
 def finish(b):
     """Captions, mode binding, then shift the section so it starts at the page origin."""
     resolve_vars(b)
+    name_frames(b)
     captions(b)
     for ref, m in MODE.items():
         if ref in b.frames:
@@ -240,11 +264,62 @@ def clear_page(pid):
     if kids: L.cmd("edit.delete", {"ids": kids})
 
 
+SPEC_NAME = re.compile(r"spec|rules|notes", re.I)
+
+
+def fit_specs(b, out, page):
+    """Spec / notes cards size to their text: restack the wrapped text by its real height, grow the card to fit,
+    and push everything that sits below the card (rows, their captions, the board) down by the growth."""
+    res = out if isinstance(out, list) else out.get("results", out)
+    ids = {st.get("as"): r.get("id") for st, r in zip(b.steps, res) if st.get("as") and isinstance(r, dict)}
+    tops = [s_ for s_ in b.steps if s_["command"] == "node.create" and "parent" not in s_["params"]]
+    specs = sorted((s_ for s_ in tops if s_["params"].get("type") == "frame" and SPEC_NAME.search(s_["params"].get("name", ""))
+                    and str((s_["params"].get("props") or {}).get("fill")) == str(K.P["paper"])), key=lambda s_: s_["params"]["y"])
+    sets = {}
+    for sp in specs:
+        p = sp["params"]; fid = ids.get(sp["as"])
+        if not fid: continue
+        kids = sorted(L.tool("get_node", {"id": fid}).get("children", []), key=lambda c: (c["y"], c["x"]))
+        if not kids: continue
+        if all(c["type"] == "TEXT" for c in kids):        # one column of text: restack by real heights
+            prev = None
+            for c in kids:
+                if prev is not None:
+                    hd = prev.get("characters", "")
+                    gap = 2 if hd == hd.upper() and len(hd) < 40 else 12      # HEADING → body, body → next heading
+                    ny = prev["_ny"] + max(c["y"] - prev["y"], prev["height"] + gap)
+                    c["_ny"] = ny
+                    if ny != c["y"]: sets[c["id"]] = {"y": ny}
+                else: c["_ny"] = c["y"]
+                prev = c
+            bottom_in = max(c["_ny"] + c["height"] for c in kids)
+        else: bottom_in = max(c["y"] + c["height"] for c in kids)
+        need = max(bottom_in + 32, p["height"]); h = p["height"]
+        # anything (not a caption) whose box starts inside the card's column below its top overlaps it: push from there
+        under = [s_["params"].get("y", 0) for s_ in tops if s_ is not sp and s_["as"] not in CAP_OF and s_["params"].get("name") != "board"
+                 and s_["params"].get("x", 0) < p["x"] + p["width"] and p["x"] < s_["params"].get("x", 0) + s_["params"].get("width", 0)
+                 and p["y"] < s_["params"].get("y", 0) < p["y"] + need + 120]
+        if need <= h and not under: continue
+        old_bottom = min(under) if under else p["y"] + h
+        delta = (p["y"] + need + 120 - old_bottom) if under else need - h
+        if need != h: p["height"] = need; sets.setdefault(fid, {})["height"] = need
+        moved = {s_["as"] for s_ in tops if s_ is not sp and s_["as"] not in CAP_OF and s_["params"].get("name") != "board"
+                 and s_["params"].get("y", 0) >= old_bottom - 1}
+        for s_ in tops:
+            q = s_["params"]
+            if q.get("name") == "board": q["height"] += delta; sets.setdefault(ids[s_["as"]], {})["height"] = q["height"]; continue
+            own = CAP_OF.get(s_["as"])
+            if s_["as"] in moved or own is not None and (own in moved or own == sp["as"]):
+                q["y"] += delta; sets.setdefault(ids[s_["as"]], {})["y"] = q["y"]
+        print(f"  fit {page} · {p.get('name')}: {h:.0f} → {need:.0f} (+{delta:.0f}), {len(moved)} nodes below moved")
+    if sets: L.batch([{"command": "node.set", "params": dict(v, ids=[k])} for k, v in sets.items()], f"{page}: fit spec cards")
+
+
 def run_page(page, secs, pl):
     clear_page(pl[page])
     off = 0
     for sec in secs:
-        ANN.clear(); TITLE.clear(); MODE.clear()
+        ANN.clear(); TITLE.clear(); MODE.clear(); CAP_OF.clear()
         b = build_section(sec, page)
         finish(b)
         for s_ in b.steps:
@@ -252,6 +327,7 @@ def run_page(page, secs, pl):
         L.cmd("page.select", {"id": pl[page]})
         out = L.batch(b.steps, f"{page}: {sec}")
         apply_wallpapers(b, out)
+        fit_specs(b, out, page)
         tops = [s_["params"] for s_ in b.steps if s_["command"] == "node.create" and "parent" not in s_["params"]]
         off = max(p.get("y", 0) + p.get("height", 60) for p in tops) + 260
         print(page, sec, len(b.steps), "steps")
