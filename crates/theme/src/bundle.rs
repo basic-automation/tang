@@ -128,13 +128,16 @@ pub struct Bundle {
     pub backdrop: Backdrop,
     /// `None` only for Wallpaper (auto), whose colours are generated at runtime.
     pub theme: Option<Theme>,
+    /// The same theme in the other mode (curated themes have both); `None`
+    /// = `theme` is used in light and dark alike (imported folders).
+    pub alt: Option<Theme>,
     /// Built-in (shipped) rather than in the user themes dir.
     pub builtin: bool,
 }
 
 impl Bundle {
     pub fn wallpaper() -> Self {
-        Bundle { id: WALLPAPER.into(), name: "Wallpaper (auto)".into(), icons: IconStyle::Original, shape: None, backdrop: Backdrop::System, theme: None, builtin: true }
+        Bundle { id: WALLPAPER.into(), name: "Wallpaper (auto)".into(), icons: IconStyle::Original, shape: None, backdrop: Backdrop::System, theme: None, alt: None, builtin: true }
     }
 
     /// Picker subtitle: "wallpaper kind · icon style".
@@ -163,10 +166,31 @@ impl Bundle {
         }
     }
 
-    /// Colours in effect with background `i`: that background's own, else
-    /// the bundle's. `None` only for Wallpaper (auto).
+    /// Colours background `i` suggests (its own, else the bundle's in the
+    /// background's suggested mode). `None` only for Wallpaper (auto).
     pub fn theme_at(&self, i: usize) -> Option<&Theme> {
-        self.background(i).and_then(|b| b.theme.as_ref()).or(self.theme.as_ref())
+        self.theme_for(i, self.suggests_dark(i))
+    }
+
+    /// Colours with background `i` in light or dark. Light/dark is the
+    /// user's: every theme has both (a one-palette theme uses it for both).
+    pub fn theme_for(&self, i: usize, dark: bool) -> Option<&Theme> {
+        if let Some(t) = self.background(i).and_then(|b| b.theme.as_ref()) {
+            return Some(t);
+        }
+        let want = if dark { Mode::Dark } else { Mode::Light };
+        [self.theme.as_ref(), self.alt.as_ref()].into_iter().flatten().find(|t| t.palette.mode == want).or(self.theme.as_ref())
+    }
+
+    /// Light/dark that background `i` suggests when a theme or wallpaper
+    /// is first applied: curated themes, backgrounds 1–2 light and 3–4
+    /// dark; otherwise the palette's own mode.
+    pub fn suggests_dark(&self, i: usize) -> bool {
+        if self.builtin && self.alt.is_some() {
+            return matches!(&self.backdrop, Backdrop::Images(v) if !v.is_empty() && i % v.len() >= 2);
+        }
+        let own = self.background(i).and_then(|b| b.theme.as_ref()).or(self.theme.as_ref());
+        own.is_some_and(|t| t.palette.mode == Mode::Dark)
     }
 
     /// Next background index after `i` for `>theme next`.
@@ -252,6 +276,7 @@ pub fn load_dir(dir: &Path, default_icons: IconStyle) -> Result<Bundle, Error> {
         shape,
         backdrop: if imgs.is_empty() { Backdrop::Generated } else { Backdrop::Images(imgs) },
         theme: Some(theme),
+        alt: None,
         builtin: false,
     })
 }
@@ -286,7 +311,8 @@ const TANG: [&str; 4] = ["Tang 1", "Tang 2", "Tang 3", "Tang 4"];
 
 impl Curated {
     pub fn bundle(&self) -> Bundle {
-        let theme = builtin(self.id).expect("curated palette is built in");
+        let light = builtin(&format!("{}-light", self.id)).expect("curated light palette");
+        let dark = builtin(&format!("{}-dark", self.id)).expect("curated dark palette");
         let bgs = self
             .backgrounds
             .iter()
@@ -299,7 +325,8 @@ impl Curated {
             icons: self.icons.clone(),
             shape: Some(self.shape),
             backdrop: Backdrop::Images(bgs),
-            theme: Some(theme),
+            theme: Some(light),
+            alt: Some(dark),
             builtin: true,
         }
     }
@@ -424,7 +451,7 @@ mod tests {
     }
 
     fn wood_src() -> String {
-        builtin("wood").unwrap().palette.to_toml_hex()
+        builtin("wood-dark").unwrap().palette.to_toml_hex()
     }
 
     #[test]
@@ -495,7 +522,7 @@ mod tests {
         fs::create_dir_all(d.join("backgrounds")).unwrap();
         fs::write(d.join("backgrounds/day.png"), b"x").unwrap();
         fs::write(d.join("backgrounds/night.png"), b"x").unwrap();
-        fs::write(d.join("backgrounds/day.toml"), builtin("stone").unwrap().palette.to_toml_hex()).unwrap();
+        fs::write(d.join("backgrounds/day.toml"), builtin("stone-light").unwrap().palette.to_toml_hex()).unwrap();
         let b = load_dir(&d, IconStyle::Tinted).unwrap();
         assert_eq!(b.theme_at(0).unwrap().palette.mode, Mode::Light);
         assert_eq!(b.theme_at(1).unwrap().palette.mode, Mode::Dark);
@@ -516,7 +543,7 @@ mod tests {
     fn import_fixes_contrast_and_copies() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("in/murky");
-        let mut t = builtin("wood").unwrap();
+        let mut t = builtin("wood-dark").unwrap();
         // Text nearly the colour of the background.
         t.palette.bright_foreground = t.palette.background;
         t.palette.bright_foreground.l += 0.05;
@@ -540,12 +567,13 @@ mod tests {
         for b in bundles.iter().filter(|b| b.id != WALLPAPER) {
             let n = match &b.backdrop { Backdrop::Images(v) => v.len().max(1), _ => 1 };
             for i in 0..n {
-                let Some(th) = b.theme_at(i) else { continue };
+                for th in [b.theme_for(i, false), b.theme_for(i, true)].into_iter().flatten() {
                 for (role, c, min) in [("text", th.text(), MIN_TEXT), ("text_dim", th.text_dim(), MIN_DIM)] {
                     for (bn, bg) in [("bg", th.bg()), ("surface", th.surface())] {
                         let r = contrast_ratio(c, bg);
-                        if r < min { bad.push(format!("{}[{i}] {role}/{bn} = {r:.2}", b.id)); }
+                        if r < min { bad.push(format!("{}[{i}] {:?} {role}/{bn} = {r:.2}", b.id, th.palette.mode)); }
                     }
+                }
                 }
             }
         }
@@ -569,8 +597,12 @@ mod tests {
             assert!(x.builtin && x.can_cycle());
             assert_eq!(x.background(0).unwrap().image, Image::Asset(format!("bundles/{}/1.webp", x.id)));
             assert_eq!(x.background(3).unwrap().image, Image::Asset(format!("bundles/{}/4.webp", x.id)));
-            // One palette per theme (from wallpaper 1), every background.
-            assert_eq!(x.theme_at(2), x.theme.as_ref());
+            // Both modes for every background; 1–2 suggest light, 3–4 dark.
+            assert_eq!(x.theme_for(0, false).unwrap().palette.mode, Mode::Light);
+            assert_eq!(x.theme_for(0, true).unwrap().palette.mode, Mode::Dark);
+            assert_eq!(x.theme_for(3, false).unwrap().palette.mode, Mode::Light);
+            assert_eq!([0, 1, 2, 3].map(|i| x.suggests_dark(i)), [false, false, true, true]);
+            assert_eq!(x.theme_at(2).unwrap().palette.mode, Mode::Dark);
         }
         assert_eq!(b[1].subtitle(), "4 backgrounds · tinted · squircle");
         assert_eq!(b[0].shape, None);
@@ -579,8 +611,11 @@ mod tests {
     #[test]
     fn curated_palettes_pass_aa() {
         for c in &CURATED {
-            let mut t = builtin(c.id).unwrap();
-            assert!(enforce_contrast(&mut t).is_empty(), "{} fails AA", c.id);
+            for m in ["light", "dark"] {
+                let mut t = builtin(&format!("{}-{m}", c.id)).unwrap();
+                assert!(enforce_contrast(&mut t).is_empty(), "{}-{m} fails AA", c.id);
+                assert_eq!(format!("{:?}", t.palette.mode).to_lowercase(), m);
+            }
         }
     }
 
@@ -624,7 +659,7 @@ mod tests {
     #[test]
     fn good_palette_is_untouched() {
         // Once fixed, a palette that passes is left exactly as it is.
-        let mut t = builtin("wood").unwrap();
+        let mut t = builtin("wood-dark").unwrap();
         enforce_contrast(&mut t);
         let before = t.clone();
         assert!(enforce_contrast(&mut t).is_empty());

@@ -35,7 +35,7 @@ pub struct Workspace {
 pub const WALLPAPER_THEME: &str = "wallpaper";
 
 /// Theme used when the wallpaper palette cannot be read (API < 31, JNI error).
-pub const FALLBACK_THEME: &str = "stone";
+pub const FALLBACK_THEME: &str = "stone-light";
 
 /// `palette_mode` in config.toml.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

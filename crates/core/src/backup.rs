@@ -158,7 +158,7 @@ mod tests {
     }
 
     fn sample() -> Backup {
-        let wood = tang_theme::builtin("wood").unwrap().palette.to_toml_hex();
+        let wood = tang_theme::builtin("wood-dark").unwrap().palette.to_toml_hex();
         Backup {
             version: VERSION,
             config: toml::to_string(&Config::default()).unwrap(),

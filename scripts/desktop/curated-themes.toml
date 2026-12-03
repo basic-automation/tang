@@ -1,4 +1,5 @@
-# Curated themes: the picker, then each theme applied from the palette.
+# Curated themes: the picker, each theme applied from the palette, then
+# Stone 1 switched to dark in Settings → Look & theme.
 #   scripts/desktop.sh --headless --data <fresh dir> --script scripts/desktop/curated-themes.toml
 [[step]]
 wait = 2000
@@ -74,3 +75,43 @@ wait = 1000
 tap = "Themes"
 wait = 1500
 shot = "picker-tang-applied"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+[[step]]
+tap = "Find that thang"
+wait = 600
+[[step]]
+type = ">theme stone"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+shot = "stone-1-light"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Look & theme"
+wait = 1500
+shot = "settings-look-light"
+[[step]]
+tap = "Dark mode"
+wait = 1500
+shot = "settings-look-dark"
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "back"
+wait = 2000
+shot = "stone-1-dark"

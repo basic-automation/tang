@@ -337,10 +337,11 @@ impl LauncherView {
                     }
                 }
             }
-            look::ColorSrc::Fixed { palette } => {
+            look::ColorSrc::Fixed { .. } => {
                 let name = l.preset.as_ref().map_or_else(|| "look".to_string(), |p| p.id.clone());
-                log::info!("look colours fixed ({name})");
-                self.themes.set_generated(Theme { name, palette: palette.clone() });
+                let palette = l.fixed_palette().expect("fixed colours").clone();
+                log::info!("look colours fixed ({name}, {:?})", palette.mode);
+                self.themes.set_generated(Theme { name, palette });
             }
         }
     }
@@ -404,15 +405,31 @@ impl LauncherView {
             let (mode, pc) = (self.config.palette_mode, self.config.palette);
             look::ColorSrc::Wallpaper { mode, vibrance: pc.vibrance, hue_shift: pc.hue_shift }
         } else {
-            let pal = l
-                .preset
+            let dark = l.is_dark(self.themes.active().palette.mode == tang_theme::Mode::Dark);
+            l.preset
                 .as_ref()
-                .and_then(|p| self.bundles.list.iter().find(|b| b.id == p.id).and_then(|b| b.theme_at(p.bg as usize)))
-                .map(|t| t.palette.clone())
-                .unwrap_or_else(|| self.themes.active().palette.clone());
-            look::ColorSrc::Fixed { palette: pal }
+                .and_then(|p| self.bundles.list.iter().find(|b| b.id == p.id).and_then(|b| look::ColorSrc::fixed_from(b, p.bg as usize, dark)))
+                .unwrap_or_else(|| look::ColorSrc::Fixed { palette: self.themes.active().palette.clone(), other: None })
         };
         self.edit_look(&key, |l| l.colors = colors);
+    }
+
+    /// Light/Dark control: the look's own setting, never flipped by a
+    /// wallpaper change.
+    pub(super) fn set_look_dark(&mut self, target: Option<&str>, dark: bool) {
+        let key = self.look_key_for(target);
+        if self.look_at(&key).dark == Some(dark) {
+            return;
+        }
+        log::info!("look {key}: {}", if dark { "dark" } else { "light" });
+        self.edit_look(&key, |l| l.set_dark(dark));
+        self.apply_bundle();
+    }
+
+    /// Whether the shown look is dark (the Light/Dark control's value).
+    pub(super) fn look_is_dark(&self, target: Option<&str>) -> bool {
+        let key = self.look_key_for(target);
+        self.look_at(&key).is_dark(self.themes.active().palette.mode == tang_theme::Mode::Dark)
     }
 
     /// Picker Wallpaper row: hand the wallpaper back to the system (Tang

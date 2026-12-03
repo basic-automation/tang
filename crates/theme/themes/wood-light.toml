@@ -1,0 +1,33 @@
+# Tang curated theme "wood" (light). PLACEHOLDER: raw tang-palette --light output from
+# wallpaper 1 until the hand-tuned palette arrives from design.
+mode = "light"
+
+accent = "#835d1a" # oklch(0.50666111 0.09428746 77.284586)
+selection = "#ffda92" # oklch(0.91317003 0.10407668 77.284586)
+muted = "#b4a999" # oklch(0.74082702 0.02598480 78.220843)
+
+background = "#f5ede3" # oklch(0.95000000 0.01575000 75.286956)
+dark_background = "#f7eddf" # oklch(0.95000000 0.02093441 75.286956)
+darker_background = "#eae1d4" # oklch(0.91332471 0.02002022 75.286956)
+lighter_background = "#f9eddb" # oklch(0.95000000 0.02728419 78.220843)
+
+foreground = "#352f27" # oklch(0.31039695 0.01652128 77.284586)
+dark_foreground = "#746a5c" # oklch(0.53065841 0.02443709 77.284586)
+light_foreground = "#4e4539" # oklch(0.39609998 0.02251508 77.284586)
+bright_foreground = "#201b13" # oklch(0.22400585 0.01601589 77.284586)
+
+red = "#814f49" # oklch(0.48332478 0.06893336 27.000000)
+yellow = "#726b51" # oklch(0.52732478 0.03904223 95.000000)
+orange = "#816b56" # oklch(0.54332478 0.04266066 65.000000)
+green = "#506d51" # oklch(0.50332478 0.05540092 145.000000)
+cyan = "#506a6b" # oklch(0.50332478 0.02994583 200.000000)
+blue = "#475f86" # oklch(0.48332478 0.06899570 260.000000)
+magenta = "#774e73" # oklch(0.48332478 0.07709963 330.000000)
+brown = "#51463f" # oklch(0.40332478 0.01922196 55.000000)
+
+bright_red = "#613a35" # oklch(0.39332478 0.05609729 27.000000)
+bright_yellow = "#5c5642" # oklch(0.45332478 0.03257502 95.000000)
+bright_green = "#3c523c" # oklch(0.41332478 0.04549465 145.000000)
+bright_cyan = "#3c5050" # oklch(0.41332478 0.02459120 200.000000)
+bright_blue = "#344664" # oklch(0.39332478 0.05614805 260.000000)
+bright_magenta = "#593956" # oklch(0.39332478 0.06274293 330.000000)

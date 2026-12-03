@@ -270,7 +270,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Open the theme picker → cards in order, current one outlined, a tap applies instantly (P5)
 - [ ] Open the theme picker → Wallpaper (auto), Stone, Wood, Steel, Craft, Tang, then imported themes (curated themes, 2026-12-03)
 - [ ] Apply each curated theme → system wallpaper is its first background, colours match the design file's Theme variables, icon style and shape switch with the colours in one frame; then change the wallpaper, icon style and shape one at a time → none reverts (curated themes)
-- [ ] Use a curated theme with `>theme next` → its four backgrounds cycle, colours stay the theme's (curated themes)
+- [ ] Use a curated theme with `>theme next` → its four backgrounds cycle and light/dark never flips; Settings → Look & theme → Dark mode on Stone 1 → dark palette over the light wallpaper, kept across relaunch (curated themes)
 - [ ] Import an Omarchy theme folder with no backgrounds → generated ridge wallpaper and thumbnail (P5)
 - [ ] Upgrade with a saved layout on Retro Stripe / Outrun / an Omarchy built-in → home keeps its look, picker shows the old id as gone, `>theme` lists only current themes (curated themes)
 - [ ] Screen-record a theme switch with drawer, popup and folder open → colours, wallpaper and icons change in one frame (P5)

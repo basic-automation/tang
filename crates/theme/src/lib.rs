@@ -274,15 +274,21 @@ pub enum Error {
     Unknown(String),
 }
 
+/// Curated palettes, `‹theme›-light` / `‹theme›-dark`.
 const BUILTIN: &[(&str, &str)] = &[
-    ("stone", include_str!("../themes/stone.toml")),
-    ("wood", include_str!("../themes/wood.toml")),
-    ("steel", include_str!("../themes/steel.toml")),
-    ("craft", include_str!("../themes/craft.toml")),
-    ("tang", include_str!("../themes/tang.toml")),
+    ("stone-light", include_str!("../themes/stone-light.toml")),
+    ("stone-dark", include_str!("../themes/stone-dark.toml")),
+    ("wood-light", include_str!("../themes/wood-light.toml")),
+    ("wood-dark", include_str!("../themes/wood-dark.toml")),
+    ("steel-light", include_str!("../themes/steel-light.toml")),
+    ("steel-dark", include_str!("../themes/steel-dark.toml")),
+    ("craft-light", include_str!("../themes/craft-light.toml")),
+    ("craft-dark", include_str!("../themes/craft-dark.toml")),
+    ("tang-light", include_str!("../themes/tang-light.toml")),
+    ("tang-dark", include_str!("../themes/tang-dark.toml")),
 ];
 
-pub const DEFAULT: &str = "stone";
+pub const DEFAULT: &str = "stone-light";
 
 /// Built-in theme names.
 pub fn builtin_names() -> impl Iterator<Item = &'static str> {
@@ -403,7 +409,7 @@ mod tests {
 
     #[test]
     fn mix_ends_and_middle() {
-        let (a, b) = (builtin("wood").unwrap().palette, builtin("stone").unwrap().palette);
+        let (a, b) = (builtin("wood-dark").unwrap().palette, builtin("stone-light").unwrap().palette);
         assert_eq!(a.mix(&b, 0.0).accent.to_rgb(), a.accent.to_rgb());
         assert_eq!(a.mix(&b, 1.0).accent.to_rgb(), b.accent.to_rgb());
         let mid = a.mix(&b, 0.5);
@@ -432,7 +438,7 @@ mod tests {
 
     #[test]
     fn wood_values() {
-        let t = builtin("wood").unwrap();
+        let t = builtin("wood-dark").unwrap();
         assert_eq!(t.bg(), Rgb(WOOD_BG));
         assert_eq!(t.accent(), Rgb(WOOD_ACCENT));
         assert_eq!(t.palette.mode, Mode::Dark);
@@ -444,7 +450,7 @@ mod tests {
 
     #[test]
     fn light_theme_mode() {
-        assert_eq!(builtin("stone").unwrap().palette.mode, Mode::Light);
+        assert_eq!(builtin("stone-light").unwrap().palette.mode, Mode::Light);
     }
 
     #[test]
@@ -467,7 +473,7 @@ mod tests {
     }
 
     fn wood_src() -> &'static str {
-        BUILTIN.iter().find(|(n, _)| *n == "wood").unwrap().1
+        BUILTIN.iter().find(|(n, _)| *n == "wood-dark").unwrap().1
     }
 
     #[test]

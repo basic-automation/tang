@@ -308,9 +308,10 @@ impl LauncherView {
     fn ws_preview(&self, i: usize) -> AnyElement {
         let t = self.themes.active();
         let w = &self.layout.workspaces[i];
-        let th = match self.look_at(&tang_core::look::ws_key(&w.id)).colors {
-            tang_core::look::ColorSrc::Fixed { palette } => tang_theme::Theme { name: "look".into(), palette },
-            tang_core::look::ColorSrc::Wallpaper { .. } => self.bundles.wallpaper_theme.clone().unwrap_or_else(|| t.clone()),
+        let look = self.look_at(&tang_core::look::ws_key(&w.id));
+        let th = match look.fixed_palette() {
+            Some(palette) => tang_theme::Theme { name: "look".into(), palette: palette.clone() },
+            None => self.bundles.wallpaper_theme.clone().unwrap_or_else(|| t.clone()),
         };
         let cols = self.geo.cols.max(4);
         let rows = self.geo.rows.max(4).min(6);

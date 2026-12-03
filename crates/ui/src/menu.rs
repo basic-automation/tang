@@ -1245,7 +1245,7 @@ mod tests {
 
     #[test]
     fn toggle_pending_and_reduce() {
-        let t = tang_theme::builtin("wood").unwrap();
+        let t = tang_theme::builtin("wood-dark").unwrap();
         let fresh = ToggleMotion { pending_since: Some(Instant::now()), ..Default::default() };
         assert!(!toggle_ex(&t, "a", fresh, 1.0).1, "no Pending before 150 ms");
         let old = ToggleMotion { pending_since: Some(Instant::now() - Duration::from_millis(300)), ..Default::default() };
@@ -1280,7 +1280,7 @@ mod tests {
 
     #[test]
     fn moving_ends_and_reduce_motion() {
-        let t = tang_theme::builtin("wood").unwrap();
+        let t = tang_theme::builtin("wood-dark").unwrap();
         let old = Instant::now() - Duration::from_secs(2);
         let m = RoundButtonMotion { released_at: Some(old), appear_at: Some(old), reject_at: Some(old), ..Default::default() };
         assert!(!round_button_ex(&t, "a", Glyph::Info, m, false).1);

@@ -6725,7 +6725,7 @@ impl LauncherView {
             drawer_labels: h.drawer_labels,
             rail: h.rail,
             search_first: self.config.search_on_home,
-            theme: self.themes.active().name.clone(),
+            theme: { let id = self.themes.active().name.clone(); self.bundles.list.iter().find(|b| b.id == id).map_or(id, |b| b.name.clone()) },
             icon_style: self.icon_style_str(),
             workspaces: self.layout.workspaces.len(),
             feed: h.feed,
@@ -7122,7 +7122,9 @@ impl LauncherView {
                 })).into_any_element()));
             }
             TSection::Look => {
-                kids.push((Some("set-theme"), self.settings_row(t, "set-theme", self.themes.active().name.clone(), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
+                let id = self.themes.active().name.clone();
+                let theme_name = self.bundles.list.iter().find(|b| b.id == id).map_or(id, |b| b.name.clone());
+                kids.push((Some("set-theme"), self.settings_row(t, "set-theme", theme_name, SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.settings_open = false;
                     v.edit.picker = Some(None);
                     cx.notify();
@@ -7132,6 +7134,11 @@ impl LauncherView {
                     "tinted" => "Tinted",
                     _ => "Icon pack",
                 };
+                let dark = self.look_is_dark(None);
+                kids.push((Some("set-dark"), self.settings_row(t, "set-dark", desc("set-dark"), SetTrail::Switch(dark), ex).on_click(cx.listener(move |v, _, _w, cx| {
+                    v.set_look_dark(None, !dark);
+                    cx.notify();
+                })).into_any_element()));
                 kids.push((Some("set-icons"), self.settings_row(t, "set-icons", style.to_string(), SetTrail::Chevron, ex).on_click(cx.listener(|v, _, _w, cx| {
                     v.settings_open = false;
                     v.open_icon_picker(cx);
