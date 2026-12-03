@@ -4195,7 +4195,7 @@ def st_home(b, name, x, y, hl=False):
     t, f = st_frame(b, "Home screen" + (" · jump" if hl else ""), name, x, y)
     st_subbar(b, f, t, "Home screen")
     yy = st_preview(b, f, t, name, 96)
-    yy = st_slider(b, f, t, yy, "Grid columns", "Icons per row on home and in the drawer", [3, 4, 5, 6], 5)
+    yy = st_slider(b, f, t, yy, "Grid columns", "Icons per row on home and in the drawer", list(range(4, 13)), 5)
     yy = st_switch_row(b, f, t, yy, "App labels on home", "Show app names under home screen icons", False, hl=hl)
     yy = st_switch_row(b, f, t, yy, "Add new apps to home screen", "Put newly installed apps on the home screen", True)
     yy = st_switch_row(b, f, t, yy, "Allow home screen rotation", "Turn the home screen when the phone turns", False)
