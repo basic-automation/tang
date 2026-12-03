@@ -36,6 +36,24 @@ pub struct SafeRect {
     pub b: f32,
 }
 
+/// Top edge of the safe rect for a folder opened on home: the ring keeps
+/// clear of the home header (wordmark, Lowdown, stacked widgets) that ends at
+/// `header_bottom`, so no app lands on its text. A folder whose face sits
+/// inside the header band (or a dock folder) only keeps out of the status bar.
+pub fn home_safe_top(status_top: f32, header_bottom: f32, face_top: f32, in_dock: bool) -> f32 {
+    if in_dock || face_top + 0.5 < header_bottom {
+        status_top
+    } else {
+        status_top.max(header_bottom)
+    }
+}
+
+/// Grid rows of home header above row `face_row`: the bottom of the lowest
+/// placed widget (wordmark, Lowdown, …; `(row, rows)`) that ends at or above it.
+pub fn header_rows(widgets: impl IntoIterator<Item = (u32, u32)>, face_row: u32) -> u32 {
+    widgets.into_iter().map(|(r, n)| r + n).filter(|&end| end <= face_row).max().unwrap_or(0)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RadialSpec {
     pub icon: f32,
@@ -363,6 +381,26 @@ mod tests {
     // Prototype frame: status 32, nav 48, dock 96, sides 16.
     fn frame(w: f32, h: f32, dock: bool) -> SafeRect {
         SafeRect { l: 16.0, t: 32.0, r: w - 16.0, b: h - 48.0 - if dock { 0.0 } else { 96.0 } }
+    }
+    #[test]
+    fn ring_keeps_clear_of_home_header() {
+        // Folder on the first free cell under the Lowdown, at the left edge
+        // ("The Gang" on the 10a): no slot may rise into the header text.
+        // Wordmark rows 0–1, Lowdown row 2, folder row 3 (the 10a layout);
+        // a widget below the folder doesn't count.
+        assert_eq!(header_rows([(0, 2), (2, 1), (5, 2)], 3), 3);
+        assert_eq!(header_rows([(4, 1)], 3), 0);
+        let header = 130.0;
+        assert_eq!(home_safe_top(32.0, header, 130.0, false), header);
+        assert_eq!(home_safe_top(32.0, header, 600.0, true), 32.0);
+        assert_eq!(home_safe_top(32.0, header, 60.0, false), 32.0);
+        let spec = RadialSpec::new(48.0);
+        let safe = SafeRect { t: home_safe_top(32.0, header, 130.0, false), ..frame(W, H, false) };
+        let l = radial_layout(Point::new(36.0, 145.0), 2, 0, safe, &spec, false, false);
+        assert_eq!(l.slots.len(), 2);
+        for s in &l.slots {
+            assert!(s.pos.y - 24.0 >= header - 0.5, "slot {:?} over the header", s.pos);
+        }
     }
     fn deg(t: f32) -> f32 {
         t.to_degrees().rem_euclid(360.0)
