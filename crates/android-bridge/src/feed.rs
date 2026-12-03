@@ -28,7 +28,8 @@ pub fn job_refresh(files: &Path, ctx: &str) -> Result<usize, String> {
 
 /// Smart topics pass: embeds articles without a vector (≤ 2000 / 3 min) when the user opted in
 /// and the model is installed. One pass at a time per process (UI, FeedJob and SmartJob share
-/// it; a busy pass is skipped, not queued) and the ONNX session is loaded once and kept.
+/// it; a busy pass is skipped, not queued) and the ONNX session is loaded for the pass and dropped after it (kept, it
+/// held ~45 MB of native heap in the launcher process all day; reload is ~1 s, hourly at most).
 /// Callers decide when: after a refresh while charging, and the hourly SmartJob otherwise.
 pub fn smart_run(files: &Path, why: &str) -> Option<tang_feed::smart::Pass> {
     use std::sync::Mutex;
@@ -45,7 +46,9 @@ pub fn smart_run(files: &Path, why: &str) -> Option<tang_feed::smart::Pass> {
             Err(err) => { log::error!("smart pass ({why}): {err}"); tang_feed::flog::event(&["smart", "error", why, &err]); return None }
         }
     }
-    match smart::embed_pending(&mut store, slot.as_mut().unwrap(), smart::PASS_LIMIT, std::time::Duration::from_secs(180)) {
+    let r = smart::embed_pending(&mut store, slot.as_mut().unwrap(), smart::PASS_LIMIT, std::time::Duration::from_secs(180));
+    *slot = None;
+    match r {
         Ok(p) => {
             if p.embedded > 0 { log::info!("smart pass ({why}): {} embedded, {} left, {:?}", p.embedded, p.left, p.time) }
             tang_feed::flog::event(&["smart", "pass", why, &p.embedded.to_string(), &p.left.to_string(), &p.time.as_millis().to_string()]);
