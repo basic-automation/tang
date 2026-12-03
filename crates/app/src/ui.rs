@@ -2248,12 +2248,24 @@ impl LauncherView {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
-                    div().id("undo-snack-btn").px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Undo").on_click(cx.listener(|v, _, _w, cx| {
+                    self.icon_btn("undo-snack-btn", "", "Undo", tang_ui::glyph::Glyph::Undo, t.accent(), 48.0).mr(px(-12.0)).on_click(cx.listener(|v, _, _w, cx| {
                         v.undo_removal(cx);
                     })),
                 );
         }
         Some(bar.into_any_element())
+    }
+
+    /// Icon button for a common action ("prefer icons to text"): `glyph` at
+    /// 24 px in `fg`, a `hit` px round hit area (48 by default), an 18 %
+    /// `fg` disc while pressed, and the literal `label` for TalkBack and
+    /// scripts.
+    pub(super) fn icon_btn(&self, id: &'static str, key: impl Into<String>, label: impl Into<String>, glyph: tang_ui::glyph::Glyph, fg: tang_theme::Rgb, hit: f32) -> gpui::Stateful<gpui::Div> {
+        let key: String = key.into();
+        div().id(gpui::ElementId::Name(format!("{id}:{key}").into())).relative().flex_none().size(px(hit)).rounded(px(hit / 2.0)).flex().items_center().justify_center()
+            .children(self.a11y.mark(format!("{id}:{key}"), tang_core::a11y::Role::Button, label, tang_core::a11y::flag::CLICKABLE))
+            .active(move |d| d.bg(ca(fg, 0x2e)))
+            .child(tang_ui::glyph::glyph_at(glyph, c(fg), 24.0))
     }
 
     /// One home / dock icon: tap launches, label per the grid rule.

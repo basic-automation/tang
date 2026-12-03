@@ -63,6 +63,18 @@ pub enum Glyph {
     SkipNext,
     /// Close (×).
     Close,
+    /// Undo: a counter-clockwise arrow (head at the left, tail curling down right).
+    Undo,
+    /// Retry / refresh: a clockwise ring arrow.
+    Retry,
+    /// Share: three nodes joined by two lines.
+    Share,
+    /// Edit: a pencil.
+    Edit,
+    /// Done: a check mark.
+    Check,
+    /// Add: a plus.
+    Plus,
     /// Crosshair (my_location): ring, four ticks, centre dot.
     Crosshair,
 }
@@ -409,6 +421,70 @@ fn glyph_paths(g: Glyph, o: Point<Pixels>, s: Pixels, bump: f32, prog: f32) -> V
                     let mut d = PathBuilder::fill();
                     ring(&mut d, 12., 12., 2.5);
                     paths.push(d);
+                }
+                Glyph::Undo => {
+                    // Moment: the arrow nudges left.
+                    let dx = -2.0 * bump;
+                    let q = |x: f32, y: f32| p(x + dx, y);
+                    let mut a = PathBuilder::stroke(w);
+                    a.move_to(q(8., 5.)); a.line_to(q(4., 9.)); a.line_to(q(8., 13.));
+                    a.move_to(q(4., 9.)); a.line_to(q(14., 9.));
+                    // Quarter-circle-ish tail about (14, 15), r 6.
+                    for (x, y) in [(17.0, 9.8), (19.2, 12.0), (20.0, 15.0), (19.2, 18.0), (17.0, 20.2)] {
+                        a.line_to(q(x, y));
+                    }
+                    paths.push(a);
+                }
+                Glyph::Retry => {
+                    // Ring r 7 about (12,12), open at the top right; head at the end.
+                    let rot = 40f32.to_radians() * bump;
+                    let g = |deg: f32| { let a = deg.to_radians() + rot; (12.0 + 7.0 * a.cos(), 12.0 + 7.0 * a.sin()) };
+                    let pt = |deg: f32| { let (x, y) = g(deg); p(x, y) };
+                    let mut a = PathBuilder::stroke(w);
+                    a.move_to(pt(-60.0));
+                    let mut d = -60.0;
+                    while d < 240.0 { d += 20.0; a.line_to(pt(d)); }
+                    paths.push(a);
+                    let (tx, ty) = g(-60.0);
+                    let mut h = PathBuilder::stroke(w);
+                    h.move_to(p(tx - 4.5, ty - 0.5)); h.line_to(p(tx, ty)); h.line_to(p(tx + 0.5, ty - 4.5));
+                    paths.push(h);
+                }
+                Glyph::Share => {
+                    let mut l = PathBuilder::stroke(w);
+                    l.move_to(p(8., 11.)); l.line_to(p(16., 7.));
+                    l.move_to(p(8., 13.)); l.line_to(p(16., 17.));
+                    paths.push(l);
+                    for (cx0, cy0) in [(18., 5.5), (6., 12.), (18., 18.5)] {
+                        let mut c = PathBuilder::stroke(w);
+                        let r = 2.5 + 0.5 * bump;
+                        c.move_to(p(cx0 + r, cy0));
+                        for k in 1..=16 { let a = k as f32 / 16.0 * std::f32::consts::TAU; c.line_to(p(cx0 + r * a.cos(), cy0 + r * a.sin())); }
+                        paths.push(c);
+                    }
+                }
+                Glyph::Edit => {
+                    let dy = -1.5 * bump;
+                    let q = |x: f32, y: f32| p(x, y + dy);
+                    let mut a = PathBuilder::stroke(w);
+                    a.move_to(q(4., 20.)); a.line_to(q(5., 15.)); a.line_to(q(16., 4.)); a.line_to(q(20., 8.)); a.line_to(q(9., 19.)); a.line_to(q(4., 20.));
+                    a.move_to(q(13.5, 6.5)); a.line_to(q(17.5, 10.5));
+                    paths.push(a);
+                }
+                Glyph::Check => {
+                    let k = 1.0 + 0.1 * bump;
+                    let q = |x: f32, y: f32| p(12.0 + (x - 12.0) * k, 12.0 + (y - 12.0) * k);
+                    let mut a = PathBuilder::stroke(w);
+                    a.move_to(q(5., 12.5)); a.line_to(q(10., 17.5)); a.line_to(q(19., 7.));
+                    paths.push(a);
+                }
+                Glyph::Plus => {
+                    let (sn, cs) = (90f32.to_radians() * bump).sin_cos();
+                    let r = |x: f32, y: f32| { let (dx, dy) = (x - 12.0, y - 12.0); p(12.0 + dx * cs - dy * sn, 12.0 + dx * sn + dy * cs) };
+                    let mut a = PathBuilder::stroke(w);
+                    a.move_to(r(12., 5.)); a.line_to(r(12., 19.));
+                    a.move_to(r(5., 12.)); a.line_to(r(19., 12.));
+                    paths.push(a);
                 }
                 Glyph::Close => {
                     let mut x = PathBuilder::stroke(w);

@@ -34,3 +34,8 @@ wait = 1500
 shot = "removed"
 expect_no_text = "Calendar"
 expect_log = "haptic"
+# The undo snackbar: an icon button labelled "Undo" brings the icon back.
+[[step]]
+tap = "Undo"
+wait = 1200
+expect_text = "Calendar"

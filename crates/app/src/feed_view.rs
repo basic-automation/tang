@@ -1733,12 +1733,16 @@ impl LauncherView {
                 .child(rt(Type::H4, c(k.text), "Aa"))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Reading; cx.notify(); })))
             .child(self.feed_speak_button(t, cx))
-            // 48 dp touch target around the 32 dp pill.
-            .child(div().id("feed-reader-vanadium").h(px(48.0)).flex().items_center().relative()
-                .children(self.a11y.mark("feed-reader-open", ax::Role::Button, ax::FEED_READER_OPEN, ax::flag::CLICKABLE))
-                .child(div().h(px(32.0)).px_3().rounded(px(16.0)).border_2().border_color(c(k.text)).flex().items_center()
-                    .child(dm(Type::P, c(k.text), "Open in Vanadium")))
-                .on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&link, true); })));
+            // ↗ in a 40 dp round outline, 48 dp touch target; label stays literal.
+            .child({
+                let l = link.clone();
+                div().id("feed-reader-vanadium").size(px(48.0)).flex().items_center().justify_center().relative()
+                    .children(self.a11y.mark("feed-reader-open", ax::Role::Button, ax::FEED_READER_OPEN, ax::flag::CLICKABLE))
+                    .child(div().size(px(40.0)).rounded(px(20.0)).border_2().border_color(c(k.text)).flex().items_center().justify_center()
+                        .child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Open, c(k.text), 20.0)))
+                    .active(move |d| d.opacity(0.7))
+                    .on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&l, true); }))
+            });
         let mut body = div().id("feed-reader").opacity(alpha).flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll)
             // A drag of the reader while it reads aloud stops the auto-follow (crosshair resumes).
             .on_scroll_wheel(cx.listener(|v, _: &ScrollWheelEvent, _w, cx| { v.feed_speak_user_scrolled(); cx.notify(); })).mb(px(bottom)).px(px(side)).pb(px(24.0 + self.feed_speak_pad())).flex().flex_col().gap(px(gap));
@@ -1747,7 +1751,12 @@ impl LauncherView {
             None => body = body.child(read_text(face, rd.size_dp(), lh, false, c(k.dim), "Loading…").relative().children(self.a11y.mark("feed-reader-loading", ax::Role::View, "Loading…", 0))),
             Some(Err(err)) => {
                 let msg = format!("Couldn't load the article: {err}");
+                let (e2, l2) = (e.clone(), link.clone());
                 body = body.child(div().p_4().rounded(px(12.0)).bg(c(k.code)).relative().children(self.a11y.mark("feed-reader-error", ax::Role::View, msg.clone(), 0)).child(read_text(face, rd.size_dp(), lh, false, c(k.text), msg)))
+                    // ⟳ Retry and ↗ Open in browser.
+                    .child(div().flex().gap_2().ml(px(-12.0))
+                        .child(self.icon_btn("feed-reader-retry", "", "Retry", tang_ui::glyph::Glyph::Retry, k.text, 48.0).on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_entry(e2.clone(), cx); cx.notify(); })))
+                        .child(self.icon_btn("feed-reader-browser", "", "Open in browser", tang_ui::glyph::Glyph::Open, k.text, 48.0).on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&l2, true); }))))
             }
             Some(Ok(a)) => {
                 let hero = a.hero.clone().or(e.item.thumbnail.clone());
@@ -2377,7 +2386,7 @@ impl LauncherView {
             }));
             if a.editable() {
                 let a3 = a.clone();
-                row = row.child(div().id(("fs-edit", i)).px_3().h(px(30.0)).rounded(px(15.0)).border_2().border_color(c(t.text())).flex().items_center().child(dm(Type::Details, c(t.text()), "Edit"))
+                row = row.child(self.icon_btn("fs-edit", i.to_string(), "Edit", tang_ui::glyph::Glyph::Edit, t.text(), 48.0)
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         cx.stop_propagation();
                         match &a3 {
