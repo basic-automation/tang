@@ -2799,6 +2799,14 @@ impl LauncherView {
         // Real insets; grid folders keep out of the dock band, dock folders may use it.
         // `bottom` already includes the IME while renaming.
         let floor = vh - bottom;
+        // Grid folders also keep below the home header (wordmark, Lowdown,
+        // stacked widgets) so no app or the name pill lands on its text.
+        let face_top = face.map_or(vh, |b| f32::from(b.origin.y));
+        let g = &self.geo;
+        let face_row = ((face_top - g.grid_y0) / g.cell_h.max(1.0)).round().max(0.0) as u32;
+        let placed = self.layout.page_widgets(self.current_ws()).into_iter().filter_map(|w| w.at.map(|a| (a.row, w.rows as u32)));
+        let header_bottom = g.grid_y0 + tang_core::radial::header_rows(placed, face_row) as f32 * g.cell_h;
+        let top = tang_core::radial::home_safe_top(top, header_bottom, face_top, in_dock);
         let safe = SafeRect { l: 16.0, t: top, r: vw - 16.0, b: if in_dock || self.geo.dock_top <= top { floor } else { self.geo.dock_top.min(floor) } };
         let press = m.press.unwrap_or(face_c);
         let spec = RadialSpec::new(icon);
@@ -2937,7 +2945,9 @@ impl LauncherView {
         let pill_h = 48.0;
         let cap_h = if lay_r.pages > 1 { 20.0 } else { 0.0 };
         let above = centre.1 - used_r - icon / 2.0 - 12.0 - pill_h - cap_h;
-        let pill_y = if above >= top + 8.0 { above } else { (centre.1 + used_r + icon / 2.0 + 12.0).min(vh - bottom - pill_h - cap_h) };
+        // Below the ring, clear of the inner ring's labels (16 dp) too.
+        let label_h = if two_rings { 0.0 } else { 16.0 };
+        let pill_y = if above >= top + 8.0 { above } else { (centre.1 + used_r + icon / 2.0 + label_h + 12.0).min(vh - bottom - pill_h - cap_h) };
         let pill_w = 280.0f32.min(vw - 32.0);
         let pill_x = (centre.0 - pill_w / 2.0).clamp(16.0, vw - 16.0 - pill_w);
         let renaming = self.folder_rename.as_ref().is_some_and(|(id, _)| *id == fid);
