@@ -2805,8 +2805,9 @@ impl LauncherView {
         let g = &self.geo;
         let face_row = ((face_top - g.grid_y0) / g.cell_h.max(1.0)).round().max(0.0) as u32;
         let placed = self.layout.page_widgets(self.current_ws()).into_iter().filter_map(|w| w.at.map(|a| (a.row, w.rows as u32)));
-        let header_bottom = g.grid_y0 + tang_core::radial::header_rows(placed, face_row) as f32 * g.cell_h;
-        let top = tang_core::radial::home_safe_top(top, header_bottom, face_top, in_dock);
+        let hrows = tang_core::radial::header_rows(placed, face_row);
+        // No header above: keep the old status-bar top (don't lose the band above the grid).
+        let top = if hrows == 0 { top } else { tang_core::radial::home_safe_top(top, g.grid_y0 + hrows as f32 * g.cell_h, face_top, in_dock) };
         let safe = SafeRect { l: 16.0, t: top, r: vw - 16.0, b: if in_dock || self.geo.dock_top <= top { floor } else { self.geo.dock_top.min(floor) } };
         let press = m.press.unwrap_or(face_c);
         let spec = RadialSpec::new(icon);
