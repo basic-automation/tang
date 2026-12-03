@@ -99,6 +99,7 @@ PAGES = {
     "Density": ["density", "desktop"],
     "Folders": ["folders", "radialfolder"],
     "Workspaces & themes": ["phase5", "bundles", "pages", "tangwidgets"],
+    "Settings": ["settings"],
     "Lowdown & icons": ["phase6"],
     "Feed": ["phase7", "ranking"],
     "GrapheneOS": ["recordings"],
@@ -634,6 +635,14 @@ if __name__ == "__main__":
     if "components" in what:
         sets = components(pl["Components"])
     if any(pg in what or "all" in what for pg in PAGES): lib_ids(); print("library:", sorted(LIB))
+    for page, secs in PAGES.items():
+        if (page in what or "all" in what) and page not in pl:   # pages added after lib.pages(): create in PAGES order
+            L.cmd("page.add", {"name": page})
+            pl = {q["name"]: q["id"] for q in L.cmd("page.list")}
+            names = [q["name"] for q in L.cmd("page.list")]
+            prev = list(PAGES)[list(PAGES).index(page) - 1]
+            L.cmd("page.move", {"id": pl[page], "index": names.index(prev) + 1})
+            L.cmd("page.setBackground", {"id": pl[page], "color": "#EFE8DC"})
     for page, secs in PAGES.items():
         if page in what or "all" in what:
             run_page(page, secs, pl)

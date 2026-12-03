@@ -4034,6 +4034,297 @@ def cr_spec(b, x, y):
         b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
         b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
         yy += 15 + 16 * (1 + len(d) // 46) + 16
+# ---------- Settings (Android Settings pattern) · docs/design/settings.md, crates/core/src/tang_settings.rs ----------
+ST_CATS = ["Home screen", "Dock", "Gestures & feedback", "Drawer & search", "Look & theme", "Workspaces", "The Lowdown", "Default home & backup", "Hidden apps"]
+
+
+def st_summaries(theme_name, icons):
+    """tang_settings::summary over a sample Snapshot."""
+    return ["5 columns · labels off · rotation off", "5 icons · 1 row", "Haptics on · swipe up opens drawer",
+            "Labels on · A–Z rail on · search-first off", f"{theme_name} · {icons} icons", "3 workspaces · feed pages on",
+            "Weather on · calendars", "Tang is your default home", "2 hidden apps"]
+
+
+def st_theme(name):
+    return THEMES[name] if name in THEMES else OMARCHY[name]
+
+
+def st_frame(b, label_, name, x, y):
+    t = st_theme(name)
+    f = b.frame(f"Settings · {label_} · {name}", x, y, W, H, t["surface"], clip=True)
+    return t, f
+
+
+def st_glyph(b, f, t, i, cx, cy, op=None):
+    """Category glyph, 20 dp, accent strokes (one per Section)."""
+    c = t["accent"]; s = 1.8
+    if i == 0:   # home
+        b.path(f, [(cx - 8, cy), (cx, cy - 8), (cx + 8, cy), (cx + 6, cy), (cx + 6, cy + 8), (cx - 6, cy + 8), (cx - 6, cy), (cx - 8, cy)], c, s, opacity=op)
+    elif i == 1:  # dock
+        b.rect(f, cx - 9, cy + 2, 18, 7, "none", 3, stroke=c, sw=s, opacity=op)
+        for k in (-5, 0, 5): b.ell(f, cx + k, cy - 4, 2, c, opacity=op)
+    elif i == 2:  # gestures: swipe up
+        b.path(f, [(cx, cy + 8), (cx, cy - 7)], c, s, opacity=op); b.path(f, [(cx - 5, cy - 2), (cx, cy - 7), (cx + 5, cy - 2)], c, s, opacity=op)
+        b.ell(f, cx, cy + 8, 2.4, c, opacity=op)
+    elif i == 3:  # drawer: 3x3 grid
+        for r_ in range(3):
+            for q in range(3): b.ell(f, cx - 6 + q * 6, cy - 6 + r_ * 6, 1.8, c, opacity=op)
+    elif i == 4:  # look: palette
+        b.ell(f, cx, cy, 8.5, "none", stroke=c, sw=s, opacity=op)
+        for dx, dy in ((-3, -3), (3, -3), (-4, 3)): b.ell(f, cx + dx, cy + dy, 1.6, c, opacity=op)
+    elif i == 5:  # workspaces: stacked cards
+        b.rect(f, cx - 8, cy - 4, 13, 12, "none", 3, stroke=c, sw=s, opacity=op); b.path(f, [(cx - 4, cy - 8), (cx + 9, cy - 8), (cx + 9, cy + 4)], c, s, opacity=op)
+    elif i == 6:  # lowdown: sun
+        b.ell(f, cx, cy, 4, "none", stroke=c, sw=s, opacity=op)
+        for a in range(8):
+            ang = a * math.pi / 4
+            b.path(f, [(cx + 6.5 * math.cos(ang), cy + 6.5 * math.sin(ang)), (cx + 9 * math.cos(ang), cy + 9 * math.sin(ang))], c, s, opacity=op)
+    elif i == 7:  # default home & backup: shield with check
+        b.path(f, [(cx, cy - 9), (cx + 8, cy - 6), (cx + 7, cy + 3), (cx, cy + 9), (cx - 7, cy + 3), (cx - 8, cy - 6), (cx, cy - 9)], c, s, opacity=op)
+        b.path(f, [(cx - 3.5, cy), (cx - 1, cy + 3), (cx + 4, cy - 3)], c, s, opacity=op)
+    else:        # hidden: eye with slash
+        b.path(f, [(cx - 9, cy), (cx - 4, cy - 5), (cx + 4, cy - 5), (cx + 9, cy), (cx + 4, cy + 5), (cx - 4, cy + 5), (cx - 9, cy)], c, s, opacity=op)
+        b.ell(f, cx, cy, 2.4, c, opacity=op); b.path(f, [(cx - 8, cy + 8), (cx + 8, cy - 8)], c, s, opacity=op)
+
+
+def st_disc(b, f, t, i, cx, cy, op=None):
+    b.ell(f, cx, cy, 20, t["muted"], opacity=op); st_glyph(b, f, t, i, cx, cy, op)
+
+
+def st_back(b, f, t, y=56):
+    b.path(f, [(24, y), (40, y)], t["text"], 2.2); b.path(f, [(31, y - 7), (24, y), (31, y + 7)], t["text"], 2.2)
+
+
+def st_cat_row(b, f, t, i, y, summary, op=None):
+    """72 dp category row: tinted disc, title, one-line summary."""
+    st_disc(b, f, t, i, 44, y + 36, op)
+    tt(b, f, ST_CATS[i], 80, y + 14, W - 104, SUBF, 16, t["text"])
+    tt(b, f, summary, 80, y + 40, W - 104, BODY, 12, t["dim"])
+
+
+def st_title(b, f, t, s_, y=96):
+    """Large title, Tang style: Shrikhand H1 over a hard accent shadow."""
+    b.text(f, s_, 26, y + 3, DISP, 34, t["accent"]); b.text(f, s_, 24, y, DISP, 34, t["text"])
+
+
+def st_top(b, name, x, y, icons="original"):
+    t, f = st_frame(b, "Top level", name, x, y)
+    st_back(b, f, t)
+    st_title(b, f, t, "Settings")
+    pill_body(b, f, t, 16, 160, W - 32, kb=None, hint="Search settings")
+    for i, s_ in enumerate(st_summaries(name, icons)): st_cat_row(b, f, t, i, 224 + i * 72, s_)
+    gbar(b, f, t)
+    theme_tag(b, f, t, f"Settings · top level · {name}")
+    note(b, f, t, 0, 0, W, "One row per category (tang_settings::Section::ALL order), 72 dp: accent glyph on a muted disc, title, one-line summary from tang_settings::summary over current values. Tap opens the subpage.")
+    note(b, f, t, 0, 0, W, "Solid surface background (no wallpaper); all colours from the active theme.")
+    return f
+
+
+def st_top_scrolled(b, name, x, y):
+    t, f = st_frame(b, "Top level scrolled", name, x, y)
+    sums = st_summaries(name, "original")
+    for k, i in enumerate(range(1, 9)): st_cat_row(b, f, t, i, 76 + k * 72, sums[i])
+    b.text(f, "Tang 1.0.0", 24, 76 + 8 * 72 + 20, BODY, 12, t["dim"])
+    b.rect(f, 0, 0, W, 88, t["surface"]); b.rect(f, 0, 88, W, 1, t["muted"])
+    st_back(b, f, t); b.text(f, "Settings", 64, 42, SUBF, 24, t["text"])
+    gbar(b, f, t)
+    theme_tag(b, f, t, f"Settings · top level scrolled · {name}")
+    note(b, f, t, 0, 0, W, "As the list scrolls, the large title shrinks to H2 and moves into the app bar beside ← (Android collapsing toolbar); the shrink follows scroll offset directly. A 1 dp muted line marks the bar once content is under it.")
+    return f
+
+
+def st_subbar(b, f, t, title):
+    st_back(b, f, t); b.text(f, title, 64, 42, SUBF, 24, t["text"])
+
+
+def st_switch_row(b, f, t, y, title, desc, on, hl=False):
+    """Two-line list item (≥ 48 dp): literal title, text_dim description, trailing switch."""
+    lines = 1 + len(desc) // 36
+    h = 44 + 16 * lines
+    if hl: b.rect(f, 8, y, W - 16, h, t["accent"], 16, opacity=0.18, name="jump highlight")
+    tt(b, f, title, 24, y + 12, W - 108, SUBF, 16, t["text"])
+    b.text(f, desc, 24, y + 36, BODY, 12, t["dim"], w=W - 108)
+    if on is not None: toggle(b, f, t, W - 24 - 36, y + h / 2 - 10, on)
+    return y + h
+
+
+def st_nav_row(b, f, t, y, title, desc, value=None):
+    tt(b, f, title, 24, y + 12, W - 140, SUBF, 16, t["text"])
+    b.text(f, desc, 24, y + 36, BODY, 12, t["dim"], w=W - 120)
+    if value: b.text(f, value, W - 160, y + 22, BODY, 12, t["dim"], w=112, align="right")
+    b.path(f, [(W - 34, y + 22), (W - 27, y + 30), (W - 34, y + 38)], t["text"], 2)
+    return y + 60 + 16 * (len(desc) // 40)
+
+
+def st_subhead(b, f, t, y, s_):
+    b.text(f, s_, 24, y + 12, BODY, 12, t["accent"]); return y + 36
+
+
+def st_preview(b, f, t, name, y):
+    """Mini-home preview, fully visible in its own block above the first row."""
+    wp = next((bg for n, bg, _ in WALL if n == name), t["muted"])
+    w, h = 176, 304; x0 = (W - w) / 2
+    b.rect(f, x0, y, w, h, wp, 20, stroke=t["text"], sw=2, shadow=(t["accent"], 4, 4))
+    b.text(f, "Tang", x0 + 14, y + 22, DISP, 18, t["text"])
+    cw = (w - 20) / 5
+    for i in range(10):
+        cx = x0 + 10 + cw * (i % 5 + 0.5); cy = y + 150 + (i // 5) * 34
+        b.ell(f, cx, cy, 10, [t["accent"], t["accent2"], t["dim"], t["muted"]][i % 4], stroke=t["text"], sw=1)
+    b.rect(f, x0 + 10, y + h - 74, w - 20, 30, t["surface"], 12, stroke=t["text"], sw=1)
+    for k in range(5): b.ell(f, x0 + 10 + (w - 20) / 5 * (k + 0.5), y + h - 59, 8, [t["accent"], t["accent2"], t["dim"], t["muted"]][k % 4])
+    b.rect(f, x0 + 10, y + h - 34, w - 20, 20, t["text"], 10)
+    return y + h + 24
+
+
+def st_slider(b, f, t, y, title, desc, stops, val):
+    tt(b, f, title, 24, y + 12, W - 120, SUBF, 16, t["text"])
+    b.text(f, str(val), W - 72, y + 12, SUBF, 16, t["accent"], w=48, align="right")
+    b.text(f, desc, 24, y + 36, BODY, 12, t["dim"], w=W - 48)
+    ty = y + 76; x0, x1 = 32, W - 32
+    i_ = stops.index(val); kx = x0 + (x1 - x0) * i_ / (len(stops) - 1)
+    b.rect(f, x0, ty - 2, x1 - x0, 4, t["muted"], 2); b.rect(f, x0, ty - 2, kx - x0, 4, t["accent"], 2)
+    for k, s_ in enumerate(stops):
+        sx = x0 + (x1 - x0) * k / (len(stops) - 1)
+        b.ell(f, sx, ty, 3, t["bg"] if k <= i_ else t["dim"])
+        b.text(f, str(s_), sx - 12, ty + 14, BODY, 10, t["dim"], w=24, align="center")
+    b.ell(f, kx, ty, 10, t["accent"], shadow=(t["text"], 2, 2))
+    return y + 120
+
+
+def st_home(b, name, x, y, hl=False):
+    t, f = st_frame(b, "Home screen" + (" · jump" if hl else ""), name, x, y)
+    st_subbar(b, f, t, "Home screen")
+    yy = st_preview(b, f, t, name, 96)
+    yy = st_slider(b, f, t, yy, "Grid columns", "Icons per row on home and in the drawer", [3, 4, 5, 6], 5)
+    yy = st_switch_row(b, f, t, yy, "App labels on home", "Show app names under home screen icons", False, hl=hl)
+    yy = st_switch_row(b, f, t, yy, "Add new apps to home screen", "Put newly installed apps on the home screen", True)
+    yy = st_switch_row(b, f, t, yy, "Allow home screen rotation", "Turn the home screen when the phone turns", False)
+    gbar(b, f, t)
+    if hl:
+        theme_tag(b, f, t, f"Settings · jump from search · {name}")
+        note(b, f, t, 0, 0, W, "Opened from the search result \"App labels on home\": the subpage scrolls the row into view and it takes an accent highlight (18 %) that fades out over about 1.5 s.")
+        note(b, f, t, 0, 0, W, "Reduce motion: no scroll animation; the highlight shows, then goes without a fade.")
+    else:
+        theme_tag(b, f, t, f"Settings · Home screen · {name}")
+        note(b, f, t, 0, 0, W, "App bar: ← and the category title (H2); ← and Back return to the top level. The mini-home preview sits in its own block above the first row, fully visible, and updates live as rows change.")
+        note(b, f, t, 0, 0, W, "Grid columns: inline stepped slider (3–6) with its value. Booleans: the Toggle switch; the knob slides on change. Titles say exactly what the row does.")
+    return f
+
+
+def st_drawer(b, name, x, y):
+    t, f = st_frame(b, "Drawer & search", name, x, y)
+    st_subbar(b, f, t, "Drawer & search")
+    yy = st_subhead(b, f, t, 88, "App drawer")
+    yy = st_switch_row(b, f, t, yy, "App labels in drawer and folders", "Show app names in the drawer and in folders", True)
+    yy = st_switch_row(b, f, t, yy, "A–Z rail in drawer", "Letter scrubber along the drawer's edge", True)
+    yy = st_subhead(b, f, t, yy + 8, "Search")
+    yy = st_switch_row(b, f, t, yy, "Contacts in search", "Search results include your contacts", True)
+    yy = st_switch_row(b, f, t, yy, "Web search suggestions (DuckDuckGo)", "Sends what you type to DuckDuckGo", False)
+    yy = st_switch_row(b, f, t, yy, "Search-first", "Home opens the keyboard and frequent apps; dock hides", False)
+    gbar(b, f, t)
+    theme_tag(b, f, t, f"Settings · Drawer & search · {name}")
+    note(b, f, t, 0, 0, W, "Two kinds of rows, so the page gets small accent subheaders: App drawer / Search. Every row is a switch with a one-line description in text_dim; long titles and descriptions wrap (no ellipsis) so font scale 2.0 never clips.")
+    return f
+
+
+def st_look(b, name, x, y):
+    t, f = st_frame(b, "Look & theme", name, x, y)
+    st_subbar(b, f, t, "Look & theme")
+    yy = 96
+    yy = st_nav_row(b, f, t, yy, "Theme", "Wallpaper and colours", name)
+    yy = st_nav_row(b, f, t, yy, "Wallpaper", "Opens the system wallpaper picker")
+    yy = st_nav_row(b, f, t, yy, "Icon style", "Original, tinted, or an icon pack", "Original")
+    tt(b, f, "Icon shape", 24, yy + 12, W - 48, SUBF, 16, t["text"])
+    b.text(f, "Mask applied to app icons", 24, yy + 36, BODY, 12, t["dim"], w=W - 48)
+    shapes = [("System", 0.5, False), ("Squircle", 0.36, False), ("Rounded", 0.22, False), ("Square", 0.06, False), ("Teardrop", None, True)]
+    sw_ = (W - 48) / 5
+    for k, (lab, c, td) in enumerate(shapes):
+        cx = 24 + sw_ * (k + 0.5); ty = yy + 68
+        if k == 0: b.rect(f, cx - 32, ty - 8, 64, 88, t["muted"], 16)
+        if td: tile(b, f, cx - 20, ty, 40, "A", t, t["accent"], teardrop=True)
+        else: tile(b, f, cx - 20, ty, 40, "A", t, t["accent"], corner=c)
+        b.text(f, lab, cx - 32, ty + 52, BODY, 10, t["text"] if k == 0 else t["dim"], w=64, align="center")
+    gbar(b, f, t)
+    theme_tag(b, f, t, f"Settings · Look & theme · {name}")
+    note(b, f, t, 0, 0, W, "Theme › opens the theme picker (themes are presets: applying copies values). Wallpaper › opens the system wallpaper picker; Tang draws no backdrop of its own. Icon style › opens Original / Tinted / Icon pack.")
+    note(b, f, t, 0, 0, W, "Icon shape: inline choice; System follows the device's adaptive-icon mask (selected = muted plate).")
+    return f
+
+
+def st_search(b, name, x, y):
+    t, f = st_frame(b, "Search labels", name, x, y)
+    st_back(b, f, t); st_title(b, f, t, "Settings")
+    d = pill_focus(b, f, t, 160)
+    pill_body(b, f, t, 16 + d, 160 + d, W - 32, q="labels", kb=None, hint="Search settings")
+    hits = [(0, "App labels on home", "Home screen › App labels on home"),
+            (3, "App labels in drawer and folders", "Drawer & search › App labels in drawer and folders")]
+    yy = 232
+    for i, ti, bc in hits:
+        st_disc(b, f, t, i, 44, yy + 36)
+        tt(b, f, ti, 80, yy + 14, W - 104, SUBF, 16, t["text"])
+        b.text(f, bc, 80, yy + 40, BODY, 12, t["dim"], w=W - 104)
+        yy += 72 + 16 * (len(bc) // 44)
+    kb_y = H - 300
+    b.rect(f, 0, kb_y, W, 300, t["muted"])
+    for r_, n in enumerate((10, 9, 7)):
+        kw = (W - 16) / 10
+        x0 = 8 + (10 - n) * kw / 2
+        for k in range(n): b.rect(f, x0 + k * kw + 3, kb_y + 16 + r_ * 56, kw - 6, 44, t["surface"], 8)
+    b.rect(f, 8 + (W - 16) * 0.25, kb_y + 184, (W - 16) * 0.5, 44, t["surface"], 8)
+    gbar(b, f, t)
+    theme_tag(b, f, t, f"Settings · search \"labels\" · {name}")
+    note(b, f, t, 0, 0, W, "While the query is non-empty the category list is replaced by result rows: title plus a breadcrumb line (Section › row). Same ranking as before: word starts, initials, keywords, T9; exact keyword hits first.")
+    note(b, f, t, 0, 0, W, "Tap opens the subpage, scrolls to the row and flashes it. No hits: one dim line \"No settings match\". Results fold in and out (height + alpha). Back: clears the query first.")
+    return f
+
+
+def st_mini_top(b, c, t, dx, op):
+    b.rect(c, 10 + dx, 20, 64, 10, t["text"], 3, opacity=op)
+    b.rect(c, 8 + dx, 40, 96, 14, t["text"], 7, opacity=op)
+    for k in range(6):
+        yy = 66 + k * 24
+        b.ell(c, 16 + dx, yy + 8, 6, t["muted"], opacity=op)
+        b.rect(c, 28 + dx, yy + 3, 56, 5, t["text"], 2, opacity=op); b.rect(c, 28 + dx, yy + 11, 40, 3, t["dim"], 1.5, opacity=op)
+
+
+def st_mini_sub(b, c, t, dx, op):
+    b.path(c, [(10 + dx, 24), (18 + dx, 24)], t["text"], 1.6, opacity=op)
+    b.rect(c, 24 + dx, 20, 48, 8, t["text"], 3, opacity=op)
+    b.rect(c, 34 + dx, 38, 44, 72, t["accent2"], 6, stroke=t["text"], sw=1, opacity=op)
+    for k in range(4):
+        yy = 122 + k * 22
+        b.rect(c, 8 + dx, yy, 56, 5, t["text"], 2, opacity=op); b.rect(c, 8 + dx, yy + 8, 44, 3, t["dim"], 1.5, opacity=op)
+        b.rect(c, 88 + dx, yy, 14, 8, t["accent"] if k % 2 == 0 else t["muted"], 4, opacity=op)
+
+
+def st_motion(b, x, y):
+    t = THEMES["Chevron"]
+    f = b.frame("Settings · motion · shared axis X", x, y, W, H, "#FBF6EE", clip=True)
+    b.text(f, "TOP LEVEL ↔ SUBPAGE", 24, 32, BODY, 10, t["dim"])
+    b.text(f, "Shared axis X", 24, 48, SUBF, 24, t["text"])
+    cw, ch = 112, 220
+    for row, (lab, back) in enumerate((("Open: tap a category", False), ("Back: ← or system back", True))):
+        oy = 104 + row * (ch + 64)
+        b.text(f, lab, 24, oy, BODY, 12, t["text"])
+        for k, p in enumerate((0.0, 0.5, 1.0)):
+            q = 1 - p if back else p
+            cx = 24 + k * (cw + 12); cy = oy + 24
+            c = b.frame(f"p {int(q * 100)} %", cx, cy, cw, ch, t["surface"], parent=f, clip=True)
+            b.rect(c, 0, 0, cw, ch, "none", 12, stroke=t["text"], sw=1.5)
+            st_mini_top(b, c, t, -q * 0.3 * cw, max(0.0, 1 - q))
+            st_mini_sub(b, c, t, (1 - q) * 0.3 * cw, max(0.0, q))
+            b.text(f, f"{int(p * 100)} %  ·  p = {q:.1f}", cx, cy + ch + 8, BODY, 10, t["dim"], w=cw, align="center")
+    lines = [
+        "One spring level p (0 → 1) drives both pages: the top level moves left by p · 30 % of the width and fades to 0; the subpage comes in from (1 − p) · 30 % and fades in. Back runs it in reverse; the leaving subpage stays drawn until p = 0.",
+        "Opening Settings itself: the A1 push from the right (fx.settings). Search results fold in and out (height + alpha). Jump highlight fades over ~1.5 s.",
+        "Reduce motion: every level jumps to its end state (left and right columns only); nothing pops otherwise.",
+    ]
+    yy = 104 + 2 * (ch + 64) + 8
+    for s_ in lines:
+        b.text(f, s_, 24, yy, BODY, 11, t["text"], w=W - 48); yy += 15 * (1 + len(s_) // 50) + 10
+    return f
+
+
 if __name__ == "__main__":
     sec = sys.argv[1]; b = B(); X0, GAP = 0, W + 80
     if sec == "wallpapers":
@@ -4276,6 +4567,19 @@ if __name__ == "__main__":
         cr_cleanup(b, X0 + 5 * GAP, Y)
         cr_search(b, X0 + 6 * GAP, Y)
         cr_spec(b, X0 + 7 * GAP, Y)
+    elif sec == "settings":
+        Y = 0
+        label(b, "Settings — Android Settings pattern (docs/design/settings.md)", X0, Y - 60)
+        st_top(b, "Chevron", X0, Y)
+        st_top(b, "Tokyo Night", X0 + GAP, Y, icons="tinted")
+        st_top_scrolled(b, "Chevron", X0 + 2 * GAP, Y)
+        st_home(b, "Chevron", X0 + 3 * GAP, Y)
+        st_home(b, "Tokyo Night", X0 + 4 * GAP, Y)
+        st_drawer(b, "Chevron", X0 + 5 * GAP, Y)
+        st_look(b, "Chevron", X0 + 6 * GAP, Y)
+        st_search(b, "Chevron", X0 + 7 * GAP, Y)
+        st_home(b, "Chevron", X0 + 8 * GAP, Y, hl=True)
+        st_motion(b, X0 + 9 * GAP, Y)
     elif sec == "menu":
         label(b, "Long-press menu (Pixel-style, Tang styling)", X0, 2240)
         for i, n in enumerate(("Chevron", "Topo")): longpress(b, n, X0 + i * GAP, 2300)
