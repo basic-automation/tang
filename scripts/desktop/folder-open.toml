@@ -1,0 +1,40 @@
+# Open folder: the ring centres on the collapsed tile, no centre copy of the
+# folder, no app labels, and the name pill is the field (tap to edit, ✓ submits).
+#   d=$(mktemp -d); mkdir -p $d/files
+#   cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/folder-open.toml
+[[step]]
+wait = 2500
+expect_file = ["layout.toml", "folder = \"f1\""]
+[[step]]
+tap = [48, 262]
+wait = 1500
+expect_text = "Rename Tools"
+shot = "folder-open-home"
+[[step]]
+tap = "Rename Tools"
+wait = 1200
+expect_text = "Done"
+expect_no_text = "Rename Tools"
+shot = "folder-renaming"
+[[step]]
+type = "Kit"
+wait = 600
+[[step]]
+tap = "Done"
+wait = 1200
+expect_text = "Rename Kit"
+shot = "folder-renamed"
+[[step]]
+key = "back"
+wait = 1500
+expect_file = ["layout.toml", "name = \"Kit\""]
+# Dock folder: the ring centres over the dock tile (clamped above the floor).
+[[step]]
+tap = [48, 794]
+wait = 1500
+expect_text = "Rename Play"
+shot = "folder-open-dock"
+[[step]]
+key = "back"
+wait = 1500

@@ -11,9 +11,15 @@ shot = "home-start"
 long_press = [205, 450]
 wait = 1000
 [[step]]
-tap = "Themes"
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = [200, 110]
 wait = 1500
 shot = "picker"
+[[step]]
+key = "back"
+wait = 1500
 [[step]]
 key = "back"
 wait = 1500
@@ -74,9 +80,15 @@ shot = "tang"
 long_press = [205, 450]
 wait = 1000
 [[step]]
-tap = "Themes"
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = [200, 110]
 wait = 1500
 shot = "picker-tang-applied"
+[[step]]
+key = "back"
+wait = 1500
 [[step]]
 key = "back"
 wait = 1500
