@@ -1,5 +1,5 @@
 //! Host: the accessibility tree is captured (not sent anywhere) so scripted
-//! runs can target elements by label (`tap = "Find that thang"`) and assert on
+//! runs can target elements by label (`tap = "Command bar, Do that thang"`) and assert on
 //! what is on screen. On only with `TANG_A11Y=1` (the runner sets it for
 //! `--script`), like a TalkBack/uiautomator attach on the phone.
 

@@ -7124,7 +7124,7 @@ impl LauncherView {
                     v.save_layout(cx);
                     cx.notify();
                 })).into_any_element()));
-                kids.push((None, self.settings_subheader(t, "SEARCH")));
+                kids.push((None, self.settings_subheader(t, "COMMAND BAR")));
                 kids.push((Some("set-contacts"), self.settings_row(t, "set-contacts", desc("set-contacts"), SetTrail::Switch(self.config.search.contacts), ex).on_click(cx.listener(|v, _, _w, cx| {
                     let on = !v.config.search.contacts;
                     v.set_contacts_search(on);

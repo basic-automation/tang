@@ -253,11 +253,14 @@ pub const HM_ICONS: &str = "Icon style";
 pub const HM_SHAPE: &str = "Icon shape";
 pub const HM_SETTINGS: &str = "Settings";
 
-/// Search pill hints, shown with a trailing "…" (`pill_hint`) and spoken bare.
-macro_rules! pill_search { () => { "Find that thang" } }
+/// Command bar (home pill) and drawer filter hints, shown with a trailing
+/// "…" (`pill_hint`) and spoken bare.
+macro_rules! pill_search { () => { "Do that thang" } }
 macro_rules! pill_filter { () => { "Filter apps" } }
 pub const PILL_SEARCH: &str = pill_search!();
 pub const PILL_FILTER: &str = pill_filter!();
+/// What the home pill is called (spoken before its hint or query).
+pub const COMMAND_BAR: &str = "Command bar";
 
 /// The pill's visible placeholder: the spoken hint plus "…".
 pub fn pill_hint(drawer: bool) -> &'static str {
@@ -363,12 +366,12 @@ pub fn pill(query: &str, drawer: bool, loading: bool, error: bool) -> String {
         "Search failed. Retry".into()
     } else if loading {
         "Searching".into()
-    } else if !query.is_empty() {
-        query.into()
     } else if drawer {
-        PILL_FILTER.into()
+        if query.is_empty() { PILL_FILTER.into() } else { query.into() }
+    } else if query.is_empty() {
+        format!("{COMMAND_BAR}, {PILL_SEARCH}")
     } else {
-        PILL_SEARCH.into()
+        format!("{COMMAND_BAR}, {query}")
     }
 }
 
@@ -462,10 +465,12 @@ mod tests {
 
     #[test]
     fn visible_text_labels_match_what_is_shown() {
-        assert_eq!(pill("", false, false, false), "Find that thang");
-        for d in [false, true] {
-            assert_eq!(pill_hint(d).trim_end_matches('…'), pill("", d, false, false));
-        }
+        assert_eq!(pill("", false, false, false), "Command bar, Do that thang");
+        // The command bar is named, then its visible hint; the drawer filter is the hint.
+        assert!(pill("", false, false, false).ends_with(pill_hint(false).trim_end_matches('…')));
+        assert_eq!(pill_hint(false), "Do that thang…");
+        assert_eq!(pill_hint(true).trim_end_matches('…'), pill("", true, false, false));
+        assert_eq!(pill("mail", false, false, false), "Command bar, mail");
         assert_eq!(HM_WIDGETS, "Widgets");
         assert_eq!(HM_SETTINGS, "Settings");
         assert_eq!(HM_FEED, "Add a Feed page");

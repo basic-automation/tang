@@ -5,7 +5,7 @@
 #   scripts/desktop.sh --headless --data <fresh dir> --script scripts/desktop/curated-themes.toml
 [[step]]
 wait = 2000
-expect_text = "Find that thang"
+expect_text = "Command bar, Do that thang"
 shot = "home-start"
 [[step]]
 long_press = [205, 450]
@@ -21,7 +21,7 @@ wait = 1500
 key = "back"
 wait = 2000
 [[step]]
-tap = "Find that thang"
+tap = "Command bar, Do that thang"
 wait = 600
 [[step]]
 type = ">theme stone"
@@ -31,7 +31,7 @@ key = "enter"
 wait = 3000
 shot = "stone"
 [[step]]
-tap = "Find that thang"
+tap = "Command bar, Do that thang"
 wait = 600
 [[step]]
 type = ">theme wood"
@@ -41,7 +41,7 @@ key = "enter"
 wait = 3000
 shot = "wood"
 [[step]]
-tap = "Find that thang"
+tap = "Command bar, Do that thang"
 wait = 600
 [[step]]
 type = ">theme steel"
@@ -51,7 +51,7 @@ key = "enter"
 wait = 3000
 shot = "steel"
 [[step]]
-tap = "Find that thang"
+tap = "Command bar, Do that thang"
 wait = 600
 [[step]]
 type = ">theme craft"
@@ -61,7 +61,7 @@ key = "enter"
 wait = 3000
 shot = "craft"
 [[step]]
-tap = "Find that thang"
+tap = "Command bar, Do that thang"
 wait = 600
 [[step]]
 type = ">theme tang"
@@ -84,7 +84,7 @@ wait = 1500
 key = "back"
 wait = 2000
 [[step]]
-tap = "Find that thang"
+tap = "Command bar, Do that thang"
 wait = 600
 [[step]]
 type = ">theme stone"
@@ -119,7 +119,7 @@ wait = 2000
 shot = "stone-1-dark"
 # Wallpaper (auto): the wallpaper's own hint first, then Dark mode on and off.
 [[step]]
-tap = "Find that thang"
+tap = "Command bar, Do that thang"
 wait = 600
 [[step]]
 type = ">theme wallpaper"
@@ -177,7 +177,7 @@ shot = "auto-toggled-back"
 # Gestures & feedback (taps used to fall through to the settings list).
 # Stone first, then Squircle: the theme must stay Stone (shape independence).
 [[step]]
-tap = "Find that thang"
+tap = "Command bar, Do that thang"
 wait = 600
 [[step]]
 type = ">theme stone"

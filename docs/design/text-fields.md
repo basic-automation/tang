@@ -505,7 +505,7 @@ The grep gate at the end must return nothing: `grep -rn '"\\x08"\|▏\|PENDING' 
 5. Weather, folder, wordmark, workspace rename.
 6. Recordings.
 7. Feed single-line.
-8. Search pill (noodle caret).
+8. Command bar (noodle caret).
 9. Multi-line editors.
 10. Delete the legacy sink.
 
@@ -556,7 +556,7 @@ Add these to Phase 8:
 3. Autocorrect a mid-string typo. Only that word changes.
 4. Long-press a word: the word is selected, there is a haptic, and the handles and toolbar animate in. Toolbar shows "Yank / Snag / The whole gang", plus "Hang it" if the clipboard has text.
 5. Drag both handles, crossing over. Selection stays valid and the toolbar returns on release.
-6. Snag, then paste into a different app (Messages). Copy from Chrome, then "Hang it" in the Tang search pill.
+6. Snag, then paste into a different app (Messages). Copy from Chrome, then "Hang it" in the Tang command bar.
 7. Double-tap selects a word.
 8. Rules editor:
    - Multi-line caret up/down.

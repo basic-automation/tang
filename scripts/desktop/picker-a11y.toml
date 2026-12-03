@@ -3,7 +3,7 @@
 #   scripts/desktop.sh --headless --script scripts/desktop/picker-a11y.toml
 [[step]]
 wait = 1500
-expect_text = "Find that thang"
+expect_text = "Command bar, Do that thang"
 [[step]]
 long_press = [205, 450]
 wait = 1000
@@ -12,4 +12,4 @@ tap = "Widgets"
 wait = 1500
 dump = true
 expect_text = "Widgets"
-expect_no_text = "Find that thang"
+expect_no_text = "Do that thang"
