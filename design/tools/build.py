@@ -3487,27 +3487,55 @@ def p6_longpress(b, x, y):
     gbar(b, f, t); theme_tag(b, f, t, "Topo · long-press lowdown")
 
 
-def p6_edit_menu(b, x, y):
-    t = THEMES["Stone Light"]; f = wallpaper(b, "Stone Light", x, y)
+def p6_edit_menu(b, x, y, overflow=False):
+    """Home menu (ui.rs home_menu_view): WORKSPACES header with an edit icon
+    button (opens Edit workspaces), the workspace pill tab under it when there
+    are several, then literal rows. `overflow`: more workspaces than fit, so
+    the pill tab scrolls sideways (never wraps, never truncates)."""
+    t = THEMES["Tang Light"]; f = wallpaper(b, "Tang Light", x, y)
     wordmark(b, f, t, 24, 70)
     bundle_home(b, f, t, HOME8, "letter"); dock_n(b, f, t, 5); pill(b, f, t, SEARCH_Y4)
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.5)
     b.ell(f, 300, 300, 20, t["text"], opacity=0.25)
-    # ui.rs:6495 home_menu_view (a11y HM_*): workspace chips (>1 workspace), then literal rows; no header.
     PX, PW, PY = 100, 260, 310
-    rows = ["Edit workspaces", "Edit pages", "Add a Feed page", "Widgets", "Look & theme", "Settings"]
-    PH = 8 + 48 + len(rows) * 40 + 8
+    rows = ["Edit pages", "Add a Feed page", "Widgets", "Look & theme", "Settings"]
+    PH = 8 + 48 + 48 + len(rows) * 40 + 8
     b.rect(f, PX, PY, PW, PH, t["surface"], 20, stroke=t["text"], shadow=(t["accent"], 4, 4))
-    cx_ = PX + 12
-    for k, nm in enumerate(("Home", "Work", "Night")):
-        cw = len(nm) * 8 + 24
-        b.rect(f, cx_, PY + 16, cw, 32, t["text"] if k == 0 else "none", 16, stroke=t["text"], sw=1.5)
-        b.text(f, nm, cx_, PY + 24, BODY, 12, t["bg"] if k == 0 else t["text"], w=cw, align="center"); cx_ += cw + 8
+    # Header: label + edit icon button (48 dp hit), a11y "Edit workspaces".
+    b.text(f, "WORKSPACES", PX + 16, PY + 24, BODY, 10, t["dim"])
+    GLYPHS["pencil"](b, f, PX + PW - 36, PY + 16, t["text"])
+    # Pill tab: muted track, current on the inverted pill.
+    TX, TW, TY, TH = PX + 12, PW - 24, PY + 62, 36
+    names = ("Home", "Work", "Night", "Weekend", "Travel", "Studio") if overflow else ("Home", "Work", "Night")
+    b.rect(f, TX, TY, TW, TH, t["muted"], TH / 2, name="pill tab track")
+    ws = [len(nm) * 7.6 + 24 for nm in names]
+    spare = max(0.0, (TW - 4 - sum(ws)) / len(ws))
+    sx = TX + 2 - (64 if overflow else 0)            # overflow: scrolled a little
+    for k, (nm, w0) in enumerate(zip(names, ws)):
+        w1 = w0 + spare
+        if sx + w1 > TX and sx < TX + TW:
+            vis_l, vis_r = max(sx, TX + 2), min(sx + w1, TX + TW - 2)
+            if k == (2 if overflow else 0):
+                b.rect(f, vis_l, TY + 2, vis_r - vis_l, TH - 4, t["text"], (TH - 4) / 2, name="pill")
+            if sx >= TX and sx + w1 <= TX + TW:
+                b.text(f, nm, sx, TY + 11, BODY, 12, t["bg"] if k == (2 if overflow else 0) else t["text"], w=w1, align="center")
+            else:
+                # Clipped segment under an edge fade.
+                b.text(f, nm, max(sx, TX), TY + 11, BODY, 12, t["dim"], w=vis_r - vis_l, align="center")
+        sx += w1
+    if overflow:
+        b.rect(f, TX, TY, 24, TH, t["muted"], TH / 2, opacity=0.8, name="fade left")
+        b.rect(f, TX + TW - 24, TY, 24, TH, t["muted"], TH / 2, opacity=0.8, name="fade right")
     for i, lab in enumerate(rows):
-        yy = PY + 56 + i * 40
+        yy = PY + 104 + i * 40
         tt(b, f, lab, PX + 16, yy + 10, PW - 32, SUBF, 15, t["text"])
-    hint(b, f, t, W / 2, 250, "Long-press empty home space")
-    gbar(b, f, t); theme_tag(b, f, t, "home menu")
+    if overflow:
+        hint(b, f, t, W / 2, 250, "More workspaces than fit: swipe the tabs")
+        theme_tag(b, f, t, "home menu · pill tab scrolls")
+    else:
+        hint(b, f, t, W / 2, 250, "Long-press empty home space")
+        theme_tag(b, f, t, "home menu")
+    gbar(b, f, t)
 
 
 def p6_weather_optin(b, x, y):
@@ -7794,6 +7822,7 @@ if __name__ == "__main__":
         p6_taps(b, X0 + 6 * GAP, Y)
         p6_longpress(b, X0 + 7 * GAP, Y)
         p6_edit_menu(b, X0 + 8 * GAP, Y)
+        p6_edit_menu(b, X0 + 16 * GAP, Y, overflow=True)
         p6_weather_optin(b, X0 + 9 * GAP, Y)
         p6_weather_sheet(b, X0 + 15 * GAP, Y)
         p6_icon_style(b, X0 + 10 * GAP, Y, "original", "Craft Dark")
