@@ -190,6 +190,7 @@ pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeKey(
     action: i32,
     meta: i32,
 ) {
+    crate::keytrace::mark("jni-key", format_args!("code={code} action={action}"));
     guard("key", || host::key(code, action, meta))
 }
 
@@ -218,6 +219,7 @@ pub extern "system" fn Java_dev_physics515_tang_LauncherActivity_nativeIme(
             Ok(s)
         })
         .unwrap_or_default();
+        crate::keytrace::mark("jni-ime", format_args!("kind={kind} seq={seq} text={text:?}"));
         crate::ime::push(crate::ime::ImeEvent { kind, text, a, b, comp: (comp_start, comp_end), seq });
         gpui_mobile::mark_text_input_dirty();
     })

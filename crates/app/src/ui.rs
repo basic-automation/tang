@@ -9391,6 +9391,7 @@ impl LauncherView {
     fn search_changed(&mut self, _window: &Window) {
         let q = self.search.text().to_string();
         let before = std::mem::replace(&mut self.search_before, q.clone());
+        if q != before { tang_android_bridge::keytrace::mark("query", format_args!("{q:?}")); }
         if self.drawer_open() {
             if q != before {
                 self.pill.key_seq += 1;
@@ -10859,6 +10860,8 @@ impl Render for LauncherView {
             });
         }
         let _render_t = tang_feed::flog::render_begin();
+        let kt_on = tang_android_bridge::keytrace::ON && self.drawer.pos > 0.0;
+        if kt_on { tang_android_bridge::keytrace::mark("render", format_args!("q={:?} drawer={:.2}", self.search.text(), self.drawer.pos)); }
         // Icon motion: drawer icons pop in when it opens; keep frames coming while
         // any icon is mid-moment (set by the previous frame's tiles).
         let drawer_open = self.drawer.target >= 1.0;
@@ -11977,6 +11980,9 @@ impl Render for LauncherView {
 .children(ov_preview)
             .children(ov_safe)
             .child(drag_tracker(cx.entity().downgrade()).absolute().inset_0())
+            // Keystroke timing (keytrace builds only): end of layout+prepaint and of paint.
+            // motion: static (invisible timing probe)
+            .when(kt_on, |d| d.child(canvas(|_, _, _| tang_android_bridge::keytrace::mark("prepaint", ""), |_, _, _, _| tang_android_bridge::keytrace::mark("paint", "")).absolute().size_0()))
     }
 }
 

@@ -31,6 +31,7 @@ pub mod calendar;
 pub mod contacts;
 pub mod clipboard;
 pub mod ime;
+pub mod keytrace;
 pub mod lowdown;
 pub mod feed;
 pub mod speak;

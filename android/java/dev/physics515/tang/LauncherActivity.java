@@ -195,8 +195,12 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
         return nativeMotion(e.getActionMasked(), e.getActionIndex(), xy);
     }
 
+    /** Keystroke timing (scripts/keytrace.sh sets log.tag.TangKT=DEBUG): CLOCK_MONOTONIC ns, like the native KT lines. */
+    static final boolean KT = android.util.Log.isLoggable("TangKT", android.util.Log.DEBUG);
+
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         int code = e.getKeyCode();
+        if (KT) android.util.Log.i("tang", "KT " + System.nanoTime() + " java-key code=" + code + " action=" + e.getAction() + " event=" + e.getEventTime() + " focus=" + (input != null && input.hasFocus()));
         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_HOME
                 || code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
             return super.dispatchKeyEvent(e);
@@ -468,6 +472,7 @@ public class LauncherActivity extends Activity implements SurfaceHolder.Callback
 
         private void endEdit(int kind) {
             if (--depth != 0) return;
+            if (KT) android.util.Log.i("tang", "KT " + System.nanoTime() + " java-edit kind=" + kind);
             report(kind);
         }
 

@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Keystroke timing for the search-drawer stall: where does the frame after
+# the first key lose its time? (ROADMAP Phase 8, 2026-12-04 morning run.)
+#
+#   scripts/keytrace.sh RESTORE_APK [REPS]
+#
+# Builds Tang with TANG_KEYTRACE=1 (native timers, crates/android-bridge/src/
+# keytrace.rs) and turns on the Java timers with `log.tag.TangKT=DEBUG`, backs
+# up Tang's files, installs, then per rep: opens the drawer, waits idle,
+# types "tang" with `input text` (the frame-check search gesture), dumps
+# SurfaceFlinger's present times for the keystrokes, Back x2. Afterwards it
+# resets the log property, reinstalls RESTORE_APK (the build the phone had),
+# restores the files and animator scale 1.0, and prints the report
+# (scripts/keytrace-report.py).
+#
+# No root and no security settings: the kernel's tracing fs is not mounted on
+# this build (2026-12-03), so the app times itself. Claim the phone from Design
+# first (docs/notes/motion-phone-runbook.md); unlock it, Tang on home page 0.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+RESTORE_APK=${1:?usage: scripts/keytrace.sh RESTORE_APK [REPS]}
+REPS=${2:-8}
+[ -f "$RESTORE_APK" ] || { echo "no such APK: $RESTORE_APK" >&2; exit 2; }
+pkg=dev.physics515.tang
+OUT=${OUT:-/tmp/keytrace-$(date +%Y%m%d-%H%M%S)}
+mkdir -p "$OUT"
+adb get-state >/dev/null
+
+export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
+export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}
+echo "keytrace: building with TANG_KEYTRACE=1"
+TANG_KEYTRACE=1 scripts/run.sh --no-install >"$OUT/build.log" 2>&1 || { tail -20 "$OUT/build.log"; exit 1; }
+APK=$(grep -o 'APK: .*' "$OUT/build.log" | tail -1 | cut -d' ' -f2)
+
+adb exec-out run-as $pkg tar c files >"$OUT/files-before.tar"
+echo "keytrace: backup $OUT/files-before.tar ($(stat -c %s "$OUT/files-before.tar") bytes)"
+restore() {
+  adb shell setprop log.tag.TangKT "''" >/dev/null 2>&1 || true
+  adb install -r "$RESTORE_APK" >/dev/null && echo "keytrace: reinstalled $RESTORE_APK"
+  adb shell am force-stop $pkg
+  adb exec-in run-as $pkg tar x <"$OUT/files-before.tar" && echo "keytrace: files restored"
+  adb shell settings put global animator_duration_scale 1.0
+  adb shell input keyevent HOME
+}
+trap restore EXIT
+
+adb install -r "$APK" >/dev/null
+adb shell setprop log.tag.TangKT DEBUG
+adb shell am force-stop $pkg
+adb shell am start -W -n $pkg/.LauncherActivity >/dev/null
+sleep 2; adb shell input keyevent HOME; sleep 1
+
+size=$(adb shell wm size | awk -F': ' '/Physical/{print $2}' | tr -d '\r')
+w=${size%x*}; h=${size#*x}; cx=$((w / 2))
+layer() {
+  adb shell dumpsys SurfaceFlinger --list | tr -d '\r' \
+    | sed -E 's/^RequestedLayerState\{//; s/ (parentId|relativeParentId|z)=.*$//; s/\}$//' \
+    | grep -F "SurfaceView[$pkg/" | grep -F '(BLAST)' | tail -n 1 || true
+}
+
+adb logcat -c
+: >"$OUT/sf.raw"
+for r in $(seq "$REPS"); do
+  adb shell input keyevent HOME; sleep 0.8
+  adb shell input swipe "$cx" $((h * 85 / 100)) "$cx" $((h * 30 / 100)) 200
+  sleep 1.5   # drawer settled and idle: the next frame is the first key's
+  L=$(layer)
+  [ -n "$L" ] && adb shell dumpsys SurfaceFlinger --latency-clear "\"$L\"" >/dev/null 2>&1 || true
+  for c in t a n g; do adb shell input text "$c"; sleep 0.15; done
+  sleep 0.3
+  L=$(layer)
+  { echo "# rep $r"; [ -n "$L" ] && adb shell dumpsys SurfaceFlinger --latency "\"$L\"" | tr -d '\r'; echo; } >>"$OUT/sf.raw"
+  adb shell input keyevent BACK; sleep 0.4; adb shell input keyevent BACK; sleep 0.6
+done
+adb logcat -d -v raw -s tang | grep '^KT ' >"$OUT/kt.log" || true
+echo "keytrace: $(wc -l <"$OUT/kt.log") timing lines, raw in $OUT"
+
+python3 scripts/keytrace-report.py "$OUT/kt.log" "$OUT/sf.raw" | tee "$OUT/report.txt"

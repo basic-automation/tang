@@ -168,6 +168,7 @@ impl LauncherView {
             self.ime_sync(true, true);
         }
         let events = ime::drain();
+        if !events.is_empty() { tang_android_bridge::keytrace::mark("drain", format_args!("n={}", events.len())); }
         for ev in events {
             let Some(f) = self.focused else { continue };
             match ev.kind {
