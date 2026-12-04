@@ -436,7 +436,12 @@ impl LauncherView {
                             div().absolute().right(px(16.0)).bottom(px(bottom + 80.0)).opacity(lv).occlude().child(
                                 self.fab("ws-new", ax::NEW_WORKSPACE, tang_ui::glyph::Glyph::Plus, t.accent(), t.bg()).on_click(cx.listener(|v, _, _w, cx| {
                                     let n = v.layout.workspaces.len() + 1;
+                                    // A new workspace starts with the shown one's look:
+                                    // theme, colours, icons and wallpaper (each editable after).
+                                    let look = v.current_look();
                                     if let Ok(id) = v.layout.add_workspace(&format!("Gang {n}")) {
+                                        v.state.looks.insert(tang_core::look::ws_key(&id), look);
+                                        v.state_dirty = true;
                                         v.start_workspace_rename(id);
                                     }
                                     v.layout_dirty = true;
@@ -643,6 +648,7 @@ impl LauncherView {
                 .shadow(tang_ui::hard_shadow(t.accent(), 3.0, 3.0))
                 // Clipped here, not on the card: the drop cursor sits outside it.
                 // A system-wallpaper look Tang can't read (no media permission): say so.
+                // motion: static (a label for a look with no readable wallpaper; it never comes and goes on its own)
                 .when(wall.is_none() && matches!(look.wallpaper, tang_core::look::WallpaperSrc::System), |d| {
                     d.child(div().absolute().inset_0().flex().items_center().justify_center().px_2().ty(Type::Label).text_color(c(th.text_dim())).text_center().child("System wallpaper"))
                 })
