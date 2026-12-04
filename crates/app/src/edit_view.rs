@@ -595,16 +595,18 @@ impl LauncherView {
             let cell_w = (cw - 2.0 * gx) / cols as f32;
             let cell_h = (chh - gy - dock_h - 8.0) / rows as f32;
             let sz = (cell_w.min(cell_h) * 0.72).max(6.0);
+            // Each card draws its icons in its own workspace's shape.
+            let shape = look.shape.unwrap_or(self.layout.home.icon_shape);
             let icon = |item: &tang_core::layout::Item| -> AnyElement {
                 match item {
-                    tang_core::layout::Item::App(aid) => match self.icons.get(aid) {
-                        Some((_, r)) => img(r.clone()).size(px(sz)).into_any_element(),
+                    tang_core::layout::Item::App(aid) => match self.card_icon(aid, shape) {
+                        Some(r) => img(r).size(px(sz)).into_any_element(),
                         None => div().size(px(sz)).rounded(px(sz / 2.0)).bg(c(th.accent())).into_any_element(),
                     },
                     tang_core::layout::Item::Folder(fid) => {
                         // A folder: its first four apps, 2 × 2, on a surface tile.
                         let mini = ((sz - 3.0) / 2.0).floor();
-                        let apps = self.layout.folder(fid).map(|f| f.apps.iter().take(4).filter_map(|a| self.icons.get(a).map(|(_, r)| img(r.clone()).size(px(mini)))).collect::<Vec<_>>()).unwrap_or_default();
+                        let apps = self.layout.folder(fid).map(|f| f.apps.iter().take(4).filter_map(|a| self.card_icon(a, shape).map(|r| img(r).size(px(mini)))).collect::<Vec<_>>()).unwrap_or_default();
                         div().size(px(sz)).rounded(px(sz / 3.0)).bg(c(th.surface())).p(px(1.0)).flex().flex_wrap().content_start().gap(px(1.0)).children(apps.into_iter().map(|a| a.flex_none())).into_any_element()
                     }
                     _ => div().size(px(sz)).rounded(px(sz / 4.0)).bg(c(th.surface())).into_any_element(),

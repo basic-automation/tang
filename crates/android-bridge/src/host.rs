@@ -55,16 +55,21 @@ pub static TINT: Mutex<Option<(u32, u32)>> = Mutex::new(None);
 /// hashed from the key, so every app is distinct and stable. Like the
 /// phone, the Icon shape setting masks it and the tinted style recolours it.
 pub fn icon(key: &str, px: u32) -> crate::icons::IconRgba {
+    icon_shaped(key, px, crate::icons::SHAPE.load(std::sync::atomic::Ordering::Relaxed) as u8)
+}
+
+/// [`icon`] masked with `shape` (an `IconShape` index).
+pub fn icon_shaped(key: &str, px: u32, shape: u8) -> crate::icons::IconRgba {
     let mut i = icon_raw(key, px);
-    style_icon(&mut i.bgra, px);
+    style_icon(&mut i.bgra, px, shape);
     i
 }
 
 /// Mask with the Icon shape (as `LauncherBridge.shapePath`) and tint.
-fn style_icon(bgra: &mut [u8], px: u32) {
+fn style_icon(bgra: &mut [u8], px: u32, shape: u8) {
     use tang_theme::corner_shape::{alpha_mask, outline};
     let s = px as f32;
-    let shape = tang_theme::bundle::IconShape::from_index(crate::icons::SHAPE.load(std::sync::atomic::Ordering::Relaxed) as u8);
+    let shape = tang_theme::bundle::IconShape::from_index(shape);
     let corners = shape.corners(s);
     let tint = *TINT.lock().unwrap();
     if let Some((accent, surface)) = tint {
@@ -95,7 +100,7 @@ fn icon_raw(key: &str, px: u32) -> crate::icons::IconRgba {
         for p in bgra.chunks_exact_mut(4) {
             p.swap(0, 2);
         }
-        return crate::icons::IconRgba { w: px, h: px, bgra, stamp: (0, 0) };
+        return crate::icons::IconRgba { w: px, h: px, bgra, stamp: (0, 0), shape: None };
     }
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -121,7 +126,7 @@ fn icon_raw(key: &str, px: u32) -> crate::icons::IconRgba {
             bgra[i..i + 4].copy_from_slice(&[cb, cg, cr, (a * 255.0) as u8]);
         }
     }
-    crate::icons::IconRgba { w: px, h: px, bgra, stamp: (0, 0) }
+    crate::icons::IconRgba { w: px, h: px, bgra, stamp: (0, 0), shape: None }
 }
 
 fn hsv(h: f32, s: f32, v: f32) -> (f32, f32, f32) {

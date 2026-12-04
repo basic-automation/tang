@@ -37,6 +37,9 @@ pub struct IconKey {
     /// Profile flags: a quiet (paused) work profile draws a grey badged icon.
     pub flags: u32,
     pub px: u32,
+    /// Mask other than the Icon shape setting (Edit workspaces cards show
+    /// each workspace's own shape). `None` = the setting.
+    pub shape: Option<u8>,
 }
 
 /// What an icon was rendered from; a change means the cached image is stale.
@@ -44,7 +47,15 @@ pub type IconStamp = (i64, u32);
 
 impl IconKey {
     pub fn new(app: &RawApp, px: u32) -> Self {
-        Self { id: app.id(), serial: app.serial, pkg: app.pkg.clone(), cls: app.cls.clone(), updated_ms: app.updated_ms, flags: app.flags, px }
+        Self { id: app.id(), serial: app.serial, pkg: app.pkg.clone(), cls: app.cls.clone(), updated_ms: app.updated_ms, flags: app.flags, px, shape: None }
+    }
+    /// The same icon masked with `shape` instead of the setting.
+    pub fn with_shape(mut self, shape: u8) -> Self {
+        self.shape = Some(shape);
+        self
+    }
+    fn shape_index(&self) -> u32 {
+        self.shape.map_or_else(|| SHAPE.load(std::sync::atomic::Ordering::Relaxed), u32::from)
     }
     pub fn stamp(&self) -> IconStamp {
         (self.updated_ms, self.flags)
@@ -52,7 +63,7 @@ impl IconKey {
     #[cfg(target_os = "android")]
     fn file(&self, dir: &Path) -> PathBuf {
         let mut h = DefaultHasher::new();
-        (self.serial, &self.pkg, &self.cls, self.updated_ms, self.flags, self.px, VERSION, SHAPE.load(std::sync::atomic::Ordering::Relaxed), STYLE.load(std::sync::atomic::Ordering::Relaxed)).hash(&mut h);
+        (self.serial, &self.pkg, &self.cls, self.updated_ms, self.flags, self.px, VERSION, self.shape_index(), STYLE.load(std::sync::atomic::Ordering::Relaxed)).hash(&mut h);
         dir.join(format!("{:016x}.bgra", h.finish()))
     }
 }
@@ -64,6 +75,8 @@ pub struct IconRgba {
     pub bgra: Vec<u8>,
     /// Stamp of the key it was rendered for.
     pub stamp: IconStamp,
+    /// `IconKey::shape` it was rendered for.
+    pub shape: Option<u8>,
 }
 
 struct Queue {
@@ -135,7 +148,7 @@ fn run(q: Arc<Queue>, dir: PathBuf, tx: Sender<(AppId, IconRgba)>) {
                 None => match render(env, &key, &mut buf) {
                     Ok(true) => {
                         rgba_premul_to_bgra(&mut buf);
-                        let icon = IconRgba { w: key.px, h: key.px, bgra: buf.clone(), stamp: key.stamp() };
+                        let icon = IconRgba { w: key.px, h: key.px, bgra: buf.clone(), stamp: key.stamp(), shape: None };
                         write_cached(&file, &icon);
                         Some(icon)
                     }
@@ -148,6 +161,7 @@ fn run(q: Arc<Queue>, dir: PathBuf, tx: Sender<(AppId, IconRgba)>) {
             };
             if let Some(mut icon) = icon {
                 icon.stamp = key.stamp();
+                icon.shape = key.shape;
                 if tx.send_blocking((key.id, icon)).is_err() {
                     return Ok(());
                 }
@@ -173,9 +187,9 @@ fn render(env: &mut jni::Env, key: &IconKey, buf: &mut Vec<u8>) -> Result<bool, 
         let bb = unsafe { env.new_direct_byte_buffer(buf.as_mut_ptr(), len)? };
         let r = env.call_static_method(
             cls,
-            jni::jni_str!("iconInto"),
-            jni::jni_sig!("(JLjava/lang/String;Ljava/lang/String;ILjava/nio/ByteBuffer;)Z"),
-            &[JValue::Long(key.serial as i64), JValue::Object(&p), JValue::Object(&c), JValue::Int(key.px as i32), JValue::Object(&bb)],
+            jni::jni_str!("iconIntoShaped"),
+            jni::jni_sig!("(JLjava/lang/String;Ljava/lang/String;IILjava/nio/ByteBuffer;)Z"),
+            &[JValue::Long(key.serial as i64), JValue::Object(&p), JValue::Object(&c), JValue::Int(key.px as i32), JValue::Int(key.shape_index() as i32), JValue::Object(&bb)],
         );
         if env.exception_check() {
             env.exception_describe();
@@ -200,8 +214,9 @@ fn run(q: Arc<Queue>, _dir: PathBuf, tx: Sender<(AppId, IconRgba)>) {
                 g = q.cv.wait(g).unwrap();
             }
         };
-        let mut icon = crate::host::icon(&key.pkg, key.px);
+        let mut icon = crate::host::icon_shaped(&key.pkg, key.px, key.shape_index() as u8);
         icon.stamp = key.stamp();
+        icon.shape = key.shape;
         if tx.send_blocking((key.id, icon)).is_err() {
             return;
         }
@@ -239,7 +254,7 @@ fn read_cached(file: &Path) -> Option<IconRgba> {
     if v != VERSION || data.len() != 16 + (w * h * 4) as usize {
         return None;
     }
-    Some(IconRgba { w, h, bgra: data[16..].to_vec(), stamp: (0, 0) })
+    Some(IconRgba { w, h, bgra: data[16..].to_vec(), stamp: (0, 0), shape: None })
 }
 
 #[cfg(target_os = "android")]

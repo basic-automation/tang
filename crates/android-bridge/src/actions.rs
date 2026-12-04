@@ -330,7 +330,7 @@ pub fn shortcut_icon(app: &RawApp, id: &str, px: u32) -> Option<crate::icons::Ic
     match r {
         Ok(true) => {
             crate::icons::rgba_premul_to_bgra(&mut buf);
-            Some(crate::icons::IconRgba { w: px, h: px, bgra: buf, stamp: (0, 0) })
+            Some(crate::icons::IconRgba { w: px, h: px, bgra: buf, stamp: (0, 0), shape: None })
         }
         Ok(false) => None,
         Err(e) => {

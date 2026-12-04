@@ -79,7 +79,7 @@ pub fn preview(provider: &str, serial: u64, w: u32, h: u32) -> Option<crate::ico
         return None;
     }
     crate::icons::rgba_premul_to_bgra(&mut buf);
-    Some(crate::icons::IconRgba { w, h, bgra: buf, stamp: (0, 0) })
+    Some(crate::icons::IconRgba { w, h, bgra: buf, stamp: (0, 0), shape: None })
 }
 
 /// Allocate an id without binding (pin requests bind on accept).

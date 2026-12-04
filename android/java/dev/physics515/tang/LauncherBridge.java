@@ -1145,6 +1145,11 @@ public final class LauncherBridge {
 
     /** Draw the badged icon into `out` as px*px RGBA (premultiplied). */
     public static boolean iconInto(long serial, String pkg, String cls, int px, ByteBuffer out) {
+        return iconIntoShaped(serial, pkg, cls, px, iconShape, out);
+    }
+
+    /** {@link #iconInto} masked with `shape` instead of the Icon shape setting. */
+    public static boolean iconIntoShaped(long serial, String pkg, String cls, int px, int shape, ByteBuffer out) {
         try {
             UserHandle u = user(serial);
             if (u == null) return false;
@@ -1152,7 +1157,6 @@ public final class LauncherBridge {
                     .addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(pkg, cls)), u);
             if (a == null) return false;
             int dpi = ctx.getResources().getDisplayMetrics().densityDpi;
-            int shape = iconShape;
             Drawable raw = a.getIcon(dpi);
             Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(b);

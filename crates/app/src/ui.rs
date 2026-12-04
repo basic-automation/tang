@@ -967,6 +967,9 @@ struct LauncherView {
     label_memo: std::cell::RefCell<HashMap<u64, (String, Option<String>)>>,
     icon_px: u32,
     worker: IconHandle,
+    /// Edit workspaces cards: icons masked in another workspace's shape,
+    /// keyed (app, shape). `None` = requested, not in yet.
+    card_icons: std::cell::RefCell<HashMap<(AppId, u8), Option<Arc<RenderImage>>>>,
 
     /// The search pill's field (home search, palette, drawer filter).
     search: TextFieldState,
@@ -1302,6 +1305,7 @@ impl LauncherView {
             frequent_at: std::cell::Cell::new(Instant::now()),
             tang_rects: Default::default(),
             icon_px: 0,
+            card_icons: Default::default(),
             worker,
             search: text_input::single("", text_input::cap::SEARCH),
             search_before: String::new(),
@@ -1431,6 +1435,12 @@ impl LauncherView {
                         // Drop a late result for an icon that has since changed.
                         let current = v.by_id.get(&id).map(|&i| (v.raw[i].updated_ms, v.raw[i].flags));
                         if current.is_some_and(|c| c != stamp) {
+                            continue;
+                        }
+                        if let Some(shape) = icon.shape {
+                            if let Some(img) = to_render_image(icon) {
+                                v.card_icons.borrow_mut().insert((id, shape), Some(img));
+                            }
                             continue;
                         }
                         if let Some(img) = to_render_image(icon) {
@@ -4770,6 +4780,7 @@ impl LauncherView {
         }
         self.icon_style_applied = Some(want);
         self.icons.clear();
+        self.card_icons.borrow_mut().clear();
         self.last_icon_query = None;
         self.drawer_icons_requested = false;
         self.rebuild(false);
@@ -8026,6 +8037,7 @@ impl LauncherView {
         }
         // Redraw every icon with the new mask (the cache key includes it).
         self.icons.clear();
+        self.card_icons.borrow_mut().clear();
         self.last_icon_query = None;
         self.drawer_icons_requested = false;
         self.rebuild(false);
@@ -10857,6 +10869,26 @@ fn apply_tile_shape(shape: u8) {
 }
 
 
+impl LauncherView {
+    /// Icon of `id` masked in `shape`, for a workspace card: the shared icon
+    /// when `shape` is the one on screen, else a card copy (requested once).
+    pub(super) fn card_icon(&self, id: &AppId, shape: u8) -> Option<Arc<RenderImage>> {
+        if shape == self.layout.home.icon_shape {
+            return self.icons.get(id).map(|(_, r)| r.clone());
+        }
+        let mut m = self.card_icons.borrow_mut();
+        if let Some(r) = m.get(&(id.clone(), shape)) {
+            return r.clone();
+        }
+        m.insert((id.clone(), shape), None);
+        if let Some(&i) = self.by_id.get(id) {
+            let px = (self.icon_px / 2).max(24);
+            self.worker.request([IconKey::new(&self.raw[i], px).with_shape(shape)], false);
+        }
+        None
+    }
+}
+
 fn to_render_image(mut icon: IconRgba) -> Option<Arc<RenderImage>> {
     // Icons are sRGB bitmaps; on a P3-tagged surface re-encode them so they
     // are not shown over-saturated.
@@ -10913,6 +10945,8 @@ impl Render for LauncherView {
             // Wallpaper palette chroma depends on the gamut (key includes it).
             self.refresh_wallpaper();
             self.icons.clear();
+            self.card_icons.borrow_mut().clear();
+        self.card_icons.borrow_mut().clear();
             self.last_icon_query = None;
             // Re-request home/dock/folder icons (as icon_shape/style do).
             self.rebuild(false);
@@ -10924,6 +10958,8 @@ impl Render for LauncherView {
             // Wallpaper palette chroma depends on the gamut (key includes it).
             self.refresh_wallpaper();
             self.icons.clear();
+            self.card_icons.borrow_mut().clear();
+        self.card_icons.borrow_mut().clear();
             self.last_icon_query = None;
             // Re-request home/dock/folder icons (as icon_shape/style do).
             self.rebuild(false);
