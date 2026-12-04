@@ -972,7 +972,7 @@ impl LauncherView {
             } else {
                 self.rec.query.text().to_string().into_any_element()
             };
-            self.pill_field("rec-search", FocusedField::RecSearch, body, 1.0, cx)
+            self.pill_field("rec-search", "rec-search-done", FocusedField::RecSearch, body, 1.0, !selecting, cx)
                 .mx(px(16.0))
                 .mt(px(8.0))
                 .ty(Type::P)
@@ -1472,7 +1472,7 @@ impl LauncherView {
             let style = tang_ui::text_field::TextFieldStyle::from_theme(t);
             let field = self.text_field_el("rec-note-field", FocusedField::RecNote, &style, "Jot sumthang, Enter saves it", cx);
             // Text field · Pill: ✓ (or the keyboard ✓) saves the note.
-            self.pill_field("rec-note", FocusedField::RecNote, field, 1.0, cx).into_any_element()
+            self.pill_field("rec-note", "rec-note-done", FocusedField::RecNote, field, 1.0, true, cx).into_any_element()
         });
         let note_line = match &self.rec.focus {
             Focus::Note(n) if *n == r.display_name => Some((self.rec.note_buf.text().to_string(), true)),
@@ -1490,16 +1490,19 @@ impl LauncherView {
                 if let Some(x) = &note_line { *self.rec.note_last.borrow_mut() = x.clone(); }
                 (nl > 0.0).then(|| (note_line.clone().unwrap_or_else(|| self.rec.note_last.borrow().clone()), nl))
             }.map(|((n, editing), nl)| {
+                // Editing: the pill is the box, so the old note box (fill and
+                // padding) folds away on its own level instead of nesting.
+                let box_lv = 1.0 - self.tog(253, rec_key(&r.uri), editing).clamp(0.0, 1.0);
                 div()
                     .max_h(px(160.0 * nl))
                     .overflow_hidden()
                     .opacity(nl)
                     .mx(px(16.0))
                     .mb(px(16.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
+                    .px(px(12.0 * box_lv))
+                    .py(px(8.0 * box_lv))
                     .rounded(px(12.0))
-                    .bg(if editing { muted(t) } else { ca(t.text(), 0x10) })
+                    .bg(tang_ui::enter::fade(gpui::Rgba::from(ca(t.text(), 0x10)), box_lv))
                     .ty(Type::P)
                     .child(match note_field.take() {
                         Some(f) if editing => f,

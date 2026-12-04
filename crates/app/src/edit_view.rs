@@ -447,7 +447,7 @@ impl LauncherView {
             let name: AnyElement = if renaming {
                 let field = self.text_field_el(SharedString::from(format!("ws-name-field/{i}")), FocusedField::WorkspaceRename, &tang_ui::text_field::TextFieldStyle::from_theme(&t), "Name", cx);
                 // Text field · Pill: ✓ (or the keyboard ✓) commits the name.
-                self.pill_field("ws-name-pill", FocusedField::WorkspaceRename, field, 1.0, cx).into_any_element()
+                self.pill_field("ws-name-pill", "ws-name-done", FocusedField::WorkspaceRename, field, 1.0, true, cx).into_any_element()
             } else {
                 SharedString::from(w.name.clone()).into_any_element()
             };

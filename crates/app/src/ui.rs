@@ -2335,7 +2335,13 @@ impl LauncherView {
     /// Icon button sine ripple (none under reduce motion). `fill` is the
     /// fill's own presence: 1.0 for always-shown pills, the edit level for
     /// edit-in-place fields that fold back into a label.
-    pub(super) fn pill_field(&self, id: &'static str, f: FocusedField, body: AnyElement, fill: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// `done` is the ✓'s element / a11y id. `live` gates the ✓ on the site's
+    /// own state (folder: open and renaming). The ✓ stops its press from
+    /// reaching the field's outside-tap blur, so a tap runs exactly the
+    /// keyboard-DONE path (`on_field_submit`) once. The halo is drawn outside
+    /// the 48 dp box, so the pill's layout height stays 48.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn pill_field(&self, id: &'static str, done: &'static str, f: FocusedField, body: AnyElement, fill: f32, live: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let t = self.themes.active();
         let key = tkey(id);
         let focused = self.focused == Some(f);
@@ -2348,33 +2354,57 @@ impl LauncherView {
         let mix = |a: gpui::Rgba, b: gpui::Rgba, k: f32| gpui::Rgba { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: a.a + (b.a - a.a) * k };
         // ✓: muted ring + text_dim check when empty, accent disc + bg check with text.
         let ink = mix(c(t.text_dim()), c(t.bg()), has);
+        let (disc, ring) = (tang_ui::enter::fade(accent, has), tang_ui::enter::fade(muted, 1.0 - has));
+        // The press waves the same disc and ring in place of the plain ones
+        // (the wave starts and settles on the plain circle: no step).
         let face = match self.icon_btn_ripple(id) {
             Some(tt) => div().relative().size(px(40.0)).flex().items_center().justify_center()
-                .child(tang_ui::menu::wave_burst(mix(muted, accent, has), tt).absolute().inset_0())
+                .child(tang_ui::menu::wave_burst(disc, tt).absolute().inset_0())
+                .child(tang_ui::menu::wave_ring(ring, tt, 2.0).absolute().inset_0())
                 .child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Check, ink, 24.0)),
-            None => div().size(px(40.0)).rounded(px(20.0)).bg(tang_ui::enter::fade(accent, has)).border_2().border_color(tang_ui::enter::fade(muted, 1.0 - has)).flex().items_center().justify_center()
+            None => div().size(px(40.0)).rounded(px(20.0)).bg(disc).border_2().border_color(ring).flex().items_center().justify_center()
                 .child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Check, ink, 24.0)),
         };
         // motion: static (the ✓ fades in and out with focus, opacity foc)
-        let done = (foc > 0.0).then(|| {
-            let el = div().id(gpui::ElementId::Name(format!("{id}-done").into())).relative().flex_none().size(px(48.0)).flex().items_center().justify_center()
-                .children(self.a11y.mark(format!("{id}-done"), tang_core::a11y::Role::Button, "Done", tang_core::a11y::flag::CLICKABLE))
+        let done_el = if foc > 0.0 {
+            let pressed = self.icon_btn_pressed.clone();
+            let el = div().id(done).relative().flex_none().size(px(48.0)).flex().items_center().justify_center()
+                .children(self.a11y.mark(done, tang_core::a11y::Role::Button, "Done", tang_core::a11y::flag::CLICKABLE))
                 .opacity(foc)
                 .active(|d| d.opacity(0.88))
-                .child(face);
-            // motion: static (a click handler, nothing drawn)
-            self.icon_btn_press_hook(el, id.to_string()).when(focused, |d| d.on_click(cx.listener(move |v, _, w, cx| {
-                v.on_field_submit(f, w, cx);
-                cx.notify();
-            })))
-        });
-        div().id(id).flex_none().rounded(px(28.0)).border(px(4.0)).border_color(halo)
+                .child(face)
+                // motion: static (press starts the ripple; nothing drawn here)
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                    // Keep the press from the field's outside-tap blur and the
+                    // pill's own tap: the ✓ submits, it doesn't blur first.
+                    cx.stop_propagation();
+                    let mut m = pressed.borrow_mut();
+                    let now = Instant::now();
+                    m.retain(|_, at| now.saturating_duration_since(*at) < tang_ui::menu::RIPPLE);
+                    m.insert(id.to_string(), now);
+                    window.refresh();
+                })
+                // motion: static (a release handler, nothing drawn)
+                .on_mouse_up(gpui::MouseButton::Left, cx.listener(move |v, _, w, cx| {
+                    cx.stop_propagation();
+                    if live && v.focused == Some(f) {
+                        v.on_field_submit(f, w, cx);
+                    }
+                    cx.notify();
+                }));
+            Some(el)
+        } else {
+            None
+        };
+        div().id(id).relative().flex_none()
+            // Halo: outside the box (absolute, -4 dp), so it never moves layout.
+            .child(div().absolute().top(px(-4.0)).bottom(px(-4.0)).left(px(-4.0)).right(px(-4.0)).rounded(px(28.0)).border(px(4.0)).border_color(halo))
             .child(
                 div().relative().h(px(48.0)).pl(px(16.0)).rounded(px(24.0)).bg(tang_ui::enter::fade(muted, fill))
                     .border_2().border_color(tang_ui::enter::fade(accent, foc))
                     .flex().items_center().text_color(c(t.text()))
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(body))
-                    .children(done),
+                    .children(done_el),
             )
     }
 
@@ -3093,7 +3123,7 @@ impl LauncherView {
         });
         // Name pill + Rename above the outermost ring used (flips below at the top).
         let used_r = if lay_r.slots.iter().any(|s| s.ring == 1) { rings[1].0 } else { rings[0].0 };
-        let pill_h = 64.0;
+        let pill_h = 48.0;
         let cap_h = if lay_r.pages > 1 { 20.0 } else { 0.0 };
         let above = centre.1 - used_r - icon / 2.0 - 12.0 - pill_h - cap_h;
         // No app labels in an open folder: the pill sits right below the ring.
@@ -3111,7 +3141,7 @@ impl LauncherView {
             f.name.clone().into_any_element()
         };
         // Text field · Pill: fill, ring, halo and ✓ fade with the edit (fl).
-        let name: AnyElement = self.pill_field("folder-name-pill", FocusedField::FolderRename, body, fl, cx).into_any_element();
+        let name: AnyElement = self.pill_field("folder-name-pill", "folder-name-done", FocusedField::FolderRename, body, fl, live && renaming, cx).into_any_element();
         let rename_id = fid.clone();
         let old = f.name.clone();
         use tang_core::a11y::{self as ax, flag as axf, Role as AxRole};
@@ -3125,7 +3155,7 @@ impl LauncherView {
                 div().h(px(pill_h)).px_2().flex().items_center().gap_1().rounded(px(pill_h / 2.0)).bg(ca(t.surface(), tang_ui::tokens::CARD_ALPHA))
                     .border(px(tang_ui::tokens::BORDER)).border_color(c(t.text())).when(live, |d| d.occlude())
                     .child(
-                        div().id("folder-name").relative().min_h(px(48.0)).flex().items_center().max_w(px(pill_w - 16.0)).overflow_hidden().child(name).children(ax_title).children(ax_rename)
+                        div().id("folder-name").relative().min_h(px(48.0)).flex().items_center().max_w(px(pill_w - 16.0)).child(name).children(ax_title).children(ax_rename)
                             // motion: static (a click handler, nothing drawn)
                             .when(live && !renaming, |d| d.on_click(cx.listener(move |v, _, _w, cx| {
                                 v.start_folder_rename(rename_id.clone(), old.clone());
@@ -6882,7 +6912,7 @@ impl LauncherView {
         } else {
             self.settings_query.text().to_string().into_any_element()
         };
-        self.pill_field("settings-search", FocusedField::SettingsSearch, body, 1.0, cx)
+        self.pill_field("settings-search", "settings-search-done", FocusedField::SettingsSearch, body, 1.0, self.settings_page.is_none(), cx)
             .relative()
             .children(exposed.then(|| self.a11y.mark("settings-search", tang_core::a11y::Role::EditText, if empty { ph.to_string() } else { self.settings_query.text().to_string() }, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if editing { tang_core::a11y::flag::FOCUSED } else { 0 })).flatten())
             .mx(px(16.0))
