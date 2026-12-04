@@ -978,6 +978,9 @@ struct LauncherView {
     drawer_opened_at: Option<Instant>,
     drawer_was_open: bool,
     icons_moving: std::cell::Cell<bool>,
+    /// Icon buttons pressed recently (`id:key` → press time): the sine-wave
+    /// ripple plays on their disc for `tang_ui::menu::RIPPLE`.
+    icon_btn_pressed: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, Instant>>>,
     menu: Option<Menu>,
     last_icon_query: Option<String>,
     /// Hash of the Monet ints + dark flag the wallpaper theme was made from.
@@ -1293,6 +1296,7 @@ impl LauncherView {
             drawer_opened_at: None,
             drawer_was_open: false,
             icons_moving: std::cell::Cell::new(false),
+            icon_btn_pressed: Default::default(),
             menu: None,
             last_icon_query: None,
             wallpaper_key: None,
@@ -2262,10 +2266,65 @@ impl LauncherView {
     /// scripts.
     pub(super) fn icon_btn(&self, id: &'static str, key: impl Into<String>, label: impl Into<String>, glyph: tang_ui::glyph::Glyph, fg: tang_theme::Rgb, hit: f32) -> gpui::Stateful<gpui::Div> {
         let key: String = key.into();
-        div().id(gpui::ElementId::Name(format!("{id}:{key}").into())).relative().flex_none().size(px(hit)).rounded(px(hit / 2.0)).flex().items_center().justify_center()
-            .children(self.a11y.mark(format!("{id}:{key}"), tang_core::a11y::Role::Button, label, tang_core::a11y::flag::CLICKABLE))
+        let name = format!("{id}:{key}");
+        let rip = self.icon_btn_ripple(&name).map(|t| {
+            let env = tang_ui::menu::ripple_env(t);
+            tang_ui::menu::wave_burst(ca(fg, (0x2e as f32 * env.max(0.4)).round() as u8), t).absolute().left(px(hit / 2.0 - 20.0)).top(px(hit / 2.0 - 20.0)).size(px(40.0))
+        });
+        let el = div().id(gpui::ElementId::Name(name.clone().into())).relative().flex_none().size(px(hit)).rounded(px(hit / 2.0)).flex().items_center().justify_center()
+            .children(self.a11y.mark(name.clone(), tang_core::a11y::Role::Button, label, tang_core::a11y::flag::CLICKABLE))
             .active(move |d| d.bg(ca(fg, 0x2e)))
-            .child(tang_ui::glyph::glyph_at(glyph, c(fg), 24.0))
+            .children(rip)
+            .child(tang_ui::glyph::glyph_at(glyph, c(fg), 24.0));
+        self.icon_btn_press_hook(el, name)
+    }
+
+    /// Seconds into this icon button's press ripple, if it is playing (never
+    /// under reduce motion); keeps frames coming while it runs.
+    fn icon_btn_ripple(&self, name: &str) -> Option<f32> {
+        if tang_ui::pill::reduce_motion() {
+            return None;
+        }
+        let at = *self.icon_btn_pressed.borrow().get(name)?;
+        let d = Instant::now().saturating_duration_since(at);
+        if d >= tang_ui::menu::RIPPLE {
+            return None;
+        }
+        self.icons_moving.set(true);
+        Some(d.as_secs_f32())
+    }
+
+    /// Press starts the sine-wave ripple (design: Icon button motion).
+    fn icon_btn_press_hook(&self, el: gpui::Stateful<gpui::Div>, name: String) -> gpui::Stateful<gpui::Div> {
+        let pressed = self.icon_btn_pressed.clone();
+        el.on_mouse_down(gpui::MouseButton::Left, move |_, window, _| {
+            let mut m = pressed.borrow_mut();
+            let now = Instant::now();
+            m.retain(|_, at| now.saturating_duration_since(*at) < tang_ui::menu::RIPPLE);
+            m.insert(name.clone(), now);
+            window.refresh();
+        })
+    }
+
+    /// Filled icon button (design: Icon button · Accent filled / Danger): a
+    /// 40 px `disc` with the glyph in `fg`, centred in a `hit` px hit area;
+    /// pressed dims the button (opacity 0.88; gpui has no child veil on an
+    /// ancestor's press).
+    pub(super) fn icon_btn_disc(&self, id: &'static str, key: impl Into<String>, label: impl Into<String>, glyph: tang_ui::glyph::Glyph, disc: tang_theme::Rgb, fg: tang_theme::Rgb, hit: f32) -> gpui::Stateful<gpui::Div> {
+        let key: String = key.into();
+        let name = format!("{id}:{key}");
+        // The disc's own outline waves on press (plain circle at rest).
+        let face = match self.icon_btn_ripple(&name) {
+            Some(t) => div().relative().size(px(40.0)).flex().items_center().justify_center()
+                .child(tang_ui::menu::wave_burst(c(disc), t).absolute().inset_0())
+                .child(tang_ui::glyph::glyph_at(glyph, c(fg), 24.0)),
+            None => div().size(px(40.0)).rounded(px(20.0)).bg(c(disc)).flex().items_center().justify_center().child(tang_ui::glyph::glyph_at(glyph, c(fg), 24.0)),
+        };
+        let el = div().id(gpui::ElementId::Name(name.clone().into())).relative().flex_none().size(px(hit)).flex().items_center().justify_center()
+            .children(self.a11y.mark(name.clone(), tang_core::a11y::Role::Button, label, tang_core::a11y::flag::CLICKABLE))
+            .active(|d| d.opacity(0.88))
+            .child(face);
+        self.icon_btn_press_hook(el, name)
     }
 
     /// One home / dock icon: tap launches, label per the grid rule.

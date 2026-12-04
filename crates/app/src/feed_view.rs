@@ -1755,7 +1755,7 @@ impl LauncherView {
                 body = body.child(div().p_4().rounded(px(12.0)).bg(c(k.code)).relative().children(self.a11y.mark("feed-reader-error", ax::Role::View, msg.clone(), 0)).child(read_text(face, rd.size_dp(), lh, false, c(k.text), msg)))
                     // ⟳ Retry and ↗ Open in browser.
                     .child(div().flex().gap_2().ml(px(-12.0))
-                        .child(self.icon_btn("feed-reader-retry", "", "Retry", tang_ui::glyph::Glyph::Retry, k.text, 48.0).on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_entry(e2.clone(), cx); cx.notify(); })))
+                        .child(self.icon_btn_disc("feed-reader-retry", "", "Retry", tang_ui::glyph::Glyph::Retry, self.themes.active().accent(), self.themes.active().bg(), 48.0).on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_entry(e2.clone(), cx); cx.notify(); })))
                         .child(self.icon_btn("feed-reader-browser", "", "Open in browser", tang_ui::glyph::Glyph::Open, k.text, 48.0).on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&l2, true); }))))
             }
             Some(Ok(a)) => {

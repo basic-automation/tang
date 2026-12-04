@@ -1104,7 +1104,7 @@ impl LauncherView {
                     .gap(px(12.0))
                     .child(div().ty(Type::P).text_color(c(t.text_dim())).child(self.rolled(195, 0, &msg)))
                     .children(retry.then(|| {
-                        div().opacity(rt_lv).ml(px(-12.0)).child(self.icon_btn("rec-retry", "", "Retry", Glyph::Retry, t.text(), 48.0).on_click(cx.listener(|v, _, _w, cx| {
+                        div().opacity(rt_lv).ml(px(-12.0)).child(self.icon_btn_disc("rec-retry", "", "Retry", Glyph::Retry, t.accent(), t.bg(), 48.0).on_click(cx.listener(|v, _, _w, cx| {
                             v.rec.error = None;
                             v.rec.access = br::access();
                             v.rec_reload(cx);
