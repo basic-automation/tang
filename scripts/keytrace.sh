@@ -2,14 +2,15 @@
 # Keystroke timing for the search-drawer stall: where does the frame after
 # the first key lose its time? (ROADMAP Phase 8, 2026-12-04 morning run.)
 #
-#   scripts/keytrace.sh RESTORE_APK [REPS]
+#   scripts/keytrace.sh [REPS]
 #
 # Builds Tang with TANG_KEYTRACE=1 (native timers, crates/android-bridge/src/
 # keytrace.rs) and turns on the Java timers with `log.tag.TangKT=DEBUG`, backs
 # up Tang's files, installs, then per rep: opens the drawer, waits idle,
 # types "tang" with `input text` (the frame-check search gesture), dumps
 # SurfaceFlinger's present times for the keystrokes, Back x2. Afterwards it
-# resets the log property, reinstalls RESTORE_APK (the build the phone had),
+# resets the log property, reinstalls the APK the phone had (pulled from the
+# phone before anything is installed),
 # restores the files and animator scale 1.0, and prints the report
 # (scripts/keytrace-report.py).
 #
@@ -18,13 +19,16 @@
 # first (docs/notes/motion-phone-runbook.md); unlock it, Tang on home page 0.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-RESTORE_APK=${1:?usage: scripts/keytrace.sh RESTORE_APK [REPS]}
-REPS=${2:-8}
-[ -f "$RESTORE_APK" ] || { echo "no such APK: $RESTORE_APK" >&2; exit 2; }
+REPS=${1:-8}
 pkg=dev.physics515.tang
 OUT=${OUT:-/tmp/keytrace-$(date +%Y%m%d-%H%M%S)}
 mkdir -p "$OUT"
 adb get-state >/dev/null
+# The build the phone runs now, put back at the end.
+RESTORE_APK="$OUT/phone-before.apk"
+adb pull "$(adb shell pm path $pkg | tr -d '\r' | sed -n 's/^package://p' | grep base.apk | head -1)" "$RESTORE_APK" >/dev/null
+[ -s "$RESTORE_APK" ] || { echo "keytrace: could not pull the installed APK; nothing changed" >&2; exit 2; }
+echo "keytrace: saved the installed APK to $RESTORE_APK"
 
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}
