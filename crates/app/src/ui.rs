@@ -8693,11 +8693,13 @@ impl LauncherView {
                                 .items_center()
                                 .gap_3()
                                 .text_color(c(t.text()))
-                                .child("Not a damn thang.")
+                                .child(div().relative().child("Not a damn thang.").children(self.a11y.mark("drawer-nomatch", tang_core::a11y::Role::View, "Not a damn thang. Check T9 mode, or ask the web.", 0)))
                                 .child(div().ty(Type::P).text_color(c(t.text_dim())).child("Check T9 mode, or ask the web."))
                                 .child(
                                     div()
                                         .id("drawer-web")
+                                        .relative()
+                                        .children(self.a11y.mark_slop("drawer-web", tang_core::a11y::Role::Button, "Search the web", tang_core::a11y::flag::CLICKABLE, 6.0))
                                         .px_4()
                                         .py_2()
                                         .rounded(px(18.0))
@@ -11517,11 +11519,16 @@ impl Render for LauncherView {
                 .flex_col()
                 .gap_2()
                 .text_color(c(t.text()))
-                .child(format!("Nothang matches “{}”", self.search.text().trim()))
+                .child({
+                    let msg = format!("Nothang matches “{}”", self.search.text().trim());
+                    div().relative().children(self.a11y.mark("results-nomatch", tang_core::a11y::Role::View, format!("{msg}. Check T9 mode, or ask the web."), 0)).child(msg)
+                })
                 .child(div().ty(Type::P).text_color(c(t.text_dim())).child("Check T9 mode, or ask the web."))
                 .child(
                     div()
                         .id("results-web")
+                        .relative()
+                        .children(self.a11y.mark_slop("results-web", tang_core::a11y::Role::Button, "Search the web", tang_core::a11y::flag::CLICKABLE, 6.0))
                         .self_start()
                         .px_4()
                         .py_2()
