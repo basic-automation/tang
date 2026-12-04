@@ -227,6 +227,7 @@ impl LauncherView {
         self.layout.current_page = None;
         // The switch wins over a page settle (motion-polish item 1).
         self.page_snap();
+        self.sync_look_shape();
         if self.current_look().colors != before.colors {
             let old = self.themes.active().clone();
             self.apply_bundle();
@@ -252,6 +253,13 @@ impl LauncherView {
         match self.state.looks.get(&k) {
             Some(l) if !l.inherit => k,
             _ => look::DEFAULT_LOOK.into(),
+        }
+    }
+
+    /// Show the shown look's icon shape (workspace switch, start).
+    pub(super) fn sync_look_shape(&mut self) {
+        if let Some(s) = self.current_look().shape {
+            self.set_icon_shape_value(s, false);
         }
     }
 
@@ -340,6 +348,14 @@ impl LauncherView {
         }
         if look::ensure(&mut self.state, &self.layout) {
             self.state_dirty = true;
+        }
+        // Icon shape moved from one global setting onto each look.
+        let global = self.layout.home.icon_shape;
+        for l in self.state.looks.values_mut() {
+            if l.shape.is_none() {
+                l.shape = Some(global);
+                self.state_dirty = true;
+            }
         }
         // Repair looks whose colours lag their theme background.
         for l in self.state.looks.values_mut() {
@@ -501,11 +517,20 @@ impl LauncherView {
         };
         let bg = self.look_at(key).preset.filter(|p| p.id == id).map_or(0, |p| p.bg);
         log::info!("preset {id} (background {bg}) → look {key}");
-        self.edit_look(key, |l| l.apply_preset(&b, bg));
-        // Themes are presets: the shape is copied into the Icon shape
-        // setting once, then edited on its own like everything else.
-        if let Some(shape) = b.shape {
-            self.set_icon_shape_value(shape.index(), staged);
+        let shape = b.shape.map(|s| s.index());
+        self.edit_look(key, |l| {
+            l.apply_preset(&b, bg);
+            if shape.is_some() {
+                l.shape = shape;
+            }
+        });
+        // Themes are presets: the shape is copied into the look once, then
+        // edited on its own like everything else. Shown now only when this
+        // look owns the shown workspace.
+        if let Some(shape) = shape {
+            if key == self.owner_key(self.current_ws()) {
+                self.set_icon_shape_value(shape, staged);
+            }
         }
         self.apply_bundle();
     }

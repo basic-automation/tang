@@ -149,6 +149,10 @@ pub struct Look {
     pub dark: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<PresetStamp>,
+    /// Icon shape (`IconShape::index`) this look's workspace shows. `None`
+    /// (older looks): filled from the global setting on start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<u8>,
 }
 
 /// Stable content fingerprint of a bundle (backdrop, colours, icons).
@@ -192,6 +196,7 @@ impl Look {
                 icons,
                 dark,
                 preset: Some(stamp),
+                shape: b.shape.map(|s| s.index()),
             };
         }
         let dark = b.suggests_dark(bg as usize);
@@ -199,7 +204,7 @@ impl Look {
             let (mode, pc) = tuning.unwrap_or_default();
             ColorSrc::Wallpaper { mode, vibrance: pc.vibrance, hue_shift: pc.hue_shift }
         });
-        Look { inherit: false, wallpaper: WallpaperSrc::Bundle { id: b.id.clone(), bg }, colors, icons, dark: Some(dark), preset: Some(stamp) }
+        Look { inherit: false, wallpaper: WallpaperSrc::Bundle { id: b.id.clone(), bg }, colors, icons, dark: Some(dark), preset: Some(stamp), shape: b.shape.map(|s| s.index()) }
     }
 
     /// A look on a theme's colours whose wallpaper is another background of
@@ -226,7 +231,10 @@ impl Look {
     /// wallpaper-colour tuning if it has one.
     pub fn apply_preset(&mut self, b: &Bundle, bg: u32) {
         let tuning = self.colors.tuning();
+        let shape = self.shape;
         *self = Look::from_preset(b, bg, tuning);
+        // A theme without a shape keeps the one this look had.
+        self.shape = self.shape.or(shape);
     }
 
     /// The fixed palette shown now (by [`Look::dark`]); `None` for
@@ -695,6 +703,24 @@ mod tests {
         assert!(old.is_dark(false));
         let old: Look = toml::from_str(&toml::to_string(&old).unwrap()).unwrap();
         assert_eq!(old.dark, None);
+    }
+
+    /// Each look carries its own icon shape: a theme copies its shape in,
+    /// a theme without one (Wallpaper) keeps the look's, and it survives
+    /// state.toml.
+    #[test]
+    fn look_carries_its_shape() {
+        let bs = bundles();
+        let stone = bs.iter().find(|b| b.id == "stone").unwrap();
+        let mut l = Look::from_preset(stone, 0, None);
+        assert_eq!(l.shape, Some(bundle::IconShape::Bevel.index()));
+        l.shape = Some(bundle::IconShape::Squircle.index());
+        l.apply_preset(&Bundle::wallpaper(), 0);
+        assert_eq!(l.shape, Some(bundle::IconShape::Squircle.index()));
+        l.apply_preset(stone, 0);
+        assert_eq!(l.shape, Some(bundle::IconShape::Bevel.index()));
+        let back: Look = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back.shape, l.shape);
     }
 
     /// Icon shape is its own setting (`HomePrefs::icon_shape`): picking one

@@ -1369,6 +1369,7 @@ impl LauncherView {
         if fresh_install {
             this.first_run_look();
         }
+        this.sync_look_shape();
         this.migrate_tang_widgets();
         this.apply_bundle();
 
@@ -7998,6 +7999,11 @@ impl LauncherView {
     }
 
     fn apply_icon_shape(&mut self, shape: u8, cx: &mut Context<Self>) {
+        // The shape belongs to the shown workspace's look.
+        let key = self.look_key_for(None);
+        if self.look_at(&key).shape != Some(shape) {
+            self.edit_look(&key, |l| l.shape = Some(shape));
+        }
         if self.set_icon_shape_value(shape, false) {
             self.save_layout(cx);
         }
