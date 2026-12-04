@@ -673,16 +673,14 @@ pub fn animated_search_pill(
         .h(px(height + SHADOW))
         .pr(px(SHADOW))
         .pb(px(SHADOW))
-        .child(
-            div()
-                .absolute()
-                .top(px(SHADOW))
-                .left(px(SHADOW))
-                .right(px(0.))
-                .bottom(px(0.))
-                .rounded(px(RADIUS_PILL))
-                .bg(c(t.accent())),
-        )
+        .child({
+            let sh = div().absolute().top(px(SHADOW)).left(px(SHADOW)).right(px(0.)).bottom(px(0.));
+            // A keystroke waves the shadow with the body and ring (text_motion::key_wave).
+            match m.key_wave_ms {
+                Some(ms) => sh.child(crate::text_motion::key_wave(c(t.accent()).into(), None, RADIUS_PILL, ms as f32 / 1000.0).absolute().inset_0()),
+                None => sh.rounded(px(RADIUS_PILL)).bg(c(t.accent())),
+            }
+        })
         .child(lift)
         .child(ring_follows_press(focus_ring(t, m.focused, m.key_wave_ms.map(|ms| ms as f32 / 1000.0)).into_any_element(), "ring-launch", m.launch_seq, LAUNCH, LAUNCH_SPRING))
         .when(state == PillState::Error, |s| s.child(error_ring(t, m.reduce_motion)));
