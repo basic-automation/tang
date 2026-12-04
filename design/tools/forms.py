@@ -571,6 +571,29 @@ def wave_disc(b, f, cx, cy, r, ms, fill, amp=0.06, stroke=None):
     return b.path(f, pts, stroke, 2 if stroke else 0, fill=fill, closed=True)
 
 
+def wave_pts(pts, cx, cy, ms, amp=0.06):
+    """Each point moved along its ray from (cx, cy) by the press ripple (menu.rs ripple_radius)."""
+    if ms is None: return pts
+    ts = ms / 1000; env = math.exp(-ts / 0.11) * max(0.0, 1 - ts / 0.36); phi = 2 * math.pi * 3 * ts
+    out = []
+    for x, y in pts:
+        th = math.atan2(y - cy, x - cx); k = 1 + amp * env * math.sin(6 * th + phi)
+        out.append((cx + (x - cx) * k, cy + (y - cy) * k))
+    return out
+
+
+def rrect_pts(x, y, w, h, r, n=10):
+    pts = []
+    for (ccx, ccy, a0) in ((x + w - r, y + r, -90), (x + w - r, y + h - r, 0), (x + r, y + h - r, 90), (x + r, y + r, 180)):
+        for i in range(n + 1):
+            a = math.radians(a0 + 90 * i / n); pts.append((ccx + r * math.cos(a), ccy + r * math.sin(a)))
+    return pts
+
+
+def ell_pts(cx, cy, rx, ry, n=72):
+    return [(cx + rx * math.cos(2 * math.pi * k / n), cy + ry * math.sin(2 * math.pi * k / n)) for k in range(n)]
+
+
 @board
 def icon_button():
     def v(kind, state, glyph=None):
@@ -785,10 +808,6 @@ def switch(b, f, x, y, p=0.0, stretch=None, pressed=False, focused=False, knob_p
     g = b.frame("switch", x, y, 36, 20, "#00000000", parent=f, clip=False)
     if o is not None: op(b, g, o)
     if focused: R(b, g, -4, -4, 44, 28, "none", 14, stroke=t["accent"], sw=2, name="focus ring")
-    if ripple is not None:   # ms; envelope exp(-t/0.09)*max(0, 1-t/0.28)
-        ts = ripple / 1000; e = math.exp(-ts / 0.09) * max(0, 1 - ts / 0.28)
-        rr = 10 + 14 * ts / 0.28
-        op(b, b.ell(g, 26, 10, rr, t["accent"]), max(0.12, min(0.5, e * 0.6)))
     R(b, g, 0, 0, 36, 20, t["muted"], 10, name="track off")
     if p > 0:
         ink = R(b, g, 0, 0, 20 + 16 * p, 20, t["accent"], 10, name="accent ink")
@@ -798,6 +817,10 @@ def switch(b, f, x, y, p=0.0, stretch=None, pressed=False, focused=False, knob_p
     if pressed: st = max(st, 1.4)
     kw = 16 * st; kx = 2 + 16 * kp + 8 - kw / 2
     kx = max(0, min(36 - kw, kx))           # stretch stays inside the track; drag may rubber-band 2 dp past the inset
+    if ripple is not None:   # ms: the knob's outline waves (sine ripple, 360 ms), both directions
+        kc = t["surface"] if p >= 0.5 else t["dim"]
+        b.path(g, wave_pts(ell_pts(kx + kw / 2, 10, kw / 2, 8), kx + kw / 2, 10, ripple, 0.16), None, 0, fill=kc, closed=True)
+        return g
     R(b, g, kx, 2, kw, 16, t["dim"], 8, name="knob off")
     if p > 0: op(b, R(b, g, kx, 2, kw, 16, t["surface"], 8, name="knob on"), p)
     return g
@@ -821,7 +844,7 @@ def toggle_board():
     V = [(f"Kind=Animated, State={s}", v(s), FW, 48) for s in ("Off", "On", "Pressed", "Focused", "Disabled", "Pending")] + \
         [("Kind=Static, State=On", v("On", "Static"), FW, 48)]
     def flip(p): return lambda b, f: toggle_row(b, f, 16, "Show notification dots", p)
-    def rip(ms): return lambda b, f: toggle_row(b, f, 16, "Show notification dots", 1, ripple=ms)
+    def rip(ms): return lambda b, f: toggle_row(b, f, 16, "Show notification dots", min(1, ms / 240), knob_p=min(1, ms / 240), stretch=1.0, ripple=ms)
     def kn(pos, p=None, st=1.0): return lambda b, f: toggle_row(b, f, 16, "Show notification dots", pos if p is None else p, knob_p=pos, stretch=st)
     def shake(dx, o=0.38): return lambda b, f: switch(b, f, FW - 56 + dx, 30, 1, o=o) and T(b, f, "Show notification dots", 20, 32, 12, t["text"])   # shake shown at ±6 (0.5 of the 12 dp command-bar travel)
     return dict(name="Toggle switch", status="In app, design differs",
@@ -829,11 +852,11 @@ def toggle_board():
         props=["Kind: Animated (toggle_ex), Static (read-only Row::toggle, permissions tab)", "State: Off, On, Pressed, Focused, Disabled, Pending", "Label: text property (literal setting name)"],
         tokens=["on: track accent, knob surface (right)", "off: track muted, knob text_dim (left)", "focus ring: accent", "disabled: 38 %"],
         code="ui/menu.rs:66-69 SWITCH_W 36, SWITCH_H 20, KNOB 16 (inset 2, travel 16, fully rounded) · menu.rs:496 switch, :1042 toggle_ex. Was drawn radius 10 track + 7 knob in build.py toggle() L565: redrawn from code here.",
-        motion_doc=["Flip: LIFT spring; knob stretches ×(1 + 0.4 sin πp); accent ink grows from the left, alpha p/0.15", "On-ripple 280 ms: exp(−t/0.09)·max(0, 1 − t/0.28)",
+        motion_doc=["Flip: LIFT spring; knob stretches ×(1 + 0.4 sin πp); accent ink grows from the left, alpha p/0.15", "Switch ripple: from the tap, the knob's outline waves like an Icon button press, r(θ)(1 + 0.06·env·sin(6θ + φ)), 360 ms, on and off alike",
                     "Pending: after 150 ms the knob parks at p = 0.7 and breathes (1.2 s)", "Refused: knob returns from 0.7, then head-shakes", "Drag: rubber-band 2 dp past the ends; release at p ≥ 0.5 = on", "Disabled tap: head-shake at 0.5 amplitude",
-                    "Flip lands round with a small overshoot (500/18/1); off mirrors on: ink drains back the way it came, no ripple",
+                    "Flip lands round with a small overshoot (500/18/1); off mirrors on: ink drains back the way it came, knob waves the same",
                     "Pending only after 150 ms with no answer (quick prefs never show it); confirmed → finishes the flip; refused reuses the drop-refused head shake",
-                    "Reduce motion: state changes only"],
+                    "Reduce motion: state changes only, no wave"],
         notes=["Flips on tap; Pending while the system confirms; Disabled when the setting is managed elsewhere (a permission not granted).",
                "Used in the long-press menu (Permissions tab, Static) and in Settings rows (Animated).",
                "Spec P (design, not in code): a sticker, the track over a 2 dp hard text shadow; finger down presses it 2 dp onto the shadow (600/22/1); drag rubber-bands 4 dp. Code draws the flat track and 2 dp rubber-band.",
@@ -841,38 +864,48 @@ def toggle_board():
         variants=V, label_prop="Label",
         captions={V[0][0]: "muted track, text_dim knob on the left.", V[1][0]: "accent track, surface knob on the right.", V[2][0]: "Knob stretches while held.",
                   V[3][0]: "2 dp accent ring.", V[4][0]: "38 %; a tap head-shakes at half amplitude.", V[5][0]: "After 150 ms: knob parks at p = 0.7 and breathes.",
-                  V[6][0]: "Permissions tab: read-only, the row opens system settings.", "Flipping · mid-flip": "p = 0.5: knob stretched ×1.4 mid-travel.", "On-ripple · 40 ms": "Accent ripple spreads from the knob (280 ms).", "Dragging · 2 dp past the end": "Rubber-bands 2 dp past the end.", "Refused · back from 0.7": "Knob returns from 0.7, then shakes."},
+                  V[6][0]: "Permissions tab: read-only, the row opens system settings.", "Flipping · mid-flip": "p = 0.5: knob stretched ×1.4 mid-travel.", "Knob wave · 60 ms": "The knob's outline waves from the tap (360 ms).", "Dragging · 2 dp past the end": "Rubber-bands 2 dp past the end.", "Refused · back from 0.7": "Knob returns from 0.7, then shakes."},
         extras=[("Flipping · mid-flip", lambda b, f: toggle_row(b, f, 0, "Show notification dots", 0.5), FW, 48),
-                ("On-ripple · 40 ms", lambda b, f: toggle_row(b, f, 0, "Show notification dots", 1, ripple=40), FW, 48),
+                ("Knob wave · 60 ms", lambda b, f: toggle_row(b, f, 0, "Show notification dots", 0.6, ripple=60), FW, 48),
                 ("Dragging · 2 dp past the end", lambda b, f: toggle_row(b, f, 0, "Show notification dots", 1, knob_p=1.12, stretch=1.0), FW, 48),
                 ("Refused · back from 0.7", lambda b, f: (toggle_row(b, f, 0, "Show notification dots", 0.35, knob_p=0.35, stretch=1.1)), FW, 48)],
         inst_labels={V[6][0]: "Location (read-only)"},
         themes=[V[0][0], V[1][0], V[4][0], V[5][0]],
         motion=[("Flip · LIFT spring (knob stretch), ~240 ms", [("0 ms · p = 0", flip(0), FW, 80), ("~90 ms · p = 0.5 · ×1.4", flip(0.5), FW, 80), ("~240 ms · p = 1", flip(1), FW, 80)]),
-                ("On-ripple · 280 ms", [("0 ms", rip(0), FW, 80), ("90 ms", rip(90), FW, 80), ("280 ms", rip(279), FW, 80)]),
+                ("Knob wave on switch · 360 ms, both ways (exaggerated)", [("0 ms", rip(0), FW, 80), ("60 ms", rip(60), FW, 80), ("160 ms", rip(160), FW, 80), ("360 ms", rip(359), FW, 80)]),
                 ("Pending → refused", [("150 ms · parks at 0.7", kn(0.7, 0.7), FW, 80), ("0.6 s · breathe", kn(0.7, 0.7, 1.08), FW, 80), ("refused · returns", kn(0.2, 0.2), FW, 80), ("shake", kn(0.06, 0.0), FW, 80), ("off", kn(0, 0.0), FW, 80)]),
                 ("Drag · rubber-band, release at p ≥ 0.5 = on", [("finger at 0.3", kn(0.3, 0.3, 1.0), FW, 80), ("finger at 0.6", kn(0.6, 0.6, 1.0), FW, 80), ("past the end · +2 dp", kn(1.12, 1, 1.0), FW, 80), ("released · settles on", kn(1, 1, 1.0), FW, 80)]),
-                ("Flip off · ink drains, no ripple, ~240 ms", [("0 ms · p = 1", flip(1), FW, 80), ("~90 ms · p = 0.5 · ×1.4", flip(0.5), FW, 80), ("~180 ms · p = 0.15", flip(0.15), FW, 80), ("~240 ms · p = 0", flip(0), FW, 80)]),
+                ("Flip off · ink drains (knob waves as above), ~240 ms", [("0 ms · p = 1", flip(1), FW, 80), ("~90 ms · p = 0.5 · ×1.4", flip(0.5), FW, 80), ("~180 ms · p = 0.15", flip(0.15), FW, 80), ("~240 ms · p = 0", flip(0), FW, 80)]),
                 ("Pending → confirmed", [("tap · p = 0", kn(0, 0.0), FW, 80), ("150 ms · parks at 0.7", kn(0.7, 0.7), FW, 80), ("breathes ±1 dp", kn(0.7, 0.7, 1.08), FW, 80), ("confirmed · finishes", kn(1, 1), FW, 80)]),
                 ("Disabled tap · head-shake, 0.5 amplitude", [("0 ms", shake(0), FW, 80), ("~190 ms · −6", shake(-6), FW, 80), ("~380 ms · +6", shake(6), FW, 80), ("~570 ms", shake(0), FW, 80)])])
 
 
-def checkbox(b, f, x, y, kind="List", lv=0.0, pressed=False):
+def checkbox(b, f, x, y, kind="List", lv=0.0, pressed=False, wave=None):
     s = 22 if kind == "List" else 20
     sw = 2 if kind == "List" else 1.5
-    R(b, f, x, y, s, s, "none", 6, stroke=t["text"], sw=sw, name="box")
+    cx, cy = x + s / 2, y + s / 2
+    if wave is not None:   # ms: the box's outline waves (sine ripple, 360 ms, exaggerated)
+        ring = t["accent"] if lv >= 0.5 else t["text"]
+        b.path(f, wave_pts(rrect_pts(x, y, s, s, 6), cx, cy, wave, 0.16), None, 0, fill=ring, closed=True)
+        b.path(f, wave_pts(rrect_pts(x + sw, y + sw, s - 2 * sw, s - 2 * sw, 6 - sw), cx, cy, wave, 0.16), None, 0, fill=t["accent"] if lv > 0 else t["bg"], closed=True)
+    else:
+        R(b, f, x, y, s, s, "none", 6, stroke=t["text"], sw=sw, name="box")
+        if lv > 0: op(b, R(b, f, x, y, s, s, t["accent"], 6, name="checked fill"), min(1, lv * 2))
     if lv > 0:
-        op(b, R(b, f, x, y, s, s, t["accent"], 6, name="checked fill"), lv)
-        k = 0.3 + 0.7 * lv
-        g = b.frame("check", x, y, s, s, "#00000000", parent=f, clip=False); op(b, g, lv)
-        icon(b, g, "check", s / 2, s / 2, 16 * k, t["bg"])
+        # The check strokes in: short arm, then long arm, to length lv of the whole.
+        P = [(x + 0.27 * s, y + 0.52 * s), (x + 0.44 * s, y + 0.69 * s), (x + 0.75 * s, y + 0.34 * s)]
+        L = [math.dist(P[0], P[1]), math.dist(P[1], P[2])]; left = lv * sum(L); pts = [P[0]]
+        for i in range(2):
+            if left <= 0: break
+            fr = min(1, left / L[i]); pts.append((P[i][0] + (P[i + 1][0] - P[i][0]) * fr, P[i][1] + (P[i + 1][1] - P[i][1]) * fr)); left -= L[i]
+        if len(pts) > 1: b.path(f, pts, t["bg"], 2 * s / 22, closed=False)
 
 
-def check_row(b, f, y, label, kind="List", lv=0.0, pressed=False, w=FW):
+def check_row(b, f, y, label, kind="List", lv=0.0, pressed=False, w=FW, wave=None):
     H_ = 52 if kind == "List" else 48
     if pressed: R(b, f, 0, y, w, H_, t["muted"], 0, name="row pressed")
     s = 22 if kind == "List" else 20
-    checkbox(b, f, 20, y + (H_ - s) / 2, kind, lv)
+    checkbox(b, f, 20, y + (H_ - s) / 2, kind, lv, wave=wave)
     return T(b, f, label, 20 + s + 12, label_y(y + H_ / 2, 12), 12, t["text"], name="Label")
 
 
@@ -885,33 +918,39 @@ def checkbox_board():
             hits(b, f, [(0, 0, FW, H_, 0)]); return lab
         return fn
     V = [(f"Kind={k}, State={s}", v(k, s), FW, 52 if k == "List" else 48) for k in ("List", "Multi-select") for s in ("Unchecked", "Checked", "Pressed")]
-    def anim(lv): return lambda b, f: check_row(b, f, 14, "The Verge", "List", lv)
+    def anim(lv, ms=None): return lambda b, f: check_row(b, f, 14, "The Verge", "List", lv, wave=ms)
     return dict(name="Checkbox", status="In app",
         purpose="Pick any number of items: feed source lists and Recordings multi-select.",
         props=["Kind: List (feed, 22 box), Multi-select (Recordings, 20 box)", "State: Unchecked, Checked, Pressed", "Label: text property"],
         tokens=["border: text", "checked: accent fill, check in bg", "pressed row: muted"],
-        code="feed_view.rs ~L2081 RowMarker::Check (box 22, radius 6, border 2, check 16, row min 52, padding 20, gap 12) · rec_row.rs ~L103 (box 20, radius 6, border 1.5).",
-        motion_doc=["Level animation tog(): fill fades in while the check scales 0.3 → 1; unchecking reverses"],
+        code="tang_ui::marker(MarkerKind::Check) · feed_view.rs sheet_row (box 22, radius 6, border 2, check stroke 2, row min 52, padding 20, gap 12). Multi-select 20 box: design.",
+        motion_doc=["Level animation tog(): the box fills in and the check strokes itself in (short arm, then long arm); unchecking draws it back out",
+                    "Press: the box's outline waves like an Icon button, r(θ)(1 + 0.06·env·sin(6θ + φ)), 360 ms (tang_ui::marker)", "Reduce motion: level only, no wave"],
         variants=V, label_prop="Label",
         captions={V[0][0]: "Empty box, 2 dp text border.", V[1][0]: "accent fill, bg check.", V[2][0]: "Row fills muted while held.",
-                  V[3][0]: "20 box, 1.5 dp border.", V[4][0]: "Selected in multi-select.", V[5][0]: "Row fills muted.", "Animating · level 0.5": "Fill half in; check at ×0.65."},
+                  V[3][0]: "20 box, 1.5 dp border.", V[4][0]: "Selected in multi-select.", V[5][0]: "Row fills muted.", "Animating · level 0.5": "Fill half in; check drawn halfway."},
         extras=[("Animating · level 0.5", lambda b, f: check_row(b, f, 0, "The Verge", "List", 0.5), FW, 52)],
         themes=[V[0][0], V[1][0], V[2][0], V[4][0]],
-        motion=[("Check · tog() level, ~160 ms", [("0 ms", anim(0), FW, 80), ("~80 ms · check ×0.65", anim(0.5), FW, 80), ("~160 ms", anim(1), FW, 80)]),
-                ("Uncheck · reverses, ~160 ms", [("0 ms", anim(1), FW, 80), ("~80 ms", anim(0.5), FW, 80), ("~160 ms", anim(0), FW, 80)]),
+        motion=[("Check · box waves, check strokes in (wave exaggerated)", [("0 ms", anim(0, 0), FW, 80), ("60 ms · short arm", anim(0.3, 60), FW, 80), ("160 ms · long arm", anim(0.8, 160), FW, 80), ("360 ms", anim(1), FW, 80)]),
+                ("Uncheck · box waves, check draws back out", [("0 ms", anim(1, 0), FW, 80), ("60 ms", anim(0.6, 60), FW, 80), ("160 ms", anim(0.15, 160), FW, 80), ("360 ms", anim(0), FW, 80)]),
                 ("Pressed row · muted in 60 ms, out 120 ms", [(l_, (lambda pr_: lambda b, f: check_row(b, f, 14, "The Verge", "List", 0, pr_))(pr_), FW, 80) for l_, pr_ in (("0 ms", False), ("60 ms · held", True), ("120 ms after release", False))])])
 
 
-def radio(b, f, cx, cy, lv=0.0):
+def radio(b, f, cx, cy, lv=0.0, wave=None):
+    if wave is not None:   # ms: the ring waves (sine ripple, 360 ms, exaggerated)
+        b.path(f, wave_pts(ell_pts(cx, cy, 11, 11), cx, cy, wave, 0.16), None, 0, fill=t["accent"] if lv >= 0.5 else t["text"], closed=True)
+        b.path(f, wave_pts(ell_pts(cx, cy, 9, 9), cx, cy, wave, 0.16), None, 0, fill=t["bg"], closed=True)
+        if lv > 0: b.ell(f, cx, cy, 5 * lv, t["accent"])
+        return
     b.ell(f, cx, cy, 11, "none", stroke=t["text"], sw=2)
     if lv > 0:
         op(b, b.ell(f, cx, cy, 11, "none", stroke=t["accent"], sw=2), lv)
         b.ell(f, cx, cy, 5 * lv, t["accent"])
 
 
-def radio_row(b, f, y, label, lv=0.0, bgc=None, w=FW):
+def radio_row(b, f, y, label, lv=0.0, bgc=None, w=FW, wave=None):
     if bgc: R(b, f, 0, y, w, 52, bgc, 0, name="row fill")
-    radio(b, f, 31, y + 26, lv)
+    radio(b, f, 31, y + 26, lv, wave)
     return T(b, f, label, 54, label_y(y + 26, 12), 12, t["text"], name="Label")
 
 
@@ -925,19 +964,20 @@ def radio_board():
     V = [(f"State={s}", v(s), FW, 52) for s in ("Unselected", "Selected", "Pressed", "Current")]
     def swap(p):
         def fn(b, f):
-            radio_row(b, f, 8, "Every 6 hours", 1 - p); radio_row(b, f, 60, "Every 12 hours", p)
+            radio_row(b, f, 8, "Every 6 hours", 1 - p); radio_row(b, f, 60, "Every 12 hours", p, wave=p * 360 if p < 1 else None)
         return fn
     return dict(name="Radio row", status="In app",
         purpose="Pick exactly one option in a list (refresh interval, reading palette, sources).",
         props=["State: Unselected, Selected, Pressed, Current", "Label: text property"],
         tokens=["ring: text (accent when selected)", "dot: accent", "pressed / current row: muted"],
-        code="feed_view.rs ~L2086, row_marker() L3224. Ring 22, border 2, dot 10 scaled by the level, row min 52, padding 20, gap 12.",
-        motion_doc=["Old dot shrinks while the new dot grows, overlapping (level animation)"],
+        code="tang_ui::marker(MarkerKind::Radio) · feed_view.rs sheet_row, row_marker(). Ring 22, border 2, dot 10 scaled by the level, row min 52, padding 20, gap 12.",
+        motion_doc=["Old dot shrinks while the new dot grows, overlapping (level animation)",
+                    "Press: the tapped ring waves like an Icon button, r(θ)(1 + 0.06·env·sin(6θ + φ)), 360 ms (tang_ui::marker)", "Reduce motion: level only, no wave"],
         variants=V, label_prop="Label",
         captions={V[0][0]: "Ring in text.", V[1][0]: "Ring and 10 dot in accent.", V[2][0]: "Row fills muted while held.", V[3][0]: "The current choice keeps a muted row.", "Dot growing · level 0.5": "Dot at half size; the old one shrinks in step."},
         extras=[("Dot growing · level 0.5", lambda b, f: radio_row(b, f, 0, "Every 12 hours", 0.5), FW, 52)],
         themes=[V[0][0], V[1][0], V[2][0], V[3][0]],
-        motion=[("Selection moves · dots overlap, level ~160 ms", [("0 ms", swap(0), FW, 120), ("~80 ms", swap(0.5), FW, 120), ("~160 ms", swap(1), FW, 120)])])
+        motion=[("Selection moves · dots overlap, tapped ring waves (exaggerated)", [("0 ms", swap(0), FW, 120), ("~60 ms", swap(0.25), FW, 120), ("~160 ms", swap(0.5), FW, 120), ("360 ms", swap(1), FW, 120)])])
 
 
 def seg_outlined(b, f, x, y, sel=1, p=1.0, prev=None):
