@@ -2107,8 +2107,14 @@ impl LauncherView {
     }
 
     fn sheet_button(&self, t: &Theme, id: &'static str, label: String) -> gpui::Stateful<gpui::Div> {
-        let mark = self.a11y.mark(id, tang_core::a11y::Role::Button, label.clone(), tang_core::a11y::flag::CLICKABLE);
-        div().id(id).relative().children(mark).mx_5().mt_2().h(px(48.0)).rounded(px(24.0)).bg(c(t.text())).flex().items_center().justify_center().child(dm(Type::P, c(t.bg()), label))
+        self.sheet_btn(t, tang_ui::button(id, label))
+    }
+
+    /// A shared [`tang_ui::Button`] inset like the sheet's other rows, with its TalkBack mark.
+    fn sheet_btn(&self, t: &Theme, b: tang_ui::Button) -> gpui::Stateful<gpui::Div> {
+        let (id, label) = b.id_label();
+        let mark = self.a11y.mark(id.to_string(), tang_core::a11y::Role::Button, label.to_string(), tang_core::a11y::flag::CLICKABLE);
+        b.render(t).children(mark).mx_5().mt_2()
     }
 
     fn field(&self, t: &Theme, id: &'static str, f: Field, placeholder: &str, value: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -2812,10 +2818,9 @@ impl LauncherView {
         };
         div().flex().flex_col().gap_1()
             .child(self.sheet_title(t, title, sub))
-            .child(div().id("frs-go").mx_5().mt_2().h(px(44.0)).rounded(px(22.0)).bg(c(t.danger())).flex().items_center().justify_center()
-                .child(dm(Type::P, c(t.bg()), go.to_string()))
+            .child(self.sheet_btn(t, tang_ui::button("frs-go", go).danger())
                 .on_click(cx.listener(move |v, _, _w, cx| { match r { Reset::Articles => v.feed_clear_articles(cx), Reset::Learning => v.feed_reset_learning(cx), Reset::StartOver => v.feed_start_over(cx) } })))
-            .child(self.sheet_button(t, "frs-cancel", "Cancel".into())
+            .child(self.sheet_btn(t, tang_ui::button("frs-cancel", "Cancel").outlined())
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Settings; cx.notify(); })))
             .into_any_element()
     }

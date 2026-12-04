@@ -2279,6 +2279,15 @@ impl LauncherView {
         self.icon_btn_press_hook(el, name)
     }
 
+    /// A shared [`tang_ui::Button`] with its literal TalkBack label (disabled
+    /// or busy buttons are marked DISABLED).
+    pub(super) fn btn(&self, b: tang_ui::Button, inert: bool) -> gpui::Stateful<gpui::Div> {
+        let t = self.themes.active();
+        let (id, label) = b.id_label();
+        let flag = if inert { tang_core::a11y::flag::DISABLED } else { tang_core::a11y::flag::CLICKABLE };
+        b.render(t).children(self.a11y.mark(id.to_string(), tang_core::a11y::Role::Button, label.to_string(), flag))
+    }
+
     /// Seconds into this icon button's press ripple, if it is playing (never
     /// under reduce motion); keeps frames coming while it runs.
     fn icon_btn_ripple(&self, name: &str) -> Option<f32> {
@@ -3277,14 +3286,14 @@ impl LauncherView {
                 .child(
                     tang_ui::card(t).m_3().p_4().flex().flex_col().gap_3()
                         .child(div().ty(Type::H3).text_color(c(t.text())).child(format!("Ditch “{}”?", f.name)))
-                        .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("Its {n} apps hang back.")))
+                        .child(tang_ui::danger_callout(t, format!("Its {n} apps hang back in the drawer.")))
                         .child(
-                            div().flex().justify_end().gap_2()
-                                .child(div().id("fr-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
+                            tang_ui::button_pair()
+                                .child(self.btn(tang_ui::button("fr-cancel", "Cancel").outlined().split(), false).on_click(cx.listener(|v, _, _w, cx| {
                                     v.folder_confirm_remove = None;
                                     cx.notify();
                                 })))
-                                .child(div().id("fr-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.danger())).text_color(c(t.on_danger())).child("Remove").on_click(cx.listener(move |v, _, _w, cx| {
+                                .child(self.btn(tang_ui::button("fr-ok", "Remove folder").danger().split(), false).on_click(cx.listener(move |v, _, _w, cx| {
                                     v.layout.remove_folder(&fid);
                                     v.folder_confirm_remove = None;
                                     v.save_layout(cx);
@@ -4317,13 +4326,11 @@ impl LauncherView {
         let lv = self.tog(84, 0, ws.editing).clamp(0.0, 1.0);
         if lv > 0.0 {
             card = card.child(
-                div().id("ws-lookup").max_h(px(56.0 * lv)).overflow_hidden().opacity(lv).relative().children(self.a11y.mark("ws-lookup", tang_core::a11y::Role::Button, "Look it up", tang_core::a11y::flag::CLICKABLE))
-                    .mx_5().mt_1().h(px(48.0)).rounded(px(24.0)).bg(c(t.accent())).flex().items_center().justify_center()
-                    .ty(Type::H4).text_color(c(t.bg())).child("Look it up")
+                div().id("ws-lookup-wrap").max_h(px(56.0 * lv)).overflow_hidden().opacity(lv).mx_5().mt_1().child(self.btn(tang_ui::button("ws-lookup", "Look it up"), false)
                     .on_click(cx.listener(|v, _, _w, cx| {
                         v.weather_submit(cx);
                         cx.notify();
-                    })),
+                    }))),
             );
         }
         if let Some(st) = ws.status {
@@ -4365,11 +4372,9 @@ impl LauncherView {
                 cx.notify();
             })))
             .child(
-                div().px_5().pt_3().flex().gap_3()
+                tang_ui::button_pair().px_5().pt_3()
                     .child(
-                        div().id("ws-cancel").relative().children(self.a11y.mark("ws-cancel", tang_core::a11y::Role::Button, if was_on { "Turn weather off" } else { "Not now" }, tang_core::a11y::flag::CLICKABLE)).flex_1().h(px(48.0)).rounded(px(24.0)).bg(c(popup::muted(t))).flex().items_center().justify_center()
-                            .ty(Type::H4).text_color(c(t.text()))
-                            .child(if was_on { "Turn weather off" } else { "Not now" })
+                        self.btn(tang_ui::button("ws-cancel", if was_on { "Turn weather off" } else { "Not now" }).outlined().split(), false)
                             .on_click(cx.listener(move |v, _, _w, cx| {
                                 v.weather_sheet = None;
                                 v.blur_field();
@@ -4382,9 +4387,7 @@ impl LauncherView {
                             })),
                     )
                     .child(
-                        div().id("ws-on").relative().children(self.a11y.mark("ws-on", tang_core::a11y::Role::Button, if was_on { "Save" } else { "Turn on" }, if ready { tang_core::a11y::flag::CLICKABLE } else { tang_core::a11y::flag::DISABLED })).flex_1().h(px(48.0)).rounded(px(24.0)).bg(c(if ready { t.accent() } else { popup::muted(t) })).flex().items_center().justify_center()
-                            .ty(Type::H4).text_color(c(if ready { t.bg() } else { t.text_dim() }))
-                            .child(if was_on { "Save" } else { "Turn on" })
+                        self.btn(tang_ui::button("ws-on", if was_on { "Save" } else { "Turn on" }).split().disabled(!ready), !ready)
                             .on_click(cx.listener(|v, _, _w, cx| {
                                 let Some(ws) = v.weather_sheet.as_ref() else { return };
                                 if !ws.draft.has_place() {
@@ -5448,12 +5451,12 @@ impl LauncherView {
                                     .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("{app_label} · {what}")))),
                         )
                         .child(
-                            div().flex().justify_end().gap_2()
-                                .child(div().id("pin-cancel").px_4().py_2().text_color(c(t.text())).child("Cancel").on_click(cx.listener(|v, _, _w, cx| {
+                            tang_ui::button_pair()
+                                .child(self.btn(tang_ui::button("pin-cancel", "Cancel").outlined().split(), false).on_click(cx.listener(|v, _, _w, cx| {
                                     v.answer_pin(false, cx);
                                     cx.notify();
                                 })))
-                                .child(div().id("pin-add").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Add").on_click(cx.listener(|v, _, _w, cx| {
+                                .child(self.btn(tang_ui::button("pin-add", "Add").split(), false).on_click(cx.listener(|v, _, _w, cx| {
                                     v.answer_pin(true, cx);
                                     cx.notify();
                                 }))),

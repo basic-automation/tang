@@ -146,11 +146,12 @@ impl LauncherView {
             list = list.child(div().id(("cfg-line", i)).px_4().py_1().ty(Type::Details).text_color(c(t.text())).child(l.clone()));
         }
         let can_apply = s.incoming.is_some() && !s.lines.is_empty();
+        // Cancel is Outlined · Split beside the Filled · Split Import; a lone OK is Filled · Full.
         let button = |id: &'static str, label: &'static str, primary: bool| {
-            div().id(id).relative().children(self.a11y.mark(id, tang_core::a11y::Role::Button, label, tang_core::a11y::flag::CLICKABLE)).min_h(px(48.0)).px_4().flex().items_center().justify_center().rounded(px(24.0))
-                .when(primary, |d| d.bg(c(t.accent())).text_color(c(t.bg())))
-                .when(!primary, |d| d.text_color(c(t.text())))
-                .child(label)
+            let b = tang_ui::button(id, label);
+            let b = if !primary { b.outlined() } else { b };
+            let b = if can_apply { b.split() } else { b.flex_full() };
+            b.render(&t).children(self.a11y.mark(id, tang_core::a11y::Role::Button, label, tang_core::a11y::flag::CLICKABLE))
         };
         vec![
             div().id("cfg-import-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
@@ -174,7 +175,7 @@ impl LauncherView {
                 .child(div().px_4().ty(Type::H2).text_color(c(t.text())).child(title))
                 .child(list)
                 .child(
-                    div().px_4().flex().justify_end().gap_2()
+                    tang_ui::button_pair().px_4()
                         .child(button("cfg-cancel", if can_apply { "Cancel" } else { "OK" }, !can_apply).on_click(cx.listener(|v, _, _w, cx| {
                             v.config_import = None;
                             cx.notify();

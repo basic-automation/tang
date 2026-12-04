@@ -1137,24 +1137,22 @@ impl LauncherView {
 
     fn confirm_sheet(&self, cf: Confirm, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
-        let (title, body) = match &cf {
+        let (title, body, go) = match &cf {
             Confirm::DeleteWorkspace(id) => {
                 let name = self.layout.workspaces.iter().find(|w| &w.id == id).map(|w| w.name.clone()).unwrap_or_default();
-                (format!("Ditch {name}?"), "Its apps hang back in the drawer.".to_string())
+                (format!("Ditch {name}?"), "Its apps hang back in the drawer.".to_string(), "Remove workspace")
             }
-            Confirm::RemovePage(_, _, n) => ("Ditch this page?".to_string(), format!("{n} apps and folders hang back in the drawer. Widgets on it get the boot.")),
+            Confirm::RemovePage(_, _, n) => ("Ditch this page?".to_string(), format!("{n} apps and folders hang back in the drawer. Widgets on it get the boot."), "Remove page"),
         };
+        let mark = |id: &str, label: &str| self.a11y.mark(id.to_string(), ax::Role::Button, label.to_string(), ax::flag::CLICKABLE);
         let rows = vec![
-            div().text_color(c(t.text_dim())).child(body).into_any_element(),
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(self.edit_item("cf-cancel", "Cancel").on_click(cx.listener(|v, _, _w, cx| {
+            tang_ui::danger_callout(&t, body).into_any_element(),
+            tang_ui::button_pair()
+                .child(tang_ui::button("cf-cancel", "Cancel").outlined().split().render(&t).children(mark("cf-cancel", "Cancel")).on_click(cx.listener(|v, _, _w, cx| {
                     v.edit.confirm = None;
                     cx.notify();
                 })))
-                .child(self.edit_item("cf-ok", "Remove").bg(c(t.danger())).text_color(c(t.on_danger())).on_click(cx.listener(move |v, _, _w, cx| {
+                .child(tang_ui::button("cf-ok", go).danger().split().render(&t).children(mark("cf-ok", go)).on_click(cx.listener(move |v, _, _w, cx| {
                     match v.edit.confirm.take() {
                         Some(Confirm::DeleteWorkspace(id)) => {
                             if v.layout.delete_workspace(&id).is_ok() {

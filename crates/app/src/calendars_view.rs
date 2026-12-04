@@ -333,8 +333,7 @@ impl LauncherView {
                     });
                     body = body.child(field("cal-url", CalField::Url, "https:// or webcal:// link", masked))
                         .child(field("cal-name", CalField::Name, "Name it (optional, no pang)", None))
-                        .child(div().id("cal-hook").relative().children(self.a11y.mark("cal-hook", tang_core::a11y::Role::Button, if s.busy { "Hangin' on" } else { "Add calendar" }, if s.busy { tang_core::a11y::flag::DISABLED } else { tang_core::a11y::flag::CLICKABLE })).mx_5().mt_2().h(px(48.0)).rounded(px(24.0)).bg(c(if s.busy { popup::muted(t) } else { t.accent() }))
-                            .flex().items_center().justify_center().ty(Type::H4).text_color(c(t.bg())).child(if s.busy { "Hangin' on…" } else { "Add calendar" })
+                        .child(tang_ui::button("cal-hook", "Add calendar").busy(s.busy).render(t).children(self.a11y.mark("cal-hook", tang_core::a11y::Role::Button, if s.busy { "Adding calendar" } else { "Add calendar" }, if s.busy { tang_core::a11y::flag::DISABLED } else { tang_core::a11y::flag::CLICKABLE })).mx_5().mt_2()
                             .on_click(cx.listener(move |v, _, _w, cx| { if !v.calendars.as_ref().is_some_and(|s| s.busy) { v.cal_add(p, cx); } cx.notify(); })));
                 }
             }
@@ -353,11 +352,11 @@ impl LauncherView {
                 let Some(x) = s.prefs.sources.iter().find(|x| &x.id == id).cloned() else { return vec![] };
                 let (a, b) = (id.clone(), id.clone());
                 body = body.child(head(format!("Remove {}?", x.name), "Gone for good, no boomerang", true))
-                    .child(div().px_5().pb_3().ty(Type::P).text_color(c(t.text_dim())).child("Its link, key and cached events all go bang."))
-                    .child(div().px_5().flex().justify_end().gap_2()
-                        .child(div().id("cal-rm-cancel").px_4().py_2().ty(Type::P).text_color(c(t.text())).child("Cancel")
+                    .child(div().px_5().pb_3().child(tang_ui::danger_callout(t, "Its link, key and cached events all go bang.")))
+                    .child(tang_ui::button_pair().px_5()
+                        .child(tang_ui::button("cal-rm-cancel", "Cancel").outlined().split().render(t).children(self.a11y.mark("cal-rm-cancel", tang_core::a11y::Role::Button, "Cancel", tang_core::a11y::flag::CLICKABLE))
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Link(a.clone())); cx.notify(); })))
-                        .child(div().id("cal-rm-ok").px_4().py_2().rounded(px(16.0)).bg(c(t.danger())).ty(Type::P).text_color(c(t.on_danger())).child("Remove calendar")
+                        .child(tang_ui::button("cal-rm-ok", "Remove calendar").danger().split().render(t).children(self.a11y.mark("cal-rm-ok", tang_core::a11y::Role::Button, "Remove calendar", tang_core::a11y::flag::CLICKABLE))
                             .on_click(cx.listener(move |v, _, _w, cx| { v.cal_remove(b.clone()); cx.notify(); }))));
             }
         }
