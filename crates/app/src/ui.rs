@@ -5595,7 +5595,8 @@ impl LauncherView {
                 // Tang-only settings (wordmark text, lowdown) live behind ⋮.
                 // motion: static (fixed per widget while edit is open; the edit chrome animates as a whole)
                 .when(tang.is_some_and(|x| x.0 == lay::TANG_WORDMARK || x.0 == lay::TANG_LOWDOWN), |d| d.child(
-                    div().id("wedit-more").flex_none().px_3().py_2().rounded(px(16.0)).bg(c(t.text())).flex().flex_col().gap(px(2.0)).items_center().justify_center()
+                    div().id("wedit-more").relative().flex_none().px_3().py_2().rounded(px(16.0)).bg(c(t.text())).flex().flex_col().gap(px(2.0)).items_center().justify_center()
+                        .children(self.a11y.mark("wedit-more", tang_core::a11y::Role::Button, "More options", tang_core::a11y::flag::CLICKABLE))
                         .children((0..3).map(|_| div().size(px(4.0)).rounded_full().bg(c(t.bg()))))
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_edit = None;

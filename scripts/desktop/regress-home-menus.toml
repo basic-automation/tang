@@ -1,0 +1,57 @@
+# Regression (Phase 8, home + long-press menu boxes). Prep:
+#   d=<fresh>; mkdir -p $d/files; cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-menus.toml
+[[step]]
+wait = 2500
+shot = "home"
+dump = true
+# 159: typing in the command bar slides the dock away; results grow up from the pill.
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = "cal"
+wait = 1000
+shot = "typing"
+expect_text = "Calendar"
+expect_no_text = "Bitwarden"
+dump = true
+[[step]]
+key = "back"
+wait = 400
+[[step]]
+key = "home"
+wait = 1000
+expect_text = "Bitwarden"
+# 226 / 185: long-press a folder → menu header + rows.
+[[step]]
+long_press = "Folder, Tools"
+wait = 1000
+shot = "folder-menu"
+dump = true
+[[step]]
+key = "back"
+wait = 800
+# 219 / 226: app popup near the top, then near the bottom (dock).
+[[step]]
+long_press = "Calendar"
+wait = 1000
+shot = "popup-top"
+dump = true
+[[step]]
+key = "back"
+wait = 800
+[[step]]
+long_press = "Bitwarden"
+wait = 1000
+shot = "popup-bottom"
+dump = true
+[[step]]
+key = "back"
+wait = 800
+# 226: empty home menu.
+[[step]]
+long_press = [205, 600]
+wait = 1000
+shot = "home-menu"
+dump = true

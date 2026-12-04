@@ -242,7 +242,7 @@ pub fn feed_more(title: &str) -> String {
 
 /// Home long-press menu: pane title and rows. Each row's visible text IS its
 /// spoken label (the UI renders these constants), so TalkBack says what is shown.
-pub const HOME_MENU: &str = "Home options";
+pub const HOME_MENU: &str = "Workspaces menu";
 pub const HM_THEMES: &str = "Themes";
 pub const HM_LOOK: &str = "Look & theme";
 pub const HM_WORKSPACES: &str = "Edit workspaces";

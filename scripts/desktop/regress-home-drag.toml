@@ -1,0 +1,72 @@
+# Regression (Phase 8, home boxes 222/184/183/168/185/153). Prep:
+#   d=<fresh>; mkdir -p $d/files; cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-drag.toml
+# Note: in this fixture the home Calendar/Camera/Clock/Contacts are second copies of
+# the Tools folder's apps, so drop-into-folder uses Firefox (not in any folder).
+[[step]]
+wait = 2500
+expect_text = "Folder, Tools, 4 apps"
+# 222: hold opens the popup; moving past the slop closes it and lifts the icon
+# (the drop bar's Remove/Uninstall add no a11y nodes: see the shot).
+[[step]]
+drag = [358, 318, 300, 500]
+hold = 700
+ms = 400
+release = false
+wait = 600
+shot = "popup-to-drag"
+expect_no_text = "Firefox options"
+# 184: rest on the Tools folder icon ~800 ms → it opens.
+[[step]]
+move_held = [50, 261]
+ms = 300
+wait = 1300
+shot = "rest-on-folder"
+expect_text = "Rename Tools"
+# 183: drop inside the open folder → the app is added.
+[[step]]
+release_at = [150, 330]
+ms = 16
+wait = 1500
+shot = "dropped-in-folder"
+[[step]]
+key = "back"
+wait = 1000
+expect_text = "Folder, Tools, 5 apps"
+expect_no_text = "Firefox"
+# 168: drop a user app (Element) on Uninstall → the uninstall dialog is asked for;
+# cancelling it (the host does nothing) leaves the icon in place.
+[[step]]
+drag = [127, 318, 300, 600]
+hold = 700
+ms = 400
+release = false
+wait = 600
+[[step]]
+move_held = [330, 862]
+ms = 300
+wait = 600
+shot = "over-uninstall"
+[[step]]
+release_at = [330, 862]
+ms = 16
+wait = 1500
+shot = "uninstall-dropped"
+expect_log = "uninstall"
+expect_text = "Element"
+# 185: Ungroup returns the apps to free cells.
+[[step]]
+long_press = "Folder, Tools"
+wait = 1000
+[[step]]
+tap = "Ungroup"
+wait = 1500
+shot = "ungrouped"
+expect_no_text = "Folder, Tools"
+expect_text = "Firefox"
+# 153: long-press the wordmark → edit chrome; ⋮ holds Edit / Size / Remove.
+[[step]]
+long_press = [90, 80]
+wait = 1000
+shot = "wordmark-edit"
+dump = true
