@@ -223,3 +223,58 @@ start perfetto, force-stop and relaunch Tang, then
 **1 h growth**: in-app soak (`crates/app/src/mem_soak.rs`) starts each
 time the Feed is entered and stops on leave; a full hour on the Feed writes
 `files/mem-soak/<start>.csv` ending in `# anon growth 5..60 min: N kB`.
+
+## Drawer and drawer filter frames (10a, 2026-12-03 → 12-04)
+
+Gate: `scripts/frame-check.sh drawer search`, janky < 1.0 % at 120 Hz.
+
+| | drawer | search (filter "tang") |
+|---|---|---|
+| start (2026-12-03) | 12.9 % | 4.5–8.2 % |
+| fewer layout nodes per tile (f67de8e…eb6a273) | 0.0 % | 0.6–1.5 % |
+| main before 325f3c7, scenario fixed (below) | — | 1.6 % (fail) |
+| 325f3c7 + 81a5e7f | **0.0 %** | **0.5–0.8 % (pass)** |
+
+The search scenario now taps the filter before typing: the drawer no longer
+focuses it on open, so from then until 325f3c7 the check typed into nothing
+and its passes measured only the drawer opening.
+
+**Per tile, every node counts.** An open drawer lays out ~70 tiles every
+frame. Each wrapper div per tile (section band, padding box, shadow box,
+probe canvas, appear wrapper) cost ~70 layout nodes a frame; folding them into
+the tile's own box took the drawer from 12.9 % to 0 %.
+
+**Keystroke timing** (`scripts/keytrace.sh`, `TANG_KEYTRACE=1` builds only):
+logs `KT` points for each key: Java key → JNI → query → render → prepaint →
+paint, plus SurfaceFlinger present times. `PERF=1` also records perfetto
+`linux.perf` stacks (2 kHz, 2048 ring pages; 4 kHz lost most samples) so
+the slow frames' windows can be profiled against `clock_snapshot`
+(BOOTTIME − MONOTONIC). `IDLE=` sets the pause before the first key.
+
+What it found, render → prepaint (build + layout) per frame:
+
+| | first key "t" | "ta" | later keys | idle drawer frame |
+|---|---|---|---|---|
+| main @ d0d3379 | 15.2 ms (max 21) | 9.4 | 4.0–4.4 | 5.6 |
+| + skip home search while the drawer is open (325f3c7) | 9.4 (max 12) | 4.1 | 2.9 | 5.0 |
+| + stable per-app tile ids, no per-icon Debug strings (81a5e7f) | 8.3–8.8 (max 11) | 4.3 | 2.6 | 4.4 |
+
+- The command bar's search over everything ran every frame while the filter
+  had text, though its results sit under the drawer (~5 ms on the first key).
+- Per icon per frame: the shape SVG key and both spring ids were
+  `format!("{:?}")` strings (~300 formats a frame).
+- Drawer tiles were keyed by slot, so a filter key gave every tile new
+  springs and hit state.
+
+**Still open: the first key, ≈ 8.5 ms against the 8.3 ms budget.**
+- ~2 ms is the CPU dropping clocks while the drawer idles: the same key after
+  0.5 s idle takes 7.7 ms; after 1.5 s, 9.4–10 ms. Pinning the render thread
+  to the prime core did not change it. An ADPF hint session (target = refresh
+  interval or half, `notifyWorkloadIncrease` on key / IME events) was created
+  and changed nothing measurable, so it was not kept.
+- ~3.5 ms is work only that frame does: it is the first filtered frame, so 33
+  fading-out tiles are new elements with fresh text layouts (the same count of
+  live tiles costs 4.4 ms when nothing is new). Next step: draw the fading
+  cells as one lighter layer instead of 33 tiles.
+- Profile of that frame vs an idle one: everything ~2× (request_layout,
+  taffy, prepaint, render); allocation is the top leaf (~22 %).
