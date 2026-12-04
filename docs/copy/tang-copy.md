@@ -192,7 +192,7 @@ All 327 strings approved by the user (324 on 2026-11-24, sheet revision 193; 3 w
 | New | Current | Kind | Where |
 |---|---|---|---|
 | Do that thang… / Filter apps… | Search apps… / Filter apps… | hint | crates/app/src/ui.rs:6591 |
-| Nothang matches. Not a damn app. | No apps match | empty-state | crates/app/src/ui.rs:4818 |
+| Not a damn thang. | No apps match | empty-state | crates/app/src/ui.rs:4818 |
 | Check T9 mode, or ask the web. | Check T9 mode, or search the web for it. | hint | crates/app/src/ui.rs:4819 |
 | Search the web ↗ | Search the web ↗ | button | crates/app/src/ui.rs:4828 |
 | {match_count} apps left in the gang · Enter opens the first | Filtering {match_count} apps by name · Enter opens the first | hint | crates/app/src/ui.rs:4918 |

@@ -1064,7 +1064,7 @@
   "where": "crates/app/src/ui.rs:6591"
  },
  {
-  "new": "Nothang matches. Not a damn app.",
+  "new": "Not a damn thang.",
   "current": "No apps match",
   "kind": "empty-state",
   "screen": "Drawer and search",

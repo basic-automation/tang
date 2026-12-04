@@ -8693,7 +8693,7 @@ impl LauncherView {
                                 .items_center()
                                 .gap_3()
                                 .text_color(c(t.text()))
-                                .child("Nothang matches. Not a damn app.")
+                                .child("Not a damn thang.")
                                 .child(div().ty(Type::P).text_color(c(t.text_dim())).child("Check T9 mode, or ask the web."))
                                 .child(
                                     div()
