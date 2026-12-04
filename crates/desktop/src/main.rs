@@ -90,7 +90,12 @@ impl Root {
 }
 
 impl Render for Root {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        // The compositor's scale can arrive after the window opens (cage sends
+        // it late); keep the shims' px↔dp in step with what a11y rects use.
+        let s = window.scale_factor();
+        *gpui_mobile::android::jni::SCALE.lock().unwrap() = s;
+        *host::DENSITY.lock().unwrap() = s;
         div()
             .size_full()
             .bg(gpui::black())

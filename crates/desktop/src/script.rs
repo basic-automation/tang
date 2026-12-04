@@ -76,7 +76,7 @@ pub fn a11y_audit(nodes: &[tang_android_bridge::a11y::Node]) -> Vec<String> {
     // edge) reports only its visible sliver: not a sizing problem.
     let screen_bottom = nodes.iter().map(|n| n.rect[3]).fold(0.0f32, f32::max);
     for n in &click {
-        let [l, t, r, b] = n.rect;
+        let [l, t, r, b] = dp(n.rect);
         if r - l >= 47.5 && b >= screen_bottom - 1.0 && b - t < 47.5 {
             continue;
         }
@@ -128,7 +128,7 @@ impl Target {
                     .filter(|n| n.rect[2] > n.rect[0] && n.rect[3] > n.rect[1])
                     .collect();
                 let n = ns.get(k % ns.len().max(1))?;
-                let [l, t, r, b] = n.rect;
+                let [l, t, r, b] = dp(n.rect);
                 log::info!("script: any → {:?} [{l:.0},{t:.0},{r:.0},{b:.0}]", n.text);
                 Some([(l + r) / 2.0, (t + b) / 2.0])
             }
@@ -138,11 +138,18 @@ impl Target {
                     _ => (l.as_str(), 0.5),
                 };
                 let n = tang_android_bridge::a11y::find(name)?;
-                let [l, t, r, b] = n.rect;
+                let [l, t, r, b] = dp(n.rect);
                 Some([l + (r - l) * fx, (t + b) / 2.0])
             }
         }
     }
+}
+
+/// a11y node rects are physical px (what TalkBack gets); taps are dp.
+fn dp(r: [f32; 4]) -> [f32; 4] {
+    let s = tang_android_bridge::host::density();
+    let s = if s > 0.0 { s } else { 1.0 };
+    r.map(|v| v / s)
 }
 
 #[derive(Debug, Deserialize)]
@@ -361,7 +368,7 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
             }
             if s.dump {
                 for n in tang_android_bridge::a11y::nodes() {
-                    let [l, t, r, b] = n.rect;
+                    let [l, t, r, b] = dp(n.rect);
                     eprintln!("  node {:?} [{l:.0},{t:.0} {r:.0},{b:.0}]", n.text);
                 }
             }
