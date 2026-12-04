@@ -2334,7 +2334,14 @@ impl LauncherView {
                 .size(px(2.0 * r))
         });
         let pad = (box_icon - icon) / 2.0;
-        let img_el = div().relative().children(burst).child(div().pl(px(pad)).pt(px(pad)).w(px(box_icon + tang_ui::icon::motion::SHADOW)).h(px(box_icon + tang_ui::icon::motion::SHADOW)).child(img_el))
+        // The centring box only when the face is scaled (welcome / folder
+        // fx); at rest the icon already fills it (one layout node per tile).
+        let img_el = if pad == 0.0 {
+            img_el
+        } else {
+            div().pl(px(pad)).pt(px(pad)).w(px(box_icon + tang_ui::icon::motion::SHADOW)).h(px(box_icon + tang_ui::icon::motion::SHADOW)).child(img_el).into_any_element()
+        };
+        let img_el = div().relative().children(burst).child(img_el)
             .child(canvas(|_, _, _| {}, move |b, _, window, _| {
                 icon_painted.0.borrow_mut().push((b, icon_painted.1.clone()));
                 // What is visible of it (scroll clip) for TalkBack.

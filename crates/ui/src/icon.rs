@@ -207,12 +207,13 @@ pub fn animated_icon_ex(t: &Theme, id: impl Into<ElementId>, m: IconMotion, size
 
     // Sticker: a static hard shadow in the icon's (system) shape.
     let shadow = crate::icon_fill(div().absolute().top(px(SHADOW)).left(px(SHADOW)).size(px(size)), size, c(t.text()));
-    let sticker = div().relative().size(px(size)).flex_none().child(shadow).child(body);
+    // One box holds the shadow's room too (it is never clipped by the
+    // cell): a separate padding wrapper cost a layout node per icon.
+    let sticker = div().relative().w(px(size + SHADOW)).h(px(size + SHADOW)).flex_none().child(shadow).child(body);
 
     // Drop refused: the whole sticker shakes its head (the pill's shake, at half travel).
     let shake_dur = Duration::from_millis(crate::pill::motion::SHAKE_DELAY_MS + crate::pill::motion::WIGGLE_MS);
     let shake = progress(m.reject_at, shake_dur, reduce, &mut moving).map_or(0.0, |v| head_shake(shake_progress(v)) * 0.5);
-    let sticker = sticker.left(px(shake));
 
     // Appear: rise and fade in, timed from the caller's appear_at.
     let (dur, ease) = sampled_easing(spring(HOLD_SPRING), 0.001);
@@ -228,15 +229,7 @@ pub fn animated_icon_ex(t: &Theme, id: impl Into<ElementId>, m: IconMotion, size
         }
         _ => 1.0,
     };
-    let el = div()
-        .relative()
-        .top(px(RISE * (1.0 - v)))
-        .opacity(v.clamp(0.0, 1.0))
-        // Room for the shadow so it is never clipped by the cell.
-        .pr(px(SHADOW))
-        .pb(px(SHADOW))
-        .child(sticker)
-        .into_any_element();
+    let el = sticker.left(px(shake)).top(px(RISE * (1.0 - v))).opacity(v.clamp(0.0, 1.0)).into_any_element();
     (el, moving)
 }
 
