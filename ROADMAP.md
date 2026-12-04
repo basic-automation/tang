@@ -623,3 +623,40 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 
 - [ ] Trim silence (user, 2026-12-03): playback skips the long silent stretches in a recording (hold music, pauses), shown as a toggle next to the speed chip in the playing row. Recording files are never changed (Tang only reads them).
 - [ ] Device: a synthetic recording with known silent gaps plays through without them while the toggle is on, and the scrub handle and remaining time stay correct; the toggle is labelled for TalkBack; nothing is written to the Recordings folder
+
+## Phase 15 — Themed keyboards
+**Goal:** the keyboard follows the shown workspace's look (user, 2026-12-04). Its colours match Tang's: wallpaper colours or the theme preset's. They update on every theme, wallpaper or workspace change, as the system wallpaper already does.
+
+**Status (2026-12-04): not started.** No keyboard has a shared theming API, so each needs its own route, and some may not allow it at all. Find out what each one actually allows before building anything.
+
+**Research (do first)**
+- [ ] For each keyboard, record whether another app can set its theme, and how (intent, content provider, theme file, add-on APK, settings import), plus which versions. Write it in `docs/keyboards.md`.
+- [ ] Keyboards to cover:
+  - Gboard
+  - SwiftKey
+  - Samsung Keyboard
+  - FlorisBoard
+  - HeliBoard
+  - AnySoftKeyboard
+  - FUTO Keyboard
+  - the AOSP / GrapheneOS keyboard
+- [ ] Rank them by install base and by how open each one is. Open-source keyboards are the likely first targets.
+- [ ] Gboard and SwiftKey have no public theming API. If they can't be themed silently, offer a guided "use these colours" sheet instead (literal labels, deep link into the keyboard's theme screen). Never automate another app's UI.
+
+**Build**
+- [ ] One palette export from the shown look: bg, surface, text, accent, key colours and contrast-checked pairs. Every keyboard driver uses it.
+- [ ] One driver per supported keyboard, behind a trait:
+  - detect it installed and the default IME;
+  - push the palette;
+  - report success or why it isn't supported.
+- [ ] Re-theme on look change and workspace switch, deduped like `sync_system_wallpaper`, never mid-slide.
+- [ ] Settings › Theme: a "Theme my keyboard" switch with its own row per detected keyboard, showing supported, guided or not supported. Off by default until the user opts in, and asked once, since it writes to another app.
+
+**Tests**
+- [ ] Unit: the palette export keeps every key-label pair at WCAG AA contrast in each preset, light and dark.
+- [ ] Device: for each supported keyboard on the 10a:
+  - switching workspaces re-themes the keyboard within a second;
+  - the default IME is never changed;
+  - turning the switch off restores the keyboard's own theme.
+
+**Exit:** on the 10a, the keyboards the research found themeable follow every theme and workspace change. The others get the guided sheet, and nothing breaks when the keyboard is unsupported or uninstalled.
