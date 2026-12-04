@@ -36,7 +36,6 @@ const CARET_FADE: Duration = Duration::from_millis(120);
 const BLINK_HALF: Duration = Duration::from_millis(500);
 const BLINK_RAMP: Duration = Duration::from_millis(100);
 const SOLID_AFTER_EDIT: Duration = Duration::from_millis(500);
-const CARET_SLIDE: Duration = Duration::from_millis(90);
 const SEL_IN: Duration = Duration::from_millis(120);
 const SEL_OUT: Duration = Duration::from_millis(100);
 const HANDLE_IN: Duration = Duration::from_millis(150);
@@ -45,7 +44,16 @@ const HANDLE_STAGGER: Duration = Duration::from_millis(20);
 const BAR_IN: Duration = Duration::from_millis(180);
 const BAR_OUT: Duration = Duration::from_millis(120);
 const PLACEHOLDER_FADE: Duration = Duration::from_millis(120);
-const GLYPH_IN: Duration = Duration::from_millis(140);
+/// New glyphs rise this far (dp) as they fade in (the command bar's pop-in,
+/// standard for every field).
+const GLYPH_RISE: f32 = 6.0;
+/// Noodle caret: slices and the extra start delay of the top slice.
+const NOODLE_SLICES: usize = 10;
+const NOODLE_LAG: Duration = Duration::from_millis(64);
+/// Typing motion (glyph pop-in, caret slide): the HOLD spring, sampled.
+fn type_spring() -> tang_motion::sampled::SampledSpring {
+    tang_motion::sampled::cached(tang_motion::tokens::HOLD)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CaretStyle {
@@ -87,7 +95,7 @@ impl TextFieldStyle {
             handle: hsla(t.accent(), 1.0),
             toolbar_bg: hsla(t.surface(), 1.0),
             toolbar_fg: hsla(t.text(), 1.0),
-            caret_style: CaretStyle::Bar,
+            caret_style: CaretStyle::Noodle,
             mono: false,
             line_numbers: false,
         }
@@ -501,7 +509,7 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
         an.seen_rev = st.edit.rev();
         an.activity = Some(now);
     }
-    an.typed_at.retain(|(r, at)| r.end <= text.len() && text.is_char_boundary(r.start) && text.is_char_boundary(r.end) && now.saturating_duration_since(*at) < GLYPH_IN);
+    an.typed_at.retain(|(r, at)| r.end <= text.len() && text.is_char_boundary(r.start) && text.is_char_boundary(r.end) && now.saturating_duration_since(*at) < type_spring().duration());
     let empty = text.is_empty();
     if an.empty_since.0 != empty {
         an.empty_since = (empty, Some(now));
@@ -534,12 +542,21 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
     if let Some(m) = marked.clone() {
         hl.push((m, HighlightStyle { underline: Some(gpui::UnderlineStyle { thickness: px(1.), color: Some(style.text), wavy: false }), ..Default::default() }));
     }
+    // New glyphs are hidden in the text and drawn by the overlay, rising
+    // GLYPH_RISE dp as they fade in (no Vec unless something is typing).
+    let reduced = crate::pill::reduce_motion();
+    let mut rising: Vec<(Range<usize>, f32)> = Vec::new();
     for (r, at) in &an.typed_at {
-        let k = ease_out(now.saturating_duration_since(*at).as_secs_f32() / GLYPH_IN.as_secs_f32());
+        let sp = type_spring();
+        let k = if reduced { 1.0 } else { sp.ease((now.saturating_duration_since(*at).as_secs_f32() / sp.duration().as_secs_f32()).clamp(0.0, 1.0)) };
+        if k >= 1.0 || marked.as_ref().is_some_and(|m| m.start < r.end && r.start < m.end) {
+            continue;
+        }
         let mut c = style.text;
-        c.a *= k.clamp(0.0, 1.0);
+        c.a = 0.0;
         if !hl.iter().any(|(h, _)| h.start < r.end && r.start < h.end) {
             hl.push((r.clone(), HighlightStyle { color: Some(c), ..Default::default() }));
+            rising.push((r.clone(), k));
         }
     }
     hl.sort_by_key(|(r, _)| r.start);
@@ -642,13 +659,34 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
                 });
             }
 
+            // Rising new glyphs (hidden in the text above).
+            if !rising.is_empty() {
+                let ts = window.text_style();
+                let fs = ts.font_size.to_pixels(window.rem_size());
+                window.with_content_mask(Some(gpui::ContentMask { bounds: bounds.dilate(px(GLYPH_RISE)) }), |window| {
+                    for (gr, k) in &rising {
+                        let Some(slice) = text.get(gr.clone()) else { continue };
+                        let mut run = ts.to_run(slice.len());
+                        let mut c = style_p.text;
+                        c.a *= k.clamp(0.0, 1.0);
+                        run.color = c;
+                        let line = window.text_system().shape_line(SharedString::from(slice.to_string()), fs, &[run], None);
+                        let o = pos(gr.start);
+                        let _ = line.paint(point(o.x, o.y + px(GLYPH_RISE * (1.0 - k))), px(lh), gpui::TextAlign::Left, None, window, cx);
+                    }
+                });
+                window.request_animation_frame();
+            }
+
             // Caret.
             if caret_a > 0.0 && r.is_empty() {
                 let mut c = style_p.caret;
                 c.a *= caret_a;
                 let now = Instant::now();
+                let sp = type_spring();
+                let slide = |at: Instant| if reduced { 1.0 } else { sp.ease(prog(Some(at), now, sp.duration())) };
                 let (from, at, to) = caret_from.get();
-                let k = ease_out(prog(Some(at), now, CARET_SLIDE));
+                let k = slide(at);
                 let cur = point(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k);
                 if to != ph {
                     // New target: glide from wherever the caret is now.
@@ -657,23 +695,33 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
                     window.request_animation_frame();
                 }
                 let (from, at, to) = caret_from.get();
-                let k = ease_out(prog(Some(at), now, CARET_SLIDE));
-                if k < 1.0 {
+                let k = slide(at);
+                // The top slice starts NOODLE_LAG later, so it settles last.
+                if k < 1.0 || slide(at + NOODLE_LAG) < 1.0 {
                     window.request_animation_frame();
                 }
                 let shown = point(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k);
                 window.with_content_mask(Some(gpui::ContentMask { bounds: bounds.dilate(px(2.)) }), |window| match style_p.caret_style {
                     CaretStyle::Bar => window.paint_quad(quad(Bounds::new(point(shown.x - px(1.), shown.y), size(px(2.), px(lh))), px(1.), c, px(0.), c, BorderStyle::default())),
                     CaretStyle::Noodle => {
-                        // Slices lag bottom-first behind the head, then straighten.
-                        let n = 10;
-                        let dx: f32 = (shown.x - ph.x).into();
+                        // Each slice springs from the old x to the new one;
+                        // the bottom goes first and each slice above starts a
+                        // little later, so the caret bends and straightens.
+                        // Neighbours are bridged so a fast move stays unbroken.
+                        let n = NOODLE_SLICES;
                         let sh = lh / n as f32;
+                        let x_of = |b: usize| {
+                            let kb = slide(at + NOODLE_LAG.mul_f32(b as f32 / (n - 1) as f32));
+                            from.x + (to.x - from.x) * kb
+                        };
+                        let mut x = x_of(0);
                         for b in 0..n {
-                            let lag = 0.4 * (b as f32) / (n - 1) as f32;
-                            let off = dx * (1.0 + lag).min(1.6);
+                            let up = if b + 1 < n { x_of(b + 1) } else { x };
+                            let (l, w) = (x.min(up), (x - up).abs());
                             let y = shown.y + px(lh - sh * (b + 1) as f32);
-                            window.paint_quad(quad(Bounds::new(point(ph.x + px(off) - px(1.), y), size(px(2.), px(sh + 0.5))), px(1.), c, px(0.), c, BorderStyle::default()));
+                            let top = if b + 1 < n { y - px(0.5) } else { y };
+                            window.paint_quad(quad(Bounds::new(point(l - px(1.), top), size(px(2.) + w, px(sh + 0.5))), px(1.), c, px(0.), c, BorderStyle::default()));
+                            x = up;
                         }
                     }
                 });
