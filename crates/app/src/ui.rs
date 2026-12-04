@@ -2467,7 +2467,7 @@ impl LauncherView {
 
     /// One home / dock icon: tap launches, label per the grid rule.
     fn tile(&self, key: (&'static str, usize), item: &Item, from: lay::Source, icon: f32, cell_w: f32, label: bool, cx: &mut Context<Self>) -> AnyElement {
-        self.tile_in(key, item, from, icon, cell_w, label, None, cx)
+        self.tile_in(key, item, from, icon, cell_w, label, None, None, cx)
     }
 
     /// [`Self::tile`] with the caller's cell styling (`cell`) applied to the
@@ -2475,7 +2475,7 @@ impl LauncherView {
     /// every frame (2026-12-03 frame budget). Shortcut / folder / ghost tiles
     /// still get a wrapper.
     #[allow(clippy::too_many_arguments)]
-    fn tile_in(&self, key: (&'static str, usize), item: &Item, from: lay::Source, icon: f32, cell_w: f32, label: bool, cell: Option<CellFx>, cx: &mut Context<Self>) -> AnyElement {
+    fn tile_in(&self, key: (&'static str, usize), item: &Item, from: lay::Source, icon: f32, cell_w: f32, label: bool, cell: Option<CellFx>, icon_top: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active();
         let wrap = |el: AnyElement, cell: Option<CellFx>| match cell {
             Some(f) => f(div().id(("tile-cell", key.1)).w(px(cell_w)).flex().flex_col().items_center().child(el), 1.0).into_any_element(),
@@ -2542,13 +2542,20 @@ impl LauncherView {
         // Burst, paint probe and badges ride inside the sticker's box (no
         // wrapper div per tile, 2026-12-03 drawer frame budget).
         let mut extras: Vec<AnyElement> = Vec::new();
-        extras.push(
-            canvas(|_, _, _| {}, move |b, _, window, _| {
-                icon_painted.0.borrow_mut().push((b, icon_painted.1.clone()));
-                // What is visible of it (scroll clip) for TalkBack.
-                icon_painted.2.borrow_mut().push(b.intersect(&window.content_mask().bounds));
-            }).absolute().inset_0().into_any_element(),
-        );
+        // Where the icon is painted (launch origin, TalkBack). A grid that
+        // knows the icon's place in the tile (`icon_top`: top-aligned,
+        // centred) records it from the tile's long-press probe instead: one
+        // canvas fewer per drawer tile (2026-12-03 frame budget).
+        let icon_probe = icon_top.map(|y| (icon_painted.clone(), y));
+        if icon_top.is_none() {
+            extras.push(
+                canvas(|_, _, _| {}, move |b, _, window, _| {
+                    icon_painted.0.borrow_mut().push((b, icon_painted.1.clone()));
+                    // What is visible of it (scroll clip) for TalkBack.
+                    icon_painted.2.borrow_mut().push(b.intersect(&window.content_mask().bounds));
+                }).absolute().inset_0().into_any_element(),
+            );
+        }
         // C16 (P8 dot): both dots pop in (LAUNCH) and shrink out (CLOSE x0.5)
         // around their spot; first sight is at rest.
         extras.extend(
@@ -2609,6 +2616,12 @@ impl LauncherView {
             move |bounds, _, window, _cx| {
                 let visible = bounds.intersect(&window.content_mask().bounds);
                 painted.borrow_mut().push((visible, lp_id.clone(), inst.clone()));
+                if let Some(((ib, iid, iclip), y)) = &icon_probe {
+                    let side = px(box_icon + tang_ui::icon::motion::SHADOW);
+                    let b = gpui::Bounds::new(gpui::point(bounds.origin.x + (bounds.size.width - side) / 2.0, bounds.origin.y + px(*y)), gpui::size(side, side));
+                    ib.borrow_mut().push((b, iid.clone()));
+                    iclip.borrow_mut().push(b.intersect(&window.content_mask().bounds));
+                }
                 let (entity, id, from, inst) = (entity.clone(), lp_id.clone(), from.clone(), inst.clone());
                 window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
                     if !phase.bubble() || e.phase != TouchPhase::Started || !visible.contains(&e.start_position) {
@@ -2686,6 +2699,42 @@ impl LauncherView {
             Some(f) => f(el, dim).into_any_element(),
             None => el.opacity(dim).into_any_element(),
         }
+    }
+
+    /// A drawer cell on its way out of a filter (see the FLIP in `drawer_view`):
+    /// face, shadow, notification dot and label as the live tile draws them
+    /// at rest, nothing else.
+    fn leaving_tile(&self, i: usize, icon: f32, cell_w: f32, label: bool, cell: CellFx, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active();
+        let app = &self.apps[i];
+        let sh = tang_ui::icon::motion::SHADOW;
+        let face = div()
+            .relative()
+            .flex_none()
+            .w(px(icon + sh))
+            .h(px(icon + sh))
+            .child(tang_ui::icon_fill_at(sh, sh, icon, c(t.text())))
+            .child(div().absolute().top_0().left_0().child(self.icon_face(&app.id, icon, &app.label)))
+            // Keep the notification dot it had, so nothing pops as it leaves.
+            .when(self.notif_for(&app.id).is_some(), |d| {
+                let dot = (icon * 0.25).clamp(8.0, 12.0);
+                d.child(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
+            });
+        // Paused work profile stays greyed (the live tile's dim).
+        let dim = 1.0 - 0.55 * self.tog(120, tkey(&app.id), app.paused).clamp(0.0, 1.0);
+        let text = if label { self.grid_label_memo(&app.label, cell_w, cx) } else { None };
+        let el = div()
+            .id(("drawer-leaving", i))
+            .relative()
+            .w(px(cell_w))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .child(face)
+            .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())));
+        cell(el, dim).into_any_element()
     }
 
     /// C14 (P6): the icon face; a real icon that just arrived fades in
@@ -8387,7 +8436,16 @@ impl LauncherView {
                         .opacity(dim * fx.alpha)
                         .children(pitch_probe)
                 });
-                row = row.child(self.tile_in(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, Some(cell), cx));
+                if fx.leaving {
+                    // A cell fading out after a keystroke: the same pixels, no
+                    // springs, long-press or probes (about half the layout
+                    // nodes), and it no longer takes taps. The first key
+                    // leaves most of the grid fading (2026-12-03 filter
+                    // frame budget).
+                    row = row.child(self.leaving_tile(i, icon, cell_w, labels, cell, cx));
+                    continue;
+                }
+                row = row.child(self.tile_in(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, Some(cell), Some(band), cx));
             }
             rows.push(row.into_any_element());
         }
