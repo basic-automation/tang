@@ -1,0 +1,23 @@
+# Phase 8 regression 282/266 (+ part of 287): an Omarchy theme folder with
+# colors.toml only (no backgrounds/) staged in cache/theme-import/<name>/ with
+# .ready before launch (what ThemeImport.java leaves). Expect: imported,
+# applied, generated wallpaper, picker card with a thumbnail.
+[[step]]
+wait = 3500
+expect_log = "theme imported: paleday"
+shot = "home-imported"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = [200, 110]
+wait = 1500
+[[step]]
+drag = [205, 880, 205, 200]
+ms = 500
+wait = 3000
+dump = true
+shot = "picker-imported"

@@ -1,0 +1,76 @@
+# Phase 8 regression 271–274: Workspaces widget chips. Make "Work", place the
+# Workspaces widget, tap chips (slide + ClockTick), drag an app onto a chip.
+[[step]]
+wait = 2500
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Edit workspaces"
+wait = 1500
+[[step]]
+tap = "New workspace"
+wait = 1500
+[[step]]
+type = "Work"
+[[step]]
+key = "enter"
+wait = 1500
+[[step]]
+tap = "Done"
+wait = 1500
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Widgets"
+wait = 1500
+[[step]]
+drag = [60, 227, 205, 520]
+hold = 700
+ms = 600
+wait = 2000
+expect_text = "Home, workspace"
+expect_file = ["layout.toml", "provider = \"tang:workspaces\""]
+[[step]]
+key = "back"
+wait = 1200
+dump = true
+shot = "widget"
+[[step]]
+tap = "Work, workspace"
+wait = 40
+shot = "slide-mid"
+[[step]]
+wait = 1200
+expect_log = "workspace → Work"
+dump = true
+shot = "on-work"
+[[step]]
+key = "home"
+wait = 2000
+expect_text = "Home, workspace, 1 of 2"
+shot = "on-home"
+# 274: long-press-drag Calculator onto the Work chip, dwell ~700 ms there.
+[[step]]
+drag = [50, 262, 194, 539]
+hold = 700
+ms = 600
+release = false
+wait = 900
+shot = "over-chip"
+[[step]]
+wait = 600
+expect_log = "workspace → Work"
+[[step]]
+release_at = [205, 400]
+ms = 300
+wait = 1500
+shot = "dropped-on-work"
+dump = true
+[[step]]
+key = "home"
+wait = 2000
+dump = true
+shot = "home-after-move"
+expect_no_text = "Calculator"

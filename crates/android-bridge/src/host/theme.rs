@@ -74,12 +74,25 @@ pub fn set_system_wallpaper(rgba: &mut [u8], w: u32, h: u32, which: i32) -> Resu
     let tmp = p.with_extension("png.new");
     img.save_with_format(&tmp, image::ImageFormat::Png).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
-    crate::host::WALLPAPER_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let n = wallpaper_gen() + 1;
+    crate::host::WALLPAPER_GEN.store(n, std::sync::atomic::Ordering::Relaxed);
+    let _ = std::fs::write(wallpaper_path().with_extension("gen"), n.to_string());
     crate::events::send(crate::events::BridgeEvent::ThemeChanged);
     Ok(true)
 }
+/// The system wallpaper id survives restarts on Android; persist it here too
+/// (a fresh 0 each launch read as "changed outside Tang" and reset Home).
+fn wallpaper_gen() -> u64 {
+    let g = crate::host::WALLPAPER_GEN.load(std::sync::atomic::Ordering::Relaxed);
+    if g > 0 {
+        return g;
+    }
+    let n = std::fs::read_to_string(wallpaper_path().with_extension("gen")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    crate::host::WALLPAPER_GEN.store(n, std::sync::atomic::Ordering::Relaxed);
+    n
+}
 pub fn wallpaper_id(_which: i32) -> Option<i32> {
-    Some(crate::host::WALLPAPER_GEN.load(std::sync::atomic::Ordering::Relaxed) as i32)
+    Some(wallpaper_gen() as i32)
 }
 pub fn copy_system_wallpaper(path: &str) -> bool {
     std::fs::copy(wallpaper(), path).is_ok()

@@ -159,10 +159,18 @@ impl LauncherView {
         if let Some(t) = self.pick_thumbs.borrow().get(&key) {
             return t.clone();
         }
-        let image = b.background(bg)?.image.clone();
+        // Image backgrounds decode; a theme without any (an imported folder)
+        // draws its generated ridges, as its wallpaper does.
+        let src = match b.background(bg) {
+            Some(x) => Ok(x.image.clone()),
+            None => Err(b.theme_at(bg)?.clone()),
+        };
         self.pick_thumbs.borrow_mut().insert(key.clone(), None);
         let task = cx.background_executor().spawn(async move {
-            let mut img = rasterise(&image, THUMB.0, THUMB.1).map_err(|e| log::error!("thumb: {e}")).ok()?;
+            let mut img = match src {
+                Ok(image) => rasterise(&image, THUMB.0, THUMB.1).map_err(|e| log::error!("thumb: {e}")).ok()?,
+                Err(t) => ridges_raster(&t, THUMB.0, THUMB.1)?,
+            };
             for p in img.pixels_mut() {
                 p.0.swap(0, 2); // RGBA → BGRA for gpui
             }

@@ -1,0 +1,30 @@
+# Phase 8 regression 283: data dir hand-made with retired theme ids
+# Setup: copy a run's data dir and set looks.default preset + wallpaper id to "retro-stripe" in state.toml.
+# the setup in the header of the regression report. Picker shows the old id
+# as gone; >theme lists only current themes.
+[[step]]
+wait = 3000
+shot = "home"
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = ">theme "
+wait = 800
+dump = true
+shot = "theme-list"
+expect_no_text = "retro"
+[[step]]
+key = "back"
+wait = 600
+[[step]]
+key = "back"
+wait = 800
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Look & theme"
+wait = 1500
+dump = true
+shot = "look-theme"
