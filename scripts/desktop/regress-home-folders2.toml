@@ -56,10 +56,13 @@ wait = 1200
 shot = "remove-folder-confirm"
 expect_text = "Cancel"
 [[step]]
-tap = [295, 869]                 # the sheet's "Remove folder" button (also focuses the command bar under it: tap-through bug)
+tap = [295, 869]                 # the sheet's "Remove folder" button, over the command bar
 wait = 1500
 shot = "folder-removed"
 expect_no_text = "Folder, Play"
+[[step]]
+# the tap must not reach the command bar under the sheet (it hid home)
+expect_text = "Folder, Tools"
 expect_file = ["layout.toml", "[[folder]]\nid = \"f1\""]
 [[step]]
 key = "back"

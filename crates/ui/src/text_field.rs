@@ -600,8 +600,13 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
 
     // Overlay: highlight, caret, handles; gesture input.
     let overlay = canvas(
-        |_, _, _| {},
-        move |bounds, _, window, cx| {
+        // The field's own hitbox (plus the row's left inset): presses only
+        // count when nothing occluding (a sheet, a menu) sits on top.
+        |b: Bounds<Pixels>, window: &mut Window, _| {
+            let pad = px(32.);
+            window.insert_hitbox(Bounds::new(point(b.left() - pad, b.top()), size(b.size.width + pad, b.size.height)), gpui::HitboxBehavior::Normal)
+        },
+        move |bounds, hitbox: gpui::Hitbox, window, cx| {
             let Some(l) = layout.borrow().clone() else { return };
             let text = &text_for_paint;
             let lh: f32 = l.line_height().into();
@@ -845,10 +850,12 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
                 let h = hit_handle(e.position);
                 // The row's side padding counts (a pill's inset): a tap just
                 // left of the text is the start, right of it the end.
-                let pad = px(32.);
+                // The left inset is outside the (clipped) hitbox: test the
+                // field's nearest edge point there, so occluders still win.
                 let p = e.position;
-                let inside = visible.contains(&p)
-                    || (p.y >= visible.top() && p.y < visible.bottom() && p.x >= visible.left() - pad && p.x < visible.right() + pad);
+                let in_band = p.y >= visible.top() && p.y < visible.bottom() && p.x >= visible.left() - px(32.) && p.x < visible.left();
+                let probe = if in_band { point(visible.left() + px(1.), p.y) } else { p };
+                let inside = hitbox.is_hovered_at(probe, window);
                 let on_bar = toolbar_shown && geo2.get().toolbar.contains(&e.position);
                 if on_bar {
                     return;
