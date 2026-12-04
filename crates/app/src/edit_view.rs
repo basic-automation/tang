@@ -648,8 +648,8 @@ impl LauncherView {
                 .rounded(px(16.0))
                 .bg(c(th.bg()))
                 .border(px(if is_def { 2.5 } else { 1.5 }))
-                .border_color(c(if is_def { t.accent() } else { t.text() }))
-                .shadow(tang_ui::hard_shadow(t.accent(), 3.0, 3.0))
+                .border_color(c(if is_def { th.accent() } else { th.text() }))
+                .shadow(tang_ui::hard_shadow(th.accent(), 3.0, 3.0))
                 // Clipped here, not on the card: the drop cursor sits outside it.
                 // A system-wallpaper look Tang can't read (no media permission): say so.
                 // motion: static (a label for a look with no readable wallpaper; it never comes and goes on its own)

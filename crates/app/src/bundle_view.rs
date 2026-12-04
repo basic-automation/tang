@@ -341,6 +341,12 @@ impl LauncherView {
         if look::ensure(&mut self.state, &self.layout) {
             self.state_dirty = true;
         }
+        // Repair looks whose colours lag their theme background.
+        for l in self.state.looks.values_mut() {
+            if l.follow_theme_bg(&self.bundles.list) {
+                self.state_dirty = true;
+            }
+        }
     }
 
     /// Fresh install only (no config.toml yet): start on Tang, background 1,
@@ -553,7 +559,11 @@ impl LauncherView {
     /// stops setting it for this look).
     pub(super) fn set_look_wallpaper(&mut self, target: Option<&str>, src: look::WallpaperSrc) {
         let key = self.look_key_for(target);
-        self.edit_look(&key, |l| l.wallpaper = src);
+        let bundles = self.bundles.list.clone();
+        self.edit_look(&key, move |l| {
+            l.wallpaper = src;
+            l.follow_theme_bg(&bundles);
+        });
     }
 
     /// Picker "Same as default": the workspace follows the default look again.

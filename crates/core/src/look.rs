@@ -202,6 +202,26 @@ impl Look {
         Look { inherit: false, wallpaper: WallpaperSrc::Bundle { id: b.id.clone(), bg }, colors, icons, dark: Some(dark), preset: Some(stamp) }
     }
 
+    /// A look on a theme's colours whose wallpaper is another background of
+    /// that same theme takes that background's colours (and light/dark), so
+    /// colours always follow the theme (user, 2026-12-04). True if changed.
+    pub fn follow_theme_bg(&mut self, bundles: &[Bundle]) -> bool {
+        let (WallpaperSrc::Bundle { id, bg }, Some(p), ColorSrc::Fixed { .. }) = (&self.wallpaper, &self.preset, &self.colors) else { return false };
+        if &p.id != id || p.bg == *bg {
+            return false;
+        }
+        let Some(b) = bundles.iter().find(|b| &b.id == id) else { return false };
+        let bg = *bg;
+        let dark = b.suggests_dark(bg as usize);
+        let Some(colors) = ColorSrc::fixed_from(b, bg as usize, dark) else { return false };
+        self.colors = colors;
+        self.dark = Some(dark);
+        if let Some(p) = self.preset.as_mut() {
+            p.bg = bg;
+        }
+        true
+    }
+
     /// Re-stamp this look from `b` (picker tap / Re-apply). Keeps the look's
     /// wallpaper-colour tuning if it has one.
     pub fn apply_preset(&mut self, b: &Bundle, bg: u32) {
