@@ -668,13 +668,27 @@ def back_btn(b, f, cx, cy, bk=1.0):
     if bk > 0: icon(b, g, "back", 24 * bk, 24 * bk, 24 * bk, t["text"])
 
 
-def fab(b, f, x, y, kind, state="Default", dy=0, o=None):
+def fab_shape(b, f, x, y, w, h, fill, ms=None, amp=0.06):
+    """The FAB face in the current icon shape (CSS corner-shape, same as app icons; Tang: Leaf), corner radius from the
+    56 dp side. ms: press ripple — the edge is the sine wave r(θ)(1 + a·env·sin(6θ + φ)) around the centre, as Icon button."""
+    nm = t.get("icon_shape", "Circle") if hasattr(t, "get") else "Circle"
+    cs = [(R_ * min(w, h), K_) for R_, K_ in K.SHAPES.get(nm, K.SHAPES["Circle"])]
+    pts = K.shape_poly(w, h, cs)
+    if ms:
+        ts = ms / 1000; env = math.exp(-ts / 0.11) * max(0.0, 1 - ts / 0.36); phi = 2 * math.pi * 3 * ts
+        cx, cy = w / 2, h / 2
+        def wv(p):
+            dx, dy = p[0] - cx, p[1] - cy; th = math.atan2(dy, dx); k = 1 + amp * env * math.sin(6 * th + phi)
+            return (cx + dx * k, cy + dy * k)
+        pts = [wv(p) for p in pts]
+    return b.path(f, [(x + p[0], y + p[1]) for p in pts], None, 0, fill=fill, closed=True)
+
+
+def fab(b, f, x, y, kind, state="Default", dy=0, o=None, ms=None, amp=0.06):
     w = 56 if kind == "Standard" else 56 + 16 + len("New recording") * 7.2 - 16
     g = b.frame("fab", x, y + dy, w, 56, "#00000000", parent=f, clip=False)
     if o is not None: op(b, g, o)
-    k = 0.96 if state == "Pressed" else 1
-    gw, gh = w * k, 56 * k
-    R(b, g, (w - gw) / 2, (56 - gh) / 2, gw, gh, t["accent"], 16)
+    fab_shape(b, g, 0, 0, w, 56, t["accent"], ms=ms if ms is not None else (60 if state == "Pressed" else None), amp=amp)
     if kind == "Standard": icon(b, g, "plus", w / 2, 28, 24, t["bg"]); lab = None
     else:
         icon(b, g, "plus", 16 + 12, 28, 24, t["bg"])
@@ -694,16 +708,17 @@ def fab_board():
     def hide(k): return lambda b, f: (R(b, f, 16, 16, 208, 40, t["surface"], 12), R(b, f, 16, 64, 208, 40, t["surface"], 12), fab(b, f, 152, 112 - 16, "Standard", dy=16 * k, o=1 - k))
     return dict(name="FAB", status="Design only, not in app",
         purpose="Candidate for Add on the Feed and New recording in Recordings.",
-        props=["Kind: Standard (56 square), Extended (glyph + label)", "State: Default, Pressed, Hidden on scroll"],
+        props=["Kind: Standard (56), Extended (glyph + label)", "Shape: the current icon shape (CSS corner-shape, same as app icons and folders; Tang: Leaf), corners sized from the 56 dp side", "State: Default, Pressed (sine ripple), Hidden on scroll"],
         tokens=["fill: accent", "ink: bg"],
-        code="Not in app. 56, radius 16, glyph 24; extended: height 56, side padding 16.",
-        motion_doc=["Press: scale 0.96", "Hide on scroll: slides down 16 and fades, LIFT spring"],
+        code="Not in app. 56, icon shape (tang_ui icon_shape corners, as app icons), glyph 24; extended: height 56, side padding 16. Ripple: tang_ui::menu::ripple_radius applied to the shape outline.",
+        motion_doc=["Press: the shape's edge is a travelling sine wave for 360 ms, r(θ)(1 + 0.06·env·sin(6θ + φ)), φ = 3 turns/s, env = e^(−t/110 ms)(1 − t/360 ms); back to the plain shape by 360 ms (as Icon button)", "Hide on scroll: slides down 16 and fades, LIFT spring", "Reduce motion: no ripple"],
         notes=["[Guessing] A FAB may clash with the dock grid in the Grid like Pixel model (dock on every page). Raise with Design before building."],
         variants=V, label_prop="Label",
-        captions={V[0][0]: "Add.", V[1][0]: "Scales to 0.96 (56 → 54).", V[2][0]: "Glyph + literal label.", "Hidden on scroll": "Slid 16 down, faded out."},
+        captions={V[0][0]: "Add.", V[1][0]: "Sine ripple on the shape's edge (60 ms shown).", V[2][0]: "Glyph + literal label.", "Hidden on scroll": "Slid 16 down, faded out."},
         extras=[("Hidden on scroll", hide(0.8), 240, 176)],
         themes=[V[0][0], V[2][0]],
-        motion=[("Press · scale 0.96, in 60 ms, out 120 ms", [(l_, (lambda st_: lambda b, f: fab(b, f, 32, 20, "Standard", st_))(st_), 120, 96) for l_, st_ in (("0 ms", "Default"), ("60 ms · held", "Pressed"), ("120 ms after release", "Default"))]),
+        motion=[("Press · sine ripple on the icon shape, 360 ms (wave exaggerated here)", [(f"{ms} ms", (lambda ms: lambda b, f: fab(b, f, 32, 20, "Standard", ms=ms or None, amp=0.16))(ms), 120, 96) for ms in (0, 60, 160, 360)]),
+                ("Press · extended", [(f"{ms} ms", (lambda ms: lambda b, f: fab(b, f, 16, 20, "Extended", ms=ms or None, amp=0.16))(ms), 200, 96) for ms in (0, 60, 160, 360)]),
                 ("Hide on scroll down · LIFT spring", [("0 ms", hide(0), 240, 176), ("~120 ms", hide(0.5), 240, 176), ("~250 ms", hide(1), 240, 176)]),
                 ("Show on scroll up · LIFT spring", [("0 ms", hide(1), 240, 176), ("~120 ms", hide(0.5), 240, 176), ("~250 ms", hide(0), 240, 176)])])
 
