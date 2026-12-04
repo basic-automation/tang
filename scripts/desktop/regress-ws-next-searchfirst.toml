@@ -1,0 +1,63 @@
+# Phase 8 regression: 281 (>theme next cycles Stone's backgrounds, light kept;
+# Dark mode on Stone) and 290 (Search-first on HOME, Back hides it).
+[[step]]
+wait = 2500
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = ">theme stone"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3500
+expect_log = "preset stone"
+shot = "stone-1"
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = ">theme next"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3500
+expect_log = "set system wallpaper"
+shot = "stone-2"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Look & theme"
+wait = 1500
+dump = true
+shot = "look-theme"
+[[step]]
+tap = "Dark mode"
+wait = 2000
+expect_log = "look default: dark"
+shot = "stone-dark"
+[[step]]
+tap = "Back to settings"
+wait = 1200
+dump = true
+shot = "settings-root"
+# 290: Search-first on → HOME shows the keyboard + frequent row; Back hides.
+[[step]]
+tap = "Drawer & search"
+wait = 1200
+[[step]]
+tap = "Search-first"
+wait = 1200
+dump = true
+shot = "searchfirst-on"
+[[step]]
+key = "home"
+wait = 2500
+dump = true
+shot = "home-searchfirst"
+[[step]]
+key = "back"
+wait = 1500
+dump = true
+shot = "home-searchfirst-back"

@@ -40,12 +40,13 @@ dump = true
 [[step]]
 key = "enter"
 wait = 3500
-expect_log = "preset stone"
+expect_log = "preset stone (background 0) → look ws-"
 shot = "work-stone"
 [[step]]
 key = "home"
 wait = 3000
 shot = "home-after"
+expect_log = "look colours fixed (tang"
 [[step]]
 tap = "Command bar, Do that thang"
 wait = 600
@@ -56,3 +57,47 @@ wait = 600
 key = "enter"
 wait = 3000
 shot = "work-again"
+# 285: the Themes picker opened on Work (home menu → Look & theme → theme
+# row) targets Work's own look; Home keeps Tang.
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = [200, 110]
+wait = 1500
+[[step]]
+drag = [205, 880, 205, 300]
+ms = 500
+wait = 3000
+[[step]]
+tap = [120, 490]
+wait = 3000
+expect_log = "preset wood (background 0) → look ws-"
+shot = "work-wood-picker"
+[[step]]
+key = "back"
+wait = 1000
+[[step]]
+key = "back"
+wait = 1000
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+key = "home"
+wait = 3000
+shot = "home-still-tang"
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = ">ws work"
+wait = 600
+[[step]]
+key = "enter"
+wait = 3000
+expect_log = "look colours fixed (wood"
+shot = "work-wood-again"

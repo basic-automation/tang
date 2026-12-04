@@ -423,6 +423,10 @@ pub fn run(file: PathBuf, shots: PathBuf, exit: bool, h: AnyWindowHandle, cx: &m
             eprintln!("script: ok ({} steps)", script.step.len());
         }
         if exit {
+            // Like Android leaving: pause first so state.toml is written
+            // (theme/look changes save on pause), then give it a moment.
+            events::send(BridgeEvent::Paused);
+            sleep(cx, 800).await;
             std::process::exit(if failed > 0 { 1 } else { 0 });
         }
     })

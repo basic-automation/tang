@@ -1,0 +1,6 @@
+# 281 "kept across relaunch": run on the same --data right after
+# regress-ws-next-searchfirst.toml (Stone, Dark mode on).
+[[step]]
+wait = 2500
+shot = "relaunch-look"
+expect_log = "look colours fixed (stone, Dark)"
