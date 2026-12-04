@@ -3018,25 +3018,12 @@ def p5_workspace_edit(b, name, x, y):
     t = THEMES[name]; f = wallpaper(b, name, x, y)
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.55)
     b.text(f, "Wrangle workspaces", 24, 64, SUBF, 20, t["text"])
-    b.text(f, "Drag to shuffle · ✎ renames · + adds one", 24, 94, BODY, 11.5, t["dim"])
-    cw, chh = 112, 230
-    for i, w in enumerate(WS + ["+"]):
-        cx0 = 16 + i * (cw + 10) - (0 if i < 3 else 0); cy0 = 140
-        if i == 3:
-            ibtn(b, f, t, W / 2, cy0 + chh + 54, "plus", kind="outlined", label="New workspace")   # + icon button, a11y "New workspace"
-            continue
-        b.rect(f, cx0, cy0, cw, chh, t["surface"], 16, stroke=t["accent"] if i == 1 else t["text"], sw=2.5 if i == 1 else 1.5, shadow=(t["accent"], 3, 3))
-        for k, a in enumerate(WS_APPS[w]):
-            mx = cx0 + 12 + (k % 4) * 23; my = cy0 + 60 + (k // 4) * 26
-            b.rect(f, mx, my, 18, 18, app_fill(t, a), 5)
-        b.text(f, w, cx0, cy0 + 16, SUBF, 15, t["text"], w=cw, align="center")
-        if i == 1:   # Default is a status badge, not an action: stays text
-            b.rect(f, cx0 + 12, cy0 + chh - 40, cw - 24, 28, t["muted"], 14)
-            b.text(f, "Default", cx0 + 12, cy0 + chh - 34, BODY, 11, t["text"], w=cw - 24, align="center")
-        else: ibtn(b, f, t, cx0 + cw / 2, cy0 + chh - 26, "pencil", kind="tonal", label=f"Rename {w}")   # ✎, a11y "Rename ‹name›"
-        if i != 1:
-            ICONS["trash"](b, f, cx0 + cw - 30, cy0 + 10, t["dim"])
-    note(b, f, t, 16, 470, W - 32, "Each workspace is its own home grid (name + apps + folders). Dock, wordmark and search are shared. Home press returns to the default workspace. Persisted in layout.toml; `>ws 2` switches from search.", 5)
+    b.text(f, "Drag to shuffle · More for options", 24, 94, BODY, 11.5, t["dim"])
+    ox = (W - 2 * WS_CW - 12) / 2
+    for k, (nm_, dflt) in enumerate((("Home", True), ("Work", False), ("Play", False))):
+        ws_mock(b, f, t, ox + (k % 2) * (WS_CW + 12), 130 + (k // 2) * (WS_CH + 14), nm_, default=dflt)
+    ws_fab(b, f, t)
+    note(b, f, t, 16, 470, W - 32, "Each workspace is its own home (grid + dock + look), shown as a phone-shaped miniature. ⋮ holds every action; + is the FAB. Home press returns to the default workspace. `>ws 2` switches from search.", 5)
     gbar(b, f, t); theme_tag(b, f, t, f"{name} · edit workspaces")
 
 
@@ -5447,35 +5434,91 @@ WSE_ROWS = [("Theme", "Tang · preset applied"), ("Wallpaper", "The preset's own
             ("Icons", "Original · Leaf"), ("Pages", "Feed · Icon grid ⌂ · Icon grid")]
 
 
-def ws_editor(b, name, x, y, menu=False, confirm=None):
+WS_LOOKS = {"Home": "Stone", "Work": "Steel", "Play": "Craft"}   # each workspace's own look in the mocks
+WS_CW = 132
+WS_CH = round(WS_CW * H / W)   # the phone's own aspect
+
+
+def ws_mock(b, f, t, x, y, nm, default=False, look=None, lift=False, rename=False, system=False):
+    """Workspace card (app edit_view.rs workspaces_editor): that workspace's home screen in miniature —
+    the phone's aspect, its wallpaper and colours, the home grid at its real cells (folders 2 × 2), its dock.
+    Name top-left, ⋮ (every action) top-right, 'Default' badge under the name. Default card: 2.5 accent
+    ring, others 1.5 text; hard accent shadow (lifted while dragged: text shadow, 6 dp up)."""
+    th = real_theme(f"{look or WS_LOOKS.get(nm, 'Tang')} {t['mode'].title()}")
+    if lift: y -= 6
+    g = b.frame(f"workspace card · {nm}", x, y, WS_CW, WS_CH, th["bg"], parent=f, clip=True)
+    b.rect(f, x, y, WS_CW, WS_CH, "none", 16, stroke=t["accent"] if default else t["text"], sw=2.5 if default else 1.5,
+           shadow=(t["text"] if lift else t["accent"], 3, 3), name="card ring")
+    if system:
+        b.text(g, "System wallpaper", 0, WS_CH / 2 - 8, BODY, 11, th["dim"], w=WS_CW, align="center")
+    else:   # the look's wallpaper, cover-cropped (ridges stand in)
+        for k in range(4):
+            b.ell(g, WS_CW * (0.2 + 0.25 * k), WS_CH * (0.35 + 0.12 * (k % 2)), 40 - 6 * k, th["accent"] if k % 2 else th["accent2"], opacity=0.18)
+    cols, rows = 4, 6
+    cw_, chh_ = (WS_CW - 12) / cols, (WS_CH - 64 - 34 - 8) / rows
+    sz = min(cw_, chh_) * 0.72
+    apps = WS_APPS.get(nm, [])
+    for k, a in enumerate(apps[:6]):
+        r_, c_ = (k // cols) + (2 if k >= 4 else 0), k % cols
+        cx = 6 + c_ * cw_ + (cw_ - sz) / 2; cy = 64 + r_ * chh_ + (chh_ - sz) / 2
+        b.rect(g, cx, cy, sz, sz, app_fill(th, a), sz / 4)
+    for k in range(4):   # this workspace's own dock (folders draw 2 × 2)
+        cx = 6 + k * cw_ + (cw_ - sz) / 2; cy = WS_CH - 8 - 34 + (34 - sz) / 2
+        b.rect(g, cx, cy, sz, sz, th["surface"], sz / 3)
+        for q in range(4): b.rect(g, cx + 1 + (q % 2) * (sz / 2), cy + 1 + (q // 2) * (sz / 2), sz / 2 - 2, sz / 2 - 2, app_fill(th, apps[(k + q) % len(apps)] if apps else "x"), 2)
+    if rename:
+        b.rect(g, 8, 8, WS_CW - 16, 32, th["surface"], 8, stroke=th["accent"], sw=2)
+        tt(b, g, nm + "▏", 14, 15, WS_CW - 28, BODY, 12, th["text"])
+        b.ell(g, WS_CW / 2, WS_CH - 28, 20, th["accent"])
+        b.path(g, [(WS_CW / 2 - 7, WS_CH - 28), (WS_CW / 2 - 2, WS_CH - 23), (WS_CW / 2 + 8, WS_CH - 33)], th["bg"], 2.4)
+    else:
+        tt(b, g, nm, 12, 16, WS_CW - 60, BODY, 12, th["text"])
+        kebab(b, g, th, WS_CW - 24, 24)
+        if default:
+            b.rect(g, 12, 40, 58, 20, th["surface"], 10)
+            b.text(g, "Default", 12, 43, BODY, 10.5, th["text"], w=58, align="center")
+    return th
+
+
+def ws_fab(b, f, t, label="New workspace"):
+    """FAB · Standard (as on Feed): New workspace, bottom-right above the command bar."""
+    fx_, fy_ = W - 16 - 56, H - 48 - 72 - 56
+    b.rect(f, fx_, fy_, 56, 56, t["accent"], icon_r(t, 56), name=f"FAB · {label}")
+    b.path(f, [(fx_ + 28, fy_ + 18), (fx_ + 28, fy_ + 38)], t["bg"], 2.4); b.path(f, [(fx_ + 18, fy_ + 28), (fx_ + 38, fy_ + 28)], t["bg"], 2.4)
+
+
+WS_MENU_ROWS = ["Rename", "Set as default", "Move left", "Move right", "Delete…"]
+
+
+def ws_editor(b, name, x, y, menu=False, confirm=None, drag=False):
     t = THEMES[name]
     f = b.frame(f"Edit workspaces · {name}", x, y, W, H, t["bg"], clip=True)
-    st_back(b, f, t); st_title(b, f, t, "Edit workspaces", y=78)
-    tt(b, f, "3 workspaces · Home is the default", 24, 130, W - 48, BODY, 12, t["dim"])
-    cx0, cw = 16, W - 32
-    yy = 160
-    for nm_, dflt in (("Home", True), ("Work", False), ("Play", False)):
-        ws_card(b, f, t, cx0, yy, cw)
-        ws_header(b, f, t, cx0, yy, cw, nm_, default=dflt)
-        yy += WS_CARD_H + 12
-    ibtn(b, f, t, cx0 + cw / 2, yy + 24, "plus", kind="outlined", label="New workspace")   # + icon button, a11y "New workspace"
+    st_title(b, f, t, "Edit workspaces", y=64)
+    tt(b, f, "Drag to shuffle · More for options", 24, 112, W - 48, BODY, 12, t["dim"])
+    ox = (W - 2 * WS_CW - 12) / 2
+    pos = [(ox, 144), (ox + WS_CW + 12, 144), (ox, 144 + WS_CH + 14)]
+    order = [("Home", True), ("Work", False), ("Play", False)]
+    for k, (nm_, dflt) in enumerate(order):
+        if drag and k == 2: continue
+        ws_mock(b, f, t, *pos[k], nm_, default=dflt)
     tag = "Edit workspaces"
+    if drag:   # Play lifted over Work; the drop cursor sits on Work's left (moving back lands before it)
+        b.rect(f, pos[1][0] - 8, pos[1][1] + 8, 4, WS_CH - 16, t["accent"], 2, name="drop cursor")
+        ws_mock(b, f, t, pos[1][0] + 30, pos[1][1] + 40, "Play", lift=True)
+        tag += " · drag (drop cursor)"
+        note(b, f, t, 0, 0, W, "Long-press a card to lift it (6 dp up, text shadow, drawn over the others). An accent drop cursor (4 dp bar) shows where it lands: before the target when moving back, after it when moving on. Release drops it; the others FLIP into place.")
+    ws_fab(b, f, t)
     if menu:
-        b.rect(f, 0, 0, W, H, t["text"], opacity=0.28, name="scrim")
-        wy = 160 + WS_CARD_H + 12        # Work card
-        ws_card(b, f, t, cx0, wy, cw)
-        ws_header(b, f, t, cx0, wy, cw, "Work")
-        b.ell(f, cx0 + cw - 36, wy + 164, 20, t["muted"], opacity=0.8); kebab(b, f, t, cx0 + cw - 36, wy + 164)
-        ws_menu(b, f, t, W - 16 - 236, wy + 188, [("Rename", "ok"), ("Set as default", "ok"), ("Move up", "ok"), ("Move down", "ok"), ("Delete…", "danger")])
+        b.ell(f, pos[1][0] + WS_CW - 24, pos[1][1] + 24, 20, t["muted"], opacity=0.8)
+        ws_menu(b, f, t, W - 16 - 236, pos[1][1] + 48, [("Rename", "ok"), ("Set as default", "ok"), ("Move left", "ok"), ("Move right", "off"), ("Delete…", "danger")])
         tag += " · ⋮ menu"
-        note(b, f, t, 0, 0, W, "⋮ holds Rename, Set as default, Move up / down and Delete…, literal labels. Delete… is error-tinted and opens the 'Ditch Work?' confirm sheet ('Its apps hang back in the drawer.'). The menu is a context card under the ⋮ (drawn above the other cards, never an accordion): it rises 4 dp and fades in, and a tap outside closes it. Long-press a card to drag it instead.")
+        note(b, f, t, 0, 0, W, "⋮ holds every action: Rename, Set as default, Move left, Move right, Delete… (literal labels; ones that can't run sit at 38 %). A context card anchored under ⋮ and kept on screen; it rises 4 dp and fades; a tap outside closes it.")
     elif confirm is not None:
         ws_confirm_sheet(b, f, t, confirm)
         tag += " · delete workspace (confirm)"
-        note(b, f, t, 0, 0, W, "⋮ → Delete… on Work opens confirm_sheet (edit_view.rs:1126, Confirm::DeleteWorkspace): title 'Ditch Work?' (the workspace's name), body 'Its apps hang back in the drawer.', then Cancel and Remove side by side, right-aligned. Remove deletes the workspace and its look and jumps to the default workspace. Remove fills with the Theme danger variable (t.danger(), edit_view.rs:1145; the same sheet confirms Remove page). Tap the scrim or Back = Cancel.")
-    else:
-        note(b, f, t, 0, 0, W, "Each workspace is a card: home preview, name, the 'default' tag (default workspace only) and ⋮ at the far right. No theme selector or icon style on the card: those are set in Settings (user, 2026-12-04). Tap the name to rename in place.")
-        note(b, f, t, 0, 0, W, "Set default, Move and Delete live behind ⋮ (no ◀ ▶ / Remove buttons on the card). Pages › opens Edit pages for that workspace.")
+        note(b, f, t, 0, 0, W, "⋮ → Delete… opens confirm_sheet: 'Ditch Work?', 'Its apps hang back in the drawer.', Cancel and Remove (danger). Remove deletes the workspace and its look; the card's slot closes.")
+    elif not drag:
+        note(b, f, t, 0, 0, W, "Each card is that workspace's home screen in miniature: the phone's aspect, its own wallpaper, colours, home grid and dock. Cards wrap into a grid. Every action lives behind ⋮; + is the FAB. A new workspace copies the shown workspace's look (theme, colours, icons, wallpaper).")
     gbar(b, f, t); theme_tag(b, f, t, f"{name} · {tag}")
     return f
 
@@ -5487,50 +5530,32 @@ def doc_head(b, f, t, x, y, w, title, body):
 
 def ws_states(b, x, y):
     tl, td = THEMES["Tang Light"], THEMES["Tang Dark"]
-    cw, gx, CAP = 300, 32, 60
-    # cells flow down three columns; each cell is sized to its card (+12 padding)
-    cols = [[("default", "Default · the 'default' tag sits before ⋮; ⋮ stays at the far right. The tag fades with a 4 dp rise when the default changes."),
-             ("rename", "Rename · the name becomes a Pill field with a ✓ button. ✓ key submits; back cancels.")],
-            [("long", "Long name · one line, ellipsis; the tag and ⋮ never truncate.")],
-            [("single", "Only workspace · the ⋮ context menu: Set as default, Move up, Move down and Delete… all off (38 %); only Rename works.")]]
-    hh_of = {"single": WS_CARD_H + 12 + 16 + 48 * 5}
-    colbot = []
-    ty_ = 40 + max(sum(hh_of.get(k, WS_CARD_H) + 24 + CAP + 10 for k, _ in c) for c in cols) + 10
-    f = b.frame("Edit workspaces · states", x, y, 1320, ty_ + 40 + WS_CARD_H + 24 + 56, "#FBF6EE", clip=True)
+    cellw, CAP = WS_CW + 48, 70
+    cells = [("default", "Default · 2.5 accent ring and a 'Default' badge under the name.", tl),
+             ("other", "Other workspace · 1.5 text ring; its own look and dock.", tl),
+             ("rename", "Rename · the name becomes a field; ✓ (and the ✓ key) submits, back cancels.", tl),
+             ("lift", "Dragged · lifted 6 dp with a text shadow, drawn over the others.", tl),
+             ("system", "System wallpaper Tang can't read · says so instead of a blank card.", tl),
+             ("dark", "Tang Dark ring and shadow around the same card.", td)]
+    fh = 40 + WS_CH + 24 + CAP + 40
+    f = b.frame("Edit workspaces · states", x, y, 320 + len(cells) * (cellw + 20), fh + 260, "#FBF6EE", clip=True)
     doc_head(b, f, tl, 32, 32, 256, "Workspace card",
-             "One card per workspace in Edit workspaces: home preview, name, the 'default' tag on the default workspace, and ⋮ at the far right. No theme badge, theme selector or icon style: those are set in Settings. Rename edits in place (Pill field + ✓). ⋮ opens a context menu card under the button; items are off, never hidden, when they can't run.")
-    b.text(f, "Tokens: bg (card), text (name, tag outline, ⋮), muted (field fill), accent (rename ring, ✓), error (Delete…)", 32, 430, BODY, 11, tl["dim"], w=256)
-    t = tl
-    for ci, col in enumerate(cols):
-        x0 = 320 + ci * (cw + gx); y0 = 40
-        for kd, cap_ in col:
-            hh = hh_of.get(kd, WS_CARD_H); ch = hh + 24
-            b.rect(f, x0, y0, cw, ch, t["bg"], 24)
-            cx, cy, ww = x0 + 12, y0 + 12, cw - 24
-            ws_card(b, f, t, cx, cy, ww)
-            if kd == "default":
-                ws_header(b, f, t, cx, cy, ww, "Home", default=True)
-            elif kd == "rename":
-                ws_header(b, f, t, cx, cy, ww, "Wor", editing=True)
-            elif kd == "single":
-                ws_header(b, f, t, cx, cy, ww, "Home", default=True)
-                b.ell(f, cx + ww - 36, cy + 164, 20, t["muted"], opacity=0.8); kebab(b, f, t, cx + ww - 36, cy + 164)
-                ws_menu(b, f, t, cx + ww - 210, cy + WS_CARD_H + 12, [("Rename", "ok"), ("Set as default", "off"), ("Move up", "off"), ("Move down", "off"), ("Delete…", "off")], w=210)
-            elif kd == "long":
-                ws_header(b, f, t, cx, cy, ww, "Weekend errands and the garden shed")
-            b.text(f, cap_, x0, y0 + ch + 10, BODY, 11, tl["dim"], w=cw)
-            y0 += ch + CAP + 10
-        colbot.append(y0)
-    ty = max(colbot) + 10
-    b.text(f, "In each theme", 320, ty, SUBF, 20, tl["text"])
-    for k, (t, lab) in enumerate(((tl, "Tang Light"), (td, "Tang Dark"))):
-        x0 = 320 + k * (cw + gx); y0 = ty + 40
-        b.rect(f, x0, y0, cw, WS_CARD_H + 24, t["bg"], 24)
-        ws_card(b, f, t, x0 + 12, y0 + 12, cw - 24)
-        ws_header(b, f, t, x0 + 12, y0 + 12, cw - 24, "Home", default=True)
-        b.text(f, lab, x0, y0 + WS_CARD_H + 34, BODY, 11, tl["dim"], w=cw)
-    x0 = 320 + 2 * (cw + gx)
-    b.text(f, "Motion: the 'default' tag fades with a 4 dp rise when the default moves. ⋮ menu: a context card that rises 4 dp and fades in (out the same), never an accordion. Rename: the name cross-fades into the field; ✓ fades the field back to text.", x0, ty + 52, BODY, 11, tl["text"], w=cw)
+             "One card per workspace: a miniature of its home screen at the phone's aspect, with its own wallpaper, colours, grid and dock. Name and ⋮ on top; ⋮ holds Rename, Set as default, Move left, Move right, Delete…. Cards wrap into a grid; + is the FAB.")
+    for k, (kd, cap_, t) in enumerate(cells):
+        x0 = 320 + k * (cellw + 20); y0 = 40
+        b.rect(f, x0, y0, cellw, WS_CH + 24 + 12, t["bg"], 24)
+        cx, cy = x0 + 24, y0 + 18
+        if kd == "default": ws_mock(b, f, t, cx, cy, "Home", default=True)
+        elif kd == "other": ws_mock(b, f, t, cx, cy, "Work")
+        elif kd == "rename": ws_mock(b, f, t, cx, cy, "Wor", look="Steel", rename=True)
+        elif kd == "lift": ws_mock(b, f, t, cx, cy, "Play", lift=True)
+        elif kd == "system": ws_mock(b, f, t, cx, cy, "Work", system=True)
+        else: ws_mock(b, f, t, cx, cy, "Home", default=True)
+        b.text(f, cap_, x0, y0 + WS_CH + 50, BODY, 11, tl["dim"], w=cellw)
+    b.text(f, "Menu (⋮)", 320, fh, SUBF, 20, tl["text"])
+    ws_menu(b, f, tl, 320, fh + 40, [("Rename", "ok"), ("Set as default", "off"), ("Move left", "off"), ("Move right", "ok"), ("Delete…", "off")], w=236)
+    b.text(f, "On the default, leftmost card: Set as default, Move left and Delete… sit at 38 % (a11y disabled), never hidden.", 580, fh + 48, BODY, 11, tl["text"], w=360)
+    b.text(f, "Motion: ⋮ menu rises 4 dp and fades; Default badge fades with the default; rename cross-fades name ↔ field; dropped cards FLIP into place; a deleted card's slot closes.", 580, fh + 110, BODY, 11, tl["text"], w=360)
     return f
 
 
@@ -7705,6 +7730,7 @@ if __name__ == "__main__":
         ws_editor(b, "Tang Light", X0, Y)
         ws_editor(b, "Tang Dark", X0 + GAP, Y)
         ws_editor(b, "Tang Light", X0 + 2 * GAP, Y, menu=True)
+        ws_editor(b, "Tang Light", X0 + 9 * GAP, Y, drag=True)
         wp_picker_phone(b, "Tang Light", X0 + 3 * GAP, Y)
         wp_picker_phone(b, "Tang Dark", X0 + 4 * GAP, Y)
         ws_motion(b, X0 + 5 * GAP, Y)
