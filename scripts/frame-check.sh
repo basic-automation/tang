@@ -62,8 +62,10 @@ gesture() {
       adb shell input keyevent KEYCODE_HOME; sleep 1.5 ;;
     search)
       adb shell input swipe "$cx" $((h * 85 / 100)) "$cx" $((h * 30 / 100)) 200; sleep 0.9
+      # The filter isn't focused on open (2026-12-04): tap it, keyboard up.
+      adb shell input tap "$cx" $((h * 10 / 100)); sleep 1.2
       for c in t a n g; do adb shell input text "$c"; sleep 0.15; done; sleep 0.6
-      back 0.4; back ;;
+      back 0.4; back 0.4; back ;;
     feed)
       adb shell input swipe $((w * 2 / 10)) "$cy" $((w * 8 / 10)) "$cy" 180; sleep 0.8
       adb shell input swipe "$cx" $((h * 75 / 100)) "$cx" $((h * 25 / 100)) 120; sleep 1.0

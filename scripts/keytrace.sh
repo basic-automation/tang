@@ -79,7 +79,7 @@ for r in $(seq "$REPS"); do
   { echo "# rep $r"; [ -n "$L" ] && adb shell dumpsys SurfaceFlinger --latency "\"$L\"" | tr -d '\r'; echo; } >>"$OUT/sf.raw"
   for k in 1 2 3; do adb shell input keyevent BACK; sleep 0.4; done; sleep 0.3
 done
-adb logcat -d -v raw -s tang | grep '^KT ' >"$OUT/kt.log" || true
+adb logcat -d -v raw -s tang | grep -o 'KT [0-9].*' >"$OUT/kt.log" || true
 echo "keytrace: $(wc -l <"$OUT/kt.log") timing lines, raw in $OUT"
 
 python3 scripts/keytrace-report.py "$OUT/kt.log" "$OUT/sf.raw" | tee "$OUT/report.txt"

@@ -8455,6 +8455,15 @@ impl LauncherView {
                         .children(pitch_probe)
                 });
                 if fx.leaving {
+                    // Fading out below the screen (filtering scrolls the grid
+                    // to the top): nothing to see, so one spacer node holds
+                    // its slot instead of a tile (2026-12-04 keytrace: the
+                    // first key's frame built ~100 of these, 15 ms).
+                    // motion: static (an invisible slot keeper)
+                    if (r as f32) * pitch + fx.dy > vh {
+                        row = row.child(div().flex_none().w(px(cell_w)).h(px((pitch - 8.0).max(0.0))));
+                        continue;
+                    }
                     // A cell fading out after a keystroke: the same pixels, no
                     // springs, long-press or probes (about half the layout
                     // nodes), and it no longer takes taps. The first key
@@ -11126,7 +11135,10 @@ impl Render for LauncherView {
         }
         self.row_icon_anchor = std::mem::take(&mut *self.row_icons.borrow_mut());
         self.drain_ime(window, cx);
-        let hits = self.hits();
+        // The drawer filters its own grid (drawer_entries); the command bar's
+        // results sit under it, so don't search everything every frame
+        // (2026-12-04 keytrace: ~2 ms of the first filter key's frame).
+        let hits = if self.drawer_open() && self.drawer.settled() { Vec::new() } else { self.hits() };
         self.request_visible_icons(&hits);
         if self.config.search_on_home && self.keyboard && self.search.text().is_empty() && self.icon_px > 0 {
             let keys: Vec<IconKey> = self
