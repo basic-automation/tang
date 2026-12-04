@@ -2762,6 +2762,60 @@ impl LauncherView {
         cell(el, dim).into_any_element()
     }
 
+    /// [`Self::leaving_tile`] as ONE canvas in one box: the face, shadow, dot
+    /// and label are painted, not laid out (2026-12-04 keytrace: the first
+    /// filter key builds ~33 fading cells, ~3.5 ms of new elements). Falls
+    /// back to the element tile while the icon is a letter face or fading in.
+    fn leaving_painted(&self, i: usize, icon: f32, cell_w: f32, cell_h: f32, label: bool, cell: CellFx, cx: &mut Context<Self>) -> AnyElement {
+        let app = &self.apps[i];
+        let image = match self.icons.get(&app.id) {
+            Some((_, im)) if !self.icon_arrived.contains_key(&app.id) => im.clone(),
+            _ => return self.leaving_tile(i, icon, cell_w, label, cell, cx),
+        };
+        let t = self.themes.active();
+        let dim = 1.0 - 0.55 * self.tog(120, tkey(&app.id), app.paused).clamp(0.0, 1.0);
+        let text = if label { self.grid_label_memo(&app.label, cell_w, cx) } else { None };
+        let text: Option<SharedString> = text.map(Into::into);
+        let dot = self.notif_for(&app.id).is_some();
+        let (shadow_c, accent, surface, text_c, bg) = (c(t.text()), c(t.accent()), c(t.surface()), t.text(), t.bg());
+        let sh = tang_ui::icon::motion::SHADOW;
+        let paint = move |b: gpui::Bounds<gpui::Pixels>, _: (), window: &mut Window, cx: &mut App| {
+            let face = icon + sh;
+            let ox = b.origin.x + px((cell_w - face) / 2.0);
+            let oy = b.origin.y;
+            let sq = |x: f32, y: f32, s: f32| gpui::Bounds::new(gpui::point(ox + px(x), oy + px(y)), gpui::size(px(s), px(s)));
+            tang_ui::paint_icon_fill(sq(sh, sh, icon), shadow_c, window, cx);
+            let ib = sq(0.0, 0.0, icon);
+            let _ = window.paint_image(ib, ib, gpui::Corners::default(), image.clone(), 0, false);
+            if dot {
+                // motion: static (the live tile's dot, carried into its fade-out)
+                let d = (icon * 0.25).clamp(8.0, 12.0);
+                let db = sq(icon + 1.0 - d, -1.0, d);
+                window.paint_quad(gpui::quad(db, px(d), accent, px(2.0), surface, gpui::BorderStyle::Solid));
+            }
+            if let Some(s) = &text {
+                let size = tang_ui::rem(LABEL_TEXT).to_pixels(window.rem_size());
+                let font = gpui::Font { family: tang_ui::Type::P.family().into(), weight: tang_ui::Type::P.weight(), ..gpui::font(tang_ui::Type::P.family()) };
+                let line_h = (cell_h - face - 4.0).max(0.0);
+                let ty = oy + px(face + 4.0);
+                for (dx, col) in [(1.0f32, ca(bg, 0xb0)), (0.0, c(text_c))] {
+                    let run = gpui::TextRun { len: s.len(), font: font.clone(), color: col.into(), background_color: None, underline: None, strikethrough: None };
+                    let line = window.text_system().shape_line(s.clone(), size, &[run], None);
+                    let x = b.origin.x + (px(cell_w) - line.width) / 2.0 + px(dx);
+                    let _ = line.paint(gpui::point(x, ty + px(dx)), px(line_h), gpui::TextAlign::Left, None, window, cx);
+                }
+            }
+        };
+        let el = div()
+            .id(("drawer-leaving", i))
+            .relative()
+            .flex_none()
+            .w(px(cell_w))
+            .h(px(cell_h))
+            .child(canvas(|_, _, _| (), paint).absolute().inset_0());
+        cell(el, dim).into_any_element()
+    }
+
     /// C14 (P6): the icon face; a real icon that just arrived fades in
     /// (FADE x0.5, 120 ms under reduce) over its letter face, which is
     /// released once the image is opaque. Never an empty slot.
@@ -8533,7 +8587,7 @@ impl LauncherView {
                     // nodes), and it no longer takes taps. The first key
                     // leaves most of the grid fading (2026-12-03 filter
                     // frame budget).
-                    row = row.child(self.leaving_tile(i, icon, cell_w, labels, cell, cx));
+                    row = row.child(self.leaving_painted(i, icon, cell_w, (pitch - 8.0).max(0.0), labels, cell, cx));
                     continue;
                 }
                 row = row.child(self.tile_in(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, Some(cell), Some(band), cx));

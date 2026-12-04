@@ -278,3 +278,7 @@ What it found, render → prepaint (build + layout) per frame:
   cells as one lighter layer instead of 33 tiles.
 - Profile of that frame vs an idle one: everything ~2× (request_layout,
   taffy, prepaint, render); allocation is the top leaf (~22 %).
+
+### Fading cells painted (2026-12-04 afternoon)
+
+The first filter key's fading cells (~33) are now one box plus one canvas each: icon shadow, icon image, notification dot and label are painted straight from the canvas (`leaving_painted`, `tang_ui::paint_icon_fill`), not laid out. A cell whose icon is still a letter face or fading in keeps the element tile. 10a keytrace (8 reps): first key render → prepaint median **6.7 ms** (was ~8.5), under the 8.33 ms budget. Slowed-animator screenshots: fading cells match the live tiles.

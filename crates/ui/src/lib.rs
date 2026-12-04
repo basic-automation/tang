@@ -186,6 +186,20 @@ pub fn shape_fill(d: Div, size: f32, color: Rgba, s: IconShape) -> Div {
     )
 }
 
+/// Paint `bounds` (a square) filled with `color` in the current icon shape,
+/// from inside a canvas: the same pixels as [`icon_fill_at`], no element.
+pub fn paint_icon_fill(b: gpui::Bounds<gpui::Pixels>, color: Rgba, window: &mut gpui::Window, cx: &mut gpui::App) {
+    let s = icon_shape();
+    if s.is_round() {
+        let [tl, tr, br, bl] = s.corners(f32::from(b.size.width));
+        let radii = gpui::Corners { top_left: px(tl.radius), top_right: px(tr.radius), bottom_right: px(br.radius), bottom_left: px(bl.radius) };
+        window.paint_quad(gpui::fill(b, color).corner_radii(radii));
+        return;
+    }
+    let (key, svg) = shape_svg(s);
+    let _ = window.paint_svg(b, key, Some(svg.as_bytes()), gpui::TransformationMatrix::unit(), color.into(), cx);
+}
+
 /// A `size` square at (`x`, `y`) in its parent, filled with `color` in the
 /// current icon shape, as ONE layout node (a canvas for non-round shapes,
 /// not a div holding a canvas): hot grids pay per node every frame.
