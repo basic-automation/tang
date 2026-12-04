@@ -257,8 +257,8 @@ def wp_fill(b, f, name, k=None, real=False):
     return k
 
 
-def wallpaper(b, name, x, y, k=None):
-    f = b.frame(f"{name}", x, y, W, H, THEMES[name]["bg"])
+def wallpaper(b, name, x, y, k=None, parent=None):
+    f = b.frame(f"{name}", x, y, W, H, THEMES[name]["bg"], parent=parent)
     wp_fill(b, f, name, k)
     return f
 
@@ -2637,11 +2637,11 @@ def keyboard_ok(b, f, t, top):
 RF_HOME = ["Calendar", "Maps", "Keep Notes", "Weather", "Bitwarden", "Files", "Drive"]
 
 
-def rf_scene(b, name, x, y, slot, apps, fname, tag, over_dock=False, p=1.0, page=0, tether=True, note_=None, editing=False):
+def rf_scene(b, name, x, y, slot, apps, fname, tag, over_dock=False, p=1.0, page=0, tether=True, note_=None, editing=False, parent=None):
     """Home + scrim + radial folder at open progress p (1 = settled). The ring centres on the collapsed tile's
     centre (home slot 0-7, or the dock's Media folder when over_dock), clamped to the screen edges. No copy of the
     folder sits in the middle: the name pill does (tap to edit). Icons inside carry no labels."""
-    t = THEMES[name]; f = wallpaper(b, name, x, y)
+    t = THEMES[name]; f = wallpaper(b, name, x, y, parent=parent)
     wordmark(b, f, t, 24, 70)
     items = list(RF_HOME); items.insert(0 if over_dock else slot, ("Media" if over_dock else fname, apps))
     if over_dock: items = RF_HOME + ["Clock"]
@@ -2676,6 +2676,16 @@ def rf_scene(b, name, x, y, slot, apps, fname, tag, over_dock=False, p=1.0, page
     if note_: note(b, f, t, 16, 120, W - 32, note_, 2)
     gbar(b, f, t); theme_tag(b, f, t, f"{name} · {tag}")
     return L
+
+def rf_ring(b, f, t, cx, cy, apps, fname, editing=False):
+    """The open folder alone (component variant): name pill at the centre, unlabeled icons on the rings."""
+    L = rf_layout((W / 2, H / 2 - 80), len(apps))
+    dx, dy = cx - L["c"][0], cy - L["c"][1]
+    name_pill(b, f, t, cx, cy, fname, editing=editing)
+    for i, (ri, th, pt) in enumerate(L["slots"]):
+        rf_icon(b, f, t, pt[0] + dx, pt[1] + dy, apps[i])
+    return L
+
 
 def rf_spec(b, x, y):
     f = b.frame("Radial folder spec", x, y, 412, 892, P["paper"])

@@ -742,3 +742,56 @@ def sheet_spec(t, btn):
         motion=[("Enter · scrim fades, sheet rises (sheet spring)", [fr("0 ms", *DC, vis=0.06, scrim=0.04), fr("80 ms", *DC, vis=0.55, scrim=0.2), fr("160 ms", *DC, vis=0.9, scrim=0.36), fr("~300 ms · settled", *DC)]),
                 ("Exit · Cancel, scrim or Back: drops 100 ms", [fr("0 ms", *DC), fr("60 ms", *DC, vis=0.45, scrim=0.2), fr("100 ms", *DC, vis=0, scrim=0)]),
                 ("Import · sheet drops, toast rises 6 dp", [fr("0 ms · Import", "Diff", "Import settings", "Pressed"), fr("100 ms", *IM, vis=0, scrim=0, toast=(6, 0.3)), fr("250 ms · holds 2 s", *IM, vis=0, scrim=0, toast=(0, 1))])])
+
+
+def folder_spec(t):
+    """Folder: the closed tile (home / dock) and the radial open folder, as one component board."""
+    A8, A12 = K.RF_APPS[:8], K.RF_APPS[:12]
+    R8 = 2 * (96 + 24) + 16                     # inner ring + half icon + shadow
+    V = [("State=Closed, Size=Large", lambda b, f: K.folder_tile(b, f, t, 34, 6, 54, "Social", K.SOCIAL, label=True), 70, 96),
+         ("State=Closed, Size=Small", lambda b, f: K.folder_tile(b, f, t, 20, 10, 26, "Social", K.SOCIAL, label=False), 44, 44),
+         ("State=Open, Size=Ring", lambda b, f: K.rf_ring(b, f, t, R8 / 2, R8 / 2, A8, "Social"), R8, R8),
+         ("State=Editing name, Size=Ring", lambda b, f: K.rf_ring(b, f, t, R8 / 2, R8 / 2, A8, "Social", editing=True), R8, R8)]
+    def sc(lab, slot, apps, fname, **kw):
+        return (lab, lambda b, f: K.rf_scene(b, "Tang Light", 0, 0, slot, apps, fname, lab, parent=f, **kw), K.W, K.H)
+    extras = [sc("Centre tile · 8", 1, A8, "Social"),
+              sc("Left edge · 8", 4, A8, "Social"),
+              sc("Right edge · 12", 7, A12, "Social"),
+              sc("Dock folder · 6", 0, ["Spotify", "YouTube Music", "Music", "Photos", "Gallery", "Camera"], "Media", over_dock=True),
+              sc("22 apps · page 1 of 2", 1, K.RF_APPS[:22], "Everything"),
+              sc("3 apps", 1, K.RF_APPS[:3], "Trio"),
+              sc("Name editing · keyboard", 1, A8, "Social", editing=True)]
+    caps = {
+        "State=Closed, Size=Large": "Home grid: 2×2 preview of its apps, label below. Same corner-shape as app icons.",
+        "State=Closed, Size=Small": "Dock size, no label.",
+        "State=Open, Size=Ring": "Name pill at the centre (tap to edit), icons on rings, no labels, no copy of the tile.",
+        "State=Editing name, Size=Ring": "The pill becomes a field: accent ring, caret, ✓ submit.",
+        "Centre tile · 8": "One inner ring, centred on the tile.",
+        "Left edge · 8": "Centre clamped to the safe area, then rings turn into arcs; tether back to the tile.",
+        "Right edge · 12": "Arcs face away from the edge.",
+        "Dock folder · 6": "Ring stays above the command bar.",
+        "22 apps · page 1 of 2": "More than fits: pages with dots; 'Swipe for the rest of the gang'.",
+        "3 apps": "Left / top / right; never a slot over the tile.",
+        "Name editing · keyboard": "Ring re-runs above the keyboard; ✓ key submits too; Back or scrim cancels.",
+    }
+    def mf(lab, p):
+        return (lab, lambda b, f: K.rf_scene(b, "Tang Light", 0, 0, 1, A12, "Social", lab, p=max(p, 0.001), parent=f), K.W, K.H)
+    return dict(name="Folder", status="In app, design differs",
+        purpose="A folder of apps. Closed it is a tile on Home or in the dock (2×2 preview). Tap opens it as a radial folder around the tile: a name pill at the centre and the apps on one or two rings. Tap an app to launch; drag one out past the ring to place it.",
+        props=["State: Closed, Open, Editing name",
+               "Size: Large (home, labelled), Small (dock), Ring (open)",
+               "Rings: inner r 96 (≤ 8 apps), outer r 160 (≤ 13) at 48 dp icons; 128 / 256 at 64 dp; slots ≥ 64 dp apart",
+               "Edges: centre slides up to 64 dp (96 from the dock), then rings become arcs facing away; tether when moved ≥ 32 dp",
+               "Pages: capacity = what fits; more apps → dots and a swipe"],
+        tokens=["surface, text (tile, pill, 1.5 dp edge)", "accent (editing ring, caret, ✓, tether)", "bg 55 % (scrim)", "app colours (icons)"],
+        code="crates/app folder open view (radial, motion-polish 3R). Name edit and no-labels rules from 2026-12-03.",
+        motion_doc=["Open: scrim FADE; apps bloom from the centre along their radius on LAUNCH (≈14 % overshoot), 24 ms stagger by angle within a ring (cap 8), outer ring after inner",
+                    "Close: reverse on CLOSE into the tile; icons fade and shrink over the last 30 %; the tile catches them with one SETTLE bounce + CLOCK_TICK",
+                    "Back, scrim tap, Home, launch, drag-out and Paused all close the same way",
+                    "Reduce motion: rings fade in place, no flight"],
+        notes=["No Rename button: tap the name pill. No app labels inside. TalkBack order = inner ring clockwise from 10:30, then outer. RTL mirrors the angles.",
+               "Long-press a closed folder → Context menu (Folder); Remove folder… → Sheet (Danger confirm)."],
+        variants=V, captions=caps, extras=extras,
+        themes=["State=Closed, Size=Large", "State=Open, Size=Ring"],
+        motion=[("Open · bloom (LAUNCH, 24 ms stagger by angle)", [mf("0 ms · scrim starts", 0.0), mf("~90 ms · inner ring leaves", 0.3), mf("~180 ms · overshoot", 0.6), mf("settled", 1.0)]),
+                ("Close · back into the tile (CLOSE)", [mf("0 ms", 1.0), mf("~120 ms", 0.35), mf("caught · SETTLE", 0.0)])])

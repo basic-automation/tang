@@ -44,7 +44,9 @@ _orig_hint = K.hint
 
 
 def _note(f, text_):
-    b = CUR["b"]; ANN.setdefault(b.top(f), []).append(text_)
+    b = CUR["b"]
+    if b is None or not hasattr(b, "top"): return   # component boards: captions carry the note
+    ANN.setdefault(b.top(f), []).append(text_)
 
 
 def hint(b, f, t, cx, y, text_):
@@ -132,7 +134,6 @@ PAGES = {
     "Search & popup": ["tabs2", "resultsmotion", "roundbuttonmotion", "togglemotion", "menumotion", "chipmotion", "websearch"],
     "Home, dock & drawer": ["phase4v2", "setup", "homegaps"],
     "Density": ["density", "desktop"],
-    "Folders": ["folders", "radialfolder"],
     "Workspaces & themes": ["phase5", "bundles", "pages", "wsedit", "tangwidgets"],
     "Settings": ["settings", "settings2", "settings3"],
     "Lowdown & icons": ["phase6", "calendars"],
@@ -368,8 +369,6 @@ DOCS = {
                       ["Current: Work, Home, Play"], ["text (current)", "surface", "dim"], "Planned · Phase 5 (workspaces)"),
     "Lowdown": ("The Lowdown line on Home: plain text and a few icons, no card or gradient. Shows the date and weather, or the next event when one is close.",
                ["Kind: Date, Event"], ["text", "dim", "accent (icons)"], "Planned · Phase 6 (lowdown)"),
-    "Folder tile": ("A folder on Home or in the dock: a 2×2 preview of its apps. Large has a label; Small is the dock size.",
-                    ["Size: Large, Small"], ["surface", "accent", "text"], "Planned · Phase 4 (folders)"),
     "Feed card": ("An article in the Feed. Hero leads the feed with a picture; Compact is every card after it; Text only is a compact card for a story with no picture. Read cards dim their title; Pressed is the long-press state that opens the card menu.",
                   ["Type: Hero, Compact, Text only", "State: Unread, Read, Pressed, Focused, Loading"], ["surface", "muted (pressed)", "text", "dim", "accent (unread dot, shadow)"], "Planned · Phase 7 (feed)"),
     "Recording row": ("A GrapheneOS call recording. Playing expands with a waveform, a scrub handle and actions; Selected is multi-select for share or delete.",
@@ -625,8 +624,7 @@ def components(pid, only=None):
     groups.append(("Workspace bar", [(f"Current={w}", (lambda i=i: lambda b, f: K.ws_chips(b, f, t, 8, i))(), W, 44) for i, w in enumerate(K.WS)]))
     groups.append(("Lowdown", [("Kind=Date", lambda b, f: K.lowdown(b, f, t, 10, K.GL_FULL, weather="14°"), W, 76),
                               ("Kind=Event", lambda b, f: K.lowdown(b, f, t, 10, [(K.g_cal, "13:00 – 13:30 · Room 3", None)], headline="Standup in 25 min", weather="14°"), W, 76)]))
-    groups.append(("Folder tile", [("Size=Large", lambda b, f: K.folder_tile(b, f, t, 34, 6, 54, "Social", K.SOCIAL, label=True), 70, 96),
-                                   ("Size=Small", lambda b, f: K.folder_tile(b, f, t, 20, 10, 26, "Social", K.SOCIAL, label=False), 44, 44)]))
+    groups.append(("Folder", None))   # forms.py board engine: closed tile + radial open folder + motion
     def art(i, unread=None, img=None):
         a = list(K.ARTICLES[i])
         if unread is not None: a[4] = unread
@@ -665,7 +663,7 @@ def components(pid, only=None):
     groups.insert(at + 1, ("Sheet", None))   # forms.py board engine (motion strips); buttons are Form components instances
     order = [g[0] for g in groups]
     if only: groups = [g for g in groups if g[0] in only]
-    sheet_board = None
+    spec_boards = []
     b = K.B(); CUR["b"] = b
     roots = []              # (group index, variant name, ref)
     AW, PADA, COL = 1536, 64, 256
@@ -678,11 +676,11 @@ def components(pid, only=None):
         if w: p["width"] = w; p["props"]["textAutoResize"] = "height"
         return b._add(p)
     for gi, (gname, variants) in enumerate(groups):
-        if gname == "Sheet":
+        if gname in ("Sheet", "Folder"):
             import forms as FM
-            spec = CM.sheet_spec(FM.t, form_ids())
+            spec = CM.sheet_spec(FM.t, form_ids()) if gname == "Sheet" else CM.folder_spec(FM.t)
             sb, splan = FM.build_board(spec, Y)
-            sheet_board = (spec, sb, splan)
+            spec_boards.append((spec, sb, splan))
             plans.append(None); Y += splan["AH"] + 64
             continue
         desc, props, toks, code = DOCS[gname]
@@ -750,12 +748,12 @@ def components(pid, only=None):
     for st, res in zip(b.steps, out):
         if st.get("as") and isinstance(res, dict) and "id" in res: idmap[st["as"]] = res["id"]
     sets = []
-    if sheet_board:
+    for spec, sb, splan in spec_boards:
         import forms as FM
-        spec, sb, splan = sheet_board
         ab_sheet, sid = FM.realise(spec, sb, splan)
         hide_hits(sid)
-        sets.append(("Sheet", sid)); SHEET["ab"] = ab_sheet
+        sets.append((spec["name"], sid))
+        if spec["name"] == "Sheet": SHEET["ab"] = ab_sheet
     for gi, (gname, variants) in enumerate(groups):
         if plans[gi] is None: continue
         ab_id = idmap[plans[gi][0]["$ref"]]
