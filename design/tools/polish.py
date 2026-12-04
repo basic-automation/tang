@@ -371,8 +371,8 @@ DOCS = {
                ["Kind: Date, Event"], ["text", "dim", "accent (icons)"], "Planned · Phase 6 (lowdown)"),
     "Feed card": ("An article in the Feed. Hero leads the feed with a picture; Compact is every card after it; Text only is a compact card for a story with no picture. Read cards dim their title; Pressed is the long-press state that opens the card menu.",
                   ["Type: Hero, Compact, Text only", "State: Unread, Read, Pressed, Focused, Loading"], ["surface", "muted (pressed)", "text", "dim", "accent (unread dot, shadow)"], "Planned · Phase 7 (feed)"),
-    "Recording row": ("A GrapheneOS call recording. Playing expands with a waveform, a scrub handle and icon buttons: Share, Open in, Note, Delete (danger) and ⋮ More options, which holds what needs words (playback speed). Selected is multi-select for share or delete.",
-                      ["State: Default, Playing, Speed menu (⋮ open), Selecting, Selected"], ["surface", "accent", "danger (delete)", "muted", "dim"], "Planned · Phase 7.5 (call recordings)"),
+    "Recording row": ("A GrapheneOS call recording. Playing expands with a waveform, a scrub handle and a 1.5× speed chip (tap cycles 1× / 1.5× / 2×) and icon buttons: Share, Open in, Note, Delete (danger). Selected is multi-select for share or delete.",
+                      ["State: Default, Playing, Selecting, Selected"], ["surface", "accent", "danger (delete)", "muted", "dim"], "Planned · Phase 7.5 (call recordings)"),
 }
 
 MOTION = {   # mirrors crates/ui/src/pill.rs, icon.rs and crates/app/src/popup.rs constants
@@ -643,7 +643,6 @@ def components(pid, only=None):
     groups.append(("Recording row", [(f"State={st}", (lambda st=st: lambda b, f: K.rec_row(b, f, t, 4, 4, W - 32, K.RECS[0][1][0], expanded=(st == "Playing"),
                                                                                         selected=(True if st == "Selected" else None)))(), W - 20, 216 if st == "Playing" else 80)
                                      for st in ("Default", "Playing", "Selected")]
-                                    + [("State=Speed menu", lambda b, f: K.rec_row(b, f, t, 4, 4, W - 32, K.RECS[0][1][0], expanded=True, menu=True), W - 20, 216 + 176)]
                                     + [("State=Selecting", lambda b, f: K.rec_row(b, f, t, 4, 4, W - 32, K.RECS[0][1][0], selected=False), W - 20, 74)]))
 
     def moved_card(b, f):   # Text field now lives on the Form components page (forms.py text_field)
