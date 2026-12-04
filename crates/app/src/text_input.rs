@@ -81,6 +81,7 @@ impl LauncherView {
             FocusedField::Calendar(c) => self.calendars.as_ref().map(|s| match c {
                 CalField::Url => &s.url,
                 CalField::Name => &s.name,
+                CalField::Rename => &s.rename,
             }),
         }
     }
@@ -100,6 +101,7 @@ impl LauncherView {
             FocusedField::Calendar(c) => self.calendars.as_mut().map(|s| match c {
                 CalField::Url => &mut s.url,
                 CalField::Name => &mut s.name,
+                CalField::Rename => &mut s.rename,
             }),
         }
     }

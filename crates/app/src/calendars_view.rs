@@ -5,7 +5,7 @@
 use super::*;
 use gpui::AnimationExt;
 use tang_android_bridge::calendar as bcal;
-use tang_core::calendar::{self as cal, CalendarPrefs, Path as CPath, Provider, Source, SourceKind, LINK_COLOURS, REFRESH_CHOICES};
+use tang_core::calendar::{self as cal, CalendarPrefs, Path as CPath, Provider, Source, SourceKind, LINK_COLOURS, LINK_COLOUR_NAMES, REFRESH_CHOICES};
 
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum CalScreen { List, Pick, Provider(Provider), Link(String), Remove(String) }
@@ -15,7 +15,7 @@ impl CalScreen {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum CalField { Url, Name }
+pub(crate) enum CalField { Url, Name, Rename }
 
 #[derive(Clone)]
 pub(super) struct CalSheet {
@@ -26,6 +26,10 @@ pub(super) struct CalSheet {
     pub counts: HashMap<String, (usize, Option<String>)>,
     pub url: TextFieldState,
     pub name: TextFieldState,
+    /// The Link page's Name field (rename).
+    pub rename: TextFieldState,
+    /// The Link page's colour picker is open.
+    pub picking: bool,
     pub focus: Option<CalField>,
     pub msg: String,
     pub busy: bool,
@@ -50,7 +54,7 @@ fn ago_at(at: i64, now: i64) -> String {
 impl LauncherView {
     pub(super) fn open_calendars(&mut self, cx: &mut Context<Self>) {
         let prefs = CalendarPrefs::load(&bcal::prefs_path(&files()));
-        self.calendars = Some(CalSheet { screen: CalScreen::List, prefs, granted: true, status: HashMap::new(), counts: HashMap::new(), url: text_input::single("", text_input::cap::CALENDAR), name: text_input::single("", text_input::cap::CALENDAR), focus: None, msg: String::new(), busy: false, url_err: false, confirm: false, synced: None });
+        self.calendars = Some(CalSheet { screen: CalScreen::List, prefs, granted: true, status: HashMap::new(), counts: HashMap::new(), url: text_input::single("", text_input::cap::CALENDAR), name: text_input::single("", text_input::cap::CALENDAR), rename: text_input::single("", text_input::cap::CALENDAR), picking: false, focus: None, msg: String::new(), busy: false, url_err: false, confirm: false, synced: None });
         self.cal_reload(cx);
     }
 
@@ -92,6 +96,7 @@ impl LauncherView {
             s.screen = to;
             s.msg.clear();
             s.confirm = false;
+            s.picking = false;
             s.focus = None;
         }
         self.blur_field();
@@ -121,6 +126,10 @@ impl LauncherView {
     /// ✓ on the link or name field: same as "Add calendar" (forms must submit).
     pub(super) fn cal_submit(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.calendars.as_ref() else { return };
+        if let (Some(CalField::Rename), CalScreen::Link(id)) = (s.focus, s.screen.clone()) {
+            self.cal_rename(id);
+            return;
+        }
         if let (CalScreen::Provider(p), false, false) = (s.screen.clone(), s.busy, s.url.text().trim().is_empty()) {
             self.cal_add(p, cx);
         } else if let Some(s) = self.calendars.as_mut() {
@@ -198,6 +207,24 @@ impl LauncherView {
         self.cal_save();
     }
 
+    /// Save the Name field (Save button or ✓) and close it.
+    fn cal_rename(&mut self, id: String) {
+        let Some(s) = self.calendars.as_mut() else { return };
+        let typed = s.rename.text().to_string();
+        let changed = s.prefs.rename(&id, &typed);
+        s.focus = None;
+        s.msg = if changed { "Renamed.".into() } else if typed.trim().is_empty() { "A name can't be blank.".into() } else { String::new() };
+        self.blur_field();
+        if changed { self.cal_save(); }
+    }
+
+    fn cal_recolour(&mut self, id: String, colour: u32) {
+        let Some(s) = self.calendars.as_mut() else { return };
+        s.picking = false;
+        s.msg.clear();
+        if s.prefs.recolour(&id, colour) { self.cal_save(); }
+    }
+
     fn cal_toggle(&mut self, id: String) {
         if let Some(s) = self.calendars.as_mut() {
             if let Some(x) = s.prefs.sources.iter_mut().find(|x| x.id == id) { x.enabled = !x.enabled }
@@ -233,6 +260,17 @@ impl LauncherView {
                     .child(div().ty(Type::H4).text_color(c(t.text())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
                     .child(div().ty(Type::Details).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(sub)))
                 .child(div().flex_none().whitespace_nowrap().ty(Type::Details).text_color(c(t.accent())).child(trail))
+        };
+        // Detail-page row (design 037): no lead dot; trailing value (+ optional swatch) and ›.
+        let drow = |id: &'static str, title: &'static str, sub: &'static str, value: String, swatch: Option<u32>| {
+            let ax = self.a11y.mark(id, tang_core::a11y::Role::Button, if value.is_empty() { title.to_string() } else { format!("{title}, {value}") }, tang_core::a11y::flag::CLICKABLE);
+            div().id(id).relative().children(ax).px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+                .child(div().flex_1().min_w_0().flex().flex_col()
+                    .child(div().ty(Type::H4).text_color(c(t.text())).child(title))
+                    .child(div().ty(Type::Details).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(sub)))
+                .child(div().flex_none().max_w(px(140.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::Details).text_color(c(t.text_dim())).child(value))
+                .children(swatch.map(|col| div().size(px(16.0)).flex_none().rounded(px(8.0)).bg(gpui::rgb(col))))
+                .child(div().flex_none().ty(Type::H4).text_color(c(t.text_dim())).child("›"))
         };
         let label = |txt: &'static str| div().px_5().pt_3().pb_1().ty(Type::Label).text_color(c(t.text_dim())).child(txt);
         // Status line: always present (text only changes), so nothing mounts.
@@ -360,10 +398,67 @@ impl LauncherView {
                 let st = s.status.get(id).cloned().unwrap_or_default();
                 body = body.child(head(x.name.clone(), "Tweak this thang", true))
                     .child(div().px_5().pb_2().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{} · {}", ago(st.1), if st.0.is_empty() || st.0 == "ok" { "all good".into() } else { st.0.clone() })));
+                let n = s.counts.get(id).map(|c| c.0).unwrap_or(0);
+                // Show in the Lowdown: the source's `enabled` (merge skips disabled links).
+                let tid = id.clone();
+                let show_ax = self.a11y.mark("cal-show", tang_core::a11y::Role::Toggle, format!("Show in the Lowdown, {}", cal::count_line(n)), tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::CHECKABLE | if x.enabled { tang_core::a11y::flag::CHECKED } else { 0 });
+                body = body.child(div().id("cal-show").relative().children(show_ax).px_5().min_h(px(56.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+                    .child(div().size(px(12.0)).flex_none().rounded(px(6.0)).bg(gpui::rgb(x.colour)))
+                    .child(div().flex_1().min_w_0().flex().flex_col()
+                        .child(div().ty(Type::H4).text_color(c(t.text())).child("Show in the Lowdown"))
+                        .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(cal::count_line(n))))
+                    .child(div().flex_none().child(self.toggle_view(&format!("cal-show/{id}"), x.enabled)))
+                    .on_click(cx.listener(move |v, _, _w, cx| { v.cal_toggle(tid.clone()); cx.notify(); })));
+                // Name: tap folds the field open; Save or the ✓ key submits.
+                let editing = s.focus == Some(CalField::Rename);
+                let cur = x.name.clone();
+                body = body.child(drow("cal-name-row", "Name", "What the Lowdown calls it", x.name.clone(), None)
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        if let Some(s) = v.calendars.as_mut() { if s.focus != Some(CalField::Rename) { s.rename.set_text(&cur); s.picking = false; } }
+                        v.cal_focus(CalField::Rename);
+                        cx.notify();
+                    })));
+                let lv = self.tog(260, 0, editing).clamp(0.0, 1.0);
+                let style = tang_ui::text_field::TextFieldStyle::from_theme(t);
+                let rid = id.clone();
+                body = body.child(div().id("cal-rename-wrap").max_h(px(124.0 * lv)).overflow_hidden().opacity(lv).flex().flex_col().gap_2()
+                    .child(div().id("cal-rename").relative().children(self.a11y.mark("cal-rename", tang_core::a11y::Role::EditText, "Calendar name", tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if editing { tang_core::a11y::flag::FOCUSED } else { 0 })).mx_5().min_h(px(48.0)).px_3().py_2().rounded(px(12.0)).bg(c(popup::muted(t))).border_2()
+                        .border_color(c(if editing { t.accent() } else { t.text_dim() }))
+                        .ty(Type::P).text_color(c(t.text())).overflow_hidden()
+                        .child(self.text_field_el(SharedString::from("cal-rename-field"), FocusedField::Calendar(CalField::Rename), &style, "Calendar name", cx)))
+                    .child(tang_ui::button("cal-rename-save", "Save").render(t).children(self.a11y.mark("cal-rename-save", tang_core::a11y::Role::Button, "Save name", tang_core::a11y::flag::CLICKABLE)).mx_5()
+                        .on_click(cx.listener(move |v, _, _w, cx| { v.cal_rename(rid.clone()); cx.notify(); }))));
+                // Colour: dot + a fold-out row of swatches.
+                let ci = LINK_COLOURS.iter().position(|k| *k == x.colour);
+                let cname = ci.map_or("Custom", |i| LINK_COLOUR_NAMES[i]);
+                body = body.child(drow("cal-colour-row", "Colour", "Dot on the Lowdown and the list", cname.into(), Some(x.colour))
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        let typing = v.calendars.as_ref().is_some_and(|s| s.focus.is_some());
+                        if let Some(s) = v.calendars.as_mut() { s.picking = !s.picking; s.focus = None; }
+                        if typing { v.blur_field(); }
+                        cx.notify();
+                    })));
+                let pv = self.tog(261, 0, s.picking).clamp(0.0, 1.0);
+                let mut swatches = div().id("cal-colours").max_h(px(56.0 * pv)).overflow_hidden().opacity(pv).px_5().flex().items_center().gap_1();
+                for (i, col) in LINK_COLOURS.iter().enumerate() {
+                    let col = *col;
+                    let on = x.colour == col;
+                    let pid = id.clone();
+                    swatches = swatches.child(div().id(("cal-colour", i)).relative()
+                        .children(self.a11y.mark(format!("cal-colour/{i}"), tang_core::a11y::Role::Button, LINK_COLOUR_NAMES[i], tang_core::a11y::flag::CLICKABLE | if on { tang_core::a11y::flag::SELECTED } else { 0 }))
+                        .size(px(48.0)).flex_none().flex().items_center().justify_center()
+                        .child(div().size(px(36.0)).rounded(px(18.0)).border_2().border_color(c(if on { t.text() } else { t.surface() })).flex().items_center().justify_center()
+                            .child(div().size(px(28.0)).rounded(px(14.0)).bg(gpui::rgb(col))))
+                        .on_click(cx.listener(move |v, _, _w, cx| { v.cal_recolour(pid.clone(), col); cx.notify(); })));
+                }
+                body = body.child(swatches);
+                body = body.child(label("ACTIONS"));
                 let (a, b) = (id.clone(), id.clone());
-                body = body.child(row("cal-now".into(), Some(x.colour), "Refresh now".into(), "One fetch, any network gang".into(), "Refresh".into())
+                body = body.child(drow("cal-now", "Refresh now", "One fetch, any network", String::new(), None)
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_refresh(a.clone(), cx); cx.notify(); })))
-                    .child(row("cal-kick".into(), None, "Remove calendar".into(), "Link, key and cached events all go bang".into(), String::new())
+                    .child(div().id("cal-kick").relative().children(self.a11y.mark("cal-kick", tang_core::a11y::Role::Button, "Remove", tang_core::a11y::flag::CLICKABLE)).px_5().min_h(px(52.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
+                        .child(div().ty(Type::H4).text_color(c(t.danger())).child("Remove"))
+                        .child(div().ty(Type::Details).text_color(c(t.text_dim())).child("Link, key and cached events all go bang"))
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Remove(b.clone())); cx.notify(); })));
             }
             CalScreen::Remove(id) => {
