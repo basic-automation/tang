@@ -495,22 +495,9 @@ fn ring_follows_press(el: AnyElement, id: &'static str, seq: u32, depth: f32, cf
 /// state on first paint (an unfocused pill never flashes the ring) and a blur
 /// mid-fade reverses from where it is.
 fn focus_ring(t: &Theme, focused: bool, wave: Option<f32>) -> impl IntoElement {
-    use crate::text_motion::HALO_ALPHA;
     let accent = t.accent();
     let out = RING + RING_GAP;
-    let halo = div()
-        .absolute()
-        .top(px(-(RING + HALO)))
-        .left(px(-(RING + HALO)))
-        .right(px(-(RING + HALO)))
-        .bottom(px(-(RING + HALO)))
-        .rounded(px(RADIUS_PILL + out + HALO));
-    // A keystroke waves the ring and halo with the body (text_motion::key_wave).
     let clear = gpui::Rgba { r: 0., g: 0., b: 0., a: 0. };
-    let halo = match wave {
-        Some(tw) => halo.child(crate::text_motion::key_wave(clear, Some((ca(accent, HALO_ALPHA).into(), HALO)), RADIUS_PILL + out + HALO, tw).absolute().inset_0()),
-        None => halo.border(px(HALO)).border_color(ca(accent, HALO_ALPHA)),
-    };
     let ring = div()
         .absolute()
         .right(px(0.))
@@ -520,7 +507,7 @@ fn focus_ring(t: &Theme, focused: bool, wave: Option<f32>) -> impl IntoElement {
             Some(tw) => r.child(crate::text_motion::key_wave(clear, Some((c(accent).into(), RING)), RADIUS_PILL + out, tw).absolute().inset_0()),
             None => r.border(px(RING)).border_color(c(accent)),
         })
-        .child(halo)
+        // No halo: the ring alone is the focus mark (user, 2026-12-04).
         .with_spring(
             "pill-ring",
             SpringAnimation::new(spring(FOCUS_SPRING)).to(if focused { 1.0f32 } else { 0.0 }),

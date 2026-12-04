@@ -2407,7 +2407,6 @@ impl LauncherView {
         let fill = fill.max(foc).clamp(0.0, 1.0);
         let accent = c(t.accent());
         let muted = c(popup::muted(t));
-        let halo = tang_ui::enter::fade(accent, 0.18 * foc);
         let mix = |a: gpui::Rgba, b: gpui::Rgba, k: f32| gpui::Rgba { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: a.a + (b.a - a.a) * k };
         // ✓: muted ring + text_dim check when empty, accent disc + bg check with text.
         let ink = mix(c(t.text_dim()), c(t.bg()), has);
@@ -2455,11 +2454,7 @@ impl LauncherView {
         };
         div().id(id).relative().flex_none()
             // Halo: outside the box (absolute, -4 dp), so it never moves layout.
-            .child(match self.key_wave(f) {
-                // The halo waves with the box on a keystroke.
-                Some(tw) => div().absolute().top(px(-4.0)).bottom(px(-4.0)).left(px(-4.0)).right(px(-4.0)).child(tang_ui::text_motion::key_wave(gpui::Rgba { r: 0., g: 0., b: 0., a: 0. }, Some((halo, 4.0)), 28.0, tw).absolute().inset_0()),
-                None => div().absolute().top(px(-4.0)).bottom(px(-4.0)).left(px(-4.0)).right(px(-4.0)).rounded(px(28.0)).border(px(4.0)).border_color(halo),
-            })
+            // No focus halo (user, 2026-12-04): the 2 dp accent border alone marks focus.
             .child(
                 div().relative().h(px(48.0)).pl(px(16.0)).rounded(px(24.0))
                     // A keystroke waves this box's fill and border (text_motion::key_wave).

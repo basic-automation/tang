@@ -475,21 +475,8 @@ pub fn boxed_chrome(t: &Theme, fill: Rgb, focus: f32, err: f32, dx: f32, wave: O
         Some(tw) => d.child(crate::text_motion::key_wave(crate::c(fill), Some((border, 2.0)), 12.0, tw).absolute().inset_0()),
         None => d.bg(crate::c(fill)).border_2().border_color(border),
     };
-    let halo_a = HALO_ALPHA * focus * (1.0 - err);
-    if halo_a > 0.0 {
-        // A ring just outside the 2 dp border (no per-frame shadow Vec).
-        let mut halo = crate::c(t.accent());
-        halo.a = halo_a;
-        let o = -(HALO_DP + 2.0);
-        let ring = div().absolute().top(px(o)).left(px(o)).right(px(o)).bottom(px(o));
-        d.child(match wave {
-            // The halo waves with the box on a keystroke.
-            Some(tw) => ring.child(crate::text_motion::key_wave(gpui::Rgba { r: 0., g: 0., b: 0., a: 0. }, Some((halo, HALO_DP)), 12.0 + HALO_DP, tw).absolute().inset_0()),
-            None => ring.rounded(px(12.0 + HALO_DP)).border(px(HALO_DP)).border_color(halo),
-        })
-    } else {
-        d
-    }
+    // No focus halo (user, 2026-12-04): the border alone marks focus.
+    d
 }
 
 /// Boxed field height (dp).
