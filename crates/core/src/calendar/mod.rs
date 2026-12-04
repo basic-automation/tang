@@ -165,6 +165,26 @@ impl CalendarPrefs {
 
 /// Palette for new links (cycled), readable on light and dark.
 pub const LINK_COLOURS: [u32; 6] = [0x6D4AFF, 0xE8710A, 0x1A73E8, 0x188038, 0xD93025, 0x9334E6];
+/// Literal names for [`LINK_COLOURS`] (screen-reader labels on the picker).
+pub const LINK_COLOUR_NAMES: [&str; 6] = ["Indigo", "Orange", "Blue", "Green", "Red", "Purple"];
+
+impl CalendarPrefs {
+    /// Rename a source; blank names are ignored. True when it changed.
+    pub fn rename(&mut self, id: &str, name: &str) -> bool {
+        let n = name.trim();
+        match self.sources.iter_mut().find(|s| s.id == id) {
+            Some(s) if !n.is_empty() && s.name != n => { s.name = n.to_string(); true }
+            _ => false,
+        }
+    }
+    /// Set a source's dot colour (0xRRGGBB). True when it changed.
+    pub fn recolour(&mut self, id: &str, colour: u32) -> bool {
+        match self.sources.iter_mut().find(|s| s.id == id) {
+            Some(s) if s.colour != colour => { s.colour = colour; true }
+            _ => false,
+        }
+    }
+}
 
 /// `webcal://` → `https://`; only https is allowed (secret URLs never go in clear).
 pub fn normalize_url(raw: &str) -> Result<String, &'static str> {

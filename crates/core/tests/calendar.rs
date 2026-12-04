@@ -211,3 +211,19 @@ fn prefs_round_trip_and_device_sync() {
     assert_eq!(back.new_link_id(), "ics-2");
     assert!(!std::fs::read_to_string(&p).unwrap().contains("https"), "no URL in the toml");
 }
+
+#[test]
+fn rename_and_recolour_link() {
+    use tang_core::calendar::{CalendarPrefs, Provider, Source, SourceKind, LINK_COLOURS};
+    let mut p = CalendarPrefs::default();
+    p.sources.push(Source { id: "ics-1".into(), name: "Work".into(), colour: LINK_COLOURS[0], enabled: true, kind: SourceKind::Ics { provider: Provider::Other } });
+    assert!(!p.rename("ics-1", "   "));
+    assert!(p.rename("ics-1", "  Team "));
+    assert_eq!(p.sources[0].name, "Team");
+    assert!(!p.rename("ics-1", "Team"));
+    assert!(p.recolour("ics-1", LINK_COLOURS[3]));
+    assert!(!p.recolour("nope", LINK_COLOURS[3]));
+    let back: CalendarPrefs = toml::from_str(&toml::to_string(&p).unwrap()).unwrap();
+    assert_eq!(back.sources[0].colour, LINK_COLOURS[3]);
+    assert_eq!(back.sources[0].name, "Team");
+}
