@@ -483,38 +483,6 @@ def tonal_button():
 
 
 @board
-def retry_pill():
-    def v(state, o=None):
-        def fn(b, f):
-            T(b, f, "Couldn't load recordings.", 0, 0, 12, t["dim"])
-            w, lab = tonal(b, f, 8, 20, "refresh", state, o)
-            hits(b, f, [(0, 20, 48, 48, 24)]); return lab
-        return fn
-    V = [("Content=Icon, State=Shown", v("Default"), 220, 68), ("Content=Icon, State=Pressed", v("Pressed"), 220, 68), ("Content=Icon, State=Hidden", v("Default", 0.0), 220, 68)]
-    def lv(o): return lambda b, f: (T(b, f, "Couldn't load recordings.", 16, 16, 12, t["dim"]), tonal(b, f, 24, 36, "refresh", o=o))
-    return dict(name="Retry pill", status="In app, design differs",
-        purpose="Retry after an error message: a ⟳ icon on the 32 dp tonal disc, a11y label \"Retry\". Sits 12 below the message, which gives the context.",
-        props=["Content: Icon (refresh ⟳; a11y \"Retry\")", "State: Shown, Pressed, Hidden"],
-        tokens=["fill: muted", "glyph: text, refresh 20, stroke 2", "message: text_dim"],
-        code="rec_view.rs:1104-1116 (rec-retry): h 32, px 16, radius 16, Type::P, hit(0, 8) makes it 48 tall. Code still draws the word \"Retry\"; design is the refresh glyph in a 32 × 32 pill (keep \"Retry\" as the a11y label).",
-        motion_doc=["Opacity on rt_lv (level), in and out", "Tap: the glyph turns one clockwise turn (360 ms, smoothstep) while the list reloads; Reduce motion: no turn"],
-        variants=V,
-        captions={V[0][0]: "⟳ · a11y \"Retry\". 48 hit (dashed in Variants).", V[1][0]: "muted + 8 % black.", V[2][0]: "rt_lv 0 while loading."},
-        themes=[V[0][0], V[1][0]],
-        motion=[("Shown on error · rt_lv on FADE, ~200 ms", [("0 ms", lv(0), 240, 88), ("~60 ms", lv(0.5), 240, 88), ("~200 ms", lv(1), 240, 88)]),
-                ("Hidden on retry · rt_lv back to 0, ~200 ms", [("0 ms", lv(1), 240, 88), ("~100 ms", lv(0.5), 240, 88), ("~200 ms", lv(0), 240, 88)]),
-                ("Press · veil in 60 ms, out 120 ms", [(l_, (lambda st_: lambda b, f: (T(b, f, "Couldn't load recordings.", 16, 16, 12, t["dim"]), tonal(b, f, 24, 36, "refresh", st_)))(st_), 240, 88) for l_, st_ in (("0 ms", "Default"), ("60 ms · held", "Pressed"), ("120 ms after release", "Default"))])])
-
-
-def outlined(b, f, x, y, w, label, state="Default", border=None):
-    g = b.frame("button", x, y, w, 48, "#00000000", parent=f, clip=False)
-    if state == "Disabled": op(b, g, 0.38)
-    if state == "Focused": R(b, g, -4, -4, w + 8, 56, "none", 28, stroke=t["accent"], sw=4, opacity=0.18, name="focus halo 18 %")
-    R(b, g, 0, 0, w, 48, t["muted"] if state == "Pressed" else "none", 24, stroke=border or (t["accent"] if state == "Focused" else t["dim"]), sw=2, name="outline")
-    return T(b, g, label, 0, label_y(24, 12), 12, t["text"], w=w, align="center", name="Label")
-
-
-@board
 def outlined_button():
     def v(state):
         def fn(b, f):
@@ -741,7 +709,7 @@ def icon_button():
         captions={V[0][0]: "Close, glyph 20 in a 40 box.", V[1][0]: "muted fill while held.", V[2][0]: "Paused: shows Play.", V[3][0]: "Playing: shows Pause.",
                   V[4][0]: "Snackbar Undo · a11y \"Undo\". Undo arrow 24 in accent, 48 hit.", V[5][0]: "Accent 18 % tint circle while held.",
                   V[6][0]: "Tonal ✎ · a11y \"Rename ‹name›\" (workspace card).", V[7][0]: "Outlined ↗ · a11y \"Open in Vanadium\" (reader header).",
-                  V[8][0]: "Accent filled ⟳ · a11y \"Retry\" (error cards).", V[9][0]: "Danger trash · a11y \"Delete recording\" / \"Delete selected\".", V[10][0]: "8 % black veil while held (all disc kinds)."},
+                  V[8][0]: "Accent filled ⟳ · a11y \"Retry\" (error cards; was the Retry pill).", V[9][0]: "Danger trash · a11y \"Delete recording\" / \"Delete selected\".", V[10][0]: "8 % black veil while held (all disc kinds)."},
         extras=[("In the speak bar", bar, FW, 56), ("Glyphs · 24 grid, stroke 2 · a11y is the literal action", glyphs, 320, 140)],
         themes=[V[0][0], V[2][0], V[4][0], V[6][0], V[7][0], V[8][0], V[9][0]],
         motion=[("Active · muted fill in 120 ms", [(l_, (lambda k: lambda b, f: (op(b, b.ell(f, 60, 44, 20, t["muted"]), k) if k else None, icon(b, f, "close", 60, 44, 20, t["text"])))(k_), 120, 88) for l_, k_ in (("0 ms", 0), ("60 ms", 0.5), ("120 ms", 1))]),
