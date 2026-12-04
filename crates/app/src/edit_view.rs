@@ -625,7 +625,7 @@ impl LauncherView {
                 }
             }
             let dock = div().absolute().left(px(gx)).right(px(gx)).bottom(px(8.0)).h(px(dock_h)).flex().items_center().justify_around()
-                .children(self.layout.dock.items().take(cols as usize).map(|it| icon(it)));
+                .children(w.dock.items().take(cols as usize).map(|it| icon(it)));
             let badge = div().absolute().left(px(12.0)).top(px(40.0)).h(px(20.0)).px_2().rounded(px(10.0)).bg(c(th.surface())).flex().items_center()
                 .opacity(lv_def.clamp(0.0, 1.0)).ty(Type::Label).text_color(c(th.text())).child("Default");
             let done = renaming.then(|| {
