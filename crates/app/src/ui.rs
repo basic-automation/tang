@@ -2346,21 +2346,34 @@ impl LauncherView {
 
     /// One home / dock icon: tap launches, label per the grid rule.
     fn tile(&self, key: (&'static str, usize), item: &Item, from: lay::Source, icon: f32, cell_w: f32, label: bool, cx: &mut Context<Self>) -> AnyElement {
+        self.tile_in(key, item, from, icon, cell_w, label, None, cx)
+    }
+
+    /// [`Self::tile`] with the caller's cell styling (`cell`) applied to the
+    /// tile's own box instead of a wrapper div: the drawer draws ~70 of these
+    /// every frame (2026-12-03 frame budget). Shortcut / folder / ghost tiles
+    /// still get a wrapper.
+    #[allow(clippy::too_many_arguments)]
+    fn tile_in(&self, key: (&'static str, usize), item: &Item, from: lay::Source, icon: f32, cell_w: f32, label: bool, cell: Option<CellFx>, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active();
+        let wrap = |el: AnyElement, cell: Option<CellFx>| match cell {
+            Some(f) => f(div().id(("tile-cell", key.1)).w(px(cell_w)).flex().flex_col().items_center().child(el), 1.0).into_any_element(),
+            None => el,
+        };
         if let Item::Shortcut(sc) = item {
-            return self.shortcut_tile(key, sc, from, icon, cell_w, label, cx);
+            return wrap(self.shortcut_tile(key, sc, from, icon, cell_w, label, cx), cell);
         }
         if let Item::Folder(fid) = item {
-            return self.folder_tile(key, fid, from, icon, cell_w, label, cx);
+            return wrap(self.folder_tile(key, fid, from, icon, cell_w, label, cx), cell);
         }
         let Item::App(id) = item else {
-            return div().w(px(cell_w)).into_any_element();
+            return wrap(div().w(px(cell_w)).into_any_element(), cell);
         };
         let Some(&i) = self.by_id.get(id) else {
             // Pinned but not listed (uninstalled, profile locked or removed):
             // a dim placeholder so the cell reads as taken; long-press lifts it
             // (drop on Remove to clear it). It never becomes a folder target.
-            return self.ghost_tile(key, id, from, icon, cell_w, cx);
+            return wrap(self.ghost_tile(key, id, from, icon, cell_w, cx), cell);
         };
         let app = &self.apps[i];
         let paused = app.paused;
@@ -2510,7 +2523,12 @@ impl LauncherView {
         )
         .absolute()
         .inset_0();
-        div()
+        let dim = {
+            let pz = self.tog(120, tkey(&id), paused).clamp(0.0, 1.0);
+            let dg = self.tog(121, tkey(&id), dragged).clamp(0.0, 1.0);
+            (1.0 - 0.55 * pz * (1.0 - dg)) * (1.0 - 0.75 * dg)
+        };
+        let el = div()
             .id(key)
             .relative()
             .child(long_press)
@@ -2522,11 +2540,7 @@ impl LauncherView {
             .gap_1()
             // Paused work profile: greyed like Pixel; a tap asks to unpause.
             // C17 (P10): pausing / unpausing and the drag-source dim tween (FADE).
-            .opacity({
-                let pz = self.tog(120, tkey(&id), paused).clamp(0.0, 1.0);
-                let dg = self.tog(121, tkey(&id), dragged).clamp(0.0, 1.0);
-                (1.0 - 0.55 * pz * (1.0 - dg)) * (1.0 - 0.75 * dg)
-            })
+
             .child(img_el)
             .children(text.map(|s| tang_ui::label_text(s, LABEL_TEXT, t.text(), t.bg())))
             .on_mouse_down(MouseButton::Left, cx.listener({
@@ -2546,8 +2560,11 @@ impl LauncherView {
                 let width: f32 = w.viewport_size().width.into();
                 v.launch_id(&id, e.position.y.into(), scale, width, cx);
                 cx.notify();
-            }))
-            .into_any_element()
+            }));
+        match cell {
+            Some(f) => f(el, dim).into_any_element(),
+            None => el.opacity(dim).into_any_element(),
+        }
     }
 
     /// C14 (P6): the icon face; a real icon that just arrived fades in
@@ -8113,21 +8130,19 @@ impl LauncherView {
                 // a section adds a node for its letter (an empty band div per
                 // cell was ~70 layout nodes every drawer frame, 2026-12-03).
                 let band = if filtering { 0.0 } else { 16.0f32.max(16.0 * tang_ui::font_scale()) };
-                row = row.child(
-                    div()
-                        .w(px(cell_w))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .pt(px(band))
-                        .children(letter.map(|l| div().absolute().top_0().left_0().right_0().flex().justify_center().h(px(band)).ty(Type::Label).text_color(c(t.accent())).child(l.to_string())))
-                        .child(self.tile(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, cx))
-                        .relative()
+                let accent = c(t.accent());
+                // Band, letter, FLIP offset and pitch probe go on the tile's
+                // own box (no cell wrapper div); `dim` is the tile's own
+                // paused / dragged opacity.
+                let cell: CellFx = Box::new(move |d, dim| {
+                    d.justify_start().pt(px(band))
+                        .children(letter.map(|l| div().absolute().top_0().left_0().right_0().flex().justify_center().h(px(band)).ty(Type::Label).text_color(accent).child(l.to_string())))
                         .left(px(fx.dx))
                         .top(px(fx.dy))
-                        .opacity(fx.alpha)
-                        .children(pitch_probe),
-                );
+                        .opacity(dim * fx.alpha)
+                        .children(pitch_probe)
+                });
+                row = row.child(self.tile_in(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, Some(cell), cx));
             }
             rows.push(row.into_any_element());
         }
@@ -11762,3 +11777,6 @@ pub(crate) fn folder_face_box(size: f32, edge: gpui::Rgba, fill: gpui::Rgba, fac
     let body = tang_ui::icon_shaped(body, inner).flex().items_center().justify_center().overflow_hidden().child(face);
     tang_ui::icon_fill(div().relative().size(px(size)), size, edge).flex().items_center().justify_center().child(body)
 }
+
+/// Cell styling a grid lays on a tile's own box (see `LauncherView::tile_in`): (box, tile opacity) → box.
+type CellFx = Box<dyn FnOnce(gpui::Stateful<gpui::Div>, f32) -> gpui::Stateful<gpui::Div>>;
