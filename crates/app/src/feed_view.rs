@@ -1155,7 +1155,11 @@ impl LauncherView {
         if reading {
             root = root.child(layer.child(self.feed_reader_view(&t, bottom, cx)));
         } else {
-            root = root.child(layer.child(self.feed_header(&t, cx)).child(self.feed_list(&t, bottom, cx)));
+            // FAB (design: FAB · Standard): Add, bottom-right over the list.
+            let fab = div().absolute().right(px(SIDE)).bottom(px(bottom + 16.0)).child(
+                self.fab("feed-add", tang_core::a11y::FEED_ADD, tang_ui::glyph::Glyph::Plus, t.accent(), t.bg())
+                    .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })));
+            root = root.child(layer.child(self.feed_header(&t, cx)).child(self.feed_list(&t, bottom, cx)).child(fab));
         }
         // B12: the item menu enters / exits through its presence.
         if let Some(&i) = self.fx.feed_menu.drawn() {
@@ -1180,7 +1184,7 @@ impl LauncherView {
     fn feed_header(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let updated = header_status(now_s(), self.feed.refreshing, self.feed.clearing, self.feed.pending_refresh, self.feed.last_refreshed);
         let ax_btn = |key: &str, text: &str| self.a11y.mark(key.to_string(), tang_core::a11y::Role::Button, text, tang_core::a11y::flag::CLICKABLE);
-        let (ax_sort, ax_refresh, ax_add) = (ax_btn("feed-sort", tang_core::a11y::FEED_SORT), ax_btn("feed-refresh", tang_core::a11y::FEED_REFRESH), ax_btn("feed-add", tang_core::a11y::FEED_ADD));
+        let (ax_sort, ax_refresh) = (ax_btn("feed-sort", tang_core::a11y::FEED_SORT), ax_btn("feed-refresh", tang_core::a11y::FEED_REFRESH));
         let slop = (popup::ROW_HIT - BTN) / 2.0;
         let btn = |id: &'static str, g: RecGlyph| {
             // 48 dp hit (and a11y node) around the 32 dp ring, pulled back
@@ -1240,7 +1244,7 @@ impl LauncherView {
                     .child(div().flex().mr(px(-slop))
                         .child(btn("feed-sort", RecGlyph::Sort).children(ax_sort).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Sort; cx.notify(); })))
                         .child(btn("feed-refresh", RecGlyph::Refresh).children(ax_refresh).on_click(cx.listener(|v, _, _w, cx| { v.feed_refresh(false, cx); })))
-                        .child(btn("feed-add", RecGlyph::Plus).children(ax_add).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })))),
+),
             )
             .child(div().px(px(SIDE)).flex().flex_wrap().gap_x_2()
                 .child(dm(Type::Details, c(t.text_dim()), updated))

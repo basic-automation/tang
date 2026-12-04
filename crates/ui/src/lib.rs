@@ -274,3 +274,30 @@ pub fn tag(t: &Theme, text: impl Into<SharedString>) -> Div {
         .text_color(c(t.accent()))
         .child(text.into())
 }
+
+/// The current icon shape filled with `color`, its outline waving `t` s into
+/// the press ripple (design: FAB · Pressed): each outline point moves along
+/// its ray from the centre by `menu::ripple_radius`.
+pub fn icon_wave(color: Rgba, t: f32) -> gpui::Canvas<()> {
+    let s = icon_shape();
+    gpui::canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let size = f32::from(b.size.width.min(b.size.height));
+            let r = size / 2.0;
+            let mut pb = gpui::PathBuilder::fill();
+            for (i, (x, y)) in corner_shape::outline(size, size, s.corners(size), 24).into_iter().enumerate() {
+                let (dx, dy) = (x - r, y - r);
+                let d = (dx * dx + dy * dy).sqrt().max(1e-3);
+                let th = dy.atan2(dx);
+                let k = menu::ripple_radius(d, th, t) / d;
+                let pt = point(b.origin.x + px(r + dx * k), b.origin.y + px(r + dy * k));
+                if i == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
+            }
+            pb.close();
+            if let Ok(path) = pb.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+}

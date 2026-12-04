@@ -2327,6 +2327,23 @@ impl LauncherView {
         self.icon_btn_press_hook(el, name)
     }
 
+    /// FAB (design: FAB · Standard): 56 px in the current icon shape, accent
+    /// fill, glyph in bg; press waves the shape's outline (sine ripple).
+    pub(super) fn fab(&self, id: &'static str, label: impl Into<String>, glyph: tang_ui::glyph::Glyph, fill: tang_theme::Rgb, fg: tang_theme::Rgb) -> gpui::Stateful<gpui::Div> {
+        const S: f32 = 56.0;
+        let name = id.to_string();
+        let face = match self.icon_btn_ripple(&name) {
+            Some(t) => div().absolute().inset_0().child(tang_ui::icon_wave(c(fill), t).size_full()),
+            None => tang_ui::icon_fill(div().absolute().inset_0(), S, c(fill)),
+        };
+        let el = div().id(gpui::ElementId::Name(name.clone().into())).relative().flex_none().size(px(S))
+            .children(self.a11y.mark(name.clone(), tang_core::a11y::Role::Button, label, tang_core::a11y::flag::CLICKABLE))
+            .active(|d| d.opacity(0.88))
+            .child(face)
+            .child(div().absolute().inset_0().flex().items_center().justify_center().child(tang_ui::glyph::glyph_at(glyph, c(fg), 24.0)));
+        self.icon_btn_press_hook(el, name)
+    }
+
     /// One home / dock icon: tap launches, label per the grid rule.
     fn tile(&self, key: (&'static str, usize), item: &Item, from: lay::Source, icon: f32, cell_w: f32, label: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active();
