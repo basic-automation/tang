@@ -42,17 +42,17 @@ check "Home clears the query" on_screen "Do that thang"
 open_bar; wait_s 0.5; type_text cal; wait_s 2; shot a131-before
 p=$(dump; find_node "Command bar"); set -- $p
 sh input swipe "$1" "$2" "$1" 500 250; wait_s 1.5; shot a131-drawer
-check "swipe up on the pill opens the drawer" on_screen "Filter"
+check "swipe up on the pill opens the drawer (A–Z rail)" on_screen "Jump to A"
 check "drawer keeps the query (Calculator/Calendar shown)" on_screen "Calendar"
 sh input keyevent KEYCODE_BACK; wait_s 0.6; sh input keyevent KEYCODE_BACK; wait_s 0.8; shot a131-closed
 # 133 drawer filter: name, T9, no match, Enter opens first
-home; swipe_up; wait_s 1.2; shot a136-drawer-top
+home; wait_s 1.5; swipe_up; wait_s 1.5; shot a136-drawer-top
 tap_label "Filter apps"; wait_s 1.2
 type_text zzqxv; wait_s 1.2; shot a133-nomatch
 check "no match → Not a damn thang" on_screen "Not a damn thang"
 check "no match → Search the web" on_screen "Search the web"
-clear_field; type_text 2255; wait_s 1.2; shot a133-t9
-check "drawer T9 2255 → Calculator/Calendar" on_screen "Calculat"
+clear_field; type_text 225; wait_s 1.2; shot a133-t9
+check "drawer T9 225 (cal) → Calculator/Calendar" on_screen "Calculat"
 clear_field; type_text clock; wait_s 1.2
 sh input keyevent KEYCODE_ENTER; wait_s 2
 check "Enter opens the first match (Clock)" bash -c "adb shell dumpsys activity activities | grep -m1 topResumedActivity | grep -qi deskclock"

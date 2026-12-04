@@ -11288,7 +11288,10 @@ impl Render for LauncherView {
         // The drawer filters its own grid (drawer_entries); the command bar's
         // results sit under it, so don't search everything every frame
         // (2026-12-04 keytrace: ~2 ms of the first filter key's frame).
-        let hits = if self.drawer_open() && self.drawer.settled() { Vec::new() } else { self.hits() };
+        // Only when it is fully open: a finger pan holds the drawer at rest
+        // part-way (target = pos), which used to blank home results to
+        // "Nothang matches" mid-swipe (2026-12-04 regression batch A).
+        let hits = if self.sheet.is_none() && self.drawer.target >= 1.0 && self.drawer.settled() { Vec::new() } else { self.hits() };
         self.request_visible_icons(&hits);
         if self.config.search_on_home && self.keyboard && self.search.text().is_empty() && self.icon_px > 0 {
             let keys: Vec<IconKey> = self
@@ -12093,13 +12096,22 @@ impl Render for LauncherView {
                     // Swipe up on the pill opens the drawer, carrying the query into its filter.
                     .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, w, cx| {
                         // Widget edit owns every drag: a swipe up must not open the drawer under it.
-                        if v.drawer_open() || v.drag.is_some() || v.widget_edit.is_some() || v.menu_open() || !v.layout.home.swipe_drawer {
+                        // `drawer_open()` turns true on this pan's own first step: only a
+                        // drawer opened some other way blocks (it used to stall the pan
+                        // a hair open, 2026-12-04 regression batch A).
+                        if (v.drawer_open() && v.sheet.is_none()) || v.drag.is_some() || v.widget_edit.is_some() || v.menu_open() || !v.layout.home.swipe_drawer {
                             return;
                         }
                         let vh: f32 = w.viewport_size().height.into();
                         if v.sheet_pan(e, vh, true) {
                             cx.stop_propagation();
                             cx.notify();
+                        } else if e.touch_phase == TouchPhase::Started {
+                            // The pan's first event can carry no movement yet:
+                            // keep it from the results backdrop, whose "touch
+                            // started → dismiss search" dropped focus and the
+                            // swipe (2026-12-04 regression batch A).
+                            cx.stop_propagation();
                         }
                     }))
             ))
