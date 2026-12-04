@@ -776,6 +776,8 @@ struct LauncherView {
     widgets_shown: Option<bool>,
     widget_picker: Option<Vec<tang_android_bridge::widget_providers::Provider>>,
     widget_picker_scroll: ScrollHandle,
+    /// Home menu workspace pill tab (scrolls sideways when it overflows).
+    ws_tabs_scroll: ScrollHandle,
     /// Picker limited to one app's widgets (from its popup).
     widget_picker_pkg: Option<String>,
     /// Provider previews for the picker, by provider.
@@ -1195,6 +1197,7 @@ impl LauncherView {
             widgets_shown: None,
             widget_picker: None,
             widget_picker_scroll: ScrollHandle::new(),
+            ws_tabs_scroll: ScrollHandle::new(),
             widget_picker_pkg: None,
             widget_previews: HashMap::new(),
             bar_hover: std::cell::Cell::new(None),
@@ -3961,6 +3964,11 @@ impl LauncherView {
                         }
                         v.buzz(actions::Haptic::LongPress);
                         v.home_menu = Some(HomeMenu { at: e.position });
+                        // The pill tab opens with the current workspace in view.
+                        let cur = v.current_ws();
+                        let n = v.layout.workspace_order().iter().position(|&i| i == cur).unwrap_or(0);
+                        v.ws_tabs_scroll.set_offset(gpui::Point::default());
+                        v.ws_tabs_scroll.scroll_to_item(n);
                         cx.notify();
                         true
                     });
@@ -6918,10 +6926,12 @@ impl LauncherView {
                         div()
                             .id(("hm-ws", i))
                             .relative()
-                            .flex_1()
-                            .min_w_0()
+                            // Sized to its name, sharing spare width when
+                            // all fit; never squeezed (the track scrolls).
+                            .flex_grow(1.0)
+                            .flex_shrink_0()
                             .h(px(seg_h))
-                            .px_2()
+                            .px_3()
                             .rounded(px(seg_h / 2.0))
                             .flex()
                             .items_center()
@@ -6929,7 +6939,7 @@ impl LauncherView {
                             .ty(Type::P)
                             .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
                             .when(!on, |d| d.text_color(c(t.text())).active(|d| d.opacity(0.7)))
-                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(self.layout.workspaces[i].name.clone()))
+                            .child(div().whitespace_nowrap().child(self.layout.workspaces[i].name.clone()))
                             // 48 dp hit (and node) around the 32 dp segment.
                             .child(
                                 div()
@@ -6948,7 +6958,26 @@ impl LauncherView {
                     });
                     d.child(
                             div().h(px(popup::ROW_HIT)).px_3().flex().items_center().child(
-                                div().w_full().h(px(seg_h + 4.0)).p(px(2.0)).rounded(px((seg_h + 4.0) / 2.0)).bg(c(popup::muted(t))).flex().children(tabs),
+                                {
+                                    // Overflow: the track scrolls sideways; a fade marks
+                                    // each edge with more beyond it.
+                                    let off = -f32::from(self.ws_tabs_scroll.offset().x);
+                                    let max = f32::from(self.ws_tabs_scroll.max_offset().x);
+                                    let muted = popup::muted(t);
+                                    let fade = |angle: f32, a: f32| {
+                                        let solid: gpui::Hsla = gpui::Rgba::from(tang_ui::ca(muted, (0xff as f32 * a) as u8)).into();
+                                        let clear: gpui::Hsla = gpui::Rgba::from(tang_ui::ca(muted, 0x00)).into();
+                                        div().absolute().top_0().bottom_0().w(px(24.0)).bg(gpui::linear_gradient(angle, gpui::linear_color_stop(solid, 0.0), gpui::linear_color_stop(clear, 1.0)))
+                                    };
+                                    let (fl, fr) = ((off / 16.0).clamp(0.0, 1.0), ((max - off) / 16.0).clamp(0.0, 1.0));
+                                    let r = (seg_h + 4.0) / 2.0;
+                                    div().relative().w_full().h(px(seg_h + 4.0)).rounded(px(r)).bg(c(muted)).overflow_hidden()
+                                        .child(div().id("hm-ws-tabs").size_full().p(px(2.0)).flex().overflow_x_scroll().track_scroll(&self.ws_tabs_scroll).on_scroll_wheel(cx.listener(|_, _: &ScrollWheelEvent, _w, cx| cx.notify())).children(tabs))
+                                        // motion: static (edge fades follow the scroll offset frame by frame)
+                                        .when(fl > 0.0, |d| d.child(fade(90.0, fl).left_0().rounded_l(px(r))))
+                                        // motion: static (edge fades follow the scroll offset frame by frame)
+                                        .when(fr > 0.0, |d| d.child(fade(270.0, fr).right_0().rounded_r(px(r))))
+                                },
                             ),
                         )
                 })
