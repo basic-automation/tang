@@ -34,6 +34,8 @@ pub(super) struct EditState {
     /// The name being edited; it starts fully selected (real select-all).
     pub rename_text: TextFieldState,
     pub add_page: bool,
+    /// Workspace card whose ⋮ overflow menu is open (Rename, Set as default, Delete…).
+    pub ws_menu: Option<String>,
     /// Theme picker open, for `None` = the default bundle, or a workspace id.
     pub picker: Option<Option<String>>,
     /// Card being dragged (long-press): its index and the slot under the finger.
@@ -186,6 +188,9 @@ impl LauncherView {
         if std::mem::take(&mut self.edit.add_page) {
             return true;
         }
+        if self.edit.ws_menu.take().is_some() {
+            return true;
+        }
         if self.edit.renaming.take().is_some() {
             self.blur_field();
             return true;
@@ -240,7 +245,7 @@ impl LauncherView {
             .child(label.into())
     }
 
-    /// A small pill control (◀ ▶ ⌂) whose 48 dp hit and a11y node wrap the
+    /// A small pill control (⌂) whose 48 dp hit and a11y node wrap the
     /// 32 dp pill: the hit is 48 tall (pulled back to 32 by negative margins)
     /// and at least 48 wide, pulled back sideways too so the pill row keeps
     /// its design width (the page grid keeps its columns). `fill`/`ink`
@@ -433,7 +438,6 @@ impl LauncherView {
     fn workspaces_editor(&self, _vw: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
         let order = self.layout.workspace_order();
-        let n = order.len();
         let def = self.layout.default_workspace();
         let wkeys: Vec<u64> = order.iter().map(|&i| edit_key(&self.layout.workspaces[i].id)).collect();
         let (wfx, wleaving) = self.edit_flip(&self.edit.ws_flip, &wkeys);
@@ -442,7 +446,8 @@ impl LauncherView {
             let id = w.id.clone();
             // A11 (P8 / P10): tags, move buttons and the rename ring come and go in place.
             let tk = super::tkey(&id);
-            let (lv_ren, lv_def, lv_l, lv_r, lv_sd) = (self.tog(40, tk, renaming_of(self, &id)), self.tog(41, tk, i == def), self.tog(42, tk, pos > 0), self.tog(43, tk, pos + 1 < n), self.tog(44, tk, i != def));
+            let menu_open = self.edit.ws_menu.as_deref() == Some(id.as_str());
+            let (lv_ren, lv_def, lv_menu) = (self.tog(40, tk, renaming_of(self, &id)), self.tog(41, tk, i == def), self.tog(42, tk, menu_open));
             let renaming = self.edit.renaming.as_deref() == Some(id.as_str());
             let name: AnyElement = if renaming {
                 self.text_field_el(SharedString::from(format!("ws-name-field/{i}")), FocusedField::WorkspaceRename, &tang_ui::text_field::TextFieldStyle::from_theme(&t), "Name", cx)
@@ -461,7 +466,7 @@ impl LauncherView {
                     (Some(_), false) => bundle.name.clone().into(),
                 }
             };
-            let (id_r, id_t, id_l, id_rgt, id_def, id_del) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
+            let (id_r, id_t, id_def, id_del) = (id.clone(), id.clone(), id.clone(), id.clone());
             let id_r2 = id.clone();
             let card = div()
                 .id(("ws-card", i))
@@ -511,15 +516,17 @@ impl LauncherView {
                                     cx.notify();
                                 })),
                         )
-                        // ✎ Rename (fades out while renaming).
+                        // ⋮ More options: the card's actions live in its overflow menu.
                         .child({
-                            let id_e = id_r2.clone();
-                            self.icon_btn("ws-rename", i.to_string(), ax::ws_action(ax::WsAction::Rename, &w.name, ""), tang_ui::glyph::Glyph::Edit, t.text(), 48.0)
-                                .opacity(1.0 - lv_ren.clamp(0.0, 1.0))
+                            let id_m = id_r2.clone();
+                            let name = format!("ws-more:{i}");
+                            let el = div().id(gpui::ElementId::Name(name.clone().into())).relative().flex_none().size(px(popup::ROW_HIT)).rounded(px(popup::ROW_HIT / 2.0)).flex().items_center().justify_center()
+                                .children(self.a11y.mark(name, ax::Role::Button, format!("More options for {}", w.name), ax::flag::CLICKABLE))
+                                .active(|d| d.bg(c(popup::muted(&t))))
+                                .child(tang_ui::rec_glyph(tang_ui::RecGlyph::More, c(t.text()), 24.0));
+                            el.opacity(1.0 - lv_ren.clamp(0.0, 1.0))
                                 .on_click(cx.listener(move |v, _, _w, cx| {
-                                    if v.edit.renaming.as_deref() != Some(id_e.as_str()) {
-                                        v.start_workspace_rename(id_e.clone());
-                                    }
+                                    v.edit.ws_menu = if v.edit.ws_menu.as_deref() == Some(id_m.as_str()) { None } else { Some(id_m.clone()) };
                                     cx.notify();
                                 }))
                         })
@@ -551,44 +558,44 @@ impl LauncherView {
                         )
                         .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("Icons: {}", ws_look.icon_style().label()))),
                 )
-                // Wraps so every button stays inside the card at large font
-                // scales. 16 dp gaps (and 8 dp extra above) keep the 48 dp
-                // hits (◀ ▶ slop 8 sideways and up/down, pill slop 8 up/down)
-                // from overlapping each other or the Theme pill's hit.
-                .child(
-                    div()
-                        .mt_2()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_4()
-                        .when(lv_l > 0.0, |d| {
-                            d.child(self.edit_btn_ax(SharedString::from(format!("ws-left-{i}")), "◀", ax::ws_action(ax::WsAction::Left, &w.name, ""), c(popup::muted(&t)), c(t.text())).opacity(lv_l.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
-                                let _ = v.layout.move_workspace(&id_l, pos - 1);
-                                v.layout_dirty = true;
+                // The ⋮ menu folds open under the header (height and fade
+                // follow the toggle level, so it animates in and out).
+                .when(lv_menu > 0.0, |d| {
+                    let lv = lv_menu.clamp(0.0, 1.0);
+                    let (_, hit) = tang_ui::menu::row_heights(tang_ui::font_scale(), false);
+                    let rows = if i == def { 1.0 } else { 3.0 };
+                    let mut m = div().id(("ws-menu", i)).flex().flex_col().overflow_hidden().rounded(px(12.0)).bg(c(t.bg()))
+                        .h(px((hit * rows + 8.0) * lv)).py(px(4.0 * lv)).opacity(lv).top(px(-6.0 * (1.0 - lv))).relative()
+                        .child(tang_ui::menu::row(&t, ("ws-m-rename", i), tang_ui::menu::Row::new(tang_ui::glyph::Glyph::Edit, "Rename"))
+                            .children(self.a11y.mark(format!("ws-m-rename/{i}"), ax::Role::Button, "Rename", ax::flag::CLICKABLE))
+                            .on_click(cx.listener(move |v, _, _w, cx| {
+                                v.edit.ws_menu = None;
+                                if v.edit.renaming.as_deref() != Some(id_r2.as_str()) {
+                                    v.start_workspace_rename(id_r2.clone());
+                                }
                                 cx.notify();
-                            })))
-                        })
-                        .when(lv_r > 0.0, |d| {
-                            d.child(self.edit_btn_ax(SharedString::from(format!("ws-right-{i}")), "▶", ax::ws_action(ax::WsAction::Right, &w.name, ""), c(popup::muted(&t)), c(t.text())).opacity(lv_r.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
-                                let _ = v.layout.move_workspace(&id_rgt, pos + 1);
-                                v.layout_dirty = true;
-                                cx.notify();
-                            })))
-                        })
-                        .when(lv_sd > 0.0, |d| {
-                            d.child(self.edit_item_ax(SharedString::from(format!("ws-def-{i}")), "Set default", ax::ws_action(ax::WsAction::Default, &w.name, "")).opacity(lv_sd.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
-                                let _ = v.layout.set_default_workspace(&id_def);
-                                v.layout_dirty = true;
-                                cx.notify();
-                            })))
-                            // The default workspace has no trash until another is default.
-                            .child(self.edit_item_ax(SharedString::from(format!("ws-del-{i}")), "Delete…", ax::ws_action(ax::WsAction::Delete, &w.name, "")).text_color(c(t.accent())).on_click(cx.listener(move |v, _, _w, cx| {
-                                v.edit.confirm = Some(Confirm::DeleteWorkspace(id_del.clone()));
-                                cx.notify();
-                            })))
-                        }),
-                );
+                            })));
+                    if i != def {
+                        m = m
+                            .child(tang_ui::menu::row(&t, ("ws-m-default", i), tang_ui::menu::Row::new(tang_ui::glyph::Glyph::Check, "Set as default"))
+                                .children(self.a11y.mark(format!("ws-m-default/{i}"), ax::Role::Button, "Set as default", ax::flag::CLICKABLE))
+                                .on_click(cx.listener(move |v, _, _w, cx| {
+                                    v.edit.ws_menu = None;
+                                    let _ = v.layout.set_default_workspace(&id_def);
+                                    v.layout_dirty = true;
+                                    cx.notify();
+                                })))
+                            // The default workspace has no Delete until another is default.
+                            .child(tang_ui::menu::row(&t, ("ws-m-delete", i), tang_ui::menu::Row::new(tang_ui::glyph::Glyph::Uninstall, "Delete…").danger())
+                                .children(self.a11y.mark(format!("ws-m-delete/{i}"), ax::Role::Button, "Delete…", ax::flag::CLICKABLE))
+                                .on_click(cx.listener(move |v, _, _w, cx| {
+                                    v.edit.ws_menu = None;
+                                    v.edit.confirm = Some(Confirm::DeleteWorkspace(id_del.clone()));
+                                    cx.notify();
+                                })));
+                    }
+                    d.child(m)
+                });
             let key = edit_key(&self.layout.workspaces[i].id);
             self.edit_card_fx(key, wfx.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST), self.card_drag_style(pos, card))
         });
@@ -621,7 +628,7 @@ impl LauncherView {
         let (pfx, pleaving) = self.edit_flip(&self.edit.pg_flip, &pkeys);
         let cards = w.pages.iter().enumerate().map(|(i, p)| {
             let key = edit_key(&p.id);
-            let (lv_dim, lv_nh, lv_pl, lv_pr, lv_home) = (self.tog(45, key, !av.shows(&PageKind::parse(&p.kind))), self.tog(46, key, i != home), self.tog(47, key, i > 0), self.tog(48, key, i + 1 < n), self.tog(49, key, i == home));
+            let (lv_dim, lv_nh, lv_home) = (self.tog(45, key, !av.shows(&PageKind::parse(&p.kind))), self.tog(46, key, i != home), self.tog(49, key, i == home));
             let kind = PageKind::parse(&p.kind);
             let is_home = i == home;
             let label = match kind {
@@ -630,7 +637,7 @@ impl LauncherView {
                 PageKind::Recordings => "Recordings".to_string(),
                 PageKind::Unknown(ref k) => format!("{k} (newer Tang)"),
             };
-            let (pid_x, pid_h, pid_l, pid_r) = (p.id.clone(), p.id.clone(), p.id.clone(), p.id.clone());
+            let (pid_x, pid_h) = (p.id.clone(), p.id.clone());
             (key, div()
                 .flex()
                 .flex_col()
@@ -686,20 +693,11 @@ impl LauncherView {
                             )
                         }),
                 )
-                // 16 dp gaps: each pill's 48 dp hit reaches 8 dp past it on
-                // both sides, so neighbouring hits meet at the midpoint.
+                // Reorder is by drag only (long-press a card); ⌂ sets home.
                 .child(
                     div()
                         .flex()
                         .gap_4()
-                        .when(lv_pl > 0.0, |d| {
-                            d.child(self.edit_btn_ax(SharedString::from(format!("pg-l-{i}")), "◀", ax::page_action(ax::PageAction::Left, i + 1), c(popup::muted(&t)), c(t.text())).opacity(lv_pl.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
-                                let ws = v.current_ws();
-                                let _ = v.layout.move_page(ws, &pid_l, i - 1);
-                                v.layout_dirty = true;
-                                cx.notify();
-                            })))
-                        })
                         .child(
                             self.edit_btn_ax(
                                 SharedString::from(format!("pg-h-{i}")),
@@ -714,15 +712,7 @@ impl LauncherView {
                                     v.layout_dirty = true;
                                     cx.notify();
                                 })),
-                        )
-                        .when(lv_pr > 0.0, |d| {
-                            d.child(self.edit_btn_ax(SharedString::from(format!("pg-r-{i}")), "▶", ax::page_action(ax::PageAction::Right, i + 1), c(popup::muted(&t)), c(t.text())).opacity(lv_pr.clamp(0.0, 1.0)).on_click(cx.listener(move |v, _, _w, cx| {
-                                let ws = v.current_ws();
-                                let _ = v.layout.move_page(ws, &pid_r, i + 1);
-                                v.layout_dirty = true;
-                                cx.notify();
-                            })))
-                        }),
+                        ),
                 )
                 .into_any_element())
         })
