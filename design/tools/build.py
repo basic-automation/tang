@@ -3185,7 +3185,7 @@ def p5_spec(b, x, y):
     b.text(f, "Phase 5 — workspaces & themes", 24, 26, SUBF, 21, P["navy"], w=364)
     rules = [
         ("Workspaces", "Named home grids (Work / Home / Play…), switched only through the workspace bar (name chips under the wordmark); tapping a chip plays a ~250 ms slide. No sideways swipe between workspaces, so a right swipe stays free for the −1 feed (Phase 7). Dock, wordmark and search are shared; home cells and folders are per workspace; an app may be pinned in several. Holding a dragged icon over a chip for ~400 ms switches to that workspace. HOME returns to the default workspace."),
-        ("Edit", "Long-press empty home → Edit workspaces: reorder by drag, rename, set default, delete (apps return to the drawer), add."),
+        ("Edit", "Long-press empty home → Edit workspaces: reorder by drag (or Move up / Move down in ⋮, for screen readers), rename, set default, delete (apps return to the drawer), add."),
         ("Theme picker", "Bottom sheet of live preview cards: Wallpaper (auto, default) and the five themes (Stone, Wood, Steel, Craft, Tang), plus a Light / Dark switch that works with any of them. Selection applies instantly."),
         ("Search-first", "Toggle: keyboard is up whenever home opens; a Frequent row sits above the command bar. Back hides the keyboard for the rest of the visit."),
         ("Command palette", "'>' (ABC) or a leading '#' (T9 pad) in the home pill switches to commands: >theme ‹name›, >settings ‹page›, >ws ‹n|name›, >dock ‹n›, >cols ‹n›. Rows show the command, a description and (for themes) swatches. >settings reuses the Phase 3.6 Settings catalog. Unknown command → 'No command' row + 'Search for it instead'. Drawer command bar never runs commands."),
