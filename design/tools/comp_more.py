@@ -599,9 +599,10 @@ def sheet_cfg(kind, use, state):
         else: body = ("diff", (DIFF, None))
     if kind == "Info/error": title, text_, body = "That file's a dud, dang", None, ("error", "Couldn't read tang-settings.toml: it isn't a Tang settings file.")
     pressed = state == "Pressed"
-    if kind == "Info/error" or state == "No changes": btns = [("Filled button", "Width=Full, Type=P, State=Pressed" if pressed else "Width=Full, Type=P, State=Default", "OK")]
-    elif kind == "Danger confirm": btns = [("Outlined button", "State=Default", "Cancel"), ("Danger button", f"Kind=Pill, State={'Pressed' if pressed else 'Default'}", go)]
-    else: btns = [("Outlined button", "State=Default", "Cancel"), ("Filled button", "Width=Split, Type=P, State=Default", go)]
+    # Button (Form components): Outlined Cancel + Filled confirm; deletes override the fill to danger
+    if kind == "Info/error" or state == "No changes": btns = [("Button", f"Style=Filled, Width=Full, State={'Pressed' if pressed else 'Default'}", "OK")]
+    elif kind == "Danger confirm": btns = [("Button", "Style=Outlined, Width=Split, State=Default", "Cancel"), ("Button", f"Style=Filled, Width=Split, State={'Pressed' if pressed else 'Default'}", go, "danger")]
+    else: btns = [("Button", "Style=Outlined, Width=Split, State=Default", "Cancel"), ("Button", f"Style=Filled, Width=Split, State={'Pressed' if pressed else 'Default'}", go)]
     return title, text_, body, btns, pressed
 
 
@@ -663,12 +664,13 @@ def draw_sheet(b, par, y, t, btn, kind, use, state):
             b.rect(c, SIW - 8, 8 + (bh - 16) * 0.4 * (1 - bh / nat), 3, (bh - 16) * bh / nat, t["dim"], 1.5, opacity=0.7, name="scroll thumb")
     if bh: yy += bh + 16
     xs = [SM] if len(btns) == 1 else [SM, SM + SSPLIT + 8]
-    for (st, vn, lab), x in zip(btns, xs):
+    for bt, x in zip(btns, xs):
+        st, vn, lab = bt[:3]; fill = bt[3] if len(bt) > 3 else None
         b.n += 1; ref = f"n{b.n}"; b.parent[ref] = par["$ref"]
         b.steps.append({"as": ref, "command": "instance.create", "params": {"component": btn[st][vn], "parent": par, "x": x, "y": yy}})
         b.steps.append({"command": "instance.setProperties", "params": {"ids": [{"$ref": ref}], "properties": {"Label": lab}}})
-        if pressed and st == "Filled button" and "Split" in vn:   # no Split Pressed variant: the Pressed veil on top
-            b.rect(par, x, yy, SSPLIT, 48, "#000000", 24, opacity=0.08, name="pressed 8%")
+        if fill:   # the Fill override is applied after the batch (polish.fill_overrides): mark the instance
+            b.steps.append({"command": "node.set", "params": {"ids": [{"$ref": ref}], "name": f"Button · fill {fill}"}})
     return h
 
 
@@ -716,7 +718,7 @@ def sheet_spec(t, btn):
         vname("Danger confirm", "Remove folder", "Default"): "Folder menu → Remove folder…",
         vname("Danger confirm", "Remove widget", "Default"): "Widget menu → Remove.",
         vname("Danger confirm", "Remove page", "Default"): "Edit pages → ✕ on a page with pins.",
-        vname("Danger confirm", "Clear articles", "Pressed"): "Danger button Pressed: 0.98, 8 % darker.",
+        vname("Danger confirm", "Clear articles", "Pressed"): "Button (fill danger) Pressed: 0.98, 8 % darker.",
         vname("Diff", "Import settings", "Default"): "Grouped rows; + accent, − danger.",
         vname("Diff", "Import settings", "Pressed"): "Import pressed: 8 % veil.",
         vname("Diff", "Import settings", "Long/scrolled"): "Capped; scrolls with fades and a thumb.",
@@ -729,8 +731,8 @@ def sheet_spec(t, btn):
                "Use: Clear articles, Reset learning, Start over, Remove calendar, Remove folder, Remove widget, Remove page, Apply theme, Import settings",
                "State: Default, Pressed, Long/scrolled, No changes, Bad file / error",
                "Body slot: text, what-gets-deleted box, diff list (grouped; scrolls past 216 dp in the mock, 360 dp cap in spec)",
-               "Buttons: Outlined button (Cancel) + Filled button Split or Danger button Pill; one Filled button Full (OK)"],
-        tokens=["surface (sheet), text (2 dp edge, title, body)", "dim (grabber, section heads)", "danger / on_danger (Danger button, box, − rows, error)",
+               "Buttons: Button · Outlined Split (Cancel) + Button · Filled Split (fill danger for deletes); one Button · Filled Full (OK)"],
+        tokens=["surface (sheet), text (2 dp edge, title, body)", "dim (grabber, section heads)", "danger / on_danger (Button fill on deletes, box, − rows, error)",
                 "accent (+ rows)", "muted 45 % (diff well)", "black 40 % scrim"],
         code="Shipped: feed_sheet_confirm_reset (feed_view.rs:2798, stacked), pages_remove_confirm and edit_view.rs confirm_sheet (side by side), backup_view.rs:136-187 (centred card, Nah / Hang it on). Calendars use a double tap ('Tap again: kick it out'). Planned: this one component for all of them; buttons literal.",
         motion_doc=["Scrim fades 0 → 40 % over 160 ms", "Sheet rises from the bottom edge on the sheet spring (400/28/1), no overshoot",

@@ -748,7 +748,7 @@ def components(pid, only=None):
     for spec, sb, splan in spec_boards:
         import forms as FM
         ab_sheet, sid = FM.realise(spec, sb, splan)
-        hide_hits(sid)
+        hide_hits(sid); fill_overrides(ab_sheet)
         sets.append((spec["name"], sid))
         if spec["name"] == "Sheet": SHEET["ab"] = ab_sheet
     for gi, (gname, variants) in enumerate(groups):
@@ -802,6 +802,22 @@ def form_ids():
         stack += c.get("children", [])
     L.cmd("page.select", {"id": pl["Components"]})
     return out
+
+
+def fill_overrides(root):
+    """Instances named 'Button · fill <role>': override their 'fill' layer to that Theme role and the label to its on-colour."""
+    ON = {"danger": "on_danger", "accent": "bg", "text": "bg", "muted": "text"}
+    tree = L.tool("get_node", {"id": root, "depth": 12})
+    fills, labs = {}, {}
+    def walk(n, role=None):
+        nm = n.get("name") or ""
+        if nm.startswith("Button · fill "): role = nm.split()[-1]
+        if role and nm == "fill": fills.setdefault(role, []).append(n["id"])
+        if role and nm == "Label": labs.setdefault(role, []).append(n["id"])
+        for c in n.get("children", []) or []: walk(c, role)
+    walk(tree)
+    for role, ids in fills.items(): L.tool("set_properties", {"ids": ids, "props": {"fill": {"$var": role}}})
+    for role, ids in labs.items(): L.tool("set_properties", {"ids": ids, "props": {"fill": {"$var": ON.get(role, "bg")}}})
 
 
 def hide_hits(nid):

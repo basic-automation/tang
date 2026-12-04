@@ -366,40 +366,6 @@ def fb_variant(width, typ, state):
     return fn
 
 
-@board
-def filled_button():
-    V = [(f"Width={wd}, Type={ty}, State={st}", fb_variant(wd, ty, st), FW if wd == "Full" else SPLIT, 48)
-         for wd, ty, st in (("Full", "P", "Default"), ("Full", "P", "Pressed"), ("Full", "P", "Disabled"), ("Full", "P", "Busy"),
-                            ("Full", "H4", "Default"), ("Split", "P", "Default"))]
-    def press(k, veil):
-        def fn(b, f):
-            w = 300 * (1 - 0.02 * k); R(b, f, 20 + (300 - w) / 2, 24 + 0.48 * k, w, 48 - 0.96 * k, t["text"], 24)
-            if veil: R(b, f, 20 + (300 - w) / 2, 24 + 0.48 * k, w, 48 - 0.96 * k, "#000000", 24, opacity=0.08 * veil)
-            T(b, f, "Save", 20, 40, 12, t["bg"], w=300, align="center")
-        return fn
-    def busy(p):
-        def fn(b, f):
-            R(b, f, 20, 24, 300, 48, t["text"], 24)
-            if p < 0.5: op(b, T(b, f, "Save", 20, 40, 12, t["bg"], w=300, align="center"), 1 - 2 * p)    # fade-through: label out, then dots in
-            if p > 0.5: dots3(b, f, 170, 48, t["bg"], o=2 * p - 1)
-        return fn
-    return dict(name="Filled button", status="In app",
-        purpose="The main confirm action in sheets and dialogs. One per sheet, at the bottom.",
-        props=["Width: Full (20 side margins), Split (flex_1 pair, 8 gap)", "Type: P (feed sheets), H4 semibold (Recordings)", "State: Default, Pressed, Disabled, Busy", "Label: text property (literal: Save, Add, Done)"],
-        tokens=["fill: text", "ink: bg", "disabled: muted fill, text_dim ink", "pressed: +8 % black veil"],
-        code="feed_view.rs:2100 sheet_button · rec_view.rs:1189 btn (fill/ink passed in). Height 48, radius 24, margin 20 sides, 8 top. a11y Button. Pressed style: design only (code has none yet).",
-        motion_doc=["Press in 60 ms, out 120 ms (scale 0.98 + veil)", "Label ↔ busy dots crossfade 120 ms; width never changes"],
-        variants=V, label_prop="Label",
-        captions={V[0][0]: "Resting. Literal label.", V[1][0]: "Scales to 0.98, fill 8 % darker. Design only so far.",
-                  V[2][0]: "muted fill, text_dim ink. Same as calendar submit while busy.", V[3][0]: "Label crossfades to 3 dots; width unchanged.",
-                  V[4][0]: "Recordings type: H4 Righteous.", V[5][0]: "Half of a flex_1 pair (8 gap)."},
-        extras=[("Pair: Cancel + Save", lambda b, f: (filled(b, f, 0, 0, SPLIT, "Cancel", t["muted"], t["text"]), filled(b, f, SPLIT + 8, 0, SPLIT, "Save", t["text"], t["bg"]),
-                                                        hits(b, f, [(0, 0, SPLIT, 48, 24), (SPLIT + 8, 0, SPLIT, 48, 24)])), FW, 48)],
-        themes=[V[0][0], V[1][0], V[2][0], V[3][0]],
-        motion=[("Press · 60 ms in, 120 ms out", [("0 ms", press(0, 0), 340, 96, ), ("30 ms", press(0.5, 0.5), 340, 96), ("60 ms · held (0.98, +8 %)", press(1, 1), 340, 96), ("60 ms after release", press(0.5, 0.5), 340, 96), ("120 ms after release", press(0, 0), 340, 96)]),
-                ("Busy · 120 ms fade-through", [("0 ms", busy(0), 340, 96), ("30 ms", busy(0.25), 340, 96), ("90 ms", busy(0.75), 340, 96), ("120 ms", busy(1), 340, 96)])])
-
-
 def dg_variant(kind, state):
     def fn(b, f):
         if kind == "Row":   # delete from a row: icon-only trash on a danger disc, 48 hit; a11y label "Delete"
@@ -414,31 +380,6 @@ def dg_variant(kind, state):
         lab = filled(b, f, 0, 0, SPLIT, "Delete", t["danger"], t["on_danger"], state=state)
         hits(b, f, [(0, 0, SPLIT, 48, 24)]); return lab
     return fn
-
-
-@board
-def danger_button():
-    V = [(f"Kind=Pill, State={st}", dg_variant("Pill", st), SPLIT, 48) for st in ("Default", "Pressed", "Disabled")] + [("Kind=Row, State=Default", dg_variant("Row", "Default"), 48, 48), ("Kind=Row, State=Pressed", dg_variant("Row", "Pressed"), 48, 48), ("Kind=Pair, State=Default", dg_variant("Pair", "Default"), FW, 48)]
-    def collapse(k):
-        def fn(b, f):
-            h = 48 * (1 - k)
-            R(b, f, 20, 20, 300, 40, t["muted"], 12); T(b, f, "Call · 12:40", 32, 32, 12, t["text"])
-            if h > 0:   # the row whose trash was tapped collapses with its icon button
-                g = b.frame("deleted row", 20, 64, 300, h, "#00000000", parent=f, clip=True); op(b, g, 1 - k)
-                R(b, g, 0, 4, 300, 40, t["muted"], 12); T(b, g, "Call · 11:02", 12, 16, 12, t["text"])
-                b.ell(g, 276, 24, 20, t["danger"]); icon(b, g, "trash", 276, 24, 24, t["on_danger"])
-            R(b, f, 20, 68 + h, 300, 40, t["muted"], 12); T(b, f, "Call · 09:15", 32, 80 + h, 12, t["text"])
-        return fn
-    return dict(name="Danger button", status="In app",
-        purpose="Destructive confirm, e.g. Delete in the Recordings trash confirm (Pill / Pair keep the literal text: a sheet confirm). Row is the icon-only trash that deletes from a row (a11y label \"Delete\").",
-        props=["Kind: Pill (confirm), Row (icon-only trash, 48 dp), Pair (Cancel + Delete)", "State: Default, Pressed, Disabled", "Label: text property (Pill, Pair)"],
-        tokens=["fill: danger", "ink: on_danger (AA 4.5:1 on danger in every mode)", "Cancel partner: muted + text"],
-        code="rec_view.rs:1227 (confirm), :1479 (delete row: code still draws the icon + \"Delete\" label; design drops the text). 48 / radius 24; Row disc r 20, trash 24. Code label is \"Trash that thang\"; design label is the literal \"Delete\" (flag to code).",
-        motion_doc=["Press as Filled button (60 / 120 ms); Row: 8 % black veil on the disc, same timing", "Row tap: the row it deletes collapses over 200 ms (height), opacity follows, the trash goes with it"],
-        variants=V, label_prop="Label",
-        captions={V[0][0]: "danger fill, literal Delete.", V[1][0]: "0.98 scale, 8 % darker.", V[2][0]: "muted fill, text_dim ink.", V[3][0]: "Row · a11y \"Delete\". Trash 24 on a danger disc, 48 hit.", V[4][0]: "8 % black veil while held.", V[5][0]: "Always paired: muted Cancel, then Delete."},
-        themes=[V[0][0], V[2][0], V[5][0], V[3][0]],
-        motion=[("Row tap · the deleted row collapses 200 ms", [("0 ms", collapse(0), 340, 164), ("100 ms", collapse(0.5), 340, 164), ("200 ms", collapse(1), 340, 164)])])
 
 
 def tonal(b, f, x, y, content, state="Default", o=None):
@@ -456,34 +397,12 @@ def tonal(b, f, x, y, content, state="Default", o=None):
 
 
 
-@board
-def outlined_button():
-    def v(state):
-        def fn(b, f):
-            lab = outlined(b, f, 0, 0, SPLIT, "Cancel", state); hits(b, f, [(0, 0, SPLIT, 48, 24)]); return lab
-        return fn
-    V = [(f"State={s}", v(s), SPLIT, 48) for s in ("Default", "Pressed", "Focused", "Disabled")]
-    def mix(k):
-        def fn(b, f):
-            outlined(b, f, 20, 24, SPLIT, "Cancel", "Default")
-            if k:
-                op(b, R(b, f, 16, 20, SPLIT + 8, 56, "none", 28, stroke=t["accent"], sw=4), 0.18 * k)
-                op(b, R(b, f, 20, 24, SPLIT, 48, "none", 24, stroke=t["accent"], sw=2), k)
-        return fn
-    def prs(k): return lambda b, f: (op(b, R(b, f, 20, 24, SPLIT, 48, t["muted"], 24), k) if k else None, outlined(b, f, 20, 24, SPLIT, "Cancel", "Default"))
-    return dict(name="Outlined button", status="Design only, not in app",
-        purpose="Secondary sheet action beside a filled button, e.g. Cancel next to Save. Proposed so Cancel stops looking like a second primary.",
-        props=["State: Default, Pressed, Focused, Disabled", "Label: text property"],
-        tokens=["border: text_dim 2 dp (matches the field border)", "focused border: accent + 4 dp accent 18 % halo (accent is close to text_dim in Tang Light)", "ink: text", "pressed fill: muted", "disabled: 38 %"],
-        code="Not in app. Height 48, radius 24, transparent fill. Would sit in feed_view.rs sheet_button rows.",
-        motion_doc=["Border colour crossfade 120 ms"],
-        variants=V, label_prop="Label",
-        captions={V[0][0]: "Transparent, 2 dp text_dim border.", V[1][0]: "Fills muted.", V[2][0]: "Border turns accent; soft accent halo.", V[3][0]: "Border and ink at 38 %."},
-        extras=[("Pair: Cancel + Save", lambda b, f: (outlined(b, f, 0, 0, SPLIT, "Cancel"), filled(b, f, SPLIT + 8, 0, SPLIT, "Save", t["text"], t["bg"]),
-                                                        hits(b, f, [(0, 0, SPLIT, 48, 24), (SPLIT + 8, 0, SPLIT, 48, 24)])), FW, 48)],
-        themes=[V[0][0], V[1][0], V[2][0], V[3][0]],
-        motion=[("Focus · border 120 ms", [("0 ms", mix(0), SPLIT + 40, 96), ("60 ms", mix(0.5), SPLIT + 40, 96), ("120 ms", mix(1), SPLIT + 40, 96)]),
-                ("Press · fills muted, in 60 ms, out 120 ms", [("0 ms", prs(0), SPLIT + 40, 96), ("30 ms", prs(0.5), SPLIT + 40, 96), ("60 ms · held", prs(1), SPLIT + 40, 96), ("120 ms after release", prs(0), SPLIT + 40, 96)])])
+def outlined(b, f, x, y, w, label, state="Default", border=None):
+    g = b.frame("button", x, y, w, 48, "#00000000", parent=f, clip=False)
+    if state == "Disabled": op(b, g, 0.38)
+    if state == "Focused": R(b, g, -4, -4, w + 8, 56, "none", 28, stroke=t["accent"], sw=4, opacity=0.18, name="focus halo 18 %")
+    R(b, g, 0, 0, w, 48, t["muted"] if state == "Pressed" else "none", 24, stroke=border or (t["accent"] if state == "Focused" else t["dim"]), sw=2, name="outline")
+    return T(b, g, label, 0, label_y(24, 12), 12, t["text"], w=w, align="center", name="Label")
 
 
 RSUB = "Every {} h on Wi-Fi, never when the battery's hangin' low"
@@ -504,6 +423,72 @@ def trow(b, f, y, state="Default", hrs=6, roll=None):
     # action reads as a button even where accent sits close to text (Tang Light: accent #2C4829 vs text #1E2A14).
     R(b, f, FW - 88, y + H_ / 2 - 16, 76, 32, t["accent"], 16, opacity=0.18, name="action tint 18 %")
     return T(b, f, "Change", FW - 88, label_y(y + H_ / 2, 12), 12, t["accent"], w=76, align="center", name="Label")
+
+
+@board
+def button():
+    """Filled + Outlined + Danger merged (user, 2026-12-03): one Button whose fill takes any colour."""
+    def fv(width, state, fill="text", ink="bg", label="Save"):
+        w = FW if width == "Full" else SPLIT
+        def fn(b, f):
+            lab = filled(b, f, 0, 0, w, label, t[fill], t[ink], 12, None, state)
+            hits(b, f, [(0, 0, w, 48, 24)]); return lab
+        return fn
+    def ov(width, state):
+        w = FW if width == "Full" else SPLIT
+        def fn(b, f):
+            lab = outlined(b, f, 0, 0, w, "Cancel", state); hits(b, f, [(0, 0, w, 48, 24)]); return lab
+        return fn
+    V = [(f"Style=Filled, Width=Full, State={st}", fv("Full", st), FW, 48) for st in ("Default", "Pressed", "Disabled", "Busy")] + \
+        [(f"Style=Filled, Width=Split, State={st}", fv("Split", st), SPLIT, 48) for st in ("Default", "Pressed", "Disabled")] + \
+        [(f"Style=Outlined, Width=Split, State={st}", ov("Split", st), SPLIT, 48) for st in ("Default", "Pressed", "Focused", "Disabled")] + \
+        [("Style=Outlined, Width=Full, State=Default", ov("Full", "Default"), FW, 48)]
+    def swatch_row(b, f):   # the Fill property: any colour; ink is its on-colour
+        for i, (fill, ink, lab) in enumerate((("text", "bg", "Save"), ("danger", "on_danger", "Delete"), ("accent", "bg", "Apply"), ("muted", "text", "Cancel"))):
+            filled(b, f, (i % 2) * (SPLIT + 8), (i // 2) * 64, SPLIT, lab, t[fill], t[ink])
+            T(b, f, f"Fill {fill} · ink {ink}", (i % 2) * (SPLIT + 8), (i // 2) * 64 + 50, 9, t["dim"], w=SPLIT, align="center")
+        hits(b, f, [((i % 2) * (SPLIT + 8), (i // 2) * 64, SPLIT, 48, 24) for i in range(4)])
+    def press(k, veil, fill="text", ink="bg", lab="Save"):
+        def fn(b, f):
+            w = 300 * (1 - 0.02 * k); R(b, f, 20 + (300 - w) / 2, 24 + 0.48 * k, w, 48 - 0.96 * k, t[fill], 24)
+            if veil: R(b, f, 20 + (300 - w) / 2, 24 + 0.48 * k, w, 48 - 0.96 * k, "#000000", 24, opacity=0.08 * veil)
+            T(b, f, lab, 20, 40, 12, t[ink], w=300, align="center")
+        return fn
+    def busy(p):
+        def fn(b, f):
+            R(b, f, 20, 24, 300, 48, t["text"], 24)
+            if p < 0.5: op(b, T(b, f, "Save", 20, 40, 12, t["bg"], w=300, align="center"), 1 - 2 * p)
+            if p > 0.5: dots3(b, f, 170, 48, t["bg"], o=2 * p - 1)
+        return fn
+    def focus(k):
+        def fn(b, f):
+            outlined(b, f, 20, 24, SPLIT, "Cancel", "Default")
+            if k:
+                op(b, R(b, f, 16, 20, SPLIT + 8, 56, "none", 28, stroke=t["accent"], sw=4), 0.18 * k)
+                op(b, R(b, f, 20, 24, SPLIT, 48, "none", 24, stroke=t["accent"], sw=2), k)
+        return fn
+    return dict(name="Button", status="In app, design differs",
+        purpose="The one text button for sheets and dialogs (was Filled, Danger and Outlined button). Filled is the confirm; Outlined is the secondary beside it (Cancel). The fill takes any colour: text for a plain confirm, danger for anything that deletes, accent, muted… and the label uses that colour's on-colour. Labels are literal. One confirm per sheet, at the bottom; a pair is Outlined Cancel + Filled confirm.",
+        props=["Style: Filled, Outlined", "Width: Full (20 side margins), Split (flex_1 pair, 8 gap)", "State: Default, Pressed, Disabled, Busy (Filled); Focused (Outlined)",
+               "Fill (Filled): any theme colour; override the 'fill' layer — text (default), danger (deletes), accent, muted. Ink = its on-colour (bg, on_danger, bg, text). Outlined: override the 'outline' stroke the same way",
+               "Label: text property (literal: Save, Delete, Cancel, OK)", "Type: P; Recordings uses H4 Righteous (set on the label)"],
+        tokens=["filled: fill any role (default text), ink its on-colour", "outlined: text_dim 2 dp border, text ink; focused: accent border + 4 dp 18 % halo", "pressed: scale 0.98 + 8 % black veil (Filled); muted fill (Outlined)", "disabled: muted fill, text_dim ink (Filled); 38 % (Outlined)"],
+        code="feed_view.rs:2100 sheet_button · rec_view.rs:1189 btn (fill / ink already passed in, so any colour works) · rec_view.rs:1227 delete confirm (danger fill). Height 48, radius 24. Outlined: not in app yet. Pressed style: design only. Code delete label \"Trash that thang\" → literal \"Delete\".",
+        motion_doc=["Press in 60 ms, out 120 ms (scale 0.98 + veil); Outlined fills muted on the same timing", "Label ↔ busy dots crossfade 120 ms; width never changes", "Focus: border crossfades to accent in 120 ms"],
+        notes=["The icon-only trash that deletes a row is Icon button · Danger, not a Button."],
+        variants=V, label_prop="Label",
+        captions={V[0][0]: "Resting. Fill text, ink bg. Literal label.", V[1][0]: "0.98 scale, 8 % black veil.", V[2][0]: "muted fill, text_dim ink.", V[3][0]: "Label crossfades to 3 dots; width unchanged.",
+                  V[4][0]: "Half of a pair (8 gap).", V[5][0]: "Split pressed.", V[6][0]: "Split disabled.",
+                  V[7][0]: "Transparent, 2 dp text_dim border.", V[8][0]: "Fills muted.", V[9][0]: "Accent border + soft halo.", V[10][0]: "38 %.", V[11][0]: "Full-width secondary.",
+                  "Fill: any colour": "Same component, the fill overridden; ink follows.", "Pair: Cancel + Save": "Outlined Cancel, Filled confirm.", "Pair: Cancel + Delete": "Fill danger for anything that deletes."},
+        extras=[("Fill: any colour", swatch_row, FW, 120),
+                ("Pair: Cancel + Save", lambda b, f: (outlined(b, f, 0, 0, SPLIT, "Cancel"), filled(b, f, SPLIT + 8, 0, SPLIT, "Save", t["text"], t["bg"]), hits(b, f, [(0, 0, SPLIT, 48, 24), (SPLIT + 8, 0, SPLIT, 48, 24)])), FW, 48),
+                ("Pair: Cancel + Delete", lambda b, f: (outlined(b, f, 0, 0, SPLIT, "Cancel"), filled(b, f, SPLIT + 8, 0, SPLIT, "Delete", t["danger"], t["on_danger"]), hits(b, f, [(0, 0, SPLIT, 48, 24), (SPLIT + 8, 0, SPLIT, 48, 24)])), FW, 48)],
+        themes=[V[0][0], V[4][0], V[7][0], V[2][0]],
+        motion=[("Press · 60 ms in, 120 ms out", [("0 ms", press(0, 0), 340, 96), ("60 ms · held", press(1, 1), 340, 96), ("120 ms after release", press(0, 0), 340, 96)]),
+                ("Press · danger fill, same timing", [("0 ms", press(0, 0, "danger", "on_danger", "Delete"), 340, 96), ("60 ms · held", press(1, 1, "danger", "on_danger", "Delete"), 340, 96), ("120 ms after release", press(0, 0, "danger", "on_danger", "Delete"), 340, 96)]),
+                ("Busy · 120 ms fade-through", [("0 ms", busy(0), 340, 96), ("30 ms", busy(0.25), 340, 96), ("90 ms", busy(0.75), 340, 96), ("120 ms", busy(1), 340, 96)]),
+                ("Outlined focus · border 120 ms", [("0 ms", focus(0), SPLIT + 40, 96), ("60 ms", focus(0.5), SPLIT + 40, 96), ("120 ms", focus(1), SPLIT + 40, 96)])])
 
 
 @board
@@ -2044,9 +2029,9 @@ def rec_scrub():
 @board
 def unresolved():
     rows = ["[Certain] Below 48 dp: slider hit area (32), feed field (44), scrub knob (16). Flagged in red on each board.",
-            "[Certain] Danger button code label \"Trash that thang\" breaks the literal-label rule. Raise with code: label it \"Delete\".",
+            "[Certain] Button (danger fill) code label \"Trash that thang\" breaks the literal-label rule. Raise with code: label it \"Delete\".",
             "[Certain] Stale drawings: chip, toggle and segmented control in build.py. Redrawn here from code metrics.",
-            "[Likely] No pressed or disabled styles in code for the Filled button: those states are design proposals.",
+            "[Likely] No pressed or disabled styles in code for the Button: those states are design proposals.",
             "[Guessing] Material 3 picker sizes (cell 40, boxes 96×80, dial 256) are M3 defaults adapted to Tang. Confirm with Design."]
     def card(b, f):
         R(b, f, 0, 0, 760, 56 * len(rows) + 16, t["surface"], 16, stroke=t["danger"], sw=2)
@@ -2054,7 +2039,7 @@ def unresolved():
             b.ell(f, 24, 32 + 56 * i, 6, t["danger"]); T(b, f, r_, 40, 22 + 56 * i, 12, t["text"], w=700)
     return dict(name="Unresolved items", status="Open items",
         purpose="Open questions carried from the spec. Each also sits on its board.",
-        props=["—"], tokens=["danger marks"], code="See the boards: Slider, Boxed sheet field, Recording scrub, Danger button, Chips, Toggle, Segmented control, Filled button, Date picker, Time picker.",
+        props=["—"], tokens=["danger marks"], code="See the boards: Slider, Boxed sheet field, Recording scrub, Button, Chips, Toggle, Segmented control, Date picker, Time picker.",
         variants=[("Kind=List", card, 760, 56 * len(rows) + 16)], captions={}, skip_states=("Kind=List",), themes=["Kind=List"])
 
 

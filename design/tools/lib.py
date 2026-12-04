@@ -108,7 +108,7 @@ def pow2ish(n):
 
 def pages():
     have = {p["name"]: p["id"] for p in cmd("page.list")}
-    want = ["Cover", "Foundations", "Components", "Search & popup", "Home, dock & drawer", "Density", "Folders",
+    want = ["Cover", "Foundations", "Components", "Search & popup", "Home, dock & drawer", "Density",
             "Workspaces & themes", "Lowdown & icons", "Feed", "GrapheneOS"]
     for w in want:
         if w not in have: cmd("page.add", {"name": w})
