@@ -6899,30 +6899,36 @@ impl LauncherView {
                     let cur = self.current_ws();
                     let order = self.layout.workspace_order();
                     let of = order.len();
-                    let chips = order.into_iter().enumerate().map(|(n, i)| {
+                    // Pill tab (as the app menu's Actions / Permissions): a
+                    // muted track of equal segments, the current one on the
+                    // inverted pill.
+                    let seg_h = 32.0;
+                    let tabs = order.into_iter().enumerate().map(|(n, i)| {
                         let on = i == cur;
                         div()
                             .id(("hm-ws", i))
                             .relative()
-                            .children(self.a11y.mark(format!("hm-ws/{i}"), AxRole::Button, ax::workspace(&self.layout.workspaces[i].name, n + 1, of), axf::CLICKABLE | if on { axf::SELECTED } else { 0 }))
-                            // 48 dp hit (and node) around the 32 dp chip.
-                            .h(px(popup::ROW_HIT))
-                            .min_w(px(popup::ROW_HIT))
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(seg_h))
+                            .px_2()
+                            .rounded(px(seg_h / 2.0))
                             .flex()
                             .items_center()
+                            .justify_center()
+                            .ty(Type::P)
+                            .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
+                            .when(!on, |d| d.text_color(c(t.text())).active(|d| d.opacity(0.7)))
+                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(self.layout.workspaces[i].name.clone()))
+                            // 48 dp hit (and node) around the 32 dp segment.
                             .child(
                                 div()
-                                    .px_3()
-                                    .h(px(32.0))
-                                    .w_full()
-                                    .rounded(px(16.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .ty(Type::P)
-                                    .when(on, |d| d.bg(c(t.text())).text_color(c(t.bg())))
-                                    .when(!on, |d| d.bg(c(popup::muted(t))).text_color(c(t.text())))
-                                    .child(self.layout.workspaces[i].name.clone()),
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .top(px(-(popup::ROW_HIT - seg_h) / 2.0))
+                                    .bottom(px(-(popup::ROW_HIT - seg_h) / 2.0))
+                                    .children(self.a11y.mark(format!("hm-ws/{i}"), AxRole::Button, ax::tab(&self.layout.workspaces[i].name, n + 1, of), axf::CLICKABLE | if on { axf::SELECTED } else { 0 })),
                             )
                             .on_click(cx.listener(move |v, _, _w, cx| {
                                 v.home_menu = None;
@@ -6931,7 +6937,11 @@ impl LauncherView {
                             }))
                     });
                     d.child(div().px_4().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child("WORKSPACES"))
-                        .child(div().px_3().flex().flex_wrap().gap_x_2().children(chips))
+                        .child(
+                            div().h(px(popup::ROW_HIT)).px_3().flex().items_center().child(
+                                div().w_full().h(px(seg_h + 4.0)).p(px(2.0)).rounded(px((seg_h + 4.0) / 2.0)).bg(c(popup::muted(t))).flex().children(tabs),
+                            ),
+                        )
                 })
                 .child(item("hm-workspaces", popup::Glyph::Pin, ax::HM_WORKSPACES).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
