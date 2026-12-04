@@ -442,7 +442,29 @@ def button():
     V = [(f"Style=Filled, Width=Full, State={st}", fv("Full", st), FW, 48) for st in ("Default", "Pressed", "Disabled", "Busy")] + \
         [(f"Style=Filled, Width=Split, State={st}", fv("Split", st), SPLIT, 48) for st in ("Default", "Pressed", "Disabled")] + \
         [(f"Style=Outlined, Width=Split, State={st}", ov("Split", st), SPLIT, 48) for st in ("Default", "Pressed", "Focused", "Disabled")] + \
-        [("Style=Outlined, Width=Full, State=Default", ov("Full", "Default"), FW, 48)]
+        [("Style=Outlined, Width=Full, State=Default", ov("Full", "Default"), FW, 48)] + \
+        [(f"Style=Filled, Width=Hug, State={st}", (lambda st: lambda b, f: hug(st)(b, f))(st), 96, 48) for st in ("Default", "Pressed")]
+    def hug(state, label="Change"):
+        """Width=Hug: compact 32 dp pill sized to its label, inside a 48 dp hit (trailing action in a row). Default fill muted."""
+        def fn(b, f):
+            w = 24 + len(label) * 7.2
+            lab = filled(b, f, (96 - w) / 2, 8, w, label, t["muted"], t["text"], 12, None, state, r=16, h=32)
+            hits(b, f, [(0, 0, 96, 48, 24)]); return lab
+        return fn
+    def row(hrs=6, state="Default", roll_=None):
+        def fn(b, f):
+            H_ = 64
+            if state == "Pressed": R(b, f, 0, 0, FW, H_, t["muted"], 0, name="row pressed")
+            T(b, f, "Refresh calendar links", 20, 10, 12, t["text"])
+            if roll_ is not None:
+                g = b.frame("subtitle roll", 20, 28, 240, 28, "#00000000", parent=f, clip=True)
+                op(b, T(b, g, RSUB.format(6), 0, -28 * roll_, 10, t["dim"], w=240), 1 - roll_)
+                op(b, T(b, g, RSUB.format(12), 0, 28 * (1 - roll_), 10, t["dim"], w=240), roll_)
+            else: T(b, f, RSUB.format(hrs), 20, 28, 10, t["dim"], w=240)
+            w = 24 + 6 * 7.2
+            filled(b, f, FW - 12 - w, 16, w, "Change", t["muted"], t["text"], 12, None, "Pressed" if state == "Pressed" else "Default", r=16, h=32)
+            hits(b, f, [(FW - 12 - w - 8, 8, w + 16, 48, 24)])
+        return fn
     def swatch_row(b, f):   # the Fill property: any colour; ink is its on-colour
         for i, (fill, ink, lab) in enumerate((("text", "bg", "Save"), ("danger", "on_danger", "Delete"), ("accent", "bg", "Apply"), ("muted", "text", "Cancel"))):
             filled(b, f, (i % 2) * (SPLIT + 8), (i // 2) * 64, SPLIT, lab, t[fill], t[ink])
@@ -468,47 +490,30 @@ def button():
                 op(b, R(b, f, 20, 24, SPLIT, 48, "none", 24, stroke=t["accent"], sw=2), k)
         return fn
     return dict(name="Button", status="In app, design differs",
-        purpose="The one text button for sheets and dialogs (was Filled, Danger and Outlined button). Filled is the confirm; Outlined is the secondary beside it (Cancel). The fill takes any colour: text for a plain confirm, danger for anything that deletes, accent, muted… and the label uses that colour's on-colour. Labels are literal. One confirm per sheet, at the bottom; a pair is Outlined Cancel + Filled confirm.",
-        props=["Style: Filled, Outlined", "Width: Full (20 side margins), Split (flex_1 pair, 8 gap)", "State: Default, Pressed, Disabled, Busy (Filled); Focused (Outlined)",
+        purpose="The one text button (was Filled, Danger, Outlined and Text button). Full / Split in sheets and dialogs; Hug is the compact trailing action in a settings row (Change). Filled is the confirm; Outlined is the secondary beside it (Cancel). The fill takes any colour: text for a plain confirm, danger for anything that deletes, accent, muted… and the label uses that colour's on-colour. Labels are literal. One confirm per sheet, at the bottom; a pair is Outlined Cancel + Filled confirm.",
+        props=["Style: Filled, Outlined", "Width: Full (20 side margins), Split (flex_1 pair, 8 gap), Hug (32 dp pill sized to the label, 48 dp hit; trailing action in a row, default fill muted)", "State: Default, Pressed, Disabled, Busy (Filled); Focused (Outlined)",
                "Fill (Filled): any theme colour; override the 'fill' layer — text (default), danger (deletes), accent, muted. Ink = its on-colour (bg, on_danger, bg, text). Outlined: override the 'outline' stroke the same way",
                "Label: text property (literal: Save, Delete, Cancel, OK)", "Type: P; Recordings uses H4 Righteous (set on the label)"],
         tokens=["filled: fill any role (default text), ink its on-colour", "outlined: text_dim 2 dp border, text ink; focused: accent border + 4 dp 18 % halo", "pressed: scale 0.98 + 8 % black veil (Filled); muted fill (Outlined)", "disabled: muted fill, text_dim ink (Filled); 38 % (Outlined)"],
-        code="feed_view.rs:2100 sheet_button · rec_view.rs:1189 btn (fill / ink already passed in, so any colour works) · rec_view.rs:1227 delete confirm (danger fill). Height 48, radius 24. Outlined: not in app yet. Pressed style: design only. Code delete label \"Trash that thang\" → literal \"Delete\".",
-        motion_doc=["Press in 60 ms, out 120 ms (scale 0.98 + veil); Outlined fills muted on the same timing", "Label ↔ busy dots crossfade 120 ms; width never changes", "Focus: border crossfades to accent in 120 ms"],
+        code="Hug: calendars_view.rs:281 row(..., \"Change\") (code draws a bare accent word; each tap cycles REFRESH_CHOICES). feed_view.rs:2100 sheet_button · rec_view.rs:1189 btn (fill / ink already passed in, so any colour works) · rec_view.rs:1227 delete confirm (danger fill). Height 48, radius 24. Outlined: not in app yet. Pressed style: design only. Code delete label \"Trash that thang\" → literal \"Delete\".",
+        motion_doc=["Press in 60 ms, out 120 ms (scale 0.98 + veil); Outlined fills muted on the same timing", "Label ↔ busy dots crossfade 120 ms; width never changes", "Focus: border crossfades to accent in 120 ms", "Hug in a row: the row's subtitle rolls to the new value (P5); the button stays put"],
         notes=["The icon-only trash that deletes a row is Icon button · Danger, not a Button."],
         variants=V, label_prop="Label",
+        inst_labels={vn: ("Change" if "Hug" in vn else "Cancel") for vn, *_ in V if "Hug" in vn or "Outlined" in vn},
         captions={V[0][0]: "Resting. Fill text, ink bg. Literal label.", V[1][0]: "0.98 scale, 8 % black veil.", V[2][0]: "muted fill, text_dim ink.", V[3][0]: "Label crossfades to 3 dots; width unchanged.",
                   V[4][0]: "Half of a pair (8 gap).", V[5][0]: "Split pressed.", V[6][0]: "Split disabled.",
-                  V[7][0]: "Transparent, 2 dp text_dim border.", V[8][0]: "Fills muted.", V[9][0]: "Accent border + soft halo.", V[10][0]: "38 %.", V[11][0]: "Full-width secondary.",
+                  V[7][0]: "Transparent, 2 dp text_dim border.", V[8][0]: "Fills muted.", V[9][0]: "Accent border + soft halo.", V[10][0]: "38 %.", V[11][0]: "Full-width secondary.", V[12][0]: "Hug: 32 dp pill, muted fill, literal label; 48 dp hit.", V[13][0]: "0.98 + 8 % veil.",
+                  "In a settings row": "Trailing Button · Hug. The row title/subtitle say what it changes.",
                   "Fill: any colour": "Same component, the fill overridden; ink follows.", "Pair: Cancel + Save": "Outlined Cancel, Filled confirm.", "Pair: Cancel + Delete": "Fill danger for anything that deletes."},
-        extras=[("Fill: any colour", swatch_row, FW, 120),
+        extras=[("Fill: any colour", swatch_row, FW, 120), ("In a settings row", row(), FW, 64),
                 ("Pair: Cancel + Save", lambda b, f: (outlined(b, f, 0, 0, SPLIT, "Cancel"), filled(b, f, SPLIT + 8, 0, SPLIT, "Save", t["text"], t["bg"]), hits(b, f, [(0, 0, SPLIT, 48, 24), (SPLIT + 8, 0, SPLIT, 48, 24)])), FW, 48),
                 ("Pair: Cancel + Delete", lambda b, f: (outlined(b, f, 0, 0, SPLIT, "Cancel"), filled(b, f, SPLIT + 8, 0, SPLIT, "Delete", t["danger"], t["on_danger"]), hits(b, f, [(0, 0, SPLIT, 48, 24), (SPLIT + 8, 0, SPLIT, 48, 24)])), FW, 48)],
         themes=[V[0][0], V[4][0], V[7][0], V[2][0]],
         motion=[("Press · 60 ms in, 120 ms out", [("0 ms", press(0, 0), 340, 96), ("60 ms · held", press(1, 1), 340, 96), ("120 ms after release", press(0, 0), 340, 96)]),
                 ("Press · danger fill, same timing", [("0 ms", press(0, 0, "danger", "on_danger", "Delete"), 340, 96), ("60 ms · held", press(1, 1, "danger", "on_danger", "Delete"), 340, 96), ("120 ms after release", press(0, 0, "danger", "on_danger", "Delete"), 340, 96)]),
                 ("Busy · 120 ms fade-through", [("0 ms", busy(0), 340, 96), ("30 ms", busy(0.25), 340, 96), ("90 ms", busy(0.75), 340, 96), ("120 ms", busy(1), 340, 96)]),
+                ("Hug in a row · tap, the subtitle rolls (P5)", [("0 ms", row(roll_=0.0), FW, 64), ("~100 ms · old out", row(roll_=0.5), FW, 64), ("~250 ms · settled", row(roll_=1.0), FW, 64)]),
                 ("Outlined focus · border 120 ms", [("0 ms", focus(0), SPLIT + 40, 96), ("60 ms", focus(0.5), SPLIT + 40, 96), ("120 ms", focus(1), SPLIT + 40, 96)])])
-
-
-@board
-def text_button():
-    def v(state, hrs=6):
-        def fn(b, f):
-            lab = trow(b, f, 0, state, hrs); hits(b, f, [(0, 0, FW, 64, 0)]); return lab
-        return fn
-    V = [("State=Default", v("Default"), FW, 64), ("State=Pressed", v("Pressed"), FW, 64), ("State=Value changed", v("Default", 12), FW, 64)]
-    def roll(p): return lambda b, f: trow(b, f, 16, roll=(6, 12, p))
-    return dict(name="Text button", status="In app, design differs",
-        purpose="A trailing action inside a settings row, e.g. Change. The whole row is the hit; the word says what a tap does.",
-        props=["State: Default, Pressed, Value changed", "Label: text property (Change)"],
-        tokens=["action: accent, Type::P, on an accent 18 % tint pill (32 tall, radius 16)", "title: text", "subtitle: text_dim", "pressed row: muted"],
-        code="calendars_view.rs:281 row(..., \"Change\"). Row min height 48 (popup row); two-line subtitle makes it 64. Each tap cycles REFRESH_CHOICES. Contrast: in Tang Light accent (#2C4829) is close to text (#1E2A14), so a bare accent word reads as body text; the design adds the drop targets' soft accent tint (18 %) behind it. Design differs: code draws the bare word.",
-        motion_doc=["Subtitle rolls to the new value (P5 sequence)"],
-        variants=V, label_prop="Label",
-        captions={V[0][0]: "Row hit; literal Change in accent on an 18 % accent tint.", V[1][0]: "Row fills muted.", V[2][0]: "Subtitle shows the new hours."},
-        themes=[V[0][0], V[1][0]],
-        motion=[("Value roll · P5", [("0 ms", roll(0), FW, 96), ("~100 ms · old out", roll(0.5), FW, 96), ("~250 ms · settled", roll(1), FW, 96)])])
 
 
 GLYPH = {"AppInfo": "info", "Hide": "hide", "Uninstall": "trash", "Pause": "pause", "UninstallUpdates": "updates"}
@@ -531,34 +536,6 @@ def kebab_btn(b, f, cx, cy, active=False, fill_k=None):
     r = b.ell(f, cx, cy, 14, t["muted"])
     op(b, r, k)
     icon(b, f, "kebab", cx, cy, 18, t["text"])
-
-
-@board
-def overflow_button():
-    def v(ctx, active):
-        def fn(b, f):
-            if ctx == "Feed card":
-                R(b, f, 0, 0, 184, 48, t["surface"], (0, 16, 0, 0)); T(b, f, "The Verge", 12, 16, 10, t["dim"])
-            else:
-                T(b, f, "Call recordings", 0, 12, 16, t["text"], font=K.SUBF)
-            kebab_btn(b, f, 160, 24, active); hits(b, f, [(136, 0, 48, 48, 24)])
-        return fn
-    V = [(f"Context={c}, State={s}", v(c, s == "Active"), 184, 48) for c in ("Feed card", "Rec header") for s in ("Default", "Active")]
-    def fill(k): return lambda b, f: (R(b, f, 16, 24, 160, 48, t["surface"], (0, 16, 0, 0)), kebab_btn(b, f, 152, 48, fill_k=k))
-    def menu_open(b, f):
-        R(b, f, 16, 24, 160, 48, t["surface"], (0, 16, 0, 0)); kebab_btn(b, f, 152, 48, True)
-        op(b, R(b, f, 40, 82, 150, 24, t["surface"], 12, stroke=t["text"], sw=2), 0.6); op(b, T(b, f, "Card settings", 52, 87, 10, t["text"]), 0.6)
-    return dict(name="Overflow button", status="In app",
-        purpose="The three-dot button opens the card or header settings menu (settings live in overflow, not on the card).",
-        props=["Context: Feed card, Rec header", "State: Default, Active (menu open)"],
-        tokens=["glyph: text", "ring fill: muted while open"],
-        code="feed_view.rs:1513 (card), rec_view.rs:765 (header). Ring 28, radius 14, glyph 18, hit 48.",
-        motion_doc=["Ring fills muted over 120 ms, then the menu grows out of it (context menu board)"],
-        variants=V,
-        captions={V[0][0]: "On a feed card corner.", V[1][0]: "Ring muted while the menu is open.", V[2][0]: "Recordings header.", V[3][0]: "Open."},
-        themes=[V[0][0], V[1][0], V[2][0], V[3][0]],
-        motion=[("Ring fill 120 ms, then the menu opens", [("0 ms", fill(0), 200, 120), ("60 ms", fill(0.5), 200, 120), ("120 ms", fill(1), 200, 120), ("~180 ms · menu growing", menu_open, 200, 120)]),
-                ("Menu closed · ring empties 120 ms", [("0 ms", fill(1), 200, 120), ("60 ms", fill(0.5), 200, 120), ("120 ms", fill(0), 200, 120)])])
 
 
 def icon_btn(b, f, cx, cy, kind, state="Default", glyph=None, roll=None, tint=None):
@@ -607,7 +584,19 @@ def icon_button():
          ("Kind=Tonal, State=Pressed", v("Tonal", "Pressed", "pencil"), 48, 48),
          ("Kind=Tonal, State=Reorder", lambda b, f: (tonal(b, f, 8, 8, "left"), hits(b, f, [(0, 0, 48, 48, 24)])), 48, 48)] + \
         [(f"Kind=Sticker, State={st_}", (lambda st_: lambda b, f: (sticker(b, f, 24, 24, "AppInfo", st_), hits(b, f, [(0, 0, 48, 48, 24)])))(st_), 48, 48)
-         for st_ in ("Idle", "Pressed", "Focused", "Disabled")]
+         for st_ in ("Idle", "Pressed", "Focused", "Disabled")] + \
+        [("Kind=Overflow, State=Default", lambda b, f: (kebab_btn(b, f, 24, 24, False), hits(b, f, [(0, 0, 48, 48, 24)])), 48, 48),
+         ("Kind=Overflow, State=Active", lambda b, f: (kebab_btn(b, f, 24, 24, True), hits(b, f, [(0, 0, 48, 48, 24)])), 48, 48)]
+    def ov_ctx(ctx, active=False):
+        def fn(b, f):
+            if ctx == "Feed card": R(b, f, 0, 0, 184, 48, t["surface"], (0, 16, 0, 0)); T(b, f, "The Verge", 12, 16, 10, t["dim"])
+            else: T(b, f, "Call recordings", 0, 12, 16, t["text"], font=K.SUBF)
+            kebab_btn(b, f, 160, 24, active); hits(b, f, [(136, 0, 48, 48, 24)])
+        return fn
+    def ov_fill(k): return lambda b, f: (R(b, f, 16, 24, 160, 48, t["surface"], (0, 16, 0, 0)), kebab_btn(b, f, 152, 48, fill_k=k))
+    def ov_menu(b, f):
+        R(b, f, 16, 24, 160, 48, t["surface"], (0, 16, 0, 0)); kebab_btn(b, f, 152, 48, True)
+        op(b, R(b, f, 40, 82, 150, 24, t["surface"], 12, stroke=t["text"], sw=2), 0.6); op(b, T(b, f, "Card settings", 52, 87, 10, t["text"]), 0.6)
     def ripple(kind, ms, glyph=None):
         def fn(b, f):
             if kind == "Sticker": sticker(b, f, 60, 44, "Hide", "Pressed" if ms < 120 else "Idle")
@@ -636,13 +625,14 @@ def icon_button():
         icon_btn(b, f, 32, 28, "Filled toggle", glyph="pause"); T(b, f, "Reading aloud · 1.0×", 64, 20, 12, t["text"])
         icon_btn(b, f, FW - 32, 28, "Standard"); hits(b, f, [(8, 4, 48, 48, 24), (FW - 56, 4, 48, 48, 24)])
     return dict(name="Icon button", status="In app",
-        purpose="Common actions as icons (the rule: icon over text for common actions; sheet confirms, choices, permission grants and menu rows stay text). Every icon button has a 48 dp hit and keeps the literal action as its a11y label. Speak bar: Play/Pause (filled toggle), Close (standard). Snackbar Undo (accent). Tonal ✎ Rename / Edit and ◀ ▶ reorder (was Tonal button); outlined ↗ Open in, ▶ Preview, + New workspace, ✕ Clear; accent-filled ⟳ Retry; danger trash Delete; Sticker (was Round button): the long-press menu footer (App info, Hide, Uninstall, Pause, Uninstall updates) and drag drop targets. Every kind plays the sine-wave ripple on press.",
-        props=["Kind: Standard, Filled toggle, Accent, Tonal, Outlined, Accent filled, Danger, Sticker", "State: Default, Active, Play, Pause, Pressed, Reorder (Tonal ◀ ▶); Sticker: Idle, Pressed, Focused, Disabled", "Glyph (24 grid, stroke 2): refresh, share, open, pencil, play, check, plus, close, trash, undo"],
+        purpose="Common actions as icons (the rule: icon over text for common actions; sheet confirms, choices, permission grants and menu rows stay text). Every icon button has a 48 dp hit and keeps the literal action as its a11y label. Speak bar: Play/Pause (filled toggle), Close (standard). Snackbar Undo (accent). Tonal ✎ Rename / Edit and ◀ ▶ reorder (was Tonal button); outlined ↗ Open in, ▶ Preview, + New workspace, ✕ Clear; accent-filled ⟳ Retry; danger trash Delete; Sticker (was Round button): the long-press menu footer (App info, Hide, Uninstall, Pause, Uninstall updates) and drag drop targets. Overflow (was Overflow button): ⋮ opens a card or header settings menu (settings live in overflow), a11y \"More options\". Every kind plays the sine-wave ripple on press.",
+        props=["Kind: Standard, Filled toggle, Accent, Tonal, Outlined, Accent filled, Danger, Sticker, Overflow (⋮; Active while its menu is open)", "State: Default, Active, Play, Pause, Pressed, Reorder (Tonal ◀ ▶); Sticker: Idle, Pressed, Focused, Disabled", "Glyph (24 grid, stroke 2): refresh, share, open, pencil, play, check, plus, close, trash, undo"],
         tokens=["standard glyph: text; active fill: muted", "filled disc: text, glyph bg", "accent glyph: accent, 24; pressed: accent 18 % tint circle (r 20)",
                 "tonal: muted disc r 20, text glyph", "outlined: surface disc, 1.5 text ring, text glyph", "accent filled: accent disc, bg glyph", "danger: danger disc, on_danger glyph", "pressed (disc kinds): 8 % black veil", "sticker: muted face (accent pressed) over a hard 2 dp text shadow; glyph text (bg pressed, text_dim disabled); focus ring accent"],
-        code="ui.rs icon_btn / icon_btn_disc (press ripple, 2026-12-03); feed_speak.rs:327. Box 40, radius 20, hit 48. Sticker: menu.rs round_button_ex (face 36, shadow 2, glyph 18). Tonal: edit_view.rs edit_btn_ax.",
+        code="ui.rs icon_btn / icon_btn_disc (press ripple, 2026-12-03); feed_speak.rs:327. Box 40, radius 20, hit 48. Sticker: menu.rs round_button_ex (face 36, shadow 2, glyph 18). Tonal: edit_view.rs edit_btn_ax. Overflow: feed_view.rs:1513 (card), rec_view.rs:765 (header): ring 28, glyph 18, hit 48.",
         motion_doc=["Press, every kind: the disc's edge is a travelling sine wave for 360 ms, r(θ) = R(1 + 0.06·env·sin(6θ + φ)), φ = 3 turns/s, env = e^(−t/110 ms)(1 − t/360 ms); a circle again by 360 ms. Standard (no disc) waves an 18 % ink disc",
                     "Sticker: face sinks 2 dp onto its shadow and fills accent (spring 600/22/1); glyph moment with the ripple (240 ms): info dot hops, eye blinks, lid tips 18°; disabled tap head-shakes; menu footer pops in left to right (6 dp rise + fade, 24 ms apart)",
+                    "Overflow: ring fills muted over 120 ms, then the menu grows out of it; empties 120 ms when it closes",
                     "Tonal ◀ ▶: fades on its level (~160 ms) when the row becomes first or last",
                     "Play ↔ Pause: the glyph rolls (P5): old rises and fades, new rises in", "Accent press: the 18 % tint fades in 60 ms, out 120 ms; it fades with the snackbar on exit",
                     "Disc kinds press: 8 % black veil in 60 ms, out 120 ms, as Filled button", "⟳ Retry: the glyph turns one clockwise turn (360 ms) while it reloads; ✓ Done: the edit chrome fades out (no cut)",
@@ -654,10 +644,13 @@ def icon_button():
                   V[8][0]: "Accent filled ⟳ · a11y \"Retry\" (error cards; was the Retry pill).", V[9][0]: "Danger trash · a11y \"Delete recording\" / \"Delete selected\".", V[10][0]: "8 % black veil while held (all disc kinds).",
                   V[11][0]: "◀ ▶ reorder (workspace / page rows in Edit); fades on its level when first or last.",
                   V[12][0]: "Sticker · menu footer and drop targets. Face 2 dp over its shadow.", V[13][0]: "Sinks onto the shadow; accent face, bg glyph.",
-                  V[14][0]: "2 dp accent ring at radius 22.", V[15][0]: "text_dim glyph; a tap head-shakes."},
-        extras=[("In the speak bar", bar, FW, 56), ("Glyphs · 24 grid, stroke 2 · a11y is the literal action", glyphs, 320, 140)],
-        themes=[V[0][0], V[2][0], V[4][0], V[6][0], V[7][0], V[8][0], V[9][0], V[12][0]],
+                  V[14][0]: "2 dp accent ring at radius 22.", V[15][0]: "text_dim glyph; a tap head-shakes.",
+                  V[16][0]: "Overflow ⋮ · a11y \"More options\". Ring 28, glyph 18.", V[17][0]: "Ring muted while its menu is open.",
+                  "On a feed card": "Card corner; opens Card settings.", "In the Recordings header": "Opens the page's settings."},
+        extras=[("On a feed card", ov_ctx("Feed card"), 184, 48), ("In the Recordings header", ov_ctx("Rec header", True), 184, 48), ("In the speak bar", bar, FW, 56), ("Glyphs · 24 grid, stroke 2 · a11y is the literal action", glyphs, 320, 140)],
+        themes=[V[0][0], V[2][0], V[4][0], V[6][0], V[7][0], V[8][0], V[9][0], V[12][0], V[16][0]],
         motion=[("Press · sine-wave ripple, every kind (360 ms; wave exaggerated here)", [(f"{k_} · {ms} ms", ripple(k_, ms, "refresh"), 120, 88) for k_ in ("Standard", "Accent filled", "Sticker") for ms in (0, 60, 160, 360)]),
+                ("Overflow · ring fills 120 ms, then the menu opens", [("0 ms", ov_fill(0), 200, 120), ("60 ms", ov_fill(0.5), 200, 120), ("120 ms", ov_fill(1), 200, 120), ("~180 ms · menu growing", ov_menu, 200, 120)]),
                 ("Sticker · menu footer pops in, 24 ms apart", [(f"{ms} ms", popin(ms), 200, 88) for ms in (0, 40, 80, 168)]),
                 ("Active · muted fill in 120 ms", [(l_, (lambda k: lambda b, f: (op(b, b.ell(f, 60, 44, 20, t["muted"]), k) if k else None, icon(b, f, "close", 60, 44, 20, t["text"])))(k_), 120, 88) for l_, k_ in (("0 ms", 0), ("60 ms", 0.5), ("120 ms", 1))]),
                 ("Play → Pause roll · P5", [("0 ms", roll(0), 120, 88), ("~100 ms · old out", roll(0.5), 120, 88), ("~250 ms · settled", roll(1), 120, 88)]),
