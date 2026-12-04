@@ -1373,7 +1373,6 @@ def core_field(state, value=None, caret_at=None, sel=None, toolbar=False, top=0,
     return fn
 
 
-@board
 def text_field():
     S = (12, 19)
     H = 72
@@ -1432,7 +1431,6 @@ def sheet_field(b, f, x, y, w, state="Empty", value=None, ph="Paste a feed link"
     return lab
 
 
-@board
 def sheet_field_board():
     def v(st, val=None, h=48):
         def fn(b, f):
@@ -1481,7 +1479,6 @@ def cmd_bar(b, f, x, y, w, state="Idle", q=None):
     return lab
 
 
-@board
 def command_bar_field():
     def v(st, q=None, h=48, top=0):
         def fn(b, f):
@@ -1547,7 +1544,6 @@ def inline_field(b, f, ph, state="Placeholder", val=None, w=FW):
     return lab
 
 
-@board
 def inline_fields():
     def v(ph, st, val):
         def fn(b, f):
@@ -1570,6 +1566,178 @@ def inline_fields():
                 ("✓ press · ring pulse 120 ms", [(l_, (lambda k: lambda b, f: (inline_field(b, b.frame("in", 0, 20, 340, 48, "#00000000", parent=f, clip=False), "Folder name", "Typing", "Work stuff", w=340),
                                                                                 op(b, b.ell(f, 340 - 24, 44, 16 + 8 * k, t["accent"]), 0.3 * (1 - k)) if k > 0 else None))(k_), 360, 88)
                                                   for l_, k_ in (("0 ms", 0), ("60 ms", 0.5), ("120 ms", 1.0))])])
+
+
+TF_STYLES = ("Boxed", "Pill", "Command")
+TF_PH = {"Boxed": "Paste a calendar link (.ics)", "Pill": "Folder name", "Command": "Do that thang…"}
+TF_V = {"Boxed": "https://cal.example.org/work.ics", "Pill": "Work stuff", "Command": "map"}
+
+
+def tfield(b, f, x, y, w, style="Boxed", state="Empty", value=None, ph=None, label=None, k=1.0, glyph_o=None,
+           sel=None, sel_o=1.0, check_ms=None, masked=False, t9=False, loading=None, err_o=None, dx=0.0, caret_o=None, caret_at=None, fill_o=1.0):
+    """The one Text field. Style: Boxed (radius 12, muted, 2 dp border), Pill (radius 24, muted, trailing 48 ✓),
+    Command (inverted text pill, noodle caret in bg). k = focus level (border / halo / caret crossfade 120 ms)."""
+    x += dx
+    ph = ph or TF_PH[style]
+    cmd = style == "Command"
+    r = {"Boxed": 12, "Pill": 24, "Command": 24}[style]
+    ink = t["bg"] if cmd else t["text"]
+    if label: T(b, f, label, x, y - 16, 10, t["dim"], name="field label")
+    foc = state in ("Focused", "Filled", "Selection") and state != "Filled" or state == "Focused"
+    foc = state in ("Focused", "Selection") or caret_at is not None
+    kf = k if foc else 0.0
+    err = state == "Error"
+    eo = (1.0 if err else 0.0) if err_o is None else err_o
+    if kf > 0: op(b, R(b, f, x - 4, y - 4, w + 8, 56, "none", r + 4, stroke=t["accent"], sw=4, name="focus halo 18 %"), 0.18 * kf)
+    fill = R(b, f, x, y, w, 48, t["text"] if cmd else t["muted"], r, stroke=None if cmd else t["dim"], sw=2, name="field")
+    if fill_o < 1: op(b, fill, fill_o)
+    if kf > 0: op(b, R(b, f, x, y, w, 48, "none", r, stroke=t["accent"], sw=2, name="focus border"), kf)
+    if eo > 0: op(b, R(b, f, x - (2 if cmd else 0), y - (2 if cmd else 0), w + (4 if cmd else 0), 48 + (4 if cmd else 0), "none", r + (2 if cmd else 0), stroke=t["danger"], sw=2, name="error border"), eo)
+    tw = w - 32 - (48 if style == "Pill" else 0) - (44 if t9 else 0)
+    box = b.frame("text", x + 16, y, tw, 48, "#00000000", parent=f, clip=True)
+    v = value if value is not None else (TF_V[style] if state in ("Filled", "Selection", "Error") else None)
+    if masked and v: v = v.split("/")[0] + "/" + "••••••"
+    lab = None
+    if v is None:
+        lab = T(b, box, ph, 0, label_y(24, 12), 12, t["bg"] if cmd else t["dim"], name="Placeholder")
+        if cmd: op(b, lab, 0.72)
+    else:
+        if sel:
+            s0, s1 = sel; op(b, R(b, box, s0 * CW12, 12, (s1 - s0) * CW12, 24, t["accent"], 2, name="selection accent 32 %"), 0.32 * sel_o)
+        if glyph_o is not None:
+            T(b, box, v[:-3], 0, label_y(24, 12), 12, ink); op(b, T(b, box, v[-3:], (len(v) - 3) * CW12, label_y(24, 12), 12, ink), glyph_o)
+        else: lab = T(b, box, v, 0, label_y(24, 12), 12, ink, name="Value")
+    ca = caret_at if caret_at is not None else ((len(v) if v else 0) if state == "Focused" else None)
+    if ca is not None and kf > 0:
+        c_ = caret(b, f, x + 16 + ca * CW12, y + 14, kind="Noodle" if cmd else "Bar")
+        op(b, c_, kf if caret_o is None else caret_o)
+    if style == "Pill":
+        live = bool(v) and state not in ("Error",)
+        cx, cy = x + w - 24, y + 24
+        cg = b.frame("submit", cx - 24, cy - 24, 48, 48, "#00000000", parent=f, clip=False)
+        if fill_o < 1: op(b, cg, fill_o)      # blur commits: the ✓ leaves with the fill
+        if check_ms is not None: wave_disc(b, cg, 24, 24, 16, check_ms, t["accent"], amp=0.16)
+        else: b.ell(cg, 24, 24, 16, t["accent"] if live else t["muted"], stroke=None if live else t["dim"], sw=1)
+        icon(b, cg, "check", 24, 24, 16, t["bg"] if (live or check_ms is not None) else t["dim"])
+    if t9: R(b, f, x + w - 44, y + 8, 36, 32, t["bg"], 16, name="mode key"); T(b, f, "T9", x + w - 44, y + 16, 12, t["text"], w=36, align="center")
+    if loading is not None: R(b, f, x + 24, y + 40, (w - 48) * loading + 1, 4, t["bg"] if cmd else t["accent"], 2, name="progress")
+    if eo > 0:
+        op(b, T(b, f, {"Boxed": "No calendar at that link.", "Pill": "That name's taken.", "Command": "Couldn't load apps. Tap to retry."}[style], x, y + 54, 10, t["danger"], w=w, name="helper"), eo)
+    return lab
+
+
+@board
+def text_field_unified():
+    H = {"Boxed": 72, "Pill": 48, "Command": 48}
+    def v(st, sty):
+        def fn(b, f):
+            top = 16 if sty == "Boxed" else 0
+            hh = 48 + (24 if st == "Error" else 0) + (40 if st == "Selection" and sty != "Command" else 0)
+            lab = tfield(b, f, 0, top, FW, sty, st, label="Calendar link" if sty == "Boxed" else None,
+                         sel=(12, 19) if (st == "Selection" and sty == "Boxed") else ((0, 4) if st == "Selection" and sty == "Pill" else ((0, 3) if st == "Selection" else None)))
+            boxes = [(0, top, FW - (48 if sty == "Pill" else 0), 48, 24 if sty != "Boxed" else 12)] + ([(FW - 48, top, 48, 48, 24)] if sty == "Pill" else [])
+            if st == "Selection" and sty != "Command":
+                s0, s1 = (12, 19) if sty == "Boxed" else (0, 4)
+                boxes += [teardrop(b, f, 16 + s0 * CW12, top + 36, "start"), teardrop(b, f, 16 + s1 * CW12, top + 36, "end")]
+            hits(b, f, boxes); return lab
+        return fn
+    STATES = ("Empty", "Focused", "Filled", "Selection", "Error")
+    def hh(sty, st): return (16 if sty == "Boxed" else 0) + 48 + (24 if st == "Error" else 0) + (40 if st == "Selection" and sty != "Command" else 0)
+    V = [(f"Style={sty}, State={st}", v(st, sty), FW, hh(sty, st)) for sty in TF_STYLES for st in STATES]
+    # --- shared motion: same timings on every style ---
+    def strip(fn_, lbls, wd=372, ht=96):
+        return [(l_, (lambda a: lambda b, f: fn_(b, f, a))(a_), wd, ht) for l_, a_ in lbls]
+    def focus(b, f, a):
+        y = 24
+        for i, sty in enumerate(TF_STYLES): pass
+    def per_style(draw, gap=64):
+        def fn(b, f, a):
+            for i, sty in enumerate(TF_STYLES): draw(b, f, sty, 20, 20 + gap * i, a)
+        return fn
+    W3 = 300
+    focus_d = per_style(lambda b, f, sty, x, y, a: tfield(b, f, x, y, W3, sty, "Focused", k=a))
+    blink_d = per_style(lambda b, f, sty, x, y, a: tfield(b, f, x, y, W3, sty, "Focused", value=TF_V[sty], caret_o=a))
+    typed_d = per_style(lambda b, f, sty, x, y, a: (tfield(b, f, x, y, W3, sty, "Focused", value="" if a < 0.5 else TF_V[sty], ph=TF_PH[sty] if a < 0.5 else None, caret_at=0 if a < 0.5 else len(TF_V[sty]), glyph_o=None if a < 0.5 else min(1, (a - 0.5) * 2)),
+                                                    ) if True else None)
+    def typed_fix(b, f, a):
+        for i, sty in enumerate(TF_STYLES):
+            x, y = 20, 20 + 64 * i
+            if a < 0.5:
+                tfield(b, f, x, y, W3, sty, "Focused", caret_at=0)
+                # placeholder fades out (fade-through, no overprint)
+            else:
+                tfield(b, f, x, y, W3, sty, "Focused", value=TF_V[sty], caret_at=len(TF_V[sty]), glyph_o=min(1.0, (a - 0.5) * 2))
+    sel_d = per_style(lambda b, f, sty, x, y, a: (tfield(b, f, x, y, W3, sty, "Selection", sel=(0, 3) if sty != "Boxed" else (12, 19), sel_o=a)))
+    err_d = per_style(lambda b, f, sty, x, y, a: tfield(b, f, x, y, W3, sty, "Error" if a[1] > 0 else "Filled", err_o=a[1], dx=a[0]), gap=84)
+    def chk(b, f, a): tfield(b, f, 20, 20, W3, "Pill", "Filled", check_ms=a)
+    def commit(b, f, a):
+        for i, sty in enumerate(TF_STYLES[:2]):
+            x, y = 20, 20 + 64 * i
+            tfield(b, f, x, y, W3, sty, "Filled", fill_o=1 - a)
+    def tbar(b, f, a):
+        g = b.frame("inset", 20, 0, W3, 150, "#00000000", parent=f, clip=False)
+        tfield(b, g, 0, 88, W3, "Boxed", "Selection", sel=(12, 19))
+        tf_toolbar(b, g, W3 / 2, 16 + 4 * (1 - a), sc=0.9 + 0.1 * a, o=a)
+    def pop(b, f, a):
+        g = b.frame("inset", 20, 0, W3, 184, "#00000000", parent=f, clip=False)
+        tfield(b, g, 0, 128, W3, "Command", "Empty")
+        p = b.frame("popup", 8, 16 + 4 * (1 - a), 220, 104, "#00000000", parent=g, clip=False); op(b, p, a)
+        sc = 0.9 + 0.1 * a
+        R(b, p, 0, 0, 220 * sc, 104 * sc, t["surface"], 20, stroke=t["text"], sw=2)
+        for i, r_ in enumerate(("Paste", "Clear history")): T(b, p, r_, 16, 16 + 48 * i * sc, 12, t["text"])
+    TH = 20 + 64 * 3 + 4
+    ex = [("Masked secret", lambda b, f: tfield(b, f, 0, 0, FW, "Boxed", "Filled", value="cal.example.org/k3y", masked=True), FW, 48),
+          ("Toolbar", lambda b, f: (tfield(b, f, 0, 64, FW, "Boxed", "Selection", sel=(12, 19)), tf_toolbar(b, f, FW / 2, 0)), FW, 112),
+          ("Paste disabled", lambda b, f: (tfield(b, f, 0, 64, FW, "Boxed", "Focused"), tf_toolbar(b, f, 60, 0, ("Paste",), disabled=("Paste",))), FW, 112),
+          ("IME composing", lambda b, f: (tfield(b, f, 0, 0, FW, "Boxed", "Focused", value="https://cal.exa", caret_at=15), R(b, f, 16 + 11 * CW12, 33, 4 * CW12, 1, t["text"], 0, name="IME underline 1 px")), FW, 48),
+          ("Trimmed to cap", lambda b, f: (tfield(b, f, 0, 48, FW, "Boxed", "Focused", value=TF_V["Boxed"]), R(b, f, (FW - 200) / 2, 0, 200, 32, t["text"], 16, name="toast"), T(b, f, "Trimmed it to fit, thang!", (FW - 200) / 2, 8, 12, t["bg"], w=200, align="center")), FW, 96),
+          ("Caret handle", lambda b, f: (tfield(b, f, 0, 0, FW, "Boxed", "Focused", value=TF_V["Boxed"], caret_at=20), teardrop(b, f, 16 + 20 * CW12 + 2, 36, "caret")), FW, 88),
+          ("Pill · blur committed", lambda b, f: tfield(b, f, 0, 0, FW, "Pill", "Filled", fill_o=0.0), FW, 48),
+          ("Command · drawer filter", lambda b, f: tfield(b, f, 0, 0, FW, "Command", "Focused", ph="Search apps"), FW, 48),
+          ("Command · T9 key", lambda b, f: tfield(b, f, 0, 0, FW, "Command", "Empty", t9=True), FW, 48),
+          ("Command · loading", lambda b, f: tfield(b, f, 0, 0, FW, "Command", "Empty", loading=0.6), FW, 48),
+          ("Command · long-press popup", lambda b, f: pop(b, f, 1.0), FW, 184)]
+    cap = {f"Style={sty}, State={st}": c for sty, d in (
+        ("Boxed", ("Label above, placeholder in text_dim, 2 dp text_dim border.", "accent border + 18 % halo, bar caret.", "Value in text.", "accent 32 %, teardrop handles.", "danger border + literal helper.")),
+        ("Pill", ("Muted pill; trailing ✓ waits (muted ring).", "accent border + halo, bar caret.", "✓ goes live (accent).", "accent 32 %, teardrop handles.", "danger border + helper; ✓ waits.")),
+        ("Command", ("Inverted pill; -ang placeholder at 72 %.", "Noodle caret in bg; accent halo.", "Query in bg ink.", "accent 32 % on the query.", "danger ring + literal helper."))) for st, c in zip(STATES, d)}
+    cap.update({"Masked secret": "Host plus •••••• after blur.", "Toolbar": "Literal rows: Cut, Copy, Paste, Select all.", "Paste disabled": "Empty clipboard: Paste at 38 %.",
+                "IME composing": "1 px underline under the composing run.", "Trimmed to cap": "Text trimmed; the toast rhymes.", "Caret handle": "Round caret handle, offset +2.",
+                "Pill · blur committed": "Blur commits: fill gone, value stays as text.", "Command · drawer filter": "Drawer filter keeps the word search.",
+                "Command · T9 key": "Mode key: T9 / ABC.", "Command · loading": "4 dp progress inside the pill.", "Command · long-press popup": "Literal rows: Paste, Clear history."})
+    return dict(name="Text field", status="In app, design differs",
+        purpose="Every text input in Tang, one component. Boxed: forms and sheets (calendar link, feed URL, secrets, dates). Pill: edit in place with a trailing 48 ✓ (search boxes, renames, notes, weather location, wordmark). Command: the home command bar and drawer filter.",
+        props=["Style: Boxed, Pill, Command", "State: Empty, Focused, Filled, Selection, Error",
+               "Label (Boxed): text above the field, optional", "Trailing ✓ (Pill): submit, live once there is text; keyboard ✓ submits the same",
+               "Options (not variants): Masked, Keyboard Default / URL / Phone, T9 key, Loading, Lines Single / Multi"],
+        tokens=["fill: muted (Command: text)", "border: text_dim 2 dp (Command: none)", "focus: accent 2 dp border + 4 dp accent halo at 18 %, every style",
+                "caret: accent bar (Command: bg noodle)", "text: text (Command: bg); placeholder text_dim (Command: bg 72 %)", "selection: accent 32 %; handles accent",
+                "error: danger border + danger helper", "✓: accent with bg ink when live, muted ring otherwise", "toolbar / popup: surface card, 2 dp text border"],
+        code="text_field.rs / text_edit.rs / text_input.rs (Boxed, Pill), pill.rs animated_search_pill (Command). Height 48 everywhere (feed sheet field is 44 in code: raise to 48). Radius 12 Boxed, 24 Pill / Command. Padding 16. Caret 2 × line height; handles 22, 48 hit.",
+        motion_doc=["One motion set for every style:",
+                    "Focus / blur: border and halo crossfade 120 ms; the caret (bar or noodle) fades in with them",
+                    "Caret blinks on a 500 ms half-cycle (100 ms ramp), solid 500 ms after an edit, slides 90 ms to a tap",
+                    "Placeholder → text: fade-through 120 ms (no overprint); new glyphs fade in 140 ms",
+                    "Selection in 120 ms / out 100 ms, handles scale in 20 ms apart",
+                    "Toolbar and long-press popup: one menu motion, in 180 ms (scale 0.9 → 1, rise 4), out 120 ms",
+                    "Error: danger border + helper fade in 120 ms with one head-shake at half travel",
+                    "✓ submit: the Icon button sine ripple, 360 ms; blur commits: the fill fades 120 ms, value stays",
+                    "Masked: the secret collapses to •••••• 120 ms after blur",
+                    "Reduce motion: crossfades only (no shake, no wave, caret solid)"],
+        notes=["Merged from Text field, Boxed sheet field, Command bar input and Inline fields (2026-12-03): 40 variants → 15. Edge states (toolbar, IME, caret handle, masked, T9, loading, popup) are documented below, not variants.",
+               "App gaps: Command has no focus halo or error shake yet; Pill's ✓ is design only; Boxed fill is surface in code (design: muted)."],
+        variants=V,
+        captions=cap, extras=ex,
+        themes=[f"Style={sty}, State={st}" for sty in TF_STYLES for st in ("Focused", "Error")],
+        motion=[("Focus · border, halo and caret crossfade 120 ms (all styles)", strip(focus_d, (("0 ms", 0.0), ("60 ms", 0.5), ("120 ms", 1.0)), 340, TH)),
+                ("Caret blink · 500 ms half-cycle, 100 ms ramp", strip(blink_d, (("0 ms · on", 1.0), ("450 ms", 0.5), ("550 ms · off", 0.0), ("1000 ms · on", 1.0)), 340, TH)),
+                ("Placeholder → text · fade-through, glyphs in 140 ms", strip(typed_fix, (("0 ms", 0.0), ("60 ms · placeholder out", 0.4), ("120 ms · text in", 0.75), ("200 ms", 1.0)), 340, TH)),
+                ("Selection in · 120 ms", strip(sel_d, (("0 ms", 0.05), ("60 ms", 0.5), ("120 ms", 1.0)), 340, TH)),
+                ("Error · helper fades in 120 ms with one shake", strip(err_d, (("0 ms", (0, 0.0)), ("60 ms · +6", (6, 0.5)), ("120 ms · −6", (-6, 1.0)), ("240 ms", (0, 1.0))), 340, 20 + 84 * 3)),
+                ("✓ submit · sine ripple 360 ms (exaggerated)", strip(chk, (("0 ms", 0), ("60 ms", 60), ("160 ms", 160), ("360 ms", 359)), 340, 88)),
+                ("Blur commits · fill fades 120 ms", strip(commit, (("0 ms", 0.0), ("60 ms", 0.5), ("120 ms", 1.0)), 340, 152)),
+                ("Toolbar / popup in · 180 ms, scale 0.9 → 1", strip(tbar, (("0 ms", 0.05), ("90 ms", 0.5), ("180 ms", 1.0)), 340, 150)),
+                ("Long-press popup · same menu motion", strip(pop, (("0 ms", 0.05), ("90 ms", 0.5), ("180 ms", 1.0)), 340, 184))])
 
 
 CODE = ['[home]', 'columns = 5', 'icon_shape = "leaf"', 'dock = ["phone", "maps"', '', '[theme]']
