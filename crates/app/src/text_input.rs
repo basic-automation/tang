@@ -39,6 +39,8 @@ pub(crate) enum FocusedField {
     RecSearch,
     RecNote,
     SettingsSearch,
+    /// Safe mode's "Search apps" filter.
+    SafeSearch,
     Feed(FeedField),
     Calendar(CalField),
 }
@@ -74,6 +76,7 @@ impl LauncherView {
             FocusedField::RecSearch => Some(&self.rec.query),
             FocusedField::RecNote => Some(&self.rec.note_buf),
             FocusedField::SettingsSearch => Some(&self.settings_query),
+            FocusedField::SafeSearch => Some(&self.safe_query),
             FocusedField::Feed(_) => Some(&self.feed.input),
             FocusedField::Calendar(c) => self.calendars.as_ref().map(|s| match c {
                 CalField::Url => &s.url,
@@ -92,6 +95,7 @@ impl LauncherView {
             FocusedField::RecSearch => Some(&mut self.rec.query),
             FocusedField::RecNote => Some(&mut self.rec.note_buf),
             FocusedField::SettingsSearch => Some(&mut self.settings_query),
+            FocusedField::SafeSearch => Some(&mut self.safe_query),
             FocusedField::Feed(_) => Some(&mut self.feed.input),
             FocusedField::Calendar(c) => self.calendars.as_mut().map(|s| match c {
                 CalField::Url => &mut s.url,
@@ -371,6 +375,7 @@ impl LauncherView {
             FocusedField::RecSearch | FocusedField::RecNote => self.rec_submit(f, cx),
             FocusedField::Feed(FeedField::Rules) => {}
             FocusedField::SettingsSearch => self.blur_field(),
+            FocusedField::SafeSearch => self.safe_submit(window, cx),
             FocusedField::Feed(ff) => {
                 self.feed_stash(ff);
                 self.feed.focus = None;
@@ -403,7 +408,7 @@ impl LauncherView {
                     ws.editing = false;
                 }
             }
-            FocusedField::Search | FocusedField::SettingsSearch => {}
+            FocusedField::Search | FocusedField::SettingsSearch | FocusedField::SafeSearch => {}
         }
         cx.notify();
     }

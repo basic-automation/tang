@@ -62,6 +62,31 @@ use crate::persist::{self, Paths};
 
 /// Safe-mode list rows (not search results).
 const SAFE_ROW_H: f32 = 48.0;
+/// Key prefix of safe mode's section-letter rows (never an app id).
+const SAFE_SEC: &str = "\u{1}sec:";
+
+/// Safe mode's fixed high-contrast palette: black on white whatever the
+/// theme or wallpaper (design: Safe mode · theme-independent).
+fn safe_theme() -> &'static tang_theme::Theme {
+    static T: std::sync::OnceLock<tang_theme::Theme> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        use tang_theme::{Oklch, Rgb};
+        let mut t = tang_theme::builtin("tang-light").expect("tang-light");
+        let p = &mut t.palette;
+        p.background = Oklch::from_rgb(Rgb(0xFFFFFF));
+        p.lighter_background = Oklch::from_rgb(Rgb(0xF1F1F1));
+        p.bright_foreground = Oklch::from_rgb(Rgb(0x000000));
+        p.dark_foreground = Oklch::from_rgb(Rgb(0x555555));
+        p.accent = Oklch::from_rgb(Rgb(0x000000));
+        p.muted = Oklch::from_rgb(Rgb(0xDDDDDD));
+        t
+    })
+}
+
+/// The text safe mode's Report shares.
+fn safe_report_text(version: &str, guard_toml: &str) -> String {
+    format!("Tang crash report\nVersion: {version}\nSafe mode: on (crash-loop guard tripped)\n\nGuard state:\n{}\n", guard_toml.trim())
+}
 /// A search result row's height: `max(40 dp, rem(40))` (3.7 M).
 fn row_h() -> f32 {
     tang_ui::results::row_height()
@@ -833,6 +858,8 @@ struct LauncherView {
     /// level) and the last one shown (drawn while it slides out); the row a
     /// search jumped to (flash start) and whether it was scrolled to yet.
     settings_query: TextFieldState,
+    /// Safe mode's "Search apps" filter.
+    safe_query: TextFieldState,
     settings_page: Option<tang_core::tang_settings::Section>,
     settings_page_last: tang_core::tang_settings::Section,
     settings_flash: Option<(&'static str, Instant)>,
@@ -1206,6 +1233,7 @@ impl LauncherView {
             safe_mode,
             settings_open: false,
             settings_query: text_input::single("", text_input::cap::SEARCH),
+            safe_query: text_input::single("", text_input::cap::SEARCH),
             settings_page: None,
             settings_page_last: tang_core::tang_settings::Section::Home,
             settings_flash: None,
@@ -7575,19 +7603,32 @@ impl LauncherView {
     }
 
     /// Crash-loop fallback: an alphabetical list that only launches apps.
+    /// Theme-independent and high contrast (design: Safe mode), so a broken
+    /// theme or wallpaper can't make it unreadable.
     fn safe_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let t = self.themes.active().clone();
+        let t = safe_theme().clone();
         let scale = window.scale_factor();
         let [top, _, _, _, _] = self.insets.map(|v| v / scale);
         let bottom = self.bottom_inset(scale);
-        let entries = drw::entries(&self.apps, "", false, |a| self.config.search.is_hidden(&a.id));
+        let query = self.safe_query.text().to_string();
+        let entries = drw::entries(&self.apps, &query, false, |a| self.config.search.is_hidden(&a.id));
+        // Section letters ride in the list as their own keyed rows.
+        let mut keys: Vec<AppId> = Vec::with_capacity(entries.len() + 27);
+        let mut last = None;
+        for &i in &entries {
+            let s = drw::section(&self.apps[i].label);
+            if last != Some(s) {
+                keys.push(AppId(format!("{SAFE_SEC}{s}")));
+                last = Some(s);
+            }
+            keys.push(self.apps[i].id.clone());
+        }
         // C27 (P4): rows insert / leave / FLIP as apps come and go (fixed height: slot = index).
         self.safe_flip.set_grid(1, 0.0, SAFE_ROW_H);
-        let sig = tkey(entries.iter().map(|&i| &self.apps[i].id.0).collect::<Vec<_>>());
+        let sig = tkey(keys.iter().map(|k| &k.0).collect::<Vec<_>>());
         let srows: Vec<(AppId, tang_ui::flip::RowFx)> = if self.safe_flip.quiet(sig) {
-            entries.iter().map(|&i| (self.apps[i].id.clone(), tang_ui::flip::RowFx::REST)).collect()
+            keys.iter().map(|k| (k.clone(), tang_ui::flip::RowFx::REST)).collect()
         } else {
-            let keys: Vec<AppId> = entries.iter().map(|&i| self.apps[i].id.clone()).collect();
             let (srows, smoving) = self.safe_flip.frame(&keys, Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());
             if smoving {
                 window.request_animation_frame();
@@ -7596,37 +7637,117 @@ impl LauncherView {
         };
         let rows: Vec<AnyElement> = srows
             .iter()
-            .filter_map(|(sid, fx)| {
-                let Some(&i) = self.by_id.get(sid).filter(|_| !fx.leaving) else {
-                    return Some(div().flex_none().h(px(SAFE_ROW_H * fx.grow)).into_any_element());
-                };
+            .map(|(sid, fx)| {
                 let fx = *fx;
+                let slot = || div().flex_none().h(px(SAFE_ROW_H * fx.grow)).into_any_element();
+                if fx.leaving {
+                    return slot();
+                }
+                let shell = |id: gpui::ElementId| {
+                    div().id(id).relative().left(px(fx.dx)).top(px(fx.dy)).opacity(fx.alpha).max_h(px(SAFE_ROW_H * fx.grow)).overflow_hidden().h(px(SAFE_ROW_H)).flex_none()
+                };
+                if let Some(letter) = sid.0.strip_prefix(SAFE_SEC) {
+                    return shell(gpui::ElementId::Name(format!("safe-sec-{letter}").into()))
+                        .px(px(24.0)).pb(px(4.0)).flex().items_end()
+                        .ty(Type::Label).font_weight(gpui::FontWeight::BOLD).text_color(c(t.text()))
+                        .child(letter.to_string())
+                        .into_any_element();
+                }
+                let Some(&i) = self.by_id.get(sid) else { return slot() };
                 let id = self.apps[i].id.clone();
-                Some(div()
-                    .id(("safe", i))
-                    .relative()
-                    .left(px(fx.dx))
-                    .top(px(fx.dy))
-                    .opacity(fx.alpha)
-                    .max_h(px(SAFE_ROW_H * fx.grow))
-                    .overflow_hidden()
-                    .h(px(SAFE_ROW_H))
-                    .px_4()
+                let label = self.apps[i].label.clone();
+                let initial = drw::section(&label).to_string();
+                shell(("safe", i).into())
+                    .children(self.a11y.mark(format!("safe/{}", id.0), tang_core::a11y::Role::Button, label.to_string(), tang_core::a11y::flag::CLICKABLE))
+                    .px(px(26.0))
                     .flex()
                     .items_center()
+                    .gap(px(14.0))
                     .text_color(c(t.text()))
-                    .child(self.apps[i].label.clone())
+                    .active(|d| d.bg(c(t.surface())))
+                    .child(div().flex_none().size(px(36.0)).rounded(px(18.0)).bg(c(tang_theme::Rgb(0xDDDDDD))).flex().items_center().justify_center().ty(Type::P).font_weight(gpui::FontWeight::BOLD).child(initial))
+                    .child(div().flex_1().min_w_0().ty(Type::P).truncate().child(label))
                     .on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
                         let width: f32 = w.viewport_size().width.into();
                         v.launch_id(&id, e.position().y.into(), w.scale_factor(), width, cx);
                     }))
-                    .into_any_element())
+                    .into_any_element()
             })
             .collect();
         // Presences changed during this render (after the clock's request) still animate.
         if self.fx.needs_frame() {
             window.request_animation_frame();
         }
+        let empty = query.is_empty();
+        let editing = self.focused == Some(FocusedField::SafeSearch);
+        let ph = "Search apps";
+        let search = div()
+            .id("safe-search")
+            .relative()
+            .children(self.a11y.mark("safe-search", tang_core::a11y::Role::EditText, if empty { ph.to_string() } else { query.clone() }, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if editing { tang_core::a11y::flag::FOCUSED } else { 0 }))
+            .mx(px(16.0))
+            .mt(px(20.0))
+            .mb(px(8.0))
+            .h(px(48.0))
+            .flex_none()
+            .px(px(18.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .rounded(px(24.0))
+            .bg(c(t.surface()))
+            .border(px(1.5))
+            .border_color(c(t.text()))
+            .ty(Type::P)
+            .child(div().flex_none().child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Search, c(t.text()), 20.0)))
+            .child(div().flex_1().min_w_0().child(if editing {
+                let style = tang_ui::text_field::TextFieldStyle::on(&t, t.text(), t.text_dim());
+                self.text_field_el("safe-search-field", FocusedField::SafeSearch, &style, ph, cx)
+            } else if empty {
+                div().text_color(c(t.text_dim())).child(ph).into_any_element()
+            } else {
+                div().text_color(c(t.text())).truncate().child(query.clone()).into_any_element()
+            }))
+            .on_click(cx.listener(|v, _, _w, cx| {
+                v.focus_field(FocusedField::SafeSearch);
+                cx.notify();
+            }));
+        let retry = tang_ui::button("safe-retry", "Try again").fill(tang_ui::ButtonFill::Text).split();
+        let report = tang_ui::button("safe-report", "Report").outlined().split();
+        let (rid, rlabel) = retry.id_label();
+        let (pid, plabel) = report.id_label();
+        let card = div()
+            .id("safe-card")
+            .mx(px(16.0))
+            .mt(px(16.0))
+            .p(px(16.0))
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .rounded(px(16.0))
+            .border(px(2.0))
+            .border_color(c(t.text()))
+            .bg(c(t.bg()))
+            .child(
+                div().flex().gap(px(12.0)).items_start()
+                    .child(div().flex_none().child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Warning, c(t.text()), 28.0)))
+                    .child(div().flex_1().min_w_0().ty(Type::P).text_color(c(t.text())).child("Tang crashed a few times, so here's the plain list. We'll fix our shit.")),
+            )
+            .child(
+                tang_ui::button_pair()
+                    .child(retry.render(&t).children(self.a11y.mark(rid.to_string(), tang_core::a11y::Role::Button, rlabel.to_string(), tang_core::a11y::flag::CLICKABLE))
+                        .on_click(cx.listener(|v, _, _w, cx| {
+                            if v.focused == Some(FocusedField::SafeSearch) {
+                                v.blur_field();
+                            }
+                            v.safe_query.set_text("");
+                            v.safe_mode = false;
+                            let _ = tang_core::config::save(&v.paths.guard, &tang_core::guard::Guard::default());
+                            cx.notify();
+                        })))
+                    .child(report.render(&t).children(self.a11y.mark(pid.to_string(), tang_core::a11y::Role::Button, plabel.to_string(), tang_core::a11y::flag::CLICKABLE))
+                        .on_click(cx.listener(|v, _, _w, _cx| v.safe_report()))),
+            );
         div()
             .id("root")
             .size_full()
@@ -7635,19 +7756,31 @@ impl LauncherView {
             .pb(px(bottom))
             .flex()
             .flex_col()
-            .child(
-                div().p_4().flex().flex_col().gap_2().text_color(c(t.text()))
-                    .child("Tang crashed a few times, so here's the plain list. We'll fix our shit.")
-                    .child(
-                        div().id("safe-retry").px_4().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Try again")
-                            .on_click(cx.listener(|v, _, _w, cx| {
-                                v.safe_mode = false;
-                                let _ = tang_core::config::save(&v.paths.guard, &tang_core::guard::Guard::default());
-                                cx.notify();
-                            })),
-                    ),
-            )
+            .child(card)
+            .child(search)
             .child(div().id("safe-list").flex_1().min_h_0().overflow_y_scroll().children(rows))
+    }
+
+    /// Safe mode's Report: share a plain-text crash report (version, the
+    /// guard's recent unstable starts) through the system share sheet.
+    fn safe_report(&self) {
+        let guard = std::fs::read_to_string(&self.paths.guard).unwrap_or_default();
+        let text = safe_report_text(env!("CARGO_PKG_VERSION"), &guard);
+        if !tang_android_bridge::feed::share_text("Tang crash report", &text) {
+            actions::toast("Couldn't open sharing.");
+        }
+    }
+
+    /// The ✓ key in safe mode's search: launch the top match.
+    pub(super) fn safe_submit(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let entries = drw::entries(&self.apps, self.safe_query.text(), false, |a| self.config.search.is_hidden(&a.id));
+        self.blur_field();
+        if let Some(&i) = entries.first() {
+            let id = self.apps[i].id.clone();
+            let width: f32 = window.viewport_size().width.into();
+            let h: f32 = window.viewport_size().height.into();
+            self.launch_id(&id, h / 2.0, window.scale_factor(), width, cx);
+        }
     }
 
     fn apply_icon_shape(&mut self, shape: u8, cx: &mut Context<Self>) {

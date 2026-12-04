@@ -77,6 +77,10 @@ pub enum Glyph {
     Plus,
     /// Crosshair (my_location): ring, four ticks, centre dot.
     Crosshair,
+    /// Warning: a triangle with a bang (safe mode).
+    Warning,
+    /// Search: a lens with a handle.
+    Search,
 }
 
 /// Bolt tab glyph moment: translation (grid units) at `bump`.
@@ -421,6 +425,21 @@ fn glyph_paths(g: Glyph, o: Point<Pixels>, s: Pixels, bump: f32, prog: f32) -> V
                     let mut d = PathBuilder::fill();
                     ring(&mut d, 12., 12., 2.5);
                     paths.push(d);
+                }
+                Glyph::Warning => {
+                    let mut tri = PathBuilder::stroke(w);
+                    tri.move_to(p(12., 3.)); tri.line_to(p(22., 20.)); tri.line_to(p(2., 20.)); tri.close();
+                    tri.move_to(p(12., 9.)); tri.line_to(p(12., 14.));
+                    paths.push(tri);
+                    let mut d = PathBuilder::fill();
+                    ring(&mut d, 12., 17., 1.2);
+                    paths.push(d);
+                }
+                Glyph::Search => {
+                    let mut l = PathBuilder::stroke(w);
+                    ring(&mut l, 10., 10., 6.);
+                    l.move_to(p(14.5, 14.5)); l.line_to(p(20., 20.));
+                    paths.push(l);
                 }
                 Glyph::Undo => {
                     // Moment: the arrow nudges left.
