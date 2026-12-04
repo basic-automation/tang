@@ -254,6 +254,17 @@ impl LauncherView {
                     .child(div().ty(Type::Details).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(sub)))
                 .child(div().flex_none().whitespace_nowrap().ty(Type::Details).text_color(c(t.accent())).child(trail))
         };
+        // Detail-page row (design 037): no lead dot; trailing value (+ optional swatch) and ›.
+        let drow = |id: &'static str, title: &'static str, sub: &'static str, value: String, swatch: Option<u32>| {
+            let ax = self.a11y.mark(id, tang_core::a11y::Role::Button, if value.is_empty() { title.to_string() } else { format!("{title}, {value}") }, tang_core::a11y::flag::CLICKABLE);
+            div().id(id).relative().children(ax).px_5().min_h(px(52.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+                .child(div().flex_1().min_w_0().flex().flex_col()
+                    .child(div().ty(Type::H4).text_color(c(t.text())).child(title))
+                    .child(div().ty(Type::Details).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(sub)))
+                .child(div().flex_none().max_w(px(140.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::Details).text_color(c(t.text_dim())).child(value))
+                .children(swatch.map(|col| div().size(px(16.0)).flex_none().rounded(px(8.0)).bg(gpui::rgb(col))))
+                .child(div().flex_none().ty(Type::H4).text_color(c(t.text_dim())).child("›"))
+        };
         let label = |txt: &'static str| div().px_5().pt_3().pb_1().ty(Type::Label).text_color(c(t.text_dim())).child(txt);
         // Status line: always present (text only changes), so nothing mounts.
         let msg = div().px_5().min_h(px(20.0)).ty(Type::Details).text_color(c(t.accent())).child(s.msg.clone());
@@ -374,6 +385,7 @@ impl LauncherView {
                 let tid = id.clone();
                 let show_ax = self.a11y.mark("cal-show", tang_core::a11y::Role::Toggle, format!("Show in the Lowdown, {}", cal::count_line(n)), tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::CHECKABLE | if x.enabled { tang_core::a11y::flag::CHECKED } else { 0 });
                 body = body.child(div().id("cal-show").relative().children(show_ax).px_5().min_h(px(56.0)).py_1().flex().items_center().gap_3().active(|d| d.bg(c(popup::muted(t))))
+                    .child(div().size(px(12.0)).flex_none().rounded(px(6.0)).bg(gpui::rgb(x.colour)))
                     .child(div().flex_1().min_w_0().flex().flex_col()
                         .child(div().ty(Type::H4).text_color(c(t.text())).child("Show in the Lowdown"))
                         .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(cal::count_line(n))))
@@ -382,7 +394,7 @@ impl LauncherView {
                 // Name: tap folds the field open; Save or the ✓ key submits.
                 let editing = s.focus == Some(CalField::Rename);
                 let cur = x.name.clone();
-                body = body.child(row("cal-name-row".into(), None, "Name".into(), x.name.clone(), "Rename".into())
+                body = body.child(drow("cal-name-row", "Name", "What the Lowdown calls it", x.name.clone(), None)
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         if let Some(s) = v.calendars.as_mut() { if s.focus != Some(CalField::Rename) { s.rename.set_text(&cur); s.picking = false; } }
                         v.cal_focus(CalField::Rename);
@@ -401,7 +413,7 @@ impl LauncherView {
                 // Colour: dot + a fold-out row of swatches.
                 let ci = LINK_COLOURS.iter().position(|k| *k == x.colour);
                 let cname = ci.map_or("Custom", |i| LINK_COLOUR_NAMES[i]);
-                body = body.child(row("cal-colour-row".into(), Some(x.colour), "Colour".into(), cname.into(), "Change".into())
+                body = body.child(drow("cal-colour-row", "Colour", "Dot on the Lowdown and the list", cname.into(), Some(x.colour))
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         let typing = v.calendars.as_ref().is_some_and(|s| s.focus.is_some());
                         if let Some(s) = v.calendars.as_mut() { s.picking = !s.picking; s.focus = None; }
@@ -424,10 +436,11 @@ impl LauncherView {
                 body = body.child(swatches);
                 body = body.child(label("ACTIONS"));
                 let (a, b) = (id.clone(), id.clone());
-                body = body.child(row("cal-now".into(), None, "Refresh now".into(), "One fetch, any network".into(), "›".into())
+                body = body.child(drow("cal-now", "Refresh now", "One fetch, any network", String::new(), None)
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_refresh(a.clone(), cx); cx.notify(); })))
-                    .child(div().id("cal-kick").relative().children(self.a11y.mark("cal-kick", tang_core::a11y::Role::Button, "Remove", tang_core::a11y::flag::CLICKABLE)).px_5().min_h(px(52.0)).flex().items_center().active(|d| d.bg(c(popup::muted(t))))
+                    .child(div().id("cal-kick").relative().children(self.a11y.mark("cal-kick", tang_core::a11y::Role::Button, "Remove", tang_core::a11y::flag::CLICKABLE)).px_5().min_h(px(52.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
                         .child(div().ty(Type::H4).text_color(c(t.danger())).child("Remove"))
+                        .child(div().ty(Type::Details).text_color(c(t.text_dim())).child("Link, key and cached events all go bang"))
                         .on_click(cx.listener(move |v, _, _w, cx| { v.cal_go(CalScreen::Remove(b.clone())); cx.notify(); })));
             }
             CalScreen::Remove(id) => {
