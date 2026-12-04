@@ -494,7 +494,7 @@ fn ring_follows_press(el: AnyElement, id: &'static str, seq: u32, depth: f32, cf
 /// level (critically damped, settles in ~FOCUS_MS): it starts at the current
 /// state on first paint (an unfocused pill never flashes the ring) and a blur
 /// mid-fade reverses from where it is.
-fn focus_ring(t: &Theme, focused: bool) -> impl IntoElement {
+fn focus_ring(t: &Theme, focused: bool, wave: Option<f32>) -> impl IntoElement {
     use crate::text_motion::HALO_ALPHA;
     let accent = t.accent();
     let out = RING + RING_GAP;
@@ -504,16 +504,22 @@ fn focus_ring(t: &Theme, focused: bool) -> impl IntoElement {
         .left(px(-(RING + HALO)))
         .right(px(-(RING + HALO)))
         .bottom(px(-(RING + HALO)))
-        .border(px(HALO))
-        .rounded(px(RADIUS_PILL + out + HALO))
-        .border_color(ca(accent, HALO_ALPHA));
+        .rounded(px(RADIUS_PILL + out + HALO));
+    // A keystroke waves the ring and halo with the body (text_motion::key_wave).
+    let clear = gpui::Rgba { r: 0., g: 0., b: 0., a: 0. };
+    let halo = match wave {
+        Some(tw) => halo.child(crate::text_motion::key_wave(clear, Some((ca(accent, HALO_ALPHA).into(), HALO)), RADIUS_PILL + out + HALO, tw).absolute().inset_0()),
+        None => halo.border(px(HALO)).border_color(ca(accent, HALO_ALPHA)),
+    };
     let ring = div()
         .absolute()
         .right(px(0.))
         .bottom(px(0.))
-        .border(px(RING))
         .rounded(px(RADIUS_PILL + out))
-        .border_color(c(accent))
+        .map(|r| match wave {
+            Some(tw) => r.child(crate::text_motion::key_wave(clear, Some((c(accent).into(), RING)), RADIUS_PILL + out, tw).absolute().inset_0()),
+            None => r.border(px(RING)).border_color(c(accent)),
+        })
         .child(halo)
         .with_spring(
             "pill-ring",
@@ -661,7 +667,7 @@ pub fn animated_search_pill(
         .into_any_element();
 
     // Key press, then launch, nested so both can play at once.
-    let body = press(body, "pill-key", m.key_seq, PRESS, PRESS_SPRING);
+    // No press bounce on keys (user, 2026-12-04): a keystroke waves the shape instead.
     let body = press(body, "pill-launch", m.launch_seq, LAUNCH, LAUNCH_SPRING);
 
     // Focus lift: the body rises up-left, so more shadow shows.
@@ -691,7 +697,7 @@ pub fn animated_search_pill(
                 .bg(c(t.accent())),
         )
         .child(lift)
-        .child(ring_follows_press(ring_follows_press(focus_ring(t, m.focused).into_any_element(), "ring-key", m.key_seq, PRESS, PRESS_SPRING), "ring-launch", m.launch_seq, LAUNCH, LAUNCH_SPRING))
+        .child(ring_follows_press(focus_ring(t, m.focused, m.key_wave_ms.map(|ms| ms as f32 / 1000.0)).into_any_element(), "ring-launch", m.launch_seq, LAUNCH, LAUNCH_SPRING))
         .when(state == PillState::Error, |s| s.child(error_ring(t, m.reduce_motion)));
 
     // No match: the whole sticker shakes its head. The envelope eases in over

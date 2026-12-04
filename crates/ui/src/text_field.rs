@@ -481,7 +481,12 @@ pub fn boxed_chrome(t: &Theme, fill: Rgb, focus: f32, err: f32, dx: f32, wave: O
         let mut halo = crate::c(t.accent());
         halo.a = halo_a;
         let o = -(HALO_DP + 2.0);
-        d.child(div().absolute().top(px(o)).left(px(o)).right(px(o)).bottom(px(o)).rounded(px(12.0 + HALO_DP)).border(px(HALO_DP)).border_color(halo))
+        let ring = div().absolute().top(px(o)).left(px(o)).right(px(o)).bottom(px(o));
+        d.child(match wave {
+            // The halo waves with the box on a keystroke.
+            Some(tw) => ring.child(crate::text_motion::key_wave(gpui::Rgba { r: 0., g: 0., b: 0., a: 0. }, Some((halo, HALO_DP)), 12.0 + HALO_DP, tw).absolute().inset_0()),
+            None => ring.rounded(px(12.0 + HALO_DP)).border(px(HALO_DP)).border_color(halo),
+        })
     } else {
         d
     }
@@ -572,10 +577,10 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
         if k >= 1.0 || marked.as_ref().is_some_and(|m| m.start < r.end && r.start < m.end) {
             continue;
         }
-        let mut c = style.text;
-        c.a = 0.0;
+        // gpui blends a highlight colour over the text colour (a clear one
+        // changes nothing); fade_out(1) is what hides the glyph.
         if !hl.iter().any(|(h, _)| h.start < r.end && r.start < h.end) {
-            hl.push((r.clone(), HighlightStyle { color: Some(c), ..Default::default() }));
+            hl.push((r.clone(), HighlightStyle { fade_out: Some(1.0), ..Default::default() }));
             rising.push((r.clone(), k));
         }
     }
@@ -721,27 +726,42 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
                     window.request_animation_frame();
                 }
                 let shown = point(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k);
+                // Caret: 2 dp wide, 1 dp clear of the glyph before it, as tall
+                // as the type (1.25 em, never the whole line), centred on the line.
+                let fs: f32 = window.text_style().font_size.to_pixels(window.rem_size()).into();
+                let ch = (fs * 1.25).min(lh);
+                let shown = point(shown.x + px(1.), shown.y + px((lh - ch) / 2.0));
+                let (from, to) = (point(from.x + px(1.), from.y), point(to.x + px(1.), to.y));
                 window.with_content_mask(Some(gpui::ContentMask { bounds: bounds.dilate(px(2.)) }), |window| match style_p.caret_style {
-                    CaretStyle::Bar => window.paint_quad(quad(Bounds::new(point(shown.x - px(1.), shown.y), size(px(2.), px(lh))), px(1.), c, px(0.), c, BorderStyle::default())),
+                    CaretStyle::Bar => window.paint_quad(quad(Bounds::new(point(shown.x - px(1.), shown.y), size(px(2.), px(ch))), px(1.), c, px(0.), c, BorderStyle::default())),
                     CaretStyle::Noodle => {
                         // Each slice springs from the old x to the new one;
                         // the bottom goes first and each slice above starts a
                         // little later, so the caret bends and straightens.
                         // Neighbours are bridged so a fast move stays unbroken.
                         let n = NOODLE_SLICES;
-                        let sh = lh / n as f32;
+                        let sh = ch / n as f32;
                         let x_of = |b: usize| {
                             let kb = slide(at + NOODLE_LAG.mul_f32(b as f32 / (n - 1) as f32));
                             from.x + (to.x - from.x) * kb
                         };
-                        let mut x = x_of(0);
-                        for b in 0..n {
-                            let up = if b + 1 < n { x_of(b + 1) } else { x };
-                            let (l, w) = (x.min(up), (x - up).abs());
-                            let y = shown.y + px(lh - sh * (b + 1) as f32);
-                            let top = if b + 1 < n { y - px(0.5) } else { y };
-                            window.paint_quad(quad(Bounds::new(point(l - px(1.), top), size(px(2.) + w, px(sh + 0.5))), px(1.), c, px(0.), c, BorderStyle::default()));
-                            x = up;
+                        // At rest it is one solid bar (slices only while it
+                        // bends: their seams show as beads on device).
+                        if (x_of(n - 1) - x_of(0)).abs() < px(0.25) {
+                            let x = x_of(0);
+                            window.paint_quad(quad(Bounds::new(point(x - px(1.), shown.y), size(px(2.), px(ch))), px(1.), c, px(0.), c, BorderStyle::default()));
+                        } else {
+                            let mut x = x_of(0);
+                            for b in 0..n {
+                                let up = if b + 1 < n { x_of(b + 1) } else { x };
+                                let (l, w) = (x.min(up), (x - up).abs());
+                                let y = shown.y + px(ch - sh * (b + 1) as f32);
+                                // Square seams, 1 px overlap; only the ends round.
+                                let top = if b + 1 < n { y - px(1.) } else { y };
+                                let r = Corners { top_left: px(if b + 1 == n { 1. } else { 0. }), top_right: px(if b + 1 == n { 1. } else { 0. }), bottom_left: px(if b == 0 { 1. } else { 0. }), bottom_right: px(if b == 0 { 1. } else { 0. }) };
+                                window.paint_quad(quad(Bounds::new(point(l - px(1.), top), size(px(2.) + w, px(sh + 1.))), r, c, px(0.), c, BorderStyle::default()));
+                                x = up;
+                            }
                         }
                     }
                 });

@@ -2455,7 +2455,11 @@ impl LauncherView {
         };
         div().id(id).relative().flex_none()
             // Halo: outside the box (absolute, -4 dp), so it never moves layout.
-            .child(div().absolute().top(px(-4.0)).bottom(px(-4.0)).left(px(-4.0)).right(px(-4.0)).rounded(px(28.0)).border(px(4.0)).border_color(halo))
+            .child(match self.key_wave(f) {
+                // The halo waves with the box on a keystroke.
+                Some(tw) => div().absolute().top(px(-4.0)).bottom(px(-4.0)).left(px(-4.0)).right(px(-4.0)).child(tang_ui::text_motion::key_wave(gpui::Rgba { r: 0., g: 0., b: 0., a: 0. }, Some((halo, 4.0)), 28.0, tw).absolute().inset_0()),
+                None => div().absolute().top(px(-4.0)).bottom(px(-4.0)).left(px(-4.0)).right(px(-4.0)).rounded(px(28.0)).border(px(4.0)).border_color(halo),
+            })
             .child(
                 div().relative().h(px(48.0)).pl(px(16.0)).rounded(px(24.0))
                     // A keystroke waves this box's fill and border (text_motion::key_wave).
