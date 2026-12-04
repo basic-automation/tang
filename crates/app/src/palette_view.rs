@@ -47,7 +47,8 @@ impl LauncherView {
                 self.search.set_text(&text);
                 return;
             }
-            Action::Theme(id) => self.set_default_bundle(&id),
+            // Like the picker: the shown workspace's own look (Home's is the default).
+            Action::Theme(id) => self.apply_preset(None, &id),
             Action::ThemeNext => {
                 if !self.theme_next() {
                     self.pill.miss_seq += 1;
