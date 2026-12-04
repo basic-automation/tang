@@ -290,7 +290,7 @@ impl Preview {
         let fits = |s: &str| tang_ui::label_fits(tang_ui::measure(window, s, tang_ui::Type::P), cell_w);
         let text = if label {
             match lay::grid_label(&app.label, cell_w, fits) {
-                Label::Full(s) | Label::FirstWord(s) => Some(s),
+                Label::Full(s) | Label::Truncated(s) => Some(s),
                 Label::None => None,
             }
         } else {

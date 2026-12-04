@@ -2754,7 +2754,7 @@ impl LauncherView {
         let fits = |s: &str| tang_ui::label_fits(tang_ui::measure_cx(&ts, s, Type::P), cell_w);
         // motion: static (label text is fixed per tile)
         let text = label.then(|| lay::grid_label(&name, cell_w, fits)).and_then(|l| match l {
-            Label::Full(s) | Label::FirstWord(s) => Some(s),
+            Label::Full(s) | Label::Truncated(s) => Some(s),
             Label::None => None,
         });
         let entity = cx.entity().downgrade();
@@ -3343,7 +3343,7 @@ impl LauncherView {
         let fits = |s: &str| tang_ui::label_fits(tang_ui::measure_cx(&ts, s, Type::P), cell_w);
         // motion: static (label text is fixed per tile)
         let text = label.then(|| lay::grid_label(&sc.label, cell_w, fits)).and_then(|l| match l {
-            Label::Full(s) | Label::FirstWord(s) => Some(s),
+            Label::Full(s) | Label::Truncated(s) => Some(s),
             Label::None => None,
         });
         let entity = cx.entity().downgrade();
@@ -7862,7 +7862,7 @@ impl LauncherView {
         let ts = cx.text_system().clone();
         let fits = |s: &str| tang_ui::label_fits(tang_ui::measure_cx(&ts, s, Type::P), cell_w);
         let out = match lay::grid_label(name, cell_w, fits) {
-            Label::Full(s) | Label::FirstWord(s) => Some(s),
+            Label::Full(s) | Label::Truncated(s) => Some(s),
             Label::None => None,
         };
         let mut m = self.label_memo.borrow_mut();

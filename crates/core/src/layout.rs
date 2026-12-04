@@ -1914,7 +1914,8 @@ pub fn home_rows(top_region_bottom: f32, dock_top: f32, cell_h: f32) -> u32 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Label {
     Full(String),
-    FirstWord(String),
+    /// Too long for the cell: the longest prefix that fits, then "…".
+    Truncated(String),
     None,
 }
 
@@ -1955,10 +1956,18 @@ pub fn grid_label(name: &str, cell_w: f32, fits: impl Fn(&str) -> bool) -> Label
     if fits(name) {
         return Label::Full(name.to_string());
     }
-    match name.split_whitespace().next() {
-        Some(w) if w != name && fits(w) => Label::FirstWord(w.to_string()),
-        _ => Label::None,
+    // Longest prefix (by chars, trailing spaces dropped) that fits with "…".
+    let chars: Vec<char> = name.chars().collect();
+    let (mut lo, mut hi) = (0usize, chars.len());
+    let cut = |n: usize| format!("{}…", chars[..n].iter().collect::<String>().trim_end());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(&cut(mid)) { lo = mid } else { hi = mid - 1 }
     }
+    if lo == 0 {
+        return Label::None;
+    }
+    Label::Truncated(cut(lo))
 }
 
 // ---------------------------------------------------------------- reflow
@@ -2569,11 +2578,12 @@ mod tests {
     }
 
     #[test]
-    fn labels_full_then_first_word_then_none() {
-        let fits = |s: &str| s.len() <= 6;
+    fn labels_full_then_ellipsis_then_none() {
+        let fits = |s: &str| s.chars().count() <= 6;
         assert_eq!(grid_label("Maps", 60.0, fits), Label::Full("Maps".into()));
-        assert_eq!(grid_label("Keep Notes", 60.0, fits), Label::FirstWord("Keep".into()));
-        assert_eq!(grid_label("Bitwarden", 60.0, fits), Label::None);
+        assert_eq!(grid_label("Keep Notes", 60.0, fits), Label::Truncated("Keep…".into()));
+        assert_eq!(grid_label("Bitwarden", 60.0, fits), Label::Truncated("Bitwa…".into()));
+        assert_eq!(grid_label("Bitwarden", 60.0, |s: &str| s.chars().count() <= 1), Label::None);
         assert_eq!(grid_label("Maps", 39.0, fits), Label::None);
     }
 
