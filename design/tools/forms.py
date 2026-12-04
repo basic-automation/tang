@@ -1716,7 +1716,7 @@ def text_field_unified():
                     "Focus / blur: border (ring) crossfades 120 ms; the caret (bar or noodle) fades in with them",
                     "Caret blinks on a 500 ms half-cycle (100 ms ramp), solid 500 ms after an edit; caret 2 dp × 1.25 em, 1 dp clear of the glyph, one solid bar at rest; the noodle springs (HOLD) to a new spot, bottom first, top slice 64 ms behind",
                     "Placeholder → text: fade-through 120 ms (no overprint); new glyphs rise 6 dp as they fade in on the HOLD spring",
-                    "Every keystroke (type or delete): the field's own shape ripples — fill and focus ring together — a sine along the outline, 2 dp at most, ~48 dp per wave, button ripple envelope (360 ms); no press bounce; none under reduce motion",
+                    "Every keystroke (type or delete): the field's own shape ripples — fill, focus ring and (Command) hard shadow together — a sine along the outline, 2 dp at most, ~48 dp per wave, button ripple envelope (360 ms); no press bounce; none under reduce motion",
                     "Selection in 120 ms / out 100 ms, handles scale in 20 ms apart",
                     "Toolbar and long-press popup: one menu motion, in 180 ms (scale 0.9 → 1, rise 4), out 120 ms",
                     "Error: danger border + helper fade in 120 ms with one head-shake at half travel",
