@@ -519,6 +519,8 @@ impl LauncherView {
                                     cx.notify();
                                 })),
                         )
+                        // "default" tag, then ⋮ at the far right (user, 2026-12-04).
+                        .when(lv_def > 0.0, |d| d.child(div().flex_none().opacity(lv_def.clamp(0.0, 1.0)).top(px(4.0 * (1.0 - lv_def))).relative().child(tang_ui::tag(&t, "default"))))
                         // ⋮ More options: the card's actions live in its overflow menu.
                         .child({
                             let id_m = id_r2.clone();
@@ -532,8 +534,7 @@ impl LauncherView {
                                     v.edit.ws_menu = if v.edit.ws_menu.as_deref() == Some(id_m.as_str()) { None } else { Some(id_m.clone()) };
                                     cx.notify();
                                 }))
-                        })
-                        .when(lv_def > 0.0, |d| d.child(div().opacity(lv_def.clamp(0.0, 1.0)).top(px(4.0 * (1.0 - lv_def))).relative().child(tang_ui::tag(&t, "default")))),
+                        }),
                 )
                 .child(
                     div()
