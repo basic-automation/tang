@@ -12,7 +12,7 @@ drag = [40, 450, 380, 450]
 ms = 250
 wait = 3500
 shot = "feed"
-expect_text = "Refresh feed"
+expect_text = "More feed options"
 [[step]]
 drag = [205, 700, 205, 200]
 ms = 400

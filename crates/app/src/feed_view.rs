@@ -110,6 +110,9 @@ pub(super) enum Screen {
     Reading,
 }
 
+/// `feed.menu` value for the header's ⋮ menu (item menus use the row index).
+pub(super) const HEADER_MENU: usize = usize::MAX;
+
 /// The three feed resets in Feed settings (docs/design/feed-reset.md).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Reset { Articles, Learning, StartOver }
@@ -1156,7 +1159,8 @@ impl LauncherView {
             root = root.child(layer.child(self.feed_reader_view(&t, bottom, cx)));
         } else {
             // FAB (design: FAB · Standard): Add, bottom-right over the list.
-            let fab = div().absolute().right(px(SIDE)).bottom(px(bottom + 16.0)).child(
+            // Occlude: the card under the FAB must not take its tap.
+            let fab = div().absolute().right(px(SIDE)).bottom(px(bottom + 16.0)).occlude().child(
                 self.fab("feed-add", tang_core::a11y::FEED_ADD, tang_ui::glyph::Glyph::Plus, t.accent(), t.bg())
                     .on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; v.feed.status = None; cx.notify(); })));
             root = root.child(layer.child(self.feed_header(&t, cx)).child(self.feed_list(&t, bottom, cx)).child(fab));
@@ -1184,7 +1188,7 @@ impl LauncherView {
     fn feed_header(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let updated = header_status(now_s(), self.feed.refreshing, self.feed.clearing, self.feed.pending_refresh, self.feed.last_refreshed);
         let ax_btn = |key: &str, text: &str| self.a11y.mark(key.to_string(), tang_core::a11y::Role::Button, text, tang_core::a11y::flag::CLICKABLE);
-        let (ax_sort, ax_refresh) = (ax_btn("feed-sort", tang_core::a11y::FEED_SORT), ax_btn("feed-refresh", tang_core::a11y::FEED_REFRESH));
+        let (ax_sort, ax_more) = (ax_btn("feed-sort", tang_core::a11y::FEED_SORT), ax_btn("feed-more", "More feed options"));
         let slop = (popup::ROW_HIT - BTN) / 2.0;
         let btn = |id: &'static str, g: RecGlyph| {
             // 48 dp hit (and a11y node) around the 32 dp ring, pulled back
@@ -1243,7 +1247,8 @@ impl LauncherView {
                     .child(div().flex_1().ty(Type::H1).text_color(c(t.text())).child("Feed"))
                     .child(div().flex().mr(px(-slop))
                         .child(btn("feed-sort", RecGlyph::Sort).children(ax_sort).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Sort; cx.notify(); })))
-                        .child(btn("feed-refresh", RecGlyph::Refresh).children(ax_refresh).on_click(cx.listener(|v, _, _w, cx| { v.feed_refresh(false, cx); })))
+                        // Overflow: Refresh and Feed settings (settings live behind ⋮).
+                        .child(btn("feed-more", RecGlyph::More).children(ax_more).on_click(cx.listener(|v, _, _w, cx| { v.feed.menu = Some(HEADER_MENU); cx.notify(); })))
 ),
             )
             .child(div().px(px(SIDE)).flex().flex_wrap().gap_x_2()
@@ -1652,7 +1657,22 @@ impl LauncherView {
 
     // ---------- long-press popup ----------
 
+    /// Header ⋮: Refresh and Feed settings, under the button (literal rows).
+    fn feed_header_menu(&mut self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use tang_core::a11y as ax;
+        let row = |id: &'static str, label: &str| div().id(id).relative().children(self.a11y.mark(id, ax::Role::Button, label.to_string(), ax::flag::CLICKABLE)).h(px(48.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))
+            .child(rt(Type::H4, c(t.text()), label.to_string()));
+        let card = popup::card(t).id("feed-header-menu").absolute().right(px(SIDE)).w(px(220.0)).top(px(56.0)).occlude().flex().flex_col().py_2()
+            .children(self.a11y.mark("feed-header-menu", ax::Role::Pane, "Feed options", 0))
+            .child(row("fh-refresh", tang_core::a11y::FEED_REFRESH).on_click(cx.listener(|v, _, _w, cx| { v.feed.menu = None; v.feed_refresh(false, cx); cx.notify(); })))
+            .child(row("fh-settings", "Feed settings").on_click(cx.listener(|v, _, _w, cx| { v.feed.menu = None; v.feed.screen = Screen::Settings; cx.notify(); })));
+        vec![card.into_any_element()]
+    }
+
     fn feed_item_menu(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if i == HEADER_MENU {
+            return self.feed_header_menu(t, cx);
+        }
         let Some(r) = self.feed.ranked.get(i).cloned() else { self.feed.menu = None; return vec![] };
         use tang_core::a11y as ax;
         let row = |id: &'static str, label: &str, accent: bool| div().id(id).relative().children(self.a11y.mark(id, ax::Role::Button, label.to_string(), ax::flag::CLICKABLE)).h(px(48.0)).px_4().flex().items_center().active(|d| d.bg(c(popup::muted(t))))

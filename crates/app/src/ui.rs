@@ -2464,6 +2464,9 @@ impl LauncherView {
                         None => d.bg(tang_ui::enter::fade(muted, fill)).border_2().border_color(tang_ui::enter::fade(accent, foc)),
                     })
                     .flex().items_center().text_color(c(t.text()))
+                    // No ✓: matching 16 dp on the right, so a hugging pill
+                    // (open folder name) centres its text.
+                    .when(done_el.is_none(), |d| d.pr(px(16.0)))
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(body))
                     .children(done_el),
             )
@@ -3327,10 +3330,13 @@ impl LauncherView {
         // (or the keyboard's ✓) submits. The ✓ fades in with the field.
         let pill = div().absolute().left(px(pill_x)).top(px(pill_y)).w(px(pill_w)).flex().flex_col().items_center().opacity(scrim)
             .child(
-                div().h(px(pill_h)).px_2().flex().items_center().gap_1().rounded(px(pill_h / 2.0)).bg(ca(t.surface(), tang_ui::tokens::CARD_ALPHA))
-                    .border(px(tang_ui::tokens::BORDER)).border_color(c(t.text())).when(live, |d| d.occlude())
+                // Resting chip; it hands over to the Pill field's own fill and
+                // ring as the edit fades in (fl), so only one outline shows.
+                div().h(px(pill_h)).flex().items_center().rounded(px(pill_h / 2.0))
+                    .bg(tang_ui::enter::fade(ca(t.surface(), tang_ui::tokens::CARD_ALPHA).into(), 1.0 - fl))
+                    .border(px(tang_ui::tokens::BORDER)).border_color(tang_ui::enter::fade(c(t.text()), 1.0 - fl)).when(live, |d| d.occlude())
                     .child(
-                        div().id("folder-name").relative().min_h(px(48.0)).flex().items_center().max_w(px(pill_w - 16.0)).child(name).children(ax_title).children(ax_rename)
+                        div().id("folder-name").relative().min_h(px(48.0)).flex().items_center().max_w(px(pill_w)).child(name).children(ax_title).children(ax_rename)
                             // motion: static (a click handler, nothing drawn)
                             .when(live && !renaming, |d| d.on_click(cx.listener(move |v, _, _w, cx| {
                                 v.start_folder_rename(rename_id.clone(), old.clone());
