@@ -5580,7 +5580,9 @@ impl LauncherView {
                 .gap_2()
                 .child(div().flex_shrink(1.0).min_w_0().w(px((rect[0] - 2.0 * WEDIT_BAR_MARGIN).max(0.0))))
                 .child(
-                    div().id("wedit-remove").flex_none().px_3().py_2().rounded(px(16.0)).bg(c(t.text())).text_color(c(t.bg())).child("Remove")
+                    // Common actions are icon buttons with literal labels:
+                    // Remove = ✕ (as the drag Remove target; undo snackbar after).
+                    self.icon_btn("wedit-remove", "", "Remove", tang_ui::glyph::Glyph::Close, t.bg(), 40.0).bg(c(t.text()))
                         .on_click(cx.listener(move |v, _, _w, cx| {
                             v.widget_edit = None;
                             v.remove_widget_with_undo(id, cx);
@@ -5600,7 +5602,7 @@ impl LauncherView {
                         })),
                 ))
                 .child(
-                    div().id("wedit-done").flex_none().px_3().py_2().rounded(px(16.0)).bg(c(t.accent())).text_color(c(t.bg())).child("Done")
+                    self.icon_btn("wedit-done", "", "Done", tang_ui::glyph::Glyph::Check, t.bg(), 40.0).bg(c(t.accent()))
                         .on_click(cx.listener(|v, _, _w, cx| {
                             v.widget_edit = None;
                             cx.notify();
