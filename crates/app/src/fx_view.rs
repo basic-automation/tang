@@ -87,6 +87,8 @@ pub(crate) struct Motion {
     pub edit_add: Flag,
     pub edit_picker: Fx<Option<String>>,
     pub edit_confirm: Fx<Confirm>,
+    // Rename workspace sheet (P2 over edit)
+    pub edit_rename: Flag,
     // B11 recordings overflow menu (P3), B12 feed item menu (P3 + P7)
     pub rec_menu: Flag,
     pub feed_menu: Fx<usize>,
@@ -171,6 +173,7 @@ impl Motion {
             edit_add: Fx::new(Pattern::Sheet),
             edit_picker: Fx::new(Pattern::Sheet),
             edit_confirm: Fx::new(Pattern::Sheet),
+            edit_rename: Fx::new(Pattern::Sheet),
             rec_menu: Fx::new(Pattern::Popover { anchor: Corner::TopRight }),
             feed_menu: Fx::new(pop),
             settings: Fx::staggered(Pattern::Push { dir: 1 }),
@@ -396,6 +399,7 @@ impl LauncherView {
         busy |= m.edit_add.sync_flag(a, self.edit.add_page, rm);
         busy |= m.edit_picker.sync(a, self.edit.picker.as_ref(), rm);
         busy |= m.edit_confirm.sync(a, self.edit.confirm.as_ref(), rm);
+        busy |= m.edit_rename.sync_flag(a, self.edit.renaming.is_some(), rm);
         busy |= m.rec_menu.sync_flag(a, self.rec.menu, rm);
         busy |= m.feed_menu.sync(a, self.feed.menu.as_ref(), rm);
         busy |= m.settings.sync_flag(a, self.settings_open, rm);

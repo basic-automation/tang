@@ -373,7 +373,8 @@ impl LauncherView {
     pub(super) fn edit_view(&self, vw: f32, vh: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
         self.edit.cards.borrow_mut().clear();
-        self.reveal_rename(vh - bottom - 16.0);
+        // Rename lives in a sheet that clears the keyboard itself: no body scroll.
+        let _ = vh;
         // A6: the edit screen rises as a full-height sheet (§5.5) and is
         // drawn from its presence's snapshot through the exit.
         if let Some(screen) = self.fx.edit.drawn() {
@@ -461,6 +462,9 @@ impl LauncherView {
         }
         if let Some(target) = self.fx.edit_picker.drawn() {
             out.extend(self.fx.layer_one(&self.fx.edit_picker, Some(self.theme_picker(target.clone(), cx))));
+        }
+        if self.fx.edit_rename.mounted() {
+            out.extend(self.fx.layer_one(&self.fx.edit_rename, Some(self.rename_sheet(bottom, cx))));
         }
         if let Some(cf) = self.fx.edit_confirm.drawn() {
             out.extend(self.fx.layer_one(&self.fx.edit_confirm, Some(self.confirm_sheet(cf.clone(), cx))));
@@ -556,8 +560,7 @@ impl LauncherView {
                     .children(self.a11y.mark(name, ax::Role::Button, format!("More options for {}", w.name), ax::flag::CLICKABLE))
                     .active(|d| d.bg(c(popup::muted(&th))))
                     .child(div().size(px(28.0)).rounded(px(14.0)).bg(c(th.surface())).flex().items_center().justify_center().child(tang_ui::rec_glyph(tang_ui::RecGlyph::More, c(ink), 18.0)))
-                    .opacity(1.0 - lv_ren.clamp(0.0, 1.0))
-                    .children(menu_el)
+                        .children(menu_el)
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         // The tap that closed the menu (outside press) doesn't reopen it.
                         if v.edit.ws_menu_closed.take().is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(400)) {
@@ -567,40 +570,25 @@ impl LauncherView {
                         cx.notify();
                     }))
             };
+            // Rename uses the standard text field above the cards; the card
+            // keeps showing its name chip (accent ring while renaming).
             let title = div()
                 .id(("ws-name", i))
-                .relative()
-                // motion: static invisible bounds probe (lifts the rename field above the keyboard)
-                .when(renaming, |d| {
-                    let probe = self.edit.rename_probe.clone();
-                    d.child(canvas(move |b, _, _| probe.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
-                })
-                // motion: static (an a11y node, nothing drawn)
-                .children(renaming.then(|| {
-                    self.a11y.mark(format!("ws-name/{i}"), ax::Role::EditText, self.edit.rename_text.text().to_string(), ax::flag::EDITABLE | ax::flag::FOCUSED)
-                }).flatten())
-                // A surface chip hugging the name (reads on any wallpaper); the
-                // rename field takes the card's width.
-                .when(!renaming, |d| d.absolute().left(px(8.0)).top(px(8.0)).max_w(px(cw - 8.0 - popup::ROW_HIT)).bg(c(th.surface())).px_2())
-                .when(renaming, |d| d.mx(px(8.0)).mt(px(8.0)).px_1())
+                .absolute().left(px(8.0)).top(px(8.0)).max_w(px(cw - 8.0 - popup::ROW_HIT)).bg(c(th.surface())).px_2()
                 .min_h(px(28.0))
                 .flex()
                 .items_center()
                 .rounded(px(8.0))
                 .ty(Type::Label)
                 .text_color(c(ink))
-                .when(lv_ren > 0.0, |d| d.bg(tang_ui::enter::fade(c(th.surface()), lv_ren)).border_2().border_color(tang_ui::enter::fade(c(th.accent()), lv_ren)))
+                .when(lv_ren > 0.0, |d| d.border_2().border_color(tang_ui::enter::fade(c(th.accent()), lv_ren)))
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     if v.edit.renaming.as_deref() != Some(id_r.as_str()) {
                         v.start_workspace_rename(id_r.clone());
                     }
                     cx.notify();
                 }))
-                .child(if renaming {
-                    div().w_full().child(self.text_field_el(SharedString::from(format!("ws-name-field/{i}")), FocusedField::WorkspaceRename, &tang_ui::text_field::TextFieldStyle::from_theme(&th), "Name", cx)).into_any_element()
-                } else {
-                    div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(SharedString::from(w.name.clone())).into_any_element()
-                });
+                .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(SharedString::from(if renaming { self.edit.rename_text.text().to_string() } else { w.name.clone() })));
             // The home grid at its real cells, scaled into the card.
             let (cols, rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
             let (gx, gy, dock_h) = (6.0, 64.0, 34.0);
@@ -632,12 +620,6 @@ impl LauncherView {
                 .children(w.dock.items().take(cols as usize).map(|it| icon(it)));
             let badge = div().absolute().left(px(12.0)).top(px(40.0)).h(px(20.0)).px_2().rounded(px(10.0)).bg(c(th.surface())).flex().items_center()
                 .opacity(lv_def.clamp(0.0, 1.0)).ty(Type::Label).text_color(c(ink)).child("Default");
-            let done = renaming.then(|| {
-                // Visible submit (forms rule); the keyboard ✓ submits the same.
-                div().absolute().left_0().right_0().bottom(px(4.0)).flex().justify_center().child(
-                    self.icon_btn("ws-rename-done", "", "Done", tang_ui::glyph::Glyph::Check, th.accent(), 48.0)
-                        .on_click(cx.listener(|v, _, _w, cx| { v.workspace_rename_submit(); cx.notify(); })))
-            });
             let card = div()
                 .id(("ws-card", i))
                 .child(card_probe(self.edit.cards.clone(), pos))
@@ -660,8 +642,7 @@ impl LauncherView {
                 .child(grid)
                 .child(dock)
                 .child(title)
-                .when(lv_def > 0.0 && !renaming, |d| d.child(badge))
-                .children(done)
+                .when(lv_def > 0.0, |d| d.child(badge))
                 .child(more);
             let key = edit_key(&self.layout.workspaces[i].id);
             let el = self.edit_card_fx(key, wfx.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST), self.card_drag_style(pos, card));
@@ -677,6 +658,7 @@ impl LauncherView {
             .flex_col()
             .gap_3()
             .child(div().px_1().ty(Type::P).text_color(c(t.text_dim())).child("Drag to shuffle · More for options"))
+            // Rename: the standard text field (Pill + ✓; the ✓ key submits too).
             // Room for the FAB below the last row.
             .pb(px(88.0))
             .child(
@@ -829,6 +811,11 @@ impl LauncherView {
     }
 
     fn sheet(&self, id: &'static str, title: &str, rows: Vec<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+        self.sheet_lift(id, title, rows, 0.0, cx)
+    }
+
+    /// [`Self::sheet`] whose surface also runs under the keyboard (`kb` dp).
+    fn sheet_lift(&self, id: &'static str, title: &str, rows: Vec<AnyElement>, kb: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
         div()
             .id(id)
@@ -844,6 +831,9 @@ impl LauncherView {
                 v.edit.add_page = false;
                 v.edit.picker = None;
                 v.edit.confirm = None;
+                if v.edit.renaming.take().is_some() {
+                    v.blur_field();
+                }
                 cx.notify();
             }))
             .child(
@@ -851,19 +841,57 @@ impl LauncherView {
                     .id(SharedString::from(format!("{id}-body")))
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .max_h(px(560.0))
+                    .max_h(px(560.0 + kb))
                     .overflow_y_scroll()
+                    // Design: Sheet (component) — surface, r24 top, 2 dp text
+                    // edge, grabber, title, body slot, literal buttons.
                     .rounded_t(px(24.0))
                     .bg(c(t.surface()))
-                    .p_4()
-                    .pb(px(32.0))
+                    .border_2()
+                    .border_b_0()
+                    .border_color(c(t.text()))
+                    .px_4()
+                    .pt(px(8.0))
+                    .pb(px(32.0 + kb))
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(div().ty(Type::H3).text_color(c(t.text())).child(title.to_string()))
+                    .child(div().mx_auto().w(px(32.0)).h(px(4.0)).rounded(px(2.0)).bg(c(t.text_dim())))
+                    .child(div().mt(px(16.0)).ty(Type::H3).text_color(c(t.text())).child(title.to_string()))
                     .children(rows),
             )
             .into_any_element()
+    }
+
+    /// Rename workspace: the standard sheet with the standard text field
+    /// (Pill + ✓; the keyboard ✓ submits too). Scrim / back cancels.
+    fn rename_sheet(&self, bottom: f32, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active().clone();
+        let field = self.text_field_el(SharedString::from("ws-name-field"), FocusedField::WorkspaceRename, &tang_ui::text_field::TextFieldStyle::from_theme(&t), "Workspace name", cx);
+        let probe = self.edit.rename_probe.clone();
+        let el = div()
+            .relative()
+            // motion: static invisible bounds probe (the field's last paint)
+            .child(canvas(move |b, _, _| probe.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
+            // motion: static (an a11y node, nothing drawn)
+            .children(self.a11y.mark("ws-name".to_string(), ax::Role::EditText, self.edit.rename_text.text().to_string(), ax::flag::EDITABLE | ax::flag::FOCUSED))
+            .child(self.boxed_field(&t, 0x5E7_0001, true, false, self.key_wave(FocusedField::WorkspaceRename)).ty(Type::P).text_color(c(t.text())).child(field))
+            .into_any_element();
+        let mark = |id: &str, label: &str| self.a11y.mark(id.to_string(), ax::Role::Button, label.to_string(), ax::flag::CLICKABLE);
+        let buttons = tang_ui::button_pair()
+            .child(tang_ui::button("rn-cancel", "Cancel").outlined().split().render(&t).children(mark("rn-cancel", "Cancel")).on_click(cx.listener(|v, _, _w, cx| {
+                if v.edit.renaming.take().is_some() {
+                    v.blur_field();
+                }
+                cx.notify();
+            })))
+            .child(tang_ui::button("rn-ok", "Rename").split().render(&t).children(mark("rn-ok", "Rename")).on_click(cx.listener(|v, _, _w, cx| {
+                v.workspace_rename_submit();
+                cx.notify();
+            })))
+            .into_any_element();
+        // The surface runs under the keyboard (bottom includes the IME).
+        self.sheet_lift("ws-rename-sheet", "Rename workspace", vec![el, buttons], bottom, cx)
     }
 
     fn add_page_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
