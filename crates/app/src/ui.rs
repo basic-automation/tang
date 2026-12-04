@@ -7492,7 +7492,7 @@ impl LauncherView {
         let track = self.slider_track.clone();
         let ticks = (min..=max).filter(|v| key != SliderKey::ReadRate || v % 10 == 0 || *v == min).map(|v| {
             let f = (v - min) as f32 / (max - min) as f32;
-            div().absolute().top(px(12.0)).left(gpui::relative(f)).ml(px(-1.0)).w(px(2.0)).h(px(8.0)).bg(ca(t.text_dim(), 0xa0)).into_any_element()
+            div().absolute().top(px(20.0)).left(gpui::relative(f)).ml(px(-1.0)).w(px(2.0)).h(px(8.0)).bg(ca(t.text_dim(), 0xa0)).into_any_element()
         });
         div()
             .px_4()
@@ -7515,7 +7515,8 @@ impl LauncherView {
                     .id(("slider", key as usize))
                     .relative()
                     .children(self.a11y.mark(format!("slider/{}", key as usize), tang_core::a11y::Role::View, if key == SliderKey::ReadRate { format!("{title}, {}", rate_label_tenths(shown)) } else { format!("{title}, {shown}{}", if shown == max { " (Fit)" } else { "" }) }, 0))
-                    .h(px(32.0))
+                    // 48 dp tall: the whole strip is the touch target (was 32).
+                    .h(px(48.0))
                     .mx_2()
                     .child({
                         // Pans are matched by their start position here: GPUI's
@@ -7568,10 +7569,10 @@ impl LauncherView {
                         .absolute()
                         .inset_0()
                     })
-                    .child(div().absolute().top(px(14.0)).left_0().right_0().h(px(4.0)).rounded(px(2.0)).bg(ca(t.text_dim(), 0x60)))
-                    .child(div().absolute().top(px(14.0)).left_0().w(gpui::relative(frac)).h(px(4.0)).rounded(px(2.0)).bg(c(t.accent())))
+                    .child(div().absolute().top(px(22.0)).left_0().right_0().h(px(4.0)).rounded(px(2.0)).bg(ca(t.text_dim(), 0x60)))
+                    .child(div().absolute().top(px(22.0)).left_0().w(gpui::relative(frac)).h(px(4.0)).rounded(px(2.0)).bg(c(t.accent())))
                     .children(ticks)
-                    .child(div().absolute().top(px(6.0)).left(gpui::relative(frac)).ml(px(-10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).border_2().border_color(c(t.text())))
+                    .child(div().absolute().top(px(14.0)).left(gpui::relative(frac)).ml(px(-10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).border_2().border_color(c(t.text())))
                     .on_mouse_up(MouseButton::Left, cx.listener(move |v, e: &MouseUpEvent, _w, cx| {
                         let val = v.slider_value_at(key, e.position.x.into(), min, max);
                         v.slider_pending = None;
