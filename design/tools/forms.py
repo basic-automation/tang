@@ -1586,7 +1586,7 @@ def tfield(b, f, x, y, w, style="Boxed", state="Empty", value=None, ph=None, lab
     kf = k if foc else 0.0
     err = state == "Error"
     eo = (1.0 if err else 0.0) if err_o is None else err_o
-    if kf > 0: op(b, R(b, f, x - 4, y - 4, w + 8, 56, "none", r + 4, stroke=t["accent"], sw=4, name="focus halo 18 %"), 0.18 * kf)
+    # No focus halo (user, 2026-12-04): the ring / accent border alone marks focus.
     fill = R(b, f, x, y, w, 48, t["text"] if cmd else t["muted"], r, stroke=None if cmd else t["dim"], sw=2, name="field")
     if fill_o < 1: op(b, fill, fill_o)
     if kf > 0: op(b, R(b, f, x, y, w, 48, "none", r, stroke=t["accent"], sw=2, name="focus border"), kf)
@@ -1696,9 +1696,9 @@ def text_field_unified():
           ("Command · loading", lambda b, f: tfield(b, f, 0, 0, FW, "Command", "Empty", loading=0.6), FW, 48),
           ("Command · long-press popup", lambda b, f: pop(b, f, 1.0), FW, 184)]
     cap = {f"Style={sty}, State={st}": c for sty, d in (
-        ("Boxed", ("Label above, placeholder in text_dim, 2 dp text_dim border.", "accent border + 18 % halo, bar caret.", "Value in text.", "accent 32 %, teardrop handles.", "danger border + literal helper.")),
-        ("Pill", ("Muted pill; trailing ✓ waits (muted ring).", "accent border + halo, bar caret.", "✓ goes live (accent).", "accent 32 %, teardrop handles.", "danger border + helper; ✓ waits.")),
-        ("Command", ("Inverted pill; -ang placeholder at 72 %.", "Noodle caret in bg; accent halo.", "Query in bg ink.", "accent 32 % on the query.", "danger ring + literal helper."))) for st, c in zip(STATES, d)}
+        ("Boxed", ("Label above, placeholder in text_dim, 2 dp text_dim border.", "accent border, noodle caret.", "Value in text.", "accent 32 %, teardrop handles.", "danger border + literal helper.")),
+        ("Pill", ("Muted pill; trailing ✓ waits (muted ring).", "accent border, noodle caret.", "✓ goes live (accent).", "accent 32 %, teardrop handles.", "danger border + helper; ✓ waits.")),
+        ("Command", ("Inverted pill; -ang placeholder at 72 %.", "Noodle caret in bg; thin accent ring.", "Query in bg ink.", "accent 32 % on the query.", "danger ring + literal helper."))) for st, c in zip(STATES, d)}
     cap.update({"Masked secret": "Host plus •••••• after blur.", "Toolbar": "Literal rows: Cut, Copy, Paste, Select all.", "Paste disabled": "Empty clipboard: Paste at 38 %.",
                 "IME composing": "1 px underline under the composing run.", "Trimmed to cap": "Text trimmed; the toast rhymes.", "Caret handle": "Round caret handle, offset +2.",
                 "Pill · blur committed": "Blur commits: fill gone, value stays as text.", "Command · drawer filter": "Drawer filter keeps the word search.",
@@ -1708,15 +1708,15 @@ def text_field_unified():
         props=["Style: Boxed, Pill, Command", "State: Empty, Focused, Filled, Selection, Error",
                "Label (Boxed): text above the field, optional", "Trailing ✓ (Pill): submit, live once there is text; keyboard ✓ submits the same",
                "Options (not variants): Masked, Keyboard Default / URL / Phone, T9 key, Loading, Lines Single / Multi"],
-        tokens=["fill: muted (Command: text)", "border: text_dim 2 dp (Command: none)", "focus: accent 2 dp border + 4 dp accent halo at 18 %, every style",
+        tokens=["fill: muted (Command: text)", "border: text_dim 2 dp (Command: none)", "focus: accent 2 dp border (Command: the thin ring), every style; no halo",
                 "caret: noodle, every style (accent; Command: bg)", "text: text (Command: bg); placeholder text_dim (Command: bg 72 %)", "selection: accent 32 %; handles accent",
                 "error: danger border + danger helper", "✓: accent with bg ink when live, muted ring otherwise", "toolbar / popup: surface card, 2 dp text border"],
         code="text_field.rs / text_edit.rs / text_input.rs (Boxed, Pill), pill.rs animated_search_pill (Command). Height 48 everywhere. Radius 12 Boxed, 24 Pill / Command. Padding 16. Caret 2 × line height; handles 22, 48 hit.",
         motion_doc=["One motion set for every style:",
-                    "Focus / blur: border and halo crossfade 120 ms; the caret (bar or noodle) fades in with them",
+                    "Focus / blur: border (ring) crossfades 120 ms; the caret (bar or noodle) fades in with them",
                     "Caret blinks on a 500 ms half-cycle (100 ms ramp), solid 500 ms after an edit; caret 2 dp × 1.25 em, 1 dp clear of the glyph, one solid bar at rest; the noodle springs (HOLD) to a new spot, bottom first, top slice 64 ms behind",
                     "Placeholder → text: fade-through 120 ms (no overprint); new glyphs rise 6 dp as they fade in on the HOLD spring",
-                    "Every keystroke (type or delete): the field's own shape ripples — fill, focus ring and halo together — a sine along the outline, 2 dp at most, ~48 dp per wave, button ripple envelope (360 ms); no press bounce; none under reduce motion",
+                    "Every keystroke (type or delete): the field's own shape ripples — fill and focus ring together — a sine along the outline, 2 dp at most, ~48 dp per wave, button ripple envelope (360 ms); no press bounce; none under reduce motion",
                     "Selection in 120 ms / out 100 ms, handles scale in 20 ms apart",
                     "Toolbar and long-press popup: one menu motion, in 180 ms (scale 0.9 → 1, rise 4), out 120 ms",
                     "Error: danger border + helper fade in 120 ms with one head-shake at half travel",
@@ -1725,11 +1725,11 @@ def text_field_unified():
                     "Reduce motion: crossfades only (no shake, no wave, caret solid)"],
         notes=["In a form: a Boxed field, then a full-width Button (Filled, literal label: Add, Save, Rename). The button stays Disabled until the field is valid and shows Busy dots while it works; the keyboard ✓ does exactly what the button does; on error the field and button shake together; on success the sheet slides down while the scrim fades. Compact forms use the Pill ✓ instead of a button. (Was the Form submit bar board.)",
                "Merged from Text field, Boxed sheet field, Command bar input and Inline fields (2026-12-03): 40 variants → 15. Edge states (toolbar, IME, caret handle, masked, T9, loading, popup) are documented below, not variants.",
-               "App gaps: Command has no focus halo or error shake yet; Pill's ✓ is design only; Boxed fill is surface in code (design: muted)."],
+               "App gaps: Pill's ✓ is design only; Boxed fill is surface in code (design: muted)."],
         variants=V,
         captions=cap, extras=ex,
         themes=[f"Style={sty}, State={st}" for sty in TF_STYLES for st in ("Focused", "Error")],
-        motion=[("Focus · border, halo and caret crossfade 120 ms (all styles)", strip(focus_d, (("0 ms", 0.0), ("60 ms", 0.5), ("120 ms", 1.0)), 340, TH)),
+        motion=[("Focus · border and caret crossfade 120 ms (all styles)", strip(focus_d, (("0 ms", 0.0), ("60 ms", 0.5), ("120 ms", 1.0)), 340, TH)),
                 ("Caret blink · 500 ms half-cycle, 100 ms ramp", strip(blink_d, (("0 ms · on", 1.0), ("450 ms", 0.5), ("550 ms · off", 0.0), ("1000 ms · on", 1.0)), 340, TH)),
                 ("Placeholder → text · fade-through, glyphs in 140 ms", strip(typed_fix, (("0 ms", 0.0), ("60 ms · placeholder out", 0.4), ("120 ms · text in", 0.75), ("200 ms", 1.0)), 340, TH)),
                 ("Selection in · 120 ms", strip(sel_d, (("0 ms", 0.05), ("60 ms", 0.5), ("120 ms", 1.0)), 340, TH)),
