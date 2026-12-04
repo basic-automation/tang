@@ -49,8 +49,11 @@ pub fn label_text(text: impl Into<SharedString>, size: f32, color: Rgb, shadow: 
         .font_weight(Type::P.weight())
         .text_size(rem(size))
         .whitespace_nowrap()
+        .text_color(c(color))
         .child(div().absolute().top(px(1.0)).left(px(1.0)).text_color(ca(shadow, 0xb0)).child(text.clone()))
-        .child(div().relative().text_color(c(color)).child(text))
+        // The fill is the box's own text, not a third div: grids draw a label
+        // per tile every frame (2026-12-03 drawer/filter frame budget).
+        .child(text)
 }
 
 /// Average colour of the wallpaper strip behind the home's top text
