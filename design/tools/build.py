@@ -2612,20 +2612,22 @@ def rf_icon(b, f, t, cx, cy, name, size=48, alpha=None, label=False):
 
 
 def name_pill(b, f, t, cx, cy, fname, editing=False):
-    """Folder name pill: tap to edit in place (no Rename button). Editing: accent ring, caret, ✓ submit beside it."""
+    """Folder name pill (app ui.rs open folder): 48 tall, r24, text centred with 16 dp each side; tap to edit in
+    place. Editing is the Text field · Pill: the resting chip fades out as the field fades in (one outline only):
+    muted fill, 2 dp accent border, 4 dp accent halo at 18 %, ✓ (40 accent disc) inside the right end."""
     tw = min(len(fname) * 8.4, 180) + 32
     if not editing:
-        b.rect(f, cx - tw / 2, cy - 16, tw, 32, t["surface"], 16, stroke=t["text"], sw=1.5, shadow=(t["text"], 2, 2), name="name pill · tap to edit")
-        tt(b, f, fname, cx - tw / 2 + 16, cy - 8, tw - 32, SUBF, 14, t["text"], align="center")
+        b.rect(f, cx - tw / 2, cy - 24, tw, 48, t["surface"], 24, stroke=t["text"], sw=1.5, name="name pill · tap to edit")
+        tt(b, f, fname, cx - tw / 2 + 16, cy - 9, tw - 32, SUBF, 15, t["text"], align="center")
         return
-    # the ✓ sits inside the field's right end, so the field stays within the inner ring's clear radius
-    bw = 32; tw += 8 + bw; x0 = cx - tw / 2
-    b.rect(f, x0, cy - 20, tw, 40, t["surface"], 20, stroke=t["accent"], sw=2.5, name="name field · editing")
-    tt(b, f, fname, x0 + 14, cy - 9, tw - 22 - bw, SUBF, 15, t["text"])
-    b.rect(f, x0 + 14 + min(len(fname) * 9, tw - 22 - bw), cy - 11, 2, 22, t["accent"], 1, name="caret")
-    bx = x0 + tw - 4 - bw
-    b.rect(f, bx, cy - 16, bw, bw, t["accent"], 16, name="✓ submit")
-    b.path(f, [(bx + 9, cy), (bx + 14, cy + 5), (bx + 23, cy - 5)], t["bg"], 2.4)
+    bw = 48; tw += bw - 16; x0 = cx - tw / 2
+    b.rect(f, x0 - 4, cy - 28, tw + 8, 56, "none", 28, stroke=t["accent"], sw=4, opacity=0.18, name="halo 18 %")
+    b.rect(f, x0, cy - 24, tw, 48, t["muted"], 24, stroke=t["accent"], sw=2, name="name field · editing")
+    tt(b, f, fname, x0 + 16, cy - 9, tw - 16 - bw, SUBF, 15, t["text"])
+    b.rect(f, x0 + 16 + min(len(fname) * 9, tw - 16 - bw), cy - 11, 2, 22, t["accent"], 1, name="caret")
+    dx, dy = x0 + tw - bw / 2, cy
+    b.ell(f, dx, dy, 20, t["accent"], name="✓ submit")
+    b.path(f, [(dx - 8, dy), (dx - 2, dy + 6), (dx + 9, dy - 6)], t["bg"], 2.4)
 
 
 def keyboard_ok(b, f, t, top):
@@ -3671,17 +3673,13 @@ def thumb(b, f, t, x, y, w, h, seed, radii=None):
 def feed_header(b, f, t, y=48, sel=0, tags=("All", "Tech", "News", "Design", "Science")):
     stext(b, f, t, "Feed", 24, y, DISP, 34)
     b.text(f, "rang in 4 min ago", 26, y + 50, BODY, 11, t["dim"])
-    # refresh + manage glyphs (top right)
-    sx_ = W - 100   # sort / algorithm button
+    # Sort, then ⋮ (Refresh feed, Feed settings); Add is the FAB, not a header button.
+    sx_ = W - 76   # sort / algorithm button (48 dp hits, 48 dp stride)
     b.ell(f, sx_, y + 22, 16, t["surface"], stroke=t["text"], sw=1.5)
     for k_, wl in enumerate((14, 10, 6)): b.path(f, [(sx_ - 7, y + 16 + k_ * 6), (sx_ - 7 + wl, y + 16 + k_ * 6)], t["text"], 1.8)
-    rx = W - 64
-    b.ell(f, rx, y + 22, 16, t["surface"], stroke=t["text"], sw=1.5)
-    b.path(f, [(rx + 7, y + 16), (rx + 6, y + 27), (rx - 4, y + 30), (rx - 8, y + 22), (rx - 4, y + 14), (rx + 4, y + 13)], t["text"], 1.8)
-    b.path(f, [(rx + 2, y + 10), (rx + 5, y + 13), (rx + 1, y + 16)], t["text"], 1.8)
-    mx = W - 28
+    mx = W - 28    # ⋮ More feed options
     b.ell(f, mx, y + 22, 16, t["surface"], stroke=t["text"], sw=1.5)
-    b.path(f, [(mx, y + 14), (mx, y + 30)], t["text"], 2); b.path(f, [(mx - 8, y + 22), (mx + 8, y + 22)], t["text"], 2)
+    kebab(b, f, t, mx, y + 22)
     cx = 24
     for i, tg in enumerate(tags):
         w = len(tg) * 8.2 + 26
@@ -3725,6 +3723,10 @@ def feed_page(b, f, t, sel=0, pressed=None, dim_from=None):
     yy = hero_card(b, clip, t, 16, yy, W - 32, ARTICLES[0], 3) + 14
     for i, a in enumerate(ARTICLES[1:]):
         yy = compact_card(b, clip, t, 16, yy, W - 32, a, i + 7, pressed=(pressed == i + 1)) + 12
+    # FAB · Standard: Add feed, bottom-right over the list (it blocks the card under it).
+    fx_, fy_ = W - 16 - 56, H - 48 - 16 - 56
+    b.rect(f, fx_, fy_, 56, 56, t["accent"], icon_r(t, 56), name="FAB · Add feed")
+    b.path(f, [(fx_ + 28, fy_ + 18), (fx_ + 28, fy_ + 38)], t["bg"], 2.4); b.path(f, [(fx_ + 18, fy_ + 28), (fx_ + 38, fy_ + 28)], t["bg"], 2.4)
     return y
 
 
@@ -3752,6 +3754,15 @@ def p7_swipe(b, x, y):
     b.path(f, [(split + 108, 462), (split + 120, 470), (split + 108, 478)], t["accent"], 3)
     hint(b, f, t, W / 2, 620, "Right swipe on empty home or the lowdown")
     theme_tag(b, f, t, "swipe to −1 feed")
+
+
+def p7_header_menu(b, x, y):
+    """Feed header ⋮ → context menu card: Refresh feed, Feed settings (literal rows)."""
+    t, f = feed_frame(b, "Stone Light", x, y, "header ⋮ menu", draw_tag=True)
+    b.ell(f, W - 28, 48 + 22, 20, t["muted"], opacity=0.8); kebab(b, f, t, W - 28, 48 + 22)
+    ws_menu(b, f, t, W - 16 - 220, 48 + 48, [("Refresh feed", "ok"), ("Feed settings", "ok")], w=220)
+    note(b, f, t, 0, 0, W, "⋮ (a11y 'More feed options') opens a context card under the button, not an accordion: Refresh feed, Feed settings. It rises 4 dp and fades; a tap outside closes it. Settings live behind ⋮ (user decision); Add is the FAB.")
+    return f
 
 
 def p7_longpress(b, x, y):
@@ -5369,19 +5380,32 @@ def ws_thumb(b, f, t, x, y, s, hue=0):
     b.ell(f, x + s * 0.68, y + s * 0.68, s * 0.16, t["bg"])
 
 
-def ws_header(b, f, t, x, y, w, name_, badge, kind, hue=0, editing=False, kebab_on=True):
-    ws_thumb(b, f, t, x + 16, y + 16, 40, hue)
+def ws_thumb_phone(b, f, t, x, y):
+    """Home preview thumb (app: the workspace's home in a phone outline, dock row at the bottom)."""
+    b.rect(f, x, y, 30, 44, t["bg"], 6, stroke=t["text"], sw=1.2)
+    for k in range(4): b.rect(f, x + 4 + k * 6, y + 36, 4.5, 4.5, t["muted"], 1.2)
+
+
+def ws_header(b, f, t, x, y, w, name_, default=False, editing=False, kebab_on=True, op_def=1.0):
+    """Card header (app edit_view.rs): home preview, name, 'default' tag (default
+    workspace only), then ⋮ at the far right. No theme badge: theme and icon style
+    are set in Settings, not on the card (user, 2026-12-04)."""
+    ws_thumb_phone(b, f, t, x + 16, y + 14)
     if editing:
         fw = w - 72 - 64
-        b.rect(f, x + 68, y + 12, fw, 48, t["bg"], 14, stroke=t["accent"], sw=2)
-        b.text(f, "NAME", x + 82, y + 16, BODY, 9, t["dim"], ls=1)
-        tt(b, f, name_ + "▏", x + 82, y + 30, fw - 28, SUBF, 16, t["text"])
+        b.rect(f, x + 60, y + 12, fw + 8, 48, t["muted"], 24, stroke=t["accent"], sw=2)
+        tt(b, f, name_ + "▏", x + 76, y + 25, fw - 28, SUBF, 16, t["text"])
         cx = x + w - 34; cy = y + 36
-        b.ell(f, cx, cy, 22, t["accent"], shadow=(t["text"], 2, 2))
+        b.ell(f, cx, cy, 20, t["accent"])
         b.path(f, [(cx - 8, cy), (cx - 2, cy + 6), (cx + 9, cy - 6)], t["bg"], 2.6)
         return 72
-    tt(b, f, name_, x + 68, y + 12, w - 68 - 52, SUBF, 18, t["text"])
-    ws_badge(b, f, t, x + 68, y + 40, badge, kind)
+    tagw = 0
+    if default:
+        tagw = len("default") * 6.9 + 20
+        tx = x + w - 52 - tagw
+        b.rect(f, tx, y + 24, tagw, 24, "none", 12, stroke=t["text"], sw=1.2, opacity=op_def)
+        b._add({"type": "text", "parent": f, "x": tx + 10, "y": y + 29, "text": "default", "props": dict(BODY, fontSize=11, fill=t["text"], opacity=op_def)})
+    tt(b, f, name_, x + 60, y + 25, w - 60 - 60 - tagw, SUBF, 18, t["text"])
     if kebab_on: kebab(b, f, t, x + w - 26, y + 36)
     return 72
 
@@ -5417,33 +5441,27 @@ def ws_editor(b, name, x, y, menu=False, confirm=None):
     tt(b, f, "3 workspaces · Home is the default", 24, 130, W - 48, BODY, 12, t["dim"])
     cx0, cw = 16, W - 32
     yy = 160
-    b.rect(f, cx0, yy, cw, 72 + 6 * 56 + 8, t["bg"], 20, stroke=t["text"], sw=1.5, shadow=(t["accent"], 3, 3))
-    ws_header(b, f, t, cx0, yy, cw, "Home", "Tang", "preset", 0)
-    ry = yy + 72
-    for ttl, val in WSE_ROWS: ry += ws_row(b, f, t, cx0, ry, cw, ttl, val)
-    ws_row(b, f, t, cx0, ry, cw, "Lock screen", "Hang it on the lock screen", sw_=True)
-    yy += 72 + 6 * 56 + 8 + 12
-    for nm_, bd, kd, hue in (("Work", "Stone, remixed", "remixed", 1), ("Play", "Your own thang", "own", 2)):
+    for nm_, dflt in (("Home", True), ("Work", False), ("Play", False)):
         b.rect(f, cx0, yy, cw, 72, t["bg"], 20, stroke=t["text"], sw=1.5)
-        ws_header(b, f, t, cx0, yy, cw, nm_, bd, kd, hue)
+        ws_header(b, f, t, cx0, yy, cw, nm_, default=dflt)
         yy += 84
     ibtn(b, f, t, cx0 + cw / 2, yy + 24, "plus", kind="outlined", label="New workspace")   # + icon button, a11y "New workspace"
     tag = "Edit workspaces"
     if menu:
         b.rect(f, 0, 0, W, H, t["text"], opacity=0.28, name="scrim")
-        wy = 160 + 72 + 6 * 56 + 8 + 12        # Work card
+        wy = 160 + 84        # Work card
         b.rect(f, cx0, wy, cw, 72, t["bg"], 20, stroke=t["text"], sw=1.5)
-        ws_header(b, f, t, cx0, wy, cw, "Work", "Stone, remixed", "remixed", 1)
+        ws_header(b, f, t, cx0, wy, cw, "Work")
         b.ell(f, cx0 + cw - 26, wy + 36, 20, t["muted"], opacity=0.8); kebab(b, f, t, cx0 + cw - 26, wy + 36)
-        ws_menu(b, f, t, W - 16 - 236, wy - 16 - (16 + 48 * 5), [("Rename", "ok"), ("Set as default", "ok"), ("Move up", "ok"), ("Move down", "ok"), ("Delete…", "danger")])
+        ws_menu(b, f, t, W - 16 - 236, wy + 60, [("Rename", "ok"), ("Set as default", "ok"), ("Move up", "ok"), ("Move down", "ok"), ("Delete…", "danger")])
         tag += " · ⋮ menu"
-        note(b, f, t, 0, 0, W, "⋮ holds Rename, Set as default, Move up / down and Delete…, literal labels. Delete… is error-tinted and opens the 'Ditch Work?' confirm sheet ('Its apps hang back in the drawer.'). The menu scales out of the ⋮ (fx.menu) and folds back into it; long-press a card to drag it instead.")
+        note(b, f, t, 0, 0, W, "⋮ holds Rename, Set as default, Move up / down and Delete…, literal labels. Delete… is error-tinted and opens the 'Ditch Work?' confirm sheet ('Its apps hang back in the drawer.'). The menu is a context card under the ⋮ (drawn above the other cards, never an accordion): it rises 4 dp and fades in, and a tap outside closes it. Long-press a card to drag it instead.")
     elif confirm is not None:
         ws_confirm_sheet(b, f, t, confirm)
         tag += " · delete workspace (confirm)"
         note(b, f, t, 0, 0, W, "⋮ → Delete… on Work opens confirm_sheet (edit_view.rs:1126, Confirm::DeleteWorkspace): title 'Ditch Work?' (the workspace's name), body 'Its apps hang back in the drawer.', then Cancel and Remove side by side, right-aligned. Remove deletes the workspace and its look and jumps to the default workspace. Remove fills with the Theme danger variable (t.danger(), edit_view.rs:1145; the same sheet confirms Remove page). Tap the scrim or Back = Cancel.")
     else:
-        note(b, f, t, 0, 0, W, "Android-Settings list: each workspace is a card with its leaf swatch, name and badge ('Default thang', the preset name, '‹preset›, remixed', 'Your own thang'). The open card lists Theme, Wallpaper, Colours, Icons, Pages and Lock screen with the current value as a subtitle; tap a row to edit that bit on its own. Tap another card to open it (the open card folds shut, height + alpha).")
+        note(b, f, t, 0, 0, W, "Each workspace is a card: home preview, name, the 'default' tag (default workspace only) and ⋮ at the far right. No theme selector or icon style on the card: those are set in Settings (user, 2026-12-04). Tap the name to rename in place.")
         note(b, f, t, 0, 0, W, "Set default, Move and Delete live behind ⋮ (no ◀ ▶ / Remove buttons on the card). Pages › opens Edit pages for that workspace.")
     gbar(b, f, t); theme_tag(b, f, t, f"{name} · {tag}")
     return f
@@ -5458,49 +5476,35 @@ def ws_states(b, x, y):
     tl, td = THEMES["Tang Light"], THEMES["Tang Dark"]
     cw, gx, CAP = 300, 32, 60
     # cells flow down three columns; each cell is sized to its card (+12 padding)
-    cols = [[("default", "Default thang · Errands rides the default workspace's look (Home); touching any row forks it. The default workspace itself shows its preset's name."),
-             ("rename", "Rename · field + visible ✓ button. ✓ key submits; back cancels.")],
-            [("remixed", "Remixed · a preset you changed. 'Restore preset' restores it (secondary)."),
-             ("long", "Long name · one line, ellipsis; the badge never truncates.")],
-            [("single", "Only workspace · ⋮ drops from the dots: Set as default, Move up, Move down and Delete… all off (38 %); only Rename works.")]]
-    hh_of = {"remixed": 200, "single": 136 + 12 + 16 + 48 * 5}
+    cols = [[("default", "Default · the 'default' tag sits before ⋮; ⋮ stays at the far right. The tag fades with a 4 dp rise when the default changes."),
+             ("rename", "Rename · the name becomes a Pill field with a ✓ button. ✓ key submits; back cancels.")],
+            [("long", "Long name · one line, ellipsis; the tag and ⋮ never truncate.")],
+            [("single", "Only workspace · the ⋮ context menu: Set as default, Move up, Move down and Delete… all off (38 %); only Rename works.")]]
+    hh_of = {"single": 72 + 12 + 16 + 48 * 5}
     colbot = []
-    ty_ = 40 + max(sum(hh_of.get(k, 136) + 24 + CAP + 10 for k, _ in c) for c in cols) + 10
-    f = b.frame("Edit workspaces · states", x, y, 1320, ty_ + 40 + 160 + 56, "#FBF6EE", clip=True)
+    ty_ = 40 + max(sum(hh_of.get(k, 72) + 24 + CAP + 10 for k, _ in c) for c in cols) + 10
+    f = b.frame("Edit workspaces · states", x, y, 1320, ty_ + 40 + 96 + 56, "#FBF6EE", clip=True)
     doc_head(b, f, tl, 32, 32, 256, "Workspace card",
-             "One card per workspace in Edit workspaces. Header: leaf swatch, name, badge, ⋮. The badge says where the look comes from: the preset's name when one is applied as shipped, '‹preset›, remixed' once you change it, 'Your own thang' with no preset, 'Default thang' when it rides the default workspace's look. Rename edits in place: the name turns into a field with a ✓ button; ✓ key submits, back cancels. ⋮ items are off, never hidden, when they can't run.")
-    b.text(f, "Tokens: bg (card), text, dim (values), accent (remixed ring, focus, ✓), muted (default badge), error (Delete…)", 32, 430, BODY, 11, tl["dim"], w=256)
+             "One card per workspace in Edit workspaces: home preview, name, the 'default' tag on the default workspace, and ⋮ at the far right. No theme badge, theme selector or icon style: those are set in Settings. Rename edits in place (Pill field + ✓). ⋮ opens a context menu card under the button; items are off, never hidden, when they can't run.")
+    b.text(f, "Tokens: bg (card), text (name, tag outline, ⋮), muted (field fill), accent (rename ring, ✓), error (Delete…)", 32, 430, BODY, 11, tl["dim"], w=256)
     t = tl
     for ci, col in enumerate(cols):
         x0 = 320 + ci * (cw + gx); y0 = 40
         for kd, cap_ in col:
-            hh = hh_of.get(kd, 136); ch = hh + 24
+            hh = hh_of.get(kd, 72); ch = hh + 24
             b.rect(f, x0, y0, cw, ch, t["surface"], 24)
             cx, cy, ww = x0 + 12, y0 + 12, cw - 24
-            card_h = 200 if kd == "remixed" else 136
-            b.rect(f, cx, cy, ww, card_h, t["bg"], 18, stroke=t["text"], sw=1.5)
+            b.rect(f, cx, cy, ww, 72, t["bg"], 18, stroke=t["text"], sw=1.5)
             if kd == "default":
-                ws_header(b, f, t, cx, cy, ww, "Errands", "Default thang", "default", 0)
-                ws_row(b, f, t, cx, cy + 72, ww, "Theme", "Riding the default gang")
-            elif kd == "remixed":
-                ws_header(b, f, t, cx, cy, ww, "Work", "Stone, remixed", "remixed", 1)
-                ws_row(b, f, t, cx, cy + 72, ww, "Theme", "Stone · colours and icons changed")
-                b.rect(f, cx + 16, cy + 136, ww - 32, 44, "none", 22, stroke=t["text"], sw=1.5)
-                b.text(f, "Restore preset", cx + 16, cy + 148, SUBF, 14, t["text"], w=ww - 32, align="center")
-            elif kd == "own":
-                ws_header(b, f, t, cx, cy, ww, "Play", "Your own thang", "own", 2)
+                ws_header(b, f, t, cx, cy, ww, "Home", default=True)
             elif kd == "rename":
-                ws_header(b, f, t, cx, cy, ww, "Wor", "", "own", 1, editing=True)
-                ws_row(b, f, t, cx, cy + 72, ww, "Theme", "Stone · preset applied", op=0.5)
-                b.text(f, "✓ key submits", cx + 68, cy + 64, BODY, 10, t["dim"])
+                ws_header(b, f, t, cx, cy, ww, "Wor", editing=True)
             elif kd == "single":
-                ws_header(b, f, t, cx, cy, ww, "Home", "Tang", "preset", 0)
-                ws_row(b, f, t, cx, cy + 72, ww, "Theme", "Tang · preset applied")
+                ws_header(b, f, t, cx, cy, ww, "Home", default=True)
                 b.ell(f, cx + ww - 26, cy + 36, 20, t["muted"], opacity=0.8); kebab(b, f, t, cx + ww - 26, cy + 36)
-                ws_menu(b, f, t, cx + ww - 210, cy + card_h + 12, [("Rename", "ok"), ("Set as default", "off"), ("Move up", "off"), ("Move down", "off"), ("Delete…", "off")], w=210)
+                ws_menu(b, f, t, cx + ww - 210, cy + 72 + 12, [("Rename", "ok"), ("Set as default", "off"), ("Move up", "off"), ("Move down", "off"), ("Delete…", "off")], w=210)
             elif kd == "long":
-                ws_header(b, f, t, cx, cy, ww, "Weekend errands and the garden shed", "Craft", "preset", 2)
-                ws_row(b, f, t, cx, cy + 72, ww, "Theme", "Craft · preset applied")
+                ws_header(b, f, t, cx, cy, ww, "Weekend errands and the garden shed")
             b.text(f, cap_, x0, y0 + ch + 10, BODY, 11, tl["dim"], w=cw)
             y0 += ch + CAP + 10
         colbot.append(y0)
@@ -5508,13 +5512,12 @@ def ws_states(b, x, y):
     b.text(f, "In each theme", 320, ty, SUBF, 20, tl["text"])
     for k, (t, lab) in enumerate(((tl, "Tang Light"), (td, "Tang Dark"))):
         x0 = 320 + k * (cw + gx); y0 = ty + 40
-        b.rect(f, x0, y0, cw, 160, t["surface"], 24)
-        b.rect(f, x0 + 12, y0 + 12, cw - 24, 136, t["bg"], 18, stroke=t["text"], sw=1.5)
-        ws_header(b, f, t, x0 + 12, y0 + 12, cw - 24, "Work", "Stone, remixed", "remixed", 1)
-        ws_row(b, f, t, x0 + 12, y0 + 84, cw - 24, "Colours", "From the wallpaper (bang!)")
-        b.text(f, lab + " · remixed", x0, y0 + 170, BODY, 11, tl["dim"], w=cw)
+        b.rect(f, x0, y0, cw, 96, t["surface"], 24)
+        b.rect(f, x0 + 12, y0 + 12, cw - 24, 72, t["bg"], 18, stroke=t["text"], sw=1.5)
+        ws_header(b, f, t, x0 + 12, y0 + 12, cw - 24, "Home", default=True)
+        b.text(f, lab, x0, y0 + 106, BODY, 11, tl["dim"], w=cw)
     x0 = 320 + 2 * (cw + gx)
-    b.text(f, "Motion: the badge fades through (out, then in) with a 4 dp rise when the state changes, same as the look-sheet header. Opening a card: height + alpha, never a cut. Rename: the name cross-fades into the field; ✓ fades the field back to text.", x0, ty + 52, BODY, 11, tl["text"], w=cw)
+    b.text(f, "Motion: the 'default' tag fades with a 4 dp rise when the default moves. ⋮ menu: a context card that rises 4 dp and fades in (out the same), never an accordion. Rename: the name cross-fades into the field; ✓ fades the field back to text.", x0, ty + 52, BODY, 11, tl["text"], w=cw)
     return f
 
 
@@ -7745,6 +7748,7 @@ if __name__ == "__main__":
         p7_manage(b, X0 + 10 * GAP, Y)
         p7_states(b, X0 + 11 * GAP, Y)
         p7_spec(b, X0 + 12 * GAP, Y)
+        p7_header_menu(b, X0 + 13 * GAP, Y)
     elif sec == "ranking":
         Y = 13200
         label(b, "Feed ranking: algorithms, tags, bring your own", X0, Y - 60)
