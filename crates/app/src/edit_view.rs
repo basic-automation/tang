@@ -438,6 +438,7 @@ impl LauncherView {
     fn workspaces_editor(&self, _vw: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
         let order = self.layout.workspace_order();
+        let n_ws = order.len();
         let def = self.layout.default_workspace();
         let wkeys: Vec<u64> = order.iter().map(|&i| edit_key(&self.layout.workspaces[i].id)).collect();
         let (wfx, wleaving) = self.edit_flip(&self.edit.ws_flip, &wkeys);
@@ -466,7 +467,7 @@ impl LauncherView {
                     (Some(_), false) => bundle.name.clone().into(),
                 }
             };
-            let (id_r, id_t, id_def, id_del) = (id.clone(), id.clone(), id.clone(), id.clone());
+            let (id_r, id_t) = (id.clone(), id.clone());
             let id_r2 = id.clone();
             let card = div()
                 .id(("ws-card", i))
@@ -563,36 +564,40 @@ impl LauncherView {
                 .when(lv_menu > 0.0, |d| {
                     let lv = lv_menu.clamp(0.0, 1.0);
                     let (_, hit) = tang_ui::menu::row_heights(tang_ui::font_scale(), false);
-                    let rows = if i == def { 1.0 } else { 3.0 };
+                    // Design (039): always five rows; ones that do not apply
+                    // sit at 38 % and do nothing (a11y DISABLED).
+                    let rows_def: [(&str, &str, tang_ui::glyph::Glyph, bool, bool); 5] = [
+                        ("rename", "Rename", tang_ui::glyph::Glyph::Edit, true, false),
+                        ("default", "Set as default", tang_ui::glyph::Glyph::Check, i != def, false),
+                        ("up", "Move up", tang_ui::glyph::Glyph::SkipPrev, pos > 0, false),
+                        ("down", "Move down", tang_ui::glyph::Glyph::SkipNext, pos + 1 < n_ws, false),
+                        ("delete", "Delete…", tang_ui::glyph::Glyph::Uninstall, i != def, true),
+                    ];
                     let mut m = div().id(("ws-menu", i)).flex().flex_col().overflow_hidden().rounded(px(12.0)).bg(c(t.bg()))
-                        .h(px((hit * rows + 8.0) * lv)).py(px(4.0 * lv)).opacity(lv).top(px(-6.0 * (1.0 - lv))).relative()
-                        .child(tang_ui::menu::row(&t, ("ws-m-rename", i), tang_ui::menu::Row::new(tang_ui::glyph::Glyph::Edit, "Rename"))
-                            .children(self.a11y.mark(format!("ws-m-rename/{i}"), ax::Role::Button, "Rename", ax::flag::CLICKABLE))
-                            .on_click(cx.listener(move |v, _, _w, cx| {
-                                v.edit.ws_menu = None;
-                                if v.edit.renaming.as_deref() != Some(id_r2.as_str()) {
-                                    v.start_workspace_rename(id_r2.clone());
-                                }
-                                cx.notify();
-                            })));
-                    if i != def {
-                        m = m
-                            .child(tang_ui::menu::row(&t, ("ws-m-default", i), tang_ui::menu::Row::new(tang_ui::glyph::Glyph::Check, "Set as default"))
-                                .children(self.a11y.mark(format!("ws-m-default/{i}"), ax::Role::Button, "Set as default", ax::flag::CLICKABLE))
-                                .on_click(cx.listener(move |v, _, _w, cx| {
-                                    v.edit.ws_menu = None;
-                                    let _ = v.layout.set_default_workspace(&id_def);
-                                    v.layout_dirty = true;
-                                    cx.notify();
-                                })))
-                            // The default workspace has no Delete until another is default.
-                            .child(tang_ui::menu::row(&t, ("ws-m-delete", i), tang_ui::menu::Row::new(tang_ui::glyph::Glyph::Uninstall, "Delete…").danger())
-                                .children(self.a11y.mark(format!("ws-m-delete/{i}"), ax::Role::Button, "Delete…", ax::flag::CLICKABLE))
-                                .on_click(cx.listener(move |v, _, _w, cx| {
-                                    v.edit.ws_menu = None;
-                                    v.edit.confirm = Some(Confirm::DeleteWorkspace(id_del.clone()));
-                                    cx.notify();
-                                })));
+                        .h(px((hit * 5.0 + 8.0) * lv)).py(px(4.0 * lv)).opacity(lv).top(px(-6.0 * (1.0 - lv))).relative();
+                    for (k, label, g, on, danger) in rows_def {
+                        let mut r = tang_ui::menu::Row::new(g, label);
+                        if danger { r = r.danger(); }
+                        let ax_id = format!("ws-m-{k}/{i}");
+                        let flags = if on { ax::flag::CLICKABLE } else { ax::flag::DISABLED };
+                        let el = tang_ui::menu::row(&t, gpui::ElementId::Name(format!("ws-m-{k}-{i}").into()), r)
+                            .children(self.a11y.mark(ax_id, ax::Role::Button, format!("{label} {}", w.name), flags));
+                        if !on {
+                            m = m.child(el.opacity(0.38));
+                            continue;
+                        }
+                        let wid = id.clone();
+                        m = m.child(el.on_click(cx.listener(move |v, _, _w, cx| {
+                            v.edit.ws_menu = None;
+                            match k {
+                                "rename" => if v.edit.renaming.as_deref() != Some(wid.as_str()) { v.start_workspace_rename(wid.clone()); },
+                                "default" => { let _ = v.layout.set_default_workspace(&wid); v.layout_dirty = true; }
+                                "up" => { let _ = v.layout.move_workspace(&wid, pos - 1); v.layout_dirty = true; }
+                                "down" => { let _ = v.layout.move_workspace(&wid, pos + 1); v.layout_dirty = true; }
+                                _ => v.edit.confirm = Some(Confirm::DeleteWorkspace(wid.clone())),
+                            }
+                            cx.notify();
+                        })));
                     }
                     d.child(m)
                 });
