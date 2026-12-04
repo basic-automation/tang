@@ -301,3 +301,93 @@ pub fn icon_wave(color: Rgba, t: f32) -> gpui::Canvas<()> {
         },
     )
 }
+
+/// Selection marker kinds for [`marker`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MarkerKind {
+    /// Rounded box (radius 6 at 22); the check draws itself in.
+    Check,
+    /// Ring; the dot grows in.
+    Radio,
+}
+
+fn lerp_rgba(a: Rgba, b: Rgba, p: f32) -> Rgba {
+    let p = p.clamp(0.0, 1.0);
+    Rgba { r: a.r + (b.r - a.r) * p, g: a.g + (b.g - a.g) * p, b: a.b + (b.b - a.b) * p, a: a.a + (b.a - a.a) * p }
+}
+
+/// A checkbox / radio at level `p` (0 off … 1 on), `size` px, `border` px
+/// ring in `ring`, over `bg`. Checked: the box fills `accent` and the check
+/// (in `bg`) strokes in from its short arm; radio: an accent dot grows.
+/// `wave` = seconds into the press ripple: the outline waves like an icon
+/// button's (`menu::ripple_radius`), the same for both kinds.
+pub fn marker(kind: MarkerKind, size: f32, border: f32, p: f32, ring: Rgba, accent: Rgba, bg: Rgba, wave: Option<f32>) -> gpui::Canvas<()> {
+    let p = p.clamp(0.0, 1.0);
+    gpui::canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let (ox, oy) = (b.origin.x, b.origin.y);
+            let r = size / 2.0;
+            let outline: Vec<(f32, f32)> = match kind {
+                MarkerKind::Check => {
+                    let rad = 6.0 * size / 22.0;
+                    corner_shape::outline(size, size, [corner_shape::Corner::new(rad, corner_shape::ROUND); 4], 12)
+                }
+                MarkerKind::Radio => (0..72).map(|k| {
+                    let th = std::f32::consts::TAU * k as f32 / 72.0;
+                    (r + r * th.cos(), r + r * th.sin())
+                }).collect(),
+            };
+            // Each point scaled about the centre: `inset` px in, then waved.
+            let poly = |inset: f32| {
+                let mut pb = gpui::PathBuilder::fill();
+                for (i, &(x, y)) in outline.iter().enumerate() {
+                    let (dx, dy) = (x - r, y - r);
+                    let d = (dx * dx + dy * dy).sqrt().max(1e-3);
+                    let dd = (d - inset).max(0.0);
+                    let rr = wave.map_or(dd, |t| menu::ripple_radius(dd, dy.atan2(dx), t));
+                    let pt = point(ox + px(r + dx / d * rr), oy + px(r + dy / d * rr));
+                    if i == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
+                }
+                pb.close();
+                pb.build().ok()
+            };
+            let (ring_c, fill_c) = match kind {
+                MarkerKind::Check => (lerp_rgba(ring, accent, p), lerp_rgba(bg, accent, p)),
+                MarkerKind::Radio => (lerp_rgba(ring, accent, p), bg),
+            };
+            if let Some(path) = poly(0.0) { window.paint_path(path, ring_c); }
+            if let Some(path) = poly(border) { window.paint_path(path, fill_c); }
+            match kind {
+                MarkerKind::Check if p > 0.0 => {
+                    // Short arm, then long arm, drawn to length p of the whole.
+                    let pts = [(0.27, 0.52), (0.44, 0.69), (0.75, 0.34)].map(|(x, y)| (x * size, y * size));
+                    let segs = [(pts[0], pts[1]), (pts[1], pts[2])];
+                    let lens: Vec<f32> = segs.iter().map(|((a, b), (c, d))| ((c - a).powi(2) + (d - b).powi(2)).sqrt()).collect();
+                    let mut left = p * (lens[0] + lens[1]);
+                    let mut pb = gpui::PathBuilder::stroke(px(2.0 * size / 22.0));
+                    pb.move_to(point(ox + px(pts[0].0), oy + px(pts[0].1)));
+                    for (i, &((ax, ay), (bx, by))) in segs.iter().enumerate() {
+                        if left <= 0.0 { break; }
+                        let f = (left / lens[i]).min(1.0);
+                        pb.line_to(point(ox + px(ax + (bx - ax) * f), oy + px(ay + (by - ay) * f)));
+                        left -= lens[i];
+                    }
+                    if let Ok(path) = pb.build() { window.paint_path(path, bg); }
+                }
+                MarkerKind::Radio if p > 0.0 => {
+                    let dr = 5.0 * size / 22.0 * p;
+                    let mut pb = gpui::PathBuilder::fill();
+                    for k in 0..=36 {
+                        let th = std::f32::consts::TAU * k as f32 / 36.0;
+                        let pt = point(ox + px(r + dr * th.cos()), oy + px(r + dr * th.sin()));
+                        if k == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
+                    }
+                    pb.close();
+                    if let Ok(path) = pb.build() { window.paint_path(path, accent); }
+                }
+                _ => {}
+            }
+        },
+    )
+}

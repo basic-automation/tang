@@ -1072,14 +1072,11 @@ pub fn toggle_ex(t: &Theme, id: impl Into<gpui::ElementId>, m: ToggleMotion, k: 
         }
     } else if let Some(at) = m.changed_at {
         let p = ease_from(m.from_p, target, at, &mut moving);
-        // Ripple once the knob reaches the on end of an off → on flip.
-        let rip = if m.on && m.from_p < 1.0 {
-            let k_reach = dur.as_secs_f32() * 0.45; // ease crosses ~1 about here (LIFT ζ≈0.7)
-            let tt = (now.saturating_duration_since(at).as_secs_f32() - k_reach) / k;
-            (0.0..0.28).contains(&tt).then(|| {
-                moving = true;
-                tt
-            })
+        // The knob's outline waves from the tap, both ways (sine ripple, 360 ms).
+        let tt = now.saturating_duration_since(at).as_secs_f32() / k;
+        let rip = if (m.from_p - target).abs() > 1e-3 && tt < RIPPLE.as_secs_f32() {
+            moving = true;
+            Some(tt)
         } else {
             None
         };
@@ -1116,17 +1113,15 @@ pub fn toggle_ex(t: &Theme, id: impl Into<gpui::ElementId>, m: ToggleMotion, k: 
         .bg(c(knob_fill));
     let knob = match ripple_t {
         Some(tt) => {
-            let env = toggle_ripple_env(tt);
-            let phi = std::f32::consts::TAU * 3.0 * tt;
             let col = c(knob_fill);
             knob.bg(gpui::transparent_black()).child(
                 canvas(|_, _, _| {}, move |b, _, window, _| {
                     let r = f32::from(b.size.height) / 2.0;
                     let (cx, cy) = (b.origin.x + b.size.width / 2.0, b.origin.y + px(r));
                     let mut pb = PathBuilder::fill();
-                    for k in 0..=48 {
-                        let th = std::f32::consts::TAU * k as f32 / 48.0;
-                        let rr = r * (1.0 + 0.08 * env * (5.0 * th + phi).sin());
+                    for k in 0..=WAVE_SEGMENTS {
+                        let th = std::f32::consts::TAU * k as f32 / WAVE_SEGMENTS as f32;
+                        let rr = ripple_radius(r, th, tt);
                         let pt = point(cx + px(rr * th.cos()), cy + px(rr * th.sin()));
                         if k == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
                     }
