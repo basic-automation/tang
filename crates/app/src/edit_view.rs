@@ -36,6 +36,8 @@ pub(super) struct EditState {
     pub add_page: bool,
     /// Workspace card whose ⋮ overflow menu is open (Rename, Set as default, Delete…).
     pub ws_menu: Option<String>,
+    /// When an outside press last closed `ws_menu` (so that press's ⋮ tap doesn't reopen it).
+    pub ws_menu_closed: Option<std::time::Instant>,
     /// Theme picker open, for `None` = the default bundle, or a workspace id.
     pub picker: Option<Option<String>>,
     /// Card being dragged (long-press): its index and the slot under the finger.
@@ -450,6 +452,55 @@ impl LauncherView {
             let menu_open = self.edit.ws_menu.as_deref() == Some(id.as_str());
             let (lv_ren, lv_def, lv_menu) = (self.tog(40, tk, renaming_of(self, &id)), self.tog(41, tk, i == def), self.tog(42, tk, menu_open));
             let renaming = self.edit.renaming.as_deref() == Some(id.as_str());
+            let menu_el: Option<AnyElement> = (lv_menu > 0.0).then(|| {
+                    let lv = lv_menu.clamp(0.0, 1.0);
+                    let (_, hit) = tang_ui::menu::row_heights(tang_ui::font_scale(), false);
+                    // Design (039): always five rows; ones that do not apply
+                    // sit at 38 % and do nothing (a11y DISABLED).
+                    let rows_def: [(&str, &str, tang_ui::glyph::Glyph, bool, bool); 5] = [
+                        ("rename", "Rename", tang_ui::glyph::Glyph::Edit, true, false),
+                        ("default", "Set as default", tang_ui::glyph::Glyph::Check, i != def, false),
+                        ("up", "Move up", tang_ui::glyph::Glyph::SkipPrev, pos > 0, false),
+                        ("down", "Move down", tang_ui::glyph::Glyph::SkipNext, pos + 1 < n_ws, false),
+                        ("delete", "Delete…", tang_ui::glyph::Glyph::Uninstall, i != def, true),
+                    ];
+                    let _ = hit;
+                    // Context menu card under ⋮ (not an accordion): rises 4 dp and
+                    // fades with the toggle level; a tap outside closes it.
+                    let mut m = popup::card(&t).id(("ws-menu", i)).occlude().w(px(240.0)).flex().flex_col().py_1()
+                        .opacity(lv).top(px(4.0 * (1.0 - lv))).relative()
+                        .on_mouse_down_out(cx.listener(|v, _, _w, cx| {
+                            if v.edit.ws_menu.take().is_some() {
+                                v.edit.ws_menu_closed = Some(std::time::Instant::now());
+                                cx.notify();
+                            }
+                        }));
+                    for (k, label, g, on, danger) in rows_def {
+                        let mut r = tang_ui::menu::Row::new(g, label);
+                        if danger { r = r.danger(); }
+                        let ax_id = format!("ws-m-{k}/{i}");
+                        let flags = if on { ax::flag::CLICKABLE } else { ax::flag::DISABLED };
+                        let el = tang_ui::menu::row(&t, gpui::ElementId::Name(format!("ws-m-{k}-{i}").into()), r)
+                            .children(self.a11y.mark(ax_id, ax::Role::Button, format!("{label} {}", w.name), flags));
+                        if !on {
+                            m = m.child(el.opacity(0.38));
+                            continue;
+                        }
+                        let wid = id.clone();
+                        m = m.child(el.on_click(cx.listener(move |v, _, _w, cx| {
+                            v.edit.ws_menu = None;
+                            match k {
+                                "rename" => if v.edit.renaming.as_deref() != Some(wid.as_str()) { v.start_workspace_rename(wid.clone()); },
+                                "default" => { let _ = v.layout.set_default_workspace(&wid); v.layout_dirty = true; }
+                                "up" => { let _ = v.layout.move_workspace(&wid, pos - 1); v.layout_dirty = true; }
+                                "down" => { let _ = v.layout.move_workspace(&wid, pos + 1); v.layout_dirty = true; }
+                                _ => v.edit.confirm = Some(Confirm::DeleteWorkspace(wid.clone())),
+                            }
+                            cx.notify();
+                        })));
+                    }
+                    gpui::deferred(div().absolute().top(px(popup::ROW_HIT)).right(px(0.0)).child(m)).with_priority(1).into_any_element()
+            });
             let name: AnyElement = if renaming {
                 let field = self.text_field_el(SharedString::from(format!("ws-name-field/{i}")), FocusedField::WorkspaceRename, &tang_ui::text_field::TextFieldStyle::from_theme(&t), "Name", cx);
                 // Text field · Pill: ✓ (or the keyboard ✓) commits the name.
@@ -517,55 +568,17 @@ impl LauncherView {
                                 .children(self.a11y.mark(name, ax::Role::Button, format!("More options for {}", w.name), ax::flag::CLICKABLE))
                                 .active(|d| d.bg(c(popup::muted(&t))))
                                 .child(tang_ui::rec_glyph(tang_ui::RecGlyph::More, c(t.text()), 24.0));
-                            el.opacity(1.0 - lv_ren.clamp(0.0, 1.0))
+                            el.opacity(1.0 - lv_ren.clamp(0.0, 1.0)).children(menu_el)
                                 .on_click(cx.listener(move |v, _, _w, cx| {
+                                    // The tap that closed the menu (outside press) doesn't reopen it.
+                                    if v.edit.ws_menu_closed.take().is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(400)) {
+                                        return;
+                                    }
                                     v.edit.ws_menu = if v.edit.ws_menu.as_deref() == Some(id_m.as_str()) { None } else { Some(id_m.clone()) };
                                     cx.notify();
                                 }))
                         }),
-                )
-                // The ⋮ menu folds open under the header (height and fade
-                // follow the toggle level, so it animates in and out).
-                .when(lv_menu > 0.0, |d| {
-                    let lv = lv_menu.clamp(0.0, 1.0);
-                    let (_, hit) = tang_ui::menu::row_heights(tang_ui::font_scale(), false);
-                    // Design (039): always five rows; ones that do not apply
-                    // sit at 38 % and do nothing (a11y DISABLED).
-                    let rows_def: [(&str, &str, tang_ui::glyph::Glyph, bool, bool); 5] = [
-                        ("rename", "Rename", tang_ui::glyph::Glyph::Edit, true, false),
-                        ("default", "Set as default", tang_ui::glyph::Glyph::Check, i != def, false),
-                        ("up", "Move up", tang_ui::glyph::Glyph::SkipPrev, pos > 0, false),
-                        ("down", "Move down", tang_ui::glyph::Glyph::SkipNext, pos + 1 < n_ws, false),
-                        ("delete", "Delete…", tang_ui::glyph::Glyph::Uninstall, i != def, true),
-                    ];
-                    let mut m = div().id(("ws-menu", i)).flex().flex_col().overflow_hidden().rounded(px(12.0)).bg(c(t.bg()))
-                        .h(px((hit * 5.0 + 8.0) * lv)).py(px(4.0 * lv)).opacity(lv).top(px(-6.0 * (1.0 - lv))).relative();
-                    for (k, label, g, on, danger) in rows_def {
-                        let mut r = tang_ui::menu::Row::new(g, label);
-                        if danger { r = r.danger(); }
-                        let ax_id = format!("ws-m-{k}/{i}");
-                        let flags = if on { ax::flag::CLICKABLE } else { ax::flag::DISABLED };
-                        let el = tang_ui::menu::row(&t, gpui::ElementId::Name(format!("ws-m-{k}-{i}").into()), r)
-                            .children(self.a11y.mark(ax_id, ax::Role::Button, format!("{label} {}", w.name), flags));
-                        if !on {
-                            m = m.child(el.opacity(0.38));
-                            continue;
-                        }
-                        let wid = id.clone();
-                        m = m.child(el.on_click(cx.listener(move |v, _, _w, cx| {
-                            v.edit.ws_menu = None;
-                            match k {
-                                "rename" => if v.edit.renaming.as_deref() != Some(wid.as_str()) { v.start_workspace_rename(wid.clone()); },
-                                "default" => { let _ = v.layout.set_default_workspace(&wid); v.layout_dirty = true; }
-                                "up" => { let _ = v.layout.move_workspace(&wid, pos - 1); v.layout_dirty = true; }
-                                "down" => { let _ = v.layout.move_workspace(&wid, pos + 1); v.layout_dirty = true; }
-                                _ => v.edit.confirm = Some(Confirm::DeleteWorkspace(wid.clone())),
-                            }
-                            cx.notify();
-                        })));
-                    }
-                    d.child(m)
-                });
+                );
             let key = edit_key(&self.layout.workspaces[i].id);
             self.edit_card_fx(key, wfx.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST), self.card_drag_style(pos, card))
         });
