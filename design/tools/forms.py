@@ -455,32 +455,6 @@ def tonal(b, f, x, y, content, state="Default", o=None):
     return w, lab
 
 
-@board
-def tonal_button():
-    def v(content, state, o=None):
-        def fn(b, f):
-            w, lab = tonal(b, f, 8, 0, content, state, o)
-            hits(b, f, [(8 + w / 2 - max(48, w) / 2, 0, max(48, w), 48, 8)]); return lab
-        return fn
-    V = [("Content=Icon left, State=Default", v("left", "Default"), 64, 48), ("Content=Icon right, State=Default", v("right", "Default"), 64, 48),
-         ("Content=Icon edit, State=Default", v("pencil", "Default"), 64, 48), ("Content=Icon left, State=Pressed", v("left", "Pressed"), 64, 48),
-         ("Content=Icon left, State=Fading", v("left", "Default", 0.5), 64, 48), ("Content=Icon left, State=Hidden", v("left", "Default", 0.0), 64, 48)]
-    def fade(o):
-        return lambda b, f: (R(b, f, 16, 20, 200, 48, t["surface"], 12), T(b, f, "Work", 28, 36, 12, t["text"]), tonal(b, f, 120, 20, "left", o=o), tonal(b, f, 160, 20, "right"))
-    return dict(name="Tonal button", status="In app",
-        purpose="Low-emphasis inline actions: ◀ ▶ reorder on workspace and page rows in Edit, ✎ edit on feed settings rows (a11y label \"Edit\"). 32 dp pill in a 48 dp hit.",
-        props=["Content: Icon left (◀), Icon right (▶), Icon edit (✎, a11y \"Edit\")", "State: Default, Pressed, Fading, Hidden"],
-        tokens=["fill: muted", "ink: text", "pressed: muted + 8 % black"],
-        code="edit_view.rs:248 edit_btn_ax: h 32, min-w 32, px 12, radius 16, Type::P. Hit 48 via negative slop margins (popup::ROW_HIT). Opacity from lv_l / lv_r. Edit: feed_view.rs:2380 fs-edit still draws the word \"Edit\"; design is the pencil (glyph 20).",
-        motion_doc=["Fades on its level (lv_l, lv_r), about 160 ms, when the row becomes first or last"],
-        variants=V, label_prop="Label",
-        captions={V[0][0]: "Move left. 48 hit dashed in Variants.", V[1][0]: "Move right.", V[2][0]: "✎ · a11y \"Edit\". Pencil 20, 48 hit.",
-                  V[3][0]: "muted darkened 8 %.", V[4][0]: "Mid fade (level 0.5).", V[5][0]: "Level 0: not drawn, not hit."},
-        themes=[V[0][0], V[2][0], V[3][0], V[4][0]],
-        motion=[("◀ fades as the row becomes first · ~160 ms", [("0 ms", fade(1), 232, 88), ("80 ms", fade(0.5), 232, 88), ("160 ms", fade(0), 232, 88)]),
-                ("◀ fades back in when the row moves · ~160 ms", [("0 ms", fade(0), 232, 88), ("80 ms", fade(0.5), 232, 88), ("160 ms", fade(1), 232, 88)]),
-                ("Press · veil in 60 ms, out 120 ms", [(l_, (lambda st_: lambda b, f: tonal(b, f, 60, 28, "pencil", st_))(st_), 152, 88) for l_, st_ in (("0 ms", "Default"), ("60 ms · held", "Pressed"), ("120 ms after release", "Default"))])])
-
 
 @board
 def outlined_button():
@@ -565,55 +539,6 @@ def sticker(b, f, cx, cy, glyph, state="Idle", sink=None, gk=1.0, dx=0):
     icon(b, f, GLYPH[glyph], cx + d, cy + d, 18 * gk, t["bg"] if state == "Pressed" else (t["dim"] if state == "Disabled" else t["text"]))
 
 
-@board
-def round_button():
-    def v(g, st):
-        def fn(b, f): sticker(b, f, 24, 24, g, st); hits(b, f, [(0, 0, 48, 48, 24)])
-        return fn
-    V = [(f"Glyph=AppInfo, State={s}", v("AppInfo", s), 48, 48) for s in ("Idle", "Pressed", "Focused", "Disabled")] + \
-        [(f"Glyph={g}, State=Idle", v(g, "Idle"), 48, 48) for g in ("Hide", "Uninstall", "Pause", "UninstallUpdates")]
-    fw_, fh_ = 120, 96
-    def sink(k): return lambda b, f: sticker(b, f, 60, 48, "AppInfo", sink=2 * k)
-    def bump(k): return lambda b, f: sticker(b, f, 60, 48, "AppInfo", gk=k)
-    def shake(dx): return lambda b, f: sticker(b, f, 60, 48, "Uninstall", "Disabled", dx=dx)
-    def ripple(p):
-        def fn(b, f):
-            sticker(b, f, 60, 48, "Hide", "Pressed")
-            if p:   # p in ms; menu.rs ripple_env: exp(-t/0.110) * max(0, 1 - t/0.360)
-                ts = p / 1000; op(b, b.ell(f, 62, 50, 18 + 20 * ts / 0.36, "none", stroke=t["accent"], sw=2), min(1, max(0.15, math.exp(-ts / 0.11) * max(0, 1 - ts / 0.36) * 3)))
-        return fn
-    def popin(ms):   # after the card lands: each button rises 6 dp and fades in (120 ms), 24 ms after the last
-        def fn(b, f):
-            for i, g in enumerate(("AppInfo", "Hide", "Uninstall")):
-                k = max(0.0, min(1.0, (ms - 24 * i) / 120))
-                gr = b.frame(g, 0, 0, 200, fh_, "#00000000", parent=f, clip=False); op(b, gr, k)
-                sticker(b, gr, 40 + 60 * i, 48 + 6 * (1 - k), g)
-        return fn
-    return dict(name="Round button", status="In app",
-        purpose="Sticker buttons in the long-press menu footer (App info, Hide, Uninstall, Pause, Uninstall updates) and the drag drop targets.",
-        props=["Glyph: AppInfo, Hide, Uninstall, Pause, UninstallUpdates", "State: Idle, Pressed, Focused, Disabled"],
-        tokens=["face: muted (accent when pressed)", "shadow: text, hard, 2 dp", "glyph: text (bg when pressed, text_dim when disabled)", "focus ring: accent"],
-        code="menu.rs:698 round_button, :831 round_button_ex. Face 36, hit 48, shadow offset 2, glyph 18, focus ring radius 22 / 2 border, ripple of 72 segments.",
-        motion_doc=["Press: face sinks 2 dp onto its shadow, fills accent, glyph turns bg (spring 600/22/1); release springs back with a little overshoot",
-                    "Ripple on release (360 ms): the edge is a travelling sine wave, r(θ) = R(1 + 0.06·env·sin(6θ + φ)), φ = 3 turns/s, env = e^(−t/110 ms)·(1 − t/360 ms); the shadow follows; a circle again by 360 ms",
-                    "Glyph moment with the ripple (240 ms, bump = sin πp): info dot hops 3 units; hide eye blinks shut as the slash redraws; uninstall lid tips open 18°; uninstall-updates arrow turns back 30°; pause bars slide past each other 2 units",
-                    "Menu opens: footer buttons pop in left to right (6 dp rise + fade, 24 ms apart), 120 ms after the card",
-                    "Focus: ring fades in on the focus spring (400/28/1)", "Disabled tap: head-shake at half travel",
-                    "Reduce motion: state changes only (no ripple, glyph moment, pop-in or shake)"],
-        notes=["Disabled when the action does not apply, for example Uninstall on a system app.", "Moved from the Components page (was Round button, Icon info/hide/trash/open): Open is a row glyph in code, not a round button, so it is not a variant here."],
-        variants=V,
-        captions={V[0][0]: "Face raised 2 dp over its shadow.", V[1][0]: "Sinks onto the shadow; ink bg.", V[2][0]: "2 dp accent ring at radius 22.",
-                  V[3][0]: "Glyph text_dim; taps shake.", V[4][0]: "Hide.", V[5][0]: "Uninstall.", V[6][0]: "Pause app.", V[7][0]: "Uninstall updates.",
-                  "Disabled tap": "Head-shake at half travel; no action.", "Glyph moment": "Glyph bumps ×1.25 for 240 ms."},
-        extras=[("Disabled tap", lambda b, f: sticker(b, f, 28, 24, "Uninstall", "Disabled", dx=4), 56, 48), ("Glyph moment", lambda b, f: sticker(b, f, 24, 24, "AppInfo", gk=1.25), 48, 48)],
-        themes=[V[0][0], V[1][0], V[2][0], V[3][0]],
-        motion=[("Press sink · 60 ms", [("0 ms", sink(0), fw_, fh_), ("30 ms", sink(0.5), fw_, fh_), ("60 ms", sink(1), fw_, fh_)]),
-                ("Release · face rises back 120 ms", [("0 ms", sink(1), fw_, fh_), ("60 ms", sink(0.5), fw_, fh_), ("120 ms", sink(0), fw_, fh_)]),
-                ("Focus ring · fades in 120 ms", [(l_, (lambda k: lambda b, f: (sticker(b, f, 60, 48, "AppInfo"), op(b, b.ell(f, 60, 48, 22, "none", stroke=t["accent"], sw=2), k) if k else None))(k_), fw_, fh_) for l_, k_ in (("0 ms", 0), ("60 ms", 0.5), ("120 ms", 1))]),
-                ("Glyph bump · 240 ms", [("0 ms", bump(1), fw_, fh_), ("120 ms", bump(1.25), fw_, fh_), ("240 ms", bump(1), fw_, fh_)]),
-                ("Ripple on release · 360 ms", [("0 ms", ripple(0), fw_, fh_), ("120 ms", ripple(120), fw_, fh_), ("240 ms", ripple(240), fw_, fh_)]),
-                ("Disabled tap · 192 ms hold + 768 ms wiggle, half travel", [("0 ms", shake(0), fw_, fh_), ("384 ms", shake(-4), fw_, fh_), ("576 ms", shake(4), fw_, fh_), ("768 ms", shake(-2), fw_, fh_), ("960 ms", shake(0), fw_, fh_)]),
-                ("Menu opens · footer pops in left to right, 24 ms apart", [(f"{ms} ms", popin(ms), 200, fh_) for ms in (0, 40, 80, 168)])])
 
 
 def kebab_btn(b, f, cx, cy, active=False, fill_k=None):
@@ -675,6 +600,15 @@ def icon_btn(b, f, cx, cy, kind, state="Default", glyph=None, roll=None, tint=No
         else: icon(b, f, {"pause": "pausebars"}.get(glyph or "play", glyph or "play"), cx, cy, 28, t["bg"])
 
 
+def wave_disc(b, f, cx, cy, r, ms, fill, amp=0.06, stroke=None):
+    """The press ripple (menu.rs ripple_radius): r(θ) = R(1 + a·env·sin(6θ + φ)), φ = 3 turns/s, env = e^(−t/110 ms)(1 − t/360 ms).
+    amp is drawn at 0.06 like the code; the motion strip exaggerates it so the wave reads at doc scale."""
+    ts = ms / 1000; env = math.exp(-ts / 0.11) * max(0.0, 1 - ts / 0.36); phi = 2 * math.pi * 3 * ts
+    pts = [(cx + r * (1 + amp * env * math.sin(6 * th + phi)) * math.cos(th), cy + r * (1 + amp * env * math.sin(6 * th + phi)) * math.sin(th))
+           for th in (2 * math.pi * k / 72 for k in range(72))]
+    return b.path(f, pts, stroke, 2 if stroke else 0, fill=fill, closed=True)
+
+
 @board
 def icon_button():
     def v(kind, state, glyph=None):
@@ -685,7 +619,27 @@ def icon_button():
          ("Kind=Accent, State=Default", v("Accent", "Default", "undo"), 48, 48), ("Kind=Accent, State=Pressed", v("Accent", "Pressed", "undo"), 48, 48),
          ("Kind=Tonal, State=Default", v("Tonal", "Default", "pencil"), 48, 48), ("Kind=Outlined, State=Default", v("Outlined", "Default", "open"), 48, 48),
          ("Kind=Accent filled, State=Default", v("Accent filled", "Default", "refresh"), 48, 48), ("Kind=Danger, State=Default", v("Danger", "Default", "trash"), 48, 48),
-         ("Kind=Tonal, State=Pressed", v("Tonal", "Pressed", "pencil"), 48, 48)]
+         ("Kind=Tonal, State=Pressed", v("Tonal", "Pressed", "pencil"), 48, 48),
+         ("Kind=Tonal, State=Reorder", lambda b, f: (tonal(b, f, 8, 8, "left"), hits(b, f, [(0, 0, 48, 48, 24)])), 48, 48)] + \
+        [(f"Kind=Sticker, State={st_}", (lambda st_: lambda b, f: (sticker(b, f, 24, 24, "AppInfo", st_), hits(b, f, [(0, 0, 48, 48, 24)])))(st_), 48, 48)
+         for st_ in ("Idle", "Pressed", "Focused", "Disabled")]
+    def ripple(kind, ms, glyph=None):
+        def fn(b, f):
+            if kind == "Sticker": sticker(b, f, 60, 44, "Hide", "Pressed" if ms < 120 else "Idle")
+            elif kind == "Standard":
+                if ms: op(b, wave_disc(b, f, 60, 44, 20, ms, t["muted"], amp=0.18), max(0.4, math.exp(-ms / 110)))
+                icon(b, f, "close", 60, 44, 20, t["text"])
+            else:
+                wave_disc(b, f, 60, 44, 20, ms, t["accent"], amp=0.18); icon(b, f, glyph, 60, 44, 24, t["bg"])
+            if kind == "Sticker" and ms: wave_disc(b, f, 60, 44, 22, ms, "none", amp=0.18, stroke=t["accent"])
+        return fn
+    def popin(ms):   # long-press menu footer: stickers rise 6 dp and fade in, 24 ms apart, 120 ms after the card
+        def fn(b, f):
+            for i, g in enumerate(("AppInfo", "Hide", "Uninstall")):
+                k = max(0.0, min(1.0, (ms - 24 * i) / 120))
+                gr = b.frame(g, 0, 0, 200, 88, "#00000000", parent=f, clip=False); op(b, gr, k)
+                sticker(b, gr, 40 + 60 * i, 44 + 6 * (1 - k), g)
+        return fn
     GL = [("refresh", "Retry / Try again"), ("share", "Share"), ("open", "Open in…"), ("pencil", "Edit / Rename"), ("play", "Preview"), ("check", "Done"), ("plus", "Add / New"), ("close", "Cancel / Clear"), ("trash", "Delete"), ("undo", "Undo")]
     def glyphs(b, f):
         for i, (g_, a_) in enumerate(GL):
@@ -697,22 +651,30 @@ def icon_button():
         icon_btn(b, f, 32, 28, "Filled toggle", glyph="pause"); T(b, f, "Reading aloud · 1.0×", 64, 20, 12, t["text"])
         icon_btn(b, f, FW - 32, 28, "Standard"); hits(b, f, [(8, 4, 48, 48, 24), (FW - 56, 4, 48, 48, 24)])
     return dict(name="Icon button", status="In app",
-        purpose="Common actions as icons (the rule: icon over text for common actions; sheet confirms, choices, permission grants and menu rows stay text). Every icon button has a 48 dp hit and keeps the literal action as its a11y label. Speak bar: Play/Pause (filled toggle), Close (standard). Snackbar Undo (accent). Tonal ✎ Rename; outlined ↗ Open in, ▶ Preview, + New workspace, ✕ Clear; accent-filled ⟳ Retry; danger trash Delete.",
-        props=["Kind: Standard, Filled toggle, Accent, Tonal, Outlined, Accent filled, Danger", "State: Default, Active, Play, Pause, Pressed", "Glyph (24 grid, stroke 2): refresh, share, open, pencil, play, check, plus, close, trash, undo"],
+        purpose="Common actions as icons (the rule: icon over text for common actions; sheet confirms, choices, permission grants and menu rows stay text). Every icon button has a 48 dp hit and keeps the literal action as its a11y label. Speak bar: Play/Pause (filled toggle), Close (standard). Snackbar Undo (accent). Tonal ✎ Rename / Edit and ◀ ▶ reorder (was Tonal button); outlined ↗ Open in, ▶ Preview, + New workspace, ✕ Clear; accent-filled ⟳ Retry; danger trash Delete; Sticker (was Round button): the long-press menu footer (App info, Hide, Uninstall, Pause, Uninstall updates) and drag drop targets. Every kind plays the sine-wave ripple on press.",
+        props=["Kind: Standard, Filled toggle, Accent, Tonal, Outlined, Accent filled, Danger, Sticker", "State: Default, Active, Play, Pause, Pressed, Reorder (Tonal ◀ ▶); Sticker: Idle, Pressed, Focused, Disabled", "Glyph (24 grid, stroke 2): refresh, share, open, pencil, play, check, plus, close, trash, undo"],
         tokens=["standard glyph: text; active fill: muted", "filled disc: text, glyph bg", "accent glyph: accent, 24; pressed: accent 18 % tint circle (r 20)",
-                "tonal: muted disc r 20, text glyph", "outlined: surface disc, 1.5 text ring, text glyph", "accent filled: accent disc, bg glyph", "danger: danger disc, on_danger glyph", "pressed (disc kinds): 8 % black veil"],
-        code="feed_speak.rs:327. Box 40, radius 20, hit 48. Close glyph 20; play/pause glyph 28 on a filled text disc.",
-        motion_doc=["Play ↔ Pause: the glyph rolls (P5): old rises and fades, new rises in", "Accent press: the 18 % tint fades in 60 ms, out 120 ms; it fades with the snackbar on exit",
+                "tonal: muted disc r 20, text glyph", "outlined: surface disc, 1.5 text ring, text glyph", "accent filled: accent disc, bg glyph", "danger: danger disc, on_danger glyph", "pressed (disc kinds): 8 % black veil", "sticker: muted face (accent pressed) over a hard 2 dp text shadow; glyph text (bg pressed, text_dim disabled); focus ring accent"],
+        code="ui.rs icon_btn / icon_btn_disc (press ripple, 2026-12-03); feed_speak.rs:327. Box 40, radius 20, hit 48. Sticker: menu.rs round_button_ex (face 36, shadow 2, glyph 18). Tonal: edit_view.rs edit_btn_ax.",
+        motion_doc=["Press, every kind: the disc's edge is a travelling sine wave for 360 ms, r(θ) = R(1 + 0.06·env·sin(6θ + φ)), φ = 3 turns/s, env = e^(−t/110 ms)(1 − t/360 ms); a circle again by 360 ms. Standard (no disc) waves an 18 % ink disc",
+                    "Sticker: face sinks 2 dp onto its shadow and fills accent (spring 600/22/1); glyph moment with the ripple (240 ms): info dot hops, eye blinks, lid tips 18°; disabled tap head-shakes; menu footer pops in left to right (6 dp rise + fade, 24 ms apart)",
+                    "Tonal ◀ ▶: fades on its level (~160 ms) when the row becomes first or last",
+                    "Play ↔ Pause: the glyph rolls (P5): old rises and fades, new rises in", "Accent press: the 18 % tint fades in 60 ms, out 120 ms; it fades with the snackbar on exit",
                     "Disc kinds press: 8 % black veil in 60 ms, out 120 ms, as Filled button", "⟳ Retry: the glyph turns one clockwise turn (360 ms) while it reloads; ✓ Done: the edit chrome fades out (no cut)",
-                    "Reduce motion: veil only, no turn"],
+                    "Reduce motion: veil / state change only: no ripple, turn, glyph moment, pop-in or shake"],
         variants=V,
         captions={V[0][0]: "Close, glyph 20 in a 40 box.", V[1][0]: "muted fill while held.", V[2][0]: "Paused: shows Play.", V[3][0]: "Playing: shows Pause.",
                   V[4][0]: "Snackbar Undo · a11y \"Undo\". Undo arrow 24 in accent, 48 hit.", V[5][0]: "Accent 18 % tint circle while held.",
                   V[6][0]: "Tonal ✎ · a11y \"Rename ‹name›\" (workspace card).", V[7][0]: "Outlined ↗ · a11y \"Open in Vanadium\" (reader header).",
-                  V[8][0]: "Accent filled ⟳ · a11y \"Retry\" (error cards; was the Retry pill).", V[9][0]: "Danger trash · a11y \"Delete recording\" / \"Delete selected\".", V[10][0]: "8 % black veil while held (all disc kinds)."},
+                  V[8][0]: "Accent filled ⟳ · a11y \"Retry\" (error cards; was the Retry pill).", V[9][0]: "Danger trash · a11y \"Delete recording\" / \"Delete selected\".", V[10][0]: "8 % black veil while held (all disc kinds).",
+                  V[11][0]: "◀ ▶ reorder (workspace / page rows in Edit); fades on its level when first or last.",
+                  V[12][0]: "Sticker · menu footer and drop targets. Face 2 dp over its shadow.", V[13][0]: "Sinks onto the shadow; accent face, bg glyph.",
+                  V[14][0]: "2 dp accent ring at radius 22.", V[15][0]: "text_dim glyph; a tap head-shakes."},
         extras=[("In the speak bar", bar, FW, 56), ("Glyphs · 24 grid, stroke 2 · a11y is the literal action", glyphs, 320, 140)],
-        themes=[V[0][0], V[2][0], V[4][0], V[6][0], V[7][0], V[8][0], V[9][0]],
-        motion=[("Active · muted fill in 120 ms", [(l_, (lambda k: lambda b, f: (op(b, b.ell(f, 60, 44, 20, t["muted"]), k) if k else None, icon(b, f, "close", 60, 44, 20, t["text"])))(k_), 120, 88) for l_, k_ in (("0 ms", 0), ("60 ms", 0.5), ("120 ms", 1))]),
+        themes=[V[0][0], V[2][0], V[4][0], V[6][0], V[7][0], V[8][0], V[9][0], V[12][0]],
+        motion=[("Press · sine-wave ripple, every kind (360 ms; wave exaggerated here)", [(f"{k_} · {ms} ms", ripple(k_, ms, "refresh"), 120, 88) for k_ in ("Standard", "Accent filled", "Sticker") for ms in (0, 60, 160, 360)]),
+                ("Sticker · menu footer pops in, 24 ms apart", [(f"{ms} ms", popin(ms), 200, 88) for ms in (0, 40, 80, 168)]),
+                ("Active · muted fill in 120 ms", [(l_, (lambda k: lambda b, f: (op(b, b.ell(f, 60, 44, 20, t["muted"]), k) if k else None, icon(b, f, "close", 60, 44, 20, t["text"])))(k_), 120, 88) for l_, k_ in (("0 ms", 0), ("60 ms", 0.5), ("120 ms", 1))]),
                 ("Play → Pause roll · P5", [("0 ms", roll(0), 120, 88), ("~100 ms · old out", roll(0.5), 120, 88), ("~250 ms · settled", roll(1), 120, 88)]),
                 ("Accent (Undo) press · tint in 60 ms, out 120 ms", [(l_, (lambda k: lambda b, f: icon_btn(b, f, 60, 44, "Accent", tint=k))(k_), 120, 88) for l_, k_ in (("0 ms", 0), ("60 ms · held", 1), ("120 ms after release", 0.5), ("180 ms", 0))])])
 

@@ -355,8 +355,6 @@ DOCS = {
                 ["Part: Row, Card", "Kind (row): App, Setting (call recordings join from the Phase 3 branch)", "State (row): Default, Pressed, Offline, In a section", "List (card): Short (hugs the command bar), Long (capped, scrolls, top fade)"],
                 ["surface (card, row)", "text (outline, names)", "accent (shadow, tag)", "accent2 / muted (icon tiles, pressed)", "hl (matched letters)", "dim (reason, parent)"],
                 "Condensed (user decision 2026-11-24): row 2.5 rem (40 dp), icon 1.5 rem (24 dp, the name's text height), both in rem so they grow with the font · spec: docs/specs/phase-3.7.md items M (layout) and N (motion) · code: crates/app/src/ui.rs (row, setting_row, results card); ranking in tang_core::search_all"),
-    "Round button": ("Moved to the Form components page (design/tools/forms.py): Round button (Glyph × State, motion, code refs).",
-                     ["—"], ["—"], "See Form components"),
     "Toggle": ("Moved to the Form components page (design/tools/forms.py): Toggle switch (Kind × State, flip / pending / drag motion, code refs).",
                ["—"], ["—"], "See Form components"),
     "Context menu": ("The long-press menu on an app (home, dock, drawer, results): header with the app name, icon tabs (bolt = Actions, shield = Permissions), a scrolling list (Open, up to 4 shortcuts with drag handles; or GrapheneOS permissions with toggles) and a pinned footer (App info, Hide, Uninstall round buttons; or a hint). Anchored to the pressed icon or row by a notch.",
@@ -576,14 +574,13 @@ def components(pid, only=None):
         ("Part=Card, List=Short", cardv(MIX[-3:], 3 * ROWH + 8), RW_, 3 * ROWH + 24),
         ("Part=Card, List=Long", cardv(MIX, 5 * ROWH + 8), RW_, 5 * ROWH + 24),
     ]))
-    # Round button and Toggle live on Form components (forms.py round_button, toggle_board); link cards here.
+    # Toggle lives on Form components (forms.py toggle_board); Round button merged into Icon button (Sticker kind).
     def moved_to(what):
         def fn(b, f):
             b.rect(f, 0, 0, 480, 120, t["surface"], 16, stroke=t["accent"], sw=2)
             b.text(f, "Moved to Form components", 24, 24, K.SUBF, 18, t["text"])
             b.text(f, what, 24, 56, K.BODY, 12, t["dim"], w=432)
         return fn
-    groups.append(("Round button", [("Moved", moved_to("Round button is documented on the Form components page: glyphs, states, ripple, glyph moments and footer pop-in."), 480, 120)]))
     groups.append(("Toggle", [("Moved", moved_to("Toggle switch is documented on the Form components page: Animated and Static kinds, states, flip, pending, drag and shake."), 480, 120)]))
     def chip(sel, st):
         def fn(b, f):
