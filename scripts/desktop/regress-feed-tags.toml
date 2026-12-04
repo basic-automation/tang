@@ -23,19 +23,20 @@ wait = 2000
 shot = "your-tags"
 dump = true
 [[step]]
-# science "+" four times: the stepper stops at +3 (no a11y node: by position)
-tap = [372, 713]
+# science "+" four times: the stepper stops at +3
+tap = "Raise science"
 wait = 300
 [[step]]
-tap = [372, 713]
+tap = "Raise science"
 wait = 300
 [[step]]
-tap = [372, 713]
+tap = "Raise science"
 wait = 300
 [[step]]
-tap = [372, 713]
+tap = "Raise science"
 wait = 1000
 shot = "science-plus3"
+expect_text = "Raise science, now +3"
 [[step]]
 key = "back_system"
 wait = 2000

@@ -21,18 +21,12 @@ key = "back"
 wait = 1200
 expect_text = "More feed options"
 [[step]]
-# slow drag, not a fling: see regress-feed-fling-touch.toml
 drag = [205, 800, 205, 300]
 ms = 1200
 wait = 2500
 shot = "scrolled"
 [[step]]
-# The first touch after a list scroll is sometimes swallowed (see
-# regress-feed-fling-touch.toml); spend it on the header.
-tap = [200, 50]
-wait = 800
-[[step]]
-tap = [150, 450]
+tap = "about phones, Test Feed"
 wait = 3000
 shot = "reader"
 expect_text = "Read aloud"

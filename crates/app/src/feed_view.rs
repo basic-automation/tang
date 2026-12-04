@@ -2496,9 +2496,10 @@ impl LauncherView {
             let frac = (val / max).clamp(0.0, 1.0) as f32;
             let label = if name == "Wildcard" { format!("{:.0} %", val * 100.0) } else { format!("{val:.1}") };
             let steps = 10.0;
+            let ax_slider = self.a11y.mark(format!("fw-track/{i}"), tang_core::a11y::Role::View, format!("{name}, {label}, slider from {lo} to {hi}"), tang_core::a11y::flag::CLICKABLE);
             d = d.child(div().px_5().flex().flex_col().gap_1()
                 .child(div().flex().child(rt(Type::H4, c(t.text()), name).flex_1()).child(dm(Type::Details, c(t.accent()), label)))
-                .child(div().id(("fw-track", i)).h(px(28.0)).relative().flex().items_center()
+                .child(div().id(("fw-track", i)).h(px(28.0)).relative().children(ax_slider).flex().items_center()
                     .child(div().h(px(4.0)).w_full().rounded(px(2.0)).bg(c(popup::muted(t))))
                     .child(div().absolute().left(gpui::relative(frac)).ml(px(-10.0)).size(px(20.0)).rounded(px(10.0)).bg(c(t.accent())).border_2().border_color(c(t.text())))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |v, e: &MouseDownEvent, w, cx| {
@@ -2731,12 +2732,14 @@ impl LauncherView {
             let w = self.feed.prefs.tag_weights.get(&tg);
             let col = if w > 0 { t.accent() } else if w < 0 { t.danger() } else { t.text_dim() };
             let (a, b) = (tg.clone(), tg.clone());
+            let ax_minus = self.a11y.mark(format!("fyt-minus/{tg}"), tang_core::a11y::Role::Button, format!("Lower {tg}, now {w:+}"), tang_core::a11y::flag::CLICKABLE);
+            let ax_plus = self.a11y.mark(format!("fyt-plus/{tg}"), tang_core::a11y::Role::Button, format!("Raise {tg}, now {w:+}"), tang_core::a11y::flag::CLICKABLE);
             let step = |id: (&'static str, usize), g: &'static str| div().id(id).size(px(32.0)).rounded(px(16.0)).border_2().border_color(c(t.text())).flex().items_center().justify_center().child(dm(Type::P, c(t.text()), g));
             d = d.child(div().px_5().h(px(48.0)).flex().items_center().gap_2()
                 .child(div().flex_1().min_w_0().flex().flex_col().child(rt(Type::H4, c(t.text()), tg.clone())).child(dm(Type::Details, c(t.text_dim()), format!("{} articles", counts.get(&tg).copied().unwrap_or(0)))))
-                .child(step(("fyt-minus", k), "−").on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.tag_weights.step(&a, -1); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); })))
+                .child(step(("fyt-minus", k), "−").relative().children(ax_minus).on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.tag_weights.step(&a, -1); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); })))
                 .child(div().w(px(28.0)).flex().justify_center().child(dm(Type::P, c(col), format!("{w:+}"))))
-                .child(step(("fyt-plus", k), "+").on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.tag_weights.step(&b, 1); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); }))));
+                .child(step(("fyt-plus", k), "+").relative().children(ax_plus).on_click(cx.listener(move |v, _, _w, cx| { v.feed.prefs.tag_weights.step(&b, 1); v.feed_save_prefs(); v.feed_rerank(); cx.notify(); }))));
         }
         d.into_any_element()
     }
