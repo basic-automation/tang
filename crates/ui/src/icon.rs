@@ -175,6 +175,15 @@ pub fn animated_icon_ex(t: &Theme, id: impl Into<ElementId>, m: IconMotion, size
 pub fn animated_icon_with(t: &Theme, id: impl Into<ElementId>, m: IconMotion, size: f32, face: impl IntoElement, reduce: bool, extras: Vec<AnyElement>) -> (AnyElement, bool) {
     let mut moving = false;
     let id: ElementId = id.into();
+    // Spring keys: the caller's name plus an index, not a Debug-formatted
+    // string per spring per icon per frame (2026-12-04 keytrace profile).
+    let spring_key = |n: usize, tag: &str| -> ElementId {
+        match &id {
+            ElementId::Name(s) => (s.clone(), n).into(),
+            other => SharedString::from(format!("{tag}-{other:?}")).into(),
+        }
+    };
+    let (press_key, lift_key) = (spring_key(1, "icon-press"), spring_key(2, "icon-lift"));
     // Launch and settle: a press that springs back (overshooting a touch).
     let mut dip = 0.0;
     for (at, depth, cfg) in [(m.launch_at, LAUNCH, LAUNCH_SPRING), (m.settle_at, PRESS, SETTLE_SPRING)] {
@@ -191,7 +200,7 @@ pub fn animated_icon_with(t: &Theme, id: impl Into<ElementId>, m: IconMotion, si
         .size(px(size))
         .child(face)
         .with_spring(
-            (SharedString::from(format!("icon-press-{id:?}")), 0usize),
+            press_key,
             SpringAnimation::new(spring(HOLD_SPRING)).to(if m.pressed { 1.0f32 } else { 0.0 }),
             move |w, v: f32| {
                 let d = px(PRESS * v + dip);
@@ -204,7 +213,7 @@ pub fn animated_icon_with(t: &Theme, id: impl Into<ElementId>, m: IconMotion, si
         .size(px(size))
         .child(body)
         .with_spring(
-            (SharedString::from(format!("icon-lift-{id:?}")), 0usize),
+            lift_key,
             SpringAnimation::new(spring(LIFT_SPRING)).to(if m.lifted { 1.0f32 } else { 0.0 }),
             |w, v: f32| {
                 let d = px(-LIFT * v);

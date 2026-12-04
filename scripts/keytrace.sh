@@ -33,7 +33,7 @@ echo "keytrace: saved the installed APK to $RESTORE_APK"
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}
 echo "keytrace: building with TANG_KEYTRACE=1"
-TANG_KEYTRACE=1 scripts/run.sh --no-install >"$OUT/build.log" 2>&1 || { tail -20 "$OUT/build.log"; exit 1; }
+TANG_KEYTRACE=1 CARGO_PROFILE_RELEASE_STRIP=false scripts/run.sh --no-install >"$OUT/build.log" 2>&1 || { tail -20 "$OUT/build.log"; exit 1; }
 APK=$(grep -o 'APK: .*' "$OUT/build.log" | tail -1 | cut -d' ' -f2)
 
 adb exec-out run-as $pkg tar c files >"$OUT/files-before.tar"
@@ -63,6 +63,14 @@ layer() {
 }
 
 adb logcat -c
+# PERF=1: also sample Tang's CPU stacks (perfetto linux.perf) for the whole
+# loop, so the slow frames' windows can be profiled (scripts/keytrace-perf.py).
+if [ -n "${PERF:-}" ]; then
+  adb shell rm -f /data/misc/perfetto-traces/kt.pftrace
+  printf '%s\n' "duration_ms: $((REPS * 7000 + 4000))" 'buffers { size_kb: 131072 fill_policy: DISCARD }' \
+    'data_sources { config { name: "linux.perf" perf_event_config { timebase { frequency: 2000 } ring_buffer_pages: 2048 callstack_sampling { scope { target_cmdline: "dev.physics515.tang" } } } } }' \
+    | adb shell perfetto --txt -c - -o /data/misc/perfetto-traces/kt.pftrace --background-wait >/dev/null
+fi
 : >"$OUT/sf.raw"
 for r in $(seq "$REPS"); do
   adb shell input keyevent HOME; sleep 0.8
@@ -70,7 +78,7 @@ for r in $(seq "$REPS"); do
   sleep 0.9
   # The drawer no longer focuses its filter on open (2026-12-04): tap it, let
   # the keyboard settle, then idle so the next frame is the first key's.
-  adb shell input tap "$cx" $((h * 10 / 100)); sleep 1.5
+  adb shell input tap "$cx" $((h * 10 / 100)); sleep ${IDLE:-1.5}
   L=$(layer)
   [ -n "$L" ] && adb shell dumpsys SurfaceFlinger --latency-clear "\"$L\"" >/dev/null 2>&1 || true
   for c in t a n g; do adb shell input text "$c"; sleep 0.15; done
@@ -79,6 +87,10 @@ for r in $(seq "$REPS"); do
   { echo "# rep $r"; [ -n "$L" ] && adb shell dumpsys SurfaceFlinger --latency "\"$L\"" | tr -d '\r'; echo; } >>"$OUT/sf.raw"
   for k in 1 2 3; do adb shell input keyevent BACK; sleep 0.4; done; sleep 0.3
 done
+if [ -n "${PERF:-}" ]; then
+  adb shell 'kill -INT $(pidof perfetto)' 2>/dev/null || true; sleep 3
+  adb pull /data/misc/perfetto-traces/kt.pftrace "$OUT/kt.pftrace" >/dev/null && echo "keytrace: perf trace $OUT/kt.pftrace"
+fi
 adb logcat -d -v raw -s tang | grep -o 'KT [0-9].*' >"$OUT/kt.log" || true
 echo "keytrace: $(wc -l <"$OUT/kt.log") timing lines, raw in $OUT"
 

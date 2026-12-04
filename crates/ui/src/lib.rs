@@ -216,8 +216,16 @@ fn shape_svg(s: IconShape) -> (SharedString, std::sync::Arc<str>) {
     thread_local! {
         static SVGS: std::cell::RefCell<std::collections::HashMap<String, (SharedString, std::sync::Arc<str>)>> = Default::default();
     }
+    thread_local! {
+        // Every icon asks every frame: the last shape skips the Debug key
+        // (it was ~100 formats a drawer frame, 2026-12-04 keytrace profile).
+        static LAST: std::cell::RefCell<Option<(IconShape, (SharedString, std::sync::Arc<str>))>> = const { std::cell::RefCell::new(None) };
+    }
+    if let Some(hit) = LAST.with(|l| l.borrow().as_ref().filter(|(k, _)| *k == s).map(|(_, v)| v.clone())) {
+        return hit;
+    }
     let name = format!("tang-icon-shape {:?}", s.corners);
-    SVGS.with(|m| {
+    let out = SVGS.with(|m| {
         m.borrow_mut()
             .entry(name.clone())
             .or_insert_with(|| {
@@ -231,7 +239,9 @@ fn shape_svg(s: IconShape) -> (SharedString, std::sync::Arc<str>) {
                 (SharedString::from(name), std::sync::Arc::from(svg))
             })
             .clone()
-    })
+    });
+    LAST.with(|l| *l.borrow_mut() = Some((s, out.clone())));
+    out
 }
 
 /// Fallback app icon: the first letter on an accent tile (no outline, small

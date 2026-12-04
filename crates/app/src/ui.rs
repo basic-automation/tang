@@ -2511,6 +2511,10 @@ impl LauncherView {
         let icon = icon * fx.face_scale;
         // Real icons arrive already masked to the system shape (LauncherBridge.iconInto).
         let face = self.icon_face(id, icon, &app.label);
+        // Drawer tiles keep one element id per app, not per slot: a filter
+        // key moves every app to a new slot, and slot ids rebuilt each tile's
+        // springs and hit state on the first key (2026-12-04 keytrace).
+        let eid: (&'static str, usize) = if key.0 == "drawer" { (key.0, tkey(id) as usize) } else { key };
         // Icon as a sticker with motion: press / lift / launch / settle / refuse / appear.
         let moments = self.icon_moments.get(id).copied().unwrap_or_default();
         let lifted = self.menu.as_ref().is_some_and(|m| &m.id == id && m.closing.is_none())
@@ -2586,7 +2590,7 @@ impl LauncherView {
             }.map(|d| d.into_any_element())
         );
         let (img_el, moving) =
-            tang_ui::animated_icon_with(t, SharedString::from(format!("{}-{}-{}", key.0, key.1, id.0)), motion, icon, face, tang_ui::pill::reduce_motion(), extras);
+            tang_ui::animated_icon_with(t, SharedString::from(format!("{}-{}-{}", eid.0, eid.1, id.0)), motion, icon, face, tang_ui::pill::reduce_motion(), extras);
         if moving {
             self.icons_moving.set(true);
         }
@@ -2669,7 +2673,7 @@ impl LauncherView {
             (1.0 - 0.55 * pz * (1.0 - dg)) * (1.0 - 0.75 * dg)
         };
         let el = div()
-            .id(key)
+            .id(eid)
             .relative()
             .child(long_press)
             .w(px(cell_w))
@@ -8474,6 +8478,10 @@ impl LauncherView {
                 row = row.child(self.tile_in(("drawer", k), &item, lay::Source::External, icon, cell_w, labels, Some(cell), Some(band), cx));
             }
             rows.push(row.into_any_element());
+        }
+        if tang_android_bridge::keytrace::ON {
+            let leaving = drawn.iter().filter(|(_, f)| f.leaving).count();
+            tang_android_bridge::keytrace::mark("dv", format_args!("drawn={} leaving={} rows={} entries={}", drawn.len(), leaving, rows.len(), entries.len()));
         }
         let pill_h = SEARCH_H + SEARCH_MT + 8.0;
         let grid_top = top + pill_h;
