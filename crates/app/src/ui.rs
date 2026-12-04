@@ -2572,6 +2572,16 @@ impl LauncherView {
         v
     }
 
+    /// Boxed text field chrome (Style=Boxed) for field `key`: focus border +
+    /// halo and error border crossfade; on error ONE head shake at half travel
+    /// (none under reduce motion). Sites 251/252.
+    fn boxed_field(&self, t: &tang_theme::Theme, key: u64, on: bool, err: bool) -> gpui::Div {
+        let f = self.tog(251, key, on);
+        let e = self.tog(252, key, err);
+        let dx = if err && !tang_ui::pill::reduce_motion() { tang_ui::pill::head_shake(tang_ui::pill::shake_progress(e.clamp(0.0, 1.0))) * 0.5 } else { 0.0 };
+        tang_ui::text_field::boxed_chrome(t, popup::muted(t), f, e, dx)
+    }
+
     /// P5: the text to draw for a rolling value (see `tang_ui::flip::Texts`).
     fn roll(&self, site: u16, key: u64, text: impl Into<String>) -> tang_ui::flip::Rolled {
         let r = self.texts.roll(&(site, key), text.into(), Instant::now(), self.motion_k_raw(), tang_ui::pill::reduce_motion());

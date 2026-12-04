@@ -316,11 +316,11 @@ impl LauncherView {
                         let on = s.focus == Some(f);
                         let inner: AnyElement = match shown {
                             // The link is a secret: show only its host once typed.
-                            Some(m) if !on => m.into_any_element(),
+                            // Collapses to the mask with a crossfade after blur.
+                            Some(m) if !on => div().opacity(self.tog(253, f as u64, true).clamp(0.0, 1.0)).child(m).into_any_element(),
                             _ => self.text_field_el(SharedString::from(format!("{id}-field")), FocusedField::Calendar(f), &style, ph, cx),
                         };
-                        div().id(id).relative().children(self.a11y.mark(id, tang_core::a11y::Role::EditText, ph, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if on { tang_core::a11y::flag::FOCUSED } else { 0 })).mx_5().min_h(px(48.0)).px_3().py_2().rounded(px(12.0)).bg(c(popup::muted(t))).border_2()
-                            .border_color(c(if on { t.accent() } else { t.text_dim() }))
+                        self.boxed_field(t, 0xCA10 + f as u64, on, false).id(id).children(self.a11y.mark(id, tang_core::a11y::Role::EditText, ph, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if on { tang_core::a11y::flag::FOCUSED } else { 0 })).mx_5()
                             .ty(Type::P).text_color(c(t.text()))
                             .overflow_hidden().child(inner)
                             .on_click(cx.listener(move |v, _, _w, cx| { if v.calendars.as_ref().is_some_and(|s| s.focus != Some(f)) { v.cal_focus(f); } cx.notify(); }))

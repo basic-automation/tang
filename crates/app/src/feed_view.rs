@@ -2120,8 +2120,8 @@ impl LauncherView {
             let shown = if value.is_empty() { placeholder.to_string() } else { value.clone() };
             dm(Type::P, c(if value.is_empty() { t.text_dim() } else { t.text() }), shown).into_any_element()
         };
-        div().id(id).mx_5().min_h(px(44.0)).px_3().py_2().rounded(px(12.0)).bg(c(popup::muted(t))).border_2().border_color(c(if focused { t.accent() } else { t.text_dim() }))
-            .child(inner)
+        let err = f == Field::Url && self.feed_url_error().is_some();
+        self.boxed_field(t, 0xFEED0 + f as u64, focused, err).id(id).mx_5().child(inner)
     }
 
     fn feed_sheet_add(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -2150,6 +2150,11 @@ impl LauncherView {
             .into_any_element()
     }
 
+    /// The add-by-URL field's error, if the last discover refused or found nothing.
+    fn feed_url_error(&self) -> Option<&str> {
+        self.feed.status.as_deref().filter(|s| matches!(self.feed.screen, Screen::AddUrl) && (s.starts_with("Not HTTPS") || s.starts_with("No feeds found")))
+    }
+
     fn feed_sheet_url(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let typed = if self.feed.focus == Some(Field::Url) { String::new() } else { self.feed.url_text.clone() };
         let mut d = div().flex().flex_col().gap_1()
@@ -2167,7 +2172,8 @@ impl LauncherView {
                 cx.notify();
             })));
         }
-        if let Some(s) = self.feed.status.clone() { d = d.child(div().px_5().ty(Type::Details).text_color(c(t.accent())).child(self.rolled(175, 0, &s))) }
+        // Error helper (danger) fades in with the field's danger border.
+        if let Some(s) = self.feed.status.clone() { let col = if self.feed_url_error().is_some() { t.danger() } else { t.accent() }; d = d.child(div().px_5().ty(Type::Details).text_color(c(col)).child(self.rolled(175, 0, &s))) }
         for (i, cand) in self.feed.candidates.clone().into_iter().enumerate() {
             let on = self.feed.picked.contains(&cand.found.url);
             let sub = match &cand.error { Some(e) => e.clone(), None => cand.preview.iter().take(2).cloned().collect::<Vec<_>>().join(" · ") };
@@ -2505,8 +2511,8 @@ impl LauncherView {
         let style = tang_ui::text_field::TextFieldStyle::from_theme(t).mono(true);
         let text = div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().ty(Type::Details).text_color(c(t.text()))
             .child(self.text_field_el("feed-editor-field", FocusedField::Feed(Field::Rules), &style, "", cx));
-        div().mx_5().p_3().rounded(px(12.0)).bg(c(popup::muted(t))).border_2()
-            .border_color(c(if self.feed.focus == Some(Field::Rules) { t.accent() } else { t.text_dim() })).flex().gap_2()
+        let err = !self.feed.rules_status.is_empty() && !self.feed.rules_status.starts_with('✓');
+        self.boxed_field(t, 0xFEED_F0, self.feed.focus == Some(Field::Rules), err).mx_5().p_3().flex().gap_2()
             .child(nums).child(text)
     }
 
