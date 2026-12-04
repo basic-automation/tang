@@ -364,6 +364,11 @@ fn index_at(layout: &RefCell<Option<TextLayout>>, geo: &Cell<Geo>, text: &str, p
     // Clamp into the text block so a touch beside the text still lands.
     let b = l.bounds();
     let y = p.y.max(b.top() + px(1.)).min(b.bottom() - px(1.));
+    // Left of the line (the field's padding) is the start, not the end:
+    // index_for_position reports Err(len) for points outside the line.
+    if p.x <= b.left() {
+        return 0;
+    }
     let i = match l.index_for_position(point(p.x, y)) {
         Ok(i) | Err(i) => i.min(text.len()),
     };

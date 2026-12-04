@@ -1637,6 +1637,9 @@ impl LauncherView {
                     }
                 } else if !self.search.text().is_empty() {
                     self.search.set_text("");
+                } else if let Some(id) = self.back_to_home_page() {
+                    // Back on another page (Feed, Recordings…) slides home.
+                    self.go_page_animated(&id);
                 } else if self.keyboard {
                     // Search-first: Back hides it for the rest of this visit.
                     let mut sh = Shell { keyboard_shown: true, ..Default::default() };
@@ -6447,6 +6450,14 @@ impl LauncherView {
 
     /// Flip the shown grid page while dragging; past the last page a new
     /// empty one opens (Pixel), and an unused new page goes away on drop.
+    /// The workspace's home page id when another page is showing.
+    fn back_to_home_page(&self) -> Option<String> {
+        let w = self.layout.workspaces.get(self.current_ws())?;
+        let home = w.pages.get(w.home_page as usize)?.id.clone();
+        let (_, cur) = self.pager_state();
+        (cur != home).then_some(home) // motion: static (go_page_animated slides)
+    }
+
     fn flip_page(&mut self, dir: i32) {
         self.icon_reorder_revert();
         self.icon_reorder = None;
