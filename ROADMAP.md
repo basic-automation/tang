@@ -139,14 +139,14 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Page swipes hold 120 Hz with ~0 dropped frames while offsets stream (Perfetto)
 
 #### Setup & safety rules
-- [ ] Run `scripts/run.sh` from a clean tree → it builds, signs, installs and launches Tang on the 10a in under 1 min with no Gradle (P0)
-- [ ] Run `adb devices` → the 10a shows as `device`, not `unauthorized` (P0)
+- [x] Run `scripts/run.sh` from a clean tree → it builds, signs, installs and launches Tang on the 10a in under 1 min with no Gradle (P0) — 2026-12-03: clean tree at 150ccd7, install + launch 6 s after the build
+- [x] Run `adb devices` → the 10a shows as `device`, not `unauthorized` (P0) — 2026-12-03 device-regress
 - [ ] Run `cargo test` for the workspace, then `cargo run -p preview` → tests are green and the preview shows the search and theme working (P2)
 - [ ] Build with `run.sh --release-apk` and the TANG_* keys set, then run `aapt2 dump` on the manifest → no `android:debuggable`; the build refuses to run without keys; dev builds are still debuggable (P3)
 - [x] After the whole pass, filter logcat for Tang, AndroidRuntime and panic → no crashes or panics, and the crash-loop guard never trips (3.7, P4) — 2026-12-03 phase8-morning: 0 crash-buffer entries, 0 panics
 
 #### Home/grid/dock/folders
-- [ ] Settings › Default apps › Home app → Tang is listed and selectable, and pressing Home lands on Tang (P1)
+- [x] Settings › Default apps › Home app → Tang is listed and selectable, and pressing Home lands on Tang (P1) — 2026-12-03 device-regress: Tang holds the home role, Home lands on Tang
 - [ ] Pin apps → each lands in the cell it was dropped on, counted from the top (no fill toward the dock), and the wordmark area stays empty (P4, pixel-parity)
 - [ ] Upgrade a phone whose layout was saved by the fill-upward build → every icon and widget is drawn exactly where it was before, and a second launch changes nothing (pixel-parity Stage 1)
 - [ ] Remove a top widget, then add it back → pins never move; pins that no longer fit take free cells or bring up the reflow sheet (P4)
