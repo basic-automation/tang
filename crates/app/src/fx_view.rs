@@ -411,7 +411,7 @@ impl LauncherView {
         busy |= m.feed_speak_hl.moving(a) || m.feed_speak_lbl.moving(a);
         // C33 / C20: values roll (P5, sequenced text).
         let cols = match self.slider_pending { Some((super::SliderKey::Cols, v)) => v, _ => self.layout.columns };
-        let dock = match self.slider_pending { Some((super::SliderKey::DockIcons, v)) => v, _ => self.layout.dock.icons_per_row };
+        let dock = match self.slider_pending { Some((super::SliderKey::DockIcons, v)) => v, _ => self.layout.dock().icons_per_row };
         m.slider[0].set(a, cols, rm);
         m.slider[1].set(a, dock, rm);
         m.slider[2].set(a, rate, rm);

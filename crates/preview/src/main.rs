@@ -235,7 +235,7 @@ impl Preview {
             }
             "left" | "right" | "pageup" | "pagedown" => {
                 let w: f32 = _w.viewport_size().width.into();
-                let d = &self.layout.dock;
+                let d = self.layout.dock();
                 let (mut ipr, mut rows) = (d.icons_per_row, d.rows);
                 match k.key.as_str() {
                     "left" => ipr = ipr.saturating_sub(1).max(lay::MIN_DOCK_ICONS),
@@ -244,13 +244,13 @@ impl Preview {
                     _ => rows = rows.saturating_sub(1).max(1),
                 }
                 let cols = lay::clamp_columns(self.layout.columns, w);
-                let mut dock = self.layout.dock.clone();
+                let mut dock = self.layout.dock().clone();
                 let cells = self.layout.cells_mut(0);
                 self.status = match lay::set_dock_density(&mut dock, cells, cols, 64, ipr, rows) {
                     Ok(()) => format!("dock {ipr} × {rows}"),
                     Err(e) => format!("refused: {e:?}"),
                 };
-                self.layout.dock = dock;
+                *self.layout.dock_mut() = dock;
             }
             "enter" => {
                 if let Some(h) = search(&self.apps, &self.query, &self.usage, now(), &self.search_cfg).first() {
@@ -349,7 +349,7 @@ impl Preview {
         let icon = lay::grid_icon(cell_w);
         let labels = cell_w >= 40.;
         let cell_h = icon + if labels { 20. * tang_ui::font_scale() + 4. } else { 0. } + 8.;
-        let dock = &self.layout.dock;
+        let dock = self.layout.dock();
         let slot_w = (vw - 24.) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
         let dock_h = dock.rows as f32 * (dock_icon + 8.) + 16. + 8.; // as the app: rows + 16 above + 8 below

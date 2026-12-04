@@ -339,7 +339,7 @@ impl LauncherView {
         for c0 in cells.iter().filter(|c| c.row < rows && c.col < cols) {
             grid = grid.child(div().absolute().left(px(c0.col as f32 * cell)).top(px(c0.row as f32 * cell)).size(px(cell)).flex().items_center().justify_center().child(icon(&c0.item)));
         }
-        let dock = div().flex().gap(px(2.0)).children(self.layout.dock.items().take(6).map(|it| icon(it)));
+        let dock = div().flex().gap(px(2.0)).children(w.dock.items().take(6).map(|it| icon(it)));
         div()
             .flex_none()
             .w(px(pw))

@@ -64,7 +64,7 @@ impl LauncherView {
             }
             Action::Ws(i) => self.switch_workspace(i),
             Action::Dock(n) => {
-                let rows = self.layout.dock.rows;
+                let rows = self.layout.ws_dock(self.current_ws()).rows;
                 self.set_dock(n, rows, cx);
             }
             Action::Cols(n) => self.set_columns(n, cx),

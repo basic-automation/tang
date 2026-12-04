@@ -228,7 +228,7 @@ impl Layout {
     fn drop_orphan_folders(&mut self, held: &[String]) {
         let used = |f: &str, l: &Layout| {
             let it = Item::Folder(f.to_string());
-            l.dock.contains(&it) || (0..l.workspaces.len()).any(|w| l.all_cells(w).any(|c| c.item == it))
+            l.all_dock_items().any(|d| *d == it) || (0..l.workspaces.len()).any(|w| l.all_cells(w).any(|c| c.item == it))
         };
         let keep: Vec<bool> = self.folders.iter().map(|f| !held.contains(&f.id) || used(&f.id, self)).collect();
         let mut k = keep.into_iter();
@@ -264,6 +264,17 @@ mod tests {
         l.add_workspace("Work").unwrap();
         l.add_workspace("Play").unwrap();
         l
+    }
+
+    #[test]
+    fn new_workspace_gets_an_empty_dock() {
+        let mut l = Layout::default();
+        let home = l.default_workspace();
+        l.dock_mut().slots = vec![Some(Item::App("a/A".into()))];
+        let id = l.add_workspace("Work").unwrap();
+        let w = l.workspace_index(&id).unwrap();
+        assert!(l.ws_dock(w).is_empty());
+        assert!(!l.ws_dock(home).is_empty());
     }
 
     #[test]
@@ -377,7 +388,7 @@ mod tests {
         let play = l.workspace_index("play").unwrap();
         l.cells_mut(play).push(Cell { row: 0, col: 0, item: Item::Folder("f1".into()) });
         l.cells_mut(play).push(Cell { row: 0, col: 1, item: Item::Folder("f2".into()) });
-        l.dock.slots.push(Some(Item::Folder("f2".into())));
+        l.dock_mut().slots.push(Some(Item::Folder("f2".into())));
         l.delete_workspace("play").unwrap();
         assert_eq!(l.folders.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["f2"]);
     }

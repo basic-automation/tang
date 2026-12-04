@@ -85,6 +85,10 @@ pub struct WorkspaceLayout {
     /// Index into `pages` HOME lands on.
     #[serde(default)]
     pub home_page: u32,
+    /// This workspace's dock (a grid row on every page of it, Launcher3).
+    /// Each workspace has its own; a new one starts empty.
+    #[serde(default)]
+    pub dock: Dock,
 }
 
 /// Page kinds. Stored as text so a kind from a newer Tang round-trips.
@@ -131,6 +135,7 @@ impl WorkspaceLayout {
             cells: vec![],
             pages: vec![Page { id: "feed-1".into(), kind: PAGE_FEED.into(), cells: vec![], fresh: false }, Page::grid("grid-1")],
             home_page: 1,
+            dock: Dock::default(),
         }
     }
 
@@ -915,8 +920,14 @@ pub struct Layout {
     pub columns: u32,
     #[serde(default, rename = "workspace")]
     pub workspaces: Vec<WorkspaceLayout>,
-    #[serde(default)]
-    pub dock: Dock,
+    /// Before docks moved into workspaces there was one global `[dock]`.
+    /// Loading copies it into every workspace (each showed it), then drops
+    /// it. Never written.
+    #[serde(default, rename = "dock", skip_serializing)]
+    pub legacy_dock: Option<Dock>,
+    /// Stand-in dock while there is no workspace at all (not saved).
+    #[serde(skip)]
+    pub spare_dock: Dock,
     #[serde(default, rename = "folder")]
     pub folders: Vec<Folder>,
     /// Set when the file came from a newer Tang: never written back.
@@ -999,8 +1010,10 @@ impl Layout {
                 cells: vec![],
                 pages: vec![Page { id: "home".into(), kind: PAGE_GRID.into(), cells, fresh: false }],
                 home_page: 0,
+                dock: Dock { icons_per_row: icons, rows: 1, slots: dock_slots.into_iter().map(Some).collect() },
             }],
-            dock: Dock { icons_per_row: icons, rows: 1, slots: dock_slots.into_iter().map(Some).collect() },
+            legacy_dock: None,
+            spare_dock: Dock::default(),
             folders: vec![],
             read_only: false,
             current_page: None,
@@ -1027,6 +1040,7 @@ impl Layout {
         let mut l: Layout = config::load(path)?;
         l.read_only = l.schema > SCHEMA;
         l.alias_old_ids();
+        l.split_legacy_dock();
         if !l.read_only {
             l.wordmark_text = l.wordmark_text.trim().to_string();
         }
@@ -1045,6 +1059,49 @@ impl Layout {
             l.pin_widget_cols();
         }
         Ok(l)
+    }
+
+    /// The old global dock goes into every workspace: each of them showed
+    /// it, so nothing changes on screen after the upgrade; from then on the
+    /// copies are independent. A workspace that already has its own dock
+    /// (file written by this version) keeps it.
+    fn split_legacy_dock(&mut self) {
+        let Some(d) = self.legacy_dock.take() else { return };
+        for w in &mut self.workspaces {
+            if w.dock.is_empty() {
+                w.dock = d.clone();
+            }
+        }
+        if self.workspaces.is_empty() {
+            self.spare_dock = d;
+        }
+    }
+
+    /// Dock of workspace `ws` (empty stand-in when it doesn't exist).
+    pub fn ws_dock(&self, ws: usize) -> &Dock {
+        self.workspaces.get(ws).map_or(&self.spare_dock, |w| &w.dock)
+    }
+
+    pub fn ws_dock_mut(&mut self, ws: usize) -> &mut Dock {
+        match self.workspaces.get_mut(ws) {
+            Some(w) => &mut w.dock,
+            None => &mut self.spare_dock,
+        }
+    }
+
+    /// Dock of the workspace home shows (the default one).
+    pub fn dock(&self) -> &Dock {
+        self.ws_dock(self.default_workspace())
+    }
+
+    pub fn dock_mut(&mut self) -> &mut Dock {
+        let ws = self.default_workspace();
+        self.ws_dock_mut(ws)
+    }
+
+    /// Every dock, for "is this folder placed anywhere" checks.
+    pub fn all_dock_items(&self) -> impl Iterator<Item = &Item> {
+        self.workspaces.iter().flat_map(|w| w.dock.items()).chain(self.spare_dock.items())
     }
 
     /// Map pre-rename ids to their current names (in memory; a read-only
@@ -1073,11 +1130,11 @@ impl Layout {
         }
         self.seeded = true;
         let ws = self.default_workspace();
-        if !self.dock.is_empty() || self.workspaces.get(ws).is_none() || self.all_cells(ws).next().is_some() {
+        if !self.ws_dock(ws).is_empty() || self.workspaces.get(ws).is_none() || self.all_cells(ws).next().is_some() {
             return true;
         }
-        let n = self.dock.capacity();
-        self.dock.slots = ranked.iter().take(n).cloned().map(|a| Some(Item::App(a))).collect();
+        let n = self.ws_dock(ws).capacity();
+        self.ws_dock_mut(ws).slots = ranked.iter().take(n).cloned().map(|a| Some(Item::App(a))).collect();
         // Placed widgets (the wordmark, the lowdown) own their cells: seed around them.
         let page = self.grid_page_id(ws);
         let widgets: Vec<HostedWidget> = self.widgets.iter().filter(|w| w.at.is_some() && self.widget_on(w, ws, &page)).cloned().collect();
@@ -1336,12 +1393,22 @@ impl Layout {
     /// immediately to its right, and a new grid page is inserted there when
     /// none has room. Returns the new pages.
     pub fn set_dock_density(&mut self, ws: usize, cols: u32, rows: u32, icons_per_row: u32, dock_rows: u32) -> Vec<(usize, String)> {
-        let moved = remap_dock(&mut self.dock, icons_per_row, dock_rows);
-        if moved.is_empty() || ws >= self.workspaces.len() {
-            return vec![];
+        // Density is one setting: every workspace's dock takes it, and each
+        // workspace's overflow goes to its own grid pages.
+        remap_dock(&mut self.spare_dock, icons_per_row, dock_rows);
+        let mut out = vec![];
+        for w in 0..self.workspaces.len() {
+            let moved = remap_dock(&mut self.workspaces[w].dock, icons_per_row, dock_rows);
+            if moved.is_empty() {
+                continue;
+            }
+            let start = self.grid_index(w).unwrap_or(0);
+            let pages = self.overflow_right(w, start, moved, cols.max(1), rows.max(1));
+            if w == ws {
+                out = pages;
+            }
         }
-        let start = self.grid_index(ws).unwrap_or(0);
-        self.overflow_right(ws, start, moved, cols.max(1), rows.max(1))
+        out
     }
 
     /// Seat `items` in the first free cells of grid page `pi` of `ws` (its
@@ -1550,7 +1617,7 @@ impl Layout {
                 }
             }
         }
-        for it in self.dock.items() {
+        for it in self.all_dock_items() {
             take(it, &mut set);
         }
         set
@@ -1566,7 +1633,7 @@ impl Layout {
                 out.push(a.clone());
             }
         };
-        let items = self.workspaces.get(ws).into_iter().flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter()).map(|c| &c.item)).chain(self.dock.items());
+        let items = self.workspaces.get(ws).into_iter().flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter()).map(|c| &c.item)).chain(self.ws_dock(ws).items());
         for it in items {
             match it {
                 Item::App(a) => push(a, &mut out),
@@ -1593,8 +1660,12 @@ impl Layout {
             }
         }
         match &with {
-            Some(it) => self.dock.items_mut().filter(|s| **s == f).for_each(|s| *s = it.clone()),
-            None => self.dock.remove_item(&f),
+            Some(it) => {
+                for w in &mut self.workspaces {
+                    w.dock.items_mut().filter(|s| **s == f).for_each(|s| *s = it.clone());
+                }
+            }
+            None => self.workspaces.iter_mut().for_each(|w| w.dock.remove_item(&f)),
         }
     }
 
@@ -1602,8 +1673,7 @@ impl Layout {
     /// bug, or a hand-edited / restored layout.toml): invisible forever.
     pub fn orphan_folders(&self) -> Vec<String> {
         let placed: BTreeSet<&str> = self
-            .dock
-            .items()
+            .all_dock_items()
             .chain(self.workspaces.iter().flat_map(|w| w.pages.iter().flat_map(|p| p.cells.iter().map(|c| &c.item))))
             .filter_map(|it| match it {
                 Item::Folder(f) => Some(f.as_str()),
@@ -1683,7 +1753,7 @@ impl Layout {
         let Some(f) = self.folder(id).cloned() else { return false };
         let page_widgets = self.page_widgets(ws);
         let mut cells = self.cells(ws).clone();
-        let mut dock = self.dock.slots.clone();
+        let mut dock = self.ws_dock(ws).slots.clone();
         let mut apps = f.apps.clone().into_iter();
         let fi = Item::Folder(id.into());
         if let Some(c) = cells.iter_mut().find(|c| c.item == fi) {
@@ -1701,7 +1771,7 @@ impl Layout {
             cells.push(Cell { row: p.row, col: p.col, item: Item::App(a) });
         }
         *self.cells_mut(ws) = cells;
-        self.dock.slots = dock;
+        self.ws_dock_mut(ws).slots = dock;
         self.folders.retain(|x| x.id != id);
         true
     }
@@ -1713,8 +1783,8 @@ impl Layout {
         self.all_cells(ws).any(|c| matches!(&c.item, Item::App(a) if a == id)) || self.folder_of(id).is_some()
     }
 
-    pub fn in_dock(&self, id: &AppId) -> bool {
-        self.dock.items().any(|s| matches!(s, Item::App(a) if a == id))
+    pub fn in_dock(&self, ws: usize, id: &AppId) -> bool {
+        self.ws_dock(ws).items().any(|s| matches!(s, Item::App(a) if a == id))
     }
 
     /// Pin to the first free cell of the default workspace.
@@ -1741,25 +1811,25 @@ impl Layout {
         false
     }
 
-    pub fn pin_dock(&mut self, id: &AppId) -> bool {
-        if self.in_dock(id) {
+    /// Into the first free slot of workspace `ws`'s dock.
+    pub fn pin_dock(&mut self, ws: usize, id: &AppId) -> bool {
+        if self.in_dock(ws, id) {
             return false;
         }
-        let Some(i) = self.dock.first_free() else { return false };
-        self.dock.put(i, Item::App(id.clone()));
+        let Some(i) = self.ws_dock(ws).first_free() else { return false };
+        self.ws_dock_mut(ws).put(i, Item::App(id.clone()));
         true
     }
 
-    /// Remove from home (default workspace) and dock.
-    pub fn unpin(&mut self, id: &AppId) {
+    /// Remove from home and dock of workspace `ws`.
+    pub fn unpin(&mut self, ws: usize, id: &AppId) {
         let it = Item::App(id.clone());
-        let ws = self.default_workspace();
         if let Some(w) = self.workspaces.get_mut(ws) {
             for p in &mut w.pages {
                 p.cells.retain(|c| c.item != it);
             }
         }
-        self.dock.remove_item(&it);
+        self.ws_dock_mut(ws).remove_item(&it);
     }
 
     /// The popup's Remove (Launcher3): drop only the long-pressed
@@ -1781,8 +1851,8 @@ impl Layout {
                 cells.len() != n
             }
             Instance::Dock(i) => {
-                if self.dock.slots.get(*i).and_then(Option::as_ref) == Some(&it) {
-                    self.dock.take(*i);
+                if self.ws_dock(ws).slots.get(*i).and_then(Option::as_ref) == Some(&it) {
+                    self.ws_dock_mut(ws).take(*i);
                     true
                 } else {
                     false
@@ -2136,7 +2206,7 @@ impl ReorderSnap {
         if let Some(p) = l.workspaces.get_mut(self.ws).and_then(|w| w.pages.get_mut(self.page)) {
             p.cells = self.cells.clone();
         }
-        l.dock = self.dock.clone();
+        *l.ws_dock_mut(self.ws) = self.dock.clone();
     }
 }
 
@@ -2147,7 +2217,7 @@ impl ReorderSnap {
 /// there's no room.
 pub fn apply_reorder_preview(l: &mut Layout, ws: usize, from: &Source, same_page: bool, target: &Target, centre: Option<(f32, f32)>, cols: u32, rows: u32) -> Option<ReorderSnap> {
     let page = l.grid_index(ws)?;
-    let snap = ReorderSnap { ws, page, cells: l.cells(ws).clone(), dock: l.dock.clone() };
+    let snap = ReorderSnap { ws, page, cells: l.cells(ws).clone(), dock: l.ws_dock(ws).clone() };
     match target {
         Target::Home(at) => {
             let mut cells = snap.cells.clone();
@@ -2167,7 +2237,7 @@ pub fn apply_reorder_preview(l: &mut Layout, ws: usize, from: &Source, same_page
             let at = dock.pos_of(*i);
             let (_, moved) = reorder_icon(&dock.as_cells(), dock.icons_per_row.max(1), dock.rows.max(1), at, centre)?;
             dock.set_cells(moved);
-            l.dock = dock;
+            *l.ws_dock_mut(snap.ws) = dock;
         }
         Target::Outside => return None,
     }
@@ -2372,7 +2442,7 @@ mod tests {
         let mut l = Layout::default();
         let ws = l.default_workspace();
         assert!(l.pin_home(&a, 4, 4));
-        assert!(l.pin_dock(&a));
+        assert!(l.pin_dock(l.default_workspace(), &a));
         let pos = l.cells(ws)[0].pos();
         // Wrong slot / wrong cell: nothing changes.
         assert!(!l.remove_instance(ws, &a, &Instance::Dock(3)));
@@ -2380,12 +2450,12 @@ mod tests {
         assert!(l.holds_instance(ws, &a, &Instance::Home(pos)));
         // Home copy goes, dock copy stays.
         assert!(l.remove_instance(ws, &a, &Instance::Home(pos)));
-        assert!(!l.on_home(&a) && l.in_dock(&a));
+        assert!(!l.on_home(&a) && l.in_dock(l.default_workspace(), &a));
         // Dock copy by its slot.
         assert!(l.pin_home(&a, 4, 4));
-        let slot = l.dock.slots.iter().position(|s| s.as_ref() == Some(&Item::App(a.clone()))).unwrap();
+        let slot = l.dock().slots.iter().position(|s| s.as_ref() == Some(&Item::App(a.clone()))).unwrap();
         assert!(l.remove_instance(ws, &a, &Instance::Dock(slot)));
-        assert!(l.on_home(&a) && !l.in_dock(&a));
+        assert!(l.on_home(&a) && !l.in_dock(l.default_workspace(), &a));
         // No instance (drawer / search): nothing to remove.
         assert!(!l.holds_instance(ws, &a, &Instance::None));
         assert!(!l.remove_instance(ws, &a, &Instance::None));
@@ -2598,8 +2668,8 @@ mod tests {
         assert!(l.workspaces[0].default);
         assert_eq!(l.workspaces[0].pages[0].cells[5], cell(1, 0, "p/5"));
         assert_eq!(l.workspaces[0].pages[0].id, "home");
-        assert_eq!(l.dock.slots, slots(&["d/a", "d/b"]));
-        assert_eq!(l.dock.icons_per_row, DEFAULT_DOCK_ICONS);
+        assert_eq!(l.dock().slots, slots(&["d/a", "d/b"]));
+        assert_eq!(l.dock().icons_per_row, DEFAULT_DOCK_ICONS);
     }
 
     #[test]
@@ -2673,7 +2743,7 @@ mod tests {
         let gi = l.grid_index(ws).unwrap();
         // Shown page full (2×2), nothing to its right.
         *l.cells_mut(ws) = (0..4).map(|i| cell(i / 2, i % 2, &format!("h{i}"))).collect();
-        l.dock = Dock { icons_per_row: 5, rows: 1, slots: slots(&["a", "b", "c", "d", "e"]) };
+        *l.dock_mut() = Dock { icons_per_row: 5, rows: 1, slots: slots(&["a", "b", "c", "d", "e"]) };
         let n_pages = l.workspaces[ws].pages.len();
         let new = l.set_dock_density(ws, 2, 2, 3, 1);
         assert_eq!(new.len(), 1);
@@ -2681,7 +2751,7 @@ mod tests {
         let right = &l.workspaces[ws].pages[gi + 1];
         assert!(right.is_grid());
         assert_eq!(right.cells, vec![cell(0, 0, "d"), cell(0, 1, "e")]);
-        assert_eq!(l.dock.len(), 3);
+        assert_eq!(l.dock().len(), 3);
     }
 
     #[test]
@@ -2692,7 +2762,7 @@ mod tests {
         *l.cells_mut(ws) = (0..3).map(|i| cell(i / 2, i % 2, &format!("h{i}"))).collect();
         let at = l.workspaces[ws].insert_grid_after(gi);
         l.workspaces[ws].pages[at].cells = vec![cell(0, 0, "r")];
-        l.dock = Dock { icons_per_row: 4, rows: 1, slots: slots(&["a", "b", "c", "d"]) };
+        *l.dock_mut() = Dock { icons_per_row: 4, rows: 1, slots: slots(&["a", "b", "c", "d"]) };
         let new = l.set_dock_density(ws, 2, 2, 2, 1);
         assert!(new.is_empty());
         assert_eq!(l.workspaces[ws].pages[gi].cells.last(), Some(&cell(1, 1, "c")));
@@ -2737,13 +2807,13 @@ mod tests {
     #[test]
     fn dock_reorder_preview_restores() {
         let mut l = Layout::default();
-        l.dock = Dock { icons_per_row: 4, rows: 1, slots: slots(&["a", "b", "c", "d"]) };
+        *l.dock_mut() = Dock { icons_per_row: 4, rows: 1, slots: slots(&["a", "b", "c", "d"]) };
         let ws = l.default_workspace();
         let orig = l.clone();
         let snap = apply_reorder_preview(&mut l, ws, &Source::Dock(0), true, &Target::Dock(2), None, 4, 4).expect("room");
-        assert!(!l.dock.contains(&app("a")));
-        assert_eq!(l.dock.len(), 3);
-        assert_eq!(layout_for_save(&l, Some(&snap)).dock, orig.dock);
+        assert!(!l.dock().contains(&app("a")));
+        assert_eq!(l.dock().len(), 3);
+        assert_eq!(layout_for_save(&l, Some(&snap)).dock(), orig.dock());
         snap.restore(&mut l);
         assert_eq!(l, orig);
     }
@@ -2895,16 +2965,39 @@ mod tests {
     fn schema_2_packed_dock_reads_as_slots_and_writes_cells() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("layout.toml");
-        std::fs::write(&p, "schema = 2\n\n[dock]\nicons_per_row = 5\nrows = 1\nslots = [{ app = \"a/A\" }, { app = \"b/B\" }]\n").unwrap();
+        std::fs::write(&p, "schema = 2\n\n[[workspace]]\nid = \"home\"\nname = \"Home\"\norder = 0\ndefault = true\n\n[dock]\nicons_per_row = 5\nrows = 1\nslots = [{ app = \"a/A\" }, { app = \"b/B\" }]\n").unwrap();
         let mut l = Layout::load(&p, &Config::default()).unwrap();
         assert_eq!(l.schema, SCHEMA);
-        assert_eq!(l.dock.slots, slots(&["a/A", "b/B"]));
-        l.dock.take(0);
+        assert_eq!(l.dock().slots, slots(&["a/A", "b/B"]));
+        l.dock_mut().take(0);
         l.save(&p).unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
-        assert!(text.contains("[[dock.cell]]") && !text.contains("slots"), "{text}");
+        assert!(text.contains("[[workspace.dock.cell]]") && !text.contains("slots"), "{text}");
         let back = Layout::load(&p, &Config::default()).unwrap();
-        assert_eq!(back.dock.slots, slots(&["", "b/B"]));
+        assert_eq!(back.dock().slots, slots(&["", "b/B"]));
+    }
+
+    #[test]
+    fn global_dock_moves_into_every_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("layout.toml");
+        let ws = |id: &str, d: bool| format!("[[workspace]]\nid = \"{id}\"\nname = \"{id}\"\norder = 0\ndefault = {d}\n\n");
+        let text = format!("schema = {SCHEMA}\n\n{}{}[dock]\nicons_per_row = 4\nrows = 1\n\n[[dock.cell]]\nslot = 1\napp = \"a/A\"\n", ws("home", true), ws("work", false));
+        std::fs::write(&p, text).unwrap();
+        let mut l = Layout::load(&p, &Config::default()).unwrap();
+        assert!(l.legacy_dock.is_none());
+        for w in &l.workspaces {
+            assert_eq!(w.dock.slots, slots(&["", "a/A"]), "{}", w.id);
+            assert_eq!(w.dock.icons_per_row, 4);
+        }
+        // Independent from now on, and the global table is gone on disk.
+        l.workspaces[1].dock.take(1);
+        l.save(&p).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(!text.contains("\n[dock]") && !text.contains("\n[[dock.cell]]"), "{text}");
+        let back = Layout::load(&p, &Config::default()).unwrap();
+        assert_eq!(back.workspaces[0].dock.slots, slots(&["", "a/A"]));
+        assert!(back.workspaces[1].dock.is_empty());
     }
 
     #[test]
@@ -2914,14 +3007,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("layout.toml");
         let mut l = Layout::load(&p, &Config::default()).unwrap();
-        l.dock.slots = slots(&["d/a"]);
+        l.dock_mut().slots = slots(&["d/a"]);
         l.save(&p).unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
         assert!(text.contains("[home]"), "{text}");
         let text = text.replacen("[home]\n", "[home]\nsuggestions = true\n", 1);
         std::fs::write(&p, &text).unwrap();
         let back = Layout::load(&p, &Config::default()).unwrap();
-        assert_eq!(back.dock.slots, slots(&["d/a"]));
+        assert_eq!(back.dock().slots, slots(&["d/a"]));
         back.save(&p).unwrap();
         assert!(!std::fs::read_to_string(&p).unwrap().contains("suggestions"));
     }
@@ -2931,14 +3024,14 @@ mod tests {
         let mut l = Layout::migrate(&Config::default());
         let ranked: Vec<AppId> = (0..20).map(|i| format!("p/{i}").as_str().into()).collect();
         assert!(l.seed(&ranked, 4, 5));
-        assert_eq!(l.dock.slots.len(), 5);
+        assert_eq!(l.dock().slots.len(), 5);
         assert_eq!(l.cells(0).len(), 8);
         assert_eq!(l.cells(0)[0], cell(0, 0, "p/5"));
-        l.unpin(&"p/0".into());
+        l.unpin(l.default_workspace(), &"p/0".into());
         l.cells_mut(0).clear();
-        l.dock.slots.clear();
+        l.dock_mut().slots.clear();
         assert!(!l.seed(&ranked, 4, 5));
-        assert!(l.dock.slots.is_empty());
+        assert!(l.dock().slots.is_empty());
     }
 
     #[test]
@@ -2946,11 +3039,11 @@ mod tests {
         let mut l = Layout::migrate(&Config::default());
         let a: AppId = "a/A".into();
         assert!(l.pin_home(&a, 4, 1));
-        assert!(l.pin_dock(&a));
-        assert!(!l.pin_dock(&a));
-        assert!(l.on_home(&a) && l.in_dock(&a));
-        l.unpin(&a);
-        assert!(!l.on_home(&a) && !l.in_dock(&a));
+        assert!(l.pin_dock(l.default_workspace(), &a));
+        assert!(!l.pin_dock(l.default_workspace(), &a));
+        assert!(l.on_home(&a) && l.in_dock(l.default_workspace(), &a));
+        l.unpin(l.default_workspace(), &a);
+        assert!(!l.on_home(&a) && !l.in_dock(l.default_workspace(), &a));
     }
 
     #[test]
@@ -3048,7 +3141,7 @@ mod tests {
         assert!(l.pin_home(&b, 1, 1));
         assert_eq!(l.workspaces[0].pages[1].cells.len(), 1);
         assert!(l.on_home(&b));
-        l.unpin(&b);
+        l.unpin(l.default_workspace(), &b);
         assert!(!l.on_home(&b));
         assert!(!l.pin_home(&b, 0, 0));
     }
@@ -3119,9 +3212,9 @@ mod tests {
         assert!(l.folders.is_empty());
         // Dissolve: one app left → the tile becomes that app.
         let g = l.make_folder("G", vec![c.clone()]);
-        l.dock.slots.push(Some(Item::Folder(g.clone())));
+        l.dock_mut().slots.push(Some(Item::Folder(g.clone())));
         l.dissolve_small_folders();
-        assert_eq!(l.dock.slots.last(), Some(&Some(Item::App(c.clone()))));
+        assert_eq!(l.dock().slots.last(), Some(&Some(Item::App(c.clone()))));
         // Remove: apps go to the drawer only.
         let h = l.make_folder("H", vec![a.clone(), b.clone()]);
         l.cells_mut(0).push(Cell { row: 3, col: 0, item: Item::Folder(h.clone()) });
@@ -3142,7 +3235,7 @@ mod tests {
         let f = l.make_folder("Work", vec![t.clone(), o.clone()]);
         l.cells_mut(0).push(Cell { row: 0, col: 0, item: Item::App(a.clone()) });
         l.cells_mut(0).push(Cell { row: 0, col: 1, item: Item::Folder(f.clone()) });
-        l.dock.slots.push(Some(Item::Folder(f)));
+        l.dock_mut().slots.push(Some(Item::Folder(f)));
         let got = l.home_icon_apps(l.default_workspace());
         assert!(got.contains(&a) && got.contains(&t) && got.contains(&o));
         assert_eq!(got.iter().filter(|x| **x == t).count(), 1);
@@ -3166,7 +3259,7 @@ mod tests {
         }
         let f = l.make_folder("F", ids[10..12].to_vec());
         l.cells_mut(0).push(Cell { row: 2, col: 2, item: Item::Folder(f.clone()) });
-        l.dock = Dock { icons_per_row: 5, rows: 1, slots: ids[12..14].iter().cloned().map(Item::App).chain([Item::Folder(l.make_folder("D", vec!["d/1".into(), "d/2".into()]))]).map(Some).collect() };
+        *l.dock_mut() = Dock { icons_per_row: 5, rows: 1, slots: ids[12..14].iter().cloned().map(Item::App).chain([Item::Folder(l.make_folder("D", vec!["d/1".into(), "d/2".into()]))]).map(Some).collect() };
         let before = l.pinned_apps();
         let rows = 6;
         for cols in [4u32, 12, 4] {
@@ -3174,10 +3267,10 @@ mod tests {
             *l.cells_mut(0) = cells;
         }
         for ipr in [5u32, 3, 5] {
-            let mut dock = l.dock.clone();
+            let mut dock = l.dock().clone();
             let mut cells = l.cells(0).clone();
             set_dock_density(&mut dock, &mut cells, 4, rows, ipr, 1).expect("room");
-            l.dock = dock;
+            *l.dock_mut() = dock;
             *l.cells_mut(0) = cells;
         }
         assert_eq!(l.pinned_apps(), before);
@@ -3757,7 +3850,7 @@ mod spans_lock_tests {
 
     #[test]
     fn strip_keeps_a_page_the_user_just_added_until_it_was_used() {
-        let mut w = WorkspaceLayout { id: "w".into(), name: "W".into(), order: 0, default: true, theme: "default".into(), cells: vec![], pages: vec![Page::grid("home"), Page::grid("grid-1")], home_page: 0 };
+        let mut w = WorkspaceLayout { id: "w".into(), name: "W".into(), order: 0, default: true, theme: "default".into(), cells: vec![], pages: vec![Page::grid("home"), Page::grid("grid-1")], home_page: 0, dock: Dock::default() };
         w.pages[1].fresh = true;
         w.strip_empty_pages(0, |_| false);
         assert_eq!(w.pages.len(), 2, "fresh empty page survives a drag's cleanup");

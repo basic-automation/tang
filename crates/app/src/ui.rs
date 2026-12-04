@@ -2103,7 +2103,7 @@ impl LauncherView {
             if (1..=3).contains(&fresh.len()) {
                 let (cols, rows) = if self.home_dims.0 > 0 { self.home_dims } else { (self.layout.columns.min(lay::DEFAULT_COLUMNS), 4) };
                 for id in fresh {
-                    if !self.layout.on_home(&id) && !self.layout.in_dock(&id) && self.layout.pin_home(&id, cols, rows) {
+                    if !self.layout.on_home(&id) && !self.layout.in_dock(self.layout.default_workspace(), &id) && self.layout.pin_home(&id, cols, rows) {
                         log::info!("new app on home: {}", id.0);
                         self.layout_dirty = true;
                     }
@@ -2121,7 +2121,7 @@ impl LauncherView {
             let ids: Vec<AppId> = ranked.iter().map(|a| a.id.clone()).collect();
             let (cols, rows) = if self.home_dims.0 > 0 { self.home_dims } else { (self.layout.columns.min(lay::DEFAULT_COLUMNS), 4) };
             if self.layout.seed(&ids, cols, rows) {
-                log::info!("layout: seeded dock {} + home {}", self.layout.dock.len(), self.layout.all_cells(self.layout.default_workspace()).count());
+                log::info!("layout: seeded dock {} + home {}", self.layout.ws_dock(self.current_ws()).len(), self.layout.all_cells(self.layout.default_workspace()).count());
                 self.layout_dirty = true;
             }
         }
@@ -3645,7 +3645,7 @@ impl LauncherView {
         let icon = lay::grid_icon_for(cell_w, cols);
         let labels = self.layout.home.labels && cell_w >= 40.0;
         let cell_h = icon + if labels { label_h() + 4.0 } else { 0.0 } + 8.0;
-        let dock = self.layout.dock.clone();
+        let dock = self.layout.ws_dock(self.current_ws()).clone();
         let slot_w = (vw - 24.0) / dock.icons_per_row as f32;
         let dock_icon = lay::dock_icon(slot_w);
         let chevron_h = if self.layout.home.swipe_drawer { 12.0 } else { 0.0 };
@@ -4032,10 +4032,10 @@ impl LauncherView {
         let ws = self.current_ws();
         let wiggle = if let Some(c) = self.layout.cells(ws).iter().find(|c| c.item == Item::App(id.clone())) {
             Some(WiggleTarget::Cell(c.row))
-        } else if self.layout.dock.contains(&Item::App(id.clone())) {
+        } else if self.layout.ws_dock(self.current_ws()).contains(&Item::App(id.clone())) {
             Some(WiggleTarget::Dock)
         } else {
-            self.layout.cells(ws).iter().map(|c| &c.item).chain(self.layout.dock.items()).find_map(|it| match it {
+            self.layout.cells(ws).iter().map(|c| &c.item).chain(self.layout.ws_dock(self.current_ws()).items()).find_map(|it| match it {
                 Item::Folder(f) if self.layout.folder(f).is_some_and(|x| x.apps.contains(&id)) => Some(WiggleTarget::Folder(f.clone())),
                 _ => None,
             })
@@ -5950,9 +5950,9 @@ impl LauncherView {
         let g = self.geo;
         let (x, y): (f32, f32) = (p.x.into(), p.y.into());
         if y >= g.dock_top && y < g.pill_top {
-            let r = (((g.dock_bottom - y).max(0.0) / g.dock_row_h).floor() as u32).min(self.layout.dock.rows.saturating_sub(1));
-            let k = (((x - g.x0) / g.slot_w).floor().max(0.0) as u32).min(self.layout.dock.icons_per_row - 1);
-            return lay::Target::Dock((r * self.layout.dock.icons_per_row + k) as usize);
+            let r = (((g.dock_bottom - y).max(0.0) / g.dock_row_h).floor() as u32).min(self.layout.ws_dock(self.current_ws()).rows.saturating_sub(1));
+            let k = (((x - g.x0) / g.slot_w).floor().max(0.0) as u32).min(self.layout.ws_dock(self.current_ws()).icons_per_row - 1);
+            return lay::Target::Dock((r * self.layout.ws_dock(self.current_ws()).icons_per_row + k) as usize);
         }
         if y >= g.grid_y0 && y < g.dock_top && g.rows > 0 {
             // Rows counted up from the dock (the grid ends on it).
@@ -6150,7 +6150,7 @@ impl LauncherView {
             lay::Target::Home(pos) => {
                 self.layout.cells(ws).iter().find(|c| c.pos() == *pos).map(|c| c.item.clone())
             }
-            lay::Target::Dock(i) => self.layout.dock.get(*i).cloned(),
+            lay::Target::Dock(i) => self.layout.ws_dock(self.current_ws()).get(*i).cloned(),
             _ => None,
         }
     }
@@ -6302,7 +6302,7 @@ impl LauncherView {
                 Some((g.x0 + (p.col as f32 + 0.5) * g.cell_w, full_top + p.row as f32 * g.cell_h + 4.0 + icon / 2.0, icon))
             }
             lay::Target::Dock(i) => {
-                let ipr = self.layout.dock.icons_per_row.max(1) as usize;
+                let ipr = self.layout.ws_dock(self.current_ws()).icons_per_row.max(1) as usize;
                 let (r, k) = (i / ipr, i % ipr);
                 Some((g.x0 + (k as f32 + 0.5) * g.slot_w, g.dock_bottom - (r as f32 + 0.5) * g.dock_row_h, lay::dock_icon(g.slot_w)))
             }
@@ -6559,7 +6559,7 @@ impl LauncherView {
                 match &d.from {
                     lay::Source::Home(pos) => self.layout.cells_mut(ws).retain(|c| c.pos() != *pos),
                     lay::Source::Dock(j) => {
-                        self.layout.dock.take(*j);
+                        self.layout.ws_dock_mut(self.current_ws()).take(*j);
                     }
                     _ => {}
                 }
@@ -6586,7 +6586,7 @@ impl LauncherView {
                     // Found by identity (the target's own slot / cell).
                     match target {
                         lay::Target::Dock(_) => {
-                            if let Some(s) = self.layout.dock.items_mut().find(|s| **s == old) {
+                            if let Some(s) = self.layout.ws_dock_mut(self.current_ws()).items_mut().find(|s| **s == old) {
                                 *s = new;
                             }
                         }
@@ -6616,7 +6616,7 @@ impl LauncherView {
                         match &d.from {
                             lay::Source::Home(pos) => self.layout.cells_mut(ws).retain(|c| c.pos() != *pos),
                             lay::Source::Dock(i) => {
-                                self.layout.dock.take(*i);
+                                self.layout.ws_dock_mut(self.current_ws()).take(*i);
                             }
                             _ => {}
                         }
@@ -6647,7 +6647,7 @@ impl LauncherView {
             let ws = self.current_ws();
             if let Some(c) = self.layout.cells(ws).iter().find(|c| c.item == d.item) {
                 from = lay::Source::Home(c.pos());
-            } else if let Some(i) = self.layout.dock.position(&d.item) {
+            } else if let Some(i) = self.layout.ws_dock(self.current_ws()).position(&d.item) {
                 from = lay::Source::Dock(i);
             }
         }
@@ -6659,7 +6659,7 @@ impl LauncherView {
         let cells = std::mem::take(self.layout.cells_mut(ws));
         let (from, to) = (from, to);
         let mut cells = lay::with_widget_blocks(&cells, &self.layout.page_widgets(ws), cols, None);
-        let fb = lay::drop_item_at(&mut cells, &mut self.layout.dock, cols, rows, d.item.clone(), from, to.clone(), centre);
+        let fb = lay::drop_item_at(&mut cells, self.layout.ws_dock_mut(self.current_ws()), cols, rows, d.item.clone(), from, to.clone(), centre);
         lay::strip_widget_blocks(&mut cells);
 
         *self.layout.cells_mut(ws) = cells;
@@ -7058,8 +7058,8 @@ impl LauncherView {
             columns: lay::clamp_columns(self.layout.columns, vw),
             labels: h.labels,
             rotation: h.allow_rotation,
-            dock_icons: self.layout.dock.icons_per_row,
-            dock_rows: self.layout.dock.rows,
+            dock_icons: self.layout.ws_dock(self.current_ws()).icons_per_row,
+            dock_rows: self.layout.ws_dock(self.current_ws()).rows,
             haptics: h.haptics,
             swipe_drawer: h.swipe_drawer,
             swipe_down: h.swipe_down_notifications,
@@ -7388,7 +7388,7 @@ impl LauncherView {
                 })).into_any_element()));
             }
             TSection::Dock => {
-                let dock = self.layout.dock.clone();
+                let dock = self.layout.ws_dock(self.current_ws()).clone();
                 kids.push((None, self.mini_home(vw)));
                 kids.push((Some("set-dock-icons"), div().id("set-dock-icons").flex_none().bg(tang_ui::enter::fade(c(t.accent()), 0.28 * self.settings_flash_lv("set-dock-icons"))).child(self.slider(SliderKey::DockIcons, lay::MIN_DOCK_ICONS, lay::fit_dock_icons(vw), dock.icons_per_row, "Icons per row", "Lowering moves the rightmost dock apps to home", cx)).into_any_element()));
                 kids.push((Some("set-dock-rows"), div().id("set-dock-rows").flex_none().min_h(px(64.0)).px_4().flex().items_center().gap_3()
@@ -7409,7 +7409,7 @@ impl LauncherView {
                                 .text_color(c(if self.tog(60, n as u64, on) > 0.5 { t.bg() } else { t.text() }))
                                 .child(n.to_string())
                                 .on_click(cx.listener(move |v, _, _w, cx| {
-                                    let d = v.layout.dock.clone();
+                                    let d = v.layout.ws_dock(v.current_ws()).clone();
                                     if d.rows != n {
                                         v.set_dock(d.icons_per_row, n, cx);
                                     }
@@ -7640,7 +7640,7 @@ impl LauncherView {
         };
         let icons = match self.slider_pending {
             Some((SliderKey::DockIcons, v)) => v,
-            _ => self.layout.dock.icons_per_row,
+            _ => self.layout.ws_dock(self.current_ws()).icons_per_row,
         };
         let rows = self.home_dims.1.max(1);
         let ws = self.current_ws();
@@ -7648,7 +7648,7 @@ impl LauncherView {
         // Fixed frame: sliding must not change the preview's size (the
         // settings list below would reflow under the finger).
         let (w, h, pad) = (160.0, 224.0, 8.0);
-        let dock_rows = self.layout.dock.rows as f32;
+        let dock_rows = self.layout.ws_dock(self.current_ws()).rows as f32;
         let grid_h = h - 2.0 * pad - 16.0 - 4.0 - dock_rows * ((w - 2.0 * pad) / icons.max(1) as f32).min(24.0);
         let cell = ((w - 2.0 * pad) / cols as f32).min(grid_h / rows as f32);
         let dot = |on: bool, sz: f32| {
@@ -7667,7 +7667,7 @@ impl LauncherView {
         }
         let slot = ((w - 2.0 * pad) / icons as f32).min(24.0);
         let mut dock = div().flex().flex_col().pt_1();
-        for _ in 0..self.layout.dock.rows {
+        for _ in 0..self.layout.ws_dock(self.current_ws()).rows {
             dock = dock.child(div().flex().children((0..icons).map(|_| dot(true, slot))));
         }
         div()
@@ -7697,7 +7697,7 @@ impl LauncherView {
                 }
             }
             SliderKey::DockIcons => {
-                let d = self.layout.dock.clone();
+                let d = self.layout.ws_dock(self.current_ws()).clone();
                 if v != d.icons_per_row {
                     self.set_dock(v, d.rows, cx);
                 }
@@ -8874,7 +8874,7 @@ impl LauncherView {
             div().absolute().left(px(x + 2.0)).top(px(y + 2.0)).w(px(w - 4.0)).h(px(h - 4.0)).rounded(px(16.0)).border_2().border_color(col).into_any_element()
         };
         let dock_rect = |i: usize| {
-            let ipr = self.layout.dock.icons_per_row.max(1) as usize;
+            let ipr = self.layout.ws_dock(self.current_ws()).icons_per_row.max(1) as usize;
             let (r, k) = (i / ipr, i % ipr);
             (g.x0 + k as f32 * g.slot_w, g.dock_bottom - (r as f32 + 1.0) * g.dock_row_h, g.slot_w, g.dock_row_h)
         };
@@ -8926,7 +8926,7 @@ impl LauncherView {
                 }
             }
             lay::Target::Dock(i) => {
-                let mut dock = self.layout.dock.clone();
+                let mut dock = self.layout.ws_dock(self.current_ws()).clone();
                 if let lay::Source::Dock(j) = d.from {
                     dock.take(j);
                 }
@@ -9215,7 +9215,7 @@ impl LauncherView {
         if !self.layout.on_home(&id) {
             pins.push(MenuItem::AddHome);
         }
-        if !self.layout.in_dock(&id) && self.layout.dock.has_room() {
+        if !self.layout.in_dock(self.current_ws(), &id) && self.layout.ws_dock(self.current_ws()).has_room() {
             pins.push(MenuItem::AddDock);
         }
         if tang_android_bridge::widgets::providers().iter().any(|p| p.package == raw_pkg) {
@@ -10221,9 +10221,9 @@ impl LauncherView {
                             let (cols, rows) = v.home_dims;
                             let ok = match item {
                                 MenuItem::AddHome => v.layout.pin_home(&id, cols.max(4), rows.max(1)),
-                                MenuItem::AddDock => v.layout.pin_dock(&id),
+                                MenuItem::AddDock => v.layout.pin_dock(v.current_ws(), &id),
                                 _ => {
-                                    v.layout.unpin(&id);
+                                    v.layout.unpin(v.current_ws(), &id);
                                     true
                                 }
                             };
