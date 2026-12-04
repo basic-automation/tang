@@ -699,6 +699,40 @@ impl<K: Hash + Eq + Clone> Toggles<K> {
     }
 }
 
+impl<K: Hash + Eq + Clone> Toggles<K> {
+    /// Like [`level`](Self::level) but a plain `ms` crossfade (ease-out,
+    /// no overshoot), time-scaled by `k`; reduce motion uses the same
+    /// duration (a fade is not motion). Reverses from where it is. Keys
+    /// must not be shared with [`level`](Self::level).
+    pub fn fade(&self, key: &K, on: bool, now: Instant, k: f32, ms: u64) -> (f32, bool) {
+        let k = k.max(tang_motion::env::MIN_TIME_SCALE);
+        let d = ms as f32 / 1000.0 * k;
+        let val = |t: &Tog| {
+            let x = (Flip::<u8>::elapsed(t.at, now) / d).clamp(0.0, 1.0);
+            let e = 1.0 - (1.0 - x) * (1.0 - x);
+            let target = if t.on { 1.0 } else { 0.0 };
+            (t.from + (target - t.from) * e, x < 1.0)
+        };
+        let mut m = self.m.borrow_mut();
+        sweep(&mut m, &self.calls, now, |t: &Tog| t.used);
+        match m.get_mut(key) {
+            None => {
+                let v = if on { 1.0 } else { 0.0 };
+                m.insert(key.clone(), Tog { used: now, on, from: v, at: now - std::time::Duration::from_secs(5) });
+                (v, false)
+            }
+            Some(t) => {
+                t.used = now;
+                if t.on != on {
+                    let (cur, _) = val(t);
+                    *t = Tog { used: now, on, from: cur, at: now };
+                }
+                val(t)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod toggle_tests {
     use super::*;
@@ -724,6 +758,19 @@ mod toggle_tests {
         let (v, _) = t.level(&3, true, t0 + Duration::from_millis(10), 1.0, true);
         let (v2, mv) = t.level(&3, true, t0 + Duration::from_millis(70), 1.0, true);
         assert!(v < 0.01 && v2 > 0.4 && v2 < 0.6 && mv);
+    }
+
+    #[test]
+    fn fade_is_exactly_ms_long() {
+        let t: Toggles<u8> = Toggles::default();
+        let t0 = Instant::now();
+        assert_eq!(t.fade(&1, false, t0, 1.0, 120), (0.0, false));
+        let (v, mv) = t.fade(&1, true, t0 + Duration::from_millis(10), 1.0, 120);
+        assert!(mv && v < 0.01);
+        let (v, mv) = t.fade(&1, true, t0 + Duration::from_millis(70), 1.0, 120);
+        assert!(mv && v > 0.5 && v < 1.0);
+        let (v, mv) = t.fade(&1, true, t0 + Duration::from_millis(131), 1.0, 120);
+        assert!(!mv && v == 1.0);
     }
 }
 

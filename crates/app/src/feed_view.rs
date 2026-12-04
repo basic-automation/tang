@@ -2173,7 +2173,8 @@ impl LauncherView {
             })));
         }
         // Error helper (danger) fades in with the field's danger border.
-        if let Some(s) = self.feed.status.clone() { let col = if self.feed_url_error().is_some() { t.danger() } else { t.accent() }; d = d.child(div().px_5().ty(Type::Details).text_color(c(col)).child(self.rolled(175, 0, &s))) }
+        let ek = self.fade(255, 0, self.feed_url_error().is_some(), 120);
+        if let Some(s) = self.feed.status.clone() { let (a, b) = (c(t.accent()), c(t.danger())); let col = gpui::Rgba { r: a.r + (b.r - a.r) * ek, g: a.g + (b.g - a.g) * ek, b: a.b + (b.b - a.b) * ek, a: a.a + (b.a - a.a) * ek }; d = d.child(div().px_5().ty(Type::Details).text_color(col).child(self.rolled(175, 0, &s))) }
         for (i, cand) in self.feed.candidates.clone().into_iter().enumerate() {
             let on = self.feed.picked.contains(&cand.found.url);
             let sub = match &cand.error { Some(e) => e.clone(), None => cand.preview.iter().take(2).cloned().collect::<Vec<_>>().join(" · ") };
@@ -2511,8 +2512,11 @@ impl LauncherView {
         let style = tang_ui::text_field::TextFieldStyle::from_theme(t).mono(true);
         let text = div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().ty(Type::Details).text_color(c(t.text()))
             .child(self.text_field_el("feed-editor-field", FocusedField::Feed(Field::Rules), &style, "", cx));
-        let err = !self.feed.rules_status.is_empty() && !self.feed.rules_status.starts_with('✓');
-        self.boxed_field(t, 0xFEED_F0, self.feed.focus == Some(Field::Rules), err).mx_5().p_3().flex().gap_2()
+        // The danger border (and its one shake) waits for blur/Save; the status
+        // line below stays live while typing, so the border doesn't flash per key.
+        let focused = self.feed.focus == Some(Field::Rules);
+        let err = !focused && !self.feed.rules_status.is_empty() && !self.feed.rules_status.starts_with('✓');
+        self.boxed_field(t, 0xFEED_F0, focused, err).mx_5().p_3().flex().gap_2()
             .child(nums).child(text)
     }
 
