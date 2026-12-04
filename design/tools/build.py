@@ -5466,11 +5466,10 @@ def ws_mock(b, f, t, x, y, nm, default=False, look=None, lift=False, rename=Fals
         cx = 6 + k * cw_ + (cw_ - sz) / 2; cy = WS_CH - 8 - 34 + (34 - sz) / 2
         b.rect(g, cx, cy, sz, sz, th["surface"], sz / 3)
         for q in range(4): b.rect(g, cx + 1 + (q % 2) * (sz / 2), cy + 1 + (q // 2) * (sz / 2), sz / 2 - 2, sz / 2 - 2, app_fill(th, apps[(k + q) % len(apps)] if apps else "x"), 2)
-    if rename:
-        b.rect(g, 8, 8, WS_CW - 16, 32, th["surface"], 8, stroke=th["accent"], sw=2)
-        tt(b, g, nm + "▏", 14, 15, WS_CW - 28, BODY, 12, th["text"])
-        b.ell(g, WS_CW / 2, WS_CH - 28, 20, th["accent"])
-        b.path(g, [(WS_CW / 2 - 7, WS_CH - 28), (WS_CW / 2 - 2, WS_CH - 23), (WS_CW / 2 + 8, WS_CH - 33)], th["bg"], 2.4)
+    if rename:   # renaming: the name chip shows the typed name with an accent ring (the field is in the sheet)
+        b.rect(g, 8, 8, len(nm) * 7.4 + 16, 28, th["surface"], 8, stroke=th["accent"], sw=2)
+        tt(b, g, nm, 16, 14, WS_CW - 60, BODY, 12, th["text"])
+        kebab(b, g, th, WS_CW - 24, 24)
     else:
         tt(b, g, nm, 12, 16, WS_CW - 60, BODY, 12, th["text"])
         kebab(b, g, th, WS_CW - 24, 24)
@@ -5490,7 +5489,7 @@ def ws_fab(b, f, t, label="New workspace"):
 WS_MENU_ROWS = ["Rename", "Set as default", "Move left", "Move right", "Delete…"]
 
 
-def ws_editor(b, name, x, y, menu=False, confirm=None, drag=False):
+def ws_editor(b, name, x, y, menu=False, confirm=None, drag=False, rename=False):
     t = THEMES[name]
     f = b.frame(f"Edit workspaces · {name}", x, y, W, H, t["bg"], clip=True)
     st_title(b, f, t, "Edit workspaces", y=64)
@@ -5513,11 +5512,15 @@ def ws_editor(b, name, x, y, menu=False, confirm=None, drag=False):
         ws_menu(b, f, t, W - 16 - 236, pos[1][1] + 48, [("Rename", "ok"), ("Set as default", "ok"), ("Move left", "ok"), ("Move right", "off"), ("Delete…", "danger")])
         tag += " · ⋮ menu"
         note(b, f, t, 0, 0, W, "⋮ holds every action: Rename, Set as default, Move left, Move right, Delete… (literal labels; ones that can't run sit at 38 %). A context card anchored under ⋮ and kept on screen; it rises 4 dp and fades; a tap outside closes it.")
+    elif rename:
+        ws_rename_sheet(b, f, t)
+        tag += " · rename (sheet)"
+        note(b, f, t, 0, 0, W, "Tap a card's name, or ⋮ → Rename: the standard Sheet rises over the keyboard with the standard boxed text field (name selected), then Cancel and Rename. The ✓ key submits; scrim or Back cancels. The card's name chip shows the typed name live.")
     elif confirm is not None:
         ws_confirm_sheet(b, f, t, confirm)
         tag += " · delete workspace (confirm)"
         note(b, f, t, 0, 0, W, "⋮ → Delete… opens confirm_sheet: 'Ditch Work?', 'Its apps hang back in the drawer.', Cancel and Remove (danger). Remove deletes the workspace and its look; the card's slot closes.")
-    elif not drag:
+    elif not drag and not rename:
         note(b, f, t, 0, 0, W, "Each card is that workspace's home screen in miniature: the phone's aspect, its own wallpaper, colours, home grid and dock. Cards wrap into a grid. Every action lives behind ⋮; + is the FAB. A new workspace copies the shown workspace's look (theme, colours, icons, wallpaper).")
     gbar(b, f, t); theme_tag(b, f, t, f"{name} · {tag}")
     return f
@@ -5533,7 +5536,7 @@ def ws_states(b, x, y):
     cellw, CAP = WS_CW + 48, 70
     cells = [("default", "Default · 2.5 accent ring and a 'Default' badge under the name.", tl),
              ("other", "Other workspace · 1.5 text ring; its own look and dock.", tl),
-             ("rename", "Rename · the name becomes a field; ✓ (and the ✓ key) submits, back cancels.", tl),
+             ("rename", "Renaming · the name chip gets an accent ring and shows the typed name; the field lives in the Rename workspace sheet.", tl),
              ("lift", "Dragged · lifted 6 dp with a text shadow, drawn over the others.", tl),
              ("system", "System wallpaper Tang can't read · says so instead of a blank card.", tl),
              ("dark", "Tang Dark ring and shadow around the same card.", td)]
@@ -5654,19 +5657,44 @@ def ws_mini_settings(b, c, t, dx, op):
     b.rect(c, 8 + dx, 112, 96, 18, t["accent"], 5, opacity=0.25 * (op or 1), name="pressed row")
 
 
+def ws_sheet_frame(b, f, t, sh_h, frac=1.0, kb=0):
+    """Sheet (component): scrim, surface with r24 top and a 2 dp text edge, grabber. Returns the sheet's top y."""
+    b.rect(f, 0, 0, W, H, "#000000", opacity=0.4 * frac, name="scrim")
+    sy = H - kb - sh_h * frac
+    b.rect(f, 0, sy, W, sh_h + kb + 32, t["surface"], (24, 24, 0, 0), stroke=t["text"], sw=2, opacity=frac if frac < 1 else None, name="sheet")
+    b.rect(f, W / 2 - 16, sy + 8, 32, 4, t["dim"], 2, name="grabber")
+    return sy
+
+
+def ws_buttons(b, f, t, y, go, danger=False):
+    """Button · Outlined Split (Cancel) + Button · Filled Split (go; danger fill on deletes)."""
+    bw = (W - 48 - 8) / 2
+    b.rect(f, 24, y, bw, 48, "none", 24, stroke=t["text"], sw=1.5, name="Button · Outlined · Cancel")
+    b.text(f, "Cancel", 24, y + 15, BODY, 14, t["text"], w=bw, align="center")
+    b.rect(f, 24 + bw + 8, y, bw, 48, t["danger"] if danger else t["text"], 24, name=f"Button · Filled · {go}")
+    b.text(f, go, 24 + bw + 8, y + 15, BODY, 14, t["on_danger"] if danger else t["bg"], w=bw, align="center")
+
+
 def ws_confirm_sheet(b, f, t, frac=1.0, ws="Work"):
-    """edit_view.rs confirm_sheet (DeleteWorkspace): scrim + bottom sheet; frac < 1 draws it part-way up (motion)."""
-    b.rect(f, 0, 0, W, H, t["text"], opacity=0.28 * frac, name="scrim")
-    sh_h = 216; sy = H - sh_h * frac
-    b.rect(f, 0, sy, W, sh_h + 32, t["surface"], 24, stroke=t["text"], sw=2, shadow=(t["accent"], 4, 4), opacity=frac if frac < 1 else None)
-    b.rect(f, W / 2 - 16, sy + 8, 32, 4, t["dim"], 2)
+    """edit_view.rs confirm_sheet (DeleteWorkspace) on the standard Sheet: title, danger callout, Cancel + Remove workspace."""
+    sy = ws_sheet_frame(b, f, t, 208, frac)
     b.text(f, f"Ditch {ws}?", 24, sy + 32, SUBF, 24, t["text"])
-    b.text(f, "Its apps hang back in the drawer.", 24, sy + 72, BODY, 12.5, t["dim"], w=W - 48)
-    bw = 120; bx = W - 24 - bw
-    b.rect(f, bx - 16 - bw, sy + 116, bw, 48, t["muted"], 24)
-    b.text(f, "Cancel", bx - 16 - bw, sy + 129, SUBF, 16, t["text"], w=bw, align="center")
-    b.rect(f, bx, sy + 116, bw, 48, t["danger"], 24, shadow=(t["text"], 2, 2))
-    b.text(f, "Remove", bx, sy + 129, SUBF, 16, t["bg"], w=bw, align="center")
+    b.rect(f, 24, sy + 76, W - 48, 48, "none", 12, stroke=t["danger"], sw=1.5, name="what gets deleted")
+    ICONS["trash"](b, f, 36, sy + 88, t["danger"])
+    b.text(f, "Its apps hang back in the drawer.", 72, sy + 92, BODY, 12, t["text"], w=W - 108)
+    ws_buttons(b, f, t, sy + 136, "Remove workspace", danger=True)
+
+
+def ws_rename_sheet(b, f, t, nm="Work"):
+    """Rename workspace (edit_view.rs rename_sheet) on the standard Sheet, lifted over the keyboard:
+    the standard boxed text field (name selected, focus ring) then Cancel + Rename; the ✓ key submits."""
+    sy = ws_sheet_frame(b, f, t, 184, kb=270)
+    keyboard(b, f, t, H - 270)
+    b.text(f, "Rename workspace", 24, sy + 32, SUBF, 24, t["text"])
+    b.rect(f, 24, sy + 72, W - 48, 48, t["muted"], 12, stroke=t["text"], sw=2, name="Text field · Boxed · Focused")
+    b.rect(f, 38, sy + 86, len(nm) * 8.2, 20, t["accent"], 3, opacity=0.3, name="selection")
+    b.text(f, nm, 40, sy + 87, BODY, 14, t["text"])
+    ws_buttons(b, f, t, sy + 132, "Rename")
 
 
 def ws_confirm_motion(b, name, x, y):
@@ -7731,6 +7759,8 @@ if __name__ == "__main__":
         ws_editor(b, "Tang Dark", X0 + GAP, Y)
         ws_editor(b, "Tang Light", X0 + 2 * GAP, Y, menu=True)
         ws_editor(b, "Tang Light", X0 + 9 * GAP, Y, drag=True)
+        ws_editor(b, "Tang Light", X0 + 10 * GAP, Y, rename=True)
+        ws_editor(b, "Tang Dark", X0 + 11 * GAP, Y, rename=True)
         wp_picker_phone(b, "Tang Light", X0 + 3 * GAP, Y)
         wp_picker_phone(b, "Tang Dark", X0 + 4 * GAP, Y)
         ws_motion(b, X0 + 5 * GAP, Y)
