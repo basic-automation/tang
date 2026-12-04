@@ -896,8 +896,10 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
         let bar_h = 48.0;
         let flip = f32::from(g.start.y) - bar_h - 8.0 < 56.0;
         // Shared menu motion (toolbar and long-press popup are this one bar).
-        // GPUI cannot scale a div, so the 0.9 -> 1 scale is not drawn.
-        let (_, _, rise) = crate::text_motion::menu_motion(bar_p);
+        // GPUI cannot scale a div, so the 0.9 -> 1 scale is approximated:
+        // the bar's box (fill + border) is drawn at scale x size around its
+        // centre behind the items, and the items fade with the bar.
+        let (_, scale, rise) = crate::text_motion::menu_motion(bar_p);
         // Enters moving away from the text: up when above, down when flipped below.
         let y = if flip { top_rel + g.line_h + HANDLE + 8.0 - rise } else { top_rel - bar_h - 8.0 + rise };
         // Centre on the selection with the bar's real width (last frame's
@@ -917,10 +919,19 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
             .items_center()
             .h(px(bar_h))
             .px(px(4.))
-            .rounded(px(24.))
-            .bg(style.toolbar_bg)
-            .border(px(2.))
-            .border_color(style.toolbar_fg)
+            .child({
+                let (ix, iy) = (bar_w * (1.0 - scale) / 2.0, bar_h * (1.0 - scale) / 2.0);
+                div()
+                    .absolute()
+                    .left(px(ix))
+                    .right(px(ix))
+                    .top(px(iy))
+                    .bottom(px(iy))
+                    .rounded(px(24. * scale))
+                    .bg(style.toolbar_bg)
+                    .border(px(2.))
+                    .border_color(style.toolbar_fg)
+            })
             .text_color(style.toolbar_fg)
             .font_weight(FontWeight::BOLD)
             .whitespace_nowrap()

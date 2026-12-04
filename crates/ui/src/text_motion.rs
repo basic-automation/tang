@@ -4,6 +4,12 @@
 
 /// Focus / blur: border, halo and caret crossfade.
 pub const FOCUS_MS: u64 = 120;
+/// Focus level spring (stiffness, damping, mass): critically damped with
+/// omega = 77 /s, so it settles within ~FOCUS_MS (9.2 / omega) and never
+/// overshoots. A spring, not a timed fade, so it persists across renders:
+/// first sight rests at the current state and focus/blur retarget from
+/// wherever the level is.
+pub const FOCUS_LEVEL: (f32, f32, f32) = (77.0 * 77.0, 2.0 * 77.0, 1.0);
 /// Halo width outside the 2 dp accent focus border (accent at 18 %).
 pub const HALO: f32 = 4.0;
 /// 18 % of 255.

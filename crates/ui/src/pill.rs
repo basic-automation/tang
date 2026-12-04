@@ -79,13 +79,16 @@ use motion::*;
 /// Layout the animated pill adds above its body (lift room + ring + gap) and
 /// below it (the hard shadow). Callers subtract these from their margins to
 /// keep the body where a flat pill would sit.
-pub const RESERVED_ABOVE: f32 = LIFT + RING + RING_GAP;
-pub const RESERVED_BELOW: f32 = SHADOW;
+/// Every side also keeps `text_motion::HALO` for the focus halo, which sits
+/// outside the ring, so it is never clipped and never lands on a neighbour.
+pub const RESERVED_ABOVE: f32 = LIFT + RING + RING_GAP + HALO;
+pub const RESERVED_BELOW: f32 = SHADOW + HALO;
 /// Same on the sides: the lift room is on the left, the shadow on the right.
 /// A caller with a 16 dp side margin uses ml(16 - RESERVED_LEFT) and
 /// mr(16 - RESERVED_RIGHT) to keep the body 16 dp from each edge.
-pub const RESERVED_LEFT: f32 = LIFT + RING + RING_GAP;
-pub const RESERVED_RIGHT: f32 = SHADOW;
+pub const RESERVED_LEFT: f32 = LIFT + RING + RING_GAP + HALO;
+pub const RESERVED_RIGHT: f32 = SHADOW + HALO;
+use crate::text_motion::HALO;
 /// Query, placeholder and the "T9" key: H4 size (16). Text starts 16 dp in
 /// (8 body padding + 8 caret room); the caller's mode key adds its own 12 dp
 /// padding, so the key ends 20 dp from the body's right edge (8 + 12).
@@ -484,14 +487,15 @@ fn ring_follows_press(el: AnyElement, id: &'static str, seq: u32, depth: f32, cf
 
 /// Focus ring around body + shadow. Bottom and right are flush with the
 /// shadow's outer edge; top and left follow the body's lift on the same spring, and the
-/// ring lives inside the sticker, so it also shakes with it. It fades with the
-/// lift, so blurring never leaves a ring behind.
+/// ring lives inside the sticker, so it also shakes with it. The 2 dp accent
+/// border and the 4 dp 18 % halo outside it fade with one persistent focus
+/// level (critically damped, settles in ~FOCUS_MS): it starts at the current
+/// state on first paint (an unfocused pill never flashes the ring) and a blur
+/// mid-fade reverses from where it is.
 fn focus_ring(t: &Theme, focused: bool) -> impl IntoElement {
-    use crate::text_motion::{FOCUS_MS, HALO, HALO_ALPHA};
+    use crate::text_motion::HALO_ALPHA;
     let accent = t.accent();
     let out = RING + RING_GAP;
-    // Geometry follows the lift spring; the 2 dp accent border and the 4 dp
-    // 18 % halo outside it crossfade over FOCUS_MS on focus and blur.
     let halo = div()
         .absolute()
         .top(px(-(RING + HALO)))
@@ -517,10 +521,10 @@ fn focus_ring(t: &Theme, focused: bool) -> impl IntoElement {
                 r.top(edge).left(edge)
             },
         );
-    div().absolute().top_0().left_0().size_full().child(ring).with_animation(
-        ("pill-focus", focused as u32),
-        Animation::new(Duration::from_millis(FOCUS_MS)).with_easing(gpui::ease_out_quint()),
-        move |w, v| w.opacity(if focused { v } else { 1.0 - v }),
+    div().absolute().top_0().left_0().size_full().child(ring).with_spring(
+        "pill-focus",
+        SpringAnimation::new(spring(crate::text_motion::FOCUS_LEVEL)).to(if focused { 1.0f32 } else { 0.0 }),
+        |w, v: f32| w.opacity(v.clamp(0.0, 1.0)),
     )
 }
 
@@ -551,10 +555,9 @@ fn error_ring(t: &Theme, reduce_motion: bool) -> AnyElement {
 /// Read-only pill: `surface` body with a 1 dp `text` outline, no shadow, key,
 /// caret or ring; RESERVED_* space kept so layout does not shift.
 fn read_only_pill(t: &Theme, height: f32, label: impl IntoElement) -> AnyElement {
-    let out = RING + RING_GAP;
     div()
-        .pt(px(LIFT + out))
-        .pl(px(LIFT + out))
+        .pt(px(RESERVED_ABOVE)).pr(px(HALO)).pb(px(HALO))
+        .pl(px(RESERVED_LEFT))
         .child(
             div().pr(px(SHADOW)).pb(px(SHADOW)).child(
                 div()
@@ -717,8 +720,7 @@ pub fn animated_search_pill(
 
     // Room for the lift and the ring is always reserved, so focusing never
     // shifts layout.
-    let out = RING + RING_GAP;
-    let pill = div().pt(px(LIFT + out)).pl(px(LIFT + out)).child(sticker);
+    let pill = div().pt(px(RESERVED_ABOVE)).pl(px(RESERVED_LEFT)).pr(px(HALO)).pb(px(HALO)).child(sticker);
     if state != PillState::Disabled {
         return pill.into_any_element();
     }
