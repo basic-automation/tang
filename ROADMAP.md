@@ -120,7 +120,7 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 - [x] Rename "launcher" → Tang across package/crate names done before tag — package `dev.physics515.tang`, crates `tang` / `tang-core` / `tang-theme` / `tang-android-bridge`, `libtang.so`, log tag `tang`. Fresh install (user, 2026-11-30): the old `dev.physics515.launcher` data does not carry over
 
 **Exit:**
-- [ ] All boxes above checked; accessibility audit at font scale 2.0 has zero clipped/overlapping labels
+- [ ] All boxes above checked; accessibility audit at font scale 2.0 has zero clipped/overlapping labels — font audit part done: 10a 2026-12-04, phase8-morning a11y dumps clean at 1.0/1.3/2.0 (home, drawer, Feed, home menu), device-regress 27/27 after the rename check moved behind the card ⋮
 - [ ] Daily-driver soak passed (both gates below)
 - [ ] v1.0 tag, signed APK published to F-Droid/Accrescent submission
 

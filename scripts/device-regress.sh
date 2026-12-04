@@ -145,7 +145,8 @@ fi
 home; long_press_at 540 1500; wait_s 1.2
 if tap_label "Edit workspaces"; then
   wait_s 1.5; shot workspaces
-  if tap_label "Rename"; then
+  # Rename lives behind each card's ⋮ (settings-in-overflow, 2026-12).
+  if tap_label "More options for Home" && wait_s 1 && tap_label "Rename"; then
     wait_s 1; type_text "x"; wait_s 0.5
     sh input tap 540 300; wait_s 1
     check "rename: tap outside keeps Tang alive (no RefCell panic)" no_crash
