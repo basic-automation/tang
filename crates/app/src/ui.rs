@@ -6894,7 +6894,17 @@ impl LauncherView {
                 .flex_col()
                 .occlude()
                 .children(self.a11y.mark("home-menu-pane", AxRole::Pane, ax::HOME_MENU, 0))
-                // Workspace switcher: one chip per workspace, current inverted.
+                // Workspaces header; its edit icon opens Edit workspaces.
+                .child(
+                    div().pl_4().pr_1().h(px(popup::ROW_HIT)).flex().items_center().justify_between()
+                        .child(div().ty(Type::Label).text_color(c(t.text_dim())).child("WORKSPACES"))
+                        .child(self.icon_btn("hm-workspaces", "", ax::HM_WORKSPACES, tang_ui::glyph::Glyph::Edit, t.text(), popup::ROW_HIT).on_click(cx.listener(|v, _, _w, cx| {
+                            v.home_menu = None;
+                            v.edit.screen = Some(edit_view::Edit::Workspaces);
+                            cx.notify();
+                        }))),
+                )
+                // Workspace switcher: the pill tab, when there are several.
                 .when(self.layout.workspaces.len() > 1, |d| {
                     let cur = self.current_ws();
                     let order = self.layout.workspace_order();
@@ -6936,18 +6946,12 @@ impl LauncherView {
                                 cx.notify();
                             }))
                     });
-                    d.child(div().px_4().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child("WORKSPACES"))
-                        .child(
+                    d.child(
                             div().h(px(popup::ROW_HIT)).px_3().flex().items_center().child(
                                 div().w_full().h(px(seg_h + 4.0)).p(px(2.0)).rounded(px((seg_h + 4.0) / 2.0)).bg(c(popup::muted(t))).flex().children(tabs),
                             ),
                         )
                 })
-                .child(item("hm-workspaces", popup::Glyph::Pin, ax::HM_WORKSPACES).on_click(cx.listener(|v, _, _w, cx| {
-                    v.home_menu = None;
-                    v.edit.screen = Some(edit_view::Edit::Workspaces);
-                    cx.notify();
-                })))
                 .child(item("hm-pages", popup::Glyph::Calendar, ax::HM_PAGES).on_click(cx.listener(|v, _, _w, cx| {
                     v.home_menu = None;
                     v.edit.screen = Some(edit_view::Edit::Pages);
