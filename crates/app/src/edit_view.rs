@@ -122,6 +122,9 @@ fn card_tracker(entity: gpui::WeakEntity<LauncherView>) -> gpui::Canvas<()> {
                         TouchPhase::Moved => {
                             if let Some(d) = v.edit.drag.as_mut() {
                                 d.pos = e.position;
+                                // The lifted card rides under the finger: look past it.
+                                let from = d.from;
+                                let hit = v.edit.cards.borrow().iter().find(|(b, i)| *i != from && b.contains(&e.position)).map(|(_, i)| *i);
                                 if let Some(i) = hit {
                                     if i != d.over {
                                         d.over = i;
@@ -305,7 +308,13 @@ impl LauncherView {
                 let (dx, dy): (f32, f32) = ((g.pos.x - g.start.x).into(), (g.pos.y - g.start.y).into());
                 d.relative().left(px(dx)).top(px(dy - 6.0)).shadow(tang_ui::hard_shadow(t.text(), 3.0, 3.0))
             }
-            Some(g) if g.over == i => d.border_2().border_color(c(t.accent())),
+            // Drop cursor: an accent bar on the side the card will land
+            // (before the target when moving back, after it when moving on).
+            Some(g) if g.over == i => {
+                let bar = div().absolute().top(px(8.0)).bottom(px(8.0)).w(px(4.0)).rounded(px(2.0)).bg(c(t.accent()));
+                // Painted above the lifted card, which usually hovers over this one.
+                d.child(gpui::deferred(if g.over < g.from { bar.left(px(-8.0)) } else { bar.right(px(-8.0)) }).with_priority(4))
+            }
             _ => d,
         }
     }
@@ -370,7 +379,7 @@ impl LauncherView {
         if let Some(screen) = self.fx.edit.drawn() {
             let t = self.themes.active().clone();
             let body = match screen {
-                Edit::Workspaces => self.workspaces_editor(vw, cx),
+                Edit::Workspaces => self.workspaces_editor(vw, vh, cx),
                 Edit::Pages => self.pages_editor(vw, cx),
             };
             let title = match screen {
@@ -419,6 +428,23 @@ impl LauncherView {
                         div().id("edit-body").flex_1().min_h_0().when(self.edit.drag.is_none(), |d| d.overflow_y_scroll()).track_scroll(&self.edit.scroll).px_3().relative().left(px(dx)).opacity(a).child(body)
                     })
                     .child(card_tracker(cx.entity().downgrade()).absolute().inset_0())
+                    .children({
+                        // FAB (design: FAB · Standard, as on Feed): New workspace,
+                        // bottom-right; it fades with the Workspaces body.
+                        let lv = 1.0 - self.tog(55, 0, matches!(screen, Edit::Pages)).clamp(0.0, 1.0);
+                        (lv > 0.0).then(|| {
+                            div().absolute().right(px(16.0)).bottom(px(bottom + 80.0)).opacity(lv).occlude().child(
+                                self.fab("ws-new", ax::NEW_WORKSPACE, tang_ui::glyph::Glyph::Plus, t.accent(), t.bg()).on_click(cx.listener(|v, _, _w, cx| {
+                                    let n = v.layout.workspaces.len() + 1;
+                                    if let Ok(id) = v.layout.add_workspace(&format!("Gang {n}")) {
+                                        v.start_workspace_rename(id);
+                                    }
+                                    v.layout_dirty = true;
+                                    cx.notify();
+                                })),
+                            )
+                        })
+                    })
                     .into_any_element(),
             );
             out = self.fx.layer(&self.fx.edit, out, super::fx_view::Layers::Push);
@@ -437,7 +463,11 @@ impl LauncherView {
         out
     }
 
-    fn workspaces_editor(&self, _vw: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn workspaces_editor(&self, vw: f32, vh: f32, cx: &mut Context<Self>) -> AnyElement {
+        // Each card is that workspace's home screen in miniature: the phone's
+        // own aspect, its wallpaper and its colours.
+        let cw = 132.0_f32;
+        let chh = (cw * (vh.max(vw) / vw.min(vh).max(1.0))).round();
         let t = self.themes.active().clone();
         let order = self.layout.workspace_order();
         let n_ws = order.len();
@@ -460,8 +490,8 @@ impl LauncherView {
                     let rows_def: [(&str, &str, tang_ui::glyph::Glyph, bool, bool); 5] = [
                         ("rename", "Rename", tang_ui::glyph::Glyph::Edit, true, false),
                         ("default", "Set as default", tang_ui::glyph::Glyph::Check, i != def, false),
-                        ("up", "Move up", tang_ui::glyph::Glyph::SkipPrev, pos > 0, false),
-                        ("down", "Move down", tang_ui::glyph::Glyph::SkipNext, pos + 1 < n_ws, false),
+                        ("up", "Move left", tang_ui::glyph::Glyph::SkipPrev, pos > 0, false),
+                        ("down", "Move right", tang_ui::glyph::Glyph::SkipNext, pos + 1 < n_ws, false),
                         ("delete", "Delete…", tang_ui::glyph::Glyph::Uninstall, i != def, true),
                     ];
                     let _ = hit;
@@ -499,104 +529,153 @@ impl LauncherView {
                             cx.notify();
                         })));
                     }
-                    gpui::deferred(div().absolute().top(px(popup::ROW_HIT)).right(px(0.0)).child(m)).with_priority(1).into_any_element()
+                    // Under ⋮, kept on screen (a card near the left edge flips it inward).
+                    gpui::deferred(gpui::anchored().anchor(gpui::Anchor::TopRight).snap_to_window_with_margin(px(8.0)).child(div().mt(px(popup::ROW_HIT)).child(m))).with_priority(1).into_any_element()
             });
-            let name: AnyElement = if renaming {
-                let field = self.text_field_el(SharedString::from(format!("ws-name-field/{i}")), FocusedField::WorkspaceRename, &tang_ui::text_field::TextFieldStyle::from_theme(&t), "Name", cx);
-                // Text field · Pill: ✓ (or the keyboard ✓) commits the name.
-                self.pill_field("ws-name-pill", "ws-name-done", FocusedField::WorkspaceRename, field, 1.0, true, cx).into_any_element()
-            } else {
-                SharedString::from(w.name.clone()).into_any_element()
-            };
             let id_r = id.clone();
-            let id_r2 = id.clone();
+            let id_m = id.clone();
+            let is_def = i == def;
+            let look = self.look_at(&tang_core::look::ws_key(&w.id));
+            let th = match look.fixed_palette() {
+                Some(palette) => tang_theme::Theme { name: "look".into(), palette: palette.clone() },
+                None => self.bundles.wallpaper_theme.clone().unwrap_or_else(|| t.clone()),
+            };
+            let wall = self.look_thumb(&look, cx);
+            let more = {
+                let name = format!("ws-more:{i}");
+                div().id(gpui::ElementId::Name(name.clone().into())).absolute().top(px(0.0)).right(px(0.0)).size(px(popup::ROW_HIT)).rounded(px(popup::ROW_HIT / 2.0)).flex().items_center().justify_center()
+                    .children(self.a11y.mark(name, ax::Role::Button, format!("More options for {}", w.name), ax::flag::CLICKABLE))
+                    .active(|d| d.bg(c(popup::muted(&th))))
+                    .child(tang_ui::rec_glyph(tang_ui::RecGlyph::More, c(th.text()), 20.0))
+                    .opacity(1.0 - lv_ren.clamp(0.0, 1.0))
+                    .children(menu_el)
+                    .on_click(cx.listener(move |v, _, _w, cx| {
+                        // The tap that closed the menu (outside press) doesn't reopen it.
+                        if v.edit.ws_menu_closed.take().is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(400)) {
+                            return;
+                        }
+                        v.edit.ws_menu = if v.edit.ws_menu.as_deref() == Some(id_m.as_str()) { None } else { Some(id_m.clone()) };
+                        cx.notify();
+                    }))
+            };
+            let title = div()
+                .id(("ws-name", i))
+                .relative()
+                // motion: static invisible bounds probe (lifts the rename field above the keyboard)
+                .when(renaming, |d| {
+                    let probe = self.edit.rename_probe.clone();
+                    d.child(canvas(move |b, _, _| probe.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
+                })
+                // motion: static (an a11y node, nothing drawn)
+                .children(renaming.then(|| {
+                    self.a11y.mark(format!("ws-name/{i}"), ax::Role::EditText, self.edit.rename_text.text().to_string(), ax::flag::EDITABLE | ax::flag::FOCUSED)
+                }).flatten())
+                .ml(px(8.0))
+                .mr(px(if renaming { 8.0 } else { popup::ROW_HIT }))
+                .mt(px(8.0))
+                .min_h(px(32.0))
+                .px_1()
+                .flex()
+                .items_center()
+                .rounded(px(8.0))
+                .ty(Type::Label)
+                .text_color(c(th.text()))
+                .when(lv_ren > 0.0, |d| d.bg(tang_ui::enter::fade(c(th.surface()), lv_ren)).border_2().border_color(tang_ui::enter::fade(c(th.accent()), lv_ren)))
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    if v.edit.renaming.as_deref() != Some(id_r.as_str()) {
+                        v.start_workspace_rename(id_r.clone());
+                    }
+                    cx.notify();
+                }))
+                .child(if renaming {
+                    div().w_full().child(self.text_field_el(SharedString::from(format!("ws-name-field/{i}")), FocusedField::WorkspaceRename, &tang_ui::text_field::TextFieldStyle::from_theme(&th), "Name", cx)).into_any_element()
+                } else {
+                    div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(SharedString::from(w.name.clone())).into_any_element()
+                });
+            // The home grid at its real cells, scaled into the card.
+            let (cols, rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
+            let (gx, gy, dock_h) = (6.0, 64.0, 34.0);
+            let cell_w = (cw - 2.0 * gx) / cols as f32;
+            let cell_h = (chh - gy - dock_h - 8.0) / rows as f32;
+            let sz = (cell_w.min(cell_h) * 0.72).max(6.0);
+            let icon = |item: &tang_core::layout::Item| -> AnyElement {
+                match item {
+                    tang_core::layout::Item::App(aid) => match self.icons.get(aid) {
+                        Some((_, r)) => img(r.clone()).size(px(sz)).into_any_element(),
+                        None => div().size(px(sz)).rounded(px(sz / 2.0)).bg(c(th.accent())).into_any_element(),
+                    },
+                    tang_core::layout::Item::Folder(fid) => {
+                        // A folder: its first four apps, 2 × 2, on a surface tile.
+                        let mini = ((sz - 3.0) / 2.0).floor();
+                        let apps = self.layout.folder(fid).map(|f| f.apps.iter().take(4).filter_map(|a| self.icons.get(a).map(|(_, r)| img(r.clone()).size(px(mini)))).collect::<Vec<_>>()).unwrap_or_default();
+                        div().size(px(sz)).rounded(px(sz / 3.0)).bg(c(th.surface())).p(px(1.0)).flex().flex_wrap().content_start().gap(px(1.0)).children(apps.into_iter().map(|a| a.flex_none())).into_any_element()
+                    }
+                    _ => div().size(px(sz)).rounded(px(sz / 4.0)).bg(c(th.surface())).into_any_element(),
+                }
+            };
+            let mut grid = div().absolute().left(px(gx)).top(px(gy)).w(px(cell_w * cols as f32)).h(px(cell_h * rows as f32));
+            if let Some(g) = w.home_grid() {
+                for c0 in w.pages[g].cells.iter().filter(|c0| c0.row < rows && c0.col < cols) {
+                    grid = grid.child(div().absolute().left(px(c0.col as f32 * cell_w)).top(px(c0.row as f32 * cell_h)).w(px(cell_w)).h(px(cell_h)).flex().items_center().justify_center().child(icon(&c0.item)));
+                }
+            }
+            let dock = div().absolute().left(px(gx)).right(px(gx)).bottom(px(8.0)).h(px(dock_h)).flex().items_center().justify_around()
+                .children(self.layout.dock.items().take(cols as usize).map(|it| icon(it)));
+            let badge = div().absolute().left(px(12.0)).top(px(40.0)).h(px(20.0)).px_2().rounded(px(10.0)).bg(c(th.surface())).flex().items_center()
+                .opacity(lv_def.clamp(0.0, 1.0)).ty(Type::Label).text_color(c(th.text())).child("Default");
+            let done = renaming.then(|| {
+                // Visible submit (forms rule); the keyboard ✓ submits the same.
+                div().absolute().left_0().right_0().bottom(px(4.0)).flex().justify_center().child(
+                    self.icon_btn("ws-rename-done", "", "Done", tang_ui::glyph::Glyph::Check, th.accent(), 48.0)
+                        .on_click(cx.listener(|v, _, _w, cx| { v.workspace_rename_submit(); cx.notify(); })))
+            });
             let card = div()
                 .id(("ws-card", i))
                 .child(card_probe(self.edit.cards.clone(), pos))
-                .p_3()
+                .relative()
+                .flex_none()
+                .w(px(cw))
+                .h(px(chh))
                 .rounded(px(16.0))
-                .bg(c(t.surface()))
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(self.ws_preview(i))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id(("ws-name", i))
-                                .relative()
-                                // motion: static invisible bounds probe (lifts the rename field above the keyboard)
-                                .when(renaming, |d| {
-                                    let probe = self.edit.rename_probe.clone();
-                                    d.child(canvas(move |b, _, _| probe.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
-                                })
-                                // Not renaming: the ✎ beside it carries "Rename …" for TalkBack.
-                                // motion: static (an a11y node, nothing drawn)
-                                .children(renaming.then(|| {
-                                    self.a11y.mark(format!("ws-name/{i}"), ax::Role::EditText, self.edit.rename_text.text().to_string(), ax::flag::EDITABLE | ax::flag::FOCUSED)
-                                }).flatten())
-                                .flex_1()
-                                .min_h(px(popup::ROW_HIT))
-                                .flex()
-                                .items_center()
-                                .px_2()
-                                .py_1()
-                                .rounded(px(8.0))
-                                .ty(Type::H4)
-                                .text_color(c(t.text()))
-                                .when(lv_ren > 0.0, |d| d.bg(tang_ui::enter::fade(c(popup::muted(&t)), lv_ren)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), lv_ren)))
-                                // A rename starts with the name selected (real selection).
-                                .child(div().min_w(px(48.0)).child(name))
-                                .on_click(cx.listener(move |v, _, _w, cx| {
-                                    if v.edit.renaming.as_deref() != Some(id_r.as_str()) {
-                                        v.start_workspace_rename(id_r.clone());
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                        // "default" tag, then ⋮ at the far right (user, 2026-12-04).
-                        .when(lv_def > 0.0, |d| d.child(div().flex_none().opacity(lv_def.clamp(0.0, 1.0)).top(px(4.0 * (1.0 - lv_def))).relative().child(tang_ui::tag(&t, "default"))))
-                        // ⋮ More options: the card's actions live in its overflow menu.
-                        .child({
-                            let id_m = id_r2.clone();
-                            let name = format!("ws-more:{i}");
-                            let el = div().id(gpui::ElementId::Name(name.clone().into())).relative().flex_none().size(px(popup::ROW_HIT)).rounded(px(popup::ROW_HIT / 2.0)).flex().items_center().justify_center()
-                                .children(self.a11y.mark(name, ax::Role::Button, format!("More options for {}", w.name), ax::flag::CLICKABLE))
-                                .active(|d| d.bg(c(popup::muted(&t))))
-                                .child(tang_ui::rec_glyph(tang_ui::RecGlyph::More, c(t.text()), 24.0));
-                            el.opacity(1.0 - lv_ren.clamp(0.0, 1.0)).children(menu_el)
-                                .on_click(cx.listener(move |v, _, _w, cx| {
-                                    // The tap that closed the menu (outside press) doesn't reopen it.
-                                    if v.edit.ws_menu_closed.take().is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(400)) {
-                                        return;
-                                    }
-                                    v.edit.ws_menu = if v.edit.ws_menu.as_deref() == Some(id_m.as_str()) { None } else { Some(id_m.clone()) };
-                                    cx.notify();
-                                }))
-                        }),
-                );
+                .bg(c(th.bg()))
+                .border(px(if is_def { 2.5 } else { 1.5 }))
+                .border_color(c(if is_def { t.accent() } else { t.text() }))
+                .shadow(tang_ui::hard_shadow(t.accent(), 3.0, 3.0))
+                // Clipped here, not on the card: the drop cursor sits outside it.
+                // A system-wallpaper look Tang can't read (no media permission): say so.
+                .when(wall.is_none() && matches!(look.wallpaper, tang_core::look::WallpaperSrc::System), |d| {
+                    d.child(div().absolute().inset_0().flex().items_center().justify_center().px_2().ty(Type::Label).text_color(c(th.text_dim())).text_center().child("System wallpaper"))
+                })
+                .children(wall.map(|r| div().absolute().inset_0().rounded(px(14.0)).overflow_hidden().child(img(r).size_full().object_fit(gpui::ObjectFit::Cover))))
+                .child(grid)
+                .child(dock)
+                .child(title)
+                .when(lv_def > 0.0 && !renaming, |d| d.child(badge))
+                .children(done)
+                .child(more);
             let key = edit_key(&self.layout.workspaces[i].id);
-            self.edit_card_fx(key, wfx.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST), self.card_drag_style(pos, card))
+            let el = self.edit_card_fx(key, wfx.get(&key).copied().unwrap_or(tang_ui::flip::RowFx::REST), self.card_drag_style(pos, card));
+            // The lifted card paints over its neighbours (keeps its slot in the row).
+            if self.edit.drag.is_some_and(|g| g.from == pos) {
+                div().relative().flex_none().w(px(cw)).h(px(chh)).child(gpui::deferred(div().absolute().top_0().left_0().child(el)).with_priority(3)).into_any_element()
+            } else {
+                el
+            }
         });
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .children(cards)
-            // Deleted workspaces close their slot (their data is gone).
-            .children(wleaving.iter().map(|(k, f)| div().flex_none().h(px(self.edit.ws_flip.height(k) * f.grow)).mt(px(-12.0 * (1.0 - f.grow)))))
-            .child(self.icon_btn("ws-new", "", ax::NEW_WORKSPACE, tang_ui::glyph::Glyph::Plus, t.accent(), 48.0).mx_auto().on_click(cx.listener(|v, _, _w, cx| {
-                let n = v.layout.workspaces.len() + 1;
-                if let Ok(id) = v.layout.add_workspace(&format!("Gang {n}")) {
-                    v.start_workspace_rename(id);
-                }
-                v.layout_dirty = true;
-                cx.notify();
-            })))
+            .child(div().px_1().ty(Type::P).text_color(c(t.text_dim())).child("Drag to shuffle · More for options"))
+            // Room for the FAB below the last row.
+            .pb(px(88.0))
+            .child(
+                // Wraps into a grid when the cards outgrow one row.
+                div().id("ws-row").flex().flex_wrap().justify_center().gap(px(12.0)).pb(px(6.0))
+                    .children(cards)
+                    // Deleted workspaces close their slot (their data is gone).
+                    .children(wleaving.iter().map(|(_, f)| div().flex_none().w(px(cw * f.grow)).ml(px(-10.0 * (1.0 - f.grow))))),
+            )
             .into_any_element()
     }
 

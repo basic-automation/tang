@@ -178,6 +178,38 @@ impl LauncherView {
         None
     }
 
+    /// A small cover-cropped picture of look `l`'s wallpaper (the workspace
+    /// card mockups), decoded once in the background; None until ready or
+    /// when the look has no image Tang can read (generated ridges, an
+    /// unsaved system wallpaper) — callers fall back to the theme bg.
+    pub(super) fn look_thumb(&self, l: &Look, cx: &mut Context<Self>) -> Option<Arc<gpui::RenderImage>> {
+        let image = match &l.wallpaper {
+            look::WallpaperSrc::Bundle { id, bg } => self.bundles.list.iter().find(|b| &b.id == id)?.background(*bg as usize)?.image.clone(),
+            look::WallpaperSrc::File { path } => Image::File(self.looks_dir().join(path)),
+            look::WallpaperSrc::System => Image::File(self.looks_dir().join(&self.state.user_wallpaper.as_ref()?.path)),
+        };
+        let key = (format!("look:{image:?}"), usize::MAX);
+        if let Some(t) = self.pick_thumbs.borrow().get(&key) {
+            return t.clone();
+        }
+        self.pick_thumbs.borrow_mut().insert(key.clone(), None);
+        let task = cx.background_executor().spawn(async move {
+            let mut img = rasterise(&image, THUMB.0 * 2, THUMB.1 * 2).map_err(|e| log::error!("look thumb: {e}")).ok()?;
+            for p in img.pixels_mut() {
+                p.0.swap(0, 2);
+            }
+            Some(Arc::new(gpui::RenderImage::new(smallvec::smallvec![image::Frame::new(img)])))
+        });
+        let thumbs = self.pick_thumbs.clone();
+        cx.spawn(async move |this, cx| {
+            let im = task.await;
+            thumbs.borrow_mut().insert(key, im);
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        None
+    }
+
     /// Workspace shown now (its theme override applies).
     pub(super) fn current_ws(&self) -> usize {
         if self.ws < self.layout.workspaces.len() { self.ws } else { self.layout.default_workspace() }
