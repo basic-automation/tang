@@ -85,7 +85,7 @@ if ((HEADLESS)); then
     echo "--headless needs cage and wlr-randr (sudo pacman -S cage wlr-randr)" >&2; exit 2; }
   RUN=(env -u HYPRLAND_INSTANCE_SIGNATURE -u DISPLAY -u WAYLAND_DISPLAY
        WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1
-       cage -- sh -c 'wlr-randr --output HEADLESS-1 --custom-mode 1080x2424 --scale 2.625 >/dev/null 2>&1; exec "$0" "$@"' "$BIN")
+       cage -- sh -c 'wlr-randr --output HEADLESS-1 --custom-mode 1080x2424 >/dev/null 2>&1; exec "$0" "$@"' "$BIN")
 fi
 
 if ((!WATCH)); then
