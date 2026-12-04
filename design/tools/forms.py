@@ -586,7 +586,10 @@ def icon_button():
         [(f"Kind=Sticker, State={st_}", (lambda st_: lambda b, f: (sticker(b, f, 24, 24, "AppInfo", st_), hits(b, f, [(0, 0, 48, 48, 24)])))(st_), 48, 48)
          for st_ in ("Idle", "Pressed", "Focused", "Disabled")] + \
         [("Kind=Overflow, State=Default", lambda b, f: (kebab_btn(b, f, 24, 24, False), hits(b, f, [(0, 0, 48, 48, 24)])), 48, 48),
-         ("Kind=Overflow, State=Active", lambda b, f: (kebab_btn(b, f, 24, 24, True), hits(b, f, [(0, 0, 48, 48, 24)])), 48, 48)]
+         ("Kind=Overflow, State=Active", lambda b, f: (kebab_btn(b, f, 24, 24, True), hits(b, f, [(0, 0, 48, 48, 24)])), 48, 48),
+         ("Kind=Back, State=Default", lambda b, f: (back_btn(b, f, 24, 24), hits(b, f, [(0, 0, 48, 48, 24)])), 48, 48),
+         ("Kind=Back, State=Entering", lambda b, f: (back_btn(b, f, 24, 24, 0.5), hits(b, f, [(0, 0, 48, 48, 24)])), 48, 48)]
+    def bf(k): return lambda b, f: (back_btn(b, f, 40, 40, k), T(b, f, "Recordings", 72, 30, 16, t["text"], font=K.SUBF))
     def ov_ctx(ctx, active=False):
         def fn(b, f):
             if ctx == "Feed card": R(b, f, 0, 0, 184, 48, t["surface"], (0, 16, 0, 0)); T(b, f, "The Verge", 12, 16, 10, t["dim"])
@@ -625,13 +628,14 @@ def icon_button():
         icon_btn(b, f, 32, 28, "Filled toggle", glyph="pause"); T(b, f, "Reading aloud · 1.0×", 64, 20, 12, t["text"])
         icon_btn(b, f, FW - 32, 28, "Standard"); hits(b, f, [(8, 4, 48, 48, 24), (FW - 56, 4, 48, 48, 24)])
     return dict(name="Icon button", status="In app",
-        purpose="Common actions as icons (the rule: icon over text for common actions; sheet confirms, choices, permission grants and menu rows stay text). Every icon button has a 48 dp hit and keeps the literal action as its a11y label. Speak bar: Play/Pause (filled toggle), Close (standard). Snackbar Undo (accent). Tonal ✎ Rename / Edit and ◀ ▶ reorder (was Tonal button); outlined ↗ Open in, ▶ Preview, + New workspace, ✕ Clear; accent-filled ⟳ Retry; danger trash Delete; Sticker (was Round button): the long-press menu footer (App info, Hide, Uninstall, Pause, Uninstall updates) and drag drop targets. Overflow (was Overflow button): ⋮ opens a card or header settings menu (settings live in overflow), a11y \"More options\". Every kind plays the sine-wave ripple on press.",
-        props=["Kind: Standard, Filled toggle, Accent, Tonal, Outlined, Accent filled, Danger, Sticker, Overflow (⋮; Active while its menu is open)", "State: Default, Active, Play, Pause, Pressed, Reorder (Tonal ◀ ▶); Sticker: Idle, Pressed, Focused, Disabled", "Glyph (24 grid, stroke 2): refresh, share, open, pencil, play, check, plus, close, trash, undo"],
+        purpose="Common actions as icons (the rule: icon over text for common actions; sheet confirms, choices, permission grants and menu rows stay text). Every icon button has a 48 dp hit and keeps the literal action as its a11y label. Speak bar: Play/Pause (filled toggle), Close (standard). Snackbar Undo (accent). Tonal ✎ Rename / Edit and ◀ ▶ reorder (was Tonal button); outlined ↗ Open in, ▶ Preview, + New workspace, ✕ Clear; accent-filled ⟳ Retry; danger trash Delete; Sticker (was Round button): the long-press menu footer (App info, Hide, Uninstall, Pause, Uninstall updates) and drag drop targets. Back ‹ leaves a sub-screen (was Close and Back; Close is Standard ✕), a11y \"Back\". Overflow (was Overflow button): ⋮ opens a card or header settings menu (settings live in overflow), a11y \"More options\". Every kind plays the sine-wave ripple on press.",
+        props=["Kind: Standard, Filled toggle, Accent, Tonal, Outlined, Accent filled, Danger, Sticker, Overflow (⋮; Active while its menu is open), Back (‹; Entering scales with b; not drawn when the screen is hosted as a page)", "State: Default, Active, Play, Pause, Pressed, Reorder (Tonal ◀ ▶); Sticker: Idle, Pressed, Focused, Disabled", "Glyph (24 grid, stroke 2): refresh, share, open, pencil, play, check, plus, close, trash, undo"],
         tokens=["standard glyph: text; active fill: muted", "filled disc: text, glyph bg", "accent glyph: accent, 24; pressed: accent 18 % tint circle (r 20)",
                 "tonal: muted disc r 20, text glyph", "outlined: surface disc, 1.5 text ring, text glyph", "accent filled: accent disc, bg glyph", "danger: danger disc, on_danger glyph", "pressed (disc kinds): 8 % black veil", "sticker: muted face (accent pressed) over a hard 2 dp text shadow; glyph text (bg pressed, text_dim disabled); focus ring accent"],
-        code="ui.rs icon_btn / icon_btn_disc (press ripple, 2026-12-03); feed_speak.rs:327. Box 40, radius 20, hit 48. Sticker: menu.rs round_button_ex (face 36, shadow 2, glyph 18). Tonal: edit_view.rs edit_btn_ax. Overflow: feed_view.rs:1513 (card), rec_view.rs:765 (header): ring 28, glyph 18, hit 48.",
+        code="ui.rs icon_btn / icon_btn_disc (press ripple, 2026-12-03); feed_speak.rs:327. Box 40, radius 20, hit 48. Sticker: menu.rs round_button_ex (face 36, shadow 2, glyph 18). Tonal: edit_view.rs edit_btn_ax. Close: rec_view.rs:928, feed_speak.rs:356 (glyph 20). Back: rec_view.rs:782-795, :1645 (glyph 24; size 48·b, opacity b). Overflow: feed_view.rs:1513 (card), rec_view.rs:765 (header): ring 28, glyph 18, hit 48.",
         motion_doc=["Press, every kind: the disc's edge is a travelling sine wave for 360 ms, r(θ) = R(1 + 0.06·env·sin(6θ + φ)), φ = 3 turns/s, env = e^(−t/110 ms)(1 − t/360 ms); a circle again by 360 ms. Standard (no disc) waves an 18 % ink disc",
                     "Sticker: face sinks 2 dp onto its shadow and fills accent (spring 600/22/1); glyph moment with the ripple (240 ms): info dot hops, eye blinks, lid tips 18°; disabled tap head-shakes; menu footer pops in left to right (6 dp rise + fade, 24 ms apart)",
+                    "Back: scales and fades with b (0 → 0.5 → 1) as the sub-screen enters; not drawn when the screen is a page",
                     "Overflow: ring fills muted over 120 ms, then the menu grows out of it; empties 120 ms when it closes",
                     "Tonal ◀ ▶: fades on its level (~160 ms) when the row becomes first or last",
                     "Play ↔ Pause: the glyph rolls (P5): old rises and fades, new rises in", "Accent press: the 18 % tint fades in 60 ms, out 120 ms; it fades with the snackbar on exit",
@@ -645,12 +649,13 @@ def icon_button():
                   V[11][0]: "◀ ▶ reorder (workspace / page rows in Edit); fades on its level when first or last.",
                   V[12][0]: "Sticker · menu footer and drop targets. Face 2 dp over its shadow.", V[13][0]: "Sinks onto the shadow; accent face, bg glyph.",
                   V[14][0]: "2 dp accent ring at radius 22.", V[15][0]: "text_dim glyph; a tap head-shakes.",
-                  V[16][0]: "Overflow ⋮ · a11y \"More options\". Ring 28, glyph 18.", V[17][0]: "Ring muted while its menu is open.",
+                  V[16][0]: "Overflow ⋮ · a11y \"More options\". Ring 28, glyph 18.", V[17][0]: "Ring muted while its menu is open.", V[18][0]: "Back ‹ · a11y \"Back\". Glyph 24.", V[19][0]: "b = 0.5: size 24, opacity 0.5.",
                   "On a feed card": "Card corner; opens Card settings.", "In the Recordings header": "Opens the page's settings."},
         extras=[("On a feed card", ov_ctx("Feed card"), 184, 48), ("In the Recordings header", ov_ctx("Rec header", True), 184, 48), ("In the speak bar", bar, FW, 56), ("Glyphs · 24 grid, stroke 2 · a11y is the literal action", glyphs, 320, 140)],
         themes=[V[0][0], V[2][0], V[4][0], V[6][0], V[7][0], V[8][0], V[9][0], V[12][0], V[16][0]],
         motion=[("Press · sine-wave ripple, every kind (360 ms; wave exaggerated here)", [(f"{k_} · {ms} ms", ripple(k_, ms, "refresh"), 120, 88) for k_ in ("Standard", "Accent filled", "Sticker") for ms in (0, 60, 160, 360)]),
                 ("Overflow · ring fills 120 ms, then the menu opens", [("0 ms", ov_fill(0), 200, 120), ("60 ms", ov_fill(0.5), 200, 120), ("120 ms", ov_fill(1), 200, 120), ("~180 ms · menu growing", ov_menu, 200, 120)]),
+                ("Back enters with b", [("b = 0", bf(0), 220, 80), ("b = 0.5", bf(0.5), 220, 80), ("b = 1", bf(1), 220, 80)]),
                 ("Sticker · menu footer pops in, 24 ms apart", [(f"{ms} ms", popin(ms), 200, 88) for ms in (0, 40, 80, 168)]),
                 ("Active · muted fill in 120 ms", [(l_, (lambda k: lambda b, f: (op(b, b.ell(f, 60, 44, 20, t["muted"]), k) if k else None, icon(b, f, "close", 60, 44, 20, t["text"])))(k_), 120, 88) for l_, k_ in (("0 ms", 0), ("60 ms", 0.5), ("120 ms", 1))]),
                 ("Play → Pause roll · P5", [("0 ms", roll(0), 120, 88), ("~100 ms · old out", roll(0.5), 120, 88), ("~250 ms · settled", roll(1), 120, 88)]),
@@ -661,29 +666,6 @@ def back_btn(b, f, cx, cy, bk=1.0):
     g = b.frame("back", cx - 24 * bk, cy - 24 * bk, 48 * bk, 48 * bk, "#00000000", parent=f, clip=False)
     op(b, g, bk)
     if bk > 0: icon(b, g, "back", 24 * bk, 24 * bk, 24 * bk, t["text"])
-
-
-@board
-def close_back():
-    def v(kind, bk=1.0):
-        def fn(b, f):
-            if kind == "Close": icon(b, f, "close", 24, 24, 20, t["text"])
-            else: back_btn(b, f, 24, 24, bk)
-            hits(b, f, [(0, 0, 48, 48, 8)])
-        return fn
-    V = [("Kind=Close, State=Shown", v("Close"), 48, 48), ("Kind=Back, State=Shown", v("Back"), 48, 48),
-         ("Kind=Back, State=Animating", v("Back", 0.5), 48, 48), ("Kind=Back, State=Hidden", v("Back", 0.0), 48, 48)]
-    def bf(k): return lambda b, f: (back_btn(b, f, 40, 40, k), T(b, f, "Recordings", 72, 30, 16, t["text"], font=K.SUBF))
-    return dict(name="Close and Back", status="In app",
-        purpose="Close ✕ dismisses a sheet or bar; Back ‹ leaves a sub-screen. Both are 48 boxes.",
-        props=["Kind: Close, Back", "State: Shown, Animating (b = 0.5), Hidden (hosted as a page)"],
-        tokens=["glyph: text"],
-        code="Close: rec_view.rs:928, feed_speak.rs:356 (glyph 20). Back: rec_view.rs:782-795, :1645 (glyph 24; size 48·b, opacity b).",
-        motion_doc=["Back scales and fades with b (0 → 0.5 → 1) as the sub-screen enters; not drawn when the screen is a page"],
-        variants=V,
-        captions={V[0][0]: "Close ✕, glyph 20.", V[1][0]: "Back ‹, glyph 24.", V[2][0]: "b = 0.5: size 24, opacity 0.5.", V[3][0]: "Hosted as a page: not drawn."},
-        themes=[V[0][0], V[1][0]],
-        motion=[("Back enters with b", [("b = 0", bf(0), 220, 80), ("b = 0.5", bf(0.5), 220, 80), ("b = 1", bf(1), 220, 80)])])
 
 
 def fab(b, f, x, y, kind, state="Default", dy=0, o=None):
