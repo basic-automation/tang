@@ -457,19 +457,7 @@ impl LauncherView {
             } else {
                 SharedString::from(w.name.clone()).into_any_element()
             };
-            let ws_look = self.look_at(&tang_core::look::ws_key(&w.id));
-            let bundle = ws_look.preset_bundle(&self.bundles.list).cloned().unwrap_or_else(Bundle::wallpaper);
-            let look_bg = ws_look.preset.as_ref().map_or(0, |p| p.bg as usize);
-            let theme_label: SharedString = if self.look_inherits(&w.id) {
-                "Default".into()
-            } else {
-                match (&ws_look.preset, ws_look.is_modified(&self.bundles.list)) {
-                    (None, _) => "Your own thang".into(),
-                    (Some(_), true) => format!("{}, remixed", bundle.name).into(),
-                    (Some(_), false) => bundle.name.clone().into(),
-                }
-            };
-            let (id_r, id_t) = (id.clone(), id.clone());
+            let id_r = id.clone();
             let id_r2 = id.clone();
             let card = div()
                 .id(("ws-card", i))
@@ -535,32 +523,6 @@ impl LauncherView {
                                     cx.notify();
                                 }))
                         }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            // Label and swatches wrap inside the pill (it grows
-                            // taller) so nothing passes the card edge at large scales.
-                            self.edit_item_ax(SharedString::from(format!("ws-theme-{i}")), "", ax::ws_action(ax::WsAction::Theme, &w.name, &theme_label))
-                                .h_auto()
-                                .min_h(px(32.0))
-                                .py_1()
-                                .max_w_full()
-                                .min_w_0()
-                                .flex_wrap()
-                                .gap_x_2()
-                                .gap_y_1()
-                                .child(div().min_w_0().child(format!("Theme ›  {theme_label}")))
-                                .child(swatches(&bundle, look_bg, &t))
-                                .on_click(cx.listener(move |v, _, _w, cx| {
-                                    v.edit.picker = Some(Some(id_t.clone()));
-                                    cx.notify();
-                                })),
-                        )
-                        .child(div().ty(Type::P).text_color(c(t.text_dim())).child(format!("Icons: {}", ws_look.icon_style().label()))),
                 )
                 // The ⋮ menu folds open under the header (height and fade
                 // follow the toggle level, so it animates in and out).
