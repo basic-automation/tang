@@ -541,17 +541,21 @@ impl LauncherView {
             let id_m = id.clone();
             let is_def = i == def;
             let look = self.look_at(&tang_core::look::ws_key(&w.id));
-            let th = match look.fixed_palette() {
-                Some(palette) => tang_theme::Theme { name: "look".into(), palette: palette.clone() },
-                None => self.bundles.wallpaper_theme.clone().unwrap_or_else(|| t.clone()),
+            // The workspace's own theme, exactly as its home applies it.
+            let th = match ((), look.fixed_palette()) {
+                (_, Some(palette)) => tang_theme::Theme { name: "look".into(), palette: palette.clone() },
+                (_, None) => self.bundles.wallpaper_theme.clone().unwrap_or_else(|| t.clone()),
             };
             let wall = self.look_thumb(&look, cx);
+            // Labels sit on theme surface chips (as home's tiles do), so they
+            // read on any wallpaper in the workspace's own colours.
+            let ink = th.text();
             let more = {
                 let name = format!("ws-more:{i}");
                 div().id(gpui::ElementId::Name(name.clone().into())).absolute().top(px(0.0)).right(px(0.0)).size(px(popup::ROW_HIT)).rounded(px(popup::ROW_HIT / 2.0)).flex().items_center().justify_center()
                     .children(self.a11y.mark(name, ax::Role::Button, format!("More options for {}", w.name), ax::flag::CLICKABLE))
                     .active(|d| d.bg(c(popup::muted(&th))))
-                    .child(tang_ui::rec_glyph(tang_ui::RecGlyph::More, c(th.text()), 20.0))
+                    .child(div().size(px(28.0)).rounded(px(14.0)).bg(c(th.surface())).flex().items_center().justify_center().child(tang_ui::rec_glyph(tang_ui::RecGlyph::More, c(ink), 18.0)))
                     .opacity(1.0 - lv_ren.clamp(0.0, 1.0))
                     .children(menu_el)
                     .on_click(cx.listener(move |v, _, _w, cx| {
@@ -575,16 +579,16 @@ impl LauncherView {
                 .children(renaming.then(|| {
                     self.a11y.mark(format!("ws-name/{i}"), ax::Role::EditText, self.edit.rename_text.text().to_string(), ax::flag::EDITABLE | ax::flag::FOCUSED)
                 }).flatten())
-                .ml(px(8.0))
-                .mr(px(if renaming { 8.0 } else { popup::ROW_HIT }))
-                .mt(px(8.0))
-                .min_h(px(32.0))
-                .px_1()
+                // A surface chip hugging the name (reads on any wallpaper); the
+                // rename field takes the card's width.
+                .when(!renaming, |d| d.absolute().left(px(8.0)).top(px(8.0)).max_w(px(cw - 8.0 - popup::ROW_HIT)).bg(c(th.surface())).px_2())
+                .when(renaming, |d| d.mx(px(8.0)).mt(px(8.0)).px_1())
+                .min_h(px(28.0))
                 .flex()
                 .items_center()
                 .rounded(px(8.0))
                 .ty(Type::Label)
-                .text_color(c(th.text()))
+                .text_color(c(ink))
                 .when(lv_ren > 0.0, |d| d.bg(tang_ui::enter::fade(c(th.surface()), lv_ren)).border_2().border_color(tang_ui::enter::fade(c(th.accent()), lv_ren)))
                 .on_click(cx.listener(move |v, _, _w, cx| {
                     if v.edit.renaming.as_deref() != Some(id_r.as_str()) {
@@ -627,7 +631,7 @@ impl LauncherView {
             let dock = div().absolute().left(px(gx)).right(px(gx)).bottom(px(8.0)).h(px(dock_h)).flex().items_center().justify_around()
                 .children(w.dock.items().take(cols as usize).map(|it| icon(it)));
             let badge = div().absolute().left(px(12.0)).top(px(40.0)).h(px(20.0)).px_2().rounded(px(10.0)).bg(c(th.surface())).flex().items_center()
-                .opacity(lv_def.clamp(0.0, 1.0)).ty(Type::Label).text_color(c(th.text())).child("Default");
+                .opacity(lv_def.clamp(0.0, 1.0)).ty(Type::Label).text_color(c(ink)).child("Default");
             let done = renaming.then(|| {
                 // Visible submit (forms rule); the keyboard ✓ submits the same.
                 div().absolute().left_0().right_0().bottom(px(4.0)).flex().justify_center().child(
@@ -652,7 +656,7 @@ impl LauncherView {
                 .when(wall.is_none() && matches!(look.wallpaper, tang_core::look::WallpaperSrc::System), |d| {
                     d.child(div().absolute().inset_0().flex().items_center().justify_center().px_2().ty(Type::Label).text_color(c(th.text_dim())).text_center().child("System wallpaper"))
                 })
-                .children(wall.map(|r| div().absolute().inset_0().rounded(px(14.0)).overflow_hidden().child(img(r).size_full().object_fit(gpui::ObjectFit::Cover))))
+                .children(wall.map(|r| div().absolute().inset_0().child(img(r).size_full().rounded(px(14.5)).object_fit(gpui::ObjectFit::Cover))))
                 .child(grid)
                 .child(dock)
                 .child(title)
