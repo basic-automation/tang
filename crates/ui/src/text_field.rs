@@ -895,7 +895,9 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
         let top_rel: f32 = f32::from(g.start.y) - f32::from(g.bounds.top());
         let bar_h = 48.0;
         let flip = f32::from(g.start.y) - bar_h - 8.0 < 56.0;
-        let rise = 4.0 * (1.0 - bar_p);
+        // Shared menu motion (toolbar and long-press popup are this one bar).
+        // GPUI cannot scale a div, so the 0.9 -> 1 scale is not drawn.
+        let (_, _, rise) = crate::text_motion::menu_motion(bar_p);
         // Enters moving away from the text: up when above, down when flipped below.
         let y = if flip { top_rel + g.line_h + HANDLE + 8.0 - rise } else { top_rel - bar_h - 8.0 + rise };
         // Centre on the selection with the bar's real width (last frame's

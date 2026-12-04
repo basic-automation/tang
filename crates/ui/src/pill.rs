@@ -487,22 +487,41 @@ fn ring_follows_press(el: AnyElement, id: &'static str, seq: u32, depth: f32, cf
 /// ring lives inside the sticker, so it also shakes with it. It fades with the
 /// lift, so blurring never leaves a ring behind.
 fn focus_ring(t: &Theme, focused: bool) -> impl IntoElement {
+    use crate::text_motion::{FOCUS_MS, HALO, HALO_ALPHA};
     let accent = t.accent();
     let out = RING + RING_GAP;
-    div()
+    // Geometry follows the lift spring; the 2 dp accent border and the 4 dp
+    // 18 % halo outside it crossfade over FOCUS_MS on focus and blur.
+    let halo = div()
+        .absolute()
+        .top(px(-(RING + HALO)))
+        .left(px(-(RING + HALO)))
+        .right(px(-(RING + HALO)))
+        .bottom(px(-(RING + HALO)))
+        .border(px(HALO))
+        .rounded(px(RADIUS_PILL + out + HALO))
+        .border_color(ca(accent, HALO_ALPHA));
+    let ring = div()
         .absolute()
         .right(px(0.))
         .bottom(px(0.))
         .border(px(RING))
         .rounded(px(RADIUS_PILL + out))
+        .border_color(c(accent))
+        .child(halo)
         .with_spring(
             "pill-ring",
             SpringAnimation::new(spring(FOCUS_SPRING)).to(if focused { 1.0f32 } else { 0.0 }),
             move |r, v: f32| {
                 let edge = px(-(out + LIFT * v));
-                r.top(edge).left(edge).border_color(ca(accent, (v.clamp(0.0, 1.0) * 255.0) as u8))
+                r.top(edge).left(edge)
             },
-        )
+        );
+    div().absolute().top_0().left_0().size_full().child(ring).with_animation(
+        ("pill-focus", focused as u32),
+        Animation::new(Duration::from_millis(FOCUS_MS)).with_easing(gpui::ease_out_quint()),
+        move |w, v| w.opacity(if focused { v } else { 1.0 - v }),
+    )
 }
 
 /// Error ring: the focus ring's box with the body unlifted, in the danger
@@ -518,8 +537,9 @@ fn error_ring(t: &Theme, reduce_motion: bool) -> AnyElement {
         .border(px(RING))
         .rounded(px(RADIUS_PILL + out))
         .border_color(c(t.danger()));
-    // Reduce motion: the same fade at 120 ms (shortens, never cuts).
-    let ms = if reduce_motion { tang_motion::tokens::RM_IN_MS as u64 } else { MODE_MS };
+    // The shared Text field error fade (120 ms), kept under reduce motion.
+    let _ = reduce_motion;
+    let ms = crate::text_motion::ERROR_MS;
     ring.with_animation(
         "pill-error-ring",
         Animation::new(Duration::from_millis(ms)).with_easing(gpui::ease_out_quint()),
@@ -678,6 +698,21 @@ pub fn animated_search_pill(
                 |s, v| s.left(px(head_shake(shake_progress(v)))),
             )
             .into_any_element()
+    };
+    // Error: one head shake at half travel as the danger ring fades in (no
+    // shake under reduce motion: the crossfade alone).
+    let sticker: AnyElement = if state == PillState::Error && !m.reduce_motion {
+        div()
+            .relative()
+            .child(sticker)
+            .with_animation(
+                "pill-error-shake",
+                Animation::new(Duration::from_millis(WIGGLE_MS)),
+                |s, v| s.left(px(crate::text_motion::error_shake(v))),
+            )
+            .into_any_element()
+    } else {
+        sticker
     };
 
     // Room for the lift and the ring is always reserved, so focusing never
