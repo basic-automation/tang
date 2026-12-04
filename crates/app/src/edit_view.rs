@@ -445,7 +445,9 @@ impl LauncherView {
             let (lv_ren, lv_def, lv_l, lv_r, lv_sd) = (self.tog(40, tk, renaming_of(self, &id)), self.tog(41, tk, i == def), self.tog(42, tk, pos > 0), self.tog(43, tk, pos + 1 < n), self.tog(44, tk, i != def));
             let renaming = self.edit.renaming.as_deref() == Some(id.as_str());
             let name: AnyElement = if renaming {
-                self.text_field_el(SharedString::from(format!("ws-name-field/{i}")), FocusedField::WorkspaceRename, &tang_ui::text_field::TextFieldStyle::from_theme(&t), "Name", cx)
+                let field = self.text_field_el(SharedString::from(format!("ws-name-field/{i}")), FocusedField::WorkspaceRename, &tang_ui::text_field::TextFieldStyle::from_theme(&t), "Name", cx);
+                // Text field · Pill: ✓ (or the keyboard ✓) commits the name.
+                self.pill_field("ws-name-pill", "ws-name-done", FocusedField::WorkspaceRename, field, 1.0, true, cx).into_any_element()
             } else {
                 SharedString::from(w.name.clone()).into_any_element()
             };

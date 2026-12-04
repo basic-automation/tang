@@ -788,6 +788,30 @@ pub fn wave_burst(color: Rgba, t: f32) -> gpui::Canvas<()> {
     wave_disc(color, Some(t))
 }
 
+/// The ripple's waving outline as a ring of `width` (an outlined icon
+/// button's ring waving in place of its plain border; same wave as
+/// [`wave_burst`], so it settles onto the plain ring with no step).
+pub fn wave_ring(color: Rgba, t: f32, width: f32) -> gpui::Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let r = f32::from(b.size.width.min(b.size.height)) / 2.0;
+            let (cx, cy) = (b.origin.x + px(r), b.origin.y + px(r));
+            let mut pb = PathBuilder::stroke(px(width));
+            for k in 0..=WAVE_SEGMENTS {
+                let th = std::f32::consts::TAU * k as f32 / WAVE_SEGMENTS as f32;
+                let rr = ripple_radius(r, th, t) - width / 2.0;
+                let pt = point(cx + px(rr * th.cos()), cy + px(rr * th.sin()));
+                if k == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
+            }
+            pb.close();
+            if let Ok(path) = pb.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+}
+
 /// A disc of radius `r` centred in its bounds, its outline waving `t` s into
 /// the ripple (`None` = plain circle).
 fn wave_disc(color: Rgba, t: Option<f32>) -> gpui::Canvas<()> {
