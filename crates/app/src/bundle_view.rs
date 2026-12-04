@@ -186,7 +186,12 @@ impl LauncherView {
         let image = match &l.wallpaper {
             look::WallpaperSrc::Bundle { id, bg } => self.bundles.list.iter().find(|b| &b.id == id)?.background(*bg as usize)?.image.clone(),
             look::WallpaperSrc::File { path } => Image::File(self.looks_dir().join(path)),
-            look::WallpaperSrc::System => Image::File(self.looks_dir().join(&self.state.user_wallpaper.as_ref()?.path)),
+            look::WallpaperSrc::System => match (&self.state.user_wallpaper, &self.state.system_shows) {
+                (Some(u), _) => Image::File(self.looks_dir().join(&u.path)),
+                // Unreadable: the phone shows what Tang last set there.
+                (None, Some(shown)) => return self.look_thumb(&Look { wallpaper: shown.clone(), ..Default::default() }, cx),
+                (None, None) => return None,
+            },
         };
         let key = (format!("look:{image:?}"), usize::MAX);
         if let Some(t) = self.pick_thumbs.borrow().get(&key) {
@@ -957,6 +962,8 @@ impl LauncherView {
     #[allow(clippy::too_many_arguments)]
     fn spawn_wallpaper_set(&mut self, src: WallSource, key: String, cur: Arc<AtomicU64>, gen: u64, w: u32, h: u32, which: i32, save_user: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
         let tried_user = save_user.is_some();
+        let shows = if which == 1 { Some(self.current_look().wallpaper) } else { None };
+        let shows = shows.filter(|w| !matches!(w, look::WallpaperSrc::System));
         let serial = self.bundles.wall.serial.clone();
         if which == 1 {
             self.bundles.wall.inflight += 1;
@@ -1022,6 +1029,10 @@ impl LauncherView {
                 match r {
                 Ok(true) => {
                     if which == 1 {
+                        if shows.is_some() && v.state.system_shows != shows {
+                            v.state.system_shows = shows;
+                            v.state_dirty = true;
+                        }
                         v.bundles.wall.succeeded(&key, &v.paths.cache);
                         // A new system wallpaper: the cached Wallpaper (auto)
                         // palette was generated from the old one.

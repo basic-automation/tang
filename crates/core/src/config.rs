@@ -387,6 +387,10 @@ pub struct State {
     /// The user's own wallpaper from before Tang first set one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_wallpaper: Option<crate::look::UserWallpaper>,
+    /// What Tang last set as the system wallpaper (a look's wallpaper), so a
+    /// System-wallpaper look can preview what the phone shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_shows: Option<crate::look::WallpaperSrc>,
 }
 
 /// Load TOML from `path`; a missing file yields `T::default()`.
