@@ -141,7 +141,7 @@ Run the full suite before each release. After any change, run the areas that cha
 #### Setup & safety rules
 - [x] Run `scripts/run.sh` from a clean tree → it builds, signs, installs and launches Tang on the 10a in under 1 min with no Gradle (P0) — 2026-12-03: clean tree at 150ccd7, install + launch 6 s after the build
 - [x] Run `adb devices` → the 10a shows as `device`, not `unauthorized` (P0) — 2026-12-03 device-regress
-- [ ] Run `cargo test` for the workspace, then `cargo run -p preview` → tests are green and the preview shows the search and theme working (P2)
+- [x] Run `cargo test` for the workspace, then `cargo run -p preview` → tests are green and the preview shows the search and theme working (P2) — 2026-12-04: 839 tests green; preview on a temporary Hyprland output: stone-light theme, home grid + dock, "fir" → Firefox
 - [x] Build with `run.sh --release-apk` and the TANG_* keys set, then run `aapt2 dump` on the manifest → no `android:debuggable`; the build refuses to run without keys; dev builds are still debuggable (P3)
 - [x] After the whole pass, filter logcat for Tang, AndroidRuntime and panic → no crashes or panics, and the crash-loop guard never trips (3.7, P4) — 2026-12-03 phase8-morning: 0 crash-buffer entries, 0 panics
 
