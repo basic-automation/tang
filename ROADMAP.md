@@ -615,3 +615,11 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 - [ ] Device: flash the build on a spare device first, then the 10a; Recents, home gesture, launch/close and back animations at 120 Hz with no dropped frames; crash-loop fallback; OTA update keeps the layout
 
 **Exit:** the 10a runs the custom build for a week with Tang as system launcher: Recents and every gesture animation work, nothing falls back to the stock launcher, and the regular APK still installs and runs on stock GrapheneOS.
+
+## Phase 14 — Call recordings, more
+**Goal:** more tools in the Recordings player, added after v1.0 (Phase 8 takes no new features).
+
+**Status (2026-12-03): not started.**
+
+- [ ] Trim silence (user, 2026-12-03): playback skips the long silent stretches in a recording (hold music, pauses), shown as a toggle next to the speed chip in the playing row. Recording files are never changed (Tang only reads them).
+- [ ] Device: a synthetic recording with known silent gaps plays through without them while the toggle is on, and the scrub handle and remaining time stay correct; the toggle is labelled for TalkBack; nothing is written to the Recordings folder
