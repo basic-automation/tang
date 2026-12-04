@@ -48,6 +48,8 @@ pub enum Style {
 pub enum Width {
     Full,
     Split,
+    /// As wide as its label + 16 dp each side: a compact trailing row action.
+    Hug,
 }
 
 /// A Filled button's fill. Each token brings its on-colour ink.
@@ -189,6 +191,11 @@ impl Button {
         self.width = Width::Split;
         self
     }
+    /// Hug: label + 16 dp padding each side (trailing row action, e.g. "Change").
+    pub fn hug(mut self) -> Self {
+        self.width = Width::Hug;
+        self
+    }
     /// Full width inside a row (`flex_1`), for a lone button in a [`button_pair`].
     pub fn flex_full(mut self) -> Self {
         self.width = Width::Split;
@@ -258,6 +265,8 @@ impl Button {
         el = match self.width {
             Width::Full => el,
             Width::Split => el.flex_1().min_w_0(),
+            // The face is absolute; an invisible in-flow copy of the label sizes the box.
+            Width::Hug => el.flex_none().child(div().px(px(16.0)).h_full().flex().items_center().ty(self.ty).whitespace_nowrap().opacity(0.0).child(self.label.clone())),
         };
         if self.style == Style::Outlined && self.disabled {
             el = el.opacity(OUTLINED_DISABLED);

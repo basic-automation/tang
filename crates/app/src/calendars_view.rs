@@ -259,7 +259,12 @@ impl LauncherView {
                 .child(div().flex_1().min_w_0().flex().flex_col()
                     .child(div().ty(Type::H4).text_color(c(t.text())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
                     .child(div().ty(Type::Details).text_color(c(t.text_dim())).overflow_hidden().whitespace_nowrap().text_ellipsis().child(sub)))
-                .child(div().flex_none().whitespace_nowrap().ty(Type::Details).text_color(c(t.accent())).child(trail))
+                .child(if trail == "Change" {
+                    // Trailing row action (design: Button · Filled · Hug); the row is the hit.
+                    tang_ui::button("cal-change", "Change").hug().render(t).into_any_element()
+                } else {
+                    div().flex_none().whitespace_nowrap().ty(Type::Details).text_color(c(t.accent())).child(trail).into_any_element()
+                })
         };
         // Detail-page row (design 037): no lead dot; trailing value (+ optional swatch) and ›.
         let drow = |id: &'static str, title: &'static str, sub: &'static str, value: String, swatch: Option<u32>| {
