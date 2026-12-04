@@ -1016,7 +1016,6 @@ def seg_pill(b, f, x, y, w, sel=0, p=None, frm=None, glyphs=("bolt", "shield"), 
     return g
 
 
-@board
 def segmented_board():
     def v(kind, sel):
         def fn(b, f):
@@ -2077,7 +2076,6 @@ def unresolved():
 # =====================================================================================
 # E. Tabs
 # =====================================================================================
-@board
 def popup_tabs():
     W_ = 224
     def v(st):
@@ -2135,7 +2133,6 @@ def tab_item(b, f, x, y, label, typ="Primary", content="Label", state="Unselecte
     return lab
 
 
-@board
 def tabs_board():
     def v(typ, content, st):
         def fn(b, f):
@@ -2179,7 +2176,6 @@ def tabs_board():
                     for l_, p_ in (("0 ms", 0.0), ("~60 ms", 0.25), ("~150 ms", 0.65), ("~240 ms", 1.0))])])
 
 
-@board
 def scroll_tabs():
     LBS = ("All", "Contacts", "Unknown", "Long calls", "Voice notes", "Starred", "Trash")
     VW = FW
@@ -2221,6 +2217,44 @@ def scroll_tabs():
         themes=[V[0][0], V[2][0]],
         motion=[("Tap Long calls · indicator slides while the row scrolls", [("0 ms", lambda b, f: row(0, slide=(1, 3, 0))(b, f, 20), VW, 88), ("~120 ms · ×1.4", lambda b, f: row(mx * 0.25, slide=(1, 3, 0.5))(b, f, 20), VW, 88), ("~240 ms · LIFT settled", lambda b, f: row(mx * 0.5, slide=(1, 3, 1), fade_l=True)(b, f, 20), VW, 88)]),
                 ("Overscroll at the end · rubber-band 8 dp, springs back", [("0 ms", lambda b, f: row(mx, 6, fade_r=False)(b, f, 20), VW, 88), ("~80 ms · +8", lambda b, f: row(mx + 8, 6, fade_r=False)(b, f, 20), VW, 88), ("~240 ms", lambda b, f: row(mx, 6, fade_r=False)(b, f, 20), VW, 88)])])
+
+
+@board
+def tabs_unified():
+    """One Tabs component: Primary / Secondary underline tabs, the icon Pill (popup tab band) and
+    Segmented (Dock rows); scrolling rows and every motion strip folded in from the old boards."""
+    T_, P_, S_, R_ = tabs_board(), popup_tabs(), segmented_board(), scroll_tabs()
+    V = [("Style=" + n.split("Type=")[1], fn, w, h) for n, fn, w, h in T_["variants"]]
+    V += [(n.replace("Selected=Actions, State=", "Style=Pill, Content=Icon, State=").replace("Selected=Permissions, State=Default", "Style=Pill, Content=Icon, State=Second"), fn, w, h)
+          for n, fn, w, h in P_["variants"]]
+    seg = [x for x in S_["variants"] if x[0].startswith("Kind=Outlined number")]
+    V += [(f"Style=Segmented, Content=Number, State=Selected {i + 1}", fn, w, h) for i, (n, fn, w, h) in enumerate(seg)]
+    V = [(n.replace("Content=Label, State=", "Content=Label, State=").replace(", State=Default", ", State=Selected"), fn, w, h) for n, fn, w, h in V]
+    cap = {}
+    for src, vs in ((T_, T_["variants"]), (P_, P_["variants"]), (S_, seg)):
+        for (on, *_), (nn, *_) in zip(vs, [v for v in V if any(v[1] is x[1] for x in vs)]): cap[nn] = src["captions"].get(on, "")
+    ex = [("Scrollable · " + n.split("=")[1], fn, w, h) for n, fn, w, h in R_["variants"]] + T_["extras"] + [("Pill sliding · ×1.4",) + tuple(S_["extras"][0][1:])]
+    for n, *_ in R_["variants"]: cap["Scrollable · " + n.split("=")[1]] = R_["captions"][n]
+    cap.update({k: v for k, v in S_["captions"].items() if k.startswith("Pill")})
+    names = [v[0] for v in V]
+    def pick(*keys): return [n for n in names if all(k in n for k in keys)][:1]
+    return dict(name="Tabs", status="In app, design differs",
+        purpose="Switch between views or values in place. Primary switches whole pages; Secondary splits one page; Pill is the long-press card's icon tabs (Actions / Permissions); Segmented picks a small number (Dock rows 1 / 2 / 3). Rows that overflow scroll sideways with faded edges.",
+        props=["Style: Primary, Secondary, Pill, Segmented", "Content: Label, Icon, Both (icon over label, 64 tall), Number (Segmented)", "State: Selected, Unselected, Pressed, Focused, Disabled; Pill: Second (other tab selected); Segmented: Selected 1–3", "Scroll (rows wider than the screen): Start, Middle, End", "Label: text property (literal); Pill is icon-only, a11y says the word"],
+        tokens=["primary selected: accent ink + 3 dp accent indicator", "secondary selected: text ink + 2 dp text line", "pill: track muted, selected pill text, glyph bg", "segmented: 2 dp text border, selected fill accent, label bg", "unselected: text_dim (pill/segmented glyph: text)", "pressed: muted (pill: glyph 0.7)", "focus ring: accent", "divider: muted 1 dp", "edge fades: bg, 30 wide, 95 → 20 %", "disabled: 38 %"],
+        code="Pill: ui.rs menu_tabs, ui/menu.rs TABS_H 24, TAB_INSET 2, TAB_GLYPH 18, TAB_SLIDE 16, hits 48. Segmented: ui.rs dock rows, segments 48×48, container radius 12, 2 dp border, ends radius 10. Primary / Secondary / scrolling: design only (tab 120 here, 48 tall, 64 with icon + label; scrolling tab = label + 32, leading inset 16).",
+        motion_doc=["Selection moves on the LIFT spring and stretches ×(1 + 0.4 sin πp): the underline indicator, the pill, alike; a re-tap mid-switch starts from the current spot",
+                    "Labels / glyphs take the ink at the halfway point; Segmented: accent fill crossfades in, label flips to bg at half",
+                    "Content under the tabs slides 16 dp and fades through (old gone by 40 %, new fades in after)",
+                    "Pill: the new glyph plays its moment (bolt zaps, shield nods)",
+                    "Scrolling row: tapping a part-hidden tab scrolls it into view while the indicator slides; overscroll rubber-bands",
+                    "Reduce motion: state changes only"],
+        notes=["Merged from Popup tab band, Tabs, Scrollable tab row and Segmented control (2026-12-03): one component, four styles."],
+        variants=V, label_prop="Label",
+        captions=cap,
+        extras=ex,
+        themes=pick("Primary", "Label, State=Selected") + pick("Secondary", "Label, State=Selected") + pick("Pill", "State=Selected") + pick("Segmented", "Selected 2"),
+        motion=T_["motion"] + P_["motion"] + S_["motion"] + R_["motion"])
 
 
 # =====================================================================================
