@@ -67,14 +67,17 @@ adb logcat -c
 for r in $(seq "$REPS"); do
   adb shell input keyevent HOME; sleep 0.8
   adb shell input swipe "$cx" $((h * 85 / 100)) "$cx" $((h * 30 / 100)) 200
-  sleep 1.5   # drawer settled and idle: the next frame is the first key's
+  sleep 0.9
+  # The drawer no longer focuses its filter on open (2026-12-04): tap it, let
+  # the keyboard settle, then idle so the next frame is the first key's.
+  adb shell input tap "$cx" $((h * 10 / 100)); sleep 1.5
   L=$(layer)
   [ -n "$L" ] && adb shell dumpsys SurfaceFlinger --latency-clear "\"$L\"" >/dev/null 2>&1 || true
   for c in t a n g; do adb shell input text "$c"; sleep 0.15; done
   sleep 0.3
   L=$(layer)
   { echo "# rep $r"; [ -n "$L" ] && adb shell dumpsys SurfaceFlinger --latency "\"$L\"" | tr -d '\r'; echo; } >>"$OUT/sf.raw"
-  adb shell input keyevent BACK; sleep 0.4; adb shell input keyevent BACK; sleep 0.6
+  for k in 1 2 3; do adb shell input keyevent BACK; sleep 0.4; done; sleep 0.3
 done
 adb logcat -d -v raw -s tang | grep '^KT ' >"$OUT/kt.log" || true
 echo "keytrace: $(wc -l <"$OUT/kt.log") timing lines, raw in $OUT"
