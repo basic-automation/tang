@@ -29,6 +29,8 @@ pub(super) struct CalSheet {
     pub focus: Option<CalField>,
     pub msg: String,
     pub busy: bool,
+    /// The last add failed on the link itself (bad URL or nothing fetched).
+    pub url_err: bool,
     pub confirm: bool,
     /// Providers with a visible device calendar (from ACCOUNT_TYPE); None
     /// until the first background read lands, so the picker never guesses.
@@ -48,7 +50,7 @@ fn ago_at(at: i64, now: i64) -> String {
 impl LauncherView {
     pub(super) fn open_calendars(&mut self, cx: &mut Context<Self>) {
         let prefs = CalendarPrefs::load(&bcal::prefs_path(&files()));
-        self.calendars = Some(CalSheet { screen: CalScreen::List, prefs, granted: true, status: HashMap::new(), counts: HashMap::new(), url: text_input::single("", text_input::cap::CALENDAR), name: text_input::single("", text_input::cap::CALENDAR), focus: None, msg: String::new(), busy: false, confirm: false, synced: None });
+        self.calendars = Some(CalSheet { screen: CalScreen::List, prefs, granted: true, status: HashMap::new(), counts: HashMap::new(), url: text_input::single("", text_input::cap::CALENDAR), name: text_input::single("", text_input::cap::CALENDAR), focus: None, msg: String::new(), busy: false, url_err: false, confirm: false, synced: None });
         self.cal_reload(cx);
     }
 
@@ -108,7 +110,11 @@ impl LauncherView {
     }
 
     pub(super) fn cal_focus(&mut self, f: CalField) {
-        if let Some(s) = self.calendars.as_mut() { s.focus = Some(f) }
+        if let Some(s) = self.calendars.as_mut() {
+            s.focus = Some(f);
+            // Editing the link clears its error (the border fades back).
+            if f == CalField::Url { s.url_err = false; }
+        }
         self.focus_field(FocusedField::Calendar(f));
     }
 
@@ -125,8 +131,9 @@ impl LauncherView {
 
     fn cal_add(&mut self, p: Provider, cx: &mut Context<Self>) {
         let Some(s) = self.calendars.as_mut() else { return };
-        let url = match cal::normalize_url(s.url.text()) { Ok(u) => u, Err(e) => { s.msg = e.into(); return } };
+        let url = match cal::normalize_url(s.url.text()) { Ok(u) => u, Err(e) => { s.msg = e.into(); s.url_err = true; return } };
         s.busy = true;
+        s.url_err = false;
         s.msg = "Fetchin' that thang…".into();
         s.focus = None;
         let id = s.prefs.new_link_id();
@@ -134,11 +141,11 @@ impl LauncherView {
         let typed = s.name.text().trim().to_string();
         self.blur_field();
         let task = cx.background_executor().spawn(async move {
-            if !bcal::put(&id, &url) { return Err("Couldn't lock the link in the Keystore. Dang.".to_string()) }
+            if !bcal::put(&id, &url) { return Err((false, "Couldn't lock the link in the Keystore. Dang.".to_string())) }
             if bcal::fetch_now(&id) < 0 {
                 let why = bcal::status().get(&id).map(|x| x.0.clone()).unwrap_or_default();
                 bcal::remove(&id);
-                return Err(format!("That link went bang: {why}"));
+                return Err((true, format!("That link went bang: {why}")));
             }
             let text = std::fs::read_to_string(bcal::dir(&files()).join(format!("{id}.ics"))).unwrap_or_default();
             let n = now() as i64;
@@ -162,7 +169,7 @@ impl LauncherView {
                             v.cal_save();
                             v.cal_reload(cx);
                         }
-                        Err(e) => s.msg = e,
+                        Err((link, e)) => { s.msg = e; s.url_err = link; }
                     }
                 }
                 cx.notify();
@@ -312,17 +319,23 @@ impl LauncherView {
                         .on_click(cx.listener(|v, _, _w, cx| { v.cal_go(CalScreen::List); cx.notify(); })));
                 } else {
                     let style = tang_ui::text_field::TextFieldStyle::from_theme(t);
-                    let mut field = |id: &'static str, f: CalField, ph: &'static str, shown: Option<String>| {
+                    let mut field = |id: &'static str, f: CalField, ph: &'static str, shown: Option<String>, err: bool| {
                         let on = s.focus == Some(f);
+                        // The link is a secret: once blurred it collapses to its host
+                        // + mask, crossfading (120 ms) with the text input both ways.
+                        let m = self.fade(253, f as u64, !on && shown.is_some(), 120);
+                        let mut input = || self.text_field_el(SharedString::from(format!("{id}-field")), FocusedField::Calendar(f), &style, ph, cx);
                         let inner: AnyElement = match shown {
-                            // The link is a secret: show only its host once typed.
-                            Some(m) if !on => m.into_any_element(),
-                            _ => self.text_field_el(SharedString::from(format!("{id}-field")), FocusedField::Calendar(f), &style, ph, cx),
+                            Some(mask) if m >= 1.0 => mask.into_any_element(),
+                            Some(mask) if m > 0.0 => div().relative()
+                                .child(div().opacity(1.0 - m).child(input()))
+                                .child(div().absolute().top_0().left_0().right_0().opacity(m).child(mask))
+                                .into_any_element(),
+                            _ => input(),
                         };
-                        div().id(id).relative().children(self.a11y.mark(id, tang_core::a11y::Role::EditText, ph, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if on { tang_core::a11y::flag::FOCUSED } else { 0 })).mx_5().min_h(px(48.0)).px_3().py_2().rounded(px(12.0)).bg(c(popup::muted(t))).border_2()
-                            .border_color(c(if on { t.accent() } else { t.text_dim() }))
+                        self.boxed_field(t, 0xCA10 + f as u64, on, err).id(id).children(self.a11y.mark(id, tang_core::a11y::Role::EditText, ph, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if on { tang_core::a11y::flag::FOCUSED } else { 0 })).mx_5()
                             .ty(Type::P).text_color(c(t.text()))
-                            .overflow_hidden().child(inner)
+                            .child(div().overflow_hidden().child(inner))
                             .on_click(cx.listener(move |v, _, _w, cx| { if v.calendars.as_ref().is_some_and(|s| s.focus != Some(f)) { v.cal_focus(f); } cx.notify(); }))
                     };
                     let url = s.url.text();
@@ -331,8 +344,13 @@ impl LauncherView {
                         let host = url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or("");
                         format!("{host}/••••••")
                     });
-                    body = body.child(field("cal-url", CalField::Url, "https:// or webcal:// link", masked))
-                        .child(field("cal-name", CalField::Name, "Name it (optional, no pang)", None))
+                    // Error helper (literal, danger) fades in with the danger border.
+                    let ea = self.fade(254, 0, s.url_err, 120);
+                    body = body.child(field("cal-url", CalField::Url, "https:// or webcal:// link", masked, s.url_err));
+                    if ea > 0.0 {
+                        body = body.child(div().h(px(24.0 * ea)).overflow_hidden().px_5().pt_1().opacity(ea).ty(Type::Details).text_color(c(t.danger())).child("No calendar at that link."));
+                    }
+                    body = body.child(field("cal-name", CalField::Name, "Name it (optional, no pang)", None, false))
                         .child(div().id("cal-hook").relative().children(self.a11y.mark("cal-hook", tang_core::a11y::Role::Button, if s.busy { "Hangin' on" } else { "Add calendar" }, if s.busy { tang_core::a11y::flag::DISABLED } else { tang_core::a11y::flag::CLICKABLE })).mx_5().mt_2().h(px(48.0)).rounded(px(24.0)).bg(c(if s.busy { popup::muted(t) } else { t.accent() }))
                             .flex().items_center().justify_center().ty(Type::H4).text_color(c(t.bg())).child(if s.busy { "Hangin' on…" } else { "Add calendar" })
                             .on_click(cx.listener(move |v, _, _w, cx| { if !v.calendars.as_ref().is_some_and(|s| s.busy) { v.cal_add(p, cx); } cx.notify(); })));

@@ -440,6 +440,34 @@ pub fn toolbar_a11y_label(i: ToolbarItem) -> &'static str {
     }
 }
 
+/// Boxed text-field chrome (forms.py `text_field_unified`, Style=Boxed): r12,
+/// `fill`, 2 dp border crossfading text_dim → accent with `focus` and → danger
+/// with `err`, a 4 dp accent halo ring at 18 % on focus (an absolute child, so
+/// the caller must not clip overflow on this box), height 48. `dx` is the
+/// head-shake offset (0 under reduce motion). Levels are 0..1 from the caller.
+pub fn boxed_chrome(t: &Theme, fill: Rgb, focus: f32, err: f32, dx: f32) -> gpui::Div {
+    let mix = |a: gpui::Rgba, b: gpui::Rgba, k: f32| gpui::Rgba { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: a.a + (b.a - a.a) * k };
+    let (focus, err) = (focus.clamp(0.0, 1.0), err.clamp(0.0, 1.0));
+    let border = mix(mix(crate::c(t.text_dim()), crate::c(t.accent()), focus), crate::c(t.danger()), err);
+    let d = div().relative().left(px(dx)).min_h(px(BOXED_H)).px_3().py_2().rounded(px(12.0)).bg(crate::c(fill)).border_2().border_color(border);
+    let halo_a = HALO_ALPHA * focus * (1.0 - err);
+    if halo_a > 0.0 {
+        // A ring just outside the 2 dp border (no per-frame shadow Vec).
+        let mut halo = crate::c(t.accent());
+        halo.a = halo_a;
+        let o = -(HALO_DP + 2.0);
+        d.child(div().absolute().top(px(o)).left(px(o)).right(px(o)).bottom(px(o)).rounded(px(12.0 + HALO_DP)).border(px(HALO_DP)).border_color(halo))
+    } else {
+        d
+    }
+}
+
+/// Boxed field height (dp).
+pub const BOXED_H: f32 = 48.0;
+/// Focus halo width (dp) and alpha.
+pub const HALO_DP: f32 = 4.0;
+pub const HALO_ALPHA: f32 = 0.18;
+
 /// Toasts after toolbar actions (§6.7).
 pub mod toast {
     pub const CUT: &str = "Yanked it, bang!";

@@ -926,6 +926,8 @@ struct LauncherView {
     frequent_at: std::cell::Cell<Instant>,
     /// Small in-place toggles (dots, tags, fields, dims): (site, key) -> level.
     toggles: tang_ui::flip::Toggles<(u16, u64)>,
+    /// Boxed fields: key -> (error last frame, when the error last appeared).
+    boxed_err: std::cell::RefCell<HashMap<u64, (bool, Option<Instant>)>>,
     /// C21: Tang widget rects (add / remove / resize).
     tang_rects: std::cell::RefCell<tang_widgets::TangRects>,
     drawer_pitch: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
@@ -1252,6 +1254,7 @@ impl LauncherView {
             dock_cells: Default::default(),
             palette_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false),
             toggles: Default::default(),
+            boxed_err: Default::default(),
             hidden_flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false),
             texts: Default::default(),
             last_thumb: Default::default(),
@@ -2604,6 +2607,46 @@ impl LauncherView {
             self.icons_moving.set(true);
         }
         v
+    }
+
+    /// 0..1 crossfade of exactly `ms` (time-scaled) at `site` for `key`;
+    /// keeps frames coming while it moves. Sites must not be shared with `tog`.
+    pub(crate) fn fade(&self, site: u16, key: u64, on: bool, ms: u64) -> f32 {
+        let (v, moving) = self.toggles.fade(&(site, key), on, Instant::now(), self.motion_k_raw(), ms);
+        if moving {
+            self.icons_moving.set(true);
+        }
+        v
+    }
+
+    /// Boxed text field chrome (Style=Boxed) for field `key`: focus border +
+    /// halo and error border crossfade over 120 ms (sites 251/252); when the
+    /// error appears ONE head shake at half travel, timed from that moment
+    /// and allowed to finish if the error clears (none under reduce motion).
+    fn boxed_field(&self, t: &tang_theme::Theme, key: u64, on: bool, err: bool) -> gpui::Div {
+        let f = self.fade(251, key, on, 120);
+        let e = self.fade(252, key, err, 120);
+        let now = Instant::now();
+        let start = {
+            let mut m = self.boxed_err.borrow_mut();
+            let slot = m.entry(key).or_insert((err, None));
+            if err && !slot.0 {
+                slot.1 = Some(now);
+            }
+            slot.0 = err;
+            slot.1
+        };
+        let dx = match start {
+            Some(at) if !tang_ui::pill::reduce_motion() => {
+                let (dx, moving) = tang_ui::menu::card_shake(at, now, self.motion_k_raw());
+                if moving {
+                    self.icons_moving.set(true);
+                }
+                dx
+            }
+            _ => 0.0,
+        };
+        tang_ui::text_field::boxed_chrome(t, popup::muted(t), f, e, dx)
     }
 
     /// P5: the text to draw for a rolling value (see `tang_ui::flip::Texts`).
