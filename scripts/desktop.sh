@@ -8,8 +8,8 @@
 #     --data DIR         dev data dir (default ~/.local/share/tang-desktop)
 #     --script F.toml    run scripted steps (taps, drags, typing, shots), then exit
 #     --shots DIR        where --script / F12 screenshots go (target/desktop-shots)
-#     --headless         (Hyprland) run on a temporary virtual output, so it renders
-#                        with the monitors off / screen locked; removed on exit
+#     --headless         run inside a private invisible compositor (cage, headless
+#                        wlroots); never touches the desktop session
 #     --build-only       compile, don't launch
 # Env: TANG_NIGHT=0|1, TANG_ANIMATOR_SCALE, TANG_FONT_SCALE, RUST_LOG.
 set -euo pipefail
@@ -75,21 +75,22 @@ build() {
 
 if ((BUILD_ONLY)); then build; exit; fi
 
+# --headless: run inside a private, invisible compositor (cage on wlroots'
+# headless backend) so tests never touch the user's session. Adding Hyprland
+# virtual outputs reshuffled the user's workspaces and focus on every run
+# (2026-12-04), so there is no Hyprland fallback.
+RUN=("$BIN")
 if ((HEADLESS)); then
-  [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] || { echo "--headless needs Hyprland" >&2; exit 2; }
-  OUT="TANG-DEV-$$"
-  hyprctl output create headless "$OUT" >/dev/null
-  trap 'hyprctl output remove "$OUT" >/dev/null 2>&1 || true' EXIT
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    TANG_HYPR_WORKSPACE=$(hyprctl monitors -j | python3 -c "import json,sys;print(next((m['activeWorkspace']['id'] for m in json.load(sys.stdin) if m['name']=='$OUT'),''))")
-    [[ -n $TANG_HYPR_WORKSPACE ]] && break; sleep 0.2
-  done
-  export TANG_HYPR_WORKSPACE
+  command -v cage >/dev/null && command -v wlr-randr >/dev/null || {
+    echo "--headless needs cage and wlr-randr (sudo pacman -S cage wlr-randr)" >&2; exit 2; }
+  RUN=(env -u HYPRLAND_INSTANCE_SIGNATURE -u DISPLAY -u WAYLAND_DISPLAY
+       WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1
+       cage -- sh -c 'wlr-randr --output HEADLESS-1 --custom-mode 1080x2424 >/dev/null 2>&1; exec "$0" "$@"' "$BIN")
 fi
 
 if ((!WATCH)); then
   build
-  "$BIN" "${ARGS[@]}"
+  "${RUN[@]}" "${ARGS[@]}"
   exit
 fi
 
@@ -99,7 +100,7 @@ stop() { [[ -n $PID ]] && kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null || tr
 trap 'stop; exit 0' INT TERM
 while true; do
   if build; then
-    "$BIN" "${ARGS[@]}" & PID=$!
+    "${RUN[@]}" "${ARGS[@]}" & PID=$!
     echo "desktop: running (pid $PID); watching crates/ for changes"
   else
     echo "desktop: build failed; fix and save to retry"

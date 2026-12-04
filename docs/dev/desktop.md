@@ -28,7 +28,7 @@ scripts/desktop.sh --from-backup tang-backups/<dir>/files.tar       # your phone
 | Option | |
 |---|---|
 | `--watch` | rebuild and relaunch when any `.rs` / `.toml` under `crates/` (or the vendored gpui patches) changes |
-| `--headless` | Hyprland only: opens a temporary virtual output and parks the window there, so it renders with the monitors off or the screen locked. The output is removed on exit. |
+| `--headless` | runs inside a private, invisible compositor (`cage` on the headless wlroots backend, resized to 1080×2424 with `wlr-randr`), so scripted runs never open windows, add monitors or move focus on your desktop. Needs `sudo pacman -S cage wlr-randr`. (Hyprland virtual outputs were dropped: adding one reshuffled workspaces and focus on the real monitors.) |
 | `--script F.toml` | run scripted steps (below) and exit with 0 / 1 |
 | `--shots DIR` | where screenshots go (default `target/desktop-shots`) |
 | `--data DIR` | dev data dir (default `~/.local/share/tang-desktop`) |
