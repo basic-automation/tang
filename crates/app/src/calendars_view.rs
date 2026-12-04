@@ -376,7 +376,7 @@ impl LauncherView {
                                 .into_any_element(),
                             _ => input(),
                         };
-                        self.boxed_field(t, 0xCA10 + f as u64, on, err).id(id).children(self.a11y.mark(id, tang_core::a11y::Role::EditText, ph, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if on { tang_core::a11y::flag::FOCUSED } else { 0 })).mx_5()
+                        self.boxed_field(t, 0xCA10 + f as u64, on, err, if on { self.key_wave(FocusedField::Calendar(f)) } else { None }).id(id).children(self.a11y.mark(id, tang_core::a11y::Role::EditText, ph, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if on { tang_core::a11y::flag::FOCUSED } else { 0 })).mx_5()
                             .ty(Type::P).text_color(c(t.text()))
                             .child(div().overflow_hidden().child(inner))
                             .on_click(cx.listener(move |v, _, _w, cx| { if v.calendars.as_ref().is_some_and(|s| s.focus != Some(f)) { v.cal_focus(f); } cx.notify(); }))

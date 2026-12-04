@@ -2128,7 +2128,7 @@ impl LauncherView {
             dm(Type::P, c(if value.is_empty() { t.text_dim() } else { t.text() }), shown).into_any_element()
         };
         let err = f == Field::Url && self.feed_url_error().is_some();
-        self.boxed_field(t, 0xFEED0 + f as u64, focused, err).id(id).mx_5().child(inner)
+        self.boxed_field(t, 0xFEED0 + f as u64, focused, err, if focused { self.key_wave(FocusedField::Feed(f)) } else { None }).id(id).mx_5().child(inner)
     }
 
     fn feed_sheet_add(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -2523,7 +2523,7 @@ impl LauncherView {
         // line below stays live while typing, so the border doesn't flash per key.
         let focused = self.feed.focus == Some(Field::Rules);
         let err = !focused && !self.feed.rules_status.is_empty() && !self.feed.rules_status.starts_with('✓');
-        self.boxed_field(t, 0xFEED_F0, focused, err).mx_5().p_3().flex().gap_2()
+        self.boxed_field(t, 0xFEED_F0, focused, err, if focused { self.key_wave(FocusedField::Feed(Field::Rules)) } else { None }).mx_5().p_3().flex().gap_2()
             .child(nums).child(text)
     }
 

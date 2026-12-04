@@ -141,6 +141,8 @@ impl PillState {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PillMotion {
     pub focused: bool,
+    /// Key wave age in ms (`TextFieldState::key_wave`), None at rest.
+    pub key_wave_ms: Option<u32>,
     pub key_seq: u32,
     pub miss_seq: u32,
     pub launch_seq: u32,
@@ -633,7 +635,10 @@ pub fn animated_search_pill(
         .items_center()
         .justify_between()
         .rounded(px(RADIUS_PILL))
-        .bg(c(t.text()))
+        .map(|b| match m.key_wave_ms {
+            Some(ms) => b.child(crate::text_motion::key_wave(c(t.text()), None, RADIUS_PILL, ms as f32 / 1000.0).absolute().inset_0()),
+            None => b.bg(c(t.text())),
+        })
         .text_color(if empty { ca(t.bg(), 0xb8) } else { c(t.bg()) })
         // 8 dp of the 16 dp inset lives inside the clip, so the empty-state caret
         // (drawn left of the text) is not clipped.

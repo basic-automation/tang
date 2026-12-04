@@ -176,6 +176,8 @@ struct RenderAnim {
     typed_at: Vec<(Range<usize>, Instant)>,
     seen_rev: u64,
     activity: Option<Instant>,
+    /// Last text change after the first render (drives the field's key wave).
+    keyed: Option<Instant>,
 }
 
 /// Geometry captured at paint, read by handlers and the next frame.
@@ -198,6 +200,16 @@ impl Default for TextFieldState {
 }
 
 impl TextFieldState {
+    /// Seconds into the key wave (a sine ripple of the field's shape on every
+    /// text change), or None once it has settled or under reduce motion.
+    pub fn key_wave(&self) -> Option<f32> {
+        if crate::pill::reduce_motion() {
+            return None;
+        }
+        let e = self.anim.borrow().keyed?.elapsed();
+        (e < crate::menu::RIPPLE).then(|| e.as_secs_f32())
+    }
+
     pub fn new(text: &str, mode: Mode, max_chars: usize) -> Self {
         let now = Instant::now();
         Self {
@@ -453,11 +465,16 @@ pub fn toolbar_a11y_label(i: ToolbarItem) -> &'static str {
 /// with `err`, a 4 dp accent halo ring at 18 % on focus (an absolute child, so
 /// the caller must not clip overflow on this box), height 48. `dx` is the
 /// head-shake offset (0 under reduce motion). Levels are 0..1 from the caller.
-pub fn boxed_chrome(t: &Theme, fill: Rgb, focus: f32, err: f32, dx: f32) -> gpui::Div {
+pub fn boxed_chrome(t: &Theme, fill: Rgb, focus: f32, err: f32, dx: f32, wave: Option<f32>) -> gpui::Div {
     let mix = |a: gpui::Rgba, b: gpui::Rgba, k: f32| gpui::Rgba { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: a.a + (b.a - a.a) * k };
     let (focus, err) = (focus.clamp(0.0, 1.0), err.clamp(0.0, 1.0));
     let border = mix(mix(crate::c(t.text_dim()), crate::c(t.accent()), focus), crate::c(t.danger()), err);
-    let d = div().relative().left(px(dx)).min_h(px(BOXED_H)).px_3().py_2().rounded(px(12.0)).bg(crate::c(fill)).border_2().border_color(border);
+    let d = div().relative().left(px(dx)).min_h(px(BOXED_H)).px_3().py_2().rounded(px(12.0));
+    // A keystroke waves the box's own fill and border (text_motion::key_wave).
+    let d = match wave {
+        Some(tw) => d.child(crate::text_motion::key_wave(crate::c(fill), Some((border, 2.0)), 12.0, tw).absolute().inset_0()),
+        None => d.bg(crate::c(fill)).border_2().border_color(border),
+    };
     let halo_a = HALO_ALPHA * focus * (1.0 - err);
     if halo_a > 0.0 {
         // A ring just outside the 2 dp border (no per-frame shadow Vec).
@@ -505,6 +522,9 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
             let start = TextEdit::prev_grapheme(&text, sel.head);
             an.typed_at.retain(|(r, _)| r.end <= start);
             an.typed_at.push((start..sel.head, now));
+        }
+        if an.seen_rev != 0 {
+            an.keyed = Some(now);
         }
         an.seen_rev = st.edit.rev();
         an.activity = Some(now);

@@ -2457,8 +2457,12 @@ impl LauncherView {
             // Halo: outside the box (absolute, -4 dp), so it never moves layout.
             .child(div().absolute().top(px(-4.0)).bottom(px(-4.0)).left(px(-4.0)).right(px(-4.0)).rounded(px(28.0)).border(px(4.0)).border_color(halo))
             .child(
-                div().relative().h(px(48.0)).pl(px(16.0)).rounded(px(24.0)).bg(tang_ui::enter::fade(muted, fill))
-                    .border_2().border_color(tang_ui::enter::fade(accent, foc))
+                div().relative().h(px(48.0)).pl(px(16.0)).rounded(px(24.0))
+                    // A keystroke waves this box's fill and border (text_motion::key_wave).
+                    .map(|d| match self.key_wave(f) {
+                        Some(tw) => d.child(tang_ui::text_motion::key_wave(tang_ui::enter::fade(muted, fill), Some((tang_ui::enter::fade(accent, foc), 2.0)), 24.0, tw).absolute().inset_0()),
+                        None => d.bg(tang_ui::enter::fade(muted, fill)).border_2().border_color(tang_ui::enter::fade(accent, foc)),
+                    })
                     .flex().items_center().text_color(c(t.text()))
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(body))
                     .children(done_el),
@@ -2791,7 +2795,7 @@ impl LauncherView {
     /// halo and error border crossfade over 120 ms (sites 251/252); when the
     /// error appears ONE head shake at half travel, timed from that moment
     /// and allowed to finish if the error clears (none under reduce motion).
-    fn boxed_field(&self, t: &tang_theme::Theme, key: u64, on: bool, err: bool) -> gpui::Div {
+    fn boxed_field(&self, t: &tang_theme::Theme, key: u64, on: bool, err: bool, wave: Option<f32>) -> gpui::Div {
         let f = self.fade(251, key, on, 120);
         let e = self.fade(252, key, err, 120);
         let now = Instant::now();
@@ -2814,7 +2818,14 @@ impl LauncherView {
             }
             _ => 0.0,
         };
-        tang_ui::text_field::boxed_chrome(t, popup::muted(t), f, e, dx)
+        tang_ui::text_field::boxed_chrome(t, popup::muted(t), f, e, dx, wave)
+    }
+
+    /// Seconds into field `f`'s key wave; keeps frames coming while it plays.
+    pub(super) fn key_wave(&self, f: FocusedField) -> Option<f32> {
+        let t = self.field_state(f)?.key_wave()?;
+        self.icons_moving.set(true);
+        Some(t)
     }
 
     /// P5: the text to draw for a rolling value (see `tang_ui::flip::Texts`).
@@ -11835,7 +11846,7 @@ impl Render for LauncherView {
                     .top(px(pill_body_y - tang_ui::pill::RESERVED_ABOVE))
                     .child(tang_ui::animated_search_pill(
                         &t,
-                        tang_ui::PillMotion { state: pill_state, reduce_motion: tang_ui::pill::reduce_motion(), ..self.pill },
+                        tang_ui::PillMotion { state: pill_state, reduce_motion: tang_ui::pill::reduce_motion(), key_wave_ms: self.key_wave(FocusedField::Search).map(|t| (t * 1000.0) as u32), ..self.pill },
                         self.search.text().is_empty(),
                         SEARCH_H,
                         label,
