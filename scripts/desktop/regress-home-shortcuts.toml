@@ -1,0 +1,64 @@
+# Regression (Phase 8 boxes 224 shortcut lift/settle/pin, 222-style, 163 shortcut dropped
+# outside the grid springs back, 225 menu overscroll).
+# Prep: d=<fresh>; mkdir -p $d/files; cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-shortcuts.toml
+[[step]]
+wait = 2500
+# 225: overscroll the menu card: it stops (shot), stays open.
+[[step]]
+long_press = "Firefox"
+wait = 1000
+[[step]]
+drag = [260, 450, 260, 650]
+ms = 400
+release = false
+wait = 100
+shot = "menu-overscroll"
+[[step]]
+release_at = [260, 650]
+ms = 16
+wait = 800
+expect_text = "Firefox options"
+# 224: long-press a shortcut and release inside the card → it settles, menu stays.
+[[step]]
+long_press = "New tab"
+ms = 700
+wait = 800
+shot = "shortcut-settled"
+expect_no_text = "Firefox, New tab"
+[[step]]
+key = "back"
+wait = 800
+# 224: drag the shortcut out → pinned on home.
+[[step]]
+long_press = "Firefox"
+wait = 1000
+[[step]]
+drag = [300, 501, 205, 720]      # long-press the shortcut row, then drag it out
+hold = 700
+ms = 600
+release = false
+wait = 600
+shot = "shortcut-dragging"
+dump = true
+[[step]]
+release_at = [205, 720]
+ms = 16
+wait = 1500
+shot = "shortcut-pinned"
+dump = true
+expect_file = ["layout.toml", "shortcut"]
+# 163: drop the pinned shortcut outside the grid (status-bar strip) → springs back, stays pinned.
+[[step]]
+drag = [205, 706, 205, 6]
+hold = 700
+ms = 500
+release = false
+wait = 400
+[[step]]
+release_at = [205, 6]
+ms = 16
+wait = 1500
+shot = "shortcut-sprung-back"
+expect_file = ["layout.toml", "shortcut"]
+dump = true

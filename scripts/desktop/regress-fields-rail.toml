@@ -1,0 +1,45 @@
+# L210 / L209: on the A–Z rail a tap and a slow scrub stay in the drawer
+# (letters tick), a fast swipe down that starts on the rail closes it.
+[[step]]
+wait = 800
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1200
+shot = "drawer"
+expect_text = "Filter apps"
+[[step]]
+tap = "Jump to M"
+wait = 800
+shot = "rail-tap"
+expect_text = "Filter apps"
+# slow scrub down the rail: ~200 dp/s
+[[step]]
+drag = [385, 300, 385, 600]
+ms = 1500
+wait = 1000
+shot = "rail-slow-scrub"
+expect_text = "Filter apps"
+expect_log = "haptic ClockTick"
+# slow scrub that runs off the rail's bottom closes the drawer
+[[step]]
+drag = [385, 700, 385, 920]
+ms = 1500
+wait = 1200
+shot = "rail-scrub-past-bottom"
+expect_no_text = "Filter apps"
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1200
+expect_text = "Filter apps"
+# fast swipe down starting on the rail: closes
+[[step]]
+drag = [385, 300, 385, 800]
+ms = 250
+wait = 1200
+shot = "rail-fast-swipe"
+expect_no_text = "Filter apps"
+[[step]]
+wait = 300
+expect_text = "Command bar, Do that thang"

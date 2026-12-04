@@ -31,6 +31,7 @@ wait = 1500
 [[step]]
 tap = "Home screen"
 wait = 1200
+shot = "mini-home-5"
 [[step]]
 tap = "App labels on home"
 wait = 800

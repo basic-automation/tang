@@ -1,0 +1,30 @@
+# Regression (Phase 8 box 167: lift a placed widget → the drop bar shows only Remove;
+# dropping there removes it behind the Undo snackbar; Undo puts it back in its cell).
+# Uses the wordmark (a Tang widget): the desktop host draws app widgets as nothing.
+# Prep: d=<fresh>; mkdir -p $d/files; cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-widget.toml
+[[step]]
+wait = 2500
+[[step]]
+drag = [100, 80, 205, 600]
+hold = 700
+ms = 400
+release = false
+wait = 700
+shot = "widget-lifted"
+[[step]]
+move_held = [205, 862]
+ms = 300
+wait = 600
+shot = "widget-over-remove"
+[[step]]
+release_at = [205, 862]
+ms = 16
+wait = 1200
+shot = "widget-removed"
+expect_text = "Undo"
+[[step]]
+tap = "Undo"
+wait = 1500
+shot = "widget-back"
+expect_file = ["layout.toml", "provider = \"tang:wordmark\""]

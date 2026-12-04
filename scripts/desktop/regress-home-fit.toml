@@ -1,0 +1,31 @@
+# Regression (Phase 8 box 155, current behaviour): at Fit (12 columns) a long-press opens the
+# popup like any grid (1209ab7 replaced the slide-preview bubble so dense apps can be dragged).
+# Prep: d=<fresh>; mkdir -p $d/files
+#   sed 's/^columns = .*/columns = 12/' scripts/desktop/themes-polish.layout.toml > $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-fit.toml
+[[step]]
+wait = 2500
+[[step]]
+long_press = [124, 178]
+ms = 1200
+wait = 800
+shot = "held-popup"
+expect_text = "Files options"
+expect_log = "haptic LongPress"
+[[step]]
+key = "back"
+wait = 800
+# Hold then slide: the popup closes and the icon lifts (drag), as on any grid.
+[[step]]
+drag = [124, 178, 205, 500]
+hold = 700
+ms = 400
+release = false
+wait = 600
+shot = "dense-drag"
+expect_no_text = "Files options"
+[[step]]
+release_at = [205, 500]
+ms = 16
+wait = 1200
+expect_file = ["layout.toml", "documentsui"]

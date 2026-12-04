@@ -74,6 +74,20 @@ pub fn rail_letter(y: f32, h: f32) -> char {
     RAIL[k]
 }
 
+/// Distance (dp) a pan on the rail moves before it is judged scrub vs
+/// the drawer's close swipe.
+pub const RAIL_DECIDE: f32 = 16.0;
+/// Speed (dp/s) above which a mostly-downward start on the rail is a swipe.
+pub const RAIL_SWIPE_SPEED: f32 = 800.0;
+
+/// Whether a pan that started on the rail, having moved (`dx`, `dy`) dp in
+/// `secs`, is the drawer's close swipe rather than a scrub: mostly downward
+/// (|dy| ≥ 2 |dx|) and faster than [`RAIL_SWIPE_SPEED`]. Slow drags, upward
+/// drags and taps keep scrubbing.
+pub fn rail_is_close_swipe(dx: f32, dy: f32, secs: f32) -> bool {
+    dy > 0.0 && dy >= 2.0 * dx.abs() && dy / secs.max(1e-3) >= RAIL_SWIPE_SPEED
+}
+
 /// Entry index to scroll to for rail letter `c`: that section, else the next
 /// present one, else the last.
 pub fn scroll_target(sections: &[(char, usize)], c: char) -> Option<usize> {
@@ -87,6 +101,17 @@ pub fn scroll_target(sections: &[(char, usize)], c: char) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rail_close_swipe_vs_scrub() {
+        use super::rail_is_close_swipe as f;
+        assert!(f(0.0, 16.0, 0.010)); // fast flick down
+        assert!(f(6.0, 16.0, 0.016)); // slightly diagonal, fast
+        assert!(!f(0.0, 16.0, 0.080)); // slow scrub down (200 dp/s)
+        assert!(!f(0.0, -16.0, 0.005)); // fast up: scrub
+        assert!(!f(12.0, 16.0, 0.005)); // too sideways
+        assert!(f(0.0, 16.0, 0.0)); // same-frame step counts as fast
+    }
+
     use super::*;
 
     fn apps(labels: &[&str]) -> Vec<App> {

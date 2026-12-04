@@ -692,6 +692,11 @@ struct LauncherView {
     pinned_grid: Option<gpui::Point<gpui::Pixels>>,
     /// Momentum of a finished rail scrub (same start position): ignored.
     rail_ignore: Option<gpui::Point<gpui::Pixels>>,
+    /// A pan on the rail not yet judged scrub vs swipe-down (start, t0, Σdx, Σdy).
+    rail_pending: Option<(gpui::Point<gpui::Pixels>, Instant, f32, f32)>,
+    /// A pan that started on the rail but is the drawer's close swipe (L210):
+    /// the rail lets it bubble to the sheet's handler.
+    rail_pass: Option<gpui::Point<gpui::Pixels>>,
     /// Rows above the A–Z grid in the drawer (suggestions + divider).
     suggest_rows: usize,
     /// App tiles painted this frame (for the dense preview's hit-test).
@@ -1151,6 +1156,8 @@ impl LauncherView {
             drop_targets: vec![],
             pinned_grid: None,
             rail_ignore: None,
+            rail_pending: None,
+            rail_pass: None,
             suggest_rows: 0,
             tile_bounds: Default::default(),
             icon_bounds: Default::default(),
@@ -1816,6 +1823,8 @@ impl LauncherView {
                 }
                 self.sheet_ignore = None;
                 self.rail_ignore = None;
+                self.rail_pending = None;
+                self.rail_pass = None;
                 self.pinned_grid = None;
                 // No stuck pan can freeze the page tick; the page lands.
                 self.page_snap();
@@ -7777,14 +7786,56 @@ impl LauncherView {
         let dot = |on: bool, sz: f32| {
             div().size(px((sz * 0.7).max(2.0))).m(px(sz * 0.15)).rounded(px(sz * 0.2)).bg(if on { c(t.accent()) } else { ca(t.text_dim(), 0x50) })
         };
-        let used = n.div_ceil(cols).min(rows);
+        // The shown grid page as home draws it (top-anchored): pins in their
+        // own cells, widgets as tinted spans. While the columns slider is
+        // dragged to another count, the pins reflow in reading order from the
+        // first row they use (what the regrid keeps), widgets stay put.
+        let mut occ = vec![0u8; (rows * cols) as usize]; // 0 free, 1 pin, 2 widget
+        let mut mark = |r: u32, k: u32, v: u8| {
+            if r < rows && k < cols {
+                occ[(r * cols + k) as usize] = v;
+            }
+        };
+        for wd in self.layout.page_widgets(ws) {
+            if let Some(p) = wd.at {
+                // cols = 0: a full-width Tang widget (wordmark, Lowdown).
+                let wc = if wd.cols == 0 { cols } else { wd.cols as u32 };
+                for r in p.row..p.row + wd.rows as u32 {
+                    for k in p.col..p.col + wc {
+                        mark(r, k, 2);
+                    }
+                }
+            }
+        }
+        let cells = self.layout.cells(ws);
+        if cols == self.layout.columns {
+            for cl in cells {
+                mark(cl.row, cl.col, 1);
+            }
+        } else {
+            let mut pins: Vec<(u32, u32)> = cells.iter().map(|cl| (cl.row, cl.col)).collect();
+            pins.sort();
+            let mut i = pins.first().map_or(0, |p| p.0 * cols);
+            for _ in 0..n {
+                while i < rows * cols && occ[i as usize] != 0 {
+                    i += 1;
+                }
+                if i >= rows * cols {
+                    break;
+                }
+                occ[i as usize] = 1;
+            }
+        }
+        let wdot = |sz: f32| div().size(px((sz * 0.7).max(2.0))).m(px(sz * 0.15)).rounded(px(sz * 0.2)).border_1().border_color(c(t.accent()));
         let mut grid = div().flex().flex_col();
         for r in 0..rows {
             let mut row = div().flex();
             for k in 0..cols {
-                // Filled from the bottom, as home fills upward.
-                let filled = r >= rows - used && ((r - (rows - used)) * cols + k) < n;
-                row = row.child(dot(filled, cell));
+                row = match occ[(r * cols + k) as usize] {
+                    1 => row.child(dot(true, cell)),
+                    2 => row.child(wdot(cell)),
+                    _ => row.child(dot(false, cell)),
+                };
             }
             grid = grid.child(row);
         }
@@ -7800,7 +7851,7 @@ impl LauncherView {
             .justify_center()
             .child(
                 div().w(px(w)).h(px(h)).p(px(pad)).rounded(px(20.0)).border_2().border_color(c(t.text())).bg(ca(t.bg(), 0x80))
-                    .flex().flex_col().items_center().child(div().h(px(16.0))).child(div().flex_1()).child(grid)
+                    .flex().flex_col().items_center().child(div().h(px(16.0))).child(grid).child(div().flex_1())
                     .child(div().flex().flex_col().items_center().child(dock)),
             )
             .into_any_element()
@@ -8658,7 +8709,11 @@ impl LauncherView {
             .on_scroll_wheel(cx.listener(move |v, e: &ScrollWheelEvent, w, cx| {
                 let vh: f32 = w.viewport_size().height.into();
                 let at_top = f32::from(v.drawer_scroll.offset().y) >= -0.5;
-                if (v.sheet.is_some() || v.sheet_ignore == Some(e.position) || at_top) && v.scrub.is_none() && v.sheet_pan(e, vh, false) {
+                let from_rail = v.rail_pass == Some(e.position);
+                if from_rail && matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    v.rail_pass = None;
+                }
+                if (v.sheet.is_some() || v.sheet_ignore == Some(e.position) || at_top || from_rail) && v.scrub.is_none() && v.sheet_pan(e, vh, false) {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -8785,6 +8840,10 @@ impl LauncherView {
                                     // A sheet pan that slid under the rail: not a scrub.
                                     return;
                                 }
+                                if v.rail_pass == Some(e.position) {
+                                    // The drawer's close swipe (L210): let it bubble to the sheet.
+                                    return;
+                                }
                                 cx.stop_propagation();
                                 if v.rail_ignore == Some(e.position) {
                                     if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
@@ -8792,12 +8851,42 @@ impl LauncherView {
                                     }
                                     return;
                                 }
-                                let dy: f32 = e.delta.pixel_delta(px(16.0)).y.into();
+                                let ended = matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                                let d = e.delta.pixel_delta(px(16.0));
+                                let (dx, dy): (f32, f32) = (d.x.into(), d.y.into());
                                 let y0: f32 = e.position.y.into();
-                                let s = v.scrub.get_or_insert(Scrub { start_y: y0, accum: 0.0, letter: ' ' });
+                                if v.scrub.is_none() {
+                                    // Judge a new pan once it has moved RAIL_DECIDE dp:
+                                    // fast and mostly downward is the drawer's close
+                                    // swipe (L210); anything else scrubs from its start.
+                                    let now = Instant::now();
+                                    if v.rail_pending.is_some_and(|p| p.0 != e.position) {
+                                        v.rail_pending = None;
+                                    }
+                                    let p = v.rail_pending.get_or_insert((e.position, now, 0.0, 0.0));
+                                    p.2 += dx;
+                                    p.3 += dy;
+                                    let (t0, ax, ay) = (p.1, p.2, p.3);
+                                    if !ended && ax.abs().max(ay.abs()) < drw::RAIL_DECIDE {
+                                        return;
+                                    }
+                                    v.rail_pending = None;
+                                    if !ended && drw::rail_is_close_swipe(ax, ay, now.duration_since(t0).as_secs_f32()) {
+                                        v.rail_pass = Some(e.position);
+                                        return;
+                                    }
+                                    v.scrub = Some(Scrub { start_y: y0, accum: ay - dy, letter: ' ' });
+                                }
+                                let s = v.scrub.as_mut().expect("scrub set above");
                                 // Pans report their start; a scroll *down* of content is a finger moving down.
                                 s.accum += dy;
                                 let y = s.start_y + s.accum;
+                                if !ended && y > v.rail.2 + drw::RAIL_DECIDE * 2.0 && dy > 0.0 {
+                                    // Dragged down past the rail's bottom: the drawer closes from here.
+                                    v.scrub = None;
+                                    v.rail_pass = Some(e.position);
+                                    return;
+                                }
                                 v.rail_scrub(y, &sections_rail, cols_u);
                                 if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                                     v.scrub = None;
