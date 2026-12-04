@@ -5380,34 +5380,47 @@ def ws_thumb(b, f, t, x, y, s, hue=0):
     b.ell(f, x + s * 0.68, y + s * 0.68, s * 0.16, t["bg"])
 
 
-def ws_thumb_phone(b, f, t, x, y):
-    """Home preview thumb (app: the workspace's home in a phone outline, dock row at the bottom)."""
-    b.rect(f, x, y, 30, 44, t["bg"], 6, stroke=t["text"], sw=1.2)
-    for k in range(4): b.rect(f, x + 4 + k * 6, y + 36, 4.5, 4.5, t["muted"], 1.2)
+WS_CARD_H = 200   # app edit_view.rs: p 12 + preview 120 + gap 8 + name row 48 + p 12
+
+
+def ws_card(b, f, t, x, y, w):
+    """Workspace card box (app): surface fill, r16, no stroke."""
+    b.rect(f, x, y, w, WS_CARD_H, t["surface"], 16, name="workspace card")
+
+
+def ws_thumb_phone(b, f, t, x, y, pw=72, ph=120):
+    """Home preview (app ws_preview): 72 × 120 phone outline with the home grid's icons and the dock row."""
+    b.rect(f, x, y, pw, ph, t["bg"], 12, stroke=t["text"], sw=1.2)
+    for r in range(3):
+        for k in range(4):
+            if (r * 4 + k) % 3 == 0: b.ell(f, x + 12 + k * 16, y + 16 + r * 16, 5, t["accent"], opacity=0.8)
+    for k in range(4): b.rect(f, x + 9 + k * 14, y + ph - 18, 11, 11, t["muted"], 3)
 
 
 def ws_header(b, f, t, x, y, w, name_, default=False, editing=False, kebab_on=True, op_def=1.0):
-    """Card header (app edit_view.rs): home preview, name, 'default' tag (default
-    workspace only), then ⋮ at the far right. No theme badge: theme and icon style
-    are set in Settings, not on the card (user, 2026-12-04)."""
-    ws_thumb_phone(b, f, t, x + 16, y + 14)
+    """Card content (app edit_view.rs): home preview on top, then the name row — name, 'default' tag
+    (default workspace only), ⋮ at the far right. No theme badge: theme and icon style are set in
+    Settings, not on the card (user, 2026-12-04). Returns the card height."""
+    ws_thumb_phone(b, f, t, x + 12, y + 12)
+    ry = y + 12 + 120 + 8          # name row, 48 tall
     if editing:
-        fw = w - 72 - 64
-        b.rect(f, x + 60, y + 12, fw + 8, 48, t["muted"], 24, stroke=t["accent"], sw=2)
-        tt(b, f, name_ + "▏", x + 76, y + 25, fw - 28, SUBF, 16, t["text"])
-        cx = x + w - 34; cy = y + 36
+        fw = w - 24
+        b.rect(f, x + 12 - 4, ry - 4, fw + 8, 56, "none", 28, stroke=t["accent"], sw=4, opacity=0.18, name="halo 18 %")
+        b.rect(f, x + 12, ry, fw, 48, t["muted"], 24, stroke=t["accent"], sw=2)
+        tt(b, f, name_ + "▏", x + 28, ry + 13, fw - 80, SUBF, 16, t["text"])
+        cx = x + 12 + fw - 24; cy = ry + 24
         b.ell(f, cx, cy, 20, t["accent"])
         b.path(f, [(cx - 8, cy), (cx - 2, cy + 6), (cx + 9, cy - 6)], t["bg"], 2.6)
-        return 72
+        return WS_CARD_H
     tagw = 0
     if default:
         tagw = len("default") * 6.9 + 20
-        tx = x + w - 52 - tagw
-        b.rect(f, tx, y + 24, tagw, 24, "none", 12, stroke=t["text"], sw=1.2, opacity=op_def)
-        b._add({"type": "text", "parent": f, "x": tx + 10, "y": y + 29, "text": "default", "props": dict(BODY, fontSize=11, fill=t["text"], opacity=op_def)})
-    tt(b, f, name_, x + 60, y + 25, w - 60 - 60 - tagw, SUBF, 18, t["text"])
-    if kebab_on: kebab(b, f, t, x + w - 26, y + 36)
-    return 72
+        tx = x + w - 12 - 48 - 8 - tagw
+        b.rect(f, tx, ry + 12, tagw, 24, "none", 12, stroke=t["text"], sw=1.2, opacity=op_def)
+        b._add({"type": "text", "parent": f, "x": tx + 10, "y": ry + 17, "text": "default", "props": dict(BODY, fontSize=11, fill=t["text"], opacity=op_def)})
+    tt(b, f, name_, x + 20, ry + 13, w - 40 - 56 - tagw, SUBF, 18, t["text"])
+    if kebab_on: kebab(b, f, t, x + w - 12 - 24, ry + 24)
+    return WS_CARD_H
 
 
 def ws_row(b, f, t, x, y, w, title, value, sw_=None, op=None):
@@ -5436,24 +5449,24 @@ WSE_ROWS = [("Theme", "Tang · preset applied"), ("Wallpaper", "The preset's own
 
 def ws_editor(b, name, x, y, menu=False, confirm=None):
     t = THEMES[name]
-    f = b.frame(f"Edit workspaces · {name}", x, y, W, H, t["surface"], clip=True)
+    f = b.frame(f"Edit workspaces · {name}", x, y, W, H, t["bg"], clip=True)
     st_back(b, f, t); st_title(b, f, t, "Edit workspaces", y=78)
     tt(b, f, "3 workspaces · Home is the default", 24, 130, W - 48, BODY, 12, t["dim"])
     cx0, cw = 16, W - 32
     yy = 160
     for nm_, dflt in (("Home", True), ("Work", False), ("Play", False)):
-        b.rect(f, cx0, yy, cw, 72, t["bg"], 20, stroke=t["text"], sw=1.5)
+        ws_card(b, f, t, cx0, yy, cw)
         ws_header(b, f, t, cx0, yy, cw, nm_, default=dflt)
-        yy += 84
+        yy += WS_CARD_H + 12
     ibtn(b, f, t, cx0 + cw / 2, yy + 24, "plus", kind="outlined", label="New workspace")   # + icon button, a11y "New workspace"
     tag = "Edit workspaces"
     if menu:
         b.rect(f, 0, 0, W, H, t["text"], opacity=0.28, name="scrim")
-        wy = 160 + 84        # Work card
-        b.rect(f, cx0, wy, cw, 72, t["bg"], 20, stroke=t["text"], sw=1.5)
+        wy = 160 + WS_CARD_H + 12        # Work card
+        ws_card(b, f, t, cx0, wy, cw)
         ws_header(b, f, t, cx0, wy, cw, "Work")
-        b.ell(f, cx0 + cw - 26, wy + 36, 20, t["muted"], opacity=0.8); kebab(b, f, t, cx0 + cw - 26, wy + 36)
-        ws_menu(b, f, t, W - 16 - 236, wy + 60, [("Rename", "ok"), ("Set as default", "ok"), ("Move up", "ok"), ("Move down", "ok"), ("Delete…", "danger")])
+        b.ell(f, cx0 + cw - 36, wy + 164, 20, t["muted"], opacity=0.8); kebab(b, f, t, cx0 + cw - 36, wy + 164)
+        ws_menu(b, f, t, W - 16 - 236, wy + 188, [("Rename", "ok"), ("Set as default", "ok"), ("Move up", "ok"), ("Move down", "ok"), ("Delete…", "danger")])
         tag += " · ⋮ menu"
         note(b, f, t, 0, 0, W, "⋮ holds Rename, Set as default, Move up / down and Delete…, literal labels. Delete… is error-tinted and opens the 'Ditch Work?' confirm sheet ('Its apps hang back in the drawer.'). The menu is a context card under the ⋮ (drawn above the other cards, never an accordion): it rises 4 dp and fades in, and a tap outside closes it. Long-press a card to drag it instead.")
     elif confirm is not None:
@@ -5480,10 +5493,10 @@ def ws_states(b, x, y):
              ("rename", "Rename · the name becomes a Pill field with a ✓ button. ✓ key submits; back cancels.")],
             [("long", "Long name · one line, ellipsis; the tag and ⋮ never truncate.")],
             [("single", "Only workspace · the ⋮ context menu: Set as default, Move up, Move down and Delete… all off (38 %); only Rename works.")]]
-    hh_of = {"single": 72 + 12 + 16 + 48 * 5}
+    hh_of = {"single": WS_CARD_H + 12 + 16 + 48 * 5}
     colbot = []
-    ty_ = 40 + max(sum(hh_of.get(k, 72) + 24 + CAP + 10 for k, _ in c) for c in cols) + 10
-    f = b.frame("Edit workspaces · states", x, y, 1320, ty_ + 40 + 96 + 56, "#FBF6EE", clip=True)
+    ty_ = 40 + max(sum(hh_of.get(k, WS_CARD_H) + 24 + CAP + 10 for k, _ in c) for c in cols) + 10
+    f = b.frame("Edit workspaces · states", x, y, 1320, ty_ + 40 + WS_CARD_H + 24 + 56, "#FBF6EE", clip=True)
     doc_head(b, f, tl, 32, 32, 256, "Workspace card",
              "One card per workspace in Edit workspaces: home preview, name, the 'default' tag on the default workspace, and ⋮ at the far right. No theme badge, theme selector or icon style: those are set in Settings. Rename edits in place (Pill field + ✓). ⋮ opens a context menu card under the button; items are off, never hidden, when they can't run.")
     b.text(f, "Tokens: bg (card), text (name, tag outline, ⋮), muted (field fill), accent (rename ring, ✓), error (Delete…)", 32, 430, BODY, 11, tl["dim"], w=256)
@@ -5491,18 +5504,18 @@ def ws_states(b, x, y):
     for ci, col in enumerate(cols):
         x0 = 320 + ci * (cw + gx); y0 = 40
         for kd, cap_ in col:
-            hh = hh_of.get(kd, 72); ch = hh + 24
-            b.rect(f, x0, y0, cw, ch, t["surface"], 24)
+            hh = hh_of.get(kd, WS_CARD_H); ch = hh + 24
+            b.rect(f, x0, y0, cw, ch, t["bg"], 24)
             cx, cy, ww = x0 + 12, y0 + 12, cw - 24
-            b.rect(f, cx, cy, ww, 72, t["bg"], 18, stroke=t["text"], sw=1.5)
+            ws_card(b, f, t, cx, cy, ww)
             if kd == "default":
                 ws_header(b, f, t, cx, cy, ww, "Home", default=True)
             elif kd == "rename":
                 ws_header(b, f, t, cx, cy, ww, "Wor", editing=True)
             elif kd == "single":
                 ws_header(b, f, t, cx, cy, ww, "Home", default=True)
-                b.ell(f, cx + ww - 26, cy + 36, 20, t["muted"], opacity=0.8); kebab(b, f, t, cx + ww - 26, cy + 36)
-                ws_menu(b, f, t, cx + ww - 210, cy + 72 + 12, [("Rename", "ok"), ("Set as default", "off"), ("Move up", "off"), ("Move down", "off"), ("Delete…", "off")], w=210)
+                b.ell(f, cx + ww - 36, cy + 164, 20, t["muted"], opacity=0.8); kebab(b, f, t, cx + ww - 36, cy + 164)
+                ws_menu(b, f, t, cx + ww - 210, cy + WS_CARD_H + 12, [("Rename", "ok"), ("Set as default", "off"), ("Move up", "off"), ("Move down", "off"), ("Delete…", "off")], w=210)
             elif kd == "long":
                 ws_header(b, f, t, cx, cy, ww, "Weekend errands and the garden shed")
             b.text(f, cap_, x0, y0 + ch + 10, BODY, 11, tl["dim"], w=cw)
@@ -5512,10 +5525,10 @@ def ws_states(b, x, y):
     b.text(f, "In each theme", 320, ty, SUBF, 20, tl["text"])
     for k, (t, lab) in enumerate(((tl, "Tang Light"), (td, "Tang Dark"))):
         x0 = 320 + k * (cw + gx); y0 = ty + 40
-        b.rect(f, x0, y0, cw, 96, t["surface"], 24)
-        b.rect(f, x0 + 12, y0 + 12, cw - 24, 72, t["bg"], 18, stroke=t["text"], sw=1.5)
+        b.rect(f, x0, y0, cw, WS_CARD_H + 24, t["bg"], 24)
+        ws_card(b, f, t, x0 + 12, y0 + 12, cw - 24)
         ws_header(b, f, t, x0 + 12, y0 + 12, cw - 24, "Home", default=True)
-        b.text(f, lab, x0, y0 + 106, BODY, 11, tl["dim"], w=cw)
+        b.text(f, lab, x0, y0 + WS_CARD_H + 34, BODY, 11, tl["dim"], w=cw)
     x0 = 320 + 2 * (cw + gx)
     b.text(f, "Motion: the 'default' tag fades with a 4 dp rise when the default moves. ⋮ menu: a context card that rises 4 dp and fades in (out the same), never an accordion. Rename: the name cross-fades into the field; ✓ fades the field back to text.", x0, ty + 52, BODY, 11, tl["text"], w=cw)
     return f
