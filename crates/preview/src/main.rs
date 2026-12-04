@@ -477,7 +477,7 @@ impl Render for Preview {
         // One pill: its body rests above the bottom margin; the rising sheet's
         // pill slot (16 dp below the sheet top) catches it and carries it up.
         const PILL_MB: f32 = 24.;
-        let rest_y = vh - PILL_MB - tang_ui::pill::RESERVED_BELOW - 48.;
+        let rest_y = vh - PILL_MB - (tang_ui::pill::RESERVED_BELOW - tang_ui::text_motion::HALO) - 48.;
         let slot_y = vh * (1. - self.drawer.pos) + 16.;
         let pill_y = if drawer_open { rest_y.min(slot_y) } else { rest_y };
         // Home stays clean: results only appear once you start typing.
@@ -529,7 +529,7 @@ impl Render for Preview {
                     ),
             ))
             // Layout slot for the pill (the pill itself is drawn on top, below).
-            .child(div().flex_none().h(px(48. + tang_ui::pill::RESERVED_ABOVE + tang_ui::pill::RESERVED_BELOW)).mb(px(PILL_MB)))
+            .child(div().flex_none().h(px(48. + tang_ui::pill::RESERVED_ABOVE + tang_ui::pill::RESERVED_BELOW - 2. * tang_ui::text_motion::HALO)).mb(px(PILL_MB)))
             .when(drawer_open, |d| d.child(self.drawer_sheet(&t, vh, window, cx)))
             .child(div().absolute().left(px(16. - tang_ui::pill::RESERVED_LEFT)).right(px(16. - tang_ui::pill::RESERVED_RIGHT)).top(px(pill_y - tang_ui::pill::RESERVED_ABOVE)).child(tang_ui::animated_search_pill(
                 &t,

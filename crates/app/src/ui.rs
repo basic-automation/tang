@@ -11580,8 +11580,9 @@ impl Render for LauncherView {
                                 .top(px(8.0 * (1.0 - err_lv)))
                                 .opacity(err_lv.clamp(0.0, 1.0))
                                 .ml(px(tang_ui::pill::RESERVED_LEFT))
-                                // Text top at body top + 64: 8 dp under the ring, 12 under the shadow.
-                                .mt(px(12.0))
+                                // Text top at body top + 64: 8 dp under the ring, 12 under the shadow
+                                // (the pill's box already ends HALO below the shadow).
+                                .mt(px(12.0 - tang_ui::text_motion::HALO))
                                 .child(tang_ui::pill_error_message(&t, "Couldn't load your apps · tap to retry")),
                         )
                     })
