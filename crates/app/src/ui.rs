@@ -11464,6 +11464,7 @@ impl Render for LauncherView {
                         let why = h.reason.as_ref()
                             .filter(|k| self.config.search.shows_reason(k) && k.source != tang_core::Source::Profile)
                             .map(|k| k.text.to_string())
+                            // motion: static (a string value, not a mount)
                             .or_else(|| h.reason.is_none().then(|| self.layout.folder_of(&a.id)).flatten().map(|f| format!("in {}", f.name)));
                         match why { Some(w) => format!("{base}, {w}"), None => base }
                     }
