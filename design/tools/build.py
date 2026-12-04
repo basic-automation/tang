@@ -454,6 +454,7 @@ GLYPHS.update({
     "pencil": lambda b, f, x, y, c: (b.path(f, [(x + 4, y + 20), (x + 4, y + 16), (x + 15, y + 5), (x + 19, y + 9), (x + 8, y + 20)], c, 2, closed=True),
                                      b.path(f, [(x + 12.5, y + 7.5), (x + 16.5, y + 11.5)], c, 2)),
     "play": lambda b, f, x, y, c: b.path(f, [(x + 8, y + 5), (x + 19, y + 12), (x + 8, y + 19)], None, 0, fill=c, closed=True),
+    "more": lambda b, f, x, y, c: [b.ell(f, x + 12, y + yy, 2, c) for yy in (5, 12, 19)],   # ⋮ overflow
 })
 
 
@@ -4224,7 +4225,7 @@ def rec_header(b, f, t, title_="Call recordings", sub="143 on tape · 412 MB · 
     for k in range(3): b.ell(f, W - 34, 65 + k * 7, 1.6, t["text"])
 
 
-def rec_row(b, f, t, x, y, w, rec, expanded=False, selected=None):
+def rec_row(b, f, t, x, y, w, rec, expanded=False, selected=None, menu=False):
     name, num, d, tm, dur, size, contact = rec
     h = 200 if expanded else 64
     b.rect(f, x, y, w, h, t["surface"], 16, stroke=t["accent"] if (expanded or selected) else t["text"], sw=2 if (expanded or selected) else 1.2,
@@ -4250,11 +4251,19 @@ def rec_row(b, f, t, x, y, w, rec, expanded=False, selected=None):
             b.rect(f, bx + k * (bw / 54), by + 14 - hh / 2, bw / 54 - 2, hh, t["accent"] if k < 21 else t["muted"], 1.5)
         b.ell(f, bx + 21 * bw / 54, by + 14, 8, t["text"], shadow=(t["accent"], 2, 2))
         b.text(f, "1:38", bx, by + 34, BODY, 11, t["dim"]); b.text(f, dur, bx + bw - 40, by + 34, BODY, 11, t["dim"], w=40, align="right")
-        # speed stays a text chip (a value); Share / Open in / Note / Delete are 48 dp icon buttons (a11y = the literal action)
-        b.rect(f, x + 14, y + h - 46, 56, 32, t["bg"], 16, stroke=t["text"], sw=1.2)
-        b.text(f, "1.5×", x + 14, y + h - 39, BODY, 12, t["text"], w=56, align="center")
-        for i, (g_, lab_) in enumerate((("share", "Share recording"), ("open", "Open in another app"), ("pencil", "Edit note"), ("trash", "Delete recording"))):
-            ibtn(b, f, t, x + w - 38 - (3 - i) * 52, y + h - 30, g_, kind="danger" if g_ == "trash" else "plain", label=lab_)
+        # icon buttons only (48 dp hit, a11y = the literal action); anything that needs words (playback speed) sits behind ⋮
+        acts = (("share", "Share recording"), ("open", "Open in another app"), ("pencil", "Edit note"), ("trash", "Delete recording"), ("more", "More options"))
+        for i, (g_, lab_) in enumerate(acts):
+            ibtn(b, f, t, x + 38 + i * 52, y + h - 30, g_, kind="danger" if g_ == "trash" else "plain", label=lab_)
+        if menu:   # ⋮ open: literal rows, current speed checked
+            mx, my, mw = x + 38 + 4 * 52 - 24 - 140 + 48, y + h - 10, 176
+            g = b.frame("overflow menu", mx, my, mw, 8 + 4 * 40, "#00000000", parent=f, clip=False)
+            b.rect(g, 0, 0, mw, 8 + 4 * 40, t["surface"], 14, stroke=t["text"], sw=1.5, shadow=(t["accent"], 3, 3))
+            b.text(g, "Playback speed", 16, 14, BODY, 11, t["dim"])
+            for k, sp in enumerate(("1×", "1.5×", "2×")):
+                ry = 4 + (k + 1) * 40
+                b.text(g, sp, 16, ry + 12, BODY, 14, t["text"])
+                if sp == "1.5×": GLYPHS["check"](b, g, mw - 40, ry + 8, t["accent"])
     return y + h
 
 
