@@ -2308,11 +2308,6 @@ impl LauncherView {
             // Drawer icons pop in, staggered, when the drawer opens.
             appear_at: matches!(from, lay::Source::External).then_some(self.drawer_opened_at).flatten().map(|at| tang_ui::stagger(at, key.1 % 32)),
         };
-        let (img_el, moving) =
-            tang_ui::animated_icon_ex(t, SharedString::from(format!("{}-{}-{}", key.0, key.1, id.0)), motion, icon, face, tang_ui::pill::reduce_motion());
-        if moving {
-            self.icons_moving.set(true);
-        }
         // Notification dot (top-right), Pixel-style.
         let dotted = self.notif_for(id).is_some();
         // Icon pack in use but this app is not in it (tinted fallback):
@@ -2334,22 +2329,20 @@ impl LauncherView {
                 .size(px(2.0 * r))
         });
         let pad = (box_icon - icon) / 2.0;
-        // The centring box only when the face is scaled (welcome / folder
-        // fx); at rest the icon already fills it (one layout node per tile).
-        let img_el = if pad == 0.0 {
-            img_el
-        } else {
-            div().pl(px(pad)).pt(px(pad)).w(px(box_icon + tang_ui::icon::motion::SHADOW)).h(px(box_icon + tang_ui::icon::motion::SHADOW)).child(img_el).into_any_element()
-        };
-        let img_el = div().relative().children(burst).child(img_el)
-            .child(canvas(|_, _, _| {}, move |b, _, window, _| {
+        // Burst, paint probe and badges ride inside the sticker's box (no
+        // wrapper div per tile, 2026-12-03 drawer frame budget).
+        let mut extras: Vec<AnyElement> = Vec::new();
+        extras.push(
+            canvas(|_, _, _| {}, move |b, _, window, _| {
                 icon_painted.0.borrow_mut().push((b, icon_painted.1.clone()));
                 // What is visible of it (scroll clip) for TalkBack.
                 icon_painted.2.borrow_mut().push(b.intersect(&window.content_mask().bounds));
-            }).absolute().inset_0())
-            // C16 (P8 dot): both dots pop in (LAUNCH) and shrink out (CLOSE x0.5)
-            // around their spot; first sight is at rest.
-            .children({
+            }).absolute().inset_0().into_any_element(),
+        );
+        // C16 (P8 dot): both dots pop in (LAUNCH) and shrink out (CLOSE x0.5)
+        // around their spot; first sight is at rest.
+        extras.extend(
+            {
                 let s = self.tog(220, tkey(&id), dotted);
                 (s > 0.0).then(|| {
                     let dot = (icon * 0.25).clamp(8.0, 12.0);
@@ -2357,15 +2350,35 @@ impl LauncherView {
                     let o = -1.0 + (dot - ds) / 2.0;
                     div().absolute().top(px(o)).right(px(o)).size(px(ds)).rounded(px(ds)).opacity(s.clamp(0.0, 1.0)).bg(c(t.accent())).border_2().border_color(c(t.surface()))
                 })
-            })
-            .children({
+            }.map(|d| d.into_any_element())
+        );
+        extras.extend(
+            {
                 let s = self.tog(221, tkey(&id), uncovered);
                 (s > 0.0).then(|| {
                     let ds = 12.0 * s.max(0.0);
                     let o = -4.0 + (12.0 - ds) / 2.0;
                     div().absolute().bottom(px(o)).left(px(o)).size(px(ds)).rounded(px(ds / 2.0)).opacity(s.clamp(0.0, 1.0)).bg(c(t.highlight())).border_2().border_color(c(t.surface()))
                 })
-            }).into_any_element();
+            }.map(|d| d.into_any_element())
+        );
+        let (img_el, moving) =
+            tang_ui::animated_icon_with(t, SharedString::from(format!("{}-{}-{}", key.0, key.1, id.0)), motion, icon, face, tang_ui::pill::reduce_motion(), extras);
+        if moving {
+            self.icons_moving.set(true);
+        }
+        // The centring box only when the face is scaled (welcome / folder
+        // fx); at rest the icon already fills it.
+        let img_el = if pad == 0.0 {
+            img_el
+        } else {
+            div().pl(px(pad)).pt(px(pad)).w(px(box_icon + tang_ui::icon::motion::SHADOW)).h(px(box_icon + tang_ui::icon::motion::SHADOW)).child(img_el).into_any_element()
+        };
+        // The welcome burst draws behind the icon: its own box, only then.
+        let img_el = match burst {
+            Some(b) => div().relative().child(b).child(img_el).into_any_element(),
+            None => img_el,
+        };
         // Measured in the face and size label_text draws (P); never ellipsized.
         let text = if label { self.grid_label_memo(&app.label, cell_w, cx) } else { None };
         let id = id.clone();

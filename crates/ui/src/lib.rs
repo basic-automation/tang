@@ -27,7 +27,7 @@ pub use rec_row::{rec_glyph, rec_row_card, rec_row_head, RecDir, RecGlyph, RecRo
 pub use chip_row::{chip_row, ChipRowMotion};
 pub use hint::{hint, HintMotion};
 pub use glyph::{glyph, glyph_at, glyph_moment, Glyph};
-pub use icon::{animated_icon, animated_icon_ex, letter_face, stagger, welcome_curve, IconMotion, TileFx};
+pub use icon::{animated_icon, animated_icon_ex, animated_icon_with, letter_face, stagger, welcome_curve, IconMotion, TileFx};
 pub mod text;
 pub mod reading;
 pub use text::{wall_text_pair, wall_text_pair_on, set_wall_sample, wall_sample, HALO_OFFSETS, font_scale, GLYPH_FAMILY, label_fits, label_text, measure, measure_cx, rem, rem_size, set_font_scale, Type, TypeExt};
@@ -181,6 +181,30 @@ pub fn shape_fill(d: Div, size: f32, color: Rgba, s: IconShape) -> Div {
         .left_0()
         .size(px(size)),
     )
+}
+
+/// A `size` square at (`x`, `y`) in its parent, filled with `color` in the
+/// current icon shape, as ONE layout node (a canvas for non-round shapes,
+/// not a div holding a canvas): hot grids pay per node every frame.
+pub fn icon_fill_at(x: f32, y: f32, size: f32, color: Rgba) -> gpui::AnyElement {
+    use gpui::IntoElement;
+    let s = icon_shape();
+    if s.is_round() {
+        return shaped(div().absolute().left(px(x)).top(px(y)).size(px(size)), size, s).bg(color).into_any_element();
+    }
+    let (key, svg) = shape_svg(s);
+    let color: gpui::Hsla = color.into();
+    gpui::canvas(
+        |_, _, _| {},
+        move |b, _, window, cx| {
+            let _ = window.paint_svg(b, key.clone(), Some(svg.as_bytes()), gpui::TransformationMatrix::unit(), color, cx);
+        },
+    )
+    .absolute()
+    .left(px(x))
+    .top(px(y))
+    .size(px(size))
+    .into_any_element()
 }
 
 /// The SVG for shape `s` (exact corner-shape outline in a 1024 box) and
