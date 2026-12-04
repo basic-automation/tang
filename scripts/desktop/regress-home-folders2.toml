@@ -1,0 +1,78 @@
+# Regression (Phase 8 boxes 182 empty revert, 185 Remove folder…, 166 auto-commit, 170 picker).
+# Prep: d=<fresh>; mkdir -p $d/files; cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-folders2.toml
+[[step]]
+wait = 2500
+# 182: an emptied name reverts to the old one.
+[[step]]
+tap = "Folder, Tools"
+wait = 1500
+[[step]]
+tap = "Rename Tools"
+wait = 1000
+[[step]]
+key = "select_all"
+[[step]]
+key = "backspace"
+wait = 400
+shot = "name-empty"
+[[step]]
+tap = "Done"
+wait = 1200
+shot = "name-reverted"
+expect_text = "Rename Tools"
+[[step]]
+key = "back"
+wait = 1200
+expect_file = ["layout.toml", "name = \"Tools\""]
+# 166: Remove Firefox, leave the snackbar alone → it fades after ~4 s and the removal is saved.
+[[step]]
+drag = [358, 318, 280, 600]
+hold = 700
+ms = 400
+release = false
+wait = 600
+[[step]]
+move_held = [100, 862]
+ms = 300
+wait = 600
+[[step]]
+release_at = [100, 862]
+ms = 16
+wait = 1000
+expect_text = "Undo"
+expect_no_text = "Firefox"
+[[step]]
+wait = 5000
+shot = "snackbar-gone"
+expect_no_text = "Undo"
+# 185: Remove folder… confirms and sends the apps to the drawer.
+[[step]]
+long_press = "Folder, Play"
+wait = 1000
+[[step]]
+tap = "Remove folder"
+wait = 1200
+shot = "remove-folder-confirm"
+expect_text = "Cancel"
+[[step]]
+tap = [295, 869]                 # the sheet's "Remove folder" button (also focuses the command bar under it: tap-through bug)
+wait = 1500
+shot = "folder-removed"
+expect_no_text = "Folder, Play"
+expect_file = ["layout.toml", "[[folder]]\nid = \"f1\""]
+[[step]]
+key = "back"
+wait = 600
+[[step]]
+key = "home"
+wait = 1200
+# 170: the widget picker shows sizes in cells.
+[[step]]
+long_press = [205, 600]
+wait = 1000
+[[step]]
+tap = "Widgets"
+wait = 1500
+shot = "widget-picker"
+expect_text = "Tang wordmark, 5 by 1"

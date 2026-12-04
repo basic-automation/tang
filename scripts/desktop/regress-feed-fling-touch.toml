@@ -1,0 +1,27 @@
+# Repro (FAILS today): after a fling in the Feed list, the next long-press on a
+# card opens no menu, and a plain tap opens the long-press menu instead of the
+# reader. A slow drag instead of the fling passes both checks.
+[[step]]
+wait = 1500
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 3000
+[[step]]
+drag = [205, 800, 205, 150]
+ms = 80
+wait = 6000
+shot = "after-fling"
+[[step]]
+long_press = [205, 500]
+wait = 1500
+shot = "long-press"
+expect_text = "Why this is in your feed"
+[[step]]
+key = "back_system"
+wait = 1500
+[[step]]
+tap = [150, 450]
+wait = 3000
+shot = "tap"
+expect_text = "Read aloud"

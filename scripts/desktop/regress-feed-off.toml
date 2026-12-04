@@ -1,0 +1,15 @@
+# Phase 8 Feed regression (desktop): layout `feed = false` → the Feed slot is
+# skipped (no page left of home) and feed.db is never opened.
+# Data: synthetic seed with `feed = false` in layout.toml; compare feed/* hashes
+# before and after the run.
+[[step]]
+wait = 1500
+shot = "home"
+expect_no_text = "Feed"
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 3000
+shot = "swiped"
+expect_no_text = "More feed options"
+expect_text = "Command bar"

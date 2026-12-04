@@ -1,13 +1,13 @@
 # Smoke run on a fresh data dir: home → search "vana" → launch → drawer.
 #   scripts/desktop.sh --headless --script scripts/desktop/smoke.toml
-# Coordinates are dp from the window's top-left (411×923, Pixel 10a).
+# Targets are a11y labels so they survive layout changes.
 [[step]]
 wait = 600
 shot = "home"
 
 # Tap the search pill: the "IME" comes up and keystrokes type into it.
 [[step]]
-tap = [205, 880]
+tap = "Command bar, Do that thang"
 wait = 700
 
 [[step]]
@@ -33,6 +33,6 @@ wait = 1000
 shot = "drawer"
 
 [[step]]
-tap = [48, 185]
+tap = "Vanadium"
 wait = 500
 expect_log = "launch app.vanadium.browser/"

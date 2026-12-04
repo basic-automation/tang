@@ -1,0 +1,22 @@
+# Phase 8 regression (255/263): Wallpaper (auto) theme, run once with --day
+# and once with --night; compare shots (palette regenerates per mode).
+[[step]]
+wait = 2500
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = ">theme wallpaper"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+expect_log = "preset wallpaper"
+shot = "home"
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = "cal"
+wait = 800
+shot = "search-highlight"

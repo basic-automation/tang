@@ -1,0 +1,31 @@
+# Font scale / animator scale runs: home, drawer, search with a long name.
+# Run with TANG_FONT_SCALE=1.0/1.3/2.0 (and TANG_ANIMATOR_SCALE=0).
+[[step]]
+wait = 800
+shot = "home"
+dump = true
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1200
+shot = "drawer"
+dump = true
+[[step]]
+key = "home"
+wait = 1000
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 800
+shot = "search-empty"
+[[step]]
+type = "organic"
+wait = 900
+shot = "search-typed"
+dump = true
+[[step]]
+wait = 2500
+shot = "search-idle"
+[[step]]
+key = "home"
+wait = 1000
+shot = "home-return"

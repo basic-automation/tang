@@ -1,0 +1,106 @@
+# Phase 8 Feed regression (desktop): menus, add-by-URL refusals, manage feeds,
+# sort + weights + rules + script, Why-this, tag sheets, pull to refresh.
+# Data: a feed page left of home + synthetic items on *.example.invalid
+# (feeds never resolve: every refresh errors, no network leaves the box).
+[[step]]
+wait = 1500
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 3000
+# --- long-press / ⋮ / header menus (320, 328)
+[[step]]
+long_press = "Synthetic article 0 about phones, Test Feed 0"
+wait = 1500
+shot = "longpress"
+expect_text = "Why this is in your feed"
+[[step]]
+tap = "Why this is in your feed"
+wait = 2000
+shot = "why"
+dump = true
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+tap = "More options for Synthetic article 2"
+wait = 1500
+shot = "kebab"
+expect_text = "Mute Test Feed 2"
+[[step]]
+tap = "Edit tags"
+wait = 2000
+shot = "edit-tags"
+dump = true
+[[step]]
+key = "back"
+wait = 1500
+# --- pull to refresh (320, 330): feeds can't resolve → per-feed error cards
+[[step]]
+drag = [205, 260, 205, 700]
+ms = 600
+wait = 6000
+shot = "pulled"
+dump = true
+# --- add by URL (324, 328, 331)
+[[step]]
+tap = "Add feed"
+wait = 1500
+[[step]]
+tap = "Add a feed by URL"
+wait = 1500
+expect_text = "example.com or https://"
+[[step]]
+type = "http://example.invalid/rss"
+[[step]]
+tap = "Find feed"
+wait = 2500
+shot = "http-refused"
+expect_text = "http://example.invalid/rss"
+[[step]]
+key = "back_system"
+wait = 1200
+[[step]]
+key = "back_system"
+wait = 1200
+[[step]]
+tap = "Add feed"
+wait = 1500
+[[step]]
+tap = "Add a feed by URL"
+wait = 1500
+[[step]]
+tap = "example.com or https://"
+wait = 800
+[[step]]
+key = "select_all"
+[[step]]
+key = "backspace"
+[[step]]
+type = "httpé://example.invalid/rss"
+[[step]]
+tap = "Find feed"
+wait = 2500
+shot = "httpe-refused"
+dump = true
+[[step]]
+key = "back_system"
+wait = 1200
+[[step]]
+key = "back_system"
+wait = 1200
+# --- manage feeds (325, 328)
+[[step]]
+tap = "Add feed"
+wait = 1500
+[[step]]
+tap = "Manage feeds"
+wait = 2000
+shot = "manage"
+expect_text = "Options for Test Feed 0"
+dump = true
+[[step]]
+tap = "Options for Test Feed 0"
+wait = 2000
+shot = "feed-menu"
+dump = true

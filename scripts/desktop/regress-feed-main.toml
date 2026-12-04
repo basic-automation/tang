@@ -1,0 +1,53 @@
+# Phase 8 Feed regression (desktop): swipe to Feed, cards, long-press menu,
+# fling, reader open/Back, Back from the Feed list slides home.
+# Data: a feed page left of home + synthetic items on *.example.invalid with
+# content >= 150 words (the reader never fetches). No network.
+[[step]]
+wait = 1500
+shot = "home"
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 3000
+shot = "feed"
+expect_text = "Page 1 of 2, Feed"
+[[step]]
+long_press = "Synthetic article 2 about phones, Test Feed 2"
+wait = 1500
+shot = "longpress"
+expect_text = "Why this is in your feed"
+[[step]]
+key = "back"
+wait = 1200
+expect_text = "More feed options"
+[[step]]
+# slow drag, not a fling: see regress-feed-fling-touch.toml
+drag = [205, 800, 205, 300]
+ms = 1200
+wait = 2500
+shot = "scrolled"
+[[step]]
+# The first touch after a list scroll is sometimes swallowed (see
+# regress-feed-fling-touch.toml); spend it on the header.
+tap = [200, 50]
+wait = 800
+[[step]]
+tap = [150, 450]
+wait = 3000
+shot = "reader"
+expect_text = "Read aloud"
+[[step]]
+drag = [205, 800, 205, 300]
+ms = 400
+wait = 1500
+shot = "reader-body"
+[[step]]
+key = "back"
+wait = 1500
+shot = "after-reader"
+expect_text = "More feed options"
+[[step]]
+key = "back"
+wait = 2000
+shot = "back-home"
+expect_text = "Command bar"

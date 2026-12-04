@@ -45,7 +45,7 @@ shot = "pill-paste"
 expect_text = "tang gang tang gang"
 
 [[step]]
-tap = "tang gang@0.3"
+tap = "tang gang@0.293"
 wait = 600
 [[step]]
 key = "backspace"

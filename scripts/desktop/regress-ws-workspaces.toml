@@ -1,0 +1,101 @@
+# Phase 8 regression (Workspaces & pages): new workspace layout, rename,
+# >ws switching, HOME → default workspace, per-workspace theme, palette
+# commands and unknowns, theme picker order. Fresh data dir.
+#   scripts/desktop.sh --headless --data <fresh> --script scripts/desktop/regress-ws-workspaces.toml
+[[step]]
+wait = 2500
+shot = "home"
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Edit workspaces"
+wait = 1500
+[[step]]
+tap = "New workspace"
+wait = 1500
+expect_text = "Gang 2"
+[[step]]
+type = "Work"
+wait = 300
+[[step]]
+key = "enter"
+wait = 1500
+expect_text = "More options for Work"
+expect_no_text = "Gang 2"
+shot = "ws-cards"
+[[step]]
+tap = "More options for Work"
+wait = 1200
+dump = true
+shot = "ws-card-menu"
+[[step]]
+key = "back"
+wait = 1000
+[[step]]
+tap = "Done"
+wait = 1500
+expect_file = ["layout.toml", "Work"]
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = ">ws work"
+wait = 600
+shot = "ws-cmd"
+[[step]]
+key = "enter"
+wait = 2000
+dump = true
+shot = "work-ws"
+[[step]]
+drag = [50, 500, 350, 500]
+ms = 300
+wait = 1500
+dump = true
+shot = "work-swipe-right"
+[[step]]
+drag = [350, 500, 50, 500]
+ms = 300
+wait = 1500
+shot = "work-swipe-back"
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = ">theme stone"
+wait = 500
+[[step]]
+key = "enter"
+wait = 3000
+expect_log = "set system wallpaper"
+shot = "work-stone"
+[[step]]
+key = "home"
+wait = 2500
+shot = "home-key"
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = ">zzz"
+wait = 800
+expect_text = "No command"
+shot = "zzz"
+[[step]]
+key = "back"
+wait = 600
+[[step]]
+key = "back"
+wait = 800
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = ">cols 4"
+wait = 600
+[[step]]
+key = "enter"
+wait = 1500
+shot = "cols4"
+expect_file = ["layout.toml", "columns = 4"]

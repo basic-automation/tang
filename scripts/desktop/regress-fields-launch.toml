@@ -1,0 +1,30 @@
+# Launch via command bar Enter and via drawer tap, using a11y labels (not
+# stale coordinates). Drawer & search + Motion "launch from a row or icon".
+[[step]]
+wait = 600
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 700
+[[step]]
+type = "vana"
+wait = 900
+shot = "search-vana"
+expect_text = "Vanadium"
+dump = true
+[[step]]
+key = "enter"
+wait = 600
+expect_log = "launch app.vanadium.browser"
+[[step]]
+key = "home"
+wait = 1000
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1000
+shot = "drawer"
+dump = true
+[[step]]
+tap = "Vanadium"
+wait = 500
+expect_log = "launch app.vanadium.browser/"

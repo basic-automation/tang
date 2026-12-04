@@ -1,0 +1,35 @@
+# Regression (Phase 8 boxes 169 edge page turn, 165 new page past the last page,
+# 225 menu overscroll). Prep: d=<fresh>; mkdir -p $d/files; cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-edge.toml
+[[step]]
+wait = 2500
+[[step]]
+drag = [358, 318, 300, 500]
+hold = 700
+ms = 300
+release = false
+wait = 200
+[[step]]
+move_held = [408, 500]
+ms = 150
+wait = 300
+shot = "edge-300ms"
+dump = true
+[[step]]
+wait = 500
+shot = "edge-800ms"
+dump = true
+[[step]]
+wait = 900
+shot = "edge-1700ms"
+dump = true
+[[step]]
+move_held = [205, 500]
+ms = 200
+wait = 300
+[[step]]
+release_at = [205, 500]
+ms = 16
+wait = 1500
+shot = "dropped"
+dump = true

@@ -1,0 +1,10 @@
+# Regression probe: feed page left of home (seeded layout), swipe right → Feed.
+[[step]]
+wait = 1500
+shot = "home"
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 3500
+shot = "feed"
+dump = true

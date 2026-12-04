@@ -1,0 +1,72 @@
+# Drawer & search: single letter, word start, initials, keyword, accents,
+# mid-word (must not match), then HOME closes everything.
+[[step]]
+wait = 600
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = "c"
+wait = 700
+shot = "q-c"
+dump = true
+[[step]]
+key = "select_all"
+[[step]]
+type = "maps"
+wait = 700
+shot = "q-maps"
+expect_text = "Organic Maps"
+[[step]]
+key = "select_all"
+[[step]]
+type = "om"
+wait = 700
+shot = "q-initials"
+expect_text = "Organic Maps"
+dump = true
+[[step]]
+key = "select_all"
+[[step]]
+type = "browser"
+wait = 700
+shot = "q-keyword"
+expect_text = "Vanadium"
+dump = true
+[[step]]
+key = "select_all"
+[[step]]
+type = "órgánic"
+wait = 700
+shot = "q-accent"
+expect_text = "Organic Maps"
+[[step]]
+key = "select_all"
+[[step]]
+type = "anadium"
+wait = 700
+shot = "q-midword"
+expect_no_text = "Vanadium"
+dump = true
+[[step]]
+key = "home"
+wait = 1000
+shot = "home-after"
+expect_text = "Command bar, Do that thang"
+expect_no_text = "anadium"
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1000
+shot = "drawer"
+expect_text = "Filter apps"
+dump = true
+[[step]]
+key = "home"
+wait = 1000
+shot = "home-after-drawer"
+expect_no_text = "Filter apps"
+[[step]]
+key = "home"
+wait = 800
+expect_text = "Command bar, Do that thang"

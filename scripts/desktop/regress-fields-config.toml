@@ -1,0 +1,30 @@
+# L201: run on a data dir whose config.toml has hidden = ["org.mozilla.firefox"]
+# and [search.aliases] "app.grapheneos.camera" = ["cal"] (exact alias "cal"
+# must outrank Calculator/Calendar label matches; Firefox must be gone).
+[[step]]
+wait = 800
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 700
+[[step]]
+type = "cal"
+wait = 900
+shot = "alias-cal"
+dump = true
+[[step]]
+key = "select_all"
+[[step]]
+type = "firefox"
+wait = 900
+shot = "hidden-firefox"
+expect_text = "Nothang matches"  # the message itself quotes "firefox"
+dump = true
+[[step]]
+key = "home"
+wait = 1000
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1200
+shot = "drawer-hidden"
+expect_no_text = "Firefox"

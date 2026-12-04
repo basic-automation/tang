@@ -538,7 +538,8 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
     let last_activity = an.activity.map_or(st.last_activity, |a| a.max(st.last_activity));
     let mut moving = false;
     let caret_p = presence(focused, st.focus.1, now, CARET_FADE, CARET_FADE);
-    let (blink_a, ramping) = blink(now.saturating_duration_since(last_activity));
+    // Reduce motion: a steady caret (pill.rs caret_blinks did the same).
+    let (blink_a, ramping) = if crate::pill::reduce_motion() { (1.0, false) } else { blink(now.saturating_duration_since(last_activity)) };
     let dragging = st.gesture.borrow().is_dragging();
     let caret_a = caret_p * if dragging || !sel.is_empty() { if sel.is_empty() { 1.0 } else { 0.0 } } else { blink_a };
     let sel_a = presence(an.sel_vis.0, an.sel_vis.1, now, SEL_IN, SEL_OUT);
@@ -842,7 +843,12 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
                     return;
                 }
                 let h = hit_handle(e.position);
-                let inside = visible.contains(&e.position);
+                // The row's side padding counts (a pill's inset): a tap just
+                // left of the text is the start, right of it the end.
+                let pad = px(32.);
+                let p = e.position;
+                let inside = visible.contains(&p)
+                    || (p.y >= visible.top() && p.y < visible.bottom() && p.x >= visible.left() - pad && p.x < visible.right() + pad);
                 let on_bar = toolbar_shown && geo2.get().toolbar.contains(&e.position);
                 if on_bar {
                     return;

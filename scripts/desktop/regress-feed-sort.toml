@@ -1,0 +1,65 @@
+# Phase 8 Feed regression (desktop): sort modes, For you weights, rules file,
+# Rhai script (Test / Use), Your tags ±3 stepper, mute a feed.
+# Data: as regress-feed-sheets.toml (synthetic, *.example.invalid).
+[[step]]
+wait = 1500
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 3000
+[[step]]
+tap = "Sort feed"
+wait = 1500
+[[step]]
+tap = "Unread first"
+wait = 2000
+shot = "unread-first"
+expect_no_text = "Synthetic article 1 about phones"
+[[step]]
+tap = "Sort feed"
+wait = 1500
+[[step]]
+tap = "Edit"
+wait = 2000
+shot = "weights"
+expect_text = "For you"
+[[step]]
+# Recency to the left (old's fine): the sneak peek reorders live.
+drag = [205, 272, 30, 272]
+ms = 500
+wait = 1500
+shot = "weights-recency-low"
+[[step]]
+key = "back_system"
+wait = 2500
+[[step]]
+# a label right after Back can hit the old sheet's tree: tap by position
+tap = [205, 703]
+wait = 2000
+shot = "rules"
+dump = true
+[[step]]
+key = "select_all"
+[[step]]
+type = "base = = nope"
+wait = 1500
+shot = "rules-parse-error"
+dump = true
+[[step]]
+key = "back_system"
+wait = 2500
+[[step]]
+tap = [205, 759]
+wait = 2000
+shot = "script"
+expect_text = "Test on top article"
+[[step]]
+tap = "Test on top article"
+wait = 2000
+shot = "script-test"
+dump = true
+[[step]]
+tap = "Use script"
+wait = 2500
+shot = "script-used"
+dump = true

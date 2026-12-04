@@ -1,0 +1,93 @@
+# Text fields §9.2 desktop subset. Coordinates in dp: label targets are
+# Label@fraction targets: the pill rect spans the whole pill, so text sits
+# in the first ~10 % (fractions tuned for 1080x2424 shots).
+[[step]]
+wait = 600
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 700
+[[step]]
+type = "tang gang"
+wait = 800
+# long-press "gang", empty clipboard → toolbar without Paste (literal labels)
+[[step]]
+long_press = "tang gang@0.085"
+wait = 900
+shot = "longpress-noclip"
+# double-tap "tang" → selected; typing replaces only that word
+[[step]]
+double_tap = "tang gang@0.035"
+wait = 900
+shot = "doubletap"
+[[step]]
+type = "X"
+wait = 500
+expect_text = "Command bar, X gang"
+# hardware keyboard: shift+arrows select, copy, paste
+[[step]]
+key = "end"
+[[step]]
+key = "shift_left"
+[[step]]
+key = "shift_left"
+[[step]]
+key = "shift_left"
+[[step]]
+key = "shift_left"
+wait = 400
+shot = "shift-select"
+[[step]]
+key = "copy"
+wait = 300
+[[step]]
+key = "end"
+[[step]]
+key = "paste"
+wait = 700
+shot = "paste"
+expect_text = "Command bar, X ganggang"
+# long-press with clipboard text → toolbar adds Paste
+[[step]]
+long_press = "X ganggang@0.07"
+wait = 900
+shot = "longpress-clip"
+# tap in the left padding → caret at 0; backspace is a no-op. (With a
+# selection up, that tap lands on the start handle and keeps it, as on Android.)
+[[step]]
+key = "end"
+wait = 300
+[[step]]
+tap = "X ganggang@0.005"
+wait = 500
+[[step]]
+key = "backspace"
+wait = 400
+shot = "tap-pad-backspace"
+expect_text = "Command bar, X ganggang"
+# tap mid-word ("gan|ggang") → caret at the tapped glyph; backspace deletes there
+[[step]]
+tap = "ganggang@0.2"
+wait = 500
+[[step]]
+key = "backspace"
+wait = 400
+shot = "tap-mid-backspace"
+dump = true
+[[step]]
+key = "select_all"
+[[step]]
+key = "backspace"
+[[step]]
+type = "a👨‍👩‍👧🇯🇵"
+wait = 600
+shot = "emoji"
+expect_text = "Command bar, a👨‍👩‍👧🇯🇵"
+[[step]]
+key = "backspace"
+wait = 400
+expect_text = "Command bar, a👨‍👩‍👧"
+[[step]]
+key = "backspace"
+wait = 400
+shot = "emoji-bs2"
+expect_text = "Command bar, a"

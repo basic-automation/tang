@@ -1,0 +1,70 @@
+# Phase 8 Feed regression (desktop): photo (hero) cards for items with a
+# thumbnail, Your tags ±3 stepper, mute a feed from Manage feeds.
+# Data: synthetic seed; items k0 and k3 carry a thumbnail URL (unresolvable).
+[[step]]
+wait = 1500
+[[step]]
+drag = [40, 450, 380, 450]
+ms = 250
+wait = 3000
+shot = "cards"
+dump = true
+[[step]]
+tap = "More feed options"
+wait = 1500
+[[step]]
+tap = "Feed settings"
+wait = 2000
+shot = "settings"
+dump = true
+[[step]]
+tap = "Your tags"
+wait = 2000
+shot = "your-tags"
+dump = true
+[[step]]
+# science "+" four times: the stepper stops at +3 (no a11y node: by position)
+tap = [372, 713]
+wait = 300
+[[step]]
+tap = [372, 713]
+wait = 300
+[[step]]
+tap = [372, 713]
+wait = 300
+[[step]]
+tap = [372, 713]
+wait = 1000
+shot = "science-plus3"
+[[step]]
+key = "back_system"
+wait = 2000
+[[step]]
+key = "back_system"
+wait = 2000
+[[step]]
+tap = "Add feed"
+wait = 1500
+[[step]]
+tap = "Manage feeds"
+wait = 2000
+[[step]]
+tap = "Options for Test Feed 0"
+wait = 2000
+[[step]]
+tap = "Mute, Shushed"
+wait = 1500
+shot = "muted"
+[[step]]
+key = "back_system"
+wait = 2000
+shot = "manage-after-mute"
+# an errored feed keeps its "busted" line in Manage even when muted
+expect_text = "Options for Test Feed 0"
+[[step]]
+key = "back_system"
+wait = 2500
+[[step]]
+wait = 500
+shot = "list-after-mute"
+expect_no_text = "Test Feed 0"

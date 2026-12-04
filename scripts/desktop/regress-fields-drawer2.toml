@@ -1,0 +1,39 @@
+# Drawer threshold (below fling speed) and drawer-icon popup → HOME.
+[[step]]
+wait = 800
+# ~20% up at ~30 dp/s (below the 50 dp/s fling) → should snap back closed
+[[step]]
+drag = [205, 600, 205, 420]
+ms = 6000
+wait = 1200
+shot = "partial-20"
+expect_no_text = "Filter apps"
+# ~55% up slowly → should open
+[[step]]
+drag = [205, 800, 205, 290]
+ms = 12000
+wait = 1200
+shot = "slow-55"
+expect_text = "Filter apps"
+[[step]]
+long_press = "Vanadium"
+ms = 900
+wait = 800
+shot = "popup"
+dump = true
+[[step]]
+key = "home"
+wait = 1200
+shot = "home-after-popup"
+expect_no_text = "Filter apps"
+[[step]]
+long_press = [205, 400]
+ms = 900
+wait = 800
+shot = "home-menu"
+dump = true
+[[step]]
+key = "home"
+wait = 1200
+shot = "home-after-menu"
+dump = true

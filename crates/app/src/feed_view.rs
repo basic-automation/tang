@@ -1429,7 +1429,7 @@ impl LauncherView {
         if let Some(tc) = self.feed_smart_card(t, cx) { out.push((feed_key("feed-topic"), tc)) }
         if subs.is_empty() {
             out.push((feed_key("feed-empty"), card("feed-empty").child(rt(Type::H3, c(t.text()), "Not a dang feed yet")).child(dm(Type::P, c(t.text_dim()), "Add one by URL, pick from a curated list, or brang your own list from Git."))
-                .child(action("feed-empty-add", "Add feeds").on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; cx.notify(); }))).into_any_element()));
+                .child(action("feed-empty-add", "Add feeds").relative().children(self.a11y.mark("feed-empty-add", tang_core::a11y::Role::Button, "Add feeds", tang_core::a11y::flag::CLICKABLE)).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Add; cx.notify(); }))).into_any_element()));
             return out;
         }
         if let Some(r) = &self.feed.report {
@@ -2148,7 +2148,10 @@ impl LauncherView {
             dm(Type::P, c(if value.is_empty() { t.text_dim() } else { t.text() }), shown).into_any_element()
         };
         let err = f == Field::Url && self.feed_url_error().is_some();
-        self.boxed_field(t, 0xFEED0 + f as u64, focused, err, if focused { self.key_wave(FocusedField::Feed(f)) } else { None }).id(id).mx_5().child(inner)
+        let ax_text = if value.is_empty() { placeholder.to_string() } else { value };
+        let ax_flags = tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if focused { tang_core::a11y::flag::FOCUSED } else { 0 };
+        self.boxed_field(t, 0xFEED0 + f as u64, focused, err, if focused { self.key_wave(FocusedField::Feed(f)) } else { None }).id(id)
+            .children(self.a11y.mark(id, tang_core::a11y::Role::EditText, ax_text, ax_flags)).mx_5().child(inner)
     }
 
     fn feed_sheet_add(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -2339,11 +2342,14 @@ impl LauncherView {
                 let col = if st.and_then(|x| x.error.as_ref()).is_some() { t.danger() } else if s.muted { t.text_dim() } else { t.text() };
                 let u = s.url.clone();
                 n += 1;
-                d = d.child(div().id(("fm-feed", n)).px_5().min_h(px(52.0)).flex().items_center().gap_3()
+                let name = if s.title.is_empty() { host_of(&s.url) } else { s.title.clone() };
+                let ax_row = self.a11y.mark(format!("fm-feed/{}", s.url), tang_core::a11y::Role::View, format!("{name}, {sub}"), 0);
+                let ax_more = self.a11y.mark(format!("fm-more/{}", s.url), tang_core::a11y::Role::Button, format!("Options for {name}"), tang_core::a11y::flag::CLICKABLE);
+                d = d.child(div().id(("fm-feed", n)).relative().children(ax_row).px_5().min_h(px(52.0)).flex().items_center().gap_3()
                     .child(div().flex_1().min_w_0().flex().flex_col()
                         .child(rt(Type::H4, c(col), if s.title.is_empty() { host_of(&s.url) } else { s.title.clone() }).overflow_hidden().whitespace_nowrap().text_ellipsis())
                         .child(dm(Type::Details, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis()))
-                    .child(div().id(("fm-more", n)).size(px(36.0)).flex().items_center().justify_center().child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
+                    .child(div().id(("fm-more", n)).relative().children(ax_more).size(px(36.0)).flex().items_center().justify_center().child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
                         .on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))));
             }
         }

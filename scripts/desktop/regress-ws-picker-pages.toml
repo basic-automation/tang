@@ -1,0 +1,53 @@
+# Phase 8 regression: theme picker order + tap applies (278/279); add a page
+# and set it as home, persisted for a relaunch run (276, see -relaunch.toml).
+[[step]]
+wait = 2500
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Look & theme"
+wait = 1500
+[[step]]
+tap = [200, 110]
+wait = 1500
+dump = true
+shot = "picker"
+[[step]]
+drag = [205, 880, 205, 300]
+ms = 500
+wait = 3000
+dump = true
+shot = "picker-scrolled"
+[[step]]
+tap = [120, 490]
+wait = 2500
+expect_log = "preset wood"
+shot = "picker-wood"
+[[step]]
+key = "back"
+wait = 1200
+[[step]]
+key = "back"
+wait = 1200
+[[step]]
+key = "back"
+wait = 1500
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Edit pages"
+wait = 1200
+[[step]]
+tap = "Add page"
+wait = 1500
+[[step]]
+tap = "Icon grid, A blank grid"
+wait = 1500
+dump = true
+shot = "edit-pages"
+[[step]]
+tap = "Done"
+wait = 1500
+expect_file = ["layout.toml", "home_page = 0"]

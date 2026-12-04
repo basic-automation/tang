@@ -1,0 +1,46 @@
+# Run with TANG_ANIMATOR_SCALE=0 (L345–L347) or TANG_FONT_SCALE=2.0 (L355/L358).
+[[step]]
+wait = 1000
+shot = "home"
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 300
+shot = "search-empty-a"
+[[step]]
+wait = 530
+shot = "search-empty-b"
+[[step]]
+type = "caption preferences long"
+wait = 300
+shot = "typed-a"
+[[step]]
+wait = 530
+shot = "typed-b"
+[[step]]
+key = "select_all"
+[[step]]
+type = "caption"
+wait = 600
+shot = "long-name"
+dump = true
+[[step]]
+key = "home"
+wait = 150
+shot = "home-return-150ms"
+[[step]]
+wait = 800
+shot = "home-return"
+[[step]]
+drag = [205, 600, 205, 250]
+ms = 300
+wait = 120
+shot = "drawer-120ms"
+[[step]]
+key = "home"
+wait = 1000
+[[step]]
+drag = [5, 450, 380, 450]
+ms = 300
+wait = 1500
+shot = "feed"
+dump = true

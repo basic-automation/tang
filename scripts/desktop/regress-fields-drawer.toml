@@ -1,0 +1,61 @@
+# Drawer: rail tap M, swipe down from the rail closes, popup + HOME closes all,
+# suggested row presence, Back closes the drawer, slow partial drag snaps back.
+[[step]]
+wait = 800
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1200
+shot = "drawer-top"
+dump = true
+[[step]]
+tap = "Jump to M"
+wait = 900
+shot = "rail-M"
+expect_log = "haptic"
+dump = true
+[[step]]
+drag = [400, 300, 400, 800]
+ms = 300
+wait = 1200
+shot = "rail-swipe-down"
+expect_no_text = "Filter apps"
+[[step]]
+drag = [205, 500, 205, 150]
+ms = 300
+wait = 1200
+[[step]]
+key = "back_system"
+wait = 1000
+shot = "drawer-back"
+expect_no_text = "Filter apps"
+# slow drag only ~25% up → snaps back closed
+[[step]]
+drag = [205, 600, 205, 420]
+ms = 1200
+wait = 1200
+shot = "drawer-partial"
+expect_no_text = "Filter apps"
+# slow drag ~60% up → opens
+[[step]]
+drag = [205, 800, 205, 250]
+ms = 1500
+wait = 1200
+shot = "drawer-slow-open"
+expect_text = "Filter apps"
+[[step]]
+long_press = "Vanadium"
+wait = 1000
+shot = "popup"
+dump = true
+[[step]]
+key = "home"
+wait = 1200
+shot = "home-after-popup"
+expect_no_text = "Filter apps"
+[[step]]
+expect_no_text = "App info"
+[[step]]
+key = "home"
+wait = 800
+expect_text = "Command bar, Do that thang"

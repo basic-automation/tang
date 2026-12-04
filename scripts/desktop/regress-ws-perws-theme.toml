@@ -1,0 +1,58 @@
+# Phase 8 regression: per-workspace theme. New workspace "Work", >ws work,
+# >theme stone there, then HOME → Home keeps Tang, >ws work shows Stone.
+[[step]]
+wait = 2500
+[[step]]
+long_press = [205, 450]
+wait = 1000
+[[step]]
+tap = "Edit workspaces"
+wait = 1500
+[[step]]
+tap = "New workspace"
+wait = 1500
+[[step]]
+type = "Work"
+[[step]]
+key = "enter"
+wait = 1500
+[[step]]
+tap = "Done"
+wait = 1500
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = ">ws work"
+wait = 600
+[[step]]
+key = "enter"
+wait = 2000
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 800
+shot = "bar-open"
+[[step]]
+type = ">theme stone"
+wait = 800
+shot = "theme-typed"
+dump = true
+[[step]]
+key = "enter"
+wait = 3500
+expect_log = "preset stone"
+shot = "work-stone"
+[[step]]
+key = "home"
+wait = 3000
+shot = "home-after"
+[[step]]
+tap = "Command bar, Do that thang"
+wait = 600
+[[step]]
+type = ">ws work"
+wait = 600
+[[step]]
+key = "enter"
+wait = 3000
+shot = "work-again"

@@ -1,0 +1,10 @@
+# Relaunch on the same --data as regress-ws-picker-pages: 2 pages and Wood kept.
+[[step]]
+wait = 3000
+shot = "relaunch"
+dump = true
+[[step]]
+drag = [350, 500, 50, 500]
+ms = 300
+wait = 1500
+expect_text = "Page 2 of 2"

@@ -1,0 +1,77 @@
+# Regression (Phase 8 boxes 158 chevron toggle, 154/180 columns + labels + folder tiles,
+# 227 mini-home). Prep: d=<fresh>; mkdir -p $d/files; cp scripts/desktop/themes-polish.layout.toml $d/files/layout.toml
+#   scripts/desktop.sh --headless --data $d --script scripts/desktop/regress-home-settings.toml
+[[step]]
+wait = 2500
+shot = "home-chevron-on"
+[[step]]
+long_press = [205, 600]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Gestures & feedback"
+wait = 1200
+[[step]]
+tap = "Swipe up to open the app drawer"
+wait = 800
+expect_file = ["layout.toml", "swipe_drawer = false"]
+[[step]]
+key = "home"
+wait = 1500
+shot = "home-chevron-off"
+# Columns + labels.
+[[step]]
+long_press = [205, 600]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Home screen"
+wait = 1200
+[[step]]
+tap = "App labels on home"
+wait = 800
+[[step]]
+key = "home"
+wait = 1500
+shot = "cols5-labels"
+[[step]]
+long_press = [205, 600]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Home screen"
+wait = 1200
+[[step]]
+drag = [69, 374, 250, 374]
+ms = 600
+wait = 1000
+shot = "mini-home-8"
+dump = true
+[[step]]
+key = "home"
+wait = 1500
+shot = "cols8-labels"
+[[step]]
+long_press = [205, 600]
+wait = 1000
+[[step]]
+tap = "Settings"
+wait = 1500
+[[step]]
+tap = "Home screen"
+wait = 1200
+[[step]]
+drag = [250, 374, 395, 374]
+ms = 600
+wait = 1000
+[[step]]
+key = "home"
+wait = 1500
+shot = "cols-max"
+dump = true
