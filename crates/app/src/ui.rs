@@ -2327,6 +2327,57 @@ impl LauncherView {
         self.icon_btn_press_hook(el, name)
     }
 
+    /// Text field · Style=Pill chrome (design forms.py text_field_unified):
+    /// r24 muted fill, accent 2 dp focus border + 4 dp accent halo at 18 %,
+    /// and a trailing 48 dp ✓ that calls the same submit as the keyboard ✓.
+    /// Focus, fill and the ✓'s empty/filled look all crossfade (tog 251/252);
+    /// on blur the ✓ fades out and the value stays. The ✓ press plays the
+    /// Icon button sine ripple (none under reduce motion). `fill` is the
+    /// fill's own presence: 1.0 for always-shown pills, the edit level for
+    /// edit-in-place fields that fold back into a label.
+    pub(super) fn pill_field(&self, id: &'static str, f: FocusedField, body: AnyElement, fill: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let t = self.themes.active();
+        let key = tkey(id);
+        let focused = self.focused == Some(f);
+        let foc = self.tog(251, key, focused).clamp(0.0, 1.0);
+        let has = self.tog(252, key, self.field_state(f).is_some_and(|s| !s.text().is_empty())).clamp(0.0, 1.0);
+        let fill = fill.max(foc).clamp(0.0, 1.0);
+        let accent = c(t.accent());
+        let muted = c(popup::muted(t));
+        let halo = tang_ui::enter::fade(accent, 0.18 * foc);
+        let mix = |a: gpui::Rgba, b: gpui::Rgba, k: f32| gpui::Rgba { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: a.a + (b.a - a.a) * k };
+        // ✓: muted ring + text_dim check when empty, accent disc + bg check with text.
+        let ink = mix(c(t.text_dim()), c(t.bg()), has);
+        let face = match self.icon_btn_ripple(id) {
+            Some(tt) => div().relative().size(px(40.0)).flex().items_center().justify_center()
+                .child(tang_ui::menu::wave_burst(mix(muted, accent, has), tt).absolute().inset_0())
+                .child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Check, ink, 24.0)),
+            None => div().size(px(40.0)).rounded(px(20.0)).bg(tang_ui::enter::fade(accent, has)).border_2().border_color(tang_ui::enter::fade(muted, 1.0 - has)).flex().items_center().justify_center()
+                .child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Check, ink, 24.0)),
+        };
+        // motion: static (the ✓ fades in and out with focus, opacity foc)
+        let done = (foc > 0.0).then(|| {
+            let el = div().id(gpui::ElementId::Name(format!("{id}-done").into())).relative().flex_none().size(px(48.0)).flex().items_center().justify_center()
+                .children(self.a11y.mark(format!("{id}-done"), tang_core::a11y::Role::Button, "Done", tang_core::a11y::flag::CLICKABLE))
+                .opacity(foc)
+                .active(|d| d.opacity(0.88))
+                .child(face);
+            // motion: static (a click handler, nothing drawn)
+            self.icon_btn_press_hook(el, id.to_string()).when(focused, |d| d.on_click(cx.listener(move |v, _, w, cx| {
+                v.on_field_submit(f, w, cx);
+                cx.notify();
+            })))
+        });
+        div().id(id).flex_none().rounded(px(28.0)).border(px(4.0)).border_color(halo)
+            .child(
+                div().relative().h(px(48.0)).pl(px(16.0)).rounded(px(24.0)).bg(tang_ui::enter::fade(muted, fill))
+                    .border_2().border_color(tang_ui::enter::fade(accent, foc))
+                    .flex().items_center().text_color(c(t.text()))
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(body))
+                    .children(done),
+            )
+    }
+
     /// One home / dock icon: tap launches, label per the grid rule.
     fn tile(&self, key: (&'static str, usize), item: &Item, from: lay::Source, icon: f32, cell_w: f32, label: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active();
@@ -3042,7 +3093,7 @@ impl LauncherView {
         });
         // Name pill + Rename above the outermost ring used (flips below at the top).
         let used_r = if lay_r.slots.iter().any(|s| s.ring == 1) { rings[1].0 } else { rings[0].0 };
-        let pill_h = 48.0;
+        let pill_h = 64.0;
         let cap_h = if lay_r.pages > 1 { 20.0 } else { 0.0 };
         let above = centre.1 - used_r - icon / 2.0 - 12.0 - pill_h - cap_h;
         // No app labels in an open folder: the pill sits right below the ring.
@@ -3054,23 +3105,19 @@ impl LauncherView {
         // C10 (P9 field <-> label, P8 ring): the field's fill and ring fade in
         // and out around the same text, so nothing swaps at once.
         let fl = self.tog(98, tkey(&fid), renaming).clamp(0.0, 1.0);
-        let name: AnyElement = div()
-            .px_3().py(px(4.0 * fl)).rounded(px(12.0))
-            .bg(tang_ui::enter::fade(c(popup::muted(t)), fl)).border_2().border_color(tang_ui::enter::fade(c(t.accent()), fl))
-            .text_color(c(t.text())).overflow_hidden().whitespace_nowrap()
-            .child(if renaming {
-                self.text_field_el("folder-name-field", FocusedField::FolderRename, &tang_ui::text_field::TextFieldStyle::from_theme(t), "Name", cx)
-            } else {
-                f.name.clone().into_any_element()
-            })
-            .into_any_element();
+        let body: AnyElement = if renaming {
+            self.text_field_el("folder-name-field", FocusedField::FolderRename, &tang_ui::text_field::TextFieldStyle::from_theme(t), "Name", cx)
+        } else {
+            f.name.clone().into_any_element()
+        };
+        // Text field · Pill: fill, ring, halo and ✓ fade with the edit (fl).
+        let name: AnyElement = self.pill_field("folder-name-pill", FocusedField::FolderRename, body, fl, cx).into_any_element();
         let rename_id = fid.clone();
         let old = f.name.clone();
         use tang_core::a11y::{self as ax, flag as axf, Role as AxRole};
         let ax_title = self.a11y.mark("folder-title", AxRole::View, f.name.clone(), axf::HEADING);
         // Tap the name to rename (no separate Rename button).
         let ax_rename = (!renaming).then(|| self.a11y.mark("folder-rename", AxRole::Button, ax::folder_action(ax::FolderAction::Rename, &f.name), axf::CLICKABLE)).flatten();
-        let ax_done = self.a11y.mark("folder-name-done", AxRole::Button, "Done", axf::CLICKABLE);
         // The name pill is the field: tap the name to edit it in place; ✓
         // (or the keyboard's ✓) submits. The ✓ fades in with the field.
         let pill = div().absolute().left(px(pill_x)).top(px(pill_y)).w(px(pill_w)).flex().flex_col().items_center().opacity(scrim)
@@ -3078,22 +3125,13 @@ impl LauncherView {
                 div().h(px(pill_h)).px_2().flex().items_center().gap_1().rounded(px(pill_h / 2.0)).bg(ca(t.surface(), tang_ui::tokens::CARD_ALPHA))
                     .border(px(tang_ui::tokens::BORDER)).border_color(c(t.text())).when(live, |d| d.occlude())
                     .child(
-                        div().id("folder-name").relative().min_h(px(48.0)).flex().items_center().max_w(px(pill_w - 64.0)).overflow_hidden().child(name).children(ax_title).children(ax_rename)
+                        div().id("folder-name").relative().min_h(px(48.0)).flex().items_center().max_w(px(pill_w - 16.0)).overflow_hidden().child(name).children(ax_title).children(ax_rename)
                             // motion: static (a click handler, nothing drawn)
                             .when(live && !renaming, |d| d.on_click(cx.listener(move |v, _, _w, cx| {
                                 v.start_folder_rename(rename_id.clone(), old.clone());
                                 cx.notify();
                             }))),
                     )
-                    // motion: static (the ✓ fades in and out with the field, opacity fl)
-                    .when(fl > 0.0, |d| d.child(
-                        div().id("folder-name-done").relative().children(ax_done).size(px(40.0)).flex_none().flex().items_center().justify_center().rounded(px(20.0))
-                            .bg(c(t.accent())).text_color(c(t.bg())).opacity(fl).child("✓")
-                            .when(live && renaming, |d| d.on_click(cx.listener(|v, _, _w, cx| {
-                                v.finish_folder_rename();
-                                cx.notify();
-                            }))),
-                    )),
             )
             // motion: static (fixed while open; the pill fades with the scrim)
             .when(lay_r.pages > 1, |d| d.child(div().mt_1().px_2().py(px(2.0)).rounded(px(8.0)).bg(ca(t.surface(), tang_ui::tokens::CARD_ALPHA)).ty(Type::Label).text_color(c(t.text())).child(RING_PAGES_HINT)));
@@ -6835,24 +6873,22 @@ impl LauncherView {
         let empty = self.settings_query.text().is_empty();
         let editing = self.focused == Some(FocusedField::SettingsSearch);
         let ph = "Search settings";
-        tang_ui::search_pill(t, empty)
-            .id("settings-search")
+        // Text field · Pill (muted, focus ring + halo, ✓ submits).
+        let body: AnyElement = if editing {
+            let style = tang_ui::text_field::TextFieldStyle::from_theme(t);
+            div().w_full().child(self.text_field_el("settings-search-field", FocusedField::SettingsSearch, &style, ph, cx)).into_any_element()
+        } else if empty {
+            div().text_color(c(t.text_dim())).child(ph).into_any_element()
+        } else {
+            self.settings_query.text().to_string().into_any_element()
+        };
+        self.pill_field("settings-search", FocusedField::SettingsSearch, body, 1.0, cx)
             .relative()
             .children(exposed.then(|| self.a11y.mark("settings-search", tang_core::a11y::Role::EditText, if empty { ph.to_string() } else { self.settings_query.text().to_string() }, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if editing { tang_core::a11y::flag::FOCUSED } else { 0 })).flatten())
             .mx(px(16.0))
             .mt(px(4.0))
             .mb(px(8.0))
-            .h(px(48.0))
-            .flex_none()
             .ty(Type::P)
-            .child(if editing {
-                let style = tang_ui::text_field::TextFieldStyle::on(t, t.bg(), t.bg());
-                div().w_full().child(self.text_field_el("settings-search-field", FocusedField::SettingsSearch, &style, ph, cx)).into_any_element()
-            } else if empty {
-                ph.into_any_element()
-            } else {
-                self.settings_query.text().to_string().into_any_element()
-            })
             .on_click(cx.listener(|v, _, _w, cx| {
                 // A page is open over the top level: its taps (e.g. the
                 // Dark mode switch) must not reach this pill underneath.

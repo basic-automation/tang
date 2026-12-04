@@ -963,21 +963,19 @@ impl LauncherView {
         // mode and grows back on leaving it; the chips and list follow smoothly.
         let search_lv = self.tog(225, 0, !selecting).clamp(0.0, 1.0);
         let search = (search_lv > 0.0).then(|| {
-            tang_ui::search_pill(t, empty)
-                .id("rec-search")
+            // Text field · Pill (muted, focus ring + halo, ✓ submits).
+            let body: AnyElement = if editing {
+                let style = tang_ui::text_field::TextFieldStyle::from_theme(t);
+                div().w_full().child(self.text_field_el("rec-search-field", FocusedField::RecSearch, &style, "Find a name, number or note…", cx)).into_any_element()
+            } else if empty {
+                div().text_color(c(t.text_dim())).child("Find a name, number or note…").into_any_element()
+            } else {
+                self.rec.query.text().to_string().into_any_element()
+            };
+            self.pill_field("rec-search", FocusedField::RecSearch, body, 1.0, cx)
                 .mx(px(16.0))
                 .mt(px(8.0))
-                .h(px(48.0))
-                .flex_none()
                 .ty(Type::P)
-                .child(if editing {
-                    let style = tang_ui::text_field::TextFieldStyle::on(t, t.bg(), t.bg());
-                    div().w_full().child(self.text_field_el("rec-search-field", FocusedField::RecSearch, &style, "Find a name, number or note…", cx)).into_any_element()
-                } else if empty {
-                    "Find a name, number or note…".into_any_element()
-                } else {
-                    self.rec.query.text().to_string().into_any_element()
-                })
                 .on_click(cx.listener(|v, _, _w, cx| {
                     if v.rec.focus != Focus::Search {
                         v.rec_focus(Focus::Search);
@@ -1472,7 +1470,9 @@ impl LauncherView {
         // motion: static (the note line itself grows in via tog 203)
         let mut note_field = matches!(&self.rec.focus, Focus::Note(n) if *n == r.display_name).then(|| {
             let style = tang_ui::text_field::TextFieldStyle::from_theme(t);
-            self.text_field_el("rec-note-field", FocusedField::RecNote, &style, "Jot sumthang, Enter saves it", cx)
+            let field = self.text_field_el("rec-note-field", FocusedField::RecNote, &style, "Jot sumthang, Enter saves it", cx);
+            // Text field · Pill: ✓ (or the keyboard ✓) saves the note.
+            self.pill_field("rec-note", FocusedField::RecNote, field, 1.0, cx).into_any_element()
         });
         let note_line = match &self.rec.focus {
             Focus::Note(n) if *n == r.display_name => Some((self.rec.note_buf.text().to_string(), true)),

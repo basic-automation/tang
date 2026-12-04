@@ -361,7 +361,7 @@ impl LauncherView {
     }
 
     /// Enter / IME action in `f`: the old "\n" handlers.
-    fn on_field_submit(&mut self, f: FocusedField, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_field_submit(&mut self, f: FocusedField, window: &Window, cx: &mut Context<Self>) {
         match f {
             FocusedField::Search => self.search_submit(window, cx),
             FocusedField::Wordmark => self.finish_wordmark_edit(),
