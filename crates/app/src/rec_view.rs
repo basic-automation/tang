@@ -1690,21 +1690,10 @@ impl LauncherView {
                     ),
             )
             .child(
-                div()
-                    .id("rec-cta")
+                self.btn(tang_ui::button("rec-cta", cta).label_type(Type::H4), false)
                     .mx(px(16.0))
                     .mb(px(16.0 + bottom))
-                    .h(px(48.0))
                     .flex_none()
-                    .rounded(px(24.0))
-                    .bg(c(t.accent()))
-                    .text_color(c(t.bg()))
-                    .ty(Type::P)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(cta)
                     .on_click(cx.listener(move |v, _, _w, cx| {
                         if all {
                             if v.rec.access.all_audio {

@@ -7,6 +7,8 @@
 //! shadow vanishes when a light theme sits on a dark wallpaper); the search
 //! pill is inverted (`text` fill, `bg` label).
 
+pub mod button;
+pub use button::{button, button_pair, danger_callout, Button, Fill as ButtonFill};
 pub mod chip_row;
 pub use tang_theme::corner_shape;
 pub mod enter;
