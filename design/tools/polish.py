@@ -645,7 +645,7 @@ def components(pid, only=None):
     def moved_card(b, f):   # Text field now lives on the Form components page (forms.py text_field)
         b.rect(f, 0, 0, 480, 120, t["surface"], 16, stroke=t["accent"], sw=2)
         b.text(f, "Moved to Form components", 24, 24, K.SUBF, 18, t["text"])
-        b.text(f, "Text field, Boxed sheet field, Command bar input, Inline fields, Code editor and Form submit bar are documented on the Form components page.", 24, 56, K.BODY, 12, t["dim"], w=432)
+        b.text(f, "Text field (Boxed, Pill, Command) and Code editor are documented on the Form components page.", 24, 56, K.BODY, 12, t["dim"], w=432)
     if not only or "Snackbar" in only:
         try: CM.FORM.clear(); CM.FORM.update(form_ids())   # Snackbar's Undo: Form components Icon button
         except Exception as e: print("form ids", e)

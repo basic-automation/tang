@@ -497,7 +497,7 @@ DOCS = {
                  ["State: Live, Pressed, Long label, Above full dock", "Motion: Enter (50, 100, 200 ms), Timeout 4 s, Exit"],
                  ["surface (card)", "text (label, border)", "accent (Undo glyph, countdown, shadow)", "accent 18 % (pressed Undo tint)", "dim (countdown track, 30 %)"],
                  "Shipped: undo-snack in crates/app/src/ui.rs snackbar_view (2197-2245), Undo as a filled accent pill, no countdown. Planned: accent undo icon button (Icon button, Kind=Accent) + countdown line. UNDO_TIMEOUT 4 s (tang_core::shell), SNACK_ANIM 200 ms."),
-    "Text field": ("Moved to the Form components page (design/tools/forms.py): Text field (Boxed, Pill and Command styles), Code editor, Form submit bar.",
+    "Text field": ("Moved to the Form components page (design/tools/forms.py): Text field (Boxed, Pill and Command styles; form rules in its notes), Code editor.",
                    ["—"], ["—"], "See Form components"),
     "Context menu+": ("More of the long-press menu (tang_ui::menu): the folder and widget menus, the danger row, the Permissions footer at a large font, a shortcut row mid-drag, and the reject shake. Danger rows are error-tinted label and glyph, never accent, and always open Sheet (Kind=Danger confirm).",
                       ["Menu: Folder, Widget", "State: Danger pressed, Dragging, Reject (−8, +8, settled)", "Footer: Long (2× font)"],

@@ -616,7 +616,7 @@ def glyph_pin(b, f, x, y, c, k=1.0):
 
 def toggle(b, f, t, x, y, on):
     b.rect(f, x, y, 36, 20, t["accent"] if on else t["muted"], 10)
-    b.ell(f, x + (26 if on else 10), y + 10, 7, t["surface"] if on else t["dim"])
+    b.ell(f, x + (26 if on else 10), y + 10, 8, t["surface"] if on else t["dim"])   # code: KNOB 16, inset 2
 
 
 def tabbed_popup(b, f, t, PX, pY, tab):
@@ -4747,23 +4747,20 @@ def st_dock_preview(b, f, t, name, y, rows=1, cols=5):
     return y + h + 24
 
 
-def st_segmented(b, f, t, x, y, w, opts, sel, fill=1.0, labels=True, r=24):
-    """Material segmented button, 48 dp: outline, selected segment filled (accent2 tonal) with a check."""
-    sw_ = w / len(opts)
-    b.rect(f, x, y, w, 48, "none", r, stroke=t["text"], sw=1.5)
+def st_segmented(b, f, t, x, y, w, opts, sel, fill=1.0, labels=True, r=12):
+    """Segmented (Tabs · Style=Segmented), code metrics (ui.rs dock rows): 48 tall, 2 dp text border,
+    container radius 12, selected segment accent with ends radius 10, label bg on accent / text otherwise, no check."""
+    sw_ = (w - 4) / len(opts)
+    b.rect(f, x, y, w, 52, "none", r, stroke=t["text"], sw=2)
     for k, o in enumerate(opts):
-        sx = x + k * sw_
-        if k: b.rect(f, sx, y, 1.5, 48, t["text"])
+        sx = x + 2 + k * sw_
         if k == sel and fill > 0:
-            rr = (r, 0, 0, r) if k == 0 else ((0, r, r, 0) if k == len(opts) - 1 else (0, 0, 0, 0))
-            seg = b.frame(f"selected {o}", sx + 1, y + 1, sw_ - 2, 46, t["accent"], parent=f, clip=True, radii=rr)
+            rr = (10, 0, 0, 10) if k == 0 else ((0, 10, 10, 0) if k == len(opts) - 1 else (0, 0, 0, 0))
+            seg = b.frame(f"selected {o}", sx, y + 2, sw_, 48, t["accent"], parent=f, clip=True, radii=rr)
             for s_ in b.steps:
                 if s_.get("as") == seg["$ref"]: s_["params"].setdefault("props", {})["opacity"] = fill
-        on = k == sel and fill > 0.5
-        col = t["bg"] if on else t["text"]
-        if on and sw_ >= 80:
-            b.path(f, [(sx + sw_ / 2 - 24, y + 24), (sx + sw_ / 2 - 20, y + 28), (sx + sw_ / 2 - 13, y + 19)], col, 2)
-        if labels: b.text(f, o, sx, y + 14, SUBF, 15, col, w=sw_, align="center")
+        col = t["bg"] if (k == sel and fill > 0.5) else t["text"]
+        if labels: b.text(f, o, sx, y + 16, SUBF, 15, col, w=sw_, align="center")
 
 
 def st_dock(b, name, x, y, rows=1, cols=5):

@@ -1105,12 +1105,12 @@ def slider(b, f, y, kind="Columns", pos=None, readout=None, flash=False, draggin
     hy = y + 28; x0, x1 = 16 + 8, w - 16 - 8
     tw = x1 - x0 - 20; tx = x0 + 10
     n = len(stops) - 1
-    R(b, f, tx, hy + 14, tw, 4, t["dim"], 2, opacity=0x60 / 255, name="track")
-    R(b, f, tx, hy + 14, tw * pos / n, 4, t["accent"], 2, name="fill")
-    for i in range(len(stops)): R(b, f, tx + tw * i / n - 1, hy + 12, 2, 8, t["dim"], 1, opacity=0xA0 / 255, name="tick")
+    R(b, f, tx, hy + 22, tw, 4, t["dim"], 2, opacity=0x60 / 255, name="track")
+    R(b, f, tx, hy + 22, tw * pos / n, 4, t["accent"], 2, name="fill")
+    for i in range(len(stops)): R(b, f, tx + tw * i / n - 1, hy + 20, 2, 8, t["dim"], 1, opacity=0xA0 / 255, name="tick")
     cx = tx + tw * pos / n
-    if dragging: op(b, b.ell(f, cx, hy + 16, 18, t["accent"]), 0.16)
-    b.ell(f, cx, hy + 16, 10, t["accent"], stroke=t["text"], sw=2)
+    if dragging: op(b, b.ell(f, cx, hy + 24, 18, t["accent"]), 0.16)
+    b.ell(f, cx, hy + 24, 10, t["accent"], stroke=t["text"], sw=2)
     return hy, x0, x1
 
 
@@ -1119,8 +1119,7 @@ def slider_board():
     def v(kind, st):
         def fn(b, f):
             hy, x0, x1 = slider(b, f, 0, kind, flash=st == "Search flash", dragging=st == "Dragging", pos=(SL_KIND[kind][2] + 0.6 if st == "Dragging" else None))
-            hits(b, f, [(x0, hy, x1 - x0, 32, 0)])
-            below48(b, f, FW - 96, hy + 34)
+            hits(b, f, [(x0, hy, x1 - x0, 48, 0)])
         return fn
     V = [(f"Kind={k}, State=Rest", v(k, "Rest"), FW, 80) for k in SL_KIND] + [(f"Kind=Columns, State={s}", v("Columns", s), FW, 80) for s in ("Dragging", "Search flash")]
     def snap(p): return lambda b, f: slider(b, f, 12, "Columns", pos=2 + 0.6 * (1 - p) if p < 1 else 3, dragging=p < 1)
@@ -1130,12 +1129,11 @@ def slider_board():
         purpose="Discrete value on a track with ticks: Columns, Dock icons, Read rate. Tap a stop or drag; the readout says the value.",
         props=["Kind: Columns (max reads (Fit)), Dock icons, Read rate (0.1×–4×, a tick every 1.0×)", "State: Rest, Dragging, Search flash"],
         tokens=["title: text; readout: accent", "track: text_dim at 0x60; fill accent", "ticks: text_dim at 0xA0", "thumb: accent with a 2 dp text border", "search flash: accent at 28 %"],
-        code="ui.rs:7363. Row padding 16 h / 4 v; hit 32 tall with 8 side margins (below 48: flag to code, extend the hit); track top 14, h 4, radius 2; ticks 2×8 at top 12; thumb 20 round, top 6.",
+        code="ui.rs slider(). Row padding 16 h / 4 v; the 48-tall strip is the hit, with 8 side margins; track top 22, h 4, radius 2; ticks 2×8 at top 20; thumb 20 round, top 14.",
         motion_doc=["Thumb snaps to the nearest stop on release", "Readout rolls to the new value; ClockTick per step while dragging", "Search flash fades out"],
-        notes=["Below 48 dp: the slider hit is 32 tall. Each variant carries the red flag until code extends it."],
         variants=V,
         captions={V[0][0]: "Max stop reads (Fit).", V[1][0]: "Dock icons per row.", V[2][0]: "0.1×–4×, ticks every 1.0×.", V[3][0]: "Pending value; halo on the thumb.", V[4][0]: "Opened from settings search: accent 28 %.", "Tap-to-set": "Tap a stop: the thumb jumps there, readout reads (Fit).", "Released": "Value applied; thumb on the stop.", "Readout rolling": "5 rolls to 6 (P5)."},
-        extras=[("Tap-to-set", lambda b, f: (slider(b, f, 0, "Columns", pos=4), below48(b, f, FW - 96, 62)), FW, 80),
+        extras=[("Tap-to-set", lambda b, f: slider(b, f, 0, "Columns", pos=4), FW, 80),
                 ("Released", lambda b, f: slider(b, f, 0, "Columns", pos=3), FW, 80), ("Readout rolling", lambda b, f: slider(b, f, 0, "Columns", pos=3, roll=("5", "6", 0.5)), FW, 80)],
         themes=[V[0][0], V[3][0], V[4][0]],
         motion=[("Release · thumb snaps to a stop, LIFT", [("0 ms · drag", snap(0), FW, 88), ("~60 ms", snap(0.5), FW, 88), ("~160 ms · snapped", snap(1), FW, 88)]),
@@ -1713,7 +1711,7 @@ def text_field_unified():
         tokens=["fill: muted (Command: text)", "border: text_dim 2 dp (Command: none)", "focus: accent 2 dp border + 4 dp accent halo at 18 %, every style",
                 "caret: accent bar (Command: bg noodle)", "text: text (Command: bg); placeholder text_dim (Command: bg 72 %)", "selection: accent 32 %; handles accent",
                 "error: danger border + danger helper", "✓: accent with bg ink when live, muted ring otherwise", "toolbar / popup: surface card, 2 dp text border"],
-        code="text_field.rs / text_edit.rs / text_input.rs (Boxed, Pill), pill.rs animated_search_pill (Command). Height 48 everywhere (feed sheet field is 44 in code: raise to 48). Radius 12 Boxed, 24 Pill / Command. Padding 16. Caret 2 × line height; handles 22, 48 hit.",
+        code="text_field.rs / text_edit.rs / text_input.rs (Boxed, Pill), pill.rs animated_search_pill (Command). Height 48 everywhere. Radius 12 Boxed, 24 Pill / Command. Padding 16. Caret 2 × line height; handles 22, 48 hit.",
         motion_doc=["One motion set for every style:",
                     "Focus / blur: border and halo crossfade 120 ms; the caret (bar or noodle) fades in with them",
                     "Caret blinks on a 500 ms half-cycle (100 ms ramp), solid 500 ms after an edit, slides 90 ms to a tap",
@@ -1724,7 +1722,8 @@ def text_field_unified():
                     "✓ submit: the Icon button sine ripple, 360 ms; blur commits: the fill fades 120 ms, value stays",
                     "Masked: the secret collapses to •••••• 120 ms after blur",
                     "Reduce motion: crossfades only (no shake, no wave, caret solid)"],
-        notes=["Merged from Text field, Boxed sheet field, Command bar input and Inline fields (2026-12-03): 40 variants → 15. Edge states (toolbar, IME, caret handle, masked, T9, loading, popup) are documented below, not variants.",
+        notes=["In a form: a Boxed field, then a full-width Button (Filled, literal label: Add, Save, Rename). The button stays Disabled until the field is valid and shows Busy dots while it works; the keyboard ✓ does exactly what the button does; on error the field and button shake together; on success the sheet slides down while the scrim fades. Compact forms use the Pill ✓ instead of a button. (Was the Form submit bar board.)",
+               "Merged from Text field, Boxed sheet field, Command bar input and Inline fields (2026-12-03): 40 variants → 15. Edge states (toolbar, IME, caret handle, masked, T9, loading, popup) are documented below, not variants.",
                "App gaps: Command has no focus halo or error shake yet; Pill's ✓ is design only; Boxed fill is surface in code (design: muted)."],
         variants=V,
         captions=cap, extras=ex,
@@ -1802,7 +1801,6 @@ def submit_form(state, dy=0.0, shake=0, label="Add"):
     return fn
 
 
-@board
 def submit_bar():
     V = [(f"State={s}", submit_form(s), FW, 140) for s in ("Disabled", "Enabled", "Busy", "Error")]
     def kb(b, f):
@@ -2190,8 +2188,7 @@ def rec_scrub():
         def fn(b, f):
             kx = scrub(b, f, SW_, pos, drag=st == "Scrubbing")
             T(b, f, {"Playing": "0:52 / 2:10", "Scrubbing": "1:18 — polling paused", "Released": "1:18 · seeks once", "Tap-to-seek": "Tapped 1:44"}[st], 16, 60, 10, t["dim"])
-            hits(b, f, [(kx - 24, 8, 48, 48, 24)])
-            below48(b, f, SW_ - 140, 60, "Knob 16: below 48 dp")
+            hits(b, f, [(16, 8, SW_ - 32, 48, 0)])   # the whole waveform strip is the hit (rec_view.rs hit(0, 8): 32 + 2×8)
         return fn
     V = [(f"State={s}", v(s, p), SW_, 80) for s, p in (("Playing", 0.4), ("Scrubbing", 0.6), ("Released", 0.6), ("Tap-to-seek", 0.8))]
     def sweep(p): return lambda b, f: scrub(b, f, SW_, p)
@@ -2213,7 +2210,7 @@ def rec_scrub():
         tokens=["played bars: accent", "unplayed bars: text_dim at 45 % (muted is too faint on Tang Dark)", "knob: accent (text while dragging, 20 % accent halo)", "time readout: text_dim"],
         code="rec_view.rs:574-590. 54 bars, radius 1.5, knob 16 (radius 8). Polling paused while scrubbing; seeks once on release.",
         motion_doc=["Played bars sweep to accent as the knob passes (per-bar 80 ms crossfade)", "Knob halo fades in 100 ms on touch"],
-        notes=["Below 48 dp: the knob is 16. The 48 hit area is drawn; code should hit-test 48."],
+        notes=["The knob is a 16 dp visual; the touch target is the whole waveform strip, 48 tall (rec_view.rs hit(0, 8))."],
         variants=V,
         captions={V[0][0]: "Bars up to the knob in accent.", V[1][0]: "Halo; polling paused.", V[2][0]: "Seeks once.", V[3][0]: "Tap anywhere jumps the knob."},
         themes=[V[0][0], V[1][0]],
@@ -2225,18 +2222,16 @@ def rec_scrub():
 
 @board
 def unresolved():
-    rows = ["[Certain] Below 48 dp: slider hit area (32), feed field (44), scrub knob (16). Flagged in red on each board.",
-            "[Certain] Button (danger fill) code label \"Trash that thang\" breaks the literal-label rule. Raise with code: label it \"Delete\".",
-            "[Certain] Stale drawings: chip, toggle and segmented control in build.py. Redrawn here from code metrics.",
-            "[Likely] No pressed or disabled styles in code for the Button: those states are design proposals.",
-            "[Guessing] Material 3 picker sizes (cell 40, boxes 96×80, dial 256) are M3 defaults adapted to Tang. Confirm with Design."]
+    rows = ["[Certain] Resolved 2026-12-03: hit areas are 48 (slider strip raised in code, scrub hit is the 48 strip, feed field 48 on tf-boxed); danger label is literal (\"Delete\"); toggle and segmented redrawn from code metrics in build.py.",
+            "[Certain] Button pressed / disabled / busy states: tang-ui Button lands on branch fix-button (audit fix); until it merges these are design proposals.",
+            "[Certain] Picker sizes are Tang's: cell 40, boxes 96×80, dial 256 (Design decision 2026-12-03; started from M3 defaults)."]
     def card(b, f):
         R(b, f, 0, 0, 760, 56 * len(rows) + 16, t["surface"], 16, stroke=t["danger"], sw=2)
         for i, r_ in enumerate(rows):
             b.ell(f, 24, 32 + 56 * i, 6, t["danger"]); T(b, f, r_, 40, 22 + 56 * i, 12, t["text"], w=700)
     return dict(name="Unresolved items", status="Open items",
         purpose="Open questions carried from the spec. Each also sits on its board.",
-        props=["—"], tokens=["danger marks"], code="See the boards: Slider, Boxed sheet field, Recording scrub, Button, Chips, Toggle, Segmented control, Date picker, Time picker.",
+        props=["—"], tokens=["danger marks"], code="See the boards: Slider, Text field, Recording scrub, Button, Toggle switch, Tabs, Date picker, Time picker.",
         variants=[("Kind=List", card, 760, 56 * len(rows) + 16)], captions={}, skip_states=("Kind=List",), themes=["Kind=List"])
 
 
