@@ -183,8 +183,8 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Drag an app inside an open folder and rest on another slot → the apps slide to make room (250 ms); drop inside → the new order stays. Drag out of the ring → the folder closes ~400 ms later and the drag carries on over home; a folder left with one app dissolves (4.5, pixel-parity Stage 8, H11)
 - [ ] Rest a dragged app on a folder icon for ~800 ms → the folder opens and the app can be dropped inside (pixel-parity M5)
 - [ ] Long-press a folder → "FOLDER · name · N APPS" header; Ungroup returns apps to free cells; "Remove folder…" confirms and sends apps to the drawer (4.5)
-- [ ] Search for an app inside a folder → home shows "in <folder>", and the drawer ignores folders (4.5)
-- [ ] Cold start → folder member icons are drawn, not blank (4.5)
+- [x] Search for an app inside a folder → home shows "in <folder>", and the drawer ignores folders (4.5) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh (row now speaks "in <folder>")
+- [x] Cold start → folder member icons are drawn, not blank (4.5) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh
 - [ ] Place an app widget off column 0, swipe to the next page and back ×5 (including a slow drag and a cancelled half swipe) → it never moves; `layout.toml` keeps its column
 - [ ] Place an app widget and long-press it before any swipe → edit mode opens
 - [ ] Open each sheet over a placed app widget (Wrangle pages, Brang in a page, weather, calendars, icon picker, Lowdown menu) → the widget never draws over the sheet or scrim, and it fades out and back in, never cuts (3899610)
@@ -194,18 +194,18 @@ Run the full suite before each release. After any change, run the areas that cha
 #### Drawer & search
 - [ ] Open search and the drawer → every launchable app is listed with its real icon, and no placeholders remain once the cache warms (P3)
 - [ ] Install, update and uninstall a test APK while Tang is open → it appears, its icon refreshes, then it disappears, with no relaunch; remove the APK when done (P3)
-- [ ] Type a fuzzy name such as `sgnl` → Signal ranks top, and frequently used apps outrank rare ones (P2)
-- [ ] On the T9 keypad, type `744` → Signal appears (P2)
+- [x] Type a fuzzy name such as `sgnl` → Signal ranks top, and frequently used apps outrank rare ones (P2) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (rule since P3: one gap at most, so `sgnl` no longer matches by design; tested as `gthub` → GitHub)
+- [x] On the T9 keypad, type `744` → Signal appears (P2) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (Signal not installed: T9 4484 → GitHub, 46245 → Gmail)
 - [ ] Try single letters, word starts, initials, keywords, an exact alias and accented terms → word-start matching only, the alias ranks first, accents fold, no flooding, and reason tags are correct (P3)
-- [ ] Type an exact title with any capitalisation, as text and through T9 → the exact match ranks first, also when results are apps only (3.6)
+- [x] Type an exact title with any capitalisation, as text and through T9 → the exact match ranks first, also when results are apps only (3.6) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (GMAIL / 46245 → Gmail first)
 - [ ] Change one `[search]` weight, alias or hidden entry, then reload → ranking or visibility follows; restore the backup (P3)
 - [ ] Show many results with the IME up, in portrait and landscape → the list stays between the status bar and the pill/IME, scrolls fully and re-anchors (P3)
-- [ ] Type a query, open an app, press Home, and also press Home while on Tang → the query is cleared, the keyboard hidden and Home shown (P3)
+- [x] Type a query, open an app, press Home, and also press Home while on Tang → the query is cleared, the keyboard hidden and Home shown (P3) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh
 - [ ] Open popup, folder, drawer and Feed, type a query, switch workspace, then press HOME → all close and you land on the default workspace; a second HOME is a no-op; Search-first shows the Frequent row (P4)
-- [ ] Tap the pill, type letters and keypad digits → IME appears, results filter live, the list sits above the IME, and Back dismisses the keyboard (P1)
-- [ ] Type a query, then swipe up on the pill → the drawer opens, the pill moves to the top with "Filter apps…", and the query is kept after closing (3.7)
+- [x] Tap the pill, type letters and keypad digits → IME appears, results filter live, the list sits above the IME, and Back dismisses the keyboard (P1) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh
+- [x] Type a query, then swipe up on the pill → the drawer opens, the pill moves to the top with "Filter apps…", and the query is kept after closing (3.7) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh after a8442fb (the swipe stalled a hair open and blanked results)
 - [ ] Open the drawer slowly and with a fling, then close it with swipe down, Back and HOME → it follows the finger 1:1, opens past 40% or on a fling, and the grid doesn't scroll (P4)
-- [ ] In the drawer, filter by name, by T9 and with no match → "Filtering N apps"; Enter opens the first match; no match shows "No apps match" with "Search the web" (P4)
+- [x] In the drawer, filter by name, by T9 and with no match → "Filtering N apps"; Enter opens the first match; no match shows "No apps match" with "Search the web" (P4) — 10a 2026-12-04, `scripts/regress/batch-a-search.sh (no-match copy is now "Nothang matches. Not a damn app."; Search the web got its a11y label, f8520f7)
 - [ ] Scrub the A–Z rail at the edge, then tap M → bubble and CLOCK_TICK per letter, no back gesture, and the target row isn't hidden under the pill (P4/3.7)
 - [ ] Swipe down starting on the rail → the drawer closes, the rail blocks icon taps, and no icon column runs under it (3.7)
 - [ ] Open the drawer → the suggested-apps row is at the top (4.6)
@@ -217,7 +217,7 @@ Run the full suite before each release. After any change, run the areas that cha
 
 #### Long-press menu & shortcuts
 - [ ] Long-press icons near the top and bottom edges → the popup sits above or below with the notch flipped; header, tabs and footer stay pinned; the scrim closes it; the header grows at 2.0 (3.7)
-- [ ] Switch between the Actions and Permissions tabs → the card grows from the notch, the two lists never draw at once, the height is stable, and no render panic (3.7)
+- [x] Switch between the Actions and Permissions tabs → the card grows from the notch, the two lists never draw at once, the height is stable, and no render panic (3.7) — 10a 2026-12-04, `scripts/regress/batch-b-popup-folder.sh
 - [ ] Run App info, Hide and Uninstall (cancel dialogs) → system pages open; Uninstall hidden for system apps and "Uninstall updates" shown for updated ones; Hide is undone in Hidden apps (P3/3.7)
 - [ ] Long-press a home, dock or drawer icon and move past the slop → the popup closes and the icon lifts; a drag from the drawer drops the sheet (P4)
 - [ ] With Tang as default home, drag a shortcut out by its handle → it pins to home; when Tang is not default, only Open shows (P4)

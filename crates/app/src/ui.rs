@@ -3549,7 +3549,7 @@ impl LauncherView {
                 .into_any_element(),
             tang_ui::card(t)
                 .absolute().left(px(x)).top(px(y)).w(px(w)).py_1().occlude().flex().flex_col()
-                .children(self.a11y.mark("folder-menu-pane", AxRole::Pane, ax::folder_menu(&f.name), 0))
+                .children(self.a11y.mark("folder-menu-pane", AxRole::Pane, ax::folder_menu(&f.name, f.apps.len()), 0))
                 .child(div().px_4().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child(format!("FOLDER · {} · {} IN THE GANG", f.name.to_uppercase(), f.apps.len())))
                 .child(row("fm-open", popup::Glyph::Open, ax::FM_OPEN, false).on_click(cx.listener(move |v, _, _w, cx| {
                     v.folder_menu = None;
@@ -11456,7 +11456,17 @@ impl Render for LauncherView {
                 let m = self.results_motion.row(&self.hit_key(h), rm_now);
                 // motion: static (invisible a11y nodes)
                 let a11y = self.a11y.on().then(|| match h {
-                    AnyHit::App(h) => { let a = &self.apps[h.index]; tang_core::a11y::app(&a.label, a.work, a.private, a.paused) }
+                    AnyHit::App(h) => {
+                        let a = &self.apps[h.index];
+                        let base = tang_core::a11y::app(&a.label, a.work, a.private, a.paused);
+                        // Speak the reason the row shows (keyword or "in <folder>"): spoken
+                        // labels match the visible text (2026-12-04 regression batch B).
+                        let why = h.reason.as_ref()
+                            .filter(|k| self.config.search.shows_reason(k) && k.source != tang_core::Source::Profile)
+                            .map(|k| k.text.to_string())
+                            .or_else(|| h.reason.is_none().then(|| self.layout.folder_of(&a.id)).flatten().map(|f| format!("in {}", f.name)));
+                        match why { Some(w) => format!("{base}, {w}"), None => base }
+                    }
                     AnyHit::Setting(h) => settings_catalog().entries[h.index].title.clone(),
                     AnyHit::Action(h) => h.action.title().to_string(),
                 }).and_then(|text| self.a11y.mark_box(format!("row/{}", self.hit_key(h)), tang_core::a11y::Role::Button, text, tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::LONG_CLICKABLE, 0.0, ends));

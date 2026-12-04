@@ -269,8 +269,9 @@ pub fn pill_hint(drawer: bool) -> &'static str {
 }
 
 /// Folder long-press menu.
-pub fn folder_menu(name: &str) -> String {
-    format!("Folder {name} options")
+/// The folder menu pane: name plus the count its header shows ("N in the gang").
+pub fn folder_menu(name: &str, apps: usize) -> String {
+    format!("Folder {name} options, {apps} in the gang")
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderAction {
@@ -430,7 +431,7 @@ mod tests {
         assert_eq!(page_action(PageAction::Home, 2), "Make page 2 home");
         assert_eq!(page_card(1, 3, "Feed", true), "Page 1 of 3, Feed, home");
         assert_eq!(folder_action(FolderAction::Rename, "The Gang"), "Rename The Gang");
-        assert_eq!(folder_menu("The Gang"), "Folder The Gang options");
+        assert_eq!(folder_menu("The Gang", 3), "Folder The Gang options, 3 in the gang");
     }
 
     #[test]
