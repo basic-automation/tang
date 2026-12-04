@@ -4029,10 +4029,10 @@ def alg_picker(b, x, y):
         b.text(f, nm, 20, yy + 8, SUBF, 15, t["accent"] if sel else t["text"])
         tt(b, f, d, 20, yy + 32, W - 20 - (96 if edit else 20), BODY, 11, t["dim"])
         if edit:
-            b.rect(f, W - 20 - 56, yy + 13, 56, 30, "none", 15, stroke=t["text"], sw=2)
-            b.text(f, "Edit", W - 20 - 56, yy + 20, BODY, 12, t["text"], w=56, align="center")
+            # Edit is a common action: pencil icon button (48 dp hit), a11y "Edit".
+            GLYPHS["pencil"](b, f, W - 20 - 36, yy + 16, t["text"])
         yy += 60
-    note(b, f, t, 16, H - 70, W - 32, "Tap a row: picks it, re-ranks, closes. Edit (For you, rules files, scripts only) opens Weights / rules / script editor.", lines=2)
+    note(b, f, t, 16, H - 70, W - 32, "Tap a row: picks it, re-ranks, closes. The pencil (For you, rules files, scripts only) opens Weights / rules / script editor.", lines=2)
     theme_tag(b, f, t, "feed \u00b7 algorithm picker")
 
 
