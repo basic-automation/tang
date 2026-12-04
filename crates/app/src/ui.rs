@@ -2716,6 +2716,7 @@ impl LauncherView {
             .child(tang_ui::icon_fill_at(sh, sh, icon, c(t.text())))
             .child(div().absolute().top_0().left_0().child(self.icon_face(&app.id, icon, &app.label)))
             // Keep the notification dot it had, so nothing pops as it leaves.
+            // motion: static (the live tile's dot, carried into its fade-out)
             .when(self.notif_for(&app.id).is_some(), |d| {
                 let dot = (icon * 0.25).clamp(8.0, 12.0);
                 d.child(div().absolute().top(px(-1.0)).right(px(-1.0)).size(px(dot)).rounded(px(dot)).bg(c(t.accent())).border_2().border_color(c(t.surface())))
