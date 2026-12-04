@@ -48,6 +48,7 @@ wait = 1500
 shot = "shortcut-pinned"
 dump = true
 expect_file = ["layout.toml", "shortcut"]
+expect_text = "New tab, shortcut"
 # 163: drop the pinned shortcut outside the grid (status-bar strip) → springs back, stays pinned.
 [[step]]
 drag = [205, 706, 205, 6]

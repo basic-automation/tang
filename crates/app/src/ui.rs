@@ -3679,9 +3679,11 @@ impl LauncherView {
         .inset_0();
         let sc2 = sc.clone();
         let badge = lay::snap_size(icon * 0.36);
+        let ax = self.a11y.mark(format!("shortcut/{:?}/{}", sc.app, sc.id), tang_core::a11y::Role::Button, format!("{}, shortcut", sc.label), tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::LONG_CLICKABLE);
         div()
             .id(key)
             .relative()
+            .children(ax)
             .child(long_press)
             .w(px(cell_w))
             .flex()
