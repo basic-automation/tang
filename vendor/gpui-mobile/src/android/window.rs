@@ -528,10 +528,35 @@ impl AndroidWindow {
                 .store(false, std::sync::atomic::Ordering::Relaxed);
             state.native_window = None;
             let renderer = state.renderer.as_mut().unwrap();
-            renderer.destroy();
-            renderer
-                .recover(&raw)
-                .context("failed to rebuild the wgpu surface")?;
+            // Fast path: term_window released only the surface, so the device,
+            // pipelines, buffers and atlas tiles are all still valid. Attach a
+            // new surface (the old one is already gone, so a reused
+            // `ANativeWindow` is not "in use"). A full `recover` rebuilt every
+            // pipeline and re-rasterised every glyph and icon: ~50-80 ms stall
+            // on each return to home.
+            let fast = renderer.has_resources()
+                && renderer
+                    .with_instance(|inst| {
+                        let mut cfg = renderer.current_surface_config();
+                        cfg.size = gpui::size(gpui::DevicePixels(width), gpui::DevicePixels(height));
+                        (inst.clone(), cfg)
+                    })
+                    .map(|(inst, cfg)| renderer.replace_surface(&raw, cfg, &inst))
+                    .is_some_and(|r| match r {
+                        Ok(()) => true,
+                        Err(e) => {
+                            log::warn!("init_window: surface attach failed ({e:#}); full recover");
+                            false
+                        }
+                    });
+            if fast {
+                log::info!("AndroidWindow::init_window — surface attached (pipelines + atlas kept)");
+            } else {
+                renderer.destroy();
+                renderer
+                    .recover(&raw)
+                    .context("failed to rebuild the wgpu surface")?;
+            }
             renderer.update_drawable_size(gpui::size(
                 gpui::DevicePixels(width),
                 gpui::DevicePixels(height),
@@ -631,8 +656,7 @@ impl AndroidWindow {
         // `destroy` drops only the surface-bound resources; the atlas survives and
         // `init_window` rebuilds the rest with `recover`.
         if let Some(ref mut renderer) = state.renderer {
-            renderer.unconfigure_surface();
-            renderer.destroy();
+            renderer.release_surface();
             log::info!("AndroidWindow::term_window — surface released (renderer and atlas kept)");
         }
 

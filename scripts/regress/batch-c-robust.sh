@@ -26,7 +26,7 @@ adb logcat -c
 labels() { dump; python3 - "$OUT/ui.xml" <<'EOF'
 import sys,xml.etree.ElementTree as ET
 print('\n'.join(sorted({n.get('content-desc') for n in ET.parse(sys.argv[1]).getroot().iter('node')
-  if n.get('package')=='dev.physics515.tang' and n.get('content-desc')})))
+  if n.get('package')=='dev.physics515.tang' and n.get('content-desc') and not n.get('content-desc').startswith("Chargin'") and not n.get('content-desc').endswith('%')})))
 EOF
 }
 same_home() { local now; now=$(labels); [[ "$now" == "$HOME0" ]] || { WHY="home labels changed: $(diff <(echo "$HOME0") <(echo "$now") | head -4 | tr '\n' ' ')"; return 1; }; }

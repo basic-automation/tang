@@ -1750,10 +1750,19 @@ impl LauncherView {
                 // The activity may not have existed at startup: apply each resume.
                 actions::set_allow_rotation(self.layout.home.allow_rotation);
                 tang_android_bridge::lowdown::watch(self.layout.home.lowdown);
-                if self.layout.home.lowdown {
-                    tang_android_bridge::lowdown::request_calendar();
-                }
-                self.refresh_lowdown();
+                // The facts read is ~10 ms of JNI: let the return-to-home frames
+                // go first, then refresh (the last lowdown shows meanwhile).
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(450)).await;
+                    let _ = this.update(cx, |v, cx| {
+                        if v.layout.home.lowdown {
+                            tang_android_bridge::lowdown::request_calendar();
+                        }
+                        v.refresh_lowdown();
+                        cx.notify();
+                    });
+                })
+                .detach();
                 self.anim_scale = actions::animator_scale();
                 popup::ANIM_SCALE.store(self.anim_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
                 sync_reduce_motion(self.anim_scale, cx);
@@ -1778,6 +1787,7 @@ impl LauncherView {
                     Err(e) => log::error!("theme: {e}"),
                     Ok(false) => {}
                 }
+
                 // A stopped profile or a permission change sends no broadcast we
                 // can receive: compare profile + permission state, relist on change.
                 // permStateHash is one binder call per package: hash off the UI thread.
