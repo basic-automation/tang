@@ -2562,7 +2562,7 @@ impl LauncherView {
             settle_at: moments.settle,
             reject_at: moments.reject,
             // Drawer icons pop in, staggered, when the drawer opens.
-            appear_at: matches!(from, lay::Source::External).then_some(self.drawer_opened_at).flatten().map(|at| tang_ui::stagger(at, key.1 % 32)),
+            appear_at: matches!(from, lay::Source::External).then_some(self.drawer_opened_at).flatten().map(|at| tang_ui::stagger(at, key.1.min(tang_motion::Stagger::ENTER.cap as usize))),
         };
         // Notification dot (top-right), Pixel-style.
         let dotted = self.notif_for(id).is_some();
