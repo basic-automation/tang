@@ -67,7 +67,7 @@ gesture() {
       adb shell am start -W -a android.settings.SETTINGS >/dev/null; sleep 1.5
       local layer; layer=$(layer_name)
       [ -n "$layer" ] && adb shell dumpsys SurfaceFlinger --latency-clear "\"$layer\"" >/dev/null 2>&1 || true
-      adb logcat -c
+      adb logcat -b main -b events -c
       # Same shell: the mark is logged the instant the finger lifts.
       adb shell "input swipe $cx $((h - 4)) $cx $((h * 45 / 100)) 160; log -t tangprof swipe-up"
       sleep 2.0
@@ -97,7 +97,7 @@ gesture() {
 swipehome_latency() {
   local mark res layer
   mark=$(adb logcat -d -v monotonic -s tangprof | awk '/swipe-up/{print $1; exit}')
-  res=$(adb logcat -d -b events -v monotonic | awk '/wm_on_resume_called/ && /dev.physics515.tang/{print $1; exit}')
+  res=$(adb logcat -d -b events -v monotonic | awk -v m="${mark:-0}" '/wm_on_resume_called/ && /dev.physics515.tang/ && $1 >= m - 1 {print $1; exit}')
   layer=$(layer_name)
   [ -n "$mark" ] && [ -n "$layer" ] || { echo "-	-	-" >>"$OUT/swipehome.latency.tsv"; return 0; }
   adb shell dumpsys SurfaceFlinger --latency "\"$layer\"" | tr -d '\r' \
