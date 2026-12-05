@@ -213,7 +213,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Trigger the Loading, Error, Disabled and Read-only pill states → sweep bar, accent2 error ring with retry, readable placeholder (3.7)
 - [ ] Fling the full app list → momentum carries about 30 rows, no stutter, frames near the display cap at 60 and 120 Hz (P1)
 - [ ] Add a widget, back out of its configure activity, return to Tang → search stays closed, no keyboard (0e47658)
-- [ ] Fling the feed, then press Home → Home shows with the drawer closed; a plain swipe up still opens the drawer (1b92ca1)
+- [x] Fling the feed, then press Home → Home shows with the drawer closed; a plain swipe up still opens the drawer (1b92ca1) — 10a 2026-12-04: fling + HOME → home, drawer closed; swipe up opens it
 
 #### Long-press menu & shortcuts
 - [ ] Long-press icons near the top and bottom edges → the popup sits above or below with the notch flipped; header, tabs and footer stay pinned; the scrim closes it; the header grows at 2.0 (3.7) — 2026-12-04 desktop: regress-home-menus: placement and notch flip pass; scrim and 2.0 left
@@ -229,10 +229,10 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] Turn system touch feedback off, then on → CLOCK_TICK, LONG_PRESS, CONFIRM and REJECT haptics stop and resume with the system setting (P4)
 
 #### Settings search & GrapheneOS
-- [ ] Search and tap all 100 `settings_catalog.toml` entries → each opens its page or a known parent, with 0 ActivityNotFound or SecurityException (3.6)
-- [ ] Open System update, App Store, Auditor, GrapheneOS info and Memory tagging → each opens directly; System update falls back to About (3.6)
-- [ ] Open Exploit protection, Auto reboot, USB-C, auto-off and Duress → Safety Center; PIN scrambling → Security; LTE-only → Mobile network; Scopes → app list (3.6)
-- [ ] Search bluetooth, permission manager, certificates, face and system update → each goes to its fallback with no error toast or crash (3.6)
+- [x] Search and tap all 100 `settings_catalog.toml` entries → each opens its page or a known parent, with 0 ActivityNotFound or SecurityException (3.6) — 10a 2026-12-04 scripts/regress/settings-catalog.py: 100/100 open, 2 via fallback, 0 ActivityNotFound/SecurityException
+- [x] Open System update, App Store, Auditor, GrapheneOS info and Memory tagging → each opens directly; System update falls back to About (3.6) — 10a 2026-12-04 settings-catalog.py (all entries fired)
+- [x] Open Exploit protection, Auto reboot, USB-C, auto-off and Duress → Safety Center; PIN scrambling → Security; LTE-only → Mobile network; Scopes → app list (3.6) — 10a 2026-12-04 settings-catalog.py (all entries fired)
+- [x] Search bluetooth, permission manager, certificates, face and system update → each goes to its fallback with no error toast or crash (3.6) — 10a 2026-12-04 settings-catalog.py (fallbacks resolve, no errors)
 - [ ] Search play, google, gms and push → apps that need Play appear, the "needs Play" tag shows only where Play is missing, and results aren't flooded (3.6)
 - [ ] Search `offline` and `no sensors`, then toggle one test app's Network → exact match against Settings; restore Network (3.6)
 - [ ] Look at a row for an app without Network → wifi-off marker at the right edge with no layout shift (3.6)
@@ -256,7 +256,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [x] Set palette_mode to dark, light and wallpaper → forced dark/light, wallpaper follows its hints, AA holds; restore (3.5) — 2026-12-04 desktop: tang-palette tests (dark_light_structure, auto_vibrance_mapping)
 - [x] Look at home, drawer and pill → roles take separate hues from the wallpaper, grey seeds stay neutral, light surfaces stay at L ≤ 0.95 (3.5) — 2026-12-04 desktop: tang-palette tests (roles_take_hues…, gray_accent_stays_gray, neutrals_follow_wallpaper_hue)
 - [x] Set vibrance to auto, 0 and 1 → auto is muted on a grey wallpaper, 1 is full punch, 0 near neutral, text stays AA; restore (3.5) — 2026-12-04 desktop: tang-palette tests (auto/fixed vibrance, auto_grey_dominant_caps_vibrance)
-- [ ] With display_gamut = auto, run `dumpsys SurfaceFlinger` → DISPLAY_P3, no sRGB fallback, colours look the same; repeat after each OS update (3.5)
+- [x] With display_gamut = auto, run `dumpsys SurfaceFlinger` → DISPLAY_P3, no sRGB fallback, colours look the same; repeat after each OS update (3.5) — 10a 2026-12-04: window dataspace = DISPLAY_P3 (0x88a0000) logged on every surface attach
 - [ ] Set display_gamut to srgb, then p3 → dataspace SRGB, then forced P3; restore to auto (3.5)
 - [ ] With P3 active → palette generated in P3 and all text pairs pass AA on the displayed bytes, match highlight included (3.5)
 - [x] Search for a partial match in light and dark → highlighted letters ≥ 4.5:1 on the surface (3.7) — 2026-12-04 desktop: tang-palette test highlight_on_results_card_reaches_aa_with_margin
@@ -361,8 +361,8 @@ Run the full suite before each release. After any change, run the areas that cha
 
 #### Robustness (surface race, crash guard, profiles)
 - [ ] Switch away and back, lock and unlock, rotate (also with the menu open) → clean rebuild, query kept, no blank screen (P1/P3)
-- [ ] Kill Tang with `am kill` or force-stop, then press Home → relaunches with config, layout and usage intact (P1)
-- [ ] With Don't keep activities on, recreate 10 times plus a reinstall over a running Tang → 10/10 redraws, no main-thread panic; turn the option off (P1/P3)
+- [x] Kill Tang with `am kill` or force-stop, then press Home → relaunches with config, layout and usage intact (P1) — 10a 2026-12-04 batch C: am kill / force-stop + HOME → home labels identical, no crash
+- [x] With Don't keep activities on, recreate 10 times plus a reinstall over a running Tang → 10/10 redraws, no main-thread panic; turn the option off (P1/P3) — 10a 2026-12-04: 10/10 redraws + reinstall -r over running Tang, 0 panics, setting restored to 0
 - [ ] Lock, sleep, wake, and launch under the lock screen, repeated → Home always draws, no NATIVE_WINDOW_IN_USE or handoff timeout, the restart-Home safety net never fires (P3)
 - [ ] Change settings, force-stop and reboot → config and state tomls persist and are never half-written (P2)
 - [ ] Run a 45-minute leak loop sampling `meminfo` → native heap flat, Graphics plateaus, same PID, no FATAL (P3)
