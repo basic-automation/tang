@@ -7,11 +7,14 @@
 #   scripts/frame-check.sh tap X Y                 tap a spot, then Back
 #   scripts/frame-check.sh swipe X1 Y1 X2 Y2 [MS]  any custom swipe
 #
-# Scenarios: pages drawer folder welcome search feed sheet
+# Scenarios: pages drawer folder welcome swipehome search feed sheet
 #   pages    swipe home page 0 -> 1 -> 0
 #   drawer   swipe up to open the drawer, Back
 #   folder   tap a folder (needs FOLDER_X FOLDER_Y; skipped without them), Back
 #   welcome  open Settings, press Home (welcome-back motion)
+#   swipehome  open Settings, gesture-swipe up from the bottom edge to home; also
+#            times swipe-release -> Tang resumed / first frame / settled (ms,
+#            per rep, in $OUT/swipehome.latency.tsv; summary line printed)
 #   search   open the drawer (Search-first keyboard), type "tang", Back x2
 #   feed     swipe right to the -1 feed page, fling-scroll it, swipe back
 #   sheet    long-press empty home (SHEET_X SHEET_Y, default 80%,60%) -> sheet, Back
@@ -60,6 +63,15 @@ gesture() {
     welcome)
       adb shell am start -W -a android.settings.SETTINGS >/dev/null; sleep 1.0
       adb shell input keyevent KEYCODE_HOME; sleep 1.5 ;;
+    swipehome)
+      adb shell am start -W -a android.settings.SETTINGS >/dev/null; sleep 1.5
+      local layer; layer=$(layer_name)
+      [ -n "$layer" ] && adb shell dumpsys SurfaceFlinger --latency-clear "\"$layer\"" >/dev/null 2>&1 || true
+      adb logcat -c
+      # Same shell: the mark is logged the instant the finger lifts.
+      adb shell "input swipe $cx $((h - 4)) $cx $((h * 45 / 100)) 160; log -t tangprof swipe-up"
+      sleep 2.0
+      swipehome_latency ;;
     search)
       adb shell input swipe "$cx" $((h * 85 / 100)) "$cx" $((h * 30 / 100)) 200; sleep 0.9
       # The filter isn't focused on open (2026-12-04): tap it, keyboard up.
@@ -78,6 +90,22 @@ gesture() {
     swipe) adb shell input swipe "$X1" "$Y1" "$X2" "$Y2" "$MS"; sleep 0.9 ;;
     *) echo "unknown scenario: $1" >&2; exit 2 ;;
   esac
+}
+
+# swipe release -> resumed / first present / last present of the burst, in ms.
+# logcat -v monotonic and SurfaceFlinger --latency share CLOCK_MONOTONIC.
+swipehome_latency() {
+  local mark res layer
+  mark=$(adb logcat -d -v monotonic -s tangprof | awk '/swipe-up/{print $1; exit}')
+  res=$(adb logcat -d -b events -v monotonic | awk '/wm_on_resume_called/ && /dev.physics515.tang/{print $1; exit}')
+  layer=$(layer_name)
+  [ -n "$mark" ] && [ -n "$layer" ] || { echo "-	-	-" >>"$OUT/swipehome.latency.tsv"; return 0; }
+  adb shell dumpsys SurfaceFlinger --latency "\"$layer\"" | tr -d '\r' \
+    | awk -v m="$mark" -v r="${res:-0}" '
+      NF == 3 && $2 > 0 && $2 < 9e18 { t = $2 / 1e9; if (t >= m) { if (!f) f = t; l = t } }
+      END { printf "%s\t%s\t%s\n", (r > 0 ? sprintf("%.0f", (r - m) * 1000) : "-"),
+              (f ? sprintf("%.0f", (f - m) * 1000) : "-"), (l ? sprintf("%.0f", (l - m) * 1000) : "-") }' \
+    >>"$OUT/swipehome.latency.tsv"
 }
 
 # Tang presents into its SurfaceView's BLAST layer. Newer builds list layers as
@@ -149,19 +177,26 @@ measure() {
 }
 
 case "${1:-suite}" in
-  suite) scenarios=(pages drawer folder welcome search feed sheet) ;;
+  suite) scenarios=(pages drawer folder welcome swipehome search feed sheet) ;;
   tap)   X=${2:?x}; Y=${3:?y}; scenarios=(tap) ;;
   swipe) X1=${2:?}; Y1=${3:?}; X2=${4:?}; Y2=${5:?}; MS=${6:-200}; scenarios=(swipe) ;;
   *)     scenarios=("$@") ;;
 esac
 
-: >"$OUT/results.tsv"
+: >"$OUT/results.tsv"; : >"$OUT/swipehome.latency.tsv"
 for sc in "${scenarios[@]}"; do echo "running $sc x$reps ..." >&2; measure "$sc"; done
 home_reset
 
 echo
 echo "frame-check  $(date '+%F %T')  device ${size}  reps=$reps  raw: $OUT"
 { printf 'scenario\tsrc\tframes\tjanky%%\tp50ms\tp95ms\tp99ms\tmissed\tHz\tapp drop/frames\n'; cat "$OUT/results.tsv"; } | column -t -s $'\t'
+if [ -s "$OUT/swipehome.latency.tsv" ]; then
+  awk -F'\t' '{ for (i = 1; i <= 3; i++) if ($i != "-") { v[i, ++n[i]] = $i } }
+    function med(i,  a, k, c) { c = n[i]; if (!c) return "-"; for (k = 1; k <= c; k++) a[k] = v[i, k]; asort(a); return a[int((c + 1) / 2)] }
+    function mx(i,  k, m) { m = "-"; for (k = 1; k <= n[i]; k++) if (m == "-" || v[i, k] + 0 > m) m = v[i, k]; return m }
+    END { printf "swipe home (ms after release, median/max): resumed %s/%s  first frame %s/%s  settled %s/%s\n",
+          med(1), mx(1), med(2), mx(2), med(3), mx(3) }' "$OUT/swipehome.latency.tsv"
+fi
 # Pass line (spec §8): janky% < 1 and p99 <= 1.5 refresh periods in every scenario.
 awk -F'\t' '$2 != "skipped" && $2 != "none" && $4 != "-" {
   lim = ($9 != "-" ? 1500 / $9 : 12.5)
