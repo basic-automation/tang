@@ -139,6 +139,7 @@ PAGES = {
     "Lowdown & icons": ["phase6", "calendars"],
     "Feed": ["phase7", "ranking", "feedgaps", "feedgaps2"],
     "GrapheneOS": ["recordings", "recgaps"],
+    "Radar": ["radar"],
 }
 
 

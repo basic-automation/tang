@@ -29,7 +29,7 @@ const STEPS: f32 = 8.0;
 /// Hold on the last frame before the loop restarts.
 const HOLD_S: f32 = 1.2;
 const ZOOM_MIN: u8 = 4;
-const ZOOM_MAX: u8 = 11;
+const ZOOM_MAX: u8 = 14; // street level: radar is upsampled past ≈11, roads and names keep sharpening
 const ZOOM_DEFAULT: u8 = 6;
 /// Fade-in of the first frame. Later frames replace each other directly: each is a
 /// motion-morphed in-between a small step from the last, and cross-fading two

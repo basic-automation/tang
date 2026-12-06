@@ -1,5 +1,5 @@
 """Generate FigCraft batch steps for the Tang mocks. Writes one calls file per section."""
-import json, math, random, sys
+import json, math, os, random, sys
 
 W, H = 412, 892
 # App icon shape is driven by the system: icons use the system adaptive-icon mask
@@ -80,6 +80,14 @@ class B:
                 if isinstance(e.get("_var"), str):
                     s.steps.append({"command": "variable.bind", "_th": e.pop("_th", None), "params": {"ids": [{"$ref": name}], "field": f"effects/{i}/color", "variable": e.pop("_var")}})
         return {"$ref": name}
+    def image(s, par, path, x, y, w, h, name="Image"):
+        """A bitmap from disk (image.place, fill mode), as a child of `par`."""
+        import base64
+        s.n += 1; nm = f"n{s.n}"
+        s.parent[nm] = par["$ref"] if isinstance(par, dict) else None
+        data = base64.b64encode(open(path, "rb").read()).decode()   # FigCraft is sandboxed: send bytes, not a path
+        s.steps.append({"as": nm, "command": "image.place", "params": {"data": data, "parent": par, "x": x, "y": y, "width": w, "height": h, "name": name, "mode": "fill"}})
+        return {"$ref": nm}
     def top(s, ref):
         n = ref["$ref"] if isinstance(ref, dict) else ref
         while s.parent.get(n): n = s.parent[n]
@@ -7556,6 +7564,271 @@ def st_sheet_motion(b, name, x, y):
 
 
 
+# ================= Phase 16 — Radar page =================
+def _ne_lines():
+    """Natural Earth 1:50m lines bundled with tang-radar (crates/radar/data), decoded."""
+    import os, struct
+    raw = open(os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__", "build.py"))), "../../crates/radar/data/natural_earth_50m.bin"), "rb").read()
+    out, i = [], 4
+    def vi():
+        nonlocal i
+        z = sh = 0
+        while True:
+            by = raw[i]; i += 1; z |= (by & 0x7F) << sh
+            if not by & 0x80: break
+            sh += 7
+        return (z >> 1) ^ -(z & 1)
+    while i + 5 <= len(raw):
+        k = raw[i]; n = struct.unpack("<I", raw[i + 1:i + 5])[0]; i += 5
+        x = y = 0; pts = []
+        for _ in range(n): x += vi(); y += vi(); pts.append((x / 1000, y / 1000))
+        out.append((k, pts))
+    return out
+
+
+RADAR_PLACE = (41.6, -93.6, "Des Moines")
+
+
+def radar_proj(z, lat0, lon0):
+    """lon/lat → artboard px: the app's 768×1024 canvas centred on the place, shown Cover-fit (W×H)."""
+    import math
+    n = 256 * 2 ** z
+    gx = lambda lo: (lo + 180) / 360 * n
+    gy = lambda la: (lambda r: (1 - math.log(math.tan(r) + 1 / math.cos(r)) / math.pi) / 2 * n)(math.radians(max(-85.0, min(85.0, la))))
+    cx, cy = gx(lon0), gy(lat0); s = max(W / 768, H / 1024)
+    return lambda lo, la: (W / 2 + (gx(lo) - cx) * s, H / 2 + (gy(la) - cy) * s)
+
+
+RADAR_MAPS = os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__", "build.py"))), "radar_maps")
+# The app's radar colour code in Tang's own shades (crates/theme/themes/tang-*.toml):
+# rain green, heavy yellow, severe red, hail magenta; snow = cyan-tinted whites.
+RADAR_COL = {"light": dict(green="#3E7140", yellow="#6B4A12", red="#943F38", magenta="#853D80", cyan="#3E6C6F"),
+             "dark": dict(green="#72C876", yellow="#E3D06A", red="#E0938A", magenta="#E183D9", cyan="#72C0C4")}
+
+
+def _places():
+    """places.bin (crates/radar/data): (min zoom, lat, lon, name), biggest first."""
+    import struct
+    raw = open(os.path.join(RADAR_MAPS, "../../../crates/radar/data/places.bin"), "rb").read()
+    out, i = [], 4
+    while i + 10 <= len(raw):
+        mz, la, lo = struct.unpack("<Bii", raw[i:i + 9]); n = raw[i + 9]
+        out.append((mz, la / 1e5, lo / 1e5, raw[i + 10:i + 10 + n].decode())); i += 10 + n
+    return out
+
+
+def radar_labels(b, f, t, z, lat0, lon0, top=128, bottom=H - 140):
+    """Place names like the app: biggest first, more as zoom grows, never overlapping."""
+    pr = radar_proj(z, lat0, lon0); boxes = [(W / 2 - 10, H / 2 - 10, W / 2 + 10, H / 2 + 10)]; n = 0
+    for mz, la, lo, name in _places():
+        if mz > z + 0.25: break
+        x, y = pr(lo, la)
+        if not (0 < x < W and top < y < bottom): continue
+        w = len(name) * 6.6 + 10; bx = (x - 3, y - 9, x + 6 + w, y + 9)
+        if bx[2] > W - 4 or any(bx[0] < o[2] and bx[2] > o[0] and bx[1] < o[3] and bx[3] > o[1] for o in boxes): continue
+        boxes.append(bx)
+        b.ell(f, x, y, 2.5, t["text"], opacity=0.67)
+        b.rect(f, x + 3, y - 8, w - 4, 16, t["bg"], 4, opacity=0.6)
+        b.text(f, name, x + 6, y - 7, BODY, 10, t["text"])
+        n += 1
+        if n >= 48: break
+
+
+def radar_map(b, f, t, z=6, lines=True, place=None):
+    lat0, lon0, _ = place or RADAR_PLACE
+    pr = radar_proj(z, lat0, lon0)
+    png = os.path.join(RADAR_MAPS, f"{t['mode']}_z{z}.png")
+    if lines and os.path.exists(png):
+        # Rendered by crates/radar/examples/radar_design.rs: the app's own map layers
+        # (Terrain Tiles hillshade, OpenFreeMap water + roads, Census counties, Natural
+        # Earth coasts/borders) in this look's ink. Shown Cover-fit like the app.
+        sc = max(W / 768, H / 1024)
+        b.image(f, png, W / 2 - 384 * sc, H / 2 - 512 * sc, 768 * sc, 1024 * sc, name="Base map")
+        return pr
+    if lines:
+        style = {0: (0.55, 1.4), 1: (0.45, 1.3), 2: (0.25, 1.1), 3: (0.55, 1.3)}
+        for k, pts in _ne_lines():
+            q = [pr(lo, la) for lo, la in pts]
+            # keep runs inside the artboard (with margin), simplify to ~2 px steps
+            run = []
+            def flush():
+                if len(run) > 1: b.path(f, list(run), t["text"], style[k][1], opacity=style[k][0])
+                run.clear()
+            for p_ in q:
+                if -20 < p_[0] < W + 20 and -20 < p_[1] < H + 20:
+                    if not run or abs(p_[0] - run[-1][0]) + abs(p_[1] - run[-1][1]) > 2.5: run.append(p_)
+                else: flush()
+            flush()
+    return pr
+
+
+def radar_cells(b, f, t, cells, snow=False):
+    """Echoes as soft blobs, banded like Ramp::themed: rain green (light rain see-through),
+    heavy yellow, severe red, hail magenta; snow in cyan-tinted whites."""
+    rc = RADAR_COL[t["mode"]]
+    def white(h, k):
+        c = [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+        return "#" + "".join(f"{round(v + (255 - v) * k):02X}" for v in c)
+    for (cx, cy, r, band) in cells:
+        if snow:
+            col, op = [(white(rc["cyan"], 0.55), 0.45), (white(rc["cyan"], 0.7), 0.7), (white(rc["cyan"], 0.85), 0.88), ("#FFFFFF", 0.98), ("#FFFFFF", 0.98)][band]
+        else:
+            col, op = [(rc["green"], 0.35), (rc["green"], 0.75), (rc["yellow"], 0.9), (rc["red"], 0.95), (rc["magenta"], 0.98)][band]
+        b.ell(f, cx, cy, r, col, opacity=op)
+
+
+def radar_storm(x0, y0, sc=1.0, seed=1):
+    import random
+    rnd = random.Random(seed); cells = []
+    for k in range(26):
+        a = rnd.random() * 6.283; d = rnd.random() ** 0.7 * 90 * sc
+        import math
+        cx, cy = x0 + math.cos(a) * d * 1.6, y0 + math.sin(a) * d * 0.7
+        core = max(0, 4 - int(d / (22 * sc)))
+        cells.append((cx, cy, (26 - core * 4) * sc * (0.7 + rnd.random() * 0.5), 0))
+        for band in range(1, core + 1): cells.append((cx + rnd.uniform(-6, 6), cy + rnd.uniform(-4, 4), (22 - band * 4) * sc, band))
+    return cells
+
+
+def radar_controls(b, f, t, y, playing=True, frac=0.45, now=0.37, credits="Natural Earth · US Census · © OpenStreetMap contributors · Terrain Tiles · IEM / NOAA", recenter=False, n=33, now_i=13):
+    b.rect(f, 20, y - 26, len(credits) * 6.6 + 16, 18, t["bg"], 8, opacity=0.7)
+    b.text(f, credits, 28, y - 24, BODY, 10, t["dim"])
+    b.rect(f, 12, y, W - 24, 52, t["surface"], 26, opacity=0.9, name="Radar controls")
+    # play / pause (icon button, 44 dp)
+    if playing:
+        b.rect(f, 34, y + 17, 5, 18, t["text"], 1.5); b.rect(f, 44, y + 17, 5, 18, t["text"], 1.5)
+    else:
+        b.path(f, [(35, y + 16), (51, y + 26), (35, y + 36)], t["text"], 2, fill=t["text"], closed=True)
+    # Timeline: one segment per frame the data has (it steps, never fills smoothly);
+    # played frames filled, the shown one full height, forecast past a gap at "now".
+    sx = 72; sw = W - 72 - 112 - (44 if recenter else 0)
+    gap = 2; seg = (sw - 5 - gap * (n - 1)) / n; shown = min(n - 1, round(frac * (n - 1)))
+    xx = sx
+    for i in range(n):
+        if i == now_i and i: xx += 5
+        if i < shown: col, op = t["accent"], 0.6
+        elif i == shown: col, op = t["accent"], 1.0
+        else: col, op = t["text"], (0.13 if i >= now_i else 0.25)
+        hh = 10 if i == shown else 6
+        b.rect(f, xx, y + 26 - hh / 2, seg, hh, col, 2, opacity=op)
+        xx += seg + gap
+    if recenter:
+        # Back to my place (crosshair), only once the map is panned away.
+        cxr = W - 112 - 22
+        b.ell(f, cxr, y + 26, 7, "none", stroke=t["text"], sw=2)
+        for (x1, y1, x2, y2) in ((cxr, y + 14, cxr, y + 19), (cxr, y + 33, cxr, y + 38), (cxr - 12, y + 26, cxr - 7, y + 26), (cxr + 7, y + 26, cxr + 12, y + 26)):
+            b.path(f, [(x1, y1), (x2, y2)], t["text"], 2)
+    b.text(f, "−", W - 112 + 22, y + 12, SUBF, 22, t["text"])
+    b.path(f, [(W - 46, y + 18), (W - 46, y + 34)], t["text"], 2.4); b.path(f, [(W - 54, y + 26), (W - 38, y + 26)], t["text"], 2.4)
+
+
+def radar_header(b, f, t, title, sub):
+    w = max(len(title) * 11 + 28, len(sub) * 6.8 + 28)
+    b.rect(f, 16, 44, w, 58, t["surface"], 14, opacity=0.9)
+    b.text(f, title, 28, 52, SUBF, 19, t["text"])
+    b.text(f, sub, 28, 78, BODY, 10.5, t["dim"])
+    b.ell(f, W - 38, 66, 22, t["surface"], opacity=0.9)
+    kebab(b, f, t, W - 38, 66)
+
+
+def radar_dots(b, f, t, n=4, cur=0):
+    w = n * 14 + 16
+    b.rect(f, W / 2 - w / 2, H - 52, w, 22, t["surface"], 11, opacity=0.9)
+    for k in range(n): b.ell(f, W / 2 - w / 2 + 15 + k * 14, H - 41, 3.2, t["text"], opacity=1.0 if k == cur else 0.4)
+
+
+def radar_frame(b, name, x, y, tag, title="Now", sub="Radar · Des Moines", cells=(), snow=False, playing=True, frac=0.37, z=6, recenter=False, place=None):
+    t = THEMES[name]
+    f = b.frame(f"Radar · {tag}", x, y, W, H, t["bg"], clip=True)
+    radar_map(b, f, t, z, place=place)
+    radar_cells(b, f, t, cells, snow)
+    lat0, lon0, _ = place or RADAR_PLACE
+    radar_labels(b, f, t, z, lat0, lon0)
+    b.ell(f, W / 2, H / 2, 8, t["accent"], stroke=t["bg"], sw=2.5)
+    radar_header(b, f, t, title, sub)
+    radar_controls(b, f, t, H - 120, playing, frac, recenter=recenter)
+    radar_dots(b, f, t)
+    b.rect(f, W / 2 - 54, H - 14, 108, 4, t["text"], 2, opacity=0.6)
+    theme_tag(b, f, t, f"radar · {tag}")
+    return t, f
+
+
+def radar_states(b, x, y):
+    for i, (nm, head, body) in enumerate((
+        ("Tang Light", "Fetching the radar…", "Clouds incoming, hang tight."),
+        ("Tang Dark", "Where you at?", "Set a place in Weather (Settings › The Lowdown) and the radar will hang right there."),
+        ("Tang Light", "No radar right now", "Every source let us down. It'll try again in a few minutes, no need to bang."))):
+        t = THEMES[nm]
+        f = b.frame(f"Radar · state {i + 1}", x + i * (W + 80), y, W, H, t["bg"], clip=True)
+        radar_map(b, f, t, 6)
+        radar_header(b, f, t, "Radar", "Des Moines" if i != 1 else "")
+        b.rect(f, 28, H / 2 - 60, W - 56, 120, t["surface"], 18, opacity=0.95)
+        b.text(f, head, 48, H / 2 - 42, SUBF, 18, t["text"], w=W - 96)
+        b.text(f, body, 48, H / 2 - 12, BODY, 11.5, t["dim"], w=W - 96)
+        radar_controls(b, f, t, H - 120, False, 0.0, 0.0, "Natural Earth")
+        radar_dots(b, f, t)
+        theme_tag(b, f, t, ["radar · loading", "radar · no place", "radar · all sources down"][i])
+
+
+def radar_keys(b, x, y):
+    t = THEMES["Tang Dark"]
+    f = b.frame("Radar · sources sheet", x, y, W, H, t["bg"], clip=True)
+    radar_map(b, f, t, 6)
+    radar_cells(b, f, t, radar_storm(150, 640, 1.0, 5))
+    b.rect(f, 0, 0, W, H, "#000000", opacity=0.45)
+    cy = 56
+    b.rect(f, 12, cy, W - 24, 404, t["surface"], 20)
+    b.text(f, "Radar sources", 28, cy + 18, SUBF, 19, t["text"])
+    b.path(f, [(W - 46, cy + 22), (W - 32, cy + 36)], t["text"], 2.2); b.path(f, [(W - 32, cy + 22), (W - 46, cy + 36)], t["text"], 2.2)
+    b.text(f, "Free: US radar and the HRRR forecast (US), RainViewer worldwide. Add a key for forecasts everywhere.", 28, cy + 54, BODY, 11, t["dim"], w=W - 56)
+    yy = cy + 108
+    for lab, val, help_ in (("Rainbow Weather key", "rbw_••••••••••••••3f9a", "Forecast to +4 h, worldwide · free tier · Working · 37 frames"),
+                            ("WeatherAPI.com key", "", "Forecast to +1 h, US & Europe · Pro+ plan · Not set")):
+        b.text(f, lab, 28, yy, SUBF, 13, t["text"])
+        b.rect(f, 28, yy + 22, W - 56, 48, t["muted"], 12)
+        b.text(f, val or "Paste key", 42, yy + 38, BODY, 13, t["text"] if val else t["dim"])
+        b.text(f, help_, 28, yy + 78, BODY, 10, t["dim"], w=W - 56)
+        yy += 112
+    b.rect(f, 28, yy, W - 56, 48, t["text"], 24)
+    b.text(f, "Save", 28, yy + 14, SUBF, 15, t["bg"], w=W - 56, align="center")
+    theme_tag(b, f, t, "radar · ⋮ → sources")
+
+
+def radar_controls_doc(b, x, y):
+    t = THEMES["Tang Light"]
+    f = b.frame("Radar controls · states", x, y, W, H, t["bg"], clip=True)
+    b.text(f, "Radar controls", 24, 28, SUBF, 21, t["text"])
+    yy = 90
+    for cap, kw in (("Playing · steps one segment per frame", dict(playing=True, frac=0.30)),
+                    ("Paused · tapped a segment (scrub)", dict(playing=False, frac=0.20)),
+                    ("In the forecast · past the gap at now", dict(playing=True, frac=0.72)),
+                    ("Panned away · Back to my place shows", dict(playing=True, frac=0.37, recenter=True))):
+        b.text(f, cap, 24, yy, BODY, 11, t["dim"])
+        radar_controls(b, f, t, yy + 44, credits="Natural Earth · IEM / NOAA", **kw)
+        yy += 150
+    b.text(f, "Targets 44 dp: Play/Pause · timeline (one segment and tap target per frame, TalkBack 'Timeline') · Back to my place (fades in once panned) · Zoom out · Zoom in. Credits pill above, one line, ellipsised.", 24, yy, BODY, 10.5, t["dim"], w=W - 48)
+
+
+def radar_spec(b, x, y):
+    f = b.frame("Phase 16 spec", x, y, 412, 892, P["paper"])
+    b.text(f, "Phase 16 — Radar page", 24, 26, SUBF, 21, P["navy"], w=364)
+    rules = [
+        ("Page", "A page type like Feed and Recordings: any slot, any workspace (home edit › Brang in a page › Radar). Opens on the Lowdown's weather place; zoom 4–14 (street level) kept per page."),
+        ("Map", "Drag to pan, pinch to zoom (snaps to a whole level, eases); −/+ ease one level; Back to my place glides home. The side edges still swipe pages. Layers bottom up: hillshade (Terrain Tiles, ink), water + rivers (OpenFreeMap, cyan), roads by class and zoom (OpenFreeMap), US county lines from 7 and city limits from 9 (Census), coasts and borders (Natural Earth), place names (biggest first, never overlapping)."),
+        ("Sources", "Merged on one dBZ scale, best first: IEM NEXRAD (US) · Rainbow (key) · WeatherAPI (key) · RainViewer (world, past only) · HRRR forecast (US, to +18 h). Each fades in over 28 px at its edge; a failing source backs off and the rest carry the map."),
+        ("Colours", "The usual radar code in the look's own shades: rain green (light rain see-through), heavy yellow, severe red, hail (60+ dBZ) magenta; snow in cyan-tinted whites. Map in the look's ink."),
+        ("Loop", "−2 h … +6 h. 8 motion-morphed in-betweens per frame, no cross-fade (stacked see-through frames flashed). Never runs past a frame still loading. Holds 1.2 s on the last frame. Reduce motion: opens paused."),
+        ("Header", "Time ('Now', '40 min ago', 'In 1 h 20 min') · Radar/Forecast · place. ⋮ opens Radar sources (keys, with Working / Not working status)."),
+        ("States", "Fetching · no place set · every source down: a centred card that fades in and out."),
+        ("Cost", "Fetches only while the page is on screen; frames re-listed every 5 min."),
+    ]
+    yy = 72
+    for h_, d in rules:
+        b.text(f, h_.upper(), 24, yy, BODY, 10, P["crimson"], ls=2)
+        b.text(f, d, 24, yy + 15, BODY, 11.5, P["navy"], w=364)
+        yy += 15 + 16 * (1 + len(d) // 50) + 14
+
+
 if __name__ == "__main__":
     sec = sys.argv[1]; b = B(); X0, GAP = 0, W + 80
     if sec == "wallpapers":
@@ -7830,6 +8103,17 @@ if __name__ == "__main__":
         p6_icon_style(b, X0 + 12 * GAP, Y, "pack", "Craft Dark")
         p6_pack_picker(b, X0 + 13 * GAP, Y)
         p6_spec(b, X0 + 14 * GAP, Y)
+    elif sec == "radar":
+        Y = 0
+        label(b, "Phase 16 — Radar page", X0, Y - 60)
+        radar_frame(b, "Tang Dark", X0, Y, "now · playing", "Now", "Radar · Des Moines", radar_storm(130, 700, 1.1, 3) + radar_storm(330, 150, 0.6, 8), frac=0.37)
+        radar_frame(b, "Tang Light", X0 + GAP, Y, "forecast +1 h", "In 1 h", "Forecast · Des Moines", radar_storm(190, 560, 1.1, 3) + radar_storm(370, 110, 0.6, 8), frac=0.52)
+        radar_frame(b, "Tang Dark", X0 + 2 * GAP, Y, "snow · paused", "20 min ago", "Radar · Des Moines", radar_storm(250, 300, 1.2, 11), snow=True, playing=False, frac=0.31)
+        radar_frame(b, "Tang Light", X0 + 3 * GAP, Y, "zoomed in · panned", "10 min ago", "Radar · Des Moines", radar_storm(300, 380, 1.6, 4), playing=False, frac=0.36, z=10, recenter=True, place=(41.59, -93.62, "Des Moines"))
+        radar_keys(b, X0 + 4 * GAP, Y)
+        radar_controls_doc(b, X0 + 5 * GAP, Y)
+        radar_spec(b, X0 + 6 * GAP, Y)
+        radar_states(b, X0, Y + H + 200)
     elif sec == "phase7":
         Y = 12220
         label(b, "Phase 7 — Feed (−1 page)", X0, Y - 60)
