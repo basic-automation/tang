@@ -72,6 +72,10 @@ pub(super) struct RadarUi {
     /// Easing back to the place (Back to my place).
     homing: bool,
     pub(super) pinching: bool,
+    /// Unlocked: one finger pans the map (and can't swipe pages) until locked again.
+    pub(super) pan_free: bool,
+    /// A one-finger drag on the unlocked map is under way.
+    dragging: bool,
     /// A finger is dragging along the timeline.
     scrubbing: bool,
     pos: f32,
@@ -226,6 +230,8 @@ impl LauncherView {
     /// The page left the screen: stop playback and work, keep what's loaded.
     pub(super) fn radar_page_leave(&mut self) {
         self.radar.hosted = false;
+        self.radar.pan_free = false;
+        self.radar.dragging = false;
         self.radar.playing = false;
         self.radar.last_tick = None;
         self.radar.gen += 1;
@@ -731,6 +737,32 @@ impl LauncherView {
                     ent.update(cx, |v, cx| v.radar_drag((e.position.x.into(), e.position.y.into()), true, vw, vh, cx));
                 });
             }
+            // Unlocked: one finger pans (the drag is the map's, not a page swipe).
+            {
+                let entity = entity.clone();
+                window.on_mouse_event(move |e: &gpui::TouchDragEvent, phase, window, cx| {
+                    if !phase.bubble() { return }
+                    let Some(ent) = entity.upgrade() else { return };
+                    let r = ent.read(cx);
+                    if e.phase == TouchPhase::Started {
+                        if !r.radar.pan_free || r.radar.keys_open || !on_map(e.start_position) { return }
+                        window.prevent_default();
+                        ent.update(cx, |v, cx| {
+                            v.radar.dragging = true;
+                            v.radar.grab = None;
+                            v.radar_drag((e.start_position.x.into(), e.start_position.y.into()), false, vw, vh, cx);
+                        });
+                        return;
+                    }
+                    if !r.radar.dragging { return }
+                    let ended = matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                    ent.update(cx, |v, cx| {
+                        if ended { v.radar.dragging = false }
+                        if v.radar.pinching { return }
+                        v.radar_drag((e.position.x.into(), e.position.y.into()), ended, vw, vh, cx);
+                    });
+                });
+            }
             // Pinch (two fingers; touchpad on desktop).
             {
                 let entity = entity.clone();
@@ -744,6 +776,8 @@ impl LauncherView {
                             // The first finger may have begun a page swipe: undo it.
                             v.page_cancel_pan();
                             v.radar.homing = false;
+                            // Pan from the midpoint on, not from a one-finger drag's last spot.
+                            v.radar.grab = None;
                         }
                         if ended {
                             v.radar.pinching = false;
@@ -827,7 +861,7 @@ impl LauncherView {
         Some(
             div().absolute().left_0().right_0().bottom(px(bottom + 96.0 - 8.0 * (1.0 - a))).flex().justify_center().opacity(a).child(
                 div().px_4().py_2().rounded(px(18.0)).bg(c(t.text())).text_color(c(t.bg())).ty(Type::Details)
-                    .child("Two fingers move the map. One finger swangs pages."),
+                    .child("Two fingers move the map, or unlock it. One finger swangs pages."),
             )
             .into_any_element(),
         )
@@ -904,6 +938,16 @@ impl LauncherView {
         let away = self.tog(704, 0, self.radar.center.is_some() && !self.radar.homing);
         let recenter = self.icon_btn("radar-recenter", "", "Back to my place", Glyph::Crosshair, fg, 44.0).opacity(away)
             .on_click(cx.listener(|v, _, _w, cx| v.radar_recenter(cx)));
+        // Lock: one finger swipes pages (locked, the default) or pans the map (unlocked).
+        let free = self.tog(705, 0, self.radar.pan_free);
+        let lock = self.icon_btn("radar-lock", "", if self.radar.pan_free { "Lock the map" } else { "Unlock the map" },
+                if self.radar.pan_free { Glyph::Unlock } else { Glyph::Lock }, fg, 44.0)
+            .rounded(px(22.0)).bg(ca(t.accent(), (free * 80.0) as u8))
+            .on_click(cx.listener(|v, _, _w, cx| {
+                v.radar.pan_free = !v.radar.pan_free;
+                v.radar.hint_at = None;
+                cx.notify();
+            }));
         let zoom_out = div().id("radar-zoom-out").size(px(44.0)).rounded(px(22.0)).flex().items_center().justify_center().active(|d| d.bg(ca(fg, 0x2e)))
             .children(self.a11y.mark("radar-zoom-out", tang_core::a11y::Role::Button, "Zoom out", tang_core::a11y::flag::CLICKABLE))
             .child(div().ty(Type::H3).child("−"))
@@ -926,7 +970,7 @@ impl LauncherView {
             .flex_col()
             .gap_1()
             .children(credits.map(|s| div().flex().child(div().max_w_full().px_2().rounded(px(8.0)).bg(ca(t.bg(), 0xb3)).overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::Details).text_color(c(t.text_dim())).child(s))))
-            .child(div().px_2().py_1().rounded(px(22.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().gap_1().child(play).child(scrub).child(recenter).child(zoom_out).child(zoom_in))
+            .child(div().px_2().py_1().rounded(px(22.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().gap_1().child(play).child(scrub).child(recenter).child(lock).child(zoom_out).child(zoom_in))
             .into_any_element()
     }
 

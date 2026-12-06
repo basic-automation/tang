@@ -77,6 +77,10 @@ pub enum Glyph {
     Plus,
     /// Crosshair (my_location): ring, four ticks, centre dot.
     Crosshair,
+    /// Lock (map pan locked): a padlock, shackle closed.
+    Lock,
+    /// Unlock (map pan free): a padlock, shackle swung open.
+    Unlock,
     /// Warning: a triangle with a bang (safe mode).
     Warning,
     /// Search: a lens with a handle.
@@ -424,6 +428,17 @@ fn glyph_paths(g: Glyph, o: Point<Pixels>, s: Pixels, bump: f32, prog: f32) -> V
                     paths.push(c);
                     let mut d = PathBuilder::fill();
                     ring(&mut d, 12., 12., 2.5);
+                    paths.push(d);
+                }
+                Glyph::Lock | Glyph::Unlock => {
+                    let mut b = PathBuilder::stroke(w);
+                    b.move_to(p(5., 11.)); b.line_to(p(19., 11.)); b.line_to(p(19., 21.)); b.line_to(p(5., 21.)); b.close();
+                    // Shackle: a half-octagon arch; open swings its right leg up.
+                    let r = if g == Glyph::Unlock { 7. } else { 11. };
+                    b.move_to(p(8., 11.)); b.line_to(p(8., 7.)); b.line_to(p(10., 4.)); b.line_to(p(14., 4.)); b.line_to(p(16., 7.)); b.line_to(p(16., r));
+                    paths.push(b);
+                    let mut d = PathBuilder::fill();
+                    ring(&mut d, 12., 16., 1.5);
                     paths.push(d);
                 }
                 Glyph::Warning => {
