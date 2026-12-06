@@ -660,3 +660,23 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
   - turning the switch off restores the keyboard's own theme.
 
 **Exit:** on the 10a, the keyboards the research found themeable follow every theme and workspace change. The others get the guided sheet, and nothing breaks when the keyboard is unsupported or uninstalled.
+
+## Phase 16 — Weather radar page
+**Goal:** a live weather radar page type, hosted by the pager like Feed and Recordings (user, 2026-12-05). It can go in any slot of any workspace, has its own per-page settings, and follows the shown look.
+
+**Status (2026-12-05): not started.** The radar data source isn't chosen yet. Pick one before building.
+
+**Research (do first)**
+- [ ] Radar tile sources: licence, coverage, refresh rate, key or no key, and rate limits. Candidates: RainViewer, NOAA/NWS (US only), and open alternatives. Write the results in `docs/weather-radar.md`.
+- [ ] Map base layer under the radar, drawn in the theme colours and readable in light and dark.
+
+**Build**
+- [ ] `radar_page` page type: add it from home edit like the other page types; per-page settings (location, zoom, layers) keyed by page id.
+- [ ] The animated loop (past frames → nowcast) with play/pause and a time scrub. Pinch to zoom and pan without stealing the pager swipe.
+- [ ] Location from the Lowdown's weather location, or a manual place; no background location.
+- [ ] Offline/no-network state; tiles cached; refresh only while the page is on screen.
+
+**Tests**
+- [ ] Device: the loop animates at 120 Hz with ~0 drops; paging in and out animates (nothing pops); horizontal map pans don't change page; refresh stops when the page is off screen; TalkBack reads the time and the play control.
+
+**Exit:** on the 10a, a Radar page in any workspace shows the live loop for the chosen place, follows the theme, and costs nothing while off screen.
