@@ -26,6 +26,7 @@ pub(crate) mod cap {
     pub const FEED: usize = 300;
     pub const FEED_EDITOR: usize = 8000;
     pub const CALENDAR: usize = 2048;
+    pub const KEY: usize = 128;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,6 +44,8 @@ pub(crate) enum FocusedField {
     SafeSearch,
     Feed(FeedField),
     Calendar(CalField),
+    /// Radar page: paid source keys (0 = Rainbow, 1 = WeatherAPI).
+    RadarKey(u8),
 }
 
 impl FocusedField {
@@ -78,6 +81,7 @@ impl LauncherView {
             FocusedField::SettingsSearch => Some(&self.settings_query),
             FocusedField::SafeSearch => Some(&self.safe_query),
             FocusedField::Feed(_) => Some(&self.feed.input),
+            FocusedField::RadarKey(k) => self.radar.key_field(k),
             FocusedField::Calendar(c) => self.calendars.as_ref().map(|s| match c {
                 CalField::Url => &s.url,
                 CalField::Name => &s.name,
@@ -98,6 +102,7 @@ impl LauncherView {
             FocusedField::SettingsSearch => Some(&mut self.settings_query),
             FocusedField::SafeSearch => Some(&mut self.safe_query),
             FocusedField::Feed(_) => Some(&mut self.feed.input),
+            FocusedField::RadarKey(k) => Some(self.radar.key_field_mut(k)),
             FocusedField::Calendar(c) => self.calendars.as_mut().map(|s| match c {
                 CalField::Url => &mut s.url,
                 CalField::Name => &mut s.name,
@@ -386,6 +391,8 @@ impl LauncherView {
                 self.feed_submit(ff, cx);
             }
             FocusedField::Calendar(_) => self.cal_submit(cx),
+            FocusedField::RadarKey(0) => self.focus_field(FocusedField::RadarKey(1)),
+            FocusedField::RadarKey(_) => self.radar_keys_save(cx),
         }
         cx.notify();
     }
@@ -411,7 +418,7 @@ impl LauncherView {
                     ws.editing = false;
                 }
             }
-            FocusedField::Search | FocusedField::SettingsSearch | FocusedField::SafeSearch => {}
+            FocusedField::Search | FocusedField::SettingsSearch | FocusedField::SafeSearch | FocusedField::RadarKey(_) => {}
         }
         cx.notify();
     }

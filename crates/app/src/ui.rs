@@ -11800,7 +11800,7 @@ impl Render for LauncherView {
         self.sync_system_wallpaper((vw * scale).round() as u32, (vh * scale).round() as u32, cx);
         // Special pages (Recordings; Feed in Phase 7): full height down to the
         // floating page dots, no dock or pill.
-        let on_home = self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus()) && !self.drawer_open();
+        let on_home = self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus() || self.radar_has_focus()) && !self.drawer_open();
         let kind = self.page_kind();
         // motion: static (special pages ride page_x and the far jump (jump_look))
         let special = (on_home && matches!(kind, tang_core::pager::PageKind::Recordings | tang_core::pager::PageKind::Feed | tang_core::pager::PageKind::Radar)).then(|| {
