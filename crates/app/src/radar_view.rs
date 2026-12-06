@@ -218,6 +218,10 @@ fn key_fields(v: [&str; 4]) -> [TextFieldState; 4] {
 
 /// Metered sources: (source id, its limit in state).
 const METERED: [&str; 2] = ["rainbow", "weatherapi"];
+/// Free-plan monthly limits, used while the user hasn't entered their own
+/// (Rainbow's developer portal lists 1,000–5,000; take the lower).
+const FREE_LIMIT: [u32; 2] = [1_000, 100_000];
+fn eff_limit(i: usize, set: u32) -> u32 { if set == 0 { FREE_LIMIT[i] } else { set } }
 
 impl RadarUi {
     fn fields(&mut self) -> &mut [TextFieldState; 4] {
@@ -268,7 +272,8 @@ impl LauncherView {
         let engine = self.radar.engine.clone().unwrap_or_else(|| {
             let (rk, wk) = (self.state.radar_rainbow_key.clone(), self.state.radar_weatherapi_key.clone());
             let r = Radar::new(sources::default_chain(Some(rk), Some(wk), lat, lon), Box::new(Http::default()));
-            for (id, limit) in METERED.into_iter().zip([self.state.radar_rainbow_limit, self.state.radar_weatherapi_limit]) {
+            for (i, (id, limit)) in METERED.into_iter().zip([self.state.radar_rainbow_limit, self.state.radar_weatherapi_limit]).enumerate() {
+                let limit = eff_limit(i, limit);
                 let u = self.state.radar_usage.get(id).copied().unwrap_or_default();
                 r.set_budget(id, limit, tang_radar::budget::Usage { month: u.month, used: u.used, blocked_until: u.blocked_until });
             }
@@ -440,8 +445,7 @@ impl LauncherView {
 
     fn radar_keys_open(&mut self, cx: &mut Context<Self>) {
         let (a, b) = (self.state.radar_rainbow_key.clone(), self.state.radar_weatherapi_key.clone());
-        let lim = |n: u32| if n == 0 { String::new() } else { n.to_string() };
-        let (c, d) = (lim(self.state.radar_rainbow_limit), lim(self.state.radar_weatherapi_limit));
+        let (c, d) = (eff_limit(0, self.state.radar_rainbow_limit).to_string(), eff_limit(1, self.state.radar_weatherapi_limit).to_string());
         self.radar.keys = Some(key_fields([&a, &b, &c, &d]));
         self.radar.keys_open = true;
         self.radar.playing = false;
@@ -458,7 +462,7 @@ impl LauncherView {
     pub(super) fn radar_keys_save(&mut self, cx: &mut Context<Self>) {
         self.radar_save_usage(cx);
         if let Some([a, b, c, d]) = &self.radar.keys {
-            // A limit is digits only ("1,000" and "1000 " both read 1000); blank = none.
+            // A limit is digits only ("1,000" and "1000 " both read 1000); blank = the free plan.
             let num = |f: &TextFieldState| f.text().chars().filter(char::is_ascii_digit).collect::<String>().parse::<u32>().unwrap_or(0);
             self.state.radar_rainbow_key = a.text().trim().to_string();
             self.state.radar_weatherapi_key = b.text().trim().to_string();
@@ -492,7 +496,7 @@ impl LauncherView {
         let budgets = self.radar.engine.as_ref().map(|e| e.budgets(now_s())).unwrap_or_default();
         let used = |id: &str| -> String {
             let (limit, u) = budgets.iter().find(|b| b.0 == id).map(|b| (b.1, b.2))
-                .or_else(|| self.state.radar_usage.get(id).map(|u| (0, tang_radar::budget::Usage { month: u.month, used: u.used, blocked_until: u.blocked_until })))
+                .or_else(|| self.state.radar_usage.get(id).map(|u| (eff_limit(METERED.iter().position(|m| *m == id).unwrap_or(0), [self.state.radar_rainbow_limit, self.state.radar_weatherapi_limit][METERED.iter().position(|m| *m == id).unwrap_or(0)]), tang_radar::budget::Usage { month: u.month, used: u.used, blocked_until: u.blocked_until })))
                 .unwrap_or_default();
             let used = if u.month == tang_radar::budget::yyyymm(now_s()) { u.used } else { 0 };
             let mut s = if limit > 0 { format!("{used} of {limit} requests this month") } else { format!("{used} requests this month") };
@@ -515,7 +519,7 @@ impl LauncherView {
                 .child(div().ty(Type::Label).font_weight(gpui::FontWeight::BOLD).child(label))
                 .child(input)
                 .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{help} · {st}")))
-                .child(div().pt_1().ty(Type::Details).text_color(c(t.text_dim())).child("Requests per month (from your plan; blank = no limit)"))
+                .child(div().pt_1().ty(Type::Details).text_color(c(t.text_dim())).child("Requests per month (blank = the free plan)"))
                 .child(limit)
                 .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(use_))
         };
