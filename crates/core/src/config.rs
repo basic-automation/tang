@@ -391,6 +391,9 @@ pub struct State {
     /// System-wallpaper look can preview what the phone shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_shows: Option<crate::look::WallpaperSrc>,
+    /// How many times the radar's "two fingers move the map" hint has shown (stops at 2).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub radar_hint_seen: u8,
     /// Radar page zoom per page id (Phase 16).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub radar_zoom: std::collections::BTreeMap<String, u8>,
@@ -621,3 +624,5 @@ mod tests {
         assert_eq!(State::load(&p).unwrap(), s);
     }
 }
+
+fn is_zero_u8(v: &u8) -> bool { *v == 0 }

@@ -28,7 +28,7 @@ const SLOTS_PER_S: f32 = 1.6;
 const STEPS: f32 = 8.0;
 /// Hold on the last frame before the loop restarts.
 const HOLD_S: f32 = 1.2;
-const ZOOM_MIN: u8 = 4;
+const ZOOM_MIN: u8 = 2; // the whole world fits the page
 const ZOOM_MAX: u8 = 16; // house level (roads redraw from z14 vectors): radar is upsampled past ≈11, roads and names keep sharpening
 const ZOOM_DEFAULT: u8 = 6;
 /// Fade-in of the first frame. Later frames replace each other directly: each is a
@@ -50,7 +50,10 @@ pub(super) enum Status {
 
 #[derive(Default)]
 pub(super) struct RadarUi {
-    hosted: bool,
+    pub(super) hosted: bool,
+    /// A one-finger drag didn't change pages; the hint shows if it hasn't twice yet.
+    pub(super) hint_due: bool,
+    hint_at: Option<Instant>,
     pub(super) status: Status,
     engine: Option<Arc<Radar>>,
     tl: Option<Timeline>,
@@ -69,6 +72,8 @@ pub(super) struct RadarUi {
     /// Easing back to the place (Back to my place).
     homing: bool,
     pub(super) pinching: bool,
+    /// A finger is dragging along the timeline.
+    scrubbing: bool,
     pos: f32,
     playing: bool,
     last_tick: Option<Instant>,
@@ -603,6 +608,11 @@ impl LauncherView {
                 }
             }
         }
+        if std::mem::take(&mut self.radar.hint_due) && self.state.radar_hint_seen < 2 && self.radar.hint_at.is_none() {
+            self.state.radar_hint_seen += 1;
+            self.save_state(cx);
+            self.radar.hint_at = Some(Instant::now());
+        }
         let fade = self.radar.shown_at.map_or(1.0, |s| (s.elapsed().as_secs_f32() / FADE_S).clamp(0.0, 1.0));
         // Every image sits where its own view says, at the shown zoom and centre.
         let center = self.radar_center();
@@ -641,6 +651,7 @@ impl LauncherView {
             .child(map)
             .child(self.radar_header(&t, top, cx))
             .child(self.radar_controls(&t, bottom, cx))
+            .children(self.radar_hint(&t, bottom, window))
             .children(self.radar_message(&t))
             .children(self.radar_keys_sheet(&t, top, cx))
             .into_any_element()
@@ -756,12 +767,70 @@ impl LauncherView {
         .into_any_element()
     }
 
+    /// Drag along the timeline to scrub (a drag starting on it is the timeline's,
+    /// not a page swipe). Steps frame by frame, like the bar.
+    fn radar_scrub_drag(&self, n: usize, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity().downgrade();
+        canvas(|_, _, _| {}, move |b, _, window, _| {
+            let (x0, w): (f32, f32) = (b.origin.x.into(), b.size.width.into());
+            let slot = move |x: f32| (((x - x0) / w.max(1.0)) * n as f32).floor().clamp(0.0, n.saturating_sub(1) as f32);
+            let set = move |ent: &gpui::Entity<LauncherView>, x: f32, cx: &mut gpui::App| ent.update(cx, |v, cx| {
+                v.radar.pos = slot(x);
+                v.radar.playing = false;
+                cx.notify();
+            });
+            {
+                let entity = entity.clone();
+                window.on_mouse_event(move |e: &gpui::TouchDragEvent, phase, window, cx| {
+                    if !phase.bubble() { return }
+                    let Some(ent) = entity.upgrade() else { return };
+                    if e.phase == TouchPhase::Started {
+                        if !b.contains(&e.start_position) { return }
+                        window.prevent_default();
+                        ent.update(cx, |v, _| v.radar.scrubbing = true);
+                    } else if !ent.read(cx).radar.scrubbing { return }
+                    let p = if e.phase == TouchPhase::Started { e.start_position } else { e.position };
+                    set(&ent, p.x.into(), cx);
+                    if matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled) { ent.update(cx, |v, _| v.radar.scrubbing = false) }
+                });
+            }
+            {
+                let entity = entity.clone();
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _w, cx| {
+                    if !phase.bubble() || e.pressed_button != Some(MouseButton::Left) || !b.contains(&e.position) { return }
+                    let Some(ent) = entity.upgrade() else { return };
+                    set(&ent, e.position.x.into(), cx);
+                });
+            }
+        })
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    }
+
     fn radar_drag(&mut self, p: (f32, f32), ended: bool, vw: f32, vh: f32, cx: &mut Context<Self>) {
         let last = self.radar.grab.and_then(|g| g.last);
         if let (Some((lx, ly)), false) = (last, self.radar.pinching) { self.radar_pan_by(p.0 - lx, p.1 - ly, vw, vh) }
         self.radar.homing = false;
         self.radar.grab = if ended { None } else { Some(Grab { last: Some(p) }) };
         cx.notify();
+    }
+
+    /// "Two fingers move the map": rises in above the controls, holds, fades out.
+    fn radar_hint(&mut self, t: &Theme, bottom: f32, window: &mut gpui::Window) -> Option<AnyElement> {
+        const IN: f32 = 0.25;
+        const HOLD: f32 = 3.2;
+        let e = self.radar.hint_at?.elapsed().as_secs_f32();
+        if e > HOLD + IN { self.radar.hint_at = None; return None }
+        window.request_animation_frame();
+        let a = (e / IN).min((HOLD + IN - e) / IN).clamp(0.0, 1.0);
+        Some(
+            div().absolute().left_0().right_0().bottom(px(bottom + 96.0 - 8.0 * (1.0 - a))).flex().justify_center().opacity(a).child(
+                div().px_4().py_2().rounded(px(18.0)).bg(c(t.text())).text_color(c(t.bg())).ty(Type::Details)
+                    .child("Two fingers move the map. One finger swangs pages."),
+            )
+            .into_any_element(),
+        )
     }
 
     fn radar_header(&self, t: &Theme, top: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -828,7 +897,8 @@ impl LauncherView {
                     cx.notify();
                 }))
         };
-        let scrub = div().flex_1().h(px(44.0)).flex().items_center().gap(px(2.0)).children((0..n).map(seg))
+        let scrub = div().flex_1().h(px(44.0)).relative().flex().items_center().gap(px(2.0)).children((0..n).map(seg))
+            .child(self.radar_scrub_drag(n, cx))
             .children(self.a11y.mark("radar-scrub", tang_core::a11y::Role::Button, "Timeline", tang_core::a11y::flag::CLICKABLE));
         // Shown only once the map is panned away; fades (its space is kept).
         let away = self.tog(704, 0, self.radar.center.is_some() && !self.radar.homing);

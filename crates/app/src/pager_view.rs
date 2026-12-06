@@ -353,6 +353,9 @@ impl LauncherView {
                 self.follow = Some((now, v));
             }
             Outcome::Cancel | Outcome::Edge => {
+                // A one-finger drag on the radar map that went nowhere: maybe they
+                // meant to move the map. The page offers its two-finger hint.
+                if self.radar.hosted { self.radar.hint_due = true }
                 self.page_x.cfg = PAGE_SPRING;
                 self.page_x.release(vel, 0.0);
                 if out == Outcome::Edge {
