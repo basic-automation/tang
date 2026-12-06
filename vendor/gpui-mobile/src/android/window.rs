@@ -1535,7 +1535,42 @@ impl PlatformWindow for AndroidPlatformWindow {
             };
             let mut active_touches = HashMap::new();
             let mut fling_guard = crate::fling_guard::FlingGuard::new();
+            // Launcher patch: two-finger pinch → PinchEvent (gpui's portable
+            // recognizer has none and ignores the second contact).
+            let mut fingers: HashMap<i32, (f32, f32)> = HashMap::new();
+            let mut pinch_dist: Option<f32> = None;
             self.window.on_touch(move |touch| {
+                {
+                    let Some(w) = window.upgrade() else { return };
+                    let scale = w.scale_factor();
+                    match touch.action {
+                        0 | 2 => { fingers.insert(touch.id, (touch.x / scale, touch.y / scale)); }
+                        _ => { fingers.remove(&touch.id); }
+                    }
+                    let two: Vec<(f32, f32)> = fingers.values().copied().take(2).collect();
+                    let emit = |phase: gpui::TouchPhase, delta: f32, c: (f32, f32)| {
+                        let mut cb = cb.lock();
+                        cb(gpui::PlatformInput::Pinch(gpui::PinchEvent {
+                            position: gpui::point(gpui::px(c.0), gpui::px(c.1)),
+                            delta,
+                            modifiers: Default::default(),
+                            phase,
+                        }));
+                    };
+                    if fingers.len() >= 2 {
+                        let d = ((two[0].0 - two[1].0).powi(2) + (two[0].1 - two[1].1).powi(2)).sqrt().max(1.0);
+                        let c = ((two[0].0 + two[1].0) / 2.0, (two[0].1 + two[1].1) / 2.0);
+                        match pinch_dist {
+                            None => emit(gpui::TouchPhase::Started, 0.0, c),
+                            Some(p) if touch.action == 2 => emit(gpui::TouchPhase::Moved, d / p - 1.0, c),
+                            _ => {}
+                        }
+                        pinch_dist = Some(d);
+                    } else if pinch_dist.take().is_some() {
+                        let c = fingers.values().next().copied().unwrap_or((touch.x / scale, touch.y / scale));
+                        emit(gpui::TouchPhase::Ended, 0.0, c);
+                    }
+                }
                 let phase = match touch.action {
                     0 => gpui::TouchPhase::Started,
                     1 => gpui::TouchPhase::Ended,

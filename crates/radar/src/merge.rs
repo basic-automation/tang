@@ -25,7 +25,12 @@ pub struct Timeline { pub slots: Vec<Slot>, /// first forecast slot (= slots.len
 pub struct Opts { pub past_min: i64, pub horizon_min: i64 }
 impl Default for Opts { fn default() -> Self { Self { past_min: 120, horizon_min: 360 } } }
 
-const CACHE_CAP: usize = 512;
+/// Source tiles (decoded, pre-merge). Small: once a slot is merged its sources are
+/// rarely needed again (only low-zoom parents shared by several children).
+const CACHE_CAP: usize = 256;
+/// Merged slot tiles: a whole loop of the page's canvas (33 slots × 12 tiles) must fit,
+/// or every loop refetches and the playback stalls (≈128 KB each).
+const SLOT_CAP: usize = 900;
 /// How long a model forecast takes to fully replace the extrapolated radar.
 const HANDOFF_SECS: f32 = 3600.0;
 
@@ -34,8 +39,9 @@ pub struct Radar {
     fetch: Box<dyn Fetch>,
     frames: Mutex<Vec<Vec<Frame>>>,
     health: Mutex<Vec<Health>>,
-    cache: Mutex<HashMap<(usize, i64, u8, u32, u32), Option<Tile>>>,
-    flows: Mutex<HashMap<(i64, u8, u32, u32), motion::Flow>>,
+    cache: Mutex<HashMap<(u64, u8, u32, u32), Option<Tile>>>,
+    flows: Mutex<HashMap<(u64, u8, u32, u32), motion::Flow>>,
+    slots: Mutex<HashMap<(u64, u8, u32, u32), Tile>>,
     pub opts: Opts,
 }
 
@@ -44,7 +50,7 @@ fn backoff(failures: u32) -> i64 { (60i64 << failures.saturating_sub(1).min(5)).
 impl Radar {
     pub fn new(sources: Vec<Box<dyn Source>>, fetch: Box<dyn Fetch>) -> Self {
         let n = sources.len();
-        Self { sources, fetch, frames: Mutex::new(vec![vec![]; n]), health: Mutex::new(vec![Health::default(); n]), cache: Mutex::new(HashMap::new()), flows: Mutex::new(HashMap::new()), opts: Opts::default() }
+        Self { sources, fetch, frames: Mutex::new(vec![vec![]; n]), health: Mutex::new(vec![Health::default(); n]), cache: Mutex::new(HashMap::new()), flows: Mutex::new(HashMap::new()), slots: Mutex::new(HashMap::new()), opts: Opts::default() }
     }
 
     pub fn sources(&self) -> &[Box<dyn Source>] { &self.sources }
@@ -73,7 +79,7 @@ impl Radar {
     }
 
     /// Drop cached tiles (after a refresh brought new frames).
-    pub fn clear_cache(&self) { self.cache.lock().unwrap().clear(); self.flows.lock().unwrap().clear() }
+    pub fn clear_cache(&self) { self.cache.lock().unwrap().clear(); self.flows.lock().unwrap().clear(); self.slots.lock().unwrap().clear() }
 
     pub fn fetcher(&self) -> &dyn Fetch { &*self.fetch }
 
@@ -114,12 +120,12 @@ impl Radar {
         let a = self.slot_tile(tl, i, z, x, y);
         if f < 1e-3 || i + 1 >= n { return a }
         let b = self.slot_tile(tl, i + 1, z, x, y);
-        let key = (tl.slots[i].time, z, x, y);
+        let key = (slot_key(tl, i) ^ slot_key(tl, i + 1).rotate_left(1), z, x, y);
         let cached = self.flows.lock().unwrap().get(&key).cloned();
         let flow = cached.unwrap_or_else(|| {
             let f = motion::flow(&a, &b);
             let mut c = self.flows.lock().unwrap();
-            if c.len() >= CACHE_CAP { c.clear() }
+            if c.len() >= SLOT_CAP { c.clear() }
             c.insert(key, f.clone());
             f
         });
@@ -128,8 +134,8 @@ impl Radar {
 
     /// A slot's merged tile, with the model hand-off applied to forecast slots.
     pub fn slot_tile(&self, tl: &Timeline, i: usize, z: u8, x: u32, y: u32) -> Tile {
-        let key = (usize::MAX, tl.slots[i].time, z, x, y);
-        if let Some(Some(t)) = self.cache.lock().unwrap().get(&key) { return t.clone() }
+        let key = (slot_key(tl, i), z, x, y);
+        if let Some(t) = self.slots.lock().unwrap().get(&key) { return t.clone() }
         let slot = &tl.slots[i];
         let mut t = self.tile(slot, z, x, y);
         let model_led = slot.picks.first().is_some_and(|(si, _)| self.sources[*si].is_model());
@@ -145,10 +151,16 @@ impl Radar {
                 t = blend::mix(&ext, &t, blend::smooth(lead / HANDOFF_SECS));
             }
         }
-        let mut c = self.cache.lock().unwrap();
-        if c.len() >= CACHE_CAP { c.clear() }
-        c.insert(key, Some(t.clone()));
+        let mut c = self.slots.lock().unwrap();
+        if c.len() >= SLOT_CAP { c.retain(|k, _| k.1 == z) } // other zooms go first
+        if c.len() >= SLOT_CAP { c.clear() }
+        c.insert(key, t.clone());
         t
+    }
+
+    /// Is slot `i`'s tile merged and cached (so painting it costs no fetch)?
+    pub fn has_slot(&self, tl: &Timeline, i: usize, z: u8, x: u32, y: u32) -> bool {
+        i < tl.slots.len() && self.slots.lock().unwrap().contains_key(&(slot_key(tl, i), z, x, y))
     }
 
     fn source_tile(&self, si: usize, fr: &Frame, z: u8, x: u32, y: u32) -> Option<Tile> {
@@ -156,7 +168,7 @@ impl Radar {
         let mz = z.min(s.max_zoom());
         let d = z - mz;
         let (px, py) = (x >> d, y >> d);
-        let key = (si, fr.time, mz, px, py);
+        let key = (hash(&(si, &fr.url, fr.time)), mz, px, py);
         let cached = self.cache.lock().unwrap().get(&key).cloned();
         let parent = match cached {
             Some(t) => t,
@@ -172,6 +184,24 @@ impl Radar {
         }?;
         Some(if d == 0 { parent } else { parent.zoom_into(z, x, y) })
     }
+}
+
+fn hash<T: std::hash::Hash>(v: &T) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault};
+    BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default().hash_one(v)
+}
+
+/// What a slot's merged tile depends on: its picks, and for forecast slots inside the
+/// hand-off hour the two radar frames it extrapolates. Keyed this way the caches survive
+/// a refresh: only slots whose inputs changed are rebuilt.
+fn slot_key(tl: &Timeline, i: usize) -> u64 {
+    let Some(s) = tl.slots.get(i) else { return 0 };
+    let urls = |s: &Slot| s.picks.iter().map(|(si, f)| (*si, f.url.clone(), f.time)).collect::<Vec<_>>();
+    let mut k = vec![(s.time, urls(s))];
+    if s.kind == Kind::Forecast && tl.now_index >= 2 && ((s.time - tl.slots[tl.now_index - 1].time) as f32) < HANDOFF_SECS {
+        for j in [tl.now_index - 2, tl.now_index - 1] { k.push((tl.slots[j].time, urls(&tl.slots[j]))) }
+    }
+    hash(&k)
 }
 
 fn nearest(fr: &[Frame], kind: Kind, t: i64, tol: i64) -> Option<&Frame> {

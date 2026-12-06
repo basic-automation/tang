@@ -8,7 +8,8 @@ lto = "thin"
 strip = true
 
 # Vendored gpui-mobile @ 5fd54f4 with one launcher patch: host.rs can open a
-# transparent (pre-multiplied alpha) window so the wallpaper shows through.
+# transparent (pre-multiplied alpha) window so the wallpaper shows through; and
+# android/window.rs turns two-finger touches into PinchEvents (radar map zoom).
 [patch."https://github.com/itsbalamurali/gpui-mobile"]
 gpui-mobile = { path = "vendor/gpui-mobile" }
 

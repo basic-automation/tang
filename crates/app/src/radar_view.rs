@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{div, img, prelude::*, px, AnyElement, Context, RenderImage};
+use gpui::{canvas, div, img, prelude::*, px, AnyElement, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, RenderImage, TouchPhase};
 use tang_radar::{basemap, http::Http, sources, Radar, Ramp, Timeline, TILE};
 use tang_theme::{Rgb, Theme};
 use tang_ui::glyph::Glyph;
@@ -25,14 +25,16 @@ const CW: usize = COLS * TILE;
 const CH: usize = ROWS * TILE;
 /// Loop speed (timeline slots per second) and in-between steps per slot.
 const SLOTS_PER_S: f32 = 1.6;
-const STEPS: f32 = 4.0;
+const STEPS: f32 = 8.0;
 /// Hold on the last frame before the loop restarts.
 const HOLD_S: f32 = 1.2;
 const ZOOM_MIN: u8 = 4;
 const ZOOM_MAX: u8 = 9;
 const ZOOM_DEFAULT: u8 = 6;
-/// Cross-fade between consecutive finished frames.
-const FADE_S: f32 = 0.14;
+/// Fade-in of the first frame. Later frames replace each other directly: each is a
+/// motion-morphed in-between a small step from the last, and cross-fading two
+/// translucent radar images made light rain pulse (flash) on every step.
+const FADE_S: f32 = 0.25;
 /// Frame lists are re-fetched this often while the page is on screen.
 const REFRESH_S: u64 = 300;
 
@@ -55,20 +57,35 @@ pub(super) struct RadarUi {
     loaded_at: Option<Instant>,
     /// Where the map is centred (the Lowdown's weather place).
     place: Option<(f64, f64, String)>,
+    /// Integer zoom the frames are painted at (where `zf_to` settles).
     z: u8,
+    /// Shown zoom (fractional while pinching or easing) and where it eases to.
+    zf: f32,
+    zf_to: f32,
+    /// Map centre in world units (0..1, Web Mercator); None = the weather place.
+    center: Option<(f64, f64)>,
+    /// A drag or pinch on the map: last finger position, and whether two fingers are down.
+    grab: Option<Grab>,
+    /// Easing back to the place (Back to my place).
+    homing: bool,
+    pinching: bool,
     pos: f32,
     playing: bool,
     last_tick: Option<Instant>,
     hold: f32,
-    /// Newest finished frame and the one it fades over.
-    cur: Option<(Arc<RenderImage>, f32)>,
-    prev: Option<Arc<RenderImage>>,
+    /// Newest finished frame (with its slot position and the view it was painted
+    /// for) and the one it fades over. Each image is placed by its own view, so a
+    /// pan or zoom moves what's on screen at once and the repaint lands in place.
+    cur: Option<(Arc<RenderImage>, f32, View)>,
+    prev: Option<(Arc<RenderImage>, View)>,
     shown_at: Option<Instant>,
     busy: bool,
+    /// A background job is merging upcoming slots ahead of playback.
+    warm_busy: bool,
     gen: u64,
     theme_key: u64,
     /// Themed coastlines and borders for (zoom, theme key).
-    base: Option<(u8, u64, Arc<RenderImage>)>,
+    base: Option<(View, u64, Arc<RenderImage>)>,
     base_busy: bool,
     /// "Radar sources" sheet: paid keys.
     keys_open: bool,
@@ -76,17 +93,29 @@ pub(super) struct RadarUi {
     last_msg: std::cell::Cell<Option<(&'static str, &'static str)>>,
 }
 
-/// Map view: zoom and the canvas's top-left in global pixels at that zoom.
 #[derive(Clone, Copy)]
-struct View { z: u8, ox: f64, oy: f64 }
+pub(super) struct Grab { last: Option<(f32, f32)> }
+
+/// lon/lat → world units (0..1 each way, Web Mercator, y down).
+fn world(lat: f64, lon: f64) -> (f64, f64) {
+    let r = lat.to_radians();
+    ((lon + 180.0) / 360.0, (1.0 - (r.tan() + 1.0 / r.cos()).ln() / std::f64::consts::PI) / 2.0)
+}
+
+/// Map view: zoom and the canvas's top-left in global pixels at that zoom.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct View { z: u8, ox: f64, oy: f64 }
 
 impl View {
-    fn centred(z: u8, lat: f64, lon: f64) -> Self {
+    fn at(z: u8, (wx, wy): (f64, f64)) -> Self {
         let n = (1u64 << z) as f64 * TILE as f64;
-        let gx = (lon + 180.0) / 360.0 * n;
-        let r = lat.to_radians();
-        let gy = (1.0 - (r.tan() + 1.0 / r.cos()).ln() / std::f64::consts::PI) / 2.0 * n;
-        Self { z, ox: gx - CW as f64 / 2.0, oy: gy - CH as f64 / 2.0 }
+        // Whole pixels: a repaint for the same spot is the same view.
+        Self { z, ox: (wx * n - CW as f64 / 2.0).round(), oy: (wy * n - CH as f64 / 2.0).round() }
+    }
+    /// The canvas's top-left corner and size, in world units.
+    fn world_rect(&self) -> (f64, f64, f64, f64) {
+        let n = (1u64 << self.z) as f64 * TILE as f64;
+        (self.ox / n, self.oy / n, CW as f64 / n, CH as f64 / n)
     }
     /// Tiles touching the canvas, with where each lands on it.
     fn tiles(&self) -> Vec<(u32, u32, i64, i64)> {
@@ -191,6 +220,7 @@ impl LauncherView {
         self.radar.playing = false;
         self.radar.last_tick = None;
         self.radar.gen += 1;
+        self.radar.warm_busy = false;
         self.radar.busy = false;
     }
 
@@ -199,7 +229,8 @@ impl LauncherView {
         let w = &self.layout.weather;
         // motion: static (data, not an element)
         self.radar.place = w.has_place().then(|| (w.lat, w.lon, w.place.clone()));
-        self.radar.z = self.state.radar_zoom.get(&self.radar_page_id()).copied().unwrap_or(ZOOM_DEFAULT).clamp(ZOOM_MIN, ZOOM_MAX);
+        let z = self.state.radar_zoom.get(&self.radar_page_id()).copied().unwrap_or(ZOOM_DEFAULT).clamp(ZOOM_MIN, ZOOM_MAX);
+        if z != self.radar.z || self.radar.zf == 0.0 { (self.radar.z, self.radar.zf, self.radar.zf_to) = (z, z as f32, z as f32) }
         if self.radar.place.is_none() {
             self.radar.status = Status::NoPlace;
             return;
@@ -220,11 +251,12 @@ impl LauncherView {
         });
         self.radar.engine = Some(engine.clone());
         self.radar.gen += 1;
+        self.radar.warm_busy = false;
         let gen = self.radar.gen;
         let task = cx.background_executor().spawn(async move {
             let now = now_s();
             let ok = engine.refresh(now);
-            engine.clear_cache();
+            // No clear: caches are keyed by each slot's inputs, so unchanged slots stay.
             (ok, engine.timeline(now), engine.health())
         });
         cx.spawn(async move |this, cx| {
@@ -241,9 +273,10 @@ impl LauncherView {
                     v.radar.pos = tl.now_index.saturating_sub(1) as f32;
                     v.radar.tl = Some(tl);
                     v.radar.status = Status::Ready;
-                    v.radar.cur = None;
-                    v.radar.prev = None;
+                    // Keep what's shown (no blank flash); -1 forces a repaint.
+                    if let Some(c) = v.radar.cur.as_mut() { c.1 = -1.0 }
                     v.radar.busy = false;
+                    v.radar.warm_busy = false;
                 }
                 cx.notify();
             });
@@ -253,15 +286,18 @@ impl LauncherView {
 
     fn radar_view(&self) -> Option<View> {
         let (lat, lon, _) = self.radar.place.clone()?;
-        Some(View::centred(self.radar.z, lat, lon))
+        Some(View::at(self.radar.z, self.radar.center.unwrap_or_else(|| world(lat, lon))))
     }
 
     /// Ask for the frame at the (quantised) current position if none is in flight.
     fn radar_request(&mut self, cx: &mut Context<Self>) {
         if self.radar.busy { return }
         let (Some(engine), Some(tl), Some(view)) = (self.radar.engine.clone(), self.radar.tl.clone(), self.radar_view()) else { return };
-        let q = (self.radar.pos * STEPS).round() / STEPS;
-        if self.radar.cur.as_ref().is_some_and(|(_, p)| (*p - q).abs() < 1e-3) { return }
+        // Paint one step ahead of the clock while playing, so the next in-between is
+        // ready (and fading in) by the time the loop gets there.
+        let last = tl.slots.len().saturating_sub(1) as f32;
+        let q = if self.radar.playing && self.radar.pos < last { (((self.radar.pos * STEPS).floor() + 1.0) / STEPS).min(last) } else { (self.radar.pos * STEPS).round() / STEPS };
+        if self.radar.cur.as_ref().is_some_and(|(_, p, v)| (*p - q).abs() < 1e-3 && *v == view) { return }
         self.radar.busy = true;
         let gen = self.radar.gen;
         let ramp = ramp_for(self.themes.active());
@@ -272,12 +308,33 @@ impl LauncherView {
                 if v.radar.gen != gen { return }
                 v.radar.busy = false;
                 if let Some(im) = im {
-                    v.radar.prev = v.radar.cur.take().map(|(i, _)| i);
-                    v.radar.cur = Some((im, q));
-                    v.radar.shown_at = Some(Instant::now());
+                    let first = v.radar.cur.is_none();
+                    v.radar.prev = v.radar.cur.take().map(|(i, _, w)| (i, w));
+                    v.radar.cur = Some((im, q, view));
+                    if first { v.radar.shown_at = Some(Instant::now()) }
                 }
                 cx.notify();
             });
+        })
+        .detach();
+    }
+
+    /// Merge the next not-yet-cached slots in the background so playback never waits
+    /// on the network (first loop) and paints stay ~16 ms.
+    fn radar_warm(&mut self, cx: &mut Context<Self>) {
+        if self.radar.warm_busy { return }
+        let (Some(engine), Some(tl), Some(view)) = (self.radar.engine.clone(), self.radar.tl.clone(), self.radar_view()) else { return };
+        let n = tl.slots.len();
+        if n == 0 { return }
+        let tiles = view.tiles();
+        let start = self.radar.pos.floor() as usize;
+        let Some(i) = (0..n).map(|k| (start + k) % n).find(|i| tiles.iter().any(|(x, y, _, _)| !engine.has_slot(&tl, *i, view.z, *x, *y))) else { return };
+        self.radar.warm_busy = true;
+        let gen = self.radar.gen;
+        let task = cx.background_executor().spawn(async move { for (x, y, _, _) in tiles { engine.slot_tile(&tl, i, view.z, x, y); } });
+        cx.spawn(async move |this, cx| {
+            task.await;
+            let _ = this.update(cx, |v, cx| { if v.radar.gen == gen { v.radar.warm_busy = false; cx.notify() } });
         })
         .detach();
     }
@@ -287,16 +344,15 @@ impl LauncherView {
         let key = theme_key(self.themes.active());
         if self.radar.theme_key != key {
             self.radar.theme_key = key;
-            self.radar.cur = None;
-            self.radar.prev = None;
+            if let Some(c) = self.radar.cur.as_mut() { c.1 = -1.0 }
         }
     }
 
     /// Coastlines and borders for the view, in the look's text colour. Background.
     fn radar_base(&mut self, cx: &mut Context<Self>) {
         let key = theme_key(self.themes.active());
-        if self.radar.base_busy || self.radar.base.as_ref().is_some_and(|(z, k, _)| *z == self.radar.z && *k == key) { return }
         let Some(view) = self.radar_view() else { return };
+        if self.radar.base_busy || self.radar.base.as_ref().is_some_and(|(v, k, _)| *v == view && *k == key) { return }
         self.radar.base_busy = true;
         let st = basemap::Style::themed(rgb3(self.themes.active().text()));
         let task = cx.background_executor().spawn(async move {
@@ -309,7 +365,7 @@ impl LauncherView {
             let im = task.await;
             let _ = this.update(cx, |v, cx| {
                 v.radar.base_busy = false;
-                if let Some(im) = im { v.radar.base = Some((view.z, key, im)) }
+                if let Some(im) = im { v.radar.base = Some((view, key, im)) }
                 cx.notify();
             });
         })
@@ -396,18 +452,90 @@ impl LauncherView {
         )
     }
 
+    /// −/+ buttons: ease one level, about the map centre.
     fn radar_zoom(&mut self, d: i32, cx: &mut Context<Self>) {
-        let z = (self.radar.z as i32 + d).clamp(ZOOM_MIN as i32, ZOOM_MAX as i32) as u8;
+        let to = (self.radar.zf_to.round() + d as f32).clamp(ZOOM_MIN as f32, ZOOM_MAX as f32);
+        self.radar.zf_to = to;
+        self.radar_commit_zoom(cx);
+        cx.notify();
+    }
+
+    /// The painted zoom follows where the shown zoom is heading; remembered per page.
+    fn radar_commit_zoom(&mut self, cx: &mut Context<Self>) {
+        let z = self.radar.zf_to.round().clamp(ZOOM_MIN as f32, ZOOM_MAX as f32) as u8;
         if z == self.radar.z { return }
         self.radar.z = z;
         let id = self.radar_page_id();
         self.state.radar_zoom.insert(id, z);
         self.save_state(cx);
+        // In-flight work is for the old zoom: drop it (the shown images stay, placed by
+        // their own views, until the new ones land).
         self.radar.gen += 1;
+        self.radar.warm_busy = false;
         self.radar.busy = false;
-        self.radar.cur = None;
-        self.radar.prev = None;
+    }
+
+    /// The map centre now (world units), panned or the place.
+    fn radar_center(&self) -> Option<(f64, f64)> {
+        let (lat, lon, _) = self.radar.place.clone()?;
+        Some(self.radar.center.unwrap_or_else(|| world(lat, lon)))
+    }
+
+    /// Page px per world unit at the shown zoom (`Cover` scale of the canvas).
+    fn radar_unit(&self, vw: f32, vh: f32) -> f64 {
+        let s0 = (vw / CW as f32).max(vh / CH as f32) as f64;
+        s0 * TILE as f64 * 2f64.powf(self.radar.zf as f64)
+    }
+
+    /// Drag the map by (dx, dy) page px.
+    fn radar_pan_by(&mut self, dx: f32, dy: f32, vw: f32, vh: f32) {
+        let Some((cx0, cy0)) = self.radar_center() else { return };
+        let u = self.radar_unit(vw, vh);
+        self.radar.center = Some(((cx0 - dx as f64 / u).clamp(0.0, 1.0), (cy0 - dy as f64 / u).clamp(0.02, 0.98)));
+    }
+
+    /// Pinch by factor `k` about page point (fx, fy): the spot under the fingers stays put.
+    fn radar_pinch_by(&mut self, k: f32, fx: f32, fy: f32, vw: f32, vh: f32) {
+        let Some((cx0, cy0)) = self.radar_center() else { return };
+        let u0 = self.radar_unit(vw, vh);
+        let (ox, oy) = ((fx - vw / 2.0) as f64, (fy - vh / 2.0) as f64);
+        let (wx, wy) = (cx0 + ox / u0, cy0 + oy / u0);
+        self.radar.zf = (self.radar.zf + k.max(0.05).log2()).clamp(ZOOM_MIN as f32 - 0.4, ZOOM_MAX as f32 + 0.4);
+        self.radar.zf_to = self.radar.zf;
+        let u1 = self.radar_unit(vw, vh);
+        self.radar.center = Some((wx - ox / u1, (wy - oy / u1).clamp(0.02, 0.98)));
+    }
+
+    /// Back to the weather place.
+    fn radar_recenter(&mut self, cx: &mut Context<Self>) {
+        if self.radar.center.is_some() { self.radar.homing = true }
         cx.notify();
+    }
+
+    /// Ease the shown zoom toward its target; true while moving.
+    fn radar_ease_zoom(&mut self, dt: f32) -> bool {
+        if self.radar.homing {
+            let home = self.radar.place.as_ref().map(|(lat, lon, _)| world(*lat, *lon));
+            match (self.radar.center, home) {
+                (Some((x, y)), Some((hx, hy))) if self.radar.grab.is_none() => {
+                    let k = (dt as f64 * 10.0).min(1.0);
+                    let (nx, ny) = (x + (hx - x) * k, y + (hy - y) * k);
+                    // Done within a tenth of a canvas pixel at the painted zoom.
+                    if ((nx - hx).abs() + (ny - hy).abs()) * TILE as f64 * 2f64.powi(self.radar.z as i32) < 0.1 {
+                        self.radar.center = None;
+                        self.radar.homing = false;
+                    } else {
+                        self.radar.center = Some((nx, ny));
+                    }
+                    return true;
+                }
+                _ => self.radar.homing = false,
+            }
+        }
+        let d = self.radar.zf_to - self.radar.zf;
+        if d.abs() < 1e-3 { self.radar.zf = self.radar.zf_to; return false }
+        self.radar.zf += d * (dt * 14.0).min(1.0);
+        true
     }
 
     /// Advance the loop clock; returns whether frames should keep coming.
@@ -424,7 +552,11 @@ impl LauncherView {
             self.radar.hold += dt;
             if self.radar.hold >= HOLD_S { self.radar.pos = 0.0; self.radar.hold = 0.0 }
         } else {
-            self.radar.pos = (self.radar.pos + dt * SLOTS_PER_S).min(last);
+            // Never run past what's painted (paints run a step ahead): a slot that is still downloading holds
+            // the loop on the last frame instead of the loop skipping to whatever lands.
+            let Some(shown) = self.radar.cur.as_ref().map(|(_, q, _)| *q) else { return true };
+            let next = (self.radar.pos + dt * SLOTS_PER_S).min(last).min(shown.max(0.0));
+            self.radar.pos = self.radar.pos.max(next);
         }
         true
     }
@@ -432,37 +564,59 @@ impl LauncherView {
     pub(super) fn radar_page(&mut self, top: f32, bottom: f32, window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.radar.hosted { self.radar_enter(cx) }
         let t = self.themes.active().clone();
+        let vs = window.viewport_size();
+        let (vw, vh): (f32, f32) = (vs.width.into(), vs.height.into());
         if self.radar.status == Status::Ready {
             if self.radar.loaded_at.is_some_and(|l| l.elapsed().as_secs() >= REFRESH_S) { self.radar_load(cx) }
             self.radar_theme_check();
-            self.radar_base(cx);
             // Hold the loop still while the pager moves: a new 768×1024 frame upload
             // mid-swipe costs a vsync (frame-check: 2.7% janky with it).
             let moving = self.page_x.pos.abs() > 1e-3 || self.hpan.start.is_some();
+            let dt = self.radar.last_tick.map_or(0.0, |t| t.elapsed().as_secs_f32()).min(0.1);
+            let easing = self.radar_ease_zoom(dt);
             if moving {
                 self.radar.last_tick = None;
                 if self.radar.shown_at.is_some_and(|t| t.elapsed().as_secs_f32() < FADE_S) { window.request_animation_frame() }
             } else {
-                if self.radar_tick() { window.request_animation_frame() }
-                self.radar_request(cx);
+                if self.radar_tick() || easing { window.request_animation_frame() }
+                // While a finger is on the map the shown images just move; repaint
+                // once it lets go (a frame painted mid-drag is stale on arrival).
+                if self.radar.grab.is_none() {
+                    self.radar_base(cx);
+                    self.radar_request(cx);
+                    self.radar_warm(cx);
+                }
             }
         }
         let fade = self.radar.shown_at.map_or(1.0, |s| (s.elapsed().as_secs_f32() / FADE_S).clamp(0.0, 1.0));
-        let layer = |im: Arc<RenderImage>, a: f32| div().absolute().inset_0().child(img(im).size_full().object_fit(gpui::ObjectFit::Cover)).opacity(a);
+        // Every image sits where its own view says, at the shown zoom and centre.
+        let center = self.radar_center();
+        let u = self.radar_unit(vw, vh);
+        let place_at = |v: &View| -> Option<(f32, f32, f32, f32)> {
+            let (cx0, cy0) = center?;
+            let (x, y, w, h) = v.world_rect();
+            Some((vw / 2.0 + ((x - cx0) * u) as f32, vh / 2.0 + ((y - cy0) * u) as f32, (w * u) as f32, (h * u) as f32))
+        };
+        let layer = |im: Arc<RenderImage>, v: &View, a: f32| place_at(v).map(|(x, y, w, h)| {
+            div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).child(img(im).size_full()).opacity(a)
+        });
+        let dot = self.radar.place.as_ref().and_then(|(lat, lon, _)| {
+            let (cx0, cy0) = center?;
+            let (wx, wy) = world(*lat, *lon);
+            Some((vw / 2.0 + ((wx - cx0) * u) as f32, vh / 2.0 + ((wy - cy0) * u) as f32))
+        });
         let map = div()
             .absolute()
             .inset_0()
             .bg(c(t.bg()))
             .overflow_hidden()
-            .children(self.radar.base.as_ref().map(|(_, _, im)| layer(im.clone(), 1.0)))
-            .children(self.radar.prev.clone().filter(|_| fade < 1.0).map(|im| layer(im, 1.0)))
-            .children(self.radar.cur.as_ref().map(|(im, _)| layer(im.clone(), fade)))
-            .children(self.radar.place.as_ref().map(|_| {
-                // You are here: the canvas centre is the page centre under `Cover`.
-                div().absolute().inset_0().flex().items_center().justify_center().child(
-                    div().size(px(14.0)).rounded(px(7.0)).bg(c(t.accent())).border_2().border_color(c(t.bg())),
-                )
-            }));
+            .children(self.radar.base.as_ref().and_then(|(v, _, im)| layer(im.clone(), v, 1.0)))
+            .children(self.radar.cur.as_ref().and_then(|(im, _, v)| layer(im.clone(), v, fade)))
+            .children(dot.map(|(x, y)| {
+                // You are here.
+                div().absolute().left(px(x - 7.0)).top(px(y - 7.0)).size(px(14.0)).rounded(px(7.0)).bg(c(t.accent())).border_2().border_color(c(t.bg()))
+            }))
+            .child(self.radar_gestures(top, bottom, vw, vh, cx));
         div()
             .id("radar-page")
             .size_full()
@@ -474,6 +628,93 @@ impl LauncherView {
             .children(self.radar_message(&t))
             .children(self.radar_keys_sheet(&t, top, cx))
             .into_any_element()
+    }
+
+    /// Drag to pan, pinch to zoom. The map claims a drag that starts on it, away
+    /// from the screen's side edges (those still swipe pages) and the header/controls.
+    fn radar_gestures(&self, top: f32, bottom: f32, vw: f32, vh: f32, cx: &mut Context<Self>) -> AnyElement {
+        const EDGE: f32 = 28.0;
+        let entity = cx.entity().downgrade();
+        let (y0, y1) = (top + 84.0, vh - bottom - 112.0);
+        let on_map = move |p: gpui::Point<gpui::Pixels>| {
+            let (x, y): (f32, f32) = (p.x.into(), p.y.into());
+            x > EDGE && x < vw - EDGE && y > y0 && y < y1
+        };
+        canvas(|_, _, _| {}, move |_, _, window, _| {
+            // Touch drag (one finger).
+            {
+                let entity = entity.clone();
+                window.on_mouse_event(move |e: &gpui::TouchDragEvent, phase, window, cx| {
+                    if !phase.bubble() { return }
+                    let Some(ent) = entity.upgrade() else { return };
+                    if e.phase == TouchPhase::Started {
+                        if !on_map(e.start_position) || ent.read(cx).radar.keys_open { return }
+                        window.prevent_default();
+                    } else if ent.read(cx).radar.grab.is_none() {
+                        return;
+                    }
+                    let p = if e.phase == TouchPhase::Started { e.start_position } else { e.position };
+                    let ended = matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                    ent.update(cx, |v, cx| v.radar_drag((p.x.into(), p.y.into()), ended, vw, vh, cx));
+                });
+            }
+            // Mouse drag (desktop).
+            {
+                let entity1 = entity.clone();
+                window.on_mouse_event(move |e: &MouseDownEvent, phase, _w, cx| {
+                    if !phase.bubble() || e.button != MouseButton::Left || !on_map(e.position) { return }
+                    let Some(ent) = entity1.upgrade() else { return };
+                    if ent.read(cx).radar.keys_open { return }
+                    ent.update(cx, |v, cx| v.radar_drag((e.position.x.into(), e.position.y.into()), false, vw, vh, cx));
+                });
+                let entity2 = entity.clone();
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _w, cx| {
+                    if !phase.bubble() || e.pressed_button != Some(MouseButton::Left) { return }
+                    let Some(ent) = entity2.upgrade() else { return };
+                    if ent.read(cx).radar.grab.is_none() { return }
+                    ent.update(cx, |v, cx| v.radar_drag((e.position.x.into(), e.position.y.into()), false, vw, vh, cx));
+                });
+                let entity3 = entity.clone();
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _w, cx| {
+                    if !phase.bubble() { return }
+                    let Some(ent) = entity3.upgrade() else { return };
+                    if ent.read(cx).radar.grab.is_none() { return }
+                    ent.update(cx, |v, cx| v.radar_drag((e.position.x.into(), e.position.y.into()), true, vw, vh, cx));
+                });
+            }
+            // Pinch (two fingers; touchpad on desktop).
+            {
+                let entity = entity.clone();
+                window.on_mouse_event(move |e: &gpui::PinchEvent, phase, _w, cx| {
+                    if !phase.bubble() { return }
+                    let Some(ent) = entity.upgrade() else { return };
+                    ent.update(cx, |v, cx| {
+                        let ended = matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                        v.radar.pinching = !ended;
+                        // The finger that stays must not jump the map when the pinch ends.
+                        if let Some(g) = v.radar.grab.as_mut() { g.last = None }
+                        if ended {
+                            v.radar.zf_to = v.radar.zf.round().clamp(ZOOM_MIN as f32, ZOOM_MAX as f32);
+                        } else {
+                            v.radar_pinch_by(1.0 + e.delta, e.position.x.into(), e.position.y.into(), vw, vh);
+                        }
+                        v.radar_commit_zoom(cx);
+                        cx.notify();
+                    });
+                });
+            }
+        })
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    }
+
+    fn radar_drag(&mut self, p: (f32, f32), ended: bool, vw: f32, vh: f32, cx: &mut Context<Self>) {
+        let last = self.radar.grab.and_then(|g| g.last);
+        if let (Some((lx, ly)), false) = (last, self.radar.pinching) { self.radar_pan_by(p.0 - lx, p.1 - ly, vw, vh) }
+        self.radar.homing = false;
+        self.radar.grab = if ended { None } else { Some(Grab { last: Some(p) }) };
+        cx.notify();
     }
 
     fn radar_header(&self, t: &Theme, top: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -523,25 +764,29 @@ impl LauncherView {
                 v.radar.last_tick = None;
                 cx.notify();
             }));
-        // Scrub: one tap target per slot; the fill shows the position, a tick marks now.
-        let scrub = div().flex_1().h(px(44.0)).relative().flex().items_center().child(
-            div().relative().w_full().h(px(6.0)).rounded(px(3.0)).bg(ca(fg, 0x33))
-                .child(div().absolute().left_0().top_0().bottom_0().rounded(px(3.0)).bg(c(t.accent())).w(gpui::relative(if n > 1 { pos / (n - 1) as f32 } else { 0.0 })))
-                .child({
-                    // The "now" tick fades in with the timeline.
-                    let a = self.tog(701, 0, n > 1 && now_i > 0);
-                    let at = if n > 1 { now_i.saturating_sub(1) as f32 / (n - 1) as f32 } else { 0.0 };
-                    div().absolute().top(px(-5.0)).h(px(16.0)).w(px(2.0)).bg(c(fg)).left(gpui::relative(at)).opacity(a)
-                }),
-        )
-        .child(div().absolute().inset_0().flex().children((0..n).map(|i| {
-            div().id(("radar-slot", i)).flex_1().h_full().on_click(cx.listener(move |v, _, _w, cx| {
-                v.radar.pos = i as f32;
-                v.radar.playing = false;
-                cx.notify();
-            }))
-        })))
-        .children(self.a11y.mark("radar-scrub", tang_core::a11y::Role::Button, "Timeline", tang_core::a11y::flag::CLICKABLE));
+        // Scrub: one segment per frame the data has (10 min of radar or forecast, then
+        // 30 min further out). It steps with the shown frame, never fills smoothly:
+        // played frames are filled, the shown one is full strength, forecast frames sit
+        // past a gap after "now".
+        let shown = (pos.round() as usize).min(n.saturating_sub(1));
+        let seg = |i: usize| {
+            let fc = i >= now_i;
+            let col = if i < shown { ca(t.accent(), 0x99) } else if i == shown { c(t.accent()) } else { ca(fg, if fc { 0x22 } else { 0x40 }) };
+            div().id(("radar-slot", i)).flex_1().h_full().flex().items_center()
+                .when(i == now_i && i > 0, |d| d.ml(px(5.0))) // motion: static (layout: the gap at "now")
+                .child(div().w_full().h(px(if i == shown { 10.0 } else { 6.0 })).rounded(px(3.0)).bg(col))
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    v.radar.pos = i as f32;
+                    v.radar.playing = false;
+                    cx.notify();
+                }))
+        };
+        let scrub = div().flex_1().h(px(44.0)).flex().items_center().gap(px(2.0)).children((0..n).map(seg))
+            .children(self.a11y.mark("radar-scrub", tang_core::a11y::Role::Button, "Timeline", tang_core::a11y::flag::CLICKABLE));
+        // Shown only once the map is panned away; fades (its space is kept).
+        let away = self.tog(704, 0, self.radar.center.is_some() && !self.radar.homing);
+        let recenter = self.icon_btn("radar-recenter", "", "Back to my place", Glyph::Crosshair, fg, 44.0).opacity(away)
+            .on_click(cx.listener(|v, _, _w, cx| v.radar_recenter(cx)));
         let zoom_out = div().id("radar-zoom-out").size(px(44.0)).rounded(px(22.0)).flex().items_center().justify_center().active(|d| d.bg(ca(fg, 0x2e)))
             .children(self.a11y.mark("radar-zoom-out", tang_core::a11y::Role::Button, "Zoom out", tang_core::a11y::flag::CLICKABLE))
             .child(div().ty(Type::H3).child("−"))
@@ -562,7 +807,7 @@ impl LauncherView {
             .flex_col()
             .gap_1()
             .children(credits.map(|s| div().flex().child(div().max_w_full().px_2().rounded(px(8.0)).bg(ca(t.bg(), 0xb3)).overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::Details).text_color(c(t.text_dim())).child(s))))
-            .child(div().px_2().py_1().rounded(px(22.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().gap_1().child(play).child(scrub).child(zoom_out).child(zoom_in))
+            .child(div().px_2().py_1().rounded(px(22.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().gap_1().child(play).child(scrub).child(recenter).child(zoom_out).child(zoom_in))
             .into_any_element()
     }
 
@@ -605,7 +850,7 @@ mod tests {
 
     #[test]
     fn view_centres_and_covers_canvas() {
-        let v = View::centred(6, 41.6, -93.6);
+        let v = View::at(6, world(41.6, -93.6));
         let tiles = v.tiles();
         assert!(tiles.len() >= COLS * ROWS);
         // Every canvas pixel is covered by some tile.
