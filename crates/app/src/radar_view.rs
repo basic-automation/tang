@@ -103,7 +103,7 @@ pub(super) struct RadarUi {
     has_streets: bool,
     /// "Radar sources" sheet: paid keys.
     keys_open: bool,
-    keys: Option<[TextFieldState; 2]>,
+    keys: Option<[TextFieldState; 4]>,
     last_msg: std::cell::Cell<Option<(&'static str, &'static str)>>,
 }
 
@@ -219,8 +219,8 @@ fn key_fields(v: [&str; 4]) -> [TextFieldState; 4] {
 /// Metered sources: (source id, its limit in state).
 const METERED: [&str; 2] = ["rainbow", "weatherapi"];
 /// Free-plan monthly limits, used while the user hasn't entered their own
-/// (Rainbow's developer portal lists 1,000–5,000; take the lower).
-const FREE_LIMIT: [u32; 2] = [1_000, 100_000];
+/// (Rainbow free package: 10,000; WeatherAPI free: 100,000).
+const FREE_LIMIT: [u32; 2] = [10_000, 100_000];
 fn eff_limit(i: usize, set: u32) -> u32 { if set == 0 { FREE_LIMIT[i] } else { set } }
 
 impl RadarUi {
