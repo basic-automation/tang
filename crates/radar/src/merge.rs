@@ -1,0 +1,252 @@
+//! Many sources → one loop. The timeline is a fixed grid (observed every 10 min, then
+//! forecast every 10 min to +2 h and every 30 min after). For each slot every source
+//! offers its nearest frame of the right kind; a slot's tile is painted best source
+//! first and each later source only fills pixels still without coverage. A source that
+//! fails (network, quota, bad key) is skipped and retried with backoff, so the others
+//! carry the map until it recovers.
+
+use crate::http::Fetch;
+use crate::sources::{Frame, Kind, Source};
+use crate::{Tile, NO_DATA};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+#[derive(Clone, Debug, Default)]
+pub struct Health { pub failures: u32, pub not_before: i64, pub last_error: Option<String>, pub frames: usize }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slot { pub time: i64, pub kind: Kind, /// (source index, frame), best first
+    pub picks: Vec<(usize, Frame)> }
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Timeline { pub slots: Vec<Slot>, /// first forecast slot (= slots.len() when none)
+    pub now_index: usize }
+
+pub struct Opts { pub past_min: i64, pub horizon_min: i64 }
+impl Default for Opts { fn default() -> Self { Self { past_min: 120, horizon_min: 360 } } }
+
+const CACHE_CAP: usize = 512;
+
+pub struct Radar {
+    sources: Vec<Box<dyn Source>>,
+    fetch: Box<dyn Fetch>,
+    frames: Mutex<Vec<Vec<Frame>>>,
+    health: Mutex<Vec<Health>>,
+    cache: Mutex<HashMap<(usize, i64, u8, u32, u32), Option<Tile>>>,
+    pub opts: Opts,
+}
+
+fn backoff(failures: u32) -> i64 { (60i64 << failures.saturating_sub(1).min(5)).min(30 * 60) }
+
+impl Radar {
+    pub fn new(sources: Vec<Box<dyn Source>>, fetch: Box<dyn Fetch>) -> Self {
+        let n = sources.len();
+        Self { sources, fetch, frames: Mutex::new(vec![vec![]; n]), health: Mutex::new(vec![Health::default(); n]), cache: Mutex::new(HashMap::new()), opts: Opts::default() }
+    }
+
+    pub fn sources(&self) -> &[Box<dyn Source>] { &self.sources }
+    pub fn health(&self) -> Vec<Health> { self.health.lock().unwrap().clone() }
+
+    /// Credits for every source with frames (the page shows these under the map).
+    pub fn attribution(&self) -> Vec<&'static str> {
+        let f = self.frames.lock().unwrap();
+        self.sources.iter().zip(f.iter()).filter(|(_, fr)| !fr.is_empty()).map(|(s, _)| s.attribution()).collect()
+    }
+
+    /// Re-list every source's frames; failures back off and keep the last good list.
+    /// Returns how many sources answered. Blocking: call off the UI thread.
+    pub fn refresh(&self, now: i64) -> usize {
+        let mut ok = 0;
+        for (i, s) in self.sources.iter().enumerate() {
+            if self.health.lock().unwrap()[i].not_before > now { continue }
+            let r = s.frames(&*self.fetch, now);
+            let mut h = self.health.lock().unwrap();
+            match r {
+                Ok(fr) => { h[i] = Health { frames: fr.len(), ..Default::default() }; self.frames.lock().unwrap()[i] = fr; ok += 1 }
+                Err(e) => { let f = h[i].failures + 1; h[i] = Health { failures: f, not_before: now + backoff(f), last_error: Some(e), frames: h[i].frames } }
+            }
+        }
+        ok
+    }
+
+    pub fn timeline(&self, now: i64) -> Timeline {
+        build_timeline(&self.frames.lock().unwrap(), now, &self.opts)
+    }
+
+    /// The merged tile for a slot. Blocking (fetches missing source tiles); call off
+    /// the UI thread. Never fails: with every source down it is all NO_DATA.
+    pub fn tile(&self, slot: &Slot, z: u8, x: u32, y: u32) -> Tile {
+        let mut out = Tile::empty(z, x, y);
+        for (si, fr) in &slot.picks {
+            let s = &self.sources[*si];
+            if s.coverage().is_some_and(|b| !b.touches(z, x, y)) { continue }
+            let Some(t) = self.source_tile(*si, fr, z, x, y) else { continue };
+            let mut open = 0;
+            for (o, v) in out.px.iter_mut().zip(t.px.iter()) {
+                if *o == NO_DATA { *o = *v; if *v == NO_DATA { open += 1 } }
+            }
+            if open == 0 { break }
+        }
+        out
+    }
+
+    fn source_tile(&self, si: usize, fr: &Frame, z: u8, x: u32, y: u32) -> Option<Tile> {
+        let s = &self.sources[si];
+        let mz = z.min(s.max_zoom());
+        let d = z - mz;
+        let (px, py) = (x >> d, y >> d);
+        let key = (si, fr.time, mz, px, py);
+        let cached = self.cache.lock().unwrap().get(&key).cloned();
+        let parent = match cached {
+            Some(t) => t,
+            None => {
+                let t = s.tile(&*self.fetch, fr, mz, px, py);
+                if let Err(e) = &t { self.health.lock().unwrap()[si].last_error = Some(e.clone()) }
+                let t = t.ok();
+                let mut c = self.cache.lock().unwrap();
+                if c.len() >= CACHE_CAP { c.clear() }
+                c.insert(key, t.clone());
+                t
+            }
+        }?;
+        Some(if d == 0 { parent } else { parent.zoom_into(z, x, y) })
+    }
+}
+
+fn nearest(fr: &[Frame], kind: Kind, t: i64, tol: i64) -> Option<&Frame> {
+    fr.iter().filter(|f| f.kind == kind && (f.time - t).abs() <= tol).min_by_key(|f| (f.time - t).abs())
+}
+
+pub fn build_timeline(frames: &[Vec<Frame>], now: i64, o: &Opts) -> Timeline {
+    const STEP: i64 = 600;
+    let latest_obs = frames.iter().flatten().filter(|f| f.kind == Kind::Observed && f.time <= now + 300).map(|f| f.time).max();
+    let anchor = latest_obs.unwrap_or(now) / STEP * STEP;
+    let mut times: Vec<(i64, Kind, i64)> = vec![];
+    let mut t = anchor - o.past_min * 60;
+    while t <= anchor { times.push((t, Kind::Observed, 300)); t += STEP }
+    let end = anchor + o.horizon_min * 60;
+    let mut t = anchor + STEP;
+    while t <= end.min(anchor + 7200) { times.push((t, Kind::Forecast, 300)); t += STEP }
+    let mut t = anchor + 7200 + 1800;
+    while t <= end { times.push((t, Kind::Forecast, 900)); t += 1800 }
+    let mut slots = vec![];
+    for (t, kind, tol) in times {
+        let picks: Vec<(usize, Frame)> = frames.iter().enumerate().filter_map(|(i, fr)| nearest(fr, kind, t, tol).map(|f| (i, f.clone()))).collect();
+        if !picks.is_empty() { slots.push(Slot { time: t, kind, picks }) }
+    }
+    let now_index = slots.iter().position(|s| s.kind == Kind::Forecast).unwrap_or(slots.len());
+    Timeline { slots, now_index }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{encode, BBox, TILE};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct NoNet;
+    impl Fetch for NoNet { fn get(&self, _: &str, _: &[(&str, &str)]) -> Result<Vec<u8>, String> { Err("offline".into()) } }
+
+    /// A fake source: fixed frames; its tiles fill the left `cover` columns with `dbz`.
+    struct Fake { id: &'static str, frames: Vec<Frame>, cover: usize, dbz: f32, fail: bool, calls: Arc<AtomicUsize>, mz: u8, bbox: Option<BBox> }
+    impl Fake {
+        fn new(id: &'static str, times: &[(i64, Kind)], cover: usize, dbz: f32) -> Self {
+            Self { id, frames: times.iter().map(|(t, k)| Frame { time: *t, kind: *k, url: String::new() }).collect(), cover, dbz, fail: false, calls: Arc::default(), mz: 12, bbox: None }
+        }
+    }
+    impl Source for Fake {
+        fn id(&self) -> &'static str { self.id }
+        fn attribution(&self) -> &'static str { self.id }
+        fn max_zoom(&self) -> u8 { self.mz }
+        fn coverage(&self) -> Option<BBox> { self.bbox }
+        fn frames(&self, _: &dyn Fetch, _: i64) -> Result<Vec<Frame>, String> { if self.fail { Err("down".into()) } else { Ok(self.frames.clone()) } }
+        fn tile(&self, _: &dyn Fetch, _: &Frame, z: u8, x: u32, y: u32) -> Result<Tile, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail { return Err("down".into()) }
+            let mut t = Tile::empty(z, x, y);
+            for j in 0..TILE { for i in 0..self.cover { t.px[j * TILE + i] = encode(self.dbz) } }
+            Ok(t)
+        }
+    }
+
+    const NOW: i64 = 1_796_524_500 / 600 * 600;
+    fn obs(n: i64) -> Vec<(i64, Kind)> { (0..n).map(|k| (NOW - k * 600, Kind::Observed)).collect() }
+
+    #[test]
+    fn best_source_wins_others_fill_gaps() {
+        let a = Fake::new("a", &obs(1), 100, 40.0); // left 100 columns
+        let b = Fake::new("b", &obs(1), 256, 20.0); // everything
+        let r = Radar::new(vec![Box::new(a), Box::new(b)], Box::new(NoNet));
+        r.refresh(NOW);
+        let tl = r.timeline(NOW);
+        let t = r.tile(&tl.slots[tl.now_index - 1], 5, 1, 1);
+        assert_eq!(crate::dbz(t.px[0]), Some(40.0), "a has priority where it covers");
+        assert_eq!(crate::dbz(t.px[200]), Some(20.0), "b fills the rest");
+    }
+
+    #[test]
+    fn failing_source_falls_back_and_backs_off() {
+        let mut a = Fake::new("a", &obs(3), 256, 40.0);
+        a.fail = true;
+        let b = Fake::new("b", &obs(3), 256, 20.0);
+        let r = Radar::new(vec![Box::new(a), Box::new(b)], Box::new(NoNet));
+        assert_eq!(r.refresh(NOW), 1);
+        let h = r.health();
+        assert_eq!(h[0].failures, 1);
+        assert!(h[0].not_before > NOW, "retry waits");
+        assert_eq!(r.refresh(NOW + 10), 1, "a skipped while backing off");
+        assert_eq!(r.health()[0].failures, 1);
+        let tl = r.timeline(NOW);
+        assert_eq!(tl.slots.len(), 3);
+        assert_eq!(crate::dbz(r.tile(&tl.slots[0], 3, 0, 0).px[5]), Some(20.0));
+    }
+
+    #[test]
+    fn timeline_observed_then_forecast_with_priority() {
+        let iem = Fake::new("iem", &obs(13), 256, 30.0);
+        let nowcast = Fake::new("nc", &(1..=24).map(|k| (NOW + k * 600, Kind::Forecast)).collect::<Vec<_>>(), 256, 30.0);
+        let hrrr = Fake::new("hrrr", &(1..=24).map(|k| (NOW + k * 900, Kind::Forecast)).collect::<Vec<_>>(), 256, 30.0);
+        let r = Radar::new(vec![Box::new(iem), Box::new(nowcast), Box::new(hrrr)], Box::new(NoNet));
+        r.refresh(NOW);
+        let tl = r.timeline(NOW);
+        assert_eq!(tl.now_index, 13, "2 h of observed at 10 min");
+        let first_fc = &tl.slots[tl.now_index];
+        assert_eq!(first_fc.picks[0].0, 1, "nowcast before HRRR");
+        let last = tl.slots.last().unwrap();
+        assert_eq!(last.time, NOW + 6 * 3600, "HRRR carries to the 6 h horizon");
+        assert_eq!(last.picks.len(), 1);
+        assert_eq!(last.picks[0].0, 2);
+        assert!(tl.slots.windows(2).all(|w| w[0].time < w[1].time));
+    }
+
+    #[test]
+    fn low_zoom_source_is_upsampled_and_cached() {
+        let mut a = Fake::new("rv", &obs(1), 128, 35.0);
+        a.mz = 7;
+        let calls = a.calls.clone();
+        let r = Radar::new(vec![Box::new(a)], Box::new(NoNet));
+        r.refresh(NOW);
+        let tl = r.timeline(NOW);
+        let s = &tl.slots[0];
+        // z9 tiles 0..3 in x all come from z7 tile 0: the left one is half covered → fully covered at z9.
+        let left = r.tile(s, 9, 0, 0);
+        let right = r.tile(s, 9, 3, 0);
+        assert!(left.px.iter().all(|p| *p != NO_DATA));
+        assert!(right.px.iter().all(|p| *p == NO_DATA));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "one z7 fetch served both");
+    }
+
+    #[test]
+    fn coverage_box_skips_fetch() {
+        let mut a = Fake::new("us", &obs(1), 256, 35.0);
+        a.bbox = Some(crate::CONUS);
+        let calls = a.calls.clone();
+        let r = Radar::new(vec![Box::new(a)], Box::new(NoNet));
+        r.refresh(NOW);
+        let tl = r.timeline(NOW);
+        let (x, y) = crate::tile_of(6, 10.0, 50.0); // Germany
+        r.tile(&tl.slots[0], 6, x, y);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+}

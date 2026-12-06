@@ -664,10 +664,14 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 ## Phase 16 — Weather radar page
 **Goal:** a live weather radar page type, hosted by the pager like Feed and Recordings (user, 2026-12-05). It can go in any slot of any workspace, has its own per-page settings, and follows the shown look.
 
-**Status (2026-12-05): not started.** The radar data source isn't chosen yet. Pick one before building.
+**Status (2026-12-05): data layer built.** `crates/radar` merges five sources on one dBZ scale with fallbacks and theme recolouring (see `docs/weather-radar.md`); the page itself is not built.
 
 **Research (do first)**
-- [ ] Radar tile sources: licence, coverage, refresh rate, key or no key, and rate limits. Candidates: RainViewer, NOAA/NWS (US only), and open alternatives. Write the results in `docs/weather-radar.md`.
+- [x] Radar tile sources researched and probed live: IEM NEXRAD, IEM HRRR, RainViewer, Rainbow, WeatherAPI (`docs/weather-radar.md`)
+- [x] Data layer (`tang-radar`): every source decoded to dBZ, priority merge, per-source backoff fallback, low-zoom upsampling, themed `Ramp`; 16 unit tests + live smoke example
+- [ ] Call Rainbow and WeatherAPI live with a key; confirm the Rainbow forecast-offset unit
+- [ ] Feather the seams between sources; snow colour from the decoded snow flag
+- [ ] Settings: optional Rainbow / WeatherAPI keys per page (never shipped in the APK); licence note for RainViewer (non-commercial)
 - [ ] Map base layer under the radar, drawn in the theme colours and readable in light and dark.
 
 **Build**

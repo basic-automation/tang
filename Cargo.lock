@@ -6365,6 +6365,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tang-radar"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "tang-theme"
 version = "0.1.0"
 dependencies = [
