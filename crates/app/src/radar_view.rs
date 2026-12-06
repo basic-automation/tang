@@ -50,6 +50,9 @@ pub(super) enum Status {
 
 #[derive(Default)]
 pub(super) struct RadarUi {
+    /// Last time request counts went to state.toml (they're saved every 20 s while
+    /// the page draws, so a killed app loses at most that much of the count).
+    pub(super) usage_saved_at: Option<std::time::Instant>,
     pub(super) hosted: bool,
     /// A one-finger drag didn't change pages; the hint shows if it hasn't twice yet.
     pub(super) hint_due: bool,
@@ -662,6 +665,10 @@ impl LauncherView {
         if self.radar.status == Status::Ready {
             if self.radar.loaded_at.is_some_and(|l| l.elapsed().as_secs() >= REFRESH_S) { self.radar_load(cx) }
             self.radar_theme_check();
+            if self.radar.usage_saved_at.is_none_or(|t| t.elapsed().as_secs() >= 20) {
+                self.radar.usage_saved_at = Some(std::time::Instant::now());
+                self.radar_save_usage(cx);
+            }
             // Hold the loop still while the pager moves: a new 768×1024 frame upload
             // mid-swipe costs a vsync (frame-check: 2.7% janky with it).
             let moving = self.page_x.pos.abs() > 1e-3 || self.hpan.start.is_some();

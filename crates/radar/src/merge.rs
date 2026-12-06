@@ -90,8 +90,10 @@ impl Radar {
         *self.disk.lock().unwrap() = Some(dir);
     }
 
-    fn disk_path(&self, key: &(u64, u8, u32, u32)) -> Option<std::path::PathBuf> {
-        self.disk.lock().unwrap().as_ref().map(|d| d.join(format!("{:016x}-{}-{}-{}.t", key.0, key.1, key.2, key.3)))
+    /// Named by source, frame time and tile, not the URL: signed URLs (WeatherAPI)
+    /// change with every frame list, the tile behind them doesn't.
+    fn disk_path(&self, si: usize, time: i64, z: u8, x: u32, y: u32) -> Option<std::path::PathBuf> {
+        self.disk.lock().unwrap().as_ref().map(|d| d.join(format!("{}-{time}-{z}-{x}-{y}.t", self.sources[si].id())))
     }
 
     fn cache_put(&self, key: (u64, u8, u32, u32), t: Option<Tile>) {
@@ -241,7 +243,7 @@ impl Radar {
         let cached = self.cache.lock().unwrap().get(&key).cloned();
         let parent = match cached {
             Some(t) => t,
-            None if let Some(t) = self.budget(si).and(self.disk_path(&key)).and_then(|p| std::fs::read(p).ok()).and_then(|b| tile_from_bytes(&b)) => {
+            None if let Some(t) = self.budget(si).and(self.disk_path(si, fr.time, mz, px, py)).and_then(|p| std::fs::read(p).ok()).and_then(|b| tile_from_bytes(&b)) => {
                 self.cache_put(key, Some(t.clone()));
                 Some(t)
             }
@@ -256,7 +258,7 @@ impl Radar {
                 if let Some(b) = &b { b.spend(now); if let Err(e) = &t { b.refused(now, e) } }
                 if let Err(e) = &t { self.health.lock().unwrap()[si].last_error = Some(e.clone()) }
                 let t = t.ok();
-                if let (Some(_), Some(tile), Some(p)) = (&b, &t, self.disk_path(&key)) { let _ = std::fs::write(p, tile_bytes(tile)); }
+                if let (Some(_), Some(tile), Some(p)) = (&b, &t, self.disk_path(si, fr.time, mz, px, py)) { let _ = std::fs::write(p, tile_bytes(tile)); }
                 self.cache_put(key, t.clone());
                 t
             }
