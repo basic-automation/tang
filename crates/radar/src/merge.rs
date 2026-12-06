@@ -25,9 +25,12 @@ pub struct Timeline { pub slots: Vec<Slot>, /// first forecast slot (= slots.len
 pub struct Opts { pub past_min: i64, pub horizon_min: i64 }
 impl Default for Opts { fn default() -> Self { Self { past_min: 120, horizon_min: 360 } } }
 
-/// Source tiles (decoded, pre-merge). Small: once a slot is merged its sources are
-/// rarely needed again (only low-zoom parents shared by several children).
-const CACHE_CAP: usize = 256;
+/// Source tiles (decoded, pre-merge, ≈64–128 KB each). A whole loop of every source
+/// at the shown zoom and its neighbours must fit, or playback refetches each pass
+/// (and paid sources spend their budget again). Oldest out first.
+const CACHE_CAP: usize = 2000;
+/// Paid-source tiles on disk outlive this long (past window + forecast horizon).
+const DISK_TTL_S: u64 = 8 * 3600;
 /// Merged slot tiles: a whole loop of the page's canvas (33 slots × 12 tiles) must fit,
 /// or every loop refetches and the playback stalls (≈128 KB each).
 const SLOT_CAP: usize = 900;
@@ -40,6 +43,10 @@ pub struct Radar {
     frames: Mutex<Vec<Vec<Frame>>>,
     health: Mutex<Vec<Health>>,
     cache: Mutex<HashMap<(u64, u8, u32, u32), Option<Tile>>>,
+    /// Insertion order of `cache`, for oldest-first eviction.
+    order: Mutex<std::collections::VecDeque<(u64, u8, u32, u32)>>,
+    /// Where metered sources' tiles are kept across restarts (None = memory only).
+    disk: Mutex<Option<std::path::PathBuf>>,
     flows: Mutex<HashMap<(u64, u8, u32, u32), motion::Flow>>,
     slots: Mutex<HashMap<(u64, u8, u32, u32), Tile>>,
     pub opts: Opts,
@@ -56,7 +63,7 @@ fn backoff(failures: u32) -> i64 { (60i64 << failures.saturating_sub(1).min(5)).
 impl Radar {
     pub fn new(sources: Vec<Box<dyn Source>>, fetch: Box<dyn Fetch>) -> Self {
         let n = sources.len();
-        Self { sources, fetch, frames: Mutex::new(vec![vec![]; n]), health: Mutex::new(vec![Health::default(); n]), cache: Mutex::new(HashMap::new()), flows: Mutex::new(HashMap::new()), slots: Mutex::new(HashMap::new()), opts: Opts::default(), gets: (0..n).map(|_| Default::default()).collect(), budgets: Mutex::new(HashMap::new()) }
+        Self { sources, fetch, frames: Mutex::new(vec![vec![]; n]), health: Mutex::new(vec![Health::default(); n]), cache: Mutex::new(HashMap::new()), order: Mutex::default(), disk: Mutex::new(None), flows: Mutex::new(HashMap::new()), slots: Mutex::new(HashMap::new()), opts: Opts::default(), gets: (0..n).map(|_| Default::default()).collect(), budgets: Mutex::new(HashMap::new()) }
     }
 
     pub fn sources(&self) -> &[Box<dyn Source>] { &self.sources }
@@ -74,6 +81,33 @@ impl Radar {
         let mut v: Vec<_> = b.iter().map(|(i, b)| (self.sources[*i].id(), b.limit, b.usage(now))).collect();
         v.sort_by_key(|x| x.0);
         v
+    }
+
+    /// Keep metered sources' tiles in `dir` across restarts; prunes stale files.
+    pub fn set_disk_cache(&self, dir: std::path::PathBuf) {
+        let _ = std::fs::create_dir_all(&dir);
+        prune_disk(&dir);
+        *self.disk.lock().unwrap() = Some(dir);
+    }
+
+    fn disk_path(&self, key: &(u64, u8, u32, u32)) -> Option<std::path::PathBuf> {
+        self.disk.lock().unwrap().as_ref().map(|d| d.join(format!("{:016x}-{}-{}-{}.t", key.0, key.1, key.2, key.3)))
+    }
+
+    fn cache_put(&self, key: (u64, u8, u32, u32), t: Option<Tile>) {
+        let mut c = self.cache.lock().unwrap();
+        let mut o = self.order.lock().unwrap();
+        if c.insert(key, t).is_none() { o.push_back(key) }
+        while c.len() > CACHE_CAP { match o.pop_front() { Some(k) => { c.remove(&k); } None => break } }
+    }
+
+    /// Forget tiles of frames no longer on the timeline (after a refresh).
+    fn drop_stale(&self) {
+        let live: std::collections::HashSet<u64> = self.frames.lock().unwrap().iter().enumerate()
+            .flat_map(|(si, fs)| fs.iter().map(move |fr| hash(&(si, &fr.url, fr.time)))).collect();
+        let mut c = self.cache.lock().unwrap();
+        c.retain(|k, _| live.contains(&k.0));
+        self.order.lock().unwrap().retain(|k| c.contains_key(k));
     }
 
     fn budget(&self, i: usize) -> Option<std::sync::Arc<crate::budget::Budget>> { self.budgets.lock().unwrap().get(&i).cloned() }
@@ -102,6 +136,8 @@ impl Radar {
                 Err(e) => { let f = h[i].failures + 1; h[i] = Health { failures: f, not_before: now + backoff(f), last_error: Some(e), frames: h[i].frames } }
             }
         }
+        self.drop_stale();
+        if let Some(d) = self.disk.lock().unwrap().clone() { prune_disk(&d) }
         ok
     }
 
@@ -112,7 +148,7 @@ impl Radar {
     }
 
     /// Drop cached tiles (after a refresh brought new frames).
-    pub fn clear_cache(&self) { self.cache.lock().unwrap().clear(); self.flows.lock().unwrap().clear(); self.slots.lock().unwrap().clear() }
+    pub fn clear_cache(&self) { self.cache.lock().unwrap().clear(); self.order.lock().unwrap().clear(); self.flows.lock().unwrap().clear(); self.slots.lock().unwrap().clear() }
 
     pub fn fetcher(&self) -> &dyn Fetch { &*self.fetch }
 
@@ -205,6 +241,10 @@ impl Radar {
         let cached = self.cache.lock().unwrap().get(&key).cloned();
         let parent = match cached {
             Some(t) => t,
+            None if let Some(t) = self.budget(si).and(self.disk_path(&key)).and_then(|p| std::fs::read(p).ok()).and_then(|b| tile_from_bytes(&b)) => {
+                self.cache_put(key, Some(t.clone()));
+                Some(t)
+            }
             None => {
                 // Over budget: no request, nothing cached (asked again later); the
                 // free sources carry the map meanwhile.
@@ -216,13 +256,35 @@ impl Radar {
                 if let Some(b) = &b { b.spend(now); if let Err(e) = &t { b.refused(now, e) } }
                 if let Err(e) = &t { self.health.lock().unwrap()[si].last_error = Some(e.clone()) }
                 let t = t.ok();
-                let mut c = self.cache.lock().unwrap();
-                if c.len() >= CACHE_CAP { c.clear() }
-                c.insert(key, t.clone());
+                if let (Some(_), Some(tile), Some(p)) = (&b, &t, self.disk_path(&key)) { let _ = std::fs::write(p, tile_bytes(tile)); }
+                self.cache_put(key, t.clone());
                 t
             }
         }?;
         Some(if d == 0 { parent } else { parent.zoom_into(z, x, y) })
+    }
+}
+
+/// Disk form of a tile: z, x, y, then the codes and snow masks.
+fn tile_bytes(t: &Tile) -> Vec<u8> {
+    let mut b = Vec::with_capacity(13 + t.px.len() + t.snow.len());
+    b.push(t.z); b.extend(t.x.to_le_bytes()); b.extend(t.y.to_le_bytes());
+    b.extend((t.px.len() as u32).to_le_bytes()); b.extend(&t.px); b.extend(&t.snow);
+    b
+}
+
+fn tile_from_bytes(b: &[u8]) -> Option<Tile> {
+    let n = u32::from_le_bytes(b.get(9..13)?.try_into().ok()?) as usize;
+    let px = b.get(13..13 + n)?.to_vec();
+    if px.len() != crate::TILE * crate::TILE { return None }
+    Some(Tile { z: b[0], x: u32::from_le_bytes(b[1..5].try_into().ok()?), y: u32::from_le_bytes(b[5..9].try_into().ok()?), px, snow: b[13 + n..].to_vec() })
+}
+
+fn prune_disk(dir: &std::path::Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok()).is_none_or(|a| a.as_secs() > DISK_TTL_S);
+        if old { let _ = std::fs::remove_file(e.path()); }
     }
 }
 
@@ -367,6 +429,15 @@ mod tests {
         assert_eq!(last.picks.len(), 1);
         assert_eq!(last.picks[0].0, 2);
         assert!(tl.slots.windows(2).all(|w| w[0].time < w[1].time));
+    }
+
+    #[test]
+    fn tile_disk_roundtrip() {
+        let mut t = Tile::empty(7, 30, 52);
+        t.px[5] = 9; t.snow[6] = 1;
+        let u = tile_from_bytes(&tile_bytes(&t)).unwrap();
+        assert_eq!((u.z, u.x, u.y, u.px[5], u.snow[6]), (7, 30, 52, 9, 1));
+        assert!(tile_from_bytes(&[1, 2, 3]).is_none());
     }
 
     #[test]

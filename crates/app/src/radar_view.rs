@@ -277,6 +277,7 @@ impl LauncherView {
                 let u = self.state.radar_usage.get(id).copied().unwrap_or_default();
                 r.set_budget(id, limit, tang_radar::budget::Usage { month: u.month, used: u.used, blocked_until: u.blocked_until });
             }
+            r.set_disk_cache(tang_android_bridge::actions::cache_dir().join("radar-tiles"));
             Arc::new(r)
         });
         self.radar.engine = Some(engine.clone());
