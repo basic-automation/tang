@@ -417,11 +417,7 @@ impl LauncherView {
                                 cx.notify();
                             }))),
                     )
-                    .children({
-                        // A7: the workspace bar drops in from the top on Pages (P8 rise).
-                        let lv = self.tog(54, 0, matches!(screen, Edit::Pages));
-                        (lv > 0.0).then(|| self.workspace_bar(cx)).flatten().map(|b| div().relative().top(px(-24.0 * (1.0 - lv))).opacity(lv.clamp(0.0, 1.0)).child(b))
-                    })
+                    // Edit pages edits the workspace on screen: no workspace bar here.
                     .child({
                         // A7: Workspaces <-> Pages body swap, lateral ±32 by tab order (P1).
                         let lv = self.tog(55, 0, matches!(screen, Edit::Pages)).clamp(0.0, 1.0);

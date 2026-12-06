@@ -2855,7 +2855,6 @@ def pages_edit(b, name, x, y, drag=False, picker=False, unknown=False, single=Fa
     t = THEMES[name] if name in THEMES else THEMES[name]
     f = wallpaper(b, name, x, y)
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.82)
-    ws_chips(b, f, t, 64, 0)                       # switch workspace while editing
     b.text(f, "Edit pages", 24, 112, SUBF, 24, t["text"])
     sub_ = "Work · 1 page · it's the home page, so it stays" if single else "Work · 4 pages · home hangs on page 2"
     tt(b, f, sub_, 24, 146, W - 48, BODY, 12, t["dim"])
@@ -2972,7 +2971,7 @@ def pages_spec(b, x, y):
         ("KINDS", "Icon grid (any number, own cells and widgets). Feed and Recordings: special pre-made pages, any slot, any number of times, any workspace. Unavailable ones (Recordings before any are found, Feed before Phase 7) are skipped, not removed."),
         ("DOTS", "Above the dock, one per page. Grid: 6 dp dot, current = 16 dp pill. Feed / Recordings: glyph dot, current = 2 dp underline. On special pages the dots float at the bottom on a surface capsule (no dock or pill there)."),
         ("SPECIAL PAGES", "Full height to the dots; no dock or command bar. Recordings hosted as a page has an H1 title, no back chevron; its ⋮ menu and select bar stay. Opened from search it is still full screen with a chevron."),
-        ("EDIT", "Home edit mode only (long-press empty home → Edit pages). Workspace bar on top switches workspace. Cards: drag to reorder (lifts 6 dp, accent drop slot), ✕ removes (apps go to the drawer; the home grid page can't be removed), ⌂ sets the home page. Trailing + opens Add a page."),
+        ("EDIT", "Home edit mode only (long-press empty home → Edit pages). Edits the workspace on screen (no workspace bar: switch workspaces on home first). Cards: drag to reorder (lifts 6 dp, accent drop slot), ✕ removes (apps go to the drawer; the home grid page can't be removed), ⌂ sets the home page. Trailing + opens Add a page."),
         ("REMOVE", "✕ on a page with pins (apps, folders, shortcuts, placed widgets) asks first: bottom sheet 'Remove this page?', what moves to the drawer and what is removed, Cancel (muted) / Remove (Theme::danger: palette red stepped darker until its bg label passes AA 4.5:1), 48 dp buttons; the page stays ringed above a 55 % scrim (tap = Cancel). Empty grid pages and Feed / Recordings pages are removed at once. Same sheet for deleting a workspace."),
         ("HOME", "HOME goes to the default workspace's home page (⌂)."),
     ]
