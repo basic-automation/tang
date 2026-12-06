@@ -35,14 +35,24 @@ case "${1:-}" in
         for (e in offe) printf "  SCREEN OFF: %-45s %d\n", e, offe[e]
       }' <<<"$log"
     # Weather fetches with the screen off are allowed only from the job
-    # (charging + unmetered); receivers/watch with the screen off are not.
-    bad=$(awk -F, -v s="$start" '$1 >= s && $2 == 0 && $3 !~ /^(job-start|weather-fetch-|watch-off)/' <<<"$log" | wc -l)
+    # (charging + unmetered). watch-on/off are only (un)registering, which can
+    # land on either side of a screen toggle; receiver work (rx:, calendar-)
+    # with the screen off is what fails.
+    bad=$(awk -F, -v s="$start" '$1 >= s && $2 == 0 && $3 !~ /^(job-start|weather-fetch-|watch-o)/' <<<"$log" | wc -l)
 
     echo
     echo "== batterystats --charged for $PKG"
-    bs=$(adb_ shell dumpsys batterystats --charged "$PKG")
+    # The package filter still prints system uids (DeviceIdleController etc.);
+    # keep only Tang's own uid section (u0aNNN:).
+    uid=$(adb_ shell pm list packages -U "$PKG" | grep -oE "uid:[0-9]+" | cut -d: -f2)
+    bs=$(adb_ shell dumpsys batterystats --charged "$PKG" | awk -v T="  u0a$((uid - 10000)):" \
+      'index($0, T) == 1 { f = 1; next } f && /^  [^ ]/ { f = 0 } f')
     grep -E "Wakeup alarm|Wake lock|Job |\*job\*|Background for" <<<"$bs" | sed 's/^ */  /' | head -40 || true
-    wake=$(grep -oE "Wakeup alarm \*walarm\*:[^:]*: [0-9]+" <<<"$bs" | awk '{s+=$NF} END {print s+0}')
+    # *job.deadline* is JobScheduler's alarm for a periodic job's deadline
+    # (SmartJob, hourly, battery-not-low), not one Tang sets: reported, not failed.
+    wake=$(grep -oE "Wakeup alarm \*walarm\*:[^:]*: [0-9]+" <<<"$bs" | { grep -v "job.deadline" || true; } | awk '{s+=$NF} END {print s+0}')
+    jd=$( { grep -oE "Wakeup alarm \*walarm\*:\*job.deadline\*: [0-9]+" <<<"$bs" || true; } | awk '{s+=$NF} END {print s+0}')
+    echo "JobScheduler deadline wakeups (periodic jobs): $jd"
 
     echo
     if (( bad == 0 && wake == 0 )); then
