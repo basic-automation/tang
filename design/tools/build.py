@@ -7777,18 +7777,27 @@ def radar_keys(b, x, y):
     radar_cells(b, f, t, radar_storm(150, 640, 1.0, 5))
     b.rect(f, 0, 0, W, H, "#000000", opacity=0.45)
     cy = 56
-    b.rect(f, 12, cy, W - 24, 404, t["surface"], 20)
+    b.rect(f, 12, cy, W - 24, 600, t["surface"], 20)
     b.text(f, "Radar sources", 28, cy + 18, SUBF, 19, t["text"])
     b.path(f, [(W - 46, cy + 22), (W - 32, cy + 36)], t["text"], 2.2); b.path(f, [(W - 32, cy + 22), (W - 46, cy + 36)], t["text"], 2.2)
     b.text(f, "Free: US radar and the HRRR forecast (US), RainViewer worldwide. Add a key for forecasts everywhere.", 28, cy + 54, BODY, 11, t["dim"], w=W - 56)
     yy = cy + 108
-    for lab, val, help_ in (("Rainbow Weather key", "rbw_••••••••••••••3f9a", "Forecast to +2 h, worldwide · free tier, checked every 30 min · Working · 25 frames"),
-                            ("WeatherAPI.com key", "", "Forecast to +1 h, US & Europe · Pro+ plan · Not set")):
+    for lab, val, help_, lim, day, use in (
+            ("Rainbow Weather key", "rbw_••••••••••••••3f9a", "Forecast to +2 h, worldwide · Working · 25 frames", "10000", "5", "10000 of 10000 requests this month · used up, back on the 5th"),
+            ("WeatherAPI.com key", "", "Forecast to +1 h, US & Europe · Not set", "", "", "0 requests this month")):
         b.text(f, lab, 28, yy, SUBF, 13, t["text"])
         b.rect(f, 28, yy + 22, W - 56, 48, t["muted"], 12)
         b.text(f, val or "Paste key", 42, yy + 38, BODY, 13, t["text"] if val else t["dim"])
         b.text(f, help_, 28, yy + 78, BODY, 10, t["dim"], w=W - 56)
-        yy += 112
+        rw = W - 56 - 96 - 8
+        b.text(f, "Requests per month", 28, yy + 100, BODY, 10, t["dim"])
+        b.text(f, "Resets on day", 28 + rw + 8, yy + 100, BODY, 10, t["dim"])
+        b.rect(f, 28, yy + 116, rw, 44, t["muted"], 12)
+        b.text(f, lim or "Free plan", 42, yy + 130, BODY, 13, t["text"] if lim else t["dim"])
+        b.rect(f, 28 + rw + 8, yy + 116, 96, 44, t["muted"], 12)
+        b.text(f, day or "1st", 42 + rw + 8, yy + 130, BODY, 13, t["text"] if day else t["dim"])
+        b.text(f, use, 28, yy + 168, BODY, 10, t["dim"], w=W - 56)
+        yy += 206
     b.rect(f, 28, yy, W - 56, 48, t["text"], 24)
     b.text(f, "Save", 28, yy + 14, SUBF, 15, t["bg"], w=W - 56, align="center")
     theme_tag(b, f, t, "radar · ⋮ → sources")
@@ -7820,7 +7829,8 @@ def radar_spec(b, x, y):
         ("Loop", "−2 h … +6 h. 8 motion-morphed in-betweens per frame, no cross-fade (stacked see-through frames flashed). Never runs past a frame still loading. Holds 1.2 s on the last frame. Reduce motion: opens paused."),
         ("Header", "Clock time of the frame, 12-hour ('Now', '9:40 pm', '11:20 pm') · Radar/Forecast · place. ⋮ opens Radar sources (keys, with Working / Not working status)."),
         ("States", "Fetching · no place set · every source down: a centred card that fades in and out."),
-        ("Cost", "Fetches only while the page is on screen; frames re-listed every 5 min."),
+        ("Cost", "Fetches only while the page is on screen. Frame lists at most every 5 min (IEM), 10 (RainViewer), 30 (HRRR, Rainbow, WeatherAPI). Tiles cached for a whole loop; paid tiles kept on disk 8 h."),
+        ("Budgets", "Paid keys: requests per month (blank = the free plan: Rainbow 10,000, WeatherAPI 100,000) and an optional reset day. Every request counted (survives restarts), the month paced. 429 pauses an hour; 403 with a reset day waits for it, retrying hourly through that day and the next."),
     ]
     yy = 72
     for h_, d in rules:
