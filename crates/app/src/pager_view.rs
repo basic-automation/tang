@@ -213,6 +213,17 @@ impl LauncherView {
         }
     }
 
+    /// A second finger landed (radar map pinch): the page swipe the first finger
+    /// may have started is cancelled, the page springs back, and the rest of that
+    /// touch is swallowed (as after a released swipe) so it can't restart one.
+    pub(super) fn page_cancel_pan(&mut self) {
+        if self.hpan.start.is_none() { return }
+        self.hpan = HPan { ended_h: Some(Instant::now()), ..Default::default() };
+        self.page_x.cfg = PAGE_SPRING;
+        self.page_x.release(0.0, 0.0);
+        self.page_settled_at = None;
+    }
+
     /// A touch went down on home: a settling page stops dead under it.
     pub(super) fn page_grab(&mut self) {
         // Stops dead (vel 0) but keeps its target: a tap that never locks

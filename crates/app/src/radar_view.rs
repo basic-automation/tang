@@ -684,8 +684,7 @@ impl LauncherView {
         out
     }
 
-    /// Drag to pan, pinch to zoom. The map claims a drag that starts on it, away
-    /// from the screen's side edges (those still swipe pages) and the header/controls.
+    /// Two fingers pan and zoom (one finger swipes pages); a mouse drags (desktop).
     fn radar_gestures(&self, top: f32, bottom: f32, vw: f32, vh: f32, cx: &mut Context<Self>) -> AnyElement {
         const EDGE: f32 = 28.0;
         let entity = cx.entity().downgrade();
@@ -695,23 +694,8 @@ impl LauncherView {
             x > EDGE && x < vw - EDGE && y > y0 && y < y1
         };
         canvas(|_, _, _| {}, move |_, _, window, _| {
-            // Touch drag (one finger).
-            {
-                let entity = entity.clone();
-                window.on_mouse_event(move |e: &gpui::TouchDragEvent, phase, window, cx| {
-                    if !phase.bubble() { return }
-                    let Some(ent) = entity.upgrade() else { return };
-                    if e.phase == TouchPhase::Started {
-                        if !on_map(e.start_position) || ent.read(cx).radar.keys_open { return }
-                        window.prevent_default();
-                    } else if ent.read(cx).radar.grab.is_none() {
-                        return;
-                    }
-                    let p = if e.phase == TouchPhase::Started { e.start_position } else { e.position };
-                    let ended = matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled);
-                    ent.update(cx, |v, cx| v.radar_drag((p.x.into(), p.y.into()), ended, vw, vh, cx));
-                });
-            }
+            // Touch: one finger swipes pages as everywhere else; two fingers pan
+            // (their midpoint) and zoom (their spread) the map, below.
             // Mouse drag (desktop).
             {
                 let entity1 = entity.clone();
@@ -744,13 +728,22 @@ impl LauncherView {
                     let Some(ent) = entity.upgrade() else { return };
                     ent.update(cx, |v, cx| {
                         let ended = matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled);
-                        v.radar.pinching = !ended;
-                        // The finger that stays must not jump the map when the pinch ends.
-                        if let Some(g) = v.radar.grab.as_mut() { g.last = None }
+                        let p: (f32, f32) = (e.position.x.into(), e.position.y.into());
+                        if e.phase == TouchPhase::Started {
+                            // The first finger may have begun a page swipe: undo it.
+                            v.page_cancel_pan();
+                            v.radar.homing = false;
+                        }
                         if ended {
+                            v.radar.pinching = false;
+                            v.radar.grab = None;
                             v.radar.zf_to = v.radar.zf.round().clamp(ZOOM_MIN as f32, ZOOM_MAX as f32);
                         } else {
-                            v.radar_pinch_by(1.0 + e.delta, e.position.x.into(), e.position.y.into(), vw, vh);
+                            v.radar.pinching = true;
+                            // Pan with the fingers' midpoint, then zoom about it.
+                            if let Some((lx, ly)) = v.radar.grab.and_then(|g| g.last) { v.radar_pan_by(p.0 - lx, p.1 - ly, vw, vh) }
+                            v.radar_pinch_by(1.0 + e.delta, p.0, p.1, vw, vh);
+                            v.radar.grab = Some(Grab { last: Some(p) });
                         }
                         v.radar_commit_zoom(cx);
                         cx.notify();
