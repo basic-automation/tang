@@ -72,9 +72,9 @@ pub(super) struct RadarUi {
     /// Easing back to the place (Back to my place).
     homing: bool,
     pub(super) pinching: bool,
-    /// Unlocked: one finger pans the map (and can't swipe pages) until locked again.
+    /// Pan on: one finger pans the map (and can't swipe pages) until it's turned off.
     pub(super) pan_free: bool,
-    /// A one-finger drag on the unlocked map is under way.
+    /// A one-finger drag on the panning map is under way.
     dragging: bool,
     /// A finger is dragging along the timeline.
     scrubbing: bool,
@@ -700,7 +700,7 @@ impl LauncherView {
         out
     }
 
-    /// Two fingers pan and zoom (one finger swipes pages); a mouse drags (desktop).
+    /// One finger swipes pages, or pans with Pan on; two fingers zoom; a mouse drags (desktop).
     fn radar_gestures(&self, top: f32, bottom: f32, vw: f32, vh: f32, cx: &mut Context<Self>) -> AnyElement {
         const EDGE: f32 = 28.0;
         let entity = cx.entity().downgrade();
@@ -710,8 +710,8 @@ impl LauncherView {
             x > EDGE && x < vw - EDGE && y > y0 && y < y1
         };
         canvas(|_, _, _| {}, move |_, _, window, _| {
-            // Touch: one finger swipes pages as everywhere else; two fingers pan
-            // (their midpoint) and zoom (their spread) the map, below.
+            // Touch: one finger swipes pages (or pans, with Pan on); two fingers
+            // zoom the map about their midpoint, below.
             // Mouse drag (desktop).
             {
                 let entity1 = entity.clone();
@@ -736,7 +736,7 @@ impl LauncherView {
                     ent.update(cx, |v, cx| v.radar_drag((e.position.x.into(), e.position.y.into()), true, vw, vh, cx));
                 });
             }
-            // Unlocked: one finger pans (the drag is the map's, not a page swipe).
+            // Pan on: one finger pans (the drag is the map's, not a page swipe).
             {
                 let entity = entity.clone();
                 window.on_mouse_event(move |e: &gpui::TouchDragEvent, phase, window, cx| {
@@ -784,8 +784,7 @@ impl LauncherView {
                             v.radar.zf_to = v.radar.zf.round().clamp(ZOOM_MIN as f32, ZOOM_MAX as f32);
                         } else {
                             v.radar.pinching = true;
-                            // Pan with the fingers' midpoint, then zoom about it.
-                            if let Some((lx, ly)) = v.radar.grab.and_then(|g| g.last) { v.radar_pan_by(p.0 - lx, p.1 - ly, vw, vh) }
+                            // Zoom about the fingers' midpoint (panning is the Pan button's).
                             v.radar_pinch_by(1.0 + e.delta, p.0, p.1, vw, vh);
                             v.radar.grab = Some(Grab { last: Some(p) });
                         }
@@ -849,7 +848,7 @@ impl LauncherView {
         cx.notify();
     }
 
-    /// "Two fingers move the map": rises in above the controls, holds, fades out.
+    /// "Tap the arrows to pan": rises in above the controls, holds, fades out.
     fn radar_hint(&mut self, t: &Theme, bottom: f32, window: &mut gpui::Window) -> Option<AnyElement> {
         const IN: f32 = 0.25;
         const HOLD: f32 = 3.2;
@@ -860,7 +859,7 @@ impl LauncherView {
         Some(
             div().absolute().left_0().right_0().bottom(px(bottom + 96.0 - 8.0 * (1.0 - a))).flex().justify_center().opacity(a).child(
                 div().px_4().py_2().rounded(px(18.0)).bg(c(t.text())).text_color(c(t.bg())).ty(Type::Details)
-                    .child("Two fingers move the map, or unlock it. One finger swangs pages."),
+                    .child("Tap the arrows to pan the map. One finger swangs pages."),
             )
             .into_any_element(),
         )
@@ -937,10 +936,9 @@ impl LauncherView {
         let away = self.tog(704, 0, self.radar.center.is_some() && !self.radar.homing);
         let recenter = self.icon_btn("radar-recenter", "", "Back to my place", Glyph::Crosshair, fg, 44.0).opacity(away)
             .on_click(cx.listener(|v, _, _w, cx| v.radar_recenter(cx)));
-        // Lock: one finger swipes pages (locked, the default) or pans the map (unlocked).
+        // Pan: off (the default), one finger swipes pages; on, one finger pans the map.
         let free = self.tog(705, 0, self.radar.pan_free);
-        let lock = self.icon_btn("radar-lock", "", if self.radar.pan_free { "Lock the map" } else { "Unlock the map" },
-                if self.radar.pan_free { Glyph::Unlock } else { Glyph::Lock }, fg, 44.0)
+        let lock = self.icon_btn("radar-pan", "", if self.radar.pan_free { "Stop panning" } else { "Pan the map" }, Glyph::Pan, fg, 44.0)
             .rounded(px(22.0)).bg(ca(t.accent(), (free * 80.0) as u8))
             .on_click(cx.listener(|v, _, _w, cx| {
                 v.radar.pan_free = !v.radar.pan_free;

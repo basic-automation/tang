@@ -77,10 +77,8 @@ pub enum Glyph {
     Plus,
     /// Crosshair (my_location): ring, four ticks, centre dot.
     Crosshair,
-    /// Lock (map pan locked): a padlock, shackle closed.
-    Lock,
-    /// Unlock (map pan free): a padlock, shackle swung open.
-    Unlock,
+    /// Pan (open_with): four arrows pointing out from the centre.
+    Pan,
     /// Warning: a triangle with a bang (safe mode).
     Warning,
     /// Search: a lens with a handle.
@@ -430,16 +428,16 @@ fn glyph_paths(g: Glyph, o: Point<Pixels>, s: Pixels, bump: f32, prog: f32) -> V
                     ring(&mut d, 12., 12., 2.5);
                     paths.push(d);
                 }
-                Glyph::Lock | Glyph::Unlock => {
-                    let mut b = PathBuilder::stroke(w);
-                    b.move_to(p(5., 11.)); b.line_to(p(19., 11.)); b.line_to(p(19., 21.)); b.line_to(p(5., 21.)); b.close();
-                    // Shackle: a half-octagon arch; open swings its right leg up.
-                    let r = if g == Glyph::Unlock { 7. } else { 11. };
-                    b.move_to(p(8., 11.)); b.line_to(p(8., 7.)); b.line_to(p(10., 4.)); b.line_to(p(14., 4.)); b.line_to(p(16., 7.)); b.line_to(p(16., r));
-                    paths.push(b);
-                    let mut d = PathBuilder::fill();
-                    ring(&mut d, 12., 16., 1.5);
-                    paths.push(d);
+                Glyph::Pan => {
+                    let mut l = PathBuilder::stroke(w);
+                    l.move_to(p(12., 3.)); l.line_to(p(12., 21.));
+                    l.move_to(p(3., 12.)); l.line_to(p(21., 12.));
+                    // Heads: a chevron at each end.
+                    l.move_to(p(9., 6.)); l.line_to(p(12., 3.)); l.line_to(p(15., 6.));
+                    l.move_to(p(9., 18.)); l.line_to(p(12., 21.)); l.line_to(p(15., 18.));
+                    l.move_to(p(6., 9.)); l.line_to(p(3., 12.)); l.line_to(p(6., 15.));
+                    l.move_to(p(18., 9.)); l.line_to(p(21., 12.)); l.line_to(p(18., 15.));
+                    paths.push(l);
                 }
                 Glyph::Warning => {
                     let mut tri = PathBuilder::stroke(w);
