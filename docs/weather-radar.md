@@ -32,7 +32,7 @@ source's published palette, so all sources share one scale. Then:
 | # | Source | Kind | Area | Key | Palette → dBZ | Verified live |
 |---|---|---|---|---|---|---|
 | 1 | IEM NEXRAD n0q mosaic | observed, 5 min, 2 h back | US | none | 256-entry palette, index i = i/2 − 32.5 dBZ; every tile pixel matched | yes |
-| 2 | Rainbow Weather `precip-global` | latest + nowcast every 10 min to 4 h | global | user's | `color=dbz_u8`: dBZ = (R & 127) − 32, bit 7 = snow | no (needs key); forecast offset = minutes is inferred |
+| 2 | Rainbow Weather `precip-global` | past 2 h (earlier snapshots) + nowcast every 10 min to 4 h | global | user's | `color=dbz_u8`: dBZ = (R & 127) − 32, bit 7 = snow | URLs checked against Rainbow's OpenAPI spec (forecast offset is **seconds**, 0–14400 step 600); not called live (needs key) |
 | 3 | WeatherAPI.com radar | observed 2 h + 1 h nowcast, 5 min | US + most of Europe | user's (Pro+ plan) | legend in mm/h shipped per response → Marshall–Palmer Z = 200 R^1.6 | no (needs key) |
 | 4 | RainViewer public API | observed, 10 min, 2 h back | global | none | Universal Blue table (only scheme served since 2026-01-01); every pixel matched | yes |
 | 5 | IEM HRRR REFD | model forecast, 15 min to 18 h | US | none | same ramp as n0q; every pixel matched | yes |
@@ -54,8 +54,20 @@ Rainbow or WeatherAPI key.
 - Motion is tile-local: echoes entering from a neighbouring tile appear with the morph
   but are not tracked across the tile border.
 - Extrapolation is linear; growth and decay come only from the model blend.
-- Snow flags from RainViewer / Rainbow are decoded but dropped (no snow colour yet).
-- Rainbow and WeatherAPI paths are written from their docs and not yet called live.
+- Rainbow and WeatherAPI are not yet called live (need keys); their listings are unit-tested
+  against canned responses shaped like their docs / spec.
+- Snow is coloured only where the source flags it (RainViewer, Rainbow); IEM radar and
+  HRRR REFD carry no precipitation type, so US snow from those draws as rain.
+- No base map yet: CARTO's keyless basemaps now watermark every tile "API KEY REQUIRED",
+  so the page shows radar over the theme background with a you-are-here dot. Plan: bundle
+  Natural Earth coastlines / borders (public domain) and draw them in theme colours.
+
+## The page
+`crates/app/src/radar_view.rs`. Centred on the Lowdown's weather place; zoom 4–9 per
+page (`state.radar_zoom`). Loop: 1.6 slots/s, 4 in-betweens per slot painted off the UI
+thread into a 768×1024 canvas, cross-faded 140 ms; holds 1.2 s on the last frame; paused
+under reduce motion. Keys: `state.radar_rainbow_key` / `state.radar_weatherapi_key`
+(no settings UI yet).
 
 `cargo run -p tang-radar --example radar_smoke -- <outdir>` (optionally with
 `RAINBOW_KEY` / `WEATHERAPI_KEY`) fetches live, merges and writes themed PNGs.

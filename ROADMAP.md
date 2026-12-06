@@ -664,23 +664,27 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 ## Phase 16 — Weather radar page
 **Goal:** a live weather radar page type, hosted by the pager like Feed and Recordings (user, 2026-12-05). It can go in any slot of any workspace, has its own per-page settings, and follows the shown look.
 
-**Status (2026-12-05): data layer built.** `crates/radar` merges five sources on one dBZ scale with fallbacks and theme recolouring (see `docs/weather-radar.md`); the page itself is not built.
+**Status (2026-12-05): page built, desktop-checked.** `crates/radar` merges five sources (see `docs/weather-radar.md`); the Radar page plays the themed loop. Not yet on the phone; no base map; keyed sources untested live.
 
 **Research (do first)**
 - [x] Radar tile sources researched and probed live: IEM NEXRAD, IEM HRRR, RainViewer, Rainbow, WeatherAPI (`docs/weather-radar.md`)
 - [x] Data layer (`tang-radar`): every source decoded to dBZ, priority merge, per-source backoff fallback, low-zoom upsampling, themed `Ramp`; 16 unit tests + live smoke example
-- [ ] Call Rainbow and WeatherAPI live with a key; confirm the Rainbow forecast-offset unit
+- [x] Rainbow forecast offset confirmed from its OpenAPI spec (seconds); past frames = earlier snapshots
+- [ ] Call Rainbow and WeatherAPI live with a key
 - [x] Soft seams: better sources fade in over a 28 px feather; edges with nothing below fade to clear
 - [x] Animation: motion-tracked morph between frames; the first forecast hour eases from extrapolated radar into HRRR (no jump at "now")
-- [ ] Snow colour from the decoded snow flag; motion tracking across tile borders
-- [ ] Settings: optional Rainbow / WeatherAPI keys per page (never shipped in the APK); licence note for RainViewer (non-commercial)
+- [x] Snow drawn in its own themed colours where the source flags it
+- [ ] Motion tracking across tile borders
+- [ ] Base map: bundled Natural Earth coastlines / borders in theme colours (CARTO now needs a key)
+- [ ] Settings (⋮ on the page): Rainbow / WeatherAPI keys with a submit button; licence note for RainViewer (non-commercial)
 - [ ] Map base layer under the radar, drawn in the theme colours and readable in light and dark.
 
 **Build**
-- [ ] `radar_page` page type: add it from home edit like the other page types; per-page settings (location, zoom, layers) keyed by page id.
-- [ ] The animated loop (past frames → nowcast) with play/pause and a time scrub. Pinch to zoom and pan without stealing the pager swipe.
-- [ ] Location from the Lowdown's weather location, or a manual place; no background location.
-- [ ] Offline/no-network state; tiles cached; refresh only while the page is on screen.
+- [x] `radar` page type: add it from home edit; zoom per page id
+- [x] Animated loop with play/pause, tap-to-scrub timeline with a now marker, zoom buttons
+- [ ] Pinch to zoom and pan without stealing the pager swipe; drag-scrub
+- [x] Centred on the Lowdown's weather place; no background location
+- [x] No-place and all-sources-down states; tiles cached; refresh (5 min) and work only while the page is on screen
 
 **Tests**
 - [ ] Device: the loop animates at 120 Hz with ~0 drops; paging in and out animates (nothing pops); horizontal map pans don't change page; refresh stops when the page is off screen; TalkBack reads the time and the play control.
