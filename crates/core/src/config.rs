@@ -407,12 +407,17 @@ pub struct State {
     pub radar_rainbow_limit: u32,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub radar_weatherapi_limit: u32,
+    /// Day of the month each plan resets (1–31; 0 = the 1st).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub radar_rainbow_reset: u8,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub radar_weatherapi_reset: u8,
     /// Requests sent per metered source this month (by source id).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub radar_usage: std::collections::BTreeMap<String, RadarUsage>,
 }
 
-/// One metered radar source's count for a UTC month (yyyymm).
+/// One metered radar source's count for a billing period (yyyymm of its first day).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RadarUsage {
     pub month: u32,

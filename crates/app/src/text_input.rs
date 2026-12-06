@@ -52,7 +52,7 @@ impl FocusedField {
     fn keyboard(self, t9: bool) -> gpui_mobile::KeyboardType {
         match self {
             FocusedField::Search if t9 => gpui_mobile::KeyboardType::Phone,
-            FocusedField::RadarKey(2 | 3) => gpui_mobile::KeyboardType::NumberPad,
+            FocusedField::RadarKey(2..=5) => gpui_mobile::KeyboardType::NumberPad,
             FocusedField::Feed(FeedField::Url | FeedField::Git) | FocusedField::Calendar(CalField::Url) => gpui_mobile::KeyboardType::URL,
             _ => gpui_mobile::KeyboardType::Default,
         }
@@ -394,8 +394,10 @@ impl LauncherView {
             FocusedField::Calendar(_) => self.cal_submit(cx),
             // Sheet order: Rainbow key, its limit, WeatherAPI key, its limit.
             FocusedField::RadarKey(0) => self.focus_field(FocusedField::RadarKey(2)),
-            FocusedField::RadarKey(2) => self.focus_field(FocusedField::RadarKey(1)),
+            FocusedField::RadarKey(2) => self.focus_field(FocusedField::RadarKey(4)),
+            FocusedField::RadarKey(4) => self.focus_field(FocusedField::RadarKey(1)),
             FocusedField::RadarKey(1) => self.focus_field(FocusedField::RadarKey(3)),
+            FocusedField::RadarKey(3) => self.focus_field(FocusedField::RadarKey(5)),
             FocusedField::RadarKey(_) => self.radar_keys_save(cx),
         }
         cx.notify();

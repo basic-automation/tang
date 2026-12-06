@@ -69,9 +69,9 @@ impl Radar {
     pub fn sources(&self) -> &[Box<dyn Source>] { &self.sources }
 
     /// Meter source `id`'s requests against `limit` per month (0 = count only).
-    pub fn set_budget(&self, id: &str, limit: u32, usage: crate::budget::Usage) {
+    pub fn set_budget(&self, id: &str, limit: u32, reset_day: u8, usage: crate::budget::Usage) {
         if let Some(i) = self.sources.iter().position(|s| s.id() == id) {
-            self.budgets.lock().unwrap().insert(i, std::sync::Arc::new(crate::budget::Budget::new(limit, usage)));
+            self.budgets.lock().unwrap().insert(i, std::sync::Arc::new(crate::budget::Budget::with_reset(limit, reset_day, usage)));
         }
     }
 
