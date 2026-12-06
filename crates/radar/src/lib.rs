@@ -10,7 +10,7 @@
 //! - Iowa State (IEM) NEXRAD n0q mosaic: observed, US, 5 min, no key.
 //! - Iowa State HRRR simulated reflectivity: forecast, US, 15 min out to 18 h, no key.
 //! - RainViewer: observed, global, 10 min, max zoom 7, no key, non-commercial.
-//! - Rainbow: observed + 4 h nowcast, global, raw dBZ tiles, user's key.
+//! - Rainbow: observed + 2 h nowcast (4 h available; capped to spare the metered key), global, raw dBZ tiles, user's key.
 //! - WeatherAPI: observed + 1 h nowcast, US/Europe, user's key (Pro+ plan).
 
 pub mod basemap;

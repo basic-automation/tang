@@ -23,6 +23,9 @@ pub trait Source: Send + Sync {
     fn max_zoom(&self) -> u8;
     /// `Some` when transparent pixels only mean "dry" inside this box.
     fn coverage(&self) -> Option<BBox> { None }
+    /// Least seconds between frame-list refreshes (metered keys: every new list
+    /// means every frame's tiles are fetched again).
+    fn min_refresh_s(&self) -> i64 { 0 }
     /// A numerical weather model, not radar or a radar nowcast (eases in after "now").
     fn is_model(&self) -> bool { false }
     fn frames(&self, f: &dyn Fetch, now: i64) -> Result<Vec<Frame>, String>;
@@ -129,7 +132,10 @@ impl Rainbow {
 impl Source for Rainbow {
     fn id(&self) -> &'static str { "rainbow" }
     fn attribution(&self) -> &'static str { "Weather © Rainbow Weather" }
-    fn max_zoom(&self) -> u8 { 12 }
+    // Metered free plan: tiles stop at 8 (deeper zooms upsample, like IEM) and the
+    // frame list is re-read at most every 30 min.
+    fn max_zoom(&self) -> u8 { 8 }
+    fn min_refresh_s(&self) -> i64 { 1800 }
     fn frames(&self, f: &dyn Fetch, _now: i64) -> Result<Vec<Frame>, String> {
         let v = json(f, "https://api.rainbow.ai/tiles/v1/snapshot?layer=precip-global", &[("Ocp-Apim-Subscription-Key", &self.key)])?;
         let s = v["snapshot"].as_i64().ok_or("snapshot: missing")?;
@@ -181,7 +187,7 @@ impl Source for WeatherApi {
 /// The default chain, best first. Keyed sources join only when the user gave a key.
 pub fn default_chain(rainbow_key: Option<String>, weatherapi_key: Option<String>, lat: f64, lon: f64) -> Vec<Box<dyn Source>> {
     let mut v: Vec<Box<dyn Source>> = vec![Box::new(IemNexrad::default())];
-    if let Some(k) = rainbow_key.filter(|k| !k.is_empty()) { v.push(Box::new(Rainbow { key: k, horizon_min: 240 })) }
+    if let Some(k) = rainbow_key.filter(|k| !k.is_empty()) { v.push(Box::new(Rainbow { key: k, horizon_min: 120 })) }
     if let Some(k) = weatherapi_key.filter(|k| !k.is_empty()) { v.push(Box::new(WeatherApi::new(k, lat, lon))) }
     v.push(Box::new(RainViewer::default()));
     v.push(Box::new(IemHrrr::default()));

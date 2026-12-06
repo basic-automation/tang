@@ -43,6 +43,8 @@ pub struct Radar {
     flows: Mutex<HashMap<(u64, u8, u32, u32), motion::Flow>>,
     slots: Mutex<HashMap<(u64, u8, u32, u32), Tile>>,
     pub opts: Opts,
+    /// Tile requests sent per source this session (logged on refresh).
+    gets: Vec<std::sync::atomic::AtomicU64>,
 }
 
 fn backoff(failures: u32) -> i64 { (60i64 << failures.saturating_sub(1).min(5)).min(30 * 60) }
@@ -50,7 +52,7 @@ fn backoff(failures: u32) -> i64 { (60i64 << failures.saturating_sub(1).min(5)).
 impl Radar {
     pub fn new(sources: Vec<Box<dyn Source>>, fetch: Box<dyn Fetch>) -> Self {
         let n = sources.len();
-        Self { sources, fetch, frames: Mutex::new(vec![vec![]; n]), health: Mutex::new(vec![Health::default(); n]), cache: Mutex::new(HashMap::new()), flows: Mutex::new(HashMap::new()), slots: Mutex::new(HashMap::new()), opts: Opts::default() }
+        Self { sources, fetch, frames: Mutex::new(vec![vec![]; n]), health: Mutex::new(vec![Health::default(); n]), cache: Mutex::new(HashMap::new()), flows: Mutex::new(HashMap::new()), slots: Mutex::new(HashMap::new()), opts: Opts::default(), gets: (0..n).map(|_| Default::default()).collect() }
     }
 
     pub fn sources(&self) -> &[Box<dyn Source>] { &self.sources }
@@ -67,15 +69,21 @@ impl Radar {
     pub fn refresh(&self, now: i64) -> usize {
         let mut ok = 0;
         for (i, s) in self.sources.iter().enumerate() {
-            if self.health.lock().unwrap()[i].not_before > now { continue }
+            if self.health.lock().unwrap()[i].not_before > now { ok += usize::from(!self.frames.lock().unwrap()[i].is_empty()); continue }
             let r = s.frames(&*self.fetch, now);
             let mut h = self.health.lock().unwrap();
             match r {
-                Ok(fr) => { h[i] = Health { frames: fr.len(), ..Default::default() }; self.frames.lock().unwrap()[i] = fr; ok += 1 }
+                Ok(fr) => { h[i] = Health { frames: fr.len(), not_before: now + s.min_refresh_s(), ..Default::default() }; self.frames.lock().unwrap()[i] = fr; ok += 1 }
                 Err(e) => { let f = h[i].failures + 1; h[i] = Health { failures: f, not_before: now + backoff(f), last_error: Some(e), frames: h[i].frames } }
             }
         }
         ok
+    }
+
+    /// "iem-nexrad 120, rainbow 48, …": tile requests sent per source this session.
+    pub fn requests(&self) -> String {
+        let g: Vec<String> = self.sources.iter().zip(&self.gets).map(|(s, n)| format!("{} {}", s.id(), n.load(std::sync::atomic::Ordering::Relaxed))).collect();
+        g.join(", ")
     }
 
     /// Drop cached tiles (after a refresh brought new frames).
@@ -173,6 +181,7 @@ impl Radar {
         let parent = match cached {
             Some(t) => t,
             None => {
+                self.gets[si].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let t = s.tile(&*self.fetch, fr, mz, px, py);
                 if let Err(e) = &t { self.health.lock().unwrap()[si].last_error = Some(e.clone()) }
                 let t = t.ok();

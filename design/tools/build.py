@@ -7782,7 +7782,7 @@ def radar_keys(b, x, y):
     b.path(f, [(W - 46, cy + 22), (W - 32, cy + 36)], t["text"], 2.2); b.path(f, [(W - 32, cy + 22), (W - 46, cy + 36)], t["text"], 2.2)
     b.text(f, "Free: US radar and the HRRR forecast (US), RainViewer worldwide. Add a key for forecasts everywhere.", 28, cy + 54, BODY, 11, t["dim"], w=W - 56)
     yy = cy + 108
-    for lab, val, help_ in (("Rainbow Weather key", "rbw_••••••••••••••3f9a", "Forecast to +4 h, worldwide · free tier · Working · 37 frames"),
+    for lab, val, help_ in (("Rainbow Weather key", "rbw_••••••••••••••3f9a", "Forecast to +2 h, worldwide · free tier, checked every 30 min · Working · 25 frames"),
                             ("WeatherAPI.com key", "", "Forecast to +1 h, US & Europe · Pro+ plan · Not set")):
         b.text(f, lab, 28, yy, SUBF, 13, t["text"])
         b.rect(f, 28, yy + 22, W - 56, 48, t["muted"], 12)

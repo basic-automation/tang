@@ -268,6 +268,7 @@ impl LauncherView {
         let task = cx.background_executor().spawn(async move {
             let now = now_s();
             let ok = engine.refresh(now);
+            log::info!("radar: tile requests this session: {}", engine.requests());
             // No clear: caches are keyed by each slot's inputs, so unchanged slots stay.
             (ok, engine.timeline(now), engine.health())
         });
