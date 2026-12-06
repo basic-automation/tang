@@ -27,14 +27,15 @@ impl Ramp {
         lut
     }
 
-    /// Four bands from a look: light rain in a translucent `soft` (the look's muted
-    /// text), moderate in `accent`, heavy in `hot`, severe in `severe`. Snow runs from
-    /// `snow` (light) to near-white (heavy), so it never reads as rain.
-    pub fn themed(soft: [u8; 3], accent: [u8; 3], hot: [u8; 3], severe: [u8; 3], snow: [u8; 3]) -> Self {
+    /// The usual radar colour code, in the look's own shades: rain in the theme's
+    /// `green` (light rain translucent), heavy rain in its `yellow`, severe cells in
+    /// its `red`, hail-size cores (60+ dBZ) in its `purple`. Snow runs through shades
+    /// of white tinted by `snow`, so it never reads as rain.
+    pub fn themed(green: [u8; 3], yellow: [u8; 3], red: [u8; 3], purple: [u8; 3], snow: [u8; 3]) -> Self {
         let a = |c: [u8; 3], al: u8| [c[0], c[1], c[2], al];
         let white = |c: [u8; 3], f: f32| c.map(|v| (v as f32 + (255.0 - v as f32) * f) as u8);
-        Self::new(&[(10.0, a(soft, 70)), (20.0, a(soft, 150)), (30.0, a(accent, 200)), (45.0, a(hot, 230)), (58.0, a(severe, 245))])
-            .with_snow(&[(5.0, a(snow, 90)), (15.0, a(snow, 170)), (25.0, a(white(snow, 0.5), 220)), (35.0, a(white(snow, 0.85), 245))])
+        Self::new(&[(10.0, a(green, 90)), (20.0, a(green, 170)), (30.0, a(green, 220)), (40.0, a(yellow, 235)), (50.0, a(red, 240)), (60.0, a(purple, 250))])
+            .with_snow(&[(5.0, a(white(snow, 0.55), 110)), (15.0, a(white(snow, 0.7), 180)), (25.0, a(white(snow, 0.85), 225)), (35.0, a(white(snow, 1.0), 250))])
     }
 
     pub fn color(&self, code: u8) -> [u8; 4] { self.lut[code as usize] }
@@ -53,14 +54,16 @@ mod tests {
 
     #[test]
     fn bands_and_blend() {
-        let r = Ramp::themed([200, 200, 200], [0, 0, 255], [255, 0, 0], [255, 0, 255], [120, 200, 255]);
+        let r = Ramp::themed([0, 200, 0], [255, 255, 0], [255, 0, 0], [160, 0, 255], [120, 200, 255]);
         assert_eq!(r.color(NO_DATA)[3], 0, "no coverage is clear");
         assert_eq!(r.color(encode(0.0))[3], 0, "below 10 dBZ is clear");
-        assert_eq!(r.color(encode(30.0)), [0, 0, 255, 200]);
-        let mid = r.color(encode(37.5));
-        assert!(mid[0] > 100 && mid[2] > 100, "blends accent → hot: {mid:?}");
-        assert_eq!(r.color(encode(80.0)), [255, 0, 255, 245]);
-        assert_eq!(r.snow_color(encode(15.0)), [120, 200, 255, 170], "snow has its own colours");
+        assert_eq!(r.color(encode(30.0)), [0, 200, 0, 220], "rain is green");
+        assert_eq!(r.color(encode(40.0)), [255, 255, 0, 235], "heavy is yellow");
+        assert_eq!(r.color(encode(50.0)), [255, 0, 0, 240], "severe is red");
+        assert_eq!(r.color(encode(80.0)), [160, 0, 255, 250], "hail is purple");
+        let s = r.snow_color(encode(35.0));
+        assert_eq!(s, [255, 255, 255, 250], "heavy snow is white");
+        assert!(r.snow_color(encode(15.0))[0] > 200, "light snow is a pale shade");
         let mut t = Tile::empty(0, 0, 0);
         t.px[0] = encode(15.0); t.px[1] = encode(15.0); t.snow[1] = 1;
         let p = r.paint(&t);

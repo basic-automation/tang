@@ -118,12 +118,12 @@ fn short_credit(full: &'static str) -> &'static str {
 
 fn rgb3(c: Rgb) -> [u8; 3] { [c.r(), c.g(), c.b()] }
 
-/// Radar colours from the look: light rain in the dim text colour, moderate in the
-/// accent, heavy in orange, severe in magenta, snow in cyan.
 fn ramp_for(t: &Theme) -> Ramp {
     let g = tang_theme::output_gamut();
     let p = &t.palette;
-    Ramp::themed(rgb3(t.text_dim()), rgb3(t.accent()), rgb3(p.orange.to_rgb_in(g)), rgb3(p.magenta.to_rgb_in(g)), rgb3(p.cyan.to_rgb_in(g)))
+    // Standard radar code (green, yellow, red, purple; white snow) in this look's shades.
+    let k = |o: &tang_theme::Oklch| rgb3(o.to_rgb_in(g));
+    Ramp::themed(k(&p.green), k(&p.yellow), k(&p.red), k(&p.magenta), k(&p.cyan))
 }
 
 fn theme_key(t: &Theme) -> u64 { ((t.bg().0 as u64) << 32) ^ ((t.accent().0 as u64) << 8) ^ t.text().0 as u64 }
@@ -436,8 +436,16 @@ impl LauncherView {
             if self.radar.loaded_at.is_some_and(|l| l.elapsed().as_secs() >= REFRESH_S) { self.radar_load(cx) }
             self.radar_theme_check();
             self.radar_base(cx);
-            if self.radar_tick() { window.request_animation_frame() }
-            self.radar_request(cx);
+            // Hold the loop still while the pager moves: a new 768×1024 frame upload
+            // mid-swipe costs a vsync (frame-check: 2.7% janky with it).
+            let moving = self.page_x.pos.abs() > 1e-3 || self.hpan.start.is_some();
+            if moving {
+                self.radar.last_tick = None;
+                if self.radar.shown_at.is_some_and(|t| t.elapsed().as_secs_f32() < FADE_S) { window.request_animation_frame() }
+            } else {
+                if self.radar_tick() { window.request_animation_frame() }
+                self.radar_request(cx);
+            }
         }
         let fade = self.radar.shown_at.map_or(1.0, |s| (s.elapsed().as_secs_f32() / FADE_S).clamp(0.0, 1.0));
         let layer = |im: Arc<RenderImage>, a: f32| div().absolute().inset_0().child(img(im).size_full().object_fit(gpui::ObjectFit::Cover)).opacity(a);
@@ -496,7 +504,8 @@ impl LauncherView {
                 div().id("radar-more").size(px(44.0)).rounded(px(22.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().justify_center()
                     .active(|d| d.bg(c(t.surface())))
                     .children(self.a11y.mark("radar-more", tang_core::a11y::Role::Button, "More options", tang_core::a11y::flag::CLICKABLE))
-                    .child(div().ty(Type::H3).font_weight(gpui::FontWeight::BOLD).child("⋮"))
+                    // Drawn dots: the UI font has no "⋮".
+                    .child(div().flex().flex_col().gap(px(3.0)).children((0..3).map(|_| div().size(px(4.0)).rounded(px(2.0)).bg(c(t.text())))))
                     .on_click(cx.listener(|v, _, _w, cx| v.radar_keys_open(cx))),
             )
             .into_any_element()
