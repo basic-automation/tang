@@ -23,6 +23,8 @@ pub trait Source: Send + Sync {
     fn max_zoom(&self) -> u8;
     /// `Some` when transparent pixels only mean "dry" inside this box.
     fn coverage(&self) -> Option<BBox> { None }
+    /// A numerical weather model, not radar or a radar nowcast (eases in after "now").
+    fn is_model(&self) -> bool { false }
     fn frames(&self, f: &dyn Fetch, now: i64) -> Result<Vec<Frame>, String>;
     /// z ≤ max_zoom. Pixels outside `coverage` come back as NO_DATA.
     fn tile(&self, f: &dyn Fetch, frame: &Frame, z: u8, x: u32, y: u32) -> Result<Tile, String>;
@@ -67,6 +69,7 @@ impl Default for IemHrrr { fn default() -> Self { Self { pal: decode::iem_n0q() 
 impl Source for IemHrrr {
     fn id(&self) -> &'static str { "iem-hrrr" }
     fn attribution(&self) -> &'static str { "HRRR forecast: NOAA/NCEP via Iowa Environmental Mesonet" }
+    fn is_model(&self) -> bool { true }
     fn max_zoom(&self) -> u8 { 9 }
     fn coverage(&self) -> Option<BBox> { Some(CONUS) }
     fn frames(&self, f: &dyn Fetch, now: i64) -> Result<Vec<Frame>, String> {

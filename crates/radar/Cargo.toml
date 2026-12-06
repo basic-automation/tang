@@ -15,7 +15,7 @@ ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip"
 ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip", "platform-verifier"] }
 
 [dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 
 [[example]]
 name = "radar_smoke"

@@ -13,9 +13,11 @@
 //! - Rainbow: observed + 4 h nowcast, global, raw dBZ tiles, user's key.
 //! - WeatherAPI: observed + 1 h nowcast, US/Europe, user's key (Pro+ plan).
 
+pub mod blend;
 pub mod decode;
 pub mod http;
 pub mod merge;
+pub mod motion;
 pub mod ramp;
 pub mod sources;
 pub mod time;

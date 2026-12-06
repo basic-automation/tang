@@ -670,7 +670,9 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 - [x] Radar tile sources researched and probed live: IEM NEXRAD, IEM HRRR, RainViewer, Rainbow, WeatherAPI (`docs/weather-radar.md`)
 - [x] Data layer (`tang-radar`): every source decoded to dBZ, priority merge, per-source backoff fallback, low-zoom upsampling, themed `Ramp`; 16 unit tests + live smoke example
 - [ ] Call Rainbow and WeatherAPI live with a key; confirm the Rainbow forecast-offset unit
-- [ ] Feather the seams between sources; snow colour from the decoded snow flag
+- [x] Soft seams: better sources fade in over a 28 px feather; edges with nothing below fade to clear
+- [x] Animation: motion-tracked morph between frames; the first forecast hour eases from extrapolated radar into HRRR (no jump at "now")
+- [ ] Snow colour from the decoded snow flag; motion tracking across tile borders
 - [ ] Settings: optional Rainbow / WeatherAPI keys per page (never shipped in the APK); licence note for RainViewer (non-commercial)
 - [ ] Map base layer under the radar, drawn in the theme colours and readable in light and dark.
 

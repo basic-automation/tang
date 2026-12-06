@@ -7,7 +7,7 @@
 
 use crate::http::Fetch;
 use crate::sources::{Frame, Kind, Source};
-use crate::{Tile, NO_DATA};
+use crate::{blend, motion, Tile};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -26,6 +26,8 @@ pub struct Opts { pub past_min: i64, pub horizon_min: i64 }
 impl Default for Opts { fn default() -> Self { Self { past_min: 120, horizon_min: 360 } } }
 
 const CACHE_CAP: usize = 512;
+/// How long a model forecast takes to fully replace the extrapolated radar.
+const HANDOFF_SECS: f32 = 3600.0;
 
 pub struct Radar {
     sources: Vec<Box<dyn Source>>,
@@ -76,18 +78,63 @@ impl Radar {
     /// The merged tile for a slot. Blocking (fetches missing source tiles); call off
     /// the UI thread. Never fails: with every source down it is all NO_DATA.
     pub fn tile(&self, slot: &Slot, z: u8, x: u32, y: u32) -> Tile {
-        let mut out = Tile::empty(z, x, y);
+        // Best source first; stop once a source covers the whole tile at full weight.
+        let mut layers: Vec<(Tile, Vec<f32>)> = vec![];
         for (si, fr) in &slot.picks {
             let s = &self.sources[*si];
             if s.coverage().is_some_and(|b| !b.touches(z, x, y)) { continue }
             let Some(t) = self.source_tile(*si, fr, z, x, y) else { continue };
-            let mut open = 0;
-            for (o, v) in out.px.iter_mut().zip(t.px.iter()) {
-                if *o == NO_DATA { *o = *v; if *v == NO_DATA { open += 1 } }
-            }
-            if open == 0 { break }
+            let w = blend::weights(&t, s.coverage().as_ref(), blend::FEATHER_PX);
+            let full = w.iter().all(|v| *v >= 1.0);
+            layers.push((t, w));
+            if full { break }
         }
+        // Composite from the lowest priority up: each layer fades in over its edges.
+        let mut out = Tile::empty(z, x, y);
+        for (t, w) in layers.iter().rev() { blend::over(&mut out, t, w) }
         out
+    }
+
+    /// The map at a fractional timeline position (0 = first slot). Between two slots it
+    /// morphs along the echoes' motion instead of cross-fading, and the first forecast
+    /// hour eases from the extrapolated last radar frame into a model forecast (HRRR),
+    /// so the loop never jumps at "now".
+    pub fn frame(&self, tl: &Timeline, pos: f32, z: u8, x: u32, y: u32) -> Tile {
+        let n = tl.slots.len();
+        if n == 0 { return Tile::empty(z, x, y) }
+        let pos = pos.clamp(0.0, (n - 1) as f32);
+        let i = pos.floor() as usize;
+        let f = pos - i as f32;
+        let a = self.slot_tile(tl, i, z, x, y);
+        if f < 1e-3 || i + 1 >= n { return a }
+        let b = self.slot_tile(tl, i + 1, z, x, y);
+        let flow = motion::flow(&a, &b);
+        motion::interpolate(&a, &b, &flow, f)
+    }
+
+    /// A slot's merged tile, with the model hand-off applied to forecast slots.
+    pub fn slot_tile(&self, tl: &Timeline, i: usize, z: u8, x: u32, y: u32) -> Tile {
+        let key = (usize::MAX, tl.slots[i].time, z, x, y);
+        if let Some(Some(t)) = self.cache.lock().unwrap().get(&key) { return t.clone() }
+        let slot = &tl.slots[i];
+        let mut t = self.tile(slot, z, x, y);
+        let model_led = slot.picks.first().is_some_and(|(si, _)| self.sources[*si].is_model());
+        if slot.kind == Kind::Forecast && model_led && tl.now_index >= 2 {
+            let last = &tl.slots[tl.now_index - 1];
+            let lead = (slot.time - last.time) as f32;
+            if lead < HANDOFF_SECS {
+                let prev = self.slot_tile(tl, tl.now_index - 2, z, x, y);
+                let obs = self.slot_tile(tl, tl.now_index - 1, z, x, y);
+                let step = (last.time - tl.slots[tl.now_index - 2].time).max(1) as f32;
+                let flow = motion::flow(&prev, &obs);
+                let ext = motion::advect(&obs, &flow, lead / step);
+                t = blend::mix(&ext, &t, blend::smooth(lead / HANDOFF_SECS));
+            }
+        }
+        let mut c = self.cache.lock().unwrap();
+        if c.len() >= CACHE_CAP { c.clear() }
+        c.insert(key, Some(t.clone()));
+        t
     }
 
     fn source_tile(&self, si: usize, fr: &Frame, z: u8, x: u32, y: u32) -> Option<Tile> {
@@ -141,7 +188,7 @@ pub fn build_timeline(frames: &[Vec<Frame>], now: i64, o: &Opts) -> Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{encode, BBox, TILE};
+    use crate::{encode, BBox, NO_DATA, TILE};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
@@ -149,10 +196,10 @@ mod tests {
     impl Fetch for NoNet { fn get(&self, _: &str, _: &[(&str, &str)]) -> Result<Vec<u8>, String> { Err("offline".into()) } }
 
     /// A fake source: fixed frames; its tiles fill the left `cover` columns with `dbz`.
-    struct Fake { id: &'static str, frames: Vec<Frame>, cover: usize, dbz: f32, fail: bool, calls: Arc<AtomicUsize>, mz: u8, bbox: Option<BBox> }
+    struct Fake { id: &'static str, frames: Vec<Frame>, cover: usize, dbz: f32, fail: bool, calls: Arc<AtomicUsize>, mz: u8, bbox: Option<BBox>, model: bool }
     impl Fake {
         fn new(id: &'static str, times: &[(i64, Kind)], cover: usize, dbz: f32) -> Self {
-            Self { id, frames: times.iter().map(|(t, k)| Frame { time: *t, kind: *k, url: String::new() }).collect(), cover, dbz, fail: false, calls: Arc::default(), mz: 12, bbox: None }
+            Self { id, frames: times.iter().map(|(t, k)| Frame { time: *t, kind: *k, url: String::new() }).collect(), cover, dbz, fail: false, calls: Arc::default(), mz: 12, bbox: None, model: false }
         }
     }
     impl Source for Fake {
@@ -160,6 +207,7 @@ mod tests {
         fn attribution(&self) -> &'static str { self.id }
         fn max_zoom(&self) -> u8 { self.mz }
         fn coverage(&self) -> Option<BBox> { self.bbox }
+        fn is_model(&self) -> bool { self.model }
         fn frames(&self, _: &dyn Fetch, _: i64) -> Result<Vec<Frame>, String> { if self.fail { Err("down".into()) } else { Ok(self.frames.clone()) } }
         fn tile(&self, _: &dyn Fetch, _: &Frame, z: u8, x: u32, y: u32) -> Result<Tile, String> {
             self.calls.fetch_add(1, Ordering::SeqCst);
@@ -200,6 +248,23 @@ mod tests {
         let tl = r.timeline(NOW);
         assert_eq!(tl.slots.len(), 3);
         assert_eq!(crate::dbz(r.tile(&tl.slots[0], 3, 0, 0).px[5]), Some(20.0));
+    }
+
+    #[test]
+    fn model_forecast_eases_in_from_radar() {
+        let iem = Fake::new("iem", &obs(13), 256, 40.0);
+        let mut hrrr = Fake::new("hrrr", &(1..=24).map(|k| (NOW + k * 900, Kind::Forecast)).collect::<Vec<_>>(), 256, 20.0);
+        hrrr.model = true;
+        let r = Radar::new(vec![Box::new(iem), Box::new(hrrr)], Box::new(NoNet));
+        r.refresh(NOW);
+        let tl = r.timeline(NOW);
+        let d = |i: usize| crate::dbz(r.slot_tile(&tl, i, 4, 3, 3).px[1000]).unwrap();
+        let first = d(tl.now_index);
+        assert!(first > 37.0, "10 min out still looks like the radar: {first}");
+        let later = tl.slots.iter().position(|s| s.time >= NOW + 3600).unwrap();
+        assert_eq!(d(later), 20.0, "after an hour it is the model");
+        let mid = r.frame(&tl, tl.now_index as f32 - 0.5, 4, 3, 3);
+        assert!(crate::dbz(mid.px[1000]).unwrap() >= 37.0, "the step into 'now' has no jump");
     }
 
     #[test]

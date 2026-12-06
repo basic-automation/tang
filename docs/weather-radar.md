@@ -6,8 +6,10 @@ Researched and probed live 2026-12-05. Code: `crates/radar` (`tang-radar`).
 Every source's tiles are decoded back to reflectivity (dBZ, 0.5 dB steps) through that
 source's published palette, so all sources share one scale. Then:
 
-- **Merge:** for each timeline slot, each source offers its nearest frame. The tile is
-  painted best source first; later sources fill only pixels still without coverage.
+- **Merge:** for each timeline slot, each source offers its nearest frame. Layers are
+  composited lowest priority first; each better source fades in over a 28 px feather
+  from its edge (its coverage box, or holes in its data), so borders between sources are
+  a soft gradient. Where nothing lies beneath, the edge fades to clear.
   US-only sources (IEM, HRRR) blank everything outside a US box so others fill it there.
 - **Fallback:** a source whose frame list fails backs off (1 → 30 min) and keeps its last
   good list; a tile that fails just leaves its pixels for the next source. With every
@@ -16,6 +18,12 @@ source's published palette, so all sources share one scale. Then:
   colours, so the radar recolours on every theme / wallpaper / workspace change.
 - **Timeline:** observed every 10 min for the past 2 h, forecast every 10 min to +2 h,
   then every 30 min to the horizon (default +6 h, HRRR allows +18 h).
+- **Animation:** `Radar::frame(timeline, pos)` takes a fractional slot position. Between
+  slots it morphs along the echoes' motion (32 px block matching, ±12 px), so storms
+  slide instead of cross-fading.
+- **Hand-off at "now":** when a forecast slot is led by a model (HRRR), its first hour
+  blends from the last radar frame extrapolated along its motion into the model
+  (smoothstep over 60 min), so the loop doesn't jump at "now".
 - **Zoom:** a source with a lower max zoom (RainViewer: 7) is upsampled from its parent
   tile; one parent fetch serves all its children.
 
@@ -43,13 +51,12 @@ Rainbow or WeatherAPI key.
   the attribution string from `radar.json`. Signed tile URLs expire after 2 h.
 
 ## Known gaps
-- Seams: where a high-priority source ends (US border), the next source's resolution and
-  calibration differ; no feathering yet.
-- Observed → forecast hand-off: HRRR is a model, so the first forecast frame can jump
-  away from the last observed frame. A nowcast (Rainbow / WeatherAPI) avoids that.
+- Motion is tile-local: echoes entering from a neighbouring tile appear with the morph
+  but are not tracked across the tile border.
+- Extrapolation is linear; growth and decay come only from the model blend.
 - Snow flags from RainViewer / Rainbow are decoded but dropped (no snow colour yet).
 - Rainbow and WeatherAPI paths are written from their docs and not yet called live.
 
 `cargo run -p tang-radar --example radar_smoke -- <outdir>` (optionally with
 `RAINBOW_KEY` / `WEATHERAPI_KEY`) fetches live, merges and writes themed PNGs.
-`weather-radar-smoke.png`: observed, +1 h, +6 h (US, HRRR) and Europe (RainViewer).
+`weather-radar-loop.gif`: 30 min of radar easing into 60 min of HRRR. `weather-radar-smoke.png`: observed, +1 h, +6 h (US, HRRR) and Europe (RainViewer).

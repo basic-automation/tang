@@ -27,5 +27,27 @@ fn main() {
     let t = r.tile(s, 5, ex, ey);
     image::save_buffer(format!("{out}/radar_europe.png"), &ramp.paint(&t), 256, 256, image::ExtendedColorType::Rgba8).unwrap();
     println!("europe obs covered={}", t.px.iter().filter(|p| **p != NO_DATA).count());
+    // Seam check: the US/Canada border, with and without feathering.
+    let (bx, by) = tang_radar::tile_of(5, -95.0, 51.0);
+    let s = tl.slots[..tl.now_index].iter().rev().find(|s| s.picks.len() > 1).unwrap_or(&tl.slots[0]);
+    let t = r.tile(s, 5, bx, by);
+    image::save_buffer(format!("{out}/radar_border.png"), &ramp.paint(&t), 256, 256, image::ExtendedColorType::Rgba8).unwrap();
+    // Animation across "now": 30 min of radar into 60 min of forecast, 6 in-betweens per step.
+    use image::codecs::gif::{GifEncoder, Repeat};
+    let mut gif = GifEncoder::new(std::fs::File::create(format!("{out}/radar_loop.gif")).unwrap());
+    gif.set_repeat(Repeat::Infinite).unwrap();
+    let start = tl.now_index as f32 - 3.0;
+    for k in 0..=(9 * 6) {
+        let pos = start + k as f32 / 6.0;
+        let t = r.frame(&tl, pos, z, x, y);
+        let mut px = ramp.paint(&t);
+        for p in px.chunks_exact_mut(4) { // over a dark map colour
+            let a = p[3] as u32;
+            for c in 0..3 { p[c] = ((p[c] as u32 * a + 30 * (255 - a)) / 255) as u8 }
+            p[3] = 255;
+        }
+        let frame = image::Frame::from_parts(image::RgbaImage::from_raw(256, 256, px).unwrap(), 0, 0, image::Delay::from_numer_denom_ms(80, 1));
+        gif.encode_frame(frame).unwrap();
+    }
     println!("credits: {:?}", r.attribution());
 }
