@@ -50,8 +50,8 @@ case "${1:-}" in
     grep -E "Wakeup alarm|Wake lock|Job |\*job\*|Background for" <<<"$bs" | sed 's/^ */  /' | head -40 || true
     # *job.deadline* is JobScheduler's alarm for a periodic job's deadline
     # (SmartJob, hourly, battery-not-low), not one Tang sets: reported, not failed.
-    wake=$(grep -oE "Wakeup alarm \*walarm\*:[^:]*: [0-9]+" <<<"$bs" | grep -v "job.deadline" | awk '{s+=$NF} END {print s+0}')
-    jd=$(grep -oE "Wakeup alarm \*walarm\*:\*job.deadline\*: [0-9]+" <<<"$bs" | awk '{s+=$NF} END {print s+0}')
+    wake=$(grep -oE "Wakeup alarm \*walarm\*:[^:]*: [0-9]+" <<<"$bs" | { grep -v "job.deadline" || true; } | awk '{s+=$NF} END {print s+0}')
+    jd=$( { grep -oE "Wakeup alarm \*walarm\*:\*job.deadline\*: [0-9]+" <<<"$bs" || true; } | awk '{s+=$NF} END {print s+0}')
     echo "JobScheduler deadline wakeups (periodic jobs): $jd"
 
     echo
