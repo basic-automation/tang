@@ -115,22 +115,31 @@ impl Source for RainViewer {
 }
 
 /// Rainbow Weather tiles API with the user's key: raw dBZ tiles (`color=dbz_u8`),
-/// latest snapshot plus a nowcast every 10 min to 4 h. Not called live yet (needs a
-/// key); the forecast-offset path segment being minutes is inferred from the docs.
+/// past 2 h and a nowcast to +4 h, every 10 min. Checked against Rainbow's OpenAPI
+/// spec (doc.rainbow.ai/api-ref/api.fixed.json): the forecast offset is in seconds
+/// (0..14400, step 600); past frames are earlier snapshots (snapshot − 600·k, ≤ 2 h).
 pub struct Rainbow { pub key: String, pub horizon_min: i64 }
+
+impl Rainbow {
+    pub fn url(snapshot: i64, offset_s: i64) -> String {
+        format!("https://api.rainbow.ai/tiles/v1/precip-global/{snapshot}/{offset_s}/{{z}}/{{x}}/{{y}}?color=dbz_u8&coverage=1")
+    }
+}
 
 impl Source for Rainbow {
     fn id(&self) -> &'static str { "rainbow" }
     fn attribution(&self) -> &'static str { "Weather © Rainbow Weather" }
-    fn max_zoom(&self) -> u8 { 10 }
+    fn max_zoom(&self) -> u8 { 12 }
     fn frames(&self, f: &dyn Fetch, _now: i64) -> Result<Vec<Frame>, String> {
         let v = json(f, "https://api.rainbow.ai/tiles/v1/snapshot?layer=precip-global", &[("Ocp-Apim-Subscription-Key", &self.key)])?;
         let s = v["snapshot"].as_i64().ok_or("snapshot: missing")?;
-        Ok((0..=self.horizon_min / 10).map(|k| k * 10).map(|off| Frame {
-            time: s + off * 60,
+        let past = (1..=12).rev().map(|k| Frame { time: s - k * 600, kind: Kind::Observed, url: Self::url(s - k * 600, 0) });
+        let now_fc = (0..=self.horizon_min.min(240) / 10).map(|k| k * 600).map(|off| Frame {
+            time: s + off,
             kind: if off == 0 { Kind::Observed } else { Kind::Forecast },
-            url: format!("https://api.rainbow.ai/tiles/v1/precip-global/{s}/{off}/{{z}}/{{x}}/{{y}}?color=dbz_u8"),
-        }).collect())
+            url: Self::url(s, off),
+        });
+        Ok(past.chain(now_fc).collect())
     }
     fn tile(&self, f: &dyn Fetch, fr: &Frame, z: u8, x: u32, y: u32) -> Result<Tile, String> {
         let b = f.get(&fill(&fr.url, z, x, y), &[("Ocp-Apim-Subscription-Key", &self.key)])?;
@@ -177,4 +186,68 @@ pub fn default_chain(rainbow_key: Option<String>, weatherapi_key: Option<String>
     v.push(Box::new(RainViewer::default()));
     v.push(Box::new(IemHrrr::default()));
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Serves canned bodies by URL prefix; records every request.
+    struct Canned(Vec<(&'static str, &'static str)>, Mutex<Vec<(String, Vec<String>)>>);
+    impl Fetch for Canned {
+        fn get(&self, url: &str, h: &[(&str, &str)]) -> Result<Vec<u8>, String> {
+            self.1.lock().unwrap().push((url.into(), h.iter().map(|(k, v)| format!("{k}={v}")).collect()));
+            self.0.iter().find(|(p, _)| url.starts_with(p)).map(|(_, b)| b.as_bytes().to_vec()).ok_or_else(|| format!("404 {url}"))
+        }
+    }
+
+    #[test]
+    fn rainbow_offsets_are_seconds_and_past_is_earlier_snapshots() {
+        let f = Canned(vec![("https://api.rainbow.ai/tiles/v1/snapshot", r#"{"snapshot": 1754991000}"#)], Mutex::default());
+        let fr = Rainbow { key: "k".into(), horizon_min: 240 }.frames(&f, 0).unwrap();
+        assert_eq!(fr.len(), 12 + 25);
+        assert!(f.1.lock().unwrap()[0].1.contains(&"Ocp-Apim-Subscription-Key=k".to_string()), "key in the header, not the URL");
+        let first = &fr[0];
+        assert_eq!((first.time, first.kind), (1754991000 - 7200, Kind::Observed));
+        assert!(first.url.contains("/precip-global/1754983800/0/"));
+        let last = fr.last().unwrap();
+        assert_eq!((last.time, last.kind), (1754991000 + 14400, Kind::Forecast));
+        assert!(last.url.contains("/precip-global/1754991000/14400/"), "{}", last.url);
+        assert!(fr.iter().all(|f| f.url.contains("color=dbz_u8")));
+    }
+
+    #[test]
+    fn weatherapi_frames_legend_and_signed_urls() {
+        let body = r##"{"radar":{"tile_url":"https://api.weatherapi.com/v1/radar/tile/{z}/{x}/{y}.png?t={time}&e=1&k=2&p=3&s=4",
+          "frames":[{"time":"202612060200","time_epoch":1796522400,"type":"observed"},{"time":"202612060215","time_epoch":1796523300,"type":"nowcast"}],
+          "legend":[{"from_mm_h":0.1,"color":"#9be7a1"},{"from_mm_h":32.0,"color":"#c026d3"}]}}"##;
+        let f = Canned(vec![("https://api.weatherapi.com/v1/radar.json", body)], Mutex::default());
+        let s = WeatherApi::new("k".into(), 41.6, -93.6);
+        let fr = s.frames(&f, 0).unwrap();
+        assert_eq!(fr.len(), 2);
+        assert_eq!(fr[1].kind, Kind::Forecast);
+        assert_eq!(fill(&fr[0].url, 5, 7, 11), "https://api.weatherapi.com/v1/radar/tile/5/7/11.png?t=202612060200&e=1&k=2&p=3&s=4");
+        let pal = s.pal.lock().unwrap();
+        let d = crate::dbz(pal.as_ref().unwrap().code([0xc0, 0x26, 0xd3, 255])).unwrap();
+        assert!((d - 47.0).abs() < 0.6, "32 mm/h ≈ 47 dBZ, got {d}");
+    }
+
+    #[test]
+    fn rainviewer_and_iem_listings() {
+        let f = Canned(vec![
+            ("https://api.rainviewer.com", r#"{"host":"https://tilecache.rainviewer.com","radar":{"past":[{"time":1796517000,"path":"/v2/radar/abc"}],"nowcast":[]}}"#),
+            ("https://mesonet.agron.iastate.edu/data/gis/images/4326/USCOMP", r#"{"meta":{"valid":"2026-12-06T02:35:00Z"}}"#),
+            ("https://mesonet.agron.iastate.edu/data/gis/images/4326/hrrr", r#"{"model_init_utc":"2026-12-06T00:00:00Z"}"#),
+        ], Mutex::default());
+        let rv = RainViewer::default().frames(&f, 0).unwrap();
+        assert_eq!(fill(&rv[0].url, 5, 7, 11), "https://tilecache.rainviewer.com/v2/radar/abc/256/5/7/11/2/0_0.png");
+        let iem = IemNexrad::default().frames(&f, 0).unwrap();
+        assert_eq!(iem.len(), 25);
+        assert!(iem.last().unwrap().url.contains("USCOMP-N0Q-202612060235"));
+        let now = crate::time::parse_utc("202612060300").unwrap();
+        let h = IemHrrr::default().frames(&f, now).unwrap();
+        assert!(h[0].time >= now - 450, "no stale forecast frames");
+        assert!(h[0].url.contains("hrrr::REFD-F0180-202612060000"), "{}", h[0].url);
+        assert_eq!(h.last().unwrap().url.contains("F1080"), true);
+    }
 }

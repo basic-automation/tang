@@ -10,7 +10,7 @@ fn main() {
     for (s, h) in r.sources().iter().zip(r.health()) { println!("  {:<12} frames={:<3} err={:?}", s.id(), h.frames, h.last_error) }
     let tl = r.timeline(now);
     println!("slots: {} (observed {}, forecast {})", tl.slots.len(), tl.now_index, tl.slots.len() - tl.now_index);
-    let ramp = Ramp::themed([180, 180, 190], [60, 120, 255], [255, 140, 0], [230, 40, 200]);
+    let ramp = Ramp::themed([180, 180, 190], [60, 120, 255], [255, 140, 0], [230, 40, 200], [150, 210, 255]);
     let (z, x, y) = (5u8, 7u32, 11u32);
     for (name, idx) in [("obs", tl.now_index.saturating_sub(1)), ("fc1h", tl.now_index + 5), ("fc6h", tl.slots.len() - 1)] {
         let Some(s) = tl.slots.get(idx) else { continue };

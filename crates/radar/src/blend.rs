@@ -69,17 +69,24 @@ fn chamfer(t: &Tile) -> Vec<f32> {
 /// toward dry, which reads as fading out.
 pub fn over(out: &mut Tile, top: &Tile, w: &[f32]) {
     let dry = encode(-32.5);
-    for ((o, t), w) in out.px.iter_mut().zip(top.px.iter()).zip(w) {
-        if *t == NO_DATA { continue }
-        let base = if *o == NO_DATA { dry } else { *o };
-        *o = lerp_code(base, *t, *w);
+    for (i, w) in w.iter().enumerate() {
+        let t = top.px[i];
+        if t == NO_DATA { continue }
+        let o = &mut out.px[i];
+        let lower = *o != NO_DATA;
+        let base = if lower { *o } else { dry };
+        *o = lerp_code(base, t, *w);
+        if !lower || *w >= 0.5 { out.snow[i] = top.snow[i] }
     }
 }
 
 /// Per-pixel mix of two whole tiles (0 = a, 1 = b); a side without data yields.
 pub fn mix(a: &Tile, b: &Tile, f: f32) -> Tile {
     let mut out = a.clone();
-    for (o, v) in out.px.iter_mut().zip(b.px.iter()) { *o = lerp_code(*o, *v, f) }
+    for (i, (o, v)) in out.px.iter_mut().zip(b.px.iter()).enumerate() {
+        if (f >= 0.5 && *v != NO_DATA) || *o == NO_DATA { out.snow[i] = b.snow[i] }
+        *o = lerp_code(*o, *v, f);
+    }
     out
 }
 

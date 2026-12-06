@@ -8,31 +8,42 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Clear { Dry, NoData }
 
-pub struct Palette { exact: HashMap<[u8; 3], Code>, list: Vec<([u8; 3], Code)>, clear: Clear }
+pub struct Palette { exact: HashMap<[u8; 3], (Code, bool)>, list: Vec<([u8; 3], (Code, bool))>, clear: Clear }
 
 impl Palette {
     pub fn new(entries: impl IntoIterator<Item = ([u8; 3], f32)>, clear: Clear) -> Self {
+        Self::with_snow(entries.into_iter().map(|(c, d)| (c, d, false)), clear)
+    }
+
+    pub fn with_snow(entries: impl IntoIterator<Item = ([u8; 3], f32, bool)>, clear: Clear) -> Self {
         let mut exact = HashMap::new();
         let mut list = vec![];
-        for (c, d) in entries {
-            let code = encode(d);
+        for (c, d, snow) in entries {
+            let code = (encode(d), snow);
             exact.entry(c).or_insert(code); // a colour reused for several values keeps the lowest
             list.push((c, code));
         }
         Self { exact, list, clear }
     }
 
-    pub fn code(&self, p: [u8; 4]) -> Code {
-        if p[3] == 0 { return match self.clear { Clear::Dry => encode(-32.5), Clear::NoData => NO_DATA } }
+    pub fn code(&self, p: [u8; 4]) -> Code { self.lookup(p).0 }
+
+    /// (code, snow)
+    pub fn lookup(&self, p: [u8; 4]) -> (Code, bool) {
+        if p[3] == 0 { return (match self.clear { Clear::Dry => encode(-32.5), Clear::NoData => NO_DATA }, false) }
         let c = [p[0], p[1], p[2]];
         if let Some(v) = self.exact.get(&c) { return *v }
         let d = |a: [u8; 3]| (0..3).map(|i| (a[i] as i32 - c[i] as i32).pow(2)).sum::<i32>();
-        self.list.iter().min_by_key(|(a, _)| d(*a)).map_or(NO_DATA, |(_, v)| *v)
+        self.list.iter().min_by_key(|(a, _)| d(*a)).map_or((NO_DATA, false), |(_, v)| *v)
     }
 
     pub fn decode(&self, rgba: &[u8], z: u8, x: u32, y: u32) -> Tile {
         let mut t = Tile::empty(z, x, y);
-        for (i, p) in rgba.chunks_exact(4).take(TILE * TILE).enumerate() { t.px[i] = self.code([p[0], p[1], p[2], p[3]]) }
+        for (i, p) in rgba.chunks_exact(4).take(TILE * TILE).enumerate() {
+            let (c, s) = self.lookup([p[0], p[1], p[2], p[3]]);
+            t.px[i] = c;
+            t.snow[i] = s as u8;
+        }
         t
     }
 }
@@ -47,7 +58,7 @@ pub fn iem_n0q() -> Palette {
 /// are rain −32..95 dBZ, rows 128–255 the same values as snow.
 pub fn rainviewer_universal_blue() -> Palette {
     let raw = include_bytes!("../data/rainviewer_ub.rgba");
-    Palette::new(raw.chunks_exact(4).enumerate().filter(|(_, c)| c[3] != 0).map(|(i, c)| ([c[0], c[1], c[2]], (i % 128) as f32 - 32.0)), Clear::Dry)
+    Palette::with_snow(raw.chunks_exact(4).enumerate().filter(|(_, c)| c[3] != 0).map(|(i, c)| ([c[0], c[1], c[2]], (i % 128) as f32 - 32.0, i >= 128)), Clear::Dry)
 }
 
 /// Rainbow `color=dbz_u8`: `dbz = (R & 127) − 32`, bit 7 = snow, transparent = no coverage.
@@ -55,6 +66,7 @@ pub fn rainbow_dbz_u8(rgba: &[u8], z: u8, x: u32, y: u32) -> Tile {
     let mut t = Tile::empty(z, x, y);
     for (i, p) in rgba.chunks_exact(4).take(TILE * TILE).enumerate() {
         t.px[i] = if p[3] == 0 { NO_DATA } else { encode((p[0] & 127) as f32 - 32.0) };
+        t.snow[i] = (p[3] != 0 && p[0] & 128 != 0) as u8;
     }
     t
 }
@@ -102,6 +114,7 @@ mod tests {
         let at = |i: usize| [raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2], 255];
         assert_eq!(dbz(p.code(at(32 + 30))), Some(30.0));
         assert_eq!(dbz(p.code(at(128 + 32 + 30))), Some(30.0), "snow row reads the same dBZ");
+        assert!(p.lookup(at(128 + 32 + 30)).1 && !p.lookup(at(32 + 30)).1, "and is flagged snow");
     }
 
     #[test]
@@ -117,6 +130,7 @@ mod tests {
         px[4..8].copy_from_slice(&[128 | (32 + 20), 0, 0, 255]); // 20 dBZ snow
         let t = rainbow_dbz_u8(&px, 0, 0, 0);
         assert_eq!((dbz(t.px[0]), dbz(t.px[1]), dbz(t.px[2])), (Some(40.0), Some(20.0), None));
+        assert_eq!((t.snow[0], t.snow[1]), (0, 1));
     }
 
     #[test]

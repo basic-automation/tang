@@ -38,7 +38,8 @@ pub fn dbz(code: Code) -> Option<f32> { (code != NO_DATA).then(|| code as f32 / 
 
 /// One 256×256 tile of codes.
 #[derive(Clone, PartialEq)]
-pub struct Tile { pub z: u8, pub x: u32, pub y: u32, pub px: Vec<Code> }
+/// `snow[i]` is 1 where the source marks the echo as snow (RainViewer, Rainbow).
+pub struct Tile { pub z: u8, pub x: u32, pub y: u32, pub px: Vec<Code>, pub snow: Vec<u8> }
 
 impl std::fmt::Debug for Tile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -48,7 +49,7 @@ impl std::fmt::Debug for Tile {
 }
 
 impl Tile {
-    pub fn empty(z: u8, x: u32, y: u32) -> Self { Self { z, x, y, px: vec![NO_DATA; TILE * TILE] } }
+    pub fn empty(z: u8, x: u32, y: u32) -> Self { Self { z, x, y, px: vec![NO_DATA; TILE * TILE], snow: vec![0; TILE * TILE] } }
 
     /// This tile's area at a deeper zoom `z` (nearest-neighbour). Sources with a lower
     /// max zoom (RainViewer stops at 7) are shown at any zoom this way.
@@ -61,6 +62,7 @@ impl Tile {
             let sx = ox as usize + i / scale as usize;
             let sy = oy as usize + j / scale as usize;
             out.px[j * TILE + i] = self.px[sy * TILE + sx];
+            out.snow[j * TILE + i] = self.snow[sy * TILE + sx];
         }}
         out
     }

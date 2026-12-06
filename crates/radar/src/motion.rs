@@ -62,10 +62,10 @@ pub fn flow(a: &Tile, b: &Tile) -> Flow {
     Flow { v: v.into_iter().map(|p| p.unwrap_or(mean)).collect() }
 }
 
-fn sample(t: &Tile, x: f32, y: f32) -> u8 {
+fn sample(x: f32, y: f32) -> usize {
     let xi = (x.round() as i32).clamp(0, TILE as i32 - 1) as usize;
     let yi = (y.round() as i32).clamp(0, TILE as i32 - 1) as usize;
-    t.px[yi * TILE + xi]
+    yi * TILE + xi
 }
 
 /// Move `t` along `flow` by `k` steps.
@@ -74,7 +74,9 @@ pub fn advect(t: &Tile, flow: &Flow, k: f32) -> Tile {
     for j in 0..TILE { for i in 0..TILE {
         let (x, y) = (i as f32, j as f32);
         let (vx, vy) = flow.at(x, y);
-        out.px[j * TILE + i] = sample(t, x - vx * k, y - vy * k);
+        let s = sample(x - vx * k, y - vy * k);
+        out.px[j * TILE + i] = t.px[s];
+        out.snow[j * TILE + i] = t.snow[s];
     }}
     out
 }
