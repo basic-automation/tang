@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 const TILEJSON: &str = "https://tiles.openfreemap.org/planet";
 /// OpenFreeMap's deepest zoom; deeper views reuse these tiles.
 const MAX_Z: u8 = 14;
-const CACHE_CAP: usize = 256;
+const CACHE_CAP: usize = 768;
 
 pub const ATTRIBUTION: &str = "OpenFreeMap © OpenMapTiles © OpenStreetMap contributors";
 

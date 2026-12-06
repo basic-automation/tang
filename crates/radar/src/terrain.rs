@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 const URL: &str = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
 /// Deeper views reuse this zoom's tiles (≈ 38 m/px at 12: plenty for a backdrop).
 const MAX_Z: u8 = 12;
-const CACHE_CAP: usize = 96;
+const CACHE_CAP: usize = 256;
 
 pub const ATTRIBUTION: &str = "Terrain Tiles (Mapzen / AWS)";
 

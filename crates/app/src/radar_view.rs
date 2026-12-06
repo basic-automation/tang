@@ -96,6 +96,9 @@ pub(super) struct RadarUi {
     /// Themed coastlines and borders for (zoom, theme key).
     base: Option<(View, u64, Arc<RenderImage>)>,
     base_busy: bool,
+    /// Base maps drawn ahead one zoom in and out (and the last few shown), so the
+    /// zoom buttons land on a sharp map instead of a stretched one.
+    base_near: Vec<(View, u64, Arc<RenderImage>)>,
     /// OpenFreeMap roads (shared tile cache); whether the shown base has any.
     streets: Arc<tang_radar::streets::Streets>,
     terrain: Arc<tang_radar::terrain::Terrain>,
@@ -364,9 +367,22 @@ impl LauncherView {
 
     /// Coastlines and borders for the view, in the look's text colour. Background.
     fn radar_base(&mut self, cx: &mut Context<Self>) {
+        const NEAR_CAP: usize = 6;
         let key = theme_key(self.themes.active());
         let Some(view) = self.radar_view() else { return };
-        if self.radar.base_busy || self.radar.base.as_ref().is_some_and(|(v, k, _)| *v == view && *k == key) { return }
+        if self.radar.base_busy { return }
+        let have = |v: &View, r: &RadarUi| r.base.as_ref().is_some_and(|(b, k, _)| b == v && *k == key) || r.base_near.iter().any(|(b, k, _)| b == v && *k == key);
+        // Shown view first (from the drawn-ahead set if it's there), then z±1 about the same centre.
+        if let Some(i) = self.radar.base_near.iter().position(|(b, k, _)| *b == view && *k == key) {
+            let hit = self.radar.base_near.remove(i);
+            if let Some(old) = self.radar.base.replace(hit) { self.radar.base_near.push(old) }
+        }
+        let c = self.radar.center.or_else(|| self.radar.place.as_ref().map(|(la, lo, _)| world(*la, *lo)));
+        let next = std::iter::once(view)
+            .chain([self.radar.z.checked_sub(1).filter(|z| *z >= ZOOM_MIN), Some(self.radar.z + 1).filter(|z| *z <= ZOOM_MAX)].into_iter().flatten().filter_map(|z| c.map(|c| View::at(z, c))))
+            .find(|v| !have(v, &self.radar));
+        let Some(target) = next else { return };
+        let shown = target == view;
         self.radar.base_busy = true;
         let th = self.themes.active();
         let ink = rgb3(th.text());
@@ -374,24 +390,28 @@ impl LauncherView {
         let water = rgb3(th.palette.cyan.to_rgb_in(tang_theme::output_gamut()));
         let st = basemap::Style::themed(ink);
         let (streets, terrain) = (self.radar.streets.clone(), self.radar.terrain.clone());
+        let v = target;
         let task = cx.background_executor().spawn(async move {
             let t0 = Instant::now();
             let http = Http::default();
             // Bottom up: hillshade, water, roads, then borders and coasts. Offline,
             // the online layers are simply missing and the rest still draws.
-            let mut c = terrain.render(&http, view.z, view.ox, view.oy, CW, CH, ink, 120).unwrap_or_else(|| vec![0u8; CW * CH * 4]);
-            let roads = streets.render(&http, view.z, view.ox, view.oy, CW, CH, &tang_radar::streets::Style { ink, water: Some([water[0], water[1], water[2], 140]) }, &mut c);
-            basemap::over(&mut c, &basemap::render(view.z, view.ox, view.oy, CW, CH, &st));
-            log::info!("radar: base map z{} in {} ms (roads {roads})", view.z, t0.elapsed().as_millis());
+            let mut c = terrain.render(&http, v.z, v.ox, v.oy, CW, CH, ink, 120).unwrap_or_else(|| vec![0u8; CW * CH * 4]);
+            let roads = streets.render(&http, v.z, v.ox, v.oy, CW, CH, &tang_radar::streets::Style { ink, water: Some([water[0], water[1], water[2], 140]) }, &mut c);
+            basemap::over(&mut c, &basemap::render(v.z, v.ox, v.oy, CW, CH, &st));
+            log::info!("radar: base map z{} in {} ms (roads {roads}{})", v.z, t0.elapsed().as_millis(), if shown { "" } else { ", ahead" });
             (to_image(c), roads)
         });
         cx.spawn(async move |this, cx| {
             let (im, roads) = task.await;
-            let _ = this.update(cx, |v, cx| {
-                v.radar.base_busy = false;
-                v.radar.has_streets = roads;
-                if let Some(im) = im { v.radar.base = Some((view, key, im)) }
-                cx.notify();
+            let _ = this.update(cx, |me, cx| {
+                me.radar.base_busy = false;
+                me.radar.has_streets |= roads;
+                if let Some(im) = im {
+                    me.radar.base_near.push((target, key, im));
+                    if me.radar.base_near.len() > NEAR_CAP { me.radar.base_near.remove(0); }
+                }
+                cx.notify(); // the next render promotes it (if shown) and draws the next one ahead
             });
         })
         .detach();
