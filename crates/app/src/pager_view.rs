@@ -131,6 +131,9 @@ impl LauncherView {
         if pages.iter().any(|(p, k)| *p == cur && *k == PageKind::Recordings) {
             self.recordings_page_leave();
         }
+        if pages.iter().any(|(p, k)| *p == cur && *k == PageKind::Radar) {
+            self.radar_page_leave();
+        }
         // Feed enters on its first render (feed_view.rs).
         if pages.iter().any(|(p, k)| *p == cur && *k == PageKind::Feed) {
             self.feed_page_leave();

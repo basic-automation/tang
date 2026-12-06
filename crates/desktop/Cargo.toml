@@ -18,6 +18,7 @@ tang-theme = { path = "../theme" }
 tang-palette = { path = "../palette", features = ["desktop"] }
 tang-android-bridge = { path = "../android-bridge" }
 tang-feed = { path = "../feed", features = ["ort"] }
+tang-radar = { path = "../radar" }
 tang-ui = { path = "../ui" }
 tang-motion = { path = "../motion", features = ["gpui"] }
 gpui = { package = "gpui-pre", version = "=0.3.6" }

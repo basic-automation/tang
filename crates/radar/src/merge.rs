@@ -35,6 +35,7 @@ pub struct Radar {
     frames: Mutex<Vec<Vec<Frame>>>,
     health: Mutex<Vec<Health>>,
     cache: Mutex<HashMap<(usize, i64, u8, u32, u32), Option<Tile>>>,
+    flows: Mutex<HashMap<(i64, u8, u32, u32), motion::Flow>>,
     pub opts: Opts,
 }
 
@@ -43,7 +44,7 @@ fn backoff(failures: u32) -> i64 { (60i64 << failures.saturating_sub(1).min(5)).
 impl Radar {
     pub fn new(sources: Vec<Box<dyn Source>>, fetch: Box<dyn Fetch>) -> Self {
         let n = sources.len();
-        Self { sources, fetch, frames: Mutex::new(vec![vec![]; n]), health: Mutex::new(vec![Health::default(); n]), cache: Mutex::new(HashMap::new()), opts: Opts::default() }
+        Self { sources, fetch, frames: Mutex::new(vec![vec![]; n]), health: Mutex::new(vec![Health::default(); n]), cache: Mutex::new(HashMap::new()), flows: Mutex::new(HashMap::new()), opts: Opts::default() }
     }
 
     pub fn sources(&self) -> &[Box<dyn Source>] { &self.sources }
@@ -70,6 +71,11 @@ impl Radar {
         }
         ok
     }
+
+    /// Drop cached tiles (after a refresh brought new frames).
+    pub fn clear_cache(&self) { self.cache.lock().unwrap().clear(); self.flows.lock().unwrap().clear() }
+
+    pub fn fetcher(&self) -> &dyn Fetch { &*self.fetch }
 
     pub fn timeline(&self, now: i64) -> Timeline {
         build_timeline(&self.frames.lock().unwrap(), now, &self.opts)
@@ -108,7 +114,15 @@ impl Radar {
         let a = self.slot_tile(tl, i, z, x, y);
         if f < 1e-3 || i + 1 >= n { return a }
         let b = self.slot_tile(tl, i + 1, z, x, y);
-        let flow = motion::flow(&a, &b);
+        let key = (tl.slots[i].time, z, x, y);
+        let cached = self.flows.lock().unwrap().get(&key).cloned();
+        let flow = cached.unwrap_or_else(|| {
+            let f = motion::flow(&a, &b);
+            let mut c = self.flows.lock().unwrap();
+            if c.len() >= CACHE_CAP { c.clear() }
+            c.insert(key, f.clone());
+            f
+        });
         motion::interpolate(&a, &b, &flow, f)
     }
 

@@ -6252,6 +6252,7 @@ dependencies = [
  "tang-feed",
  "tang-motion",
  "tang-palette",
+ "tang-radar",
  "tang-theme",
  "tang-ui",
 ]
@@ -6310,6 +6311,7 @@ dependencies = [
  "tang-mobile-shim",
  "tang-motion",
  "tang-palette",
+ "tang-radar",
  "tang-theme",
  "tang-ui",
  "toml 0.8.23",

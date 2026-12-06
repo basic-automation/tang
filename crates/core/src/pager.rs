@@ -1,16 +1,18 @@
 //! Home pager, Pixel-style: each workspace is a PAGE SET, an ordered list of
 //! pages swiped horizontally. Pages are icon grids or special pre-made pages
-//! (Feed, Recordings) that can sit in any slot, any number of times.
+//! (Feed, Recordings, Radar) that can sit in any slot, any number of times.
 //! Workspaces switch only via the workspace bar / `>ws` / HOME; swipes move
 //! between pages of the current workspace.
 
-/// Page kind as stored in `layout.toml` (`kind = "grid" | "feed" | "recordings"`).
+/// Page kind as stored in `layout.toml` (`kind = "grid" | "feed" | "recordings" | "radar"`).
 /// Unknown kinds from newer Tang versions are kept and skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageKind {
     Grid,
     Feed,
     Recordings,
+    /// Live weather radar (Phase 16): merged sources, themed, animated.
+    Radar,
     Unknown(String),
 }
 
@@ -20,6 +22,7 @@ impl PageKind {
             "grid" => Self::Grid,
             "feed" => Self::Feed,
             "recordings" => Self::Recordings,
+            "radar" => Self::Radar,
             o => Self::Unknown(o.into()),
         }
     }
@@ -28,6 +31,7 @@ impl PageKind {
             Self::Grid => "grid",
             Self::Feed => "feed",
             Self::Recordings => "recordings",
+            Self::Radar => "radar",
             Self::Unknown(s) => s,
         }
     }
@@ -48,6 +52,7 @@ impl Availability {
             PageKind::Grid => true,
             PageKind::Feed => self.feed,
             PageKind::Recordings => self.recordings,
+            PageKind::Radar => true,
             PageKind::Unknown(_) => false,
         }
     }

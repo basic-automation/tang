@@ -391,6 +391,14 @@ pub struct State {
     /// System-wallpaper look can preview what the phone shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_shows: Option<crate::look::WallpaperSrc>,
+    /// Radar page zoom per page id (Phase 16).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub radar_zoom: std::collections::BTreeMap<String, u8>,
+    /// Optional radar source keys the user pasted in (never shipped in the APK).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub radar_rainbow_key: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub radar_weatherapi_key: String,
 }
 
 /// Load TOML from `path`; a missing file yields `T::default()`.

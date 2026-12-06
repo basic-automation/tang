@@ -52,6 +52,8 @@ mod backup_view;
 mod contacts_view;
 #[path = "web_view.rs"]
 mod web_view;
+#[path = "radar_view.rs"]
+mod radar_view;
 
 #[path = "text_input.rs"]
 pub(crate) mod text_input;
@@ -1032,6 +1034,8 @@ struct LauncherView {
     theme_gen: u64,
     /// Call recordings screen (rec_view.rs).
     rec: rec_view::Rec,
+    /// Weather radar page (radar_view.rs).
+    radar: radar_view::RadarUi,
     /// −1 feed page (feed_view.rs).
     feed: feed_view::Feed,
     /// Phase 5 theme bundles (bundle_view.rs).
@@ -1349,6 +1353,7 @@ impl LauncherView {
             profile_facts: ProfileFacts::default(),
             theme_gen: 0,
             rec: Default::default(),
+            radar: Default::default(),
             feed: Default::default(),
             bundles: Default::default(),
             ws: 0,
@@ -11798,10 +11803,12 @@ impl Render for LauncherView {
         let on_home = self.search.text().is_empty() && (!self.keyboard || self.editing_wordmark || self.feed_has_focus()) && !self.drawer_open();
         let kind = self.page_kind();
         // motion: static (special pages ride page_x and the far jump (jump_look))
-        let special = (on_home && matches!(kind, tang_core::pager::PageKind::Recordings | tang_core::pager::PageKind::Feed)).then(|| {
+        let special = (on_home && matches!(kind, tang_core::pager::PageKind::Recordings | tang_core::pager::PageKind::Feed | tang_core::pager::PageKind::Radar)).then(|| {
             let dots_h = 40.0;
             let page = if kind == tang_core::pager::PageKind::Feed {
                 self.feed_page(top, bottom + dots_h, window, cx)
+            } else if kind == tang_core::pager::PageKind::Radar {
+                self.radar_page(top, bottom + dots_h, window, cx)
             } else {
                 self.recordings_page(top, bottom + dots_h, window, cx)
             };

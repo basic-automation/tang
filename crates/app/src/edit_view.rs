@@ -691,6 +691,7 @@ impl LauncherView {
                 PageKind::Grid => format!("Icon grid · {}", p.cells.len()),
                 PageKind::Feed => "Feed".to_string(),
                 PageKind::Recordings => "Recordings".to_string(),
+                PageKind::Radar => "Radar".to_string(),
                 PageKind::Unknown(ref k) => format!("{k} (newer Tang)"),
             };
             let (pid_x, pid_h) = (p.id.clone(), p.id.clone());
@@ -937,6 +938,7 @@ impl LauncherView {
                 "Your calls on tape, played right there, bang",
                 Some("Can't yet: no calls on tape. Turn on call recording in Phone → Settings."),
             ),
+            row(PageKind::Radar, "Radar", "Live rain and snow radar, an hour back and six ahead. Watch it hang.", None),
         ];
         self.sheet("add-page", "Brang in a page", rows, cx)
     }
