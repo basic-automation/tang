@@ -72,8 +72,6 @@ pub(super) struct RadarUi {
     /// Easing back to the place (Back to my place).
     homing: bool,
     pub(super) pinching: bool,
-    /// Pan on: one finger pans the map (and can't swipe pages) until it's turned off.
-    pub(super) pan_free: bool,
     /// A one-finger drag on the panning map is under way.
     dragging: bool,
     /// A finger is dragging along the timeline.
@@ -230,7 +228,6 @@ impl LauncherView {
     /// The page left the screen: stop playback and work, keep what's loaded.
     pub(super) fn radar_page_leave(&mut self) {
         self.radar.hosted = false;
-        self.radar.pan_free = false;
         self.radar.dragging = false;
         self.radar.playing = false;
         self.radar.last_tick = None;
@@ -718,7 +715,7 @@ impl LauncherView {
         out
     }
 
-    /// One finger swipes pages, or pans with Pan on; two fingers zoom; a mouse drags (desktop).
+    /// One finger pans, two fingers zoom; pages swipe from below the controls; a mouse drags (desktop).
     fn radar_gestures(&self, top: f32, bottom: f32, vw: f32, vh: f32, cx: &mut Context<Self>) -> AnyElement {
         const EDGE: f32 = 28.0;
         let entity = cx.entity().downgrade();
@@ -728,8 +725,8 @@ impl LauncherView {
             x > EDGE && x < vw - EDGE && y > y0 && y < y1
         };
         canvas(|_, _, _| {}, move |_, _, window, _| {
-            // Touch: one finger swipes pages (or pans, with Pan on); two fingers
-            // zoom the map about their midpoint, below.
+            // Touch: one finger pans the map, two fingers zoom about their midpoint;
+            // a swipe below the controls (off the map) is the pager's.
             // Mouse drag (desktop).
             {
                 let entity1 = entity.clone();
@@ -754,7 +751,7 @@ impl LauncherView {
                     ent.update(cx, |v, cx| v.radar_drag((e.position.x.into(), e.position.y.into()), true, vw, vh, cx));
                 });
             }
-            // Pan on: one finger pans (the drag is the map's, not a page swipe).
+            // One finger pans (the drag is the map's, not a page swipe).
             {
                 let entity = entity.clone();
                 window.on_mouse_event(move |e: &gpui::TouchDragEvent, phase, window, cx| {
@@ -762,10 +759,11 @@ impl LauncherView {
                     let Some(ent) = entity.upgrade() else { return };
                     let r = ent.read(cx);
                     if e.phase == TouchPhase::Started {
-                        if !r.radar.pan_free || r.radar.keys_open || !on_map(e.start_position) { return }
+                        if r.radar.keys_open || !on_map(e.start_position) { return }
                         window.prevent_default();
                         ent.update(cx, |v, cx| {
                             v.radar.dragging = true;
+                            v.radar.hint_due = true;
                             v.radar.grab = None;
                             v.radar_drag((e.start_position.x.into(), e.start_position.y.into()), false, vw, vh, cx);
                         });
@@ -866,7 +864,7 @@ impl LauncherView {
         cx.notify();
     }
 
-    /// "Tap the arrows to pan": rises in above the controls, holds, fades out.
+    /// "Swipe below the controls": rises in above the controls, holds, fades out.
     fn radar_hint(&mut self, t: &Theme, bottom: f32, window: &mut gpui::Window) -> Option<AnyElement> {
         const IN: f32 = 0.25;
         const HOLD: f32 = 3.2;
@@ -877,7 +875,7 @@ impl LauncherView {
         Some(
             div().absolute().left_0().right_0().bottom(px(bottom + 96.0 - 8.0 * (1.0 - a))).flex().justify_center().opacity(a).child(
                 div().px_4().py_2().rounded(px(18.0)).bg(c(t.text())).text_color(c(t.bg())).ty(Type::Details)
-                    .child("Tap the arrows to pan the map. One finger swangs pages."),
+                    .child("Swipe below the controls to swang pages."),
             )
             .into_any_element(),
         )
@@ -954,15 +952,6 @@ impl LauncherView {
         let away = self.tog(704, 0, self.radar.center.is_some() && !self.radar.homing);
         let recenter = self.icon_btn("radar-recenter", "", "Back to my place", Glyph::Crosshair, fg, 44.0).opacity(away)
             .on_click(cx.listener(|v, _, _w, cx| v.radar_recenter(cx)));
-        // Pan: off (the default), one finger swipes pages; on, one finger pans the map.
-        let free = self.tog(705, 0, self.radar.pan_free);
-        let lock = self.icon_btn("radar-pan", "", if self.radar.pan_free { "Stop panning" } else { "Pan the map" }, Glyph::Pan, fg, 44.0)
-            .rounded(px(22.0)).bg(ca(t.accent(), (free * 80.0) as u8))
-            .on_click(cx.listener(|v, _, _w, cx| {
-                v.radar.pan_free = !v.radar.pan_free;
-                v.radar.hint_at = None;
-                cx.notify();
-            }));
         let zoom_out = div().id("radar-zoom-out").size(px(44.0)).rounded(px(22.0)).flex().items_center().justify_center().active(|d| d.bg(ca(fg, 0x2e)))
             .children(self.a11y.mark("radar-zoom-out", tang_core::a11y::Role::Button, "Zoom out", tang_core::a11y::flag::CLICKABLE))
             .child(div().ty(Type::H3).child("−"))
@@ -985,7 +974,7 @@ impl LauncherView {
             .flex_col()
             .gap_1()
             .children(credits.map(|s| div().flex().child(div().max_w_full().px_2().rounded(px(8.0)).bg(ca(t.bg(), 0xb3)).overflow_hidden().whitespace_nowrap().text_ellipsis().ty(Type::Details).text_color(c(t.text_dim())).child(s))))
-            .child(div().px_2().py_1().rounded(px(22.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().gap_1().child(play).child(scrub).child(recenter).child(lock).child(zoom_out).child(zoom_in))
+            .child(div().px_2().py_1().rounded(px(22.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().gap_1().child(play).child(scrub).child(recenter).child(zoom_out).child(zoom_in))
             .into_any_element()
     }
 

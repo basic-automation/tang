@@ -7701,7 +7701,7 @@ def radar_controls(b, f, t, y, playing=True, frac=0.45, now=0.37, credits="Natur
         b.path(f, [(35, y + 16), (51, y + 26), (35, y + 36)], t["text"], 2, fill=t["text"], closed=True)
     # Timeline: one segment per frame the data has (it steps, never fills smoothly);
     # played frames filled, the shown one full height, forecast past a gap at "now".
-    sx = 72; sw = W - 72 - 156 - (44 if recenter else 0)
+    sx = 72; sw = W - 72 - 112 - (44 if recenter else 0)
     gap = 2; seg = (sw - 5 - gap * (n - 1)) / n; shown = min(n - 1, round(frac * (n - 1)))
     xx = sx
     for i in range(n):
@@ -7714,17 +7714,10 @@ def radar_controls(b, f, t, y, playing=True, frac=0.45, now=0.37, credits="Natur
         xx += seg + gap
     if recenter:
         # Back to my place (crosshair), only once the map is panned away.
-        cxr = W - 156 - 22
+        cxr = W - 112 - 22
         b.ell(f, cxr, y + 26, 7, "none", stroke=t["text"], sw=2)
         for (x1, y1, x2, y2) in ((cxr, y + 14, cxr, y + 19), (cxr, y + 33, cxr, y + 38), (cxr - 12, y + 26, cxr - 7, y + 26), (cxr + 7, y + 26, cxr + 12, y + 26)):
             b.path(f, [(x1, y1), (x2, y2)], t["text"], 2)
-    # Pan (four arrows): on, one finger pans the map (accent disc behind); off, it swipes pages.
-    cp = W - 112 - 22
-    if pan: b.ell(f, cp, y + 26, 22, t["accent"], opacity=0.32)
-    b.path(f, [(cp, y + 17), (cp, y + 35)], t["text"], 2); b.path(f, [(cp - 9, y + 26), (cp + 9, y + 26)], t["text"], 2)
-    for pts in (((cp - 3, y + 20), (cp, y + 17), (cp + 3, y + 20)), ((cp - 3, y + 32), (cp, y + 35), (cp + 3, y + 32)),
-                ((cp - 6, y + 23), (cp - 9, y + 26), (cp - 6, y + 29)), ((cp + 6, y + 23), (cp + 9, y + 26), (cp + 6, y + 29))):
-        b.path(f, list(pts), t["text"], 2)
     b.text(f, "−", W - 112 + 22, y + 12, SUBF, 22, t["text"])
     b.path(f, [(W - 46, y + 18), (W - 46, y + 34)], t["text"], 2.4); b.path(f, [(W - 54, y + 26), (W - 38, y + 26)], t["text"], 2.4)
 
@@ -7809,11 +7802,11 @@ def radar_controls_doc(b, x, y):
     for cap, kw in (("Playing · steps one segment per frame", dict(playing=True, frac=0.30)),
                     ("Paused · tapped a segment (scrub)", dict(playing=False, frac=0.20)),
                     ("In the forecast · past the gap at now", dict(playing=True, frac=0.72)),
-                    ("Pan on · panned away, Back to my place shows", dict(playing=True, frac=0.37, recenter=True, pan=True))):
+                    ("Panned away · Back to my place shows", dict(playing=True, frac=0.37, recenter=True, pan=True))):
         b.text(f, cap, 24, yy, BODY, 11, t["dim"])
         radar_controls(b, f, t, yy + 44, credits="Natural Earth · IEM / NOAA", **kw)
         yy += 150
-    b.text(f, "Targets 44 dp: Play/Pause · timeline (one segment and tap target per frame, TalkBack 'Timeline') · Back to my place (fades in once panned) · Pan (four arrows; on = accent disc, one finger pans; TalkBack 'Pan the map' / 'Stop panning') · Zoom out · Zoom in. Credits pill above, one line, ellipsised.", 24, yy, BODY, 10.5, t["dim"], w=W - 48)
+    b.text(f, "Targets 44 dp: Play/Pause · timeline (one segment and tap target per frame, TalkBack 'Timeline') · Back to my place (fades in once panned) · Zoom out · Zoom in. Credits pill above, one line, ellipsised.", 24, yy, BODY, 10.5, t["dim"], w=W - 48)
 
 
 def radar_spec(b, x, y):
@@ -7821,7 +7814,7 @@ def radar_spec(b, x, y):
     b.text(f, "Phase 16 — Radar page", 24, 26, SUBF, 21, P["navy"], w=364)
     rules = [
         ("Page", "A page type like Feed and Recordings: any slot, any workspace (home edit › Brang in a page › Radar). Opens on the Lowdown's weather place; zoom 2 (whole world) – 16 (house level) kept per page."),
-        ("Map", "One finger swipes pages as everywhere; with Pan on it moves the map instead (Pan turns off when the page leaves). Two fingers pinch to zoom (snaps to a whole level, eases). A one-finger swipe that springs back shows 'Tap the arrows to pan the map' (twice at most). The map one level in and out is drawn ahead, so −/+ land sharp. −/+ ease one level; Back to my place glides home. Layers bottom up: hillshade (Terrain Tiles, ink), water + rivers (OpenFreeMap, cyan), roads by class and zoom (OpenFreeMap), US county lines from 7 and city limits from 9 (Census), coasts and borders (Natural Earth), place names (biggest first, never overlapping)."),
+        ("Map", "One finger pans the map; two fingers pinch to zoom (snaps to a whole level, eases). Pages swipe from the strip below the controls (the page dots). The first two map drags show 'Swipe below the controls to swang pages.' The map one level in and out is drawn ahead, so −/+ land sharp; Back to my place glides home. Layers bottom up: hillshade (Terrain Tiles, ink), water + rivers (OpenFreeMap, cyan), roads by class and zoom (OpenFreeMap), US county lines from 7 and city limits from 9 (Census), coasts and borders (Natural Earth), place names (biggest first, never overlapping)."),
         ("Sources", "Merged on one dBZ scale, best first: IEM NEXRAD (US) · Rainbow (key) · WeatherAPI (key) · RainViewer (world, past only) · HRRR forecast (US, to +18 h). Each fades in over 28 px at its edge; a failing source backs off and the rest carry the map."),
         ("Colours", "The usual radar code in the look's own shades: rain green (light rain see-through), heavy yellow, severe red, hail (60+ dBZ) magenta; snow in cyan-tinted whites. Map in the look's ink."),
         ("Loop", "−2 h … +6 h. 8 motion-morphed in-betweens per frame, no cross-fade (stacked see-through frames flashed). Never runs past a frame still loading. Holds 1.2 s on the last frame. Reduce motion: opens paused."),
