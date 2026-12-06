@@ -173,10 +173,9 @@ fn theme_key(t: &Theme) -> u64 { ((t.bg().0 as u64) << 32) ^ ((t.accent().0 as u
 /// Paint one canvas: every tile at `pos`, blitted to its spot. Background thread.
 fn paint(engine: &Radar, tl: &Timeline, pos: f32, view: View, ramp: &Ramp) -> Vec<u8> {
     let mut canvas = vec![0u8; CW * CH * 4];
-    for (x, y, dx, dy) in view.tiles() {
-        let t = engine.frame(tl, pos, view.z, x, y);
-        blit(&mut canvas, &ramp.paint(&t), dx, dy);
-    }
+    let tiles = view.tiles();
+    let painted = tang_radar::par_map(&tiles, |&(x, y, _, _)| ramp.paint(&engine.frame(tl, pos, view.z, x, y)));
+    for ((_, _, dx, dy), px) in tiles.iter().zip(painted) { blit(&mut canvas, &px, *dx, *dy) }
     canvas
 }
 
@@ -346,7 +345,7 @@ impl LauncherView {
         let Some(i) = (0..n).map(|k| (start + k) % n).find(|i| tiles.iter().any(|(x, y, _, _)| !engine.has_slot(&tl, *i, view.z, *x, *y))) else { return };
         self.radar.warm_busy = true;
         let gen = self.radar.gen;
-        let task = cx.background_executor().spawn(async move { for (x, y, _, _) in tiles { engine.slot_tile(&tl, i, view.z, x, y); } });
+        let task = cx.background_executor().spawn(async move { tang_radar::par_map(&tiles, |&(x, y, _, _)| { engine.slot_tile(&tl, i, view.z, x, y); }); });
         cx.spawn(async move |this, cx| {
             task.await;
             let _ = this.update(cx, |v, cx| { if v.radar.gen == gen { v.radar.warm_busy = false; cx.notify() } });

@@ -165,3 +165,22 @@ mod tests {
         assert!(kept > 0 && kept < TILE * TILE);
     }
 }
+
+/// Map `f` over `items` on up to 8 threads (tile fetches are network-bound; one after
+/// another they took seconds per view). Order is kept.
+pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    const THREADS: usize = 8;
+    if items.len() <= 1 { return items.iter().map(&f).collect() }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let out: Vec<std::sync::Mutex<Option<R>>> = items.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..THREADS.min(items.len()) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(it) = items.get(i) else { break };
+                *out[i].lock().unwrap() = Some(f(it));
+            });
+        }
+    });
+    out.into_iter().map(|m| m.into_inner().unwrap().unwrap()).collect()
+}

@@ -88,14 +88,10 @@ impl Streets {
         let (tx0, ty0) = ((ox / scale).floor() as i64, (oy / scale).floor() as i64);
         let (tx1, ty1) = (((ox + w as f64) / scale).floor() as i64, ((oy + h as f64) / scale).floor() as i64);
         let mut any = false;
-        let mut tiles = vec![];
-        for ty in ty0.max(0)..=ty1.min(n - 1) {
-            for tx in tx0..=tx1 {
-                let Some(roads) = self.tile(f, tz, tx.rem_euclid(n) as u32, ty as u32) else { continue };
-                any = true;
-                tiles.push((tx, ty, roads));
-            }
-        }
+        let want: Vec<(i64, i64)> = (ty0.max(0)..=ty1.min(n - 1)).flat_map(|ty| (tx0..=tx1).map(move |tx| (tx, ty))).collect();
+        let tiles: Vec<_> = crate::par_map(&want, |&(tx, ty)| self.tile(f, tz, tx.rem_euclid(n) as u32, ty as u32).map(|r| (tx, ty, r)))
+            .into_iter().flatten().collect();
+        any |= !tiles.is_empty();
         // Water first (fill, then rivers), roads over it.
         if let Some(wc) = st.water {
             let mut layer = vec![0u8; w * h * 4];

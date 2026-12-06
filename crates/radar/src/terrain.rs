@@ -47,9 +47,12 @@ impl Terrain {
         let (gw, gh) = ((sx1 - sx0 + 1) as usize, (sy1 - sy0 + 1) as usize);
         let mut g = vec![f32::NAN; gw * gh];
         let mut any = false;
-        for ty in (sy0.div_euclid(TILE as i64)).max(0)..=(sy1.div_euclid(TILE as i64)).min(n - 1) {
-            for tx in sx0.div_euclid(TILE as i64)..=sx1.div_euclid(TILE as i64) {
-                let Some(t) = self.tile(f, tz, tx.rem_euclid(n) as u32, ty as u32) else { continue };
+        let want: Vec<(i64, i64)> = ((sy0.div_euclid(TILE as i64)).max(0)..=(sy1.div_euclid(TILE as i64)).min(n - 1))
+            .flat_map(|ty| (sx0.div_euclid(TILE as i64)..=sx1.div_euclid(TILE as i64)).map(move |tx| (tx, ty))).collect();
+        let got = crate::par_map(&want, |&(tx, ty)| self.tile(f, tz, tx.rem_euclid(n) as u32, ty as u32));
+        for (&(tx, ty), t) in want.iter().zip(got) {
+            {
+                let Some(t) = t else { continue };
                 any = true;
                 for j in 0..TILE as i64 {
                     let gy = ty * TILE as i64 + j - sy0;
