@@ -21,6 +21,8 @@ pub mod merge;
 pub mod motion;
 pub mod ramp;
 pub mod sources;
+pub mod streets;
+pub mod terrain;
 pub mod time;
 
 pub use merge::{Radar, Slot, Timeline};
@@ -52,18 +54,31 @@ impl std::fmt::Debug for Tile {
 impl Tile {
     pub fn empty(z: u8, x: u32, y: u32) -> Self { Self { z, x, y, px: vec![NO_DATA; TILE * TILE], snow: vec![0; TILE * TILE] } }
 
-    /// This tile's area at a deeper zoom `z` (nearest-neighbour). Sources with a lower
-    /// max zoom (RainViewer stops at 7) are shown at any zoom this way.
+    /// This tile's area at a deeper zoom `z`. Sources with a lower max zoom
+    /// (RainViewer stops at 7, HRRR is a 3 km grid) are shown at any zoom this way:
+    /// bilinear in dBZ between covered pixels, so deep zooms are smooth rather than
+    /// blocky; next to a gap it falls back to the nearest pixel.
     pub fn zoom_into(&self, z: u8, x: u32, y: u32) -> Tile {
         let d = z.saturating_sub(self.z);
-        let scale = 1u32 << d;
-        let (ox, oy) = ((x - (self.x << d)) * TILE as u32 / scale, (y - (self.y << d)) * TILE as u32 / scale);
+        let scale = (1u32 << d) as f32;
+        let (ox, oy) = ((x - (self.x << d)) as f32 * TILE as f32 / scale, (y - (self.y << d)) as f32 * TILE as f32 / scale);
         let mut out = Tile::empty(z, x, y);
+        let last = TILE as i32 - 1;
         for j in 0..TILE { for i in 0..TILE {
-            let sx = ox as usize + i / scale as usize;
-            let sy = oy as usize + j / scale as usize;
-            out.px[j * TILE + i] = self.px[sy * TILE + sx];
-            out.snow[j * TILE + i] = self.snow[sy * TILE + sx];
+            // Source position of this pixel's centre.
+            let (sx, sy) = (ox + (i as f32 + 0.5) / scale - 0.5, oy + (j as f32 + 0.5) / scale - 0.5);
+            let (x0, y0) = (sx.floor() as i32, sy.floor() as i32);
+            let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
+            let at = |xx: i32, yy: i32| (yy.clamp(0, last) as usize) * TILE + xx.clamp(0, last) as usize;
+            let k = [at(x0, y0), at(x0 + 1, y0), at(x0, y0 + 1), at(x0 + 1, y0 + 1)];
+            let near = k[(fx >= 0.5) as usize + 2 * (fy >= 0.5) as usize];
+            let o = j * TILE + i;
+            out.snow[o] = self.snow[near];
+            let c = k.map(|q| self.px[q]);
+            out.px[o] = if d == 0 || c.contains(&NO_DATA) { self.px[near] } else {
+                let w = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
+                (c.iter().zip(w).map(|(c, w)| *c as f32 * w).sum::<f32>()).round().clamp(1.0, 255.0) as u8
+            };
         }}
         out
     }

@@ -44,7 +44,7 @@ impl Default for IemNexrad { fn default() -> Self { Self { pal: decode::iem_n0q(
 impl Source for IemNexrad {
     fn id(&self) -> &'static str { "iem-nexrad" }
     fn attribution(&self) -> &'static str { "NEXRAD mosaic: Iowa Environmental Mesonet" }
-    fn max_zoom(&self) -> u8 { 10 }
+    fn max_zoom(&self) -> u8 { 8 } // n0q is a ≈0.5 km grid: deeper zooms upsample smoothly here
     fn coverage(&self) -> Option<BBox> { Some(CONUS) }
     fn frames(&self, f: &dyn Fetch, _now: i64) -> Result<Vec<Frame>, String> {
         let v = json(f, &format!("{IEM}/data/gis/images/4326/USCOMP/n0q_0.json"), &[])?;
@@ -70,7 +70,7 @@ impl Source for IemHrrr {
     fn id(&self) -> &'static str { "iem-hrrr" }
     fn attribution(&self) -> &'static str { "HRRR forecast: NOAA/NCEP via Iowa Environmental Mesonet" }
     fn is_model(&self) -> bool { true }
-    fn max_zoom(&self) -> u8 { 9 }
+    fn max_zoom(&self) -> u8 { 7 } // HRRR is a 3 km grid
     fn coverage(&self) -> Option<BBox> { Some(CONUS) }
     fn frames(&self, f: &dyn Fetch, now: i64) -> Result<Vec<Frame>, String> {
         // The 18 h file appears once a run is fully processed, so every minute below exists.

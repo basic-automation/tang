@@ -29,7 +29,7 @@ const STEPS: f32 = 8.0;
 /// Hold on the last frame before the loop restarts.
 const HOLD_S: f32 = 1.2;
 const ZOOM_MIN: u8 = 4;
-const ZOOM_MAX: u8 = 9;
+const ZOOM_MAX: u8 = 11;
 const ZOOM_DEFAULT: u8 = 6;
 /// Fade-in of the first frame. Later frames replace each other directly: each is a
 /// motion-morphed in-between a small step from the last, and cross-fading two
@@ -87,6 +87,10 @@ pub(super) struct RadarUi {
     /// Themed coastlines and borders for (zoom, theme key).
     base: Option<(View, u64, Arc<RenderImage>)>,
     base_busy: bool,
+    /// OpenFreeMap roads (shared tile cache); whether the shown base has any.
+    streets: Arc<tang_radar::streets::Streets>,
+    terrain: Arc<tang_radar::terrain::Terrain>,
+    has_streets: bool,
     /// "Radar sources" sheet: paid keys.
     keys_open: bool,
     keys: Option<[TextFieldState; 2]>,
@@ -354,17 +358,28 @@ impl LauncherView {
         let Some(view) = self.radar_view() else { return };
         if self.radar.base_busy || self.radar.base.as_ref().is_some_and(|(v, k, _)| *v == view && *k == key) { return }
         self.radar.base_busy = true;
-        let st = basemap::Style::themed(rgb3(self.themes.active().text()));
+        let th = self.themes.active();
+        let ink = rgb3(th.text());
+        // cyan: every look keeps it at a water hue (≈200°); some looks' `blue` is a tan.
+        let water = rgb3(th.palette.cyan.to_rgb_in(tang_theme::output_gamut()));
+        let st = basemap::Style::themed(ink);
+        let (streets, terrain) = (self.radar.streets.clone(), self.radar.terrain.clone());
         let task = cx.background_executor().spawn(async move {
             let t0 = Instant::now();
-            let im = to_image(basemap::render(view.z, view.ox, view.oy, CW, CH, &st));
-            log::info!("radar: base map z{} in {} ms", view.z, t0.elapsed().as_millis());
-            im
+            let http = Http::default();
+            // Bottom up: hillshade, water, roads, then borders and coasts. Offline,
+            // the online layers are simply missing and the rest still draws.
+            let mut c = terrain.render(&http, view.z, view.ox, view.oy, CW, CH, ink, 120).unwrap_or_else(|| vec![0u8; CW * CH * 4]);
+            let roads = streets.render(&http, view.z, view.ox, view.oy, CW, CH, &tang_radar::streets::Style { ink, water: Some([water[0], water[1], water[2], 140]) }, &mut c);
+            basemap::over(&mut c, &basemap::render(view.z, view.ox, view.oy, CW, CH, &st));
+            log::info!("radar: base map z{} in {} ms (roads {roads})", view.z, t0.elapsed().as_millis());
+            (to_image(c), roads)
         });
         cx.spawn(async move |this, cx| {
-            let im = task.await;
+            let (im, roads) = task.await;
             let _ = this.update(cx, |v, cx| {
                 v.radar.base_busy = false;
+                v.radar.has_streets = roads;
                 if let Some(im) = im { v.radar.base = Some((view, key, im)) }
                 cx.notify();
             });
@@ -612,6 +627,7 @@ impl LauncherView {
             .overflow_hidden()
             .children(self.radar.base.as_ref().and_then(|(v, _, im)| layer(im.clone(), v, 1.0)))
             .children(self.radar.cur.as_ref().and_then(|(im, _, v)| layer(im.clone(), v, fade)))
+            .children(self.radar_labels(&t, vw, vh, top, bottom))
             .children(dot.map(|(x, y)| {
                 // You are here.
                 div().absolute().left(px(x - 7.0)).top(px(y - 7.0)).size(px(14.0)).rounded(px(7.0)).bg(c(t.accent())).border_2().border_color(c(t.bg()))
@@ -628,6 +644,44 @@ impl LauncherView {
             .children(self.radar_message(&t))
             .children(self.radar_keys_sheet(&t, top, cx))
             .into_any_element()
+    }
+
+    /// Place names over the map: biggest places first, more as you zoom in, never
+    /// overlapping each other, the header or the controls.
+    fn radar_labels(&self, t: &Theme, vw: f32, vh: f32, top: f32, bottom: f32) -> Vec<AnyElement> {
+        let Some((cx0, cy0)) = self.radar_center() else { return vec![] };
+        let u = self.radar_unit(vw, vh);
+        let zf = self.radar.zf;
+        let (y_min, y_max) = (top + 84.0, vh - bottom - 112.0);
+        let mut boxes: Vec<(f32, f32, f32, f32)> = vec![];
+        // The "you are here" dot keeps its space.
+        if let Some((lat, lon, _)) = &self.radar.place {
+            let (wx, wy) = world(*lat, *lon);
+            let (x, y) = (vw / 2.0 + ((wx - cx0) * u) as f32, vh / 2.0 + ((wy - cy0) * u) as f32);
+            boxes.push((x - 10.0, y - 10.0, x + 10.0, y + 10.0));
+        }
+        let mut out = vec![];
+        for p in basemap::places() {
+            if p.min_zoom as f32 > zf + 0.25 { break }
+            let (wx, wy) = world(p.lat as f64, p.lon as f64);
+            let (x, y) = (vw / 2.0 + ((wx - cx0) * u) as f32, vh / 2.0 + ((wy - cy0) * u) as f32);
+            if x < 0.0 || x > vw || y < y_min || y > y_max { continue }
+            // Details type: ≈ 6.6 px per character, 16 px line; label sits right of its dot.
+            let w = p.name.chars().count() as f32 * 6.6 + 10.0;
+            let b = (x - 3.0, y - 9.0, x + 6.0 + w, y + 9.0);
+            if b.2 > vw - 4.0 || boxes.iter().any(|o| b.0 < o.2 && b.2 > o.0 && b.1 < o.3 && b.3 > o.1) { continue }
+            boxes.push(b);
+            // Smaller places come in softly as the zoom passes their level.
+            let a = ((zf + 0.25 - p.min_zoom as f32) / 0.5).clamp(0.0, 1.0);
+            out.push(
+                div().absolute().left(px(x - 2.5)).top(px(y - 8.0)).opacity(a).flex().items_center().gap(px(3.0))
+                    .child(div().size(px(5.0)).rounded(px(2.5)).bg(ca(t.text(), 0xaa)))
+                    .child(div().px(px(3.0)).rounded(px(4.0)).bg(ca(t.bg(), 0x99)).ty(Type::Details).text_color(c(t.text())).whitespace_nowrap().child(p.name.clone()))
+                    .into_any_element(),
+            );
+            if out.len() >= 48 { break }
+        }
+        out
     }
 
     /// Drag to pan, pinch to zoom. The map claims a drag that starts on it, away
@@ -795,6 +849,8 @@ impl LauncherView {
         // Short credits (every provider asks for one); one line, above the controls.
         let credits = self.radar.engine.as_ref().map(|e| {
             let mut v: Vec<&str> = vec![basemap::ATTRIBUTION];
+            if self.radar.has_streets { v.push("© OpenStreetMap contributors") }
+            v.push("Terrain Tiles");
             for s in e.attribution().into_iter().map(short_credit) { if !v.contains(&s) { v.push(s) } }
             v.join(" · ")
         });
