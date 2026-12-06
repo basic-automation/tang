@@ -48,6 +48,7 @@ impl Source for IemNexrad {
     fn id(&self) -> &'static str { "iem-nexrad" }
     fn attribution(&self) -> &'static str { "NEXRAD mosaic: Iowa Environmental Mesonet" }
     fn max_zoom(&self) -> u8 { 8 } // n0q is a ≈0.5 km grid: deeper zooms upsample smoothly here
+    fn min_refresh_s(&self) -> i64 { 300 } // a new mosaic every 5 min
     fn coverage(&self) -> Option<BBox> { Some(CONUS) }
     fn frames(&self, f: &dyn Fetch, _now: i64) -> Result<Vec<Frame>, String> {
         let v = json(f, &format!("{IEM}/data/gis/images/4326/USCOMP/n0q_0.json"), &[])?;
@@ -74,6 +75,7 @@ impl Source for IemHrrr {
     fn attribution(&self) -> &'static str { "HRRR forecast: NOAA/NCEP via Iowa Environmental Mesonet" }
     fn is_model(&self) -> bool { true }
     fn max_zoom(&self) -> u8 { 7 } // HRRR is a 3 km grid
+    fn min_refresh_s(&self) -> i64 { 1800 } // hourly runs
     fn coverage(&self) -> Option<BBox> { Some(CONUS) }
     fn frames(&self, f: &dyn Fetch, now: i64) -> Result<Vec<Frame>, String> {
         // The 18 h file appears once a run is fully processed, so every minute below exists.
@@ -100,6 +102,7 @@ impl Source for RainViewer {
     fn id(&self) -> &'static str { "rainviewer" }
     fn attribution(&self) -> &'static str { "Radar: RainViewer" }
     fn max_zoom(&self) -> u8 { 7 }
+    fn min_refresh_s(&self) -> i64 { 600 } // new frames every 10 min
     fn frames(&self, f: &dyn Fetch, _now: i64) -> Result<Vec<Frame>, String> {
         let v = json(f, "https://api.rainviewer.com/public/weather-maps.json", &[])?;
         let host = v["host"].as_str().ok_or("weather-maps.json: no host")?;
@@ -162,7 +165,10 @@ impl WeatherApi { pub fn new(key: String, lat: f64, lon: f64) -> Self { Self { k
 impl Source for WeatherApi {
     fn id(&self) -> &'static str { "weatherapi" }
     fn attribution(&self) -> &'static str { "Radar: WeatherAPI.com (NOAA/NSSL MRMS, DWD, KNMI, EUMETNET OPERA)" }
-    fn max_zoom(&self) -> u8 { 11 }
+    // Metered key: tiles stop at 8 (deeper upsampled) and the frame list is re-read
+    // at most every 30 min (its signed tile URLs last 2 h).
+    fn max_zoom(&self) -> u8 { 8 }
+    fn min_refresh_s(&self) -> i64 { 1800 }
     fn frames(&self, f: &dyn Fetch, _now: i64) -> Result<Vec<Frame>, String> {
         let v = json(f, &format!("https://api.weatherapi.com/v1/radar.json?key={}&q={:.3},{:.3}", self.key, self.lat, self.lon), &[])?;
         let r = if v["radar"].is_object() { &v["radar"] } else { &v };
