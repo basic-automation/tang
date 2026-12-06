@@ -204,15 +204,13 @@ fn to_image(mut rgba: Vec<u8>) -> Option<Arc<RenderImage>> {
 
 fn now_s() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) }
 
-/// "Now", "40 min ago", "in 1 h 20 min".
-pub(super) fn when_label(slot_time: i64, anchor: i64) -> String {
-    let m = ((slot_time - anchor) as f64 / 60.0).round() as i64;
-    let span = |m: i64| if m >= 60 { if m % 60 == 0 { format!("{} h", m / 60) } else { format!("{} h {} min", m / 60, m % 60) } } else { format!("{m} min") };
-    match m {
-        -4..=4 => "Now".into(),
-        m if m < 0 => format!("{} ago", span(-m)),
-        m => format!("In {}", span(m)),
-    }
+/// "Now", else the frame's local clock time, 12-hour like the status bar ("4:30 pm").
+/// `utc_off`: seconds local time is ahead of UTC.
+pub(super) fn when_label(slot_time: i64, anchor: i64, utc_off: i64) -> String {
+    if (slot_time - anchor).abs() < 5 * 60 { return "Now".into() }
+    let m = (slot_time + utc_off).div_euclid(60).rem_euclid(1440);
+    let (h, mm) = (m / 60, m % 60);
+    format!("{}:{mm:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "am" } else { "pm" })
 }
 
 impl RadarUi {
@@ -891,7 +889,7 @@ impl LauncherView {
                 let i = (self.radar.pos.round() as usize).min(tl.slots.len() - 1);
                 let anchor = tl.slots[tl.now_index.saturating_sub(1).min(tl.slots.len() - 1)].time;
                 let fc = i >= tl.now_index;
-                (when_label(tl.slots[i].time, anchor), if fc { "Forecast" } else { "Radar" })
+                (when_label(tl.slots[i].time, anchor, super::rec_view::now_local() - now_s()), if fc { "Forecast" } else { "Radar" })
             }
             _ => ("Radar".to_string(), ""),
         };
@@ -1022,10 +1020,12 @@ mod tests {
 
     #[test]
     fn labels() {
-        assert_eq!(when_label(1000, 1000), "Now");
-        assert_eq!(when_label(1000 - 2400, 1000), "40 min ago");
-        assert_eq!(when_label(1000 + 4800, 1000), "In 1 h 20 min");
-        assert_eq!(when_label(1000 + 7200, 1000), "In 2 h");
+        assert_eq!(when_label(1000, 1000, 0), "Now");
+        let noon = 20_000 * 86_400 + 12 * 3600;
+        assert_eq!(when_label(noon - 2400, noon, 0), "11:20 am");
+        assert_eq!(when_label(noon + 4800, noon, 0), "1:20 pm");
+        assert_eq!(when_label(noon + 7200, noon, -3600), "1:00 pm");
+        assert_eq!(when_label(noon - 12 * 3600 + 300, noon, 0), "12:05 am");
     }
 
     #[test]
