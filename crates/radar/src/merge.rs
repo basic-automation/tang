@@ -45,17 +45,38 @@ pub struct Radar {
     pub opts: Opts,
     /// Tile requests sent per source this session (logged on refresh).
     gets: Vec<std::sync::atomic::AtomicU64>,
+    /// Request budgets of metered sources (by index), set by the app.
+    budgets: Mutex<HashMap<usize, std::sync::Arc<crate::budget::Budget>>>,
 }
+
+fn epoch_now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) }
 
 fn backoff(failures: u32) -> i64 { (60i64 << failures.saturating_sub(1).min(5)).min(30 * 60) }
 
 impl Radar {
     pub fn new(sources: Vec<Box<dyn Source>>, fetch: Box<dyn Fetch>) -> Self {
         let n = sources.len();
-        Self { sources, fetch, frames: Mutex::new(vec![vec![]; n]), health: Mutex::new(vec![Health::default(); n]), cache: Mutex::new(HashMap::new()), flows: Mutex::new(HashMap::new()), slots: Mutex::new(HashMap::new()), opts: Opts::default(), gets: (0..n).map(|_| Default::default()).collect() }
+        Self { sources, fetch, frames: Mutex::new(vec![vec![]; n]), health: Mutex::new(vec![Health::default(); n]), cache: Mutex::new(HashMap::new()), flows: Mutex::new(HashMap::new()), slots: Mutex::new(HashMap::new()), opts: Opts::default(), gets: (0..n).map(|_| Default::default()).collect(), budgets: Mutex::new(HashMap::new()) }
     }
 
     pub fn sources(&self) -> &[Box<dyn Source>] { &self.sources }
+
+    /// Meter source `id`'s requests against `limit` per month (0 = count only).
+    pub fn set_budget(&self, id: &str, limit: u32, usage: crate::budget::Usage) {
+        if let Some(i) = self.sources.iter().position(|s| s.id() == id) {
+            self.budgets.lock().unwrap().insert(i, std::sync::Arc::new(crate::budget::Budget::new(limit, usage)));
+        }
+    }
+
+    /// Each metered source's usage now (id, limit, usage), for saving and the sources sheet.
+    pub fn budgets(&self, now: i64) -> Vec<(&'static str, u32, crate::budget::Usage)> {
+        let b = self.budgets.lock().unwrap();
+        let mut v: Vec<_> = b.iter().map(|(i, b)| (self.sources[*i].id(), b.limit, b.usage(now))).collect();
+        v.sort_by_key(|x| x.0);
+        v
+    }
+
+    fn budget(&self, i: usize) -> Option<std::sync::Arc<crate::budget::Budget>> { self.budgets.lock().unwrap().get(&i).cloned() }
     pub fn health(&self) -> Vec<Health> { self.health.lock().unwrap().clone() }
 
     /// Credits for every source with frames (the page shows these under the map).
@@ -69,8 +90,12 @@ impl Radar {
     pub fn refresh(&self, now: i64) -> usize {
         let mut ok = 0;
         for (i, s) in self.sources.iter().enumerate() {
-            if self.health.lock().unwrap()[i].not_before > now { ok += usize::from(!self.frames.lock().unwrap()[i].is_empty()); continue }
+            let keep = |ok: &mut usize| *ok += usize::from(!self.frames.lock().unwrap()[i].is_empty());
+            if self.health.lock().unwrap()[i].not_before > now { keep(&mut ok); continue }
+            let b = self.budget(i);
+            if b.as_ref().is_some_and(|b| !b.allow(now)) { keep(&mut ok); continue }
             let r = s.frames(&*self.fetch, now);
+            if let Some(b) = &b { b.spend(now); if let Err(e) = &r { b.refused(now, e) } }
             let mut h = self.health.lock().unwrap();
             match r {
                 Ok(fr) => { h[i] = Health { frames: fr.len(), not_before: now + s.min_refresh_s(), ..Default::default() }; self.frames.lock().unwrap()[i] = fr; ok += 1 }
@@ -181,8 +206,14 @@ impl Radar {
         let parent = match cached {
             Some(t) => t,
             None => {
+                // Over budget: no request, nothing cached (asked again later); the
+                // free sources carry the map meanwhile.
+                let b = self.budget(si);
+                let now = epoch_now();
+                if b.as_ref().is_some_and(|b| !b.allow(now)) { return None }
                 self.gets[si].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let t = s.tile(&*self.fetch, fr, mz, px, py);
+                if let Some(b) = &b { b.spend(now); if let Err(e) = &t { b.refused(now, e) } }
                 if let Err(e) = &t { self.health.lock().unwrap()[si].last_error = Some(e.clone()) }
                 let t = t.ok();
                 let mut c = self.cache.lock().unwrap();

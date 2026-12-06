@@ -211,12 +211,20 @@ pub(super) fn when_label(slot_time: i64, anchor: i64, utc_off: i64) -> String {
     format!("{}:{mm:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "am" } else { "pm" })
 }
 
+/// Keys (0, 1) and their monthly request limits (2, 3).
+fn key_fields(v: [&str; 4]) -> [TextFieldState; 4] {
+    [text_input::single(v[0], text_input::cap::KEY), text_input::single(v[1], text_input::cap::KEY), text_input::single(v[2], 9), text_input::single(v[3], 9)]
+}
+
+/// Metered sources: (source id, its limit in state).
+const METERED: [&str; 2] = ["rainbow", "weatherapi"];
+
 impl RadarUi {
-    fn fields(&mut self) -> &mut [TextFieldState; 2] {
-        self.keys.get_or_insert_with(|| [text_input::single("", text_input::cap::KEY), text_input::single("", text_input::cap::KEY)])
+    fn fields(&mut self) -> &mut [TextFieldState; 4] {
+        self.keys.get_or_insert_with(|| key_fields(["", "", "", ""]))
     }
-    pub(super) fn key_field(&self, k: u8) -> Option<&TextFieldState> { self.keys.as_ref().map(|f| &f[k.min(1) as usize]) }
-    pub(super) fn key_field_mut(&mut self, k: u8) -> &mut TextFieldState { &mut self.fields()[k.min(1) as usize] }
+    pub(super) fn key_field(&self, k: u8) -> Option<&TextFieldState> { self.keys.as_ref().map(|f| &f[k.min(3) as usize]) }
+    pub(super) fn key_field_mut(&mut self, k: u8) -> &mut TextFieldState { &mut self.fields()[k.min(3) as usize] }
 }
 
 impl LauncherView {
@@ -259,7 +267,12 @@ impl LauncherView {
         if self.radar.tl.is_none() { self.radar.status = Status::Loading }
         let engine = self.radar.engine.clone().unwrap_or_else(|| {
             let (rk, wk) = (self.state.radar_rainbow_key.clone(), self.state.radar_weatherapi_key.clone());
-            Arc::new(Radar::new(sources::default_chain(Some(rk), Some(wk), lat, lon), Box::new(Http::default())))
+            let r = Radar::new(sources::default_chain(Some(rk), Some(wk), lat, lon), Box::new(Http::default()));
+            for (id, limit) in METERED.into_iter().zip([self.state.radar_rainbow_limit, self.state.radar_weatherapi_limit]) {
+                let u = self.state.radar_usage.get(id).copied().unwrap_or_default();
+                r.set_budget(id, limit, tang_radar::budget::Usage { month: u.month, used: u.used, blocked_until: u.blocked_until });
+            }
+            Arc::new(r)
         });
         self.radar.engine = Some(engine.clone());
         self.radar.gen += 1;
@@ -275,6 +288,7 @@ impl LauncherView {
         cx.spawn(async move |this, cx| {
             let (ok, tl, health) = task.await;
             let _ = this.update(cx, |v, cx| {
+                v.radar_save_usage(cx);
                 if v.radar.gen != gen { return }
                 v.radar.loaded_at = Some(Instant::now());
                 if tl.slots.is_empty() {
@@ -413,9 +427,22 @@ impl LauncherView {
         .detach();
     }
 
+    /// Keep the metered sources' request counts in state.toml (survive restarts).
+    fn radar_save_usage(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.radar.engine.clone() else { return };
+        let mut changed = false;
+        for (id, _, u) in e.budgets(now_s()) {
+            let u = tang_core::config::RadarUsage { month: u.month, used: u.used, blocked_until: u.blocked_until };
+            if self.state.radar_usage.get(id) != Some(&u) { self.state.radar_usage.insert(id.to_string(), u); changed = true }
+        }
+        if changed { self.save_state(cx) }
+    }
+
     fn radar_keys_open(&mut self, cx: &mut Context<Self>) {
         let (a, b) = (self.state.radar_rainbow_key.clone(), self.state.radar_weatherapi_key.clone());
-        self.radar.keys = Some([text_input::single(&a, text_input::cap::KEY), text_input::single(&b, text_input::cap::KEY)]);
+        let lim = |n: u32| if n == 0 { String::new() } else { n.to_string() };
+        let (c, d) = (lim(self.state.radar_rainbow_limit), lim(self.state.radar_weatherapi_limit));
+        self.radar.keys = Some(key_fields([&a, &b, &c, &d]));
         self.radar.keys_open = true;
         self.radar.playing = false;
         cx.notify();
@@ -429,9 +456,14 @@ impl LauncherView {
 
     /// Save: keys go to state.toml, the engine is rebuilt with the new chain.
     pub(super) fn radar_keys_save(&mut self, cx: &mut Context<Self>) {
-        if let Some([a, b]) = &self.radar.keys {
+        self.radar_save_usage(cx);
+        if let Some([a, b, c, d]) = &self.radar.keys {
+            // A limit is digits only ("1,000" and "1000 " both read 1000); blank = none.
+            let num = |f: &TextFieldState| f.text().chars().filter(char::is_ascii_digit).collect::<String>().parse::<u32>().unwrap_or(0);
             self.state.radar_rainbow_key = a.text().trim().to_string();
             self.state.radar_weatherapi_key = b.text().trim().to_string();
+            self.state.radar_rainbow_limit = num(c);
+            self.state.radar_weatherapi_limit = num(d);
             self.save_state(cx);
         }
         self.radar.engine = None;
@@ -456,21 +488,36 @@ impl LauncherView {
                 None => "Saved".into(),
             }
         };
-        let inputs = [0u8, 1].map(|k| {
-            let name = if k == 0 { "Rainbow Weather key" } else { "WeatherAPI.com key" };
+        // Requests this month, against the limit when one is set.
+        let budgets = self.radar.engine.as_ref().map(|e| e.budgets(now_s())).unwrap_or_default();
+        let used = |id: &str| -> String {
+            let (limit, u) = budgets.iter().find(|b| b.0 == id).map(|b| (b.1, b.2))
+                .or_else(|| self.state.radar_usage.get(id).map(|u| (0, tang_radar::budget::Usage { month: u.month, used: u.used, blocked_until: u.blocked_until })))
+                .unwrap_or_default();
+            let used = if u.month == tang_radar::budget::yyyymm(now_s()) { u.used } else { 0 };
+            let mut s = if limit > 0 { format!("{used} of {limit} requests this month") } else { format!("{used} requests this month") };
+            if u.blocked_until > now_s() { s.push_str(" · paused: the service said stop") }
+            s
+        };
+        let inputs = [0u8, 1, 2, 3].map(|k| {
+            let name = match k { 0 => "Rainbow Weather key", 1 => "WeatherAPI.com key", 2 => "Rainbow requests per month", _ => "WeatherAPI requests per month" };
+            let hint = if k < 2 { "Paste key" } else { "No limit" };
             let on = self.focused == Some(FocusedField::RadarKey(k));
             let ax = tang_core::a11y::flag::CLICKABLE | tang_core::a11y::flag::EDITABLE | if on { tang_core::a11y::flag::FOCUSED } else { 0 };
             div().id(("radar-key-box", k as usize)).relative().min_h(px(48.0)).px_3().flex().items_center().rounded(px(12.0)).bg(c(crate::popup::muted(t)))
                 .children(self.a11y.mark(format!("radar-key-{k}"), tang_core::a11y::Role::EditText, name, ax))
-                .child(div().flex_1().child(self.text_field_el(("radar-key", k as usize), FocusedField::RadarKey(k), &style, "Paste key", cx)))
+                .child(div().flex_1().child(self.text_field_el(("radar-key", k as usize), FocusedField::RadarKey(k), &style, hint, cx)))
                 .into_any_element()
         });
-        let [in0, in1] = inputs;
-        let field = |input: AnyElement, label: &'static str, help: &'static str, st: String| {
+        let [in0, in1, in2, in3] = inputs;
+        let field = |input: AnyElement, limit: AnyElement, label: &'static str, help: &'static str, st: String, use_: String| {
             div().flex().flex_col().gap_1()
                 .child(div().ty(Type::Label).font_weight(gpui::FontWeight::BOLD).child(label))
                 .child(input)
                 .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{help} · {st}")))
+                .child(div().pt_1().ty(Type::Details).text_color(c(t.text_dim())).child("Requests per month (from your plan; blank = no limit)"))
+                .child(limit)
+                .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(use_))
         };
         Some(
             div().id("radar-keys").absolute().inset_0().occlude().opacity(a)
@@ -485,8 +532,8 @@ impl LauncherView {
                             .child(div().ty(Type::H3).font_weight(gpui::FontWeight::BOLD).child("Radar sources"))
                             .child(self.icon_btn("radar-keys-close", "", "Close", Glyph::Close, t.text(), 44.0).on_click(cx.listener(|v, _, _w, cx| v.radar_keys_close(cx)))))
                         .child(div().ty(Type::P).text_color(c(t.text_dim())).child("Free: US radar and the HRRR forecast (US), RainViewer worldwide. Add a key for forecasts everywhere."))
-                        .child(field(in0, "Rainbow Weather key", "Forecast to +4 h, worldwide · free tier", status("rainbow", &self.state.radar_rainbow_key)))
-                        .child(field(in1, "WeatherAPI.com key", "Forecast to +1 h, US & Europe · Pro+ plan", status("weatherapi", &self.state.radar_weatherapi_key)))
+                        .child(field(in0, in2, "Rainbow Weather key", "Forecast to +2 h, worldwide", status("rainbow", &self.state.radar_rainbow_key), used("rainbow")))
+                        .child(field(in1, in3, "WeatherAPI.com key", "Forecast to +1 h, US & Europe", status("weatherapi", &self.state.radar_weatherapi_key), used("weatherapi")))
                         .child(self.btn(tang_ui::button::button("radar-keys-save", "Save"), false).on_click(cx.listener(|v, _, _w, cx| v.radar_keys_save(cx)))),
                 )
                 .into_any_element(),

@@ -402,7 +402,26 @@ pub struct State {
     pub radar_rainbow_key: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub radar_weatherapi_key: String,
+    /// Requests per month the user's plan allows per metered source (0 = no limit).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub radar_rainbow_limit: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub radar_weatherapi_limit: u32,
+    /// Requests sent per metered source this month (by source id).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub radar_usage: std::collections::BTreeMap<String, RadarUsage>,
 }
+
+/// One metered radar source's count for a UTC month (yyyymm).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RadarUsage {
+    pub month: u32,
+    pub used: u32,
+    #[serde(default)]
+    pub blocked_until: i64,
+}
+
+fn is_zero_u32(v: &u32) -> bool { *v == 0 }
 
 /// Load TOML from `path`; a missing file yields `T::default()`.
 pub fn load<T: DeserializeOwned + Default>(path: &Path) -> Result<T, Error> {

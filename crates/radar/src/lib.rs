@@ -15,6 +15,7 @@
 
 pub mod basemap;
 pub mod blend;
+pub mod budget;
 pub mod decode;
 pub mod http;
 pub mod merge;
