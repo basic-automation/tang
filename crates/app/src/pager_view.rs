@@ -217,8 +217,8 @@ impl LauncherView {
     /// may have started is cancelled, the page springs back, and the rest of that
     /// touch is swallowed (as after a released swipe) so it can't restart one.
     pub(super) fn page_cancel_pan(&mut self) {
-        if self.hpan.start.is_none() { return }
-        self.hpan = HPan { ended_h: Some(Instant::now()), ..Default::default() };
+        self.page_two_finger = true;
+        self.hpan = HPan::default();
         self.page_x.cfg = PAGE_SPRING;
         self.page_x.release(0.0, 0.0);
         self.page_settled_at = None;
@@ -248,6 +248,16 @@ impl LauncherView {
         let d = e.delta.pixel_delta(px(16.0));
         let (dx, dy): (f32, f32) = (d.x.into(), d.y.into());
         let ended = matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
+        // A two-finger gesture (radar map) owns this touch until it lifts: no page
+        // swipe from it, even after one finger leaves. A new touch clears the hold.
+        if self.page_two_finger {
+            if matches!(e.touch_phase, TouchPhase::Started) && !self.radar.pinching {
+                self.page_two_finger = false;
+            } else {
+                if ended && !self.radar.pinching { self.page_two_finger = false }
+                return true;
+            }
+        }
         // On Android the event position is the finger's *current* position,
         // so a pan is tracked by phase: it starts on Started (or the first
         // event after the last one ended) and lasts until Ended / Cancelled.

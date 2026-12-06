@@ -29,7 +29,7 @@ const STEPS: f32 = 8.0;
 /// Hold on the last frame before the loop restarts.
 const HOLD_S: f32 = 1.2;
 const ZOOM_MIN: u8 = 4;
-const ZOOM_MAX: u8 = 14; // street level: radar is upsampled past ≈11, roads and names keep sharpening
+const ZOOM_MAX: u8 = 16; // house level (roads redraw from z14 vectors): radar is upsampled past ≈11, roads and names keep sharpening
 const ZOOM_DEFAULT: u8 = 6;
 /// Fade-in of the first frame. Later frames replace each other directly: each is a
 /// motion-morphed in-between a small step from the last, and cross-fading two
@@ -68,7 +68,7 @@ pub(super) struct RadarUi {
     grab: Option<Grab>,
     /// Easing back to the place (Back to my place).
     homing: bool,
-    pinching: bool,
+    pub(super) pinching: bool,
     pos: f32,
     playing: bool,
     last_tick: Option<Instant>,

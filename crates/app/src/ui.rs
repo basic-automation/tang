@@ -1044,6 +1044,8 @@ struct LauncherView {
     ws: usize,
     /// Horizontal page swipe in progress (pager_view.rs).
     hpan: pager_view::HPan,
+    /// A second finger joined the touch (radar map): page swipes ignore it until it lifts.
+    page_two_finger: bool,
     /// Page position in rendered slots (0 = shown page centred, −1 = next
     /// slot fully shown), on PAGE_SPRING (motion-polish item 1).
     page_x: Spring,
@@ -1358,6 +1360,7 @@ impl LauncherView {
             bundles: Default::default(),
             ws: 0,
             hpan: Default::default(),
+            page_two_finger: false,
             page_x: Spring::with(tang_ui::icon::motion::PAGE_SPRING, 0.0, 0.0, 0.0),
             page_settled_at: None,
             follow: None,

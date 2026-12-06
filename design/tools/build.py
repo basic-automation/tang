@@ -7813,7 +7813,7 @@ def radar_spec(b, x, y):
     f = b.frame("Phase 16 spec", x, y, 412, 892, P["paper"])
     b.text(f, "Phase 16 — Radar page", 24, 26, SUBF, 21, P["navy"], w=364)
     rules = [
-        ("Page", "A page type like Feed and Recordings: any slot, any workspace (home edit › Brang in a page › Radar). Opens on the Lowdown's weather place; zoom 4–14 (street level) kept per page."),
+        ("Page", "A page type like Feed and Recordings: any slot, any workspace (home edit › Brang in a page › Radar). Opens on the Lowdown's weather place; zoom 4–16 (house level) kept per page."),
         ("Map", "Two fingers pan (midpoint) and pinch to zoom (snaps to a whole level, eases); one finger swipes pages as everywhere. −/+ ease one level; Back to my place glides home. Layers bottom up: hillshade (Terrain Tiles, ink), water + rivers (OpenFreeMap, cyan), roads by class and zoom (OpenFreeMap), US county lines from 7 and city limits from 9 (Census), coasts and borders (Natural Earth), place names (biggest first, never overlapping)."),
         ("Sources", "Merged on one dBZ scale, best first: IEM NEXRAD (US) · Rainbow (key) · WeatherAPI (key) · RainViewer (world, past only) · HRRR forecast (US, to +18 h). Each fades in over 28 px at its edge; a failing source backs off and the rest carry the map."),
         ("Colours", "The usual radar code in the look's own shades: rain green (light rain see-through), heavy yellow, severe red, hail (60+ dBZ) magenta; snow in cyan-tinted whites. Map in the look's ink."),
