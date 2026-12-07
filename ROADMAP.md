@@ -642,3 +642,41 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] F-Droid: submit the merge request saved in `fdroid/MR-DRAFT.md` (fork branch `tangq`) once Inclusion Policy Quality point 6 is met (three months of public history, ~2027-02-23). Bump the recipe to the newest release first, comment that fork CI is blocked by account verification, then tick the pipeline boxes when CI is green. Closes when F-Droid publishes our signed APK (reproducible match).
 - [ ] Accrescent: registration is invite-only and not taking allowlist requests (2026-12-07); watch `#accrescent-announcements:matrix.org`. When it opens, upload `tang-<version>.apks` from `scripts/release.sh` plus the 512 px icon.
 - [ ] Optional: IzzyOnDroid (needs a size exception: ~58 MB vs their 30 MB guideline; dropped once F-Droid lists Tang), or a self-hosted F-Droid repo on basicautomation.io
+
+## Phase 19 — Ask Tang: on-device chat over everything Tang knows
+**Goal:** a Chat page type (any slot, any workspace, like Feed and Recordings) that answers questions from Tang's own data using local-only models (user, 2026-12-07). Nothing leaves the phone. Storage is Turso plus WeftDB, and Rig handles retrieval and orchestration (user, 2026-12-07), on top of whatever AI layer Phase 17 picks. SurrealDB was dropped because of its BSL licence.
+
+**Status (2026-12-07): not started.**
+
+**What it indexes**
+- Feed articles: the full reader text, not just headlines, with source, author and date.
+- Call recordings: on-device transcripts with who called and when (needs speech-to-text first).
+- Memories: what the user asks Tang to remember, plus anything they pin from a chat.
+- Weather: current conditions and forecast for the Lowdown's place.
+- Other: calendar events, reminders, the Lowdown's items and notifications (if Phase 12 lands), each behind its own switch.
+
+**Research (do first)**
+- [ ] Storage: Turso (`turso`, MIT; the Rust SQLite rewrite with vector search) for documents, memories and the vector index, plus WeftDB (`weftdb`, MIT OR Apache-2.0, basic-automation) for time series such as weather readings and call history. Check Turso's pre-1.0 Android build and stability (0.9 pre-release), APK size and RAM on the 10a, and how the two stores are queried together for one answer.
+- [ ] Orchestration. Rig (`rig-core`, MIT) for embeddings, retrieval and the chat loop. Check it can drive an in-process model; it may only speak to HTTP providers, which would need a thin local provider ([Guessing]).
+- [ ] Models (local only, licences F-Droid accepts):
+  - embeddings: reuse the smart-topics ONNX model if its vectors are good enough for retrieval;
+  - chat: a small instruct model (1–4 B, quantised) through llama.cpp (MIT) or ONNX Runtime; measure tokens per second and RAM on the 10a;
+  - recordings: an on-device speech-to-text model (for example Whisper or Moonshine) for transcripts.
+- [ ] Battery and heat: index only while charging or idle, in small batches, nice'd like the read-aloud synth.
+
+**Build**
+- [ ] One local index with an incremental indexer per source (new or changed items only), each source behind its own switch in the page's ⋮ settings.
+- [ ] Chat page: question box (with a visible Send button; ✓ on the keyboard sends), streamed answers, and every answer cites its sources as tappable chips that open the article, recording, event or weather card.
+- [ ] Memories: "Remember that…" saves a memory; a list in ⋮ to view, edit and delete them.
+- [ ] Model download like the Tang voice: pinned SHA-256, Wi-Fi only, sizes shown, delete to free space.
+- [ ] Privacy: no network calls from the chat page or the indexer except the model download. A per-source "forget everything" button clears that source's index.
+
+**Tests**
+- [ ] Unit: retrieval returns the right article / recording / event for known questions over a fixture index.
+- [ ] Device:
+  - the first answer token appears within a few seconds on the 10a;
+  - indexing a full feed and a week of recordings doesn't drop frames while Tang is in use;
+  - airplane mode doesn't change any answer;
+  - TalkBack reads the answers and the source chips.
+
+**Exit:** on the 10a, asking "what did the THORChain post say about fees?" or "when did Sam call last week, and what about?" gives a correct answer with sources, all on the phone.
