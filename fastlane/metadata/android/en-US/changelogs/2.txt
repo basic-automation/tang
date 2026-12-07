@@ -1,0 +1,1 @@
+Reproducible build: the APK on GitHub, Accrescent and F-Droid is the same, signed with the same key. ONNX Runtime is now built from source. Tang voice adds a fast voice.
