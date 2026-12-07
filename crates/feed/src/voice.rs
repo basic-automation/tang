@@ -34,6 +34,15 @@ impl Lexicon {
     pub fn word(&self, w: &str) -> String {
         // misaki special-cases these instead of listing them.
         match w.to_lowercase().as_str() { "a" => return "ɐ".into(), "the" => return "ðə".into(), _ => {} }
+        if let Some(p) = self.words.get(w) { return p.clone() }
+        // Plural / possessive acronyms (URLs, LLMs, API's): spell the letters, then -s.
+        if let Some(stem) = w.strip_suffix("'s").or_else(|| w.strip_suffix('s')) {
+            if (2..=5).contains(&stem.len()) && stem.chars().all(|c| c.is_ascii_uppercase()) {
+                let p = self.word(stem);
+                let add = suffix_sound(&p, "z");
+                return p + add;
+            }
+        }
         if let Some(p) = self.get(w) { return p }
         if w.chars().all(|c| c.is_ascii_digit()) { return self.phrase(&number_words(w)) }
         let low = w.to_lowercase();
@@ -173,6 +182,7 @@ mod tests {
         assert_eq!(l.phrase("walked"), "wˈɔkt");
         assert_eq!(l.phrase("a world"), "ɐ wˈɜɹld");
         assert_eq!(l.phrase("XMR"), "ˈɛks ˈɛm ˈɑɹ");
+        assert_eq!(l.phrase("XMRs"), "ˈɛks ˈɛm ˈɑɹz");
         assert_eq!(l.phrase("monero’s"), "mənˈɛɹOz");
         assert_eq!(l.phrase("23"), "twˈɛnti θɹˈi");
     }
