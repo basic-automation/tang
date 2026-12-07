@@ -1851,7 +1851,11 @@ impl LauncherView {
                 let hl_fill = |al: f32| -> gpui::Hsla { tang_ui::enter::fade(ca(t.accent(), 0x40), al).into() };
                 let title_sp = self.feed_speak_ranges_of(tang_feed::speak::Source::Title);
                 body = body.child(read_heading_hl(face, rd.size_dp() * 1.4, Type::H2, c(k.text), e.item.title.clone(), &title_sp, hl_fill).relative()
-                        .children(self.a11y.mark("feed-reader-title", ax::Role::View, e.item.title.clone(), ax::flag::HEADING)))
+                        .children(self.a11y.mark("feed-reader-title", ax::Role::View, e.item.title.clone(), ax::flag::HEADING))
+                        // Double-tap the title: read aloud from the top.
+                        .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| {
+                            if v.feed_speak_dbl_down(usize::MAX) { v.feed_speak_jump_to(tang_feed::speak::Source::Title, 0, cx) }
+                        })))
                     .child({
                         // Feed author first (aggregators never store their submitter), else the page's byline.
                         let meta = ax::feed_reader_meta(&name, e.item.author.as_deref().or(a.byline.as_deref()), &age_label(now_s(), e.when()), a.minutes(wpm));
@@ -1861,7 +1865,10 @@ impl LauncherView {
                 for (bi, b) in a.blocks.iter().enumerate() {
                     body = match b {
                         Block::Heading(l, s) => { let l = *l; let sp = self.feed_speak_ranges(bi); body.child(read_heading_hl(face, rd.size_dp() * if l <= 2 { 1.25 } else { 1.1 }, if l <= 2 { Type::H2 } else { Type::H4 }, c(k.text), s.clone(), &sp, hl_fill).relative()
-                            .children(self.a11y.mark(format!("feed-reader-h/{bi}"), ax::Role::View, s.clone(), ax::flag::HEADING))) }
+                            .children(self.a11y.mark(format!("feed-reader-h/{bi}"), ax::Role::View, s.clone(), ax::flag::HEADING))
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |v, _: &MouseDownEvent, _w, cx| {
+                                if v.feed_speak_dbl_down(bi) { v.feed_speak_jump(bi, 0, cx) }
+                            }))) }
                         Block::Para(v) | Block::Bullet(v) | Block::Quote(v) => {
                             // Links are tappable in place (accent + underline); they open in Vanadium.
                             let mut txt = String::from(if matches!(b, Block::Bullet(_)) { "• " } else { "" });

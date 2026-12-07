@@ -80,21 +80,34 @@ impl LauncherView {
     /// Tapped a sentence in the reader (block `bi`, byte `at` of its plain text):
     /// read aloud from that sentence, starting read-aloud if it isn't running.
     pub(super) fn feed_speak_jump(&mut self, bi: usize, at: usize, cx: &mut Context<Self>) {
+        self.feed_speak_jump_to(Source::Block(bi), at, cx)
+    }
+
+    /// Two presses on the same target within 400 ms: true on the second.
+    pub(super) fn feed_speak_dbl_down(&mut self, key: usize) -> bool {
+        let now = Instant::now();
+        let dbl = self.feed.speak_down.is_some_and(|(k, t0)| k == key && now.duration_since(t0).as_millis() < 400);
+        self.feed.speak_down = if dbl { None } else { Some((key, now)) };
+        dbl
+    }
+
+    /// Double-tapped the title, a heading or a sentence: read aloud from there.
+    pub(super) fn feed_speak_jump_to(&mut self, src: Source, at: usize, cx: &mut Context<Self>) {
         let Some(e) = self.feed.article.as_ref().map(|x| x.0.clone()) else { return };
         if self.speak_is_this(&e) {
             if let (Some(s), Some(_)) = (self.feed.speak.script.clone(), self.feed.speak.player.as_ref()) {
-                let Some(i) = sp::chunk_at(&s, sp::Source::Block(bi), at) else { return };
+                let Some(i) = sp::chunk_at(&s, src, at) else { return };
                 flog::event(&["speak", "jump", &i.to_string()]);
                 self.feed_speak_cmd(|p| p.jump(i), cx);
                 self.feed_speak_refollow();
                 return;
             }
         }
-        self.feed_speak_start(Some((bi, at)), cx);
+        self.feed_speak_start(Some((src, at)), cx);
     }
 
     /// Build this article's script and play it from `jump` (a tapped sentence) or its saved place.
-    fn feed_speak_start(&mut self, jump: Option<(usize, usize)>, cx: &mut Context<Self>) {
+    fn feed_speak_start(&mut self, jump: Option<(Source, usize)>, cx: &mut Context<Self>) {
         let Some((e, Some(Ok(a)), _)) = self.feed.article.as_ref().map(|x| (x.0.clone(), x.1.clone(), ())) else { return };
         self.feed_speak_stop();
         let opts = sp::Options { read_code: self.feed.prefs.read_code };
@@ -111,7 +124,7 @@ impl LauncherView {
             let by = author.or_else(|| a.byline.clone());
             let s = sp::build_script(Some(&title), by.as_deref(), &a, opts);
             let saved = eng_store.and_then(|e| sp::load_resume(&e.lock().unwrap().store, &rkey));
-            let from = jump.and_then(|(bi, at)| sp::chunk_at(&s, sp::Source::Block(bi), at)).unwrap_or_else(|| sp::resume_index(&s, saved));
+            let from = jump.and_then(|(src, at)| sp::chunk_at(&s, src, at)).unwrap_or_else(|| sp::resume_index(&s, saved));
             (Arc::new(s), from)
         });
         cx.spawn(async move |this, cx| {
