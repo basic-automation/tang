@@ -105,8 +105,9 @@ fn push_text(out: &mut Vec<Chunk>, source: Source, text: &str, pause: bool) {
     }
 }
 
-/// Collapse whitespace, drop footnote markers like `[3]` and emoji.
+/// Collapse whitespace, drop footnote markers like `[3]` and emoji, read TeX math as words.
 pub fn clean(s: &str) -> String {
+    let s = &crate::mathspeak::speak_math(s);
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     let mut space = false;

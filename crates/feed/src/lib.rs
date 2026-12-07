@@ -18,6 +18,7 @@ pub mod script;
 pub mod signals;
 pub mod smart;
 pub mod speak;
+pub mod mathspeak;
 pub mod voice;
 pub mod g2p;
 #[cfg(feature = "ort")]
