@@ -93,12 +93,27 @@ final class ReadAloud {
     static native short[] nativeTangSynth(String filesDir, String text, String voice, float speed);
 
     private static final int RATE_HZ = 24000, AHEAD = 2;
+    private static final float MAX_SYNTH_SPEED = 1.4f;
+    private static final long READ_AHEAD_FRAMES = RATE_HZ * 600L;
     private static AudioTrack track;
     private static final java.util.ArrayList<long[]> marks = new java.util.ArrayList<>(); // {startFrame, index}
     private static long framesQueued;
     private static Thread synthT, writeT;
 
-    private static boolean tangMode() { return voiceId.startsWith("tang:"); }
+    /** Tang voice tiers by speed: Kokoro (best) while the phone keeps up, Kitten (several
+     *  times cheaper) above that, the phone's own TTS past what either can make in time. */
+    private static final float KOKORO_MAX_RATE = 1.6f, KITTEN_MAX_RATE = 4.0f, KITTEN_SYNTH_SPEED = 1.5f;
+    private static boolean kittenReady() { return ctx != null && new java.io.File(ctx.getFilesDir(), "feed/kitten/kitten.onnx").exists(); }
+    private static boolean tangMode() {
+        return voiceId.startsWith("tang:") && rate <= KITTEN_MAX_RATE && (rate <= KOKORO_MAX_RATE || kittenReady());
+    }
+    /** The engine voice for this rate: "tang:af_heart" or Kitten's matching voice. */
+    private static String engineVoice() {
+        if (rate <= KOKORO_MAX_RATE) return voiceId;
+        String name = voiceId.substring("tang:".length());
+        boolean male = name.length() > 1 && name.charAt(1) == 'm';
+        return male ? "kitten:expr-voice-2-m" : "kitten:expr-voice-2-f";
+    }
 
     private static void pcmStop() {
         Thread a = synthT, b = writeT;
@@ -116,7 +131,7 @@ final class ReadAloud {
         pcmStop();
         final int g = gen;
         final String[] cs = chunks;
-        final String voice = voiceId, files = ctx.getFilesDir().getPath();
+        final String voice = engineVoice(), files = ctx.getFilesDir().getPath();
         final float sp = rate;
         index = i;
         wordStart = wordEnd = -1;
@@ -127,44 +142,73 @@ final class ReadAloud {
             .setBufferSizeInBytes(Math.max(AudioTrack.getMinBufferSize(RATE_HZ, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE_HZ / 2))
             .build();
         track = t;
-        final java.util.concurrent.ArrayBlockingQueue<Object[]> q = new java.util.concurrent.ArrayBlockingQueue<>(AHEAD);
-        synthT = new Thread(() -> {
+        // Kokoro slurs when its own speed goes much past 1.4; the rest comes from Android's
+        // pitch-keeping time stretch on the track.
+        final float synthSp = Math.min(sp, voice.startsWith("kitten:") ? KITTEN_SYNTH_SPEED : MAX_SYNTH_SPEED);
+        Log.i(TAG, "tang play " + voice + " rate " + sp + " synth " + synthSp);
+        if (sp > synthSp) {
+            try { t.setPlaybackParams(new android.media.PlaybackParams().setSpeed(sp / synthSp).setPitch(1f)); } catch (RuntimeException e) { Log.w(TAG, "stretch", e); }
+        }
+        // Everything to say, in order: the first sentence clause by clause (audio starts
+        // sooner), the rest whole (better phrasing).
+        final java.util.ArrayList<Object[]> parts = new java.util.ArrayList<>();
+        for (int j = i; j < cs.length; j++) {
+            for (String part : j == i ? clauses(cs[j]) : new String[] { cs[j] }) parts.add(new Object[] { j, part });
+        }
+        final java.util.concurrent.ConcurrentHashMap<Integer, short[]> done = new java.util.concurrent.ConcurrentHashMap<>();
+        final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger(), written = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicLong ahead = new java.util.concurrent.atomic.AtomicLong();
+        // Two synth workers, each with its own model: one sentence alone can't keep up with
+        // fast playback on the phone, two side by side can (more threads per sentence didn't).
+        Runnable work = () -> {
             // Below the UI (Kokoro's ONNX pool inherits this nice value and otherwise fills
-            // the big cores, ~0.9 s UI stall on play), but not full background: synthesis
-            // must still outrun playback.
+            // the big cores, ~0.9 s UI stall on play), but not full background.
             android.os.Process.setThreadPriority(5);
             try {
-                for (int j = i; j < cs.length && g == gen; j++) {
-                    // The first sentence goes out clause by clause so audio starts sooner;
-                    // the rest are whole (better phrasing) and made while earlier ones play.
-                    String[] parts = j == i ? clauses(cs[j]) : new String[] { cs[j] };
-                    for (String part : parts) {
-                        short[] pcm = nativeTangSynth(files, part, voice, sp);
-                        if (g != gen) return;
-                        if (pcm == null) { handler().post(() -> { if (g == gen) { state = ERROR; finish(); } }); return; }
-                        q.put(new Object[] { j, pcm });
-                    }
+                while (g == gen) {
+                    int n = next.getAndIncrement();
+                    if (n >= parts.size()) return;
+                    // Read ahead: keep making speech until ~10 min is waiting (≈29 MB), so a slow
+                    // stretch later is covered by what was made while easy sentences played.
+                    while (g == gen && ahead.get() > READ_AHEAD_FRAMES) Thread.sleep(100);
+                    short[] pcm = nativeTangSynth(files, (String) parts.get(n)[1], voice, synthSp);
+                    if (g != gen) return;
+                    if (pcm == null) { handler().post(() -> { if (g == gen) { state = ERROR; finish(); } }); return; }
+                    ahead.addAndGet(pcm.length);
+                    done.put(n, pcm);
                 }
-                q.put(new Object[] { -1, null });
             } catch (InterruptedException e) { /* stopped */ }
-        }, "tang-synth");
+        };
+        final Thread w2 = new Thread(work, "tang-synth-2");
+        synthT = new Thread(() -> { w2.start(); work.run(); try { w2.join(); } catch (InterruptedException e) { w2.interrupt(); } }, "tang-synth");
         writeT = new Thread(() -> {
             try {
-                // A short gap between sentences, like the system voice leaves.
+                // A short gap before each sentence, like the system voice leaves.
                 short[] gap = new short[RATE_HZ / 8];
-                while (g == gen) {
-                    Object[] it = q.take();
-                    int j = (Integer) it[0];
-                    if (j < 0) break;
-                    short[] pcm = (short[]) it[1];
-                    synchronized (marks) { marks.add(new long[] { framesQueued, j }); }
+                // While the next sentence is still being made, keep ~0.1 s of silence queued so
+                // the track never runs dry: a dry track (Bluetooth most of all) wakes up late
+                // and swallows the first sounds of the next sentence.
+                short[] hush = new short[RATE_HZ / 25];
+                for (int n = 0; n < parts.size() && g == gen; n++) {
+                    short[] pcm;
+                    while ((pcm = done.remove(n)) == null) {
+                        if (g != gen) return;
+                        long head = t.getPlaybackHeadPosition() & 0xffffffffL;
+                        if (t.getPlayState() == AudioTrack.PLAYSTATE_PLAYING && framesQueued - head < RATE_HZ / 10) { writeAll(t, hush, g); framesQueued += hush.length; }
+                        else Thread.sleep(15);
+                    }
+                    written.set(n + 1);
+                    ahead.addAndGet(-pcm.length);
+                    int j = (Integer) parts.get(n)[0];
+                    if (t.getUnderrunCount() > 0) Log.i(TAG, "tang underruns " + t.getUnderrunCount());
+                    synchronized (marks) { marks.add(new long[] { framesQueued + gap.length, j }); }
+                    writeAll(t, gap, g);
                     if (t.getPlayState() != AudioTrack.PLAYSTATE_PLAYING && state == PLAYING) t.play();
                     writeAll(t, pcm, g);
-                    writeAll(t, gap, g);
                     framesQueued += pcm.length + gap.length;
                 }
                 // Drain, then done.
-                while (g == gen && t.getPlaybackHeadPosition() < framesQueued) Thread.sleep(50);
+                while (g == gen && (t.getPlaybackHeadPosition() & 0xffffffffL) < framesQueued) Thread.sleep(50);
                 if (g == gen) handler().post(() -> { if (g == gen && state == PLAYING) { index = cs.length - 1; state = DONE; finish(); } });
             } catch (InterruptedException | RuntimeException e) { /* stopped or released */ }
         }, "tang-write");
@@ -229,7 +273,9 @@ final class ReadAloud {
             if (!requestFocus()) { state = PAUSED; publish(); return; }
             registerNoisy(true);
             startService();
-            if (tangMode()) pcmFrom(index);
+            // A rate change can cross a tier: silence whichever engine was playing.
+            if (tangMode()) { if (tts != null && ttsReady) tts.stop(); pcmFrom(index); }
+            else if (track != null) { pcmStop(); if (ttsReady) speakFrom(index); else { pendingPlay = true; ensureTts(); } }
             else if (ttsReady) speakFrom(index); else { pendingPlay = true; ensureTts(); }
         });
         return true;
@@ -271,23 +317,43 @@ final class ReadAloud {
     }
 
     /** "Hear it": say `text` once in voice `id` (stops any reading first). */
+    private static volatile int sampleGen;
+    private static AudioTrack sampleTrack;
+
+    /** Stop a "Hear it" sample (a new sample, a voice pick, or the sheet closing). */
+    static void sampleStop() {
+        Log.i(TAG, "sample stop");
+        sampleGen++;
+        synchronized (ReadAloud.class) {
+            if (sampleTrack != null) { try { sampleTrack.stop(); } catch (RuntimeException e) { /* released */ } sampleTrack.release(); sampleTrack = null; }
+        }
+        handler().post(() -> { if (state != PLAYING && tts != null && ttsReady) tts.stop(); });
+    }
+
     static void sample(String id, String text) {
+        // One sample at a time: a new tap (same or another voice) replaces the one playing.
+        sampleStop();
+        final int g = sampleGen;
+        Log.i(TAG, "sample " + id + " g" + g);
         if (id != null && id.startsWith("tang:")) {
             handler().post(() -> { if (state == PLAYING) doPause(); });
             final String files = ctx.getFilesDir().getPath();
             new Thread(() -> {
                 android.os.Process.setThreadPriority(5);
                 short[] pcm = nativeTangSynth(files, text, id, 1f);
-                if (pcm == null || pcm.length == 0) return;
-                try {
-                    AudioTrack t = new AudioTrack.Builder().setAudioAttributes(attrs())
-                        .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(RATE_HZ).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                        .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.length * 2).build();
+                Log.i(TAG, "sample synth g" + g + " n" + (pcm == null ? -1 : pcm.length) + " now g" + sampleGen);
+                if (pcm == null || pcm.length == 0 || g != sampleGen) return;
+                AudioTrack t = new AudioTrack.Builder().setAudioAttributes(attrs())
+                    .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(RATE_HZ).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.length * 2).build();
+                synchronized (ReadAloud.class) {
+                    if (g != sampleGen) { t.release(); return; }
+                    sampleTrack = t;
                     t.write(pcm, 0, pcm.length);
                     t.play();
-                    Thread.sleep(pcm.length * 1000L / RATE_HZ + 300);
-                    t.release();
-                } catch (InterruptedException | RuntimeException e) { Log.w(TAG, "tang sample", e); }
+                }
+                try { Thread.sleep(pcm.length * 1000L / RATE_HZ + 300); } catch (InterruptedException e) { /* fine */ }
+                synchronized (ReadAloud.class) { if (sampleTrack == t) { t.release(); sampleTrack = null; } }
             }, "tang-sample").start();
             return;
         }

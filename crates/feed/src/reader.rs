@@ -15,6 +15,29 @@ pub enum Block {
     /// `w`/`h` from the tag's width/height attributes (CSS px), when given: the reader
     /// reserves the box at that aspect ratio before the bytes land.
     Image { src: String, alt: String, w: Option<u32>, h: Option<u32> },
+    /// A data table: header cells (may be empty) and body rows, as plain text.
+    Table { head: Vec<String>, rows: Vec<Vec<String>> },
+}
+
+/// A table being read: rows so far, the open row and cell, and nesting depth.
+#[derive(Default)]
+struct Tbl { depth: usize, rows: Vec<(bool, Vec<String>)>, row: Vec<String>, row_th: bool, cell: Option<String> }
+impl Tbl {
+    fn end_cell(&mut self) { if let Some(c) = self.cell.take() { self.row.push(collapse(&c)) } }
+    fn end_row(&mut self) {
+        self.end_cell();
+        let r = std::mem::take(&mut self.row);
+        if r.iter().any(|c| !c.is_empty()) { self.rows.push((self.row_th, r)) }
+        self.row_th = true;
+    }
+    fn finish(mut self) -> Option<Block> {
+        self.end_row();
+        let mut rows = self.rows;
+        if rows.is_empty() { return None }
+        let head = if rows[0].0 { rows.remove(0).1 } else { vec![] };
+        let rows: Vec<Vec<String>> = rows.into_iter().map(|r| r.1).collect();
+        Some(Block::Table { head, rows })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +149,7 @@ pub fn extract(base_url: &str, html: &str) -> Article {
     let mut link: Option<(String, String)> = None;
     let mut pre = false;
     let mut pre_buf = String::new();
+    let mut tbl: Option<Tbl> = None;
     let flush = |blocks: &mut Vec<Block>, cur: &mut Vec<Inline>, kind: Option<&str>| {
         let txt: String = cur.iter().map(|i| match i { Inline::Text(t) => t.as_str(), Inline::Link { text, .. } => text.as_str() }).collect();
         if !txt.trim().is_empty() {
@@ -140,6 +164,19 @@ pub fn extract(base_url: &str, html: &str) -> Article {
             Tok::Open(n, a) => {
                 if DROP.contains(&n.as_str()) && !a.trim_end().ends_with('/') { drop_depth += 1; continue }
                 if drop_depth > 0 { continue }
+                if n == "table" {
+                    match &mut tbl { Some(t) => t.depth += 1, None => { flush(&mut blocks, &mut cur, kind); kind = None; tbl = Some(Tbl { depth: 1, row_th: true, ..Default::default() }) } }
+                    continue;
+                }
+                if let Some(t) = &mut tbl {
+                    match n.as_str() {
+                        "tr" => t.end_row(),
+                        "td" | "th" => { t.end_cell(); if n == "td" { t.row_th = false } t.cell = Some(String::new()) }
+                        "br" | "p" | "div" | "li" => if let Some(c) = &mut t.cell { c.push(' ') },
+                        _ => {}
+                    }
+                    continue;
+                }
                 match n.as_str() {
                     "p" | "div" | "section" | "br" | "tr" => { if n != "br" { flush(&mut blocks, &mut cur, kind); kind = None } else { cur.push(Inline::Text(" ".into())) } }
                     "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { flush(&mut blocks, &mut cur, kind); kind = Some(["h1","h2","h3","h4","h5","h6"][n.as_bytes()[1] as usize - b'1' as usize]) }
@@ -152,7 +189,9 @@ pub fn extract(base_url: &str, html: &str) -> Article {
                         let (w, h) = (dim(a, "width"), dim(a, "height"));
                         // 1×1 beacons and spacers are not pictures.
                         let pixel = w.is_some_and(|w| w <= 2) || h.is_some_and(|h| h <= 2);
-                        if let Some(s) = src.filter(|s| !s.starts_with("data:") && !pixel) {
+                        // SVG (logos, avatars) can't be drawn: a broken box helps nobody.
+                        let svg = src.as_deref().is_some_and(|s| s.split(['?', '#']).next().is_some_and(|p| p.to_ascii_lowercase().ends_with(".svg")));
+                        if let Some(s) = src.filter(|s| !s.starts_with("data:") && !pixel && !svg) {
                             flush(&mut blocks, &mut cur, kind);
                             blocks.push(Block::Image { src: resolve(base_url, &s), alt: attr(a, "alt").unwrap_or_default(), w, h });
                         }
@@ -163,6 +202,11 @@ pub fn extract(base_url: &str, html: &str) -> Article {
             Tok::Close(n) => {
                 if DROP.contains(&n.as_str()) { drop_depth = drop_depth.saturating_sub(1); continue }
                 if drop_depth > 0 { continue }
+                if n == "table" {
+                    if let Some(t) = &mut tbl { t.depth -= 1; if t.depth == 0 { if let Some(b) = tbl.take().and_then(Tbl::finish) { blocks.push(b) } } }
+                    continue;
+                }
+                if let Some(t) = &mut tbl { if n == "td" || n == "th" { t.end_cell() } else if n == "tr" { t.end_row() } continue }
                 match n.as_str() {
                     "a" => if let Some((href, text)) = link.take() { let text = collapse(&text); if !text.is_empty() { cur.push(Inline::Link { text, href }) } },
                     "pre" => { pre = false; if !pre_buf.trim().is_empty() { blocks.push(Block::Code(decode(pre_buf.trim_matches('\n')))) } }
@@ -174,11 +218,13 @@ pub fn extract(base_url: &str, html: &str) -> Article {
                 if drop_depth > 0 { continue }
                 if pre { pre_buf.push_str(s); continue }
                 let d = decode(s);
+                if let Some(t) = &mut tbl { if let Some(c) = &mut t.cell { c.push_str(&d) } continue }
                 match &mut link { Some((_, t)) => t.push_str(&d), None => cur.push(Inline::Text(d)) }
             }
         }
     }
     flush(&mut blocks, &mut cur, kind);
+    if let Some(b) = tbl.take().and_then(Tbl::finish) { blocks.push(b) }
     // normalise whitespace inside inlines
     for b in &mut blocks { if let Block::Para(v) | Block::Quote(v) | Block::Bullet(v) = b { normalise(v) } }
     drop_chrome(&mut blocks, title.as_deref());
@@ -186,6 +232,7 @@ pub fn extract(base_url: &str, html: &str) -> Article {
     blocks.retain(|b| !is_placeholder(b));
     let words = blocks.iter().map(|b| match b { Block::Heading(_, t) | Block::Code(t) => t.split_whitespace().count(),
         Block::Para(v) | Block::Quote(v) | Block::Bullet(v) => v.iter().map(|i| match i { Inline::Text(t) => t.split_whitespace().count(), Inline::Link { text, .. } => text.split_whitespace().count() }).sum(),
+        Block::Table { head, rows } => head.iter().chain(rows.iter().flatten()).map(|c| c.split_whitespace().count()).sum(),
         Block::Image { .. } => 0 }).sum::<usize>() as u32;
     Article { title, hero, blocks, words, byline: byline(html) }
 }
@@ -206,7 +253,7 @@ fn chrome_text(b: &Block) -> Option<String> {
     let t = match b {
         Block::Heading(_, t) => t.clone(),
         Block::Para(v) | Block::Bullet(v) => v.iter().map(|i| match i { Inline::Text(t) => t.as_str(), Inline::Link { text, .. } => text.as_str() }).collect(),
-        Block::Quote(_) | Block::Code(_) | Block::Image { .. } => return None,
+        Block::Quote(_) | Block::Code(_) | Block::Image { .. } | Block::Table { .. } => return None,
     };
     Some(t)
 }

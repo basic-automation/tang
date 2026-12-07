@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use tang_feed::speak::{self as sp, Cmd, Player, Source, State};
 
 /// What "Hear it" says.
-const SAMPLE_LINE: &str = "Dang, this is how I sound readin' your thangs.";
+const SAMPLE_LINE: &str = "Dang! This is how I sound reading your thangs.";
 
 #[derive(Default)]
 pub(crate) struct SpeakUi {
@@ -33,6 +33,8 @@ pub(crate) struct SpeakUi {
     /// The user scrolled the reader away while it was reading: stop following
     /// until the player's crosshair (or a new start / jump) snaps it back.
     pub(super) unfollowed: bool,
+    /// A "Hear it" sample may be playing.
+    pub(super) sampling: bool,
 }
 
 /// Mini player height (two rows) and its gap above the nav inset; the reader pads by this.
@@ -408,7 +410,13 @@ impl LauncherView {
         self.feed_speak_cmd(|p| p.rate_changed(), cx);
     }
 
+    /// The Read aloud sheet is gone (closed, back, or the page left): silence any "Hear it".
+    pub(super) fn feed_speak_sample_off(&mut self) {
+        if self.feed.speak.sampling { self.feed.speak.sampling = false; send(eng::sample_stop); }
+    }
+
     fn feed_pick_voice(&mut self, id: String, cx: &mut Context<Self>) {
+        self.feed_speak_sample_off();
         self.feed.prefs.read_voice = id;
         self.feed_save_prefs();
         self.feed_speak_cmd(|p| p.rate_changed(), cx);
@@ -444,7 +452,7 @@ impl LauncherView {
                     .children(self.a11y.mark(format!("fra-tang-hear/{i}"), tang_core::a11y::Role::Button, format!("Hear {label}"), tang_core::a11y::flag::CLICKABLE))
                     .flex_none().h(px(48.0)).px_2().flex().items_center().justify_center()
                     .child(div().px_3().py_1().rounded(px(14.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), "Hear it")))
-                    .on_click(cx.listener(move |_v, _, _w, cx| { eng::sample(&id_hear, SAMPLE_LINE); cx.stop_propagation(); }));
+                    .on_click(cx.listener(move |v, _, _w, cx| { v.feed.speak.sampling = true; eng::sample(&id_hear, SAMPLE_LINE); cx.stop_propagation(); }));
                 d = d.child(self.sheet_row(t, ("fra-tang-voice", i), format!("{} {label}", if on { "\u{3}" } else { "\u{4}" }), String::new(), on)
                     .child(hear)
                     .on_click(cx.listener(move |v, _, _w, cx| { v.feed_pick_voice(id_pick.clone(), cx); })));
@@ -466,7 +474,8 @@ impl LauncherView {
                 .children(self.a11y.mark(format!("fra-hear/{i}"), tang_core::a11y::Role::Button, format!("Hear {}", vo.label), tang_core::a11y::flag::CLICKABLE))
                 .flex_none().h(px(48.0)).px_2().flex().items_center().justify_center()
                 .child(div().px_3().py_1().rounded(px(14.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), "Hear it")))
-                .on_click(cx.listener(move |_v, _, _w, cx| {
+                .on_click(cx.listener(move |v, _, _w, cx| {
+                    v.feed.speak.sampling = true;
                     eng::sample(&id_hear, SAMPLE_LINE);
                     cx.stop_propagation();
                 }));

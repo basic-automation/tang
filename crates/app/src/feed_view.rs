@@ -1193,6 +1193,8 @@ impl LauncherView {
             let els = self.feed_item_menu(&t, i, cx);
             root = root.children(self.fx.layer(&self.fx.feed_menu, els, super::fx_view::Layers::ScrimFirst));
         }
+        // Read aloud sheet closed (back, close or the page left): silence "Hear it" now.
+        if !matches!(self.feed.screen, Screen::ReadAloud) { self.feed_speak_sample_off(); }
         // A16 / A17: sub-screen sheets rise and sink (P2); the snapshot screen
         // is restored for the exit's view call only.
         if let Some(shown) = self.fx.feed_sheet.drawn().cloned() {
@@ -1949,6 +1951,32 @@ impl LauncherView {
                                     v.feed.speak_down = if dbl { None } else { Some((bi, now)) };
                                 }))
                                 .pl(px(if quote { 12.0 } else { 0.0 })).border_l(px(if quote { 2.0 } else { 0.0 })).border_color(c(k.link)))
+                        }
+                        Block::Table { head, rows } => {
+                            // Columns share one width so cells line up; wide tables scroll sideways.
+                            let cols = head.len().max(rows.iter().map(Vec::len).max().unwrap_or(0)).max(1);
+                            let fit = cols <= 3;
+                            let size = rd.size_dp() * 0.8;
+                            let cell = |txt: &str, bold: bool, col: gpui::Rgba| {
+                                let d = div().px(px(10.0)).py(px(8.0)).child(read_text(face, size, 1.35, bold, col, txt.to_string()));
+                                if fit { d.flex_1().min_w_0() } else { d.w(px(150.0)).flex_none() }
+                            };
+                            let row = |cells: &[String], bold: bool, col: gpui::Rgba| {
+                                let mut r = div().flex().flex_row().border_b(px(1.0)).border_color(ca(k.text, 0x26));
+                                if fit { r = r.w_full() }
+                                for k2 in 0..cols { r = r.child(cell(cells.get(k2).map(String::as_str).unwrap_or(""), bold, col)) }
+                                r
+                            };
+                            // A wide grid needs its real width, or it is squeezed to the screen and
+                            // there is nothing to scroll to.
+                            let mut grid = div().flex().flex_col();
+                            grid = if fit { grid.w_full() } else { grid.w(px(150.0 * cols as f32)).flex_none() };
+                            if !head.is_empty() { grid = grid.child(row(head, true, c(k.text)).bg(c(k.code))) }
+                            for r in rows { grid = grid.child(row(r, false, c(k.text))) }
+                            let spoken = head.iter().chain(rows.iter().flatten()).cloned().collect::<Vec<_>>().join(", ");
+                            let ax_t = self.a11y.mark(format!("feed-reader-table/{bi}"), ax::Role::View, format!("Table: {spoken}"), 0);
+                            body.child(div().id(("feed-table", bi)).relative().w_full().rounded(px(10.0)).border_1().border_color(ca(k.text, 0x26))
+                                .overflow_x_scroll().restrict_scroll_to_axis().child(grid).children(ax_t))
                         }
                         Block::Code(s) => body.child(div().p_3().rounded(px(10.0)).bg(c(k.code)).child(dm(Type::Details, c(k.text), s.clone()))),
                         Block::Image { src, w, h, .. } => {

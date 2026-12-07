@@ -6319,7 +6319,7 @@ def ra_settings(b, name, x, y, state="list"):
     yy = st_switch_row(b, f, t, yy - 8, "Read code blocks aloud", "Off: skips them with a short cue", False)
     yy = st_subhead(b, f, t, yy + 4, "TANG VOICE")
     ra_tang(b, f, t, yy - 8, "available")
-    notes = {"list": "Android-Settings grouped sections: VOICE OF THE GANG (radio rows, the picked one in accent, each with a trailing outlined ▶ icon button (48 dp, a11y \"Preview voice\") that speaks 'Dang, this is how I sound readin' your thangs.'), PLAYBACK (speed slider with its value chip; the player's rate chip is the same setting), TANG VOICE (download). Changes apply live, no submit.",
+    notes = {"list": "Android-Settings grouped sections: VOICE OF THE GANG (radio rows, the picked one in accent, each with a trailing outlined ▶ icon button (48 dp, a11y \"Preview voice\") that speaks 'Dang! This is how I sound reading your thangs.'), PLAYBACK (speed slider with its value chip; the player's rate chip is the same setting), TANG VOICE (download). Changes apply live, no submit.",
              "loading": "Voices still loading from the engine: the default row is usable at once; the rest of the list is 3 skeleton rows under 'Loadin' the gang…', which cross-fade into the real rows (150 ms) when they land."}
     fg_end(b, f, t, f"Read aloud · {lab}", name, notes[state])
     return f

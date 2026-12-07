@@ -101,6 +101,10 @@ mod jni_calls {
             env.call_static_method(cls, jni::jni_str!("speakSample"), jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"), &[jni::objects::JValue::Object(&i), jni::objects::JValue::Object(&t)]).map(|_| ()).map_err(|e| e.to_string())
         });
     }
+    /// Stop a "Hear it" sample.
+    pub fn sample_stop() {
+        let _ = call_bridge("speakSampleStop", |env, cls| env.call_static_method(cls, jni::jni_str!("speakSampleStop"), jni::jni_sig!("()V"), &[]).map(|_| ()).map_err(|e| e.to_string()));
+    }
     /// Installed offline voices, any language (network voices are never offered: on-device rule).
     pub fn voices() -> Vec<Voice> {
         call_bridge("speakVoices", |env, cls| {
@@ -138,6 +142,7 @@ mod desktop {
         parse_voices("desk-us\tUnited States · desk\tEnglish\ten-US\ndesk-gb\tUnited Kingdom · desk\tEnglish\ten-GB\ndesk-de\tGermany · desk\tGerman\tde-DE\n")
     }
     pub fn sample(id: &str, _text: &str) { crate::host::record(format!("speak sample {id}")); }
+    pub fn sample_stop() { crate::host::record("speak sample stop".to_string()); }
 }
 #[cfg(not(target_os = "android"))]
 pub use desktop::*;

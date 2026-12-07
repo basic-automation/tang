@@ -64,8 +64,18 @@ pub fn plain_text(b: &Block) -> Option<String> {
         Block::Para(v) | Block::Quote(v) | Block::Bullet(v) => Some(
             v.iter().map(|i| match i { Inline::Text(t) => t.as_str(), Inline::Link { text, .. } => text.as_str() }).collect(),
         ),
-        Block::Image { .. } => None,
+        Block::Image { .. } | Block::Table { .. } => None,
     }
+}
+
+/// A table row as speech: each cell after its column's header ("Rank 1, Affiliate THORSwap, …").
+pub fn table_row(head: &[String], row: &[String]) -> String {
+    let parts: Vec<String> = row.iter().enumerate().filter(|(_, c)| !c.trim().is_empty()).map(|(k, c)| {
+        match head.get(k).map(|h| h.trim()).filter(|h| !h.is_empty()) { Some(h) => format!("{h}: {c}"), None => c.clone() }
+    }).collect();
+    let mut t = parts.join("; ");
+    if !t.ends_with(['.', '!', '?']) { t.push('.') }
+    t
 }
 
 fn words(t: &str) -> usize { t.split_whitespace().count() }
@@ -153,6 +163,10 @@ pub fn build_script(title: Option<&str>, byline: Option<&str>, a: &Article, opts
         if !body.contains(&i) || is_clutter(b) { continue }
         match b {
             Block::Image { .. } => {}
+            Block::Table { head, rows } => for r in rows {
+                let spoken = clean(&table_row(head, r));
+                if !spoken.is_empty() { chunks.push(Chunk { source: Source::Block(i), start: 0, end: 0, text: spoken, pause_after: false }) }
+            },
             Block::Code(t) if !opts.read_code => {
                 // One cue per run of code blocks.
                 if !matches!(chunks.last(), Some(Chunk { text, .. }) if text == CODE_CUE) {
@@ -181,7 +195,7 @@ fn push_text(out: &mut Vec<Chunk>, source: Source, text: &str, pause: bool) {
 
 /// Collapse whitespace, drop footnote markers like `[3]` and emoji, read TeX math as words.
 pub fn clean(s: &str) -> String {
-    let s = &unbracket(&crate::mathspeak::speak_math(s));
+    let s = &crate::numspeak::speak_numbers(&unbracket(&crate::mathspeak::speak_math(s)));
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     let mut space = false;
@@ -340,7 +354,7 @@ fn resume_list(store: &crate::store::Store) -> Vec<(String, u64, usize)> {
 // ---------------------------------------------------------------- player
 
 /// Speed steps the mini player cycles through.
-pub const RATES: &[f32] = &[0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+pub const RATES: &[f32] = &[0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0];
 
 pub fn next_rate(r: f32) -> f32 {
     RATES.iter().copied().find(|&x| x > r + 0.01).unwrap_or(RATES[0])
@@ -692,7 +706,8 @@ mod tests {
     #[test]
     fn rates_cycle() {
         assert_eq!(next_rate(1.0), 1.25);
-        assert_eq!(next_rate(2.0), 0.75);
+        assert_eq!(next_rate(2.0), 2.5);
+        assert_eq!(next_rate(4.0), 0.75);
         assert_eq!(next_rate(1.1), 1.25);
     }
     #[test]

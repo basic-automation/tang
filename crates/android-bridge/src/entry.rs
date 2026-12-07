@@ -415,7 +415,9 @@ pub extern "system" fn Java_dev_physics515_tang_FeedJob_nativeRefresh(env: *mut 
 #[no_mangle]
 pub extern "system" fn Java_dev_physics515_tang_ReadAloud_nativeTangSynth(env: *mut c_void, _cls: *mut c_void, dir: *mut c_void, text: *mut c_void, voice: *mut c_void, speed: f32) -> *mut c_void {
     use std::sync::Mutex;
-    static K: Mutex<Option<(tang_feed::voice_ort::Kokoro, String, Vec<f32>)>> = Mutex::new(None);
+    type Slot = Mutex<Option<(tang_feed::voice_ort::Kokoro, String, Vec<f32>)>>;
+    // Two models: ReadAloud runs two synth workers side by side; "Hear it" takes whichever is free.
+    static K: [Slot; 2] = [Mutex::new(None), Mutex::new(None)];
     let mut out: *mut c_void = std::ptr::null_mut();
     guard("tangSynth", || {
         let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
@@ -424,7 +426,27 @@ pub extern "system" fn Java_dev_physics515_tang_ReadAloud_nativeTangSynth(env: *
             let (files, text, voice) = (s(dir, env), s(text, env), s(voice, env));
             let vd = tang_feed::speak::voice_dir(&crate::feed::dir(std::path::Path::new(&files)));
             let name = voice.strip_prefix(tang_feed::speak::TANG_PREFIX).unwrap_or(&voice).to_string();
-            let mut g = K.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(kv) = voice.strip_prefix("kitten:") {
+                // Fast tier: Kitten nano beside Kokoro's files (feed/kitten), two models for two workers.
+                type KSlot = Mutex<Option<(tang_feed::voice_ort::Kitten, String, Vec<f32>)>>;
+                static KT: [KSlot; 2] = [Mutex::new(None), Mutex::new(None)];
+                let kd = crate::feed::dir(std::path::Path::new(&files)).join("kitten");
+                let mut g = KT.iter().find_map(|k| k.try_lock().ok()).unwrap_or_else(|| KT[0].lock().unwrap_or_else(|e| e.into_inner()));
+                if g.is_none() {
+                    match tang_feed::voice_ort::Kitten::load(&kd, 2) { Ok(k) => *g = Some((k, String::new(), vec![])), Err(e) => { log::error!("kitten load: {e}"); return Ok(()) } }
+                }
+                let (k, vname, style) = g.as_mut().unwrap();
+                if vname != kv { match k.voice(kv) { Ok(v) => { *style = v; *vname = kv.to_string() } Err(e) => { log::error!("kitten voice: {e}"); return Ok(()) } } }
+                let t0 = std::time::Instant::now();
+                let pcm = match k.synth(&text, style, speed.clamp(0.5, 2.0)) { Ok(a) => a, Err(e) => { log::error!("kitten synth: {e}"); return Ok(()) } };
+                tang_feed::flog::event(&["speak", "kitten", &format!("{:.0}", t0.elapsed().as_secs_f64() * 1000.0), &format!("{:.0}", pcm.len() as f64 / 24.0)]);
+                let shorts: Vec<i16> = pcm.iter().map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16).collect();
+                let arr = env.new_short_array(shorts.len())?;
+                arr.set_region(env, 0, &shorts)?;
+                out = arr.into_raw() as *mut c_void;
+                return Ok(());
+            }
+            let mut g = K.iter().find_map(|k| k.try_lock().ok()).unwrap_or_else(|| K[0].lock().unwrap_or_else(|e| e.into_inner()));
             if g.is_none() {
                 match tang_feed::voice_ort::Kokoro::load(&vd) { Ok(k) => *g = Some((k, String::new(), vec![])), Err(e) => { log::error!("tang voice load: {e}"); return Ok(()) } }
             }

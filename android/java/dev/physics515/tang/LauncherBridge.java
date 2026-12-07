@@ -237,6 +237,7 @@ public final class LauncherBridge {
     public static String speakPoll() { return ReadAloud.poll(); }
     public static String speakVoices() { return ReadAloud.voices(); }
     public static void speakSample(String id, String text) { ReadAloud.sample(id, text); }
+    public static void speakSampleStop() { ReadAloud.sampleStop(); }
 
     public static boolean themeImportPick() { return ThemeImport.pick(); }
     static void themeImportReady() { nativeThemeChanged(); }

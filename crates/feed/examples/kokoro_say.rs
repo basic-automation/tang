@@ -10,7 +10,7 @@ fn main() {
     let t1 = std::time::Instant::now();
     let mut all = vec![];
     for s in a[4].split_inclusive(['.', '!', '?']).filter(|s| !s.trim().is_empty()) {
-        all.extend(k.synth(s.trim(), &v, 1.0).unwrap());
+        all.extend(k.synth(s.trim(), &v, std::env::var("SPEED").ok().and_then(|x| x.parse().ok()).unwrap_or(1.0)).unwrap());
         first.get_or_insert(t1.elapsed().as_secs_f64());
     }
     let took = t1.elapsed().as_secs_f64();
