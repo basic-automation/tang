@@ -58,9 +58,8 @@ Rainbow or WeatherAPI key.
   against canned responses shaped like their docs / spec.
 - Snow is coloured only where the source flags it (RainViewer, Rainbow); IEM radar and
   HRRR REFD carry no precipitation type, so US snow from those draws as rain.
-- No base map yet: CARTO's keyless basemaps now watermark every tile "API KEY REQUIRED",
-  so the page shows radar over the theme background with a you-are-here dot. Plan: bundle
-  Natural Earth coastlines / borders (public domain) and draw them in theme colours.
+- Base map: bundled Natural Earth coastlines / borders (public domain), drawn in theme
+  colours (CARTO's keyless basemaps watermark every tile "API KEY REQUIRED").
 
 ## The page
 `crates/app/src/radar_view.rs`. Centred on the Lowdown's weather place; zoom 4–9 per

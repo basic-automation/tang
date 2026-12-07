@@ -500,22 +500,22 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 
 ## Phase 10 — Read this thang (on-device read-aloud)
 **Design:** reader header "Read this thang" button → mini player; voice settings in Feed settings. Spec: `docs/design/read-aloud.md` (being written on branch `read-aloud`, 2026-11-29).
-- [ ] **Voice choice (user, 2026-11-30):** Tang's own neural voices with several speakers (Kokoro voice pack: male/female, accents) to pick from in Read this thang, each with a Hear it sample. Needs the licence question settled first (espeak-ng is GPL-3.0; Tang is MIT OR Apache-2.0): a non-GPL phonemizer or a separate download. Until then Phase 8 lists every installed offline system voice, grouped by language.
+- [x] **Voice choice (user, 2026-11-30):** Tang's own neural voices with several speakers (Kokoro voice pack: male/female, accents) to pick from in Read this thang, each with a Hear it sample. Needs the licence question settled first (espeak-ng is GPL-3.0; Tang is MIT OR Apache-2.0): a non-GPL phonemizer or a separate download. Until then Phase 8 lists every installed offline system voice, grouped by language.
 
 **Ask (user, 2026-11-29):** read the open article aloud with an on-device AI voice. Text-to-speech only: no cloud, no account, nothing leaves the phone.
 
 **Status (2026-11-29): designing and building on `read-aloud`; nothing device-checked.**
 
 **Engine**
-- [ ] Two tiers behind one `speak()` boundary (same pattern as smart topics' `embed()`): **System voice** (Android `TextToSpeech`, works with no download, instant fallback) and **Tang voice** (neural, opt-in download)
+- [x] Two tiers behind one `speak()` boundary (same pattern as smart topics' `embed()`): **System voice** (Android `TextToSpeech`, works with no download, instant fallback) and **Tang voice** (neural, opt-in download)
 - [ ] Tang voice runs on the ONNX Runtime that smart topics already downloads (`libonnxruntime.so`, `load-dynamic`), so the APK gains no native TTS lib; candidates Piper (VITS, ~20–60 MB per voice, MIT code / per-voice licences) and Kokoro (82 M params, Apache-2.0, ~80 MB int8), driven directly or via sherpa-onnx; pick by the measurement below, record licences per voice
 - [ ] Download like smart topics: unmetered only, from the project's release page, pinned SHA-256, `.part` + rename, progress + cancel, "Delete voice" frees the space; turning Tang voice off falls back to System voice
 - [ ] Measure before committing (numbers to `docs/perf.md`): real-time factor on the 10a for each candidate (target ≥ 3× faster than speech so playback never starves), first-audio latency (target < 700 ms from tap), RAM while speaking, battery per 10 min of audio off USB, download size
 - [ ] Synthesis on a worker thread, a sentence or two ahead of playback, never on the UI thread; GrapheneOS: check the dynamic `.so` load and audio output with default exploit protection
 
 **Text**
-- [ ] Speak what the reader shows: title, byline (when known, see author attribution), then body from the extracted article; skip code blocks, image captions, nav/link lists and footnote markers; read numbers, units and abbreviations sensibly
-- [ ] Sentence chunking that survives "e.g.", "Dr.", decimals and URLs; each chunk maps to a text range in the reader for highlighting
+- [x] Speak what the reader shows: title, byline (when known, see author attribution), then body from the extracted article; skip code blocks, image captions, nav/link lists and footnote markers; read numbers, units and abbreviations sensibly
+- [x] Sentence chunking that survives "e.g.", "Dr.", decimals and URLs; each chunk maps to a text range in the reader for highlighting
 - [ ] Language: use the article's `lang` when the voice supports it; otherwise System voice for that language, or say why it can't (in -ang voice)
 
 **Playback**
@@ -528,7 +528,7 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 - [ ] **Highlight as it speaks** (user, 2026-11-29): the word being spoken is highlighted in the reading theme's accent, moving word by word in step with the audio, over a softer band on the current sentence; the highlight eases between words (no hard jumps, nothing pops) and holds the device rate with no dropped frames, also at 2×
 - [ ] Word timing: System voice from `UtteranceProgressListener.onRangeStart` (API 26+); Tang voice from the model's per-phoneme durations mapped back to word ranges; if timings are missing for a chunk, fall back to sentence-only highlight for that chunk; drift between highlight and audio stays under ~80 ms
 - [ ] Auto-scroll keeps the highlighted line in view (gently, not every word), pauses while the user scrolls, "Back to the voice" chip to return
-- [ ] Feed settings → "Read this thang": voice (System / Tang voice + which), speed default, download/delete, storage used — one home for these settings (see `docs/audits/settings-menus.md`)
+- [x] Feed settings → "Read this thang": voice (System / Tang voice + which), speed default, download/delete, storage used — one home for these settings (see `docs/audits/settings-menus.md`)
 - [ ] TalkBack: player controls labelled; don't fight TalkBack's own speech (pause one when the other starts)
 
 **Tests**
@@ -675,14 +675,14 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 - [x] Animation: motion-tracked morph between frames; the first forecast hour eases from extrapolated radar into HRRR (no jump at "now")
 - [x] Snow drawn in its own themed colours where the source flags it
 - [ ] Motion tracking across tile borders
-- [ ] Base map: bundled Natural Earth coastlines / borders in theme colours (CARTO now needs a key)
+- [x] Base map: bundled Natural Earth coastlines / borders in theme colours (CARTO now needs a key)
 - [ ] Settings (⋮ on the page): Rainbow / WeatherAPI keys with a submit button; licence note for RainViewer (non-commercial)
 - [ ] Map base layer under the radar, drawn in the theme colours and readable in light and dark.
 
 **Build**
 - [x] `radar` page type: add it from home edit; zoom per page id
 - [x] Animated loop with play/pause, tap-to-scrub timeline with a now marker, zoom buttons
-- [ ] Pinch to zoom and pan without stealing the pager swipe; drag-scrub
+- [x] Pinch to zoom and pan without stealing the pager swipe; drag-scrub
 - [x] Centred on the Lowdown's weather place; no background location
 - [x] No-place and all-sources-down states; tiles cached; refresh (5 min) and work only while the page is on screen
 
