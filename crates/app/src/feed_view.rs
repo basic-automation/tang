@@ -903,7 +903,7 @@ impl LauncherView {
             .collect();
         for u in &self.feed.picked {
             let mut s = Subscription::new(u.clone(), titles.get(u).cloned().unwrap_or_default());
-            if !tag.is_empty() { s.tags = vec![tag.clone()] }
+            if !tag.is_empty() { s.tags = tang_feed::model::split_tags([tag.as_str()]) }
             s.list = list.clone();
             subs.push(s);
         }

@@ -53,7 +53,8 @@ impl Engine {
     pub fn open(dir: &Path) -> Result<Self, Error> {
         std::fs::create_dir_all(dir)?;
         let subs = match std::fs::read_to_string(dir.join(SUBS_FILE)) {
-            Ok(s) => Subscriptions::from_toml(&s)?,
+            // Older builds stored "a, b" as one tag: split on load.
+            Ok(s) => { let mut x = Subscriptions::from_toml(&s)?; for f in &mut x.feeds { f.normalize_tags() } x }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Subscriptions::default(),
             Err(e) => return Err(e.into()),
         };
@@ -76,7 +77,8 @@ impl Engine {
     pub fn find(&self, url: &str) -> Option<&Subscription> { self.subs.feeds.iter().find(|f| f.url == url) }
     pub fn find_mut(&mut self, url: &str) -> Option<&mut Subscription> { self.subs.feeds.iter_mut().find(|f| f.url == url) }
 
-    pub fn subscribe(&mut self, sub: Subscription) -> Result<(), Error> {
+    pub fn subscribe(&mut self, mut sub: Subscription) -> Result<(), Error> {
+        sub.normalize_tags();
         crate::fetch::check_url(&sub.url)?;
         if self.find(&sub.url).is_some() { return Err(Error::Duplicate) }
         self.subs.feeds.push(sub);
@@ -86,7 +88,8 @@ impl Engine {
     /// Add many (OPML / lists); skips duplicates and HTTP. Returns (added, refused-as-http).
     pub fn subscribe_all(&mut self, subs: Vec<Subscription>) -> Result<(usize, usize), Error> {
         let (mut added, mut http) = (0, 0);
-        for s in subs {
+        for mut s in subs {
+            s.normalize_tags();
             if crate::fetch::check_url(&s.url).is_err() { http += 1; continue }
             if self.find(&s.url).is_none() { self.subs.feeds.push(s); added += 1 }
         }
@@ -119,7 +122,7 @@ impl Engine {
     }
 
     pub fn edit(&mut self, url: &str, f: impl FnOnce(&mut Subscription)) -> Result<(), Error> {
-        if let Some(s) = self.find_mut(url) { f(s) }
+        if let Some(s) = self.find_mut(url) { f(s); s.normalize_tags() }
         self.save()
     }
 

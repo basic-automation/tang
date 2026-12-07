@@ -83,3 +83,38 @@ impl Subscriptions {
     pub fn from_toml(s: &str) -> Result<Self, toml::de::Error> { toml::from_str(s) }
     pub fn to_toml(&self) -> String { toml::to_string(self).expect("serialisable") }
 }
+
+/// Tags typed or imported as "a, b" (or OPML's "a,b" category): split on
+/// commas, trimmed, empties and repeats (case-insensitive) dropped.
+pub fn split_tags<'a>(parts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in parts {
+        for t in part.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+            if !out.iter().any(|o| o.eq_ignore_ascii_case(t)) { out.push(t.to_string()) }
+        }
+    }
+    out
+}
+
+impl Subscription {
+    /// Puts `tags` in split form (see [`split_tags`]).
+    pub fn normalize_tags(&mut self) {
+        if self.tags.iter().any(|t| t.contains(',') || t.trim() != t || t.is_empty()) || self.tags.len() > 1 {
+            self.tags = split_tags(self.tags.iter().map(String::as_str));
+        }
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+    #[test]
+    fn splits_commas() {
+        assert_eq!(split_tags(["Crypto, Monero"]), vec!["Crypto", "Monero"]);
+        assert_eq!(split_tags(["a,,b ", "B", " c"]), vec!["a", "b", "c"]);
+        let mut s = Subscription::new("https://x", "x");
+        s.tags = vec!["Crypto, Monero".into(), "Monero".into()];
+        s.normalize_tags();
+        assert_eq!(s.tags, vec!["Crypto", "Monero"]);
+    }
+}
