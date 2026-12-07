@@ -101,13 +101,15 @@ impl LauncherView {
         let eng_store = self.feed.eng.clone();
         let rkey = resume_key(&e.item.feed_url, &e.item.key);
         let title = e.item.title.clone();
+        let author = e.item.author.clone();
         self.feed.speak.key = Some((e.item.feed_url.clone(), e.item.key.clone()));
         self.feed.speak.title = title.clone();
         self.feed.speak.err = None;
         self.feed_speak_refollow();
         let task = cx.background_executor().spawn(async move {
-            // TODO(feed-author): pass the byline once that branch lands.
-            let s = sp::build_script(Some(&title), None, &a, opts);
+            // Same author the reader shows: the feed's, else the page's byline.
+            let by = author.or_else(|| a.byline.clone());
+            let s = sp::build_script(Some(&title), by.as_deref(), &a, opts);
             let saved = eng_store.and_then(|e| sp::load_resume(&e.lock().unwrap().store, &rkey));
             let from = jump.and_then(|(bi, at)| sp::chunk_at(&s, sp::Source::Block(bi), at)).unwrap_or_else(|| sp::resume_index(&s, saved));
             (Arc::new(s), from)

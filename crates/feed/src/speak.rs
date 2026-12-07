@@ -68,6 +68,78 @@ pub fn plain_text(b: &Block) -> Option<String> {
     }
 }
 
+fn words(t: &str) -> usize { t.split_whitespace().count() }
+
+fn same_text(a: &str, b: &str) -> bool {
+    let n = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let (a, b) = (n(a), n(b));
+    !a.is_empty() && (a == b || (a.len() > 20 && (a.starts_with(&b) || b.starts_with(&a))))
+}
+
+/// A paragraph that reads like article prose: enough words, written as a sentence.
+fn is_prose(b: &Block) -> bool {
+    match b {
+        Block::Para(_) | Block::Quote(_) => plain_text(b).is_some_and(|t| {
+            let t = t.trim();
+            words(t) >= 15 && t.ends_with(['.', '!', '?', '"', '”', ')', ':', '…'])
+        }),
+        _ => false,
+    }
+}
+
+/// Headings where the article proper is over.
+const END_HEADINGS: &[&str] = &[
+    "references", "bibliography", "related", "related articles", "related posts", "related stories", "read more", "more from",
+    "more stories", "you may also like", "you might also like", "recommended", "comments", "leave a comment", "leave a reply",
+    "about the author", "about the authors", "share", "share this", "share this article", "subscribe", "newsletter",
+    "footnotes", "notes", "tags", "popular", "trending", "submission history", "cite as", "full-text links", "access paper",
+];
+
+fn is_end_heading(t: &str) -> bool {
+    let t = t.trim().trim_end_matches([':', '.']).to_lowercase();
+    END_HEADINGS.iter().any(|h| t == *h || (t.starts_with(h) && t.len() < h.len() + 15))
+}
+
+/// Short leftovers inside the body: ad labels, "Read more", photo credits.
+fn is_clutter(b: &Block) -> bool {
+    let Some(t) = plain_text(b) else { return false };
+    let l = t.trim().to_lowercase();
+    if words(&l) > 8 { return false }
+    ["advertisement", "sponsored", "read more", "continue reading", "image credit", "photo credit", "image:", "photo:", "credit:", "getty images", "click here", "sign up", "subscribe"]
+        .iter().any(|k| l.starts_with(k)) || l == "ad"
+}
+
+/// Block indices of the article proper: from the first real paragraph (with the heading or
+/// short lead-in just above it) to the first "References / Related / Comments …" heading.
+/// Breadcrumbs, IDs, dates and a repeated title above the body are skipped.
+pub fn main_blocks(a: &Article, title: Option<&str>) -> std::ops::Range<usize> {
+    let n = a.blocks.len();
+    let Some(first) = a.blocks.iter().position(is_prose) else {
+        // No paragraph looks like prose (very short items): read it all but the repeated title.
+        let s = a.blocks.iter().position(|b| !plain_text(b).is_some_and(|t| title.is_some_and(|ti| same_text(&t, ti)))).unwrap_or(n);
+        return s..n;
+    };
+    // Keep a heading or a short lead-in sentence right above the first paragraph.
+    let mut start = first;
+    while start > 0 {
+        let b = &a.blocks[start - 1];
+        let t = plain_text(b).unwrap_or_default();
+        let keep = match b {
+            Block::Heading(..) => !title.is_some_and(|ti| same_text(&t, ti)) && !is_end_heading(&t) && start == first,
+            Block::Para(_) => words(&t) >= 6 && t.trim().ends_with(['.', '!', '?', ':']),
+            Block::Image { .. } => true,
+            _ => false,
+        };
+        if !keep { break }
+        start -= 1;
+    }
+    let end = (first..n).find(|&i| matches!(&a.blocks[i], Block::Heading(_, t) if is_end_heading(t))).unwrap_or(n);
+    // A trailing run of short lines (link lists, tags) isn't article.
+    let mut end = end;
+    while end > first + 1 && matches!(&a.blocks[end - 1], Block::Bullet(_) | Block::Para(_)) && plain_text(&a.blocks[end - 1]).is_some_and(|t| words(&t) <= 4 && !t.trim().ends_with(['.', '!', '?'])) { end -= 1 }
+    start..end
+}
+
 pub fn build_script(title: Option<&str>, byline: Option<&str>, a: &Article, opts: Options) -> Script {
     let mut chunks = Vec::new();
     let title = title.or(a.title.as_deref());
@@ -76,7 +148,9 @@ pub fn build_script(title: Option<&str>, byline: Option<&str>, a: &Article, opts
         let spoken = clean(&format!("by {b}"));
         if !spoken.is_empty() { chunks.push(Chunk { source: Source::Byline, start: 0, end: b.len(), text: spoken, pause_after: true }); }
     }
+    let body = main_blocks(a, title);
     for (i, b) in a.blocks.iter().enumerate() {
+        if !body.contains(&i) || is_clutter(b) { continue }
         match b {
             Block::Image { .. } => {}
             Block::Code(t) if !opts.read_code => {
@@ -389,6 +463,53 @@ pub fn voice_remove(feed_dir: &std::path::Path) -> Result<(), String> {
     let d = voice_dir(feed_dir);
     if d.exists() { std::fs::remove_dir_all(&d).map_err(|e| e.to_string())? }
     Ok(())
+}
+
+#[cfg(test)]
+mod main_tests {
+    use super::*;
+    use crate::reader::extract;
+
+    fn spoken(html: &str, title: &str, byline: Option<&str>) -> Vec<String> {
+        let a = extract("https://ex.com/a", html);
+        build_script(Some(title), byline, &a, Options::default()).chunks.into_iter().map(|c| c.text).collect()
+    }
+
+    #[test]
+    fn arxiv_abstract_page() {
+        let h = r#"<main><h1>Computer Science > Cryptography and Security</h1><p>arXiv:2612.06368 (cs)</p><p>[Submitted on 2 Dec 2026]</p>
+            <h1>Succinct Post-Quantum Proofs</h1><p>Hassan K, Chen F</p>
+            <p>We present a succinct proof system for floating point inference that is secure against quantum adversaries and runs fast.</p>
+            <p>Our construction is practical.</p>
+            <h2>Submission history</h2><p>From: Hassan K</p><p>[v1] Tue, 2 Dec 2026</p></main>"#;
+        let s = spoken(h, "Succinct Post-Quantum Proofs", Some("Hassan K, Chen F"));
+        assert_eq!(s[0], "Succinct Post-Quantum Proofs");
+        assert_eq!(s[1], "by Hassan K, Chen F");
+        assert!(s[2].starts_with("We present"), "{s:?}");
+        assert_eq!(s.last().unwrap(), "Our construction is practical.");
+        assert!(!s.iter().any(|t| t.contains("arXiv:") || t.contains("Submitted") || t.contains("Computer Science")));
+    }
+
+    #[test]
+    fn news_page_with_clutter() {
+        let h = r#"<article><p>Home</p><p>Markets</p><p>Dec 7, 2026</p>
+            <h2>A quiet rebound</h2>
+            <p>A twenty percent rebound on the previous day has left Monero holding above three hundred dollars on Monday.</p>
+            <p>Advertisement</p>
+            <p>Traders say the move could continue into next year, though analysts remain unconvinced by it.</p>
+            <h3>Related articles</h3><p>Bitcoin dips again as markets wobble across the world today.</p>
+            <ul><li>Crypto</li><li>Monero</li></ul></article>"#;
+        let s = spoken(h, "Monero rebounds", None);
+        assert_eq!(s[1], "A quiet rebound");
+        assert!(s.iter().any(|t| t.starts_with("Traders")));
+        assert!(!s.iter().any(|t| t == "Advertisement" || t == "Home" || t.contains("Bitcoin") || t == "Crypto"));
+    }
+
+    #[test]
+    fn short_items_still_read() {
+        let s = spoken("<p>Fix the build.</p><p>Bump version.</p>", "Commit", None);
+        assert_eq!(s, vec!["Commit", "Fix the build.", "Bump version."]);
+    }
 }
 
 #[cfg(test)]
