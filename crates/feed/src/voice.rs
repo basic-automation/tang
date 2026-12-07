@@ -1,0 +1,195 @@
+//! Tang voice front end (Kokoro-82M): text → phonemes → token ids, no GPL.
+//! Phonemes come from misaki's US lexicon (Apache-2.0, the dictionary Kokoro was trained
+//! against), flattened to `word\tphonemes` lines; unknown words fall back to suffix rules,
+//! then letter names. Pure: no ONNX here (see `voice_ort`).
+use std::collections::HashMap;
+
+pub const SAMPLE_RATE: u32 = 24_000;
+/// Kokoro's context: at most 510 tokens per call (plus the two pad tokens).
+pub const MAX_TOKENS: usize = 510;
+/// Style vectors per voice: one 256-float row per token count.
+pub const STYLE_DIM: usize = 256;
+
+pub struct Lexicon { words: HashMap<String, String> }
+
+impl Lexicon {
+    pub fn from_tsv(s: &str) -> Self {
+        let words = s.lines().filter_map(|l| l.split_once('\t')).map(|(w, p)| (w.to_string(), p.to_string())).collect();
+        Self { words }
+    }
+
+    fn get(&self, w: &str) -> Option<String> {
+        if let Some(p) = self.words.get(w) { return Some(p.clone()) }
+        let low = w.to_lowercase();
+        if let Some(p) = self.words.get(&low) { return Some(p.clone()) }
+        let mut cap = low.clone();
+        if let Some(f) = cap.get_mut(0..1) { f.make_ascii_uppercase() }
+        self.words.get(&cap).cloned()
+    }
+
+    /// One word (letters, digits, apostrophes) to phonemes.
+    pub fn word(&self, w: &str) -> String {
+        // misaki special-cases these instead of listing them.
+        match w.to_lowercase().as_str() { "a" => return "ɐ".into(), "the" => return "ðə".into(), _ => {} }
+        if let Some(p) = self.get(w) { return p }
+        if w.chars().all(|c| c.is_ascii_digit()) { return self.phrase(&number_words(w)) }
+        let low = w.to_lowercase();
+        // Possessive and common suffixes on a known stem.
+        for (suf, add) in [("'s", "z"), ("s", "z"), ("es", "ɪz"), ("ed", "d"), ("ing", "ɪŋ"), ("ly", "li"), ("er", "ɚ")] {
+            if let Some(stem) = low.strip_suffix(suf) {
+                if stem.len() >= 3 {
+                    if let Some(p) = self.get(stem).or_else(|| self.get(&format!("{stem}e"))) { return p.clone() + suffix_sound(&p, add) }
+                }
+            }
+        }
+        // Spell it: acronyms and anything the lexicon can't place.
+        w.chars().filter(|c| c.is_alphanumeric()).map(|c| self.get(&c.to_uppercase().to_string()).unwrap_or_default()).collect::<Vec<_>>().join(" ")
+    }
+
+    /// A sentence to a phoneme string: words separated by spaces, punctuation kept.
+    pub fn phrase(&self, text: &str) -> String {
+        let mut out = String::new();
+        let mut word = String::new();
+        let flush = |word: &mut String, out: &mut String| {
+            if word.is_empty() { return }
+            if !out.is_empty() && !out.ends_with(' ') { out.push(' ') }
+            out.push_str(&self.word(word));
+            word.clear();
+        };
+        for c in text.chars() {
+            let c = match c { '’' | '‘' => '\'', '–' => '—', _ => c };
+            if c.is_alphanumeric() || (c == '\'' && !word.is_empty()) { word.push(c); continue }
+            flush(&mut word, &mut out);
+            if matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | '—' | '…' | '(' | ')' | '"' | '“' | '”') {
+                while out.ends_with(' ') { out.pop(); }
+                out.push(c);
+                out.push(' ');
+            } else if c == '-' || c.is_whitespace() {
+                if !out.is_empty() && !out.ends_with(' ') { out.push(' ') }
+            }
+        }
+        flush(&mut word, &mut out);
+        out.trim().to_string()
+    }
+}
+
+/// English suffix voicing: -s is /s/ after a voiceless sound, /ɪz/ after a sibilant;
+/// -ed is /t/ after a voiceless sound, /ᵻd/ after t or d.
+fn suffix_sound(stem: &str, add: &'static str) -> &'static str {
+    let last = stem.chars().rev().find(|c| !matches!(c, 'ˈ' | 'ˌ' | 'ː')).unwrap_or(' ');
+    match add {
+        "z" if matches!(last, 's' | 'z' | 'ʃ' | 'ʒ' | 'ʧ' | 'ʤ') => "ɪz",
+        "z" if matches!(last, 'p' | 't' | 'k' | 'f' | 'θ') => "s",
+        "d" if matches!(last, 't' | 'd') => "ᵻd",
+        "d" if matches!(last, 'p' | 'k' | 'f' | 's' | 'ʃ' | 'ʧ' | 'θ') => "t",
+        _ => add,
+    }
+}
+
+/// Plain English for a digit run (0 to 999 999 999 999); longer runs read digit by digit.
+pub fn number_words(d: &str) -> String {
+    const ONES: [&str; 20] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+    const TENS: [&str; 10] = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+    fn under_1000(n: u64) -> String {
+        let mut p = vec![];
+        if n >= 100 { p.push(format!("{} hundred", ONES[(n / 100) as usize])) }
+        let r = n % 100;
+        if r >= 20 { p.push(if r % 10 == 0 { TENS[(r / 10) as usize].to_string() } else { format!("{} {}", TENS[(r / 10) as usize], ONES[(r % 10) as usize]) }) } else if r > 0 || n == 0 { p.push(ONES[r as usize].to_string()) }
+        p.join(" ")
+    }
+    let Ok(mut n) = d.parse::<u64>() else { return d.chars().map(|c| ONES[c as usize - '0' as usize]).collect::<Vec<_>>().join(" ") };
+    if d.len() > 12 || (d.len() > 1 && d.starts_with('0')) { return d.chars().map(|c| ONES[c as usize - '0' as usize]).collect::<Vec<_>>().join(" ") }
+    if n == 0 { return "zero".into() }
+    let mut parts = vec![];
+    for scale in ["", " thousand", " million", " billion"] {
+        let g = n % 1000;
+        if g > 0 { parts.push(format!("{}{scale}", under_1000(g))) }
+        n /= 1000;
+        if n == 0 { break }
+    }
+    parts.reverse();
+    parts.join(" ")
+}
+
+/// Kokoro's phoneme → id table (`symbol\tid` lines).
+pub struct Vocab { ids: HashMap<char, i64> }
+
+impl Vocab {
+    pub fn from_tsv(s: &str) -> Self {
+        let ids = s.lines().filter_map(|l| { let (k, v) = l.rsplit_once('\t')?; Some((k.chars().next()?, v.parse().ok()?)) }).collect();
+        Self { ids }
+    }
+    /// Unknown symbols are dropped.
+    pub fn tokens(&self, phonemes: &str) -> Vec<i64> { phonemes.chars().filter_map(|c| self.ids.get(&c).copied()).collect() }
+}
+
+/// Split a token run into ≤ MAX_TOKENS windows, preferring to cut after a space.
+pub fn windows(tokens: &[i64], space: i64) -> Vec<&[i64]> {
+    let mut out = vec![];
+    let mut rest = tokens;
+    while rest.len() > MAX_TOKENS {
+        let cut = rest[..MAX_TOKENS].iter().rposition(|&t| t == space).map_or(MAX_TOKENS, |i| i + 1);
+        out.push(&rest[..cut]);
+        rest = &rest[cut..];
+    }
+    if !rest.is_empty() { out.push(rest) }
+    out
+}
+
+/// 16-bit mono WAV bytes.
+pub fn wav(samples: &[f32]) -> Vec<u8> {
+    let data = samples.len() as u32 * 2;
+    let mut b = Vec::with_capacity(44 + data as usize);
+    b.extend_from_slice(b"RIFF"); b.extend_from_slice(&(36 + data).to_le_bytes()); b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes()); b.extend_from_slice(&1u16.to_le_bytes()); b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&SAMPLE_RATE.to_le_bytes()); b.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes()); b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data"); b.extend_from_slice(&data.to_le_bytes());
+    for s in samples { b.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()) }
+    b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lex() -> Lexicon { Lexicon::from_tsv("hello\thəlˈO\nworld\twˈɜɹld\nwalk\twˈɔk\nX\tˈɛks\nM\tˈɛm\nR\tˈɑɹ\nMonero\tmənˈɛɹO\none\twˈʌn\ntwenty\ttwˈɛnti\nthree\tθɹˈi\n") }
+
+    #[test]
+    fn phrases() {
+        let l = lex();
+        assert_eq!(l.phrase("Hello, world!"), "həlˈO, wˈɜɹld!");
+        assert_eq!(l.phrase("walked"), "wˈɔkt");
+        assert_eq!(l.phrase("a world"), "ɐ wˈɜɹld");
+        assert_eq!(l.phrase("XMR"), "ˈɛks ˈɛm ˈɑɹ");
+        assert_eq!(l.phrase("monero’s"), "mənˈɛɹOz");
+        assert_eq!(l.phrase("23"), "twˈɛnti θɹˈi");
+    }
+
+    #[test]
+    fn numbers() {
+        assert_eq!(number_words("0"), "zero");
+        assert_eq!(number_words("115"), "one hundred fifteen");
+        assert_eq!(number_words("2026"), "two thousand twenty six");
+        assert_eq!(number_words("1000000"), "one million");
+        assert_eq!(number_words("007"), "zero zero seven");
+    }
+
+    #[test]
+    fn vocab_and_windows() {
+        let v = Vocab::from_tsv(" \t16\na\t43\nˈ\t156\n");
+        assert_eq!(v.tokens("ˈa a?"), vec![156, 43, 16, 43]);
+        let t: Vec<i64> = (0..1200).map(|i| if i % 10 == 9 { 16 } else { 1 }).collect();
+        let w = windows(&t, 16);
+        assert!(w.iter().all(|x| x.len() <= MAX_TOKENS));
+        assert_eq!(w.iter().map(|x| x.len()).sum::<usize>(), 1200);
+        assert_eq!(*w[0].last().unwrap(), 16);
+    }
+
+    #[test]
+    fn wav_header() {
+        let b = wav(&[0.0, 1.0]);
+        assert_eq!(&b[0..4], b"RIFF");
+        assert_eq!(b.len(), 48);
+    }
+}

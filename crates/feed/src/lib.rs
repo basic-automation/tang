@@ -18,8 +18,11 @@ pub mod script;
 pub mod signals;
 pub mod smart;
 pub mod speak;
+pub mod voice;
 #[cfg(feature = "ort")]
 pub mod smart_ort;
+#[cfg(feature = "ort")]
+pub mod voice_ort;
 pub mod tags;
 pub mod store;
 
