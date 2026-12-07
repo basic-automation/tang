@@ -76,28 +76,63 @@ impl Lexicon {
 
     /// A sentence to a phoneme string: words separated by spaces, punctuation kept.
     pub fn phrase(&self, text: &str) -> String {
-        let mut out = String::new();
+        // Tokens first, so homographs can look at their neighbours.
+        enum T { W(String), P(char), S }
+        let mut toks: Vec<T> = vec![];
         let mut word = String::new();
-        let flush = |word: &mut String, out: &mut String| {
-            if word.is_empty() { return }
-            if !out.is_empty() && !out.ends_with(' ') { out.push(' ') }
-            out.push_str(&self.word(word));
-            word.clear();
-        };
         for c in text.chars() {
             let c = match c { '’' | '‘' => '\'', '–' => '—', _ => c };
             if c.is_alphanumeric() || (c == '\'' && !word.is_empty()) { word.push(c); continue }
-            flush(&mut word, &mut out);
-            if matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | '—' | '…' | '(' | ')' | '"' | '“' | '”') {
-                while out.ends_with(' ') { out.pop(); }
-                out.push(c);
-                out.push(' ');
-            } else if c == '-' || c.is_whitespace() {
-                if !out.is_empty() && !out.ends_with(' ') { out.push(' ') }
+            if !word.is_empty() { toks.push(T::W(std::mem::take(&mut word))) }
+            if matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | '—' | '…' | '(' | ')' | '"' | '“' | '”') { toks.push(T::P(c)) }
+            else if c == '-' || c.is_whitespace() { toks.push(T::S) }
+        }
+        if !word.is_empty() { toks.push(T::W(word)) }
+        let mut out = String::new();
+        for (i, t) in toks.iter().enumerate() {
+            match t {
+                T::W(w) => {
+                    // Neighbouring words in the same clause (punctuation breaks the link).
+                    let prev = toks[..i].iter().rev().find(|t| !matches!(t, T::S)).and_then(|t| if let T::W(p) = t { Some(p.to_lowercase()) } else { None });
+                    let next = toks[i + 1..].iter().find(|t| !matches!(t, T::S)).and_then(|t| if let T::W(n) = t { Some(n.to_lowercase()) } else { None });
+                    if !out.is_empty() && !out.ends_with(' ') { out.push(' ') }
+                    out.push_str(&homograph(w, prev.as_deref(), next.as_deref()).map(str::to_string).unwrap_or_else(|| self.word(w)));
+                }
+                T::P(c) => { while out.ends_with(' ') { out.pop(); } out.push(*c); out.push(' ') }
+                T::S => { if !out.is_empty() && !out.ends_with(' ') { out.push(' ') } }
             }
         }
-        flush(&mut word, &mut out);
         out.trim().to_string()
+    }
+}
+
+/// Words that come before a past participle / past tense ("has read", "was read").
+const PERFECT: &[&str] = &["have", "has", "had", "having", "'ve", "i've", "we've", "you've", "they've", "he's", "she's", "it's", "i'd", "we'd", "they'd",
+    "was", "were", "been", "being", "is", "are", "am", "be", "already", "just", "widely", "well", "never", "once", "recently", "previously", "badly", "carefully"];
+/// Words that come before a bare verb ("to read", "can read", "we live").
+const BARE: &[&str] = &["to", "will", "would", "can", "could", "should", "must", "might", "may", "shall", "cannot", "can't", "won't", "don't", "doesn't",
+    "didn't", "did", "do", "does", "please", "let's", "i", "we", "you", "they", "and", "or", "often", "always", "usually", "rarely"];
+
+/// Spelling-alike words whose sound depends on use (misaki lists both; the lexicon keeps one).
+fn homograph(w: &str, prev: Option<&str>, next: Option<&str>) -> Option<&'static str> {
+    let l = w.to_lowercase();
+    let after = |set: &[&str]| prev.is_some_and(|p| set.contains(&p));
+    match l.as_str() {
+        // Past "red" after have/was/…, or before "by" ("read by millions"); else present "reed".
+        "read" | "reread" => {
+            let past = after(PERFECT) || next == Some("by") || (prev.is_some_and(|p| ["he", "she", "it", "who", "that", "which"].contains(&p)) && next != Some("to"));
+            let re = l == "reread";
+            Some(match (past, re) { (true, false) => "ɹˈɛd", (false, false) => "ɹˈid", (true, true) => "ɹiɹˈɛd", (false, true) => "ɹˌiɹˈid" })
+        }
+        "misread" | "proofread" if after(PERFECT) => Some(if l == "misread" { "mˌɪsɹˈɛd" } else { "pɹˈufɹˌɛd" }),
+        // Verb after to/can/we…; otherwise the adjective / noun.
+        "live" => Some(if after(BARE) { "lˈɪv" } else { "lˈIv" }),
+        "lives" => Some(if prev.is_some_and(|p| ["he", "she", "it", "who", "that", "which", "still"].contains(&p)) { "lˈɪvz" } else { "lˈIvz" }),
+        "close" => Some(if after(BARE) { "klˈOz" } else { "klˈOs" }),
+        "use" => Some(if after(BARE) { "jˈuz" } else if after(&["the", "a", "of", "no", "any", "its", "their", "in", "for"]) { "jˈus" } else { "jˈuz" }),
+        "record" => Some(if after(BARE) { "ɹəkˈɔɹd" } else { "ɹˈɛkəɹd" }),
+        "present" => Some(if after(BARE) { "pɹizˈɛnt" } else { "pɹˈɛzᵊnt" }),
+        _ => None,
     }
 }
 
@@ -192,6 +227,12 @@ mod tests {
         assert_eq!(l.phrase("XMR"), "ˈɛks ˈɛm ˈɑɹ");
         assert_eq!(l.phrase("XMRs"), "ˈɛks ˈɛm ˈɑɹz");
         assert_eq!(l.phrase("Capabilities"), "kˌApəbˈɪləɾiz");
+        assert!(l.phrase("I have read it").contains("ɹˈɛd"));
+        assert!(l.phrase("Read aloud").starts_with("ɹˈid"));
+        assert!(l.phrase("to read").ends_with("ɹˈid"));
+        assert!(l.phrase("it was read by many").contains("ɹˈɛd"));
+        assert!(l.phrase("we live here").contains("lˈɪv"));
+        assert!(l.phrase("a live show").contains("lˈIv"));
         assert_eq!(l.phrase("monero’s"), "mənˈɛɹOz");
         assert_eq!(l.phrase("23"), "twˈɛnti θɹˈi");
     }
