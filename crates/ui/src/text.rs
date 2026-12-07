@@ -117,6 +117,20 @@ pub const HALO_OFFSETS: [(f32, f32); 8] = [
     (0.0, HALO_DP),
     (HALO_DP, HALO_DP),
 ];
+/// Body-size text (the lowdown detail line, DM Mono at P): its strokes are
+/// thinner than 2 dp, so a 2 dp halo fills the counters and staircases the
+/// edges; 1 dp still rings every stroke.
+pub const HALO_SMALL_DP: f32 = 1.0;
+pub const HALO_OFFSETS_SMALL: [(f32, f32); 8] = [
+    (-HALO_SMALL_DP, -HALO_SMALL_DP),
+    (0.0, -HALO_SMALL_DP),
+    (HALO_SMALL_DP, -HALO_SMALL_DP),
+    (-HALO_SMALL_DP, 0.0),
+    (HALO_SMALL_DP, 0.0),
+    (-HALO_SMALL_DP, HALO_SMALL_DP),
+    (0.0, HALO_SMALL_DP),
+    (HALO_SMALL_DP, HALO_SMALL_DP),
+];
 
 /// Face for glyph-text (arrows, monogram letters, scrub bubble): the system
 /// face, so the DM Mono window default does not change their metrics.

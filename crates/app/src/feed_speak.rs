@@ -331,7 +331,13 @@ impl LauncherView {
             .active(|d| d.bg(c(popup::muted(t)))).child(glyph_at(g, c(t.text()), size));
         // Play/pause icon rolls through the label sequence (P5), never swapping in one frame.
         let toggle = tang_ui::enter::wrap(div().child(glyph_at(if shown { Glyph::PauseBars } else { Glyph::Play }, c(t.bg()), 28.0)), &ll);
-        let el = div().id("feed-speak-player").absolute().left(px(SIDE)).right(px(SIDE)).bottom(px(bottom + 12.0)).h(px(PLAYER_H)).occlude()
+        // Rises in from below the screen edge and sinks back out: the Toast look's
+        // 8 dp travel (remaining fraction × 8) stretched to the player's full height.
+        let rise = l.dy / 8.0 * (PLAYER_H + bottom + 24.0);
+        // Bottom-docked: the entrance offset goes into `bottom` (enter::wrap sets `top`,
+        // which with a fixed height pinned the player to the top until the motion ended).
+        let el = div().id("feed-speak-player").absolute().left(px(SIDE + l.dx)).right(px(SIDE - l.dx)).bottom(px(bottom + 12.0 - rise)).h(px(PLAYER_H)).occlude()
+            .opacity(l.alpha.clamp(0.0, 1.0))
             .rounded(px(24.0)).border_2().border_color(c(t.text())).bg(c(t.surface())).px_2().py_1().flex().flex_col().justify_center().gap_1()
             .child(div().pl_2().flex().items_center().gap_1()
                 .child(div().flex_1().min_w_0().relative().flex().items_center().gap_1().overflow_hidden()
@@ -363,7 +369,7 @@ impl LauncherView {
                     .active(|d| d.opacity(0.8)).child(toggle)
                     .on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.toggle(), cx))))
                 .child(icon("fsp-next", "Next sentence", Glyph::SkipNext, 24.0, 48.0).on_click(cx.listener(|v, _, _w, cx| v.feed_speak_cmd(|p| p.skip(1), cx)))));
-        Some(tang_ui::enter::wrap(el, &l).into_any_element())
+        Some(el.into_any_element())
     }
 
     // ---------------------------------------------------------------- Feed settings → Read aloud

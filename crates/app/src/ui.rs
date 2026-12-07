@@ -4436,7 +4436,8 @@ impl LauncherView {
             let r = self.roll(80, tkey(id), text);
             let text = r.text;
             let mut el = div().id(id).relative().min_w_0().overflow_hidden().ty(ty).whitespace_nowrap().text_ellipsis();
-            for (dx, dy) in tang_ui::HALO_OFFSETS {
+            let offsets = if matches!(ty, Type::H2) { tang_ui::HALO_OFFSETS } else { tang_ui::HALO_OFFSETS_SMALL };
+            for (dx, dy) in offsets {
                 el = el.child(div().absolute().w_full().top(px(dy + r.dy)).left(px(dx)).opacity(r.alpha).whitespace_nowrap().text_ellipsis().text_color(c(halo)).child(text.clone()));
             }
             el.child(div().relative().top(px(r.dy)).opacity(r.alpha).text_color(c(fill)).child(text))
