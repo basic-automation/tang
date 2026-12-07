@@ -3724,7 +3724,12 @@ def thumb(b, f, t, x, y, w, h, seed, radii=None):
 def feed_header(b, f, t, y=48, sel=0, tags=("All", "Tech", "News", "Design", "Science")):
     stext(b, f, t, "Feed", 24, y, DISP, 34)
     b.text(f, "rang in 4 min ago", 26, y + 50, BODY, 11, t["dim"])
-    # Sort, then ⋮ (Refresh feed, Feed settings); Add is the FAB, not a header button.
+    # History (clock; fills while History shows), Sort, then ⋮ (Refresh feed, Feed settings); Add is the FAB.
+    # History is a header button, never a tag chip.
+    hx_ = W - 124
+    b.ell(f, hx_, y + 22, 16, t["surface"], stroke=t["text"], sw=1.5)
+    b.ell(f, hx_, y + 22, 7.5, "none", stroke=t["text"], sw=1.8)
+    b.path(f, [(hx_, y + 17.5), (hx_, y + 22), (hx_ + 3, y + 24)], t["text"], 1.8)
     sx_ = W - 76   # sort / algorithm button (48 dp hits, 48 dp stride)
     b.ell(f, sx_, y + 22, 16, t["surface"], stroke=t["text"], sw=1.5)
     for k_, wl in enumerate((14, 10, 6)): b.path(f, [(sx_ - 7, y + 16 + k_ * 6), (sx_ - 7 + wl, y + 16 + k_ * 6)], t["text"], 1.8)

@@ -1213,12 +1213,12 @@ impl LauncherView {
             self.feed.chip_labels = vec!["All".into()];
         }
         let tags = self.feed.chip_tags.clone();
-        // "History" sits after the tags: read articles, by date.
-        let mut labels = self.feed.chip_labels.clone();
-        labels.push("History".into());
+        // History (read articles, by date) is a header button, not a tag.
+        let labels = self.feed.chip_labels.clone();
         let ts = cx.text_system().clone();
         let widths = self.feed.chips.widths(&labels, |l| tang_ui::measure_cx(&ts, l, tang_ui::Type::P));
-        let sel = if self.feed.history { labels.len() - 1 } else { self.feed.tag.as_deref().and_then(|tg| tags.iter().position(|x| x == tg)).map_or(0, |i| i + 1) };
+        // History keeps the tag row as it was (a tag tap leaves History).
+        let sel = self.feed.tag.as_deref().and_then(|tg| tags.iter().position(|x| x == tg)).map_or(0, |i| i + 1);
         let mut taps: Vec<Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)>> =
             vec![Box::new(cx.listener(|v, _: &gpui::ClickEvent, _w, cx| { v.feed.history = false; v.feed.tag = None; v.feed_rerank(); cx.notify(); }))];
         for tg in tags.iter().cloned() {
@@ -1230,12 +1230,6 @@ impl LauncherView {
                 cx.notify();
             })));
         }
-        taps.push(Box::new(cx.listener(|v, _: &gpui::ClickEvent, _w, cx| {
-            v.feed.history = true;
-            v.feed.history_dirty = true;
-            v.feed.history_scroll = ScrollHandle::new();
-            cx.notify();
-        })));
         let k = crate::ui::motion_k(self.anim_scale, tang_ui::pill::reduce_motion());
         let chip_scroll = self.feed.chip_scroll.clone();
         let marks = labels.iter().enumerate().map(|(i, l)| self.a11y.mark(format!("feed-chip/{i}"), tang_core::a11y::Role::Button, l.to_string(),
@@ -1246,6 +1240,28 @@ impl LauncherView {
                 div().px(px(SIDE)).flex().items_center()
                     .child(div().flex_1().ty(Type::H1).text_color(c(t.text())).child("Feed"))
                     .child(div().flex().mr(px(-slop))
+                        // History toggles: the ring fills while it shows.
+                        .child({
+                            let on = self.feed.history;
+                            // The fill fades in and out with History (nothing pops).
+                            let lv = self.tog(262, 0, on).clamp(0.0, 1.0);
+                            let b = div().id("feed-history").relative().size(px(popup::ROW_HIT)).my(px(-slop)).flex().items_center().justify_center().group("feed-history")
+                                .child(div().id("ring").relative().size(px(BTN)).rounded(px(BTN)).border_2().border_color(c(t.text())).flex().items_center().justify_center()
+                                    .group_active("feed-history", |d| d.bg(c(popup::muted(t))))
+                                    .child(div().absolute().inset_0().rounded(px(BTN)).bg(c(t.text())).opacity(lv))
+                                    .child(div().absolute().inset_0().flex().items_center().justify_center().opacity(1.0 - lv).child(rec_glyph(RecGlyph::History, c(t.text()), 20.0)))
+                                    .child(div().absolute().inset_0().flex().items_center().justify_center().opacity(lv).child(rec_glyph(RecGlyph::History, c(t.bg()), 20.0))));
+                            b.children(self.a11y.mark("feed-history".to_string(), tang_core::a11y::Role::Button, "History",
+                                    tang_core::a11y::flag::CLICKABLE | if on { tang_core::a11y::flag::SELECTED } else { 0 }))
+                                .on_click(cx.listener(|v, _, _w, cx| {
+                                    v.feed.history = !v.feed.history;
+                                    if v.feed.history {
+                                        v.feed.history_dirty = true;
+                                        v.feed.history_scroll = ScrollHandle::new();
+                                    }
+                                    cx.notify();
+                                }))
+                        })
                         .child(btn("feed-sort", RecGlyph::Sort).children(ax_sort).on_click(cx.listener(|v, _, _w, cx| { v.feed.screen = Screen::Sort; cx.notify(); })))
                         // Overflow: Refresh and Feed settings (settings live behind ⋮).
                         .child(btn("feed-more", RecGlyph::More).children(ax_more).on_click(cx.listener(|v, _, _w, cx| { v.feed.menu = Some(HEADER_MENU); cx.notify(); })))

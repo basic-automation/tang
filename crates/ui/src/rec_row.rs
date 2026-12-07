@@ -209,6 +209,8 @@ pub enum RecGlyph {
     Refresh,
     /// Feed header: add.
     Plus,
+    /// Feed header: history (a clock: ring and two hands).
+    History,
     /// Item overflow ⋮.
     More,
 }
@@ -324,6 +326,17 @@ fn rec_glyph_paths(g: RecGlyph, o: Point<Pixels>, s: Pixels) -> Vec<PathBuilder>
                     h.line_to(p(x - 0.5, y + 3.0));
                     h.close();
                     paths.push(h);
+                }
+                RecGlyph::History => {
+                    let mut a = stroke(2.2);
+                    let (cx_, cy_, r) = (12., 12., 7.5);
+                    for i in 0..=32 {
+                        let t = (i as f32) / 32.0 * std::f32::consts::TAU;
+                        let (x, y) = (cx_ + r * t.cos(), cy_ - r * t.sin());
+                        if i == 0 { a.move_to(p(x, y)) } else { a.line_to(p(x, y)) }
+                    }
+                    a.move_to(p(12., 7.5)); a.line_to(p(12., 12.)); a.line_to(p(15., 14.));
+                    paths.push(a);
                 }
                 RecGlyph::Plus => {
                     let mut a = stroke(2.4);
