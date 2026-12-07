@@ -54,11 +54,17 @@ impl Engine {
         std::fs::create_dir_all(dir)?;
         let subs = match std::fs::read_to_string(dir.join(SUBS_FILE)) {
             // Older builds stored "a, b" as one tag: split on load.
-            Ok(s) => { let mut x = Subscriptions::from_toml(&s)?; for f in &mut x.feeds { f.normalize_tags() } x }
+            Ok(s) => Subscriptions::from_toml(&s)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Subscriptions::default(),
             Err(e) => return Err(e.into()),
         };
-        Ok(Self { dir: Some(dir.into()), subs, store: Store::open(&dir.join(DB_FILE))?, read_only_subs: false, gen: 0 })
+        let mut e = Self { dir: Some(dir.into()), subs, store: Store::open(&dir.join(DB_FILE))?, read_only_subs: false, gen: 0 };
+        // Duplicate URLs merge their tags and are removed; "a, b" tags split.
+        // Saved at once so feeds.toml holds one entry per feed.
+        let before = e.subs.feeds.clone();
+        e.subs.feeds = merge_dupes(std::mem::take(&mut e.subs.feeds));
+        if e.subs.feeds != before { e.save()?; e.gen = 0; }
+        Ok(e)
     }
 
     pub fn in_memory() -> Self { Self { dir: None, subs: Subscriptions::default(), store: Store::in_memory().unwrap(), read_only_subs: false, gen: 0 } }
@@ -80,7 +86,12 @@ impl Engine {
     pub fn subscribe(&mut self, mut sub: Subscription) -> Result<(), Error> {
         sub.normalize_tags();
         crate::fetch::check_url(&sub.url)?;
-        if self.find(&sub.url).is_some() { return Err(Error::Duplicate) }
+        // Same URL again: its tags join the existing feed's.
+        if let Some(have) = self.find_mut(&sub.url) {
+            merge_into(have, sub);
+            self.save()?;
+            return Err(Error::Duplicate);
+        }
         self.subs.feeds.push(sub);
         self.save()
     }
@@ -91,7 +102,10 @@ impl Engine {
         for mut s in subs {
             s.normalize_tags();
             if crate::fetch::check_url(&s.url).is_err() { http += 1; continue }
-            if self.find(&s.url).is_none() { self.subs.feeds.push(s); added += 1 }
+            match self.find_mut(&s.url) {
+                Some(have) => merge_into(have, s),
+                None => { self.subs.feeds.push(s); added += 1 }
+            }
         }
         self.save()?;
         Ok((added, http))
@@ -320,5 +334,45 @@ mod start_over_tests {
         assert!(e.subs.feeds.is_empty() && e.subs.lists.is_empty());
         assert_eq!(crate::prefs::Prefs::load(&e.store), crate::prefs::Prefs::default());
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// A duplicate URL's tags join the kept feed's (title kept, or taken if empty).
+fn merge_into(have: &mut Subscription, dup: Subscription) {
+    have.tags.extend(dup.tags);
+    have.normalize_tags();
+    if have.title.trim().is_empty() { have.title = dup.title }
+}
+
+/// One feed per URL: later duplicates merge their tags into the first.
+fn merge_dupes(feeds: Vec<Subscription>) -> Vec<Subscription> {
+    let mut out: Vec<Subscription> = Vec::with_capacity(feeds.len());
+    for mut f in feeds {
+        f.normalize_tags();
+        match out.iter_mut().find(|o| o.url == f.url) {
+            Some(have) => merge_into(have, f),
+            None => out.push(f),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    #[test]
+    fn duplicate_urls_merge_tags() {
+        let mut e = Engine::in_memory();
+        let mut a = Subscription::new("https://a.example/feed", "A"); a.tags = vec!["Crypto".into()];
+        let mut b = Subscription::new("https://a.example/feed", ""); b.tags = vec!["Monero, crypto".into()];
+        assert_eq!(e.subscribe_all(vec![a, b]).unwrap().0, 1);
+        let mut c = Subscription::new("https://a.example/feed", "A"); c.tags = vec!["News".into()];
+        assert!(e.subscribe(c).is_err());
+        assert_eq!(e.subs.feeds.len(), 1);
+        assert_eq!(e.subs.feeds[0].tags, vec!["Crypto", "Monero", "News"]);
+        let mut d = Subscription::new("https://a.example/feed", "A"); d.tags = vec!["X".into()];
+        let merged = merge_dupes(vec![e.subs.feeds[0].clone(), d]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].tags, vec!["Crypto", "Monero", "News", "X"]);
     }
 }

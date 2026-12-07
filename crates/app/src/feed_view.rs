@@ -907,8 +907,15 @@ impl LauncherView {
             s.list = list.clone();
             subs.push(s);
         }
+        let asked = subs.len();
         let n = { let mut e = eng.lock().unwrap(); e.subscribe_all(subs).map(|x| x.0).unwrap_or(0) };
-        self.feed.status = Some(format!("Added {n} feed{}", if n == 1 { "" } else { "s" }));
+        // Feeds already followed merge their tags instead of doubling up.
+        let merged = asked.saturating_sub(n);
+        self.feed.status = Some(match (n, merged) {
+            (0, m) if m > 0 => "Already followed: tags merged".to_string(),
+            (n, 0) => format!("Added {n} feed{}", if n == 1 { "" } else { "s" }),
+            (n, m) => format!("Added {n} feed{} · {m} already followed, tags merged", if n == 1 { "" } else { "s" }),
+        });
         self.feed.picked.clear();
         self.feed.screen = Screen::List;
         br::configure_job(true);
