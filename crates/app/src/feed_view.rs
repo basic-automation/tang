@@ -1071,6 +1071,8 @@ impl LauncherView {
 
     /// Open an article (from the list or History): browser or the reader.
     fn feed_open_entry(&mut self, entry: Entry, cx: &mut Context<Self>) {
+        // The list's menus don't follow into the reader.
+        self.feed.menu = None;
         struct R { entry: Entry }
         let r = R { entry };
         let open_in = self.feed_subs().iter().find(|s| s.url == r.entry.item.feed_url).map_or(OpenIn::Reader, |s| s.open_in);
@@ -1689,7 +1691,13 @@ impl LauncherView {
             .children(self.a11y.mark("feed-header-menu", ax::Role::Pane, "Feed options", 0))
             .child(row("fh-refresh", tang_core::a11y::FEED_REFRESH).on_click(cx.listener(|v, _, _w, cx| { v.feed.menu = None; v.feed_refresh(false, cx); cx.notify(); })))
             .child(row("fh-settings", "Feed settings").on_click(cx.listener(|v, _, _w, cx| { v.feed.menu = None; v.feed.screen = Screen::Settings; cx.notify(); })));
-        vec![card.into_any_element()]
+        // A tap anywhere outside closes it (clear scrim: the page stays visible).
+        vec![
+            div().id("feed-header-menu-scrim").absolute().inset_0().occlude()
+                .children(self.a11y.mark("feed-header-menu-scrim", ax::Role::Button, ax::CLOSE_MENU, ax::flag::CLICKABLE | ax::flag::DISMISSABLE))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _: &MouseDownEvent, _w, cx| { v.feed.menu = None; cx.notify(); })).into_any_element(),
+            card.into_any_element(),
+        ]
     }
 
     fn feed_item_menu(&mut self, t: &Theme, i: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1796,7 +1804,9 @@ impl LauncherView {
                 let e3 = e.clone();
                 div().id("feed-reader-more").size(px(48.0)).flex().items_center().justify_center().relative()
                     .children(self.a11y.mark("feed-reader-more", ax::Role::Button, "More options for this article", ax::flag::CLICKABLE))
-                    .child(tang_ui::rec_glyph(RecGlyph::More, c(k.text), 22.0))
+                    // Same 40 dp outline ring as ↗ next to it.
+                    .child(div().size(px(40.0)).rounded(px(20.0)).border_2().border_color(c(k.text)).flex().items_center().justify_center()
+                        .child(tang_ui::rec_glyph(RecGlyph::More, c(k.text), 20.0)))
                     .active(move |d| d.opacity(0.7))
                     .on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = Some(v.feed_ranked_slot(e3.clone())); cx.notify(); }))
             });
@@ -2046,7 +2056,7 @@ impl LauncherView {
     /// tag's `width` before load, ÷ window scale): small ones (avatars, icons) sit
     /// centred at their own size instead of being blown up blurry across the column.
     fn feed_reader_image(&mut self, k: ReadColors, id: &'static str, src: String, ratio: Option<f32>, tag_w: Option<u32>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let auto = thumbs::auto_load_inline(self.feed_unmetered());
+        let auto = thumbs::auto_load_inline(self.feed_unmetered() || self.feed.prefs.images_on_data);
         let asked = self.feed.thumbs.contains_key(&src);
         let failed = self.feed.thumb_fail.contains(&src);
         let mut im = self.feed.thumbs.get(&src).cloned().flatten();
@@ -2785,6 +2795,9 @@ impl LauncherView {
             .child(self.sheet_title(t, "Feed settings", "Stored on this phone only."))
             .child(self.sheet_row(t, "fst-scroll", "Mark read on scroll past".into(), String::new(), false).child(self.toggle_view("feed-mark-read", mr))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.mark_read_on_scroll = !v.feed.prefs.mark_read_on_scroll; v.feed_save_prefs(); cx.notify(); })))
+            .child(self.sheet_row(t, "fst-images", "Load article images on mobile data".into(), if self.feed.prefs.images_on_data { "On: images load by themselves".into() } else { "Off: tap each image to load it".into() }, false)
+                .child(self.toggle_view("feed-images-data", self.feed.prefs.images_on_data))
+                .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.images_on_data = !v.feed.prefs.images_on_data; v.feed_save_prefs(); cx.notify(); })))
             .child(self.sheet_row(t, "fst-density", "Card size".into(), match self.feed.density_next.unwrap_or(self.feed.prefs.density) {
                     Density::Big => "Large · big photos".into(),
                     Density::Compact => "Compact · small thumbnails".into(),

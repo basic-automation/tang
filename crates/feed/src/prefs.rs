@@ -30,6 +30,8 @@ pub struct Prefs {
     pub read_rate: f32,
     /// Read aloud reads code blocks instead of skipping them with a cue.
     pub read_code: bool,
+    /// Reader images load by themselves on mobile data too (off: they wait for a tap there).
+    pub images_on_data: bool,
 }
 
 /// Reader font (docs/design/feed-reading.md). Unknown values load as `Tang` (see `lenient`).
@@ -121,7 +123,7 @@ pub enum Density {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { algorithm: Algorithm::Latest, weights: Weights::default(), tag_weights: TagWeights::default(), speed: Speed::default(), mark_read_on_scroll: true, rules: Default::default(), scripts: Default::default(), smart_topics: false, reading: Reading::default(), density: Density::Big, read_voice: String::new(), read_rate: 1.0, read_code: false }
+        Self { algorithm: Algorithm::Latest, weights: Weights::default(), tag_weights: TagWeights::default(), speed: Speed::default(), mark_read_on_scroll: true, rules: Default::default(), scripts: Default::default(), smart_topics: false, reading: Reading::default(), density: Density::Big, read_voice: String::new(), read_rate: 1.0, read_code: false, images_on_data: false }
     }
 }
 
@@ -145,6 +147,7 @@ impl Prefs {
     /// | density             | config  | kept                     |
     /// | reading             | config  | kept                     |
     /// | read_voice/rate/code| config  | kept                     |
+    /// | images_on_data      | config  | kept                     |
     ///
     /// kv `speak_resume` (read-aloud places, `speak::save_resume`) is position, not learning: kept.
     ///
