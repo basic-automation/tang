@@ -76,6 +76,16 @@ impl A11y {
         self.mark_box(key, role, text, flags, lead, (slop, slop))
     }
 
+    /// A clonable marker for a button node (for components in `tang_ui` that
+    /// can't reach the registry, e.g. the text field's selection toolbar).
+    pub fn button_marker(&self) -> tang_ui::text_field::BarMark {
+        let painted = self.painted.clone();
+        tang_ui::text_field::BarMark(std::rc::Rc::new(move |key: String, text: &'static str| {
+            let reg = A11y { painted: painted.clone(), sent: None, primed: false };
+            reg.mark(key, Role::Button, text, tang_core::a11y::flag::CLICKABLE)
+        }))
+    }
+
     /// Like [`A11y::mark_reach`] with separate (top, bottom) slop: a list
     /// row whose touch area only extends at the list's ends.
     pub fn mark_box(&self, key: impl Into<String>, role: Role, text: impl Into<String>, flags: u16, lead: f32, (top, bottom): (f32, f32)) -> Option<AnyElement> {

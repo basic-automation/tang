@@ -59,7 +59,9 @@ check "Home key lands on Tang" bash -c "adb shell dumpsys activity activities | 
 home
 check "command bar present" on_screen "Do that thang"
 tap_label "Do that thang"; wait_s 1
-type_text "sett"; wait_s 1.5; shot search-sett
+type_text "sett"; wait_s 1.5
+on_screen "Settings" || wait_s 1.5   # first query after a fresh install can land before the app index
+shot search-sett
 check "fuzzy search finds Settings" on_screen "Settings"
 clear_field; type_text "zzqxv"; wait_s 1.2
 check "no-match query shows no app rows" not_on_screen "Settings"
@@ -83,8 +85,38 @@ clear_field; type_text ">zzz"; wait_s 1
 check ">zzz says No command" on_screen "No command"
 clear_field; home
 
+# ---------- double-tap on the caret handle selects a word (29bfd88) ----------
+# The first tap puts the caret handle right under the text; the second tap of a
+# double-tap lands on it and must select the word, not start a handle drag.
+home; tap_label "Command bar"; wait_s 1; type_text "hello world"; wait_s 1
+# Web suggestions land a moment after typing and redraw the tree: dump until the bar shows.
+for _ in 1 2 3 4; do dump; grep -q -E 'Command bar, hello world|Switch to number keypad' "$OUT/ui.xml" && break; wait_s 0.8; done
+bar=$(python3 - "$OUT/ui.xml" <<'PY'
+import re,sys,xml.etree.ElementTree as ET
+for n in ET.parse(sys.argv[1]).getroot().iter('node'):
+    d=n.get('content-desc') or ''
+    if n.get('package')!='dev.physics515.tang': continue
+    l,t,r,b=map(int,re.findall(r'\d+',n.get('bounds')))
+    # The bar's own node can drop out while results redraw; the T9 switch sits
+    # inside the bar on the same text line, so its centre gives the same y.
+    if d.startswith('Command bar'): print(l+120,(t+b)//2-5); break
+    if d=='Switch to number keypad': print(130,(t+b)//2); break
+PY
+)
+if [[ -n $bar ]]; then
+  read -r wx wy <<<"$bar"
+  sh "input tap $wx $wy; input tap $((wx-2)) $((wy+37))"; wait_s 1.2; shot caret-double-tap
+  check "double-tap on the caret handle opens the selection menu" on_screen "Select all"
+  check "selection menu buttons are labelled (Copy)" on_screen "Copy"
+else
+  bad "double-tap on the caret handle" "no Command bar node"
+fi
+clear_field; home
+
 # ---------- drawer ----------
-swipe_up; wait_s 1.5; shot drawer
+swipe_up; wait_s 1.5
+on_screen "Filter apps" || { home; wait_s 1; swipe_up; wait_s 1.5; }
+shot drawer
 check "swipe up opens the drawer (Filter apps)" on_screen "Filter apps"
 check "drawer A–Z rail present" on_screen "Jump to"
 sh input keyevent KEYCODE_BACK; wait_s 1
@@ -105,9 +137,11 @@ home; dump
 first_icon=$(python3 - "$OUT/ui.xml" <<'EOF'
 import re,sys,xml.etree.ElementTree as ET
 for n in ET.parse(sys.argv[1]).getroot().iter('node'):
-    if n.get('package')=='dev.physics515.tang' and n.get('long-clickable')=='true' and (n.get('content-desc') or '') and 'Find a' not in n.get('content-desc'):
+    d=n.get('content-desc') or ''
+    if n.get('package')=='dev.physics515.tang' and n.get('long-clickable')=='true' and d and 'Find a' not in d and not d.startswith('Folder'):
         l,t,r,b=map(int,re.findall(r'\d+',n.get('bounds')))
-        if b-t > 60 and t > 300: print((l+r)//2,(t+b)//2); break
+        # App tiles are square; the Lowdown lines are long-clickable but wide.
+        if b-t > 60 and t > 300 and abs((r-l)-(b-t)) < 24: print((l+r)//2,(t+b)//2); break
 EOF
 )
 if [[ -n $first_icon ]]; then

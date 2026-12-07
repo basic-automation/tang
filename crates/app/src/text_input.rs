@@ -344,7 +344,11 @@ impl LauncherView {
     pub(crate) fn text_field_el(&self, id: impl Into<ElementId>, f: FocusedField, style: &tf::TextFieldStyle, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> AnyElement {
         let h = self.field_handler(f, cx);
         match self.field_state(f) {
-            Some(s) => tf::text_field(id, s, style, placeholder, h),
+            Some(s) => {
+                let mut style = style.clone();
+                style.bar_mark = Some(self.a11y.button_marker());
+                tf::text_field(id, s, &style, placeholder, h)
+            }
             None => div().into_any_element(),
         }
     }

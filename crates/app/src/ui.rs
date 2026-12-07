@@ -5164,16 +5164,16 @@ impl LauncherView {
                     .child(tang_core::lowdown::preview_line(self.lowdown.as_ref())).into_any_element(),
             };
             body = body.child(
-                div().id(("tang-widget", k)).relative().min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
+                div().id(("tang-widget", k)).relative().flex_none().min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
                     .active(|d| d.bg(c(popup::muted(&t))))
                     // Long-press: drag it onto home (tap still adds).
                     .child(widget_drag::picker_lift(cx.entity().downgrade(), provider.to_string(), 0, true, tsp))
                     .child(div().w(px(96.0)).h(px(64.0)).flex_none().rounded(px(12.0)).bg(ca(t.bg(), 0x60)).overflow_hidden().flex().items_center().justify_center().child(preview))
                     .child(
                         div().flex_1().min_w_0().flex().flex_col()
-                            .child(div().text_color(c(t.text())).child(label))
+                            .child(div().ty(Type::P).line_height(gpui::relative(popup::LINE)).text_color(c(t.text())).child(label))
                             // Placed full-width (cols = 0): show the grid's real width.
-                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{}×{rows}", self.layout.columns.max(cols as u32)))),
+                            .child(div().ty(Type::Details).line_height(gpui::relative(popup::LINE)).text_color(c(t.text_dim())).child(format!("{}×{rows}", self.layout.columns.max(cols as u32)))),
                     )
                     .children(self.a11y.mark(format!("wp-tang/{k}"), AxRole::Button, ax::widget_provider(label, self.layout.columns.max(cols as u32), rows as u32), axf::CLICKABLE | axf::LONG_CLICKABLE))
                     .on_click(cx.listener(move |v, _, _w, cx| {
@@ -5193,7 +5193,7 @@ impl LauncherView {
             let sp = self.provider_spans(p, cell_h);
             let (provider, serial) = (p.provider.clone(), p.serial);
             body = body.child(
-                div().id(("widget-provider", n)).relative().min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
+                div().id(("widget-provider", n)).relative().flex_none().min_h(px(80.0)).px_4().py_1().flex().items_center().gap_3()
                     .active(|d| d.bg(c(popup::muted(&t))))
                     .child(widget_drag::picker_lift(cx.entity().downgrade(), provider.clone(), serial, false, sp))
                     .child(
@@ -5208,8 +5208,8 @@ impl LauncherView {
                     .child(
                         // Long provider names wrap instead of clipping mid-word.
                         div().flex_1().min_w_0().flex().flex_col()
-                            .child(div().text_color(c(t.text())).child(p.label.clone()))
-                            .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(format!("{}×{}", sp.def.0, sp.def.1))),
+                            .child(div().ty(Type::P).line_height(gpui::relative(popup::LINE)).text_color(c(t.text())).child(p.label.clone()))
+                            .child(div().ty(Type::Details).line_height(gpui::relative(popup::LINE)).text_color(c(t.text_dim())).child(format!("{}×{}", sp.def.0, sp.def.1))),
                     )
                     .children(self.a11y.mark(format!("wp-provider/{n}"), AxRole::Button, ax::widget_provider(&p.label, sp.def.0 as u32, sp.def.1 as u32), axf::CLICKABLE | axf::LONG_CLICKABLE))
                     .on_click(cx.listener(move |v, _, _w, cx| {

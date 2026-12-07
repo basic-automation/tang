@@ -968,7 +968,7 @@ impl LauncherView {
                 let style = tang_ui::text_field::TextFieldStyle::from_theme(t);
                 div().w_full().child(self.text_field_el("rec-search-field", FocusedField::RecSearch, &style, "Find a name, number or note…", cx)).into_any_element()
             } else if empty {
-                div().text_color(c(t.text_dim())).child("Find a name, number or note…").into_any_element()
+                div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(c(t.text_dim())).child("Find a name, number or note…").into_any_element()
             } else {
                 self.rec.query.text().to_string().into_any_element()
             };

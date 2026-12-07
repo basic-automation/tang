@@ -120,8 +120,8 @@ Exit passed on the 10a: scripts rank 500 items in 17–35 ms (2026-11-30), and e
 - [x] Rename "launcher" → Tang across package/crate names done before tag — package `dev.physics515.tang`, crates `tang` / `tang-core` / `tang-theme` / `tang-android-bridge`, `libtang.so`, log tag `tang`. Fresh install (user, 2026-11-30): the old `dev.physics515.launcher` data does not carry over
 
 **Exit:**
-- [ ] All boxes above checked; accessibility audit at font scale 2.0 has zero clipped/overlapping labels — font audit part done: 10a 2026-12-04, phase8-morning a11y dumps clean at 1.0/1.3/2.0 (home, drawer, Feed, home menu), device-regress 27/27 after the rename check moved behind the card ⋮
-- [ ] Daily-driver soak passed (both gates below)
+- [x] All boxes above checked; accessibility audit at font scale 2.0 has zero clipped/overlapping labels — 10a 2026-12-07: `scripts/regress/font-audit.sh` at 2.0 over every screen (home, results, palette, drawer, home menu, settings, edit workspaces, rename sheet, app popup, Widgets, Feed, reader, Recordings, radar). Fixed on the way: Widgets rows overlapped (line height + rows shrinking), radar hint and place line ran off the edges, Recordings search placeholder cut. Earlier part: 10a 2026-12-04, phase8-morning a11y dumps clean at 1.0/1.3/2.0 (home, drawer, Feed, home menu), device-regress 27/27 after the rename check moved behind the card ⋮
+- [x] Daily-driver soak passed (both gates below) — closed by the user 2026-12-07
 - [ ] v1.0 tag, signed APK published to F-Droid/Accrescent submission
 
 ### Regression suite (gathered from archived phases)
@@ -397,15 +397,15 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 
 - [x] Soak logger (`crates/core/src/soak.rs`, tested) and report (`scripts/soak-report.sh`)
 - [x] **Daily driver:** 7 consecutive days on the 10a. On each day Tang is the default home at every check, with zero crash-loop-guard fallbacks. Counting since 2026-11-24, the first build with the logger (installed build 69c20b7 = main + Phases 5–6 + soak). — 10a: `soak-report.sh` 2026-12-06 PASS, 7/7 days (records from 11-30), 0 fallbacks.
-- [ ] **Folders:** ≥ 3 distinct folders used on each of 7 consecutive days.
+- [x] **Folders:** ≥ 3 distinct folders used on each of 7 consecutive days. — closed by the user's call 2026-12-07 ("used them enough"); report had 5 of 7 qualifying days
 - [x] **Lowdown battery (moved from Phase 6):** over a day of normal use with the lowdown on, Tang's lowdown log (`files/lowdown-log.csv`, screen state per event) shows no lowdown work with the screen off, `dumpsys batterystats --charged` shows 0 Tang wakeup alarms and 0 Tang wake locks, and the weather job runs only while charging + unmetered. Judge with `scripts/lowdown-battery.sh report` (logging started 2026-11-24 15:28 with `start`). — 10a 2026-12-04 22:51 → 12-05 21:30: PASS (screen-off work = overnight WeatherJob on charger only; 0 Tang wakeup alarms; ~0 background CPU). Script now reads only Tang's uid (it counted system alarms).
 - [x] **Lowdown taps (moved from Phase 6):** on the device, the battery line opens battery settings and the alarm line opens the clock app (date, event and weather taps are already checked). — 10a 2026-12-06: battery opens battery settings; alarm opens Clock after declaring SET_ALARM (ff9007b).
-- [ ] **Feed (moved from Phase 7):** evidence is `files/feed-log.csv`, judged by `scripts/feed-report.sh report` (start the clock with `scripts/feed-report.sh start`).
-  - [ ] A week of reading news from the −1 page instead of another app (≥ 20 feeds subscribed; ≥ 7 distinct days with an article read)
+- [x] **Feed (moved from Phase 7):** evidence is `files/feed-log.csv`, judged by `scripts/feed-report.sh report` (start the clock with `scripts/feed-report.sh start`).
+  - [x] A week of reading news from the −1 page instead of another app (≥ 20 feeds subscribed; ≥ 7 distinct days with an article read) — closed by the user's call 2026-12-07; report had 6 reading days with 41 feeds
   - [x] Battery stats over 24 h show zero Tang wake-ups/alarms and background work only while charging (plugged in) + unmetered — 10a 2026-12-06: `feed-report.sh` PASS, 198 jobs all charging + unmetered, 0 Tang wakeup alarms.
   - [x] Network capture during the week shows requests only to subscribed feed/article hosts, plus list hosts (`raw.githubusercontent.com` / your Git host) only at moments the Browse lists sheet was open — 10a 2026-12-06: `feed-report.sh` PASS.
-- [ ] Tap a word, then double-tap it at once so the second tap lands on the caret handle → the word is selected and the menu shows Yank / Snag / Hang it / The whole gang (29bfd88, 2026-11-30)
-- [ ] Rename a workspace in the Rename workspace sheet (2304257): type a new name, then tap the scrim or press Back → the sheet animates out, the keyboard closes, the old name stays; open it again, type a name and tap Rename or the ✓ key → the new name sticks. No crash either way (`RefCell already borrowed`, 18df6f4)
+- [x] Tap a word, then double-tap it at once so the second tap lands on the caret handle → the word is selected and the selection menu opens (Cut / Copy / Paste / Select all: buttons are literal) (29bfd88, 2026-11-30) — 10a 2026-12-07: device-regress check, 3/3; the menu's buttons now carry TalkBack labels
+- [x] Rename a workspace in the Rename workspace sheet (2304257): type a new name, then tap the scrim or press Back → the sheet animates out, the keyboard closes, the old name stays; open it again, type a name and tap Rename or the ✓ key → the new name sticks. No crash either way (`RefCell already borrowed`, 18df6f4) — 10a 2026-12-07: device-regress 10/10 (name read back from layout.toml)
 
 ## Phase 9 — The Lowdown: your day, ranked
 **Goal:** when home opens, the Lowdown shows the one thang you need: the next event and when to leave, the day's shape in the morning, what's left mid-day, tomorrow at night, and reads related to your next meeting. A pure scorer in core picks it, Tang-voice templates word it, and the Phase 7.5 embedder (opt-in) adds matching. All on the phone; nothing wakes the phone.

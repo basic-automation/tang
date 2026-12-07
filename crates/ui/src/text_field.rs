@@ -76,6 +76,17 @@ pub struct TextFieldStyle {
     pub caret_style: CaretStyle,
     pub mono: bool,
     pub line_numbers: bool,
+    /// Accessibility probe for the selection toolbar's buttons (key, literal
+    /// label → a full-size child that records the node). The app passes its
+    /// registry's marker; None leaves the bar unlabelled (desktop tests).
+    pub bar_mark: Option<BarMark>,
+}
+
+/// See [`TextFieldStyle::bar_mark`].
+#[derive(Clone)]
+pub struct BarMark(pub Rc<dyn Fn(String, &'static str) -> Option<AnyElement>>);
+impl std::fmt::Debug for BarMark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("BarMark") }
 }
 
 impl TextFieldStyle {
@@ -98,6 +109,7 @@ impl TextFieldStyle {
             caret_style: CaretStyle::Noodle,
             mono: false,
             line_numbers: false,
+            bar_mark: None,
         }
     }
 
@@ -1060,8 +1072,12 @@ pub fn text_field(id: impl Into<ElementId>, st: &TextFieldState, style: &TextFie
             .occlude()
             .children(items.into_iter().map(|it| {
                 let on = on.clone();
+                let key = format!("tf-bar-{}", toolbar_a11y_label(it));
+                let node = style.bar_mark.as_ref().and_then(|m| (m.0)(key.clone(), toolbar_a11y_label(it)));
                 div()
-                    .id(SharedString::from(format!("tf-bar-{}", toolbar_a11y_label(it))))
+                    .id(SharedString::from(key))
+                    .relative()
+                    .children(node)
                     .min_h(px(48.))
                     .px(px(12.))
                     .flex()

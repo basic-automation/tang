@@ -952,8 +952,9 @@ impl LauncherView {
         window.request_animation_frame();
         let a = (e / IN).min((HOLD + IN - e) / IN).clamp(0.0, 1.0);
         Some(
-            div().absolute().left_0().right_0().bottom(px(bottom + 96.0 - 8.0 * (1.0 - a))).flex().justify_center().opacity(a).child(
-                div().px_4().py_2().rounded(px(18.0)).bg(c(t.text())).text_color(c(t.bg())).ty(Type::Details)
+            div().absolute().left_0().right_0().bottom(px(bottom + 96.0 - 8.0 * (1.0 - a))).px_4().flex().justify_center().opacity(a).child(
+                // Wraps (centred) instead of running off both edges at large font scales.
+                div().max_w_full().px_4().py_2().rounded(px(18.0)).bg(c(t.text())).text_color(c(t.bg())).ty(Type::Details).text_center()
                     .child("Swipe below the controls to swang pages."),
             )
             .into_any_element(),
@@ -980,9 +981,10 @@ impl LauncherView {
             .justify_between()
             .items_start()
             .child(
-                div().px_3().py_2().rounded(px(14.0)).bg(ca(t.surface(), 0xe6)).flex().flex_col()
+                // Shrinks with the row and ellipsizes the place line (it ran off the edge at 2.0×).
+                div().flex_1().min_w_0().px_3().py_2().rounded(px(14.0)).bg(ca(t.surface(), 0xe6)).flex().flex_col()
                     .child(div().ty(Type::H3).font_weight(gpui::FontWeight::BOLD).child(title))
-                    .child(div().ty(Type::Details).text_color(c(t.text_dim())).child(if sub.is_empty() { place.clone() } else { format!("{sub} · {place}") })),
+                    .child(div().ty(Type::Details).min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(c(t.text_dim())).child(if sub.is_empty() { place.clone() } else { format!("{sub} · {place}") })),
             )
             .child(
                 div().id("radar-more").size(px(44.0)).rounded(px(22.0)).bg(ca(t.surface(), 0xe6)).flex().items_center().justify_center()
