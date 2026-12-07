@@ -1,5 +1,5 @@
 //! Tang voice synthesis: Kokoro-82M on the ONNX Runtime smart topics already ships (feature `ort`).
-//! Model dir: `kokoro.onnx` (int8), `tokens.tsv`, `lexicon.tsv`, `g2p.bin` (optional), `voices/<name>.f32`
+//! Model dir: `kokoro.onnx` (int8), `tokens.tsv`, `lexicon.tsv`, `g2p.bin` (optional), `<voice>.f32`
 //! (510 × 256 little-endian floats per voice).
 use crate::voice::{windows, Lexicon, Vocab, STYLE_DIM};
 use ort::{session::Session, value::Tensor};
@@ -25,7 +25,7 @@ impl Kokoro {
 
     pub fn voice(&self, name: &str) -> Result<Vec<f32>, String> {
         if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') { return Err("bad voice name".into()) }
-        let b = std::fs::read(self.dir.join("voices").join(format!("{name}.f32"))).map_err(|e| format!("voice {name}: {e}"))?;
+        let b = std::fs::read(self.dir.join(format!("{name}.f32"))).map_err(|e| format!("voice {name}: {e}"))?;
         if b.len() % (STYLE_DIM * 4) != 0 || b.is_empty() { return Err(format!("voice {name}: bad size")) }
         Ok(b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
     }

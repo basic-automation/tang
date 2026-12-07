@@ -134,7 +134,8 @@ impl LauncherView {
                 let Some(s) = self.feed.speak.script.clone() else { return };
                 let chunks: Vec<String> = s.chunks.iter().map(|c| c.text.clone()).collect();
                 let name = self.feed.speak.key.as_ref().map(|(f, _)| self.feed_subs().iter().find(|s| s.url == *f).map(|s| s.title.clone()).unwrap_or_else(|| host_of(f))).unwrap_or_default();
-                let (rate, voice, title) = (self.feed.prefs.read_rate, self.feed.prefs.read_voice.clone(), self.feed.speak.title.clone());
+                let (rate, mut voice, title) = (self.feed.prefs.read_rate, self.feed.prefs.read_voice.clone(), self.feed.speak.title.clone());
+                if voice.starts_with(sp::TANG_PREFIX) && !sp::voice_installed(&feed_dir()) { voice.clear() }
                 send(move || { eng::start(&chunks, i, rate, &voice, &title, &name); });
             }
             Cmd::Pause => { send(eng::pause); self.feed_speak_save(); }
@@ -392,7 +393,7 @@ impl LauncherView {
     }
 
     pub(super) fn feed_speak_settings_sub(&self) -> String {
-        let voice = if sp::voice_installed(&feed_dir()) { "Tang voice" } else { "Phone voice" };
+        let voice = if self.feed.prefs.read_voice.starts_with(sp::TANG_PREFIX) && sp::voice_installed(&feed_dir()) { "Tang voice" } else { "Phone voice" };
         format!("{voice} · {}", rate_label(self.feed.prefs.read_rate))
     }
 
@@ -407,6 +408,26 @@ impl LauncherView {
         d = d.child(div().px_5().pt_2().ty(Type::Label).text_color(c(t.text_dim())).child("VOICE OF THE GANG"))
             .child(self.sheet_row(t, "fra-voice-default", format!("{} Phone's default voice", if cur.is_empty() { "\u{3}" } else { "\u{4}" }), "Whatever the phone's set to".into(), cur.is_empty())
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed_pick_voice(String::new(), cx); })));
+        if sp::voice_installed(&feed_dir()) {
+            let mut last: Option<&str> = None;
+            for (i, (name, label, group)) in sp::tang_voices().into_iter().enumerate() {
+                if last != Some(group) {
+                    d = d.child(div().px_5().pt_3().ty(Type::Label).text_color(c(t.accent())).child(format!("TANG VOICE · {}", group.to_uppercase())));
+                    last = Some(group);
+                }
+                let id = format!("{}{name}", sp::TANG_PREFIX);
+                let on = id == cur;
+                let (id_pick, id_hear) = (id.clone(), id);
+                let hear = div().id(("fra-tang-hear", i)).relative()
+                    .children(self.a11y.mark(format!("fra-tang-hear/{i}"), tang_core::a11y::Role::Button, format!("Hear {label}"), tang_core::a11y::flag::CLICKABLE))
+                    .flex_none().h(px(48.0)).px_2().flex().items_center().justify_center()
+                    .child(div().px_3().py_1().rounded(px(14.0)).bg(c(popup::muted(t))).child(dm(Type::Details, c(t.text()), "Hear it")))
+                    .on_click(cx.listener(move |_v, _, _w, cx| { eng::sample(&id_hear, SAMPLE_LINE); cx.stop_propagation(); }));
+                d = d.child(self.sheet_row(t, ("fra-tang-voice", i), format!("{} {label}", if on { "\u{3}" } else { "\u{4}" }), String::new(), on)
+                    .child(hear)
+                    .on_click(cx.listener(move |v, _, _w, cx| { v.feed_pick_voice(id_pick.clone(), cx); })));
+            }
+        }
         if voices.is_empty() {
             d = d.child(div().px_5().py_2().ty(Type::Details).text_color(c(t.text_dim())).child("Loadin' the gang…"));
         }
@@ -440,7 +461,7 @@ impl LauncherView {
         if let Some(e) = self.feed.speak.err.clone().or(self.feed.speak.dl_err.clone()) {
             d = d.child(div().px_5().child(dm(Type::P, c(t.danger()), e)));
         }
-        // Tang voice (neural, opt-in download). Plumbing is live; the files aren't pinned yet.
+        // Tang voice (neural, opt-in download from the pinned read-aloud-v1 release).
         if !sp::voice_available() {
             return d.child(self.sheet_row(t, "fra-tang", "Tang voice".into(), "Neural voice download · not available yet".into(), false)).into_any_element();
         }
@@ -460,7 +481,11 @@ impl LauncherView {
         }
         if sp::voice_installed(&feed_dir()) {
             d.child(self.sheet_row(t, "fra-tang-del", "Delete the Tang voice".into(), format!("Installed, {} · back to the phone voice", mb(total)), false)
-                .on_click(cx.listener(|v, _, _w, cx| { v.feed.speak.dl_err = sp::voice_remove(&feed_dir()).err(); cx.notify(); })))
+                .on_click(cx.listener(|v, _, _w, cx| {
+                    v.feed.speak.dl_err = sp::voice_remove(&feed_dir()).err();
+                    if v.feed.prefs.read_voice.starts_with(sp::TANG_PREFIX) { v.feed_pick_voice(String::new(), cx) }
+                    cx.notify();
+                })))
                 .into_any_element()
         } else {
             d.child(self.sheet_button(t, "fra-tang-get", format!("Get the Tang voice ({}, Wi-Fi only)", mb(total)))
@@ -486,7 +511,7 @@ impl LauncherView {
             let gone = this.update(cx, |me, cx| {
                 if let Some(r) = fin.clone() {
                     me.feed.speak.dl = None;
-                    if let Err(e) = r { me.feed.speak.dl_err = Some(format!("That went bang: {e}")) } else { flog::event(&["speak", "voice-installed"]) }
+                    if let Err(e) = r { me.feed.speak.dl_err = Some(format!("That went bang: {e}")) } else { flog::event(&["speak", "voice-installed"]); me.feed_pick_voice(sp::TANG_DEFAULT.into(), cx) }
                 }
                 cx.notify();
             }).is_err();

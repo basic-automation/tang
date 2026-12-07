@@ -17,6 +17,8 @@ import android.media.session.PlaybackState;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
@@ -82,6 +84,108 @@ final class ReadAloud {
 
     static void attach(Context c) { ctx = c.getApplicationContext(); }
 
+    // ---------------------------------------------------------------- Tang voice (PCM)
+    // voiceId "tang:<name>": Rust synthesises each sentence (nativeTangSynth); a synth thread
+    // stays up to AHEAD sentences ahead, a writer thread feeds one AudioTrack, and poll() maps
+    // the track's play head back to a sentence index.
+
+    static { System.loadLibrary("tang"); }
+    static native short[] nativeTangSynth(String filesDir, String text, String voice, float speed);
+
+    private static final int RATE_HZ = 24000, AHEAD = 2;
+    private static AudioTrack track;
+    private static final java.util.ArrayList<long[]> marks = new java.util.ArrayList<>(); // {startFrame, index}
+    private static long framesQueued;
+    private static Thread synthT, writeT;
+
+    private static boolean tangMode() { return voiceId.startsWith("tang:"); }
+
+    private static void pcmStop() {
+        Thread a = synthT, b = writeT;
+        synthT = writeT = null;
+        if (a != null) a.interrupt();
+        if (b != null) b.interrupt();
+        AudioTrack t = track;
+        track = null;
+        if (t != null) { try { t.pause(); t.flush(); t.release(); } catch (RuntimeException e) { Log.w(TAG, "track", e); } }
+        synchronized (marks) { marks.clear(); }
+        framesQueued = 0;
+    }
+
+    private static void pcmFrom(int i) {
+        pcmStop();
+        final int g = gen;
+        final String[] cs = chunks;
+        final String voice = voiceId, files = ctx.getFilesDir().getPath();
+        final float sp = rate;
+        index = i;
+        wordStart = wordEnd = -1;
+        AudioTrack t = new AudioTrack.Builder()
+            .setAudioAttributes(attrs())
+            .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(RATE_HZ).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setBufferSizeInBytes(Math.max(AudioTrack.getMinBufferSize(RATE_HZ, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE_HZ / 2))
+            .build();
+        track = t;
+        final java.util.concurrent.ArrayBlockingQueue<Object[]> q = new java.util.concurrent.ArrayBlockingQueue<>(AHEAD);
+        synthT = new Thread(() -> {
+            try {
+                for (int j = i; j < cs.length && g == gen; j++) {
+                    short[] pcm = nativeTangSynth(files, cs[j], voice, sp);
+                    if (g != gen) return;
+                    if (pcm == null) { handler().post(() -> { if (g == gen) { state = ERROR; finish(); } }); return; }
+                    q.put(new Object[] { j, pcm });
+                }
+                q.put(new Object[] { -1, null });
+            } catch (InterruptedException e) { /* stopped */ }
+        }, "tang-synth");
+        writeT = new Thread(() -> {
+            try {
+                // A short gap between sentences, like the system voice leaves.
+                short[] gap = new short[RATE_HZ / 8];
+                while (g == gen) {
+                    Object[] it = q.take();
+                    int j = (Integer) it[0];
+                    if (j < 0) break;
+                    short[] pcm = (short[]) it[1];
+                    synchronized (marks) { marks.add(new long[] { framesQueued, j }); }
+                    if (t.getPlayState() != AudioTrack.PLAYSTATE_PLAYING && state == PLAYING) t.play();
+                    writeAll(t, pcm, g);
+                    writeAll(t, gap, g);
+                    framesQueued += pcm.length + gap.length;
+                }
+                // Drain, then done.
+                while (g == gen && t.getPlaybackHeadPosition() < framesQueued) Thread.sleep(50);
+                if (g == gen) handler().post(() -> { if (g == gen && state == PLAYING) { index = cs.length - 1; state = DONE; finish(); } });
+            } catch (InterruptedException | RuntimeException e) { /* stopped or released */ }
+        }, "tang-write");
+        synthT.start();
+        writeT.start();
+        state = PLAYING;
+        publish();
+    }
+
+    private static void writeAll(AudioTrack t, short[] a, int g) throws InterruptedException {
+        int off = 0;
+        while (off < a.length && g == gen) {
+            int n = t.write(a, off, a.length - off, AudioTrack.WRITE_NON_BLOCKING);
+            if (n < 0) throw new InterruptedException("write " + n);
+            off += n;
+            if (n == 0) Thread.sleep(20); // full (or paused): wait for room
+        }
+    }
+
+    /** Sentence under the play head (Tang voice). */
+    private static void pcmTrack() {
+        AudioTrack t = track;
+        if (t == null) return;
+        long head;
+        try { head = t.getPlaybackHeadPosition() & 0xffffffffL; } catch (RuntimeException e) { return; }
+        int j = -1;
+        synchronized (marks) { for (long[] m : marks) { if (m[0] <= head) j = (int) m[1]; else break; } }
+        if (j >= 0 && j != index) { index = j; handler().post(ReadAloud::publish); }
+    }
+
     // ---------------------------------------------------------------- Rust calls
 
     static boolean start(String joined, int from, float r, String voice, String t, String a) {
@@ -102,7 +206,8 @@ final class ReadAloud {
             if (!requestFocus()) { state = PAUSED; publish(); return; }
             registerNoisy(true);
             startService();
-            if (ttsReady) speakFrom(index); else { pendingPlay = true; ensureTts(); }
+            if (tangMode()) pcmFrom(index);
+            else if (ttsReady) speakFrom(index); else { pendingPlay = true; ensureTts(); }
         });
         return true;
     }
@@ -112,7 +217,7 @@ final class ReadAloud {
     static void stop() { handler().post(ReadAloud::doStop); }
 
     /** "state \t index \t wordStart \t wordEnd" (word offsets in UTF-16 units of chunk index). */
-    static String poll() { return state + "\t" + index + "\t" + wordStart + "\t" + wordEnd; }
+    static String poll() { if (state == PLAYING && tangMode()) pcmTrack(); return state + "\t" + index + "\t" + wordStart + "\t" + wordEnd; }
 
     /** Every installed offline voice, any language: "id \t label \t language \t localeTag"
      *  lines, the device language first; "" until the engine is up. Network voices are
@@ -144,6 +249,24 @@ final class ReadAloud {
 
     /** "Hear it": say `text` once in voice `id` (stops any reading first). */
     static void sample(String id, String text) {
+        if (id != null && id.startsWith("tang:")) {
+            handler().post(() -> { if (state == PLAYING) doPause(); });
+            final String files = ctx.getFilesDir().getPath();
+            new Thread(() -> {
+                short[] pcm = nativeTangSynth(files, text, id, 1f);
+                if (pcm == null || pcm.length == 0) return;
+                try {
+                    AudioTrack t = new AudioTrack.Builder().setAudioAttributes(attrs())
+                        .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(RATE_HZ).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                        .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.length * 2).build();
+                    t.write(pcm, 0, pcm.length);
+                    t.play();
+                    Thread.sleep(pcm.length * 1000L / RATE_HZ + 300);
+                    t.release();
+                } catch (InterruptedException | RuntimeException e) { Log.w(TAG, "tang sample", e); }
+            }, "tang-sample").start();
+            return;
+        }
         handler().post(() -> {
             ensureTts();
             if (!ttsReady) return;
@@ -301,6 +424,10 @@ final class ReadAloud {
 
     private static void doPause() {
         if (state != PLAYING) return;
+        if (tangMode() && track != null) {
+            try { track.pause(); } catch (RuntimeException e) { Log.w(TAG, "pause", e); }
+            state = PAUSED; publish(); h.postDelayed(pauseStop, PAUSE_STOP_MS); return;
+        }
         gen++;
         if (tts != null) tts.stop();
         state = PAUSED;
@@ -318,18 +445,25 @@ final class ReadAloud {
         if (!requestFocus()) return;
         registerNoisy(true);
         startService();
+        boolean wasDone = state == DONE;
         state = PLAYING;
+        if (tangMode()) {
+            if (track != null && !wasDone) { try { track.play(); publish(); return; } catch (RuntimeException e) { Log.w(TAG, "resume", e); } }
+            gen++; pcmFrom(index); return;
+        }
         if (ttsReady) speakFrom(index); else { pendingPlay = true; ensureTts(); }
     }
 
     private static void skip(int by) {
         if (chunks.length == 0) return;
         int to = Math.max(0, Math.min(chunks.length - 1, index + by));
+        if (tangMode()) { gen++; if (state == PLAYING) pcmFrom(to); else { pcmStop(); index = to; publish(); } return; }
         if (state == PLAYING) speakFrom(to); else { index = to; publish(); }
     }
 
     private static void doStop() {
         gen++;
+        pcmStop();
         if (tts != null) tts.stop();
         if (state != DONE && state != ERROR) state = IDLE;
         finish();

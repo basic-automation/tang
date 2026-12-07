@@ -317,14 +317,62 @@ impl Player {
 
 // ---------------------------------------------------------------- Tang voice download
 
-/// Pinned release for the neural voice (Kokoro-82M int8 via sherpa-onnx, design §2).
+/// Pinned release for the neural voice: Kokoro-82M int8 on Tang's own ONNX Runtime, misaki
+/// lexicon + g2p_en fallback (no espeak, no GPL). Licences in NOTICE.txt.
 pub const VOICE_RELEASE: &str = "https://github.com/physics515/tang-models/releases/download/read-aloud-v1/";
 
-/// TODO(read-aloud §10 step 1/4): empty until the spike pins sherpa-onnx (built against ORT 1.22)
-/// + Kokoro int8 + voices.bin + tokens/espeak data, and the project licence is chosen (espeak-ng
-/// is GPL-3.0). Until then `voice_available()` is false and the settings row says it's not ready;
-/// the download, progress, cancel, checksum and delete plumbing below is already live.
-pub const VOICE_FILES: &[crate::smart::ModelFile] = &[];
+pub const VOICE_FILES: &[crate::smart::ModelFile] = &[
+    crate::smart::ModelFile { name: "af_alloy.f32", sha256: "c4a6b876047fd7fb472edf4ebd63cfac7c3b958a7cae7c106e8f038ca6308c45", bytes: 522240 },
+    crate::smart::ModelFile { name: "af_aoede.f32", sha256: "4a004c33430762e2461eedb2013fad808ef4ab3121f5300f554476caf58d8361", bytes: 522240 },
+    crate::smart::ModelFile { name: "af_bella.f32", sha256: "f69d836209b78eb8c66e75e3cda491e26ea838a3674257e9d4e5703cbaf55c8b", bytes: 522240 },
+    crate::smart::ModelFile { name: "af_heart.f32", sha256: "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b", bytes: 522240 },
+    crate::smart::ModelFile { name: "af_jessica.f32", sha256: "a240a5e3c15b43563d6e923bdca8ef5613a23471d9b77653694012435df23bd8", bytes: 522240 },
+    crate::smart::ModelFile { name: "af_kore.f32", sha256: "9be5221b6a941c04b561959b8ff0b06e809444dcc4ab7e75a7b23606f691819e", bytes: 522240 },
+    crate::smart::ModelFile { name: "af_nicole.f32", sha256: "cd2191ab31b914ed7b318416b0e4440fdf392ddad9106a060819aa600a64f59a", bytes: 522240 },
+    crate::smart::ModelFile { name: "af_nova.f32", sha256: "18778272caa0d0eebaea251c35fd635f038434f9eee5e691d02a174bd328414f", bytes: 522240 },
+    crate::smart::ModelFile { name: "af_river.f32", sha256: "00a2bcf82b1d86e8f19902ede58c65ccf6c0e43b44b7d74fad54e5d8933c9c30", bytes: 522240 },
+    crate::smart::ModelFile { name: "af_sarah.f32", sha256: "4409fbc125afabacc615d94db5398d847006a737b0247d6892b7a9a0007a2f0a", bytes: 522240 },
+    crate::smart::ModelFile { name: "af_sky.f32", sha256: "4435255c9744f3f31659e0d714ab7689bf65d9e77ec1cce060f083912614f0b9", bytes: 522240 },
+    crate::smart::ModelFile { name: "am_adam.f32", sha256: "162b035ed91cfc48b6046982184c645f72edcdd1b82843347f605d7bf7b15716", bytes: 522240 },
+    crate::smart::ModelFile { name: "am_echo.f32", sha256: "3968b92c3c4cd1c4416dbded36c13eaa388a90d5788d02a13e4d781f5f8cf3c3", bytes: 522240 },
+    crate::smart::ModelFile { name: "am_eric.f32", sha256: "e8b5be17edd1e3636901ce7598baafe2dc8dd8ff707a0c23bf9e461add7e2832", bytes: 522240 },
+    crate::smart::ModelFile { name: "am_fenrir.f32", sha256: "c27989f741f7ee34d273a39d8a595cc0837d35f5ced9a29b7cc162614616df43", bytes: 522240 },
+    crate::smart::ModelFile { name: "am_liam.f32", sha256: "52403be32fd047c6a44517cb0bcd6b134f2a18baa73e70ef41651e0eab921ade", bytes: 522240 },
+    crate::smart::ModelFile { name: "am_michael.f32", sha256: "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1", bytes: 522240 },
+    crate::smart::ModelFile { name: "am_onyx.f32", sha256: "da5d135b424164916d75a68ffb4c2abce3d7d5ccc82dd1ee6cf447ce286145e6", bytes: 522240 },
+    crate::smart::ModelFile { name: "am_puck.f32", sha256: "fcf73c989033e9233e0b98713eca600c8c74dcc1614b37009d5450ff4a2274a0", bytes: 522240 },
+    crate::smart::ModelFile { name: "am_santa.f32", sha256: "61150cf726ab6c5ed7a99f90a304f91f5a72c00c592e89ec94e5df11c319227a", bytes: 522240 },
+    crate::smart::ModelFile { name: "bf_alice.f32", sha256: "08afa6ba24da61ea5e8efa139e5aadc938d83f0a6da5a900adaf763ac1da5573", bytes: 522240 },
+    crate::smart::ModelFile { name: "bf_emma.f32", sha256: "669fe0647f9dd04fcab92f1439a40eeb4c8b4ab1f82e4996fe3d918ce4a63b73", bytes: 522240 },
+    crate::smart::ModelFile { name: "bf_isabella.f32", sha256: "3754352c4aaa46d17f27654ab7518d65b62ad6163a0f55a5f4330c2da2c4e94f", bytes: 522240 },
+    crate::smart::ModelFile { name: "bf_lily.f32", sha256: "5e0ee32ebe64a467124976b14e69590746f1c4ce41a12b587a50c862edfea335", bytes: 522240 },
+    crate::smart::ModelFile { name: "bm_daniel.f32", sha256: "6b3194bbceffb746733cbc22c8f593dd44e401a71d53895a2dca891bc595a1e8", bytes: 522240 },
+    crate::smart::ModelFile { name: "bm_fable.f32", sha256: "f889083196807b4adb15e9204252165f503b8d33d3982e681c52443c49d798f1", bytes: 522240 },
+    crate::smart::ModelFile { name: "bm_george.f32", sha256: "c4b235a4c1f2cd3b939fed08b899ce9385638b763f7b73a59616c4fc9bd6c9bc", bytes: 522240 },
+    crate::smart::ModelFile { name: "bm_lewis.f32", sha256: "b8f671cef828c30e66fdf0b0756a76bba58f6bb3398cbbf27058642acbcedb97", bytes: 522240 },
+    crate::smart::ModelFile { name: "g2p.bin", sha256: "9216fed77d19d94395f148c9a4fab3553dd0a90298fe833f38f2dc0d707c8369", bytes: 3339560 },
+    crate::smart::ModelFile { name: "kokoro.onnx", sha256: "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb", bytes: 92361271 },
+    crate::smart::ModelFile { name: "lexicon.tsv", sha256: "7d33f53aed4e1d6946ab726cda27cef897bbeb17911cbf70e01b63d5b581206b", bytes: 4592212 },
+    crate::smart::ModelFile { name: "NOTICE.txt", sha256: "05479a66444b6f6613765f73a2a8ba6b9ad9f1f8e612afc02b16ffe2bd9c70fc", bytes: 432 },
+    crate::smart::ModelFile { name: "tokens.tsv", sha256: "14b75a949b914dab38c98a36dd13fa3e3db6ee63ec45ffce781064fda8b5011b", bytes: 687 },
+];
+
+/// `read_voice` values for Tang voices start with this; the rest is the voice name.
+pub const TANG_PREFIX: &str = "tang:";
+/// Default Tang voice once installed.
+pub const TANG_DEFAULT: &str = "tang:af_heart";
+
+/// Tang voices: (name, label, group). a = American, b = British; f/m = female/male.
+pub fn tang_voices() -> Vec<(String, String, &'static str)> {
+    VOICE_FILES.iter().filter_map(|f| f.name.strip_suffix(".f32")).map(|n| {
+        let (acc, rest) = n.split_at(2);
+        let group = match &acc[..1] { "a" => "American", _ => "British" };
+        let who = if acc.ends_with('f') { "female" } else { "male" };
+        let mut name = rest.trim_start_matches('_').to_string();
+        if let Some(f) = name.get_mut(0..1) { f.make_ascii_uppercase() }
+        (n.to_string(), format!("{name} · {who}"), group)
+    }).collect()
+}
 
 pub fn voice_available() -> bool { !VOICE_FILES.is_empty() }
 pub fn voice_dir(feed_dir: &std::path::Path) -> std::path::PathBuf { feed_dir.join("voice") }

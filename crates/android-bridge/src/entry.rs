@@ -408,3 +408,39 @@ pub extern "system" fn Java_dev_physics515_tang_FeedJob_nativeRefresh(env: *mut 
     });
     out
 }
+
+/// `ReadAloud.nativeTangSynth(filesDir, text, voice, speed)`: one sentence in a Tang voice as
+/// 24 kHz mono 16-bit PCM, or null (no voice files / model error). Runs on ReadAloud's synth
+/// thread; the model stays loaded between calls.
+#[no_mangle]
+pub extern "system" fn Java_dev_physics515_tang_ReadAloud_nativeTangSynth(env: *mut c_void, _cls: *mut c_void, dir: *mut c_void, text: *mut c_void, voice: *mut c_void, speed: f32) -> *mut c_void {
+    use std::sync::Mutex;
+    static K: Mutex<Option<(tang_feed::voice_ort::Kokoro, String, Vec<f32>)>> = Mutex::new(None);
+    let mut out: *mut c_void = std::ptr::null_mut();
+    guard("tangSynth", || {
+        let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
+        let _ = unowned.with_env(|env| -> Result<(), jni::errors::Error> {
+            let s = |p: *mut c_void, env: &mut jni::Env| { let o = unsafe { JObject::from_raw(env, p as jni::sys::jobject) }; let r = gjni::get_string(env, &o); std::mem::forget(o); r };
+            let (files, text, voice) = (s(dir, env), s(text, env), s(voice, env));
+            let vd = tang_feed::speak::voice_dir(&crate::feed::dir(std::path::Path::new(&files)));
+            let name = voice.strip_prefix(tang_feed::speak::TANG_PREFIX).unwrap_or(&voice).to_string();
+            let mut g = K.lock().unwrap_or_else(|e| e.into_inner());
+            if g.is_none() {
+                match tang_feed::voice_ort::Kokoro::load(&vd) { Ok(k) => *g = Some((k, String::new(), vec![])), Err(e) => { log::error!("tang voice load: {e}"); return Ok(()) } }
+            }
+            let (k, vname, style) = g.as_mut().unwrap();
+            if *vname != name {
+                match k.voice(&name) { Ok(v) => { *style = v; *vname = name } Err(e) => { log::error!("tang voice: {e}"); return Ok(()) } }
+            }
+            let t0 = std::time::Instant::now();
+            let pcm = match k.synth(&text, style, speed.clamp(0.5, 2.0)) { Ok(a) => a, Err(e) => { log::error!("tang synth: {e}"); return Ok(()) } };
+            tang_feed::flog::event(&["speak", "synth", &format!("{:.0}", t0.elapsed().as_secs_f64() * 1000.0), &format!("{:.0}", pcm.len() as f64 / 24.0)]);
+            let shorts: Vec<i16> = pcm.iter().map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16).collect();
+            let arr = env.new_short_array(shorts.len())?;
+            arr.set_region(env, 0, &shorts)?;
+            out = arr.into_raw() as *mut c_void;
+            Ok(())
+        }).into_outcome();
+    });
+    out
+}
