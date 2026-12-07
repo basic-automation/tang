@@ -46,8 +46,12 @@ case "${1:-}" in
     badjobs=$(awk -F, '$6 != "1" || $7 != "1"' <<<"$jobs" | grep -c . || true)
     screenjobs=$(awk -F, '$5 == "1"' <<<"$jobs" | grep -c . || true)
     echo "  $njobs job runs, $badjobs not on charging + unmetered, $screenjobs with the screen on"
-    bs=$(adb shell dumpsys batterystats --charged "$PKG" 2>/dev/null || true)
-    wake=$( { grep -oE "Wakeup alarm \*walarm\*:[^:]*: [0-9]+" <<<"$bs" || true; } | awk '{s+=$NF} END {print s+0}')
+    # The package filter still prints system uids; keep Tang's own section. A
+    # *job.deadline* wakeup is JobScheduler's (periodic SmartJob), not Tang's.
+    uid=$(adb shell pm list packages -U "$PKG" | grep -oE "uid:[0-9]+" | cut -d: -f2)
+    bs=$(adb shell dumpsys batterystats --charged "$PKG" 2>/dev/null | awk -v T="  u0a$((uid - 10000)):" \
+      'index($0, T) == 1 { f = 1; next } f && /^  [^ ]/ { f = 0 } f' || true)
+    wake=$( { grep -oE "Wakeup alarm \*walarm\*:[^:]*: [0-9]+" <<<"$bs" | grep -v "job.deadline" || true; } | awk '{s+=$NF} END {print s+0}')
     echo "  batterystats --charged: $wake Tang wakeup alarms"
     grep -E "FeedJob|Wake lock" <<<"$bs" | sed 's/^ */    /' | head -8 || true
     [[ $badjobs -eq 0 && $wake -eq 0 ]] && verdict ok "background work only on charging + unmetered, 0 wakeup alarms" || verdict no "see above"
