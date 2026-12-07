@@ -405,7 +405,7 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
   - [x] Battery stats over 24 h show zero Tang wake-ups/alarms and background work only while charging (plugged in) + unmetered — 10a 2026-12-06: `feed-report.sh` PASS, 198 jobs all charging + unmetered, 0 Tang wakeup alarms.
   - [x] Network capture during the week shows requests only to subscribed feed/article hosts, plus list hosts (`raw.githubusercontent.com` / your Git host) only at moments the Browse lists sheet was open — 10a 2026-12-06: `feed-report.sh` PASS.
 - [ ] Tap a word, then double-tap it at once so the second tap lands on the caret handle → the word is selected and the menu shows Yank / Snag / Hang it / The whole gang (29bfd88, 2026-11-30)
-- [ ] Rename a workspace, then tap outside the field → the field blurs, the keyboard closes, the name is kept, no crash (`RefCell already borrowed`, 18df6f4)
+- [ ] Rename a workspace in the Rename workspace sheet (2304257): type a new name, then tap the scrim or press Back → the sheet animates out, the keyboard closes, the old name stays; open it again, type a name and tap Rename or the ✓ key → the new name sticks. No crash either way (`RefCell already borrowed`, 18df6f4)
 
 ## Phase 9 — The Lowdown: your day, ranked
 **Goal:** when home opens, the Lowdown shows the one thang you need: the next event and when to leave, the day's shape in the morning, what's left mid-day, tomorrow at night, and reads related to your next meeting. A pure scorer in core picks it, Tang-voice templates word it, and the Phase 7.5 embedder (opt-in) adds matching. All on the phone; nothing wakes the phone.
