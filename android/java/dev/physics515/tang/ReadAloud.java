@@ -129,6 +129,10 @@ final class ReadAloud {
         track = t;
         final java.util.concurrent.ArrayBlockingQueue<Object[]> q = new java.util.concurrent.ArrayBlockingQueue<>(AHEAD);
         synthT = new Thread(() -> {
+            // Below the UI (Kokoro's ONNX pool inherits this nice value and otherwise fills
+            // the big cores, ~0.9 s UI stall on play), but not full background: synthesis
+            // must still outrun playback.
+            android.os.Process.setThreadPriority(5);
             try {
                 for (int j = i; j < cs.length && g == gen; j++) {
                     // The first sentence goes out clause by clause so audio starts sooner;
@@ -272,6 +276,7 @@ final class ReadAloud {
             handler().post(() -> { if (state == PLAYING) doPause(); });
             final String files = ctx.getFilesDir().getPath();
             new Thread(() -> {
+                android.os.Process.setThreadPriority(5);
                 short[] pcm = nativeTangSynth(files, text, id, 1f);
                 if (pcm == null || pcm.length == 0) return;
                 try {
