@@ -46,6 +46,14 @@ impl Lexicon {
         if let Some(p) = self.get(w) { return p }
         if w.chars().all(|c| c.is_ascii_digit()) { return self.phrase(&number_words(w)) }
         let low = w.to_lowercase();
+        // -ies / -ied / -ier / -iest on a known -y word: capabilities ← capability.
+        for (suf, add) in [("ies", "z"), ("ied", "d"), ("ier", "ɚ"), ("iest", "ɪst")] {
+            if let Some(stem) = low.strip_suffix(suf) {
+                if stem.len() >= 2 {
+                    if let Some(p) = self.get(&format!("{stem}y")) { let a = suffix_sound(&p, add); return p + a }
+                }
+            }
+        }
         // Possessive and common suffixes on a known stem.
         for (suf, add) in [("'s", "z"), ("s", "z"), ("es", "ɪz"), ("ed", "d"), ("ing", "ɪŋ"), ("ly", "li"), ("er", "ɚ")] {
             if let Some(stem) = low.strip_suffix(suf) {
@@ -173,7 +181,7 @@ pub fn wav(samples: &[f32]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    fn lex() -> Lexicon { Lexicon::from_tsv("hello\thəlˈO\nworld\twˈɜɹld\nwalk\twˈɔk\nX\tˈɛks\nM\tˈɛm\nR\tˈɑɹ\nMonero\tmənˈɛɹO\none\twˈʌn\ntwenty\ttwˈɛnti\nthree\tθɹˈi\n") }
+    fn lex() -> Lexicon { Lexicon::from_tsv("capability\tkˌApəbˈɪləɾi\nhello\thəlˈO\nworld\twˈɜɹld\nwalk\twˈɔk\nX\tˈɛks\nM\tˈɛm\nR\tˈɑɹ\nMonero\tmənˈɛɹO\none\twˈʌn\ntwenty\ttwˈɛnti\nthree\tθɹˈi\n") }
 
     #[test]
     fn phrases() {
@@ -183,6 +191,7 @@ mod tests {
         assert_eq!(l.phrase("a world"), "ɐ wˈɜɹld");
         assert_eq!(l.phrase("XMR"), "ˈɛks ˈɛm ˈɑɹ");
         assert_eq!(l.phrase("XMRs"), "ˈɛks ˈɛm ˈɑɹz");
+        assert_eq!(l.phrase("Capabilities"), "kˌApəbˈɪləɾiz");
         assert_eq!(l.phrase("monero’s"), "mənˈɛɹOz");
         assert_eq!(l.phrase("23"), "twˈɛnti θɹˈi");
     }
