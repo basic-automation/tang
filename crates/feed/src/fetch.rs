@@ -193,6 +193,20 @@ impl HttpTransport {
         res
     }
 
+    /// POST a form body; 200 only, body as text (capped like a GET).
+    pub fn post_form(&self, url: &str, body: &str, kind: crate::flog::Kind) -> Result<String, String> {
+        let res = (|| {
+            check_url(url).map_err(|e| e.to_string())?;
+            let mut resp = self.agent.post(url).header("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8").send(body).map_err(|e| e.to_string())?;
+            let code = resp.status().as_u16();
+            if code != 200 { return Err(code.to_string()) }
+            let b = resp.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(|e| e.to_string())?;
+            Ok(String::from_utf8_lossy(&b).into_owned())
+        })();
+        crate::flog::event(&["net", &crate::flog::host(url), kind.as_str(), if res.is_ok() { "200" } else { "fail" }]);
+        res
+    }
+
     fn get_inner(&self, req: &Request) -> Outcome {
         if check_url(&req.url).is_err() { return Outcome::Failed(Refused::NotHttps.to_string()) }
         let mut r = self.agent.get(&req.url);

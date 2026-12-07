@@ -1097,6 +1097,8 @@ impl LauncherView {
         self.feed.screen = Screen::Reader;
         self.feed.sheet_scroll = ScrollHandle::new();
         let task = cx.background_executor().spawn(async move {
+            // Google News links are a script redirect: read the publisher's page instead.
+            let link = if content.is_none() { tang_feed::gnews::resolve(&link).unwrap_or(link) } else { link };
             let html = match content { Some(c) => c, None => get_text(&link, Kind::Article)? };
             let found = if want_preview { Some(preview::find(&link, &html)) } else { None };
             if let (Some(f), Some(eng)) = (&found, &eng) { let _ = eng.lock().unwrap().store.set_preview(&pf, &pk, f.as_deref(), now_s()); }
