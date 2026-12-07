@@ -39,6 +39,9 @@ pub struct FrameClock {
     touching: bool,
     /// The previous frame asked for a successor (false = we were idle).
     was_active: bool,
+    /// The last frame woke from idle: its stamp may be a stale vsync (a render
+    /// off a notify reuses the last vsync), so the next gap is not trusted.
+    woke: bool,
     pub stats: FrameStats,
 }
 
@@ -53,6 +56,7 @@ impl Default for FrameClock {
             active: 0,
             touching: false,
             was_active: false,
+            woke: false,
             stats: FrameStats::default(),
         }
     }
@@ -76,11 +80,16 @@ impl FrameClock {
         let now = s.present_ns.unwrap_or(s.vsync_ns + self.interval_ns);
         let interval = self.interval_ns as f32 * 1e-9;
         self.dt = match self.prev_ns {
-            // First frame after idle: one interval, never the idle gap.
-            Some(p) if self.was_active => (((now - p) as f32) * 1e-9).clamp(0.0, STALL_CAP),
+            // First frame after idle, and the one after it (the wake frame's stamp
+            // can be a stale vsync): one interval, never the idle gap. Without the
+            // second, an entrance started on the wake frame took a 250 ms step and
+            // landed in one frame (read-aloud player, 10a).
+            Some(p) if self.was_active && !self.woke => (((now - p) as f32) * 1e-9).clamp(0.0, STALL_CAP),
             _ => interval,
         };
-        if self.was_active {
+        let trusted = self.was_active && !self.woke;
+        self.woke = !self.was_active;
+        if trusted {
             if let Some(p) = self.prev_ns {
                 self.stats.frame(now - p, self.interval_ns);
             }

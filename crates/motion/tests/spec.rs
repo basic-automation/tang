@@ -170,14 +170,18 @@ fn stall_cap() {
     let mut c = FrameClock::new();
     let iv = 8_333_333;
     let st = |i: u64| FrameStamp { vsync_ns: i as i64 * iv, present_ns: None, interval_ns: iv, frame_index: i };
+    // Wake frame, then one trusted frame, then the stall.
     c.begin_frame(st(1));
     c.report(1);
     assert!(c.end_frame());
-    c.begin_frame(FrameStamp { vsync_ns: 2_000_000_000, frame_index: 2, ..st(2) });
+    c.begin_frame(st(2));
+    c.report(1);
+    assert!(c.end_frame());
+    c.begin_frame(FrameStamp { vsync_ns: 2_000_000_000, frame_index: 3, ..st(3) });
     assert_eq!(c.dt(), STALL_CAP);
     c.report(1);
     c.end_frame();
-    c.begin_frame(FrameStamp { vsync_ns: 2_000_000_000 + iv, frame_index: 3, ..st(3) });
+    c.begin_frame(FrameStamp { vsync_ns: 2_000_000_000 + iv, frame_index: 4, ..st(4) });
     assert!((c.dt() - 1.0 / 120.0).abs() < 1e-5);
 }
 
@@ -190,6 +194,27 @@ fn first_frame_after_idle_is_one_interval() {
     c.begin_frame(FrameStamp { vsync_ns: 5_000_000_000, present_ns: None, interval_ns: iv, frame_index: 2 });
     assert!((c.dt() - 1.0 / 90.0).abs() < 1e-5);
     assert!((c.refresh_hz() - 90.0).abs() < 0.1);
+}
+
+/// A render off a notify after idle reuses the last (old) vsync; the next real
+/// vsync must not read as a stall, or an entrance started there lands in one step.
+#[test]
+fn frame_after_stale_wake_is_one_interval() {
+    let mut c = FrameClock::new();
+    let iv = 8_333_333;
+    c.begin_frame(FrameStamp { vsync_ns: 0, present_ns: None, interval_ns: iv, frame_index: 1 });
+    assert!(!c.end_frame());
+    // Wake frame with a stale stamp (1 s old), starts an animation.
+    c.begin_frame(FrameStamp { vsync_ns: 1_000_000_000, present_ns: None, interval_ns: iv, frame_index: 2 });
+    c.report(1);
+    assert!(c.end_frame());
+    // Next vsync is "now", 3 s on: still one interval.
+    c.begin_frame(FrameStamp { vsync_ns: 4_000_000_000, present_ns: None, interval_ns: iv, frame_index: 3 });
+    assert!((c.dt() - 1.0 / 120.0).abs() < 1e-5);
+    c.report(1);
+    c.end_frame();
+    c.begin_frame(FrameStamp { vsync_ns: 4_000_000_000 + iv, present_ns: None, interval_ns: iv, frame_index: 4 });
+    assert!((c.dt() - 1.0 / 120.0).abs() < 1e-5);
 }
 
 #[test]
