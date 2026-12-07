@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200">
+  <!-- Tang app icon: the wordmark's T (Shrikhand, OFL 1.1, as outlines) with
+       the same three hard steps down-right (deep accent, accent, muted) under
+       the ink layer, on a warm paper tile. Colours match tang-wordmark.svg. -->
+  <defs><path id="t" d="M856 -621Q856 -607 850 -586L826 -505Q815 -468 799.0 -453.0Q783 -438 753 -438Q728 -438 714.5 -451.0Q701 -464 689 -492L672 -533Q664 -552 655.0 -559.0Q646 -566 627 -566H604L477 -119Q474 -106 474 -96Q474 -84 477.5 -76.0Q481 -68 488 -59Q497 -45 497 -36Q497 -34 495 -26Q490 -13 475.5 -7.0Q461 -1 434 -1H199Q178 -1 166.5 -8.0Q155 -15 155 -28Q155 -34 158 -40Q162 -49 167.5 -53.5Q173 -58 184 -65Q199 -74 209.0 -85.0Q219 -96 226 -119L352 -566H329Q307 -566 293.0 -559.0Q279 -552 263 -533L230 -492Q207 -465 185.5 -451.5Q164 -438 139 -438Q116 -438 103.0 -450.0Q90 -462 90 -483Q90 -493 93 -505L119 -596Q127 -624 137.0 -638.5Q147 -653 165.5 -659.5Q184 -666 218 -666H801Q856 -666 856 -621Z"/></defs>
+  <rect width="1200" height="1200" rx="264" fill="#f6f1e1"/>
+  <use href="#t" fill="#497d00" transform="translate(187 994)"/>
+  <use href="#t" fill="#7ccf00" transform="translate(147 954)"/>
+  <use href="#t" fill="#c9c2ab" transform="translate(107 914)"/>
+  <use href="#t" fill="#2b2b22" transform="translate(67 874)"/>
+</svg>
