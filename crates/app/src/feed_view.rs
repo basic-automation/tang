@@ -184,6 +184,8 @@ pub(super) struct Feed {
     scroll: ScrollHandle,
     sheet_scroll: ScrollHandle,
     pub(super) menu: Option<usize>,
+    /// Source page opened from an article / card menu: back returns there, not to Manage.
+    source_from_menu: bool,
     thumbs: HashMap<String, Option<Arc<RenderImage>>>,
     cache: Option<Arc<ThumbCache>>,
     pub(super) focus: Option<Field>,
@@ -289,7 +291,7 @@ impl Default for Feed {
             eng: None, prefs: Prefs::default(), prefs_page: String::new(), entries: vec![], ranked: vec![], flip: tang_ui::flip::Flip::new(tang_ui::flip::Layout::Slots, false), digest: None, hosted: false, screen: Screen::List,
             refreshing: false, report: None, last_refreshed: None, tag: None, chips: Default::default(), chip_tags: Vec::new(), chip_labels: Vec::new(), chip_scroll: ScrollHandle::new(), scroll: ScrollHandle::new(), sheet_scroll: ScrollHandle::new(),
             menu: None, scale: 1.0, thumbs: HashMap::new(), cache: None, focus: None, input: text_input::single("", text_input::cap::FEED), status: None, candidates: vec![],
-            picked: BTreeSet::new(), add_tag: String::new(), history: false, history_items: vec![], history_dirty: true, history_scroll: ScrollHandle::new(), history_scrub: None, speak_down: None, speak_dbl: None, url_text: String::new(), git_text: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
+            source_from_menu: false, picked: BTreeSet::new(), add_tag: String::new(), history: false, history_items: vec![], history_dirty: true, history_scroll: ScrollHandle::new(), history_scrub: None, speak_down: None, speak_dbl: None, url_text: String::new(), git_text: String::new(), lists: vec![], git: GitPick::default(), article: None, show_images: HashSet::new(), thumb_fail: Default::default(), net: Cell::new((None, false)), preview_asked: Default::default(), preview_in_flight: 0, grown: HashMap::new(),
             pull: 0.0, seen_past: 0, density_next: None, near_hi: 0, rename_target: None, rules_status: String::new(), rules_test: None, script_fallback: None, rules_test_last: Default::default(), cards_flip: Default::default(), card_rec: Default::default(), suggestions: vec![], gen: 0, picking: false, kb: 0.0, open_t0: None, refresh_after_reload: false, pending_refresh: false, pending_start_over: false, subs_cache: Default::default(), err_last: Default::default(), manage_cache: Default::default(), paints: Default::default(), scroll_t0: None, browse_logged: false, smart: Default::default(), read_faces: Default::default(), read_drawn: None, read_fade: None, read_swap: None, clearing: false, speak: Default::default(),
         }
     }
@@ -450,6 +452,7 @@ impl LauncherView {
             Screen::ListDetail(_) => Screen::Browse,
             Screen::Weights | Screen::Rules(_) | Screen::Script(_) => Screen::Sort,
             Screen::Why(_) | Screen::Tags(_) if self.feed.article.is_some() => Screen::Reader,
+            Screen::FeedMenu(_) if self.feed.source_from_menu => { self.feed.source_from_menu = false; if self.feed.article.is_some() { Screen::Reader } else { Screen::List } }
             Screen::FeedMenu(_) => Screen::Manage,
             Screen::YourTags | Screen::Smart | Screen::ReadAloud | Screen::ConfirmReset(_) => Screen::Settings,
             Screen::Reading if self.feed.article.is_some() => Screen::Reader,
@@ -1490,7 +1493,7 @@ impl LauncherView {
                             .child(div().id(("feed-err-more", i)).size(px(48.0)).m(px(-10.0)).flex_none().flex().items_center().justify_center().relative().children(ax_more)
                                 .child(div().id(("feed-err-dot", i)).size(px(28.0)).rounded(px(14.0)).flex().items_center().justify_center()
                                 .active(|d| d.bg(c(popup::muted(t)))).child(rec_glyph(RecGlyph::More, c(t.text()), 18.0)))
-                                .on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))))
+                                .on_click(cx.listener(move |v, _, _w, cx| { v.feed.source_from_menu = false; v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))))
                         .child(dm(Type::P, c(t.text_dim()), format!("{err} · {last} · tryin' again, slower each time")))
                         .child(self.feed_err_long_press(u2, cx))
                         .into_any_element()));
@@ -1593,6 +1596,7 @@ impl LauncherView {
                 if let Some(entity) = entity.upgrade() {
                     let took = entity.update(cx, |v, cx| {
                         if v.feed.hosted && v.feed.screen == Screen::List && v.feed.menu.is_none() {
+                            v.feed.source_from_menu = false;
                             v.feed.screen = Screen::FeedMenu(url.clone());
                             v.buzz(actions::Haptic::LongPress);
                             cx.notify();
@@ -1748,7 +1752,7 @@ impl LauncherView {
             .child(row("fm-less", "Hide this and show fewer like it", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_less_like(i, cx); cx.notify(); })))
             // The source's own page (rename, tags, open in, mute, unfollow …).
             .child(row("fm-source", &format!("Manage source · {source}"), false).on_click(cx.listener(move |v, _, _w, cx| {
-                v.feed.menu = None; v.feed.screen = Screen::FeedMenu(feed_url.clone()); cx.notify();
+                v.feed.menu = None; v.feed.source_from_menu = true; v.feed.screen = Screen::FeedMenu(feed_url.clone()); cx.notify();
             })));
         vec![
             div().id("feed-menu-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
@@ -2393,7 +2397,7 @@ impl LauncherView {
                         .child(rt(Type::H4, c(col), if s.title.is_empty() { host_of(&s.url) } else { s.title.clone() }).overflow_hidden().whitespace_nowrap().text_ellipsis())
                         .child(dm(Type::Details, c(t.text_dim()), sub).overflow_hidden().whitespace_nowrap().text_ellipsis()))
                     .child(div().id(("fm-more", n)).relative().children(ax_more).size(px(36.0)).flex().items_center().justify_center().child(rec_glyph(RecGlyph::More, c(t.text()), 18.0))
-                        .on_click(cx.listener(move |v, _, _w, cx| { v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))));
+                        .on_click(cx.listener(move |v, _, _w, cx| { v.feed.source_from_menu = false; v.feed.screen = Screen::FeedMenu(u.clone()); cx.notify(); }))));
             }
         }
         if !lists_.is_empty() {
@@ -2450,7 +2454,9 @@ impl LauncherView {
             .child(div().id("ff-remove").px_5().min_h(px(52.0)).py_1().flex().flex_col().justify_center().active(|d| d.bg(c(popup::muted(t))))
                 .child(rt(Type::H4, c(t.danger()), "Remove feed")).child(dm(Type::Details, c(t.text_dim()), "Its stored articles are deleted")).on_click(cx.listener(move |v, _, _w, cx| {
                 if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().remove(&u6); }
-                v.feed.screen = Screen::Manage; v.feed_reload(cx); cx.notify();
+                // From an article's menu: its source is gone, so back to the feed list.
+                if std::mem::take(&mut v.feed.source_from_menu) { v.feed_close_article(); v.feed.screen = Screen::List } else { v.feed.screen = Screen::Manage }
+                v.feed_reload(cx); cx.notify();
             })))
             .into_any_element()
     }
