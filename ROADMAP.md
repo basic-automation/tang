@@ -690,3 +690,12 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 - [ ] Device: the loop animates at 120 Hz with ~0 drops; paging in and out animates (nothing pops); horizontal map pans don't change page; refresh stops when the page is off screen; TalkBack reads the time and the play control.
 
 **Exit:** on the 10a, a Radar page in any workspace shows the live loop for the chosen place, follows the theme, and costs nothing while off screen.
+
+## Phase 17 — One on-device AI layer (consider Rig)
+
+**Goal:** decide whether every on-device AI feature (smart topics embeddings, Tang voice, and anything later such as summaries or ranking for the Lowdown) should go through [Rig](https://github.com/0xPlaygrounds/rig), the Rust LLM/agent framework, instead of each feature driving ONNX Runtime by hand.
+
+- [ ] Spike: what Rig gives an on-device, offline app (embedding and completion traits, local model providers, vector store) and what it pulls in; nothing may call a network service
+- [ ] Measure against today's direct `ort` path: APK size, cold-load time, RAM and battery for smart topics on the 10a
+- [ ] Check F-Droid fit: every dependency builds from source and the build stays reproducible
+- [ ] Decide and record it here: adopt for all AI work, adopt for new features only, or stay on `ort`
