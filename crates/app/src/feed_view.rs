@@ -677,7 +677,7 @@ impl LauncherView {
             .filter_map(|r| { let l = r.entry.item.link.clone()?; Some((feed_key(&r.entry.item.key), r.entry.item.feed_url.clone(), r.entry.item.key.clone(), l)) })
             .filter(|(k, f, _, l)| !self.feed.preview_asked.contains(k) && l.starts_with("https://") && preview::off_feed(f, l))
             .take(preview::MAX_IN_FLIGHT - self.feed.preview_in_flight).collect();
-        if want.is_empty() || !preview::may_resolve(self.feed_unmetered()) { return }
+        if want.is_empty() || !preview::may_resolve(self.feed_unmetered() || self.feed.prefs.images_on_data) { return }
         for (k, feed, key, link) in want {
             self.feed.preview_asked.insert(k);
             self.feed.preview_in_flight += 1;
@@ -2801,7 +2801,7 @@ impl LauncherView {
             .child(self.sheet_title(t, "Feed settings", "Stored on this phone only."))
             .child(self.sheet_row(t, "fst-scroll", "Mark read on scroll past".into(), String::new(), false).child(self.toggle_view("feed-mark-read", mr))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.mark_read_on_scroll = !v.feed.prefs.mark_read_on_scroll; v.feed_save_prefs(); cx.notify(); })))
-            .child(self.sheet_row(t, "fst-images", "Load article images on mobile data".into(), if self.feed.prefs.images_on_data { "On: images load by themselves".into() } else { "Off: tap each image to load it".into() }, false)
+            .child(self.sheet_row(t, "fst-images", "Load images on mobile data".into(), if self.feed.prefs.images_on_data { "On: card and article images load by themselves".into() } else { "Off: tap each image to load it".into() }, false)
                 .child(self.toggle_view("feed-images-data", self.feed.prefs.images_on_data))
                 .on_click(cx.listener(|v, _, _w, cx| { v.feed.prefs.images_on_data = !v.feed.prefs.images_on_data; v.feed_save_prefs(); cx.notify(); })))
             .child(self.sheet_row(t, "fst-density", "Card size".into(), match self.feed.density_next.unwrap_or(self.feed.prefs.density) {
