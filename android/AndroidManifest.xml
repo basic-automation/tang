@@ -17,6 +17,8 @@
     <!-- Swipe down on home pulls down the notification shade (normal permission). -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Lowdown alarm line: AlarmClock.ACTION_SHOW_ALARMS requires it (normal, install-time; Tang sets no alarms). -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- Lowdown weather only (opt-in, off by default): Open-Meteo, coordinates + units. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

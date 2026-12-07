@@ -1794,7 +1794,13 @@ public final class LauncherBridge {
                 i = new Intent(Intent.ACTION_VIEW, ub.build());
         }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try { ctx.startActivity(i); } catch (ActivityNotFoundException e) { Log.w(TAG, "lowdownOpen " + kind + ": " + e); }
+        try { ctx.startActivity(i); return; } catch (ActivityNotFoundException | SecurityException e) { Log.w(TAG, "lowdownOpen " + kind + ": " + e); }
+        // Fallback: open the app that handles it (e.g. the clock when SHOW_ALARMS is refused).
+        try {
+            android.content.pm.ResolveInfo r = ctx.getPackageManager().resolveActivity(i, 0);
+            Intent l = r == null ? null : ctx.getPackageManager().getLaunchIntentForPackage(r.activityInfo.packageName);
+            if (l != null) { l.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); ctx.startActivity(l); }
+        } catch (Exception e) { Log.w(TAG, "lowdownOpen fallback " + kind + ": " + e); }
     }
 
     // ── calendars (docs/design/calendars.md) ────────────────────────────────
