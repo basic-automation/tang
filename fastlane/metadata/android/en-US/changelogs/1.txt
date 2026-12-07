@@ -1,1 +1,1 @@
-First release: home, workspaces, themes, search, feeds with read aloud, The Lowdown and widgets.
+First release: home, workspaces, themes, search, feeds with read aloud (system or on-device Tang voice), The Lowdown, weather radar, call recordings and widgets.
