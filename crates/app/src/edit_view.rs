@@ -160,8 +160,7 @@ fn card_probe(cards: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixe
     canvas(move |b, _, _| cards.borrow_mut().push((b, i)), |_, _, _, _| {}).absolute().inset_0().into_any_element()
 }
 
-const CARD_W: f32 = 110.0;
-const CARD_H: f32 = 196.0;
+const CARD_W: f32 = 120.0;
 
 impl LauncherView {
     pub(super) fn edit_open(&self) -> bool {
@@ -369,6 +368,103 @@ impl LauncherView {
             .into_any_element()
     }
 
+    /// One home item in miniature (edit cards): app icon, folder 2 × 2, or a widget block.
+    fn mini_item(&self, item: &tang_core::layout::Item, sz: f32, shape: u8, th: &tang_theme::Theme) -> AnyElement {
+        match item {
+            tang_core::layout::Item::App(aid) => match self.card_icon(aid, shape) {
+                Some(r) => img(r).size(px(sz)).into_any_element(),
+                None => div().size(px(sz)).rounded(px(sz / 2.0)).bg(c(th.accent())).into_any_element(),
+            },
+            tang_core::layout::Item::Folder(fid) => {
+                // A folder: its first four apps, 2 × 2, on a surface tile.
+                let mini = ((sz - 3.0) / 2.0).floor();
+                let apps = self.layout.folder(fid).map(|f| f.apps.iter().take(4).filter_map(|a| self.card_icon(a, shape).map(|r| img(r).size(px(mini)))).collect::<Vec<_>>()).unwrap_or_default();
+                div().size(px(sz)).rounded(px(sz / 3.0)).bg(c(th.surface())).p(px(1.0)).flex().flex_wrap().content_start().gap(px(1.0)).children(apps.into_iter().map(|a| a.flex_none())).into_any_element()
+            }
+            _ => div().size(px(sz)).rounded(px(sz / 4.0)).bg(c(th.surface())).into_any_element(),
+        }
+    }
+
+    /// Edit pages card body: page `pi` of workspace `wi` in miniature, drawn
+    /// as its type looks (grid at its cells over the wallpaper, feed stories
+    /// and recording rows on a solid page, radar map with its scrub bar), in
+    /// the workspace's theme. Absolute children of a cw × ch card.
+    fn page_preview(&self, wi: usize, pi: usize, cw: f32, ch: f32, th: &tang_theme::Theme, shape: u8) -> Vec<AnyElement> {
+        let w = &self.layout.workspaces[wi];
+        let p = &w.pages[pi];
+        let (gx, gy, dock_h) = (6.0_f32, 44.0_f32, 30.0_f32);
+        let line = |wd: f32, h: f32, col: gpui::Rgba| div().w(px(wd)).h(px(h)).rounded(px(h / 2.0)).bg(col).flex_none();
+        let dim = c(th.text_dim());
+        let iw = cw - 2.0 * gx;
+        let mut out: Vec<AnyElement> = Vec::new();
+        match PageKind::parse(&p.kind) {
+            PageKind::Grid => {
+                let (cols, rows) = (self.geo.cols.max(1), self.geo.rows.max(1));
+                let cell_w = iw / cols as f32;
+                let cell_h = (ch - gy - dock_h - 8.0) / rows as f32;
+                let sz = (cell_w.min(cell_h) * 0.72).max(6.0);
+                let mut grid = div().absolute().left(px(gx)).top(px(gy)).w(px(cell_w * cols as f32)).h(px(cell_h * rows as f32));
+                for c0 in p.cells.iter().filter(|c0| c0.row < rows && c0.col < cols) {
+                    grid = grid.child(div().absolute().left(px(c0.col as f32 * cell_w)).top(px(c0.row as f32 * cell_h)).w(px(cell_w)).h(px(cell_h)).flex().items_center().justify_center().child(self.mini_item(&c0.item, sz, shape, th)));
+                }
+                out.push(grid.into_any_element());
+                out.push(div().absolute().left(px(gx)).right(px(gx)).bottom(px(8.0)).h(px(dock_h)).flex().items_center().justify_around()
+                    .children(w.dock.items().take(cols as usize).map(|it| self.mini_item(it, sz, shape, th))).into_any_element());
+            }
+            PageKind::Feed => {
+                // Feed pages sit on a solid background: stories with a picture and two lines.
+                out.push(div().absolute().inset_0().rounded(px(14.5)).bg(c(th.bg())).into_any_element());
+                let story = |big: bool| {
+                    div().w(px(iw)).flex_none().rounded(px(8.0)).bg(c(th.surface())).p(px(4.0)).flex().flex_col().gap(px(3.0))
+                        .child(div().w_full().h(px(if big { 46.0 } else { 26.0 })).rounded(px(5.0)).bg(c(th.accent())).opacity(0.55))
+                        .child(line(iw - 14.0, 4.0, c(th.text())))
+                        .child(line(iw * 0.5, 3.0, dim))
+                };
+                out.push(div().absolute().left(px(gx)).top(px(gy)).bottom(px(6.0)).flex().flex_col().gap(px(5.0)).overflow_hidden()
+                    .child(story(true)).child(story(false)).child(story(false)).into_any_element());
+            }
+            PageKind::Recordings => {
+                out.push(div().absolute().inset_0().rounded(px(14.5)).bg(c(th.bg())).into_any_element());
+                let row = |k: usize| {
+                    div().w(px(iw)).flex_none().h(px(24.0)).rounded(px(8.0)).bg(c(th.surface())).px(px(4.0)).flex().items_center().gap(px(4.0))
+                        .child(div().size(px(16.0)).flex_none().rounded(px(8.0)).bg(c(th.accent())).flex().items_center().justify_center()
+                            .child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Mic, c(th.bg()), 10.0)))
+                        .child(div().flex().flex_col().gap(px(3.0)).child(line(iw - 34.0 - (k % 3) as f32 * 8.0, 4.0, c(th.text()))).child(line(24.0, 3.0, dim)))
+                };
+                out.push(div().absolute().left(px(gx)).top(px(gy)).bottom(px(6.0)).flex().flex_col().gap(px(5.0)).overflow_hidden()
+                    .children((0..6).map(row)).into_any_element());
+            }
+            PageKind::Radar => {
+                // A map with rain on it, you-are-here, and the scrub bar at the foot.
+                // Streets: faint lines on the page colour, so the chip still reads.
+                let mut map = div().absolute().inset_0().rounded(px(14.5)).overflow_hidden().bg(c(th.bg()));
+                for k in 1..6 {
+                    map = map.child(div().absolute().left_0().right_0().top(px(ch * k as f32 / 6.0)).h(px(1.0)).bg(dim).opacity(0.35));
+                }
+                for k in 1..4 {
+                    map = map.child(div().absolute().top_0().bottom_0().left(px(cw * k as f32 / 4.0)).w(px(1.0)).bg(dim).opacity(0.35));
+                }
+                out.push(map.into_any_element());
+                let blob = |x: f32, y: f32, s: f32, col: u32, a: f32| div().absolute().left(px(x)).top(px(y)).size(px(s)).rounded(px(s / 2.0)).bg(gpui::rgb(col)).opacity(a);
+                out.push(div().absolute().inset_0().overflow_hidden().rounded(px(14.5))
+                    .child(blob(cw * 0.05, ch * 0.30, cw * 0.70, 0x3fae5a, 0.55))
+                    .child(blob(cw * 0.25, ch * 0.38, cw * 0.42, 0xe6c03a, 0.65))
+                    .child(blob(cw * 0.36, ch * 0.44, cw * 0.18, 0xd8453b, 0.75))
+                    .child(blob(cw * 0.55, ch * 0.62, cw * 0.38, 0x3fae5a, 0.45))
+                    .child(div().absolute().left(px(cw * 0.5 - 4.0)).top(px(ch * 0.52 - 4.0)).size(px(8.0)).rounded(px(4.0)).bg(c(th.accent())).border_1().border_color(c(th.bg())))
+                    .into_any_element());
+                out.push(div().absolute().left(px(gx)).right(px(gx)).bottom(px(8.0)).h(px(18.0)).rounded(px(9.0)).bg(c(th.bg())).px(px(6.0)).flex().items_center().gap(px(4.0))
+                    .child(tang_ui::rec_glyph(tang_ui::RecGlyph::Play, c(th.text()), 10.0))
+                    .child(div().flex_1().h(px(3.0)).rounded(px(2.0)).bg(dim).child(div().w(px(24.0)).h_full().rounded(px(2.0)).bg(c(th.accent())))).into_any_element());
+            }
+            PageKind::Unknown(_) => {
+                out.push(div().absolute().inset_0().rounded(px(14.5)).bg(c(th.bg())).flex().items_center().justify_center().px_2().text_center()
+                    .ty(Type::Label).text_color(dim).child("Update Tang to see this page").into_any_element());
+            }
+        }
+        out
+    }
+
     /// Full-screen edit surfaces (over home), in paint order.
     pub(super) fn edit_view(&self, vw: f32, vh: f32, top: f32, bottom: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
@@ -381,7 +477,7 @@ impl LauncherView {
             let t = self.themes.active().clone();
             let body = match screen {
                 Edit::Workspaces => self.workspaces_editor(vw, vh, cx),
-                Edit::Pages => self.pages_editor(vw, cx),
+                Edit::Pages => self.pages_editor(vw, vh, cx),
             };
             let title = match screen {
                 Edit::Workspaces => tang_core::a11y::HM_WORKSPACES,
@@ -593,21 +689,7 @@ impl LauncherView {
             let sz = (cell_w.min(cell_h) * 0.72).max(6.0);
             // Each card draws its icons in its own workspace's shape.
             let shape = look.shape.unwrap_or(self.layout.home.icon_shape);
-            let icon = |item: &tang_core::layout::Item| -> AnyElement {
-                match item {
-                    tang_core::layout::Item::App(aid) => match self.card_icon(aid, shape) {
-                        Some(r) => img(r).size(px(sz)).into_any_element(),
-                        None => div().size(px(sz)).rounded(px(sz / 2.0)).bg(c(th.accent())).into_any_element(),
-                    },
-                    tang_core::layout::Item::Folder(fid) => {
-                        // A folder: its first four apps, 2 × 2, on a surface tile.
-                        let mini = ((sz - 3.0) / 2.0).floor();
-                        let apps = self.layout.folder(fid).map(|f| f.apps.iter().take(4).filter_map(|a| self.card_icon(a, shape).map(|r| img(r).size(px(mini)))).collect::<Vec<_>>()).unwrap_or_default();
-                        div().size(px(sz)).rounded(px(sz / 3.0)).bg(c(th.surface())).p(px(1.0)).flex().flex_wrap().content_start().gap(px(1.0)).children(apps.into_iter().map(|a| a.flex_none())).into_any_element()
-                    }
-                    _ => div().size(px(sz)).rounded(px(sz / 4.0)).bg(c(th.surface())).into_any_element(),
-                }
-            };
+            let icon = |item: &tang_core::layout::Item| self.mini_item(item, sz, shape, &th);
             let mut grid = div().absolute().left(px(gx)).top(px(gy)).w(px(cell_w * cols as f32)).h(px(cell_h * rows as f32));
             if let Some(g) = w.home_grid() {
                 for c0 in w.pages[g].cells.iter().filter(|c0| c0.row < rows && c0.col < cols) {
@@ -669,13 +751,23 @@ impl LauncherView {
             .into_any_element()
     }
 
-    fn pages_editor(&self, _vw: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn pages_editor(&self, vw: f32, vh: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.themes.active().clone();
         let ws = self.current_ws();
         let Some(w) = self.layout.workspaces.get(ws) else { return div().into_any_element() };
         let home = w.home_page as usize;
         let n = w.pages.len();
         let av = self.availability();
+        // Cards match Edit workspaces: the phone's aspect, the workspace's
+        // wallpaper and theme, a name chip, hard shadow; home wears the accent ring.
+        let card_h = (CARD_W * (vh.max(vw) / vw.min(vh).max(1.0))).round();
+        let look = self.look_at(&tang_core::look::ws_key(&w.id));
+        let th = match look.fixed_palette() {
+            Some(palette) => tang_theme::Theme { name: "look".into(), palette: palette.clone() },
+            None => self.bundles.wallpaper_theme.clone().unwrap_or_else(|| t.clone()),
+        };
+        let shape = look.shape.unwrap_or(self.layout.home.icon_shape);
+        let wall = self.look_thumb(&look, cx);
         let pkeys: Vec<u64> = w.pages.iter().map(|p| edit_key(&p.id)).collect();
         let (pfx, pleaving) = self.edit_flip(&self.edit.pg_flip, &pkeys);
         let cards = w.pages.iter().enumerate().map(|(i, p)| {
@@ -690,6 +782,11 @@ impl LauncherView {
                 PageKind::Radar => "Radar".to_string(),
                 PageKind::Unknown(ref k) => format!("{k} (newer Tang)"),
             };
+            // Chip text: the type alone (the grid shows its own icons).
+            let short = SharedString::from(match kind {
+                PageKind::Grid => "Icon grid".to_string(),
+                _ => label.clone(),
+            });
             let (pid_x, pid_h) = (p.id.clone(), p.id.clone());
             (key, div()
                 .flex()
@@ -703,15 +800,20 @@ impl LauncherView {
                         .children(self.a11y.mark(format!("page-card/{i}"), ax::Role::View, ax::page_card(i + 1, n, &label, is_home), 0))
                         .relative()
                         .w(px(CARD_W))
-                        .h(px(CARD_H))
-                        .rounded(px(14.0))
-                        .bg(c(t.surface()))
+                        .h(px(card_h))
+                        .rounded(px(16.0))
+                        .bg(c(th.bg()))
+                        .border(px(if is_home { 2.5 } else { 1.5 }))
+                        .border_color(c(if is_home { th.accent() } else { th.text() }))
+                        .shadow(tang_ui::hard_shadow(th.accent(), 3.0, 3.0))
                         .opacity(1.0 - 0.45 * lv_dim.clamp(0.0, 1.0))
-                        .p_2()
-                        .flex()
-                        .flex_col()
-                        .justify_end()
-                        .child(div().ty(Type::P).text_color(c(t.text())).child(label.clone()))
+                        // Grid pages show the workspace wallpaper behind their icons.
+                        .when(matches!(kind, PageKind::Grid), |d| d.children(wall.clone().map(|r| div().absolute().inset_0().child(img(r).size_full().rounded(px(14.5)).object_fit(gpui::ObjectFit::Cover)))))
+                        .children(self.page_preview(ws, i, CARD_W, card_h, &th, shape))
+                        // Name chip, as on workspace cards.
+                        .child(div().absolute().left(px(8.0)).top(px(8.0)).max_w(px(if is_home { CARD_W - 16.0 } else { CARD_W - 4.0 - popup::ROW_HIT })).bg(c(th.surface())).px_2().min_h(px(28.0)).flex().items_center().rounded(px(8.0))
+                            .ty(Type::Label).text_color(c(th.text()))
+                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(short.clone())))
                         .when(lv_nh > 0.0, |d| {
                             d.child(
                                 div()
@@ -732,8 +834,8 @@ impl LauncherView {
                                     .pt_1()
                                     .pr_1()
                                     .child(
-                                        div().size(px(28.0)).rounded(px(14.0)).bg(c(popup::muted(&t))).flex().items_center().justify_center()
-                                            .text_color(c(t.text())).child("×"),
+                                        div().size(px(28.0)).rounded(px(14.0)).bg(c(th.surface())).flex().items_center().justify_center()
+                                            .child(tang_ui::rec_glyph(tang_ui::RecGlyph::Close, c(th.text()), 16.0)),
                                     )
                                     .on_click(cx.listener(move |v, _, _w, cx| {
                                         let ws = v.current_ws();
@@ -776,8 +878,8 @@ impl LauncherView {
             .relative()
             .children(self.a11y.mark("page-add", ax::Role::Button, ax::ADD_PAGE, ax::flag::CLICKABLE))
             .w(px(CARD_W))
-            .h(px(CARD_H))
-            .rounded(px(14.0))
+            .h(px(card_h))
+            .rounded(px(16.0))
             .border_2()
             .border_dashed()
             .border_color(c(t.text_dim()))
@@ -792,7 +894,7 @@ impl LauncherView {
             }))
             .into_any_element();
         // Removed pages close their slot (their data is gone).
-        let closing = pleaving.iter().map(|(_, f)| div().flex_none().w(px(CARD_W * f.grow)).h(px(CARD_H)));
+        let closing = pleaving.iter().map(|(_, f)| div().flex_none().w(px(CARD_W * f.grow)).h(px(card_h)));
         div().flex().flex_wrap().gap_3().justify_center().children(cards).children(closing).child(plus).into_any_element()
     }
 

@@ -2814,9 +2814,28 @@ def mini_page(b, f, t, x, y, w, h, kind, home=False, removable=True, lifted=Fals
     lift = -6 if lifted else 0
     sh = 8 if lifted else 4
     unknown = kind == "unknown"
-    b.rect(f, x + lift, y + lift, w, h, t["bg"], 16, stroke=t["text"], sw=2, shadow=(t["accent"], sh, sh), opacity=0.45 if (dim or unknown) else None)
+    chip = label is not None   # Edit pages: name chip top-left, home wears the accent ring (as workspace cards)
+    ring = (t["accent"], 2.5) if (chip and home) else (t["text"], 2 if not chip else 1.5)
+    b.rect(f, x + lift, y + lift, w, h, t["bg"], 16, stroke=ring[0], sw=ring[1], shadow=(t["accent"], sh, sh), opacity=0.45 if (dim or unknown) else None)
     px_, py_ = x + lift, y + lift
-    if kind == "grid":
+    if chip and kind == "grid":
+        # The page's real grid over the workspace wallpaper, dock at the foot.
+        b.rect(f, px_ + 2, py_ + 2, w - 4, h - 4, t["accent2"], 14, opacity=0.25)
+        n = 12 if home else 7
+        for i in range(n):
+            b.rect(f, px_ + 10 + (i % 4) * ((w - 20) / 4), py_ + 48 + (i // 4) * 22, 12, 12, t["accent2"] if i % 2 else t["accent"], 4)
+        for i in range(4):
+            b.rect(f, px_ + 10 + i * ((w - 20) / 4), py_ + h - 26, 12, 12, t["accent"], 4)
+    elif chip and kind == "radar":
+        for k in range(1, 6): b.rect(f, px_, py_ + h * k / 6, w, 1, t["dim"], opacity=0.35)
+        for k in range(1, 4): b.rect(f, px_ + w * k / 4, py_, 1, h, t["dim"], opacity=0.35)
+        b.ell(f, px_ + w * 0.4, py_ + h * 0.5, w * 0.35, "#3FAE5A", opacity=0.55)
+        b.ell(f, px_ + w * 0.46, py_ + h * 0.5, w * 0.2, "#E6C03A", opacity=0.65)
+        b.ell(f, px_ + w * 0.45, py_ + h * 0.52, w * 0.09, "#D8453B", opacity=0.75)
+        b.ell(f, px_ + w * 0.5, py_ + h * 0.52, 4, t["accent"], stroke=t["bg"], sw=1)
+        b.rect(f, px_ + 6, py_ + h - 26, w - 12, 18, t["bg"], 9, stroke=t["dim"], sw=1)
+        b.rect(f, px_ + 22, py_ + h - 18, w - 36, 3, t["dim"], 2); b.rect(f, px_ + 22, py_ + h - 18, 24, 3, t["accent"], 2)
+    elif kind == "grid":
         for i in range(8 if home else 4):
             cx = px_ + 14 + (i % 4) * ((w - 28) / 3); cy = py_ + h - (78 if label else 56) + (i // 4) * 22
             b.ell(f, cx, cy, 7, t["accent2"] if i % 2 else t["accent"])
@@ -2834,9 +2853,14 @@ def mini_page(b, f, t, x, y, w, h, kind, home=False, removable=True, lifted=Fals
         for i in range(5):
             b.ell(f, px_ + 18, py_ + 48 + o + i * 28, 7, t["accent"]); b.rect(f, px_ + 30, py_ + 43 + o + i * 28, w - 42, 10, t["muted"], 5)
     if label:
-        b.text(f, label, px_ + 8, py_ + h - 34, BODY, 10.5, t["dim"] if unknown else t["text"], w=w - 16)
+        cwid = min(w - (16 if not removable else 52), 12 + len(label) * 6.2)
+        b.rect(f, px_ + 8, py_ + 8, cwid, 28, t["surface"], 8)
+        b.text(f, label, px_ + 14, py_ + 15, BODY, 10.5, t["dim"] if unknown else t["text"], w=cwid - 10)
     # controls: remove (top-right), home mark (bottom-centre)
-    if removable:
+    if removable and chip:
+        b.ell(f, px_ + w - 22, py_ + 22, 14, t["surface"])
+        b.path(f, [(px_ + w - 27, py_ + 17), (px_ + w - 17, py_ + 27)], t["text"], 2); b.path(f, [(px_ + w - 17, py_ + 17), (px_ + w - 27, py_ + 27)], t["text"], 2)
+    elif removable:
         b.ell(f, px_ + w - 6, py_ + 6, 13, t["surface"], stroke=t["text"], sw=1.5)
         b.path(f, [(px_ + w - 11, py_ + 1), (px_ + w - 1, py_ + 11)], t["text"], 2); b.path(f, [(px_ + w - 1, py_ + 1), (px_ + w - 11, py_ + 11)], t["text"], 2)
     hx, hy = px_ + w / 2, py_ + h + 22
@@ -2856,21 +2880,21 @@ def pages_edit(b, name, x, y, drag=False, picker=False, unknown=False, single=Fa
     f = wallpaper(b, name, x, y)
     b.rect(f, 0, 0, W, H, t["bg"], opacity=0.82)
     b.text(f, "Edit pages", 24, 112, SUBF, 24, t["text"])
-    sub_ = "Work · 1 page · it's the home page, so it stays" if single else "Work · 4 pages · home hangs on page 2"
+    sub_ = "Work · 1 page · it's the home page, so it stays" if single else "Work · 5 pages · home hangs on page 2"
     tt(b, f, sub_, 24, 146, W - 48, BODY, 12, t["dim"])
     # Overview grid: 3 columns × 2 rows, so a workspace's pages and the + card all fit.
     cols_, gap = 3, 16
     cw = (W - 48 - gap * (cols_ - 1)) / cols_; ch = 196
-    kinds = [("feed", False), ("grid", True), ("grid", False), ("rec", False)]
+    kinds = [("feed", False), ("grid", True), ("grid", False), ("rec", False), ("radar", False)]
     if drag: kinds = [kinds[0], kinds[2], kinds[1], kinds[3]]   # page 3 dragged in front of page 2
     if unknown: kinds = [kinds[0], kinds[1], ("unknown", False), kinds[3]]
     if single: kinds = [("grid", True)]
-    labels = {"feed": "Feed", "rec": "Recordings", "unknown": "clock (newer Tang)"}
+    labels = {"feed": "Feed", "rec": "Recordings", "radar": "Radar", "unknown": "clock (newer Tang)"}
     def slot(i): return 24 + (i % cols_) * (cw + gap), 176 + (i // cols_) * (ch + 56)
     for i, (kd, home) in enumerate(kinds):
         cx, cy = slot(i)
         if drag and i == 1: b.rect(f, cx - 4, cy - 4, cw + 8, ch + 8, "none", 18, stroke=t["accent"], sw=2)   # drop slot
-        lab = labels.get(kd) or f"Icon grid · {12 if home else 7}"
+        lab = labels.get(kd) or "Icon grid"
         mini_page(b, f, t, cx, cy, cw, ch, kd, home=home, removable=not (kd == "grid" and home), lifted=(drag and i == 1), dim=picker,
                   label=lab, first=i == 0, last=i == len(kinds) - 1, reorder=True)
     ax, ay = slot(len(kinds))
