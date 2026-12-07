@@ -141,7 +141,7 @@ impl Motion {
             rec_card: Fx::new(Pattern::Toast),
             feed_screen: OnChange::new(Pattern::Push { dir: 1 }),
             feed_sheet: Fx::new(Pattern::Sheet),
-            feed_speak: Fx::new(Pattern::Toast),
+            feed_speak: Fx::new(Pattern::Sheet),
             feed_speak_hl,
             feed_speak_lbl,
             rec_page: OnChange::new(Pattern::Push { dir: 1 }),

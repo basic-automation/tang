@@ -331,9 +331,10 @@ impl LauncherView {
             .active(|d| d.bg(c(popup::muted(t)))).child(glyph_at(g, c(t.text()), size));
         // Play/pause icon rolls through the label sequence (P5), never swapping in one frame.
         let toggle = tang_ui::enter::wrap(div().child(glyph_at(if shown { Glyph::PauseBars } else { Glyph::Play }, c(t.bg()), 28.0)), &ll);
-        // Rises in from below the screen edge and sinks back out: the Toast look's
-        // 8 dp travel (remaining fraction × 8) stretched to the player's full height.
-        let rise = l.dy / 8.0 * (PLAYER_H + bottom + 24.0);
+        // Rises in from below the screen edge and sinks back out, like a sheet: the
+        // Sheet look's travel (96 dp in, 64 out) stretched to the player's full height,
+        // overshoot capped at 4 dp so it lands instead of bobbing.
+        let rise = (l.dy / 96.0 * (PLAYER_H + bottom + 24.0)).max(-4.0);
         // Bottom-docked: the entrance offset goes into `bottom` (enter::wrap sets `top`,
         // which with a fixed height pinned the player to the top until the motion ended).
         let el = div().id("feed-speak-player").absolute().left(px(SIDE + l.dx)).right(px(SIDE - l.dx)).bottom(px(bottom + 12.0 - rise)).h(px(PLAYER_H)).occlude()
