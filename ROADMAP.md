@@ -691,11 +691,12 @@ To judge the gates, run `scripts/soak-report.sh`. It pulls the file over adb (re
 
 **Exit:** on the 10a, a Radar page in any workspace shows the live loop for the chosen place, follows the theme, and costs nothing while off screen.
 
-## Phase 17 — One on-device AI layer (consider Rig)
+## Phase 17 — One on-device AI layer (consider Rig or Mummu)
 
-**Goal:** decide whether every on-device AI feature (smart topics embeddings, Tang voice, and anything later such as summaries or ranking for the Lowdown) should go through [Rig](https://github.com/0xPlaygrounds/rig), the Rust LLM/agent framework, instead of each feature driving ONNX Runtime by hand.
+**Goal:** decide whether every on-device AI feature (smart topics embeddings, Tang voice, and anything later such as summaries or ranking for the Lowdown) should go through one layer instead of each feature driving ONNX Runtime by hand. Candidates: [Rig](https://github.com/0xPlaygrounds/rig), the Rust LLM/agent framework; and [Mummu](https://github.com/physics515/Mummu), the pure-Rust Burn model runner (import open models, quantize to fit, run across the device's hardware), which could drop `libonnxruntime.so` and its from-source C++ build entirely.
 
-- [ ] Spike: what Rig gives an on-device, offline app (embedding and completion traits, local model providers, vector store) and what it pulls in; nothing may call a network service
-- [ ] Measure against today's direct `ort` path: APK size, cold-load time, RAM and battery for smart topics on the 10a
+- [ ] Spike Mummu: run all-MiniLM-L6-v2 (smart topics) and Kokoro (Tang voice) through it on the 10a, CPU and GPU; same outputs as today's ONNX path
+- [ ] Spike Rig: what it gives an on-device, offline app (embedding and completion traits, local model providers, vector store) and what it pulls in; nothing may call a network service
+- [ ] Measure each against today's direct `ort` path: APK size, cold-load time, RAM and battery for smart topics on the 10a
 - [ ] Check F-Droid fit: every dependency builds from source and the build stays reproducible
-- [ ] Decide and record it here: adopt for all AI work, adopt for new features only, or stay on `ort`
+- [ ] Decide and record it here: Mummu, Rig (possibly Rig on top of Mummu), new features only, or stay on `ort`
