@@ -141,19 +141,54 @@ else
   bad "Widgets opens" "no Widgets row"
 fi
 
-# ---------- workspace rename blur (12a611c, 18df6f4) ----------
+# ---------- workspace rename sheet (2304257; RefCell panic 18df6f4) ----------
+# Rename opens the Rename workspace sheet: scrim / Back cancels (old name kept),
+# Rename / the ✓ key saves. The name is read back from layout.toml.
+ws_name() { adb exec-out run-as $PKG cat files/layout.toml | python3 -c '
+import sys,tomllib
+print(next((w["name"] for w in tomllib.loads(sys.stdin.read()).get("workspace",[]) if w["id"]=="home"),""))'; }
+ime_hidden() { sh dumpsys input_method | grep -q "mInputShown=false" || { WHY="keyboard still up"; return 1; }; }
+name_is() { local n; n=$(ws_name); [[ $n == "$1" ]] || { WHY="name is \"$n\", want \"$1\""; return 1; }; }
+open_rename() { tap_label "More options for $1" && wait_s 1 && tap_label "Rename" && wait_s 1.2 && on_screen "Rename workspace"; }
 home; long_press_at 540 1500; wait_s 1.2
 if tap_label "Edit workspaces"; then
   wait_s 1.5; shot workspaces
-  # Rename lives behind each card's ⋮ (settings-in-overflow, 2026-12).
-  if tap_label "More options for Home" && wait_s 1 && tap_label "Rename"; then
-    wait_s 1; type_text "x"; wait_s 0.5
-    sh input tap 540 300; wait_s 1
-    check "rename: tap outside keeps Tang alive (no RefCell panic)" no_crash
+  WS0=$(ws_name)
+  if open_rename "$WS0"; then
+    shot rename-sheet
+    # Cancel by scrim: type, tap above the sheet.
+    clear_field; type_text "Zzcancel"; wait_s 0.5
+    sh input tap 540 300; wait_s 1.5
+    check "rename sheet: scrim closes it" not_on_screen "Rename workspace"
+    check "rename sheet: scrim closes the keyboard" ime_hidden
+    check "rename sheet: scrim keeps the old name ($WS0)" name_is "$WS0"
+    check "rename sheet: scrim, no crash (RefCell)" no_crash
+    # Cancel by Back.
+    if open_rename "$WS0"; then
+      clear_field; type_text "Zzback"; wait_s 0.5
+      sh input keyevent KEYCODE_BACK; wait_s 0.6
+      on_screen "Rename workspace" && { sh input keyevent KEYCODE_BACK; wait_s 1.2; }  # first Back may only drop the keyboard
+      check "rename sheet: Back closes it" not_on_screen "Rename workspace"
+      check "rename sheet: Back keeps the old name" name_is "$WS0"
+    else bad "rename sheet reopens" "${WHY:-}"; fi
+    # Save with the ✓ key.
+    if open_rename "$WS0"; then
+      clear_field; type_text "Tangtest"; wait_s 0.5
+      sh input keyevent KEYCODE_ENTER; wait_s 1.5
+      check "rename sheet: ✓ key saves" name_is "Tangtest"
+      check "rename sheet: ✓ key closes it" not_on_screen "Rename workspace"
+    else bad "rename sheet reopens for ✓" "${WHY:-}"; fi
+    # Save with the Rename button, back to the original name.
+    if open_rename "Tangtest"; then
+      clear_field; type_text "$WS0"; wait_s 0.5
+      tap_label "Rename"; wait_s 1.5
+      check "rename sheet: Rename button saves ($WS0 again)" name_is "$WS0"
+    else bad "rename sheet reopens for Rename" "${WHY:-}"; fi
+    check "rename sheet: no crash overall" no_crash
   else
-    bad "workspace rename field opens" "no Rename control"
+    bad "Rename workspace sheet opens" "${WHY:-no Rename control}"
   fi
-  sh input keyevent KEYCODE_BACK; wait_s 0.5; sh input keyevent KEYCODE_BACK; wait_s 1
+  home
 else
   bad "Edit workspaces opens" "no row"
 fi
