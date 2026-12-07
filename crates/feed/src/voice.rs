@@ -10,13 +10,16 @@ pub const MAX_TOKENS: usize = 510;
 /// Style vectors per voice: one 256-float row per token count.
 pub const STYLE_DIM: usize = 256;
 
-pub struct Lexicon { words: HashMap<String, String> }
+pub struct Lexicon { words: HashMap<String, String>, g2p: Option<crate::g2p::G2p> }
 
 impl Lexicon {
     pub fn from_tsv(s: &str) -> Self {
         let words = s.lines().filter_map(|l| l.split_once('\t')).map(|(w, p)| (w.to_string(), p.to_string())).collect();
-        Self { words }
+        Self { words, g2p: None }
     }
+
+    /// Unknown words are guessed by this model instead of spelled out.
+    pub fn with_g2p(mut self, g: crate::g2p::G2p) -> Self { self.g2p = Some(g); self }
 
     fn get(&self, w: &str) -> Option<String> {
         if let Some(p) = self.words.get(w) { return Some(p.clone()) }
@@ -42,7 +45,15 @@ impl Lexicon {
                 }
             }
         }
-        // Spell it: acronyms and anything the lexicon can't place.
+        // Acronyms (XMR, NASA-style all-caps up to 5) and letter-digit mixes are spelled;
+        // other unknown words are guessed by the g2p model when it's loaded.
+        let acronym = w.chars().all(|c| c.is_ascii_uppercase()) && w.len() <= 5;
+        let mixed = w.chars().any(|c| c.is_ascii_digit());
+        if let (Some(g), false, false) = (&self.g2p, acronym, mixed) {
+            let (stem, poss) = match low.strip_suffix("'s") { Some(st) => (st, true), None => (low.trim_end_matches('\''), false) };
+            let p = g.word(stem);
+            if !p.is_empty() { return if poss { let add = suffix_sound(&p, "z"); p + add } else { p } }
+        }
         w.chars().filter(|c| c.is_alphanumeric()).map(|c| self.get(&c.to_uppercase().to_string()).unwrap_or_default()).collect::<Vec<_>>().join(" ")
     }
 

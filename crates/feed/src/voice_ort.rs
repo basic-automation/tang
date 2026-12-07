@@ -1,5 +1,5 @@
 //! Tang voice synthesis: Kokoro-82M on the ONNX Runtime smart topics already ships (feature `ort`).
-//! Model dir: `kokoro.onnx` (int8), `tokens.tsv`, `lexicon.tsv`, `voices/<name>.f32`
+//! Model dir: `kokoro.onnx` (int8), `tokens.tsv`, `lexicon.tsv`, `g2p.bin` (optional), `voices/<name>.f32`
 //! (510 × 256 little-endian floats per voice).
 use crate::voice::{windows, Lexicon, Vocab, STYLE_DIM};
 use ort::{session::Session, value::Tensor};
@@ -13,7 +13,9 @@ impl Kokoro {
         ort::init_from("libonnxruntime.so").commit().map_err(|e| format!("ONNX Runtime: {e}"))?;
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).map_err(|e| format!("{f}: {e}"));
         let vocab = Vocab::from_tsv(&read("tokens.tsv")?);
-        let lex = Lexicon::from_tsv(&read("lexicon.tsv")?);
+        let mut lex = Lexicon::from_tsv(&read("lexicon.tsv")?);
+        // Optional: without it unknown words are spelled out.
+        if let Ok(b) = std::fs::read(dir.join("g2p.bin")) { lex = lex.with_g2p(crate::g2p::G2p::from_bytes(&b)?) }
         let space = *vocab.tokens(" ").first().ok_or("tokens.tsv: no space")?;
         let session = Session::builder().and_then(|b| b.with_intra_threads(crate::smart_ort::THREADS))
             .and_then(|b| b.commit_from_file(dir.join("kokoro.onnx")))
