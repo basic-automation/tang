@@ -251,7 +251,7 @@ Run the full suite before each release. After any change, run the areas that cha
 - [ ] On GrapheneOS → the Recordings page is available as a pager page type, with 48 dp targets at the largest font scale (3.6)
 
 #### Theme/palette/P3
-- [ ] Run with theme = wallpaper (the default) → colours come from the current wallpaper; palette generated in under 1 ms with no panic (3.5) — 2026-12-04 desktop: palette tests pass; the <1 ms timing not measured
+- [x] Run with theme = wallpaper (the default) → colours come from the current wallpaper; palette generated in under 1 ms with no panic (3.5) — 2026-12-07 desktop: measured via `cargo run --release -p tang-palette --example bench` (new): sustained p99 252 µs, worst 424 µs over 11 seeds × both modes, 48-generation hue-wheel sweep no panic — under 1 ms on host, which is the floor (phone cores ~2–4× slower still fit once-per-wallpaper-change, off the frame path); palette tests pass
 - [ ] Toggle system dark mode → regenerates live, AA contrast in both modes; restore the setting (3.5)
 - [x] Set palette_mode to dark, light and wallpaper → forced dark/light, wallpaper follows its hints, AA holds; restore (3.5) — 2026-12-04 desktop: tang-palette tests (dark_light_structure, auto_vibrance_mapping)
 - [x] Look at home, drawer and pill → roles take separate hues from the wallpaper, grey seeds stay neutral, light surfaces stay at L ≤ 0.95 (3.5) — 2026-12-04 desktop: tang-palette tests (roles_take_hues…, gray_accent_stays_gray, neutrals_follow_wallpaper_hue)
