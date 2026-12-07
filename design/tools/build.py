@@ -2853,14 +2853,19 @@ def mini_page(b, f, t, x, y, w, h, kind, home=False, removable=True, lifted=Fals
         for i in range(5):
             b.ell(f, px_ + 18, py_ + 48 + o + i * 28, 7, t["accent"]); b.rect(f, px_ + 30, py_ + 43 + o + i * 28, w - 42, 10, t["muted"], 5)
     if label:
-        cwid = min(w - (16 if not removable else 52), 12 + len(label) * 6.2)
+        cwid = min(w - 52, 12 + len(label) * 6.2)
         b.rect(f, px_ + 8, py_ + 8, cwid, 28, t["surface"], 8)
         b.text(f, label, px_ + 14, py_ + 15, BODY, 10.5, t["dim"] if unknown else t["text"], w=cwid - 10)
     # controls: remove (top-right), home mark (bottom-centre)
-    if removable and chip:
+    if chip:
+        # ⋮ overflow (Set as home page, Remove), as on workspace cards; home gets a "Home" tag.
         b.ell(f, px_ + w - 22, py_ + 22, 14, t["surface"])
-        b.path(f, [(px_ + w - 27, py_ + 17), (px_ + w - 17, py_ + 27)], t["text"], 2); b.path(f, [(px_ + w - 17, py_ + 17), (px_ + w - 27, py_ + 27)], t["text"], 2)
-    elif removable:
+        for d in (-5, 0, 5): b.ell(f, px_ + w - 22, py_ + 22 + d, 1.6, t["text"])
+        if home:
+            b.rect(f, px_ + 12, py_ + 40, 44, 20, t["surface"], 10)
+            b.text(f, "Home", px_ + 20, py_ + 44, BODY, 10, t["text"])
+        return
+    if removable:
         b.ell(f, px_ + w - 6, py_ + 6, 13, t["surface"], stroke=t["text"], sw=1.5)
         b.path(f, [(px_ + w - 11, py_ + 1), (px_ + w - 1, py_ + 11)], t["text"], 2); b.path(f, [(px_ + w - 1, py_ + 1), (px_ + w - 11, py_ + 11)], t["text"], 2)
     hx, hy = px_ + w / 2, py_ + h + 22
@@ -2901,7 +2906,7 @@ def pages_edit(b, name, x, y, drag=False, picker=False, unknown=False, single=Fa
     b.rect(f, ax, ay, cw, ch, "none", 16, stroke=t["dim"], sw=2)
     ibtn(b, f, t, ax + cw / 2, ay + ch / 2, "plus", label="Add page", col=t["dim"])   # + tile, no caption; a11y "Add page"
     if not single:
-        b.text(f, "◀ ▶ shuffle (or drag a card) · ✕ ditches it, its apps hang back in the drawer · ⌂ makes it this workspace's home page", 24, 176 + 2 * (196 + 56) - 8, BODY, 11, t["dim"], w=W - 48)
+        b.text(f, "Drag a card to shuffle · ⋮ for Set as home page and Remove (its apps hang back in the drawer)", 24, 176 + 2 * (196 + 56) - 8, BODY, 11, t["dim"], w=W - 48)
     b.ell(f, W / 2, H - 62, 26, t["text"], shadow=(t["accent"], 3, 3)); ibtn(b, f, t, W / 2, H - 62, "check", label="Done", col=t["bg"])   # ✓ round button, a11y "Done"
     if picker:
         p_ = 1.0 if sheet_p is None else sheet_p

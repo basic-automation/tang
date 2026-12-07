@@ -772,7 +772,7 @@ impl LauncherView {
         let (pfx, pleaving) = self.edit_flip(&self.edit.pg_flip, &pkeys);
         let cards = w.pages.iter().enumerate().map(|(i, p)| {
             let key = edit_key(&p.id);
-            let (lv_dim, lv_nh, lv_home) = (self.tog(45, key, !av.shows(&PageKind::parse(&p.kind))), self.tog(46, key, i != home), self.tog(49, key, i == home));
+            let (lv_dim, lv_home) = (self.tog(45, key, !av.shows(&PageKind::parse(&p.kind))), self.tog(49, key, i == home));
             let kind = PageKind::parse(&p.kind);
             let is_home = i == home;
             let label = match kind {
@@ -787,7 +787,6 @@ impl LauncherView {
                 PageKind::Grid => "Icon grid".to_string(),
                 _ => label.clone(),
             });
-            let (pid_x, pid_h) = (p.id.clone(), p.id.clone());
             (key, div()
                 .flex()
                 .flex_col()
@@ -811,63 +810,13 @@ impl LauncherView {
                         .when(matches!(kind, PageKind::Grid), |d| d.children(wall.clone().map(|r| div().absolute().inset_0().child(img(r).size_full().rounded(px(14.5)).object_fit(gpui::ObjectFit::Cover)))))
                         .children(self.page_preview(ws, i, CARD_W, card_h, &th, shape))
                         // Name chip, as on workspace cards.
-                        .child(div().absolute().left(px(8.0)).top(px(8.0)).max_w(px(if is_home { CARD_W - 16.0 } else { CARD_W - 4.0 - popup::ROW_HIT })).bg(c(th.surface())).px_2().min_h(px(28.0)).flex().items_center().rounded(px(8.0))
+                        .child(div().absolute().left(px(8.0)).top(px(8.0)).max_w(px(CARD_W - 4.0 - popup::ROW_HIT)).bg(c(th.surface())).px_2().min_h(px(28.0)).flex().items_center().rounded(px(8.0))
                             .ty(Type::Label).text_color(c(th.text()))
                             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(short.clone())))
-                        .when(lv_nh > 0.0, |d| {
-                            d.child(
-                                div()
-                                    .opacity(lv_nh.clamp(0.0, 1.0))
-                                    .id(("page-x", i))
-                                    .children(self.a11y.mark(format!("page-x/{i}"), ax::Role::Button, ax::page_action(ax::PageAction::Remove, i + 1), ax::flag::CLICKABLE))
-                                    // 48 dp hit in the card's corner, wholly inside the card so
-                                    // the scroll area's clip can't shave it; the 28 dp disc sits
-                                    // 4 dp in from the corner, where it always was.
-                                    .absolute()
-                                    .top_0()
-                                    .right_0()
-                                    .size(px(popup::ROW_HIT))
-                                    .flex()
-                                    .items_start()
-                                    .justify_end()
-                                    // Disc keeps its design spot (centre 18 dp from the corner).
-                                    .pt_1()
-                                    .pr_1()
-                                    .child(
-                                        div().size(px(28.0)).rounded(px(14.0)).bg(c(th.surface())).flex().items_center().justify_center()
-                                            .child(tang_ui::rec_glyph(tang_ui::RecGlyph::Close, c(th.text()), 16.0)),
-                                    )
-                                    .on_click(cx.listener(move |v, _, _w, cx| {
-                                        let ws = v.current_ws();
-                                        match v.layout.remove_page_needs_confirm(ws, &pid_x) {
-                                            Some(k) => v.edit.confirm = Some(Confirm::RemovePage(ws, pid_x.clone(), k)),
-                                            None => v.remove_page_now(ws, &pid_x),
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                        }),
-                )
-                // Reorder is by drag only (long-press a card); ⌂ sets home.
-                .child(
-                    div()
-                        .flex()
-                        .gap_4()
-                        .child(
-                            self.edit_btn_ax(
-                                SharedString::from(format!("pg-h-{i}")),
-                                if is_home { "⌂ home" } else { "⌂" },
-                                if is_home { ax::page_card(i + 1, n, &label, true) } else { ax::page_action(ax::PageAction::Home, i + 1) },
-                                if lv_home > 0.0 { tang_ui::enter::fade(c(t.accent()), lv_home) } else { c(popup::muted(&t)) },
-                                if lv_home > 0.5 { c(t.bg()) } else { c(t.text()) },
-                            )
-                                .on_click(cx.listener(move |v, _, _w, cx| {
-                                    let ws = v.current_ws();
-                                    let _ = v.layout.set_home_page(ws, &pid_h);
-                                    v.layout_dirty = true;
-                                    cx.notify();
-                                })),
-                        ),
+                        // Home wears a "Home" tag under its name (as the default workspace does).
+                        .when(lv_home > 0.0, |d| d.child(div().absolute().left(px(12.0)).top(px(40.0)).h(px(20.0)).px_2().rounded(px(10.0)).bg(c(th.surface())).flex().items_center()
+                            .opacity(lv_home.clamp(0.0, 1.0)).ty(Type::Label).text_color(c(th.text())).child("Home")))
+                        .child(self.page_more(i, &p.id, is_home, &th, cx)),
                 )
                 .into_any_element())
         })
@@ -896,6 +845,70 @@ impl LauncherView {
         // Removed pages close their slot (their data is gone).
         let closing = pleaving.iter().map(|(_, f)| div().flex_none().w(px(CARD_W * f.grow)).h(px(card_h)));
         div().flex().flex_wrap().gap_3().justify_center().children(cards).children(closing).child(plus).into_any_element()
+    }
+
+    /// Page card ⋮ (top-right): Set as home page, Remove. Both sit at 38 %
+    /// on the home page (it can't be removed and already is home).
+    fn page_more(&self, i: usize, pid: &str, is_home: bool, th: &tang_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.themes.active().clone();
+        let mkey = format!("page:{pid}");
+        let open = self.edit.ws_menu.as_deref() == Some(mkey.as_str());
+        let lv = self.tog(47, edit_key(pid), open).clamp(0.0, 1.0);
+        let menu_el: Option<AnyElement> = (lv > 0.0).then(|| {
+            let mut m = popup::card(&t).id(("pg-menu", i)).occlude().w(px(240.0)).flex().flex_col().py_1()
+                .opacity(lv).top(px(4.0 * (1.0 - lv))).relative()
+                .on_mouse_down_out(cx.listener(|v, _, _w, cx| {
+                    if v.edit.ws_menu.take().is_some() {
+                        v.edit.ws_menu_closed = Some(std::time::Instant::now());
+                        cx.notify();
+                    }
+                }));
+            let rows: [(&str, &str, tang_ui::glyph::Glyph, bool); 2] = [
+                ("home", "Set as home page", tang_ui::glyph::Glyph::Check, false),
+                ("remove", "Remove", tang_ui::glyph::Glyph::Uninstall, true),
+            ];
+            for (k, label, g, danger) in rows {
+                let mut r = tang_ui::menu::Row::new(g, label);
+                if danger { r = r.danger(); }
+                let on = !is_home;
+                let el = tang_ui::menu::row(&t, gpui::ElementId::Name(format!("pg-m-{k}-{i}").into()), r)
+                    .children(self.a11y.mark(format!("pg-m-{k}/{i}"), ax::Role::Button, format!("{label}, page {}", i + 1), if on { ax::flag::CLICKABLE } else { ax::flag::DISABLED }));
+                if !on {
+                    m = m.child(el.opacity(0.38));
+                    continue;
+                }
+                let pid = pid.to_string();
+                m = m.child(el.on_click(cx.listener(move |v, _, _w, cx| {
+                    v.edit.ws_menu = None;
+                    let ws = v.current_ws();
+                    if k == "home" {
+                        let _ = v.layout.set_home_page(ws, &pid);
+                        v.layout_dirty = true;
+                    } else {
+                        match v.layout.remove_page_needs_confirm(ws, &pid) {
+                            Some(kd) => v.edit.confirm = Some(Confirm::RemovePage(ws, pid.clone(), kd)),
+                            None => v.remove_page_now(ws, &pid),
+                        }
+                    }
+                    cx.notify();
+                })));
+            }
+            gpui::deferred(gpui::anchored().anchor(gpui::Anchor::TopRight).snap_to_window_with_margin(px(8.0)).child(div().mt(px(popup::ROW_HIT)).child(m))).with_priority(1).into_any_element()
+        });
+        let name = format!("page-more/{i}");
+        div().id(("page-more", i)).absolute().top(px(0.0)).right(px(0.0)).size(px(popup::ROW_HIT)).rounded(px(popup::ROW_HIT / 2.0)).flex().items_center().justify_center()
+            .children(self.a11y.mark(name, ax::Role::Button, format!("More options for page {}", i + 1), ax::flag::CLICKABLE))
+            .active(|d| d.bg(c(popup::muted(th))))
+            .child(div().size(px(28.0)).rounded(px(14.0)).bg(c(th.surface())).flex().items_center().justify_center().child(tang_ui::rec_glyph(tang_ui::RecGlyph::More, c(th.text()), 18.0)))
+            .children(menu_el)
+            .on_click(cx.listener(move |v, _, _w, cx| {
+                if v.edit.ws_menu_closed.take().is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(400)) {
+                    return;
+                }
+                v.edit.ws_menu = if v.edit.ws_menu.as_deref() == Some(mkey.as_str()) { None } else { Some(mkey.clone()) };
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     pub(super) fn remove_page_now(&mut self, ws: usize, page: &str) {
