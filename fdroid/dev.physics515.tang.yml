@@ -5,8 +5,8 @@
 Categories:
   - Theming
 License: MIT OR Apache-2.0
-SourceCode: https://github.com/physics515/tang
-IssueTracker: https://github.com/physics515/tang/issues
+SourceCode: https://github.com/basic-automation/tang
+IssueTracker: https://github.com/basic-automation/tang/issues
 
 AutoName: Tang
 Summary: Loud retro home screen for GrapheneOS, in Rust
@@ -16,7 +16,7 @@ Description: |-
   RSS reader and The Lowdown widget. No Play Services, no trackers.
 
 RepoType: git
-Repo: https://github.com/physics515/tang.git
+Repo: https://github.com/basic-automation/tang.git
 
 Builds:
   - versionName: 1.0.0

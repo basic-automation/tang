@@ -1,106 +1,100 @@
-# Tang
+<p align="center">
+  <img src="docs/brand/tang-wordmark.svg" alt="Tang" width="360">
+</p>
 
-A loud, retro home screen for Android, built for GrapheneOS. Rust and GPUI
-end to end, no Play Services, no trackers, no account. Dang, don't be a
-Wang: slap an app on this thang.
+<p align="center"><strong>A loud, retro home screen for Android.</strong><br>
+No ads, no trackers, no account. Dang, don't be a Wang: slap an app on this thang.</p>
 
-| Wallpaper (auto) | Retro Stripe | Outrun | Nord | Gruvbox | Catppuccin Latte |
-|---|---|---|---|---|---|
-| ![](docs/screenshots/home-wallpaper.png) | ![](docs/screenshots/home-retro-stripe.png) | ![](docs/screenshots/home-outrun.png) | ![](docs/screenshots/home-nord.png) | ![](docs/screenshots/home-gruvbox.png) | ![](docs/screenshots/home-catppuccin-latte.png) |
+---
 
-## What it does
+Tang replaces the screen you see every time you unlock your phone. It keeps
+your apps where your thumb expects them, finds anything you type in a couple
+of letters, and dresses the whole thing in colours pulled from your wallpaper.
+It's free, it's open source, and it never phones home.
 
-- **Pixel-style home.** A grid with a dock, folders, widgets, drag and drop
-  that behaves like Launcher3, and pages per workspace.
-- **Search that finds things.** Fuzzy and T9 matching over apps, shortcuts,
-  Android and GrapheneOS settings pages, call recordings and, if you turn it
-  on, contacts. Type `>` (or `#` on the keypad) for commands: `>theme`,
-  `>ws`, `>settings dock`, `>cols`.
-- **Themes from your wallpaper.** OKLCH palettes generated from the wallpaper
-  (Display-P3 aware), plus bundled and imported Omarchy theme bundles. Every
-  text colour is held to WCAG AA.
-- **Workspaces.** Several home setups with their own pages, pins and look,
-  one swipe of the chip bar apart.
-- **The Lowdown.** Date, next event, alarm, charging and weather in one
-  widget.
-- **Feed.** An RSS and Atom reader on its own page, ranked on the phone,
-  with a clean reader and offline read-aloud. Each Feed page keeps its own
-  settings.
-- **Call recordings** (GrapheneOS). Browse, play, note and clean up the
-  Phone app's recordings.
-- **One settings screen.** Search across everything Tang owns. Export it all
-  to one file and import it back with a preview of what changes.
+## Highlights
 
-## GrapheneOS notes
+### 🔎 Type a few letters, get the thang
+The command bar on your home screen finds apps, app shortcuts, call
+recordings and over a hundred Android settings pages, and it shrugs off
+typos. "gfi" finds Google Fi. Prefer a phone keypad? Flip it to T9 and dial
+your way to an app.
 
-- Make Tang the home app in **Settings › Apps › Default apps › Home app**, or
-  from Tang's own settings ("Crown Tang…"). That asks Android for the
-  `ROLE_HOME` role; Tang never takes it silently.
-- An unprivileged launcher can't do everything the system one does. Tang
-  can't freeze, pause or hide apps system-wide ("Hide" only hides them in
-  Tang). It can't show recents or the system's own app suggestions. It can't
-  grant or revoke permissions: the Permissions tab shows them and opens App
-  info. Some Settings screens refuse third-party callers, so Tang opens their
-  nearest parent page instead.
-- Private Space and work profiles are supported: a locked Private Space is
-  hidden from search and the drawer.
-- Sandboxed Google Play isn't needed. Apps that do need Play are tagged in
-  search when Play isn't installed.
+### 🎨 Your wallpaper picks the colours
+Tang builds a full colour scheme from your wallpaper, and every bit of text
+stays easy to read. Or start from one of five hand-made looks (Stone, Wood,
+Steel, Craft and Tang), each with its own backgrounds, icon style and icon
+shape. Bring in your own themes too.
 
-## Privacy
+### 🗂️ Workspaces for every part of your day
+Keep separate home setups for work, weekends or anything else, each with its
+own pages, apps and look. One tap on the chip bar switches between them.
 
-Tang has no analytics, no crash reporting and no ads. It talks to the
-network only for things you set up:
+### 📰 A news feed that's actually yours
+Add any website's RSS feed, or pick from curated lists, and read it on its own
+page in a clean, distraction-free reader. Tang ranks articles on your phone,
+not on someone's server. It can even read them aloud to you, offline.
 
-- **Feeds you subscribe to.** Their items, article pages and images.
-  Discover lists come from GitHub (raw.githubusercontent.com,
-  api.github.com), and only while you browse them.
-- **Weather, opt-in.** Open-Meteo forecast and place lookup (no key, no
-  account).
-- **Calendar links you add.** ICS URLs, stored in the Android Keystore.
-- **Web suggestions, opt-in, off by default.** If you turn on "Web
-  suggestangs", Tang first shows a plain-language sheet. What you type in the
-  home search (3+ letters, never keypad digits or commands) then goes to
-  DuckDuckGo's autocomplete, along with your IP address. Turn it off and it
-  stops at once.
-- **Model downloads, opt-in.** The smart-topics model and read-aloud voices
-  come from this project's GitHub releases. Everything they do runs on the
-  phone.
+### ☀️ The Lowdown
+One small widget with the date, your next event, your next alarm, the
+weather and your battery, so a glance tells you what's coming.
 
-Contacts, call recordings, calendars, app usage and reading habits never
-leave the phone, and with web suggestions off neither does anything you type. "Search the web" opens your browser and doesn't send anything
-itself.
+### 📞 Call recordings, tidied up
+Browse, play, search and take notes on your call recordings, and clear out the
+old ones in a couple of taps. Works best on GrapheneOS (see below).
 
-## Permissions
+### 🧰 Everything you'd expect from a home screen
+A grid and a dock, folders, widgets, drag and drop, and as many pages as you
+like. Hide apps, use an icon pack, and back up all your settings to one file.
 
-| Permission | Why |
-|---|---|
-| `QUERY_ALL_PACKAGES` | A launcher has to list every app |
-| `REQUEST_DELETE_PACKAGES` | "Uninstall" opens Android's own confirm dialog |
-| `EXPAND_STATUS_BAR` | Swipe down on home opens the notification shade |
-| `SET_WALLPAPER` | Set the system wallpaper when you pick a theme's background |
-| `ACCESS_HIDDEN_PROFILES` | Show and lock Private Space apps |
-| `READ_CALENDAR` | Next event in the Lowdown (asked once, on first use) |
-| `INTERNET`, `ACCESS_NETWORK_STATE` | Feeds, weather, calendar links, model downloads; heavy refreshes wait for unmetered networks |
-| `RECEIVE_BOOT_COMPLETED` | Re-schedule feed, weather and calendar refresh jobs after a reboot |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Read-aloud keeps playing with the screen off |
-| `READ_MEDIA_AUDIO` (`READ_EXTERNAL_STORAGE` ≤ Android 12) | Call recordings, only if you choose "Allow all audio" instead of a folder grant |
-| `READ_CONTACTS` | Names on call recordings, and contacts in search. Asked only when you turn either on |
-| `READ_CALL_LOG` | Incoming/outgoing arrows on call recordings, only if you turn it on |
+## Privacy, plainly
 
-Every runtime permission is asked from a button you press, never at start-up.
+Tang has no analytics, no crash reporting and no ads. It goes online only for
+things you turn on yourself: the feeds you follow, the weather (off until you
+ask for it), calendar links you add, and optional downloads like the
+read-aloud voices. Web suggestions in search are **off** by default, and Tang
+explains exactly what they send before you can switch them on.
 
-## Building
+Your contacts, recordings, calendars and reading habits stay on your phone.
+Tang asks for a permission only when you press a button that needs it, never
+on start-up.
+
+## Getting started
+
+1. Install Tang (Android 12 or newer).
+2. Open it and choose **Set Tang as default home** in Tang's settings, or go
+   to **Settings › Apps › Default apps › Home app** on your phone.
+3. Long-press an empty spot on the home screen to add pages, widgets and
+   workspaces, or to change the look.
+
+Want to go further? The [Tang guide](docs/guide/README.md) covers every
+command, gesture and setting.
+
+## Extra features on GrapheneOS
+
+Tang runs on any Android 12+ phone. If you use
+[GrapheneOS](https://grapheneos.org), you get a little more:
+
+- **Call recordings** are ready to go, built on GrapheneOS's own call
+  recorder. (On other phones they show up once Tang finds recordings you've
+  given it access to.)
+- **GrapheneOS settings** like exploit protection, auto reboot, Sensors and
+  Network permissions and Storage Scopes are all searchable from the command
+  bar.
+- Tang never needs Google Play services.
+
+## For tinkerers
+
+Tang is written in Rust from top to bottom. To build it yourself:
 
 ```sh
-scripts/run.sh                 # build, sign (debug key), install, launch on a connected phone
-scripts/run.sh --release-apk   # signed release APK, see docs/release.md
-scripts/desktop.sh             # the real UI in a phone-sized desktop window
+scripts/run.sh                 # build, sign with a debug key, install and launch on a connected phone
+scripts/desktop.sh             # run the real interface in a phone-sized window on your computer
 cargo test --workspace --exclude spike
 ```
 
-No Gradle: `scripts/run.sh` drives `cargo ndk`, `aapt2`, `d8` and `apksigner`
-directly. See `docs/dev/` for the toolchain and `ROADMAP.md` for what's next.
+No Gradle required. See [docs/dev/](docs/dev/) for the toolchain and
+[docs/release.md](docs/release.md) for release builds.
 
 ## License
 
@@ -111,4 +105,5 @@ Tang is dual-licensed under either of
 
 at your option. Unless you say otherwise, any contribution you submit is
 dual-licensed the same way. Vendored GPUI (`vendor/`) is used under its
-Apache-2.0 option; a few dependencies are MPL-2.0 (file-level copyleft).
+Apache-2.0 option, bundled fonts are under the SIL Open Font License, and a
+few dependencies are MPL-2.0 (file-level copyleft).
