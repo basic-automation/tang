@@ -181,7 +181,7 @@ fn push_text(out: &mut Vec<Chunk>, source: Source, text: &str, pause: bool) {
 
 /// Collapse whitespace, drop footnote markers like `[3]` and emoji, read TeX math as words.
 pub fn clean(s: &str) -> String {
-    let s = &crate::mathspeak::speak_math(s);
+    let s = &unbracket(&crate::mathspeak::speak_math(s));
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     let mut space = false;
@@ -204,6 +204,39 @@ pub fn clean(s: &str) -> String {
 }
 
 use crate::reader::is_emoji;
+
+/// Labels in square brackets ("[Abstract]", "[ANN]", "[Updated]") are spoken as the word
+/// with a pause, never as "left bracket"; "Abstract:Large" gets its missing space.
+/// Footnote numbers like [3] are left for `clean` to drop.
+pub fn unbracket(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('[') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find(']') {
+            // Only a bracket that opens a word (not array[i]) and holds words, not [3] / [12, 13].
+            Some(e) if e > 0 && e <= 40 && !out.ends_with(|c: char| c.is_alphanumeric()) && after[..e].starts_with(char::is_alphabetic) => {
+                let label = after[..e].trim();
+                let tail = &after[e + 1..];
+                out.push_str(label);
+                // A label leading into text gets a comma pause unless punctuation follows.
+                if !tail.trim_start().is_empty() && !tail.trim_start().starts_with([',', '.', ':', ';', '!', '?']) { out.push(',') }
+                rest = tail;
+            }
+            _ => { out.push('['); rest = after; }
+        }
+    }
+    out.push_str(rest);
+    // "Abstract:Large" → "Abstract: Large" (not "3:45" or URLs).
+    let mut fixed = String::with_capacity(out.len() + 4);
+    let cs: Vec<char> = out.chars().collect();
+    for (k, &c) in cs.iter().enumerate() {
+        fixed.push(c);
+        if c == ':' && k > 0 && cs[k - 1].is_alphabetic() && cs.get(k + 1).is_some_and(|n| n.is_uppercase()) { fixed.push(' ') }
+    }
+    fixed
+}
 
 const ABBREV: &[&str] = &[
     "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e", "u.s", "u.k", "inc", "ltd", "co", "no", "fig", "approx", "mt",
@@ -503,6 +536,15 @@ mod main_tests {
         assert_eq!(s[1], "A quiet rebound");
         assert!(s.iter().any(|t| t.starts_with("Traders")));
         assert!(!s.iter().any(|t| t == "Advertisement" || t == "Home" || t.contains("Bitcoin") || t == "Crypto"));
+    }
+
+    #[test]
+    fn bracket_labels() {
+        assert_eq!(clean("[Abstract] Large models are big."), "Abstract, Large models are big.");
+        assert_eq!(clean("[ANN] MMGen Wallet released"), "ANN, MMGen Wallet released");
+        assert_eq!(clean("Abstract:Large models"), "Abstract: Large models");
+        assert_eq!(clean("as shown [3] here at 3:45"), "as shown here at 3:45");
+        assert_eq!(clean("see [12, 13] and [Updated]."), "see [12, 13] and Updated.");
     }
 
     #[test]
