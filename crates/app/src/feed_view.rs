@@ -1789,6 +1789,15 @@ impl LauncherView {
                         .child(tang_ui::glyph::glyph_at(tang_ui::glyph::Glyph::Open, c(k.text), 20.0)))
                     .active(move |d| d.opacity(0.7))
                     .on_click(cx.listener(move |_v, _, _w, _cx| { br::open_url(&l, true); }))
+            })
+            // ⋮ The card's menu, for the article being read (same rows, same actions).
+            .child({
+                let e3 = e.clone();
+                div().id("feed-reader-more").size(px(48.0)).flex().items_center().justify_center().relative()
+                    .children(self.a11y.mark("feed-reader-more", ax::Role::Button, "More options for this article", ax::flag::CLICKABLE))
+                    .child(tang_ui::rec_glyph(RecGlyph::More, c(k.text), 22.0))
+                    .active(move |d| d.opacity(0.7))
+                    .on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = Some(v.feed_ranked_slot(e3.clone())); cx.notify(); }))
             });
         let mut body = div().id("feed-reader").opacity(alpha).flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.feed.sheet_scroll)
             // A drag of the reader while it reads aloud stops the auto-follow (crosshair resumes).
