@@ -1746,9 +1746,9 @@ impl LauncherView {
             .when(self.feed_smart_on(), |d| d.child(row("fm-similar", "Show similar articles", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_open_similar(i, cx); cx.notify(); }))))
             .child(row("fm-tags", "Edit tags", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed.menu = None; v.feed_tag_suggestions(i); v.feed.screen = Screen::Tags(i); cx.notify(); })))
             .child(row("fm-less", "Hide this and show fewer like it", false).on_click(cx.listener(move |v, _, _w, cx| { v.feed_less_like(i, cx); cx.notify(); })))
-            .child(row("fm-mute", &format!("Mute {source} (hide all its articles)"), true).on_click(cx.listener(move |v, _, _w, cx| {
-                if let Some(e) = v.feed.eng.clone() { let _ = e.lock().unwrap().edit(&feed_url, |s| s.muted = true); }
-                v.feed.menu = None; v.feed_rerank(); cx.notify();
+            // The source's own page (rename, tags, open in, mute, unfollow …).
+            .child(row("fm-source", &format!("Manage source · {source}"), false).on_click(cx.listener(move |v, _, _w, cx| {
+                v.feed.menu = None; v.feed.screen = Screen::FeedMenu(feed_url.clone()); cx.notify();
             })));
         vec![
             div().id("feed-menu-scrim").absolute().inset_0().occlude().bg(ca(t.bg(), 0x8c))
